@@ -216,14 +216,23 @@ def _raw_lane_csp_headers(root_name: str) -> dict[str, str]:
 # narrow; every condition below is REFUSAL-ON-FAILURE and every
 # failure collapses to the uniform 404:
 #
-#   1. the root name is EXACTLY ``qa-app`` (no prefix matching, no
+#   1. the app IDENTIFIES as the public surface
+#      (``app.state.public_surface_role``, set ONLY by the sidecar
+#      factory — P2: ``config.yaml`` is shared with the main app, so
+#      without the role gate one operator-declared conforming entry
+#      would hand MAIN the same anonymous lane; absent ⇒ refuse);
+#   2. the root name is EXACTLY ``qa-app`` (no prefix matching, no
 #      second exempt name, no new path string — D1=S);
-#   2. the CONFIGURED entry is ``read_only`` (R-ASSET-WRITABLE: a
+#   3. the CONFIGURED entry is ``read_only`` (R-ASSET-WRITABLE: a
 #      writable root must never obtain an anonymous serve lane);
-#   3. the CONFIGURED path is EXACTLY the release payload directory
+#   4. the CONFIGURED path is EXACTLY the release payload directory
 #      (:func:`daemon.services.live_views.qa_app_asset_root_dir`);
-#   4. the allow-list is declared AND free of ``html`` / ``htm``
-#      (an html-capable root would be an anonymous HTML lane).
+#   5. the allow-list is declared AND free of every DOCUMENT-capable
+#      type (``html``/``htm`` AND the wrapper-rendered ``md`` /
+#      ``markdown`` / ``mmd`` / ``mermaid``) and of every MEDIA type
+#      (P1: those serve paths run BEFORE the asset lane's lockdown
+#      headers, so an exempt root must never be able to re-open a
+#      document or streaming lane).
 #
 # The branch never reads cookies or the operator session, and POST is
 # untouched (the verify handler's row lookup 404s for a row-less root).
@@ -244,22 +253,69 @@ def _qa_app_payload_dir():
     return qa_app_asset_root_dir()
 
 
-def _is_exempt_asset_root(service, root_name: str) -> bool:
+#: Extensions whose presence in an exempt root's allow-list REFUSES the
+#: exemption (P1, Phase-3 review). Beyond ``html``/``htm``: the serve
+#: path renders ``.md`` / ``.markdown`` / ``.mmd`` / ``.mermaid`` as HTML
+#: DOCUMENT wrappers (CDN-script CSP, sanitizer pipeline) and streams
+#: MEDIA types with no document CSP at all — both on paths that run
+#: BEFORE the asset lane's lockdown headers. An exempt root must never
+#: be able to re-open a document lane.
+_QA_APP_REFUSED_DOCUMENT_EXTENSIONS: frozenset[str] = frozenset(
+    {"html", "htm", "md", "markdown", "mmd", "mermaid"}
+)
+
+
+def _is_exempt_asset_root(service, root_name: str, *, request=None) -> bool:
     """Return True iff ``root_name`` qualifies for the anonymous asset lane.
 
     ROOT-KEYED: only the literal ``qa-app`` name is considered, and only
-    when the CONFIGURED entry passes all four conditions documented
-    above. Any doubt (missing service, missing entry, disabled root,
-    non-filesystem type, unresolvable path, missing/None allow-list) is
-    a REFUSAL — ``False``, which drops the request back onto gate #3 and
+    when the CONFIGURED entry passes all conditions documented above.
+    Any doubt (missing service, missing entry, disabled root,
+    non-filesystem type, unresolvable path, missing/None allow-list, a
+    document-capable or media extension, a NON-sidecar app) is a
+    REFUSAL — ``False``, which drops the request back onto gate #3 and
     its uniform 404.
+
+    ROLE GATE (P2, Phase-3 review): the predicate is otherwise
+    role-blind, and ``config.yaml`` is SHARED by the main app and the
+    public-surface sidecar — one operator-declared conforming ``qa-app``
+    entry would hand the MAIN app the same anonymous lane. The
+    exemption therefore requires the app to identify itself as the
+    public surface (``app.state.public_surface_role``, set ONLY by the
+    sidecar app factory). When no ``request`` is available the gate
+    CANNOT be evaluated and the answer is REFUSED (fail closed).
+
+    SINGLE-EVALUATION (Phase-3 review): the result is memoised on
+    ``request.state`` — a public GET evaluates the predicate once in
+    ``_public_resolve`` and reuses it in ``_serve_resolved_target`` /
+    ``_public_head`` instead of re-reading the config each time.
     """
+    if request is not None:
+        cached = getattr(request.state, "qa_app_exempt_asset_root", None)
+        if cached is not None:
+            return cached
+    result = _compute_exempt_asset_root(service, root_name, request=request)
+    if request is not None:
+        request.state.qa_app_exempt_asset_root = result
+    return result
+
+
+def _compute_exempt_asset_root(service, root_name: str, *, request) -> bool:
+    """The uncached predicate body (see :func:`_is_exempt_asset_root`)."""
     from pathlib import Path
 
     from daemon.services.live_views import (
         QA_APP_ASSET_ROOT_NAME,
+        is_media_extension,
         is_reserved_root_name,
     )
+
+    # P2 role gate — fail closed when the app cannot prove it is the
+    # public surface.
+    if request is None:
+        return False
+    if not getattr(request.app.state, "public_surface_role", False):
+        return False
 
     if service is None or root_name != QA_APP_ASSET_ROOT_NAME:
         return False
@@ -294,24 +350,47 @@ def _is_exempt_asset_root(service, root_name: str) -> bool:
         # empty list is a misconfiguration. Both refuse.
         return False
     normalized = {str(ext).lstrip(".").lower() for ext in allowed}
-    if "html" in normalized or "htm" in normalized:
+    # P1 — document-capable types refuse the exemption outright.
+    if normalized & _QA_APP_REFUSED_DOCUMENT_EXTENSIONS:
+        return False
+    # P1 — media types refuse it too: the media lane streams with no
+    # document CSP and a Range/206 surface the asset lane never audits.
+    if any(is_media_extension(ext) for ext in normalized):
         return False
     return True
 
 
+#: OP1 — the content-hash basename shape (``outputHashing: all``):
+#: ``<stem>-<hash>.<ext>`` with a hash segment of ≥8 alphanumerics.
+#: IMMUTABLE is granted ONLY to names that match; everything else
+#: revalidates (``no-cache`` + ETag). Biased deliberately: a missed
+#: hash costs a revalidation (safe), a false ``immutable`` costs a
+#: year-stale file (unsafe).
+_HASHED_ASSET_BASENAME_RE = re.compile(
+    r"-[A-Za-z0-9]{8,}\.[A-Za-z0-9]+$"
+)
+
+
 def _asset_lane_headers(rel_path: str) -> dict[str, str]:
-    """Per-response headers for an EXEMPT asset (R-ASSET-PIN / C5).
+    """Per-response headers for an EXEMPT asset (R-ASSET-PIN / C5 / OP1).
 
     The returned dict is merged AFTER :data:`_HARDENING_HEADERS` by
     every consumer, so ``Cache-Control`` here OVERRIDES the catch-all's
     ``private, max-age=60`` (the merge ORDER is the contract; pinned by
     a test).
 
-    * hashed chunks (the default: ``outputHashing: all``) →
-      ``public, max-age=31536000, immutable``;
-    * the stable entry names (``entry.js`` / ``entry.css``, R-ASSET-PIN)
-      → ``no-cache`` so a re-deploy is picked up immediately (their
-      freshness rides the ETag added on the non-media serve path).
+    * a CONTENT-HASHED filename (``<stem>-<hash>.<ext>``, the shape
+      ``outputHashing: all`` produces) →
+      ``public, max-age=31536000, immutable`` — the URL changes with
+      the bytes, so a year is safe;
+    * EVERYTHING ELSE → ``no-cache`` + ETag. That includes the stable
+      entry names (``entry.js`` / ``entry.css``, R-ASSET-PIN) AND the
+      build's UNHASHED copied assets (``favicon.ico``, any
+      ``media/<name>.<ext>`` without a hash): OP1 ruling — a redeploy
+      that changes an unhashed file must never be stale for a year, so
+      only names that PROVE their content version get ``immutable``.
+      The freshness of the ``no-cache`` class rides the ETag added on
+      the non-media serve path (and mirrored on HEAD).
 
     ``Content-Security-Policy: default-src 'none'`` is set EXPLICITLY:
     :func:`_raw_lane_csp_headers` returns ``{}`` for non-``reports``
@@ -326,8 +405,12 @@ def _asset_lane_headers(rel_path: str) -> dict[str, str]:
     basename = PurePosixPath(rel_path).name
     if basename in QA_APP_STABLE_ENTRY_NAMES:
         cache_control = "no-cache"
-    else:
+    elif _HASHED_ASSET_BASENAME_RE.search(basename):
         cache_control = "public, max-age=31536000, immutable"
+    else:
+        # Unhashed build asset (favicon.ico, unhashed media/…): the
+        # file's content is not proven by its name ⇒ revalidate.
+        cache_control = "no-cache"
     return {
         "Cache-Control": cache_control,
         "Content-Security-Policy": "default-src 'none'",
@@ -486,6 +569,152 @@ def _interactive_csp_value(request: Request, nonce: str) -> str:
     )
 
 
+# ─────────────────────────────────────────────────────────────────
+# The Angular SPA SHELL's CSP (qna-angular-spa, D3b = N).
+#
+# The shell is the BAKED published page (D3 = T): the write token is
+# already in its bytes at publish, so the serve path substitutes ONLY
+# the per-request ``__CSP_NONCE__``. What the shell needs beyond the
+# template policy is ``'self'`` in ``script-src`` / ``style-src``: the
+# Angular bundle is not inline, it is a MODULE GRAPH of hashed chunks
+# fetched lazily from the read-only ``qa-app`` asset root, and every
+# lazy chunk load is authorised by ``'self'`` (the nonce covers only
+# the inline bootstrap). ``connect-src`` collapses to ``'self'`` (the
+# declared-origin widening of the template policy is redundant under
+# same-origin), ``frame-src 'self'`` stays mandatory (the detail
+# dialog iframes the owned detail document), and ``worker-src
+# 'none'`` is honest: the shell loads no mermaid, so the ELK worker
+# is never constructed.
+#
+# EXACT directive order is the pinned contract (a unit test compares
+# this builder's output to the plan's §5.2 D3b literal).
+# ─────────────────────────────────────────────────────────────────
+
+
+def _shell_csp_value(nonce: str) -> str:
+    """Build the SPA shell's ``Content-Security-Policy`` value (D3b = N).
+
+    Applied ONLY when the served page carries the shell marker
+    (:data:`_SHELL_MARKER`); a template page keeps
+    :func:`_interactive_csp_value` byte-for-byte.
+    """
+    return (
+        "default-src 'none'; "
+        f"script-src 'self' 'nonce-{nonce}'; "
+        f"style-src 'self' 'nonce-{nonce}'; "
+        "img-src 'self' data:; "
+        "font-src 'self' data:; "
+        "connect-src 'self'; "
+        "frame-src 'self'; "
+        "worker-src 'none'; "
+        "object-src 'none'; "
+        "base-uri 'none'; "
+        "form-action 'none'; "
+        "frame-ancestors 'none'"
+    )
+
+
+# ─────────────────────────────────────────────────────────────────
+# The SHELL MARKER discriminator (qna-angular-spa, D6 = 0).
+#
+# The Angular SPA shell is the BAKED published page (D3 = T) written
+# into the `reports` root; the legacy template page lives at the same
+# path shape. With no type column (D6 = 0), the ONLY discriminator is
+# content: the shell renderer emits the exact marker below in <head>
+# BEFORE any <script> (a publish-side renderer contract, pinned by the
+# qa-app postbuild gate); the template renderer emits none.
+#
+# The serve-side check is CONTENT-LEVEL within the first 64 KiB of the
+# served bytes: no <head> containment parse (a marker forged later in
+# the file is a miss → template branch, fail-closed). `reports`-root
+# write access is already the token-at-rest trust boundary (C9) — the
+# marker only SELECTS which CSP applies, it grants nothing.
+# ─────────────────────────────────────────────────────────────────
+
+#: Exact byte string the SPA shell renderer emits (and the template
+#: never does). Keep in lockstep with the qa-app postbuild gate.
+_SHELL_MARKER = b'<meta name="ensemble-view" content="spa-shell">'
+
+#: The sniff window. A marker beyond it is a MISS (template branch).
+_SHELL_MARKER_SNIFF_BYTES = 64 * 1024
+
+#: The static notice served when a shell page's bundle is missing.
+_SPA_UNAVAILABLE_NOTICE = (
+    "<!doctype html>\n"
+    '<html lang="en">\n'
+    "<head>\n"
+    '<meta charset="utf-8">\n'
+    '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+    "<title>Q&amp;A unavailable</title>\n"
+    "</head>\n"
+    "<body>\n"
+    "<main>\n"
+    "<h1>Q&amp;A unavailable</h1>\n"
+    "<p>The Q&amp;A application is not available on this deployment. "
+    "Please contact the creator of this view.</p>\n"
+    "</main>\n"
+    "</body>\n"
+    "</html>\n"
+)
+
+
+def _is_shell_page(file_bytes: bytes) -> bool:
+    """Return True iff the page bytes carry the shell marker.
+
+    Bounded to the FIRST :data:`_SHELL_MARKER_SNIFF_BYTES`; any failure
+    (non-bytes input, slicing error) is a MISS — the template branch is
+    today's posture and therefore the safe direction.
+    """
+    try:
+        window = bytes(file_bytes)[:_SHELL_MARKER_SNIFF_BYTES]
+    except Exception:  # noqa: BLE001 — sniff error ⇒ template branch
+        return False
+    return _SHELL_MARKER in window
+
+
+def _qa_app_bundle_available() -> bool:
+    """True iff the stable SPA entry files exist in the qa-app payload.
+
+    Keys on the R-ASSET-PIN stable entry names (``entry.js`` /
+    ``entry.css``) rather than the build's hashed names: the published
+    shell references the stable names, so their presence is exactly the
+    condition under which the shell can boot.
+    """
+    from daemon.services.live_views import QA_APP_STABLE_ENTRY_NAMES
+
+    try:
+        base = _qa_app_payload_dir()
+        return all((base / name).is_file() for name in QA_APP_STABLE_ENTRY_NAMES)
+    except OSError:  # pragma: no cover - unresolvable path ⇒ unavailable
+        return False
+
+
+def _spa_unavailable_notice() -> Response:
+    """The static "SPA unavailable" notice (t5) with its locked header set.
+
+    Static HTML: no scripts, no inline style attributes ⇒ no nonce and
+    no ``'unsafe-inline'`` are needed. HTTP 200 (the page exists; its
+    application does not) with the architect-ruled header set
+    (architecture-recommendation.md §3.6).
+    """
+    body = _SPA_UNAVAILABLE_NOTICE.encode("utf-8")
+    return Response(
+        content=body,
+        media_type="text/html; charset=utf-8",
+        status_code=200,
+        headers={
+            "Cache-Control": "no-store",
+            "Content-Security-Policy": (
+                "default-src 'none'; frame-ancestors 'none'; "
+                "base-uri 'none'; form-action 'none'"
+            ),
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+            "Content-Length": str(len(body)),
+        },
+    )
+
+
 def _interactive_page_response(
     request: Request,
     file_bytes: bytes,
@@ -517,8 +746,23 @@ def _interactive_page_response(
     On a HIT: ONE fresh per-request nonce is minted, EVERY literal
     ``__CSP_NONCE__`` occurrence in the SERVED COPY is replaced by
     it (the file on disk is never rewritten), and the response
-    carries the interactive CSP + ``Cache-Control: no-store`` (the
-    page embeds the write token — it must never be cached).
+    carries a per-page CSP + ``Cache-Control: no-store`` (the page
+    embeds the write token — it must never be cached).
+
+    WHICH CSP: the SHELL MARKER discriminator (qna-angular-spa
+    D3b (iv), D6 = 0). The served bytes are sniffed for the exact
+    marker byte string within the FIRST 64 KiB:
+
+    * marker PRESENT → the page was published by the SHELL renderer
+      → :func:`_shell_csp_value` (+ COOP / nosniff / no-referrer).
+      If the SPA bundle is missing from the asset root, the static
+      "SPA unavailable" notice is served instead — NEVER the
+      template render (the raw token exists only in the shell bytes;
+      the DB is hash-only, so a template re-render is impossible by
+      construction under D5a = publish-time selection).
+    * marker ABSENT (or the sniff itself fails) → the TEMPLATE
+      branch, byte-for-byte today's posture:
+      :func:`_interactive_csp_value` + ``_HARDENING_HEADERS``.
     """
     if root_name != _REPORTS_ROOT:
         return None
@@ -548,6 +792,34 @@ def _interactive_page_response(
     served = file_bytes.replace(
         _CSP_NONCE_PLACEHOLDER.encode("utf-8"), nonce.encode("utf-8")
     )
+
+    if _is_shell_page(file_bytes):
+        if not _qa_app_bundle_available():
+            logger.error(
+                "[LiveViews] SPA shell published at reports/%s but the "
+                "qa-app bundle is MISSING from %s — serving the static "
+                "'SPA unavailable' notice (never the template renderer)",
+                rel_path,
+                _qa_app_payload_dir(),
+            )
+            return _spa_unavailable_notice()
+        return Response(
+            content=served,
+            media_type=content_type,
+            status_code=200,
+            headers={
+                **_HARDENING_HEADERS,
+                # Merged AFTER the hardening set: no-store OVERRIDES
+                # its `private, max-age=60` (merge order is the
+                # contract, same discipline as the asset lane).
+                "Cache-Control": "no-store",
+                "Content-Security-Policy": _shell_csp_value(nonce),
+                "Cross-Origin-Opener-Policy": "same-origin",
+                "Referrer-Policy": "no-referrer",
+                "Content-Length": str(len(served)),
+            },
+        )
+
     return Response(
         content=served,
         media_type=content_type,
@@ -586,6 +858,25 @@ _ASSET_HEADERS: dict[str, str] = {
 # (``.mmd``/``.mermaid`` wrapper AND ``.md`` mermaid-fence
 # wrapper). The route shape lives in ``build_router`` below.
 _MERMAID_ASSET_URL_PATH = "/assets/mermaid/mermaid.min.js"
+
+#: Mermaid-asset CORS (qna-angular-spa ruling (a) — BINDING).
+#: The SANDBOXED detail frame is an OPAQUE origin: its fetch of the
+#: mermaid asset sends ``Origin: null`` and the browser applies the
+#: CORS check even though the URL is same-origin with the daemon.
+#: The sanctioned response is the WIDEST-POSSIBLE response for an
+#: UN-CREDENTIALED request — the literal ``*``, with NO
+#: ``Access-Control-Allow-Credentials``, NO Origin echo and NO
+#: ``Vary: Origin`` (``*`` is already every origin; echoing or
+#: varying would add a per-origin cache axis for nothing). Scoped
+#: ONLY to the two mermaid asset routes (both are the SAME vendored
+#: bytes); every other ``/views/**`` response stays CORS-free.
+#:
+#: Merged AFTER :data:`_ASSET_HEADERS` by every consumer below —
+#: the merge order is the contract (same discipline as the asset
+#: lane's cache headers).
+_MERMAID_CORS_HEADERS: dict[str, str] = {
+    "Access-Control-Allow-Origin": "*",
+}
 
 
 def _render_markdown_response(
@@ -798,13 +1089,17 @@ def _serve_mermaid_asset(request: Request) -> Response:
         return JSONResponse(
             status_code=500,
             content={"error": "asset unavailable"},
-            headers=_ASSET_HEADERS,
+            headers={
+                **_ASSET_HEADERS,
+                **_MERMAID_CORS_HEADERS,
+            },
         )
     if _etag_matches(request.headers.get("if-none-match"), record.etag):
         return Response(
             status_code=304,
             headers={
                 **_ASSET_HEADERS,
+                **_MERMAID_CORS_HEADERS,
                 "ETag": record.etag,
             },
         )
@@ -814,6 +1109,7 @@ def _serve_mermaid_asset(request: Request) -> Response:
         status_code=200,
         headers={
             **_ASSET_HEADERS,
+            **_MERMAID_CORS_HEADERS,
             "ETag": record.etag,
             "Content-Length": str(len(record.data)),
         },
@@ -2413,7 +2709,9 @@ def _serve_resolved_target(
     # immutable/no-cache decision OVERRIDES the catch-all's
     # ``private, max-age=60`` (merge ORDER is the contract).
     asset_headers: dict[str, str] = {}
-    if root_name and _is_exempt_asset_root(_resolve_service(request), root_name):
+    if root_name and _is_exempt_asset_root(
+        _resolve_service(request), root_name, request=request
+    ):
         asset_headers = _asset_lane_headers(rel_path)
 
     if resolved.root_type == "tmp_images":
@@ -2758,13 +3056,17 @@ def build_router() -> APIRouter:
         except (FileNotFoundError, RuntimeError):
             return Response(
                 status_code=500,
-                headers=_ASSET_HEADERS,
+                headers={
+                    **_ASSET_HEADERS,
+                    **_MERMAID_CORS_HEADERS,
+                },
             )
         if _etag_matches(request.headers.get("if-none-match"), record.etag):
             return Response(
                 status_code=304,
                 headers={
                     **_ASSET_HEADERS,
+                    **_MERMAID_CORS_HEADERS,
                     "ETag": record.etag,
                 },
             )
@@ -2772,6 +3074,7 @@ def build_router() -> APIRouter:
             status_code=200,
             headers={
                 **_ASSET_HEADERS,
+                **_MERMAID_CORS_HEADERS,
                 "ETag": record.etag,
                 "Content-Type": _MERMAID_ASSET_PUBLIC_MIME,
                 "Content-Length": str(len(record.data)),
@@ -2889,7 +3192,10 @@ def build_router() -> APIRouter:
         except (FileNotFoundError, RuntimeError):
             return Response(
                 status_code=500,
-                headers=_ASSET_HEADERS,
+                headers={
+                    **_ASSET_HEADERS,
+                    **_MERMAID_CORS_HEADERS,
+                },
             )
         if _etag_matches(
             request.headers.get("if-none-match"), record.etag
@@ -2898,6 +3204,7 @@ def build_router() -> APIRouter:
                 status_code=304,
                 headers={
                     **_ASSET_HEADERS,
+                    **_MERMAID_CORS_HEADERS,
                     "ETag": record.etag,
                 },
             )
@@ -2905,6 +3212,7 @@ def build_router() -> APIRouter:
             status_code=200,
             headers={
                 **_ASSET_HEADERS,
+                **_MERMAID_CORS_HEADERS,
                 "ETag": record.etag,
                 "Content-Type": _MERMAID_ASSET_PUBLIC_MIME,
                 "Content-Length": str(len(record.data)),
@@ -2983,14 +3291,7 @@ def build_router() -> APIRouter:
         # granted path uses (path-shape, realpath containment, extension
         # allow-list, regular file, 32 MiB cap, closed MIME map). Every
         # typed miss collapses to the byte-identical uniform 404.
-        if _is_exempt_asset_root(service, root_name):
-            from daemon.services.live_views import (
-                PathNotFoundError,
-                RootNotFoundError,
-                ServedFileTooLargeError,
-                TraversalError,
-            )
-
+        if _is_exempt_asset_root(service, root_name, request=request):
             try:
                 return service.resolve_for_instance(
                     root_name,
@@ -3203,13 +3504,43 @@ def build_router() -> APIRouter:
                     "Accept-Ranges": "bytes",
                 },
             )
-        # Granted non-media: keep historical CL 0. The qa-app ASSET lane
-        # (qna-angular-spa) mirrors the GET headers — cache policy, CSP
-        # and nosniff — so a HEAD probe sees the same lane a GET would
-        # (the ETag is a body-derived validator and therefore GET-only).
+        # Granted non-media. The historical shape is CL 0; the qa-app
+        # ASSET lane (qna-angular-spa) MIRRORS the GET response for an
+        # exempt root: cache policy, CSP, nosniff, the REAL
+        # Content-Length, and the SAME content-derived ETag — and it
+        # honours ``If-None-Match`` with a 304 carrying the identical
+        # header set GET's 304 carries (B1, Phase-3 review: a HEAD that
+        # omits the validator, or that 200s where GET would 304, breaks
+        # conditional-caching chains and overstates the entity). The
+        # validator stays CONTENT-derived — computed over the same
+        # fd-read bytes GET serves, never over a stat. A read failure
+        # omits the ETag/length only: GET will 404 the same miss.
         head_headers: dict[str, str] = {"Content-Length": "0"}
-        if _is_exempt_asset_root(_resolve_service(request), root_name):
-            head_headers = {**_asset_lane_headers(rel_path), **head_headers}
+        if _is_exempt_asset_root(
+            _resolve_service(request), root_name, request=request
+        ):
+            asset_headers = _asset_lane_headers(rel_path)
+            from daemon.services.live_views import MAX_SERVED_BYTES
+
+            head_bytes = _fd_read(resolved.on_disk_path, MAX_SERVED_BYTES)
+            if head_bytes is not None:
+                etag = _content_etag(head_bytes)
+                if _if_none_match_hit(request, etag):
+                    return Response(
+                        status_code=304,
+                        headers={
+                            **_HARDENING_HEADERS,
+                            **asset_headers,
+                            "ETag": etag,
+                        },
+                    )
+                head_headers = {
+                    **asset_headers,
+                    "ETag": etag,
+                    "Content-Length": str(len(head_bytes)),
+                }
+            else:
+                head_headers = {**asset_headers, **head_headers}
         return Response(
             status_code=200,
             headers={

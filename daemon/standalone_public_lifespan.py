@@ -107,6 +107,48 @@ def _derive_data_dir() -> Path:
     )
 
 
+def _assert_data_dir_parity(data_dir: Any) -> None:
+    """OP2 — refuse to boot when the data-dir sources DISAGREE.
+
+    The sidecar and the MAIN process agree about every published page
+    only as long as both derive the SAME ``reports`` root. Today they
+    agree because the live ``.env`` sets neither ``ENSEMBLE_DATA_DIR``
+    nor ``DATA_DIR`` and the unit's Environment whitelist omits both —
+    so each process falls back to ``./data``. An operator who ADDS
+    ``ENSEMBLE_DATA_DIR`` moves ONE side's reports root: pages are then
+    minted into (and served from) different directories, and every
+    published view 404s anonymously with NO error anywhere.
+
+    This check makes an IN-PROCESS disagreement a BOOT FAILURE instead
+    of a silent divergence: whenever a data-dir env var is present, the
+    ``reports`` path it names MUST resolve to the path this process
+    actually uses. RESIDUAL (deploy-gate owned, stated explicitly): the
+    sidecar cannot see the MAIN's environment, so the check cannot
+    detect "main has the var, the unit does not forward it" — the
+    wrapper/unit must keep its data-dir handling in lockstep (runbook
+    item; never set ``ENSEMBLE_DATA_DIR`` without forwarding it to the
+    ``ensemble-views`` unit).
+    """
+    from pathlib import Path
+
+    env_value = os.environ.get("ENSEMBLE_DATA_DIR") or os.environ.get(
+        "DATA_DIR"
+    )
+    if not env_value:
+        return
+    env_reports = (Path(env_value) / "reports").resolve()
+    actual_reports = (Path(data_dir) / "reports").resolve()
+    if env_reports != actual_reports:
+        raise RuntimeError(
+            "[LiveViews] data_dir parity check FAILED — the public "
+            f"surface would serve 'reports' from {actual_reports} but "
+            f"the data-dir env names {env_reports}: the main app and the "
+            "sidecar would disagree about every published page. Forward "
+            "the SAME data-dir env to the ensemble-views unit (or set "
+            "neither) and restart. Refusing to boot."
+        )
+
+
 def _build_engine(ensemble_config: Any, config: Any) -> Any:
     """Build the standalone's OWN engine (its own pool, its own budget).
 
@@ -259,6 +301,8 @@ async def public_surface_lifespan(app: Any) -> AsyncIterator[None]:
     try:
         data_dir = getattr(app.state, "data_dir", None) or _derive_data_dir()
         app.state.data_dir = data_dir
+        # OP2 — fail loud on a data-dir disagreement (see the helper).
+        _assert_data_dir_parity(data_dir)
 
         # ── the ensemble config + the standalone's OWN engine ──
         from daemon.ensemble_config import EnsembleConfig

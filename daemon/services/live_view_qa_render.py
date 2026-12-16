@@ -1153,6 +1153,88 @@ def _render_question(q: dict, idx: int, view_id: str = "") -> str:
     return "\n".join(lines) + "\n"
 
 
+# ─────────────────────────────────────────────────────────────────
+# SPA SHELL renderer (qna-angular-spa, D3 = T / D5a = publish-time)
+# ─────────────────────────────────────────────────────────────────
+#
+# The shell is the Angular build's `index.html` (produced by
+# `ng build qa-app` + the qa-app postbuild gate) with the two
+# publish-time values baked in. The TEMPLATE is not re-implemented
+# here: the build owns the markup, the daemon owns the substitution
+# contract, and the contract is exactly the one the frozen SPA lane
+# pinned (frontend/projects/qa-app/src/index.html + qa-bootstrap.ts +
+# scripts/qa-app-postbuild.mjs):
+#
+#   * `<meta name="ensemble-view" content="spa-shell">` in <head>,
+#     BEFORE any <script>  → the serve-side discriminator;
+#   * `<script type="application/json" id="ens-qa-bootstrap">`
+#     carrying `{"view_id": __VIEW_ID__, "token": __TOKEN__}` with both
+#     placeholders at bare JSON VALUE positions;
+#   * `ngCspNonce="__CSP_NONCE__"` on the root element (+ the entry
+#     script's nonce attribute) → substituted per request at serve.
+#
+# Substitution is json.dumps(str(...)) at ONE regex pass (the
+# template page's mechanism, live_view_qa_render.py:1208-1209): both
+# values are daemon-generated hex strings, and a single pass means a
+# value containing a placeholder name can never be re-substituted.
+
+#: The marker the shell carries (string form; the router owns the
+#: byte-level sniff constant). Single-sourced HERE as the renderer's
+#: contract and imported by the router's tests.
+SHELL_MARKER = '<meta name="ensemble-view" content="spa-shell">'
+
+#: The shell's publish-time placeholders, substituted in ONE pass.
+_SHELL_PLACEHOLDERS = re.compile(r"__VIEW_ID__|__TOKEN__")
+
+#: The per-request nonce placeholder (serve-side substitution).
+_SHELL_NONCE_PLACEHOLDER = "__CSP_NONCE__"
+
+
+def render_qa_shell_page(
+    shell_template: str, *, view_id: str, write_token: str
+) -> str:
+    """Bake ``view_id`` / ``write_token`` into the built SPA shell.
+
+    Returns the published shell bytes as text. Raises ``ValueError``
+    when the template does not satisfy the publish-side renderer
+    contract (marker missing or not before the first script; bootstrap
+    block missing; nonce placeholder missing) — a shell that the serve
+    path would misclassify must never be published.
+    """
+    if not isinstance(shell_template, str) or not shell_template:
+        raise ValueError("shell template must be a non-empty string")
+    marker_index = shell_template.find(SHELL_MARKER)
+    if marker_index == -1:
+        raise ValueError(
+            f"shell template is missing the marker {SHELL_MARKER!r}"
+        )
+    first_script = re.search(r"<script\b", shell_template, re.I)
+    if first_script is None or marker_index > first_script.start():
+        raise ValueError(
+            "shell marker must precede the first <script> element "
+            "(publish-side renderer contract)"
+        )
+    if _SHELL_NONCE_PLACEHOLDER not in shell_template:
+        raise ValueError(
+            f"shell template carries no {_SHELL_NONCE_PLACEHOLDER} placeholder"
+        )
+    if "__VIEW_ID__" not in shell_template or "__TOKEN__" not in shell_template:
+        raise ValueError(
+            "shell template is missing the __VIEW_ID__ / __TOKEN__ "
+            "bootstrap placeholders"
+        )
+
+    values = {
+        "__VIEW_ID__": json.dumps(str(view_id)),
+        "__TOKEN__": json.dumps(str(write_token)),
+    }
+    shell = _SHELL_PLACEHOLDERS.sub(lambda m: values[m.group(0)], shell_template)
+    # One pass: a substituted value cannot be re-scanned.
+    if _SHELL_PLACEHOLDERS.search(shell):
+        raise ValueError("shell placeholders survived substitution")
+    return shell
+
+
 def render_interactive_page(*args: Any, **kwargs: Any) -> str:
     """Render the interactive Q&A page.
 
@@ -1640,6 +1722,7 @@ render_view = render_interactive_page
 
 __all__ = [
     "CSP_NONCE_PLACEHOLDER",
+    "SHELL_MARKER",
     "render_interactive_page",
     "render_page",
     "render",
@@ -1647,4 +1730,5 @@ __all__ = [
     "render_interactive_view",
     "render_view",
     "render_qa_detail_document",
+    "render_qa_shell_page",
 ]

@@ -337,6 +337,79 @@ def _renderer_question_specs(questions) -> list[dict]:
     return specs
 
 
+#: Publish-time renderer selector (D5/D5a). ``template`` is the soak
+#: DEFAULT; the Phase-9 flip changes the default to ``shell``. Legacy
+#: published views are never converted (their file stays a template).
+RENDERER_TEMPLATE = "template"
+RENDERER_SHELL = "shell"
+RENDERER_SELECTOR_DEFAULT = RENDERER_TEMPLATE
+_RENDERER_CHOICES = (RENDERER_TEMPLATE, RENDERER_SHELL)
+
+
+def _load_shell_template() -> str | None:
+    """Return the built SPA shell html, or ``None`` when it is absent.
+
+    The shell is the qa-app build artifact's ``index.html`` (the file the
+    qa-app postbuild gate rewrites to the stable entry names). Read from
+    the SAME payload directory the asset root serves, so publish and
+    serve can never disagree about which bundle a shell pins.
+    """
+    from daemon.services.live_views import qa_app_asset_root_dir
+
+    path = qa_app_asset_root_dir() / "index.html"
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
+def _render_page_for(
+    renderer: str, *, view_id: str, title: str, questions, write_token: str
+) -> str:
+    """Render the published page with ``renderer`` (the ONE dispatch seam).
+
+    Publish AND rotate go through this function, so ``_rewrite_published_page``
+    (rotate) re-renders with the SAME renderer the page was published with.
+    Raises ``ValueError`` for a shell render whose template violates the
+    publish-side contract, and ``RuntimeError`` when the selector names
+    ``shell`` but the built shell is absent.
+    """
+    from daemon.services.live_view_qa_render import (
+        render_interactive_page,
+        render_qa_shell_page,
+    )
+
+    if renderer == RENDERER_SHELL:
+        template = _load_shell_template()
+        if template is None:
+            raise RuntimeError("the qa-app shell bundle is not built")
+        return render_qa_shell_page(
+            template, view_id=view_id, write_token=write_token
+        )
+    return render_interactive_page(
+        view_id=view_id,
+        title=title,
+        questions=questions,
+        write_token=write_token,
+    )
+
+
+def _renderer_of_existing_page(target: Path) -> str:
+    """Classify an ALREADY published page by its content (D6 = 0).
+
+    The serve-side discriminator's publish-side twin: the shell marker in
+    the first 64 KiB means the page was published by the shell renderer.
+    An unreadable page classifies as ``template`` (today's posture).
+    """
+    from daemon.routers.live_views import _is_shell_page
+
+    try:
+        raw = target.read_bytes()
+    except OSError:
+        return RENDERER_TEMPLATE
+    return RENDERER_SHELL if _is_shell_page(raw) else RENDERER_TEMPLATE
+
+
 def _rewrite_published_page(
     target: Path,
     *,
@@ -351,12 +424,21 @@ def _rewrite_published_page(
     target's directory → ``os.replace``. Returns ``None`` on success,
     else the reason the page was NOT updated (the CALLER decides what
     that means for the token it just minted).
+
+    SAME-RENDERER RULE (D3b (iv) rotate path): the page's existing bytes
+    are classified first (:func:`_renderer_of_existing_page`) and the
+    re-render uses THAT renderer — a shell page is re-rendered as a
+    shell with the NEW token baked (same view_id, same rel path, the
+    passcode row untouched), a legacy template page keeps its template
+    render. Post template-renderer retirement only shell pages reach
+    this path (legacy template views are then frozen for rotation).
     """
-    from daemon.services.live_view_qa_render import render_interactive_page
     from daemon.services.live_views import MAX_SERVED_BYTES
 
+    renderer = _renderer_of_existing_page(target)
     try:
-        html_doc = render_interactive_page(
+        html_doc = _render_page_for(
+            renderer,
             view_id=view_id,
             title=title,
             questions=_renderer_question_specs(questions),
@@ -493,6 +575,18 @@ class ViewQaPublishInput(BaseModel):
         ),
     ]
     overwrite: Annotated[bool, Field(default=False)] = False
+    renderer: Annotated[
+        str,
+        Field(
+            default=RENDERER_SELECTOR_DEFAULT,
+            description=(
+                "Publish-time page renderer. 'template' (default during "
+                "soak) renders the legacy interactive page; 'shell' "
+                "publishes the Angular SPA shell. Existing published "
+                "views are never converted by this selector."
+            ),
+        ),
+    ] = RENDERER_SELECTOR_DEFAULT
 
 
 class ViewQaViewIdInput(BaseModel):
@@ -523,6 +617,16 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
         title: Annotated[str, Field(description="Title.")],
         questions: Annotated[list, Field(description="Questions.")],
         overwrite: Annotated[bool, Field(default=False)] = False,
+        renderer: Annotated[
+            str,
+            Field(
+                default=RENDERER_SELECTOR_DEFAULT,
+                description=(
+                    "Publish-time page renderer: 'template' (default "
+                    "during soak) or 'shell' (Angular SPA shell)."
+                ),
+            ),
+        ] = RENDERER_SELECTOR_DEFAULT,
     ) -> str:
         """Publish an interactive Q&A live view.
 
@@ -547,6 +651,11 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
             return _error(
                 "view_qa_publish is restricted to the 'ari' agent — "
                 f"this call came from agent {caller_agent_id!r}."
+            )
+        if renderer not in _RENDERER_CHOICES:
+            return _error(
+                f"unknown renderer {renderer!r} (expected one of "
+                f"{list(_RENDERER_CHOICES)})"
             )
 
         # lazy import
@@ -682,8 +791,6 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
             return _fail(f"failed to define questions: {type(exc).__name__}")
 
         # render
-        from daemon.services.live_view_qa_render import render_interactive_page
-
         qspecs = []
         for qid, q in zip(qids, questions):
             spec = dict(q)
@@ -691,10 +798,16 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
             spec["type"] = q.get("type")
             qspecs.append(spec)
         try:
-            html_doc = render_interactive_page(
-                view_id=view_id, title=title, questions=qspecs, write_token=write_token
+            html_doc = _render_page_for(
+                renderer,
+                view_id=view_id,
+                title=title,
+                questions=qspecs,
+                write_token=write_token,
             )
         except ValueError as exc:
+            return _fail(str(exc))
+        except RuntimeError as exc:
             return _fail(str(exc))
 
         payload = html_doc.encode("utf-8")

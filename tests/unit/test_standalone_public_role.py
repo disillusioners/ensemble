@@ -1310,6 +1310,15 @@ def test_no_cors_headers_on_any_public_response(client):
     ``access-control-allow-methods``, no ``access-control-allow-headers``
     and no ``vary: origin``.
 
+    ONE ruled exception (qna-angular-spa Phase 3, CORS ruling (a)):
+    the two MERMAID ASSET routes carry the literal
+    ``Access-Control-Allow-Origin: *`` — the sandboxed SPA detail frame
+    is an OPAQUE origin, so its asset fetch sends ``Origin: null`` and
+    the browser applies the CORS check. The exemption is EXACT-MATCH on
+    those two paths; every other public response keeps the structural
+    deny posture (and even the exempt responses carry NO
+    ``allow-credentials`` and NO ``vary: origin``).
+
     The standalone mounts NO ``CORSMiddleware`` ⇒ the deny posture is
     structural (there is nothing to grant), not incidental.
     """
@@ -1325,6 +1334,12 @@ def test_no_cors_headers_on_any_public_response(client):
         "structural"
     )
 
+    #: The ONE ruled CORS exemption (mermaid asset, both aliases).
+    mermaid_exempt = {
+        "/views/public/assets/mermaid/mermaid.min.js",
+        "/views/assets/mermaid/mermaid.min.js",
+    }
+
     forbidden = (
         "access-control-allow-origin",
         "access-control-allow-credentials",
@@ -1334,10 +1349,21 @@ def test_no_cors_headers_on_any_public_response(client):
     for method, path, kwargs in _public_probe_requests():
         response = client.request(method, path, follow_redirects=False, **kwargs)
         headers = {key.lower() for key in response.headers}
-        for name in forbidden:
-            assert name not in headers, (
-                f"{method} {path} carries the CORS header {name!r}"
-            )
+        if path in mermaid_exempt:
+            # Ruling (a): the literal wildcard IS the sanctioned value —
+            # nothing else may ride along.
+            assert (
+                response.headers.get("access-control-allow-origin") == "*"
+            ), f"{method} {path} lost its ruled ACAO"
+            for name in forbidden[1:]:
+                assert name not in headers, (
+                    f"{method} {path} carries the CORS header {name!r}"
+                )
+        else:
+            for name in forbidden:
+                assert name not in headers, (
+                    f"{method} {path} carries the CORS header {name!r}"
+                )
         vary = response.headers.get("vary", "")
         assert "origin" not in vary.lower(), (
             f"{method} {path} carries 'vary: {vary}'"

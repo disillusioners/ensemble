@@ -199,6 +199,13 @@ QA_APP_ASSET_ROOT_NAME: str = "qa-app"
 
 #: Build-artifact extensions the bundle may contain. Deliberately NO
 #: ``html`` / ``htm``: the exemption refuses an html-capable root.
+#: Deliberately NO ``map`` either (O7, Phase-1 review): a
+#: ``.js.map`` source map must never publish anonymously — the
+#: closed ``_EXT_TO_MIME`` map has no entry for it anyway, so
+#: allowing the extension would serve maps as ``application/
+#: octet-stream``. The qa-app postbuild gate forbids
+#: ``sourceMappingURL`` in the emitted bundles, so no legitimate
+#: consumer fetches a map.
 QA_APP_ASSET_EXTENSIONS: tuple[str, ...] = (
     "js",
     "mjs",
@@ -206,7 +213,6 @@ QA_APP_ASSET_EXTENSIONS: tuple[str, ...] = (
     "woff2",
     "woff",
     "ttf",
-    "map",
     "json",
     "svg",
     "ico",
@@ -388,6 +394,13 @@ _EXT_TO_MIME: dict[str, str] = {
     # A font the browser cannot type-map to a working ``@font-face``
     # is a silent layout failure — the closed map must name it.
     "woff2": "font/woff2",
+    # The remaining font/icon types the qa-app allow-list names
+    # (Phase-3 review, cheap fix): an allow-listed extension with NO
+    # map entry silently serves as ``application/octet-stream``, which
+    # browsers refuse to apply as a face/icon. Map them explicitly.
+    "woff": "font/woff",
+    "ttf": "font/ttf",
+    "ico": "image/x-icon",
 }
 
 
@@ -1555,11 +1568,18 @@ class LiveViewsService:
             ):
                 raise PathNotFoundError(rel_path)
 
-        # Existence + regular-file check:
-        if not candidate.is_file():
-            raise PathNotFoundError(rel_path)
-
-        size = candidate.stat().st_size
+        # Existence + regular-file check. BOTH the ``is_file()`` probe
+        # and the ``stat()`` are wrapped: on a now-ANONYMOUSLY-reachable
+        # lane an EACCES / EIO / ELOOP from either call must not escape
+        # as a FastAPI 500 — that would be a 500-vs-404 existence
+        # oracle (Phase-3 review, cheap fix). Collapse into the SAME
+        # typed uniform 404 as a missing file.
+        try:
+            if not candidate.is_file():
+                raise PathNotFoundError(rel_path)
+            size = candidate.stat().st_size
+        except OSError as exc:
+            raise PathNotFoundError(rel_path) from exc
         ext = extension_for(rel_path)
         if is_media_extension(ext):
             max_media = self._config.max_media_bytes

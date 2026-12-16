@@ -181,22 +181,45 @@ _API_HEADERS: dict[str, str] = {
 #: mockup's forms are inert).
 #:
 #: NO ``frame-ancestors`` DIRECTIVE — the recorded C5 fallback
-#: (security-design §4.3 invariant, test-plan §4 leg 16). BOTH
-#: branches of the real-browser decision:
+#: (security-design §4.3 invariant, test-plan §4 leg 16), MECHANISM
+#: CORRECTED (qna-angular-spa Phase-3, item C5/D): the operative
+#: condition is an OPAQUE PARENT, not the framed document's sandbox.
 #:
 #: AS SPECIFIED, the directive was ``frame-ancestors 'self'`` — only
 #: a same-origin document may frame the embed. The real-browser leg
 #: (tests/browser/qa_write_path_harness.mjs ``embedRendersLeg``,
-#: chromium-1223) REFUSED it: the materialized iframe carries the
-#: IFRAME ATTRIBUTE ``sandbox="allow-scripts"`` (no allow-same-origin),
-#: which gives the FRAME an opaque origin, and Chromium evaluates
-#: ``frame-ancestors 'self'`` against that opaque origin — 'self'
-#: matches NOTHING, so the embed document never commits a child frame
-#: (response 200, headers served, no frame in the frame tree; the
-#: same refusal reproduces without the attribute only under an
-#: opaque-origin parent). That is the exact refusal condition the
-#: spec's invariant anticipates, and its sanctioned fallback is to
-#: DROP the directive and record the swap.
+#: chromium-1223) REFUSED it — and the condition that fires the
+#: refusal is the ORIGIN OF THE EMBEDDING CHAIN (the parent), not the
+#: framed document's own attributes: ``frame-ancestors`` is evaluated
+#: against the ANCESTORS' origins, and an opaque ancestor origin can
+#: never satisfy ``'self'`` (a scheme/host/port tuple). The materialized
+#: iframe's ``sandbox="allow-scripts"`` attribute (no
+#: ``allow-same-origin``) gives the FRAMED document an opaque origin,
+#: but that attribute is NOT the operative condition — the same
+#: refusal reproduces with the attribute absent whenever the PARENT
+#: context is opaque (the harness leg recorded exactly that). Response
+#: 200, headers served, no frame in the frame tree. That is the exact
+#: refusal condition the spec's invariant anticipates, and its
+#: sanctioned fallback is to DROP the directive and record the swap.
+#:
+#: THE DROP IS LOAD-BEARING FOR THE SPA (qna-angular-spa): the SPA's
+#: detail dialog iframes the detail document, and a detail frame
+#: running inside a sandboxed ancestor chain (e.g. the whole shell
+#: sandboxed by the main frontend's live-view dialog) presents an
+#: OPAQUE parent origin to everything nested inside it — a nested
+#: embed (the materialized mockup iframe inside the detail document)
+#: would be refused by ANY ``frame-ancestors`` directive naming
+#: ``'self'``. The embed route carries NO ``frame-ancestors`` for
+#: exactly that reason; do not reintroduce one.
+#:
+#: SYMMETRICALLY, the overlay detail document KEEPS its
+#: ``frame-ancestors 'self'`` (``_QA_DETAIL_EMBED_CSP_TEMPLATE``,
+#: ``daemon/services/live_view_qa_render.py``): with the shell running
+#: TOP-LEVEL on view.ensem.dev (D1a = TL, the ruled topology) the
+#: parent is same-origin and ``'self'`` matches, so the N1 request to
+#: relax the overlay directive daemon-side is DEAD — the opaque-parent
+#: case it was reacting to was the probe harness's own sandboxing
+#: artifact, not a property of the ruled topology.
 #:
 #: THE RESIDUAL IS BOUNDED BY THE EMBED'S OWN POLICY, NOT BY A
 #: FRAME-ANCESTORS DIRECTIVE: ``frame-src`` is a PARENT-side
