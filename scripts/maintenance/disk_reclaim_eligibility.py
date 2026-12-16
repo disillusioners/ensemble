@@ -779,6 +779,20 @@ class OccupancyPidRow:
     PermissionError, an OSError, anything that is not "the entry is gone").
     ``vanished`` counts the legs that were GONE mid-scan — a race, not a blind
     spot, and a counter (telemetry), never a refusal on its own.
+
+    ``comm`` / ``comm_error`` and ``cgroup`` / ``cgroup_error`` are THE
+    FRONT-DOOR RULING's EVIDENCE (2026-12-16), read ONLY for the pids that
+    would otherwise be UNKNOWN (an undeterminable uid, or leg read errors):
+    an unreadable same-uid process is classified by its CGROUP (never by its
+    command name).  ``cgroup`` carries the PATH FIELD of every hierarchy
+    line in ``/proc/<pid>/cgroup`` (v2's single ``0::<path>`` or v1's
+    ``N:controllers:<path>`` lines); an EMPTY tuple with ``cgroup_error``
+    set means the file was absent/unreadable/unparseable, and a pid whose
+    cgroup cannot be read CANNOT be classified — it stays UNKNOWN
+    (fail closed).  The cgroup file remains readable for NON-DUMPABLE pids
+    (verified on this host for the user systemd manager and ``(sd-pam)``),
+    which is exactly what makes the classification possible where the five
+    legs are not.
     """
 
     pid: int
@@ -791,6 +805,10 @@ class OccupancyPidRow:
     cmdline_paths: tuple[str, ...] = ()
     leg_errors: tuple[str, ...] = ()
     vanished: int = 0
+    comm: str | None = None
+    comm_error: str | None = None
+    cgroup: tuple[str, ...] = ()
+    cgroup_error: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1746,6 +1764,90 @@ def evaluate_d4_reachability(evidence: D4Evidence) -> D4Decision:
 # STEP 4c — THE UID-SCOPED OCCUPANCY LEG (the holder census)
 # ─────────────────────────────────────────────────────────────────────────────
 
+#: THE FRONT-DOOR RULING (2026-12-16, leader-ratified; the commission's ONE
+#: refinement of the occupancy leg).  An UNREADABLE same-uid process — a leg
+#: read error, or an undeterminable uid — is classified by its CGROUP, never
+#: by its command name: the USER systemd manager and its PAM helper sit in
+#: ``user.slice/user-<uid>.slice/user@<uid>.service/init.scope`` and can
+#: never hold a checkout (they never chdir into one, never open one).  A pid
+#: whose EVERY cgroup hierarchy line resolves under that path — with the SAME
+#: ``<uid>`` as the TREE OWNER's — is therefore OUT OF SCOPE, exactly like an
+#: other-uid process.  ANY other unreadable same-uid process is UNKNOWN =>
+#: REFUSE, with ``pid`` + ``comm`` + ``cgroup`` in the reason.  The predicate
+#: is the CGROUP (never the bare ``comm``, which any process can set) and
+#: only the ``init.scope`` LEAF (never ``user@<uid>.service`` as a whole,
+#: whose session/app scopes CAN hold a checkout).  The cgroup file stays
+#: readable for non-dumpable pids, which is what makes the classification
+#: possible where cwd/exe/fd/maps/cmdline are not.
+#:
+#: The reason strings stay SPACE-FREE: the receipt parser splits on
+#: whitespace, so every token is sanitised (whitespace -> ``_``) and capped.
+_RULING_REASON_CAP_CHARS = 120
+
+
+def _ruling_token(raw: str | None) -> str:
+    """A SPACE-FREE, length-capped reason token for the ruling's refusals."""
+    text = "".join("_" if ch.isspace() else ch for ch in str(raw or ""))
+    return text[:_RULING_REASON_CAP_CHARS] or "none"
+
+
+def _user_manager_init_scope(owner_uid: int) -> str:
+    """The init.scope cgroup path of ONE uid's user systemd manager."""
+    return (
+        f"user.slice/user-{owner_uid}.slice/"
+        f"user@{owner_uid}.service/init.scope"
+    )
+
+
+def _pid_is_out_of_scope_by_cgroup(
+    cgroup_paths: Sequence[str],
+    owner_uid: int,
+) -> bool:
+    """THE RULING's predicate: is this pid the OWNER's user-manager unit?
+
+    OUT OF SCOPE only when EVERY hierarchy line in the pid's cgroup file
+    resolves under the owner-uid ``init.scope`` path (component-wise: a path
+    EQUALS it or lies UNDER it — ``user@1000.service-foo`` never matches
+    ``user@1000.service``).  ANY line outside it — or NO usable line at all
+    (an absent/unreadable/unparseable cgroup file is carried as an empty
+    sequence) — means the pid CANNOT be classified, and an unclassifiable
+    pid is UNKNOWN => REFUSE (the leader's explicit fail-closed addition).
+    """
+    init_scope = _user_manager_init_scope(owner_uid)
+    if not cgroup_paths:
+        return False
+    for raw in cgroup_paths:
+        # The kernel writes the path field with a leading "/" (`0::/user.slice/...`)
+        # on v2 and v1 alike; strip it so the comparison is on components.
+        text = str(raw or "").strip().lstrip("/")
+        if not text:
+            return False
+        if text != init_scope and not text.startswith(init_scope + "/"):
+            return False
+    return True
+
+
+def _ruling_unknown_reason(row: OccupancyPidRow, *, uid_error: str | None) -> str:
+    """The ruling's SPACE-FREE UNKNOWN reason: pid + comm + cgroup.
+
+    WHY these three: the refusal must be actionable from the receipt alone —
+    which process (``pid``), what it calls itself (``comm``, informational
+    only — never the predicate), and WHERE it sits (``cgroup``, the
+    predicate's evidence, so the reader can see why it was not exempted).
+    """
+    parts = [f"pid={row.pid}"]
+    if uid_error:
+        parts.append(f"uid={_ruling_token(uid_error)}")
+    if row.comm:
+        parts.append(f"comm={_ruling_token(row.comm)}")
+    else:
+        parts.append(f"comm={_ruling_token(row.comm_error or 'comm-unknown')}")
+    if row.cgroup:
+        parts.append("cgroup=" + _ruling_token("+".join(row.cgroup)))
+    else:
+        parts.append(f"cgroup={_ruling_token(row.cgroup_error or 'cgroup-unknown')}")
+    return ";".join(parts)
+
 
 def evaluate_occupancy(
     scan: OccupancyScan,
@@ -1783,9 +1885,35 @@ def evaluate_occupancy(
     (the caller stats it once per tree, so the /proc scan can be shared by
     every tree of the same owner) and ``owner_uid_error`` names a stat
     failure.  A missing owner is UNKNOWN, never a clearance.
+
+    THE FRONT-DOOR RULING (2026-12-16): the pids that WOULD be UNKNOWN (leg
+    read errors, or an undeterminable uid) are first classified by their
+    CGROUP.  A pid whose EVERY cgroup hierarchy line resolves under the tree
+    owner's ``user.slice/user-<uid>.slice/user@<uid>.service/init.scope`` —
+    the user systemd manager and its PAM helper, which can never hold a
+    checkout — is OUT OF SCOPE, exactly like an other-uid process.  ANY other
+    unreadable same-uid process is UNKNOWN => REFUSE, the reason naming
+    ``pid`` + ``comm`` + ``cgroup``.  An unreadable/unparseable cgroup file
+    means the pid cannot be classified => UNKNOWN.  A pid whose legs are ALL
+    readable is scanned normally and can still HOLD the tree — the ruling is
+    about unreadable processes, never a blanket exemption.
+
+    A HOLD SOURCE THAT CANNOT BE PARSED IS NOT A CLEAR (F1, reviewer
+    2026-12-16 — this was a BLOCKING fail-open): ``path_is_within`` returns
+    False for any source ``normalise_path`` refuses (interior whitespace —
+    57 tracked paths in THIS repo carry a space), so before the fix such a
+    source was neither a hold nor an UNKNOWN reason and the pid fell through
+    to ``not-held``.  A NON-EMPTY string that fails to normalise is an
+    UNKNOWN leg now — ``pid=<pid>;leg=<leg>:unparseable-path``, never a
+    clearance.  A source that is ABSENT (``None`` / empty) is not a leg
+    failure and stays skipped.
     """
     tree = normalise_path(tree_real_path)
     if not tree:
+        # ADJUDICATION (kept): the SAME ``normalise_path`` gates both sides of
+        # ``path_is_within``, so an unparseable TREE path would make EVERY
+        # comparison False and the tree unconditionally removable.  This guard
+        # is what keeps that from happening — no code path may bypass it.
         return OccupancyDecision(
             verdict=OCCUPANCY_UNKNOWN,
             reason="tree-path-unparseable",
@@ -1810,17 +1938,38 @@ def evaluate_occupancy(
     for row in scan.rows:
         if row.uid is None:
             # THIS PID'S SCOPE IS UNKNOWN — we cannot say whether it is in
-            # scope, so the scan cannot rule it out.  Fail closed.
-            unknown_reasons.append(f"pid={row.pid};uid={row.uid_error or 'uid-unknown'}")
+            # scope, so the scan cannot rule it out.  THE FRONT-DOOR RULING:
+            # classify it by its cgroup first — the tree owner's user
+            # systemd manager (and its PAM helper) is OUT OF SCOPE (it can
+            # never hold a checkout), like an other-uid process.  Anything
+            # else — including a pid whose cgroup is itself unreadable —
+            # stays UNKNOWN => REFUSE, named with pid + comm + cgroup.
+            if _pid_is_out_of_scope_by_cgroup(row.cgroup, owner_uid):
+                vanished += row.vanished
+                continue
+            unknown_reasons.append(
+                _ruling_unknown_reason(row, uid_error=row.uid_error or "uid-unknown")
+            )
             vanished += row.vanished
             continue
         if row.uid != owner_uid:
             # OTHER-UID PROCESSES ARE OUT OF SCOPE BY CONSTRUCTION.
             continue
+        if row.leg_errors and _pid_is_out_of_scope_by_cgroup(row.cgroup, owner_uid):
+            # THE FRONT-DOOR RULING: this SAME-UID process is unreadable (leg
+            # errors — it would be UNKNOWN), and EVERY hierarchy line of its
+            # cgroup sits under the owner's user-manager init.scope.  It is
+            # OUT OF SCOPE entirely: neither the named legs nor any readable
+            # source on it can hold a checkout.
+            vanished += row.vanished
+            continue
         in_scope.append(row.pid)
         vanished += row.vanished
         if row.leg_errors:
             unknown_reasons.extend(row.leg_errors)
+            # The ruling's refusal names WHERE the unclassifiable process
+            # sits (pid + comm + cgroup) — the legs alone do not.
+            unknown_reasons.append(_ruling_unknown_reason(row, uid_error=None))
 
         # THE FIVE LEGS, in a fixed order, so the receipt always names the
         # leg that saw the hold.
@@ -1833,8 +1982,25 @@ def evaluate_occupancy(
         )
         trigger: str | None = None
         for leg, sources in legs:
-            if any(path_is_within(source, tree) for source in sources):
-                trigger = leg
+            for source in sources:
+                if not isinstance(source, str) or not source.strip():
+                    # ABSENT is not a leg failure: it stays skipped.
+                    continue
+                if normalise_path(source) is None:
+                    # F1 (BLOCKING fail-open): a hold source that cannot be
+                    # parsed is NEVER a clearance.  ``path_is_within`` reads
+                    # an unparseable source as "not within" — so without
+                    # this branch a whitespace-bearing held path (57 tracked
+                    # paths in THIS repo) silently fell through to not-held
+                    # and the tree could be removed behind a live holder.
+                    # It is an UNKNOWN leg — SPACE-FREE for the receipt.
+                    unknown_reasons.append(
+                        f"pid={row.pid};leg={leg}:unparseable-path")
+                    continue
+                if path_is_within(source, tree):
+                    trigger = leg
+                    break
+            if trigger is not None:
                 break
         if trigger is None and OCCUPANCY_ANCESTOR_CWD_HOLDS and row.cwd:
             # THE ANCESTOR-CWD CLAUSE — the tree lies inside this process's
@@ -1846,11 +2012,14 @@ def evaluate_occupancy(
             hold_legs.append((row.pid, trigger))
 
     if unknown_reasons:
+        # One named leg is enough to refuse — dedupe keeps the receipt tidy
+        # (the collector and the per-leg check can name the SAME source).
+        named = tuple(dict.fromkeys(unknown_reasons))
         return OccupancyDecision(
             verdict=OCCUPANCY_UNKNOWN,
-            reason=";".join(unknown_reasons),
+            reason=";".join(named),
             held_pids=tuple(sorted(set(held_pids))),
-            unknown_reasons=tuple(unknown_reasons),
+            unknown_reasons=named,
             in_scope_pids=tuple(sorted(in_scope)),
             vanished=vanished,
         )
@@ -2381,6 +2550,10 @@ def _read_fd_paths(pid_dir: str, pid: int) -> tuple[tuple[str, ...], list[str], 
     The fd leg is what catches a process holding a file INSIDE the tree
     without its cwd being there (a daemon with the tree's config open, a
     build with the tree's output open).
+
+    A resolved target that CANNOT BE NORMALISED (F1: interior whitespace in
+    a legal POSIX filename) is a leg ERROR — ``unparseable-path`` — never a
+    silent drop: a source the scan cannot parse is not a clear.
     """
     fd_dir = os.path.join(pid_dir, "fd")
     try:
@@ -2401,6 +2574,12 @@ def _read_fd_paths(pid_dir: str, pid: int) -> tuple[tuple[str, ...], list[str], 
             vanished += 1
             continue
         resolved = _resolve_hold_path(target)
+        if resolved and normalise_path(resolved) is None:
+            # F1: a NON-EMPTY source that fails to normalise is an UNKNOWN
+            # leg, never a clearance (recorded here so no consumer of the
+            # row can see it as a clean miss).
+            errors.append(f"pid={pid};leg=fd/{name}:unparseable-path")
+            continue
         if resolved:
             paths.append(resolved)
     return tuple(paths), errors, vanished
@@ -2421,17 +2600,32 @@ def _read_maps_paths(pid_dir: str, pid: int) -> tuple[tuple[str, ...], list[str]
     except OSError as exc:
         return (), [f"pid={pid};leg=maps:{type(exc).__name__}"], 0
     paths: list[str] = []
+    errors: list[str] = []
     for line in raw.splitlines():
         parts = line.split(None, 5)
         if len(parts) < 6:
             continue
         pathname = parts[5].strip()
         if not pathname or pathname.startswith("["):
-            continue  # [heap], [stack], [vdso] — pseudo paths, not files
+            continue  # [heap], [stack], [vdso], [anon:...] — pseudo paths, not files
         resolved = _resolve_hold_path(pathname)
-        if resolved:
-            paths.append(resolved)
-    return tuple(paths), [], 0
+        if resolved is None:
+            # `_resolve_hold_path` drops NON-ABSOLUTE pathnames — and that is
+            # correct here: the kernel prints an ABSOLUTE path for every real
+            # file, so anything else in the pathname field is an in-kernel
+            # pseudo-name (`anon_inode:[io_uring]`, measured on this host's
+            # daemons) — the same class as `[heap]`, never a checkout hold.
+            # A non-absolute string can never lie inside an ABSOLUTE tree, so
+            # dropping it loses no hold evidence (it is NOT the F1 case).
+            continue
+        if normalise_path(resolved) is None:
+            # F1: an ABSOLUTE pathname the scan cannot normalise (interior
+            # whitespace in a legal filename) IS a hold source it cannot
+            # match — UNKNOWN, never a clearance.
+            errors.append(f"pid={pid};leg=maps:unparseable-path")
+            continue
+        paths.append(resolved)
+    return tuple(paths), errors, 0
 
 
 def _read_cmdline_paths(pid_dir: str, pid: int) -> tuple[tuple[str, ...], list[str], int]:
@@ -2453,14 +2647,107 @@ def _read_cmdline_paths(pid_dir: str, pid: int) -> tuple[tuple[str, ...], list[s
     except OSError as exc:
         return (), [f"pid={pid};leg=cmdline:{type(exc).__name__}"], 0
     paths: list[str] = []
+    errors: list[str] = []
     for part in raw.split(b"\x00"):
         token = part.decode("utf-8", "replace").strip()
         if not token or not token.startswith("/"):
+            # A RELATIVE token is a command name, not a path — a documented
+            # SKIP (runbook §S4b item 3), never a leg failure: turning every
+            # "python3" into an UNKNOWN would refuse every tree on every host.
             continue
         resolved = _resolve_hold_path(token)
+        if resolved and normalise_path(resolved) is None:
+            # F1: an ABSOLUTE token that fails to normalise is a source the
+            # scan cannot parse — UNKNOWN, never a clearance.
+            errors.append(f"pid={pid};leg=cmdline:unparseable-path")
+            continue
         if resolved:
             paths.append(resolved)
-    return tuple(paths), [], 0
+    return tuple(paths), errors, 0
+
+
+def _read_pid_comm(pid_dir: str) -> tuple[str | None, str | None]:
+    """The process's ``comm`` (``/proc/<pid>/comm``) — RULING EVIDENCE ONLY.
+
+    ``comm`` is NEVER a predicate (any process may call itself ``systemd``);
+    it is carried so an UNKNOWN refusal can NAME the process.  A read
+    failure degrades the NAME, never the verdict: the classification uses
+    the cgroup, and a pid whose cgroup cannot prove out-of-scope refuses
+    either way.
+    """
+    try:
+        with open(os.path.join(pid_dir, "comm"), "r", encoding="utf-8",
+                  errors="replace") as handle:
+            raw = handle.read()
+    except FileNotFoundError:
+        return None, "comm-absent"
+    except OSError as exc:
+        return None, f"comm-unreadable:{type(exc).__name__}"
+    text = raw.strip()
+    if not text:
+        return None, "comm-empty"
+    return text, None
+
+
+def _read_pid_cgroup(pid_dir: str) -> tuple[tuple[str, ...], str | None]:
+    """The PATH FIELD of every hierarchy line in ``/proc/<pid>/cgroup``.
+
+    WHY parse BOTH layouts: cgroup-v2 writes ONE ``0::<path>`` line; cgroup-v1
+    writes several ``N:controllers:<path>`` lines.  Each line is split on ':'
+    with ``maxsplit=2`` and the THIRD field is the path.  An empty or
+    unparseable line is a FAILURE, not a skip (the leader's fail-closed
+    addition): a cgroup the scan cannot fully parse cannot prove the pid
+    out-of-scope.
+
+    The cgroup file is readable for NON-DUMPABLE pids (verified on this host
+    for pids 2327019/2327020 — the user systemd manager and ``(sd-pam)``),
+    even though their cwd/exe/fd links are not — that asymmetry is what the
+    front-door ruling rests on.
+    """
+    try:
+        with open(os.path.join(pid_dir, "cgroup"), "r", encoding="utf-8",
+                  errors="replace") as handle:
+            raw = handle.read()
+    except FileNotFoundError:
+        return (), "cgroup-absent"
+    except OSError as exc:
+        return (), f"cgroup-unreadable:{type(exc).__name__}"
+    lines: list[str] = []
+    for line in raw.splitlines():
+        parts = line.split(":", 2)
+        if len(parts) != 3 or not parts[2].strip():
+            return (), "cgroup-line-unparseable"
+        lines.append(parts[2].strip())
+    if not lines:
+        return (), "cgroup-no-lines"
+    return tuple(lines), None
+
+
+def _with_ruling_evidence(pid_dir: str, row: OccupancyPidRow) -> OccupancyPidRow:
+    """Attach the ruling's evidence (comm + cgroup) to ONE row.
+
+    Read ONLY for rows that would otherwise be UNKNOWN (an undeterminable
+    uid, or leg read errors) — a fully readable same-uid pid is scanned by
+    its legs and still HOLDS the tree, so it never pays for this read.
+    """
+    comm, comm_error = _read_pid_comm(pid_dir)
+    cgroup, cgroup_error = _read_pid_cgroup(pid_dir)
+    return OccupancyPidRow(
+        pid=row.pid,
+        uid=row.uid,
+        uid_error=row.uid_error,
+        cwd=row.cwd,
+        exe=row.exe,
+        fd_paths=row.fd_paths,
+        maps_paths=row.maps_paths,
+        cmdline_paths=row.cmdline_paths,
+        leg_errors=row.leg_errors,
+        vanished=row.vanished,
+        comm=comm,
+        comm_error=comm_error,
+        cgroup=cgroup,
+        cgroup_error=cgroup_error,
+    )
 
 
 def _scan_pid_legs(pid_dir: str, row: OccupancyPidRow) -> OccupancyPidRow:
@@ -2477,6 +2764,10 @@ def _scan_pid_legs(pid_dir: str, row: OccupancyPidRow) -> OccupancyPidRow:
         vanished += 1
     else:
         cwd = _resolve_hold_path(target)
+        if cwd is not None and normalise_path(cwd) is None:
+            # F1: a NON-EMPTY cwd that fails to normalise (interior
+            # whitespace) is not a clear — an UNKNOWN leg.
+            errors.append(f"pid={row.pid};leg=cwd:unparseable-path")
 
     target, error, gone = _read_link(os.path.join(pid_dir, "exe"))
     if error:
@@ -2485,6 +2776,8 @@ def _scan_pid_legs(pid_dir: str, row: OccupancyPidRow) -> OccupancyPidRow:
         vanished += 1
     else:
         exe = _resolve_hold_path(target)
+        if exe is not None and normalise_path(exe) is None:
+            errors.append(f"pid={row.pid};leg=exe:unparseable-path")
 
     fd_paths, fd_errors, fd_gone = _read_fd_paths(pid_dir, row.pid)
     errors.extend(fd_errors)
@@ -2562,13 +2855,20 @@ def collect_occupancy_scan(
         if uid is None:
             # The pid's SCOPE is unknown: its legs are not read (the verdict
             # is already UNKNOWN), but the pid IS recorded — the refusal
-            # names it.
-            rows.append(row)
+            # names it.  THE FRONT-DOOR RULING's evidence (comm + cgroup) is
+            # read here so the DECISION can classify it by cgroup.
+            rows.append(_with_ruling_evidence(pid_dir, row))
             continue
         if wanted is not None and uid not in wanted:
             rows.append(row)
             continue
-        rows.append(_scan_pid_legs(pid_dir, row))
+        row = _scan_pid_legs(pid_dir, row)
+        if row.leg_errors:
+            # An UNREADABLE same-uid process: the ruling's evidence decides
+            # OUT OF SCOPE (the owner's user-manager unit) vs UNKNOWN =>
+            # REFUSE, so it is read exactly for this class.
+            row = _with_ruling_evidence(pid_dir, row)
+        rows.append(row)
 
     return OccupancyScan(
         rows=tuple(rows),
