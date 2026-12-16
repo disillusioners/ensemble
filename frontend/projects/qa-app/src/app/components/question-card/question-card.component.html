@@ -34,12 +34,17 @@
         [id]="textId()"
         class="text-input"
         rows="4"
+        [attr.maxlength]="maxChars"
         [value]="textDraft()"
         [disabled]="disabled()"
         placeholder="Type your answer"
+        data-testid="text-input"
         (input)="onTextInput($event)"
         (blur)="flush()"
       ></textarea>
+      <p class="counter" [class.counter-over]="textOverLimit()" data-testid="text-counter">
+        {{ textLength() }} / {{ maxChars }}
+      </p>
     } @else if (!hasOptions()) {
       <p class="hint">This question has no listed options — write your own answer.</p>
     } @else {
@@ -86,6 +91,7 @@
             [id]="customId()"
             class="text-input"
             rows="3"
+            [attr.maxlength]="maxChars"
             [value]="customText()"
             [disabled]="disabled()"
             placeholder="Write your own answer"
@@ -93,6 +99,9 @@
             (input)="onCustomInput($event)"
             (blur)="flush()"
           ></textarea>
+          <p class="counter" [class.counter-over]="customOverLimit()" data-testid="custom-counter">
+            {{ customRawLength() }} / {{ maxChars }}
+          </p>
           @if (customLength() === 0) {
             <p class="hint hint-warn">A custom answer must not be blank.</p>
           }
@@ -104,6 +113,8 @@
   <footer class="card-foot">
     @if (saving()) {
       <span class="save-chip is-saving" role="status" data-testid="save-chip">Saving…</span>
+    } @else if (hasError()) {
+      <span class="save-chip is-error" role="status" data-testid="save-chip">Not saved — retry</span>
     } @else if (question().saved_at !== null) {
       <span class="save-chip is-saved" role="status" data-testid="save-chip">Saved</span>
     }

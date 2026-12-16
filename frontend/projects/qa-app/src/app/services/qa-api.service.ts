@@ -1,11 +1,12 @@
 import { Injectable, inject } from '@angular/core';
 
-import type {
-  AnswerAck,
-  AnswerValue,
-  CommitAck,
-  NotifyAck,
-  QaState,
+import {
+  normalizeQaState,
+  type AnswerAck,
+  type AnswerValue,
+  type CommitAck,
+  type NotifyAck,
+  type QaState,
 } from '../models/qa.models';
 import { QA_BOOTSTRAP } from '../qa-bootstrap';
 
@@ -34,6 +35,8 @@ export class QaApiError extends Error {
 
 const TOKEN_HEADER = 'X-View-Write-Token';
 const API_PREFIX = '/views/public/interactive';
+/** Abort deadline (S2): a hung request must never leave the UI disabled forever. */
+const REQUEST_TIMEOUT_MS = 15_000;
 
 function parseRetryAfter(value: string | null): number | null {
   if (value === null || value.trim() === '') {
@@ -70,9 +73,16 @@ export class QaApiService {
     return this.bootstrap !== null;
   }
 
-  /** Anonymous detail document URL (iframe target inside the detail dialog). */
+  /**
+   * Anonymous detail document URL (iframe target inside the detail dialog).
+   *
+   * ``?embed=overlay`` is REQUIRED (N1, leader ruling Option A): without it the
+   * daemon serves the TOP-LEVEL document whose CSP carries
+   * ``frame-ancestors 'none'`` — unframable. The overlay variant serves the embed
+   * CSP (``_QA_DETAIL_EMBED_CSP_TEMPLATE``, live_view_qa_render.py:1298).
+   */
   detailUrl(ordinal: number): string {
-    return `${this.basePath}/detail/${encodeURIComponent(String(ordinal))}`;
+    return `${this.basePath}/detail/${encodeURIComponent(String(ordinal))}?embed=overlay`;
   }
 
   /** Anonymous embed document URL (consumed by the detail document itself). */
@@ -81,7 +91,10 @@ export class QaApiService {
   }
 
   state(): Promise<QaState> {
-    return this.request<QaState>('GET', '/state', undefined, true);
+    // N4: the daemon's router defaults missing JSON keys to None — normalize the
+    // payload so ``options`` is always an array and ``recommended_option`` always
+    // string|null before it reaches the components.
+    return this.request<QaState>('GET', '/state', undefined, true).then(normalizeQaState);
   }
 
   answer(questionId: string, value: AnswerValue): Promise<AnswerAck> {
@@ -112,6 +125,8 @@ export class QaApiService {
     if (auth) {
       headers[TOKEN_HEADER] = this.bootstrap.token;
     }
+    const controller = new AbortController();
+    const deadline = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     let response: Response;
     try {
       response = await fetch(this.basePath + path, {
@@ -120,9 +135,13 @@ export class QaApiService {
         body: body === undefined ? undefined : JSON.stringify(body),
         credentials: 'omit',
         cache: 'no-store',
+        signal: controller.signal,
       });
-    } catch {
+    } catch (error) {
+      // S2: a deadline abort and a connection failure are the same UI state.
       throw new QaApiError('network', 0);
+    } finally {
+      clearTimeout(deadline);
     }
     if (!response.ok) {
       throw this.mapStatus(response);

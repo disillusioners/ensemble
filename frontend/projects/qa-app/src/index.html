@@ -30,8 +30,12 @@
     to it, so no nonce is needed here and the token never becomes a JS global.
   -->
   <script type="application/json" id="ens-qa-bootstrap">{"view_id": __VIEW_ID__, "token": __TOKEN__}</script>
-  <!-- ngCspNonce: the serve path substitutes __CSP_NONCE__ per request in the served
-       copy (routers/live_views.py:374-376). The literal MUST survive the build. -->
+  <!--
+    ngCspNonce: the serve path substitutes the CSP-nonce placeholder above per
+    request in the served copy (the literal appears in exactly three attribute
+    positions after the build: this root element, the bootstrap data block, and
+    the injected entry script).
+  -->
   <qa-root ngCspNonce="__CSP_NONCE__"></qa-root>
 </body>
 </html>

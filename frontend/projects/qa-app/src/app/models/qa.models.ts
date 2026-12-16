@@ -101,3 +101,77 @@ export function isCustomAnswer(value: AnswerValue | null): value is CustomAnswer
     (value as CustomAnswer).mode === 'custom'
   );
 }
+
+/**
+ * Per-answer TEXT cap, mirrored from the daemon
+ * (``QA_MAX_ANSWER_TEXT_CHARS``, daemon/services/live_view_interactive_service.py:61).
+ * Inputs carry ``maxlength`` at this bound so a draft can never become a 400 loop.
+ */
+export const QA_MAX_ANSWER_TEXT_CHARS = 4000;
+
+/** Conservative view-id shape (O3): anything else cannot be a daemon-minted id. */
+export const QA_VIEW_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+
+function asString(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value : fallback;
+}
+
+function asOptionalString(value: unknown): string | null {
+  return typeof value === 'string' && value !== '' ? value : null;
+}
+
+function asNumber(value: unknown, fallback = 0): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+/**
+ * N4 — normalize ONE question from the wire.
+ *
+ * The daemon's router builds its state dict with ``dict.get()`` defaults, so a
+ * missing key arrives as ``null`` (e.g. ``options``). Components must never see a
+ * null options list: it would throw on ``.length``.
+ */
+export function normalizeQuestion(raw: unknown, index: number): QaQuestion {
+  const record = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
+  const rawType = record['answer_type'];
+  const answerType: AnswerType = rawType === 'single' || rawType === 'multi' || rawType === 'text' ? rawType : 'text';
+  const rawOptions = record['options'];
+  const options = Array.isArray(rawOptions) ? rawOptions.filter((item): item is string => typeof item === 'string') : [];
+  const answer = record['answer'];
+  return {
+    id: asString(record['id'], `q-`),
+    ordinal: asNumber(record['ordinal'], index + 1),
+    text: asString(record['text']),
+    answer_type: answerType,
+    required: record['required'] === true,
+    recommended_option: asOptionalString(record['recommended_option']),
+    options,
+    answer: answer === undefined || answer === null ? null : (answer as AnswerValue),
+    saved_at: asOptionalString(record['saved_at']),
+  };
+}
+
+/** N4 — normalize the whole ``/state`` payload before it reaches any component. */
+export function normalizeQaState(raw: QaState | null | undefined): QaState {
+  const record = (typeof raw === 'object' && raw !== null ? raw : {}) as unknown as Record<string, unknown>;
+  const rawQuestions = record['questions'];
+  const questions = Array.isArray(rawQuestions) ? rawQuestions.map((item, index) => normalizeQuestion(item, index)) : [];
+  const rawCommit = (typeof record['commit'] === 'object' && record['commit'] !== null ? record['commit'] : {}) as Record<string, unknown>;
+  return {
+    view_id: asString(record['view_id']),
+    title: asString(record['title'], 'Q&A'),
+    creator_agent_id: asOptionalString(record['creator_agent_id']),
+    questions,
+    commit: {
+      state: asString(rawCommit['state'], 'none'),
+      committed_at: asOptionalString(rawCommit['committed_at']),
+      answer_set_hash: asOptionalString(rawCommit['answer_set_hash']),
+    },
+    required_total: asNumber(record['required_total']),
+    required_answered: asNumber(record['required_answered']),
+    can_commit: record['can_commit'] === true,
+    answer_set_hash: asOptionalString(record['answer_set_hash']),
+    last_notified_hash: asOptionalString(record['last_notified_hash']),
+    last_notified_at: asOptionalString(record['last_notified_at']),
+  };
+}

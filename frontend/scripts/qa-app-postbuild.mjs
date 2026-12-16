@@ -40,6 +40,10 @@ const SHELL_MARKER = '<meta name="ensemble-view" content="spa-shell">';
 // the daemon substitutes byte-for-byte and it must survive verbatim.
 const NONCE_ATTR_RE = /ngcspnonce\s*=\s*"__CSP_NONCE__"/i;
 const BOOTSTRAP_BLOCK_RE = /<script[^>]*\bid="ens-qa-bootstrap"[^>]*>/i;
+// S7: the literal must appear in exactly three attribute positions — the root
+// element (ngCspNonce), the bootstrap data block (builder-copied nonce) and the
+// injected entry script. Anything else (e.g. prose in a comment) breaks the pin.
+const EXPECTED_NONCE_OCCURRENCES = 3;
 
 const failures = [];
 const notes = [];
@@ -159,10 +163,23 @@ function main() {
   // no <base> — C4: base-uri 'none' would block it
   check(!lower.includes('<base'), 'built shell contains a <base> element (C4: base-uri \'none\' would block it — use deployUrl only)');
 
-  // nonce placeholder literal (attribute name case-insensitively; value verbatim)
+  // nonce placeholder — S7: pinned to the three attribute positions, and the root
+  // element INSIDE <body> must carry it (Angular reads the nonce only from the root
+  // element it bootstraps, which must live under <body>).
+  const bodyStart = lower.indexOf('<body');
+  const bodyEnd = lower.lastIndexOf('</body>');
+  check(bodyStart !== -1 && bodyEnd > bodyStart, 'built shell has no <body> … </body> span');
+  const bodyHtml = bodyStart !== -1 && bodyEnd > bodyStart ? html.slice(bodyStart, bodyEnd) : '';
+  const rootTagMatch = /<qa-root\b([^>]*)>/i.exec(bodyHtml);
+  check(rootTagMatch !== null, 'root element <qa-root> is missing from <body>');
   check(
-    NONCE_ATTR_RE.test(html),
-    'nonce placeholder literal is missing: expected a root-element ngCspNonce="__CSP_NONCE__" attribute (case-insensitive name)',
+    rootTagMatch !== null && /ngcspnonce\s*=\s*"__CSP_NONCE__"/i.test(rootTagMatch[1]),
+    '<qa-root> inside <body> does not carry ngCspNonce="__CSP_NONCE__" (the placeholder the serve path substitutes)',
+  );
+  const nonceOccurrences = html.split('__CSP_NONCE__').length - 1;
+  check(
+    nonceOccurrences === EXPECTED_NONCE_OCCURRENCES,
+    `expected exactly ${EXPECTED_NONCE_OCCURRENCES} __CSP_NONCE__ occurrences (root attribute, bootstrap data block, entry script), found ${nonceOccurrences} — a stray occurrence in prose/comments defeats the pin`,
   );
   if (!html.includes('ngCspNonce="__CSP_NONCE__"') && NONCE_ATTR_RE.test(html)) {
     notes.push('build rewriter lowercased the root attribute name to ngcspnonce= (HTML attribute matching is case-insensitive; the daemon substitutes the __CSP_NONCE__ literal byte-for-byte)');
@@ -181,14 +198,19 @@ function main() {
   // inline styles would be blocked by the nonce-only style-src
   check(!lower.includes('<style'), 'built shell contains a <style> element — set optimization.styles.inlineCritical:false (nonce-only style-src would block it)');
 
-  // self-hosted fonts: no external http(s) reference at all
-  check(!/(?:src|href)="https?:\/\//i.test(html), 'built shell references an EXTERNAL http(s) asset (fonts must be self-hosted / system stack)');
+  // external references: src/href, srcset, protocol-relative //host, CSS url(...)
+  check(
+    !/(?:src|href)\s*=\s*"https?:\/\//i.test(html) && !/\bsrcset\s*=/i.test(html) && !/(?:src|href)\s*=\s*"\/\//i.test(html),
+    'built shell references an EXTERNAL asset (http(s)://, srcset= or protocol-relative //host) — fonts/assets must be self-hosted / system stack',
+  );
 
   // static inline style attributes would be blocked by the nonce-only style-src
   check(!/\sstyle\s*=/i.test(html), 'built shell contains a static style="..." attribute (blocked by nonce-only style-src; bind classes instead)');
 
   // every script src / stylesheet href is absolute under the deploy prefix
-  const remainingScriptSrcs = [...html.matchAll(/<script\b([^>]*)>/gi)]
+  const remainingScriptTags = [...html.matchAll(/<script\b([^>]*)>/gi)];
+  const remainingScriptAttrs = remainingScriptTags.map((m) => m[1]);
+  const remainingScriptSrcs = remainingScriptTags
     .map((m) => readAttr(m[1], 'src'))
     .filter((src) => src !== null);
   const remainingCssHrefs = [...html.matchAll(/<link\b([^>]*)>/gi)]
@@ -208,6 +230,11 @@ function main() {
     remainingCssHrefs.length === 1 && remainingCssHrefs[0] === `${DEPLOY_PREFIX}${STABLE_CSS}`,
     `entry stylesheet is not the stable name: found [${remainingCssHrefs.join(', ')}], expected "${DEPLOY_PREFIX}${STABLE_CSS}"`,
   );
+  const entryScriptAttrs = remainingScriptAttrs.find((attrs) => readAttr(attrs, 'src') !== null) ?? '';
+  check(
+    /\bnonce\s*=\s*"__CSP_NONCE__"/i.test(entryScriptAttrs),
+    'the entry <script> does not carry nonce="__CSP_NONCE__" (the builder copies ngCspNonce onto it; the serve path substitutes it per request)',
+  );
   for (const href of [...modulePreloads, ...remainingScriptSrcs, ...remainingCssHrefs]) {
     check(
       href.startsWith(DEPLOY_PREFIX),
@@ -219,9 +246,29 @@ function main() {
   check(existsSync(join(OUT_DIR, STABLE_JS)), `${STABLE_JS} was not produced in ${OUT_DIR}`);
   check(existsSync(join(OUT_DIR, STABLE_CSS)), `${STABLE_CSS} was not produced in ${OUT_DIR}`);
 
-  // D4b=V: mermaid lives in the detail document only — the shell bundle must not carry it
-  const entryJsText = readFileSync(join(OUT_DIR, STABLE_JS), 'utf8');
-  check(!/mermaid/i.test(entryJsText), 'entry bundle contains mermaid — D4b=V keeps mermaid out of the SPA shell');
+  // S8 — scan EVERY emitted script/stylesheet (entry, hashed originals, any chunk):
+  // no mermaid (D4b=V), no source maps, and no external URLs beyond the narrow
+  // allow-list below (XML namespace URIs are identifiers, not fetches; angular.dev is
+  // an error-documentation link constant baked into @angular/core).
+  const EXTERNAL_URL_ALLOWLIST = /^(?:https?:\/\/www\.w3\.org\/|https:\/\/angular\.dev\/)/i;
+  const emittedAssets = readdirSync(OUT_DIR).filter((name) => /\.(?:js|css)$/i.test(name)).sort();
+  check(emittedAssets.length > 0, 'no emitted .js/.css assets found to scan');
+  for (const name of emittedAssets) {
+    const text = readFileSync(join(OUT_DIR, name), 'utf8');
+    check(!/mermaid/i.test(text), `${name} mentions mermaid — D4b=V keeps mermaid out of the SPA shell (detail iframe only)`);
+    check(!/sourceMappingURL/i.test(text), `${name} carries a sourceMappingURL — production bundles must not ship source maps`);
+    const urls = [...text.matchAll(/https?:\/\/[^\s@"'`)\\]+/gi)].map((match) => match[0]);
+    const external = urls.filter((url) => !EXTERNAL_URL_ALLOWLIST.test(url));
+    if (external.length > 0) {
+      check(false, `${name} references external URL(s): ${[...new Set(external)].slice(0, 3).join(', ')}`);
+    }
+  }
+  // CSS url(...) targets must stay local too (a font/image behind an absolute URL).
+  for (const name of emittedAssets.filter((item) => item.endsWith('.css'))) {
+    const cssText = readFileSync(join(OUT_DIR, name), 'utf8');
+    const cssUrls = [...cssText.matchAll(/url\(\s*['"]?(https?:\/\/|\/\/)[^)]*/gi)].map((match) => match[0]);
+    check(cssUrls.length === 0, `${name} has a remote url(...) target: ${cssUrls.slice(0, 2).join(', ')}`);
+  }
 
   if (failures.length > 0) {
     fatal(`shell gate failed:\n  - ${failures.join('\n  - ')}`);

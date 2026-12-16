@@ -43,13 +43,18 @@ export class AppComponent implements OnInit {
     if (retry > 0) {
       return `Rate limited — retry in ${retry}s`;
     }
+    // S1: a failed card outranks the transient "saved" indicator, so the footer can
+    // never claim everything is saved while an answer is still unpersisted.
+    const errored = this.state.erroredCount();
+    if (errored > 0) {
+      const noun = errored === 1 ? 'answer' : 'answers';
+      return `${errored} ${noun} not saved — retry the highlighted question${errored === 1 ? '' : 's'}`;
+    }
     switch (this.state.saveState()) {
       case 'saving':
         return 'Saving…';
       case 'saved':
         return 'All changes saved';
-      case 'error':
-        return 'Not saved — please try again';
       default: {
         const remaining = this.state.remainingRequired();
         if (remaining > 0) {
@@ -93,6 +98,11 @@ export class AppComponent implements OnInit {
       restoreFocus: true,
       ariaLabel: `Detail for question ${question.ordinal}`,
     });
+  }
+
+  /** S3 — retry a non-fatal load failure (never renders "no questions" for it). */
+  protected retryLoad(): void {
+    void this.state.load();
   }
 
   protected reload(): void {

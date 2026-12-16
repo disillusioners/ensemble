@@ -216,3 +216,20 @@
 .save-chip.is-saving {
   color: var(--accent);
 }
+
+.counter {
+  margin: 4px 0 0;
+  font-size: 11px;
+  text-align: right;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.counter-over {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.save-chip.is-error {
+  color: var(--danger);
+}

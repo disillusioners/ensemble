@@ -8,7 +8,8 @@ import {
 } from '../models/qa.models';
 import { QaApiError, QaApiService } from './qa-api.service';
 
-export type SaveState = 'idle' | 'saving' | 'saved' | 'error';
+/** Transient bar indicator. Per-question failures do NOT live here (see erroredIds). */
+export type SaveState = 'idle' | 'saving' | 'saved';
 
 /** Blocking, whole-page states (the shell renders an error panel instead of the form). */
 export type FatalKind = 'missing-bootstrap' | 'unauthorized' | 'interstitial' | 'not-found';
@@ -44,13 +45,13 @@ function messageFor(error: unknown, action: 'load' | 'answer' | 'commit' | 'noti
       case 'unavailable':
         return action === 'notify'
           ? 'Your commit was saved, but the creator could not be notified. Retry the notify.'
-          : 'The service is temporarily unavailable — your answers are still saved locally. Try again.';
+          : 'The service is temporarily unavailable — your unsaved edits remain on this page; do not close it and try again.';
       case 'bad_request':
         return 'That answer was rejected — please review it and try again.';
       case 'not_found':
         return 'This question no longer exists on the view.';
       case 'network':
-        return 'Network unreachable — check your connection and try again.';
+        return 'Network unreachable — your unsaved edits remain on this page; do not close it while you reconnect.';
       default:
         return 'Something went wrong. Please try again.';
     }
@@ -74,7 +75,16 @@ export class QaStateService {
   readonly fatal = signal<FatalKind | null>(this.api.hasSession ? null : 'missing-bootstrap');
   readonly saveState = signal<SaveState>('idle');
   readonly savingIds = signal<ReadonlySet<string>>(new Set<string>());
+  /**
+   * S1 — per-question save failures. A set (not one global flag) so a later save
+   * can never clear an earlier card's failure; each id is cleared ONLY when that
+   * card saves successfully.
+   */
+  readonly erroredIds = signal<ReadonlySet<string>>(new Set<string>());
+  /** Message for the most recent failure (durable state lives in erroredIds / loadError). */
   readonly inlineError = signal<string | null>(null);
+  /** S3 — a non-fatal ``/state`` load failure (distinct from "no questions"). */
+  readonly loadError = signal<string | null>(null);
   readonly notice = signal<QaNotice | null>(null);
   readonly retryAfterSeconds = signal(0);
   readonly busy = signal(false);
@@ -84,10 +94,17 @@ export class QaStateService {
   readonly title = computed<string>(() => this.state()?.title ?? 'Q&A');
   readonly requiredAnswered = computed<number>(() => this.state()?.required_answered ?? 0);
   readonly requiredTotal = computed<number>(() => this.state()?.required_total ?? 0);
-  readonly commitState = computed<string>(() => this.state()?.commit.state ?? 'open');
+  readonly commitState = computed<string>(() => this.state()?.commit.state ?? 'none');
   readonly committedAt = computed<string | null>(() => this.state()?.commit.committed_at ?? null);
   readonly lastNotifiedAt = computed<string | null>(() => this.state()?.last_notified_at ?? null);
-  readonly isCommitted = computed<boolean>(() => this.commitState() !== 'open');
+  // N2: the daemon emits 'none' / 'committed' (never 'open'); anything that is not
+  // exactly 'committed' is uncommitted.
+  readonly isCommitted = computed<boolean>(() => this.commitState() === 'committed');
+
+  readonly erroredCount = computed<number>(() => this.erroredIds().size);
+  readonly hasErroredAnswers = computed<boolean>(() => this.erroredIds().size > 0);
+  /** S3: never-loaded (no snapshot yet) vs. a loaded-but-empty view. */
+  readonly notLoaded = computed<boolean>(() => this.state() === null);
 
   readonly remainingRequired = computed<number>(() =>
     Math.max(0, this.requiredTotal() - this.requiredAnswered()),
@@ -129,12 +146,30 @@ export class QaStateService {
       return;
     }
     this.loading.set(true);
+    this.loadError.set(null);
     try {
       const snapshot = await this.api.state();
       this.state.set(snapshot);
       this.fatal.set(null);
+      this.loadError.set(null);
     } catch (error) {
-      this.setStateFromError(error, 'load');
+      this.handleRateLimit(error);
+      if (error instanceof QaApiError) {
+        if (error.kind === 'unauthorized') {
+          this.fatal.set('unauthorized');
+          return;
+        }
+        if (error.kind === 'interstitial') {
+          this.fatal.set('interstitial');
+          return;
+        }
+        if (error.kind === 'not_found') {
+          this.fatal.set('not-found');
+          return;
+        }
+      }
+      // Non-fatal: the view is NOT loaded (never "no questions"), and Retry is offered.
+      this.loadError.set(messageFor(error, 'load'));
     } finally {
       this.loading.set(false);
     }
@@ -163,6 +198,7 @@ export class QaStateService {
     }
     if (answerValuesEqual(question.answer, value)) {
       this.markSaved();
+      this.markErrored(questionId, false);
       return;
     }
     this.inlineError.set(null);
@@ -184,9 +220,11 @@ export class QaStateService {
             },
       );
       this.markSaved();
+      // S1: only THIS card's error clears on THIS card's success.
+      this.markErrored(questionId, false);
       void this.refresh();
     } catch (error) {
-      this.saveState.set('error');
+      this.markErrored(questionId, true);
       this.inlineError.set(messageFor(error, 'answer'));
       this.handleRateLimit(error);
       if (error instanceof QaApiError && (error.kind === 'unauthorized' || error.kind === 'interstitial')) {
@@ -280,6 +318,23 @@ export class QaStateService {
     return this.savingIds().has(questionId);
   }
 
+  /** S1 — drives the per-card "Not saved" chip. */
+  hasError(questionId: string): boolean {
+    return this.erroredIds().has(questionId);
+  }
+
+  private markErrored(questionId: string, errored: boolean): void {
+    this.erroredIds.update((current) => {
+      const next = new Set(current);
+      if (errored) {
+        next.add(questionId);
+      } else {
+        next.delete(questionId);
+      }
+      return next;
+    });
+  }
+
   dismissNotice(): void {
     this.notice.set(null);
   }
@@ -353,6 +408,10 @@ export class QaStateService {
         if (this.rateLimitTimer !== null) {
           clearInterval(this.rateLimitTimer);
           this.rateLimitTimer = null;
+        }
+        // S3: nothing loaded yet ⇒ the countdown expiring IS the retry signal.
+        if (this.state() === null && this.fatal() === null && !this.loading()) {
+          void this.load();
         }
         return;
       }

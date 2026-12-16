@@ -48,6 +48,16 @@
     </section>
   } @else if (state.loading()) {
     <div class="loading" role="status" data-testid="loading">Loading questions…</div>
+  } @else if (state.notLoaded()) {
+    <section class="fatal" role="alert" data-testid="load-error">
+      <span class="fatal-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" focusable="false">
+          <path d="M12 3 2.5 20h19L12 3Zm0 5.5v6m0 2.8v.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none" />
+        </svg>
+      </span>
+      <p class="fatal-text" data-testid="load-error-text">{{ state.loadError() ?? 'The view could not be loaded.' }}</p>
+      <button type="button" class="btn btn-primary" data-testid="load-retry" (click)="retryLoad()">Retry</button>
+    </section>
   } @else {
     @if (state.inlineError() !== null) {
       <div class="banner banner-error" role="alert" data-testid="inline-error">
@@ -76,6 +86,7 @@
         <qa-question-card
           [question]="question"
           [saving]="state.isSaving(question.id)"
+          [hasError]="state.hasError(question.id)"
           [disabled]="state.inputsDisabled()"
           (save)="onSave(question.id, $event)"
           (detail)="openDetail(question)"

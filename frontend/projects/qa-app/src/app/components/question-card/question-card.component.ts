@@ -10,6 +10,7 @@ import {
 } from '@angular/core';
 
 import {
+  QA_MAX_ANSWER_TEXT_CHARS,
   answerValuesEqual,
   isCustomAnswer,
   type AnswerValue,
@@ -38,6 +39,8 @@ export class QuestionCardComponent {
   readonly question = input.required<QaQuestion>();
   readonly disabled = input(false);
   readonly saving = input(false);
+  /** S1 — THIS card's answer failed to persist (per-question, never a global flag). */
+  readonly hasError = input(false);
 
   readonly save = output<AnswerValue>();
   readonly detail = output<void>();
@@ -70,6 +73,13 @@ export class QuestionCardComponent {
   protected readonly textId = computed(() => `qa-answer-${this.question().id}`);
   protected readonly customId = computed(() => `qa-custom-${this.question().id}`);
   protected readonly customLength = computed(() => this.customText().trim().length);
+  // N3 — the daemon rejects > QA_MAX_ANSWER_TEXT_CHARS with a 400; the inputs carry
+  // the same bound so a draft can never become a retry loop.
+  protected readonly maxChars = QA_MAX_ANSWER_TEXT_CHARS;
+  protected readonly textLength = computed(() => this.textDraft().length);
+  protected readonly customRawLength = computed(() => this.customText().length);
+  protected readonly textOverLimit = computed(() => this.textDraft().length > this.maxChars);
+  protected readonly customOverLimit = computed(() => this.customText().length > this.maxChars);
 
   private dirty = false;
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -175,8 +185,11 @@ export class QuestionCardComponent {
       return;
     }
     if (answerValuesEqual(this.question().answer, value)) {
+      // The draft already matches the server-confirmed answer: nothing to POST, but
+      // the parent still needs to hear it — a stale per-question SAVE ERROR is
+      // resolved precisely because the answer IS persisted (S1). The state service
+      // suppresses the network call for an unchanged value.
       this.dirty = false;
-      return;
     }
     this.save.emit(value);
   }
@@ -186,11 +199,17 @@ export class QuestionCardComponent {
     const question = this.question();
     if (question.answer_type === 'text') {
       const text = this.textDraft().trim();
-      return text === '' ? null : this.textDraft();
+      if (text === '' || this.textDraft().length > QA_MAX_ANSWER_TEXT_CHARS) {
+        return null;
+      }
+      return this.textDraft();
     }
     if (this.customMode()) {
       const text = this.customText().trim();
-      return text === '' ? null : { mode: 'custom' as const, text: this.customText() };
+      if (text === '' || this.customText().length > QA_MAX_ANSWER_TEXT_CHARS) {
+        return null;
+      }
+      return { mode: 'custom' as const, text: this.customText() };
     }
     if (question.answer_type === 'multi') {
       const values = Array.from(this.multiDraft());

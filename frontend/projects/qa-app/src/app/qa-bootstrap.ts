@@ -1,5 +1,7 @@
 import { InjectionToken } from '@angular/core';
 
+import { QA_VIEW_ID_PATTERN } from './models/qa.models';
+
 /** In-memory session material for the shell. Never persisted, never logged. */
 export interface QaBootstrap {
   readonly viewId: string;
@@ -58,11 +60,24 @@ export function readQaBootstrap(): QaBootstrap | null {
   const record = parsed as Record<string, unknown>;
   const viewId = record['view_id'];
   const token = record['token'];
-  if (typeof viewId !== 'string' || viewId.trim() === '') {
+  if (typeof viewId !== 'string') {
     return null;
   }
-  if (typeof token !== 'string') {
+  // O3: the view id is pasted into the API base path, and encodeURIComponent does
+  // NOT escape '.', so a hostile baked value like '..' would shift the path. Accept
+  // only the conservative daemon-minted id shape.
+  const shapedViewId = viewId.trim();
+  if (!QA_VIEW_ID_PATTERN.test(shapedViewId)) {
     return null;
   }
-  return { viewId, token };
+  // The token is a daemon-generated hex string; it rides a request header, so the
+  // only shape requirements are non-empty and free of control characters.
+  if (typeof token !== 'string' || token === '' || token.length > 512) {
+    return null;
+  }
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001F\u007F]/.test(token)) {
+    return null;
+  }
+  return { viewId: shapedViewId, token };
 }
