@@ -21,6 +21,17 @@ HARD RULES honoured by every fixture here:
   * No test performs a deletion, a worktree mutation, or a network call.
   * Every time-dependent assertion uses an INJECTED clock value, never the
     wall clock.
+
+THE FRONT-DOOR RULING (2026-12-16) is pinned here at the CORE layer: a pid
+that would be UNKNOWN (leg read errors, or an undeterminable uid) is
+classified by its CGROUP, never by ``comm`` — OUT OF SCOPE only when EVERY
+hierarchy line resolves under the tree owner's
+``user.slice/user-<uid>.slice/user@<uid>.service/init.scope`` (component-wise,
+``init.scope`` LEAF only, the SAME uid, v1 + v2 layouts).  Anything else, or a
+cgroup that cannot be read or parsed, is UNKNOWN => REFUSE.  The F1 fix (an
+unparseable hold source is an UNKNOWN leg, never a clearance) and the
+unparseable-TREE-path guard are pinned here too, on BOTH the collector and
+the evaluator.
 """
 
 from __future__ import annotations
@@ -1513,12 +1524,18 @@ class TestOwnershipNotApplicable:
 
 def _fake_proc_pid(root, pid, *, uid=None, cwd=None, exe=None, fds=None,
                    maps=None, cmdline=None, status=True, unreadable=False,
-                   unreadable_fd=False):
+                   unreadable_fd=False, cgroup=None, comm=None):
     """ONE fake /proc/<pid> entry — the shape the occupancy scan reads.
 
     THE LEGS: ``status`` (the ``Uid:`` line — the process's SCOPE), ``cwd``,
     ``exe``, every ``fd/*`` link, ``maps`` and ``cmdline``.  Every leg is
     optional, so one fixture can model ONE leg at a time.
+
+    THE FRONT-DOOR RULING'S EVIDENCE: ``comm`` (a bare name, written to
+    ``comm``) and ``cgroup`` (the RAW LINES of ``cgroup`` — a string that is
+    written verbatim, or a sequence written one line each).  Both are
+    OPTIONAL and default to ABSENT, which is exactly the shape the ruling
+    must treat as UNCLASSIFIABLE (fail closed).
 
     ``uid`` defaults to THIS PROCESS's uid — the same uid that owns the
     fixture tree, so a fixture pid is IN SCOPE by default.  ``status=False``
@@ -1552,6 +1569,12 @@ def _fake_proc_pid(root, pid, *, uid=None, cwd=None, exe=None, fds=None,
     (d / "maps").write_text(
         "".join(f"7f1c00000000-7f1c00002000 r-xp 00000000 08:01 4242 {p}\n"
                 for p in (maps or [])), encoding="utf-8")
+    if comm is not None:
+        (d / "comm").write_text(f"{comm}\n", encoding="utf-8")
+    if cgroup is not None:
+        text = (cgroup if isinstance(cgroup, str)
+                else "".join(f"{line}\n" for line in cgroup))
+        (d / "cgroup").write_text(text, encoding="utf-8")
     if unreadable_fd:
         os.chmod(fd_dir, 0o000)
     if unreadable:
@@ -1751,3 +1774,476 @@ class TestOccupancyLeg:
         assert decision.verdict == core.OCCUPANCY_NOT_HELD
         assert decision.held_pids == ()
         assert 42411 not in decision.in_scope_pids
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# THE FRONT-DOOR RULING — an unreadable same-uid pid is classified by CGROUP
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# THE RULING (2026-12-16, leader-ratified): a pid that would be UNKNOWN (leg
+# read errors, or an undeterminable uid) is classified by its CGROUP — NEVER
+# by ``comm``.  It is OUT OF SCOPE only when EVERY hierarchy line of
+# ``/proc/<pid>/cgroup`` resolves under the tree owner's
+# ``user.slice/user-<uid>.slice/user@<uid>.service/init.scope`` (component-
+# wise, ``init.scope`` LEAF only, the SAME uid as the tree owner; both the v2
+# ``0::<path>`` and the v1 ``N:controllers:<path>`` layouts).  Anything else —
+# a path outside that leaf, a bare ``user@<uid>.service``, a sibling
+# component sharing the prefix (``user@<uid>.service-foo``), a missing /
+# empty / unparseable / unreadable cgroup — means the pid CANNOT be
+# classified, and an unclassifiable pid is UNKNOWN => REFUSE.
+#
+# THE TWO HALVES THAT MUST BOTH HOLD (and are pinned below):
+#   * the exemption is NOT belt-and-braces: the user systemd manager and its
+#     PAM helper are the ONLY exempt shape, so a blind spot on a real build
+#     process still refuses;
+#   * the exemption is NOT a blanket clearance: a FULLY READABLE pid sitting
+#     in init.scope whose cwd resolves inside the tree still HOLDS it.
+
+#: the owner-uid init.scope path, built the same way the core builds it.
+def _init_scope(uid):
+    return (f"user.slice/user-{uid}.slice/user@{uid}.service/init.scope")
+
+
+class TestTheFrontDoorRuling:
+    """The cgroup predicate and the decision that consumes it."""
+
+    @staticmethod
+    def _fixture(tmp_path):
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        proc = tmp_path / "proc"
+        proc.mkdir()
+        return tree, outside, proc
+
+    @staticmethod
+    def _decide(proc, tree, *, owner_uid=None):
+        scan = core.collect_occupancy_scan(str(proc))
+        uid, uid_error = core.tree_owner_uid(str(tree))
+        return core.evaluate_occupancy(
+            scan, str(tree),
+            owner_uid=uid if owner_uid is None else owner_uid,
+            owner_uid_error=uid_error)
+
+    def test_the_predicate_matches_the_owner_uid_init_scope_leaf(self):
+        """The predicate is the CGROUP PATH FIELD, component-wise."""
+        uid = os.getuid()
+        scope = _init_scope(uid)
+        assert core._pid_is_out_of_scope_by_cgroup([scope], uid) is True
+        # the kernel's leading "/" is stripped before the comparison
+        assert core._pid_is_out_of_scope_by_cgroup(["/" + scope], uid) is True
+        # an init.scope path for ANOTHER uid is NOT the owner's unit
+        assert core._pid_is_out_of_scope_by_cgroup(
+            [_init_scope(uid + 1)], uid) is False
+
+    @pytest.mark.parametrize("path,exempt", [
+        # the exempt shape, and the shape one component deeper
+        (_init_scope(1000), True),
+        (_init_scope(1000) + "/", True),
+        # a BARE user@<uid>.service is NOT the init.scope leaf: its session
+        # and app scopes CAN hold a checkout
+        ("user.slice/user-1000.slice/user@1000.service", False),
+        # ANY sibling component sharing the prefix must never match
+        ("user.slice/user-1000.slice/user@1000.service-foo/init.scope", False),
+        ("user.slice/user-1000.slice/user@1000.service/init.scope-evil", False),
+        ("user.slice/user-1000.slice/user@1000.servicex/init.scope", False),
+        ("user.slice/user-1000.slice/user@10000.service/init.scope", False),
+        # a session scope, an app scope, and a plain system scope
+        ("user.slice/user-1000.slice/user@1000.service/app.slice/x.scope", False),
+        ("user.slice/user-1000.slice/session-3.scope", False),
+        ("system.slice/ensemble-main.service", False),
+        # the root cgroup / an empty field can never prove the exemption
+        ("/", False),
+        ("", False),
+        ("   ", False),
+    ])
+    def test_the_predicate_is_component_wise_never_a_string_prefix(self, path, exempt):
+        assert core._pid_is_out_of_scope_by_cgroup([path], 1000) is exempt, path
+
+    def test_no_usable_cgroup_line_is_never_out_of_scope(self):
+        """An EMPTY sequence (an absent/unreadable/unparseable cgroup) cannot
+        prove the exemption — the leader's explicit fail-closed addition."""
+        assert core._pid_is_out_of_scope_by_cgroup((), 1000) is False
+
+    def test_every_v1_line_must_resolve_under_the_leaf(self):
+        """The predicate consumes the PARSED PATH FIELDS of every hierarchy
+        line: ALL of them must resolve under the owner's init.scope, one
+        line outside is enough to refuse.  (The ``N:controllers:<path>``
+        line parsing itself is pinned through the fake /proc below.)"""
+        all_inside = [_init_scope(1000), _init_scope(1000)]
+        assert core._pid_is_out_of_scope_by_cgroup(all_inside, 1000) is True
+        one_outside = [_init_scope(1000), "/system.slice/other.service"]
+        assert core._pid_is_out_of_scope_by_cgroup(one_outside, 1000) is False
+
+    # ── the DECISION, on a fake /proc ───────────────────────────────────────
+    def test_the_owners_user_manager_unit_is_out_of_scope(self, tmp_path):
+        """THE EXEMPTION — init.scope + the SAME uid + unreadable legs.
+
+        The real shape: the user systemd manager (and its ``(sd-pam)``
+        helper) answers ``status`` — so its uid IS the tree owner's — but
+        its ``cwd``/``exe``/``fd``/``maps``/``cmdline`` links are NOT
+        readable (non-dumpable).  Every hierarchy line sits under the
+        owner's init.scope leaf, so the pid is OUT OF SCOPE exactly like an
+        other-uid process: not held, not unknown, NOT in ``in_scope_pids``.
+        """
+        tree, outside, proc = self._fixture(tmp_path)
+        uid = os.getuid()
+        entry = _fake_proc_pid(proc, 42501, cwd=str(outside),
+                               unreadable_fd=True, comm="systemd",
+                               cgroup=[f"0::{_init_scope(uid)}"])
+        try:
+            decision = self._decide(proc, tree)
+            assert decision.verdict == core.OCCUPANCY_NOT_HELD
+            assert decision.unknown_reasons == (), decision.reason
+            assert decision.reason == "no-in-scope-holder"
+            assert decision.held_pids == ()
+            assert 42501 not in decision.in_scope_pids
+        finally:
+            os.chmod(entry / "fd", 0o755)
+
+    def test_the_exemption_does_not_ride_on_comm(self, tmp_path):
+        """The predicate is the CGROUP, never the command name: a pid that
+        calls itself ``systemd`` but sits in an app scope is UNKNOWN."""
+        tree, outside, proc = self._fixture(tmp_path)
+        uid = os.getuid()
+        entry = _fake_proc_pid(
+            proc, 42502, cwd=str(outside), unreadable_fd=True, comm="systemd",
+            cgroup=[f"0::user.slice/user-{uid}.slice/user@{uid}.service/"
+                    "app.slice/build.scope"])
+        try:
+            decision = self._decide(proc, tree)
+            assert decision.verdict == core.OCCUPANCY_UNKNOWN
+            assert decision.reason != "no-in-scope-holder"
+            assert "pid=42502" in decision.reason
+        finally:
+            os.chmod(entry / "fd", 0o755)
+
+    def test_the_same_init_scope_path_for_another_uid_is_not_exempt(self, tmp_path):
+        """The uid IN THE PATH is compared with the TREE OWNER's uid.
+
+        Same leaf, different ``<uid>`` component: the exemption is about the
+        OWNER's user manager, so this pid cannot be classified by it.
+        """
+        tree, _outside, proc = self._fixture(tmp_path)
+        entry = _fake_proc_pid(proc, 42503,
+                               cgroup=[f"0::{_init_scope(os.getuid() + 424242)}"])
+        # the status file carries NO Uid: line — the uid is UNDETERMINABLE,
+        # which is the front door of the ruling (an undeterminable uid is
+        # normally UNKNOWN; the cgroup decides).  The cgroup here names
+        # ANOTHER uid's manager, so the pid stays UNKNOWN.
+        (entry / "status").write_text("Name:\tsleeper\n", encoding="utf-8")
+        decision = self._decide(proc, tree)
+        assert decision.verdict == core.OCCUPANCY_UNKNOWN
+        assert "pid=42503" in decision.reason
+
+    def test_an_undeterminable_uid_in_the_owners_init_scope_is_out_of_scope(self, tmp_path):
+        """The OTHER front door: an unreadable ``status`` (uid unknown) whose
+        cgroup IS the owner's init.scope leaf is out of scope too — the
+        cgroup file stays readable for exactly this class."""
+        tree, outside, proc = self._fixture(tmp_path)
+        entry = _fake_proc_pid(proc, 42504, cwd=str(outside),
+                               comm="(sd-pam)",
+                               cgroup=[f"0::{_init_scope(os.getuid())}"])
+        (entry / "status").write_text("Name:\t(sd-pam)\n", encoding="utf-8")
+        decision = self._decide(proc, tree)
+        assert decision.verdict == core.OCCUPANCY_NOT_HELD, decision.reason
+        assert decision.unknown_reasons == ()
+        assert 42504 not in decision.in_scope_pids
+
+    def test_a_sibling_component_sharing_the_prefix_is_unknown(self, tmp_path):
+        """``user@<uid>.service-foo/init.scope`` must NOT match: the
+        comparison is COMPONENT-WISE, never a string prefix."""
+        tree, outside, proc = self._fixture(tmp_path)
+        uid = os.getuid()
+        entry = _fake_proc_pid(
+            proc, 42505, cwd=str(outside), unreadable_fd=True,
+            cgroup=[f"0::user.slice/user-{uid}.slice/"
+                    f"user@{uid}.service-foo/init.scope"])
+        try:
+            decision = self._decide(proc, tree)
+            assert decision.verdict == core.OCCUPANCY_UNKNOWN
+            assert "pid=42505" in decision.reason
+        finally:
+            os.chmod(entry / "fd", 0o755)
+
+    def test_the_bare_service_path_is_unknown(self, tmp_path):
+        """A ``user@<uid>.service`` path that is NOT the init.scope leaf is
+        not exempt: the service's session/app scopes CAN hold a checkout."""
+        tree, outside, proc = self._fixture(tmp_path)
+        uid = os.getuid()
+        entry = _fake_proc_pid(
+            proc, 42506, cwd=str(outside), unreadable_fd=True,
+            cgroup=[f"0::user.slice/user-{uid}.slice/user@{uid}.service"])
+        try:
+            decision = self._decide(proc, tree)
+            assert decision.verdict == core.OCCUPANCY_UNKNOWN
+            assert "pid=42506" in decision.reason
+        finally:
+            os.chmod(entry / "fd", 0o755)
+
+    def test_a_v1_multiline_cgroup_all_inside_is_out_of_scope(self, tmp_path):
+        """v1: SEVERAL ``N:controllers:<path>`` lines — all inside => exempt."""
+        tree, outside, proc = self._fixture(tmp_path)
+        uid = os.getuid()
+        entry = _fake_proc_pid(
+            proc, 42507, cwd=str(outside), unreadable_fd=True,
+            cgroup=[f"9:cpuset:{_init_scope(uid)}",
+                    f"5:memory:{_init_scope(uid)}"])
+        try:
+            decision = self._decide(proc, tree)
+            assert decision.verdict == core.OCCUPANCY_NOT_HELD, decision.reason
+            assert decision.unknown_reasons == ()
+        finally:
+            os.chmod(entry / "fd", 0o755)
+
+    def test_a_v1_multiline_cgroup_with_one_line_outside_is_unknown(self, tmp_path):
+        tree, outside, proc = self._fixture(tmp_path)
+        uid = os.getuid()
+        entry = _fake_proc_pid(
+            proc, 42508, cwd=str(outside), unreadable_fd=True,
+            cgroup=[f"9:cpuset:{_init_scope(uid)}",
+                    "5:memory:/system.slice/other.service"])
+        try:
+            decision = self._decide(proc, tree)
+            assert decision.verdict == core.OCCUPANCY_UNKNOWN
+            assert "pid=42508" in decision.reason
+        finally:
+            os.chmod(entry / "fd", 0o755)
+
+    @pytest.mark.parametrize("cgroup,label", [
+        (None, "absent"),
+        ("", "empty"),
+        ("not-a-cgroup-line\n", "unparseable"),
+        ("0::\n", "empty-path-field"),
+        ("0::/user.slice/user-1000.slice/user@1000.service/init.scope\n"
+         "garbage\n", "one-good-one-unparseable"),
+    ])
+    def test_a_cgroup_that_cannot_be_read_or_parsed_is_unknown(self, tmp_path, cgroup, label):
+        """An absent / empty / unparseable cgroup cannot PROVE the exemption,
+        so the pid stays UNKNOWN => REFUSE (fail closed)."""
+        tree, outside, proc = self._fixture(tmp_path)
+        entry = _fake_proc_pid(proc, 42509, cwd=str(outside),
+                               unreadable_fd=True, cgroup=cgroup)
+        try:
+            decision = self._decide(proc, tree)
+            assert decision.verdict == core.OCCUPANCY_UNKNOWN, label
+            assert "pid=42509" in decision.reason, label
+        finally:
+            os.chmod(entry / "fd", 0o755)
+
+    def test_an_unreadable_cgroup_file_is_unknown(self, tmp_path):
+        """A cgroup FILE the scan cannot read cannot classify the pid."""
+        tree, outside, proc = self._fixture(tmp_path)
+        uid = os.getuid()
+        entry = _fake_proc_pid(proc, 42510, cwd=str(outside),
+                               unreadable_fd=True,
+                               cgroup=[f"0::{_init_scope(uid)}"])
+        cg = entry / "cgroup"
+        os.chmod(cg, 0o000)
+        try:
+            decision = self._decide(proc, tree)
+            assert decision.verdict == core.OCCUPANCY_UNKNOWN
+            assert "pid=42510" in decision.reason
+        finally:
+            os.chmod(entry / "fd", 0o755)
+            os.chmod(cg, 0o644)
+
+    def test_a_fully_readable_pid_in_init_scope_that_holds_the_tree_is_held(self, tmp_path):
+        """THE OTHER HALF OF THE RULING: the exemption is about UNREADABLE
+        processes.  A FULLY READABLE pid (no leg errors) whose cgroup is the
+        owner's init.scope and whose cwd resolves INSIDE the tree HOLDS it —
+        a blanket cgroup exemption would be a fail-open."""
+        tree, _outside, proc = self._fixture(tmp_path)
+        uid = os.getuid()
+        _fake_proc_pid(proc, 42511, cwd=str(tree), comm="systemd",
+                       cgroup=[f"0::{_init_scope(uid)}"])
+        decision = self._decide(proc, tree)
+        assert decision.verdict == core.OCCUPANCY_HELD, decision.reason
+        assert decision.held_pids == (42511,)
+        assert decision.reason == "pids:42511:cwd"
+        assert 42511 in decision.in_scope_pids
+
+    def test_the_unknown_reason_names_pid_comm_and_cgroup_space_free(self, tmp_path):
+        """The ruling's refusal is ACTIONABLE from the receipt alone: pid +
+        comm (the name) + cgroup (the predicate's evidence), SPACE-FREE
+        because the receipt parser splits on whitespace."""
+        tree, outside, proc = self._fixture(tmp_path)
+        uid = os.getuid()
+        entry = _fake_proc_pid(
+            proc, 42512, cwd=str(outside), unreadable_fd=True,
+            comm="my build helper",  # a comm WITH a space, on purpose
+            cgroup=[f"0::user.slice/user-{uid}.slice/user@{uid}.service/"
+                    "app.slice/my build.scope"])
+        try:
+            decision = self._decide(proc, tree)
+            assert decision.verdict == core.OCCUPANCY_UNKNOWN
+            assert "pid=42512" in decision.reason
+            assert "comm=" in decision.reason
+            assert "cgroup=" in decision.reason
+            assert "app.slice" in decision.reason
+            assert not any(ch.isspace() for ch in decision.reason), decision.reason
+        finally:
+            os.chmod(entry / "fd", 0o755)
+
+    def test_the_leg_error_refusal_is_space_free_too(self, tmp_path):
+        """The OTHER UNKNOWN class (a leg error on a non-exempt pid) carries
+        pid + comm + cgroup as well, and is space-free."""
+        tree, outside, proc = self._fixture(tmp_path)
+        uid = os.getuid()
+        entry = _fake_proc_pid(
+            proc, 42513, cwd=str(outside), unreadable_fd=True,
+            comm="weird name", cgroup=[f"0::{_init_scope(uid)}-sibling"])
+        try:
+            decision = self._decide(proc, tree)
+            assert decision.verdict == core.OCCUPANCY_UNKNOWN
+            assert "leg=fd" in decision.reason
+            assert "pid=42513" in decision.reason
+            assert "comm=" in decision.reason and "cgroup=" in decision.reason
+            assert not any(ch.isspace() for ch in decision.reason), decision.reason
+        finally:
+            os.chmod(entry / "fd", 0o755)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# F1 — A HOLD SOURCE THAT CANNOT BE PARSED IS NEVER A CLEAR
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# THE F1 DEFECT (reviewer 2026-12-16, BLOCKING fail-open):
+# ``path_is_within`` returns False for any source ``normalise_path`` refuses
+# (interior whitespace — 57 tracked paths in THIS repo carry a space), so a
+# whitespace-bearing hold source was neither a hold nor an UNKNOWN reason and
+# the pid fell through to ``not-held``: the tree could be removed behind a
+# live holder.
+#
+# THE FIX, pinned on BOTH sides below: a NON-EMPTY source that fails to
+# normalise is an UNKNOWN leg (``...:unparseable-path``) — recorded by the
+# COLLECTOR and refused by the EVALUATOR.  What stays SKIPPED (never a leg
+# failure): an ABSENT source, a bracketed pseudo-path (``[heap]``), a kernel
+# pseudo-name (``anon_inode:[...]``) and a RELATIVE cmdline token.
+
+#: the five legs and the way each one is fed a whitespace-bearing source.
+F1_CASES = ("cwd", "exe", "fd", "maps", "cmdline")
+
+
+def _whitespace_pid(proc, pid, leg):
+    """A fake /proc entry whose ONE hold source (``leg``) carries a space."""
+    kwargs = {"cmdline": ["/bin/sleeper"]}
+    if leg == "cwd":
+        kwargs["cwd"] = "/tmp/hold er"
+    elif leg == "exe":
+        kwargs["exe"] = "/opt/bui ld/runner"
+    elif leg == "fd":
+        kwargs["fds"] = {"3": "/tmp/hold er/config.yaml"}
+    elif leg == "maps":
+        kwargs["maps"] = ["/tmp/hold er/lib.so"]
+    elif leg == "cmdline":
+        kwargs["cmdline"] = ["/tmp/hold er/bin/runner"]
+    else:  # pragma: no cover - guarded by the parametrisation
+        raise AssertionError(leg)
+    return _fake_proc_pid(proc, pid, **kwargs)
+
+
+class TestUnparseableHoldSources:
+    """F1: an unparseable hold source is UNKNOWN, never a clearance."""
+
+    @staticmethod
+    def _fixture(tmp_path):
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        proc = tmp_path / "proc"
+        proc.mkdir()
+        return tree, proc
+
+    @pytest.mark.parametrize("leg", F1_CASES)
+    def test_the_collector_records_the_leg_error(self, tmp_path, leg):
+        """COLLECTOR side: the leg readers record an error instead of
+        silently dropping the source."""
+        _tree, proc = self._fixture(tmp_path)
+        _whitespace_pid(proc, 42601, leg)
+        scan = core.collect_occupancy_scan(str(proc))
+        row = [r for r in scan.rows if r.pid == 42601][0]
+        assert row.leg_errors, f"the {leg} leg error was dropped"
+        assert any("unparseable-path" in err for err in row.leg_errors), row.leg_errors
+        assert any(f"leg={leg}" in err for err in row.leg_errors), row.leg_errors
+
+    @pytest.mark.parametrize("leg", F1_CASES)
+    def test_the_evaluator_refuses_the_tree(self, tmp_path, leg):
+        """EVALUATOR side: the decision is UNKNOWN (=> REFUSE), never
+        ``no-in-scope-holder``."""
+        tree, proc = self._fixture(tmp_path)
+        _whitespace_pid(proc, 42602, leg)
+        scan = core.collect_occupancy_scan(str(proc))
+        decision = core.evaluate_occupancy(
+            scan, str(tree), owner_uid=os.getuid(), owner_uid_error=None)
+        assert decision.verdict == core.OCCUPANCY_UNKNOWN, decision.reason
+        assert decision.reason != "no-in-scope-holder"
+        assert "unparseable-path" in decision.reason, decision.reason
+        assert "pid=42602" in decision.reason
+        assert not any(ch.isspace() for ch in decision.reason), decision.reason
+
+    def test_the_evaluator_also_refuses_a_source_handed_straight_to_it(self, tmp_path):
+        """The EVALUATOR's own per-leg check (not only the collector's) sees
+        an unparseable source: an OccupancyScan built by hand refuses."""
+        tree, _proc = self._fixture(tmp_path)
+        row = core.OccupancyPidRow(
+            pid=42603, uid=os.getuid(), uid_error=None,
+            exe="/opt/bui ld/runner")
+        scan = core.OccupancyScan(rows=(row,))
+        decision = core.evaluate_occupancy(
+            scan, str(tree), owner_uid=os.getuid(), owner_uid_error=None)
+        assert decision.verdict == core.OCCUPANCY_UNKNOWN
+        assert "leg=exe:unparseable-path" in decision.reason, decision.reason
+        assert "unparseable-path" in decision.reason
+
+    def test_an_absent_source_is_skipped_never_a_leg_failure(self, tmp_path):
+        """ABSENT is not a leg failure: a pid with no ``cwd``/``exe`` links
+        and empty ``fd``/``maps``/``cmdline`` is NOT held and NOT unknown."""
+        tree, proc = self._fixture(tmp_path)
+        _fake_proc_pid(proc, 42604)
+        scan = core.collect_occupancy_scan(str(proc))
+        row = [r for r in scan.rows if r.pid == 42604][0]
+        assert row.leg_errors == (), row.leg_errors
+        decision = core.evaluate_occupancy(
+            scan, str(tree), owner_uid=os.getuid(), owner_uid_error=None)
+        assert decision.verdict == core.OCCUPANCY_NOT_HELD
+        assert decision.reason == "no-in-scope-holder"
+        assert decision.unknown_reasons == ()
+
+    def test_pseudo_paths_and_relative_tokens_are_never_leg_failures(self, tmp_path):
+        """``[heap]``-class maps entries, ``anon_inode:[...]`` kernel
+        pseudo-names and RELATIVE cmdline tokens are documented SKIPS: on a
+        real host every pid carries them, so turning them into leg failures
+        would refuse every tree on every host."""
+        tree, proc = self._fixture(tmp_path)
+        _fake_proc_pid(
+            proc, 42605,
+            maps=["[heap]", "[stack]", "[vdso]", "anon_inode:[io_uring]",
+                  "/lib/x86_64-linux-gnu/libc.so.6"],
+            cmdline=["/bin/sleeper", "python3", "-q", "--flag=1"])
+        scan = core.collect_occupancy_scan(str(proc))
+        row = [r for r in scan.rows if r.pid == 42605][0]
+        assert row.leg_errors == (), row.leg_errors
+        decision = core.evaluate_occupancy(
+            scan, str(tree), owner_uid=os.getuid(), owner_uid_error=None)
+        assert decision.verdict == core.OCCUPANCY_NOT_HELD
+        assert decision.unknown_reasons == ()
+
+    def test_an_unparseable_tree_path_is_unknown(self, tmp_path):
+        """THE ADJUDICATION'S OWN CASE: the SAME ``normalise_path`` gates
+        both sides of ``path_is_within``, so a whitespace-bearing TREE path
+        would make every comparison False and the tree unconditionally
+        removable.  It is UNKNOWN — ``tree-path-unparseable``."""
+        parent = tmp_path / "par ent"
+        parent.mkdir()
+        tree = parent / "board tree"
+        tree.mkdir()
+        proc = tmp_path / "proc"
+        proc.mkdir()
+        _fake_proc_pid(proc, 42606, cwd=str(tree))
+        scan = core.collect_occupancy_scan(str(proc))
+        decision = core.evaluate_occupancy(
+            scan, str(tree), owner_uid=os.getuid(), owner_uid_error=None)
+        assert decision.verdict == core.OCCUPANCY_UNKNOWN
+        assert decision.reason == "tree-path-unparseable", decision.reason
+        assert decision.held_pids == ()
