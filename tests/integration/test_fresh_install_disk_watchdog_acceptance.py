@@ -771,6 +771,26 @@ async def _seeded_row(env):
     return row
 
 
+
+async def _create_agent_row(env, label: str) -> str:
+    """Mint an AGENT-class schedule row (no stored system_key) for B1."""
+    created = await env.manager.scheduling_service.create_schedule(
+        {
+            "label": label,
+            "agent": "ari",
+            "message": "ordinary agent fire",
+            "when": "2030-01-15T09:00:00+00:00",
+            "timezone": "UTC",
+            "recurrence": "once",
+            "priority": 5,
+            "instance_mode": "new_instance",
+        },
+        caller_instance_id="integration-test",
+        caller_agent_id="tester",
+    )
+    return created.source_id
+
+
 def _scheduling_tools(env):
     from daemon.tools.scheduling import create_scheduling_tools
 
@@ -1175,6 +1195,85 @@ async def test_v_every_schedule_fire_records_an_execution_row_and_a_report(env):
     # -> two execution rows, each with a report. Never zero, never silent.
     assert [r.status for r in rows] == ["skipped_by_condition", fire_row.status]
     assert all(r.error_message for r in rows), "every row carries its report"
+
+
+
+# ===========================================================================
+# (vi) B1 — a free-form PUT can never PROMOTE an agent row into the SYSTEM
+#     class (the guard that answers FIRST for a row with no stored key)
+# ===========================================================================
+
+
+def test_vi_b1_put_cannot_promote_an_agent_row_into_the_system_class(env):
+    """B1 (fix pass): ``PUT /api/schedules/{id}`` with an incoming
+    ``config.system_key`` is refused with the TYPED create-as-system code,
+    the stored row is UNCHANGED (config byte-equal, ``system_owned`` unchanged
+    and absent, still classifies AGENT / not GC-exempt), and an
+    identical-value echo is NOT refused by this guard.
+
+    The row-class gate classifies the EXISTING row; an agent row carries no
+    stored key, so the promotion helper (``assert_config_not_promoting_system``)
+    is the check under test.
+    """
+    import asyncio
+    import copy
+    import json
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from daemon.routers import schedules as schedules_router
+    from daemon.services.schedule_row_class import is_system_row
+
+    async def _mint():
+        return await _create_agent_row(env, "int-b1-" + uuid.uuid4().hex[:8])
+
+    source_id = asyncio.run(_mint())
+    before = env.repo.get_source_config(source_id)
+    assert before is not None
+    assert not is_system_row(before), "precondition: the row must classify AGENT"
+    assert before.system_owned is not True
+    before_config = copy.deepcopy(before.config)
+    before_so = before.system_owned
+
+    app = FastAPI()
+    app.include_router(schedules_router.router, prefix="/api")
+    app.state.manager = env.manager
+    client = TestClient(app)
+
+    # ── the promotion attempt: refused, 403, typed ───────────────────────
+    refused = client.put(
+        f"/api/schedules/{source_id}",
+        json={"config": {"system_key": "x"}},
+    )
+    assert refused.status_code == 403, refused.text
+    detail = refused.json()["detail"]
+    assert detail["code"] == "SYSTEM_SCHEDULE_CREATE_AS_SYSTEM", detail
+    assert detail["legacy_code"] == "SYSTEM_KEY_RESERVED", detail
+
+    # ── the row is byte-unchanged (the guard fired BEFORE any merge) ────
+    after = env.repo.get_source_config(source_id)
+    assert after is not None
+    assert after.config == before_config, (
+        "the PUT must not persist anything when the guard refuses: "
+        f"before={before_config!r} after={after.config!r}"
+    )
+    assert after.system_owned == before_so
+    assert not is_system_row(after), "the row must still classify AGENT (not GC-exempt)"
+    assert after.system_owned is not True
+
+    # ── an identical-value echo is NOT refused by this guard ─────────────
+    echoed = client.put(
+        f"/api/schedules/{source_id}",
+        json={"config": {"system_key": None}},
+    )
+    assert echoed.status_code != 403 or echoed.json().get("detail", {}).get("code") != "SYSTEM_SCHEDULE_CREATE_AS_SYSTEM", (
+        "an identical-value echo must pass the promotion guard: " + echoed.text
+    )
+
+    # the row is still an agent row after the echo round-trip
+    final = env.repo.get_source_config(source_id)
+    assert final is not None and not is_system_row(final)
 
 
 # ===========================================================================

@@ -476,10 +476,11 @@ async def test_one_shot_beyond_cap_no_dispatch_with_reason(tmp_path, monkeypatch
             await manager.source_registry.stop_all()
 
 
-async def test_d9_scheduling_tool_factory_wires_four_tools(tmp_path):
-    """D9: the per-instance tool factory must produce EXACTLY four
+async def test_d9_scheduling_tool_factory_wires_five_tools(tmp_path):
+    """D9: the per-instance tool factory must produce EXACTLY five
     scheduling tools (``task_schedule`` / ``task_schedule_list`` /
-    ``task_schedule_cancel`` / ``task_schedule_update``).
+    ``task_schedule_cancel`` / ``task_schedule_update`` /
+    ``task_schedule_run_now``).
 
     Scope: this test drives the factories directly —
     ``create_scheduling_tools_if_available`` and
@@ -533,12 +534,12 @@ async def test_d9_scheduling_tool_factory_wires_four_tools(tmp_path):
         # (e.g. someone drops ``task_schedule_update`` because the new
         # task_schedule_let graph covers it), this guard fires BEFORE
         # the names assertion.
-        assert len(tools_if_avail) == 4, (
-            f"expected exactly 4 scheduling tools from "
+        assert len(tools_if_avail) == 5, (
+            f"expected exactly 5 scheduling tools from "
             f"create_scheduling_tools_if_available, got {len(tools_if_avail)}"
         )
-        assert len(tools_direct) == 4, (
-            f"expected exactly 4 scheduling tools from "
+        assert len(tools_direct) == 5, (
+            f"expected exactly 5 scheduling tools from "
             f"create_scheduling_tools, got {len(tools_direct)}"
         )
 
@@ -551,6 +552,7 @@ async def test_d9_scheduling_tool_factory_wires_four_tools(tmp_path):
             "task_schedule_list",
             "task_schedule_cancel",
             "task_schedule_update",
+            "task_schedule_run_now",
         }
         actual_names = {getattr(t, "name", None) for t in tools_if_avail}
         assert actual_names == expected_names, (
