@@ -141,7 +141,24 @@
 #       anybody's cwd, so a cwd-only scan cannot see it.
 #     * VERDICT: held | not-held | unknown, per candidate — `occupancy=<verdict>`
 #       on the text line, and occupancy / occupancy_reason / occupancy_pids
-#       per candidate in --json.
+#       per candidate in --json.  In TEXT mode the REASON is pid/fd-bearing
+#       (volatile), so it goes to STDERR on a per-candidate
+#       `occupancy-detail: <path> occupancy=<verdict> reason=<detail>` line;
+#       stdout keeps only the stable verdict token (D7 leg d/e).
+#     * THE FRONT-DOOR RULING (2026-12-16): a pid that would be UNKNOWN (leg
+#       read errors, or an undeterminable uid) is classified by its CGROUP,
+#       never by its command name.  A pid whose EVERY cgroup hierarchy line
+#       resolves under the tree owner's
+#       user.slice/user-<uid>.slice/user@<uid>.service/init.scope — the user
+#       systemd manager and its PAM helper, which can never hold a checkout —
+#       is OUT OF SCOPE, like an other-uid process.  ANY other unreadable
+#       same-uid process (and any pid whose cgroup is itself unreadable) is
+#       UNKNOWN => REFUSE, the reason naming pid + comm + cgroup.
+#     * A HOLD SOURCE THAT CANNOT BE PARSED IS NOT A CLEAR (F1): a non-empty
+#       cwd/exe/fd/maps/cmdline source that fails to normalise (interior
+#       whitespace) is an UNKNOWN leg (`...:unparseable-path`), never a
+#       silent skip — and an unparseable TREE path stays UNKNOWN
+#       (`tree-path-unparseable`).
 #     * REFUSAL: `occupancy-held(<detail>)` and `occupancy-unknown(<detail>)`
 #       are appended to `reasons`, so the verdict is REFUSE in BOTH dry-run
 #       and apply.  UNKNOWN => REFUSE, NEVER RETIRE — "we could not tell" is
@@ -186,12 +203,15 @@
 #
 # STDOUT BYTE-IDENTITY (D7 leg d/e, 2026-12-15): in the DEFAULT TEXT mode
 #   the VOLATILE census counters (proc inspected/of/unreadable numbers) go
-#   to STDERR, never stdout — two runs over the same input print
-#   byte-identical stdout (the summary counts are the verdict's own
-#   counters and stay).  --json mode is the MACHINE CONTRACT and carries
-#   those SAME counters INSIDE the JSON payload on stdout BY DESIGN
-#   (proc_census.inspected/present/unreadable — test-pinned); a
-#   structured field in the payload is not a byte-identity violation.
+#   to STDERR, never stdout — and so does the per-candidate occupancy
+#   REASON (`occupancy-detail: ...`, pid/fd-bearing), while the stable
+#   `occupancy=<verdict>` token stays on the text line.  Two runs over the
+#   same input print byte-identical stdout (the summary counts are the
+#   verdict's own counters and stay).  --json mode is the MACHINE CONTRACT
+#   and carries those SAME counters INSIDE the JSON payload on stdout BY
+#   DESIGN (proc_census.inspected/present/unreadable, occupancy_reason —
+#   test-pinned); a structured field in the payload is not a byte-identity
+#   violation.
 #
 # PER-TREE VERIFICATION, all axes recorded per candidate:
 #   clean/dirty  (git status --porcelain)   — dirty is REPORTED and REFUSED
@@ -327,6 +347,29 @@ try:
     )
 except Exception as exc:  # fail closed — refuse, never guess
     VOCAB_OK, VOCAB_ERR = False, f"{type(exc).__name__}: {exc}"
+
+if not VOCAB_OK:
+    # ── F2 (reviewer 2026-12-16, MAJOR) — THE FAIL-CLOSED PATH MUST NOT CRASH
+    # Every occupancy construction/comparison site below uses these names.
+    # When the canonical import FAILED they were UNBOUND, so the very branch
+    # written to handle that failure raised NameError: no named refusal, no
+    # receipt, a traceback exit — the file's own contract ("a failed import
+    # is a FAIL-CLOSED event … every non-keep tree is refused") was not met.
+    # The stand-ins carry EXACTLY the canonical verdict strings and ONLY the
+    # attributes the executor reads from a decision object (verdict, reason,
+    # held_pids); they exist ONLY when the import failed, and every decision
+    # they build is UNKNOWN => REFUSE.
+    OCCUPANCY_HELD = "held"
+    OCCUPANCY_NOT_HELD = "not-held"
+    OCCUPANCY_UNKNOWN = "unknown"
+
+    class OccupancyDecision:  # noqa: N801 — stand-in for the canonical class
+        """Minimal stand-in: verdict / reason / held_pids, nothing else."""
+
+        def __init__(self, verdict, reason="", held_pids=()):
+            self.verdict = verdict
+            self.reason = reason
+            self.held_pids = tuple(held_pids)
 
 #: refusing ownership verdicts (only built when the vocabulary imported).
 #: DEAD_LANE / NOT_OWNED / NOT_APPLICABLE are permissive BY THE CORE's own
@@ -1130,7 +1173,9 @@ def fmt(c):
             f"tag={c['tag'] or '-'} head={c['head']} "
             f"dirty={c['dirty']} unpushed={c['unpushed'] if c['unpushed'] is not None else 'unknown'} "
             f"held={held_disp} "
-            f"occupancy={c['occupancy']} occupancy_reason={c['occupancy_reason']} "
+            # F3: the occupancy VERDICT is the stable token on stdout; its
+            # REASON (pid/fd-bearing, volatile) goes to STDERR below.
+            f"occupancy={c['occupancy']} "
             f"d4={'elsewhere' if c['d4_elsewhere'] else 'nowhere-else'} "
             f"ownership={c['ownership']} "
             f"reasons={','.join(c['reasons']) or '-'}")
@@ -1214,6 +1259,15 @@ else:
     print(f"proc-census={proc_disp} ownership-census={census_disp} "
           f"ownership-vocabulary={'canonical-import' if VOCAB_OK else 'unavailable'}")
     for c in keep + refuse + retire:
+        # F3 (reviewer 2026-12-16, MAJOR): the occupancy REASON carries live
+        # pids and fd numbers — it is VOLATILE, so in TEXT mode it goes to
+        # STDERR and stdout keeps only the stable `occupancy=<verdict>`
+        # token (D7 leg d/e: two runs over the same input print
+        # byte-identical stdout).  --json keeps occupancy / occupancy_reason
+        # / occupancy_pids INSIDE the payload BY DESIGN.
+        sys.stderr.write(
+            f"occupancy-detail: {c['path']} occupancy={c['occupancy']} "
+            f"reason={c['occupancy_reason']}\n")
         print(fmt(c))
 
 if apply_mode:
