@@ -2239,6 +2239,66 @@ def test_detail_route_script_src_never_unsafe_inline(tmp_path, monkeypatch):
     assert "'nonce-" in script_src
 
 
+def test_detail_route_embed_overlay_and_inline(tmp_path, monkeypatch):
+    """?embed=overlay|inline -> 200, frame-ancestors 'self', no topbar close button."""
+    service, view_id, _tok, _q, _eng = _detail_service(
+        tmp_path,
+        monkeypatch,
+        [
+            {
+                "type": "text",
+                "text": "Q",
+                "required": False,
+                "options": None,
+                "recommended": None,
+                "detail": "body",
+            }
+        ],
+    )
+    client = TestClient(_detail_app(service))
+    for embed in ("overlay", "inline"):
+        r = client.get(_detail_url(view_id, 1) + f"?embed={embed}")
+        assert r.status_code == 200, (embed, r.status_code)
+        csp = r.headers.get("Content-Security-Policy", "")
+        assert "frame-ancestors 'self'" in csp, embed
+        assert "frame-ancestors 'none'" not in csp, embed
+        assert "frame-src 'self'" in csp, embed
+        # the topbar (with its close control) is omitted in embed mode
+        assert 'id="detail-close"' not in r.text, embed
+        assert 'class="embed"' in r.text, embed
+        assert "sandbox=" not in r.text, embed
+
+
+def test_detail_route_embed_bogus_and_absent_default(tmp_path, monkeypatch):
+    """?embed=bogus and NO param -> the default document (frame-ancestors 'none')."""
+    service, view_id, _tok, _q, _eng = _detail_service(
+        tmp_path,
+        monkeypatch,
+        [
+            {
+                "type": "text",
+                "text": "Q",
+                "required": False,
+                "options": None,
+                "recommended": None,
+                "detail": "body",
+            }
+        ],
+    )
+    client = TestClient(_detail_app(service))
+    for label, url in (
+        ("bogus", _detail_url(view_id, 1) + "?embed=bogus"),
+        ("absent", _detail_url(view_id, 1)),
+    ):
+        r = client.get(url)
+        assert r.status_code == 200, (label, r.status_code)
+        csp = r.headers.get("Content-Security-Policy", "")
+        assert "frame-ancestors 'none'" in csp, label
+        assert "frame-ancestors 'self'" not in csp, label
+        assert 'id="detail-close"' in r.text, label  # topbar present
+        assert 'class="embed"' not in r.text, label
+
+
 def test_detail_route_is_read_only(tmp_path, monkeypatch):
     """POST to the detail path → 405; GET mutates nothing (Q1.2)."""
     pytest.importorskip("daemon.services.live_view_interactive_service")
