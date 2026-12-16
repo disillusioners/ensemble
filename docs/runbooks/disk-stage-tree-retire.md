@@ -308,6 +308,11 @@ shared_meta_kv            # read-only list — inspection only
 # N2: emit the scope marker so the script accepts the read as complete.
 #     The `rows` object is the claim-shape dump; `scope` is the literal
 #     "whole-table" (anything else — or a bare object — is refused).
+#     THE MARKER IS A TRUSTED PRODUCER DECLARATION: the script is DB-free
+#     by design and cannot verify the read covered the whole table — only
+#     THIS whole-table read-only SELECT may produce the marker.  Wrapping a
+#     `shared_meta_kv` partition read in the marker is forbidden and is
+#     exactly the fail-open the marker exists to prevent.
 psql "$READ_ONLY_DSN" -A -t -c "SET default_transaction_read_only=on" \
   -c "SELECT json_build_object('scope', 'whole-table', 'rows',
           (SELECT json_object_agg(meta_key, meta_value)
@@ -339,7 +344,9 @@ jq 'if .rows == null then .rows = {} else . end' /tmp/wt-census.json \
 #     `ownership=OWNED_BY_LIVE_LANE(live_lane_owns_candidate:kv_census:…)`,
 #     so the whole-table run retires only 3.  That is the gate doing its job
 #     on stale claims — the cure is CLOSING those claims (giter's Worktree
-#     Mode), never narrowing the gate.
+#     Mode), never narrowing the gate.  (These are the 2026-12-15 PRE-fix
+#     figures, recorded for provenance; the POST-fix whole-table figures are
+#     pending the final gate's read-only run — do not quote them as current.)
 ```
 
 THE REPRODUCTION COMMAND (real registry, read-only, dry-run — the exact
@@ -349,7 +356,8 @@ shape used by the instrument lane's D7 proof):
 scripts/maintenance/retire_stage_trees.sh --census /tmp/wt-census.json
 # -> current=<tag> rollback=<tag> staged=<tag> staged-source=journal
 #    apply=False candidates=N keep=3 refuse=K retire=R
-#    proc-census=partial ownership-census=complete(rows=2,skipped=0) ...
+#    proc-census=partial
+#    ownership-census=complete(rows=2,skipped=0,scope=whole-table) ...
 ```
 
 Without `--census` the ownership gate is `unavailable(no-census-source)`

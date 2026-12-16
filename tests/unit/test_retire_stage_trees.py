@@ -870,6 +870,57 @@ def test_n2_scope_marker_required_for_a_complete_read(fixture_repo, tmp_path):
     line = verdicts(r.stdout)[fr["wts"]["retire"]]
     assert "RETIRE" in line, line
 
+    # (d) rows: null -> REFUSE (census_scope_partition: rows must be a JSON
+    #     object — read_census checks the scope first, then the rows type)
+    null_rows = os.path.join(str(tmp_path), "census-null-rows.json")
+    with open(null_rows, "w") as fh:
+        json.dump({"scope": "whole-table", "rows": None}, fh)
+    r = run(*permissive_args(fr, tmp_path, census=null_rows))
+    assert "ownership-census=unavailable(census_scope_partition(rows must be a JSON object))" in r.stdout, r.stdout
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    assert "REFUSE" in line and "ownership=OWNERSHIP_UNKNOWN" in line, line
+
+    # (e) wrong-typed rows: a LIST and a STRING -> REFUSE (same gate)
+    list_rows = os.path.join(str(tmp_path), "census-list-rows.json")
+    with open(list_rows, "w") as fh:
+        json.dump({"scope": "whole-table",
+                   "rows": [{"path": "/elsewhere/other-tree", "state": "closed"}]}, fh)
+    r = run(*permissive_args(fr, tmp_path, census=list_rows))
+    assert "ownership-census=unavailable(census_scope_partition(rows must be a JSON object))" in r.stdout, r.stdout
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    assert "REFUSE" in line and "ownership=OWNERSHIP_UNKNOWN" in line, line
+
+    str_rows = os.path.join(str(tmp_path), "census-str-rows.json")
+    with open(str_rows, "w") as fh:
+        json.dump({"scope": "whole-table", "rows": "not-a-rows-object"}, fh)
+    r = run(*permissive_args(fr, tmp_path, census=str_rows))
+    assert "ownership-census=unavailable(census_scope_partition(rows must be a JSON object))" in r.stdout, r.stdout
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    assert "REFUSE" in line and "ownership=OWNERSHIP_UNKNOWN" in line, line
+
+    # (f) the rows KEY ABSENT (scope present alone) -> REFUSE (the missing-
+    #     marker branch catches it: "scope" not in loaded OR "rows" not in
+    #     loaded)
+    no_rows_key = os.path.join(str(tmp_path), "census-no-rows-key.json")
+    with open(no_rows_key, "w") as fh:
+        json.dump({"scope": "whole-table"}, fh)
+    r = run(*permissive_args(fr, tmp_path, census=no_rows_key))
+    assert "ownership-census=unavailable(census_scope_partition(scope marker missing" in r.stdout, r.stdout
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    assert "REFUSE" in line and "ownership=OWNERSHIP_UNKNOWN" in line, line
+
+    # (g) case-variant scope "WHOLE-TABLE" -> REFUSE (the comparison is the
+    #     EXACT literal; a case variant is not the marker)
+    case_variant = os.path.join(str(tmp_path), "census-case-variant.json")
+    with open(case_variant, "w") as fh:
+        json.dump({"scope": "WHOLE-TABLE",
+                   "rows": {"wt.claim.x": {"path": "/elsewhere/other-tree",
+                                           "state": "closed", "slug": "x"}}}, fh)
+    r = run(*permissive_args(fr, tmp_path, census=case_variant))
+    assert "ownership-census=unavailable(census_scope_partition(scope='WHOLE-TABLE' is not whole-table))" in r.stdout, r.stdout
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    assert "REFUSE" in line and "ownership=OWNERSHIP_UNKNOWN" in line, line
+
 
 def test_w4_garbage_census_rows_are_incomplete_and_refuse(fixture_repo, tmp_path):
     """W4 (round 2): a NON-EMPTY census whose rows cannot all be parsed is
@@ -915,8 +966,6 @@ def test_w5_escape_guard_rejects_live_shaped_paths(fixture_repo, tmp_path):
     with pytest.raises(AssertionError):
         run("--repo", "/home/nea/ensemble-src-wt-merge-disk-metric-alert")
     # and the sanctioned synthetic args still pass
-    _assert_not_live_shaped(permissive_args(fixture_repo, tmp_path))
-    # and the sanctioned synthetic args pass
     _assert_not_live_shaped(permissive_args(fixture_repo, tmp_path))
 
 

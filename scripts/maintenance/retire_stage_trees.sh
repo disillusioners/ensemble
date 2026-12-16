@@ -63,6 +63,13 @@
 #   may BE the claim that owns the candidate.  The census summary prints
 #   complete(rows=N,skipped=0) or incomplete(unparsed-rows=K/of=N), and ANY
 #   skipped row makes the read INCOMPLETE (OWNERSHIP_UNKNOWN ⇒ REFUSE).
+#   THE SCOPE MARKER IS A TRUSTED PRODUCER DECLARATION (2026-12-16): the
+#   script is DB-free by design and CANNOT verify that the read actually
+#   covered the whole table — it trusts the producer's `scope: whole-table`
+#   marker.  Only the whole-table read-only SELECT (route (b) in the
+#   runbook) may produce it; wrapping a single-partition `shared_meta_kv`
+#   read in the marker is FORBIDDEN and is exactly the fail-open the marker
+#   exists to prevent.
 #
 # THE OPERATIONAL CENSUS SOURCE (W3, 2026-12-15): the shared meta KV rows
 #   the git lane's Worktree Mode writes — `wt.active.<branch>.<task-id>` and
@@ -83,10 +90,13 @@
 #
 #   THE REPRODUCTION COMMAND (read-only, dry-run):
 #     scripts/maintenance/retire_stage_trees.sh --census /tmp/wt-census.json
-#   Measured on the live host 2026-12-15: the CURRENT-context rows (2) give
-#   keep=3 refuse=3 retire=14; the WHOLE-TABLE dump (206 claim rows, 56 still
-#   `state: active` from finished lanes) gives retire=3 — every tree a stale
-#   active row names REFUSES (OWNED_BY_LIVE_LANE).  Without --census the
+#   Measured on the live host 2026-12-15 (PRE-fix figures, recorded for
+#   provenance): the CURRENT-context rows (2) gave keep=3 refuse=3
+#   retire=14; the WHOLE-TABLE dump (206 claim rows, 56 still `state: active`
+#   from finished lanes) gave retire=3 — every tree a stale active row names
+#   REFUSES (OWNED_BY_LIVE_LANE).  POST-fix whole-table figures are pending
+#   the final gate's read-only run (do not quote the numbers above as
+#   current).  Without --census the
 #   ownership gate is unavailable(no-census-source) and EVERY non-keep tree
 #   refuses (retire=0) — that is correct: a missing census is an incomplete
 #   read, and it is why retire>0 requires the file above.
