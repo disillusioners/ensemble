@@ -158,6 +158,16 @@ $accent-red: #EF4444;
   font-weight: 500;
 }
 
+// The RUN NOW affordance of a system row (M3): the control is disabled,
+// this names who can actually run it.
+.run-now-affordance {
+  font-size: 11px;
+  color: $text-muted;
+  font-style: italic;
+  align-self: center;
+  margin-right: 8px;
+}
+
 .timing-label {
   color: $text-muted;
 }

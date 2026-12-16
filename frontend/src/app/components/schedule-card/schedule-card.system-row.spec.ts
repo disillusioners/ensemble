@@ -10,7 +10,10 @@
 //   * NO pause/stop affordance (the daemon refuses both);
 //   * edit + delete DISABLED, carrying the typed reason (owner marker +
 //     API refusal code) on their tooltip;
-//   * RUN NOW present (the only write a system row accepts).
+//   * RUN NOW VISIBLE but DISABLED with the Ari affordance (M3: the REST
+//     /trigger route carries no caller identity, so an HTTP run-now on a
+//     system row is a guaranteed SYSTEM_SCHEDULE_RUN_NOW_NOT_PERMITTED
+//     refusal), linked through aria-describedby.
 //
 // Exercised through the REAL component (house style — the page-level
 // precedent is schedules.terminal-followup.spec.ts).
@@ -20,8 +23,11 @@ import { provideNoopAnimations } from '@angular/platform-browser/animations';
 import { ScheduleCardComponent } from './schedule-card.component';
 import type { Schedule } from '../../models/scheduler.model';
 import {
+  RUN_NOW_SYSTEM_AFFORDANCE,
   SYSTEM_SCHEDULE_REFUSAL_CODES,
   SYSTEM_SCHEDULE_RUN_NOW_REFUSAL_CODES,
+  runNowAffordanceId,
+  systemScheduleReadOnlyReason,
 } from '../../models/system-schedule.model';
 
 /** A system-owned, condition-driven row (the disk-watchdog backstop shape). */
@@ -195,15 +201,17 @@ describe('ScheduleCardComponent — system-owned (event-driven) row', () => {
       );
     });
 
-    it('the RUN NOW reason names the whole run-now FENCE family (not one code)', () => {
+    it('the run-now reason names the Ari ACTION, and the family stays documented in the model', () => {
       render(makeSystemRow({ status: 'stopped' }));
-      const reason = component.triggerDisabledReason();
-      // It must say the refusal is ONE OF the family, listing the anchor
-      // AND the sibling members — never present the anchor as "the" code.
-      expect(reason).toContain('ONE OF');
-      expect(reason).toContain(SYSTEM_SCHEDULE_REFUSAL_CODES['run-now']);
+      // M3: the reason is the affordance (an HTTP run-now is a guaranteed
+      // refusal whatever the fence taxonomy says).
+      expect(component.triggerDisabledReason()).toBe(RUN_NOW_SYSTEM_AFFORDANCE);
+      // The run-now refusal is still a TAXONOMY, not one code — the model's
+      // typed reason keeps naming the whole family for any real banner.
+      const typed = systemScheduleReadOnlyReason(makeSystemRow(), 'run-now');
+      expect(typed).toContain('ONE OF');
       for (const code of SYSTEM_SCHEDULE_RUN_NOW_REFUSAL_CODES) {
-        expect(reason).toContain(code);
+        expect(typed).toContain(code);
       }
       expect(SYSTEM_SCHEDULE_RUN_NOW_REFUSAL_CODES.length).toBeGreaterThan(1);
     });
@@ -222,23 +230,41 @@ describe('ScheduleCardComponent — system-owned (event-driven) row', () => {
 
   // ── RUN NOW ──────────────────────────────────────────────────────────
   describe('RUN NOW', () => {
-    it('is present and enabled for an armed system-owned row', () => {
+    it('stays VISIBLE but DISABLED on a system row, with the Ari affordance', () => {
       render(makeSystemRow());
       const trigger = button('.trigger-btn');
       expect(trigger).not.toBeNull();
-      expect(trigger!.disabled).toBe(false);
+      expect(trigger!.disabled).toBe(true);
       expect(trigger!.getAttribute('aria-label')).toBe('Run now');
     });
 
-    it('names the affordance "Run now" on its tooltip', () => {
-      render(makeSystemRow());
-      expect(component.triggerDisabledReason()).toBe('');
+    it('is disabled even on an ARMED system row (an HTTP run-now is a guaranteed refusal)', () => {
+      render(makeSystemRow({ status: 'running' }));
+      expect(button('.trigger-btn')!.disabled).toBe(true);
     });
 
-    it('a DISARMED system row never points at "start the schedule first" (a dead end)', () => {
+    it('renders the affordance text and links it through aria-describedby', () => {
+      render(makeSystemRow());
+      const trigger = button('.trigger-btn')!;
+      const describedBy = trigger.getAttribute('aria-describedby');
+      expect(describedBy).toBe(runNowAffordanceId(makeSystemRow()));
+      const text = (fixture.nativeElement as HTMLElement).querySelector(`#${describedBy}`);
+      expect(text).not.toBeNull();
+      expect(text!.textContent).toContain(RUN_NOW_SYSTEM_AFFORDANCE);
+      expect(RUN_NOW_SYSTEM_AFFORDANCE).toBe('Run Now is an Ari action — ask Ari');
+    });
+
+    it('names the Ari affordance as the reason, never a "start the schedule first" dead end', () => {
       render(makeSystemRow({ status: 'stopped' }));
+      expect(component.triggerDisabledReason()).toBe(RUN_NOW_SYSTEM_AFFORDANCE);
       expect(component.triggerDisabledReason()).not.toContain('start the schedule first');
-      expect(component.triggerDisabledReason()).toContain('owner=system');
+    });
+
+    it('keeps an ordinary row\u2019s RUN NOW enabled while armed, with no affordance', () => {
+      const el = render(makeUserRow());
+      expect(button('.trigger-btn')!.disabled).toBe(false);
+      expect(button('.trigger-btn')!.getAttribute('aria-describedby')).toBeNull();
+      expect(el.querySelector('.run-now-affordance')).toBeNull();
     });
   });
 });

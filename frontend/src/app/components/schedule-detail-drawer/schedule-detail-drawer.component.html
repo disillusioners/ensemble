@@ -432,16 +432,24 @@
             Stop
           </button>
         }
+        <!-- RUN NOW
+             M3: on a system row the control stays VISIBLE but DISABLED with
+             the Ari affordance (REST /trigger carries no caller identity, so
+             an HTTP run-now is a guaranteed refusal). -->
         <span
           [matTooltip]="triggerDisabledReason() || 'Run now'"
           matTooltipPosition="above">
           <button mat-stroked-button
                   (click)="onTrigger()"
-                  [disabled]="actionLoading() || schedule()?.status !== 'running'">
+                  [attr.aria-describedby]="isSystem() ? runNowAffordanceId() : null"
+                  [disabled]="actionLoading() || triggerDisabled()">
             <mat-icon>flash_on</mat-icon>
             Trigger Now
           </button>
         </span>
+        @if (isSystem()) {
+          <span class="run-now-affordance" [id]="runNowAffordanceId()">{{ runNowAffordance }}</span>
+        }
         @if (!showDeleteConfirm()) {
           <span
             [matTooltip]="deleteReadOnlyReason()"

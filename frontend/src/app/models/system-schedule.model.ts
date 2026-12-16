@@ -203,6 +203,28 @@ export function eventDrivenLabel(schedule: Schedule | null | undefined): string 
 }
 
 /**
+ * The affordance text a system row's RUN NOW carries (M3).
+ *
+ * Ruling R1: the REST ``/trigger`` route carries no caller identity, so a
+ * system row's RUN NOW over HTTP is a guaranteed
+ * ``SYSTEM_SCHEDULE_RUN_NOW_NOT_PERMITTED`` refusal. The UI therefore stops
+ * offering an action that can only fail: the control stays VISIBLE but
+ * DISABLED, and this text names who can actually run it.
+ */
+export const RUN_NOW_SYSTEM_AFFORDANCE = 'Run Now is an Ari action — ask Ari';
+
+/**
+ * The DOM id of the RUN NOW affordance text of a row.
+ *
+ * Per-row (the schedule id rides it) because MANY cards render at once on
+ * the /schedules grid — a shared id would make ``aria-describedby`` point
+ * at the first card's text for every card.
+ */
+export function runNowAffordanceId(schedule: Schedule | null | undefined): string {
+  return `run-now-affordance-${schedule?.id ?? 'unknown'}`;
+}
+
+/**
  * The typed reason rendered on a disabled control of a system row: the
  * OWNER MARKER plus the API REFUSAL CODE the daemon answers that verb
  * with.

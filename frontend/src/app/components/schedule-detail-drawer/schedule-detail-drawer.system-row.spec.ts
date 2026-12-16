@@ -7,7 +7,11 @@
 //   * state the CONDITION the row fires on;
 //   * show the EXECUTION HISTORY (the panel the operator checks after a
 //     RUN NOW);
-//   * keep RUN NOW (Trigger Now) available;
+//   * keep RUN NOW (Trigger Now) VISIBLE but DISABLED with the Ari
+//     affordance (M3: the REST /trigger route carries no caller identity,
+//     so an HTTP run-now on a system row is a guaranteed
+//     SYSTEM_SCHEDULE_RUN_NOW_NOT_PERMITTED refusal), linked through
+//     aria-describedby;
 //   * disable every write control (edit, delete) with the typed reason;
 //   * offer NO pause/stop affordance;
 //   * render NO next-run timestamp for an event-driven row;
@@ -23,8 +27,10 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { ScheduleDetailDrawerComponent } from './schedule-detail-drawer.component';
 import type { Schedule, ScheduleExecution } from '../../models/scheduler.model';
 import {
+  RUN_NOW_SYSTEM_AFFORDANCE,
   SYSTEM_SCHEDULE_REFUSAL_CODES,
   SYSTEM_SCHEDULE_RUN_NOW_REFUSAL_CODES,
+  runNowAffordanceId,
 } from '../../models/system-schedule.model';
 
 /** A system-owned, condition-driven row. */
@@ -126,13 +132,18 @@ describe('ScheduleDetailDrawerComponent — system-owned (event-driven) row', ()
       expect(el.textContent).toContain('inst-1');
     });
 
-    it('keeps RUN NOW (Trigger Now) present and enabled', () => {
+    it('keeps RUN NOW (Trigger Now) VISIBLE but DISABLED with the Ari affordance', () => {
       render(SYSTEM_ROW);
       const trigger = Array.from(
         (fixture.nativeElement as HTMLElement).querySelectorAll('button'),
       ).find((b) => (b.textContent ?? '').includes('Trigger Now')) as HTMLButtonElement | undefined;
       expect(trigger).toBeDefined();
-      expect(trigger!.disabled).toBe(false);
+      expect(trigger!.disabled).toBe(true);
+      const describedBy = trigger!.getAttribute('aria-describedby');
+      expect(describedBy).toBe(runNowAffordanceId(SYSTEM_ROW));
+      const text = (fixture.nativeElement as HTMLElement).querySelector('#' + describedBy);
+      expect(text).not.toBeNull();
+      expect(text!.textContent).toContain(RUN_NOW_SYSTEM_AFFORDANCE);
     });
   });
 
@@ -198,33 +209,9 @@ describe('ScheduleDetailDrawerComponent — system-owned (event-driven) row', ()
     });
   });
 
-  // ── The typed refusal from the daemon ────────────────────────────────
-  describe('a refused write surfaces the daemon code + message', () => {
-    it('surfaces ANY arriving run-now fence code verbatim (never renames to the anchor)', () => {
-      render(SYSTEM_ROW);
-      component.onTrigger();
-      const req = httpMock.expectOne((r) => r.url === '/api/schedules/sys-1/trigger');
-      // A NON-anchor family member: the UI must show THIS code, not the
-      // SYSTEM_SCHEDULE_RUN_NOW_FENCE_REFUSED anchor it might assume.
-      const arrivingCode = SYSTEM_SCHEDULE_RUN_NOW_REFUSAL_CODES.find(
-        (code) => code !== SYSTEM_SCHEDULE_REFUSAL_CODES['run-now'],
-      )!;
-      req.flush(
-        {
-          detail: {
-            code: arrivingCode,
-            message: "REFUSED — schedule 'Disk watchdog backstop' is SYSTEM-OWNED (protected)",
-          },
-        },
-        { status: 403, statusText: 'Forbidden' },
-      );
-      fixture.detectChanges();
-      const banner = (fixture.nativeElement as HTMLElement).querySelector('.action-error');
-      expect(banner).not.toBeNull();
-      expect(banner!.textContent).toContain(arrivingCode);
-      expect(banner!.textContent).not.toContain(SYSTEM_SCHEDULE_REFUSAL_CODES['run-now']);
-      expect(banner!.textContent).toContain('REFUSED');
-      expect(banner!.textContent).toContain('SYSTEM-OWNED');
-    });
-  });
+  // ── The real refusal path stays intact ───────────────────────────────
+  // M3 disables RUN NOW on a system row, so no spec CLICKS it expecting a
+  // 403. The `formatApiRefusal` banner code path is unchanged and is
+  // covered by the local-write refusal above (the typed code + message)
+  // and by the page-level spec (an arriving envelope surfaces verbatim).
 });

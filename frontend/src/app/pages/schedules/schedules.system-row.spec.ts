@@ -186,34 +186,32 @@ describe('SchedulesComponent — system-owned row', () => {
     });
   });
 
-  // ── RUN NOW stays available, and its refusal is typed ───────────────
-  describe('RUN NOW', () => {
-    it('ISSUES the trigger for a system-owned row (it is the one accepted write)', () => {
+  // ── RUN NOW is an Ari action on a system row (M3) ───────────────────
+  // Ruling R1: REST /trigger carries no caller identity, so a system row's
+  // Run Now over HTTP is a guaranteed SYSTEM_SCHEDULE_RUN_NOW_NOT_PERMITTED
+  // refusal. The UI stops offering it (card + drawer render it disabled
+  // with the affordance) and no spec clicks it expecting a 403.
+  describe('RUN NOW (Ari action on a system row)', () => {
+    it('the card and drawer render RUN NOW disabled with the Ari affordance', () => {
       mount();
-      component.onTriggerSchedule(SYSTEM_ROW);
-      const req = httpMock.expectOne('/api/schedules/sys-1/trigger');
-      expect(req.request.method).toBe('POST');
-      req.flush({ execution_id: 'exec-1' });
-      // A successful trigger reloads the list.
-      httpMock.expectOne('/api/schedules').flush(PAGE);
+      const cardSrc = readFileSync(
+        join(__dirname, '..', '..', 'components', 'schedule-card', 'schedule-card.component.html'),
+        'utf-8',
+      );
+      const drawerSrc = readFileSync(
+        join(__dirname, '..', '..', 'components', 'schedule-detail-drawer', 'schedule-detail-drawer.component.html'),
+        'utf-8',
+      );
+      for (const src of [cardSrc, drawerSrc]) {
+        expect(src).toContain('run-now-affordance');
+        expect(src).toContain('[attr.aria-describedby]="isSystem() ? runNowAffordanceId() : null"');
+      }
     });
 
-    it('surfaces the daemon refusal code + message when the trigger is refused', () => {
-      mount();
-      component.onTriggerSchedule(SYSTEM_ROW);
-      const req = httpMock.expectOne('/api/schedules/sys-1/trigger');
-      req.flush(
-        {
-          detail: {
-            code: SYSTEM_SCHEDULE_REFUSAL_CODES['run-now'],
-            message: 'REFUSED — schedule is SYSTEM-OWNED (protected)',
-          },
-        },
-        { status: 403, statusText: 'Forbidden' },
-      );
-      const message = (snackBar.open as jest.Mock).mock.calls[0][0] as string;
-      expect(message).toContain(SYSTEM_SCHEDULE_REFUSAL_CODES['run-now']);
-      expect(message).toContain('REFUSED');
+    it('the page keeps formatApiRefusal for a REAL refusal banner (unchanged path)', () => {
+      // The handler still renders the daemon's typed code + message when a
+      // refusal actually arrives.
+      expect(pageSrc).toContain('formatApiRefusal(err)');
     });
   });
 

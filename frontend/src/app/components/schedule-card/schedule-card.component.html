@@ -106,7 +106,10 @@
 
     <span class="action-divider"></span>
 
-    <!-- Trigger Manual Execution (RUN NOW) -->
+    <!-- Trigger Manual Execution (RUN NOW)
+         M3: on a system row the control stays VISIBLE but DISABLED with the
+         Ari affordance (REST /trigger carries no caller identity, so an
+         HTTP run-now is a guaranteed refusal). -->
     <span
       [matTooltip]="triggerDisabledReason() || 'Run now'"
       matTooltipPosition="above">
@@ -114,11 +117,12 @@
         mat-icon-button
         class="action-btn trigger-btn"
         aria-label="Run now"
+        [attr.aria-describedby]="isSystem() ? runNowAffordanceId() : null"
         [disabled]="triggerDisabled()"
         (click)="onTrigger(); $event.stopPropagation()">
         <mat-icon>bolt</mat-icon>
       </button>
-    </span>
+    </span>@if (isSystem()) {<span class="run-now-affordance" [id]="runNowAffordanceId()">{{ runNowAffordance }}</span>}
 
     <!-- Edit (read-only on a system-owned row: the typed reason rides the
          tooltip, the owner marker rides the badge) -->

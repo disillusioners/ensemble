@@ -21,10 +21,12 @@ import type {
   SessionMode,
 } from '../../models/scheduler.model';
 import {
+  RUN_NOW_SYSTEM_AFFORDANCE,
   conditionSummaryFor,
   eventDrivenLabel,
   formatApiRefusal,
   isSystemSchedule,
+  runNowAffordanceId,
   systemScheduleReadOnlyReason,
   type SystemScheduleVerb,
 } from '../../models/system-schedule.model';
@@ -176,16 +178,36 @@ export class ScheduleDetailDrawerComponent {
    * A system row that is not armed must NOT point at "start the schedule
    * first" — a system row cannot be started by hand (that is a dead end).
    */
+  /**
+   * Why RUN NOW is unavailable (empty ⇒ it is available).
+   *
+   * M3 (ruling R1): a system row's RUN NOW over HTTP is a GUARANTEED
+   * ``SYSTEM_SCHEDULE_RUN_NOW_NOT_PERMITTED`` refusal (the REST route
+   * carries no caller identity) — so the control is disabled whatever the
+   * row's armed state, and the reason is the Ari affordance, not a
+   * dead-end "start the schedule first".
+   */
   readonly triggerDisabledReason = computed(() => {
+    if (this.isSystem()) return RUN_NOW_SYSTEM_AFFORDANCE;
     if (this.schedule()?.status === 'running') return '';
-    if (this.isSystem()) {
-      return (
-        `${this.runNowReadOnlyReason()} RUN NOW needs an armed row, and a ` +
-        'system-owned row cannot be started by hand.'
-      );
-    }
     return 'To use the trigger feature you need to start the schedule first.';
   });
+
+  /**
+   * RUN NOW availability.
+   *
+   * A system row never offers it (M3); an ordinary row offers it only
+   * while armed.
+   */
+  readonly triggerDisabled = computed(
+    () => this.isSystem() || this.schedule()?.status !== 'running',
+  );
+
+  /** The DOM id of the RUN NOW affordance text (the a11y description). */
+  readonly runNowAffordanceId = computed(() => runNowAffordanceId(this.schedule()));
+
+  /** The RUN NOW affordance text a system row renders (M3). */
+  readonly runNowAffordance = RUN_NOW_SYSTEM_AFFORDANCE;
 
   hasChanges = computed(() => {
     const schedule = this.schedule();

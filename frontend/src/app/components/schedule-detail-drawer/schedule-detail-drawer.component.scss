@@ -137,6 +137,15 @@ mat-chip {
   }
 }
 
+// The RUN NOW affordance of a system row (M3): the control is disabled,
+// this names who can actually run it.
+.run-now-affordance {
+  align-self: center;
+  font-size: 11px;
+  color: var(--text-tertiary, #757575);
+  font-style: italic;
+}
+
 // Section Styles
 .detail-section {
   padding: 20px;
