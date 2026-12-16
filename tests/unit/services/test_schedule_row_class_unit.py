@@ -370,3 +370,82 @@ def test_minted_row_system_key_alone_still_protects():
     assert is_system_row(row)
     with pytest.raises(SystemScheduleRefused):
         assert_row_mutable(row, verb="cancel")
+
+
+# ── FIX-10: system_key_of reads the SERIALIZED attribute too ───────────
+
+
+def test_key_only_serialized_row_is_system():
+    """A ScheduleDetail-style fallback carrying ``system_key`` with NO
+    ``config`` must classify SYSTEM (the tool pre-gate's loud message
+    depends on it)."""
+    row = SimpleNamespace(source_id="s-1", label="backstop", system_key="k1")
+    assert system_key_of(row) == "k1"
+    assert is_system_row(row)
+
+
+def test_key_only_serialized_row_blank_or_none_is_agent():
+    assert not is_system_row(SimpleNamespace(system_key="  "))
+    assert not is_system_row(SimpleNamespace(system_key=None))
+    assert not is_system_row(SimpleNamespace(system_key=123))
+
+
+def test_config_key_wins_over_the_attribute():
+    row = SimpleNamespace(config={"system_key": "from-config"}, system_key="from-attr")
+    assert system_key_of(row) == "from-config"
+
+
+# ── FIX-7: census-UNKNOWN is NOT lane-in-flight ────────────────────────
+
+
+def test_census_unknown_maps_to_the_generic_fence_refusal():
+    text = (
+        "rule 3 (in-flight census): census UNKNOWN (not 'none') — "
+        "refusing to dispatch: boom"
+    )
+    assert run_now_refusal_code(text) == CODE_RUN_NOW_FENCE_REFUSED
+
+
+def test_census_in_flight_still_maps_to_lane_in_flight():
+    text = "rule 3 (in-flight census): 1 live same-kind (disk-cleanup) lane(s) cross-project"
+    assert run_now_refusal_code(text) == CODE_RUN_NOW_LANE_IN_FLIGHT
+
+
+# ── B1 / FIX-1: the shared reserved-key helper ─────────────────────────
+
+
+def test_config_promotion_refused_when_the_key_differs():
+    from daemon.services.schedule_row_class import (
+        assert_config_not_promoting_system,
+    )
+
+    with pytest.raises(SystemScheduleRefused) as ei:
+        assert_config_not_promoting_system({"system_key": "new"}, None, surface="unit")
+    assert ei.value.code == CODE_CREATE_AS_SYSTEM
+    with pytest.raises(SystemScheduleRefused) as ei:
+        assert_config_not_promoting_system({"system_key": "changed"}, "stored")
+    assert ei.value.code == CODE_CREATE_AS_SYSTEM
+    assert "SYSTEM_KEY_RESERVED" not in str(ei.value)  # primary vocabulary only
+
+
+def test_config_promotion_allows_identical_and_absent():
+    from daemon.services.schedule_row_class import (
+        assert_config_not_promoting_system,
+    )
+
+    assert_config_not_promoting_system({"system_key": "same"}, "same")
+    assert_config_not_promoting_system({"system_key": None}, "stored")
+    assert_config_not_promoting_system({}, "stored")
+    assert_config_not_promoting_system(None, "stored")
+    assert_config_not_promoting_system("not-a-dict", "stored")
+
+
+def test_strip_reserved_config_keys_drops_system_owned_only():
+    from daemon.services.schedule_row_class import strip_reserved_config_keys
+
+    cfg = {"system_owned": True, "system_key": "k", "agent": "ari"}
+    out = strip_reserved_config_keys(cfg)
+    assert out is cfg
+    assert "system_owned" not in cfg
+    assert cfg["system_key"] == "k"  # adjudicated by the promotion helper
+    assert strip_reserved_config_keys(None) is None

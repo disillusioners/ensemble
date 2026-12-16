@@ -528,26 +528,6 @@ async def update_schedule(schedule_id: str, schedule_update: ScheduleUpdate, req
             ).model_dump()
         )
 
-    # Round-5 fix: cancel is TERMINAL (ADR-005/007). PUT /schedules/{id}
-    # must not mutate a cancelled row — cancel_schedule evicts the adapter
-    # (seam-2 invariant), but the DB row + name + config still linger.
-    # Without it the route silently re-writes the persisted config (so the
-    # row becomes re-cancellable / re-boot-startable), violating the
-    # "never fires again, not after a daemon restart" tools_note contract.
-    # Mirrors the landed POST /start 409 (commit 2e7c5288, schedules.py:516)
-    # — same error code, same HTTP status — and the DELETE cancel-already-
-    # cancelled mapping at :284. Gate sits AFTER the get-or-404 (unknown
-    # ids still 404 SOURCE_NOT_FOUND) and source_type check (non-scheduler
-    # rows still 400 INVALID_REQUEST).
-    if existing.status == SourceStatus.cancelled.value:
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "code": "SCHEDULE_ALREADY_CANCELLED",
-                "message": f"Schedule {schedule_id} is cancelled and cannot be updated (cancel is terminal)",
-            },
-        )
-
     # C2/A1: SYSTEM-OWNED PROTECTION. The PUT route merges a FREE-FORM config
     # (condition / agent / message / paused) and writes the row directly —
     # it does not pass through ``scheduling_service.update_schedule``, so
@@ -556,6 +536,11 @@ async def update_schedule(schedule_id: str, schedule_update: ScheduleUpdate, req
     # The VERB family is derived from WHAT the request touches: an incoming
     # ``condition`` key is the condition-edit family; anything else is the
     # update family. ``reason_code`` carries the typed code.
+    #
+    # ORDER (FIX-6): the row-class gate runs BEFORE the cancelled gate, so a
+    # SYSTEM row ALWAYS answers with the system code (never the generic
+    # SCHEDULE_ALREADY_CANCELLED 409).  A cancelled AGENT row still gets the
+    # terminal 409 from the gate below.
     _put_verb = (
         VERB_CONDITION_EDIT
         if isinstance(schedule_update.config, dict)
@@ -572,6 +557,27 @@ async def update_schedule(schedule_id: str, schedule_update: ScheduleUpdate, req
                 "legacy_code": "SCHEDULE_SYSTEM_OWNED",
                 "verb": getattr(exc, "verb", None),
                 "message": str(exc),
+            },
+        )
+
+    # Round-5 fix: cancel is TERMINAL (ADR-005/007). PUT /schedules/{id}
+    # must not mutate a cancelled row — cancel_schedule evicts the adapter
+    # (seam-2 invariant), but the DB row + name + config still linger.
+    # Without it the route silently re-writes the persisted config (so the
+    # row becomes re-cancellable / re-boot-startable), violating the
+    # "never fires again, not after a daemon restart" tools_note contract.
+    # Mirrors the landed POST /start 409 (commit 2e7c5288, schedules.py:516)
+    # — same error code, same HTTP status — and the DELETE cancel-already-
+    # cancelled mapping at :284. Gate sits AFTER the get-or-404 (unknown
+    # ids still 404 SOURCE_NOT_FOUND) and source_type check (non-scheduler
+    # rows still 400 INVALID_REQUEST) and AFTER the row-class gate (a
+    # SYSTEM row answers its own code first).
+    if existing.status == SourceStatus.cancelled.value:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "SCHEDULE_ALREADY_CANCELLED",
+                "message": f"Schedule {schedule_id} is cancelled and cannot be updated (cancel is terminal)",
             },
         )
 
@@ -625,6 +631,41 @@ async def update_schedule(schedule_id: str, schedule_update: ScheduleUpdate, req
     else:
         updated_name = existing.name
     updated_config = schedule_update.config if schedule_update.config is not None else existing.config
+
+    # B1 (BLOCKING): a free-form PUT must never PROMOTE an agent row into the
+    # SYSTEM class.  The merge below replaces the JSON column with no key
+    # filter, so an incoming ``config.system_key`` would make the row SYSTEM
+    # from the next read on (refused by every verb AND GC-exempt →
+    # unremovable in-app).  The shared helper is the ONE gate (the sources
+    # PUT calls it too); the row-class gate above only classified the
+    # EXISTING row.  Also drop the daemon-only ``system_owned`` flag: a PUT
+    # never sets the protection column.
+    from daemon.services.schedule_row_class import (
+        assert_config_not_promoting_system,
+        strip_reserved_config_keys,
+    )
+
+    if isinstance(schedule_update.config, dict):
+        try:
+            assert_config_not_promoting_system(
+                schedule_update.config,
+                (existing.config or {}).get("system_key")
+                if isinstance(existing.config, dict)
+                else None,
+                surface="PUT /api/schedules/{id}",
+            )
+        except SystemOwnedScheduleError as exc:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": getattr(exc, "code", None)
+                    or "SYSTEM_SCHEDULE_CREATE_AS_SYSTEM",
+                    "legacy_code": "SYSTEM_KEY_RESERVED",
+                    "verb": getattr(exc, "verb", None),
+                    "message": str(exc),
+                },
+            )
+        strip_reserved_config_keys(schedule_update.config)
 
     # Handle partial config update (merge with existing config)
     if schedule_update.config is not None and existing.config:

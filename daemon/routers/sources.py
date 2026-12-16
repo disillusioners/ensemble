@@ -488,28 +488,39 @@ async def update_source(source_id: str, source_update: SourceUpdate, request: Re
                 "webhook_secret": stored_secret,
             }
 
-    # C2/B1-R2: never let a generic update INJECT or CHANGE the system
-    # identity key on ANY row (a foreign row carrying system_key could be
-    # mistaken for the protected backstop). An unchanged echo is a no-op
-    # and stays allowed (GET->PUT round-trips survive).
+    # C2/B1-R2 + B1 (system-schedule-row-class): never let a generic update
+    # INJECT or CHANGE the system identity key on ANY row (a foreign row
+    # carrying system_key could be mistaken for the protected backstop). An
+    # unchanged echo is a no-op and stays allowed (GET->PUT round-trips
+    # survive). The adjudication is the SHARED helper (the schedules PUT
+    # calls the same one); this route keeps its historical literal as the
+    # ``legacy_code`` alias.
+    from daemon.services.schedule_row_class import (
+        assert_config_not_promoting_system,
+        strip_reserved_config_keys,
+    )
+
     if isinstance(updated_config, dict):
-        incoming_system_key = updated_config.get("system_key")
-        stored_system_key = (existing.config or {}).get("system_key")
-        if (
-            incoming_system_key is not None
-            and incoming_system_key != stored_system_key
-        ):
+        try:
+            assert_config_not_promoting_system(
+                updated_config,
+                (existing.config or {}).get("system_key")
+                if isinstance(existing.config, dict)
+                else None,
+                surface="PUT /api/sources/{id}",
+            )
+        except SystemOwnedScheduleError as exc:
             raise HTTPException(
                 status_code=403,
                 detail={
-                    "code": "SYSTEM_KEY_RESERVED",
-                    "message": (
-                        "config.system_key is reserved for daemon-internal "
-                        "writers; it cannot be set or changed through the "
-                        "sources API."
-                    ),
+                    "code": getattr(exc, "code", None)
+                    or "SYSTEM_SCHEDULE_CREATE_AS_SYSTEM",
+                    "legacy_code": "SYSTEM_KEY_RESERVED",
+                    "verb": getattr(exc, "verb", None),
+                    "message": str(exc),
                 },
             )
+        strip_reserved_config_keys(updated_config)
     updated_enabled = source_update.enabled if source_update.enabled is not None else existing.enabled
     updated_autostart = source_update.autostart if source_update.autostart is not None else getattr(existing, "autostart", True)
     

@@ -103,7 +103,9 @@ registry (a future watchdog knob extends the lock by construction).
   threshold so the lane never fires is the same act as cancelling it. On the
   HTTP surface the refusal is a typed **403** with
   `{"code": "SYSTEM_SETTING_READ_ONLY", "key": …, "message": …}` (never a 500).
-* `settings_get` reports `locked: true` / `writable: false` for those keys.
+* `settings_get` (the agent tool) AND `GET /api/settings/daemon[/{key}]`
+  (HTTP) report `locked: true` / `writable: false` for those keys, so the
+  settings UI can render the lock.
 * Operator changes go through the daemon control surface (env / yaml at
   boot), never a managed-key write. `len(MANAGED_KEYS)` stays 35 (this lane
   adds no key).
@@ -120,19 +122,28 @@ fire uses (fresh tick → evaluator → follow-through → `Fences.pre_dispatch`
   census): a lane already dispatched inside the window → REFUSED
   `RUN_NOW_LANE_WINDOW`;
 * **rule 3** — an in-flight same-kind lane (or the in-process dispatch lock)
-  suppresses → REFUSED `RUN_NOW_LANE_IN_FLIGHT`;
+  suppresses → REFUSED `RUN_NOW_LANE_IN_FLIGHT`; a census that cannot be
+  READ (census UNKNOWN) is NOT "in flight" → REFUSED the generic
+  `RUN_NOW_FENCE_REFUSED` (fail-closed);
 * **backoff** — the post-void backoff is live → REFUSED `RUN_NOW_BACKOFF`;
 * **evaluator authority** — no sustained breach → REFUSED
   `RUN_NOW_NOT_AUTHORISED` (the daemon evaluator is the ONLY authoriser);
 * **degraded config** → REFUSED `RUN_NOW_CONFIG_DEGRADED`;
 * **caller gate** (mirrors `disk_watchdog_run_now`, ari-only) →
-  `RUN_NOW_NOT_PERMITTED`; **owner unarmed** → `RUN_NOW_UNAVAILABLE`;
+  `RUN_NOW_NOT_PERMITTED`; **owner unarmed** → `RUN_NOW_UNAVAILABLE`
+  (also the answer for an UNREGISTERED system key — the owner is resolved
+  by `system_key` through the code-owned registry, so a forged key-only row
+  dispatches nothing);
 * any other fence refusal → `RUN_NOW_FENCE_REFUSED`.
 
 Wire status: `RUN_NOW_NOT_PERMITTED` → **403** (authorization); every other
 run-now refusal → **409** (the state refuses), both with the
 `{"code", "legacy_code", "message"}` envelope. Rule 5 holds inside the
 owner: the cycle's report is emitted ALWAYS, even when nothing is reclaimed.
+The manual run-now ALSO writes a `schedule_executions` receipt (the same
+ledger `GET /api/schedules/{id}/executions` reads): `dispatched` on a lane,
+`skipped_by_condition` when the evaluator authorises nothing, `failed`
+(carrying the typed code + refusal text) otherwise.
 
 An AGENT row's run-now keeps the classic manual-trigger semantics (the live
 adapter enqueues the fire; the execution ledger records it).

@@ -130,3 +130,38 @@ async def test_unlocked_key_still_writes_and_clears(client, settings_engine):
     cleared = await client.delete(f"{URL}/{UNLOCKED_KEY}")
     assert cleared.status_code == 200, cleared.text
     assert _read_row(settings_engine, UNLOCKED_KEY) is None
+
+
+# ── FIX-8: the READ surface carries the lock indicator ─────────────────
+
+
+@pytest.mark.asyncio
+async def test_get_list_carries_the_lock_indicator(client):
+    resp = await client.get(URL)
+    assert resp.status_code == 200, resp.text
+    by_key = {e["key"]: e for e in resp.json()["settings"]}
+    locked = by_key[LOCKED_KEY]
+    assert locked["locked"] is True
+    assert locked["writable"] is False
+    unlocked = by_key[UNLOCKED_KEY]
+    assert unlocked["locked"] is False
+    assert unlocked["writable"] is True
+
+
+@pytest.mark.asyncio
+async def test_every_entry_carries_a_consistent_lock_indicator(client):
+    """Per-key projection end to end: the lock set is EXACTLY the
+    ``limits.disk_watchdog_*`` namespace, and ``writable`` is its inverse."""
+    from daemon.services.system_locked_settings import SYSTEM_LOCKED_KEYS
+
+    resp = await client.get(URL)
+    assert resp.status_code == 200, resp.text
+    entries = resp.json()["settings"]
+    assert entries, "the registry is never empty"
+    for entry in entries:
+        expected_locked = entry["key"] in SYSTEM_LOCKED_KEYS
+        assert entry["locked"] is expected_locked, entry["key"]
+        assert entry["writable"] is (not expected_locked), entry["key"]
+    # The disk-watchdog mount key (the motivating lane) IS locked.
+    mount = next(e for e in entries if e["key"] == "limits.disk_watchdog_mount")
+    assert mount["locked"] is True and mount["writable"] is False

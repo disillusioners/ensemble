@@ -329,3 +329,164 @@ async def test_sources_put_config_replace_on_a_system_row_is_refused():
         )
     assert ei.value.status_code == 403
     assert ei.value.detail["code"] == "SYSTEM_SCHEDULE_CONFIG_REPLACE"
+
+
+# ── B1 / FIX-1: PUT cannot promote an AGENT row into the SYSTEM class ──
+
+
+def _agent_row_with_config():
+    return _agent_row()
+
+
+@pytest.mark.asyncio
+async def test_put_cannot_inject_system_key(monkeypatch):
+    """The blocking B1 fact pattern: {"config": {"system_key": "x"}} on an
+    agent row used to make it SYSTEM (and GC-exempt) from the next read."""
+    from daemon.models.schedule import ScheduleUpdate
+    from daemon.routers.schedules import update_schedule as put_route
+
+    row = _agent_row_with_config()
+    before_config = dict(row.config)
+    before_flag = row.system_owned
+    repo = MagicMock()
+    repo.get_source_config = MagicMock(return_value=row)
+    repo.update_source_config = MagicMock()
+    manager = SimpleNamespace(is_write_paused=False, _source_repository=repo)
+    with pytest.raises(HTTPException) as ei:
+        await put_route(
+            "agent-1", ScheduleUpdate(config={"system_key": "x"}), _request(manager)
+        )
+    assert ei.value.status_code == 403
+    assert ei.value.detail["code"] == "SYSTEM_SCHEDULE_CREATE_AS_SYSTEM"
+    assert ei.value.detail["legacy_code"] == "SYSTEM_KEY_RESERVED"
+    # STORED CONFIG UNCHANGED, flag unchanged, still classifies AGENT.
+    assert row.config == before_config
+    assert row.system_owned is before_flag
+    from daemon.services.schedule_row_class import owner_class
+
+    assert owner_class(row) == "agent"
+    repo.update_source_config.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_put_on_a_keyed_row_answers_the_row_class_first():
+    """LAYERING: a row that already carries a stored key IS system-class, so
+    the row-class gate answers before the promotion helper (the helper is
+    the SECOND line, reached under the operator override)."""
+    from daemon.models.schedule import ScheduleUpdate
+    from daemon.routers.schedules import update_schedule as put_route
+
+    row = _agent_row()
+    row.config = {"agent": "ari", "system_key": "stored-k"}
+    before = dict(row.config)
+    repo = MagicMock()
+    repo.get_source_config = MagicMock(return_value=row)
+    repo.update_source_config = MagicMock()
+    manager = SimpleNamespace(is_write_paused=False, _source_repository=repo)
+    with pytest.raises(HTTPException) as ei:
+        await put_route(
+            "agent-1", ScheduleUpdate(config={"system_key": "other"}), _request(manager)
+        )
+    assert ei.value.status_code == 403
+    assert ei.value.detail["code"] == "SYSTEM_SCHEDULE_UPDATE"
+    assert row.config == before
+    repo.update_source_config.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_put_under_override_refuses_a_key_CHANGE_but_allows_an_echo(monkeypatch):
+    """With the operator override armed the row-class gate stands down, so
+    the promotion helper is the remaining line: a CHANGE is refused, the
+    IDENTICAL echo passes, and ``system_owned`` never reaches the config."""
+    from daemon.models.schedule import ScheduleUpdate
+    from daemon.routers.schedules import update_schedule as put_route
+    from daemon.services.schedule_row_class import SYSTEM_OWNED_WRITE_OVERRIDE_ENV
+
+    monkeypatch.setenv(SYSTEM_OWNED_WRITE_OVERRIDE_ENV, "1")
+    row = _agent_row()
+    row.config = {"agent": "ari", "system_key": "stored-k", "recurrence": "daily"}
+    repo = MagicMock()
+    repo.get_source_config = MagicMock(return_value=row)
+    manager = SimpleNamespace(is_write_paused=False, _source_repository=repo)
+
+    with pytest.raises(HTTPException) as ei:
+        await put_route(
+            "agent-1", ScheduleUpdate(config={"system_key": "other"}), _request(manager)
+        )
+    assert ei.value.status_code == 403
+    assert ei.value.detail["code"] == "SYSTEM_SCHEDULE_CREATE_AS_SYSTEM"
+
+    updated = _agent_row()
+    updated.config = dict(row.config)
+    repo.update_source_config = MagicMock(return_value=updated)
+    repo.get_latest_execution = MagicMock(return_value=None)
+    await put_route(
+        "agent-1",
+        ScheduleUpdate(config={"system_key": "stored-k", "system_owned": True}),
+        _request(manager),
+    )
+    written_config = repo.update_source_config.call_args.kwargs["config"]
+    assert "system_owned" not in written_config
+    assert written_config["system_key"] == "stored-k"
+
+
+@pytest.mark.asyncio
+async def test_sources_put_cannot_inject_system_key():
+    """The SECOND route uses the same helper and keeps its legacy literal."""
+    from daemon.models.source import SourceUpdate
+    from daemon.routers.sources import update_source as put_route
+
+    row = _agent_row()
+    row.source_type = "webhook"
+    row.config = {"polling_enabled": True}
+    before = dict(row.config)
+    repo = MagicMock()
+    repo.get_source_config = MagicMock(return_value=row)
+    manager = SimpleNamespace(is_write_paused=False, _source_repository=repo)
+    with pytest.raises(HTTPException) as ei:
+        await put_route(
+            "agent-1",
+            SourceUpdate(config={"system_key": "injected"}),
+            _request(manager),
+        )
+    assert ei.value.status_code == 403
+    assert ei.value.detail["code"] == "SYSTEM_SCHEDULE_CREATE_AS_SYSTEM"
+    assert ei.value.detail["legacy_code"] == "SYSTEM_KEY_RESERVED"
+    assert row.config == before
+
+
+# ── FIX-6: a CANCELLED system row answers PUT with the SYSTEM code ─────
+
+
+@pytest.mark.asyncio
+async def test_put_cancelled_system_row_answers_the_system_code():
+    from daemon.models.schedule import ScheduleUpdate
+    from daemon.routers.schedules import update_schedule as put_route
+
+    row = _system_row(status="cancelled")
+    repo = MagicMock()
+    repo.get_source_config = MagicMock(return_value=row)
+    manager = SimpleNamespace(is_write_paused=False, _source_repository=repo)
+    with pytest.raises(HTTPException) as ei:
+        await put_route(
+            SYS_ID, ScheduleUpdate(config={"message": "x"}), _request(manager)
+        )
+    assert ei.value.status_code == 403
+    assert ei.value.detail["code"] == "SYSTEM_SCHEDULE_UPDATE"
+    # NOT the generic terminal code.
+    assert "SCHEDULE_ALREADY_CANCELLED" not in str(ei.value.detail)
+
+
+@pytest.mark.asyncio
+async def test_put_cancelled_agent_row_still_gets_the_terminal_409():
+    from daemon.models.schedule import ScheduleUpdate
+    from daemon.routers.schedules import update_schedule as put_route
+
+    row = _agent_row(status="cancelled")
+    repo = MagicMock()
+    repo.get_source_config = MagicMock(return_value=row)
+    manager = SimpleNamespace(is_write_paused=False, _source_repository=repo)
+    with pytest.raises(HTTPException) as ei:
+        await put_route("agent-1", ScheduleUpdate(config={"message": "x"}), _request(manager))
+    assert ei.value.status_code == 409
+    assert ei.value.detail["code"] == "SCHEDULE_ALREADY_CANCELLED"

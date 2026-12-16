@@ -49,7 +49,10 @@ from daemon.services.settings_service import (
     resolve,
     set_settings_resolution_snapshot as _svc_set_snapshot,
 )
-from daemon.services.system_locked_settings import SystemSettingReadOnlyError
+from daemon.services.system_locked_settings import (
+    SystemSettingReadOnlyError,
+    lock_indicator,
+)
 from daemon.routers.snapshots import _proxy_to_snapshots_metrics
 from .schemas import (
     LanguagePreferenceResponse,
@@ -948,6 +951,11 @@ def _build_daemon_entries(
                 requires_restart=spec.requires_restart,
                 sensitive=spec.sensitive,
                 description=spec.description,
+                # FIX-8: SYSTEM-LOCK indicator (same source as the agent
+                # tool's entry: ``lock_indicator`` in
+                # daemon/services/system_locked_settings.py).
+                locked=lock_indicator(key)["locked"],
+                writable=lock_indicator(key)["writable"],
             )
         )
     return entries, restart_required

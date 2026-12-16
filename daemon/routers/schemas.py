@@ -2030,6 +2030,22 @@ class DaemonSettingEntry(BaseModel):
         ...,
         description="Operator-facing description from the managed-key registry.",
     )
+    #: SYSTEM-LOCK indicator (system-schedule-row-class A5/FIX-8): the key
+    #: belongs to a daemon-owned system lane (the disk-watchdog thresholds)
+    #: and can be neither set nor cleared through the settings interface.
+    #: ``writable`` is always ``not locked``.
+    locked: bool = Field(
+        default=False,
+        description=(
+            "True when the key is SYSTEM-LOCKED (a daemon-owned system "
+            "schedule's threshold) — settings writes are refused with "
+            "SYSTEM_SETTING_READ_ONLY."
+        ),
+    )
+    writable: bool = Field(
+        default=True,
+        description="False for a SYSTEM-LOCKED key (the inverse of locked).",
+    )
 
 
 class DaemonSettingsResponse(BaseModel):
