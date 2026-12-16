@@ -4,7 +4,16 @@ Commission: Q&A detail control — in-page popup (collapsed) + TRUE inline expan
 the existing same-origin detail document. Lane base `a9e694be2` (origin/latest at 00:48Z, v0.32.79);
 concurrent lane cut v0.32.80 at 01:09Z, so the lane synced onto `921bccbfb` mid-flight and the release
 slot is **v0.32.81**. Integration branch `sonic/qa-detail-overlay-inline`, tip at handoff authorship
-`9f5c0b00a` (the HANDOFF commit itself lands after this line and carries the tag).
+`9f5c0b00a`; the HANDOFF commit `a9968bafa` carries the annotated tag **v0.32.81**
+(`e25386f37`) and is the pushed `origin/latest`.
+
+**RELEASE STATE (updated 2026-12-16T04:12Z): STAGED — NOT promoted.** `releases/v0.32.81`
+staged at `/home/nea/agents-ensemble/releases/v0.32.81` from a detached clean worktree at the tag
+(`/home/nea/ensemble-src-wt-stage-v0.32.81`), `stage.sh live --version v0.32.81` exit 0,
+`staged_at=2026-12-16T04:10:03Z`, manifest `binary_version=0.32.81`,
+`source_commit=a9968bafafcc7b0e4bbfc8ff069202f5adcb93a0`, `rollback_safe=true`
+(source=explicit=true — see Known risks), `known_schema_gen=20261214_070000_create_disk_watchdog_backoff.sql`.
+`current` untouched (`releases/v0.32.76`) — the promote is the Emperor's ceremony.
 
 Merge order actually executed: slot 1 `qa-render` (727dcf424) -> slot 2 `qa-router` (2ca9b3ef0) ->
 sync origin/latest 921bccbfb (78af4cfb9) -> slot 3 `qa-browser` (4307846c3) -> slot 4 `qa-bump`
@@ -87,7 +96,7 @@ Integrated: **12 files vs origin/latest, +~1500/−380. NO migration, NO schema 
   browser run of its own.
 - **`QA_EXPECT=csp-block` negative-control run was NOT executed** this lane (the harness's other
   negative controls — token-required, foreign-origin, write-credential — ran as part of the pass run).
-- **No staged-binary boot smoke, no stage at all** — see Known risks: the 12 GiB stage disk gate is shut.
+- **No staged-binary boot smoke** — the staged `releases/v0.32.81` payload was assembled and integrity-walked (`stage.sh` exit 0) but never booted from the staged binary; that leg belongs to the ceremony ladder.
 - **PostgreSQL**: interactive tables/service exercised on file-backed SQLite only (unchanged from the
   feature's prior handoffs; this lane adds no schema).
 - **`uv sync` was not run** after the bump (hand edits are byte-identical to what uv would write; the
@@ -99,11 +108,36 @@ Integrated: **12 files vs origin/latest, +~1500/−380. NO migration, NO schema 
 
 ## Known risks
 
-- **STAGE BLOCKED — not a pass.** `stage.sh live` requires the 12 GiB disk gate; the root volume is at
-  ~97% (7.8 GiB free at 02:00Z, 8.08 GiB at 01:29Z per Ari's steer). Per the front-door steer the gate
-  is SHUT and no override flag (`--allow-stale-stage` is for a different, stale-stage case) may be used.
-  The release is therefore **MERGED + PUSHED + TAGGED, NOT STAGED** — the stage is a follow-up once the
-  disk is reclaimed.
+- **STAGED v0.32.81 — receipt.** Stage ran 2026-12-16T04:10Z from an isolated clean worktree detached at the
+  annotated tag `/home/nea/ensemble-src-wt-stage-v0.32.81` (`stage.sh live --version v0.32.81`, no
+  `--allow-stale-stage`; L1 tip-identity passed: HEAD == origin/latest == tag). Manifest
+  `/home/nea/agents-ensemble/releases/v0.32.81/manifest.json`: `version=v0.32.81`,
+  `binary_version=0.32.81`, `source_commit=a9968bafafcc7b0e4bbfc8ff069202f5adcb93a0`,
+  `rollback_safe=true`, `contains_contract_phase=true`,
+  `known_schema_gen=20261214_070000_create_disk_watchdog_backoff.sql`,
+  `pipeline_scripts_rev=pipeline_scripts_floor_commit=873d088e96b5aafe1a62bd4984b003b751e150c4`,
+  `scripts_pin_commit=a9968bafafcc7b0e4bbfc8ff069202f5adcb93a0`,
+  `staged_at=2026-12-16T04:10:03Z`, `binary_sha256=82f63e40713983b800470500e37db968c864580c5a8f2a24bfa8f6bd38a04e80`.
+  Provenance sidecars (both `git_head=a9968bafafcc7b0e4bbfc8ff069202f5adcb93a0`, `git_dirty=false`):
+  BO `dist/ensemble-prod` sha256 `82f63e40…4e80`, `build_at=2026-12-16T04:06:05Z`,
+  `build_tool=pyinstaller:ensemble.spec`; FE `frontend/dist/frontend/browser/index.html` sha256
+  `77586ecd498a22cad57a9f824602e4856fe0fc2ffddfec80595913461a845fa7`, `build_at=2026-12-16T04:03:17Z`,
+  `build_tool=npm run build:frontend`. `releases/state.json` history carries `staged` at
+  `2026-12-16T04:10:51Z` + `stage-scripts-advance` at `04:10:34Z`; `current` still `releases/v0.32.76`.
+  Disk: df free `31,538,540,544` B before → `30,401,523,712` B after (delta −1,136,816,832 B ≈ −1.06 GiB).
+- **`rollback_safe=true` was set by the sanctioned author knob (`ENSEMBLE_ROLLBACK_SAFE=1`), not derived.**
+  The full-history destructive-DDL grep tripped (exit 78, ADR-035). The override is legitimate by
+  ADR-035's own encoded test: the migration delta `v0.32.80..v0.32.81` is EMPTY (0 files) and this
+  lane's whole delta `921bccbfb..a9968bafa` touches 0 migration files — the destructive DDL is
+  inherited from the disk-watchdog lane (merged 2026-12-15, `d3ff8f33b`), already applied upstream.
+- **`known_schema_gen` moved vs the v0.32.76/v0.32.77 baselines** (`20261214_000003_…question_embeds`
+  → `20261214_070000_create_disk_watchdog_backoff.sql`): this is INHERITED, not from this lane. Three
+  disk-watchdog migrations landed between v0.32.77 and v0.32.80 (`20261213_161500_create_disk_watchdog`,
+  `20261213_171500_add_source_configs_system_owned`, `20261214_070000_create_disk_watchdog_backoff`);
+  this lane's own delta `921bccbfb..a9968bafa` adds ZERO migration files and v0.32.80→v0.32.81 adds zero.
+- **No promote executed.** The exact ceremony command (Emperor-only) is:
+  `ENSEMBLE_UPGRADE_LIVE=1 bash scripts/upgrade/promote.sh live VERSION=v0.32.81 --f2-verified-closed`
+  — guard env + the `--f2-verified-closed` second factor; promote owns the `current` flip and the restart.
 - **Same-origin iframe grants a capability the old `window.open(..., "noopener")` did not**: the framed
   detail document can reach `window.parent`. Mitigations: the detail document's `script-src` is
   nonce-gated with NO `'unsafe-inline'` (an injected inline script/handler cannot execute even if the
