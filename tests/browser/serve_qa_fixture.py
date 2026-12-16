@@ -277,6 +277,22 @@ DETAIL_INLINE_HANDLER_QUESTION: dict = {
         '<button onclick="window.__xss=1">x</button>'
     ),
 }
+DETAIL_EXPANDED_QUESTION: dict = {
+    "type": "text",
+    "text": "detail:expanded — Expanded detail question",
+    "required": False,
+    "options": None,
+    "recommended": None,
+    "detail": "# Title\n\nbody",
+    "detail_visibility": "expanded",
+}
+DETAIL_ABSENT_QUESTION: dict = {
+    "type": "text",
+    "text": "detail:absent — No detail here",
+    "required": False,
+    "options": None,
+    "recommended": None,
+}
 CUSTOM_ANSWER_QUESTION: dict = {
     "type": "single",
     "text": "detail:custom — Which option (custom allowed)?",
@@ -317,6 +333,8 @@ DETAIL_QUESTIONS: list[dict] = [
     DETAIL_SCRIPT_QUESTION,
     DETAIL_JSURL_QUESTION,
     DETAIL_INLINE_HANDLER_QUESTION,
+    DETAIL_EXPANDED_QUESTION,
+    DETAIL_ABSENT_QUESTION,
     CUSTOM_ANSWER_QUESTION,
     EXCLUSIVITY_SINGLE_QUESTION,
     EXCLUSIVITY_MULTI_QUESTION,
