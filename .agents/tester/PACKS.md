@@ -1,3 +1,13 @@
+<!-- sonic-pokgate-evidence-20261217-begin -->
+## SONIC — pok-gate embedded-stream migration pack (commission `wi-0efa2a2e`; lane `module/pokgate-pack-registration` @ base `a30b8da03` — NEWEST-FIRST, supersedes NOTHING)
+
+> **What this block registers.** `test/packs/sonic_pok_gate_embedded_stream_migration_unit_test.sh` — the gate-verifiable pack for `tests/unit/test_pok_gate_embedded_stream_migration.py` (FIX-1 migration evidence: the POK judge reads `finish_reason="length"` intact). The module previously had NO PACKS.md row and NO pack script, so a dead collection never went RED in the gate. The pack carries the house fences (per-variable DB scrub, explicit `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0`, `PYTHONDONTWRITEBYTECODE=1`, realpath import guard, `mktemp` scratch root, dual-layer timeout, exact collected-count pin) and a discriminating SELF-TEST leg. Pin: EXACTLY 20 collected and EXACTLY 20 passed; GREEN-AT-ZERO IS A FAILURE. At base `a30b8da03` the module has a module-scope unguarded `open()` of a nonexistent absolute path and therefore collects 0 with a `FileNotFoundError` — the pack correctly goes RED; the GREEN 20/20 path is measured on the merged tip by the commission owner. FENCES: TEST-ONLY / tooling only; does NOT modify `daemon/**`, runtime files, or `tests/unit/test_pok_gate_embedded_stream_migration.py`.
+
+| Pack / leg | Invocation | Scope | Last run | Status |
+|---|---|---|---|---|
+| `sonic_pok_gate_embedded_stream_migration_unit_test` (NEW 2026-12-17; commission `wi-0efa2a2e`; lane `module/pokgate-pack-registration`) | `cd $WT && timeout 300 bash test/packs/sonic_pok_gate_embedded_stream_migration_unit_test.sh` — fences CARRIED IN-SCRIPT: per-variable DB scrub, `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` pinned explicitly, `PYTHONDONTWRITEBYTECODE=1`, realpath import guard, `mktemp` scratch root, dual-layer timeout (300/240), exact collected-count pin (20), SELF-TEST discriminating leg | `tests/unit/test_pok_gate_embedded_stream_migration.py` — **20** nodes (measured on the merged tip); at base `a30b8da03` collects 0 with `FileNotFoundError` (RED, by design) | 2026-12-17 @ `a30b8da03` — `RESULT: FAIL` (collection error, rc=1; discriminating SELF-TEST leg verified separately: defect-class module collection rc=2) | RED at base (by design) — collection error; GREEN 20/20 owned by commission owner on merged tip |
+<!-- sonic-pokgate-evidence-20261217-end -->
+
 <!-- sonic-ram-guard-orphan-mutants-20261217-begin -->
 ## SONIC — ram-guard ORPHAN-RECLAIM sensitivity pack (commission `ram-guard-orphan-reservations`; lane tip `2aeeb9197` = merge d61fa39ac + handoff; 2026-12-17 — NEWEST-FIRST, supersedes NOTHING)
 
