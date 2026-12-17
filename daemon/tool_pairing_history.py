@@ -1519,52 +1519,178 @@ def dedupe_incoming_tool_call_ids(
         (mutated in place) and the number of ids renamed. The
         caller may ignore the returned ``AIMessage`` (it is the
         same object).
+
+    Empty-id hardening (P2, gated by SW1
+    ``ENSEMBLE_TOOL_PAIRING_REID_EMPTY_IDS``): the same guard also
+    gives every FALSY (``""``/``None``) entry id an answerable
+    identity at the commit boundary — the SAME provider-shaped
+    scheme as the S1 pre-step (``call_`` + 24 hex from
+    ``sha256(f"{msg.id}|{ordinal}")``, ordinal counted across BOTH
+    fields in wire order), anchored on the fresh response's
+    ``.id`` (a ``None`` message id gets a uuid4 only when a falsy
+    entry exists). Kept ids join the collision set so a second
+    same-id entry in ONE message becomes ``__dup{N}``. The sweep
+    walks ``tool_calls`` AND ``invalid_tool_calls``, and each
+    rebuilt list is written back to the SAME field it came from.
+    With SW1 OFF every gated branch is inert and the duplicate
+    re-id below behaves exactly as it did before this lane.
     """
     if not isinstance(new_ai_message, AIMessage):
         return new_ai_message, 0
+    sw1_on = _enable_empty_id_healing()
     tool_calls = getattr(new_ai_message, "tool_calls", None)
-    if not tool_calls:
+    invalid_calls = getattr(new_ai_message, "invalid_tool_calls", None)
+    # F7(d) early return (SW1-gated): today's shape returns on empty
+    # ``tool_calls``. With SW1 ON a response whose only entries live in
+    # ``invalid_tool_calls`` (Shape A) is admitted so the sweep below can
+    # reach it; with SW1 OFF today's early return stands untouched.
+    if not tool_calls and not (sw1_on and invalid_calls):
         return new_ai_message, 0
 
     existing_ids = collect_existing_tool_call_ids(committed_messages)
+
+    # F7(a) pre-scan (SW1 ON only): does this response carry ANY falsy-id
+    # entry? The uuid4 message-id mint and the wider mint-collision set
+    # are built only when minting will actually happen, so the happy path
+    # (and the SW1-OFF path) pays nothing extra.
+    falsy_present = False
+    if sw1_on:
+        for _field_entries in (tool_calls, invalid_calls):
+            for entry in (_field_entries or []):
+                if _is_falsy_tc_id(_entry_id(entry)):
+                    falsy_present = True
+                    break
+            if falsy_present:
+                break
+    reid_block: set[str] = set()
+    anchor_id = ""
+    if falsy_present:
+        # D11 — the synthetic id is anchored on the fresh response's
+        # ``.id`` (the SAME provider-shaped scheme as the S1 pre-step), so
+        # a ``None`` message id must be minted FIRST — confined to this
+        # branch: a healthy ``None``-id response never acquires an id.
+        if not getattr(new_ai_message, "id", None):
+            try:
+                new_ai_message.id = str(uuid.uuid4())
+            except Exception:  # pragma: no cover - defensive
+                logger.warning(
+                    "[ToolPairing:FULL] W4 could not assign a message id "
+                    "for an empty-id re-id (guard continues)"
+                )
+        anchor_id = getattr(new_ai_message, "id", None) or ""
+        # Mint-collision source (the S1 rule adapted to the commit
+        # boundary): a candidate is free when NO committed AIMessage
+        # declares it, NO committed real ToolMessage carries it, and it
+        # does not equal an id this response already carries (kept ids)
+        # or an id minted earlier in this pass. S1's prior-marker reuse
+        # branch is vacuous here — a fresh response carries no D3 marker
+        # — and within-pass mints MUST block so two entries of one
+        # message never share an id.
+        reid_block = set(existing_ids)
+        for _m in committed_messages:
+            if isinstance(_m, AIMessage):
+                for entry in (getattr(_m, "tool_calls", None) or []):
+                    _id = _entry_id(entry)
+                    if _id:
+                        reid_block.add(_id)
+                for entry in (getattr(_m, "invalid_tool_calls", None) or []):
+                    _id = _entry_id(entry)
+                    if _id:
+                        reid_block.add(_id)
+        for _field_entries in (tool_calls, invalid_calls):
+            for entry in (_field_entries or []):
+                _id = _entry_id(entry)
+                if _id:
+                    reid_block.add(_id)
+
     reid_count = 0
     collision_index = 0
-    new_tool_calls: list[dict] = []
-    for tc in tool_calls:
-        if isinstance(tc, dict):
-            tc_id = tc.get("id")
-        else:
-            tc_id = getattr(tc, "id", None)
-        if not tc_id:
-            new_tool_calls.append(tc)
+    new_tool_calls: list | None = None
+    new_invalid_calls: list | None = None
+    # F7(c): the sweep walks BOTH fields in OpenAI wire emission order
+    # (tool_calls first, then invalid_tool_calls). ``ordinal`` counts
+    # entries across the COMBINED sequence (well-formed entries
+    # included), matching the S1 pre-step's anchor convention exactly.
+    ordinal = 0
+    for field_name in ("tool_calls", "invalid_tool_calls"):
+        entries = tool_calls if field_name == "tool_calls" else invalid_calls
+        if not entries:
             continue
-        if tc_id not in existing_ids:
-            new_tool_calls.append(tc)
-            continue
-        collision_index += 1
-        new_id = f"{tc_id}__dup{collision_index}"
-        while new_id in existing_ids:
-            collision_index += 1
-            new_id = f"{tc_id}__dup{collision_index}"
-        if isinstance(tc, dict):
-            new_tc = {**tc, "id": new_id}
-        else:
-            try:
-                new_tc = tc.model_copy(update={"id": new_id})  # type: ignore[attr-defined]
-            except AttributeError:
-                try:
-                    from dataclasses import replace as _dc_replace
+        rebuilt: list = []
+        changed = False
+        for tc in entries:
+            if isinstance(tc, dict):
+                tc_id = tc.get("id")
+            else:
+                tc_id = getattr(tc, "id", None)
+            if _is_falsy_tc_id(tc_id) and sw1_on:
+                # F7(a) — deterministic provider-shaped re-id (the SAME
+                # scheme as the S1 pre-step), anchored on the fresh
+                # response's ``.id``; the collision loop bumps the salt
+                # deterministically.
+                salt = 0
+                while True:
+                    candidate = _synthetic_tc_id(anchor_id, ordinal, salt=salt)
+                    if candidate not in reid_block:
+                        new_id = candidate
+                        break
+                    salt += 1
+                reid_block.add(new_id)
+                existing_ids.add(new_id)
+                rebuilt.append(_entry_with_id(tc, new_id))
+                changed = True
+                reid_count += 1
+            elif not tc_id:
+                # SW1 OFF: today's pass-through — the falsy id ships
+                # unchanged (M14 clause 4 pins this exact behaviour).
+                rebuilt.append(tc)
+            elif tc_id not in existing_ids:
+                rebuilt.append(tc)
+                if sw1_on:
+                    # F7(b) — kept ids join the collision set so a second
+                    # same-id entry in ONE message becomes ``__dup{N}``
+                    # instead of passing through (W1(c)-accepted today).
+                    existing_ids.add(tc_id)
+            else:
+                collision_index += 1
+                new_id = f"{tc_id}__dup{collision_index}"
+                while new_id in existing_ids:
+                    collision_index += 1
+                    new_id = f"{tc_id}__dup{collision_index}"
+                if isinstance(tc, dict):
+                    new_tc = {**tc, "id": new_id}
+                else:
+                    try:
+                        new_tc = tc.model_copy(update={"id": new_id})  # type: ignore[attr-defined]
+                    except AttributeError:
+                        try:
+                            from dataclasses import replace as _dc_replace
 
-                    new_tc = _dc_replace(tc, id=new_id)
-                except Exception:  # pragma: no cover - defensive
-                    new_tc = tc
-        new_tool_calls.append(new_tc)
-        existing_ids.add(new_id)
-        reid_count += 1
+                            new_tc = _dc_replace(tc, id=new_id)
+                        except Exception:  # pragma: no cover - defensive
+                            new_tc = tc
+                rebuilt.append(new_tc)
+                existing_ids.add(new_id)
+                changed = True
+                reid_count += 1
+            ordinal += 1
+        if changed:
+            if field_name == "tool_calls":
+                new_tool_calls = rebuilt
+            else:
+                new_invalid_calls = rebuilt
 
     if reid_count > 0:
         try:
-            new_ai_message.tool_calls = new_tool_calls  # type: ignore[assignment]
+            # F11 — SAME-FIELD write-back: each rebuilt list is assigned
+            # back to the field it came from (today's code assigns
+            # ``tool_calls`` only, so an entry re-id'd in
+            # ``invalid_tool_calls`` would be re-id'd but never reach
+            # the wire).
+            if new_tool_calls is not None:
+                new_ai_message.tool_calls = new_tool_calls  # type: ignore[assignment]
+            if new_invalid_calls is not None:
+                new_ai_message.invalid_tool_calls = new_invalid_calls  # type: ignore[assignment]
         except Exception:  # pragma: no cover - defensive
             logger.warning(
                 f"[ToolPairing:FULL] W4 producer guard could not "
