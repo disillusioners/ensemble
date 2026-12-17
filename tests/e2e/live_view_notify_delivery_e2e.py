@@ -1504,7 +1504,8 @@ def _scale_n(harness: Harness, *, default: int) -> int:
     MEASURED per-notify finalization (2026-12-17, this lane): mid-turn
     ~30 s, idle ~130 s. The pack's cap is 300 s and a boot costs ~35 s,
     so the defaults are the largest N that fits with the probe:
-    mid-turn 5 (~150 s), idle 2 (~260 s, marginal).
+    mid-turn 5 (~170 s), idle 1 (~130 s; 2 queued idle notifies finalize
+    at ~260 s because the creator's turn serializes them).
     """
     value = getattr(harness.args, "scale_n", None)
     return int(value) if value else default
@@ -1684,7 +1685,7 @@ async def scenario_scale_idle(harness: Harness) -> dict[str, Any]:
     if info.get("status") != "idle":
         raise HarnessError(f"scale-idle: creator not idle: {info.get('status')}")
 
-    N = _scale_n(harness, default=2)
+    N = _scale_n(harness, default=1)
     out["n"] = N
     jobs: list[dict[str, Any]] = []
     t0 = time.monotonic()
@@ -2641,8 +2642,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--scale-n", type=int, default=None,
         help="number of notifies for the scale scenarios (default: 5 for "
-             "scale-midturn, 2 for scale-idle). MEASURED: mid-turn "
+             "scale-midturn, 1 for scale-idle). MEASURED: mid-turn "
              "finalization is ~30 s per notify and idle ~130 s per notify, "
+             "SERIALIZED (the creator's turn processes the queued messages "
+             "one after another; the first job finalizes only at turn end), "
              "so N=10 cannot fit the pack's 300 s cap; a larger N needs a "
              "cap override on the pack side.",
     )
