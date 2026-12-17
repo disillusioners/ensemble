@@ -1002,22 +1002,55 @@ class TestStrayToolMessage:
     """
 
     def test_l1b_revert_x_falsy_tm_ships(self):
+        """M41 — the (x) stray-TM leg: a stray falsy ``ToolMessage`` that
+        NO adjacent block can absorb is re-id'd onto the UNANSWERED
+        re-id-provenance id and moved adjacent.
+
+        M41 fix iteration: the OLD fixture placed the stray DIRECTLY after
+        the issuer, so the (i) adjacency leg absorbed it and the (x) leg
+        was never exercised (the revert stayed GREEN). The stray now sits
+        AFTER a later non-tool message and the provenance id comes from
+        the PRODUCTION mint (no marker pre-seed): the (x) leg is the only
+        absorber. Under the revert the stray stays falsy and SHIPS.
+        """
         ai = AIMessage(content="", id="m-x", tool_calls=[_tc("")])
         stray = _tm("", content="crash-resume result", msg_id="tm-stray-x")
-        msgs = [HumanMessage(content="hi"), ai, stray]
+        # The stray is NOT in the issuer's adjacent block (a HumanMessage
+        # bounds the block) and no other answer exists anywhere — the (x)
+        # leg is the ONLY way this stray gets an answerable identity.
+        msgs = [
+            HumanMessage(content="hi"),
+            ai,
+            HumanMessage(content="mid-turn turn boundary"),
+            stray,
+        ]
         derived = _synthetic_tc_id("m-x", 0)
 
         report = validate_and_heal_messages(msgs)
 
-        assert has_pairing_violations(msgs) is False
-        assert ai.tool_calls[0]["id"] == derived
-        assert stray.tool_call_id == derived
-        assert report.reid_branch_tool_messages == [stray]
+        # THE GUARD (M41): the (x) leg re-id'd the stray onto the
+        # unanswered re-id-provenance id and carried it.
+        assert stray.tool_call_id == derived, (
+            "M41: the (x) leg must re-id the stray onto the unanswered "
+            f"re-id-provenance id, got {stray.tool_call_id!r}"
+        )
+        assert report.reid_branch_tool_messages == [stray], (
+            "M41: the re-id'd stray must be carried in "
+            "reid_branch_tool_messages"
+        )
         assert report.synthesized == []
-        # No falsy tool_call_id anywhere in the outgoing payload.
+        assert report.moved_ids == [derived]
+        # No falsy tool_call_id anywhere in the outgoing payload — under
+        # the revert the stray SHIPS falsy on every dispatch.
         for m in msgs:
             if isinstance(m, ToolMessage):
-                assert m.tool_call_id
+                assert m.tool_call_id, (
+                    "M41: a falsy-id ToolMessage reached the outgoing "
+                    f"payload (id={getattr(m, 'id', None)!r})"
+                )
+        assert has_pairing_violations(msgs) is False
+        assert ai.tool_calls[0]["id"] == derived
+        assert _answers(msgs, derived) == [stray]
 
     def test_l1b_revert_y_stray_survives(self):
         # An ANSWERED call elsewhere, so no re-id-provenance id is
