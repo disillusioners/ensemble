@@ -123,7 +123,7 @@ import hashlib
 import logging
 import uuid
 from dataclasses import dataclass, field
-from typing import Iterable
+from typing import Iterable, NamedTuple
 
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 
@@ -658,6 +658,285 @@ class _EmptyIdPrestepPlan:
         return [mv for mv in self.moves if mv.target_index == target_index]
 
 
+class _PayloadPairingIndex(NamedTuple):
+    """One-pass pairing index of the payload (the S1 pre-step's input).
+
+    ``declared_ids``: every non-falsy tool-call id declared by an
+    ``AIMessage`` (both fields — the same union ``_extract_tool_call_ids``
+    reads). ``tm_index_by_id``: FIRST payload index per answered
+    ``tool_call_id``. ``falsy_tm_indices``: payload indices of
+    ``ToolMessage``s whose ``tool_call_id`` is falsy and which are not
+    ``partner-synth`` stubs — the (x)/(y) stray-rule candidates.
+    """
+
+    declared_ids: set[str]
+    tm_index_by_id: dict[str, int]
+    falsy_tm_indices: list[int]
+
+
+def _build_payload_pairing_index(
+    messages: list[BaseMessage],
+) -> _PayloadPairingIndex:
+    """Index the payload in ONE O(n) pass for the S1 pre-step.
+
+    ``declared_ids`` collects every non-falsy entry id an ``AIMessage``
+    declares (both fields); ``tm_index_by_id`` maps each answered
+    ``tool_call_id`` to its FIRST carrier index (``setdefault``); a
+    ``ToolMessage`` with a falsy ``tool_call_id`` that is not a
+    ``partner-synth`` stub lands in ``falsy_tm_indices`` for the stray
+    rule. Read-only on ``messages`` — the pre-step itself mutates.
+    """
+    declared_ids: set[str] = set()
+    tm_index_by_id: dict[str, int] = {}
+    falsy_tm_indices: list[int] = []
+    for idx, m in enumerate(messages):
+        if isinstance(m, AIMessage):
+            for entry in (getattr(m, "tool_calls", None) or []):
+                tc_id = _entry_id(entry)
+                if tc_id:
+                    declared_ids.add(tc_id)
+            for entry in (getattr(m, "invalid_tool_calls", None) or []):
+                tc_id = _entry_id(entry)
+                if tc_id:
+                    declared_ids.add(tc_id)
+        elif isinstance(m, ToolMessage):
+            tc_id = getattr(m, "tool_call_id", None)
+            if tc_id:
+                tm_index_by_id.setdefault(tc_id, idx)
+            elif not _is_partner_synth(m):
+                falsy_tm_indices.append(idx)
+    return _PayloadPairingIndex(declared_ids, tm_index_by_id, falsy_tm_indices)
+
+
+def _ensure_message_id(message: BaseMessage, detail: str) -> None:
+    """Give a message without an ``id`` a uuid4 (best-effort, in place).
+
+    Three pre-step legs mint a missing message id so ``add_messages``
+    UPSERTS the mutated object instead of appending a second copy: the
+    re-id'd ``AIMessage``, the (i)/(x)-branch re-id'd ``ToolMessage`` and
+    the stray ``ToolMessage``. Assignment never aborts the heal — a
+    failure logs (with the caller's ``detail`` phrase) and continues.
+    """
+    try:
+        message.id = str(uuid.uuid4())
+    except Exception:  # pragma: no cover - defensive
+        logger.warning(
+            f"[ToolPairing:FULL] could not assign {detail} (heal continues)"
+        )
+
+
+def _mint_ids_for_falsy_entries(
+    msg: AIMessage,
+    *,
+    declared_ids: set[str],
+    tm_index_by_id: dict[str, int],
+    messages: list[BaseMessage],
+    prior_marker_ids: list[str],
+    report: ToolPairingHealReport,
+) -> list[str]:
+    """Pre-step leg (1) — re-id ``msg``'s falsy entries IN PLACE.
+
+    Mints a deterministic synthetic id per falsy entry (the collision
+    loop bumps the salt; a prior pass's id for the same entry is REUSED),
+    rebuilds BOTH entry lists as new lists of new entries and reassigns
+    the fields on the SAME ``AIMessage`` object (D9 — never
+    ``model_copy``), writes the D3 forensic marker with the FINAL minted
+    ids and appends the message to ``report.rewritten_messages``. Minted
+    ids join ``declared_ids`` — shared across the whole pre-step pass, so
+    a mint for one message also blocks the same candidate for a later one.
+
+    Returns the minted ids in wire order.
+    """
+    # The synthetic id is anchored on the message id, so a None id
+    # must be minted FIRST. Confined to this branch: a healthy
+    # None-id message never acquires an id (it never gets here).
+    if not getattr(msg, "id", None):
+        _ensure_message_id(msg, "a message id for an empty-id re-id")
+    anchor = getattr(msg, "id", None) or ""
+    minted: list[str] = []
+    own: set[str] = set(prior_marker_ids)
+    ordinal = 0
+    rebuilt: dict[str, list] = {
+        "tool_calls": [],
+        "invalid_tool_calls": [],
+    }
+    for field_name in ("tool_calls", "invalid_tool_calls"):
+        for entry in (getattr(msg, field_name, None) or []):
+            if _is_falsy_tc_id(_entry_id(entry)):
+                # Collision loop (deterministic): a candidate is
+                # free when no AIMessage declares it and no TM
+                # carries it, EXCLUDING ids derived from this same
+                # message (its prior mints and this pass's mints) —
+                # that exclusion is what keeps a re-heal idempotent
+                # instead of bumping the salt and orphaning the
+                # answer the first pass minted.
+                salt = 0
+                new_id = ""
+                while True:
+                    cand = _synthetic_tc_id(anchor, ordinal, salt=salt)
+                    if cand in own:
+                        # A prior pass minted exactly this id for
+                        # this entry — REUSE it (idempotence).
+                        new_id = cand
+                        break
+                    carrier = tm_index_by_id.get(cand)
+                    if cand not in declared_ids and (
+                        carrier is None
+                        or _is_synth_stub_answering(messages[carrier], cand)
+                    ):
+                        new_id = cand
+                        break
+                    salt += 1
+                own.add(new_id)
+                minted.append(new_id)
+                declared_ids.add(new_id)
+                rebuilt[field_name].append(_entry_with_id(entry, new_id))
+            else:
+                rebuilt[field_name].append(entry)
+            ordinal += 1
+    # Same-object reassignment (D9): NEVER model_copy. The rebuild of the
+    # earlier-identity-based removal path and the Phase-1 substitution
+    # both key on THIS object.
+    msg.tool_calls = rebuilt["tool_calls"]
+    msg.invalid_tool_calls = rebuilt["invalid_tool_calls"]
+    # D3 — the marker records the FINAL minted ids (the collision
+    # salt may have bumped them), so the NEXT pass reads exactly
+    # what is on the wire.
+    _write_reid_marker_ids(
+        msg, list(dict.fromkeys(list(prior_marker_ids) + minted))
+    )
+    report.rewritten_messages.append(msg)
+    return minted
+
+
+def _resolve_answers_for_message(
+    messages: list[BaseMessage],
+    issuer_index: int,
+    targets: list[str],
+    *,
+    next_non_tool_after: list[int],
+    tm_index_by_id: dict[str, int],
+    plan: _EmptyIdPrestepPlan,
+    reid_tm_objects: set[int],
+    unanswered: list[tuple[str, int]],
+    report: ToolPairingHealReport,
+) -> None:
+    """Pre-step leg (2) — ordered answer resolution for one issuer.
+
+    ``targets`` are the re-id-provenance ids of the ``AIMessage`` at
+    ``issuer_index`` (this pass's mints + prior passes' marker ids).
+    The answer for each id, in order:
+
+      (i)  the adjacent block holds a REAL ``ToolMessage`` with a falsy
+           ``tool_call_id`` ⇒ re-id that TM to the synthetic (recorded in
+           ``report.reid_branch_tool_messages``);
+      (ii) else an existing ``ToolMessage`` ANYWHERE in the payload
+           carries the id ⇒ MOVE it into the adjacent block (a
+           ``_ReidMove`` + ``plan.suppressed`` at the source);
+      (iii) else the id stays UNANSWERED — appended to ``unanswered`` so
+           the Phase-1 missing-computation mints the ``partner-synth``
+           stub and a stray TM can absorb it (x).
+
+    ``reid_tm_objects`` and ``unanswered`` are shared across the whole
+    pre-step pass (they outlive one issuer); ``plan`` is the returned
+    plan the Phase-1 rebuild applies.
+    """
+    block_end = next_non_tool_after[issuer_index]
+    block_tm_indices = [
+        k for k in range(issuer_index + 1, block_end)
+        if isinstance(messages[k], ToolMessage)
+    ]
+    answered = {
+        getattr(messages[k], "tool_call_id", None) for k in block_tm_indices
+    }
+    # (i) pair an adjacent REAL TM carrying a falsy tool_call_id.
+    pending = [s for s in targets if s not in answered]
+    for k in block_tm_indices:
+        if not pending:
+            break
+        tm = messages[k]
+        if id(tm) in reid_tm_objects or _is_partner_synth(tm):
+            continue
+        if getattr(tm, "tool_call_id", None):
+            continue
+        synthetic = pending.pop(0)
+        # Same-object rule for the TM too (AC1.4): reassign the field on
+        # the SAME ToolMessage; its message ``.id`` is unchanged (a None
+        # id gets a uuid4 so add_messages UPSERTS instead of appending).
+        tm.tool_call_id = synthetic
+        if not getattr(tm, "id", None):
+            _ensure_message_id(tm, "an id to a re-id'd ToolMessage")
+        reid_tm_objects.add(id(tm))
+        answered.add(synthetic)
+        report.reid_branch_tool_messages.append(tm)
+    # (ii) an existing answer ANYWHERE ⇒ MOVE it into the block.
+    for synthetic in pending:
+        src = tm_index_by_id.get(synthetic)
+        if src is None or src in plan.suppressed:
+            continue
+        if issuer_index < src < block_end:
+            continue  # already inside the block
+        plan.moves.append(_ReidMove(synthetic, src, issuer_index))
+        plan.suppressed.add(src)
+        answered.add(synthetic)
+    # (iii) still unanswered ⇒ the Phase-1 missing-computation mints the
+    # partner-synth stub; remember it so a stray TM can absorb it (x).
+    for synthetic in targets:
+        if synthetic not in answered:
+            unanswered.append((synthetic, issuer_index))
+
+
+def _attach_or_drop_stray_tms(
+    messages: list[BaseMessage],
+    *,
+    falsy_tm_indices: list[int],
+    next_non_tool_after: list[int],
+    tm_index_by_id: dict[str, int],
+    plan: _EmptyIdPrestepPlan,
+    reid_tm_objects: set[int],
+    unanswered: list[tuple[str, int]],
+    report: ToolPairingHealReport,
+) -> None:
+    """Pre-step leg (3) — the stray-TM rule (x)/(y).
+
+    A ``ToolMessage`` with a falsy ``tool_call_id`` anywhere in the
+    payload is (x) re-id'd to an UNANSWERED re-id-provenance id and moved
+    adjacent (or left in place when it already sits in that block) when
+    such an id exists, else (y) DROPPED from the payload (payload-only:
+    ``report.dropped_stray_ids``, no ``RemoveMessage`` — W1).
+    """
+    for idx in falsy_tm_indices:
+        if idx in plan.suppressed:
+            continue
+        tm = messages[idx]
+        if id(tm) in reid_tm_objects:
+            continue
+        attached = False
+        while unanswered:
+            synthetic, target_index = unanswered.pop(0)
+            src = tm_index_by_id.get(synthetic)
+            target_block_end = next_non_tool_after[target_index]
+            if src is not None and src not in plan.suppressed:
+                continue  # an answer elsewhere already covers it
+            # (x) this stray IS the answer: re-id it and place it adjacent.
+            tm.tool_call_id = synthetic
+            if not getattr(tm, "id", None):
+                _ensure_message_id(tm, "an id to a stray ToolMessage")
+            reid_tm_objects.add(id(tm))
+            report.reid_branch_tool_messages.append(tm)
+            if not (target_index < idx < target_block_end):
+                plan.moves.append(_ReidMove(synthetic, idx, target_index))
+                plan.suppressed.add(idx)
+            attached = True
+            break
+        if attached:
+            continue
+        # (y) nothing can absorb it ⇒ drop from the payload, payload-only.
+        plan.dropped.add(idx)
+        plan.suppressed.add(idx)
+        report.dropped_stray_ids.append(getattr(tm, "id", None) or "")
+
+
 def _apply_empty_id_prestep(
     messages: list[BaseMessage],
     next_non_tool_after: list[int],
@@ -705,27 +984,7 @@ def _apply_empty_id_prestep(
     ``report.dropped_stray_ids``, no ``RemoveMessage`` — W1).
     """
     plan = _EmptyIdPrestepPlan()
-
-    # ---- index maps (one O(n) pass) ----
-    declared_ids: set[str] = set()
-    tm_index_by_id: dict[str, int] = {}
-    falsy_tm_indices: list[int] = []
-    for idx, m in enumerate(messages):
-        if isinstance(m, AIMessage):
-            for entry in (getattr(m, "tool_calls", None) or []):
-                tc_id = _entry_id(entry)
-                if tc_id:
-                    declared_ids.add(tc_id)
-            for entry in (getattr(m, "invalid_tool_calls", None) or []):
-                tc_id = _entry_id(entry)
-                if tc_id:
-                    declared_ids.add(tc_id)
-        elif isinstance(m, ToolMessage):
-            tc_id = getattr(m, "tool_call_id", None)
-            if tc_id:
-                tm_index_by_id.setdefault(tc_id, idx)
-            elif not _is_partner_synth(m):
-                falsy_tm_indices.append(idx)
+    index = _build_payload_pairing_index(messages)
 
     reid_tm_objects: set[int] = set()
     unanswered: list[tuple[str, int]] = []
@@ -734,175 +993,50 @@ def _apply_empty_id_prestep(
         if not isinstance(msg, AIMessage):
             continue
         prior_marker = _read_reid_marker_ids(msg)
-        has_falsy = False
-        for _entry, _field, _ordinal in _iter_falsy_id_entries(msg):
-            has_falsy = True
-            break
+        has_falsy = any(True for _ in _iter_falsy_id_entries(msg))
         if not has_falsy and not prior_marker:
             continue
 
         # ---- (1) re-id the falsy entries (mint, deterministic) ----
         minted: list[str] = []
         if has_falsy:
-            # The synthetic id is anchored on the message id, so a None id
-            # must be minted FIRST. Confined to this branch: a healthy
-            # None-id message never acquires an id (it never gets here).
-            if not getattr(msg, "id", None):
-                try:
-                    msg.id = str(uuid.uuid4())
-                except Exception:  # pragma: no cover - defensive
-                    logger.warning(
-                        "[ToolPairing:FULL] could not assign a message id "
-                        "for an empty-id re-id (heal continues)"
-                    )
-            anchor = getattr(msg, "id", None) or ""
-            own: set[str] = set(prior_marker)
-            ordinal = 0
-            rebuilt: dict[str, list] = {
-                "tool_calls": [],
-                "invalid_tool_calls": [],
-            }
-            for field_name in ("tool_calls", "invalid_tool_calls"):
-                for entry in (getattr(msg, field_name, None) or []):
-                    if _is_falsy_tc_id(_entry_id(entry)):
-                        # Collision loop (deterministic): a candidate is
-                        # free when no AIMessage declares it and no TM
-                        # carries it, EXCLUDING ids derived from this same
-                        # message (its prior mints and this pass's mints) —
-                        # that exclusion is what keeps a re-heal idempotent
-                        # instead of bumping the salt and orphaning the
-                        # answer the first pass minted.
-                        salt = 0
-                        new_id = ""
-                        while True:
-                            cand = _synthetic_tc_id(anchor, ordinal, salt=salt)
-                            if cand in own:
-                                # A prior pass minted exactly this id for
-                                # this entry — REUSE it (idempotence).
-                                new_id = cand
-                                break
-                            carrier = tm_index_by_id.get(cand)
-                            if cand not in declared_ids and (
-                                carrier is None
-                                or _is_synth_stub_answering(
-                                    messages[carrier], cand
-                                )
-                            ):
-                                new_id = cand
-                                break
-                            salt += 1
-                        own.add(new_id)
-                        minted.append(new_id)
-                        declared_ids.add(new_id)
-                        rebuilt[field_name].append(_entry_with_id(entry, new_id))
-                    else:
-                        rebuilt[field_name].append(entry)
-                    ordinal += 1
-            # Same-object reassignment (D9): NEVER model_copy. The rebuild
-            # of the earlier-identity-based removal path (:719-727) and the
-            # Phase-1 substitution both key on THIS object.
-            msg.tool_calls = rebuilt["tool_calls"]
-            msg.invalid_tool_calls = rebuilt["invalid_tool_calls"]
-            # D3 — the marker records the FINAL minted ids (the collision
-            # salt may have bumped them), so the NEXT pass reads exactly
-            # what is on the wire.
-            _write_reid_marker_ids(
-                msg, list(dict.fromkeys(list(prior_marker) + minted))
+            minted = _mint_ids_for_falsy_entries(
+                msg,
+                declared_ids=index.declared_ids,
+                tm_index_by_id=index.tm_index_by_id,
+                messages=messages,
+                prior_marker_ids=prior_marker,
+                report=report,
             )
-            report.rewritten_messages.append(msg)
 
         targets = list(dict.fromkeys(list(prior_marker) + minted))
         if not targets:
             continue
 
         # ---- (2) ordered answer resolution ----
-        block_end = next_non_tool_after[i]
-        block_tm_indices = [
-            k for k in range(i + 1, block_end)
-            if isinstance(messages[k], ToolMessage)
-        ]
-        answered = {
-            getattr(messages[k], "tool_call_id", None) for k in block_tm_indices
-        }
-        # (i) pair an adjacent REAL TM carrying a falsy tool_call_id.
-        pending = [s for s in targets if s not in answered]
-        for k in block_tm_indices:
-            if not pending:
-                break
-            tm = messages[k]
-            if id(tm) in reid_tm_objects or _is_partner_synth(tm):
-                continue
-            if getattr(tm, "tool_call_id", None):
-                continue
-            synthetic = pending.pop(0)
-            # Same-object rule for the TM too (AC1.4): reassign the field on
-            # the SAME ToolMessage; its message ``.id`` is unchanged (a None
-            # id gets a uuid4 so add_messages UPSERTS instead of appending).
-            tm.tool_call_id = synthetic
-            if not getattr(tm, "id", None):
-                try:
-                    tm.id = str(uuid.uuid4())
-                except Exception:  # pragma: no cover - defensive
-                    logger.warning(
-                        "[ToolPairing:FULL] could not assign an id to a "
-                        "re-id'd ToolMessage (heal continues)"
-                    )
-            reid_tm_objects.add(id(tm))
-            answered.add(synthetic)
-            report.reid_branch_tool_messages.append(tm)
-        # (ii) an existing answer ANYWHERE ⇒ MOVE it into the block.
-        for synthetic in pending:
-            src = tm_index_by_id.get(synthetic)
-            if src is None or src in plan.suppressed:
-                continue
-            if i < src < block_end:
-                continue  # already inside the block
-            plan.moves.append(_ReidMove(synthetic, src, i))
-            plan.suppressed.add(src)
-            answered.add(synthetic)
-        # (iii) still unanswered ⇒ the Phase-1 missing-computation mints the
-        # partner-synth stub; remember it so a stray TM can absorb it (x).
-        for synthetic in targets:
-            if synthetic not in answered:
-                unanswered.append((synthetic, i))
+        _resolve_answers_for_message(
+            messages,
+            i,
+            targets,
+            next_non_tool_after=next_non_tool_after,
+            tm_index_by_id=index.tm_index_by_id,
+            plan=plan,
+            reid_tm_objects=reid_tm_objects,
+            unanswered=unanswered,
+            report=report,
+        )
 
     # ---- (3) stray-TM rule (x)/(y) ----
-    for idx in falsy_tm_indices:
-        if idx in plan.suppressed:
-            continue
-        tm = messages[idx]
-        if id(tm) in reid_tm_objects:
-            continue
-        attached = False
-        while unanswered:
-            synthetic, target_index = unanswered.pop(0)
-            src = tm_index_by_id.get(synthetic)
-            target_block_end = next_non_tool_after[target_index]
-            if src is not None and src not in plan.suppressed:
-                continue  # an answer elsewhere already covers it
-            # (x) this stray IS the answer: re-id it and place it adjacent.
-            tm.tool_call_id = synthetic
-            if not getattr(tm, "id", None):
-                try:
-                    tm.id = str(uuid.uuid4())
-                except Exception:  # pragma: no cover - defensive
-                    logger.warning(
-                        "[ToolPairing:FULL] could not assign an id to a "
-                        "stray ToolMessage (heal continues)"
-                    )
-            reid_tm_objects.add(id(tm))
-            report.reid_branch_tool_messages.append(tm)
-            if not (target_index < idx < target_block_end):
-                plan.moves.append(_ReidMove(synthetic, idx, target_index))
-                plan.suppressed.add(idx)
-            attached = True
-            break
-        if attached:
-            continue
-        # (y) nothing can absorb it ⇒ drop from the payload, payload-only.
-        plan.dropped.add(idx)
-        plan.suppressed.add(idx)
-        report.dropped_stray_ids.append(getattr(tm, "id", None) or "")
+    _attach_or_drop_stray_tms(
+        messages,
+        falsy_tm_indices=index.falsy_tm_indices,
+        next_non_tool_after=next_non_tool_after,
+        tm_index_by_id=index.tm_index_by_id,
+        plan=plan,
+        reid_tm_objects=reid_tm_objects,
+        unanswered=unanswered,
+        report=report,
+    )
 
     return plan
 
