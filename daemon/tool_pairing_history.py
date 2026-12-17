@@ -998,22 +998,36 @@ def validate_and_heal_messages(
     # ToolMessages for one id). With SW1 OFF the plan is empty and this
     # function behaves exactly as it does today.
     #
-    # W5 — the pre-step is ALSO skipped when the payload carries NO
-    # AIMessage. An all-ToolMessage payload has no pairing semantics to
-    # heal: no AIMessage means no declared id and no re-id provenance, so
-    # the pre-step's only possible action there is the (y) stray-drop —
-    # and when EVERY TM is a stray falsy-id TM, the drop empties the
-    # payload entirely (``messages.clear()`` ⇒ the caller's
+    # W5 — the pre-step is ALSO skipped when the payload is ALL-STRAY:
+    # every message a ``ToolMessage`` with a falsy ``tool_call_id``. An
+    # all-ToolMessage payload has no pairing semantics to heal: no
+    # AIMessage means no declared id and no re-id provenance, so the
+    # pre-step's only possible action there is the (y) stray-drop — and
+    # when EVERY TM is a stray falsy-id TM, the drop empties the payload
+    # entirely (``messages.clear()`` ⇒ the caller's
     # ``current_llm.invoke([])``). A NEW reach since L1b routes an
     # all-TM payload into the heal. Skipping the pre-step keeps every
     # message: the orphan-removal leg below already carries the same
     # no-AIMessage guard (``has_any_aimessage``) and preserves the
     # at-least-one-message contract. The switch is resolved ONCE per scan
     # here (N1) and threaded into the per-AIMessage extractor calls.
+    #
+    # Y3 — the guard was BROADER than the ruling: skipping the WHOLE
+    # pre-step for EVERY AIMessage-free payload also skipped the (y)
+    # stray-drop in the MIXED case (``[System, TM(real), TM(stray,'')]``)
+    # — the stray falsy-id TM then SHIPPED, a live pairing violation on
+    # the wire. The guard is now narrowed to the ONE shape whose (y)
+    # drop would empty the payload (ALL-STRAY); every other
+    # AIMessage-free payload keeps the pre-step, so its stray is dropped
+    # while the payload stays non-empty.
     sw1_on = _enable_empty_id_healing()
     payload_has_aimessage = any(isinstance(m, AIMessage) for m in messages)
+    payload_all_stray = not payload_has_aimessage and all(
+        isinstance(m, ToolMessage) and not getattr(m, "tool_call_id", None)
+        for m in messages
+    )
     plan = _EmptyIdPrestepPlan()
-    if sw1_on and payload_has_aimessage:
+    if sw1_on and (payload_has_aimessage or not payload_all_stray):
         plan = _apply_empty_id_prestep(messages, next_non_tool_after, report)
 
     # Phase 1: walk left-to-right; for each AIMessage(tc), build the

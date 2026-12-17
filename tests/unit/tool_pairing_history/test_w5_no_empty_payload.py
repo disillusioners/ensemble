@@ -1,7 +1,8 @@
 """W5 pin — an all-ToolMessage payload must NEVER be emptied by the heal.
 
 Lane: ``feature/tool-pairing-empty-id`` (warnings-fix round; mutation row
-M53 — ``test-plan.md`` §2).
+M53 — ``test-plan.md`` §2; Y3 — the guard narrowed to the ALL-STRAY
+payload, mutation row M56).
 
 WHAT IS UNDER TEST
 ------------------
@@ -14,10 +15,11 @@ empties the payload entirely (``messages.clear()`` ⇒ the caller's
 ``current_llm.invoke([])``) — a NEW reach since L1b routes it into the
 heal.
 
-The fix: the S1 pre-step is SKIPPED when the payload carries no
-``AIMessage`` (the orphan-removal leg already carries the same
-``has_any_aimessage`` guard and preserves the at-least-one-message
-contract). The heal keeps every message.
+The fix: the S1 pre-step is SKIPPED when the payload is ALL-STRAY (every
+message a ``ToolMessage`` with a falsy ``tool_call_id``) — the one shape
+whose (y) drop would empty the payload. The heal then keeps every
+message. Every OTHER AIMessage-free payload keeps the pre-step (Y3): its
+stray is dropped while the payload stays non-empty.
 
 MUTATION NOTE (for P4): mutation M53 (remove the no-AIMessage guard ⇒
 the pre-step runs on the all-TM payload) ⇒ RED: the payload is emptied
@@ -95,3 +97,46 @@ def test_mixed_payload_still_heals_strays_when_aimessage_present():
     assert stray not in messages
     assert report.dropped_stray_ids
     assert len(messages) == 2
+
+
+def test_mixed_payload_without_aimessage_drops_the_stray_and_stays_non_empty():
+    """Y3 — the W5 guard is narrowed to the ALL-STRAY payload.
+
+    The guard used to skip the WHOLE pre-step for EVERY AIMessage-free
+    payload, so in the MIXED case (``[System, TM(real), TM(stray,'')]``)
+    the stray falsy-id TM SHIPPED — a live pairing violation on the wire
+    (L1b flags exactly that shape). The guard now skips the pre-step
+    only for the ALL-STRAY payload — the one shape whose (y) drop would
+    EMPTY the payload — so a mixed payload keeps the pre-step, drops its
+    stray, and stays non-empty.
+
+    MUTATION (matrix row M56): restore the broad guard
+    (``if sw1_on and payload_has_aimessage:``) ⇒ RED: the stray
+    survives in the payload.
+    """
+    from langchain_core.messages import SystemMessage
+
+    from daemon.graph import _refuse_empty_messages
+
+    system = SystemMessage(content="You are helpful.")
+    real = ToolMessage(
+        content="ok", tool_call_id="call_a", name="tool", id="tm-a"
+    )
+    stray = ToolMessage(content="stray", tool_call_id="", id="stray-0")
+    messages = [system, real, stray]
+
+    report = validate_and_heal_messages(messages, instance_short="w5-pin")
+
+    # The stray is DROPPED ...
+    assert stray not in messages, (
+        "Y3: a stray falsy-id ToolMessage must not ship — the W5 guard "
+        "covers the ALL-STRAY payload only"
+    )
+    assert report.dropped_stray_ids
+    # ... and the payload is NOT emptied (the W5 contract).
+    assert messages, "the payload must never be emptied"
+    assert len(messages) == 2
+    assert system in messages
+    assert real in messages
+    # The belt would NOT fire: an empty payload never reaches invoke.
+    assert _refuse_empty_messages(messages) is messages
