@@ -1126,6 +1126,14 @@ class AgentRegistry:
         if resolved is None:
             return None
         meta = self._agents.get(resolved)
+        if meta is None:
+            # Phase C custom namespace: the SAME fallback ``get`` applies.
+            # ``resolve_pure_id`` above accepts custom ids, so this lookup
+            # must too — otherwise a registered custom agent resolves to
+            # its id and then vanishes. ``validate_path`` never applies to
+            # them: a custom agent's path is a ``<custom-agent>/<id>``
+            # sentinel that does not exist on disk.
+            return self._custom_agents.get(resolved)
         if meta is not None and validate_path:
             if not Path(meta.path).exists():
                 logger.warning(

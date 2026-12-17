@@ -1149,6 +1149,70 @@ class TestTheCreatorSignalVocabulary:
             ), signal
 
 
+
+def _seed_custom_agent_row(db_path, agent_id: str) -> None:
+    """Seed one DB-defined custom agent row BEFORE boot.
+
+    The mirror in _build_sidecar_message_lane runs at lifespan startup and
+    reads the custom_agent_configs table — so the row must exist before
+    the app boots. Used by the positive availability test.
+    """
+    from daemon.repositories.custom_agent_configs.models import CustomAgentConfig
+    from sqlalchemy import create_engine
+    from sqlmodel import Session
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    try:
+        with Session(engine) as session:
+            session.add(
+                CustomAgentConfig(
+                    agent_id=agent_id,
+                    name="notify probe",
+                    description="probe custom agent for the notify lane",
+                )
+            )
+            session.commit()
+    finally:
+        engine.dispose()
+
+
+@pytest.fixture
+async def custom_agent_surface(scratch_root):
+    """Boot the real public surface with one DB-defined custom agent.
+
+    The custom_agent_configs row is seeded BEFORE boot so the mirror in
+    _build_sidecar_message_lane runs against it. The notify cap ships at
+    its default (5 per rolling hour per view).
+    """
+    import uuid as _uuid
+
+    root = scratch_root / f"notify-lane-custom-{_uuid.uuid4().hex[:8]}"
+    root.mkdir(parents=True, exist_ok=True)
+    db_path = root / "instances.db"
+    _provision_scratch_schema(db_path)
+    _seed_custom_agent_row(db_path, "custom:notify-probe")  # sync
+    from daemon import standalone_public_lifespan as lifespan_module
+    from daemon.standalone_public_app import create_public_surface_app
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setenv(
+        "SYSTEM_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii")
+    )
+    monkeypatch.setattr(lifespan_module, "_resolve_install_dir", lambda: None)
+    monkeypatch.setenv("ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES", "0")
+    monkeypatch.setenv("ENSEMBLE_RAM_GUARD", "0")
+    try:
+        cfg = _stub_config(
+            db_path=str(db_path),
+            notify_max_per_hour=5,
+        )
+        app = create_public_surface_app(cfg, data_dir=root)
+        async with app.router.lifespan_context(app):
+            yield app
+    finally:
+        monkeypatch.undo()
+
+
 class TestTheDoorErrorBranches:
     """THE DOOR'S ERROR BRANCHES — MAJOR-1's two regression pins.
 
@@ -1230,6 +1294,58 @@ class TestTheDoorErrorBranches:
 
         # restore
         app.state.job_queue_service.enqueue = original_enqueue
+
+    async def test_the_door_resolves_a_db_defined_custom_agent(
+        self, custom_agent_surface
+    ):
+        """MAJOR-1(a) availability half — a DB-defined custom agent resolves.
+
+        The mirror in _build_sidecar_message_lane runs at boot and registers
+        the custom row into the global registry; the door's pre-validation
+        must therefore RESOLVE the agent and enqueue normally (NOT refuse
+        with creator_agent_not_found). This is the runtime proof that the
+        mirror's import path is correct — a read-only diff review cannot see
+        a runtime import failure hidden behind a non-fatal except.
+        """
+        app = custom_agent_surface
+
+        from daemon.registry import get_registry
+
+        registry = get_registry()
+        # The mirror's runtime proof: the registry RESOLVES the DB-defined
+        # agent. This single assertion is what proves the mirror ran.
+        meta = registry.get_resolved("custom:notify-probe")
+        assert meta is not None, (
+            "the mirror did not register the DB-defined custom agent — "
+            "the import path or the discovery call is broken"
+        )
+        assert meta.id == "custom:notify-probe", meta
+
+        creator = _seed_creator_with_agent(
+            app, "custom:notify-probe", "idle"
+        )
+        door = _build_door(app)
+
+        result = await door.enqueue_creator_signal(
+            instance_id=creator,
+            message="[live-view interactive] custom-agent probe",
+            source="live-view-interactive",
+            idempotency_key="qa-notify:doorprobe:custom-agent",
+        )
+        assert getattr(result, "creator_signal", None) == "queued", result
+        counts = _counts(app, "custom-agent")
+        assert counts == {
+            "job_queue_items": 1,
+            "job_locks": 0,
+            "message_queue": 1,
+            "task": 1,
+        }, counts
+        tasks = _task_rows(app)
+        assert len(tasks) == 1, tasks
+        assert tasks[0][1] == "pending", tasks
+        job_rows = _job_rows(app)
+        assert len(job_rows) == 1, job_rows
+        assert job_rows[0]["job_id"] == tasks[0][2], (job_rows, tasks)
 
     async def test_the_door_never_reports_queued_when_the_lane_result_is_not_queued(
         self, public_surface
