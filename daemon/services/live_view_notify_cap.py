@@ -178,8 +178,15 @@ def count_notify_signals_in_window(
                     f"{escaped_prefix}%", escape="\\"
                 ),
                 JobItem.deleted_at.is_(None),
-            ).limit(1000)
+            ).order_by(JobItem.created_at.desc()).limit(1000)
         ).all()
+    if len(rows) >= 1000:
+        logger.warning(
+            "[LiveViewNotifyCap] notify-lane history for view %s hit the "
+            "1000-row safety ceiling — cap count may be a (conservative) "
+            "undercount; oldest in-window rows may have been truncated",
+            view_id[:8],
+        )
     non_conforming = 0
     in_window: list[datetime] = []
     for _key, created_at in rows:
@@ -239,11 +246,12 @@ def evaluate_notify_cap(
             engine, view_id, window, now=instant
         )
     except Exception as exc:  # noqa: BLE001 — the cap is a flood bound
+        # TYPE only: the count's LIKE binds the full view id, so a
+        # StatementError's text can echo it back.
         logger.warning(
-            "[LiveViewNotifyCap] notify-cap read failed for view %s: %s: %s",
+            "[LiveViewNotifyCap] notify-cap read failed for view %s: %s",
             view_id[:8],
             type(exc).__name__,
-            exc,
         )
         return NotifyCapDecision(
             allowed=True,

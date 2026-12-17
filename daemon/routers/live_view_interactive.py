@@ -639,19 +639,26 @@ def _notify_cap_decision(service: Any, view_id: str) -> Any:
     try:
         return checker(view_id)
     except Exception as exc:  # noqa: BLE001 — the cap is a flood bound
+        # TYPE only: the cap's LIKE binds the full view id, so a
+        # StatementError's text can echo it back.
         logger.warning(
-            "[LiveViewInteractive] notify-cap check failed for view %s: %s: %s",
+            "[LiveViewInteractive] notify-cap check failed for view %s: %s",
             _view_id_log_prefix(view_id),
             type(exc).__name__,
-            exc,
         )
         from daemon.services.live_view_notify_cap import NotifyCapDecision
+
+        # Carry the configured M/window (not a hard-coded 5/3600) so the
+        # fail-open fallback stays honest about the house posture.
+        _cap_cfg = getattr(service, "_notify_cap", None)
+        _limit = int(getattr(_cap_cfg, "max_per_hour", 5) or 5)
+        _window = int(getattr(_cap_cfg, "window_seconds", 3600) or 3600)
 
         return NotifyCapDecision(
             allowed=True,
             count=0,
-            limit=5,
-            window_seconds=3600,
+            limit=_limit,
+            window_seconds=_window,
             retry_after_seconds=0,
             reason="cap_read_failed",
         )
@@ -1099,6 +1106,13 @@ async def _enqueue_creator_job(
     creator instance, or the enqueue raised — the caller decides
     whether that is fatal (for ``/notify`` it is; for ``/commit`` it is
     not: the commit itself is already durable).
+
+    ``creator_signal`` is the ONLY success authority the caller may
+    read: ``queued`` means the creator's dispatch Task exists (the
+    target WILL be woken); anything else (``refused:*``) means it does
+    not, or its state is unknown. A ``refused:*`` signal is never a
+    delivery claim, even when ``ok`` is True (the lane wrote a message
+    row without a dispatch Task).
 
     ``creator_signal`` is the ADDITIVE lane field (2026-12-17): ``queued``
     on success, ``refused:<reason>`` on a typed refusal. It is NEVER
@@ -1688,12 +1702,18 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
                 if not ok:
                     job_id = None
                     creator_signal = _refusal_signal(_reason)
-                else:
+                elif creator_signal == CREATOR_SIGNAL_QUEUED:
                     # O5 — the commit's OWN signal PERSISTS the notified
-                    # hash. Without this the next identical /commit would
-                    # still find ``last_notified_hash`` NULL and enqueue a
+                    # hash, but ONLY when a dispatch Task actually exists
+                    # (``queued``). A refused signal (the deferred-pause
+                    # marker) delivered nothing: stamping would burn the
+                    # dedup budget for a signal the creator never got, so
+                    # a repeat commit could no longer retry it. Without
+                    # the stamp the next identical /commit would still
+                    # find ``last_notified_hash`` NULL and enqueue a
                     # SECOND creator signal for the SAME answer set (the
-                    # "no duplicate creator signals" rule).
+                    # "no duplicate creator signals" rule) — the lane's
+                    # idempotency key is the defense in depth there.
                     try:
                         await asyncio.to_thread(
                             service.mark_notified,
@@ -1895,33 +1915,73 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
                 },
                 headers=_API_HEADERS,
             )
+        # MAJOR-1: a signal that is NOT ``queued`` delivered nothing (no
+        # dispatch Task) OR its state is unknown. The notify is then NOT
+        # reported as successful: the commit is durable, but the creator
+        # was not provably signalled, so the body must not claim
+        # ``notified: true``, must not echo the hash as if it were
+        # persisted, and must not burn the dedup stamp (the viewer can
+        # re-notify). The refusal row is the lane's closed
+        # ``enqueue_failed`` (the state-unknown case says so in
+        # ``reason``).
+        if (creator_signal or CREATOR_SIGNAL_QUEUED) != CREATOR_SIGNAL_QUEUED:
+            from daemon.services.sidecar_message_lane import (
+                CreatorSignalRefused as _CreatorSignalRefused,
+            )
+
+            refusal = _CreatorSignalRefused(
+                "signal_state_unknown"
+                if str(creator_signal).endswith("signal_state_unknown")
+                else "enqueue_failed",
+                status="unknown",
+            )
+            error_row, human_reason, creator_instance_status = (
+                _notify_failure_fields(refusal.reason)
+            )
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "error": error_row,
+                    "reason": human_reason,
+                    "creator_instance_status": creator_instance_status,
+                    "creator_signal": creator_signal,
+                    "answer_set_hash": answer_set_hash,
+                    "committed_at": committed_at,
+                },
+                headers=_API_HEADERS,
+            )
         # Stamp last_notified ONLY when the signal was actually queued
-        # (MAJOR-1(b) + the hygiene rule: a non-queued result — the
-        # deferred-pause marker — is NOT "queued" and must not burn the
-        # dedup budget, so the viewer can re-notify once the race clears).
-        if creator_signal == CREATOR_SIGNAL_QUEUED:
-            try:
-                await asyncio.to_thread(
-                    service.mark_notified,
-                    view_id,
-                    last_notified_hash=answer_set_hash,
-                )
-            except Exception as exc:  # noqa: BLE001
-                # Q1.3: the PREFIX — never the full 128-bit view id — and the
-                # exception TYPE only. The exception TEXT can echo the id back
-                # as a DB bound parameter, so it never reaches the log.
-                logger.warning(
-                    "[LiveViewInteractive] mark_notified failed for %s: %s",
-                    _view_id_log_prefix(view_id),
-                    type(exc).__name__,
-                )
+        # (MAJOR-1 + the hygiene rule: a non-queued result is NOT
+        # "queued" and must not burn the dedup budget, so the viewer can
+        # re-notify once the race clears).
+        stamp_persisted = False
+        try:
+            await asyncio.to_thread(
+                service.mark_notified,
+                view_id,
+                last_notified_hash=answer_set_hash,
+            )
+            stamp_persisted = True
+        except Exception as exc:  # noqa: BLE001
+            # Q1.3: the PREFIX — never the full 128-bit view id — and the
+            # exception TYPE only. The exception TEXT can echo the id back
+            # as a DB bound parameter, so it never reaches the log.
+            logger.warning(
+                "[LiveViewInteractive] mark_notified failed for %s: %s",
+                _view_id_log_prefix(view_id),
+                type(exc).__name__,
+            )
+        # THE HASH IS ECHOED FROM THE PERSISTED STAMP, NEVER FROM THE
+        # COMMIT PAYLOAD: an unstamped hash would let a repeat notify
+        # re-enqueue a duplicate signal (the router's own no-duplicate
+        # rule) while the body claimed it was recorded.
+        persisted_hash = None
+        notified_at = None
         try:
             state2 = await asyncio.to_thread(service.read_state, view_id)
-            notified_at = (
-                state2.get("last_notified_at")
-                if isinstance(state2, dict)
-                else None
-            )
+            if isinstance(state2, dict):
+                persisted_hash = state2.get("last_notified_hash")
+                notified_at = state2.get("last_notified_at")
         except Exception as exc:  # noqa: BLE001 — best effort
             # The TIMESTAMP is best effort (the notify itself already
             # succeeded). Log the PREFIX + exception TYPE only — never
@@ -1931,21 +1991,42 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
                 _view_id_log_prefix(view_id),
                 type(exc).__name__,
             )
-            notified_at = None
+        if not stamp_persisted or persisted_hash != answer_set_hash:
+            # The signal is in the lane, but the dedup stamp is NOT
+            # provably persisted ⇒ the NEXT identical notify could
+            # enqueue a duplicate. Answer honestly (the signal is not
+            # lost; the 503 says the state could not be recorded).
+            error_row, human_reason, creator_instance_status = (
+                _notify_failure_fields("signal_state_unknown")
+            )
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "error": error_row,
+                    "reason": human_reason,
+                    "creator_instance_status": creator_instance_status,
+                    "creator_signal": creator_signal,
+                    "answer_set_hash": answer_set_hash,
+                    "committed_at": committed_at,
+                    "job_id": job_id,
+                    "message_id": message_id,
+                },
+                headers=_API_HEADERS,
+            )
         return JSONResponse(
             status_code=200,
             content={
                 "notified": True,
                 "committed": True,
                 "answer_set_hash": answer_set_hash,
-                "last_notified_hash": answer_set_hash,
+                "last_notified_hash": persisted_hash,
                 "committed_at": committed_at,
                 "job_id": job_id,
                 "message_id": message_id,
                 # THE CREATOR'S INSTANCE ID IS NEVER IN THE BODY (2026-12-17)
                 # — the viewer is anonymous. The lane's own follow-up
                 # replaces it.
-                "creator_signal": creator_signal or CREATOR_SIGNAL_QUEUED,
+                "creator_signal": creator_signal,
                 "creator_instance_status": "ok",
                 "notified_at": notified_at,
             },

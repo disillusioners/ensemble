@@ -467,13 +467,11 @@ def _build_enqueue_only_queue_service(engine: Any, config: Any) -> Any:
     # raises while ``daemon.constants.SYSTEM_DEFAULT_PROJECT_ID`` is
     # None. The MAIN establishes that constant at ITS startup
     # (``daemon/api.py:3602`` → ``ensure_system_default_project``) — an
-    # IN-PROCESS write this SEPARATE PROCESS never sees. ROUND-5
-    # INTERIM (A): the sidecar performs NO enqueue (the shim refuses
-    # typed), so this replay serves only the FUTURE delivery path —
-    # it is kept because it is get-or-create and idempotent against
-    # the SHARED database (the deterministic uuid5 row the main
-    # already owns in production), and the wiring change that
-    # re-enables delivery needs it. O3: create_tables=False (the
+    # IN-PROCESS write this SEPARATE PROCESS never sees. Round-6: the
+    # sidecar NOW enqueues through the message-lane door, so this replay
+    # is load-bearing for the delivery path — it is get-or-create and
+    # idempotent against the SHARED database (the deterministic uuid5 row
+    # the main already owns in production). O3: create_tables=False (the
     # MAIN owns the schema; this process must not create_all it).
     try:
         from daemon import constants as daemon_constants

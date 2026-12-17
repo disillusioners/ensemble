@@ -119,18 +119,19 @@ class DoorEnqueueResult:
     ``creator_signal`` is the ADDITIVE lane field the router carries in
     its body: ``queued`` / ``consumed_mid_turn`` / ``refused:<reason>`` /
     ``capped``. The door emits ``queued`` only when the lane actually
-    produced a claimable Task (``result.queued`` is True); a non-queued
-    lane result (the deferred-pause marker) is NEVER reported as
-    ``queued`` — it rides the refusal row instead.
+    produced a dispatch Task for THIS call (row reality, not the reason
+    token); a non-queued lane result with NO Task (the deferred-pause
+    marker) is NEVER reported as ``queued``.
 
     ``not_queued_reason`` is the lane's own reason (``deferred_pause_
     marker`` / ``task_id_refresh_failed``) — propagated for diagnostics
     and for the regression pins.
 
-    ``rows_committed`` records ROW REALITY (MAJOR-1(b)): True when the
-    shared prelude's transaction committed (MessageQueue + Task rows
-    exist) — i.e. when a failure is POST-COMMIT and the signal must be
-    reported as the queued-class value rather than ``refused:*``.
+    ``rows_committed`` records ROW REALITY (MAJOR-1): True when THIS
+    call's dispatch Task row exists (the target WILL be woken), False
+    when it provably does not, ``None`` when the row read-back itself
+    failed (UNKNOWN — the caller must answer honestly, never claim
+    success). It is never a literal.
     """
 
     instance_id: str
@@ -139,7 +140,7 @@ class DoorEnqueueResult:
     status: str = "queued"
     creator_signal: str = "queued"
     not_queued_reason: str | None = None
-    rows_committed: bool = False
+    rows_committed: bool | None = False
 
 
 class _NoopLiveHub:
@@ -198,45 +199,46 @@ class _SidecarManagerFacade:
         return None
 
 
-def _rows_committed(
-    engine: Any,
-    *,
-    instance_id: str,
-    source: str,
-    started_at: "datetime",
-) -> bool:
-    """ROW REALITY (MAJOR-1(b)): did the shared prelude commit a
-    MessageQueue row for this call?
+def _rows_committed(engine: Any, *, work_id: str) -> bool | None:
+    """ROW REALITY for THIS call: does its dispatch Task row exist?
 
     The shared prelude commits MessageQueue + Task in its own transaction
-    BEFORE ``JobQueueService.enqueue`` runs, so any failure inside
-    ``enqueue`` (or after) leaves the rows committed. The door decides
-    "queued-class vs refused" by ROW REALITY, not by the exception alone.
+    BEFORE ``JobQueueService.enqueue`` runs, so a failure inside
+    ``enqueue`` (or a post-commit id read-back failure) leaves the Task
+    committed. The door decides "queued-class vs refused" by ROW
+    REALITY, not by the reason token or the exception alone.
+
+    The read is scoped to ``work_id`` — the linkage id THIS call minted
+    and handed to the shared lane (``Task.work_id`` is written from it in
+    the prelude) — so a concurrent call's rows can never be attributed to
+    this one.
+
+    Returns ``True`` when a live (non-cancelled) Task row for this call
+    exists, ``False`` when it provably does not, and ``None`` when the
+    read-back itself failed: UNKNOWN must never masquerade as a confident
+    refusal (nor as a delivery claim) — the caller answers honestly.
     """
-    from datetime import datetime as _dt
     from sqlmodel import Session, select
 
-    from daemon.repositories.message_queue.models import MessageQueue
+    from daemon.repositories.task.models import Task, TaskStatus
 
     try:
         with Session(engine) as session:
-            rows = session.exec(
-                select(MessageQueue).where(
-                    MessageQueue.instance_id == instance_id,
-                    MessageQueue.source == source,
-                )
+            statuses = session.exec(
+                select(Task.status).where(Task.work_id == work_id)
             ).all()
-    except Exception:  # noqa: BLE001 — fail closed (treat as pre-commit)
+    except Exception:  # noqa: BLE001 — UNKNOWN, never a false refusal
+        logger.warning(
+            "[LiveViewInteractive] row-reality read failed for work %s "
+            "— signal state unknown",
+            work_id[:8],
+        )
+        return None
+    if not statuses:
         return False
-    for row in rows:
-        enqueued = getattr(row, "enqueued_at", None)
-        if isinstance(enqueued, _dt) and enqueued >= started_at.replace(
-            tzinfo=None
-        ):
-            return True
-        if isinstance(enqueued, str) and enqueued >= started_at.isoformat():
-            return True
-    return False
+    return any(
+        str(status) != TaskStatus.CANCELLED.value for status in statuses
+    )
 
 
 class PublicSurfaceMessageLane:
@@ -308,8 +310,10 @@ class PublicSurfaceMessageLane:
         already exist) is NOT reported as ``refused:*``: the Task is
         authoritative, so the door emits the queued-class signal and the
         router stamps ``last_notified_hash``. Only a pre-commit failure
-        may say refused (zero rows). The decision is made by ROW REALITY,
-        not by the exception alone.
+        may say refused (zero rows). The decision is made by ROW REALITY
+        for THIS call (its own ``work_id``), not by the reason token and
+        not by the exception alone; an unreadable row state is UNKNOWN
+        and answers with an honest refusal, never a delivery claim.
         """
         if source != NOTIFY_SOURCE:
             raise CreatorSignalRefused("wrong_origin", status="unknown")
@@ -362,9 +366,12 @@ class PublicSurfaceMessageLane:
         messaging = InstanceMessagingService(
             manager=facade, cancellation_service=CancellationService(facade)
         )
-        from datetime import datetime as _dt, timezone as _tz
+        import uuid as _uuid
 
-        started_at = _dt.now(_tz.utc)
+        # THIS call's linkage id: handed to the shared lane so the prelude
+        # writes ``Task.work_id == work_id`` (and the JobItem's job_id).
+        # Row reality is then attributable to THIS call only.
+        work_id = str(_uuid.uuid4())
         try:
             result = await messaging.enqueue_message_job(
                 instance_id=instance_id,
@@ -372,6 +379,7 @@ class PublicSurfaceMessageLane:
                 source=source,
                 priority=priority,
                 idempotency_key=idempotency_key,
+                work_id=work_id,
             )
         except SupersededTargetRefused as exc:
             # The G1 fence fired INSIDE the prelude: the transaction was
@@ -382,24 +390,20 @@ class PublicSurfaceMessageLane:
                 "creator_instance_superseded", status="superseded"
             ) from exc
         except Exception as exc:  # noqa: BLE001
-            # MAJOR-1(b): ROW REALITY. The shared prelude commits
-            # MessageQueue + Task BEFORE enqueue runs, so any exception
-            # here means the rows are already committed — the Task is
-            # authoritative. Decide by ROW REALITY, not by the exception
-            # alone: if a MessageQueue row for this call exists, emit the
-            # queued-class signal (never refused:*); only a pre-commit
-            # failure (no row) may say refused.
-            if _rows_committed(
-                self._engine,
-                instance_id=instance_id,
-                source=source,
-                started_at=started_at,
-            ):
+            # MAJOR-1: ROW REALITY for THIS call. The shared prelude
+            # commits MessageQueue + Task BEFORE enqueue runs, so an
+            # exception here may leave the Task committed. If it does,
+            # the signal is queued-class (never refused:*). If the row
+            # state is UNKNOWN, answer honestly (a refusal the router
+            # maps to a 503) — never a delivery claim.
+            committed = await asyncio.to_thread(
+                _rows_committed, self._engine, work_id=work_id
+            )
+            if committed:
                 logger.warning(
                     "[LiveViewInteractive] creator signal enqueue raised "
-                    "POST-COMMIT for view-less instance %s: %s — the "
-                    "MessageQueue + Task rows are authoritative, reporting "
-                    "queued",
+                    "POST-COMMIT for instance %s: %s — the Task row is "
+                    "authoritative, reporting queued",
                     instance_id[:8],
                     type(exc).__name__,
                 )
@@ -412,18 +416,20 @@ class PublicSurfaceMessageLane:
                     not_queued_reason=None,
                     rows_committed=True,
                 )
+            if committed is None:
+                raise CreatorSignalRefused(
+                    "signal_state_unknown", status="unknown"
+                ) from exc
             raise CreatorSignalRefused(
                 "enqueue_failed", status="unknown"
             ) from exc
 
-        # Read the lane's NOT-QUEUED reason (hygiene: a non-queued
-        # result — the deferred-pause marker / a task_id refresh failure
-        # — must NOT be reported as "queued"; empty job_id = failure).
-        # NOTE: ``AsyncMessageResult.queued`` is the QUEUE-CAPACITY
-        # boolean (True = the queue is saturated), NOT the "was the job
-        # actually enqueued" boolean — so the door keys off
-        # ``not_queued_reason`` (None ⇒ the Task was created ⇒ the
-        # signal is claimable).
+        # A non-queued lane result (the deferred-pause marker / a task_id
+        # refresh failure) is adjudicated by ROW REALITY, never by the
+        # reason token: the Task row IS the dispatch primitive.
+        # ``AsyncMessageResult.queued`` is the QUEUE-CAPACITY boolean,
+        # not the "was the job dispatched" boolean, so it is not read
+        # here.
         not_queued_reason = getattr(result, "not_queued_reason", None)
         job_id = getattr(result, "job_id", None)
         message_id = getattr(result, "message_id", None)
@@ -431,8 +437,35 @@ class PublicSurfaceMessageLane:
             # empty job_id = failure
             raise CreatorSignalRefused("enqueue_failed", status="unknown")
         if not_queued_reason:
+            committed = await asyncio.to_thread(
+                _rows_committed, self._engine, work_id=work_id
+            )
+            if committed:
+                # The Task was written (e.g. the post-commit id read-back
+                # failed) ⇒ the target WILL be woken ⇒ queued-class.
+                logger.warning(
+                    "[LiveViewInteractive] creator signal not_queued_reason"
+                    "=%s but the Task row for %s EXISTS — reporting queued",
+                    not_queued_reason,
+                    instance_id[:8],
+                )
+                return DoorEnqueueResult(
+                    instance_id=instance_id,
+                    job_id=str(job_id),
+                    message_id=str(message_id) if message_id else None,
+                    status="queued",
+                    creator_signal="queued",
+                    not_queued_reason=not_queued_reason,
+                    rows_committed=True,
+                )
+            if committed is None:
+                # The row read-back failed: UNKNOWN. Never claim delivery,
+                # never claim a refusal either — answer honestly.
+                raise CreatorSignalRefused(
+                    "signal_state_unknown", status="unknown"
+                )
             logger.warning(
-                "[LiveViewInteractive] creator signal NOT claimable "
+                "[LiveViewInteractive] creator signal NOT dispatched "
                 "(not_queued_reason=%s) for instance %s",
                 not_queued_reason,
                 instance_id[:8],
@@ -444,7 +477,7 @@ class PublicSurfaceMessageLane:
                 status="queued",
                 creator_signal="refused:enqueue_failed",
                 not_queued_reason=not_queued_reason,
-                rows_committed=True,
+                rows_committed=False,
             )
         return DoorEnqueueResult(
             instance_id=instance_id,
