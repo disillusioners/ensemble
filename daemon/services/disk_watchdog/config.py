@@ -1,6 +1,6 @@
 """``disk_watchdog.config`` — arm-time settings resolution.
 
-Reads the SIX disk-watchdog managed keys through the ONE-truth chain
+Reads the THIRTEEN disk-watchdog managed keys through the ONE-truth chain
 (daemon.constants → LimitsConfig → MANAGED_KEYS; DB > env > yaml >
 default) via the shared settings resolver, ONCE at arm time (every
 key is ``requires_restart=True`` — a boot-applied read; a live re-read
@@ -28,7 +28,8 @@ from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
 
-#: The six managed keys resolved at arm time (order = resolution order).
+#: The thirteen managed keys resolved at arm time (order = resolution
+#: order: the original six first, then the seven trigger-matrix knobs).
 KEYS: tuple[str, ...] = (
     "limits.disk_watchdog_mount",
     "limits.disk_watchdog_cap_ratio",
@@ -36,12 +37,19 @@ KEYS: tuple[str, ...] = (
     "limits.disk_watchdog_relay_ratio",
     "limits.disk_watchdog_sample_interval_s",
     "limits.disk_watchdog_sustain_s",
+    "limits.disk_watchdog_critical_sustain_s",
+    "limits.disk_watchdog_min_spacing_s",
+    "limits.disk_watchdog_backoff_base_s",
+    "limits.disk_watchdog_backoff_cap_s",
+    "limits.disk_watchdog_noop_threshold_bytes",
+    "limits.disk_watchdog_owner_notice_enabled",
+    "limits.disk_watchdog_owner_size_floor_bytes",
 )
 
 
 @dataclass(frozen=True)
 class WatchdogConfig:
-    """The arm-time snapshot of the six resolved managed keys.
+    """The arm-time snapshot of the thirteen resolved managed keys.
 
     ``valid=False`` marks the NEUTRAL posture: every destructive
     trigger refuses (fail-closed, said via alert) while alerting
@@ -55,6 +63,15 @@ class WatchdogConfig:
     relay_ratio: float
     sample_interval_s: int
     sustain_s: int
+    # The seven trigger-matrix knobs carry defaults so every existing
+    # constructor call keeps working.
+    critical_sustain_s: int = 120
+    min_spacing_s: int = 900
+    backoff_base_s: int = 3600
+    backoff_cap_s: int = 21600
+    noop_threshold_bytes: int = 1073741824
+    owner_notice_enabled: bool = True
+    owner_size_floor_bytes: int = 314572800
     valid: bool = True
     invalid_reason: str = ""
 
@@ -66,13 +83,20 @@ class WatchdogConfig:
             "relay_ratio": self.relay_ratio,
             "sample_interval_s": self.sample_interval_s,
             "sustain_s": self.sustain_s,
+            "critical_sustain_s": self.critical_sustain_s,
+            "min_spacing_s": self.min_spacing_s,
+            "backoff_base_s": self.backoff_base_s,
+            "backoff_cap_s": self.backoff_cap_s,
+            "noop_threshold_bytes": self.noop_threshold_bytes,
+            "owner_notice_enabled": self.owner_notice_enabled,
+            "owner_size_floor_bytes": self.owner_size_floor_bytes,
             "valid": self.valid,
             "invalid_reason": self.invalid_reason,
         }
 
 
 def resolve_watchdog_config(db_engine: object) -> WatchdogConfig:
-    """Resolve the six keys through the shared 4-tier ladder.
+    """Resolve the thirteen keys through the shared 4-tier ladder.
 
     Any failure (missing service, unknown key, bad DB tier, semantic
     ordering violation) yields a ``valid=False`` config — NEVER a
@@ -101,6 +125,21 @@ def resolve_watchdog_config(db_engine: object) -> WatchdogConfig:
             values["limits.disk_watchdog_sample_interval_s"]
         )
         sustain_s = int(values["limits.disk_watchdog_sustain_s"])
+        critical_sustain_s = int(
+            values["limits.disk_watchdog_critical_sustain_s"]
+        )
+        min_spacing_s = int(values["limits.disk_watchdog_min_spacing_s"])
+        backoff_base_s = int(values["limits.disk_watchdog_backoff_base_s"])
+        backoff_cap_s = int(values["limits.disk_watchdog_backoff_cap_s"])
+        noop_threshold_bytes = int(
+            values["limits.disk_watchdog_noop_threshold_bytes"]
+        )
+        owner_notice_enabled = bool(
+            values["limits.disk_watchdog_owner_notice_enabled"]
+        )
+        owner_size_floor_bytes = int(
+            values["limits.disk_watchdog_owner_size_floor_bytes"]
+        )
     except Exception as exc:  # noqa: BLE001 — degrade NEUTRAL, never raise
         logger.warning(
             "[disk-watchdog] config resolution FAILED (%s: %s) — "
@@ -115,6 +154,13 @@ def resolve_watchdog_config(db_engine: object) -> WatchdogConfig:
             relay_ratio=0.0,
             sample_interval_s=60,
             sustain_s=300,
+            critical_sustain_s=120,
+            min_spacing_s=900,
+            backoff_base_s=3600,
+            backoff_cap_s=21600,
+            noop_threshold_bytes=1073741824,
+            owner_notice_enabled=True,
+            owner_size_floor_bytes=314572800,
             valid=False,
             invalid_reason=(
                 f"config resolution failed: {type(exc).__name__}: {exc}"
@@ -138,6 +184,13 @@ def resolve_watchdog_config(db_engine: object) -> WatchdogConfig:
             relay_ratio=relay_ratio,
             sample_interval_s=sample_interval_s,
             sustain_s=sustain_s,
+            critical_sustain_s=critical_sustain_s,
+            min_spacing_s=min_spacing_s,
+            backoff_base_s=backoff_base_s,
+            backoff_cap_s=backoff_cap_s,
+            noop_threshold_bytes=noop_threshold_bytes,
+            owner_notice_enabled=owner_notice_enabled,
+            owner_size_floor_bytes=owner_size_floor_bytes,
             valid=False,
             invalid_reason=reason,
         )
@@ -167,6 +220,13 @@ def resolve_watchdog_config(db_engine: object) -> WatchdogConfig:
             relay_ratio=relay_ratio,
             sample_interval_s=sample_interval_s,
             sustain_s=sustain_s,
+            critical_sustain_s=critical_sustain_s,
+            min_spacing_s=min_spacing_s,
+            backoff_base_s=backoff_base_s,
+            backoff_cap_s=backoff_cap_s,
+            noop_threshold_bytes=noop_threshold_bytes,
+            owner_notice_enabled=owner_notice_enabled,
+            owner_size_floor_bytes=owner_size_floor_bytes,
             valid=False,
             invalid_reason=reason,
         )
@@ -178,6 +238,13 @@ def resolve_watchdog_config(db_engine: object) -> WatchdogConfig:
         relay_ratio=relay_ratio,
         sample_interval_s=sample_interval_s,
         sustain_s=sustain_s,
+        critical_sustain_s=critical_sustain_s,
+        min_spacing_s=min_spacing_s,
+        backoff_base_s=backoff_base_s,
+        backoff_cap_s=backoff_cap_s,
+        noop_threshold_bytes=noop_threshold_bytes,
+        owner_notice_enabled=owner_notice_enabled,
+        owner_size_floor_bytes=owner_size_floor_bytes,
         valid=True,
         invalid_reason="",
     )
