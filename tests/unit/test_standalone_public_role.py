@@ -2735,8 +2735,8 @@ class TestQaAppRegistrationIsSidecarOnly:
 
 
 # ─────────────────────────────────────────────────────────────────────
-# D1 (final test gate) → ROUND-5 INTERIM (A) — /notify on the REAL
-# sidecar boot
+# D1 (final test gate) → THE MESSAGE-LANE DOOR (2026-12-17) — /notify on
+# the REAL sidecar boot
 #
 # THE D1 DEFECT (history): the sidecar's ``app.state.manager`` shim
 # carried ONLY ``board_service``. The interactive router's notify path
@@ -2927,7 +2927,8 @@ def _define_one_required_question(app, creator_instance_id):
 
 
 class TestNotifyOnTheRealSidecarBoot:
-    """ROUND-5 INTERIM (A) — the REAL factory + the REAL lifespan + notify.
+    """THE MESSAGE-LANE DOOR (2026-12-17) — the REAL factory + the REAL
+    lifespan + notify.
 
     This test class is the REAL-FACTORY coverage the plan's gate demanded
     (``tests/browser/serve_qa_fixture.py`` masked the D1 defect). History:
@@ -2936,9 +2937,13 @@ class TestNotifyOnTheRealSidecarBoot:
     terminalizes (B1: five notifies exhaust ``system_parallel_queue``'s
     ``concurrency_limit=5`` slots, refusing every further message job
     until restart) and that ``/notify`` answered ``200 notified:true``
-    over a signal that provably never delivers (B2). The interim UNWIRES
-    the lane: ``/notify`` answers the honest 503
-    ``public_surface_delivery_unavailable`` and writes NO job row.
+    over a signal that provably never delivers (B2). The interim UNWIRED
+    the lane (the typed 503 ``public_surface_delivery_unavailable``). The
+    DOOR (2026-12-17) replaces it: ``/notify`` signals through the
+    shared message lane, writing the SAME rows MAIN's notify writes
+    (MessageQueue + Task + JobItem, ``JobItem.job_id == Task.work_id``),
+    so MAIN claims AND finalizes them. The interim survives only as the
+    fail-closed default (no door ⇒ the typed 503).
     """
 
     def test_answer_commit_and_notify_signals_through_the_door(
@@ -3181,29 +3186,6 @@ class TestBoardServiceShimMessageLane:
     service IS injected (the future delivery path: a wiring change, not a
     rewrite), and the public-attribute contract.
     """
-
-    @staticmethod
-    def _make_shim(recorded: dict, *, instance=None):
-        from daemon.standalone_public_lifespan import BoardServiceShim
-
-        class _QueueDouble:
-            async def enqueue(self, **kwargs):
-                recorded.update(kwargs)
-                return types.SimpleNamespace(
-                    job_id="job-abc", message_id=None
-                )
-
-        class _InstanceRepoDouble:
-            def get(self, instance_id):
-                if instance is None:
-                    return None
-                return types.SimpleNamespace(**instance)
-
-        return BoardServiceShim(
-            None,
-            job_queue_service=_QueueDouble(),
-            instance_repository=_InstanceRepoDouble(),
-        )
 
     def test_without_a_door_the_shim_refuses_typed_and_never_delegates(self):
         """THE FAIL-CLOSED DEFAULT (2026-12-17).
