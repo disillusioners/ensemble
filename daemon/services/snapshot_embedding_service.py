@@ -276,6 +276,7 @@ def _do_chat_call(
         transient_max=3,
         timeout_max=2,
         sdk_max_retries=0,
+        check_truncation=False,
         http_client=http_client,
         site="snapshot_embedding.trigger_queries",
     )
