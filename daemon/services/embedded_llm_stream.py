@@ -72,19 +72,58 @@ matters, so it is stated plainly:
   (every attempt + every backoff wait). It is enforced here by running
   ``binding.invoke(messages)`` on a worker thread and bounding the wait.
 
-HONEST CAVEAT (the facade's cap is NOT a mid-flight cut): the facade's
-``wall_clock_cap_s`` is a tenacity ``stop_after_delay`` — a
-BETWEEN-attempts stop. It is evaluated after an attempt fails, before the
-next one starts, so it NEVER cuts a request that is already in flight. The
-worker-thread cap in this module is therefore the ONLY mid-flight cut in
-the stack. If it expires, the underlying HTTP request is NOT cancelled:
-the abandoned worker thread keeps running until its own httpx timeout (or
-the proxy closes the connection) fires. The worker is a DAEMON thread and
-is deliberately not joined, so a hung call can never pin the caller's
-thread — nor the process: the interpreter's shutdown joins every
-non-daemon thread, so a non-daemon worker would delay daemon exit by up
-to ``per_attempt_timeout_s`` (forever, when the transport never times
-out).
+CAP-CANCELLATION (the cap CUTS, it does not abandon)
+---------------------------------------------------
+The facade's own ``wall_clock_cap_s`` is a tenacity ``stop_after_delay``
+— a BETWEEN-attempts stop. It is evaluated after an attempt fails,
+before the next one starts, so it NEVER cuts a request that is already
+in flight. The worker-thread cap in this module is therefore the ONLY
+mid-flight cut in the stack.
+
+When it expires, the call is now CANCELLED, not abandoned:
+
+* the worker thread binds a :class:`~daemon.services.llm_stream_watchdog.
+  StreamCancelScope` before it invokes the facade, and the watchdog
+  transport registers every SSE response it opens on that thread with
+  that scope;
+* on cap expiry the caller calls ``scope.force_close(...)`` BEFORE
+  raising, which cancels the in-flight response with the SAME
+  spike-proven vehicle the stall sweeper uses (``registry.claim`` ->
+  ``_find_network_sock`` -> ``sock.shutdown(socket.SHUT_RDWR)``, with a
+  ``response.close()`` fallback — ``response.close()`` alone does NOT
+  wake a blocked ``recv``);
+* the caller then joins the worker for at most ``CANCEL_GRACE_S``
+  seconds and logs whether the worker actually EXITED
+  (``worker_exited=True/False``) in the cap warning. A caller whose wall
+  must bound the RETURN time passes ``cancel_grace_s=0.0``: the
+  cancellation is STILL issued before the (zero) wait, only the exit
+  OBSERVATION is skipped — and the warning then says
+  ``worker_exited=unknown``, because nothing was checked;
+* a cancelled scope also makes the watchdog transport raise an httpx
+  error class fail-fast for any LATER request on that thread, so a
+  facade retry that sneaks past the wall never starts a new HTTP
+  request.
+
+HONEST LIMITS of the cancellation (read before relying on it):
+
+* it only works when the request went out through a WATCHDOG-WRAPPED
+  client — in production the daemon's module singleton
+  (``clean_llm_config`` injects it). A caller-supplied ``http_client``
+  that is NOT watchdog-wrapped registers NO registry entry, so there is
+  nothing to cancel and the worker runs on exactly as before;
+* a NON-SSE response (operator streaming OFF) registers no entry either
+  — nothing to cancel;
+* the cancel is BEST-EFFORT: when the pinned socket chain does not
+  resolve (unknown transport shape / already torn down) or when
+  ``shutdown()`` itself raises ``OSError``, the fallback is
+  ``response.close()``, which does NOT wake a blocked ``recv`` — the
+  worker may then outlive the grace (and say so:
+  ``worker_exited=False``);
+* the worker stays a DAEMON thread ON PURPOSE. The interpreter's
+  shutdown joins every non-daemon thread, so a non-daemon worker would
+  delay daemon exit by up to ``per_attempt_timeout_s`` — and forever
+  when the transport never times out. A daemon thread cannot pin exit;
+  the OS reclaims the socket when the process goes down.
 
 Retry budget
 ------------
@@ -93,20 +132,108 @@ the facade already layers up to ``transient_max + timeout_max`` attempts on
 top, and the openai SDK's default of 2 would silently turn ONE call into up
 to 18 HTTP requests. The per-site retry policy is exposed as
 ``transient_max`` / ``timeout_max`` (both forwarded to the facade).
+
+Observability — ONE content-free line per call
+----------------------------------------------
+Every call emits EXACTLY ONE INFO line, on EVERY exit path (success,
+empty, each error class):
+
+    [EmbeddedLLMStream] site=<site> model=<model> duration_s=<%.3f> outcome=<ok|timeout|total-cap|http-error|empty>
+
+* ``site`` — the caller's lane label (the ``site=`` kwarg; default
+  ``"embedded"``).
+* ``model`` — the effective model from the CLEANED config.
+* ``outcome`` — ``ok`` (non-empty text), ``empty`` (empty text, or the
+  facade's empty-response error), ``timeout`` (a TRANSPORT timeout only),
+  ``total-cap`` (our own hard cap fired), ``http-error`` (anything else).
+
+The line carries NO prompt, NO completion, NO key, NO base URL and NO user
+content — only the site label, the model name, the duration and the
+outcome class. The format is applied lazily (the ``%``-args are only
+formatted when INFO is enabled).
+
+Response shape sink (in-process, never logged)
+-----------------------------------------------
+``response_sink=`` (a dict the caller owns) is updated AFTER a successful
+invoke with the shape of the aggregated LangChain ``AIMessage``:
+``content`` / ``reasoning_content`` / ``finish_reason`` /
+``response_model`` / ``response_id`` / ``usage`` / ``content_len`` /
+``reasoning_len``. The key set mirrors
+``daemon/services/pok_gate.py::_house_llm_call``'s ``shape_sink`` —
+except ``model`` (the caller knows the model it asked for) — plus the
+extracted ``content`` and the ``reasoning_content`` string.
+
+The values are read from the aggregated message: ``reasoning_content``
+from ``additional_kwargs["reasoning_content"]`` (where
+``ThinkingChatOpenAI`` puts it — see ``daemon/graph.py``'s
+``_convert_delta_to_message_chunk``), ``finish_reason`` /
+``model_name`` from ``response_metadata``, the message ``id`` for
+``response_id`` and ``usage_metadata`` for ``usage``. The sink is
+IN-PROCESS ONLY: it is never logged.
 """
 
 from __future__ import annotations
 
 import logging
+import math
 import threading
+import time
 from typing import Any, Sequence
+
+import httpx
+
+from ..response_validation import EmptyLLMResponseError
+from .llm_stream_watchdog import (
+    StreamCancelScope,
+    StreamStalledError,
+    bind_current_thread,
+    unbind_current_thread,
+)
 
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "CANCEL_GRACE_S",
     "EmbeddedLLMTimeout",
     "stream_text",
 ]
+
+
+# How long the caller waits for the worker thread to notice the
+# cancellation before it gives up on it (and raises the cap timeout).
+# The worker stays a DAEMON thread either way — this only bounds how
+# long the CALLER blocks after the cap fired.
+#
+# It is the DEFAULT of ``stream_text``'s ``cancel_grace_s`` kwarg: a
+# caller whose wall must bound the RETURN time (an external deadline)
+# passes ``0.0`` and skips the exit OBSERVATION — the cancellation is
+# still issued before the (zero) wait.
+CANCEL_GRACE_S = 2.0
+
+
+def _validate_cancel_grace_s(value: Any) -> float:
+    """Validate the caller's ``cancel_grace_s`` — fail loud, never clamp.
+
+    A finite number ``>= 0`` is accepted (and returned as a float).
+    Anything else — a negative number, ``NaN``, ``+/-inf`` or a
+    non-numeric value — raises :class:`ValueError` BEFORE any request
+    is made. Silently clamping a bad value would hide the caller's
+    mistake behind a different deadline than the one it asked for.
+    """
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        raise ValueError(
+            f"cancel_grace_s must be a finite number >= 0, got {value!r}"
+        )
+    number = float(value)
+    if math.isnan(number) or math.isinf(number):
+        raise ValueError(
+            f"cancel_grace_s must be a finite number >= 0, got {value!r}"
+        )
+    if number < 0:
+        raise ValueError(
+            f"cancel_grace_s must be a finite number >= 0, got {value!r}"
+        )
+    return number
 
 
 # Proxy identity header pair — mirrors the inline block in
@@ -135,11 +262,92 @@ class EmbeddedLLMTimeout(TimeoutError):
     distinguish "our total cap fired" from "the transport timed out" can
     catch :class:`EmbeddedLLMTimeout` specifically.
 
-    The abandoned worker thread is NOT cancelled — it keeps running until
-    its own httpx read deadline (``per_attempt_timeout_s``) fires. It is a
-    DAEMON thread, so it can never pin the process exit. See the module
-    docstring "Deadlines — and what actually cuts".
+    On expiry the call is CANCELLED, not abandoned: the in-flight
+    response is force-closed through the watchdog's cancel scope (see the
+    module docstring "CAP-CANCELLATION"), and the caller waits at most
+    ``CANCEL_GRACE_S`` seconds for the worker thread to notice. The
+    worker is still a DAEMON thread — it can never pin the process exit,
+    and the cap warning says plainly whether it exited
+    (``worker_exited=True/False``).
     """
+
+
+def _classify_outcome(exc: BaseException) -> str:
+    """Map an exception to the observability outcome class.
+
+    The classes are mutually exclusive and are checked in this order:
+
+    * ``total-cap`` — our own hard cap fired (:class:`EmbeddedLLMTimeout`);
+      it subclasses ``TimeoutError``, so it MUST be checked before the
+      transport-timeout class;
+    * ``empty`` — the facade's empty-response guard fired
+      (:class:`~daemon.response_validation.EmptyLLMResponseError`);
+    * ``timeout`` — a TRANSPORT timeout only (``TimeoutError``,
+      ``httpx.TimeoutException`` — which covers ``StreamStalledError`` —
+      and ``openai.APITimeoutError``);
+    * ``http-error`` — anything else.
+    """
+    if isinstance(exc, EmbeddedLLMTimeout):
+        return "total-cap"
+    if isinstance(exc, EmptyLLMResponseError):
+        return "empty"
+    if isinstance(exc, (TimeoutError, httpx.TimeoutException, StreamStalledError)):
+        return "timeout"
+    try:
+        import openai
+
+        if isinstance(exc, openai.APITimeoutError):
+            return "timeout"
+    except Exception:  # noqa: BLE001 — a missing optional dep must not mask
+        pass
+    return "http-error"
+
+
+def _response_sink_fields(response: Any, text: str) -> dict[str, Any]:
+    """Build the response-shape sink payload from the aggregated message.
+
+    Read from the aggregated LangChain ``AIMessage``:
+
+    * ``reasoning_content`` — ``additional_kwargs["reasoning_content"]``,
+      where ``ThinkingChatOpenAI`` parks it (``daemon/graph.py``'s
+      ``_convert_delta_to_message_chunk``); ``None`` when the model did
+      not think out loud;
+    * ``finish_reason`` / ``response_model`` — ``response_metadata``'
+      ``finish_reason`` / ``model_name``;
+    * ``response_id`` — the message ``id``;
+    * ``usage`` — ``usage_metadata`` (``None`` when the backend sent no
+      usage block).
+
+    ``model`` is deliberately NOT set: the caller knows the model it
+    asked for.
+    """
+    reasoning: str | None = None
+    finish_reason: Any = None
+    response_model: Any = None
+    response_id: Any = None
+    usage: Any = None
+    if response is not None:
+        additional = getattr(response, "additional_kwargs", None) or {}
+        raw_reasoning = additional.get("reasoning_content")
+        if raw_reasoning is None:
+            raw_reasoning = getattr(response, "reasoning_content", None)
+        if raw_reasoning is not None:
+            reasoning = str(raw_reasoning)
+        metadata = getattr(response, "response_metadata", None) or {}
+        finish_reason = metadata.get("finish_reason")
+        response_model = metadata.get("model_name")
+        response_id = getattr(response, "id", None)
+        usage = getattr(response, "usage_metadata", None)
+    return {
+        "content": text,
+        "reasoning_content": reasoning,
+        "finish_reason": finish_reason,
+        "response_model": response_model,
+        "response_id": response_id,
+        "usage": usage,
+        "content_len": len(text or ""),
+        "reasoning_len": len(reasoning or ""),
+    }
 
 
 def _proxy_default_headers(
@@ -320,6 +528,9 @@ def stream_text(
     sdk_max_retries: int = 0,
     http_client: Any | None = None,
     headers: dict[str, str] | None = None,
+    site: str = "embedded",
+    response_sink: dict | None = None,
+    cancel_grace_s: float = CANCEL_GRACE_S,
 ) -> str:
     """Make ONE streaming chat call through the MAIN agents' engine.
 
@@ -359,6 +570,35 @@ def stream_text(
             default clients are not injected.
         headers: Optional extra request headers, merged OVER the proxy
             identity pair.
+        site: The caller's lane label, carried in the observability line
+            (``[EmbeddedLLMStream] site=...``). Default ``"embedded"``.
+            It is a LABEL, never content — it must not carry a prompt,
+            a key or any user data.
+        response_sink: Optional dict the caller owns. After a successful
+            invoke it is UPDATED with the response shape
+            (``content`` / ``reasoning_content`` / ``finish_reason`` /
+            ``response_model`` / ``response_id`` / ``usage`` /
+            ``content_len`` / ``reasoning_len``). IN-PROCESS ONLY — the
+            sink is never logged. ``model`` is deliberately NOT set (the
+            caller knows the model it asked for).
+        cancel_grace_s: How long the caller waits for the worker thread
+            to notice the cancellation, AFTER the cap fired (default
+            ``CANCEL_GRACE_S`` = 2.0 s). The contract: the CANCELLATION
+            is always issued BEFORE the wait — ``0.0`` skips the wait
+            (``join(0)``) and therefore skips the exit OBSERVATION only;
+            the in-flight call is still cut, and the worker still exits on
+            its own (it stays a DAEMON thread). A caller whose wall must
+            bound the RETURN time (an external deadline) passes ``0.0``:
+            it trades the "thread returned" signal for a prompt return.
+            The default 2.0 trades up to 2 s of caller latency for a
+            VERIFIED "thread returned" signal, which the cap warning
+            reports as ``worker_exited=True|False``. With ``0.0`` the
+            warning reports ``worker_exited=unknown`` — the exit was not
+            observed and must not be claimed. An invalid value (negative,
+            ``NaN``, ``+/-inf`` or non-numeric) raises :class:`ValueError`
+            before any request is made — never clamped silently. The
+            daemon-thread property and the :class:`EmbeddedLLMTimeout`
+            contract are unchanged either way.
 
     Returns:
         The aggregated assistant text (``""`` when the response carried no
@@ -377,72 +617,123 @@ def stream_text(
     from ..graph import ThinkingChatOpenAI, clean_llm_config
     from .llm_failover import wrap_langchain_failover
 
-    cfg = _build_request_config(
-        llm_config,
-        model=model,
-        temperature=temperature,
-        max_tokens=max_tokens,
-        per_attempt_timeout_s=per_attempt_timeout_s,
-        sdk_max_retries=sdk_max_retries,
-        http_client=http_client,
-        headers=headers,
-    )
-    # The single choke point for client construction: strips the
-    # daemon-internal keys (``model_vision`` / ``base_url_backup`` /
-    # ``buffer_response_header``) that would otherwise leak into
-    # ``model_kwargs`` and crash ``Completions.create()``, and injects the
-    # ``streaming`` / ``stream_usage`` / ``request_timeout`` defaults.
-    cleaned = clean_llm_config(cfg)
-    llm = ThinkingChatOpenAI(**cleaned)
-
-    # The facade gets the ORIGINAL config dict — it reads ``base_url`` /
-    # ``base_url_backup`` from it (the cleaned copy has no backup key).
-    binding = wrap_langchain_failover(
-        llm,
-        llm_config,
-        transient_max=transient_max,
-        timeout_max=timeout_max,
-        wall_clock_cap_s=total_cap_s,
-    )
-
-    payload = _to_langchain_messages(messages)
-
-    # HARD TOTAL CAP. The facade's own ``wall_clock_cap_s`` is a
-    # BETWEEN-attempts stop (tenacity ``stop_after_delay``) and never cuts
-    # a request that is already in flight — this thread cap is the only
-    # mid-flight cut in the stack.
-    #
-    # The worker is a DAEMON thread ON PURPOSE. The call is abandoned, not
-    # cancelled: it keeps running until its own httpx read deadline fires.
-    # A NON-daemon worker would pin the whole process: the interpreter's
-    # shutdown joins every non-daemon thread, so an abandoned LLM call
-    # would delay daemon exit by up to ``per_attempt_timeout_s`` — and
-    # forever when the transport never times out (a mock transport, a
-    # backend that holds the socket open). A daemon thread cannot pin
-    # exit; the OS reclaims the socket when the process goes down.
-    outcome: dict[str, Any] = {}
-
-    def _run() -> None:
-        try:
-            outcome["value"] = binding.invoke(payload)
-        except BaseException as exc:  # noqa: BLE001 — re-raised on the caller thread
-            outcome["error"] = exc
-
-    worker = threading.Thread(target=_run, name="els-stream", daemon=True)
-    worker.start()
-    worker.join(total_cap_s)
-    if worker.is_alive():
-        logger.warning(
-            "[EmbeddedLLMStream] total cap %.1fs expired — abandoning the "
-            "in-flight call (the daemon worker thread keeps running until "
-            "its own httpx timeout)",
-            total_cap_s,
+    # The observability line carries the site label, the effective model,
+    # the duration and the outcome class — and NOTHING else. The model
+    # starts as the caller's own value and is refined below with the
+    # EFFECTIVE model from the cleaned config.
+    started = time.monotonic()
+    model_label = str(llm_config.get("model") or "")
+    outcome_class = "http-error"
+    try:
+        cancel_grace = _validate_cancel_grace_s(cancel_grace_s)
+        cfg = _build_request_config(
+            llm_config,
+            model=model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            per_attempt_timeout_s=per_attempt_timeout_s,
+            sdk_max_retries=sdk_max_retries,
+            http_client=http_client,
+            headers=headers,
         )
-        raise EmbeddedLLMTimeout(
-            f"embedded LLM call exceeded its total cap of {total_cap_s}s"
+        # The single choke point for client construction: strips the
+        # daemon-internal keys (``model_vision`` / ``base_url_backup`` /
+        # ``buffer_response_header``) that would otherwise leak into
+        # ``model_kwargs`` and crash ``Completions.create()``, and injects the
+        # ``streaming`` / ``stream_usage`` / ``request_timeout`` defaults.
+        cleaned = clean_llm_config(cfg)
+        model_label = str(cleaned.get("model") or model_label)
+        llm = ThinkingChatOpenAI(**cleaned)
+
+        # The facade gets the ORIGINAL config dict — it reads ``base_url`` /
+        # ``base_url_backup`` from it (the cleaned copy has no backup key).
+        binding = wrap_langchain_failover(
+            llm,
+            llm_config,
+            transient_max=transient_max,
+            timeout_max=timeout_max,
+            wall_clock_cap_s=total_cap_s,
         )
-    # The call finished (or raised) inside the cap — surface the real
-    # outcome, including a transport-level TimeoutError, unmasked.
-    if "error" in outcome:
-        raise outcome["error"]
-    return _extract_text(outcome.get("value"))
+
+        payload = _to_langchain_messages(messages)
+
+        # HARD TOTAL CAP. The facade's own ``wall_clock_cap_s`` is a
+        # BETWEEN-attempts stop (tenacity ``stop_after_delay``) and never cuts
+        # a request that is already in flight — this thread cap is the only
+        # mid-flight cut in the stack.
+        #
+        # The worker is a DAEMON thread ON PURPOSE. A NON-daemon worker
+        # would pin the whole process: the interpreter's shutdown joins
+        # every non-daemon thread, so an LLM call that outlived the cap
+        # would delay daemon exit by up to ``per_attempt_timeout_s`` — and
+        # forever when the transport never times out (a mock transport, a
+        # backend that holds the socket open). A daemon thread cannot pin
+        # exit; the OS reclaims the socket when the process goes down.
+        #
+        # The cancel scope is what turns "abandon" into "cut": the worker
+        # binds it BEFORE invoking, so the watchdog transport registers the
+        # in-flight SSE response with it — and the caller can then cancel
+        # that response when the cap expires.
+        scope = StreamCancelScope()
+        call_outcome: dict[str, Any] = {}
+
+        def _run() -> None:
+            bind_current_thread(scope)
+            try:
+                call_outcome["value"] = binding.invoke(payload)
+            except BaseException as exc:  # noqa: BLE001 — re-raised on the caller thread
+                call_outcome["error"] = exc
+            finally:
+                unbind_current_thread()
+
+        worker = threading.Thread(target=_run, name="els-stream", daemon=True)
+        worker.start()
+        worker.join(total_cap_s)
+        if worker.is_alive():
+            # CANCEL the in-flight call (best effort) BEFORE raising, then
+            # give the worker a bounded moment to notice. The CANCELLATION
+            # is always issued first — ``cancel_grace_s=0`` skips only the
+            # wait (and therefore the exit OBSERVATION).
+            closed = scope.force_close(
+                f"embedded LLM total cap {total_cap_s}s expired"
+            )
+            worker.join(cancel_grace)
+            if cancel_grace > 0:
+                worker_exited = "True" if not worker.is_alive() else "False"
+            else:
+                # No wait -> the exit was NOT observed. Claiming True/False
+                # here would be a claim nobody checked.
+                worker_exited = "unknown"
+            logger.warning(
+                "[EmbeddedLLMStream] total cap %.1fs expired — cancelled the "
+                "in-flight call (closed=%d stream(s), worker_exited=%s)",
+                total_cap_s,
+                closed,
+                worker_exited,
+            )
+            raise EmbeddedLLMTimeout(
+                f"embedded LLM call exceeded its total cap of {total_cap_s}s"
+            )
+        # The call finished (or raised) inside the cap — surface the real
+        # outcome, including a transport-level TimeoutError, unmasked.
+        if "error" in call_outcome:
+            raise call_outcome["error"]
+        aggregated = call_outcome.get("value")
+        text = _extract_text(aggregated)
+        outcome_class = "ok" if text else "empty"
+        if response_sink is not None:
+            response_sink.update(_response_sink_fields(aggregated, text))
+    except BaseException as exc:  # noqa: BLE001 — re-raised unchanged
+        outcome_class = _classify_outcome(exc)
+        raise
+    finally:
+        # EXACTLY ONE content-free INFO line per call, on EVERY exit path.
+        # Lazy %-formatting: the args are only rendered when INFO is on.
+        logger.info(
+            "[EmbeddedLLMStream] site=%s model=%s duration_s=%.3f outcome=%s",
+            site,
+            model_label,
+            time.monotonic() - started,
+            outcome_class,
+        )
+    return text
