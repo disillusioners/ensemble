@@ -110,7 +110,7 @@ LAST_COLLECT_OUTPUT=""
 collect_rc() {
   local f="$1"
   local out rc n
-  out="$(env "${SCRUB[@]}" "${PY}" -m pytest "${f}" -q --collect-only \
+  out="$(env "${SCRUB[@]}" "${PY}" -m pytest "${f}" -q -p no:cacheprovider --collect-only \
         --override-ini="addopts=" 2>&1)"
   rc=$?
   n="$(printf '%s\n' "${out}" | grep -Eo '^[0-9]+ tests? collected' | grep -Eo '^[0-9]+' | tail -1 || true)"
@@ -142,11 +142,13 @@ echo "COLLECTION GATE: PASS (${LAST_COLLECTED} nodes)"
 check_budget "after phase 1"
 
 echo "--- phase 2: the suite ---"
+set +e
 timeout "${BUDGET_S}" env "${SCRUB[@]}" "${PY}" -m pytest "${TARGET}" \
-  -q --tb=short -rfE -p no:randomly \
+  -q --tb=short -rfE -p no:randomly -p no:cacheprovider \
   --override-ini="addopts=" \
   --basetemp="${SCRATCH}" >"${LOG}" 2>&1
 RC=$?
+set -e
 cat "${LOG}"
 
 if [ "${RC}" -eq 124 ]; then
