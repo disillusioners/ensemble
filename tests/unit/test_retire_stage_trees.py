@@ -929,7 +929,7 @@ def test_occupancy_held_by_a_cwd_inside_the_tree_is_classified_and_never_refused
     assert "occupancy_reason=" not in r.stdout, "F3: the reason is STDERR-only"
     detail = occupancy_detail(r.stderr, fr["wts"]["retire"])
     assert detail["occupancy"] == "held", r.stderr
-    assert detail["reason"] == "pids:42401:cwd", r.stderr
+    assert detail["reason"] == "proc:pids:42401:cwd", r.stderr
     # FACT 2: the in-ladder refusal token is GONE — the verdict is recorded,
     # never refused, in the dry run.
     assert "occupancy-held(" not in line, line
@@ -945,7 +945,7 @@ def test_occupancy_held_by_a_cwd_inside_the_tree_is_classified_and_never_refused
     cand = occupancy_candidate(json.loads(rj.stdout), "refuse",
                                fr["wts"]["retire"])
     assert cand["occupancy"] == "held"
-    assert cand["occupancy_reason"] == "pids:42401:cwd"
+    assert cand["occupancy_reason"] == "proc:pids:42401:cwd"
     assert cand["occupancy_pids"] == [42401]
 
 
@@ -968,7 +968,7 @@ def test_occupancy_held_by_an_open_fd_inside_the_tree_is_classified_and_never_re
     line = verdicts(r.stdout)[fr["wts"]["retire"]]
     f = fields(line)
     assert f["occupancy"] == "held", line
-    assert occupancy_detail(r.stderr, fr["wts"]["retire"])["reason"] == "pids:42402:fd", r.stderr
+    assert occupancy_detail(r.stderr, fr["wts"]["retire"])["reason"] == "proc:pids:42402:fd", r.stderr
     assert "occupancy-held(" not in line, line
     assert "occupancy-unknown(" not in line, line
     assert "REFUSE" not in line, line
@@ -993,7 +993,7 @@ def test_occupancy_held_by_a_mapped_file_inside_the_tree_is_classified_and_never
     line = verdicts(r.stdout)[fr["wts"]["retire"]]
     f = fields(line)
     assert f["occupancy"] == "held", line
-    assert occupancy_detail(r.stderr, fr["wts"]["retire"])["reason"] == "pids:42403:maps", r.stderr
+    assert occupancy_detail(r.stderr, fr["wts"]["retire"])["reason"] == "proc:pids:42403:maps", r.stderr
     assert "occupancy-held(" not in line, line
     assert "occupancy-unknown(" not in line, line
     assert "REFUSE" not in line, line
@@ -1020,7 +1020,7 @@ def test_occupancy_not_held_when_every_leg_resolves_outside_the_tree(fixture_rep
     line = verdicts(r.stdout)[fr["wts"]["retire"]]
     f = fields(line)
     assert f["occupancy"] == "not-held", line
-    assert occupancy_detail(r.stderr, fr["wts"]["retire"])["reason"] == "no-in-scope-holder", r.stderr
+    assert occupancy_detail(r.stderr, fr["wts"]["retire"])["reason"] == "proc:no-in-scope-holder", r.stderr
     assert "occupancy-held(" not in line, line
     assert "occupancy-unknown(" not in line, line
     # the OTHER axes still decide the final verdict
@@ -1126,7 +1126,7 @@ def test_occupancy_ignores_a_process_running_as_another_uid(fixture_repo, tmp_pa
     # the OCCUPANCY leg ignores it: not held, not unknown, and NOT NAMED.
     assert f["occupancy"] == "not-held", line
     detail = occupancy_detail(r.stderr, fr["wts"]["retire"])
-    assert detail["reason"] == "no-in-scope-holder", r.stderr
+    assert detail["reason"] == "proc:no-in-scope-holder", r.stderr
     assert "42407" not in detail["reason"], r.stderr
     assert "occupancy-held(" not in line, line
     assert "occupancy-unknown(" not in line, line
@@ -1243,7 +1243,7 @@ def test_occupancy_exempts_the_owners_user_systemd_manager(fixture_repo, tmp_pat
         f = fields(line)
         assert f["occupancy"] == "not-held", line
         detail = occupancy_detail(r.stderr, fr["wts"]["retire"])
-        assert detail["reason"] == "no-in-scope-holder", r.stderr
+        assert detail["reason"] == "proc:no-in-scope-holder", r.stderr
         assert "42430" not in detail["reason"], r.stderr
         assert "occupancy-unknown(" not in line, line
         assert "occupancy-held(" not in line, line
@@ -1338,7 +1338,7 @@ def test_a_whitespace_bearing_hold_source_is_an_ordinary_source_not_unknown(
     f = fields(line)
     assert f["occupancy"] == "not-held", line
     detail = occupancy_detail(r.stderr, fr["wts"]["retire"])
-    assert detail["reason"] == "no-in-scope-holder", detail
+    assert detail["reason"] == "proc:no-in-scope-holder", detail
     assert "unparseable-path" not in detail["reason"], detail
     assert "occupancy-unknown(" not in line, line
     assert "occupancy-held(" not in line, line
@@ -1402,7 +1402,7 @@ def test_a_whitespace_bearing_open_file_inside_the_tree_is_held(fixture_repo, tm
     line = verdicts(r.stdout)[fr["wts"]["retire"]]
     assert fields(line)["occupancy"] == "held", line
     assert occupancy_detail(r.stderr, fr["wts"]["retire"])["reason"] == \
-        "pids:42460:fd", r.stderr
+        "proc:pids:42460:fd", r.stderr
     assert "occupancy-held(" not in line, line
     assert "occupancy-unknown(" not in line, line
 
@@ -1424,7 +1424,7 @@ def test_a_whitespace_bearing_open_file_outside_the_tree_is_not_held(fixture_rep
     line = verdicts(r.stdout)[fr["wts"]["retire"]]
     assert fields(line)["occupancy"] == "not-held", line
     detail = occupancy_detail(r.stderr, fr["wts"]["retire"])
-    assert detail["reason"] == "no-in-scope-holder", detail
+    assert detail["reason"] == "proc:no-in-scope-holder", detail
     assert "unparseable-path" not in detail["reason"], detail
 
 
@@ -1455,7 +1455,7 @@ def test_the_lsof_fixture_seam_holds_a_whitespace_bearing_open_file(fixture_repo
     line = verdicts(r.stdout)[fr["wts"]["retire"]]
     assert fields(line)["occupancy"] == "held", line
     assert occupancy_detail(r.stderr, fr["wts"]["retire"])["reason"] == \
-        "pids:42470:fd", r.stderr
+        "lsof:pids:42470:fd", r.stderr
 
 
 def test_a_nul_bearing_lsof_name_is_unknown_at_the_seam(fixture_repo, tmp_path):
@@ -1706,7 +1706,7 @@ def test_text_stdout_has_no_occupancy_reason_and_stderr_names_every_candidate(
     assert r.returncode == 0, r.stderr
     # 1. NO reason on stdout — not as a field, not anywhere
     assert "occupancy_reason=" not in r.stdout, r.stdout
-    assert "no-in-scope-holder" not in r.stdout, r.stdout
+    assert "proc:no-in-scope-holder" not in r.stdout, r.stdout
     # 2. exactly ONE detail line per candidate, and the paths LINE UP
     candidates = verdicts(r.stdout)
     detail_lines = [ln for ln in r.stderr.splitlines()
@@ -2315,7 +2315,7 @@ def test_stdout_is_byte_identical_across_runs(fixture_repo, tmp_path):
         # ... and its pid-bearing detail never reaches stdout
         assert "occupancy_reason=" not in b1.stdout, b1.stdout
         assert occupancy_detail(b1.stderr, fr["wts"]["retire"])[
-            "reason"].startswith("pid=42440"), b1.stderr
+            "reason"].startswith("proc:pid=42440"), b1.stderr
         # BYTE-IDENTITY IS NOT WEAKENED BY THE UNKNOWN VERDICT
         assert b1.stdout == b2.stdout, "an unknown occupancy must still be byte-identical"
     finally:
@@ -2442,7 +2442,7 @@ def test_apply_gate_refuses_a_held_occupancy_and_the_tree_survives(
     assert dry.returncode == 0, dry.stderr
     dry_line = verdicts(dry.stdout)[target]
     assert fields(dry_line)["occupancy"] == "held", dry_line
-    assert occupancy_detail(dry.stderr, target)["reason"] == "pids:42450:fd", dry.stderr
+    assert occupancy_detail(dry.stderr, target)["reason"] == "proc:pids:42450:fd", dry.stderr
     assert "occupancy-held(" not in dry_line, dry_line
     assert "REFUSE" not in dry_line, dry_line
     assert "RETIRE" in dry_line, dry_line
@@ -2606,7 +2606,7 @@ def test_a_tree_path_with_a_space_is_still_comparable(fixture_repo, tmp_path):
     line = next(ln for ln in r.stdout.splitlines()
                 if ln.startswith(("KEEP ", "REFUSE ", "RETIRE ")) and tree in ln)
     assert fields(line)["occupancy"] == "held", line
-    assert occupancy_detail(r.stderr, tree)["reason"] == "pids:42482:cwd", r.stderr
+    assert occupancy_detail(r.stderr, tree)["reason"] == "proc:pids:42482:cwd", r.stderr
     assert "occupancy-held(" not in line, line
     assert "occupancy-unknown(" not in line, line
 
