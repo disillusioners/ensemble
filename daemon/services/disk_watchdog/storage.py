@@ -380,3 +380,144 @@ def census_live_kind_rows(engine: Any, limit: int = 500) -> list[Any]:
                 )
             )
     return carriers
+
+
+def latest_reclaim_lane_anchor(
+    engine: Any,
+    population: str,
+    *,
+    kind: str,
+    window_s: int,
+    limit: int = 500,
+) -> Any | None:
+    """The newest TERMINAL ledger row for a ``kind`` lane (rule-6 R3).
+
+    The sidestep this closes: ``latest_anchor`` reads only the watchdog's
+    OWN anchor table, so a ``kind=disk-cleanup`` lane dispatched by any
+    OTHER dispatcher (front door, another Ari, a system wake) writes no
+    anchor row and the 24 h clock is sidestepped. This read is the
+    dispatch-ledger source instead.
+
+    Bounded + pre-filtered: ``job_queue_items`` rows with a TERMINAL
+    ``admission_state`` (``done`` / ``dead``) and not soft-deleted, whose
+    ``message`` carries ``kind=`` at all (a DB-side LIKE pre-filter),
+    newest first, at most ``limit`` rows. Each row's final non-empty line
+    is parsed with :func:`extract_kind_token` (lazy import to avoid the
+    fences import cycle) and only an exact match for ``kind`` counts.
+
+    ANCHOR TIME is the row's ``created_at`` (leader ruling 3: the job
+    row's creation/dispatch timestamp, NEVER a terminal time) and the
+    window compare is naive-UTC, exactly like the rule-6 window: a row
+    whose ``created_at`` is older than ``window_s`` seconds is out.
+
+    Failure posture: a read failure LOGS and returns None. The fence
+    layer owns the "ledger unreadable" refusal with its own try/except;
+    this helper stays simple and raises nothing new.
+    """
+    from datetime import datetime, timedelta
+
+    from sqlmodel import Session, select
+
+    from daemon.repositories.job_queue.models import JobItem
+
+    from .fences import extract_kind_token
+
+    cutoff = (
+        datetime.fromisoformat(now_iso()) - timedelta(seconds=int(window_s))
+    ).isoformat()
+    try:
+        with Session(engine) as session:
+            stmt = (
+                select(JobItem)
+                .where(
+                    JobItem.admission_state.in_(("done", "dead")),
+                    JobItem.deleted_at.is_(None),  # type: ignore[attr-defined]
+                    JobItem.message.like("%kind=%"),  # type: ignore[attr-defined]
+                    JobItem.created_at >= cutoff,
+                )
+                .order_by(JobItem.created_at.desc())
+                .limit(int(limit))
+            )
+            for row in session.exec(stmt):
+                if extract_kind_token(row.message) == kind:
+                    return row
+    except Exception as exc:  # noqa: BLE001 — never raise past the caller
+        logger.warning(
+            "[disk-watchdog] dispatch-ledger anchor read failed (%s: %s) "
+            "— no ledger anchor",
+            type(exc).__name__,
+            exc,
+        )
+        return None
+    return None
+
+
+def read_lane_state(engine: Any, population: str) -> Any | None:
+    """The ``disk_watchdog_lane_state`` row for ``population`` (or None)."""
+    from sqlmodel import Session
+
+    from daemon.models.disk_watchdog import DiskWatchdogLaneState
+
+    with Session(engine) as session:
+        return session.get(DiskWatchdogLaneState, population)
+
+
+def write_lane_state(engine: Any, row: Any) -> None:
+    """Upsert ONE ``disk_watchdog_lane_state`` row (PK = population)."""
+    from sqlmodel import Session
+
+    from daemon.models.disk_watchdog import DiskWatchdogLaneState
+
+    with Session(engine) as session:
+        found = session.get(DiskWatchdogLaneState, row.population)
+        if found is None:
+            session.add(row)
+        else:
+            found.consecutive_noop_lanes = row.consecutive_noop_lanes
+            found.last_lane_ref = row.last_lane_ref
+            found.last_outcome = row.last_outcome
+            found.last_reclaimed_bytes = row.last_reclaimed_bytes
+            found.next_auto_dispatch_at = row.next_auto_dispatch_at
+            found.updated_at = row.updated_at
+            session.add(found)
+        session.commit()
+
+
+def insert_notice(engine: Any, row: Any) -> int | None:
+    """Persist one ``DiskWatchdogNotice``; return the row id (or None)."""
+    from sqlmodel import Session
+
+    with Session(engine) as session:
+        session.add(row)
+        session.commit()
+        session.refresh(row)
+        return row.id
+
+
+def latest_notice(
+    engine: Any,
+    *,
+    kind: str,
+    population: str = "",
+    subject: str = "",
+) -> Any | None:
+    """The newest notice matching the NON-EMPTY filters (bounded scan).
+
+    ``kind`` is always applied; ``population`` / ``subject`` only when
+    non-empty (an empty filter is "no filter", never "match the empty
+    string").
+    """
+    from sqlmodel import Session, select
+
+    from daemon.models.disk_watchdog import DiskWatchdogNotice
+
+    with Session(engine) as session:
+        stmt = select(DiskWatchdogNotice).where(
+            DiskWatchdogNotice.kind == kind
+        )
+        if population:
+            stmt = stmt.where(DiskWatchdogNotice.population == population)
+        if subject:
+            stmt = stmt.where(DiskWatchdogNotice.subject == subject)
+        stmt = stmt.order_by(DiskWatchdogNotice.notified_at.desc()).limit(100)
+        return session.exec(stmt).first()

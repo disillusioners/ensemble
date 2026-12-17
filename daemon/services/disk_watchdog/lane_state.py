@@ -1,0 +1,433 @@
+"""``disk_watchdog.lane_state`` — the anti-runaway lane state machine (R2).
+
+ONE row per population in ``disk_watchdog_lane_state`` (the SQLModel
+``DiskWatchdogLaneState`` in ``daemon/models/disk_watchdog.py``) carries
+what the last settled lane did and when the next AUTOMATIC dispatch is
+allowed:
+
+* a PRODUCTIVE lane (reclaimed bytes >= the no-op threshold AND a real
+  action taken) resets the streak and sets the MIN SPACING deadline
+  (``now + min_spacing_s``, 15 min default) — reclaim worked, give the
+  disk room to breathe;
+* a NO-OP / FAILED / UNKNOWN lane increments the streak and DOUBLES the
+  backoff deadline (``min(base * 2**(n-1), cap)``: 1 h, 2 h, 4 h, 8 h →
+  capped at 6 h) — a lane that reclaims nothing must not re-dispatch
+  every tick.
+
+The settle is IDEMPOTENT on ``last_lane_ref`` (the lane's job id): the
+service may observe the same terminal lane on several ticks and the
+state machine must record it once.
+
+Import direction: THIS module imports ``storage`` (never the reverse) —
+``storage`` owns the raw row reads/writes, this module owns the policy.
+All stamps are naive-UTC ISO-8601 TEXT (the package's TZ posture).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from . import storage
+
+logger = logging.getLogger(__name__)
+
+#: The closed outcome vocabulary the settle records.
+OUTCOMES: tuple[str, ...] = ("productive", "no-op", "failed", "unknown")
+
+
+@dataclass
+class LaneState:
+    """The table-backed lane state for ONE population.
+
+    Field-for-field the ``disk_watchdog_lane_state`` row; the SQLModel is
+    the schema, this dataclass is the policy's own copy (read_state
+    converts, record_outcome returns the post-write state).
+    """
+
+    population: str
+    consecutive_noop_lanes: int = 0
+    last_lane_ref: str = ""
+    last_outcome: str = "unknown"
+    last_reclaimed_bytes: int = 0
+    next_auto_dispatch_at: str = ""
+    updated_at: str = ""
+
+
+def _now_dt(now: datetime | None) -> datetime:
+    """The naive-UTC now (caller-supplied for tests, else storage's)."""
+    if now is not None:
+        return now.replace(tzinfo=None) if now.tzinfo else now
+    return datetime.fromisoformat(storage.now_iso())
+
+
+def read_state(engine: object, population: str) -> LaneState:
+    """The stored state for ``population`` (defaults when absent).
+
+    A missing row (first lane ever) and an unreadable row both yield the
+    defaults: the gate then has no deadline and rule 6 / rule 3 still
+    govern. A read failure is LOGGED, never raised.
+    """
+    try:
+        row = storage.read_lane_state(engine, population)
+    except Exception as exc:  # noqa: BLE001 — never raise out of a read
+        logger.warning(
+            "[disk-watchdog] lane-state read failed (%s: %s) — defaults",
+            type(exc).__name__,
+            exc,
+        )
+        return LaneState(population=population)
+    if row is None:
+        return LaneState(population=population)
+    return LaneState(
+        population=str(row.population),
+        consecutive_noop_lanes=int(row.consecutive_noop_lanes or 0),
+        last_lane_ref=str(row.last_lane_ref or ""),
+        last_outcome=str(row.last_outcome or "unknown"),
+        last_reclaimed_bytes=int(row.last_reclaimed_bytes or 0),
+        next_auto_dispatch_at=str(row.next_auto_dispatch_at or ""),
+        updated_at=str(row.updated_at or ""),
+    )
+
+
+def record_outcome(
+    engine: object,
+    population: str,
+    lane_ref: str,
+    outcome: str,
+    reclaimed_bytes: int | None,
+    *,
+    noop_threshold_bytes: int,
+    base_s: int,
+    cap_s: int,
+    min_spacing_s: int,
+    now: datetime | None = None,
+) -> LaneState:
+    """Settle ONE lane's outcome into the state (idempotent per lane).
+
+    ``outcome`` is the closed vocabulary (an unknown value is recorded
+    as ``"unknown"`` — fail-closed toward backoff). A ``"productive"``
+    claim that does not clear ``noop_threshold_bytes`` is DOWNGRADED to
+    ``"no-op"``: productive is a measured fact, not a caller's mood.
+
+    Idempotence: when the stored ``last_lane_ref`` already equals
+    ``lane_ref`` the stored state is returned UNCHANGED (no write).
+    """
+    state = read_state(engine, population)
+    if lane_ref and state.last_lane_ref == lane_ref:
+        return state
+
+    now_dt = _now_dt(now)
+    stamp = now_dt.isoformat()
+    normalized = outcome if outcome in OUTCOMES else "unknown"
+    reclaimed = int(reclaimed_bytes or 0)
+    if normalized == "productive" and reclaimed < int(noop_threshold_bytes):
+        # A productive claim must clear the threshold (the measured fact
+        # wins over the label).
+        normalized = "no-op"
+
+    if normalized == "productive":
+        streak = 0
+        deadline = now_dt + timedelta(seconds=int(min_spacing_s))
+    else:
+        streak = int(state.consecutive_noop_lanes) + 1
+        # min(base * 2**(n-1), cap); the exponent is bounded because the
+        # cap (<= 86400 by config bounds) dominates long before 2**32.
+        raw = int(base_s) * (2 ** min(streak - 1, 32))
+        deadline = now_dt + timedelta(seconds=min(raw, int(cap_s)))
+
+    new_state = LaneState(
+        population=population,
+        consecutive_noop_lanes=streak,
+        last_lane_ref=str(lane_ref),
+        last_outcome=normalized,
+        last_reclaimed_bytes=reclaimed,
+        next_auto_dispatch_at=deadline.isoformat(),
+        updated_at=stamp,
+    )
+    try:
+        from daemon.models.disk_watchdog import DiskWatchdogLaneState
+
+        storage.write_lane_state(
+            engine,
+            DiskWatchdogLaneState(
+                population=new_state.population,
+                consecutive_noop_lanes=new_state.consecutive_noop_lanes,
+                last_lane_ref=new_state.last_lane_ref,
+                last_outcome=new_state.last_outcome,
+                last_reclaimed_bytes=new_state.last_reclaimed_bytes,
+                next_auto_dispatch_at=new_state.next_auto_dispatch_at,
+                updated_at=new_state.updated_at,
+            ),
+        )
+    except Exception as exc:  # noqa: BLE001 — the settle is best effort:
+        # a write failure must not kill the service tick; the deadline
+        # simply does not advance (rule 6 / rule 3 still govern).
+        logger.warning(
+            "[disk-watchdog] lane-state write failed (%s: %s) — state "
+            "not persisted",
+            type(exc).__name__,
+            exc,
+        )
+    return new_state
+
+
+# ── reclaimed-bytes extraction (the tolerant parser) ─────────────────────
+
+#: A fenced block (```` ```json … ``` ```` or a bare fence).
+_FENCE_RE = re.compile(r"```[A-Za-z0-9_-]*[ \t]*\r?\n?(.*?)```", re.DOTALL)
+#: The bytes key, JSON (``"bytes_reclaimed": 123``) or prose (``= 123``).
+_BYTES_RE = re.compile(r"bytes_reclaimed[\"']?\s*[:=]\s*(\d+)")
+#: The actions key as a bracketed list in prose.
+_ACTIONS_LIST_RE = re.compile(
+    r"actions_taken[\"']?\s*[:=]\s*\[([^\]]*)\]", re.DOTALL
+)
+#: A quoted string inside an actions list.
+_QUOTED_RE = re.compile(r"[\"']([^\"']*)[\"']")
+
+
+def _try_json(text: str):
+    """``json.loads`` or None (never raises)."""
+    try:
+        return json.loads(text)
+    except (TypeError, ValueError):
+        return None
+
+
+def _find_bytes(obj) -> int | None:
+    """The first ``bytes_reclaimed`` integer anywhere in a JSON value."""
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            if key == "bytes_reclaimed":
+                try:
+                    return int(value)
+                except (TypeError, ValueError):
+                    return None
+        for value in obj.values():
+            found = _find_bytes(value)
+            if found is not None:
+                return found
+    elif isinstance(obj, list):
+        for item in obj:
+            found = _find_bytes(item)
+            if found is not None:
+                return found
+    return None
+
+
+def _find_actions(obj) -> list:
+    """The first ``actions_taken`` list anywhere in a JSON value."""
+    if isinstance(obj, dict):
+        value = obj.get("actions_taken")
+        if isinstance(value, list):
+            return list(value)
+        if value is not None:
+            return [value]
+        for item in obj.values():
+            found = _find_actions(item)
+            if found:
+                return found
+    elif isinstance(obj, list):
+        for item in obj:
+            found = _find_actions(item)
+            if found:
+                return found
+    return []
+
+
+def _actions_from_text(text: str) -> list:
+    """Best-effort actions list from prose (``actions_taken: [...]``)."""
+    match = _ACTIONS_LIST_RE.search(text or "")
+    if not match:
+        return []
+    inner = match.group(1)
+    quoted = _QUOTED_RE.findall(inner)
+    if quoted:
+        return [q for q in quoted if q]
+    bare = [part.strip() for part in inner.split(",") if part.strip()]
+    return bare
+
+
+def _from_json_value(value) -> tuple[int | None, list]:
+    """(bytes, actions) from a parsed JSON value, descending envelopes."""
+    if isinstance(value, str):
+        inner = _try_json(value)
+        if inner is not None:
+            return _from_json_value(inner)
+        match = _BYTES_RE.search(value)
+        if match:
+            return int(match.group(1)), _actions_from_text(value)
+        return None, []
+    if isinstance(value, dict):
+        found = _find_bytes(value)
+        actions = _find_actions(value)
+        if found is not None or actions:
+            return found, actions
+        # The turn-result envelope: {"success":…, "content": "<agent text>"}.
+        for key in ("content", "message", "result", "text", "output"):
+            inner = value.get(key)
+            if isinstance(inner, str):
+                got = _from_json_value(inner)
+                if got[0] is not None or got[1]:
+                    return got
+        for inner in value.values():
+            if isinstance(inner, (dict, list)):
+                got = _from_json_value(inner)
+                if got[0] is not None:
+                    return got
+        return None, []
+    if isinstance(value, list):
+        for item in value:
+            got = _from_json_value(item)
+            if got[0] is not None:
+                return got
+    return None, []
+
+
+def _json_object_spans(text: str, max_attempts: int = 50):
+    """Yield balanced ``{…}`` substrings (string-aware), bounded."""
+    attempts = 0
+    for start, char in enumerate(text):
+        if char != "{" or attempts >= max_attempts:
+            continue
+        attempts += 1
+        depth = 0
+        in_string = False
+        escape = False
+        for pos in range(start, len(text)):
+            current = text[pos]
+            if escape:
+                escape = False
+                continue
+            if current == "\\" and in_string:
+                escape = True
+            elif current == '"':
+                in_string = not in_string
+            elif not in_string:
+                if current == "{":
+                    depth += 1
+                elif current == "}":
+                    depth -= 1
+                    if depth == 0:
+                        yield text[start : pos + 1]
+                        break
+
+
+def parse_reclaimed_bytes(content: object) -> tuple[int | None, list]:
+    """Tolerantly extract ``(reclaimed_bytes, actions_taken)``.
+
+    The PD-4a block lives inside the agent's FREE TEXT (the turn's last
+    assistant message), not in a structured column. Tiers, in order:
+
+    1. ``json.loads(content)`` (the envelope shape
+       ``{"success":true,"message_id":…,"content":"<agent text>"}`` is
+       descended into; a JSON-encoded inner string is re-parsed);
+    2. a fenced ```` ```json ```` block inside the text;
+    3. the first embedded JSON object carrying ``metrics.bytes_reclaimed``;
+    4. a bare regex ``bytes_reclaimed["']?\\s*[:=]\\s*(\\d+)``.
+
+    A miss returns ``(None, [])`` → the caller classifies no-op →
+    backoff (fail-closed toward the anti-runaway deadline).
+    """
+    text = content if isinstance(content, str) else ""
+    if not text.strip():
+        return None, []
+
+    # Tier 1: the whole text is JSON (or the envelope carrying the text).
+    parsed = _try_json(text)
+    if parsed is not None:
+        found, actions = _from_json_value(parsed)
+        if found is not None or actions:
+            return found, actions
+
+    # Tier 2: a fenced block.
+    for fence in _FENCE_RE.finditer(text):
+        body = fence.group(1).strip()
+        if not body:
+            continue
+        inner = _try_json(body)
+        if inner is not None:
+            found, actions = _from_json_value(inner)
+            if found is not None:
+                return found, actions
+        match = _BYTES_RE.search(body)
+        if match:
+            return int(match.group(1)), _actions_from_text(body)
+
+    # Tier 3: the first embedded JSON object carrying the metrics block.
+    for span in _json_object_spans(text):
+        if "bytes_reclaimed" not in span:
+            continue
+        inner = _try_json(span)
+        if inner is None:
+            continue
+        found, actions = _from_json_value(inner)
+        if found is not None:
+            return found, actions
+
+    # Tier 4: the bare regex.
+    match = _BYTES_RE.search(text)
+    if match:
+        return int(match.group(1)), _actions_from_text(text)
+    return None, []
+
+
+def classify_outcome(
+    reclaimed_bytes: int | None,
+    actions_taken: list | None,
+    *,
+    noop_threshold_bytes: int,
+) -> str:
+    """``"productive"`` iff bytes clear the threshold AND a real action ran.
+
+    Anything else is ``"no-op"`` (a missing block, a below-threshold
+    reclaim, an empty action list, or the sentinel ``["none"]``).
+    """
+    actions = list(actions_taken or [])
+    if reclaimed_bytes is None:
+        return "no-op"
+    if int(reclaimed_bytes) < int(noop_threshold_bytes):
+        return "no-op"
+    if not actions or actions == ["none"]:
+        return "no-op"
+    return "productive"
+
+
+def effective_deadline(state: LaneState) -> tuple[str, str]:
+    """``(backoff_until_iso, min_spacing_until_iso)`` from the state.
+
+    A productive lane carries only the min-spacing deadline; every other
+    outcome carries only the backoff deadline.
+    """
+    deadline = state.next_auto_dispatch_at or ""
+    if state.last_outcome == "productive":
+        return "", deadline
+    return deadline, ""
+
+
+def gate_reason(state: LaneState, now: datetime | None = None) -> str | None:
+    """The anti-runaway refusal text, or None when the gate is open.
+
+    Open when there is no deadline, the deadline passed, or the stamp is
+    unparseable (the ``_backoff_reason`` posture: an unreadable deadline
+    never bars forever). ``now`` is naive-UTC (tests inject it).
+    """
+    deadline = state.next_auto_dispatch_at or ""
+    if not deadline:
+        return None
+    try:
+        until = datetime.fromisoformat(str(deadline))
+    except (TypeError, ValueError):
+        return None
+    if until.tzinfo:
+        until = until.replace(tzinfo=None)
+    if _now_dt(now) < until:
+        return (
+            "anti-runaway spacing: next automatic dispatch not before "
+            f"{deadline} (consecutive no-op lanes: "
+            f"{state.consecutive_noop_lanes})"
+        )
+    return None

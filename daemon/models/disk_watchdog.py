@@ -61,7 +61,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from sqlalchemy import BigInteger, Boolean, Column, Float, Index, Text
+from sqlalchemy import BigInteger, Boolean, Column, Float, Index, Integer, Text, text
 from sqlmodel import Field, SQLModel
 
 from ..repositories.infra.types import JSONBType
@@ -293,5 +293,141 @@ class DiskWatchdogAlert(SQLModel, table=True):
             "Free-form JSON context (JSONB on PG / JSON on SQLite — "
             "the board_items.linked_job_ids precedent). Nullable: an "
             "alert without extra context is legal."
+        ),
+    )
+
+
+# ── lane_state — disk_watchdog_lane_state ───────────────────────────────────
+
+
+class DiskWatchdogLaneState(SQLModel, table=True):
+    """The anti-runaway state for ONE population (one row per host:mount).
+
+    Written by the settle (``lane_state.record_outcome``) when a
+    watchdog-dispatched lane reaches a terminal outcome, read by the
+    spacing gate before every automatic dispatch. ``consecutive_noop_lanes``
+    drives the doubling backoff, ``next_auto_dispatch_at`` is the single
+    deadline (min spacing after a productive lane, backoff otherwise),
+    and ``last_lane_ref`` is the idempotence key (the settle runs once
+    per lane even if the service observes it on several ticks).
+    """
+
+    __tablename__ = "disk_watchdog_lane_state"
+
+    population: str = Field(primary_key=True)
+    consecutive_noop_lanes: int = Field(
+        default=0,
+        sa_column=Column(
+            "consecutive_noop_lanes", Integer, nullable=False,
+            server_default=text("0"),
+        ),
+    )
+    last_lane_ref: str = Field(
+        default="",
+        sa_column=Column(
+            "last_lane_ref", Text, nullable=False, server_default=text("''")
+        ),
+    )
+    last_outcome: str = Field(
+        default="unknown",
+        sa_column=Column(
+            "last_outcome", Text, nullable=False,
+            server_default=text("'unknown'"),
+        ),
+    )
+    last_reclaimed_bytes: int = Field(
+        default=0,
+        sa_column=Column(
+            "last_reclaimed_bytes", BigInteger, nullable=False,
+            server_default=text("0"),
+        ),
+    )
+    next_auto_dispatch_at: str = Field(
+        default="",
+        sa_column=Column(
+            "next_auto_dispatch_at", Text, nullable=False,
+            server_default=text("''"),
+        ),
+    )
+    updated_at: str = Field(
+        sa_column=Column("updated_at", Text, nullable=False),
+    )
+
+
+# ── notice — disk_watchdog_notice ──────────────────────────────────────────
+
+
+class DiskWatchdogNotice(SQLModel, table=True):
+    """ONE durable notice record (the human alert + owner tap ledger).
+
+    The rate limits are read from THIS table (the critical alert: one per
+    6 h; the owner tap: one per owner per 6 h), so they survive a
+    restart. ``kind`` is service-owned vocabulary (``critical_human`` /
+    ``owner_tap``); ``population`` / ``subject`` / ``path`` are the
+    matching dimensions; ``payload`` carries the free-form evidence.
+    """
+
+    __tablename__ = "disk_watchdog_notice"
+
+    __table_args__ = (
+        # 3-site index lockstep — names MUST match
+        # ``daemon/migrations/versions/20261217_120100_create_disk_watchdog_notice.sql``.
+        Index(
+            "idx_disk_watchdog_notice_kind_population_notified",
+            "kind", "population", "notified_at",
+        ),
+        Index(
+            "idx_disk_watchdog_notice_kind_subject_notified",
+            "kind", "subject", "notified_at",
+        ),
+    )
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+
+    kind: str = Field(
+        sa_column=Column("kind", Text, nullable=False),
+        description="Service-owned notice kind ('critical_human' | 'owner_tap').",
+    )
+    population: str = Field(
+        sa_column=Column(
+            "population", Text, nullable=False, server_default=text("''")
+        ),
+        description="The population the notice concerns (host:{mount}).",
+    )
+    subject: str = Field(
+        default="",
+        sa_column=Column(
+            "subject", Text, nullable=False, server_default=text("''")
+        ),
+        description="The notice's subject (e.g. an owner instance id).",
+    )
+    path: str = Field(
+        default="",
+        sa_column=Column(
+            "path", Text, nullable=False, server_default=text("''")
+        ),
+        description="The filesystem path the notice concerns (owner tap).",
+    )
+    size_bytes: int = Field(
+        default=0,
+        sa_column=Column(
+            "size_bytes", BigInteger, nullable=False, server_default=text("0")
+        ),
+        description="The measured size in bytes (owner tap; 0 = unknown).",
+    )
+    notified_at: str = Field(
+        sa_column=Column("notified_at", Text, nullable=False),
+        description="Naive-UTC ISO-8601 string — when the notice was emitted.",
+    )
+    outcome: str = Field(
+        sa_column=Column("outcome", Text, nullable=False),
+        description="What happened ('sent' | 'board' | 'skipped' | ...).",
+    )
+    payload: Optional[dict] = Field(
+        default=None,
+        sa_column=Column("payload", JSONBType, nullable=True),
+        description=(
+            "Free-form JSON evidence (JSONB on PG / JSON on SQLite). "
+            "Nullable: a notice without extra context is legal."
         ),
     )
