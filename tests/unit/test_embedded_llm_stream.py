@@ -1744,3 +1744,181 @@ class TestResponseSink:
         assert sink["reasoning_content"] == SECRET_REASONING
         assert sink["reasoning_len"] == len(SECRET_REASONING)
 
+
+
+# ---------------------------------------------------------------------------
+# FIX-1: check_truncation — the Check-1 opt-out, proven on the REAL WIRE
+# ---------------------------------------------------------------------------
+#
+# These legs deliberately use NO scripted seam: the request goes through
+# the ACTUAL production chain
+#   stream_text -> clean_llm_config -> ThinkingChatOpenAI
+#     -> wrap_langchain_failover -> classify_llm_errors
+#     -> validate_llm_response
+# with only ``http_client=`` injected (an httpx.MockTransport serving SSE).
+# The last chunk carries finish_reason="length" with COMPLETE content.
+
+
+def _length_chunks(content: str = "VERDICT: pass") -> list[dict]:
+    """An SSE chunk series whose final chunk says finish_reason=length
+    while the content is COMPLETE (the POK judge's M1 shape)."""
+    return [
+        _chunk({"role": "assistant"}),
+        _chunk({"content": content}),
+        _chunk({}, finish_reason="length"),
+    ]
+
+
+def _request_counting_client(chunks: list[dict]):
+    """A MockTransport client that COUNTS requests and serves ``chunks``."""
+    tap = WireTap(sse=_sse_bytes(chunks))
+    return _client(tap), tap
+
+
+class TestCheckTruncationRealWire:
+    """The Check-1 opt-out on the real chain (no scripted seam)."""
+
+    def test_a_opt_out_returns_the_text_with_no_retry_burn(self):
+        """(a) ``check_truncation=False``: the truncated-but-complete text is
+        RETURNED, the sink records finish_reason=length, and the transport
+        saw EXACTLY ONE request (the facade did not retry)."""
+        client, tap = _request_counting_client(_length_chunks())
+        sink: dict[str, Any] = {}
+        try:
+            text = stream_text(
+                llm_config=_llm_config(),
+                messages=[{"role": "user", "content": SECRET_PROMPT}],
+                http_client=client,
+                check_truncation=False,
+                response_sink=sink,
+                total_cap_s=60.0,
+                transient_max=2,
+                timeout_max=1,
+            )
+        finally:
+            client.close()
+
+        assert text == "VERDICT: pass", (
+            f"the complete content must be returned, got {text!r}"
+        )
+        assert sink["finish_reason"] == "length", (
+            "the caller must SEE finish_reason=length in the shape "
+            f"(got {sink['finish_reason']!r})"
+        )
+        assert len(tap.bodies) == 1, (
+            f"exactly ONE request expected (no retry burn), got {len(tap.bodies)}"
+        )
+
+    def test_b_default_still_raises_and_the_facade_retries(self):
+        """(b) The DEFAULT (True) is unchanged: ``LLMResponseValidationError``
+        is raised and the transport shows the facade RETRIED."""
+        from daemon.response_validation import LLMResponseValidationError
+
+        client, tap = _request_counting_client(_length_chunks())
+        try:
+            with pytest.raises(LLMResponseValidationError):
+                stream_text(
+                    llm_config=_llm_config(),
+                    messages=[{"role": "user", "content": SECRET_PROMPT}],
+                    http_client=client,
+                    total_cap_s=60.0,
+                    transient_max=2,
+                    timeout_max=1,
+                )
+        finally:
+            client.close()
+
+        assert len(tap.bodies) > 1, (
+            "the default path must burn the facade's transient budget "
+            f"(requests={len(tap.bodies)}) — this is the defect the knob closes"
+        )
+
+    def test_c_check_3_still_raises_with_the_opt_out(self):
+        """(c) Check 3 is NEVER gated: an EMPTY response still raises
+        ``EmptyLLMResponseError`` with ``check_truncation=False``."""
+        from daemon.response_validation import EmptyLLMResponseError
+
+        empty_chunks = [
+            _chunk({"role": "assistant", "content": ""}),
+            _chunk({}, finish_reason="stop"),
+        ]
+        client, tap = _request_counting_client(empty_chunks)
+        try:
+            with pytest.raises(EmptyLLMResponseError):
+                stream_text(
+                    llm_config=_llm_config(),
+                    messages=[{"role": "user", "content": SECRET_PROMPT}],
+                    http_client=client,
+                    check_truncation=False,
+                    total_cap_s=60.0,
+                    transient_max=1,
+                    timeout_max=1,
+                )
+        finally:
+            client.close()
+
+    def test_c_check_2_still_raises_with_the_opt_out(self):
+        """(c) Check 2 is NEVER gated: a malformed tool call (empty function
+        name) still raises ``LLMResponseValidationError`` with
+        ``check_truncation=False``."""
+        from daemon.response_validation import LLMResponseValidationError
+
+        bad_tool_chunks = [
+            _chunk({"role": "assistant", "content": ""}),
+            _chunk(
+                {
+                    "tool_calls": [
+                        {
+                            "index": 0,
+                            "id": "call_1",
+                            "type": "function",
+                            "function": {"name": "", "arguments": '{"x": 1}'},
+                        }
+                    ]
+                }
+            ),
+            _chunk({}, finish_reason="tool_calls"),
+        ]
+        client, tap = _request_counting_client(bad_tool_chunks)
+        try:
+            with pytest.raises(LLMResponseValidationError) as excinfo:
+                stream_text(
+                    llm_config=_llm_config(),
+                    messages=[{"role": "user", "content": SECRET_PROMPT}],
+                    http_client=client,
+                    check_truncation=False,
+                    total_cap_s=60.0,
+                    transient_max=1,
+                    timeout_max=1,
+                )
+        finally:
+            client.close()
+        assert not type(excinfo.value).__name__ == "EmptyLLMResponseError"
+        assert "tool calls" in str(excinfo.value).lower()
+
+    def test_check_truncation_reaches_the_facade(self, monkeypatch):
+        """The helper FORWARDS the kwarg to ``wrap_langchain_failover``."""
+        recorded: dict[str, Any] = {}
+        real = _real_wrap_langchain_failover()
+
+        def capturing(chat_client, llm_config, **kwargs):
+            recorded.update(kwargs)
+            return real(chat_client, llm_config, **kwargs)
+
+        monkeypatch.setattr(
+            "daemon.services.llm_failover.wrap_langchain_failover", capturing
+        )
+        tap = WireTap()
+        client = _client(tap)
+        try:
+            stream_text(
+                llm_config=_llm_config(),
+                messages=[{"role": "user", "content": SECRET_PROMPT}],
+                http_client=client,
+                check_truncation=False,
+            )
+        finally:
+            client.close()
+        assert recorded["check_truncation"] is False, (
+            f"the helper must forward check_truncation verbatim (got {recorded!r})"
+        )

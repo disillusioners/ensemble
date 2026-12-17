@@ -162,6 +162,48 @@ class TestTruncationValidation:
         # Should NOT raise (fail-open)
         validate_llm_response(response)
 
+    def test_check_truncation_false_skips_check_1(self):
+        """``check_truncation=False`` suppresses Check 1 ONLY: a
+        finish_reason=length response is returned intact."""
+        response = make_ai_message(
+            content="Partial but usable response",
+            response_metadata={"finish_reason": "length"},
+        )
+        # Should NOT raise
+        validate_llm_response(response, check_truncation=False)
+
+    def test_check_truncation_default_is_true(self):
+        """The default stays ON: omitting the flag still raises."""
+        import inspect
+
+        params = inspect.signature(validate_llm_response).parameters
+        assert params["check_truncation"].default is True
+        assert params["check_truncation"].kind is inspect.Parameter.KEYWORD_ONLY
+
+    def test_check_truncation_false_does_not_skip_check_2(self):
+        """Check 2 (malformed tool calls) is NEVER gated by the flag."""
+        response = make_ai_message(
+            content="",
+            tool_calls=[
+                {"id": "1", "name": "", "args": {"x": 1}}
+            ],
+        )
+        with pytest.raises(LLMResponseValidationError) as exc_info:
+            validate_llm_response(response, check_truncation=False)
+        assert "tool call" in str(exc_info.value).lower()
+
+    def test_check_truncation_false_does_not_skip_check_3(self):
+        """Check 3 (empty-as-entire-answer) is NEVER gated by the flag."""
+        from daemon.response_validation import EmptyLLMResponseError
+
+        response = make_ai_message(content="")
+        with pytest.raises(EmptyLLMResponseError):
+            validate_llm_response(
+                response,
+                input_messages=[{"role": "user", "content": "hello"}],
+                check_truncation=False,
+            )
+
 
 # =============================================================================
 # Test Tool Call Validation

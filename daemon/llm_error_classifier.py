@@ -959,7 +959,11 @@ def make_llm_retry_strategy(
     return RetryByCategory()
 
 
-def classify_llm_errors(llm_with_tools: Any) -> RunnableLambda:
+def classify_llm_errors(
+    llm_with_tools: Any,
+    *,
+    check_truncation: bool = True,
+) -> RunnableLambda:
     """Wrap LLM to classify exceptions before they reach with_retry.
     
     Runs validate_llm_response() INSIDE the try block so validation
@@ -971,6 +975,13 @@ def classify_llm_errors(llm_with_tools: Any) -> RunnableLambda:
     
     Args:
         llm_with_tools: The LLM runnable to wrap.
+        check_truncation: Forwarded verbatim to
+            :func:`daemon.response_validation.validate_llm_response` as
+            its Check-1 gate (default ``True``). ``False`` lets a caller
+            with its own truncation semantics (the embedded helper's POK
+            judge / snapshot sites) see ``finish_reason="length"`` intact
+            instead of a raise that burns the retry budget. Checks 2 and
+            3 are never gated by it.
         
     Returns:
         RunnableLambda that classifies errors.
@@ -985,7 +996,13 @@ def classify_llm_errors(llm_with_tools: Any) -> RunnableLambda:
             # the real human boundary, prior assistant output, and the
             # empty-response nudge — the raise inherits the retry →
             # failover → loud-ERROR ladder from this scope.
-            validate_llm_response(result, input_messages=messages)
+            # ``check_truncation``: the caller's Check-1 opt-out (the
+            # embedded sites own their truncation semantics).
+            validate_llm_response(
+                result,
+                input_messages=messages,
+                check_truncation=check_truncation,
+            )
             return result
         except openai.BadRequestError as e:
             # MUST come FIRST — BadRequestError is a subclass of APIStatusError
