@@ -119,7 +119,9 @@ chain that proved the helpers do not catch this case, see the
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import uuid
 from dataclasses import dataclass, field
 from typing import Iterable
 
@@ -197,6 +199,38 @@ class ToolPairingHealReport:
             removals were needed.
         scanned_count: Total messages inspected. Useful for logging
             and for hot-path cost estimation.
+
+    Empty-id hardening report fields (lane ``feature/tool-pairing-empty-id``;
+    all keyword-only with empty defaults — existing positional construction,
+    ``asdict``/``eq``/``repr`` behaviour is unchanged):
+
+        rewritten_messages: ``AIMessage`` objects whose
+            ``tool_calls``/``invalid_tool_calls`` were re-id'd in place
+            this pass (S1 pre-step). Callers thread them into the C2
+            return so LangGraph's ``add_messages`` reducer upserts them
+            by ``.id`` — the SAME object, position preserved, so the
+            persisted declaration is fixed in one dispatch. A message
+            that only had its ``.id`` minted (a healthy ``None``-id
+            message) never appears here.
+        reid_branch_tool_messages: the REAL ``ToolMessage`` objects
+            re-id'd (or moved) by the (i)/(x) answer-resolution branches
+            — the sibling field of ``rewritten_messages`` (D44). Their
+            own message ``.id`` is unchanged (a carried TM with
+            ``.id is None`` gets a uuid4), which is exactly what the
+            caller's C2 upsert keys on, so the persisted TM is upserted
+            in place instead of appended again.
+        moved_ids: the ``tool_call_id``s of existing answers MOVED into
+            the adjacent block instead of minting a second one
+            (move-not-mint, D39). A move-only heal records an entry here
+            so the caller's no-healable predicate stays honest — a moved
+            answer IS a heal.
+        dropped_stray_ids: ``id`` attributes of stray ``ToolMessage``s
+            carrying a falsy ``tool_call_id`` that were DROPPED from the
+            payload because no unanswered re-id-provenance id existed to
+            pair them with (the (y) branch). PAYLOAD-ONLY: these are
+            NEVER threaded into ``removed_message_ids`` / persisted
+            ``RemoveMessage`` sentinels — the drop is a perpetual
+            re-heal (W1), not a checkpoint mutation.
     """
 
     synthesized: list[ToolMessage] = field(default_factory=list)
@@ -204,6 +238,15 @@ class ToolPairingHealReport:
     removed_duplicate_indices: list[int] = field(default_factory=list)
     removed_message_ids: list[str] = field(default_factory=list)
     scanned_count: int = 0
+    rewritten_messages: list[AIMessage] = field(
+        default_factory=list, kw_only=True
+    )
+    reid_branch_tool_messages: list[ToolMessage] = field(
+        default_factory=list, kw_only=True
+    )
+    moved_ids: list[str] = field(default_factory=list, kw_only=True)
+    dropped_stray_ids: list[str] = field(default_factory=list, kw_only=True)
+
 
 
 def _tc_id_from_entry(entry) -> str | None:
@@ -225,6 +268,120 @@ def _tc_id_from_entry(entry) -> str | None:
         return tc_id if tc_id else None
     tc_id = getattr(entry, "id", None)
     return tc_id if tc_id else None
+
+
+# ---------------------------------------------------------------------------
+# Empty-id hardening primitives (lane feature/tool-pairing-empty-id)
+# ---------------------------------------------------------------------------
+#
+# TERMINOLOGY — "falsy id" means exactly ``""`` or ``None``. A
+# whitespace-only id (``" "``) is TRUTHY and therefore OUT of this lane's
+# scope: it passes ``_tc_id_from_entry`` unchanged and no leg flags it.
+
+#: Marker key carrying the FINAL synthetic ids the pre-step minted for an
+#: ``AIMessage`` (persisted with the message's ``additional_kwargs``, so the
+#: NEXT dispatch's heal can read the re-id provenance and MOVE an existing
+#: answer instead of minting a second one — move-not-mint across passes,
+#: D39). Wire-inert: ``additional_kwargs`` never reaches the outgoing tool
+#: call array.
+TOOL_PAIRING_REID_MARKER = "tool_pairing_reid"
+
+
+def _entry_id(entry) -> str | None:
+    """Raw ``id`` of one tool-call entry (dict or object), no truthiness
+    filter — ``""``/``None`` are returned as-is so callers can tell a falsy
+    id from a well-formed one. Unlike :func:`_tc_id_from_entry`, this helper
+    is the VISIBILITY primitive (D4): the truthiness contract of
+    ``_tc_id_from_entry`` and its consumers is untouched.
+    """
+    if isinstance(entry, dict):
+        return entry.get("id")
+    return getattr(entry, "id", None)
+
+
+def _is_falsy_tc_id(tc_id) -> bool:
+    """True iff ``tc_id`` is a falsy tool-call id (``""`` or ``None``).
+
+    Whitespace-only ids are truthy and deliberately NOT falsy here.
+    """
+    return tc_id is None or tc_id == ""
+
+
+def _iter_falsy_id_entries(msg: BaseMessage):
+    """Yield ``(entry, field, ordinal)`` for every falsy-id entry of ``msg``.
+
+    Walks ``tool_calls`` first, then ``invalid_tool_calls`` (OpenAI wire
+    emission order) and yields each entry whose id is falsy (``""`` or
+    ``None`` — see :func:`_is_falsy_tc_id`). Both entry shapes are handled:
+    a plain dict (the langchain ``ToolCall`` TypedDict — the shape
+    ``langchain_openai`` produces) and an object with an ``id`` attribute.
+
+    ``ordinal`` is the entry's position in the COMBINED wire-order sequence
+    of both fields (well-formed entries included), which is what makes the
+    derived synthetic id stable across passes and distinct for two
+    empty-id siblings in one message (ordinals 0 and 1).
+
+    Non-``AIMessage`` inputs yield nothing. The helper never mutates.
+    """
+    if not isinstance(msg, AIMessage):
+        return
+    ordinal = 0
+    for field_name in ("tool_calls", "invalid_tool_calls"):
+        for entry in (getattr(msg, field_name, None) or []):
+            if _is_falsy_tc_id(_entry_id(entry)):
+                yield entry, field_name, ordinal
+            ordinal += 1
+
+
+def _synthetic_tc_id(message_id: str, ordinal: int, *, salt: int = 0) -> str:
+    """Provider-shaped deterministic synthetic tool-call id (D3).
+
+    Exactly ``call_`` + the first 24 lowercase hex chars of
+    ``sha256(f"{message_id}|{ordinal}")`` (``salt=0`` — the pinned form).
+    ``salt > 0`` appends ``|{k}`` to the hashed input, which is the
+    deterministic collision bump: recomputing on the same input yields the
+    SAME id, so an unpersisted heal does not mint a second synthetic.
+    """
+    anchor = (
+        f"{message_id}|{ordinal}" if not salt else f"{message_id}|{ordinal}|{salt}"
+    )
+    return "call_" + hashlib.sha256(anchor.encode("utf-8")).hexdigest()[:24]
+
+
+def _entry_with_id(entry, new_id: str):
+    """Return a copy of one tool-call entry carrying ``new_id``.
+
+    Dict entries (the only shape ``langchain_openai`` emits) become a NEW
+    dict — ``{**entry, "id": new_id}`` — so the rebuilt field is a list of
+    new dicts (D9). Object entries are copied the same way the W4 producer
+    guard does it (``model_copy`` / ``dataclasses.replace``), which is an
+    ENTRY-level copy; the ``AIMessage`` itself is never copied.
+    """
+    if isinstance(entry, dict):
+        return {**entry, "id": new_id}
+    try:
+        return entry.model_copy(update={"id": new_id})  # type: ignore[attr-defined]
+    except AttributeError:
+        try:
+            from dataclasses import replace as _dc_replace
+
+            return _dc_replace(entry, id=new_id)
+        except Exception:  # pragma: no cover - defensive
+            return entry
+
+
+def _enable_empty_id_healing() -> bool:
+    """True iff SW1 (``ENSEMBLE_TOOL_PAIRING_REID_EMPTY_IDS``) is ON.
+
+    The config getter is the ONLY access path (boot-time resolution, cached
+    no-arg getter). Imported lazily from the config module object so a test
+    that monkeypatches the cached getter takes effect immediately, and so
+    this module never participates in the ``config`` import cycle.
+    """
+    from . import config as _config
+
+    return _config.get_tool_pairing_reid_empty_ids_enabled()
+
 
 
 def _extract_tool_call_ids(msg: BaseMessage) -> list[str]:
@@ -278,7 +435,16 @@ def _extract_tool_call_ids(msg: BaseMessage) -> list[str]:
             tc_id = _tc_id_from_entry(itc)
             if tc_id:
                 ids.append(tc_id)
+        # H2 (GATED by SW1): order-preserving dedupe of the union. Closes
+        # the Shape-B double-STUB cascade at the source (the same non-empty
+        # id declared in BOTH fields must not be answered twice). The
+        # falsy-id skip above is UNCHANGED — the
+        # ``test_extract_tool_call_ids_skips_malformed_invalid_entry`` pin
+        # (the extractor's truthiness contract) stays GREEN.
+        if _enable_empty_id_healing():
+            return list(dict.fromkeys(ids))
         return ids
+
     if isinstance(msg, ToolMessage):
         tc_id = getattr(msg, "tool_call_id", None)
         return [tc_id] if tc_id else []
