@@ -620,10 +620,12 @@ exception alone: a pre-commit refusal (origin / missing creator / terminal /
 superseded / non-resolving agent) ⇒ typed refusal, **ZERO rows**; a
 post-commit failure ⇒ the Task is authoritative ⇒ the door emits the
 queued-class signal (``creator_signal="queued"``, ``rows_committed=True``)
-and the router stamps ``last_notified_hash``. A non-queued lane result (the
-deferred-pause marker / a task_id refresh failure) is **NEVER** reported as
-``"queued"`` — it rides ``refused:enqueue_failed``. Empty ``job_id`` ⇒
-failure. The regression pins are
+and the router stamps ``last_notified_hash``. A non-queued lane result is adjudicated by ROW REALITY, never by the
+reason token: the deferred-pause marker (the Task was SKIPPED — no row)
+rides ``refused:enqueue_failed`` and is **NEVER** reported as ``"queued"``;
+a task_id refresh failure (the Task WAS committed) is queued-class
+(``creator_signal="queued"``, ``rows_committed=True``) because the target
+WILL be woken. Empty ``job_id`` ⇒ failure. The regression pins are
 ``TestTheDoorErrorBranches::test_the_door_refuses_a_non_resolving_agent_with_zero_rows``
 and ``…::test_the_door_reports_queued_on_a_post_commit_failure``.
 
@@ -697,10 +699,13 @@ failure (the shared prelude has already committed MessageQueue + Task
 before ``JobQueueService.enqueue`` runs) does **NOT** say ``refused:*``:
 the Task is authoritative, so the door emits the queued-class signal
 (``creator_signal="queued"``, ``rows_committed=True``) and the router
-stamps ``last_notified_hash``. A non-queued lane result (the
-deferred-pause marker / a task_id refresh failure) is **NEVER** reported
-as ``"queued"`` — it rides ``refused:enqueue_failed``. Empty
-``job_id`` ⇒ failure. Decide by ROW REALITY, not by the exception alone.
+stamps ``last_notified_hash``. A non-queued lane result is adjudicated by ROW REALITY, never by the
+reason token: the deferred-pause marker (the Task was SKIPPED — no row)
+rides ``refused:enqueue_failed`` and is **NEVER** reported as ``"queued"``;
+a task_id refresh failure (the Task WAS committed) is queued-class
+(``creator_signal="queued"``, ``rows_committed=True``) because the target
+WILL be woken. Empty ``job_id`` ⇒ failure. Decide by ROW REALITY, not by
+the exception alone.
 The regression pins are
 ``TestTheDoorErrorBranches::test_the_door_refuses_a_non_resolving_agent_with_zero_rows``
 and ``…::test_the_door_reports_queued_on_a_post_commit_failure``.
@@ -715,6 +720,23 @@ The mirror that runs inside `_build_sidecar_message_lane` (`daemon/standalone_pu
 **Evidence discipline — what is NOT verifiable here.** `wi-49329403`, anomaly `4a7b604c` and the "PK-IntegrityError spawn bug" are **board items, not repo-verifiable** (decisions.md O7 records them as *unread*). The amendment leans on the **measured** anchors: MAIN's message branch is **wake-only, never spawns** (`daemon/services/job_processor.py:1660-1690`) and the W1 anti-respawn guard skips message orphans (`:1158-1162`).
 
 **Delivery is NOT proven by this lane.** The unit evidence (the RED/GREEN pair, the door's positive + negative controls, the cap) plus the tester's **real-boot E2E** (the public sidecar port) and the browser-harness re-point together prove delivery; the sidecar's `/notify` in a live deployment is still unproven until the tester's leg lands. **The browser fixture (`tests/browser/serve_qa_fixture.py`) still wires the REAL shim over doubles with NO door ⇒ its notify legs answer the typed 503** — the tester's re-point.
+
+---
+
+### MAJOR-2 disclosure — registry fallback (dated 2026-12-17, sidecar lane)
+
+A previous round changed `AgentRegistry.get_resolved` (`daemon/registry.py:1097-1140`) to fall back to `_custom_agents` when the base lookup misses. Reviewers ACCEPTED it as a global change (no narrowing, no code change) but it MUST be disclosed. Reasons a sidecar-scoped variant was rejected:
+
+1. `JobQueueService` resolves through the module-global `get_registry()`; `get_version` never consults `_custom_agents`; pre-change semantics were incoherent — `instance_lifecycle.py:4955` starved the `is_custom` branch and a cold restore raised "Agent not found".
+
+The TWO MAIN SEMANTICS CHANGES, stated plainly:
+
+- `daemon/tools/_auth.py:152-164` — pre-change a DB-defined custom caller got `get_resolved → None` ⇒ blanket "Caller agent not found" denial; post-change its DB-declared `team_members` / `tools.allow` ARE evaluated ⇒ a previously-denied custom caller can now be authorized (enforcement, not a bypass — but an authorization-semantics change in MAIN).
+- `daemon/routers/jobs_crud.py:503` — POST `/jobs` with a custom id goes from 404 to accepted + enqueued (`:609-610`) with the sentinel `agent_dir`.
+
+The sentinel `agent_dir` widening (`utils.py` `validate_agent_id`; `routers/mappings.py:76/149`) is a disclosed follow-up.
+
+Corrected PAUSED sentence: the prelude flips only IDLE / WAITING_CHILDREN / terminal (`instance_messaging.py:3396-3400`); a PAUSED creator is NOT auto-resumed.
 
 ---
 
