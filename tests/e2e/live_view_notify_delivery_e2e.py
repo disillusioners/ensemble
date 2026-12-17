@@ -27,15 +27,32 @@ SCENARIOS (parameterised)
                the creator is non-terminal idle at notify time; the notify
                wakes a REAL turn (status RUNNING + an assistant turn) and
                the same poll observes the terminal states.
+    custom-agent
+               a creator that is a DB-DEFINED custom agent (created via the
+               product's own repository + lifecycle service before boot) ->
+               queued + delivered, resolved by the SIDECAR's discovery; an
+               undiscoverable agent_id -> typed refusal + zero rows.
+    scale-midturn / scale-idle
+               N notifies with DISTINCT answer-set hashes (cap lifted),
+               each observed to finalization, then a PROBE message proving
+               the queue is unblocked.  ``--scale-n`` sets N.
+    negatives-cap-dedup
+               the default cap: 5 distinct notifies queue, the 6th is 429
+               (+ Retry-After, creator_signal capped, zero rows); a repeat
+               of the committed hash short-circuits (no new row).
+    negatives-creator
+               a TERMINAL creator -> 503 + status terminal, zero rows; a
+               SUPERSEDED creator -> 503 + status superseded, zero rows,
+               the supersession row and instance status unchanged.
 
-IMPLEMENTED SCENARIOS = ``smoke`` + ``delivery-midturn`` +
-``delivery-idle`` + ``custom-agent`` (the ``SCENARIOS`` dict below is the
+IMPLEMENTED SCENARIOS = the ``SCENARIOS`` dict below (it is the
 authority: a name that is not in that dict is NOT runnable, and this
 docstring never advertises a scenario the dict does not hold).
 
 PACK GROUPING (measured, see the report): each group must fit under
-``timeout 300``.  The delivery legs are TWO groups: measured together
-they exceeded the cap (two boots + a 45 s tool call + two LLM turns).
+``timeout 300``.  MEASURED per-notify finalization: mid-turn ~30 s, idle
+~130 s (SERIALIZED on the creator's turn) — the scale defaults are the
+largest N that fits, and the delivery legs are TWO groups.
 
 PORTS (OVERRIDABLE — documented ENV OVERRIDES)
 ----------------------------------------------
