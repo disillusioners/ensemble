@@ -598,7 +598,29 @@ v1's §4a described a **pre-reconciliation divergence** between this file and `p
 | O23 | **`inject_reports_live_view_root` replication** in the sidecar lifespan | Registration must precede `standalone_public_lifespan.py:310` (service construction); add the pre-build probe "a granted template page serves 200 from 9850" |
 | OP2 | **The sidecar's data-dir parity RESIDUAL** — the sidecar cannot see the MAIN's environment, so the in-process check (`daemon/standalone_public_lifespan.py:110-143`, `_assert_data_dir_parity`) cannot detect "the main has the var, the unit does not forward it" | **RULING: DEFERRED** to the **operator deploy gate** — it is **NOT a production detector**: the production entry point (`daemon/__main__.py::_serve_public_surface` → `create_public_surface_app(config)`) passes NO `data_dir`, so both sides of the comparison derive from the SAME environment and the assert is a TAUTOLOGY there; it catches only an explicit-argument disagreement. **OWNER: operator (deploy gate).** **RESIDUAL (state it at every deploy): never set `ENSEMBLE_DATA_DIR` (or `DATA_DIR`) without forwarding it to the `ensemble-views` unit** — otherwise the two processes derive DIFFERENT `reports` roots and every published view 404s anonymously with NO error anywhere. Lands with the operator's wrapper/unit env edit (the leader's operator list), before any promote that relies on D1b. |
 
+### Round-5 interim record — the Task-less message row (OPEN design question)
+
+**Status:** INTERIM (A) implemented 2026-12-16 (lane `feature/qna-angular-spa`): the public-surface sidecar's `/notify` message lane is **UNWIRED**. `BoardServiceShim.enqueue_message_job` raises the typed `PublicSurfaceDeliveryUnavailable` (not `AttributeError`), the router maps it to **503 `public_surface_delivery_unavailable`** (`creator_instance_status: "delivery_unavailable"` — never `ok`, never `creator_instance_not_found`), and **no `job_queue_items` row is created and no `job_locks` slot is consumed** (pinned by a real-boot regression test, `tests/unit/test_standalone_public_role.py::TestNotifyOnTheRealSidecarBoot`).
+
+**The open design question (escalated — B/C, Emperor-owned):** what is the REAL delivery path for a public-surface creator notification?
+
+**Evidence:**
+
+- **B1 — slot-exhaustion DoS.** A Task-less message row is claimed by MAIN into ACTIVE holding a `job_locks` slot; the message branch never finalizes (the terminal transition belongs to `JobFeedbackObserver`, which needs a Task that does not exist) → reset to QUEUED on MAIN restart → re-admitted → **never terminal**. `system_parallel_queue` has `concurrency_limit=5` (`job_queue_mgmt_service.py:65`). Five distinct answer-set hashes (idempotency `qa-notify:{view_id}:{hash}`, bucket 10/min keyed on client-controlled XFF) exhaust them in ≤5 notifies / ~30 s → every further message job on that project's parallel queue is refused until restart (operator messages, scheduler fires, disk-watchdog alerts), then the block re-forms. The write token is in the page, so any page viewer triggers it under normal use.
+- **B2 — false success.** `/notify` returned 200 `notified:true` / `creator_instance_status:"ok"` over a signal that provably never delivers, and dedup made the false success sticky.
+
+**Escalated options (NOT implemented in this lane, recorded for the ruling):**
+
+- **(B)** MAIN terminalizes Task-less message rows (DONE/DEAD, `no_task_prelude`) + sidecar returns 202 queued-only.
+- **(C)** Real delivery via a MAIN-side handoff running the full prelude (carries **O1** — the authorization-fence parity — as an open sub-question).
+
+**Forward rule (binding when a delivery path lands):** until delivery is **actually proven**, the `/notify` response MUST carry the additive field `delivery: "queued_only_unproven"` — a queued acknowledgment is never presented as a delivered signal.
+
+**Kept by the interim (do not regress):** the real `BoardServiceShim`, the fixture fix (`tests/browser/serve_qa_fixture.py` wires the REAL shim over faithful doubles), the shim unit trio (delegation-when-injected = the future path as a WIRING change, the typed refusal, the attribute contract), and `BOARD_SERVICE_SHIM_ATTRIBUTE_SET`.
+
 **Measurement gaps disclosed:** the `bash` lane was refused (RAM guard) on both passes; the disk figure is a successful `df` at 04:31:32Z; `[digest]`/`[council]` anchors are inherited, not re-measured; scoped `grep_files` anchors to the stale main tree (POK `skill-scope-01-anchor-is-stale-tree`).
+
+
 
 ---
 

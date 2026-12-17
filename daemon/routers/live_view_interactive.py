@@ -113,6 +113,26 @@ vocabulary (401 / 404 / 400 / 409 / 429 / 503). ``/answer`` and
 ``/state`` enqueue nothing and are NOT limited. The limiter fails
 OPEN on internal error, the passcode limiter's posture.
 
+ROUND-5 INTERIM (A) — THE MESSAGE LANE IS UNWIRED
+--------------------------------------------------
+On the public-surface sidecar the enqueue step ALWAYS refuses: the
+shim raises the TYPED
+``daemon.standalone_public_lifespan.PublicSurfaceDeliveryUnavailable``
+and this router maps it to 503
+``public_surface_delivery_unavailable`` with
+``creator_instance_status: "delivery_unavailable"`` — never
+``creator_instance_not_found`` (O2: a delivery-capability refusal is
+not an instance fact), never a 200 ``notified:true`` (B2: the old
+body claimed a delivery that provably never happened). No JobItem
+row is written and no queue slot is consumed — B1's slot-exhaustion
+DoS (five notifies → ``system_parallel_queue``'s
+``concurrency_limit=5`` exhausted → every message job on the
+project's parallel queue refused until restart) is structurally
+impossible. The rate-limit bucket above still bounds the ENDPOINTS
+(the refusal is honest, not free). A future delivery path
+(escalated options B/C, Emperor-owned) is a WIRING change on the
+lifespan side; this taxonomy row stays.
+
 SIZE RATIONALE
 --------------
 This module carries the lane's WHOLE wire contract in one place — the
@@ -862,18 +882,24 @@ async def _authorize(
 
 
 #: The notify lane's 503 taxonomy — SETTLED (see security-design.md
-#: §8.5 and the dated "settled envelope" note): the ``error`` field
-#: carries the taxonomy ROW and the human detail rides in ``reason``;
+#: §8.5 and the dated "settled envelope" note); EXTENDED by the
+#: ROUND-5 INTERIM (A). The ``error`` field carries the taxonomy ROW
+#: and the human detail rides in ``reason``;
 #: ``creator_instance_status`` says WHICH instance condition failed.
-#: The three rows are exhaustive — every enqueue failure lands on one
+#: The four rows are exhaustive — every enqueue failure lands on one
 #: of them:
 #:
+#:     public_surface_delivery_unavailable — the sidecar's message
+#:                                  lane is UNWIRED (round-5 interim
+#:                                  A): no creator job is enqueued
+#:                                  from this surface at all
 #:     creator_instance_not_found  — the creator instance is gone
 #:                                  (absent on the view, or the message
 #:                                  lane raised ValueError)
 #:     messaging_service_not_wired — no manager on ``app.state``
 #:     enqueue_failed              — any other enqueue exception
 _NOTIFY_ERROR_ROWS: tuple[str, ...] = (
+    "public_surface_delivery_unavailable",
     "creator_instance_not_found",
     "messaging_service_not_wired",
     "enqueue_failed",
@@ -887,8 +913,24 @@ def _notify_failure_fields(reason: str | None) -> tuple[str, str, str]:
     ``error`` row is always one of ``_NOTIFY_ERROR_ROWS`` — the closed
     taxonomy. An unknown reason fails closed onto the ``enqueue_failed``
     row with the raw reason as the human detail.
+
+    ``public_surface_delivery_unavailable`` is the ROUND-5 INTERIM (A)
+    row: the refusal is a DELIVERY-CAPABILITY fact, never an instance
+    fact — so the row name and the ``creator_instance_status`` value
+    both say "unavailable" and NEVER masquerade as
+    ``creator_instance_not_found`` (O2's taxonomy fix: a delivery
+    refusal must not claim the creator is gone).
     """
     detail = reason if isinstance(reason, str) and reason else "enqueue failed"
+    if detail == "public_surface_delivery_unavailable":
+        return (
+            "public_surface_delivery_unavailable",
+            "creator delivery is unavailable on the public-surface "
+            "sidecar — the notification signal is not enqueued from "
+            "this surface (round-5 interim ruling; no job row is "
+            "written and no queue slot is consumed)",
+            "delivery_unavailable",
+        )
     if detail == "messaging_service_not_wired":
         return (
             "messaging_service_not_wired",
@@ -958,6 +1000,14 @@ async def _enqueue_creator_job(
     enqueue_kwargs: dict[str, Any] = {}
     if idempotency_key:
         enqueue_kwargs["idempotency_key"] = idempotency_key
+    # ROUND-5 INTERIM (A): the typed refusal class lives on the lifespan
+    # module (the shim's home); imported HERE — function level, not
+    # module level — because this module is imported BY
+    # ``daemon.standalone_public_app`` at module scope, which the
+    # lifespan imports: a module-level back-import would close a cycle.
+    from daemon.standalone_public_lifespan import (
+        PublicSurfaceDeliveryUnavailable,
+    )
     try:
         result = await manager.enqueue_message_job(
             instance_id=instance_id,
@@ -966,6 +1016,15 @@ async def _enqueue_creator_job(
             priority=5,
             **enqueue_kwargs,
         )
+    except PublicSurfaceDeliveryUnavailable:
+        # The interim surface's ALWAYS-case: the shim unwired. Honest
+        # row, honest status — never ``creator_instance_not_found``.
+        logger.warning(
+            "[LiveViewInteractive] creator delivery unavailable on the "
+            "public-surface sidecar (view %s) — signal not enqueued",
+            _view_id_log_prefix(str(getattr(view, "id", "") or "")) or "unknown",
+        )
+        return None, None, False, "public_surface_delivery_unavailable"
     except ValueError as exc:  # the caller maps this
         logger.warning(
             "[LiveViewInteractive] creator instance not found (view %s): %s",
@@ -1387,6 +1446,15 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
         enqueue also carries the message lane's ``idempotency_key``
         (``qa-notify:{view_id}:{answer_set_hash}``) as defense in
         depth under the route-level dedup.
+
+        ROUND-5 INTERIM (A): on the public-surface sidecar the signal
+        ALWAYS refuses (503 taxonomy via the notify lane; the commit
+        itself stays 200 — it is already durable). No signal succeeds,
+        so the persisted-hash dedup above is INERT on this surface:
+        every commit attempts the signal, every attempt is refused
+        honestly, no JobItem row is written, no queue slot is
+        consumed. The rate-limit token is still spent (the flood
+        vector is request volume, not signal success).
         """
         guard = await _authorize(request, view_id)
         if isinstance(guard, Response):
@@ -1479,9 +1547,22 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
         short-circuit (200 ``no_changes_since_last_notify``), then the
         commit row + enqueue via the message lane.
 
+        ROUND-5 INTERIM (A): the message lane is UNWIRED on this
+        surface, so the enqueue step ALWAYS refuses — this endpoint
+        answers 503 ``public_surface_delivery_unavailable`` (the honest
+        delivery-capability refusal; B1's Task-less-job slot exhaustion
+        and B2's false ``notified:true`` are both structurally gone
+        because no job is ever written). The dedup stamp never lands
+        (``last_notified_hash`` stays NULL), so the short-circuit 200
+        above is unreachable on this surface — every notify gets the
+        same honest refusal.
+
         503 on enqueue failure: the taxonomy ROW rides in ``error``
-        (``creator_instance_not_found`` | ``messaging_service_not_wired``
-        | ``enqueue_failed``) and the human detail in ``reason``.
+        (``public_surface_delivery_unavailable`` |
+        ``creator_instance_not_found`` | ``messaging_service_not_wired``
+        | ``enqueue_failed``) and the human detail in ``reason``;
+        ``creator_instance_status`` is ``delivery_unavailable`` — never
+        ``ok`` (O2).
         """
         guard = await _authorize(request, view_id)
         if isinstance(guard, Response):

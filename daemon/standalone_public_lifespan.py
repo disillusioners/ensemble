@@ -78,6 +78,30 @@ STANDALONE_POOL_SIZE = 5
 PARITY_REFRESH_INTERVAL_S = 15.0
 
 
+class PublicSurfaceDeliveryUnavailable(RuntimeError):
+    """The public-surface sidecar CANNOT deliver a creator notification.
+
+    ROUND-5 INTERIM (A) — TYPED, NOT ``AttributeError``: the sidecar's
+    message lane is UNWIRED. Enqueueing a Task-less message JobItem
+    from this process never terminalizes (the terminal transition
+    belongs to the MAIN's ``JobFeedbackObserver``, which requires a
+    Task row this surface does not create), so every enqueued job
+    reset to QUEUED on MAIN restart and re-admitted — never terminal —
+    and at ``concurrency_limit=5`` on ``system_parallel_queue`` five
+    distinct notifies exhausted the project's queue slots (defect B1),
+    while ``/notify`` answered 200 ``notified:true`` over a signal
+    that provably never delivered (defect B2).
+
+    The shim raises THIS error instead of delegating; the interactive
+    router maps it to the honest 503
+    ``public_surface_delivery_unavailable`` — never the misleading
+    ``creator_instance_not_found`` (O2). The delegation path itself is
+    KEPT and unit-pinned: a future delivery path (escalated options
+    B/C, Emperor-owned) re-wires a queue service into the shim — a
+    WIRING change, not a rewrite of this contract.
+    """
+
+
 class BoardServiceShim:
     """The ``app.state.manager`` shim — the board lane AND the message lane.
 
@@ -89,10 +113,14 @@ class BoardServiceShim:
       "unavailable" (never a 500);
     * the INTERACTIVE write lane — ``daemon/routers/live_view_interactive.py``'s
       ``manager.enqueue_message_job(...)`` on the ``/notify`` path
-      (``_enqueue_creator_job``).  Before D1 the shim carried ONLY
-      ``board_service``, so that attribute lookup raised
-      ``AttributeError`` → the router's ``enqueue_failed`` arm → a
-      permanent **503** on ``/notify``.
+      (``_enqueue_creator_job``).  ROUND-5 INTERIM (A): the message
+      lane is UNWIRED — ``enqueue_message_job`` raises the TYPED
+      :class:`PublicSurfaceDeliveryUnavailable` (never an
+      ``AttributeError``, never a silent drop), which the router maps
+      to the honest 503 ``public_surface_delivery_unavailable``.
+      Enqueueing a Task-less message row from this surface was the
+      B1/B2 defect: the job never terminalizes and the 200 claimed a
+      delivery that cannot happen.
 
     PUBLIC ATTRIBUTE SET — THE CONTRACT
     (:data:`BOARD_SERVICE_SHIM_ATTRIBUTE_SET`):
@@ -100,18 +128,28 @@ class BoardServiceShim:
     :meth:`enqueue_message_job` method. Nothing else is exposed: there
     is no ``instance_manager`` and no claim surface (the instance
     read-repository the message lane consults is PRIVATE —
-    ``_instance_repository``).
+    ``_instance_repository``). The CONTRACT (attribute set) is
+    unchanged by the interim; the PRODUCTION WIRING passes
+    ``job_queue_service=None`` (the interim unwiring), so the attribute
+    is present but carries no service.
 
     :meth:`enqueue_message_job` mirrors
     ``Manager.enqueue_message_job``'s SIGNATURE (the interactive
     router's call shape — positionals ``instance_id`` / ``message`` /
     ``source`` / ``priority`` plus the message-lane keyword-only
-    extras) and delegates to the sidecar's ENQUEUE-ONLY
-    ``JobQueueService.enqueue(job_type="message", ...)``: it resolves
-    the creator instance row (agent_id / project_id / agent_tag — the
-    same resolution ``InstanceMessagingService.enqueue_message_job``
-    performs), writes the MESSAGE JobItem to the SHARED database (the
-    MAIN's worker pool owns claiming), and returns the job handle.
+    extras). ON THE INTERIM SURFACE it raises
+    :class:`PublicSurfaceDeliveryUnavailable` before anything else:
+    no creator instance lookup, no JobItem row, no queue slot.
+
+    THE KEPT DELEGATION PATH (future delivery, NOT the interim): when
+    a queue service IS injected, the method delegates to the
+    ENQUEUE-ONLY ``JobQueueService.enqueue(job_type="message", ...)``
+    — it resolves the creator instance row (agent_id / project_id /
+    agent_tag — the same resolution ``InstanceMessagingService.enqueue_message_job``
+    performs) and writes the MESSAGE JobItem. That path is pinned by
+    the unit trio over doubles; a future delivery path (escalated
+    options B/C, Emperor-owned) is a WIRING change that re-injects a
+    queue service, not a rewrite of this code.
 
     WHAT THE SIDECAR DOES NOT DO (deliberately): no ``MessageQueue`` /
     ``Task`` row is written here — that is the full messaging
@@ -166,9 +204,15 @@ class BoardServiceShim:
         messaging prelude here; the MAIN's lane owns delivery).
         """
         if self.job_queue_service is None:
-            raise RuntimeError(
-                "the enqueue-only job queue service is not wired on this "
-                "surface — the creator notification cannot be enqueued"
+            # ROUND-5 INTERIM (A) — the TYPED refusal, raised BEFORE any
+            # instance lookup, any JobItem row, any queue slot. The
+            # router maps this to the honest 503
+            # ``public_surface_delivery_unavailable`` (never the
+            # misleading ``creator_instance_not_found``, never a 200).
+            raise PublicSurfaceDeliveryUnavailable(
+                "creator delivery is unavailable on the public-surface "
+                "sidecar: the message lane is unwired (round-5 interim "
+                "ruling) — no creator job was enqueued"
             )
         instance = None
         if self._instance_repository is not None:
@@ -377,6 +421,11 @@ def _build_enqueue_only_queue_service(engine: Any, config: Any) -> Any:
     ⇒ NO dispatch bus, NO watcher repo, NO stored-watch repo, NO work
     resolver, NO retry engine — every one of those is a
     claim/dispatch-side collaborator.
+
+    ROUND-5 INTERIM (A): the built service is NOT handed to the
+    manager shim (the /notify message lane refuses TYPED instead) —
+    it stays on ``app.state`` for the FUTURE delivery path, which is
+    a wiring change, not a rewrite.
     """
     from daemon.repositories import create_job_repository
     from daemon.repositories.job_queue.lock_repository import LockRepository
@@ -384,7 +433,10 @@ def _build_enqueue_only_queue_service(engine: Any, config: Any) -> Any:
     from daemon.services.job_lock_manager import JobLockManager
     from daemon.services.job_queue_service import JobQueueService
 
-    job_repository = create_job_repository(engine=engine, create_tables=True)
+    # O3: create_tables=False — the internet-facing process must NOT run
+    # create_all on the SHARED database (the MAIN owns the schema). The
+    # scratch-DB tests provision their own schema explicitly.
+    job_repository = create_job_repository(engine=engine, create_tables=False)
     lock_manager = JobLockManager(lock_repo=LockRepository(engine=engine))
     queue_repo = JobQueueRepository(engine=engine)
     service = JobQueueService(
@@ -403,24 +455,29 @@ def _build_enqueue_only_queue_service(engine: Any, config: Any) -> Any:
     # raises while ``daemon.constants.SYSTEM_DEFAULT_PROJECT_ID`` is
     # None. The MAIN establishes that constant at ITS startup
     # (``daemon/api.py:3602`` → ``ensure_system_default_project``) — an
-    # IN-PROCESS write this SEPARATE PROCESS never sees. Without it,
-    # every sidecar enqueue (the /notify creator job, D1) raises
-    # ``RuntimeError``. ``ensure_system_default_project`` is
-    # get-or-create and idempotent against the SHARED database (the
-    # deterministic uuid5 row the main already owns in production).
+    # IN-PROCESS write this SEPARATE PROCESS never sees. ROUND-5
+    # INTERIM (A): the sidecar performs NO enqueue (the shim refuses
+    # typed), so this replay serves only the FUTURE delivery path —
+    # it is kept because it is get-or-create and idempotent against
+    # the SHARED database (the deterministic uuid5 row the main
+    # already owns in production), and the wiring change that
+    # re-enables delivery needs it. O3: create_tables=False (the
+    # MAIN owns the schema; this process must not create_all it).
     try:
         from daemon import constants as daemon_constants
         from daemon.repositories import create_project_repository
 
-        project_repository = create_project_repository(engine=engine)
+        project_repository = create_project_repository(
+            engine=engine, create_tables=False
+        )
         daemon_constants.SYSTEM_DEFAULT_PROJECT_ID = (
             project_repository.ensure_system_default_project()
         )
-    except Exception as exc:  # the notify lane degrades; boot continues
-        logger.error(
+    except Exception as exc:  # the future delivery path degrades; boot continues
+        logger.warning(
             "[LiveViews] the system-default-project constant could NOT be "
-            "initialised — the public surface's /notify enqueue would "
-            "fail: %s: %s",
+            "initialised — the FUTURE delivery path (currently unwired, "
+            "round-5 interim A) would need it: %s: %s",
             type(exc).__name__,
             exc,
         )
@@ -664,8 +721,19 @@ async def public_surface_lifespan(app: Any) -> AsyncIterator[None]:
                     exc,
                 )
 
-        # ── the enqueue-only job queue service (built FIRST: the manager
-        #    shim below delegates the /notify message lane to it, D1) ──
+        # ── the enqueue-only job queue service ──
+        # ROUND-5 INTERIM (A): built but NOT wired into the manager shim
+        # below. Enqueueing a Task-less message JobItem from this surface
+        # never terminalizes (B1: the terminal transition belongs to the
+        # MAIN's JobFeedbackObserver, which needs a Task this surface
+        # does not create — five notifies exhaust the parallel queue's
+        # concurrency_limit=5 slots) and the 200 claimed a delivery that
+        # cannot happen (B2). The shim now refuses TYPED
+        # (PublicSurfaceDeliveryUnavailable) and the router answers the
+        # honest 503. The service STAYS on app.state so a future
+        # delivery path (escalated options B/C, Emperor-owned) is a
+        # WIRING change — hand the service back to the shim — not a
+        # rewrite.
         job_queue_service = _build_enqueue_only_queue_service(engine, config)
         app.state.job_queue_service = job_queue_service
         started.append("job_queue_service")
@@ -673,17 +741,22 @@ async def public_surface_lifespan(app: Any) -> AsyncIterator[None]:
         # ── the board service + the manager shim ──
         # The board page is one of the public routes; a permanently
         # "unavailable" board on a public surface is a broken product.
-        # The SAME shim serves the interactive router's message lane
-        # (``enqueue_message_job`` → the enqueue-only queue service); the
-        # instance read-repository backs the shim's creator lookup.
+        # The message lane is DELIBERATELY not handed to the shim
+        # (the interim above); the instance read-repository backs the
+        # shim's creator lookup FOR THE FUTURE delivery path (the
+        # delegation code is kept + unit-pinned).
         from daemon.repositories import create_instance_repository
         from daemon.services.board_service import BoardService
 
         board_service = BoardService(engine=engine)
-        instance_repository = create_instance_repository(engine=engine)
+        # O3: the internet-facing process must NOT run create_all on the
+        # SHARED database — the MAIN owns the schema; this process only
+        # reads it.
+        instance_repository = create_instance_repository(
+            engine=engine, create_tables=False
+        )
         app.state.manager = BoardServiceShim(
             board_service,
-            job_queue_service=job_queue_service,
             instance_repository=instance_repository,
         )
         started.append("board_service")
@@ -796,6 +869,7 @@ __all__ = [
     "BOARD_SERVICE_SHIM_ATTRIBUTE_SET",
     "BoardServiceShim",
     "PARITY_REFRESH_INTERVAL_S",
+    "PublicSurfaceDeliveryUnavailable",
     "STANDALONE_POOL_SIZE",
     "SidecarEnqueueResult",
     "public_surface_lifespan",
