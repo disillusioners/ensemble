@@ -1573,11 +1573,13 @@ async def scenario_scale_midturn(harness: Harness) -> dict[str, Any]:
         })
     out["enqueue_elapsed_s"] = round(time.monotonic() - t0, 1)
     out["n_enqueued"] = len(jobs)
+    harness.phase("scale_midturn_enqueued", n=len(jobs), elapsed=out["enqueue_elapsed_s"])
 
     # Poll each job to finalization.
     deliveries = []
     t1 = time.monotonic()
     for j in jobs:
+        harness.phase("scale_midturn_poll_start", i=j["i"])
         d = poll_delivery(
             harness,
             instance_id=creator_id,
@@ -1585,16 +1587,20 @@ async def scenario_scale_midturn(harness: Harness) -> dict[str, Any]:
             job_id=j["job_id"],
             message_id=j["message_id"],
             notify_needle="live-view interactive",
-            timeout_s=120.0,
+            timeout_s=60.0,
         )
         deliveries.append({"i": j["i"], "consumed": d["consumed"],
                            "assistant_after": d["assistant_after"],
                            "finalized": d["finalized"],
                            "final_state": d["final_state"]})
-        if not d["finalized"]:
-            raise HarnessError(f"scale-midturn job {j['i']} not finalized: {d}")
+        harness.phase("scale_midturn_poll_done", i=j["i"],
+                     finalized=d["finalized"],
+                     elapsed=round(time.monotonic() - t1, 1))
     out["finalize_elapsed_s"] = round(time.monotonic() - t1, 1)
     out["deliveries"] = deliveries
+    not_fin = [d["i"] for d in deliveries if not d["finalized"]]
+    if not_fin:
+        raise HarnessError(f"scale-midturn not finalized: {not_fin}")
 
     # Probe job: prove the parallel queue is unblocked.
     probe = api.send_message(creator_id, "Probe: summarize in one short sentence.")
