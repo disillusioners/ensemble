@@ -531,6 +531,7 @@ def stream_text(
     site: str = "embedded",
     response_sink: dict | None = None,
     cancel_grace_s: float = CANCEL_GRACE_S,
+    check_truncation: bool = True,
 ) -> str:
     """Make ONE streaming chat call through the MAIN agents' engine.
 
@@ -599,6 +600,22 @@ def stream_text(
             before any request is made — never clamped silently. The
             daemon-thread property and the :class:`EmbeddedLLMTimeout`
             contract are unchanged either way.
+        check_truncation: Check-1 (truncation) gate of the engine's own
+            ``validate_llm_response``, forwarded to the HA facade
+            (default ``True`` = unchanged for every caller). ``False``
+            means THIS site owns its truncation semantics: a
+            ``finish_reason="length"`` response is returned INTACT
+            instead of raising ``LLMResponseValidationError`` after the
+            facade burned its transient retry budget. Checks 2
+            (malformed tool calls) and 3 (empty ->
+            ``EmptyLLMResponseError``) are NEVER gated. Three callers
+            pass ``False``: the POK judge (its M1 rule ACCEPTS a
+            complete parseable verdict with finish_reason=length and
+            classifies an unparsable one ``truncated`` to fire the
+            escalated retry), snapshot search and snapshot embedding
+            (raw-SDK parity: a truncated response surfaces to the
+            caller). This suppresses the ENGINE's Check 1 per call; it
+            does NOT re-implement validation.
 
     Returns:
         The aggregated assistant text (``""`` when the response carried no
@@ -653,6 +670,7 @@ def stream_text(
             transient_max=transient_max,
             timeout_max=timeout_max,
             wall_clock_cap_s=total_cap_s,
+            check_truncation=check_truncation,
         )
 
         payload = _to_langchain_messages(messages)

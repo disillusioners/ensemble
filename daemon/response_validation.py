@@ -396,6 +396,8 @@ def _empty_response_guard_should_raise(
 def validate_llm_response(
     response: AIMessage,
     input_messages: list | None = None,
+    *,
+    check_truncation: bool = True,
 ) -> None:
     """Validate the structural integrity of an LLM response.
 
@@ -403,7 +405,8 @@ def validate_llm_response(
     common failure modes. Raises LLMResponseValidationError for invalid responses.
 
     Validation checks (in order):
-    1. Truncated response: finish_reason is "length"
+    1. Truncated response: finish_reason is "length" (SKIPPED when the
+       caller passes ``check_truncation=False`` — see the knob below)
     2. Missing tool call data: tool_calls with empty function.name or function.arguments
     3. Empty-as-entire-answer (empty-response-guard Phase 1): a
        shared-predicate-empty response with no tool_calls and no
@@ -443,14 +446,29 @@ def validate_llm_response(
             empty check (Check 3); when omitted (legacy bare-signature
             callers / unit tests) Check 3 fails open — the historical
             behavior for the bare signature is unchanged.
+        check_truncation: Gate for Check 1 ONLY (default ``True`` — every
+            existing caller is byte-for-byte unchanged). Check 2
+            (malformed tool calls) and Check 3 (empty ->
+            ``EmptyLLMResponseError``) are NEVER gated by it. A caller
+            with its OWN truncation semantics passes ``False`` so a
+            ``finish_reason="length"`` response reaches it INTACT: the
+            embedded sites (the POK judge's M1 rule: a COMPLETE parseable
+            verdict with finish_reason=length is ACCEPTED, an unparsable
+            one classifies ``truncated`` and fires the escalated retry)
+            and the snapshot search / embedding sites (raw-SDK parity: a
+            truncated response surfaces to the caller). Without the knob
+            those callers got a raise instead, after the facade had
+            already burned its transient retry budget on it.
 
     Raises:
         LLMResponseValidationError: If the response fails any structural validation check.
         EmptyLLMResponseError: If Check 3 fires (subclass of
             LLMResponseValidationError — every existing handler applies).
     """
-    # Check 1: Truncated response (finish_reason == "length")
-    if _is_truncated_response(response):
+    # Check 1: Truncated response (finish_reason == "length").
+    # Gated by ``check_truncation``: a caller with its own truncation
+    # semantics must SEE the truncated response, not a raise.
+    if check_truncation and _is_truncated_response(response):
         raise LLMResponseValidationError(
             "Response was truncated (finish_reason=length)",
             response=response,

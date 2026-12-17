@@ -527,6 +527,10 @@ class ChatFailoverBinding:
     transient_max: int = 3
     timeout_max: int = 2
     wall_clock_cap_s: float = 45.0
+    # Check-1 (truncation) opt-out for the validation inside the retry
+    # scope. Default True = the historical behavior for every caller;
+    # the embedded helper passes its own ``check_truncation`` through.
+    check_truncation: bool = True
     _controller: FailoverController = field(init=False, repr=False)
     _retrying: Retrying = field(init=False, repr=False)
     _classified: Any = field(init=False, repr=False)
@@ -576,7 +580,11 @@ class ChatFailoverBinding:
         # TRANSIENT_EXCEPTIONS tuple (which references TransientAPIError,
         # not the bare APIStatusError) wouldn't fire on the raw SDK's
         # exception — the retry layer would silently let the error escape.
-        self._classified = classify_llm_errors(self.client)
+        # ``check_truncation`` reaches the validate call inside that
+        # wrapper: False = the caller owns its truncation semantics.
+        self._classified = classify_llm_errors(
+            self.client, check_truncation=self.check_truncation
+        )
 
     @property
     def is_failover_active(self) -> bool:
@@ -621,6 +629,7 @@ def wrap_langchain_failover(
     transient_max: int = 3,
     timeout_max: int = 2,
     wall_clock_cap_s: float = 45.0,
+    check_truncation: bool = True,
 ) -> ChatFailoverBinding:
     """Wrap a LangChain ``ChatOpenAI`` with HA failover for ``invoke``.
 
@@ -662,6 +671,14 @@ def wrap_langchain_failover(
             ``config.timeout_seconds`` from ``ReportRepairConfig``
             (etc.) for per-site tunability. See module docstring
             "Wall-clock cap" for the design.
+        check_truncation: Forwarded to the binding's validation
+            wrapper (Check 1 of ``validate_llm_response``). Default
+            ``True`` = unchanged for every existing caller; the
+            embedded helper passes its own value so its truncation-
+            owning sites (POK judge, snapshot search/embedding) see
+            ``finish_reason="length"`` intact instead of a raise
+            that burns the retry budget. Checks 2 and 3 are never
+            gated by it.
 
     Returns:
         :class:`ChatFailoverBinding` whose ``invoke`` carries
@@ -689,6 +706,7 @@ def wrap_langchain_failover(
         transient_max=transient_max,
         timeout_max=timeout_max,
         wall_clock_cap_s=wall_clock_cap_s,
+        check_truncation=check_truncation,
     )
 
 

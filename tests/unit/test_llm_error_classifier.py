@@ -671,9 +671,40 @@ class TestClassifyLLErrors:
             result = classified.invoke([])
 
             mock_validate.assert_called_once_with(
-                expected_response, input_messages=[]
+                expected_response,
+                input_messages=[],
+                check_truncation=True,
             )
             assert result == expected_response
+
+    def test_check_truncation_false_reaches_the_validate_call(self):
+        """``check_truncation=False`` is threaded verbatim to
+        ``validate_llm_response`` (the Check-1 opt-out)."""
+        expected_response = self._mock_successful_response()
+        mock_llm = MagicMock()
+        mock_llm.invoke.return_value = expected_response
+
+        with patch(
+            "daemon.llm_error_classifier.validate_llm_response"
+        ) as mock_validate:
+            classified = classify_llm_errors(mock_llm, check_truncation=False)
+            result = classified.invoke([])
+
+            mock_validate.assert_called_once_with(
+                expected_response,
+                input_messages=[],
+                check_truncation=False,
+            )
+            assert result == expected_response
+
+    def test_check_truncation_defaults_to_true(self):
+        """The default stays ON: without the kwarg the validate call gets
+        ``check_truncation=True`` (every existing caller unchanged)."""
+        import inspect
+
+        params = inspect.signature(classify_llm_errors).parameters
+        assert params["check_truncation"].default is True
+        assert params["check_truncation"].kind is inspect.Parameter.KEYWORD_ONLY
 
     def test_validation_error_caught_inside_classifier(self):
         """LLMResponseValidationError from validation should be raised."""

@@ -66,6 +66,7 @@ import json
 import os
 from contextlib import ExitStack
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import httpx
@@ -316,6 +317,53 @@ class TestWrapLangchainFailoverBinding:
         )
         assert binding.primary_url == PRIMARY
         assert binding.backup_url == BACKUP
+
+    def test_check_truncation_defaults_to_true_and_reaches_the_binding(self):
+        """The binding carries the Check-1 gate; the default stays ON."""
+        from langchain_openai import ChatOpenAI
+
+        llm = ChatOpenAI(
+            api_key="test", base_url=PRIMARY, model="g", max_retries=0
+        )
+        default_binding = wrap_langchain_failover(
+            llm, {"base_url": PRIMARY, "api_key": "test", "model": "g"}
+        )
+        assert default_binding.check_truncation is True, (
+            "the default must stay True — every existing caller is unchanged"
+        )
+
+        optout_binding = wrap_langchain_failover(
+            llm,
+            {"base_url": PRIMARY, "api_key": "test", "model": "g"},
+            check_truncation=False,
+        )
+        assert optout_binding.check_truncation is False
+
+    def test_check_truncation_reaches_the_classified_wrapper(self, monkeypatch):
+        """The binding FORWARDS the flag into ``classify_llm_errors``."""
+        from langchain_openai import ChatOpenAI
+
+        import daemon.services.llm_failover as lf
+
+        seen: dict[str, Any] = {}
+        real = lf.classify_llm_errors
+
+        def spy(client, **kwargs):
+            seen.update(kwargs)
+            return real(client, **kwargs)
+
+        monkeypatch.setattr(lf, "classify_llm_errors", spy)
+        llm = ChatOpenAI(
+            api_key="test", base_url=PRIMARY, model="g", max_retries=0
+        )
+        wrap_langchain_failover(
+            llm,
+            {"base_url": PRIMARY, "api_key": "test", "model": "g"},
+            check_truncation=False,
+        )
+        assert seen == {"check_truncation": False}, (
+            f"the binding must forward check_truncation verbatim (got {seen!r})"
+        )
 
 
 # ===========================================================================
