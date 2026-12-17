@@ -122,6 +122,127 @@
 #   A VISIBLE holder always REFUSES (held=pids:<pids>).
 #   --proc-root exists ONLY as a test seam.
 #
+# THE UID-SCOPED OCCUPANCY LEG (holder census, FAIL-CLOSED — M6 ADDENDUM):
+#   the D7 `held=` leg above is the UNSCOPED, cwd-only, tri-state census and
+#   it STAYS EXACTLY AS IT IS (a PARTIAL census degrades LOUDLY to
+#   held=unknown(census-partial) and is not a refusal by itself).  THIS leg
+#   is ADDITIONAL, and it FAILS CLOSED:
+#     * SCOPE: the TREE OWNER'S UID (os.stat(<tree>).st_uid).  A pid is IN
+#       SCOPE only when its uid equals the owner's.  OTHER-UID PROCESSES
+#       ARE OUT OF SCOPE BY CONSTRUCTION OF THIS /PROC LEG — a process
+#       running as another uid cannot hold a nea-owned checkout, so it is
+#       neither a holder nor a blind spot.  That is what makes a COMPLETE
+#       scan possible on this host, whose root-owned /proc entries are
+#       permanently unreadable to an unprivileged run: the blind spot is out
+#       of scope, not inside it.  QUALIFIED (2026-12-17): that sentence is
+#       TRUE OF THE /PROC LEG — it is a SCOPE rule, not a completeness proof
+#       for the whole process table.  The PRIVILEGED LSOF LEG below is
+#       ALL-UID and is what makes the census complete for every uid.
+#     * LEGS: cwd + exe + EVERY /proc/<pid>/fd/* link + the maps file + the
+#       cmdline (absolute-path tokens only).  The exe/fd/maps/cmdline legs
+#       close the ENSEMBLE-49 blind spot: a tree-local interpreter is not
+#       anybody's cwd, so a cwd-only scan cannot see it.
+#     * VERDICT: held | not-held | unknown, per candidate — `occupancy=<verdict>`
+#       on the text line, and occupancy / occupancy_reason / occupancy_pids
+#       per candidate in --json.  In TEXT mode the REASON is pid/fd-bearing
+#       (volatile), so it goes to STDERR on a per-candidate
+#       `occupancy-detail: <path> occupancy=<verdict> reason=<detail>` line;
+#       stdout keeps only the stable verdict token (D7 leg d/e).
+#     * THE FRONT-DOOR RULING (2026-12-16): a pid that would be UNKNOWN (leg
+#       read errors, or an undeterminable uid) is classified by its CGROUP,
+#       never by its command name.  A pid whose EVERY cgroup hierarchy line
+#       resolves under the tree owner's
+#       user.slice/user-<uid>.slice/user@<uid>.service/init.scope — the user
+#       systemd manager and its PAM helper, which can never hold a checkout —
+#       is OUT OF SCOPE, like an other-uid process.  ANY other unreadable
+#       same-uid process (and any pid whose cgroup is itself unreadable) is
+#       UNKNOWN => REFUSE, the reason naming pid + comm + cgroup.
+#     * A HOLD SOURCE THAT CANNOT BE PARSED IS NOT A CLEAR (F1): a non-empty
+#       cwd/exe/fd/maps/cmdline source that fails to normalise (interior
+#       whitespace) is an UNKNOWN leg (`...:unparseable-path`), never a
+#       silent skip — and an unparseable TREE path stays UNKNOWN
+#       (`tree-path-unparseable`).
+#     * the scanner's OWN process tree (itself, its direct children, its
+#       ancestors) is EXCLUDED: a scan must never hold itself.
+#     * THE M9 ROOT-PREDICATE RULING (2026-12-17): a tree is HELD iff a
+#       resolved hold source (realpath BOTH sides, symlink-resolved) is AT
+#       or BELOW the tree's REAL root.  The former ANCESTOR-CWD CLAUSE (a
+#       process whose cwd is an ANCESTOR of the tree holds it) is DELETED —
+#       a cwd STRICTLY ABOVE the tree root (`/`, `/home`, `/home/nea`) NEVER
+#       holds it, no special case anywhere; a cwd/fd LINK ending in
+#       ` (deleted)` is a CLEAR.
+#
+# THE PRIVILEGED LSOF LEG — THE COMPLETENESS LEVER (FACT 3, M6 ADDENDUM,
+#   2026-12-17; PRIMARY):
+#   the uid-scoped /proc leg is COMPLETE FOR THE OWNER'S UID (scope ruling +
+#   cgroup ruling) but a foreign-uid process is excluded BY CONSTRUCTION,
+#   not because it was SEEN.  This leg closes that hole — it is ALL-UID and
+#   covers TWO dimensions with TWO captures, taken ONCE per decision pass
+#   (never per candidate):
+#     * cwd dimension:         `sudo -n lsof -a -d cwd -Fpn`
+#     * open-files dimension:  ONE GLOBAL `sudo -n lsof -Fpn`, parsed in
+#       Python and filtered against the tree with the same containment
+#       helper.
+#     * `+D <dir>` IS FORBIDDEN — NEVER USE +D: it re-walks the directory
+#       tree per process and TIMED OUT at 90 s on this host.  The global
+#       capture is parsed in Python instead.
+#     * THE RC=1 GOTCHA (stdout and stderr are captured SEPARATELY):
+#       rc=1 with EMPTY stderr = complete / no holders; rc=1 WITH stderr
+#       content (e.g. `lsof: WARNING: can't stat(...)`) = ERROR => UNKNOWN;
+#       rc>=2 / timeout = ERROR.  "exits 0 => complete" is wrong as a
+#       standalone signal — which is why stderr is read at all.
+#     * A `sudo -n -l lsof` probe runs first (one cheap authorization check
+#       per pass): a refused probe is `lsof-refused:rc=N` — an ERROR capture
+#       (the leg is unavailable and UNKNOWN refuses; the /proc leg's HOLDERS
+#       are still named — HELD outranks UNKNOWN in the merge).
+#     * the scanner's own process tree — self, ancestors, and TRANSITIVE
+#       descendants (the sudo/lsof children this capture spawns) — is
+#       EXCLUDED, exactly like the /proc leg's own tree.
+#   THE STRICT MERGE (core merge_occupancy_legs): HELD if EITHER leg finds a
+#   holder (pids unioned); UNKNOWN if EITHER leg is unknown (an lsof capture
+#   error never reads as "no holder", and an lsof success never masks a /proc
+#   leg error — and vice versa); NOT_HELD ONLY when BOTH legs are COMPLETE
+#   and holder-free.  The /proc scan ALWAYS runs — it is the fallback
+#   evidence and the OWNER-UID authority (cwd+exe+fd+maps+cmdline, legs lsof
+#   does not read); when the lsof leg cannot deliver, its holders still
+#   refuse and the census goes UNKNOWN (fail closed, LOUD on stderr).
+#   SEAMS: `--lsof-fixture <file>` (TEST SEAM ONLY) drives a synthetic
+#   capture; under `--proc-root <root> != /proc` (TEST SEAM ONLY) the
+#   privileged leg CANNOT be driven (it reads the real host, not the
+#   fixture) and ABSTAINS — the fallback decides alone, the abstention is
+#   LOUD on stderr, and a seam run is never a prod receipt.
+#
+# THE PER-REMOVAL OCCUPANCY GATE (FACT 2, M6 ADDENDUM, 2026-12-17):
+#   evaluate_tree is PERMISSIVE on occupancy: the process census is
+#   PERMANENTLY partial on this host in the UNSCOPED D7 sense, and an
+#   occupancy refusal inside evaluate_tree would pin retire=0 forever.  The
+#   occupancy verdict is still COMPUTED and RECORDED per candidate
+#   (`occupancy=` on the text line, the STDERR `occupancy-detail:` line, and
+#   occupancy / occupancy_reason / occupancy_pids in --json) — but it is NOT
+#   a refusal there, and `occupancy-held(...)` / `occupancy-unknown(...)`
+#   are NEVER appended to `reasons`.  THE REFUSAL LIVES HERE INSTEAD, in the
+#   --apply loop, between the fresh re-decision and the `git worktree
+#   remove` subprocess: a tree the fresh pass still calls RETIRE is removed
+#   ONLY when ITS per-removal occupancy — the fresh pass's OWN census (the
+#   privileged lsof leg PRIMARY, the uid-scoped /proc leg FALLBACK, merged
+#   STRICTLY, ONE cached capture per pass) — is COMPLETE and HOLDER-FREE.
+#   Otherwise the gate prints
+#       REFUSE(now-occupancy-unknown) <path> reason=held:<detail>|unknown:<detail>
+#   on STDERR, sets rc=4, and the tree is NEVER removed.  The `now-` marks
+#   the fresh re-decision at the moment of removal; the token is DISTINCT
+#   from the dry-run `occupancy=<verdict>` classification (which still
+#   prints, and refuses nothing).  The reason is SPACE-FREE and says whether
+#   the gate refused because the census was HELD or UNKNOWN.  NOTHING else
+#   in the apply loop changed: the fresh verdict must still be RETIRE,
+#   non-RETIRE still prints `REFUSE(now-{why})`, and the removal is still
+#   `git worktree remove` only, never --force.
+#   THE VOCABULARY-UNAVAILABLE REFUSAL is NOT an occupancy verdict and
+#   STAYS in evaluate_tree: a failed canonical import is a FAIL-CLOSED
+#   event, so the ladder carries `vocabulary-unavailable(<detail>)` — a dry
+#   run must never read as permissive when the vocabulary is missing (the
+#   occupancy tokens that used to carry this refusal moved to the gate; the
+#   space-free F2 sanitisation applies to BOTH sites).
+#
 # RELEASE JOURNAL — LIVE WINDOW + ROTATED ARCHIVES (D7 leg c, 2026-12-15):
 #   the promote events rotate OUT of releases/state.json's live history into
 #   releases/journal-history/*.json (the `history_rotated` events); a
@@ -154,12 +275,15 @@
 #
 # STDOUT BYTE-IDENTITY (D7 leg d/e, 2026-12-15): in the DEFAULT TEXT mode
 #   the VOLATILE census counters (proc inspected/of/unreadable numbers) go
-#   to STDERR, never stdout — two runs over the same input print
-#   byte-identical stdout (the summary counts are the verdict's own
-#   counters and stay).  --json mode is the MACHINE CONTRACT and carries
-#   those SAME counters INSIDE the JSON payload on stdout BY DESIGN
-#   (proc_census.inspected/present/unreadable — test-pinned); a
-#   structured field in the payload is not a byte-identity violation.
+#   to STDERR, never stdout — and so does the per-candidate occupancy
+#   REASON (`occupancy-detail: ...`, pid/fd-bearing), while the stable
+#   `occupancy=<verdict>` token stays on the text line.  Two runs over the
+#   same input print byte-identical stdout (the summary counts are the
+#   verdict's own counters and stay).  --json mode is the MACHINE CONTRACT
+#   and carries those SAME counters INSIDE the JSON payload on stdout BY
+#   DESIGN (proc_census.inspected/present/unreadable, occupancy_reason —
+#   test-pinned); a structured field in the payload is not a byte-identity
+#   violation.
 #
 # PER-TREE VERIFICATION, all axes recorded per candidate:
 #   clean/dirty  (git status --porcelain)   — dirty is REPORTED and REFUSED
@@ -179,7 +303,9 @@
 # paths).  Removal is `git worktree remove <path>` ONLY — never `rm -rf`,
 # never bare, NEVER `git worktree prune`.  No `--force`.  Immediately before
 # any removal the FULL decision is re-computed fresh (roles, journal, both
-# censuses, all axes) and only a still-RETIRE tree is acted on.
+# censuses, all axes) and only a still-RETIRE tree is acted on — and THEN
+# the PER-REMOVAL OCCUPANCY GATE (FACT 2) decides once more, on the fresh
+# pass's own census, before the removal subprocess runs.
 #
 # SELF-RETIRING: the whole-class pass is non-interactive and drivable by an
 # event.  DEFAULT IS DRY-RUN; --apply makes it act.  --ceremony-closed is
@@ -198,6 +324,7 @@
 #                         [--current TAG] [--rollback TAG]
 #                         [--staged TAG]... [--census FILE]
 #                         [--proc-root PATH (TEST SEAM ONLY)]
+#                         [--lsof-fixture FILE (TEST SEAM ONLY)]
 #                         [--apply] [--json] [--ceremony-closed]
 set -euo pipefail
 
@@ -208,6 +335,19 @@ ROLLBACK=""
 STAGED=""
 CENSUS="${ENSEMBLE_WT_CENSUS:-}"
 PROC_ROOT="/proc"
+# THE LSOF-FIXTURE SEAM, PROVENANCE-TRACKED (M12 residual b, 2026-12-17):
+# `ENSEMBLE_LSOF_FIXTURE` is an AMBIENT environment variable — a prod env
+# carrying it would substitute a synthetic all-uid capture and, with a
+# NOT_HELD /proc leg, let the per-removal gate CLEAR a real removal.  THE
+# GUARD (fail closed): the ENV-derived value is honoured ONLY outside
+# --apply; in --apply mode a SET env var is a HARD-REFUSE — named
+# `lsof-fixture-env-in-apply-mode`, rc=78, remove nothing — checked in the
+# shell BEFORE the embedded python starts, so no apply-mode run is ever
+# influenced by the ambient variable.  The explicit `--lsof-fixture` ARG is
+# a deliberate act (the dry-run tests drive it) and keeps working in every
+# mode; the ARG wins over the ENV value when both are present.
+LSOF_FIXTURE_ENV="${ENSEMBLE_LSOF_FIXTURE:-}"
+LSOF_FIXTURE_CLI=""
 APPLY=0
 JSON=0
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -221,13 +361,27 @@ while [[ $# -gt 0 ]]; do
     --staged) STAGED="${STAGED:+${STAGED},}$2"; shift 2 ;;
     --census) CENSUS="$2"; shift 2 ;;
     --proc-root) PROC_ROOT="$2"; shift 2 ;;   # TEST SEAM ONLY — never in prod
+    --lsof-fixture) LSOF_FIXTURE_CLI="$2"; shift 2 ;;   # TEST SEAM ONLY — never in prod
     --apply) APPLY=1; shift ;;
     --json) JSON=1; shift ;;
     --ceremony-closed) shift ;;   # legacy no-op — NOT required to act
-    --help|-h) sed -n '1,106p' "$0"; exit 0 ;;
+    --help|-h) sed -n '1,325p' "$0"; exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
 done
+
+# ── THE APPLY-MODE FIXTURE GUARD (M12 residual b) — fail closed, first ────
+# In --apply mode the ENV-derived fixture seam is a HARD-REFUSE: a prod
+# environment carrying ENSEMBLE_LSOF_FIXTURE must never be able to force
+# NOT_HELD and clear a real removal.  This fires BEFORE any repo/install-
+# root contact — nothing is read, nothing is removed.  The explicit
+# --lsof-fixture ARG is not covered (deliberate act, tests drive it in
+# dry-run); the ARG still wins over the ENV value when both are set.
+LSOF_FIXTURE="${LSOF_FIXTURE_CLI:-${LSOF_FIXTURE_ENV}}"
+if [[ "$APPLY" == 1 && -n "$LSOF_FIXTURE_ENV" ]]; then
+  echo "REFUSE(lsof-fixture-env-in-apply-mode): ENSEMBLE_LSOF_FIXTURE is set in --apply mode — the ENV-derived fixture seam must never influence a real apply-mode run (it could force NOT_HELD and clear a removal). Unset the variable, or drop --apply." >&2
+  exit 78
+fi
 
 if [[ -z "$CURRENT" ]]; then
   if [[ -L "$INSTALL_ROOT/current" ]]; then
@@ -241,14 +395,16 @@ if [[ -z "$ROLLBACK" && -f "$INSTALL_ROOT/releases/state.json" ]]; then
 fi
 
 python3 - "$REPO" "$CURRENT" "$ROLLBACK" "$STAGED" "$APPLY" "$JSON" \
-          "$INSTALL_ROOT" "$CENSUS" "$PROC_ROOT" "$SCRIPT_DIR" <<'PYEOF'
-import json, os, re, subprocess, sys
+          "$INSTALL_ROOT" "$CENSUS" "$PROC_ROOT" "$SCRIPT_DIR" \
+          "$LSOF_FIXTURE" <<'PYEOF'
+import json, os, re, subprocess, sys, time
 
 repo, current, rollback = sys.argv[1], sys.argv[2].strip(), sys.argv[3].strip()
 cli_staged = [t.strip() for t in sys.argv[4].split(",") if t.strip()]
 apply_mode, json_mode = sys.argv[5] == "1", sys.argv[6] == "1"
 install_root, census_arg, proc_root, script_dir = (
     sys.argv[7], sys.argv[8].strip(), sys.argv[9].strip() or "/proc", sys.argv[10])
+lsof_fixture_arg = sys.argv[11].strip() if len(sys.argv) > 11 else ""
 #: THE CLASS PREDICATE's sidecar legs (docs/runbooks/stage-tree-lifecycle.md
 #: §3 (b)) — BOTH build-provenance sidecars, at their EXACT depths.  The FE
 #: sidecar is FIVE levels deep: a shallow sweep misses it.
@@ -277,17 +433,66 @@ VOCAB_OK, VOCAB_ERR = True, None
 try:
     sys.path.insert(0, script_dir)
     from disk_reclaim_eligibility import (  # noqa: PLC0415 - canonical vocabulary
+        LSOF_COMPLETE,
+        LSOF_ERROR,
+        LsofScan,
+        OCCUPANCY_HELD,
+        OCCUPANCY_NOT_HELD,
+        OCCUPANCY_UNKNOWN,
         OWNERSHIP_LIVE_LANE,
         OWNERSHIP_UNKNOWN,
+        OccupancyDecision,
         census_read_is_complete,
         census_skipped_rows,
+        collect_occupancy_scan,
         evaluate_lane_ownership,
+        evaluate_lsof_occupancy,
+        evaluate_occupancy,
         lane_ownerships_from_kv_rows,
+        merge_occupancy_legs,
+        own_process_tree_pids,
+        parse_lsof_fpn,
         path_is_within,
         read_process_table,
+        tree_owner_uid,
     )
 except Exception as exc:  # fail closed — refuse, never guess
     VOCAB_OK, VOCAB_ERR = False, f"{type(exc).__name__}: {exc}"
+
+
+def _spacefree(text):
+    """F2 (reviewer 2026-12-16): collapse any whitespace run to ONE `_`.
+
+    The occupancy refusal is interpolated into a whitespace-DELIMITED
+    receipt token, so the interpolated error must be SPACE-FREE.  VOCAB_ERR
+    itself keeps its human-readable shape (``"ExcType: message"`` — the
+    ownership reason reads it verbatim); only the occupancy construction
+    site sanitises.
+    """
+    return "_".join(str(text).split())
+
+if not VOCAB_OK:
+    # ── F2 (reviewer 2026-12-16, MAJOR) — THE FAIL-CLOSED PATH MUST NOT CRASH
+    # Every occupancy construction/comparison site below uses these names.
+    # When the canonical import FAILED they were UNBOUND, so the very branch
+    # written to handle that failure raised NameError: no named refusal, no
+    # receipt, a traceback exit — the file's own contract ("a failed import
+    # is a FAIL-CLOSED event … every non-keep tree is refused") was not met.
+    # The stand-ins carry EXACTLY the canonical verdict strings and ONLY the
+    # attributes the executor reads from a decision object (verdict, reason,
+    # held_pids); they exist ONLY when the import failed, and every decision
+    # they build is UNKNOWN => REFUSE.
+    OCCUPANCY_HELD = "held"
+    OCCUPANCY_NOT_HELD = "not-held"
+    OCCUPANCY_UNKNOWN = "unknown"
+
+    class OccupancyDecision:  # noqa: N801 — stand-in for the canonical class
+        """Minimal stand-in: verdict / reason / held_pids, nothing else."""
+
+        def __init__(self, verdict, reason="", held_pids=()):
+            self.verdict = verdict
+            self.reason = reason
+            self.held_pids = tuple(held_pids)
 
 #: refusing ownership verdicts (only built when the vocabulary imported).
 #: DEAD_LANE / NOT_OWNED / NOT_APPLICABLE are permissive BY THE CORE's own
@@ -612,6 +817,319 @@ class Ctx:
             self.proc_state = "partial"
         else:
             self.proc_state = "complete"
+        # ── THE UID-SCOPED OCCUPANCY SCAN — one /proc read per OWNER UID,
+        # per decision pass (every tree of the same owner shares it).  Built
+        # LAZILY: a pass that never asks for an occupancy verdict never pays
+        # for the scan.
+        self._occupancy_scans: dict = {}
+        # ── THE PRIVILEGED LSOF CAPTURE (FACT 3) — ONE cached capture per
+        # decision pass, built LAZILY like the /proc scans above.  The cached
+        # value is `(participates, scan_or_none)`: participates=False means
+        # the leg did NOT run (a test seam) and the fallback decides alone.
+        self._lsof_capture = None
+        self.lsof_elapsed_ms = None
+        #: the exclusion set for the lsof leg — the scanner's OWN process
+        #: tree, TRANSITIVE (the capture spawns sudo/lsof descendants).
+        self._lsof_excluded: tuple = ()
+
+    def occupancy_scan(self, owner_uid):
+        """The uid-scoped /proc scan for ONE owner uid (cached per pass).
+
+        The scan is scoped to the tree OWNER's uid: OTHER-UID PROCESSES ARE
+        OUT OF SCOPE BY CONSTRUCTION — they cannot hold a nea-owned
+        checkout, so they are not scanned and never become a blind spot.
+        """
+        scan = self._occupancy_scans.get(owner_uid)
+        if scan is None:
+            scan = collect_occupancy_scan(
+                proc_root,
+                exclude_pids={os.getpid()},
+                uids={owner_uid},
+            )
+            self._occupancy_scans[owner_uid] = scan
+        return scan
+
+    def occupancy(self, real_path):
+        """THE UID-SCOPED OCCUPANCY LEG — the verdict for ONE tree.
+
+        SCOPE: the tree OWNER's uid.  OTHER-UID PROCESSES ARE OUT OF SCOPE
+        BY CONSTRUCTION (a process running as another uid cannot hold a
+        nea-owned checkout).
+
+        FAIL CLOSED: an UNREADABLE leg, an undeterminable uid and an
+        unreadable owner are all UNKNOWN — and UNKNOWN refuses.  The tree is
+        never removed behind an incomplete scan.
+        """
+        if not VOCAB_OK:
+            return OccupancyDecision(
+                verdict=OCCUPANCY_UNKNOWN,
+                # F2: the token lands in a whitespace-delimited receipt
+                # (stdout `reasons=`, the --apply REFUSE receipt), so the
+                # interpolated import error is sanitised SPACE-FREE here —
+                # VOCAB_ERR itself keeps its spaced shape (the ownership
+                # reason at ownership_reason() reads it verbatim).
+                reason=f"occupancy-vocabulary-import-failed:{_spacefree(VOCAB_ERR)}",
+            )
+        owner_uid, owner_error = tree_owner_uid(real_path)
+        if owner_uid is None:
+            # The tree's OWNER could not be read: the SCOPE is unknown, so
+            # the scan cannot be scoped at all.  Fail closed.  (M12, 2026-
+            # 12-17: the reason carries the LEG PREFIX — `proc:` — exactly
+            # like the core's identical failure in evaluate_occupancy
+            # (disk_reclaim_eligibility.py: `proc:{owner_uid_error or ...}`),
+            # so every verdict line names its leg.  `tree_owner_uid`'s error
+            # shapes (`owner-uid-unreadable:<ExcName>`,
+            # `owner-uid:tree-path-unparseable`) and the fallback are
+            # space-free, so the prefixed token stays receipt-safe.)
+            return OccupancyDecision(
+                verdict=OCCUPANCY_UNKNOWN,
+                reason=f"proc:{owner_error or 'owner-uid-unknown'}",
+            )
+        scan = self.occupancy_scan(owner_uid)
+        return evaluate_occupancy(
+            scan, real_path, owner_uid=owner_uid, owner_uid_error=owner_error)
+
+    # ── THE PRIVILEGED LSOF LEG (FACT 3) — the completeness lever ──────────
+    # ONE cached capture per decision pass (like the /proc scans above);
+    # NEVER per candidate.  The two captures are the measured pair:
+    #   * cwd dimension:         `sudo -n lsof -a -d cwd -Fpn`   (~0.2 s)
+    #   * open-files dimension:  ONE GLOBAL `sudo -n lsof -Fpn` (~0.9 s)
+    # `+D <dir>` IS FORBIDDEN — it re-walks the directory tree per process
+    # and TIMED OUT at 90 s on this host; the global capture is parsed in
+    # Python (parse_lsof_fpn) and filtered against the tree instead.
+    _LSOF_SUDO_TIMEOUT_S = 120  # bounded; the measured cost is ~1.2 s total
+
+    def _lsof_run(self, *args, sudo_options=()):
+        """Run ONE bounded `sudo -n [sudo_options] -- <command...>` capture.
+
+        Returns ``(stdout, stderr, returncode, timed_out)``.  The timeout is
+        a subprocess kill, not an rc=124 — both are classified the same way
+        (an ERROR capture) by parse_lsof_fpn.
+
+        A SPAWN FAILURE NEVER RAISES (M12 residual a, 2026-12-17): a missing
+        or unexecutable `sudo` (`FileNotFoundError` — covered by `OSError`,
+        as are permission/exec-format failures) is caught here and returned
+        as an ERROR capture — ``(stdout="", stderr="spawn-failed:<ExcName>",
+        returncode=127, timed_out=False)``.  rc=127 with stderr classifies
+        as ERROR everywhere the capture flows: the probe reads `rc != 0`
+        (`lsof-refused:rc=127:spawn-failed:<ExcName>`) and parse_lsof_fpn
+        reads `rc >= 2` (`lsof-rc=127:stderr=...`) — either way the leg's
+        census is ERROR => the merged verdict is UNKNOWN => REFUSE.  A box
+        without sudo degrades to the fail-closed refusal, never a crash out
+        of the scan.
+
+        THE ``--`` IS LOAD-BEARING: ``sudo -n lsof -a -d cwd -Fpn`` makes
+        sudo parse ``-a``/``-d`` as ITS OWN options and print its usage
+        (measured: rc=1, usage on stderr).  ``sudo -n -- lsof ...`` passes
+        every following argument to the COMMAND verbatim.  SUDO's own
+        options (the probe's ``-l``) go BEFORE the ``--``; the command's
+        arguments go after it (``sudo -n -- -l lsof`` would run a command
+        named ``-l``).
+        """
+        try:
+            r = subprocess.run(
+                ["sudo", "-n", *sudo_options, "--", *args],
+                capture_output=True, text=True,
+                timeout=self._LSOF_SUDO_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            return "", "", None, True
+        except OSError as exc:  # FileNotFoundError is an OSError subclass
+            return "", f"spawn-failed:{type(exc).__name__}", 127, False
+        return r.stdout, r.stderr, r.returncode, False
+
+    def _lsof_from_sudo(self):
+        """The REAL privileged capture: probe, then the two measured legs.
+
+        The `sudo -n -l lsof` probe is the authorization check (one cheap
+        subprocess per pass): a refused probe is `lsof-refused:rc=N` — the
+        leg is unavailable, and its ERROR capture means the merged census is
+        UNKNOWN (fail closed); the /proc leg's HOLDERS are still named (HELD
+        outranks UNKNOWN in the merge).
+        """
+        out, err, rc, _timed_out = self._lsof_run("lsof", sudo_options=("-l",))
+        if rc != 0:
+            return LsofScan(
+                state=LSOF_ERROR,
+                error=f"lsof-refused:rc={rc}:{'_'.join(err.split())[:80]}",
+            )
+        cwd_paths: dict = {}
+        open_paths: dict = {}
+        pids_seen = 0
+        for args, dimension in (
+            (("-a", "-d", "cwd", "-Fpn"), "cwd"),
+            (("-Fpn",), "open"),
+        ):
+            out, err, rc, timed_out = self._lsof_run("lsof", *args)
+            state, error, names = parse_lsof_fpn(
+                out, err, rc, timeout=timed_out)
+            if state != LSOF_COMPLETE:
+                # THE RC=1 GOTCHA decided by the core: rc=1 with EMPTY
+                # stderr is COMPLETE (no open files); rc=1 WITH stderr
+                # (e.g. `lsof: WARNING: can't stat(...)`) is an ERROR — a
+                # partial result is never a clearance.
+                return LsofScan(state=state, error=error)
+            pids_seen = max(pids_seen, len(names))
+            if dimension == "cwd":
+                for pid, targets in names.items():
+                    cwd_paths[pid] = targets[0] if targets else ""
+            else:
+                for pid, targets in names.items():
+                    open_paths[pid] = tuple(targets)
+        return LsofScan(
+            state=LSOF_COMPLETE,
+            cwd_paths=cwd_paths,
+            open_paths=open_paths,
+            pids_seen=pids_seen,
+            error=None,
+            source="sudo",
+        )
+
+    def _lsof_from_fixture(self):
+        """A synthetic capture (TEST SEAM ONLY — `--lsof-fixture <file>`).
+
+        JSON shape: {"state": "complete"|"error", "error": null|"reason",
+                     "cwd": {"<pid>": "<path>"},
+                     "open": {"<pid>": ["<path>", ...]}}
+        ANY malformation is an ERROR capture (fail closed) — a broken fixture
+        must never read as a clearance.
+        """
+        try:
+            with open(lsof_fixture_arg, encoding="utf-8") as fh:
+                payload = json.load(fh)
+        except (OSError, ValueError) as exc:
+            return LsofScan(state=LSOF_ERROR,
+                            error=f"lsof-fixture-unreadable:{type(exc).__name__}")
+        if not isinstance(payload, dict) or "state" not in payload:
+            return LsofScan(state=LSOF_ERROR, error="lsof-fixture-invalid")
+        state = payload.get("state")
+        if state not in (LSOF_COMPLETE, LSOF_ERROR):
+            return LsofScan(state=LSOF_ERROR, error="lsof-fixture-invalid")
+        if state == LSOF_ERROR:
+            return LsofScan(state=state, error=str(payload.get("error") or "fixture-error"),
+                            source="fixture")
+        cwd_paths: dict = {}
+        open_paths: dict = {}
+        for key, sink, multi in (("cwd", cwd_paths, False), ("open", open_paths, True)):
+            block = payload.get(key) or {}
+            if not isinstance(block, dict):
+                return LsofScan(state=LSOF_ERROR, error="lsof-fixture-invalid")
+            for pid_text, value in block.items():
+                try:
+                    pid = int(pid_text)
+                except (TypeError, ValueError):
+                    return LsofScan(state=LSOF_ERROR, error="lsof-fixture-invalid")
+                if multi:
+                    if not isinstance(value, list) or \
+                            not all(isinstance(p, str) for p in value):
+                        return LsofScan(state=LSOF_ERROR, error="lsof-fixture-invalid")
+                    sink[pid] = tuple(value)
+                else:
+                    if not isinstance(value, str):
+                        return LsofScan(state=LSOF_ERROR, error="lsof-fixture-invalid")
+                    sink[pid] = value
+        return LsofScan(
+            state=LSOF_COMPLETE,
+            cwd_paths=cwd_paths,
+            open_paths=open_paths,
+            pids_seen=len(set(cwd_paths) | set(open_paths)),
+            error=None,
+            source="fixture",
+        )
+
+    def lsof_capture(self):
+        """THE LSOF CAPTURE, cached per decision pass.
+
+        Participation rules (in order):
+          * the canonical vocabulary FAILED to import — the leg cannot build
+            decisions at all: abstain (the census is the occupancy leg's
+            UNKNOWN, fail closed);
+          * `--lsof-fixture <file>` (TEST SEAM) — the synthetic capture;
+          * `--proc-root <root> != /proc` (TEST SEAM) — the privileged
+            capture reads the REAL host, not the fixture proc root, so it
+            CANNOT be driven under the seam: abstain, LOUDLY, and the
+            uid-scoped fallback decides alone (a seam run is never a prod
+            receipt);
+          * otherwise the REAL capture (probe + two measured sudo lsof legs).
+
+        PROVENANCE (M12 residual b, 2026-12-17): the fixture value this
+        module receives is PROVENANCE-SCREENED at the shell boundary — the
+        ENV-derived `ENSEMBLE_LSOF_FIXTURE` is honoured only OUTSIDE apply
+        mode; an apply-mode run with the env var set is HARD-REFUSED there
+        (`lsof-fixture-env-in-apply-mode`, rc=78) before this python starts.
+        The explicit `--lsof-fixture` ARG may still drive the seam here (the
+        dry-run tests); it never arrives in a real apply run on its own.
+        """
+        if self._lsof_capture is not None:
+            return self._lsof_capture
+        started = time.monotonic()
+        if not VOCAB_OK:
+            capture = (False, None)
+        elif lsof_fixture_arg:
+            capture = (True, self._lsof_from_fixture())
+        elif proc_root != "/proc":
+            capture = (False, None)
+        else:
+            capture = (True, self._lsof_from_sudo())
+        if capture[0]:
+            self._lsof_excluded = own_process_tree_pids(proc_root, os.getpid())
+        else:
+            self._lsof_excluded = ()
+        self.lsof_elapsed_ms = int((time.monotonic() - started) * 1000)
+        self._lsof_capture = capture
+        return capture
+
+    def lsof_occupancy(self, real_path):
+        """The LSOF leg's verdict for ONE tree — None when it abstains."""
+        participates, scan = self.lsof_capture()
+        if not participates:
+            return None
+        return evaluate_lsof_occupancy(
+            scan, real_path, exclude_pids=self._lsof_excluded)
+
+    def occupancy_merged(self, real_path):
+        """THE CENSUS VERDICT for ONE tree — the STRICT merge of both legs.
+
+        PRIMARY = the privileged lsof leg (ALL uids — cwd + open files);
+        FALLBACK = the uid-scoped /proc leg (the owner-uid authority).  The
+        merge is STRICT (core merge_occupancy_legs): HELD if either leg
+        finds a holder; UNKNOWN if either leg is unknown; NOT_HELD only when
+        BOTH legs are COMPLETE and holder-free.  A failed vocabulary import
+        cannot merge at all — the census is exactly the occupancy leg's
+        UNKNOWN (fail closed).
+        """
+        proc_decision = self.occupancy(real_path)
+        if not VOCAB_OK:
+            return proc_decision
+        return merge_occupancy_legs(self.lsof_occupancy(real_path), proc_decision)
+
+    def lsof_telemetry(self):
+        """THE LSOF LEG's telemetry — STDERR ONLY (volatile numbers).
+
+        Carries BOTH legs' story: the lsof capture's state, the pid/name
+        counts, its measured per-pass cost, and the abstention reason when
+        the leg did not run (a test seam).
+        """
+        if self._lsof_capture is None:
+            return "state=not-run"
+        participates, scan = self._lsof_capture
+        if not participates:
+            # Participation is refused in exactly two shapes (see
+            # lsof_capture): a failed canonical import, or the --proc-root
+            # TEST SEAM (the privileged capture cannot drive a fixture proc
+            # root).  The `--lsof-fixture` seam wins over the proc seam, so
+            # a fixture run never lands in this branch.
+            reason = ("vocabulary-import-failed" if not VOCAB_OK
+                      else "proc-root-test-seam")
+            return f"state=abstained(reason={reason})"
+        if scan is None or scan.state != LSOF_COMPLETE:
+            error = scan.error if scan is not None else "no-capture"
+            return f"state=error(source={scan.source if scan else '-'};" \
+                   f"error={'_'.join(str(error).split()) or 'unknown'})"
+        open_names = sum(len(v) for v in scan.open_paths.values())
+        return (f"state=complete(source={scan.source};pids={scan.pids_seen};"
+                f"cwd-names={len(scan.cwd_paths)};open-names={open_names};"
+                f"excluded={len(self._lsof_excluded)};"
+                f"elapsed_ms={self.lsof_elapsed_ms})")
 
     def held_pids(self, real_path):
         """Live pids whose cwd is under the tree; None when unknowable.
@@ -638,10 +1156,35 @@ class Ctx:
         """
         return f"held=unknown(proc-census-unavailable:{self.proc_err})"
 
+    def occupancy_telemetry(self):
+        """The occupancy leg's VOLATILE counters — STDERR ONLY (D7 leg d).
+
+        stdout carries the STABLE classification tokens (``occupancy=``);
+        the counters (how many pids were scanned, how many legs were gone
+        mid-scan) move, so they never reach stdout.
+        """
+        if not self._occupancy_scans:
+            return "state=not-scanned"
+        parts = []
+        for uid in sorted(self._occupancy_scans):
+            scan = self._occupancy_scans[uid]
+            vanished = sum(row.vanished for row in scan.rows)
+            parts.append(f"uid={uid}:scanned={len(scan.rows)};"
+                         f"excluded={len(scan.excluded_pids)};"
+                         f"vanished={vanished + len(scan.vanished_pids)}")
+        return ";".join(parts)
+
     def ownership_reason(self, path):
         """Named refusal for the ownership gate, or None when permissive."""
         if not VOCAB_OK:
-            return f"ownership=unavailable(vocabulary-import-failed:{VOCAB_ERR})"
+            # M9: the token lands in a whitespace-DELIMITED receipt, so the
+            # interpolated import error is sanitised SPACE-FREE here too —
+            # same discipline as the occupancy site (the occupancy refusal
+            # already used _spacefree); VOCAB_ERR itself keeps its spaced
+            # human-readable shape (the --json ownership_vocabulary.error
+            # field reads it verbatim).
+            return (f"ownership=unavailable(vocabulary-import-failed:"
+                    f"{_spacefree(VOCAB_ERR)})")
         decision = evaluate_lane_ownership(
             path, self.ownerships, census_complete=self.census_complete)
         if decision.verdict in REFUSING_OWNERSHIP:
@@ -784,8 +1327,27 @@ def evaluate_tree(block, ctx):
         unpushed = None
     else:
         unpushed = int(git("rev-list", "--count", "origin/latest..HEAD", cwd=path))
-    # AXIS 3: held/unheld (+ census completeness)
+    # AXIS 3: held/unheld (+ census completeness) — UNCHANGED (D7 leg a)
     held = ctx.held_pids(real) if not pointer_err else []
+    # AXIS 3b: THE UID-SCOPED OCCUPANCY CENSUS — the MERGED verdict of the
+    # two legs (the privileged lsof leg PRIMARY + the uid-scoped /proc leg
+    # FALLBACK, strict merge — FACT 3).  A pointer-copy tree's identity is
+    # untrusted, so its occupancy is not evaluated at all — the pointer-copy
+    # guard refuses it outright.
+    if pointer_err:
+        # EXPLICIT EXCEPTION (M12, 2026-12-17) — the ONE leg-less reason in
+        # the occupancy vocabulary.  `pointer-copy(identity-untrusted)` is
+        # DELIBERATELY not `lsof:`/`proc:`-prefixed: NO leg ran here — the
+        # tree's git identity is untrusted (D14 pointer-copy guard), so
+        # neither the /proc leg nor the lsof leg was consulted, and there is
+        # no leg to attribute.  The token's shape is pinned as-is; the
+        # refusal it feeds (the pointer-copy refusal below) is absolute.
+        occ = OccupancyDecision(
+            verdict=OCCUPANCY_UNKNOWN,
+            reason="pointer-copy(identity-untrusted)",
+        )
+    else:
+        occ = ctx.occupancy_merged(real)
     # AXIS 4: D4 — content exists elsewhere?
     d4_count = int(git("rev-list", "--count", head,
                        "--not", "--branches", "--tags", "--remotes", cwd=path)) \
@@ -881,6 +1443,30 @@ def evaluate_tree(block, ctx):
             reasons.append(ctx.proc_unavailable_reason())
         elif held:
             reasons.append("held=pids:" + ",".join(map(str, held)))
+        # ── THE OCCUPANCY VERDICT IS NOT A REFUSAL HERE (FACT 2, M6
+        # ADDENDUM) ── The census (the privileged lsof leg PRIMARY + the
+        # uid-scoped /proc leg FALLBACK, merged STRICTLY) is COMPUTED and
+        # RECORDED per candidate — `occupancy=` on the text line, the STDERR
+        # `occupancy-detail:` line, and the --json fields — but
+        # `occupancy-held(...)` / `occupancy-unknown(...)` are NEVER appended
+        # to `reasons`: the process census is PERMANENTLY partial on this
+        # host in the UNSCOPED D7 sense, and an occupancy refusal inside
+        # evaluate_tree would pin retire=0 forever.  THE REFUSAL LIVES IN
+        # THE PER-REMOVAL GATE instead (the --apply loop, between the fresh
+        # re-decision and the removal subprocess — token
+        # `REFUSE(now-occupancy-unknown)`, rc=4).  The two verdict tokens
+        # and the gate token are DISTINCT surfaces; both are documented in
+        # the runbook (§S4b).
+        #
+        # THE VOCABULARY-UNAVAILABLE REFUSAL is NOT an occupancy verdict and
+        # STAYS HERE: a failed canonical import is a FAIL-CLOSED event
+        # ("nothing may be permissive, every non-keep tree is refused"), so
+        # the ladder carries `vocabulary-unavailable(<detail>)` — a dry-run
+        # receipt must never read as permissive when the vocabulary is
+        # missing.  The detail is the occupancy construction site's
+        # SPACE-FREE sanitised reason (F2 applies to BOTH sites).
+        if not VOCAB_OK:
+            reasons.append(f"vocabulary-unavailable({occ.reason})")
         # ownership census gate (a census we cannot read REFUSES — the
         # ownership vocabulary's OWN fail-closed rule, never relaxed here)
         own_reason = ctx.ownership_reason(path)
@@ -936,6 +1522,14 @@ def evaluate_tree(block, ctx):
         "detached": bool(block.get("detached")), "locked": bool(block.get("locked")),
         "dirty": dirty, "unpushed": unpushed, "held_pids": held if held else [],
         "held_state": held_state,
+        #: THE OCCUPANCY CENSUS's MERGED verdict for this candidate — the
+        #: privileged lsof leg PRIMARY + the uid-scoped /proc leg FALLBACK,
+        #: merged STRICTLY (FACT 3): "held" | "not-held" | "unknown", its
+        #: named reason and the UNION of the holder pids.  NOT a refusal
+        #: here (FACT 2): the per-removal gate in --apply acts on it.
+        "occupancy": occ.verdict,
+        "occupancy_reason": occ.reason,
+        "occupancy_pids": list(occ.held_pids),
         #: the PROC-census state at decision time (complete / partial /
         #: unavailable) — carried into the retire-proof payload so a RETIRE
         #: records WHAT the holder census could see (D7 leg a, C2).
@@ -996,6 +1590,9 @@ def fmt(c):
             f"tag={c['tag'] or '-'} head={c['head']} "
             f"dirty={c['dirty']} unpushed={c['unpushed'] if c['unpushed'] is not None else 'unknown'} "
             f"held={held_disp} "
+            # F3: the occupancy VERDICT is the stable token on stdout; its
+            # REASON (pid/fd-bearing, volatile) goes to STDERR below.
+            f"occupancy={c['occupancy']} "
             f"d4={'elsewhere' if c['d4_elsewhere'] else 'nowhere-else'} "
             f"ownership={c['ownership']} "
             f"reasons={','.join(c['reasons']) or '-'}")
@@ -1045,6 +1642,12 @@ archive_note = (f"journal-archives: fragments={len(ctx.fragments)} "
                 f"promoted-known={len(ctx.promoted)} "
                 f"errors={';'.join(ctx.archive_errors) or 'none'}")
 sys.stderr.write(proc_detail + "\n")
+sys.stderr.write(f"occupancy-census telemetry: {ctx.occupancy_telemetry()}\n")
+# THE PRIVILEGED LSOF LEG's telemetry (FACT 3) — BOTH legs' story on STDERR:
+# the capture's state, pid/name counts, its measured per-pass cost, and the
+# abstention reason when the leg did not run (a test seam).  stdout keeps
+# only the stable classification tokens (byte-identity leg, D7 leg d/e).
+sys.stderr.write(f"lsof-census telemetry: {ctx.lsof_telemetry()}\n")
 sys.stderr.write(archive_note + "\n")
 
 if json_mode:
@@ -1078,6 +1681,15 @@ else:
     print(f"proc-census={proc_disp} ownership-census={census_disp} "
           f"ownership-vocabulary={'canonical-import' if VOCAB_OK else 'unavailable'}")
     for c in keep + refuse + retire:
+        # F3 (reviewer 2026-12-16, MAJOR): the occupancy REASON carries live
+        # pids and fd numbers — it is VOLATILE, so in TEXT mode it goes to
+        # STDERR and stdout keeps only the stable `occupancy=<verdict>`
+        # token (D7 leg d/e: two runs over the same input print
+        # byte-identical stdout).  --json keeps occupancy / occupancy_reason
+        # / occupancy_pids INSIDE the payload BY DESIGN.
+        sys.stderr.write(
+            f"occupancy-detail: {c['path']} occupancy={c['occupancy']} "
+            f"reason={c['occupancy_reason']}\n")
         print(fmt(c))
 
 if apply_mode:
@@ -1097,6 +1709,35 @@ if apply_mode:
             why = "unregistered" if fresh is None else fresh["verdict"]
             frs = ",".join(fresh["reasons"]) if fresh else "-"
             print(f"REFUSE(now-{why}) {c['path']} reasons={frs}", file=sys.stderr)
+            rc = 4
+            continue
+        # ── THE PER-REMOVAL OCCUPANCY GATE (FACT 2, M6 ADDENDUM) ───────────
+        # evaluate_tree is PERMISSIVE on occupancy (FACT 2), so a fresh RETIRE
+        # verdict says nothing about holders yet.  THIS gate is the refusal:
+        # between the fresh re-decision and the removal subprocess, ONLY in
+        # --apply, the tree is removed ONLY when THIS tree's per-removal
+        # occupancy — the fresh pass's OWN census (the privileged lsof leg
+        # PRIMARY + the uid-scoped /proc leg FALLBACK, merged STRICTLY; ONE
+        # cached capture per pass, so the gate pays nothing extra) — is
+        # COMPLETE and HOLDER-FREE.  Otherwise:
+        #     REFUSE(now-occupancy-unknown) <path> reason=<detail>
+        # on STDERR, rc=4, and the tree is NEVER removed.  The `now-` marks
+        # the fresh re-decision at the moment of removal; the token is
+        # DISTINCT from the dry-run `occupancy=<verdict>` classification.
+        # The reason is SPACE-FREE (F2 sanitisation) and says whether the
+        # gate refused because the census was HELD or UNKNOWN.
+        gate = fresh_ctx.occupancy_merged(
+            os.path.realpath(c["path"]).rstrip("/"))
+        if gate.verdict != OCCUPANCY_NOT_HELD:
+            if gate.verdict == OCCUPANCY_HELD:
+                detail = "held:" + _spacefree(gate.reason)
+            elif gate.verdict == OCCUPANCY_UNKNOWN:
+                detail = "unknown:" + _spacefree(gate.reason)
+            else:
+                # An UNRECOGNISED verdict is never a clearance (house rule).
+                detail = "unknown:unrecognised-verdict:" + _spacefree(gate.verdict)
+            print(f"REFUSE(now-occupancy-unknown) {c['path']} reason={detail}",
+                  file=sys.stderr)
             rc = 4
             continue
         print(f"removing: git worktree remove {c['path']}")

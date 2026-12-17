@@ -343,6 +343,224 @@ The count must be 0 — **COUNT THE MATCHES, NOT THE EXIT STATUS** (`grep -c` ex
 zero count, so the `|| true` is load-bearing). Run the scan from a cwd OUTSIDE the tree;
 boundary-anchored (a sibling sharing the prefix is NOT a hit).
 
+### S4b — THE EXECUTOR'S OCCUPANCY CENSUS (two legs, strictly merged) AND THE PER-REMOVAL GATE
+
+The snippet above is the MANUAL scan. The closing gate runs the MACHINE version of the same
+question, and the machine version is stricter on purpose: the manual scan reads `cwd` only,
+and on this host a `cwd`-only scan is a BLIND scan.
+
+**TWO LEGS, ONE CENSUS (2026-12-17).** The occupancy question is answered by TWO legs and
+merged STRICTLY:
+
+- **PRIMARY — the PRIVILEGED `lsof` leg (ALL uids).** `sudo -n lsof` is granted on this host,
+  so this leg is what makes the census COMPLETE FOR EVERY UID: it sees the root-owned and
+  non-dumpable processes the unprivileged leg cannot read. Two dimensions, TWO captures,
+  ONCE per decision pass (never per candidate):
+  - the `cwd` dimension: `sudo -n -- lsof -a -d cwd -Fpn`;
+  - the open-files dimension: ONE GLOBAL `sudo -n -- lsof -Fpn`, parsed in Python (`p<pid>`
+    sections, `n<name>` fields; each absolute name is resolved, a trailing `" (deleted)"`
+    is stripped first, non-absolute pseudo-names are ignored, and lsof's OWN annotations
+    (` type=<KIND>` on sockets, ` (readlink: <errno>)` on vanished links) are stripped as
+    METADATA — a name that still fails to normalise is an UNKNOWN leg, never a skip).
+  - **`+D <dir>` IS FORBIDDEN — NEVER USE IT.** It re-walks the whole directory tree per
+    process and TIMED OUT at 90 s on this host. The global capture parsed in Python is the
+    only scalable form.
+  - **THE RC=1 GOTCHA.** stdout and stderr are captured SEPARATELY and both are read:
+    `rc=1` with **EMPTY stderr** = no open files = COMPLETE / no holders; `rc=1` **WITH
+    stderr content** (e.g. `lsof: WARNING: can't stat(...)`) = genuine ERROR ⇒ UNKNOWN;
+    `rc>=2` / timeout = ERROR. "exits 0 ⇒ complete" is WRONG as a standalone signal.
+  - the `sudo -n -l lsof` probe runs first (one cheap authorization check per pass): a
+    refused probe is an ERROR capture (`lsof-refused:rc=N`), never a silent pass.
+  - the scanner's OWN process tree — itself, its ancestors and its TRANSITIVE descendants
+    (the `sudo`/`lsof` children the capture spawns) — is EXCLUDED.
+- **FALLBACK — the UID-SCOPED `/proc` leg** (items 1–6 below), under the front-door CGROUP
+  RULING. It ALWAYS runs: it is the fallback evidence AND the OWNER-UID authority.
+- **THE STRICT MERGE.** HELD if EITHER leg finds a holder (the pids are UNIONED); UNKNOWN if
+  EITHER leg is unknown (an `lsof` capture error never reads as "no holder", and an `lsof`
+  success never masks a `/proc` leg error — and vice versa); **NOT_HELD ONLY when BOTH legs
+  are COMPLETE and holder-free.** That is the only verdict a removal may be gated on.
+
+**WHAT "OTHER-UID OUT OF SCOPE" MEANS NOW (QUALIFIED).** The sentence in item 2 below is
+TRUE OF THE `/proc` LEG: it is that leg's SCOPE rule, not a completeness proof for the
+whole process table. The `lsof` leg is ALL-UID and is what makes the census complete for
+every uid. The `/proc` leg stays authoritative for the owner-uid dimension
+(`cwd`+`exe`+`fd`+`maps`+`cmdline` — legs `lsof` does not read); the `lsof` leg is a
+SUPERSET of the coverage, never a replacement for a leg's own ruling.
+
+**THE LEG, IN FULL.** The executor (`scripts/maintenance/retire_stage_trees.sh`) asks the
+decision core (`scripts/maintenance/disk_reclaim_eligibility.py`) for one verdict per
+candidate tree:
+
+1. **SCOPE — the tree OWNER's UID.** `owner_uid = os.stat(<tree>).st_uid`. A pid is IN SCOPE
+   only when its uid equals the owner's. The owner's uid comes from the `Uid:` line of
+   `/proc/<pid>/status` (first field = the REAL uid); when `status` is ABSENT the pid dir's
+   own owner is the fallback; when `status` is present but UNREADABLE — or neither source
+   works — that pid's uid is UNKNOWN and the verdict is UNKNOWN unless the cgroup
+   classification of item 6 exempts it.
+2. **OTHER-UID PROCESSES ARE OUT OF SCOPE BY CONSTRUCTION OF THE `/proc` LEG.** A process
+   running as another uid cannot hold a nea-owned checkout, so this leg neither counts it as
+   a holder nor as a blind spot. That is what makes a COMPLETE `/proc` scan possible on this
+   host — the root-owned `/proc` entries that are permanently unreadable to an unprivileged
+   run are out of scope, not inside it. **IT IS A SCOPE RULE, NOT A COMPLETENESS PROOF:**
+   the all-uid coverage comes from the PRIMARY `lsof` leg above, which SEES those processes.
+3. **LEGS — five per in-scope pid:** the `cwd` link, the `exe` link, EVERY
+   `/proc/<pid>/fd/*` link, the `maps` file (each line parsed with `maxsplit=5`; the 6th
+   field, when present, is the pathname) and the `cmdline` (ABSOLUTE-PATH tokens only).
+   Bracketed pseudo-paths (`[heap]`, `[stack]`, …), kernel pseudo-names in the maps
+   pathname field (`anon_inode:[io_uring]` — a NON-absolute name is never a filesystem
+   path, the same class as `[heap]`) and non-absolute cmdline tokens are ignored. Every
+   path is resolved with `realpath` (M9: on the SOURCE side at collection time AND again
+   at comparison time, on the TREE side once per decision — symlink-resolved, so a
+   SYMLINK into the tree holds). **THE `(deleted)` ASYMMETRY (M9 ROOT-PREDICATE RULING,
+   2026-12-17, scoped LITERALLY to the ruling's wording):** a `cwd` or `fd` LINK whose
+   target ends in `" (deleted)"` is a **CLEAR** — the directory/file is already gone; it
+   neither holds the tree nor is a blind spot (not a hold, not an UNKNOWN; counted as
+   `deleted_clears`, telemetry only). The `exe` link, the `maps` pathname, `cmdline`
+   tokens and BOTH lsof dimensions KEEP the strip-and-compare behaviour: their trailing
+   `" (deleted)"` is stripped first and the stripped path is compared — a deleted name
+   whose stripped path lies in the tree still HOLDS (the fail-closed side; the kernel
+   keeps the inode alive). The maps hard refusals (NUL/CR/LF) are checked on the RAW
+   pathname BEFORE `realpath` — a NUL byte in a maps pathname names the leg
+   (`pid=<pid>;leg=maps:unparseable-path`) instead of crashing the scan.
+   The `exe`/`fd`/`maps`/`cmdline` legs close the ENSEMBLE-49 blind spot: a tree-local
+   interpreter is nobody's `cwd`, so a `cwd`-only scan cannot see it.
+   **AN UNPARSEABLE HOLD SOURCE IS NOT A CLEAR (F1).** Two normalisers now split by domain (M7): `normalise_path` is the REGISTRY-domain rule and refuses interior whitespace (no registry row means such a path); `normalise_process_path` is the PROCESS-domain rule and accepts interior whitespace — POSIX paths may contain spaces, and 57 tracked paths in this repo do. EVERY occupancy leg (cwd, exe, fd/*, maps, cmdline, lsof-cwd, lsof-open-files), the TREE side of the containment test and `tree_owner_uid` use `normalise_process_path`. The F1 guard now fires ONLY on genuinely unparseable bytes (None, non-str, empty, NUL, CR, newline) — `pid=<pid>;leg=<leg>:unparseable-path` — never on a space-bearing path. A NON-EMPTY source that fails the process normaliser is therefore a leg ERROR and the verdict is UNKNOWN — never a silent skip. A REALPATH FAILURE on a NON-deleted source in the `/proc` LEG is likewise a NAMED leg error (`pid=<pid>;leg=<leg>:realpath-failed:<ExcName>`) => UNKNOWN => REFUSE — caught and named, never raised out of the scan (M9 §5). The `lsof` LEG keeps its OWN capture contract instead: an unresolvable captured name keeps its RAW text and is still compared (never dropped) — the captured names are KERNEL-resolved by lsof, and the unprivileged parser cannot traverse a root-owned directory to confirm that; the strict rule there would make the PRIMARY leg permanently UNKNOWN on any host with root-owned files. Registry-domain sites (`resolve_registration`, `resolve_requested_candidates`, the container rule) keep `normalise_path` and its strict semantics. 57 tracked paths in this repo carry a space (e.g. `.agents/tester/RESULTS/assets/2026-10-18-liveview-passcode/journey/Default/Account Web Data`), and every stage tree is a checkout of it, so the case is reachable, not theoretical.
+   The collector records the same condition one layer up (a leg reader that cannot
+   resolve/normalise an ABSOLUTE source records a leg error instead of dropping it). An
+   ABSENT source (`None`/empty) and a RELATIVE token are not leg failures — they are not
+   hold sources at all.
+4. **HELD** iff a resolved hold source lies AT or BELOW the tree's REAL root —
+   component-wise, REALPATH ON BOTH SIDES, symlink-resolved (**THE M9 ROOT-PREDICATE
+   RULING, 2026-12-17**): the tree's real root is resolved ONCE per decision in
+   `evaluate_occupancy` (and `evaluate_lsof_occupancy`), and every source is realpath'd
+   before comparison, so a symlink into the tree holds. **THE ANCESTOR-CWD CLAUSE IS
+   DELETED** — the former `OCCUPANCY_ANCESTOR_CWD_HOLDS` constant and both of its sites
+   (/proc leg, lsof leg) are GONE: a cwd STRICTLY ABOVE the tree root (`/`, `/home`,
+   `/home/nea`, the worktrees' parent) NEVER holds the tree, and there is NO special case
+   for `/` — the direct component-wise test IS the whole predicate (AT holds, BELOW
+   holds, ABOVE never holds). A cwd/fd LINK ending in `" (deleted)"` is a CLEAR (item 3).
+   The scanner's OWN process tree (itself, its direct children, its ancestors) is still
+   EXCLUDED: a scan must never hold itself.
+5. **UNKNOWN ⇒ REFUSE.** A leg that cannot be read for any reason other than "the entry is
+   gone" (a `PermissionError`, any other `OSError`, an unparseable hold source, an
+   undeterminable uid that does not classify below, a failed scan) is UNKNOWN, and UNKNOWN
+   REFUSES: the tree is never removed behind an incomplete scan. `ENOENT` is a RACE (the
+   pid vanished mid-scan) — it is counted as vanished (telemetry, STDERR only) and it is
+   not a refusal. An unparseable TREE path is likewise UNKNOWN
+   (`proc:tree-path-unparseable` / `lsof:tree-path-unparseable`, leg-prefixed) —
+   the same process normaliser gates both sides of the containment test, so an unparseable
+   tree would otherwise compare "not within" against every source and read as removable.
+6. **THE FRONT-DOOR RULING — unreadable same-uid processes are classified BY CGROUP
+   (2026-12-16).** A pid that would be UNKNOWN — leg read errors, or an undeterminable uid
+   — is classified by its cgroup, NEVER by its command name:
+   - a pid whose EVERY hierarchy line in `/proc/<pid>/cgroup` resolves under
+     `user.slice/user-<uid>.slice/user@<uid>.service/init.scope` — with the SAME `<uid>` as
+     the tree owner's — is **OUT OF SCOPE**, exactly like an other-uid process. Those are
+     the user systemd manager and its PAM helper (`(sd-pam)`): both non-dumpable, so their
+     `cwd`/`exe`/`fd`/`maps` are unreadable even to their own uid, and **neither can ever
+     hold a checkout** (they never `chdir` into one, never open one).
+   - ANY other unreadable same-uid process — including a pid whose `/proc/<pid>/cgroup` is
+     itself absent/unreadable/unparseable, or that carries one hierarchy line outside the
+     init.scope path — is UNKNOWN ⇒ REFUSE, the reason naming `pid` + `comm` + `cgroup`.
+   The predicate is match-COMPONENT-WISE on the cgroup path (`user@1000.service-foo/init.scope`
+   never matches `user@1000.service`; only the `init.scope` LEAF qualifies — the
+   `user@<uid>.service` unit as a whole is NOT exempt, because its session/app scopes CAN
+   hold a checkout), both cgroup layouts are parsed (v2's single `0::<path>` line and v1's
+   `N:controllers:<path>` lines — split on `:` with `maxsplit=2`, third field = path), and
+   an empty/unparseable line is a FAILURE, not a skip. The classification applies ONLY to
+   pids that would be UNKNOWN: a pid whose legs are all readable is scanned normally and
+   can still HOLD the tree. Comm and cgroup are read for exactly those pids; the cgroup
+   file stays readable for non-dumpable pids, which is what makes the classification
+   possible where the five legs are not.
+7. **THE RECEIPT + THE PER-REMOVAL GATE.**
+   - **DRY-RUN classifies, it does not refuse.** Per candidate the MERGED verdict is
+     `held` / `not-held` / `unknown`, printed as the stable token `occupancy=<verdict>` on
+     the candidate line; the REASON (pid/fd-bearing, VOLATILE) goes to STDERR on a
+     `occupancy-detail: <path> occupancy=<verdict> reason=<detail>` line (two runs over the
+     same input print byte-identical stdout, D7 leg d/e). `--json` carries `occupancy` /
+     `occupancy_reason` / `occupancy_pids` INSIDE the payload BY DESIGN. The decision
+     ladder does NOT refuse on occupancy: the process census is PERMANENTLY partial on this
+     host, so an occupancy refusal there would pin `retire=0` forever.
+   - **`--apply` gates on it.** Between the fresh per-removal re-decision and the
+     `git worktree remove` subprocess, a tree the fresh pass still calls RETIRE is removed
+     ONLY when ITS per-removal census (the same two legs, strictly merged, fresh at that
+     moment) is COMPLETE and HOLDER-FREE. Otherwise STDERR carries
+     `REFUSE(now-occupancy-unknown) <path> reason=held:<detail>` or
+     `... reason=unknown:<detail>`, rc is 4, and the tree is NEVER removed. The `now-`
+     marks the fresh re-decision at the moment of removal; this token is DISTINCT from the
+     dry-run `occupancy=<verdict>` classification (both exist, both are documented here).
+   - **TEST SEAMS.** `--proc-root <root>` (a fixture `/proc`) and `--lsof-fixture <file>` (a
+     synthetic capture) exist ONLY as test seams. Under `--proc-root != /proc` the
+     privileged capture cannot be driven (it reads the real host), so it ABSTAINS (LOUDLY
+     on STDERR: `lsof-census telemetry: state=abstained(reason=proc-root-test-seam)`) and
+     the `/proc` fallback decides alone. A seam run is never a prod receipt.
+
+**SECOND LATENT TRIGGER — an unreadable `/proc/<pid>/status`.** Under a `hidepid=` mount
+option (or any mechanism that hides other processes), a pid's `Uid:` line cannot be read,
+so its uid is UNDETERMINABLE. Only the ruling's init.scope classification can then exempt
+it; every OTHER such pid is UNKNOWN ⇒ REFUSE, and ONE such pid poisons EVERY candidate of
+EVERY owner (the uid-unknown branch is evaluated before any per-owner scoping). If the tool
+ever starts refusing everything on a host where it previously retired trees, check
+`mount | grep hidepid` first — it is a PERMISSION-shape change on the host, not a defect in
+the leg.
+
+
+**WHAT DID NOT CHANGE.** The D7 `held=` leg stays exactly as it is: the unscoped, `cwd`-only,
+tri-state census whose PARTIAL state degrades LOUDLY to `held=unknown(census-partial)`. The
+occupancy leg is ADDITIONAL and fails closed where the tri-state leg degrades loudly — the two
+coexist, and the stricter one decides the removal.
+
+**MEASURED ON THIS HOST (2026-12-17, M6 addendum, dry-run from `/tmp`, real repo, no
+`--apply`, branch `feature/close-gate-occupancy-unknown-refuse-m6-addendum`; the
+2026-12-16 pre-addendum figures are kept below for provenance).** uid-scoping still
+collapses the blind set: ~300 pids scanned for uid 1000 (`excluded=3..4`, `vanished=0..2` —
+STDERR telemetry). The same 2 non-dumpable same-uid pids (`systemd --user`, `(sd-pam)`) sit
+in `0::/user.slice/user-1000.slice/user@1000.service/init.scope` and are OUT OF SCOPE by the
+ruling.
+
+**THE NEW LEG, MEASURED.** `sudo -n lsof -a -d cwd -Fpn` → rc=0, ~281-312 pid lines, ~0.2 s;
+`sudo -n lsof -Fpn` (global) → rc=0, ~300 pids / ~15k-24k absolute name fields, ~1 s of
+capture (`open-names` varies with the host's live processes). The executor's telemetry
+reports the merged per-pass cost as
+`lsof-census telemetry: state=complete(source=sudo;pids=302;cwd-names=302;open-names=15104;excluded=4;elapsed_ms=1468)`
+— i.e. **~1.4-2.1 s per decision pass** for the whole merged scan (the two captures, the
+parse, the exclusions), with ONE capture per pass regardless of the candidate count.
+**WHICH LEG MADE THE CENSUS COMPLETE: the `lsof` leg.** It is the leg that SEES the
+processes outside uid 1000; the `/proc` leg was and stays complete only for the owner's uid.
+
+**THE DRY-RUN AT THIS TIP (re-measured 2026-12-17, post-M9/M11).** `candidates=18
+keep=3 refuse=15 retire=0`; the occupancy distribution is **18 × `not-held`, 0 held,
+0 unknown**, and EVERY clearance names BOTH legs (the M11 attribution):
+`reason=lsof:no-all-uid-holder;proc:no-in-scope-holder`. The 15 refusals are the OTHER
+gates (the ownership census is `unavailable(no-census-source)` without `--census`, the
+voided staged pins whose release dir is absent, `dirty=1` trees, the ownership
+`census_read_incomplete` refusals). `occupancy=not-held` in a DRY-RUN is a REPORT, not a
+removal (FACT 2 — the occupancy refusal lives in the PER-REMOVAL GATE inside `--apply`).
+The M9 ROOT-PREDICATE RULING (2026-12-17) deleted the ancestor-cwd clause — a cwd
+strictly ABOVE the tree holds nothing — and M7 made interior whitespace ORDINARY in the
+process domain, so the whitespace-bearing sources (e.g. a Chromium profile) that used to
+read as an UNKNOWN leg are compared normally; only a genuinely unparseable byte
+(NUL/CR/LF) still names its leg and stays UNKNOWN. Two consecutive runs printed
+byte-identical STDOUT (re-measured 2026-12-17).
+
+**THE F1-ERA FIGURES (2026-12-16, PAST MEASUREMENT — superseded by M7/M9, kept for
+provenance).** Under the PRE-M7 strict-whitespace rule the same real-host dry run
+measured `candidates=17 keep=2 refuse=15 retire=0` with **17 × `unknown`, 0 held,
+0 not-held**: the unprivileged five-leg scan could not read a handful of same-uid
+fds/maps/cmdlines of live GUI processes (interior-whitespace paths such as a Chromium
+profile), which the F1 guard of the day correctly kept as an UNKNOWN leg rather than a
+silent clear. M7 replaced refusal-by-whitespace with the two-domain normaliser split and
+the class disappeared; M9 deleted the ancestor-cwd clause; M11 made every verdict name
+its leg(s).
+
+**THE PRE-ADDENDUM FIGURES (2026-12-16, branch ...-m3-fix, for provenance).** `267` pids
+scanned (`excluded=3`, `vanished=0`); the occupancy verdict distribution was
+**17 × `not-held` (`no-in-scope-holder`), 0 held, 0 unknown**; the ancestor-cwd clause did
+not fire. (The maps leg's ABSOLUTE-only rule was measured too: the live daemons carry
+`anon_inode:[io_uring]` pseudo-names in their maps pathname fields — kernel pseudo-names,
+never filesystem holds; only an ABSOLUTE pathname that fails to normalise raises
+`unparseable-path`.)
+
 ### S5 CLEAN
 `git -C <path> status --porcelain` prints nothing. Gitignored build outputs (`dist/`,
 `build/`, `frontend/node_modules/`, `frontend/dist/`, `.env`) do NOT count and are removed
