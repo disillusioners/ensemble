@@ -1347,6 +1347,55 @@ def test_a_failed_canonical_import_is_a_named_refusal_not_a_traceback(
     assert "occupancy-vocabulary-import-failed" in detail["reason"], detail
 
 
+def test_occupancy_import_failure_token_is_space_free(fixture_repo, tmp_path):
+    """F2 — the occupancy token stays SPACE-FREE over a SPACED error message.
+
+    ``VOCAB_ERR`` keeps its human shape (``"ExcType: message"`` — WITH the
+    space; the ownership reason reads it verbatim), but the occupancy
+    construction site interpolates it into a whitespace-DELIMITED receipt
+    (stdout ``reasons=`` and the --apply ``REFUSE(occupancy-unknown)`` line),
+    so a spaced message used to SPLIT the token on the parser.  The site
+    must sanitise whitespace to ``_``; this pin uses a message with spaces
+    and fails if any whitespace survives into the token.
+    """
+    fr = fixture_repo
+    lane = os.path.join(str(tmp_path), "import-lane-spaced")
+    os.makedirs(lane)
+    script_copy = os.path.join(lane, "retire_stage_trees.sh")
+    with open(SCRIPT, "r", encoding="utf-8") as fh:
+        body = fh.read()
+    with open(script_copy, "w", encoding="utf-8") as fh:
+        fh.write(body)
+    with open(os.path.join(lane, "disk_reclaim_eligibility.py"), "w",
+              encoding="utf-8") as fh:
+        # a SPACE-BEARING message — exactly the shape the receipt parser
+        # splits on (the sibling pin above uses a space-FREE message and
+        # so would NOT catch a spaced interpolation)
+        fh.write('raise RuntimeError("vocab off line")\n')
+    args = permissive_args(fr, tmp_path)
+    _assert_not_live_shaped(args)
+    r = subprocess.run(["bash", script_copy, *args],
+                       capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, r.stderr
+    assert "Traceback" not in r.stderr, r.stderr
+    # the stdout token: occupancy-unknown(...) with NO whitespace inside
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    assert "REFUSE" in line, line
+    assert "RETIRE" not in line, line
+    m = re.search(r"occupancy-unknown\(([^)]*)\)", line)
+    assert m, line
+    token = m.group(1)
+    assert token.startswith("occupancy-vocabulary-import-failed:"), line
+    assert not any(ch.isspace() for ch in token), line
+    assert "vocab_off_line" in token, line
+    assert "vocab off line" not in token, line
+    # the STDERR detail carries the SAME sanitised construction-site reason
+    detail = occupancy_detail(r.stderr, fr["wts"]["retire"])
+    assert detail["occupancy"] == "unknown"
+    assert not any(ch.isspace() for ch in detail["reason"]), detail
+    assert "vocab_off_line" in detail["reason"], detail
+
+
 # --------------------------------------------------------------------------
 # F3 — the TEXT output contract: the stable verdict on stdout, the volatile
 # reason on stderr, the machine contract on --json
