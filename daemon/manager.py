@@ -1310,6 +1310,8 @@ class InstanceManager:
             DiskWatchdogAlert,
             DiskWatchdogBackoff,
             DiskWatchdogLaneAnchor,
+            DiskWatchdogLaneState,
+            DiskWatchdogNotice,
             DiskWatchdogSample,
             DiskWatchdogWatcher,
         )
