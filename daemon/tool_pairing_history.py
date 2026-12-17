@@ -412,7 +412,6 @@ def _enable_empty_id_healing() -> bool:
     return _config.get_tool_pairing_reid_empty_ids_enabled()
 
 
-
 def _extract_tool_call_ids(msg: BaseMessage) -> list[str]:
     """Return the ``tool_call_id``s carried by ``msg`` as a list of str.
 
@@ -473,7 +472,6 @@ def _extract_tool_call_ids(msg: BaseMessage) -> list[str]:
         if _enable_empty_id_healing():
             return list(dict.fromkeys(ids))
         return ids
-
     if isinstance(msg, ToolMessage):
         tc_id = getattr(msg, "tool_call_id", None)
         return [tc_id] if tc_id else []
