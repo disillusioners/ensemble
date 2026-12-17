@@ -576,6 +576,9 @@ class Harness:
             "ENSEMBLE_DB_AMBIENT_ALLOW": "1",
             # The RAM guard's own budget must not refusal-loop the boot.
             "ENSEMBLE_RAM_GUARD": "0",
+            # Scale scenario: lift the per-view notify cap (default 5/hour)
+            # so 10 notifies with distinct hashes all queue.
+            "ENSEMBLE_LIVE_VIEW_NOTIFY_MAX_PER_HOUR": "1000",
         }
         if self.env_values.get("SYSTEM_ENCRYPTION_KEY"):
             env["SYSTEM_ENCRYPTION_KEY"] = self.env_values["SYSTEM_ENCRYPTION_KEY"]
@@ -1492,6 +1495,129 @@ async def scenario_custom_agent(harness: Harness) -> dict[str, Any]:
 
     return out
 
+async def scenario_scale_midturn(harness: Harness) -> dict[str, Any]:
+    """Scale: N=10 notifies while the creator is mid-turn (slow tool)."""
+    out: dict[str, Any] = {}
+    api = MainApi(harness)
+    project = api.create_project(f"{harness.tag_prefix}-scale-mid")
+    harness.created["project_ids"].append(project["project_id"])
+    out["project_id"] = project["project_id"]
+    creator = api.spawn_instance(CREATOR_AGENT, project["project_id"])
+    creator_id = creator["instance_id"]
+    harness.created["instance_ids"].append(creator_id)
+    out["creator_id"] = creator_id
+
+    # Wake with a slow tool call so the creator is mid-turn at notify time.
+    sent = api.send_message(
+        creator_id,
+        "Run exactly one bash command: sleep 45 . Then summarize in "
+        "one short sentence. Do not run any other command.",
+    )
+    out["wake_send"] = {"status_code": sent["status_code"]}
+    in_flight = _wait_for_tool_call_in_flight(harness, creator_id, timeout_s=180)
+    out["tool_call_in_flight"] = {
+        "in_flight": in_flight.get("in_flight"),
+        "waited_s": in_flight.get("waited_s"),
+    }
+    if not in_flight.get("in_flight"):
+        raise HarnessError(f"scale-midturn: no tool in flight: {in_flight}")
+
+    rel = f"qa/{harness.tag_prefix}-scale-mid.html"
+    view = publish_interactive_view(
+        harness,
+        creator_instance_id=creator_id,
+        creator_agent_id=CREATOR_AGENT,
+        project_id=project["project_id"],
+        title=f"{harness.tag_prefix} scale mid",
+        questions=[{
+            "text": "What should the scale run check?",
+            "type": "text",
+            "required": True,
+            "options": None,
+            "recommended": None,
+        }],
+        rel_path=rel,
+    )
+    out["view_id"] = view["view_id"]
+    viewer = Viewer("reports", rel, harness.sidecar_base)
+    post = viewer.enter_passcode(view["passcode"])
+    if not post.get("set_cookie_present"):
+        raise HarnessError(f"passcode POST did not grant a cookie: {post}")
+    shell = viewer.shell_page()
+    token = (shell.pop("_bootstrap") or {}).get("token")
+    if not token:
+        raise HarnessError("the served page carried no bootstrap token")
+
+    N = 10
+    jobs: list[dict[str, Any]] = []
+    t0 = time.monotonic()
+    for i in range(N):
+        flow = answer_and_notify(
+            viewer,
+            view_id=view["view_id"],
+            write_token=token,
+            question_id=view["question_ids"][0],
+            answer_text=f"scale mid answer {i}",
+            note=f"scale-mid-{i}",
+        )
+        notify_body = flow["notify"]["body"] if isinstance(flow["notify"]["body"], dict) else {}
+        if flow["notify"]["status_code"] != 200:
+            raise HarnessError(f"scale-midturn notify {i} failed: {flow['notify']}")
+        if notify_body.get("creator_signal") != "queued":
+            raise HarnessError(f"scale-midturn notify {i} signal != queued: {notify_body}")
+        jobs.append({
+            "i": i,
+            "job_id": notify_body.get("job_id"),
+            "message_id": notify_body.get("message_id"),
+            "hash": notify_body.get("answer_set_hash"),
+        })
+    out["enqueue_elapsed_s"] = round(time.monotonic() - t0, 1)
+    out["n_enqueued"] = len(jobs)
+
+    # Poll each job to finalization.
+    deliveries = []
+    t1 = time.monotonic()
+    for j in jobs:
+        d = poll_delivery(
+            harness,
+            instance_id=creator_id,
+            view_id=view["view_id"],
+            job_id=j["job_id"],
+            message_id=j["message_id"],
+            notify_needle="live-view interactive",
+            timeout_s=120.0,
+        )
+        deliveries.append({"i": j["i"], "consumed": d["consumed"],
+                           "assistant_after": d["assistant_after"],
+                           "finalized": d["finalized"],
+                           "final_state": d["final_state"]})
+        if not d["finalized"]:
+            raise HarnessError(f"scale-midturn job {j['i']} not finalized: {d}")
+    out["finalize_elapsed_s"] = round(time.monotonic() - t1, 1)
+    out["deliveries"] = deliveries
+
+    # Probe job: prove the parallel queue is unblocked.
+    probe = api.send_message(creator_id, "Probe: summarize in one short sentence.")
+    out["probe"] = {"status_code": probe["status_code"]}
+    # Wait for creator to settle (no longer running) best-effort.
+    _deadline = time.monotonic() + 60
+    while time.monotonic() < _deadline:
+        info = api.instance_info(creator_id)
+        if info.get("status") not in ("running", "processing"):
+            break
+        time.sleep(1.0)
+    out["probe_final_status"] = api.instance_info(creator_id).get("status")
+
+    out["final_lane_counts"] = lane_counts(harness, view["view_id"])
+    # Job rows for evidence.
+    jr = job_rows(harness, view["view_id"])
+    out["job_row_count"] = len(jr)
+    out["admission_states"] = sorted({r.get("admission_state") for r in jr})
+    # Distinct hashes check.
+    hashes = [j["hash"] for j in jobs]
+    out["distinct_hashes"] = len(set(hashes)) == len(hashes)
+    return out
+
 async def scenario_smoke(harness: Harness) -> dict[str, Any]:
     """Boot both, publish, ONE notify, prove the transcript carries it."""
     out: dict[str, Any] = {}
@@ -2042,6 +2168,7 @@ SCENARIOS = {
     "delivery-midturn": scenario_delivery_midturn,
     "delivery-idle": scenario_delivery_idle,
     "custom-agent": scenario_custom_agent,
+    "scale-midturn": scenario_scale_midturn,
 }
 
 
