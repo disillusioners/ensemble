@@ -54,6 +54,16 @@ PACK GROUPING (measured, see the report): each group must fit under
 ~130 s (SERIALIZED on the creator's turn) — the scale defaults are the
 largest N that fits, and the delivery legs are TWO groups.
 
+CREATOR STYLE (a scenario override, ``--creator-style fast|realistic``)
+-----------------------------------------------------------------------
+The default is ``realistic`` (every leg untouched). ``fast`` shapes the
+notify note to forbid tool use and demand a ONE-SENTENCE reply, so each
+wake turn is ~5-15 s. WHY (TTQA): LLM turn latency is the bottleneck in
+the scale legs; the leg proves the JOB/QUEUE machinery (10 notifies ->
+jobs finalized, locks 0, parallel queue unblocked), not the creator's
+verbosity. The scale scenarios default to the fast style; the delivery
+legs stay realistic.
+
 PORTS (OVERRIDABLE — documented ENV OVERRIDES)
 ----------------------------------------------
 * ``--main-port`` (default 8079) and ``--sidecar-port`` (default 9850).
@@ -1515,6 +1525,36 @@ async def scenario_custom_agent(harness: Harness) -> dict[str, Any]:
 
     return out
 
+def _creator_style(harness: Harness) -> str:
+    """The creator turn style: explicit flag > scenario default.
+
+    The scale scenarios default to 'fast' (see the header); every other
+    scenario stays 'realistic'. An explicit ``--creator-style`` wins.
+    """
+    explicit = getattr(harness.args, "creator_style", None)
+    if explicit:
+        return str(explicit)
+    scenario = str(getattr(harness.args, "scenario", "") or "")
+    return "fast" if scenario.startswith("scale") else "realistic"
+
+
+def _creator_note(harness: Harness) -> str:
+    """The viewer note for a notify.
+
+    'fast' adds the brevity instruction INSIDE the fenced note (the only
+    creator-visible text the harness controls on the notify path): a
+    one-sentence reply with no tools keeps each wake turn ~5-15 s, so a
+    scale leg measures the job/queue machinery rather than the model's
+    verbosity (TTQA).
+    """
+    if _creator_style(harness) == "fast":
+        return (
+            "Reply with ONE short sentence. Do not call any tools. "
+            "Do not run any command."
+        )
+    return "notify-e2e"
+
+
 def _scale_n(harness: Harness, *, default: int) -> int:
     """The scale N: --scale-n when given, else the scenario default.
 
@@ -1540,10 +1580,18 @@ async def scenario_scale_midturn(harness: Harness) -> dict[str, Any]:
     harness.created["instance_ids"].append(creator_id)
     out["creator_id"] = creator_id
 
+    N = _scale_n(harness, default=5)
+    out["n"] = N
+    out["creator_style"] = _creator_style(harness)
+    # Size the slow tool to N: 10 notifies at ~1-2 s each need the tool
+    # in flight for the whole enqueue loop (sleep = 6*N seconds is the
+    # margin: N=10 -> 60 s).
+    sleep_s = max(45, 6 * N)
+    out["sleep_s"] = sleep_s
     # Wake with a slow tool call so the creator is mid-turn at notify time.
     sent = api.send_message(
         creator_id,
-        "Run exactly one bash command: sleep 45 . Then summarize in "
+        f"Run exactly one bash command: sleep {sleep_s} . Then summarize in "
         "one short sentence. Do not run any other command.",
     )
     out["wake_send"] = {"status_code": sent["status_code"]}
@@ -1581,8 +1629,6 @@ async def scenario_scale_midturn(harness: Harness) -> dict[str, Any]:
     if not token:
         raise HarnessError("the served page carried no bootstrap token")
 
-    N = _scale_n(harness, default=5)
-    out["n"] = N
     jobs: list[dict[str, Any]] = []
     t0 = time.monotonic()
     for i in range(N):
@@ -1592,7 +1638,7 @@ async def scenario_scale_midturn(harness: Harness) -> dict[str, Any]:
             write_token=token,
             question_id=view["question_ids"][0],
             answer_text=f"scale mid answer {i}",
-            note=f"scale-mid-{i}",
+            note=f"scale-mid-{i} {_creator_note(harness)}",
         )
         notify_body = flow["notify"]["body"] if isinstance(flow["notify"]["body"], dict) else {}
         if flow["notify"]["status_code"] != 200:
@@ -1605,6 +1651,14 @@ async def scenario_scale_midturn(harness: Harness) -> dict[str, Any]:
             "message_id": notify_body.get("message_id"),
             "hash": notify_body.get("answer_set_hash"),
         })
+        # RUNNING + in-flight at EACH notify (the mid-turn contract).
+        _st = api.instance_info(creator_id).get("status")
+        _inf = _tool_call_in_flight_now(harness, creator_id)
+        if _st != "running" or not _inf:
+            raise HarnessError(
+                f"scale-midturn notify {i}: creator is {_st!r} "
+                f"(in_flight={_inf}) at notify time"
+            )
     out["enqueue_elapsed_s"] = round(time.monotonic() - t0, 1)
     out["n_enqueued"] = len(jobs)
     harness.phase("scale_midturn_enqueued", n=len(jobs), elapsed=out["enqueue_elapsed_s"])
@@ -1713,7 +1767,7 @@ async def scenario_scale_idle(harness: Harness) -> dict[str, Any]:
             write_token=token,
             question_id=view["question_ids"][0],
             answer_text=f"scale idle answer {i}",
-            note=f"scale-idle-{i}",
+            note=f"scale-idle-{i} {_creator_note(harness)}",
         )
         notify_body = flow["notify"]["body"] if isinstance(flow["notify"]["body"], dict) else {}
         if flow["notify"]["status_code"] != 200:
@@ -1728,6 +1782,7 @@ async def scenario_scale_idle(harness: Harness) -> dict[str, Any]:
         })
     out["enqueue_elapsed_s"] = round(time.monotonic() - t0, 1)
     out["n_enqueued"] = len(jobs)
+    out["creator_style"] = _creator_style(harness)
     harness.phase("scale_idle_enqueued", n=len(jobs), elapsed=out["enqueue_elapsed_s"])
 
     deliveries = []
@@ -2546,6 +2601,20 @@ async def _delivery_leg(
     return leg
 
 
+def _tool_call_in_flight_now(harness: Harness, instance_id: str) -> bool:
+    """ONE observation: is a tool call in flight right now?"""
+    api = MainApi(harness)
+    try:
+        messages = api.messages(instance_id)
+    except HarnessError:
+        return False
+    for message in messages:
+        for call in message.get("tool_calls") or []:
+            if not call.get("output"):
+                return True
+    return False
+
+
 def _wait_for_tool_call_in_flight(
     harness: Harness, instance_id: str, *, timeout_s: float
 ) -> dict[str, Any]:
@@ -2655,6 +2724,15 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--sidecar-port", type=int, default=DEFAULT_SIDECAR_PORT,
         help=f"the sidecar's bind port (default {DEFAULT_SIDECAR_PORT})",
+    )
+    parser.add_argument(
+        "--creator-style", choices=("fast", "realistic"), default=None,
+        help="the creator's turn style (default realistic). 'fast' shapes "
+             "the task prompt and the viewer note to forbid tool use and "
+             "demand a ONE-SENTENCE reply, so each wake turn is ~5-15 s. "
+             "WHY: TTQA — LLM turn latency is the bottleneck; the scale "
+             "leg proves the job/queue machinery, not the creator's "
+             "verbosity. The delivery legs stay realistic.",
     )
     parser.add_argument(
         "--scale-n", type=int, default=None,
