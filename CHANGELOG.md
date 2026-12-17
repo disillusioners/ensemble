@@ -5,6 +5,15 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.32.83] — 2026-12-17
+
+### Embedded LLM streaming engine — the last 3 non-streaming call sites, cap cancellation, observability
+
+- **The last 3 non-streaming embedded LLM call sites now ride the shared streaming engine** (``daemon/services/embedded_llm_stream.py::stream_text``): ``snapshot_search_service::_chat_call`` (``_llm_select``; total cap 45 s = today's facade wall, per-attempt 600 s = today's SDK default, retry 3/2, SDK retries off), ``snapshot_embedding_service::_do_chat_call`` (trigger-query expansion; same knobs, temperature 0.7, failover backup plumbed), and ``pok_gate::_house_llm_call`` (write-gate judge; per-attempt ``min(timeout_s, remaining)``, strict ``total_cap_s = remaining``, ``cancel_grace_s=0``, retry-once and M1 shape classification unchanged; ``response_id`` is now the aggregated LC message id).
+- **Observability:** one content-free INFO line per helper call — ``[EmbeddedLLMStream] site=… model=… duration_s=… outcome=ok|timeout|total-cap|http-error|empty``.
+- **Cap-cancellation:** on total-cap expiry the helper CANCELS the in-flight response (thread-local ``StreamCancelScope``; ``registry.claim`` → ``sock.shutdown(SHUT_RDWR)``; ``response.close()`` fallback) instead of abandoning the worker thread; ``cancel_grace_s`` knob (default 2.0; 0.0 = no exit wait); a cancelled scope fails fast before sending a retry request.
+- **Tests:** unit pack 108 nodes (was 28; the watchdog suite is now a pack target), wire pack unchanged and PASS; new migration suites (snapshot 7, pok_gate 17); drop-the-header mutation legs RED→GREEN on all three sites; never-logs / never-cancels / skip-shutdown mutants RED→GREEN.
+
 ## [v0.32.82] — 2026-12-16
 
 - v0.32.80: test(packs): harden sonic_embedded_llm_stream_wire_unit_test (0-byte BACKUP restore guard + SCRUB reachability probe); no production change
