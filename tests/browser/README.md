@@ -138,6 +138,62 @@ Top-level: `url`, `expected`, `observed`, `csp`, `acao`, `origin`,
 `cspViolationEvidence`, `blockedHits`, `saveState`, `answerLanded`,
 `commitDisabled`, `shape`.
 
+## The notify lane — the SHIPPED sidecar door (re-pointed 2026-12-17)
+
+The fixture now wires the **shipped** notify door instead of a stand-in
+manager: `daemon.standalone_public_lifespan._build_sidecar_message_lane`
+(the real `PublicSurfaceMessageLane`) is built over the real instance
+repository and the real enqueue-only queue service, and handed to the real
+`BoardServiceShim` — the exact wiring the public-surface lifespan performs.
+
+The **outermost** collaborator is the only doubled one:
+`InstanceMessagingService.enqueue_message_job` is replaced (for the fixture
+process only) with a recording double that
+
+* records every call (instance id, source, idempotency key, message) —
+  the harness reads it through the fixture-only route
+  `GET /__fixture__/notify-lane`;
+* runs the **shipped** G1 supersession fence (`refuse_if_superseded`);
+* writes a **real** `job_queue_items` row through the shipped
+  `JobRepository` insert path, so the **real** per-view cap
+  (`evaluate_notify_cap`, built from the production
+  `ENSEMBLE_LIVE_VIEW_NOTIFY_*` config) counts from real rows.
+
+The cap object is the production one: the fixture builds
+`LiveViewNotifyCapConfig()` (the production env-prefixed section) and hands
+it to `LiveViewInteractiveService` exactly as the lifespan does.
+
+### Fixture-only control routes (NOT production)
+
+| route | what it does |
+| --- | --- |
+| `GET /__fixture__/notify-lane` | the recording double's calls + count |
+| `POST /__fixture__/notify-lane/reset` | clear the recording double |
+| `POST /__fixture__/creator-status` | set the creator instance's status (`completed` = terminal, `superseded` = a supersession record, anything else = idle + record removed) |
+| `POST /__fixture__/cap/reset` | delete the view's notify-lane `job_queue_items` rows (reset the cap ledger) |
+| `POST /__fixture__/cap/advance` | back-date the view's notify-lane rows (advance the rolling window) |
+
+### The five notify contract legs
+
+| leg | contract |
+| --- | --- |
+| `notifyCreatorQueuedLeg` | 200, `creator_signal: "queued"`, `job_id` present, `creator_instance_id` **absent**, and the double shows exactly one enqueue carrying the view id + creator id + `answer_set_hash` |
+| `notifyDedupLeg` | an identical repeat answers 200 `notified: false` / `no_changes_since_last_notify` and enqueues **nothing** |
+| `notifyCreatorTerminalLeg` | 503 `creator_instance_not_found` + `creator_instance_status: "terminal"`, no enqueue |
+| `notifyCreatorSupersededLeg` | 503 `creator_instance_not_found` + `creator_instance_status: "superseded"`, no enqueue |
+| `notifyCapLeg` | 5 distinct-hash notifies enqueue; the 6th answers 429 + `Retry-After` + `creator_signal: "capped"` and enqueues nothing |
+
+The four outcome legs drive the page's **own** endpoints with the page's own
+`BASE` + write token (the negative control's pattern) so the server
+contract is pinned deterministically; the DOM click path stays covered by
+legs 11-13.
+
+**Run the fixture fresh per harness run**: the fixture's database is
+file-backed and survives the process, so a reused workdir carries
+`last_notified_hash` (the notify button then starts disabled) and the
+passcode row's ciphertext cannot be decrypted by a new Fernet key. Always
+start with a fresh `--workdir`.
+
 ## The six controls
 
 1. **no-transport-header** (`tokenRequired`): the same POST to

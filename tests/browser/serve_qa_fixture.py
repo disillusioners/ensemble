@@ -76,11 +76,13 @@ and the database is a temp-file SQLite.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import os
 import secrets
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 # ── import the daemon tree THIS file lives in ──────────────────────
@@ -500,68 +502,185 @@ def _stage_page(target: Path, payload: bytes) -> Path:
 #: The creator instance id the fixture's view is published under.
 FIXTURE_CREATOR_INSTANCE_ID = "qa-fixture"
 
+#: The creator's AGENT id — must be registry-resolvable: the shipped
+#: door pre-validates it (fix round MAJOR-1(a)) before writing anything.
+FIXTURE_CREATOR_AGENT_ID = "worker"
 
-def build_fixture_manager():
-    """The fixture's ``app.state.manager``: the REAL shim over two doubles.
 
-    D1 LESSON (final test gate): the previous ``_FixtureManager`` stood
-    in for the whole manager and SUPPLIED ``enqueue_message_job`` while
-    the real sidecar shim lacked it — so the browser harness's notify
-    legs passed against a manager the sidecar never had, and the real
-    boot 503'd. The fixture now wires the REAL
-    ``daemon.standalone_public_lifespan.BoardServiceShim`` (the exact
-    class the public lifespan installs) and doubles only its
-    COLLABORATORS:
+FIXTURE_NOTIFY_DOUBLE = None
 
-    * ``_FixtureInstanceRepository`` — resolves the seeded creator
-      instance to ``agent_id="qa-fixture"`` (the registry does not know
-      it; the double exists so the shim's REAL lookup path runs);
-    * ``_FixtureQueueService`` — mirrors ``JobQueueService.enqueue``'s
-      keyword signature, records every call, and returns a
-      JobItem-shaped object.
 
-    The shim's dispatch code (signature acceptance, the metadata fold,
-    the missing-instance ``ValueError``, the result shape) is therefore
-    exercised by the fixture, not mocked past it. A parity unit test
-    pins that this returns a REAL ``BoardServiceShim`` whose public
-    attribute set equals ``BOARD_SERVICE_SHIM_ATTRIBUTE_SET``.
+class _FixtureNotifyLaneDouble:
+    """The OUTERMOST collaborator double: ``InstanceMessagingService.enqueue_message_job``.
+
+    Records every call (so the browser harness can assert the shipped
+    contract — view_id + creator id + answer_set_hash) and writes a
+    REAL ``job_queue_items`` row through the shipped
+    ``JobRepository`` insert path, so the REAL cap
+    (``evaluate_notify_cap``) counts from real rows. The G1
+    supersession fence is the shipped ``refuse_if_superseded`` gate.
     """
-    from types import SimpleNamespace
 
-    from daemon.standalone_public_lifespan import BoardServiceShim
+    def __init__(self, engine, instance_repository, job_repository):
+        self._engine = engine
+        self._instance_repository = instance_repository
+        self._job_repository = job_repository
+        self._calls = []
+        self._lock = threading.Lock()
 
-    class _FixtureQueueService:
-        """A faithful double of the enqueue-only ``JobQueueService``."""
+    def record(self, **kwargs):
+        with self._lock:
+            self._calls.append(dict(kwargs))
 
-        def __init__(self) -> None:
-            self.message_calls: list[dict] = []
+    def calls_snapshot(self):
+        with self._lock:
+            return [dict(c) for c in self._calls]
 
-        async def enqueue(self, **kwargs):
-            self.message_calls.append(dict(kwargs))
-            return SimpleNamespace(
-                job_id=f"job-{len(self.message_calls)}",
-                message_id=None,
-                admission_state="queued",
-            )
+    def reset(self):
+        with self._lock:
+            self._calls.clear()
 
-    class _FixtureInstanceRepository:
-        """Resolves the fixture's creator instance id (and nothing else)."""
-
-        def get(self, instance_id):
-            if instance_id != FIXTURE_CREATOR_INSTANCE_ID:
-                return None
-            return SimpleNamespace(
+    async def enqueue(self, *, instance_id, message, source="live-view-interactive",
+                      priority=5, idempotency_key=None, **kwargs):
+        # G1 fence FIRST — the shipped gate the shared prelude runs
+        # BEFORE any row write: a refused signal records no enqueue.
+        from daemon.services.supersession import refuse_if_superseded
+        refuse_if_superseded(
+            instance_id=instance_id, site="fixture-double-g1",
+            surface="fixture", engine=self._engine,
+        )
+        self.record(
+            instance_id=instance_id, message=message, source=source,
+            priority=priority, idempotency_key=idempotency_key, **kwargs,
+        )
+        # LEDGER — a real JobItem row through the shipped repository.
+        instance = await asyncio.to_thread(
+            self._instance_repository.get, instance_id
+        )
+        agent_id = (
+            getattr(instance, "agent_id", None) if instance is not None else None
+        ) or FIXTURE_CREATOR_AGENT_ID
+        agent_dir = (
+            getattr(instance, "agent_dir", None) if instance is not None else None
+        ) or str(_TREE_ROOT / "agents" / FIXTURE_CREATOR_AGENT_ID)
+        project_id = (
+            getattr(instance, "project_id", None) if instance is not None else None
+        )
+        if idempotency_key:
+            job, _created = await asyncio.to_thread(
+                self._job_repository.create_or_get_by_idempotency_key,
+                agent_id=agent_id,
+                agent_dir=agent_dir,
+                message=message,
+                source=source,
+                project_id=project_id,
+                priority=priority,
+                job_metadata=None,
+                queue_id=None,
+                idempotency_key=idempotency_key,
+                job_type="message",
                 instance_id=instance_id,
-                agent_id=FIXTURE_CREATOR_INSTANCE_ID,
-                project_id=None,
-                agent_tag=None,
             )
+        else:
+            job = await asyncio.to_thread(
+                self._job_repository.create,
+                agent_id=agent_id,
+                agent_dir=agent_dir,
+                message=message,
+                source=source,
+                project_id=project_id,
+                priority=priority,
+                job_metadata=None,
+                queue_id=None,
+                idempotency_key=None,
+                job_type="message",
+                instance_id=instance_id,
+            )
+        from types import SimpleNamespace
+        return SimpleNamespace(
+            job_id=str(getattr(job, "job_id", "") or ""),
+            message_id=None,
+            admission_state="queued",
+            status="queued",
+        )
 
-    return BoardServiceShim(
-        board_service=None,
-        job_queue_service=_FixtureQueueService(),
-        instance_repository=_FixtureInstanceRepository(),
+
+def _install_enqueue_double(double):
+    import asyncio as _asyncio
+
+    from daemon.services.instance_messaging import InstanceMessagingService
+
+    async def _double_enqueue(self, *, instance_id, message, source="api",
+                              priority=1, idempotency_key=None, **kwargs):
+        return await double.enqueue(
+            instance_id=instance_id, message=message, source=source,
+            priority=priority, idempotency_key=idempotency_key, **kwargs,
+        )
+
+    InstanceMessagingService.enqueue_message_job = _double_enqueue
+
+
+def build_fixture_manager(engine=None):
+    """The fixture's ``app.state.manager``: the REAL shim.
+
+    When ``engine`` is provided, the door (``PublicSurfaceMessageLane``)
+    is wired EXACTLY as the production lifespan wires it, over the
+    shipped helpers (``_build_sidecar_message_lane`` etc.). The
+    OUTERMOST collaborator (``InstanceMessagingService.enqueue_message_job``)
+    is doubled to ``_FixtureNotifyLaneDouble`` so the browser harness
+    can assert the shipped contract through the real door.
+
+    When ``engine`` is None (the parity unit test path), the shim is
+    built without the door (fail-closed interim) — its public attribute
+    set is unchanged.
+    """
+    import asyncio as _asyncio
+
+    from daemon.standalone_public_lifespan import (
+        BoardServiceShim,
+        _build_sidecar_message_lane,
     )
+
+    if engine is None:
+        from daemon.standalone_public_lifespan import BoardServiceShim
+        return BoardServiceShim(
+            board_service=None,
+            job_queue_service=None,
+            instance_repository=None,
+        )
+
+    async def _wire():
+        from daemon.repositories import create_instance_repository
+        from daemon.standalone_public_lifespan import (
+            _build_enqueue_only_queue_service,
+        )
+
+        instance_repository = create_instance_repository(
+            engine=engine, create_tables=False
+        )
+        job_queue_service = _build_enqueue_only_queue_service(engine, None)
+        message_lane = _build_sidecar_message_lane(
+            engine=engine,
+            instance_repository=instance_repository,
+            job_queue_service=job_queue_service,
+            config=None,
+        )
+        from daemon.services.board_service import BoardService
+        board_service = BoardService(engine=engine)
+        return BoardServiceShim(
+            board_service,
+            instance_repository=instance_repository,
+            message_lane=message_lane,
+        )
+
+    loop = _asyncio.new_event_loop()
+    try:
+        _asyncio.set_event_loop(loop)
+        return loop.run_until_complete(_wire())
+    finally:
+        _asyncio.set_event_loop(None)
+        loop.close()
+
 
 
 def build_fixture(
@@ -581,6 +700,17 @@ def build_fixture(
     from starlette.middleware.base import BaseHTTPMiddleware
 
     from daemon.config import LiveViewsConfig, LiveViewsRootConfig
+    from daemon.config import LiveViewNotifyCapConfig
+    from daemon.repositories.instance.models import Instance  # noqa: F401
+    from daemon.repositories.supersession.models import (  # noqa: F401
+        InstanceSupersession,
+    )
+    from daemon.repositories.job_queue.models import JobItem  # noqa: F401
+    from daemon.repositories.task.models import Task  # noqa: F401
+    from daemon.repositories.message_queue.models import (  # noqa: F401
+        MessageQueue,
+    )
+    from daemon.repositories.project.models import Project  # noqa: F401
     from daemon.repositories.live_view_interactive.models import (  # noqa: F401
         LiveViewInteractiveAnswer,
         LiveViewInteractiveCommit,
@@ -620,12 +750,35 @@ def build_fixture(
     # new Session (⇒ a new connection) per call.
     SQLModel.metadata.create_all(engine)
 
+    # Seed the creator instance row so the shipped door's REAL instance
+    # repository resolves it (agent_id / project_id / agent_dir) exactly
+    # as production does. The agent_id is a REGISTRY-RESOLVABLE agent
+    # ("worker"): the shipped door pre-validates it (fix round
+    # MAJOR-1(a)) and would refuse an unknown id before writing.
+    from sqlmodel import Session as _Session
+
+    with _Session(engine) as _s:
+        existing = _s.get(Instance, FIXTURE_CREATOR_INSTANCE_ID)
+        if existing is None:
+            _s.add(
+                Instance(
+                    instance_id=FIXTURE_CREATOR_INSTANCE_ID,
+                    agent_id=FIXTURE_CREATOR_AGENT_ID,
+                    agent_dir=str(_TREE_ROOT / "agents" / FIXTURE_CREATOR_AGENT_ID),
+                    project_id=None,
+                    status="idle",
+                )
+            )
+            _s.commit()
+
     # ── services ──────────────────────────────────────────────────
     # A FRESH Fernet key: the fixture never touches the live
     # SYSTEM_ENCRYPTION_KEY (the run scrubs it from the environment).
     cipher = ViewPasscodeCipher(Fernet.generate_key())
     passcode_service = ViewPasscodeService(engine=engine, cipher=cipher)
-    interactive_service = LiveViewInteractiveService(engine=engine)
+    interactive_service = LiveViewInteractiveService(
+        engine=engine, notify_cap=LiveViewNotifyCapConfig()
+    )
     live_views_config = LiveViewsConfig(
         enabled=True,
         roots={
@@ -671,17 +824,158 @@ def build_fixture(
     app.state.live_view_interactive_service = interactive_service
     app.state.omit_connect_self = bool(omit_connect_self)
 
-    # The MESSAGE LANE (contract C): /notify enqueues via
-    # ``app.state.manager.enqueue_message_job``. The fixture wires the
-    # REAL ``BoardServiceShim`` — the exact class the sidecar boots —
-    # over two faithful doubles (a creator-instance read repository and
-    # an enqueue-only queue service mirroring ``JobQueueService.enqueue``).
-    # D1 LESSON: the old stand-in supplied ``enqueue_message_job`` while
-    # the REAL shim lacked it, so every fixture-driven notify leg passed
-    # over the 503 the real boot reproduced. Only the shim's
-    # COLLABORATORS may be doubled here — never the shim itself.
-    fixture_manager = build_fixture_manager()
+    # The MESSAGE LANE (contract C): /notify enqueues via the shipped
+    # door. The fixture wires the REAL BoardServiceShim (the exact class
+    # the sidecar boots) over the shipped collaborators, with the
+    # OUTERMOST collaborator (InstanceMessagingService.enqueue_message_job)
+    # doubled to _FixtureNotifyLaneDouble so the browser harness can assert
+    # the shipped contract through the real door.
+    global FIXTURE_NOTIFY_DOUBLE
+    from daemon.repositories import create_job_repository
+
+    job_repository = create_job_repository(engine=engine, create_tables=False)
+    instance_repository_for_double = None
+    from daemon.repositories import create_instance_repository as _cir
+    instance_repository_for_double = _cir(engine=engine, create_tables=False)
+    FIXTURE_NOTIFY_DOUBLE = _FixtureNotifyLaneDouble(
+        engine=engine,
+        instance_repository=instance_repository_for_double,
+        job_repository=job_repository,
+    )
+    _install_enqueue_double(FIXTURE_NOTIFY_DOUBLE)
+
+    fixture_manager = build_fixture_manager(engine=engine)
     app.state.manager = fixture_manager
+    app.state.notify_lane_double = FIXTURE_NOTIFY_DOUBLE
+
+    # ── fixture-only control routes (NOT part of production) ──────
+    # These let the browser harness drive the shipped door's contract
+    # legs (terminal / superseded / capped / dedup) through the real
+    # door without a second process.
+    from fastapi.responses import JSONResponse as _JSON
+    from fastapi import Body
+
+    _double = FIXTURE_NOTIFY_DOUBLE
+    _engine = engine
+    _instance_repository = instance_repository_for_double
+
+    @app.get("/__fixture__/notify-lane")
+    async def _fx_notify_lane():
+        return _JSON({"calls": _double.calls_snapshot(), "count": len(_double.calls_snapshot())})
+
+    @app.post("/__fixture__/notify-lane/reset")
+    async def _fx_notify_lane_reset():
+        _double.reset()
+        return _JSON({"ok": True})
+
+    @app.post("/__fixture__/creator-status")
+    async def _fx_creator_status(body: dict = Body(default={})):
+        status = body.get("status") if isinstance(body, dict) else None
+        from sqlmodel import Session as _S
+
+        with _S(_engine) as _s:
+            row = _s.get(Instance, FIXTURE_CREATOR_INSTANCE_ID)
+            if row is not None:
+                row.status = status
+                _s.add(row)
+                _s.commit()
+        # supersession fence record (production write path) for the
+        # "superseded" outcome; cleared for any other status.
+        from daemon.repositories.supersession.repository import (
+            InstanceSupersessionRepository,
+        )
+        from sqlmodel import Session as _S2
+
+        repo = InstanceSupersessionRepository(_engine)
+        if status == "superseded":
+            try:
+                with _S2(_engine) as _s:
+                    repo.write_ahead(
+                        _s,
+                        predecessor_instance_id=FIXTURE_CREATOR_INSTANCE_ID,
+                        successor_instance_id="qa-fixture-successor",
+                        binding_source_id="fixture",
+                        binding_external_user_id="fixture",
+                    )
+                    _s.commit()
+            except Exception:
+                pass
+        else:
+            try:
+                with _S2(_engine) as _s:
+                    # remove any existing supersession record
+                    from sqlmodel import select as _select
+                    from daemon.repositories.supersession.models import (
+                        InstanceSupersession,
+                    )
+
+                    recs = _s.exec(
+                        _select(InstanceSupersession).where(
+                            InstanceSupersession.predecessor_instance_id
+                            == FIXTURE_CREATOR_INSTANCE_ID
+                        )
+                    ).all()
+                    for r in recs:
+                        _s.delete(r)
+                    _s.commit()
+            except Exception:
+                pass
+        return _JSON({"ok": True, "status": status})
+
+    @app.post("/__fixture__/cap/reset")
+    async def _fx_cap_reset(body: dict = Body(default={})):
+        view_id = body.get("view_id") if isinstance(body, dict) else None
+        from daemon.services.live_view_notify_cap import notify_idempotency_prefix
+        from sqlalchemy import text as _text
+
+        prefix = notify_idempotency_prefix(view_id) if view_id else None
+        with _engine.connect() as _c:
+            if prefix:
+                _c.execute(
+                    _text(
+                        "DELETE FROM job_queue_items WHERE idempotency_key LIKE :p"
+                    ),
+                    {"p": prefix + "%"},
+                )
+            _c.commit()
+        return _JSON({"ok": True})
+
+    @app.post("/__fixture__/cap/advance")
+    async def _fx_cap_advance(body: dict = Body(default={})):
+        view_id = body.get("view_id") if isinstance(body, dict) else None
+        seconds = int((body.get("seconds") if isinstance(body, dict) else None) or 3601)
+        from daemon.services.live_view_notify_cap import notify_idempotency_prefix
+        from sqlalchemy import text as _text
+        from datetime import datetime, timedelta, timezone
+
+        prefix = notify_idempotency_prefix(view_id) if view_id else None
+        if not prefix:
+            return _JSON({"ok": False, "reason": "no view_id"})
+        with _engine.connect() as _c:
+            rows = _c.execute(
+                _text(
+                    "SELECT job_id, created_at FROM job_queue_items "
+                    "WHERE idempotency_key LIKE :p"
+                ),
+                {"p": prefix + "%"},
+            ).fetchall()
+            for jid, created_at in rows:
+                try:
+                    dt = datetime.fromisoformat(created_at)
+                except ValueError:
+                    dt = datetime.now(timezone.utc)
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                new_dt = dt - timedelta(seconds=seconds)
+                _c.execute(
+                    _text(
+                        "UPDATE job_queue_items SET created_at = :c "
+                        "WHERE job_id = :j"
+                    ),
+                    {"c": new_dt.isoformat(), "j": jid},
+                )
+            _c.commit()
+        return _JSON({"ok": True, "rows": len(rows)})
 
     # OPT-IN CSP override: only active when --omit-connect-self (or the
     # QA_OMIT_CONNECT_SELF=1 env / ?omit_connect_self=1 query param).
@@ -720,7 +1014,17 @@ def build_fixture(
 
     # ORDER IS LOAD-BEARING: interactive FIRST (its prefix would be
     # swallowed by the live-views catch-all otherwise).
-    app.include_router(build_interactive_router())
+    # The job-bucket limiter is INJECTED with a large capacity: the
+    # harness drives 10+ notify/commit POSTs from one client, and the
+    # default bucket (capacity 10, refill 10/min) would 429 the tail
+    # with the bucket's own rate_limited row and mask the notify legs.
+    app.include_router(
+        build_interactive_router(
+            job_rate_limiter=VerifyRateLimiter(
+                capacity=10000, refill_per_minute=10000
+            )
+        )
+    )
     app.include_router(build_live_views_router())
 
     # ── seed one published view ───────────────────────────────────
