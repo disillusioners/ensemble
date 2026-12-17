@@ -448,6 +448,58 @@ class TestSyntheticIdDeterminism:
         assert len(_answers(run1, collided)) == 1
         assert len(_answers(run1, bumped)) == 1
 
+        # (c) The exclusion is load-bearing for ids the PRE-STEP ITSELF
+        # derived (A-M6 / M3B): pass 1 minted S from the falsy entry (the
+        # production D3 write recorded it) and the answer is now a REAL
+        # ToolMessage — NOT a partner-synth stub — while the re-id'd ENTRY
+        # did not persist. The re-heal must REUSE the salt-0 id it derived
+        # itself: a SECOND synthetic for the same entry is the stated RED.
+        first = [
+            HumanMessage(content="hi", id="h-own2"),
+            AIMessage(content="", id="m-own2", tool_calls=[_tc("")]),
+        ]
+        report1 = validate_and_heal_messages(first)
+        derived_own = first[1].tool_calls[0]["id"]
+        assert derived_own == _synthetic_tc_id("m-own2", 0)
+        assert first[1].additional_kwargs[TOOL_PAIRING_REID_MARKER] == [
+            derived_own
+        ]
+
+        # Dispatch 2: the persisted shape — the marker rode the message
+        # (what persistence preserves), the ENTRY is falsy again (the
+        # re-id did not persist), and the answer is a real TM far from
+        # the issuer (so only the own-derived-id exclusion can rescue the
+        # salt-0 candidate; the partner-synth carrier leg cannot).
+        ai_own2 = AIMessage(
+            content="",
+            id="m-own2",
+            tool_calls=[_tc("")],
+            additional_kwargs={
+                TOOL_PAIRING_REID_MARKER: list(
+                    first[1].additional_kwargs[TOOL_PAIRING_REID_MARKER]
+                )
+            },
+        )
+        real_own2 = _tm(derived_own, content="real result", msg_id="tm-own2")
+        msgs_own2 = [
+            HumanMessage(content="hi", id="h-own2"),
+            ai_own2,
+            AIMessage(content="mid", id="m-own2-mid"),
+            real_own2,
+        ]
+        report2 = validate_and_heal_messages(msgs_own2)
+        assert ai_own2.tool_calls[0]["id"] == derived_own, (
+            "M3B: a second synthetic was minted for an id the pre-step "
+            f"itself derived: {ai_own2.tool_calls[0]['id']!r} != {derived_own!r}"
+        )
+        assert report2.synthesized == [], (
+            "M3B: the first answer was orphaned — a second synthetic "
+            "(stub) was minted for the same entry"
+        )
+        assert report2.moved_ids == [derived_own]
+        assert len(_answers(msgs_own2, derived_own)) == 1
+        assert msgs_own2[2] is real_own2  # moved adjacent
+
 
 # ---------------------------------------------------------------------------
 # M6 — gated H2 union dedupe
