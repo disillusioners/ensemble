@@ -167,6 +167,76 @@ The leg is now OWNER-UID-SCOPED and FAILS CLOSED:
   * the scanner's OWN process tree (self, direct children, ancestors) is
     excluded, so the scan cannot hold itself.
 
+THE PRIVILEGED LSOF COMPLETENESS LEVER (M6 ADDENDUM, 2026-12-17)
+----------------------------------------------------------------
+The uid-scoped /proc leg made the census COMPLETE for the tree OWNER's uid
+(other-uid processes are out of scope by construction, and the cgroup ruling
+classifies the unreadable non-dumpable pids inside that scope).  It is still
+UID-SCOPED, and uid-scoping is a SCOPE ruling, not a completeness proof for
+the whole process table: a ROOT-owned or otherwise foreign-uid process is
+excluded from the census BY CONSTRUCTION, not because it was SEEN.
+
+The privileged lsof leg closes that last hole.  It is ALL-UID (it runs under
+``sudo -n lsof``, which this host grants passwordless) and it covers TWO
+dimensions:
+
+  * ``cwd``  — ``sudo -n lsof -a -d cwd -Fpn`` (measured: rc=0, ~281 pid
+    lines, ~0.2 s — the cwd dimension complete for EVERY uid);
+  * open files — ONE GLOBAL ``sudo -n lsof -Fpn``, parsed in Python
+    (measured: rc=0, ~538 pids / ~23.5k name fields in ~0.9 s — the
+    open-files dimension complete for EVERY uid).
+
+``+D <dir>`` IS FORBIDDEN — NEVER USE IT: it re-walks the whole directory
+tree per process and TIMED OUT at 90 s on this host.  The global capture is
+parsed in Python instead and filtered against the tree with the same
+``path_is_within`` containment helper the /proc leg uses.
+
+THE LSOF EXIT-CODE GOTCHA (the capture is captured with stdout and stderr
+SEPARATELY, and the classification reads BOTH):
+
+  * rc 0 with EMPTY stderr  -> COMPLETE;
+  * rc 1 with EMPTY stderr  -> COMPLETE (lsof's "no open files" exit —
+    complete AND holder-free);
+  * rc 1 WITH stderr content (``lsof: WARNING: can't stat(...)``) -> ERROR:
+    the capture is a PARTIAL result, and a partial result is never a
+    clearance;
+  * rc >= 2, a timeout (124 / ``TimeoutExpired``), or a refused probe
+    -> ERROR.
+
+"exits 0 => complete" is WRONG as a standalone signal — which is exactly why
+stdout and stderr are captured separately and disambiguated here.
+
+THE MERGE IS STRICT (``merge_occupancy_legs``): the lsof leg is PRIMARY and
+the uid-scoped /proc leg is the FALLBACK, and BOTH DECIDE (when the lsof leg
+participates):
+
+  * HELD if EITHER leg finds a holder (the holder pids are unioned);
+  * UNKNOWN if EITHER leg is unknown (an lsof capture error never reads as
+    "no holder", and an lsof success never masks a /proc leg error — and
+    vice versa);
+  * NOT_HELD (the only verdict the per-removal gate may act on) ONLY when
+    BOTH legs are COMPLETE and holder-free.
+
+A leg that cannot run at all (sudo refused, spawn failure, timeout) is an
+ERROR => UNKNOWN => the census refuses: THE UNKNOWN RULE of this module ("a
+leg that cannot be evaluated NEVER returns a bare False") governs the lsof
+leg exactly as it governs every other leg.  The /proc scan ALWAYS runs — it
+is the fallback evidence and the OWNER-UID authority — so a host without the
+privileged lever still gets every HELD refusal named; it simply cannot reach
+a NOT_HELD census (retire=0, loudly), which is the fail-closed direction and
+the reason the lever exists.
+
+DIMENSION AUTHORITY, STATED PRECISELY: when the lsof leg is COMPLETE, the
+ALL-UID dimension — including the root-owned and non-dumpable processes the
+unprivileged /proc leg cannot read — is covered by LSOF (cwd + open files);
+the /proc leg stays UID-SCOPED and stays authoritative for the OWNER-UID
+dimension (cwd + exe + fd + maps + cmdline — legs lsof does not read).  The
+commission's "other-uid processes are out of scope by construction" sentence
+is TRUE OF THE /PROC LEG and is QUALIFIED, not deleted: it is the /proc leg's
+SCOPE rule.  The lsof leg is all-uid and is what makes the census COMPLETE
+for every uid.  This is "only strengthen": the lsof leg is a superset of the
+coverage, never a replacement for a leg's own ruling.
+
 SHIP NOTE (2026-12-05 — CORRECTED 2026-12-05)
 -----------------------------------------------
 The promote payload ships scripts through the fail-CLOSED executor family
@@ -222,6 +292,8 @@ __all__ = [
     "OCCUPANCY_NOT_HELD",
     "OCCUPANCY_UNKNOWN",
     "OCCUPANCY_ANCESTOR_CWD_HOLDS",
+    "LSOF_COMPLETE",
+    "LSOF_ERROR",
     "RECLAIMABLE",
     "REFUSED",
     "REFUSED_UNKNOWN",
@@ -242,6 +314,7 @@ __all__ = [
     "OccupancyPidRow",
     "OccupancyScan",
     "OccupancyDecision",
+    "LsofScan",
     "CandidateSize",
     "CeilingBudget",
     "SelectionPlan",
@@ -263,6 +336,10 @@ __all__ = [
     "evaluate_unpushed_commits",
     "evaluate_d4_reachability",
     "evaluate_occupancy",
+    "parse_lsof_fpn",
+    "evaluate_lsof_occupancy",
+    "merge_occupancy_legs",
+    "own_process_tree_pids",
     "compute_ceiling_budget",
     "select_by_bytes",
     "decide_reclaim_eligibility",
@@ -450,6 +527,16 @@ OCCUPANCY_UNKNOWN = "unknown"
 #: (self, direct children, ancestors) and why the clause lives here, visible,
 #: instead of inside a comprehension nobody can find.
 OCCUPANCY_ANCESTOR_CWD_HOLDS = True
+
+# ── THE LSOF LEG'S CAPTURE STATE (the privileged completeness lever) ────────
+#: The privileged ``sudo -n lsof`` capture is TRUSTWORTHY: rc 0 with empty
+#: stderr, or rc 1 with EMPTY stderr (lsof's "no open files" exit — complete
+#: AND holder-free).  Only a COMPLETE capture may contribute a NOT_HELD.
+LSOF_COMPLETE = "complete"
+#: Anything else: a refused/failed/timed-out spawn, rc >= 2, or rc 1 WITH
+#: stderr content (``lsof: WARNING: can't stat(...)`` — a PARTIAL result).
+#: An ERROR capture is UNTRUSTWORTHY and the leg's verdict is UNKNOWN.
+LSOF_ERROR = "error"
 
 RECLAIMABLE = "RECLAIMABLE"
 REFUSED = "REFUSED"
@@ -840,6 +927,40 @@ class OccupancyScan:
 
 
 @dataclass(frozen=True)
+class LsofScan:
+    """The PRIVILEGED lsof capture — the completeness lever's EVIDENCE.
+
+    The evidence is an INPUT (the caller runs the two ``sudo -n lsof``
+    captures — this module never spawns a process — and hands the parsed
+    result here), exactly like ``D4Evidence``: the core stays pure and the
+    decision is testable without a host.
+
+    TWO dimensions, ONE cached capture per decision pass:
+
+    * ``cwd_paths``  — pid -> the RESOLVED cwd target, from
+      ``sudo -n lsof -a -d cwd -Fpn`` (the cwd dimension, ALL uids);
+    * ``open_paths`` — pid -> the RESOLVED ABSOLUTE open-file paths, from
+      ONE GLOBAL ``sudo -n lsof -Fpn`` (the open-files dimension, ALL uids;
+      ``+D <dir>`` is FORBIDDEN — it timed out at 90 s on this host).
+
+    ``state`` is :data:`LSOF_COMPLETE` (the capture is trustworthy) or
+    :data:`LSOF_ERROR` (anything else — the capture is untrustworthy and the
+    leg's verdict is UNKNOWN).  ``error`` names WHY an ERROR capture is
+    untrusted (``lsof-refused:rc=N`` / ``lsof-rc=N`` / ``lsof-timeout`` /
+    ``lsof-warning:<tail>``), space-free so it can travel inside a receipt
+    token.  ``source`` records HOW the capture was produced (``sudo`` or a
+    test ``fixture``) — telemetry only.
+    """
+
+    state: str = LSOF_ERROR
+    cwd_paths: Mapping[int, str] = field(default_factory=dict)
+    open_paths: Mapping[int, tuple[str, ...]] = field(default_factory=dict)
+    pids_seen: int = 0
+    error: str | None = None
+    source: str = "sudo"
+
+
+@dataclass(frozen=True)
 class OccupancyDecision:
     """The occupancy verdict for ONE candidate tree.
 
@@ -854,9 +975,13 @@ class OccupancyDecision:
     ``held_pids`` names the HOLDERS (empty when the verdict is not a hold).
     ``unknown_reasons`` names every leg that could not be evaluated.
 
-    NOTE ON OTHER-UID PROCESSES: they are OUT OF SCOPE BY CONSTRUCTION — a
-    process running as another uid cannot hold a nea-owned checkout, so it
-    never enters the verdict (and never becomes a refusal either).
+    NOTE ON OTHER-UID PROCESSES (QUALIFIED — M6 addendum, 2026-12-17): they
+    are OUT OF SCOPE BY CONSTRUCTION OF THIS /PROC LEG — a process running
+    as another uid cannot hold a nea-owned checkout, so it never enters this
+    leg's verdict.  That is a SCOPE rule of the uid-scoped leg, not a
+    completeness proof for the whole process table: the PRIVILEGED LSOF LEG
+    is ALL-UID and is what makes the census complete for every uid (see
+    :class:`LsofScan` / :func:`merge_occupancy_legs`).
     """
 
     verdict: str
@@ -2039,6 +2164,343 @@ def evaluate_occupancy(
         in_scope_pids=tuple(sorted(in_scope)),
         vanished=vanished,
     )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# STEP 4d — THE PRIVILEGED LSOF LEG (the completeness lever, ALL uids)
+# ─────────────────────────────────────────────────────────────────────────────
+
+#: Field-output lines of ``lsof -Fpn``: ``p<pid>`` starts a process section,
+#: ``n<name>`` names one open file of the CURRENT process section.  Any other
+#: field line (``f<fd>``, ``t<type>``) never appears under an explicit
+#: ``-Fpn`` request and is ignored if it does.
+_LSOF_PID_LINE_MAX_CHARS = 24
+
+#: lsof's OWN annotations appended to an ``n<name>`` field.  They are lsof
+#: METADATA, never part of a pathname:
+#:   * `` type=<KIND>``            — a socket/pipe kind (``type=STREAM``);
+#:   * `` (readlink: <errno>)``    — lsof could not resolve the link (the
+#:     entry VANISHED mid-capture: the same RACE class as ENOENT on the
+#:     /proc leg, which is counted and never a refusal).
+#: A name that still fails ``normalise_path`` AFTER the annotation is
+#: stripped stays an UNKNOWN leg (F1 intact) — the strip removes metadata,
+#: never a whitespace-bearing PATH.
+_LSOF_PAREN_ANNOTATIONS = ("readlink:", "stat:", "lstat:", "opendir:")
+
+
+def _strip_lsof_annotation(raw: str) -> str:
+    """Strip lsof's own trailing annotations from one ``n<name>`` value."""
+    head, sep, tail = raw.rpartition(" type=")
+    if sep and head.startswith("/") and tail and tail.isalnum():
+        raw = head
+    if raw.endswith(")"):
+        head, sep, tail = raw.rpartition(" (")
+        if sep and head.startswith("/") and \
+                any(tail.startswith(marker) for marker in _LSOF_PAREN_ANNOTATIONS):
+            raw = head
+    return raw
+
+
+def _lsof_error_token(raw: str | None) -> str:
+    """A SPACE-FREE, length-capped token for an lsof capture error.
+
+    The error travels inside receipt tokens (``reason=unknown:...`` on the
+    per-removal gate line), so it is sanitised exactly like the ruling's
+    reason tokens (whitespace -> ``_``, hard-capped).
+    """
+    return _ruling_token(raw)
+
+
+def parse_lsof_fpn(
+    stdout_text: str | None,
+    stderr_text: str | None,
+    returncode: int | None,
+    *,
+    timeout: bool = False,
+) -> tuple[str, str | None, dict[int, list[str]]]:
+    """Classify and parse ONE ``sudo -n lsof -Fpn`` capture.
+
+    THE EXIT-CODE GOTCHA (stdout and stderr are captured SEPARATELY by the
+    caller and BOTH are read here):
+
+    * ``timeout=True`` (or no returncode)      -> ERROR ``lsof-timeout``;
+    * ``rc >= 2``                              -> ERROR ``lsof-rc=<rc>``;
+    * ``rc == 1`` with EMPTY stderr            -> COMPLETE (lsof's
+      "no open files" exit — complete AND holder-free);
+    * ``rc == 1`` WITH stderr content          -> ERROR
+      ``lsof-warning:<tail>`` — a PARTIAL result is never a clearance;
+    * ``rc == 0`` with EMPTY stderr            -> COMPLETE;
+    * ``rc == 0`` WITH stderr content          -> ERROR ``lsof-warning:<tail>``
+      (a capture that warns about what it could not stat is not a complete
+      capture, whatever its exit code — "exits 0 => complete" is wrong as a
+      standalone signal, which is why stderr is read at all).
+
+    Returns ``(state, error, names_by_pid)``.  ``names_by_pid`` maps each
+    ``p<pid>`` section to the ABSOLUTE names of its ``n<name>`` lines, in
+    order: the trailing ``" (deleted)"`` suffix is stripped FIRST (a deleted
+    file is still a hold source — the kernel keeps the inode alive), a
+    NON-absolute pseudo-name (sockets, pipes, ``/proc/<pid>/exe``-style
+    kernel-thread entries) is ignored, and every absolute name is resolved
+    with ``os.path.realpath`` (an ``OSError`` while resolving — some
+    ``/proc``-namespace names deny even readlink — keeps the RAW text rather
+    than dropping the name: an unresolvable name is never silently cleared).
+    """
+    if timeout or returncode is None:
+        return LSOF_ERROR, "lsof-timeout", {}
+    rc = int(returncode)
+    raw_tail = (stderr_text or "").strip()
+    # NOTE: the sanitiser maps EMPTY to the placeholder "none", so the
+    # emptiness test must run on the RAW tail — an EMPTY stderr is the
+    # rc=1-complete signal, never a warning.
+    err_tail = _lsof_error_token(raw_tail) if raw_tail else None
+    if rc >= 2:
+        suffix = f":stderr={err_tail}" if err_tail else ""
+        return LSOF_ERROR, f"lsof-rc={rc}{suffix}", {}
+    if err_tail:
+        # rc 0 or rc 1 WITH stderr content: the capture is a PARTIAL result.
+        return LSOF_ERROR, f"lsof-warning:{err_tail}", {}
+    if rc == 1:
+        # EMPTY stderr + rc 1: lsof's "no open files" exit — complete and
+        # holder-free.  (The empty-output case below parses the same way.)
+        return LSOF_COMPLETE, None, {}
+
+    names_by_pid: dict[int, list[str]] = {}
+    current: int | None = None
+    for line in (stdout_text or "").splitlines():
+        if line.startswith("p") and len(line) <= _LSOF_PID_LINE_MAX_CHARS:
+            try:
+                current = int(line[1:])
+            except ValueError:
+                current = None
+                continue
+            names_by_pid.setdefault(current, [])
+        elif line.startswith("n") and current is not None:
+            raw = line[1:]
+            if raw.endswith(" (deleted)"):
+                raw = raw[: -len(" (deleted)")].rstrip()
+            # lsof appends its OWN annotations to some names (the ` type=KIND`
+            # socket tail, the ` (readlink: <errno>)` unresolved-link tail):
+            # they are lsof metadata, not pathname bytes.  Stripping them
+            # keeps the real socket path (a socket open INSIDE a tree is then
+            # a HOLDER, which is stronger than ignoring it), keeps a vanished
+            # fd in the RACE class (like ENOENT on the /proc leg), and keeps a
+            # mere annotation from poisoning every candidate into UNKNOWN.
+            # F1 stays intact: a name that STILL fails normalise_path after
+            # the strip is an UNKNOWN leg, never a silent skip.
+            raw = _strip_lsof_annotation(raw)
+            if not raw.startswith("/"):
+                continue  # a pseudo-name is not a filesystem hold source
+            try:
+                resolved = os.path.realpath(raw)
+            except OSError:
+                resolved = raw
+            names_by_pid[current].append(resolved)
+    return LSOF_COMPLETE, None, names_by_pid
+
+
+def evaluate_lsof_occupancy(
+    scan: LsofScan,
+    tree_real_path: str,
+    *,
+    exclude_pids: Sequence[int] = (),
+) -> OccupancyDecision:
+    """The LSOF leg's verdict for ONE candidate tree (ALL uids).
+
+    HELD iff a captured cwd of ANY pid lies within the tree (or — the
+    ANCESTOR-CWD clause, the same named constant the /proc leg uses — the
+    tree lies within a pid's captured cwd), or an open-file path of ANY pid
+    lies within the tree.  The pid set is ALL-UID: this leg is what sees the
+    root-owned or foreign-uid holder the uid-scoped /proc leg excludes by
+    construction.
+
+    UNKNOWN iff the capture is not :data:`LSOF_COMPLETE` (an untrustworthy
+    capture is never a clearance), the tree path is unparseable (the same
+    both-sides guard as the /proc leg), or an open-file source cannot be
+    normalised (F1: an unparseable hold source is never a silent skip).
+
+    ``exclude_pids`` carries the scanner's OWN process tree (self, its
+    ancestors, and its TRANSITIVE descendants — the ``sudo``/``lsof``
+    children the capture spawns): a scan must never hold itself.
+    """
+    tree = normalise_path(tree_real_path)
+    if not tree:
+        return OccupancyDecision(
+            verdict=OCCUPANCY_UNKNOWN,
+            reason="tree-path-unparseable",
+        )
+    if scan.state != LSOF_COMPLETE:
+        return OccupancyDecision(
+            verdict=OCCUPANCY_UNKNOWN,
+            reason=f"lsof:{_lsof_error_token(scan.error or 'capture-untrusted')}",
+        )
+
+    excluded = {int(pid) for pid in exclude_pids}
+    held_pids: list[int] = []
+    hold_legs: list[tuple[int, str]] = []
+    unknown_reasons: list[str] = []
+
+    for pid, cwd in sorted(scan.cwd_paths.items()):
+        if pid in excluded:
+            continue
+        if not cwd:
+            continue
+        if normalise_path(cwd) is None:
+            unknown_reasons.append(f"pid={pid};leg=lsof-cwd:unparseable-path")
+            continue
+        if path_is_within(cwd, tree):
+            held_pids.append(pid)
+            hold_legs.append((pid, "cwd"))
+        elif OCCUPANCY_ANCESTOR_CWD_HOLDS and path_is_within(tree, cwd):
+            held_pids.append(pid)
+            hold_legs.append((pid, "ancestor-cwd"))
+
+    for pid, paths in sorted(scan.open_paths.items()):
+        if pid in excluded:
+            continue
+        for source in paths:
+            if not isinstance(source, str) or not source.strip():
+                continue  # ABSENT is not a leg failure
+            if normalise_path(source) is None:
+                # F1: a hold source that cannot be parsed is NEVER a clear.
+                unknown_reasons.append(
+                    f"pid={pid};leg=lsof-fd:unparseable-path")
+                continue
+            if path_is_within(source, tree):
+                held_pids.append(pid)
+                hold_legs.append((pid, "fd"))
+                break
+
+    if unknown_reasons:
+        named = tuple(dict.fromkeys(unknown_reasons))
+        return OccupancyDecision(
+            verdict=OCCUPANCY_UNKNOWN,
+            reason=";".join(named),
+            held_pids=tuple(sorted(set(held_pids))),
+            unknown_reasons=named,
+        )
+    if held_pids:
+        pids = tuple(sorted(set(held_pids)))
+        return OccupancyDecision(
+            verdict=OCCUPANCY_HELD,
+            reason="pids:" + ",".join(
+                f"{pid}:{leg}" for pid, leg in sorted(set(hold_legs))),
+            held_pids=pids,
+        )
+    return OccupancyDecision(
+        verdict=OCCUPANCY_NOT_HELD,
+        reason="lsof:no-all-uid-holder",
+    )
+
+
+def merge_occupancy_legs(
+    primary: OccupancyDecision | None,
+    fallback: OccupancyDecision,
+) -> OccupancyDecision:
+    """THE STRICT MERGE of the two occupancy legs (M6 addendum, 2026-12-17).
+
+    ``primary`` is the PRIVILEGED LSOF leg's verdict (ALL uids — the
+    completeness lever); ``fallback`` is the UID-SCOPED /PROC leg's verdict
+    (the tree owner's uid, under the front-door cgroup ruling — the
+    owner-uid authority).  ``primary=None`` means the lsof leg DID NOT
+    PARTICIPATE (the ``--proc-root`` TEST SEAM: a fixture proc root cannot
+    drive a real-host privileged capture, and a test ``--lsof-fixture``
+    never being provided leaves nothing to merge) — the fallback then
+    decides ALONE.  A test-seam run is NOT a prod receipt; in prod the leg
+    always participates and the strict merge always applies.
+
+    THE MERGE IS STRICT — the stricter side decides a removal:
+
+    * HELD if EITHER leg finds a holder (the holder pids are UNIONED);
+    * UNKNOWN if EITHER leg is unknown (an lsof capture error never reads as
+      "no holder"; an lsof success never masks a /proc leg error — and vice
+      versa);
+    * NOT_HELD (the only verdict the per-removal gate may act on) ONLY when
+      BOTH legs are COMPLETE and holder-free.
+
+    An UNRECOGNISED verdict on either side is UNKNOWN (never a clearance).
+    The reasons are SPACE-FREE: they travel inside receipt tokens.
+    """
+    known = (OCCUPANCY_HELD, OCCUPANCY_NOT_HELD, OCCUPANCY_UNKNOWN)
+    if primary is None:
+        # The lsof leg did not participate (TEST SEAM): the fallback alone.
+        return fallback
+    primary_v = primary.verdict if primary.verdict in known else OCCUPANCY_UNKNOWN
+    fallback_v = fallback.verdict if fallback.verdict in known else OCCUPANCY_UNKNOWN
+
+    if primary_v == OCCUPANCY_HELD or fallback_v == OCCUPANCY_HELD:
+        pids = tuple(sorted(set(primary.held_pids) | set(fallback.held_pids)))
+        if primary_v == OCCUPANCY_HELD and fallback_v != OCCUPANCY_HELD:
+            reason = primary.reason
+        elif fallback_v == OCCUPANCY_HELD and primary_v != OCCUPANCY_HELD:
+            reason = fallback.reason
+        else:
+            reason = f"lsof:{primary.reason};proc:{fallback.reason}"
+        return OccupancyDecision(
+            verdict=OCCUPANCY_HELD,
+            reason=reason,
+            held_pids=pids,
+        )
+
+    unknown_reasons: list[str] = []
+    if primary_v == OCCUPANCY_UNKNOWN:
+        unknown_reasons.append(primary.reason)
+    if fallback_v == OCCUPANCY_UNKNOWN:
+        unknown_reasons.append(fallback.reason)
+    if unknown_reasons:
+        # One leg's reason verbatim when it is the ONLY unknown (the lsof
+        # reasons are self-identifying — they start with "lsof"); both
+        # compound when neither leg could answer.
+        named = tuple(dict.fromkeys(unknown_reasons))
+        reason = named[0] if len(named) == 1 else ";".join(named)
+        return OccupancyDecision(
+            verdict=OCCUPANCY_UNKNOWN,
+            reason=reason,
+            held_pids=tuple(sorted(set(primary.held_pids) | set(fallback.held_pids))),
+            unknown_reasons=named,
+        )
+
+    # Both legs COMPLETE and holder-free — the ONLY clearance.
+    return OccupancyDecision(
+        verdict=OCCUPANCY_NOT_HELD,
+        reason=fallback.reason or "lsof-and-proc-complete-no-holder",
+    )
+
+
+def own_process_tree_pids(
+    proc_root: str = "/proc",
+    own_pid: int | None = None,
+) -> tuple[int, ...]:
+    """The scanner's OWN process tree, TRANSITIVE — the lsof leg's exclusion.
+
+    ``_own_process_tree`` covers self + direct children + ancestors (the
+    in-process /proc scan needs no more).  The LSOF leg SPAWNS descendants
+    (``sudo`` -> ``lsof``), so its exclusion must walk the descendant tree
+    TRANSITIVELY: its own ``sudo``/``lsof`` children must not hold a tree.
+    The walk stops at PID 1 (init is not the scanner's tree) and is bounded
+    by the same hop discipline as the ancestor walk.
+    """
+    pid = int(own_pid if own_pid is not None else os.getpid())
+    excluded = _own_process_tree(proc_root, pid)
+    # Transitive descendants: walk the ppid map downward from own_pid.
+    children: dict[int, list[int]] = {}
+    try:
+        entries = [entry for entry in os.listdir(proc_root) if entry.isdigit()]
+    except OSError:
+        entries = []
+    for entry in entries:
+        ppid = _read_pid_ppid(os.path.join(proc_root, entry))
+        if ppid is not None:
+            children.setdefault(ppid, []).append(int(entry))
+    queue = [pid]
+    while queue:
+        current = queue.pop()
+        for child in children.get(current, ()):
+            if child == pid or child <= 1:
+                continue
+            if child not in excluded:
+                excluded.add(child)
+                queue.append(child)
+    return tuple(sorted(excluded))
 
 
 # ─────────────────────────────────────────────────────────────────────────────

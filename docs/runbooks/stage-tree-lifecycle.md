@@ -343,11 +343,49 @@ The count must be 0 — **COUNT THE MATCHES, NOT THE EXIT STATUS** (`grep -c` ex
 zero count, so the `|| true` is load-bearing). Run the scan from a cwd OUTSIDE the tree;
 boundary-anchored (a sibling sharing the prefix is NOT a hit).
 
-### S4b — THE EXECUTOR'S UID-SCOPED OCCUPANCY LEG (the closing gate's holder census)
+### S4b — THE EXECUTOR'S OCCUPANCY CENSUS (two legs, strictly merged) AND THE PER-REMOVAL GATE
 
 The snippet above is the MANUAL scan. The closing gate runs the MACHINE version of the same
 question, and the machine version is stricter on purpose: the manual scan reads `cwd` only,
 and on this host a `cwd`-only scan is a BLIND scan.
+
+**TWO LEGS, ONE CENSUS (2026-12-17).** The occupancy question is answered by TWO legs and
+merged STRICTLY:
+
+- **PRIMARY — the PRIVILEGED `lsof` leg (ALL uids).** `sudo -n lsof` is granted on this host,
+  so this leg is what makes the census COMPLETE FOR EVERY UID: it sees the root-owned and
+  non-dumpable processes the unprivileged leg cannot read. Two dimensions, TWO captures,
+  ONCE per decision pass (never per candidate):
+  - the `cwd` dimension: `sudo -n -- lsof -a -d cwd -Fpn`;
+  - the open-files dimension: ONE GLOBAL `sudo -n -- lsof -Fpn`, parsed in Python (`p<pid>`
+    sections, `n<name>` fields; each absolute name is resolved, a trailing `" (deleted)"`
+    is stripped first, non-absolute pseudo-names are ignored, and lsof's OWN annotations
+    (` type=<KIND>` on sockets, ` (readlink: <errno>)` on vanished links) are stripped as
+    METADATA — a name that still fails to normalise is an UNKNOWN leg, never a skip).
+  - **`+D <dir>` IS FORBIDDEN — NEVER USE IT.** It re-walks the whole directory tree per
+    process and TIMED OUT at 90 s on this host. The global capture parsed in Python is the
+    only scalable form.
+  - **THE RC=1 GOTCHA.** stdout and stderr are captured SEPARATELY and both are read:
+    `rc=1` with **EMPTY stderr** = no open files = COMPLETE / no holders; `rc=1` **WITH
+    stderr content** (e.g. `lsof: WARNING: can't stat(...)`) = genuine ERROR ⇒ UNKNOWN;
+    `rc>=2` / timeout = ERROR. "exits 0 ⇒ complete" is WRONG as a standalone signal.
+  - the `sudo -n -l lsof` probe runs first (one cheap authorization check per pass): a
+    refused probe is an ERROR capture (`lsof-refused:rc=N`), never a silent pass.
+  - the scanner's OWN process tree — itself, its ancestors and its TRANSITIVE descendants
+    (the `sudo`/`lsof` children the capture spawns) — is EXCLUDED.
+- **FALLBACK — the UID-SCOPED `/proc` leg** (items 1–6 below), under the front-door CGROUP
+  RULING. It ALWAYS runs: it is the fallback evidence AND the OWNER-UID authority.
+- **THE STRICT MERGE.** HELD if EITHER leg finds a holder (the pids are UNIONED); UNKNOWN if
+  EITHER leg is unknown (an `lsof` capture error never reads as "no holder", and an `lsof`
+  success never masks a `/proc` leg error — and vice versa); **NOT_HELD ONLY when BOTH legs
+  are COMPLETE and holder-free.** That is the only verdict a removal may be gated on.
+
+**WHAT "OTHER-UID OUT OF SCOPE" MEANS NOW (QUALIFIED).** The sentence in item 2 below is
+TRUE OF THE `/proc` LEG: it is that leg's SCOPE rule, not a completeness proof for the
+whole process table. The `lsof` leg is ALL-UID and is what makes the census complete for
+every uid. The `/proc` leg stays authoritative for the owner-uid dimension
+(`cwd`+`exe`+`fd`+`maps`+`cmdline` — legs `lsof` does not read); the `lsof` leg is a
+SUPERSET of the coverage, never a replacement for a leg's own ruling.
 
 **THE LEG, IN FULL.** The executor (`scripts/maintenance/retire_stage_trees.sh`) asks the
 decision core (`scripts/maintenance/disk_reclaim_eligibility.py`) for one verdict per
@@ -359,12 +397,12 @@ candidate tree:
    own owner is the fallback; when `status` is present but UNREADABLE — or neither source
    works — that pid's uid is UNKNOWN and the verdict is UNKNOWN unless the cgroup
    classification of item 6 exempts it.
-2. **OTHER-UID PROCESSES ARE OUT OF SCOPE BY CONSTRUCTION.** A process running as another uid
-   cannot hold a nea-owned checkout, so it is neither a holder nor a blind spot: it never
-   enters the verdict. This is also what makes a COMPLETE scan possible on this host — the
-   root-owned `/proc` entries that are permanently unreadable to an unprivileged run are
-   out of scope, not inside it. The permanent PARTIAL census is a PRIVILEGE artifact, not a
-   reason to keep scanning blind.
+2. **OTHER-UID PROCESSES ARE OUT OF SCOPE BY CONSTRUCTION OF THE `/proc` LEG.** A process
+   running as another uid cannot hold a nea-owned checkout, so this leg neither counts it as
+   a holder nor as a blind spot. That is what makes a COMPLETE `/proc` scan possible on this
+   host — the root-owned `/proc` entries that are permanently unreadable to an unprivileged
+   run are out of scope, not inside it. **IT IS A SCOPE RULE, NOT A COMPLETENESS PROOF:**
+   the all-uid coverage comes from the PRIMARY `lsof` leg above, which SEES those processes.
 3. **LEGS — five per in-scope pid:** the `cwd` link, the `exe` link, EVERY
    `/proc/<pid>/fd/*` link, the `maps` file (each line parsed with `maxsplit=5`; the 6th
    field, when present, is the pathname) and the `cmdline` (ABSOLUTE-PATH tokens only).
@@ -422,17 +460,28 @@ candidate tree:
    can still HOLD the tree. Comm and cgroup are read for exactly those pids; the cgroup
    file stays readable for non-dumpable pids, which is what makes the classification
    possible where the five legs are not.
-7. **THE RECEIPT.** Per candidate the verdict is `held` / `not-held` / `unknown`. In TEXT
-   mode the stable token `occupancy=<verdict>` stays on the candidate line and the REASON
-   (pid/fd-bearing, VOLATILE) goes to STDERR on a
-   `occupancy-detail: <path> occupancy=<verdict> reason=<detail>` line — two runs over the
-   same input print byte-identical stdout (D7 leg d/e). `--json` is the machine contract
-   and carries `occupancy` / `occupancy_reason` / `occupancy_pids` INSIDE the payload BY
-   DESIGN. A refusal carries the token `occupancy-held(<detail>)` or
-   `occupancy-unknown(<detail>)`, which makes the verdict REFUSE in BOTH dry-run and apply;
-   in apply mode the fresh per-removal re-decision prints
-   `REFUSE(occupancy-unknown) <path> reason=<detail>` on STDERR and the tree is NEVER
-   removed.
+7. **THE RECEIPT + THE PER-REMOVAL GATE.**
+   - **DRY-RUN classifies, it does not refuse.** Per candidate the MERGED verdict is
+     `held` / `not-held` / `unknown`, printed as the stable token `occupancy=<verdict>` on
+     the candidate line; the REASON (pid/fd-bearing, VOLATILE) goes to STDERR on a
+     `occupancy-detail: <path> occupancy=<verdict> reason=<detail>` line (two runs over the
+     same input print byte-identical stdout, D7 leg d/e). `--json` carries `occupancy` /
+     `occupancy_reason` / `occupancy_pids` INSIDE the payload BY DESIGN. The decision
+     ladder does NOT refuse on occupancy: the process census is PERMANENTLY partial on this
+     host, so an occupancy refusal there would pin `retire=0` forever.
+   - **`--apply` gates on it.** Between the fresh per-removal re-decision and the
+     `git worktree remove` subprocess, a tree the fresh pass still calls RETIRE is removed
+     ONLY when ITS per-removal census (the same two legs, strictly merged, fresh at that
+     moment) is COMPLETE and HOLDER-FREE. Otherwise STDERR carries
+     `REFUSE(now-occupancy-unknown) <path> reason=held:<detail>` or
+     `... reason=unknown:<detail>`, rc is 4, and the tree is NEVER removed. The `now-`
+     marks the fresh re-decision at the moment of removal; this token is DISTINCT from the
+     dry-run `occupancy=<verdict>` classification (both exist, both are documented here).
+   - **TEST SEAMS.** `--proc-root <root>` (a fixture `/proc`) and `--lsof-fixture <file>` (a
+     synthetic capture) exist ONLY as test seams. Under `--proc-root != /proc` the
+     privileged capture cannot be driven (it reads the real host), so it ABSTAINS (LOUDLY
+     on STDERR: `lsof-census telemetry: state=abstained(reason=proc-root-test-seam)`) and
+     the `/proc` fallback decides alone. A seam run is never a prod receipt.
 
 **SECOND LATENT TRIGGER — an unreadable `/proc/<pid>/status`.** Under a `hidepid=` mount
 option (or any mechanism that hides other processes), a pid's `Uid:` line cannot be read,
@@ -449,24 +498,39 @@ tri-state census whose PARTIAL state degrades LOUDLY to `held=unknown(census-par
 occupancy leg is ADDITIONAL and fails closed where the tri-state leg degrades loudly — the two
 coexist, and the stricter one decides the removal.
 
-**MEASURED ON THIS HOST (2026-12-16, dry-run from `/tmp`, real repo, no `--apply`, branch
-`feature/close-gate-occupancy-unknown-refuse-m3-fix`).** uid-scoping still collapses the
-blind set: `267` pids scanned for uid 1000 (`excluded=3`, `vanished=0` — STDERR telemetry).
-The same **2 blind pids** remain — `2327019` (`systemd --user`) and `2327020` (`(sd-pam)`),
-both same-uid (1000) and NON-DUMPABLE (their `cwd`/`exe`/`fd`/`maps` links all return
-`PermissionError`; only `status`/`comm`/`cgroup` stay readable) — and under the ruling they
-are now **OUT OF SCOPE**: both sit in
-`0::/user.slice/user-1000.slice/user@1000.service/init.scope`, so their unreadable legs are
-classified by cgroup and the trees they could never hold are not refused on their account.
-**THE LEG IS INERT AGAIN — and that is the healthy state:** the dry-run reports
-`candidates=17 keep=2 refuse=15 retire=0` with the occupancy verdict distribution
-**17 × `not-held` (`no-in-scope-holder`), 0 held, 0 unknown**, and no candidate carries an
-`occupancy-unknown(...)`/`occupancy-held(...)` token. The 15 refusals are the OTHER gates,
-untouched by this leg: the ownership census is `unavailable(no-census-source)` (the dry-run
-passes no `--census`), `staged-release-dir-absent` pins the voided staged tags, `dirty=1`
-on three trees, and the successor proof. Two consecutive runs printed byte-identical
-STDOUT. The ancestor-cwd clause did NOT fire: no in-scope process had a cwd covering a
-candidate tree. (The maps leg's ABSOLUTE-only rule was measured too: the live daemons carry
+**MEASURED ON THIS HOST (2026-12-17, M6 addendum, dry-run from `/tmp`, real repo, no
+`--apply`, branch `feature/close-gate-occupancy-unknown-refuse-m6-addendum`; the
+2026-12-16 pre-addendum figures are kept below for provenance).** uid-scoping still
+collapses the blind set: ~300 pids scanned for uid 1000 (`excluded=3..4`, `vanished=0..2` —
+STDERR telemetry). The same 2 non-dumpable same-uid pids (`systemd --user`, `(sd-pam)`) sit
+in `0::/user.slice/user-1000.slice/user@1000.service/init.scope` and are OUT OF SCOPE by the
+ruling.
+
+**THE NEW LEG, MEASURED.** `sudo -n lsof -a -d cwd -Fpn` → rc=0, ~281-312 pid lines, ~0.2 s;
+`sudo -n lsof -Fpn` (global) → rc=0, ~300 pids / ~15k-24k absolute name fields, ~1 s of
+capture (`open-names` varies with the host's live processes). The executor's telemetry
+reports the merged per-pass cost as
+`lsof-census telemetry: state=complete(source=sudo;pids=302;cwd-names=302;open-names=15104;excluded=4;elapsed_ms=1468)`
+— i.e. **~1.4-2.1 s per decision pass** for the whole merged scan (the two captures, the
+parse, the exclusions), with ONE capture per pass regardless of the candidate count.
+**WHICH LEG MADE THE CENSUS COMPLETE: the `lsof` leg.** It is the leg that SEES the
+processes outside uid 1000; the `/proc` leg was and stays complete only for the owner's uid.
+
+**THE DRY-RUN TODAY.** `candidates=17 keep=2 refuse=15 retire=0`; the occupancy
+distribution is **17 × `unknown`, 0 held, 0 not-held**. The 15 refusals are the OTHER
+gates (the ownership census is `unavailable(no-census-source)` without `--census`, the
+voided staged pins, `dirty=1` trees, the successor proof). The merged verdict is UNKNOWN on
+every candidate because BOTH legs must be COMPLETE and holder-free for `not-held`, and the
+`/proc` leg is UNKNOWN on this host: the unprivileged five-leg scan cannot read a handful
+of same-uid fds/maps/cmdlines of live GUI processes (interior-whitespace paths such as a
+Chromium profile, which F1 correctly keeps an UNKNOWN leg rather than a silent clear).
+`occupancy=unknown` in a DRY-RUN is a REPORT, not a refusal (FACT 2). Two consecutive runs
+printed byte-identical STDOUT.
+
+**THE PRE-ADDENDUM FIGURES (2026-12-16, branch ...-m3-fix, for provenance).** `267` pids
+scanned (`excluded=3`, `vanished=0`); the occupancy verdict distribution was
+**17 × `not-held` (`no-in-scope-holder`), 0 held, 0 unknown**; the ancestor-cwd clause did
+not fire. (The maps leg's ABSOLUTE-only rule was measured too: the live daemons carry
 `anon_inode:[io_uring]` pseudo-names in their maps pathname fields — kernel pseudo-names,
 never filesystem holds; only an ABSOLUTE pathname that fails to normalise raises
 `unparseable-path`.)
