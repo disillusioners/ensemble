@@ -58,6 +58,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import pathlib
 import subprocess
 import sys
 import time
@@ -80,6 +82,14 @@ from daemon.services.pok_gate_timeout_resolver import (
     DEFAULT_GATE_MAX_TOKENS,
     reset_gate_timeout_resolver_for_tests,
 )
+
+# --- checkout-relative paths (portable) -------------------------------------
+# The tree under test can live ANYWHERE (any checkout, any worktree). The
+# file this module reads / mutates / restores is therefore derived from the
+# module UNDER TEST — never from an absolute literal — so the tests run
+# against the checkout that is actually executing them.
+_POK_GATE_PATH = pathlib.Path(pok_gate.__file__).resolve()
+_REPO_ROOT = _POK_GATE_PATH.parents[2]  # <repo>/daemon/services/pok_gate.py
 
 PROXY_BASE_URL = "https://llm.test.local/v1"
 SECRET_KEY = "sk-SECRET-KEY-4b8e"
@@ -785,19 +795,16 @@ def _run_pytest(nodeids):
     ]
     proc = subprocess.run(
         cmd,
-        cwd="/home/nea/ensemble-src-wt-els-pokgate-fix1",
+        cwd=str(_REPO_ROOT),
         capture_output=True,
         text=True,
         env={
-            **__import__("os").environ,
-            "PYTHONPATH": "/home/nea/ensemble-src-wt-els-pokgate-fix1",
+            **os.environ,
+            "PYTHONPATH": str(_REPO_ROOT),
             "ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES": "0",
         },
     )
     return proc.returncode, proc.stdout + proc.stderr
-
-
-_POK_GATE_PATH = "/home/nea/ensemble-src-wt-els-pokgate-fix1/daemon/services/pok_gate.py"
 
 
 class TestMutants:
@@ -873,7 +880,16 @@ class TestMutants:
 # ---------------------------------------------------------------------------
 
 
-_POK_GATE_SOURCE = open(_POK_GATE_PATH).read()
+@pytest.fixture
+def pok_gate_source():
+    """The source of the module under test, read AT CALL TIME.
+
+    The read used to happen at MODULE scope, so the whole file died during
+    COLLECTION in any checkout where the (then hardcoded) path did not
+    exist. It is function-scoped now: the file is opened inside the test
+    that asserts on it, from the path derived above.
+    """
+    return _POK_GATE_PATH.read_text()
 
 
 class TestM1ShapePins:
@@ -904,14 +920,14 @@ class TestM1ShapePins:
 
 
 class TestNegativePins:
-    def test_no_raw_openai_client_in_pok_gate(self):
-        assert "openai.OpenAI(" not in _POK_GATE_SOURCE
+    def test_no_raw_openai_client_in_pok_gate(self, pok_gate_source):
+        assert "openai.OpenAI(" not in pok_gate_source
 
-    def test_no_openai_import_in_pok_gate(self):
-        assert "import openai" not in _POK_GATE_SOURCE
+    def test_no_openai_import_in_pok_gate(self, pok_gate_source):
+        assert "import openai" not in pok_gate_source
 
-    def test_the_fix_landed(self):
-        assert "check_truncation=False" in _POK_GATE_SOURCE
-        assert 'site="pok_gate.judge"' in _POK_GATE_SOURCE
-        assert "total_cap_s=remaining" in _POK_GATE_SOURCE
-        assert "cancel_grace_s=0.0" in _POK_GATE_SOURCE
+    def test_the_fix_landed(self, pok_gate_source):
+        assert "check_truncation=False" in pok_gate_source
+        assert 'site="pok_gate.judge"' in pok_gate_source
+        assert "total_cap_s=remaining" in pok_gate_source
+        assert "cancel_grace_s=0.0" in pok_gate_source
