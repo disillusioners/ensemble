@@ -317,3 +317,24 @@ def test_retire_runbook_candidacy_agrees_with_the_shipped_executor() -> None:
     assert "for _sidecar_rel in SIDECARS:" in script
     # (a) the detachment leg: the porcelain block's own `detached` flag.
     assert 'if not block.get("detached"):' in script
+
+
+# ---------------------------------------------------------------------------
+# M13 runbook assertions
+# ---------------------------------------------------------------------------
+
+def test_runbook_f1_passage_has_no_orphaned_whitespace_tail(runbook: str) -> None:
+    """One coherent F1 passage: no orphaned `whitespace — correctly` tail."""
+    assert "whitespace — correctly" not in runbook
+
+
+def test_runbook_current_truth_paragraph(runbook: str) -> None:
+    """Current-truth paragraph: 18 × not-held and the M11 attribution."""
+    assert "18 × `not-held`" in runbook
+    assert "lsof:no-all-uid-holder;proc:no-in-scope-holder" in runbook
+
+
+def test_runbook_f1_era_figures_labelled_past_measurement(runbook: str) -> None:
+    """F1-era figures are labelled PAST MEASUREMENT."""
+    assert "THE F1-ERA FIGURES" in runbook
+    assert "PAST MEASUREMENT" in runbook

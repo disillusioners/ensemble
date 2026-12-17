@@ -2978,3 +2978,90 @@ class TestM11LegAttribution:
         merged = core.merge_occupancy_legs(lsof_dec, proc_dec)
         assert merged.verdict == core.OCCUPANCY_NOT_HELD
         assert merged.reason == "lsof:no-all-uid-holder;proc:no-in-scope-holder", merged.reason
+
+
+# ---------------------------------------------------------------------------
+# M13 blocker pins
+# ---------------------------------------------------------------------------
+
+def test_blocker1_core_owner_uid_unreadable_names_permission_error(tmp_path):
+    """BLOCKER 1 (core leg) — a tree whose parent is unreadable yields
+    owner-uid-unreadable:PermissionError from tree_owner_uid, and the
+    executor prefixes it with ``proc:``.
+    """
+    target = tmp_path / "tree"
+    target.mkdir()
+    parent = tmp_path
+    try:
+        os.chmod(parent, 0o000)
+        uid, err = core.tree_owner_uid(str(target))
+        assert uid is None
+        assert err == "owner-uid-unreadable:PermissionError", err
+    finally:
+        os.chmod(parent, 0o755)
+
+
+# ---------------------------------------------------------------------------
+# M13 optional core fix + union-rule pins
+# ---------------------------------------------------------------------------
+
+class TestM13MergeOccupancyLegs:
+    def test_merge_with_none_primary_maps_unrecognised_verdict_to_unknown(self):
+        dec = core.merge_occupancy_legs(
+            None, core.OccupancyDecision(verdict="garbage"))
+        assert dec.verdict == core.OCCUPANCY_UNKNOWN
+
+    def test_merge_with_none_primary_returns_recognised_verdicts_verbatim(self):
+        for v in (core.OCCUPANCY_HELD, core.OCCUPANCY_NOT_HELD,
+                  core.OCCUPANCY_UNKNOWN):
+            dec = core.merge_occupancy_legs(
+                None, core.OccupancyDecision(verdict=v, reason="r"))
+            assert dec.verdict == v
+            assert dec.reason == "r"
+
+    def test_merge_two_leg_clearance_unchanged(self):
+        lsof_dec = core.OccupancyDecision(
+            verdict=core.OCCUPANCY_NOT_HELD, reason="lsof:no-all-uid-holder",
+            held_pids=())
+        proc_dec = core.OccupancyDecision(
+            verdict=core.OCCUPANCY_NOT_HELD, reason="proc:no-in-scope-holder",
+            held_pids=())
+        merged = core.merge_occupancy_legs(lsof_dec, proc_dec)
+        assert merged.verdict == core.OCCUPANCY_NOT_HELD
+        assert merged.reason == "lsof:no-all-uid-holder;proc:no-in-scope-holder"
+
+    def test_unrecognised_verdict_on_either_leg_is_never_a_clearance(self):
+        for primary_v in ("garbage", core.OCCUPANCY_HELD):
+            for fallback_v in ("garbage",):
+                lsof_dec = core.OccupancyDecision(verdict=primary_v, reason="l")
+                proc_dec = core.OccupancyDecision(verdict=fallback_v, reason="p")
+                merged = core.merge_occupancy_legs(lsof_dec, proc_dec)
+                assert merged.verdict != core.OCCUPANCY_NOT_HELD
+
+    def test_unknown_over_not_held_is_host_independent_via_fixture(self, tmp_path):
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        row = core.OccupancyPidRow(
+            pid=99999, uid=os.getuid(), uid_error=None,
+            leg_errors=("proc:pid=99999;leg=fd:unparseable-path",))
+        scan = core.OccupancyScan(rows=(row,))
+        decision = core.evaluate_occupancy(
+            scan, str(tree), owner_uid=os.getuid(), owner_uid_error=None)
+        assert decision.verdict == core.OCCUPANCY_UNKNOWN
+        lsof_dec = core.OccupancyDecision(
+            verdict=core.OCCUPANCY_NOT_HELD, reason="lsof:no-all-uid-holder",
+            held_pids=())
+        merged = core.merge_occupancy_legs(lsof_dec, decision)
+        assert merged.verdict == core.OCCUPANCY_UNKNOWN
+
+    def test_both_legs_held_shape_pinned(self):
+        lsof_dec = core.OccupancyDecision(
+            verdict=core.OCCUPANCY_HELD, reason="lsof:pids:7:fd",
+            held_pids=(7,))
+        proc_dec = core.OccupancyDecision(
+            verdict=core.OCCUPANCY_HELD, reason="proc:pids:9:cwd",
+            held_pids=(9,))
+        merged = core.merge_occupancy_legs(lsof_dec, proc_dec)
+        assert merged.verdict == core.OCCUPANCY_HELD
+        assert merged.reason == "lsof:pids:7:fd;proc:pids:9:cwd", merged.reason
+        assert merged.held_pids == (7, 9)
