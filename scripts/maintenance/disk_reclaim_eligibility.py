@@ -2011,7 +2011,7 @@ def _ruling_unknown_reason(row: OccupancyPidRow, *, uid_error: str | None) -> st
         parts.append("cgroup=" + _ruling_token("+".join(row.cgroup)))
     else:
         parts.append(f"cgroup={_ruling_token(row.cgroup_error or 'cgroup-unknown')}")
-    return ";".join(parts)
+    return "proc:" + ";".join(parts)
 
 
 def evaluate_occupancy(
@@ -2086,7 +2086,7 @@ def evaluate_occupancy(
         # is what keeps that from happening — no code path may bypass it.
         return OccupancyDecision(
             verdict=OCCUPANCY_UNKNOWN,
-            reason="tree-path-unparseable",
+            reason="proc:tree-path-unparseable",
         )
     # THE M9 RULING: REALPATH THE TREE ONCE PER DECISION — the comparisons
     # below run against the tree's REAL root, so a candidate named THROUGH a
@@ -2099,23 +2099,23 @@ def evaluate_occupancy(
         # never a clearance.
         return OccupancyDecision(
             verdict=OCCUPANCY_UNKNOWN,
-            reason=f"tree-realpath-failed:{type(exc).__name__}",
+            reason=f"proc:tree-realpath-failed:{type(exc).__name__}",
         )
     tree = normalise_process_path(tree_real) or ""
     if not tree:
         return OccupancyDecision(
             verdict=OCCUPANCY_UNKNOWN,
-            reason="tree-path-unparseable",
+            reason="proc:tree-path-unparseable",
         )
     if scan.scan_error:
         return OccupancyDecision(
             verdict=OCCUPANCY_UNKNOWN,
-            reason=f"scan-error:{scan.scan_error}",
+            reason=f"proc:scan-error:{scan.scan_error}",
         )
     if owner_uid is None:
         return OccupancyDecision(
             verdict=OCCUPANCY_UNKNOWN,
-            reason=owner_uid_error or "owner-uid-unknown",
+            reason=f"proc:{owner_uid_error or 'owner-uid-unknown'}",
         )
 
     in_scope: list[int] = []
@@ -2189,7 +2189,7 @@ def evaluate_occupancy(
                     # and the tree could be removed behind a live holder.
                     # It is an UNKNOWN leg — SPACE-FREE for the receipt.
                     unknown_reasons.append(
-                        f"pid={row.pid};leg={leg}:unparseable-path")
+                        f"proc:pid={row.pid};leg={leg}:unparseable-path")
                     continue
                 if leg in ("cwd", "fd") and _deleted_link_clear(source):
                     # THE M9 CLEAR AT THE DECISION BOUNDARY: a cwd/fd LINK
@@ -2213,7 +2213,7 @@ def evaluate_occupancy(
                 resolved, realpath_error = _realpath_hold_source(source)
                 if realpath_error:
                     unknown_reasons.append(
-                        f"pid={row.pid};leg={leg}:realpath-failed:{realpath_error}")
+                        f"proc:pid={row.pid};leg={leg}:realpath-failed:{realpath_error}")
                     continue
                 if path_is_within_process(resolved, tree):
                     trigger = leg
@@ -2246,7 +2246,7 @@ def evaluate_occupancy(
         pids = tuple(sorted(set(held_pids)))
         return OccupancyDecision(
             verdict=OCCUPANCY_HELD,
-            reason="pids:" + ",".join(
+            reason="proc:pids:" + ",".join(
                 f"{pid}:{leg}" for pid, leg in sorted(set(hold_legs))),
             held_pids=pids,
             in_scope_pids=tuple(sorted(in_scope)),
@@ -2447,19 +2447,19 @@ def evaluate_lsof_occupancy(
     if not tree:
         return OccupancyDecision(
             verdict=OCCUPANCY_UNKNOWN,
-            reason="tree-path-unparseable",
+            reason="lsof:tree-path-unparseable",
         )
     try:
         tree = normalise_process_path(os.path.realpath(tree)) or ""
     except (OSError, ValueError) as exc:
         return OccupancyDecision(
             verdict=OCCUPANCY_UNKNOWN,
-            reason=f"tree-realpath-failed:{type(exc).__name__}",
+            reason=f"lsof:tree-realpath-failed:{type(exc).__name__}",
         )
     if not tree:
         return OccupancyDecision(
             verdict=OCCUPANCY_UNKNOWN,
-            reason="tree-path-unparseable",
+            reason="lsof:tree-path-unparseable",
         )
     if scan.state != LSOF_COMPLETE:
         return OccupancyDecision(
@@ -2478,7 +2478,7 @@ def evaluate_lsof_occupancy(
         if not cwd:
             continue
         if normalise_process_path(cwd) is None:
-            unknown_reasons.append(f"pid={pid};leg=lsof-cwd:unparseable-path")
+            unknown_reasons.append(f"lsof:pid={pid};leg=lsof-cwd:unparseable-path")
             continue
         resolved, realpath_error = _realpath_hold_source(cwd)
         if resolved is None and realpath_error:
@@ -2514,7 +2514,7 @@ def evaluate_lsof_occupancy(
             if normalise_process_path(source) is None:
                 # F1: a hold source that cannot be parsed is NEVER a clear.
                 unknown_reasons.append(
-                    f"pid={pid};leg=lsof-fd:unparseable-path")
+                    f"lsof:pid={pid};leg=lsof-fd:unparseable-path")
                 continue
             resolved, realpath_error = _realpath_hold_source(source)
             if resolved is None and realpath_error:
@@ -2538,7 +2538,7 @@ def evaluate_lsof_occupancy(
         pids = tuple(sorted(set(held_pids)))
         return OccupancyDecision(
             verdict=OCCUPANCY_HELD,
-            reason="pids:" + ",".join(
+            reason="lsof:pids:" + ",".join(
                 f"{pid}:{leg}" for pid, leg in sorted(set(hold_legs))),
             held_pids=pids,
         )
@@ -2590,7 +2590,7 @@ def merge_occupancy_legs(
         elif fallback_v == OCCUPANCY_HELD and primary_v != OCCUPANCY_HELD:
             reason = fallback.reason
         else:
-            reason = f"lsof:{primary.reason};proc:{fallback.reason}"
+            reason = f"{primary.reason};{fallback.reason}"
         return OccupancyDecision(
             verdict=OCCUPANCY_HELD,
             reason=reason,
@@ -2603,9 +2603,10 @@ def merge_occupancy_legs(
     if fallback_v == OCCUPANCY_UNKNOWN:
         unknown_reasons.append(fallback.reason)
     if unknown_reasons:
-        # One leg's reason verbatim when it is the ONLY unknown (the lsof
-        # reasons are self-identifying — they start with "lsof"); both
-        # compound when neither leg could answer.
+        # Both legs' reasons now self-identify (the lsof leg's reasons
+        # start with "lsof", the /proc leg's with "proc"); one leg's reason
+        # verbatim when it is the ONLY unknown, both compound when neither
+        # leg could answer.
         named = tuple(dict.fromkeys(unknown_reasons))
         reason = named[0] if len(named) == 1 else ";".join(named)
         return OccupancyDecision(
@@ -3248,7 +3249,7 @@ def _read_fd_paths(pid_dir: str, pid: int) -> tuple[tuple[str, ...], list[str], 
     except FileNotFoundError:
         return (), [], 1, 0
     except OSError as exc:
-        return (), [f"pid={pid};leg=fd:{type(exc).__name__}"], 0, 0
+        return (), [f"proc:pid={pid};leg=fd:{type(exc).__name__}"], 0, 0
     paths: list[str] = []
     errors: list[str] = []
     vanished = 0
@@ -3256,7 +3257,7 @@ def _read_fd_paths(pid_dir: str, pid: int) -> tuple[tuple[str, ...], list[str], 
     for name in names:
         target, error, gone = _read_link(os.path.join(fd_dir, name))
         if error:
-            errors.append(f"pid={pid};leg=fd/{name}:{error}")
+            errors.append(f"proc:pid={pid};leg=fd/{name}:{error}")
             continue
         if gone:
             vanished += 1
@@ -3269,13 +3270,13 @@ def _read_fd_paths(pid_dir: str, pid: int) -> tuple[tuple[str, ...], list[str], 
         if realpath_error:
             # M9 §5: a realpath failure on a NON-deleted source is a leg
             # failure => UNKNOWN — caught and named, never a raise.
-            errors.append(f"pid={pid};leg=fd/{name}:realpath-failed:{realpath_error}")
+            errors.append(f"proc:pid={pid};leg=fd/{name}:realpath-failed:{realpath_error}")
             continue
         if resolved and normalise_process_path(resolved) is None:
             # F1: a NON-EMPTY source that fails to normalise is an UNKNOWN
             # leg, never a clearance (recorded here so no consumer of the
             # row can see it as a clean miss).
-            errors.append(f"pid={pid};leg=fd/{name}:unparseable-path")
+            errors.append(f"proc:pid={pid};leg=fd/{name}:unparseable-path")
             continue
         if resolved:
             paths.append(resolved)
@@ -3295,7 +3296,7 @@ def _read_maps_paths(pid_dir: str, pid: int) -> tuple[tuple[str, ...], list[str]
     except FileNotFoundError:
         return (), [], 1
     except OSError as exc:
-        return (), [f"pid={pid};leg=maps:{type(exc).__name__}"], 0
+        return (), [f"proc:pid={pid};leg=maps:{type(exc).__name__}"], 0
     paths: list[str] = []
     errors: list[str] = []
     for line in raw.splitlines():
@@ -3317,13 +3318,13 @@ def _read_maps_paths(pid_dir: str, pid: int) -> tuple[tuple[str, ...], list[str]
             # checked anyway so the guard is TOTAL against the process
             # normaliser's hard refusals.  ``pid=<pid>;leg=maps:
             # unparseable-path`` is UNKNOWN — never a clearance.
-            errors.append(f"pid={pid};leg=maps:unparseable-path")
+            errors.append(f"proc:pid={pid};leg=maps:unparseable-path")
             continue
         resolved, realpath_error = _resolve_hold_source(pathname)
         if realpath_error:
             # M9 §5: a realpath failure on a NON-deleted source is a leg
             # failure => UNKNOWN — caught and named, never a raise.
-            errors.append(f"pid={pid};leg=maps:realpath-failed:{realpath_error}")
+            errors.append(f"proc:pid={pid};leg=maps:realpath-failed:{realpath_error}")
             continue
         if resolved is None:
             # The resolver drops NON-ABSOLUTE pathnames — and that is
@@ -3340,7 +3341,7 @@ def _read_maps_paths(pid_dir: str, pid: int) -> tuple[tuple[str, ...], list[str]
             # filenames the RAW maps line can never carry — the kernel
             # prints them, ``splitlines()`` splits them) fails the process
             # normaliser on the RESOLVED side.  UNKNOWN, never a clearance.
-            errors.append(f"pid={pid};leg=maps:unparseable-path")
+            errors.append(f"proc:pid={pid};leg=maps:unparseable-path")
             continue
         paths.append(resolved)
     return tuple(paths), errors, 0
@@ -3363,7 +3364,7 @@ def _read_cmdline_paths(pid_dir: str, pid: int) -> tuple[tuple[str, ...], list[s
     except FileNotFoundError:
         return (), [], 1
     except OSError as exc:
-        return (), [f"pid={pid};leg=cmdline:{type(exc).__name__}"], 0
+        return (), [f"proc:pid={pid};leg=cmdline:{type(exc).__name__}"], 0
     paths: list[str] = []
     errors: list[str] = []
     for part in raw.split(b"\x00"):
@@ -3377,12 +3378,12 @@ def _read_cmdline_paths(pid_dir: str, pid: int) -> tuple[tuple[str, ...], list[s
         if realpath_error:
             # M9 §5: a realpath failure on a NON-deleted source is a leg
             # failure => UNKNOWN — caught and named, never a raise.
-            errors.append(f"pid={pid};leg=cmdline:realpath-failed:{realpath_error}")
+            errors.append(f"proc:pid={pid};leg=cmdline:realpath-failed:{realpath_error}")
             continue
         if resolved and normalise_process_path(resolved) is None:
             # F1: an ABSOLUTE token that fails to normalise is a source the
             # scan cannot parse — UNKNOWN, never a clearance.
-            errors.append(f"pid={pid};leg=cmdline:unparseable-path")
+            errors.append(f"proc:pid={pid};leg=cmdline:unparseable-path")
             continue
         if resolved:
             paths.append(resolved)
@@ -3484,7 +3485,7 @@ def _scan_pid_legs(pid_dir: str, row: OccupancyPidRow) -> OccupancyPidRow:
 
     target, error, gone = _read_link(os.path.join(pid_dir, "cwd"))
     if error:
-        errors.append(f"pid={row.pid};leg=cwd:{error}")
+        errors.append(f"proc:pid={row.pid};leg=cwd:{error}")
     elif gone:
         vanished += 1
     elif _deleted_link_clear(target):
@@ -3497,15 +3498,15 @@ def _scan_pid_legs(pid_dir: str, row: OccupancyPidRow) -> OccupancyPidRow:
         if realpath_error:
             # M9 §5: a realpath failure on a NON-deleted source is a leg
             # failure => UNKNOWN — caught and named, never a raise.
-            errors.append(f"pid={row.pid};leg=cwd:realpath-failed:{realpath_error}")
+            errors.append(f"proc:pid={row.pid};leg=cwd:realpath-failed:{realpath_error}")
         elif cwd is not None and normalise_process_path(cwd) is None:
             # F1: a NON-EMPTY cwd that fails to normalise (interior
             # whitespace) is not a clear — an UNKNOWN leg.
-            errors.append(f"pid={row.pid};leg=cwd:unparseable-path")
+            errors.append(f"proc:pid={row.pid};leg=cwd:unparseable-path")
 
     target, error, gone = _read_link(os.path.join(pid_dir, "exe"))
     if error:
-        errors.append(f"pid={row.pid};leg=exe:{error}")
+        errors.append(f"proc:pid={row.pid};leg=exe:{error}")
     elif gone:
         vanished += 1
     else:
@@ -3515,9 +3516,9 @@ def _scan_pid_legs(pid_dir: str, row: OccupancyPidRow) -> OccupancyPidRow:
         # clears.
         exe, realpath_error = _resolve_hold_source(target)
         if realpath_error:
-            errors.append(f"pid={row.pid};leg=exe:realpath-failed:{realpath_error}")
+            errors.append(f"proc:pid={row.pid};leg=exe:realpath-failed:{realpath_error}")
         elif exe is not None and normalise_process_path(exe) is None:
-            errors.append(f"pid={row.pid};leg=exe:unparseable-path")
+            errors.append(f"proc:pid={row.pid};leg=exe:unparseable-path")
 
     fd_paths, fd_errors, fd_gone, fd_deletes = _read_fd_paths(pid_dir, row.pid)
     errors.extend(fd_errors)

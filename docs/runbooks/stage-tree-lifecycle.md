@@ -453,7 +453,8 @@ candidate tree:
    undeterminable uid that does not classify below, a failed scan) is UNKNOWN, and UNKNOWN
    REFUSES: the tree is never removed behind an incomplete scan. `ENOENT` is a RACE (the
    pid vanished mid-scan) — it is counted as vanished (telemetry, STDERR only) and it is
-   not a refusal. An unparseable TREE path is likewise UNKNOWN (`tree-path-unparseable`) —
+   not a refusal. An unparseable TREE path is likewise UNKNOWN
+   (`proc:tree-path-unparseable` / `lsof:tree-path-unparseable`, leg-prefixed) —
    the same process normaliser gates both sides of the containment test, so an unparseable
    tree would otherwise compare "not within" against every source and read as removable.
 6. **THE FRONT-DOOR RULING — unreadable same-uid processes are classified BY CGROUP

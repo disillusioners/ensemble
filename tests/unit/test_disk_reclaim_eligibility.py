@@ -1631,7 +1631,7 @@ class TestOccupancyLeg:
         assert decision.verdict == core.OCCUPANCY_HELD
         assert decision.held is True
         assert decision.held_pids == (42401,)
-        assert decision.reason == "pids:42401:cwd"
+        assert decision.reason == "proc:pids:42401:cwd"
         assert decision.in_scope_pids == (42401,)
 
     def test_an_open_fd_inside_the_tree_is_a_hold(self, tmp_path):
@@ -1644,7 +1644,7 @@ class TestOccupancyLeg:
         decision = self._decide(proc, tree)
         assert decision.verdict == core.OCCUPANCY_HELD
         assert decision.held_pids == (42402,)
-        assert decision.reason == "pids:42402:fd"
+        assert decision.reason == "proc:pids:42402:fd"
 
     def test_a_mapped_file_inside_the_tree_is_a_hold(self, tmp_path):
         """CASE 2 (sibling) — a MAPPED file inside the tree holds it: the
@@ -1654,7 +1654,7 @@ class TestOccupancyLeg:
                        maps=[str(tree / "lib.so")])
         decision = self._decide(proc, tree)
         assert decision.verdict == core.OCCUPANCY_HELD
-        assert decision.reason == "pids:42403:maps"
+        assert decision.reason == "proc:pids:42403:maps"
 
     def test_a_cmdline_token_inside_the_tree_is_a_hold(self, tmp_path):
         """CASE 2 (sibling) — an ABSOLUTE-PATH token in the cmdline holds
@@ -1664,7 +1664,7 @@ class TestOccupancyLeg:
                        cmdline=[str(tree / "bin" / "runner")])
         decision = self._decide(proc, tree)
         assert decision.verdict == core.OCCUPANCY_HELD
-        assert decision.reason == "pids:42405:cmdline"
+        assert decision.reason == "proc:pids:42405:cmdline"
 
     def test_every_leg_outside_the_tree_is_not_held(self, tmp_path):
         """CASE 3 — an in-scope pid whose cwd/exe/fd/maps/cmdline ALL resolve
@@ -1879,7 +1879,7 @@ class TestM9RootPredicateRuling:
         decision = self._decide(proc, tree)
         assert decision.verdict == core.OCCUPANCY_HELD
         assert decision.held_pids == (43004,)
-        assert decision.reason == "pids:43004:cwd"
+        assert decision.reason == "proc:pids:43004:cwd"
 
     def test_rule_4_a_cwd_in_a_subdirectory_holds(self, tmp_path):
         """RULE 4 — a cwd BELOW the tree's real root (a subdirectory) HOLDS
@@ -1891,7 +1891,7 @@ class TestM9RootPredicateRuling:
         decision = self._decide(proc, tree)
         assert decision.verdict == core.OCCUPANCY_HELD
         assert decision.held_pids == (43005,)
-        assert decision.reason == "pids:43005:cwd"
+        assert decision.reason == "proc:pids:43005:cwd"
 
     def test_rule_5_an_open_fd_under_the_tree_holds_with_the_cwd_elsewhere(
             self, tmp_path):
@@ -1905,7 +1905,7 @@ class TestM9RootPredicateRuling:
         decision = self._decide(proc, tree)
         assert decision.verdict == core.OCCUPANCY_HELD
         assert decision.held_pids == (43006,)
-        assert decision.reason == "pids:43006:fd"
+        assert decision.reason == "proc:pids:43006:fd"
 
     def test_rule_6_a_deleted_cwd_is_a_clear_not_an_unknown(self, tmp_path):
         """RULE 6 — a cwd LINK whose target ends in ``" (deleted)"`` is a
@@ -1938,7 +1938,7 @@ class TestM9RootPredicateRuling:
         decision = self._decide(proc, tree)
         assert decision.verdict == core.OCCUPANCY_HELD
         assert decision.held_pids == (43008,)
-        assert decision.reason == "pids:43008:cwd"
+        assert decision.reason == "proc:pids:43008:cwd"
 
     # ── the companions the ruling names alongside the seven ────────────────
 
@@ -1966,7 +1966,7 @@ class TestM9RootPredicateRuling:
         decision = self._decide(proc, tree)
         assert decision.verdict == core.OCCUPANCY_HELD
         assert decision.held_pids == (43010,)
-        assert decision.reason == "pids:43010:exe"
+        assert decision.reason == "proc:pids:43010:exe"
 
     def test_the_lsof_leg_never_holds_on_a_cwd_above_the_tree(self, tmp_path):
         """THE LSOF LEG'S ANCESTOR CLAUSE IS DELETED TOO — a captured cwd
@@ -2018,7 +2018,7 @@ class TestM9RootPredicateRuling:
                                            owner_uid=os.getuid())
         assert decision.verdict == core.OCCUPANCY_HELD
         assert decision.held_pids == (43014,)
-        assert decision.reason == "pids:43014:cwd"
+        assert decision.reason == "proc:pids:43014:cwd"
 
     def test_the_lsof_leg_keeps_an_unresolvable_name_instead_of_going_unknown(
             self, tmp_path, monkeypatch):
@@ -2399,7 +2399,7 @@ class TestTheFrontDoorRuling:
         decision = self._decide(proc, tree)
         assert decision.verdict == core.OCCUPANCY_HELD, decision.reason
         assert decision.held_pids == (42511,)
-        assert decision.reason == "pids:42511:cwd"
+        assert decision.reason == "proc:pids:42511:cwd"
         assert 42511 in decision.in_scope_pids
 
     def test_the_unknown_reason_names_pid_comm_and_cgroup_space_free(self, tmp_path):
@@ -2627,7 +2627,7 @@ class TestUnparseableHoldSources:
             scan, str(tree) + "\x00", owner_uid=os.getuid(),
             owner_uid_error=None)
         assert decision.verdict == core.OCCUPANCY_UNKNOWN
-        assert decision.reason == "tree-path-unparseable", decision.reason
+        assert decision.reason == "proc:tree-path-unparseable", decision.reason
         assert decision.held_pids == ()
 
     def test_a_whitespace_bearing_tree_path_is_still_comparable(self, tmp_path):
@@ -2651,7 +2651,7 @@ class TestUnparseableHoldSources:
         decision = core.evaluate_occupancy(
             scan, str(tree), owner_uid=os.getuid(), owner_uid_error=None)
         assert decision.verdict == core.OCCUPANCY_HELD, decision.reason
-        assert decision.reason == "pids:42607:cwd", decision.reason
+        assert decision.reason == "proc:pids:42607:cwd", decision.reason
         assert decision.held_pids == (42607,)
 
 
@@ -2758,7 +2758,7 @@ class TestProcessDomain:
         decision = core.evaluate_occupancy(
             scan, str(tree), owner_uid=os.getuid(), owner_uid_error=None)
         assert decision.verdict == core.OCCUPANCY_HELD, decision.reason
-        assert decision.reason == "pids:42610:fd", decision.reason
+        assert decision.reason == "proc:pids:42610:fd", decision.reason
         assert decision.held_pids == (42610,)
         assert decision.unknown_reasons == ()
 
@@ -2800,7 +2800,7 @@ class TestProcessDomain:
         )
         decision = core.evaluate_lsof_occupancy(scan, str(tree))
         assert decision.verdict == core.OCCUPANCY_HELD, decision.reason
-        assert decision.reason == "pids:42612:fd", decision.reason
+        assert decision.reason == "lsof:pids:42612:fd", decision.reason
         assert decision.held_pids == (42612,)
 
     def test_a_whitespace_bearing_open_file_outside_the_tree_is_not_held_by_the_lsof_leg(
@@ -2875,7 +2875,7 @@ class TestProcessDomain:
         )
         decision = core.evaluate_lsof_occupancy(scan, str(tree))
         assert decision.verdict == core.OCCUPANCY_HELD, decision.reason
-        assert decision.reason == "pids:42616:fd", decision.reason
+        assert decision.reason == "lsof:pids:42616:fd", decision.reason
 
     def test_a_tree_path_with_a_space_is_comparable_by_the_proc_leg(self, tmp_path):
         """CASE 4 (the uid-scoped /proc leg) — the same tree, a holder whose
@@ -2891,4 +2891,79 @@ class TestProcessDomain:
         decision = core.evaluate_occupancy(
             scan, str(tree), owner_uid=os.getuid(), owner_uid_error=None)
         assert decision.verdict == core.OCCUPANCY_HELD, decision.reason
-        assert decision.reason == "pids:42617:cwd", decision.reason
+        assert decision.reason == "proc:pids:42617:cwd", decision.reason
+
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# M11 LEG ATTRIBUTION (2026-12-17) — every verdict names its leg
+# ─────────────────────────────────────────────────────────────────────────────
+class TestM11LegAttribution:
+    """Principle (2): every occupancy verdict names its leg, so a
+    disagreement between the two legs is VISIBLE instead of averaged
+    away.  The union rule (1) is untouched."""
+
+    def test_proc_only_held_names_the_proc_leg(self, tmp_path):
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        proc = tmp_path / "proc"
+        proc.mkdir()
+        _fake_proc_pid(proc, 42901, cwd=str(tree))
+        scan = core.collect_occupancy_scan(str(proc))
+        decision = core.evaluate_occupancy(
+            scan, str(tree), owner_uid=os.getuid(), owner_uid_error=None)
+        assert decision.verdict == core.OCCUPANCY_HELD
+        assert decision.reason == "proc:pids:42901:cwd", decision.reason
+
+    def test_lsof_only_held_names_the_lsof_leg(self, tmp_path):
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        (tree / "config.yaml").write_text("x\n", encoding="utf-8")
+        scan = core.LsofScan(
+            state=core.LSOF_COMPLETE,
+            cwd_paths={},
+            open_paths={42902: (str(tree / "config.yaml"),)},
+            pids_seen=1,
+        )
+        decision = core.evaluate_lsof_occupancy(scan, str(tree))
+        assert decision.verdict == core.OCCUPANCY_HELD
+        assert decision.reason == "lsof:pids:42902:fd", decision.reason
+
+    def test_both_legs_held_pins_the_combined_format(self):
+        lsof_dec = core.OccupancyDecision(
+            verdict=core.OCCUPANCY_HELD, reason="lsof:pids:7:fd",
+            held_pids=(7,))
+        proc_dec = core.OccupancyDecision(
+            verdict=core.OCCUPANCY_HELD, reason="proc:pids:9:cwd",
+            held_pids=(9,))
+        merged = core.merge_occupancy_legs(lsof_dec, proc_dec)
+        assert merged.verdict == core.OCCUPANCY_HELD
+        assert merged.reason == "lsof:pids:7:fd;proc:pids:9:cwd", merged.reason
+        assert merged.held_pids == (7, 9)
+
+    def test_proc_only_unknown_names_the_proc_leg(self, tmp_path):
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        row = core.OccupancyPidRow(
+            pid=42903, uid=os.getuid(), uid_error=None,
+            exe="/opt/bui\x00ld/runner")
+        scan = core.OccupancyScan(rows=(row,))
+        decision = core.evaluate_occupancy(
+            scan, str(tree), owner_uid=os.getuid(), owner_uid_error=None)
+        assert decision.verdict == core.OCCUPANCY_UNKNOWN
+        assert decision.reason.startswith("proc:"), decision.reason
+        assert "pid=42903" in decision.reason
+
+    def test_lsof_only_unknown_names_the_lsof_leg(self, tmp_path):
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        scan = core.LsofScan(
+            state=core.LSOF_COMPLETE,
+            cwd_paths={},
+            open_paths={42904: ("/tmp/hold\x00er/config.yaml",)},
+            pids_seen=1,
+        )
+        decision = core.evaluate_lsof_occupancy(scan, str(tree))
+        assert decision.verdict == core.OCCUPANCY_UNKNOWN
+        assert decision.reason.startswith("lsof:"), decision.reason
+        assert "pid=42904" in decision.reason
