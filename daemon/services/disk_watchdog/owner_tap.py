@@ -762,8 +762,19 @@ async def run_owner_tap(
     """Run the owner tap (at most once per ten minutes per population).
 
     Returns ``{"enabled", "scanned", "skipped_reason", "entries",
-    "notices_sent", "unattributed", "owner_dead", "board_item"}``. The
-    function NEVER raises and NEVER deletes anything.
+    "notices_sent", "unattributed", "owner_dead", "board_item"}``.
+
+    ``skipped_reason`` is the caller's "nothing to report" signal:
+    ``"disabled"`` (the knob is off), ``"scan-interval"`` (the scan ran
+    less than ten minutes ago) or ``"no-entries"`` (the scan ran and
+    found nothing at or above the size floor) — in each case
+    ``entries`` is empty and the caller records no alert row. The three
+    finding lists carry the per-entry findings
+    (``path`` / ``size_bytes`` / ``age_s`` / ``instance_id`` /
+    ``evidence`` / ``outcome``) so the alert row's payload holds the
+    attribution evidence.
+
+    The function NEVER raises and NEVER deletes anything.
     """
     result: dict[str, Any] = {
         "enabled": False,
@@ -799,6 +810,11 @@ async def run_owner_tap(
         )
         _LAST_SCAN_AT[population] = now
         result["scanned"] = True
+        if not entries:
+            # The scan RAN and found nothing. The reason says so (the
+            # caller records an alert row only when there is something
+            # to report — a finding-less scan is not a finding).
+            result["skipped_reason"] = "no-entries"
 
         engine = getattr(service, "engine", None)
         manager = getattr(service, "manager", None)

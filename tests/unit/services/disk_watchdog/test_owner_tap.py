@@ -546,6 +546,25 @@ def test_the_scan_of_a_missing_root_is_empty_not_an_error(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_a_scan_with_no_entries_reports_no_entries(engine, tmp_path):
+    """A finding-less scan is NOT a finding: the caller records no
+    alert row for it."""
+    manager = FakeManager(instances=[_live_instance()])
+    service = FakeService(engine=engine, manager=manager)
+    result = await owner_tap.run_owner_tap(
+        service,
+        SimpleNamespace(used_ratio=0.93, avail_bytes=10**9),
+        tmp_root=str(tmp_path),
+        proc_root=str(tmp_path / "proc"),
+    )
+    assert result["scanned"] is True
+    assert result["entries"] == []
+    assert result["skipped_reason"] == "no-entries"
+    assert result["board_item"] is None
+    assert manager.delivered == []
+
+
+@pytest.mark.asyncio
 async def test_the_scan_interval_skips_a_second_scan(engine, tmp_path):
     manager = FakeManager(instances=[_live_instance()])
     service = FakeService(engine=engine, manager=manager)
