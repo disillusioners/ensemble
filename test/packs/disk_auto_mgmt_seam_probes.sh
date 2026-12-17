@@ -180,7 +180,11 @@ verdict_of() { printf '%s\n' "$DRY" | grep -F " $SANDBOX/$1 " | grep -v '^occupa
 #   still show the detail).
 NO_CENSUS="$(env -u ENSEMBLE_WT_CENSUS timeout 120 bash "$SCRIPT" "${EX_ARGS[@]}" --proc-root "$PROC_CLEAN" 2>&1)"
 nocensus_line="$(printf '%s\n' "$NO_CENSUS" | grep -F " $SANDBOX/wt-control " | grep -v '^occupancy-detail:' | head -1)"
-#   LEG 2 — an UNREADABLE /proc entry is UNKNOWN-HELD, never unheld.
+#   LEG 2 — an UNREADABLE /proc entry makes the occupancy verdict UNKNOWN
+#   (never not-held); FACT 2 moved the REFUSAL into the per-removal gate
+#   inside --apply, so the DRY RUN records `occupancy=unknown` and refuses
+#   NOTHING on occupancy.  The classification (unknown, never not-held) is
+#   what survives the move.
 UNREADABLE="$(timeout 120 bash "$SCRIPT" "${EX_ARGS[@]}" --census "$CENSUS" --proc-root "$PROC_UNREADABLE" 2>&1)"
 unreadable_line="$(printf '%s\n' "$UNREADABLE" | grep -F " $SANDBOX/wt-control " | grep -v '^occupancy-detail:' | head -1)"
 
@@ -352,8 +356,9 @@ CENSUS_SEAM="$(grep -cE 'ENSEMBLE_WT_CENSUS|--census' "$SCRIPT" 2>/dev/null || t
 # longer emits — F4 / tester carried item A).
 if [[ "$OWN_IMPORT" != "0" && "$OWN_VOCAB" != "0" && "$CENSUS_SEAM" != "0" \
      && "$nocensus_line" == *REFUSE* && "$nocensus_line" == *"ownership=OWNERSHIP_UNKNOWN"* \
-     && "$unreadable_line" == *REFUSE* && "$unreadable_line" == *"occupancy-unknown"* ]]; then
-  node N9 ok "the executor IMPORTS the canonical ownership vocabulary, refuses on a MISSING census read (ownership=OWNERSHIP_UNKNOWN) and on an UNREADABLE /proc entry (occupancy-unknown)"
+     && "$unreadable_line" == *"occupancy=unknown"* \
+     && "$unreadable_line" != *"occupancy-unknown("* ]]; then
+  node N9 ok "the executor IMPORTS the canonical ownership vocabulary, refuses on a MISSING census read (ownership=OWNERSHIP_UNKNOWN) and records occupancy=unknown (never not-held) for an UNREADABLE /proc entry (the refusal now lives in the per-removal gate)"
 else
   node N9 fail "the EXECUTOR side lost the ownership/census gate (import=$OWN_IMPORT vocab=$OWN_VOCAB census-seam=$CENSUS_SEAM; missing-census verdict: ${nocensus_line:-<none>}; unreadable-proc verdict: ${unreadable_line:-<none>}) — the executor must import the canonical ownership vocabulary and treat a missing census read and an unreadable /proc entry as UNKNOWN refusals, never clearances"
 fi

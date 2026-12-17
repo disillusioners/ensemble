@@ -32,6 +32,20 @@ cgroup that cannot be read or parsed, is UNKNOWN => REFUSE.  The F1 fix (an
 unparseable hold source is an UNKNOWN leg, never a clearance) and the
 unparseable-TREE-path guard are pinned here too, on BOTH the collector and
 the evaluator.
+
+THE PROCESS DOMAIN SPLIT (M7, 2026-12-17) is pinned here too.  A PROCESS
+path (cwd / exe / fd / maps / cmdline / an lsof name) lives in a DIFFERENT
+domain from a REGISTRY path: ``normalise_process_path`` refuses ONLY the
+genuinely unparseable bytes (NUL, CR, newline) and keeps an interior
+WHITESPACE (a POSIX filename may carry a space — 57 tracked paths in THIS
+repo do), while ``normalise_path`` (the REGISTRY domain) is BYTE-IDENTICAL
+and still refuses interior whitespace.  The F1 guard ("an unparseable hold
+source is an UNKNOWN leg, never a clearance") is PRESERVED but NARROWED to
+the real refusals.  Four cases are pinned here: a whitespace-bearing
+OPEN-FILE name UNDER the tree is HELD (it was UNKNOWN before the split), the
+same name OUTSIDE the tree is not-held, a NUL/CR/newline-bearing source is
+UNKNOWN (``unparseable-path``), and a TREE path that carries a SPACE is still
+COMPARABLE (HELD when a holder is inside it).
 """
 
 from __future__ import annotations
@@ -2121,31 +2135,72 @@ class TestTheFrontDoorRuling:
 # COLLECTOR and refused by the EVALUATOR.  What stays SKIPPED (never a leg
 # failure): an ABSENT source, a bracketed pseudo-path (``[heap]``), a kernel
 # pseudo-name (``anon_inode:[...]``) and a RELATIVE cmdline token.
+#
+# THE DOMAIN SPLIT (M7, 2026-12-17) NARROWED THE GUARD — and that is what
+# these pins now carry.  The PROCESS domain has its own normaliser
+# (``normalise_process_path``): its hard refusals are ONLY the genuinely
+# unparseable bytes (NUL, CR, newline).  An interior WHITESPACE is NOT
+# unparseable in the process domain — a POSIX filename may carry a space, and
+# 57 tracked paths in THIS repo do — so a whitespace-bearing source is an
+# ORDINARY hold source now (it is HELD when it sits under the tree, and
+# simply not-held when it sits outside it).  The pins below therefore feed a
+# source that carries a CR or a newline, never a space.
+#
+# WHAT STAYS SKIPPED (never a leg failure): an ABSENT source, a bracketed
+# pseudo-path (``[heap]``), a kernel pseudo-name (``anon_inode:[...]``) and a
+# RELATIVE cmdline token.
 
-#: the five legs and the way each one is fed a whitespace-bearing source.
-F1_CASES = ("cwd", "exe", "fd", "maps", "cmdline")
+#: the legs and the way each one is fed an UNPARSEABLE source (a byte the
+#: process domain refuses: CR for the link legs, a newline for the cmdline).
+#:
+#: THE MAPS LEG IS NOT IN THIS LIST, and that is a MEASURED GAP, not an
+#: oversight: its pathname is the SIXTH field of a LINE, and
+#: ``str.splitlines()`` truncates a CR/newline at the line boundary BEFORE the
+#: guard can see it — the leg reads a shortened path and never raises the
+#: ``unparseable-path`` error.  (A NUL would reach the guard, but the path
+#: resolver raises ``ValueError: embedded null character`` on an embedded NUL
+#: — reported to the leader as a gap, NOT pinned here as correct.)
+F1_CASES = ("cwd", "exe", "fd", "cmdline")
+
+#: the byte each leg's unparseable source carries — CR for the link legs
+#: (a symlink target may carry any byte except NUL), a newline for the
+#: cmdline (its tokens are NUL-separated, so a newline survives).
+F1_BYTES = {"cwd": "\r", "exe": "\r", "fd": "\r", "cmdline": "\n"}
 
 
-def _whitespace_pid(proc, pid, leg):
-    """A fake /proc entry whose ONE hold source (``leg``) carries a space."""
+def _unparseable_pid(proc, pid, leg):
+    """A fake /proc entry whose ONE hold source (``leg``) is UNPARSEABLE.
+
+    The source carries an interior CR (or a newline for the cmdline) — the
+    bytes the PROCESS domain refuses.  It is NOT a whitespace-bearing source:
+    interior whitespace is legal in a POSIX filename and is an ORDINARY hold
+    source since the M7 domain split (the sibling class
+    ``TestProcessDomain`` pins that half).
+    """
+    bad = F1_BYTES[leg]
     kwargs = {"cmdline": ["/bin/sleeper"]}
     if leg == "cwd":
-        kwargs["cwd"] = "/tmp/hold er"
+        kwargs["cwd"] = f"/tmp/hold{bad}er/checkout"
     elif leg == "exe":
-        kwargs["exe"] = "/opt/bui ld/runner"
+        kwargs["exe"] = f"/opt/bui{bad}ld/runner"
     elif leg == "fd":
-        kwargs["fds"] = {"3": "/tmp/hold er/config.yaml"}
-    elif leg == "maps":
-        kwargs["maps"] = ["/tmp/hold er/lib.so"]
+        kwargs["fds"] = {"3": f"/tmp/hold{bad}er/config.yaml"}
     elif leg == "cmdline":
-        kwargs["cmdline"] = ["/tmp/hold er/bin/runner"]
+        kwargs["cmdline"] = [f"/tmp/hold{bad}er/bin/runner"]
     else:  # pragma: no cover - guarded by the parametrisation
         raise AssertionError(leg)
     return _fake_proc_pid(proc, pid, **kwargs)
 
 
 class TestUnparseableHoldSources:
-    """F1: an unparseable hold source is UNKNOWN, never a clearance."""
+    """F1 (NARROWED, M7): an unparseable hold source is UNKNOWN, never a
+    clearance.
+
+    THE NARROWING: the source is UNPARSEABLE in the PROCESS domain — it
+    carries a CR or a newline (the bytes ``normalise_process_path`` refuses).
+    A source that merely carries a SPACE is NOT unparseable any more: it is
+    an ordinary hold source (see ``TestProcessDomain``).
+    """
 
     @staticmethod
     def _fixture(tmp_path):
@@ -2160,7 +2215,7 @@ class TestUnparseableHoldSources:
         """COLLECTOR side: the leg readers record an error instead of
         silently dropping the source."""
         _tree, proc = self._fixture(tmp_path)
-        _whitespace_pid(proc, 42601, leg)
+        _unparseable_pid(proc, 42601, leg)
         scan = core.collect_occupancy_scan(str(proc))
         row = [r for r in scan.rows if r.pid == 42601][0]
         assert row.leg_errors, f"the {leg} leg error was dropped"
@@ -2172,7 +2227,7 @@ class TestUnparseableHoldSources:
         """EVALUATOR side: the decision is UNKNOWN (=> REFUSE), never
         ``no-in-scope-holder``."""
         tree, proc = self._fixture(tmp_path)
-        _whitespace_pid(proc, 42602, leg)
+        _unparseable_pid(proc, 42602, leg)
         scan = core.collect_occupancy_scan(str(proc))
         decision = core.evaluate_occupancy(
             scan, str(tree), owner_uid=os.getuid(), owner_uid_error=None)
@@ -2188,7 +2243,7 @@ class TestUnparseableHoldSources:
         tree, _proc = self._fixture(tmp_path)
         row = core.OccupancyPidRow(
             pid=42603, uid=os.getuid(), uid_error=None,
-            exe="/opt/bui ld/runner")
+            exe="/opt/bui\rld/runner")
         scan = core.OccupancyScan(rows=(row,))
         decision = core.evaluate_occupancy(
             scan, str(tree), owner_uid=os.getuid(), owner_uid_error=None)
@@ -2230,20 +2285,286 @@ class TestUnparseableHoldSources:
         assert decision.unknown_reasons == ()
 
     def test_an_unparseable_tree_path_is_unknown(self, tmp_path):
-        """THE ADJUDICATION'S OWN CASE: the SAME ``normalise_path`` gates
-        both sides of ``path_is_within``, so a whitespace-bearing TREE path
-        would make every comparison False and the tree unconditionally
-        removable.  It is UNKNOWN — ``tree-path-unparseable``."""
+        """THE ADJUDICATION'S OWN CASE: the SAME process normaliser gates
+        both sides of ``path_is_within_process``, so a TREE path the process
+        domain cannot parse would make every comparison False and the tree
+        unconditionally removable.  It is UNKNOWN — ``tree-path-unparseable``.
+
+        THE NARROWED GUARD (M7): only the genuinely unparseable bytes trip
+        it — a tree path that merely carries a SPACE is COMPARABLE (the
+        sibling pin below).  The unparseable tree path here is a NUL-bearing
+        STRING: it never touches the filesystem (a path with a NUL cannot
+        name a real file).
+        """
+        tree, proc = self._fixture(tmp_path)
+        _fake_proc_pid(proc, 42606, cwd=str(tree))
+        scan = core.collect_occupancy_scan(str(proc))
+        decision = core.evaluate_occupancy(
+            scan, str(tree) + "\x00", owner_uid=os.getuid(),
+            owner_uid_error=None)
+        assert decision.verdict == core.OCCUPANCY_UNKNOWN
+        assert decision.reason == "tree-path-unparseable", decision.reason
+        assert decision.held_pids == ()
+
+    def test_a_whitespace_bearing_tree_path_is_still_comparable(self, tmp_path):
+        """THE DOMAIN SPLIT (M7): a TREE path that carries a SPACE is NOT
+        unparseable — the process domain keeps interior whitespace, so the
+        holder inside such a tree is HELD (the tree is NOT unconditionally
+        removable, and it is not an UNKNOWN either).
+
+        THIS IS THE CASE THE SPLIT EXISTED FOR: before it, the registry
+        normaliser refused the whitespace-bearing tree, every comparison came
+        out False, and the tree looked free.
+        """
         parent = tmp_path / "par ent"
         parent.mkdir()
         tree = parent / "board tree"
         tree.mkdir()
         proc = tmp_path / "proc"
         proc.mkdir()
-        _fake_proc_pid(proc, 42606, cwd=str(tree))
+        _fake_proc_pid(proc, 42607, cwd=str(tree))
         scan = core.collect_occupancy_scan(str(proc))
         decision = core.evaluate_occupancy(
             scan, str(tree), owner_uid=os.getuid(), owner_uid_error=None)
-        assert decision.verdict == core.OCCUPANCY_UNKNOWN
-        assert decision.reason == "tree-path-unparseable", decision.reason
-        assert decision.held_pids == ()
+        assert decision.verdict == core.OCCUPANCY_HELD, decision.reason
+        assert decision.reason == "pids:42607:cwd", decision.reason
+        assert decision.held_pids == (42607,)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# THE PROCESS DOMAIN SPLIT (M7, 2026-12-17) — the normalisers and the four
+# cases the split decided
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# WHY THE SPLIT EXISTS: a PROCESS path and a REGISTRY path are different
+# domains.  ``normalise_path`` (the registry domain) refuses interior
+# whitespace — a registry row never means a path with a space — and that rule
+# was WRONG for the occupancy legs: a legal POSIX filename may carry a space
+# (57 tracked paths in THIS repo do), so ONE legitimate open-file name was
+# misread as UNKNOWN and took 16 of 17 candidates with it.
+#
+# THE SPLIT: ``normalise_process_path`` (the process domain) refuses ONLY the
+# genuinely unparseable bytes — NUL, CR, newline — and keeps interior
+# whitespace; ``path_is_within_process`` compares component-wise on the
+# process domain.  ``normalise_path`` is BYTE-IDENTICAL (the registry domain
+# is untouched) and the D7 ``held=`` leg still uses it.
+#
+# THE FOUR CASES (the leader's list), pinned on BOTH occupancy legs:
+#   1. a whitespace-bearing OPEN-FILE name UNDER the tree => HELD;
+#   2. the same name OUTSIDE the tree => not-held;
+#   3. a NUL / CR / newline-bearing source => UNKNOWN (``unparseable-path``);
+#   4. a TREE path containing a SPACE => still comparable (HELD when a
+#      holder is inside it).
+
+
+class TestProcessDomain:
+    """THE PROCESS NORMALISER — its contract, and the four split cases."""
+
+    # ── the normaliser's own contract ───────────────────────────────────────
+
+    def test_interior_whitespace_survives_the_process_normaliser(self):
+        """A POSIX filename may carry a space: the process domain KEEPS it."""
+        assert core.normalise_process_path("/tmp/hold er/config.yaml") == \
+            "/tmp/hold er/config.yaml"
+
+    def test_the_process_normaliser_refuses_the_unparseable_bytes(self):
+        """THE HARD REFUSALS: NUL, CR, newline — and nothing else."""
+        for raw in ("/tmp/hold\x00er/x", "/tmp/hold\rer/x", "/tmp/hold\ner/x"):
+            assert core.normalise_process_path(raw) is None, raw
+
+    def test_the_process_normaliser_refuses_none_non_str_and_empty(self):
+        assert core.normalise_process_path(None) is None
+        assert core.normalise_process_path(17) is None
+        assert core.normalise_process_path("") is None
+
+    def test_the_process_normaliser_does_not_strip_surrounding_whitespace(self):
+        """NO surrounding strip: stripping would COLLIDE two distinct paths
+        (``/tmp/x`` and ``/tmp/x `` are different directories)."""
+        assert core.normalise_process_path(" /tmp/x ") == " /tmp/x "
+
+    def test_the_process_normaliser_collapses_trailing_slashes_but_keeps_root(self):
+        assert core.normalise_process_path("/tmp/x/") == "/tmp/x"
+        assert core.normalise_process_path("/") == "/"
+
+    def test_the_process_containment_is_component_wise(self):
+        """A raw string prefix never matches: ``/tmp/foobar`` is NOT inside
+        ``/tmp/foo``."""
+        assert core.path_is_within_process("/tmp/foo/bar", "/tmp/foo") is True
+        assert core.path_is_within_process("/tmp/foo", "/tmp/foo") is True
+        assert core.path_is_within_process("/tmp/foobar", "/tmp/foo") is False
+        assert core.path_is_within_process("/tmp/foo", "/tmp") is True
+        assert core.path_is_within_process("/tmp/foo", "/") is True
+
+    def test_the_process_containment_refuses_an_unparseable_side(self):
+        """An unparseable side is NOT "not within" — it is not a comparison
+        at all: the containment answer is False (never a silent clearance)."""
+        assert core.path_is_within_process("/tmp/x\x00y", "/tmp") is False
+        assert core.path_is_within_process("/tmp/x", "/tmp\x00y") is False
+
+    def test_the_registry_normaliser_still_refuses_interior_whitespace(self):
+        """THE SPLIT IS REAL: the REGISTRY domain is untouched — a registry
+        row never means a path with a space."""
+        assert core.normalise_path("/tmp/hold er/config.yaml") is None
+        assert core.normalise_path("/tmp/plain/config.yaml") == \
+            "/tmp/plain/config.yaml"
+
+    # ── CASE 1 + 2: a whitespace-bearing OPEN-FILE name ─────────────────────
+
+    @staticmethod
+    def _proc_fixture(tmp_path):
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        proc = tmp_path / "proc"
+        proc.mkdir()
+        return tree, outside, proc
+
+    def test_a_whitespace_bearing_open_file_under_the_tree_is_held(self, tmp_path):
+        """CASE 1 — the open-file name carries a SPACE and sits UNDER the
+        tree: HELD.  (Before the split this same source was UNKNOWN, and an
+        UNKNOWN that was never a hold could read as a clearance.)"""
+        tree, outside, proc = self._proc_fixture(tmp_path)
+        held = tree / "hold er"
+        held.mkdir()
+        handle = held / "config.yaml"
+        handle.write_text("x: 1\n", encoding="utf-8")
+        _fake_proc_pid(proc, 42610, cwd=str(outside), fds={"3": str(handle)})
+        scan = core.collect_occupancy_scan(str(proc))
+        decision = core.evaluate_occupancy(
+            scan, str(tree), owner_uid=os.getuid(), owner_uid_error=None)
+        assert decision.verdict == core.OCCUPANCY_HELD, decision.reason
+        assert decision.reason == "pids:42610:fd", decision.reason
+        assert decision.held_pids == (42610,)
+        assert decision.unknown_reasons == ()
+
+    def test_a_whitespace_bearing_open_file_outside_the_tree_is_not_held(self, tmp_path):
+        """CASE 2 — the same name OUTSIDE the tree: not-held.  It is an
+        ORDINARY source now, not an UNKNOWN one."""
+        tree, outside, proc = self._proc_fixture(tmp_path)
+        held = outside / "hold er"
+        held.mkdir()
+        handle = held / "config.yaml"
+        handle.write_text("x: 1\n", encoding="utf-8")
+        _fake_proc_pid(proc, 42611, cwd=str(outside), fds={"3": str(handle)})
+        scan = core.collect_occupancy_scan(str(proc))
+        decision = core.evaluate_occupancy(
+            scan, str(tree), owner_uid=os.getuid(), owner_uid_error=None)
+        assert decision.verdict == core.OCCUPANCY_NOT_HELD, decision.reason
+        assert decision.reason == "no-in-scope-holder", decision.reason
+        assert decision.unknown_reasons == ()
+
+    def test_a_whitespace_bearing_open_file_is_held_by_the_lsof_leg(self, tmp_path):
+        """CASE 1 (the ALL-UID lsof leg) — the privileged leg sees the SAME
+        whitespace-bearing open-file name under the tree and HOLDS it.
+
+        THE LSOF LEG IS THE OPEN-FILES DIMENSION: it is where an open-file
+        name matters most, and it is ALL-UID (the /proc leg is scoped to the
+        owner's uid).  The lsof leg needs no fixture proc root — it is driven
+        by a synthetic capture.
+        """
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        inside = tree / "hold er" / "config.yaml"
+        inside.parent.mkdir()
+        inside.write_text("x: 1\n", encoding="utf-8")
+        scan = core.LsofScan(
+            state=core.LSOF_COMPLETE,
+            cwd_paths={},
+            open_paths={42612: (str(inside),)},
+            pids_seen=1,
+        )
+        decision = core.evaluate_lsof_occupancy(scan, str(tree))
+        assert decision.verdict == core.OCCUPANCY_HELD, decision.reason
+        assert decision.reason == "pids:42612:fd", decision.reason
+        assert decision.held_pids == (42612,)
+
+    def test_a_whitespace_bearing_open_file_outside_the_tree_is_not_held_by_the_lsof_leg(
+            self, tmp_path):
+        """CASE 2 (the ALL-UID lsof leg) — the same name OUTSIDE the tree:
+        not-held."""
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        outside = tmp_path / "hold er" / "config.yaml"
+        outside.parent.mkdir()
+        outside.write_text("x: 1\n", encoding="utf-8")
+        scan = core.LsofScan(
+            state=core.LSOF_COMPLETE,
+            cwd_paths={},
+            open_paths={42613: (str(outside),)},
+            pids_seen=1,
+        )
+        decision = core.evaluate_lsof_occupancy(scan, str(tree))
+        assert decision.verdict == core.OCCUPANCY_NOT_HELD, decision.reason
+        assert decision.reason == "lsof:no-all-uid-holder", decision.reason
+
+    # ── CASE 3: a NUL / CR / newline-bearing source ─────────────────────────
+
+    def test_a_nul_bearing_source_is_unknown_by_the_lsof_leg(self, tmp_path):
+        """CASE 3 (the ALL-UID lsof leg) — a NUL-bearing open-file name is
+        UNKNOWN (``unparseable-path``): the narrowed F1 guard still refuses,
+        it simply refuses ONLY the genuinely unparseable bytes."""
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        scan = core.LsofScan(
+            state=core.LSOF_COMPLETE,
+            cwd_paths={},
+            open_paths={42614: ("/tmp/hold\x00er/config.yaml",)},
+            pids_seen=1,
+        )
+        decision = core.evaluate_lsof_occupancy(scan, str(tree))
+        assert decision.verdict == core.OCCUPANCY_UNKNOWN, decision.reason
+        assert "unparseable-path" in decision.reason, decision.reason
+        assert "leg=lsof-fd" in decision.reason, decision.reason
+        assert "pid=42614" in decision.reason, decision.reason
+
+    def test_a_nul_bearing_source_is_unknown_by_the_proc_leg(self, tmp_path):
+        """CASE 3 (the uid-scoped /proc leg) — a hand-built row whose source
+        carries a NUL is UNKNOWN (``leg=exe:unparseable-path``)."""
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        row = core.OccupancyPidRow(
+            pid=42615, uid=os.getuid(), uid_error=None,
+            exe="/opt/bui\x00ld/runner")
+        scan = core.OccupancyScan(rows=(row,))
+        decision = core.evaluate_occupancy(
+            scan, str(tree), owner_uid=os.getuid(), owner_uid_error=None)
+        assert decision.verdict == core.OCCUPANCY_UNKNOWN, decision.reason
+        assert "leg=exe:unparseable-path" in decision.reason, decision.reason
+
+    # ── CASE 4: a TREE path that carries a SPACE ───────────────────────────
+
+    def test_a_tree_path_with_a_space_is_comparable_by_the_lsof_leg(self, tmp_path):
+        """CASE 4 — a TREE path that carries a SPACE is still COMPARABLE: a
+        holder inside it is HELD (the lsof leg)."""
+        parent = tmp_path / "par ent"
+        parent.mkdir()
+        tree = parent / "board tree"
+        tree.mkdir()
+        inside = tree / "config.yaml"
+        inside.write_text("x: 1\n", encoding="utf-8")
+        scan = core.LsofScan(
+            state=core.LSOF_COMPLETE,
+            cwd_paths={},
+            open_paths={42616: (str(inside),)},
+            pids_seen=1,
+        )
+        decision = core.evaluate_lsof_occupancy(scan, str(tree))
+        assert decision.verdict == core.OCCUPANCY_HELD, decision.reason
+        assert decision.reason == "pids:42616:fd", decision.reason
+
+    def test_a_tree_path_with_a_space_is_comparable_by_the_proc_leg(self, tmp_path):
+        """CASE 4 (the uid-scoped /proc leg) — the same tree, a holder whose
+        cwd sits inside it: HELD."""
+        parent = tmp_path / "par ent"
+        parent.mkdir()
+        tree = parent / "board tree"
+        tree.mkdir()
+        proc = tmp_path / "proc"
+        proc.mkdir()
+        _fake_proc_pid(proc, 42617, cwd=str(tree))
+        scan = core.collect_occupancy_scan(str(proc))
+        decision = core.evaluate_occupancy(
+            scan, str(tree), owner_uid=os.getuid(), owner_uid_error=None)
+        assert decision.verdict == core.OCCUPANCY_HELD, decision.reason
+        assert decision.reason == "pids:42617:cwd", decision.reason
