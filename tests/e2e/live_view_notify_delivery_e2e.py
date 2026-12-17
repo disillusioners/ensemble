@@ -18,18 +18,24 @@ SCENARIOS (parameterised)
     smoke      boot both processes, publish, drive ONE notify, prove the
                creator transcript carries it, tear down.  THE FENCE
                REGRESSION GUARD — it stays intact in every later commit.
-    delivery   MID-TURN + IDLE creator states, one notify each, each
-               observed THROUGH THE POLL to consumption AND finalization
-               (the job row terminal, the message row consumed, the task
-               row terminal, ``job_locks`` back to 0).
+    delivery-midturn
+               the creator is RUNNING with a slow tool call IN FLIGHT at
+               notify time; the notify must land at the creator's NEXT
+               LLM call (the transcript ORDER is the proof) and the lane
+               rows must reach their terminal states.
+    delivery-idle
+               the creator is non-terminal idle at notify time; the notify
+               wakes a REAL turn (status RUNNING + an assistant turn) and
+               the same poll observes the terminal states.
 
-IMPLEMENTED SCENARIOS = ``smoke`` + ``delivery`` (the ``SCENARIOS`` dict
-below is the authority: a name that is not in that dict is NOT runnable,
-and this docstring never advertises a scenario the dict does not hold).
+IMPLEMENTED SCENARIOS = ``smoke`` + ``delivery-midturn`` +
+``delivery-idle`` (the ``SCENARIOS`` dict below is the authority: a name
+that is not in that dict is NOT runnable, and this docstring never
+advertises a scenario the dict does not hold).
 
 PACK GROUPING (measured, see the report): each group must fit under
-``timeout 300``.  ``smoke`` is the smallest; ``delivery`` is two states
-(one slow tool call + one idle wake-up).
+``timeout 300``.  The delivery legs are TWO groups: measured together
+they exceeded the cap (two boots + a 45 s tool call + two LLM turns).
 
 PORTS (OVERRIDABLE — documented ENV OVERRIDES)
 ----------------------------------------------
@@ -356,6 +362,7 @@ class Harness:
         self.evidence: dict[str, Any] = {}
         self.evidence_dir: Path | None = None
         self.results: list[dict[str, Any]] = []
+        self.timeline: list[dict[str, Any]] = []
         self.tag_prefix = f"notify-e2e-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
         self.created: dict[str, list[str]] = {
             "project_ids": [], "instance_ids": [], "view_ids": [],
@@ -571,6 +578,11 @@ class Harness:
             label="MAIN /readyz",
         )
         bound = self._assert_bound_port(proc, self.main_port, "MAIN")
+        self.phase(
+            "main_boot", port=self.main_port, bound_port=bound,
+            livez_seconds=round(booted, 1),
+            readyz_seconds=round(booted + ready_s, 1),
+        )
         return {
             "pid": proc.pid,
             "port": self.main_port,
@@ -604,6 +616,13 @@ class Harness:
             label="sidecar /views/livez",
         )
         bound = self._assert_bound_port(proc, self.sidecar_port, "sidecar")
+        self.phase(
+            "sidecar_boot", port=self.sidecar_port, bound_port=bound,
+            boot_seconds=round(booted, 1),
+            custom_agent_discovery=len(
+                _custom_agent_discovery_lines(proc)
+            ),
+        )
         return {
             "pid": proc.pid,
             "port": self.sidecar_port,
@@ -694,10 +713,29 @@ class Harness:
     def record(self, name: str, payload: Any) -> None:
         self.results.append({"name": name, "at": now_iso(), "payload": payload})
 
+    def phase(self, name: str, **fields: Any) -> None:
+        """Record a phase marker — written IMMEDIATELY to the evidence dir.
+
+        A run killed by the pack's ``timeout 300`` never reaches the final
+        evidence write, so the timeline is the only record of where the
+        budget went. Every line is flushed at once.
+        """
+        entry = {"phase": name, "at": now_iso(), "t": round(time.monotonic(), 1)}
+        entry.update(fields)
+        self.timeline.append(entry)
+        if self.evidence_dir is not None:
+            try:
+                with open(self.evidence_dir / "timeline.jsonl", "a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(entry, default=str) + "\n")
+                    handle.flush()
+            except OSError:
+                pass
+
     def write_evidence(self, final: dict[str, Any]) -> None:
         if self.evidence_dir is None:
             return
         redacted = _redact(final, secrets=self._secret_values())
+        redacted["timeline"] = self.timeline
         (self.evidence_dir / "evidence.json").write_text(
             json.dumps(redacted, indent=2, default=str), encoding="utf-8"
         )
@@ -1418,25 +1456,48 @@ def poll_delivery(
     }
 
 
-async def scenario_delivery(harness: Harness) -> dict[str, Any]:
-    """THE CRITICAL LEG — MID-TURN + IDLE delivery, observed to FINALIZE.
+async def scenario_delivery_midturn(harness: Harness) -> dict[str, Any]:
+    """THE CRITICAL LEG (1/2) — MID-TURN delivery, observed to FINALIZE.
 
-    MID-TURN: the creator is RUNNING with a slow tool call IN FLIGHT at
-    notify time; the notify must reach the creator at its NEXT LLM call
-    (the transcript ORDER is the proof) and the lane rows must reach
-    their terminal states with ``job_locks`` back to 0.
+    The creator is RUNNING with a slow tool call IN FLIGHT at notify time;
+    the notify must reach the creator at its NEXT LLM call (the
+    transcript ORDER is the proof) and the lane rows must reach their
+    terminal states with ``job_locks`` back to 0.
 
-    IDLE: the creator is non-terminal idle at notify time; the notify
-    wakes a REAL turn (status RUNNING, an assistant turn follows) and the
-    same finalization poll observes the terminal states.
+    MEASURED SPLIT: the mid-turn + idle legs together exceeded the
+    pack's 300 s cap (two boots + a 45 s tool call + two LLM turns), so
+    they are TWO runnable groups.
     """
     out: dict[str, Any] = {}
     api = MainApi(harness)
-    project = api.create_project(f"{harness.tag_prefix}-delivery")
+    project = api.create_project(f"{harness.tag_prefix}-delivery-midturn")
     harness.created["project_ids"].append(project["project_id"])
     out["project"] = {"project_id": project["project_id"]}
-    out["mid_turn"] = await _delivery_leg(harness, api, project["project_id"], "mid-turn")
-    out["idle"] = await _delivery_leg(harness, api, project["project_id"], "idle")
+    harness.phase("leg_start", leg="mid-turn")
+    out["mid_turn"] = await _delivery_leg(
+        harness, api, project["project_id"], "mid-turn"
+    )
+    harness.phase("leg_done", leg="mid-turn")
+    return out
+
+
+async def scenario_delivery_idle(harness: Harness) -> dict[str, Any]:
+    """THE CRITICAL LEG (2/2) — IDLE delivery, observed to FINALIZE.
+
+    The creator is non-terminal idle at notify time; the notify wakes a
+    REAL turn (status RUNNING, an assistant turn follows) and the same
+    finalization poll observes the terminal states.
+    """
+    out: dict[str, Any] = {}
+    api = MainApi(harness)
+    project = api.create_project(f"{harness.tag_prefix}-delivery-idle")
+    harness.created["project_ids"].append(project["project_id"])
+    out["project"] = {"project_id": project["project_id"]}
+    harness.phase("leg_start", leg="idle")
+    out["idle"] = await _delivery_leg(
+        harness, api, project["project_id"], "idle"
+    )
+    harness.phase("leg_done", leg="idle")
     return out
 
 
@@ -1650,7 +1711,8 @@ def _wait_for_turn_start(
 
 SCENARIOS = {
     "smoke": scenario_smoke,
-    "delivery": scenario_delivery,
+    "delivery-midturn": scenario_delivery_midturn,
+    "delivery-idle": scenario_delivery_idle,
 }
 
 
