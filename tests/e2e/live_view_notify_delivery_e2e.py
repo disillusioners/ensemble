@@ -682,6 +682,7 @@ class Harness:
         self.evidence_dir: Path | None = None
         self.results: list[dict[str, Any]] = []
         self.timeline: list[dict[str, Any]] = []
+        self.logs_copied: list[dict[str, Any]] = []
         self.tag_prefix = f"notify-e2e-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
         self.created: dict[str, list[str]] = {
             "project_ids": [], "instance_ids": [], "view_ids": [],
@@ -1356,7 +1357,7 @@ class Harness:
                 "source": log.name, "source_bytes": size,
                 "evidence": target.name, "evidence_bytes": target.stat().st_size,
             })
-        self.evidence["logs_copied"] = copied
+        self.logs_copied = copied
 
     def _secret_values(self) -> list[str]:
         values = [
@@ -3409,6 +3410,7 @@ def run(argv: list[str]) -> int:
         # Logs first (the wave root still holds them), then the teardown
         # MEASUREMENT (it must land in evidence.json), then the removal.
         harness.copy_logs()
+        final["logs_copied"] = harness.logs_copied
         try:
             if harness.root is not None and not args.keep:
                 final["wave_teardown"] = harness.cleanup_fence()
