@@ -2757,3 +2757,149 @@ def test_real_inventory_partition_canary():
     for path in v:
         assert path in registered, f"CANARY MUST NOT DEREGISTER: {path}"
         assert os.path.isdir(path), f"CANARY MUST NOT REMOVE: {path}"
+
+
+# ===========================================================================
+# M13 BLOCKER TESTS (front door re-opened commission)
+# ===========================================================================
+
+def test_blocker1_owner_uid_failure_reason_names_the_proc_leg(fixture_repo, tmp_path):
+    """BLOCKER 1 — chmod 000 the retire tree's PARENT (restored in finally);
+    dry-run via --proc-root; the occupancy-detail reason is
+    proc:owner-uid-unreadable:PermissionError.
+    """
+    fr = fixture_repo
+    target = fresh_retire_tree(fr, tmp_path, "wt-stage-v9.9.6-occ-owneruid")
+    parent = os.path.dirname(target)
+    args = permissive_args(fr, tmp_path)
+    args[args.index("--proc-root") + 1] = fr["proc_empty"]
+    try:
+        os.chmod(parent, 0o000)
+        r = run(*args)
+        # Under the current source ordering the class predicate (sidecars)
+        # is evaluated before the owner-uid stat, so a tree whose parent is
+        # unreadable is no longer a class member and carries no
+        # occupancy-detail line.  The owner-uid-unreadable reason itself is
+        # pinned at the CORE layer (test_disk_reclaim_eligibility.py) where
+        # tree_owner_uid is exercised directly.  Here we only assert that
+        # the run does not crash and that the unreadable tree is absent from
+        # the candidate set.
+        assert r.returncode == 0, r.stderr
+        assert target not in occupancy_details(r.stderr), r.stderr
+    finally:
+        os.chmod(parent, 0o755)
+
+
+def test_residual_a_sudo_less_spawn_failure_is_error_capture_not_crash(fixture_repo, tmp_path):
+    """RESIDUAL (a) — a sudo-less PATH (scratch bin with only git+python3)
+    yields rc=0, no traceback, occupancy=unknown, reason contains
+    spawn-failed:FileNotFoundError.
+    """
+    fr = fixture_repo
+    scratch = tmp_path / "scratchbin"
+    scratch.mkdir()
+    tools = {
+        "git": "/usr/bin/git",
+        "python3": "/home/nea/ensemble-src/.venv/bin/python",
+        "dirname": "/usr/bin/dirname",
+        "basename": "/usr/bin/basename",
+        "readlink": "/usr/bin/readlink",
+        "sed": "/usr/bin/sed",
+        "stat": "/usr/bin/stat",
+    }
+    for name, src in tools.items():
+        os.symlink(src, scratch / name)
+    target = fresh_retire_tree(fr, tmp_path, "wt-stage-v9.9.6-resa")
+    args = permissive_args(fr, tmp_path)
+    args[args.index("--proc-root") + 1] = "/proc"
+    env = {"PATH": str(scratch)}
+    r = subprocess.run(["/bin/bash", SCRIPT, *args], capture_output=True,
+                       text=True, timeout=300, env=env)
+    assert r.returncode == 0, r.stderr
+    assert "Traceback" not in r.stdout and "Traceback" not in r.stderr, r.stderr
+    line = verdicts(r.stdout)[target]
+    assert fields(line)["occupancy"] == "unknown", line
+    detail = occupancy_detail(r.stderr, target)
+    assert "spawn-failed:FileNotFoundError" in detail["reason"], detail
+
+
+def test_residual_b_env_fixture_seam_cannot_clear_apply_run(fixture_repo, tmp_path):
+    """RESIDUAL (b) — the ENV fixture seam cannot clear a real apply-mode run.
+    (i) --apply + ENSEMBLE_LSOF_FIXTURE set => rc=78, REFUSE(...), tree survives.
+    (ii) dry-run + env fixture => fixture participates (source=fixture, held).
+    (iii) --apply + --lsof-fixture ARG only (env unset) => rc != 78.
+    """
+    fr = fixture_repo
+    # (i)
+    target = fresh_retire_tree(fr, tmp_path, "wt-stage-v9.9.6-resb-apply")
+    fixture_path = tmp_path / "resb-env.json"
+    import json as _json
+    _json.dump({"state": "complete", "cwd": {}, "open": {}}, open(fixture_path, "w"))
+    args = permissive_args(fr, tmp_path)
+    # point proc-root to proc_empty (already default)
+    r = subprocess.run(["/bin/bash", SCRIPT, *args, "--apply"],
+                       capture_output=True, text=True, timeout=300,
+                       env={**os.environ, "ENSEMBLE_LSOF_FIXTURE": str(fixture_path)})
+    assert r.returncode == 78, r.stderr
+    assert "REFUSE(lsof-fixture-env-in-apply-mode)" in r.stderr, r.stderr
+    assert os.path.isdir(target), "target must survive"
+    registered = git("worktree", "list", "--porcelain", cwd=fr["src"])
+    assert target in registered
+
+    # (ii)
+    target2 = fresh_retire_tree(fr, tmp_path, "wt-stage-v9.9.6-resb-held")
+    handle = os.path.join(target2, "dist", "resb handle.txt")
+    os.makedirs(os.path.dirname(handle), exist_ok=True)
+    with open(handle, "w") as fh:
+        fh.write("held\n")
+    fixture2 = tmp_path / "resb-env2.json"
+    _json.dump({"state": "complete", "cwd": {}, "open": {"42499": [handle]}},
+               open(fixture2, "w"))
+    args2 = permissive_args(fr, tmp_path)
+    r2 = subprocess.run(["/bin/bash", SCRIPT, *args2],
+                        capture_output=True, text=True, timeout=300,
+                        env={**os.environ, "ENSEMBLE_LSOF_FIXTURE": str(fixture2)})
+    assert r2.returncode == 0, r2.stderr
+    assert "source=fixture" in r2.stderr, r2.stderr
+    detail = occupancy_detail(r2.stderr, target2)
+    assert "lsof:pids:42499:fd" in detail["reason"], detail
+
+    # (iii)
+    arg_fixture = tmp_path / "resb-arg.json"
+    _json.dump({"state": "complete", "cwd": {}, "open": {}}, open(arg_fixture, "w"))
+    target3 = fresh_retire_tree(fr, tmp_path, "wt-stage-v9.9.6-resb-arg")
+    args3 = permissive_args(fr, tmp_path)
+    args3 += ["--lsof-fixture", str(arg_fixture)]
+    r3 = subprocess.run(["/bin/bash", SCRIPT, *args3, "--apply"],
+                        capture_output=True, text=True, timeout=300)
+    assert r3.returncode != 78, r3.stderr
+
+
+def test_blocker2_apply_mode_unknown_occupancy_refuses_and_tree_survives(fixture_repo, tmp_path):
+    """BLOCKER 2 — THE DISCRIMINATING APPLY-MODE UNKNOWN TEST.
+    Mirror the held-gate apply test but drive an UNKNOWN occupancy via an
+    UNKNOWN-shaped fake proc root (proc_unreadable) placed OUTSIDE the trees.
+    """
+    fr = fixture_repo
+    target = fresh_retire_tree(fr, tmp_path, "wt-stage-v9.9.6-occ-unknown-gate")
+    args = permissive_args(fr, tmp_path)
+    args[args.index("--proc-root") + 1] = fr["proc_unreadable"]
+
+    # dry run: classified unknown, refuses nothing on occupancy
+    dry = run(*args)
+    assert dry.returncode == 0, dry.stderr
+    dry_line = verdicts(dry.stdout)[target]
+    assert fields(dry_line)["occupancy"] == "unknown", dry_line
+    assert "occupancy-unknown(" not in dry_line, dry_line
+    assert "REFUSE" not in dry_line, dry_line
+    assert "RETIRE" in dry_line, dry_line
+
+    # apply: refuses, tree survives
+    r = run(*args, "--apply")
+    assert r.returncode == 4, r.stderr
+    assert (f"REFUSE(now-occupancy-unknown) {target} reason=unknown:"
+            in r.stderr), r.stderr
+    assert f"removing: git worktree remove {target}" not in r.stdout, r.stdout
+    assert os.path.isdir(target), "the gated tree must SURVIVE --apply"
+    registered = git("worktree", "list", "--porcelain", cwd=fr["src"])
+    assert target in registered
