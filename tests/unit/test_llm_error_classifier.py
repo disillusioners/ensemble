@@ -13,6 +13,7 @@ from daemon.llm_error_classifier import (
     TransientLLMError,
     ContextLengthExceededError,
     UsageLimitError,
+    ToolPairingInvalidError,
     classify_llm_errors,
     configure_transient_channel_patterns,
     configure_usage_limit_patterns,
@@ -1202,16 +1203,16 @@ class TestTransientChannelClassification:
         assert not isinstance(exc_info.value, TransientLLMError)
 
     def test_2013_invalid_params_terminal(self):
-        """2013 bad-params shape: no allowlist hit → non-retryable,
-        unchanged."""
+        """2013 bad-params shape: now raises ToolPairingInvalidError (P3
+        bare-APIError channel) instead of an untyped terminal."""
         original = _bare_api_error(
             "invalid params, tool call result does not follow tool call (2013)"
         )
 
-        with pytest.raises(openai.APIError) as exc_info:
+        with pytest.raises(ToolPairingInvalidError) as exc_info:
             self._classified_llm(original).invoke([])
 
-        assert exc_info.value is original
+        assert exc_info.value.original is original
 
     def test_non_pattern_bare_api_error_terminal(self):
         """Any other bare APIError message → non-retryable, unchanged."""
@@ -1644,10 +1645,10 @@ class TestUsageLimitClassification:
             "invalid params, tool call result does not follow tool call (2013)"
         )
 
-        with pytest.raises(openai.APIError) as exc_info:
+        with pytest.raises(ToolPairingInvalidError) as exc_info:
             self._classified_llm(original).invoke([])
 
-        assert exc_info.value is original
+        assert exc_info.value.original is original
         assert not isinstance(exc_info.value, UsageLimitError)
         assert not isinstance(exc_info.value, TransientLLMError)
 

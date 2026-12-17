@@ -92,11 +92,13 @@ async def test_signature_switch_off_restores_terminal_reraise(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_harvest_warn_bounded_redacted_no_args(caplog):
+async def test_harvest_warn_bounded_redacted_no_args(caplog, monkeypatch):
     import logging
 
-    # Directly exercise the classifier path by invoking a wrapped fake that raises
-    # an unmatched tool-ish body.
+    HARVEST_MARKER = "[LLM] Tool-pairing harvest (unmatched tool-ish body): "
+
+    # Directly exercise the classifier path by invoking a wrapped fake that
+    # raises an unmatched tool-ish body.
     class _HarvestFake:
         def invoke(self, messages, **kwargs):
             req = MagicMock()
@@ -114,7 +116,47 @@ async def test_harvest_warn_bounded_redacted_no_args(caplog):
             wrapped.invoke([HumanMessage(content="hi")])
         except Exception:
             pass
-    # harvest warn should be present
+    # Exact harvest WARN marker emitted by the classifier.
     joined = "\n".join(r.message for r in caplog.records)
-    assert "Tool-pairing harvest" in joined or "Tool-pairing" in joined
+    assert HARVEST_MARKER in joined, (
+        f"exact harvest WARN marker missing: {joined!r}"
+    )
     assert "sk-abcdefghijklmnopqrstuvwxyz" not in joined
+
+    # Absence for a non-tool-ish body.
+    caplog.clear()
+    class _NonToolFake:
+        def invoke(self, messages, **kwargs):
+            req = MagicMock()
+            raise openai.APIError(
+                message="plain failure",
+                request=req,
+                body={"error": {"message": "secret sk-abcdefghijklmnopqrstuvwxyz plain failure", "code": None}},
+            )
+
+    wrapped2 = classify_llm_errors(_NonToolFake())
+    with caplog.at_level(logging.WARNING):
+        try:
+            wrapped2.invoke([HumanMessage(content="hi")])
+        except Exception:
+            pass
+    joined2 = "\n".join(r.message for r in caplog.records)
+    assert HARVEST_MARKER not in joined2, (
+        f"harvest WARN must be absent for non-tool-ish body: {joined2!r}"
+    )
+
+    # Presence under SW2=0 (harvest is ungated).
+    caplog.clear()
+    import daemon.config as _cfg
+
+    monkeypatch.setattr(_cfg, "get_tool_pairing_signature_family_enabled", lambda: False)
+    wrapped3 = classify_llm_errors(_HarvestFake())
+    with caplog.at_level(logging.WARNING):
+        try:
+            wrapped3.invoke([HumanMessage(content="hi")])
+        except Exception:
+            pass
+    joined3 = "\n".join(r.message for r in caplog.records)
+    assert HARVEST_MARKER in joined3, (
+        f"harvest WARN must be present even with SW2=0: {joined3!r}"
+    )
