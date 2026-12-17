@@ -1694,10 +1694,10 @@ async def scenario_scale_midturn(harness: Harness) -> dict[str, Any]:
     # Probe job: prove the parallel queue is unblocked.
     probe = api.send_message(creator_id, "Probe: summarize in one short sentence.")
     out["probe"] = {"status_code": probe["status_code"]}
-    # Wait for creator to settle (no longer running) best-effort. A 20 s
-    # window is enough: the probe's ACCEPTANCE (200) is the unblocked
-    # proof; the settle is a citation, not the assertion.
-    _deadline = time.monotonic() + 20
+    # Wait for creator to settle (no longer running) best-effort. A 5 s
+    # window: the probe's ACCEPTANCE (200) is the unblocked proof; the
+    # settle is a citation, not the assertion (and the pack cap is tight).
+    _deadline = time.monotonic() + 5
     while time.monotonic() < _deadline:
         info = api.instance_info(creator_id)
         if info.get("status") not in ("running", "processing"):
@@ -1812,7 +1812,7 @@ async def scenario_scale_idle(harness: Harness) -> dict[str, Any]:
     # Probe job.
     probe = api.send_message(creator_id, "Probe: summarize in one short sentence.")
     out["probe"] = {"status_code": probe["status_code"]}
-    _deadline = time.monotonic() + 20
+    _deadline = time.monotonic() + 5
     while time.monotonic() < _deadline:
         info = api.instance_info(creator_id)
         if info.get("status") not in ("running", "processing"):
