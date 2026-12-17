@@ -1842,6 +1842,198 @@ async def scenario_negatives_cap_dedup(harness: Harness) -> dict[str, Any]:
     out["dedup_body"] = recommit_flow["notify"].get("body")
     return out
 
+async def scenario_negatives_creator(harness: Harness) -> dict[str, Any]:
+    """Negatives: terminal + superseded creator."""
+    out: dict[str, Any] = {}
+    api = MainApi(harness)
+
+    # ── TERMINAL arm ──
+    term: dict[str, Any] = {}
+    project = api.create_project(f"{harness.tag_prefix}-negterm")
+    harness.created["project_ids"].append(project["project_id"])
+    term["project_id"] = project["project_id"]
+    creator = api.spawn_instance(CREATOR_AGENT, project["project_id"])
+    creator_id = creator["instance_id"]
+    harness.created["instance_ids"].append(creator_id)
+    term["creator_id"] = creator_id
+
+    rel = f"qa/{harness.tag_prefix}-negterm.html"
+    view = publish_interactive_view(
+        harness,
+        creator_instance_id=creator_id,
+        creator_agent_id=CREATOR_AGENT,
+        project_id=project["project_id"],
+        title=f"{harness.tag_prefix} negterm",
+        questions=[{
+            "text": "What should the negterm run check?",
+            "type": "text",
+            "required": True,
+            "options": None,
+            "recommended": None,
+        }],
+        rel_path=rel,
+    )
+    term["view_id"] = view["view_id"]
+    viewer = Viewer("reports", rel, harness.sidecar_base)
+    post = viewer.enter_passcode(view["passcode"])
+    if not post.get("set_cookie_present"):
+        raise HarnessError(f"passcode POST did not grant a cookie: {post}")
+    shell = viewer.shell_page()
+    token = (shell.pop("_bootstrap") or {}).get("token")
+    if not token:
+        raise HarnessError("the served page carried no bootstrap token")
+
+    # Terminate the creator via MAIN's API.
+    tr = api.terminate(creator_id)
+    term["terminate"] = {"status_code": tr["status_code"]}
+    info = api.instance_info(creator_id)
+    term["status_after_terminate"] = info.get("status")
+
+    before = lane_counts(harness, view["view_id"])
+    flow = answer_and_notify(
+        viewer,
+        view_id=view["view_id"],
+        write_token=token,
+        question_id=view["question_ids"][0],
+        answer_text="negterm answer",
+        note="negterm",
+    )
+    term["notify_status_code"] = flow["notify"]["status_code"]
+    term["notify_body"] = flow["notify"].get("body")
+    body = flow["notify"].get("body") if isinstance(flow["notify"].get("body"), dict) else {}
+    if flow["notify"]["status_code"] != 503:
+        raise HarnessError(f"negterm expected 503, got {flow['notify']['status_code']}")
+    if body.get("creator_instance_status") != "terminal":
+        raise HarnessError(f"negterm expected status terminal, got {body.get('creator_instance_status')!r}")
+    after = lane_counts(harness, view["view_id"])
+    term["lane_before"] = before
+    term["lane_after"] = after
+    if before != after:
+        raise HarnessError(f"negterm wrote rows: before={before} after={after}")
+    out["terminal"] = term
+
+    # ── SUPERSEDED arm ──
+    sup: dict[str, Any] = {}
+    project2 = api.create_project(f"{harness.tag_prefix}-negsup")
+    harness.created["project_ids"].append(project2["project_id"])
+    sup["project_id"] = project2["project_id"]
+    creator2 = api.spawn_instance(CREATOR_AGENT, project2["project_id"])
+    creator2_id = creator2["instance_id"]
+    harness.created["instance_ids"].append(creator2_id)
+    sup["creator_id"] = creator2_id
+
+    rel2 = f"qa/{harness.tag_prefix}-negsup.html"
+    view2 = publish_interactive_view(
+        harness,
+        creator_instance_id=creator2_id,
+        creator_agent_id=CREATOR_AGENT,
+        project_id=project2["project_id"],
+        title=f"{harness.tag_prefix} negsup",
+        questions=[{
+            "text": "What should the negsup run check?",
+            "type": "text",
+            "required": True,
+            "options": None,
+            "recommended": None,
+        }],
+        rel_path=rel2,
+    )
+    sup["view_id"] = view2["view_id"]
+    viewer2 = Viewer("reports", rel2, harness.sidecar_base)
+    post2 = viewer2.enter_passcode(view2["passcode"])
+    if not post2.get("set_cookie_present"):
+        raise HarnessError(f"passcode POST did not grant a cookie: {post2}")
+    shell2 = viewer2.shell_page()
+    token2 = (shell2.pop("_bootstrap") or {}).get("token")
+    if not token2:
+        raise HarnessError("the served page carried no bootstrap token")
+
+    # Write a supersession row directly (tagged direct row).
+    import uuid as _uuid
+    succ_id = str(_uuid.uuid4())
+    _upd = (
+        "INSERT INTO instance_supersessions "
+        "(id, predecessor_instance_id, successor_instance_id, "
+        "binding_source_id, binding_external_user_id, status) VALUES ("
+        "'" + str(_uuid.uuid4()) + "', "
+        "'" + creator2_id + "', "
+        "'" + succ_id + "', "
+        "'notify-e2e-tag', 'notify-e2e-tag', 'pending')"
+    )
+    _env = {k: harness.env_values[k] for k in (
+        "POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_DB",
+        "POSTGRES_USER", "POSTGRES_PASSWORD",
+    )}
+    _snippet = (
+        "import os, psycopg\n"
+        "conn = psycopg.connect(host=os.environ['POSTGRES_HOST'], "
+        "port=os.environ['POSTGRES_PORT'], dbname=os.environ['POSTGRES_DB'], "
+        "user=os.environ['POSTGRES_USER'], password=os.environ['POSTGRES_PASSWORD'])\n"
+        "conn.execute(" + repr(_upd) + ")\n"
+        "conn.commit()\n"
+        "conn.close()\n"
+        "print('ok')\n"
+    )
+    import subprocess as _sp
+    _r = _sp.run(
+        [str(harness.venv_python()), "-c", _snippet],
+        env={**_env, "PATH": os.environ.get("PATH", ""),
+             "PYTHONDONTWRITEBYTECODE": "1"},
+        capture_output=True, text=True, timeout=120,
+    )
+    if _r.returncode != 0:
+        raise HarnessError("supersession insert failed: " + _r.stderr.strip()[-800:])
+    sup["supersession_inserted"] = True
+    status_before = api.instance_info(creator2_id).get("status")
+    sup["instance_status_before"] = status_before
+
+    # Count supersession rows before notify.
+    rows_before = db_query(
+        harness,
+        f"SELECT COUNT(*) AS c FROM instance_supersessions "
+        f"WHERE predecessor_instance_id = '{creator2_id}'",
+    )
+    sup["supersession_rows_before"] = rows_before[0]["c"] if rows_before else 0
+
+    before = lane_counts(harness, view2["view_id"])
+    flow2 = answer_and_notify(
+        viewer2,
+        view_id=view2["view_id"],
+        write_token=token2,
+        question_id=view2["question_ids"][0],
+        answer_text="negsup answer",
+        note="negsup",
+    )
+    sup["notify_status_code"] = flow2["notify"]["status_code"]
+    sup["notify_body"] = flow2["notify"].get("body")
+    body2 = flow2["notify"].get("body") if isinstance(flow2["notify"].get("body"), dict) else {}
+    if flow2["notify"]["status_code"] != 503:
+        raise HarnessError(f"negsup expected 503, got {flow2['notify']['status_code']}")
+    if body2.get("creator_instance_status") != "superseded":
+        raise HarnessError(f"negsup expected status superseded, got {body2.get('creator_instance_status')!r}")
+
+    after = lane_counts(harness, view2["view_id"])
+    sup["lane_before"] = before
+    sup["lane_after"] = after
+    if before != after:
+        raise HarnessError(f"negsup wrote rows: before={before} after={after}")
+
+    # Supersession row unchanged + instance status unchanged.
+    rows_after = db_query(
+        harness,
+        f"SELECT COUNT(*) AS c FROM instance_supersessions "
+        f"WHERE predecessor_instance_id = '{creator2_id}'",
+    )
+    sup["supersession_rows_after"] = rows_after[0]["c"] if rows_after else 0
+    sup["instance_status_after"] = api.instance_info(creator2_id).get("status")
+    if sup["supersession_rows_before"] != sup["supersession_rows_after"]:
+        raise HarnessError("negsup supersession row count changed")
+    if sup["instance_status_before"] != sup["instance_status_after"]:
+        raise HarnessError("negsup instance status changed")
+    out["superseded"] = sup
+
+    return out
+
 async def scenario_smoke(harness: Harness) -> dict[str, Any]:
     """Boot both, publish, ONE notify, prove the transcript carries it."""
     out: dict[str, Any] = {}
@@ -2395,6 +2587,7 @@ SCENARIOS = {
     "scale-midturn": scenario_scale_midturn,
     "scale-idle": scenario_scale_idle,
     "negatives-cap-dedup": scenario_negatives_cap_dedup,
+    "negatives-creator": scenario_negatives_creator,
 }
 
 
