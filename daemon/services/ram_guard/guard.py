@@ -163,6 +163,23 @@ RAM_GUARD_SWEEP_EVERY_TICKS = 25
 #: one empty observation is never enough.
 RAM_GUARD_UNIT_EMPTY_TICKS = 2
 
+#: How many CONSECUTIVE ticks the PROVEN-GONE evidence must hold before
+#: the tick-rate retire leg (the orphan net) retires the record.  Two,
+#: for the SAME reason as ``RAM_GUARD_UNIT_EMPTY_TICKS``: one observation
+#: is never enough — the counter is reset by ANY observation that does
+#: not satisfy the WHOLE predicate.
+RAM_GUARD_PROVEN_GONE_TICKS = 2
+
+#: The ORPHAN TTL backstop — the tick-age after which a 0-measured
+#: reservation is reclaimed REGARDLESS of its creation shape (and
+#: REGARDLESS of the F7 skip).  Fifty ticks = TWO sweep periods
+#: (``RAM_GUARD_SWEEP_EVERY_TICKS`` = 25): the sweep is the only cadence
+#: that reclaims a reservation the tick-rate legs cannot prove gone, so
+#: the backstop is expressed in the sweep's own unit.  A module constant,
+#: deliberately NOT an operator knob (the house DQ7 rule: the guard's
+#: internal disciplines are constants, not settings).
+RAM_GUARD_ORPHAN_TTL_TICKS = 50
+
 #: How many holders the refusal's diagnostic carries (C2) — the TOP by
 #: PAPER (the biggest paper first: that is what saturates the fleet).
 RAM_GUARD_HOLDERS_TOP_N = 8
@@ -1434,6 +1451,10 @@ class RamGuard:
                 record.state = STATE_REFUSED
                 record.reason = REASON_PLATFORM_UNSUPPORTED
                 record.ever_members = (int(pid),)
+                # the orphan TTL's age base — stamped UNDER the lock in
+                # BOTH registration branches (the age is a property of
+                # the record's lifetime, never of its measurement).
+                record.registered_tick = int(self._ticks)
                 self._registry[tracking_id] = record
                 self._counters.bump("ram_kill_refusals_" + refusal_bucket(REASON_PLATFORM_UNSUPPORTED))
             # The registration hand-off (v0.32.49): the record owns the
@@ -1501,6 +1522,12 @@ class RamGuard:
                 record.state = STATE_REFUSED
                 record.reason = REASON_LEADER_UNREADABLE
                 self._counters.bump("ram_kill_refusals_" + refusal_bucket(REASON_LEADER_UNREADABLE))
+            # The ORPHAN TTL's age base (the orphan net): the guard's tick
+            # counter AT REGISTRATION, stamped UNDER the lock so the age
+            # is a property of the record's lifetime.  A record whose
+            # SAMPLING is blocked (never sampled) still ages — the age is
+            # what the TTL backstop reads, never the sample count.
+            record.registered_tick = int(self._ticks)
             self._registry[tracking_id] = record
         # ── The registration hand-off (v0.32.49, §6): the admission's
         # in-flight ledger entry pops — the RECORD owns the derived
@@ -1813,6 +1840,13 @@ class RamGuard:
         # sweep, so a record it retired is no longer in the registry when
         # the sweep looks.
         self._retire_vanished_units()
+        # ── the PROVEN-GONE tick-rate retire leg (the orphan net) — it
+        # runs AFTER the fence-gated leg and BEFORE the sweep.  It is
+        # FENCE-INDEPENDENT: it never consults the escape fence, because
+        # it does not infer "the payload is dead" from the cgroup's
+        # absence — it demands POSITIVE evidence from four independent
+        # sources, twice in a row.
+        self._retire_proven_gone_units()
         if self._sweep_every_ticks > 0 and self._ticks % self._sweep_every_ticks == 0:
             self._liveness_sweep()
         # ── The measured-anchored reconciliation (v0.32.49, §3.2) — the
@@ -2376,6 +2410,161 @@ class RamGuard:
             retired += 1
         return retired
 
+    # ── the PROVEN-GONE tick-rate retire leg (the orphan net) ─────────────
+
+    def _retire_proven_gone_units(self) -> int:
+        """The PROVEN-GONE tick-rate retire leg — the ORPHAN NET.
+
+        **THE SHAPE IT CLOSES (the 2026-12-17 orphan commission).**  A
+        contained bash exec that runs and EXITS BETWEEN two ticks: its
+        unit deactivated and was garbage collected, so ``systemctl stop``
+        no longer returns 0 (the lane's C1 fast path is unwinnable), the
+        unit's cgroup was never observed NON-EMPTY (the tick-path
+        empty-cgroup leg's slow-start guard refuses it) and the F7 skip
+        holds the paper while the cgroup DIRECTORY lingers.  The only
+        reclaim left was the 25-tick sweep ⇒ up to a full sweep period
+        (25-125 s) of stranded 256 MiB / 0-measured paper per orphan,
+        and the fleet saturates (``budget-reservation-saturated``).
+
+        **THE EVIDENCE — four INDEPENDENT sources, TWICE in a row:**
+
+        1. the unit's OWN state read SUCCEEDED and reports the VANISHED
+           shape (an empty ``ControlGroup`` AND (``LoadState=not-found``
+           OR ``ActiveState`` in ``inactive``/``failed``));
+        2. the unit's cgroup DIRECTORY is GONE (``_unit_alive`` is
+           ``False`` — never ``None``, never "unknown");
+        3. NO live process carries the execution's ownership stamp (the
+           tick's own env-stamp index — the free POSITIVE liveness term);
+        4. the record's own group count is zero.
+
+        **THE ESCAPE FENCE IS NEVER CONSULTED.**  ``_escape_excluded()``
+        is not called here: the leg does not infer "the payload is dead"
+        from the cgroup's absence (that inference is the fence-gated R6
+        predicate's job, and it stays fence-gated).  The leg demands
+        POSITIVE evidence instead, and it demands it TWICE — one
+        observation is never enough, and ANY observation that does not
+        satisfy the WHOLE predicate resets the counter.
+
+        **THE GATES.**  A CLAIMED record's release belongs to the lane
+        that owns the claim (the kill arm publishes through it); a
+        KILL_FAILED record keeps its paper (its survivors may still hold
+        their memory — the GONE leg's rule, T-B3).
+
+        **THE PROBE COUNT.**  The evidence re-uses the guard's ONE unit
+        reader (``_read_unit_state``), so a failed/successful read is
+        counted and latched EXACTLY like the tick's own read — the
+        probe's read counter therefore carries one extra read per
+        service-contained record per tick (diagnostic only; no test, no
+        heartbeat, no envelope publishes it), and the WARNING LATCH is
+        unchanged (a failed read still warns ONCE per episode).
+
+        Returns the number of records retired.
+        """
+        with self._lock:
+            records = list(self._registry.values())
+        retired = 0
+        for record in records:
+            # The evidence is gathered OUTSIDE the guard lock (the unit
+            # read may fork — the platform's CACHED read is the same one
+            # the tick's ledger anchor already used, so it is ONE fork per
+            # unit per tick, never two).
+            proven = self._proven_gone_evidence(record)
+            with self._lock:
+                if record.tracking_id not in self._registry:
+                    continue
+                if self._registry.get(record.tracking_id) is not record:
+                    # the id was re-registered with a DIFFERENT record
+                    # while we probed ⇒ never retire the wrong one
+                    continue
+                if not proven:
+                    # ANY observation that does not satisfy the whole
+                    # predicate resets the counter (the discipline of
+                    # ``RAM_GUARD_UNIT_EMPTY_TICKS``).
+                    record.proven_gone_ticks = 0
+                    continue
+                record.proven_gone_ticks = (
+                    int(getattr(record, "proven_gone_ticks", 0) or 0) + 1
+                )
+                if record.proven_gone_ticks < RAM_GUARD_PROVEN_GONE_TICKS:
+                    continue
+                # The claim / kill-failed gates are re-checked INSIDE the
+                # lock: a claim set between the evidence and the retire
+                # must never be popped (the lane publishes through it).
+                if record.claim_token is not None:
+                    continue
+                if getattr(record, "state", "") == STATE_KILL_FAILED:
+                    continue
+                self._retire_record(record.tracking_id, record)
+                logger.debug(
+                    "ram-guard: the PROVEN-GONE leg retired an orphan "
+                    "(tracking_id=%s ticks=%d)",
+                    record.tracking_id,
+                    record.proven_gone_ticks,
+                )
+                retired += 1
+        return retired
+
+    def _proven_gone_evidence(self, record) -> bool:
+        """The PROVEN-GONE evidence — FENCE-INDEPENDENT (the leg's gate).
+
+        ``True`` ⇒ EVERY source agrees that the contained execution is
+        over.  ``False`` ⇒ the paper is kept (fail-safe): an UNKNOWN
+        answer is never "gone".
+        """
+        # ── the cheap gates (no I/O) ──
+        if record.claim_token is not None:
+            return False
+        if getattr(record, "state", "") == STATE_KILL_FAILED:
+            return False
+        if not self._is_service_contained(record):
+            return False
+        if not str(getattr(record, "unit", "") or ""):
+            return False
+        # The POSITIVE liveness term (the tick's OWN env-stamp index —
+        # FREE): a live process carries this execution's ownership stamp
+        # ⇒ the payload lives ⇒ it is never "gone".
+        if (self._tick_stamp_index or {}).get(record.tracking_id):
+            return False
+        # The record's own group count (the CLIENT group's; under
+        # service containment the payload lives in the UNIT's cgroup,
+        # so this is a NECESSARY condition, never a sufficient one).
+        if int(getattr(record, "group_member_count", 0) or 0) > 0:
+            return False
+        # ── the unit's OWN state (the cached read — no extra fork) ──
+        state = self._read_unit_state(record)
+        if state is None:
+            # the read FAILED ⇒ UNKNOWN (never "gone")
+            return False
+        if not self._unit_state_vanished_shape(state):
+            return False
+        # ── the cgroup DIRECTORY is GONE ──
+        if self._unit_alive(record) is not False:
+            # None (the question does not apply) and True (the dir is
+            # there) both keep the paper.
+            return False
+        return True
+
+    @staticmethod
+    def _unit_state_vanished_shape(state) -> bool:
+        """Does the unit's OWN state report the VANISHED shape?
+
+        The shape: an EMPTY ``ControlGroup`` AND (``LoadState=not-found``
+        OR ``ActiveState`` in ``inactive``/``failed``).
+
+        **WHY BOTH LEGS.**  A unit that was never started reports the
+        same empty ``ControlGroup`` — the ``LoadState``/``ActiveState``
+        legs are what separate "vanished" from "not found yet", and the
+        cgroup-DIRECTORY leg (the caller) is what separates "the
+        execution is over" from "it never ran".
+        """
+        if state is None:
+            return False
+        if str(getattr(state, "control_group", "") or ""):
+            return False
+        load_state = str(getattr(state, "load_state", "") or "")
+        active_state = str(getattr(state, "active_state", "") or "")
+        return load_state == "not-found" or active_state in ("inactive", "failed")
+
     def _note_unit_state_failure(self, now: float, kind: str) -> None:
         """The unit-state read's FAILURE leg — count it, latch the WARNING.
 
@@ -2549,6 +2738,23 @@ class RamGuard:
         stop confirmation, or the record is claimed/killed.  There is no
         third outcome — the skip is a pure skip, and the paper is
         deliberately held while the payload may still start.
+
+        **THE ORPHAN TTL BACKSTOP (the 2026-12-17 orphan commission).**
+        The F7 skip above is a PURE skip — it has no end of its own.  A
+        0-measured reservation that the F7 skip holds is therefore held
+        until the dir goes away, which for a unit that lingers is
+        unbounded.  The TTL backstop is the HARD end: a 0-measured
+        reservation older than ``RAM_GUARD_ORPHAN_TTL_TICKS`` ticks is
+        reclaimed REGARDLESS of how it was created and REGARDLESS of the
+        F7 skip.  Its predicate is narrow — no claimed record, no
+        KILL_FAILED record, the LEDGER's own reader says 0 measured
+        bytes, and NO evidence of a live payload process (no env-stamped
+        process, no observed member, and — for a contained record — the
+        unit's cgroup is GONE or EMPTY; a probe that answers
+        None/UNKNOWN keeps the paper, fail-safe).  The unit's OWN
+        ``MemoryMax`` remains the kernel's backstop for as long as that
+        unit lives, so the backstop can release PAPER but never an
+        unbounded payload.
         """
         # ── PHASE 1 — the candidate snapshot (under the lock) ──
         with self._lock:
@@ -2559,6 +2765,22 @@ class RamGuard:
                 and record.samples > 0
                 and record.group_member_count <= 0
                 and getattr(record, "group_scan_complete", True)
+            ]
+            # ── PHASE 1b — the ORPHAN TTL BACKSTOP's candidates ──
+            # The TTL's candidate set is DISJOINT from the sweep's own
+            # filter above (it does not require ``samples > 0``: a
+            # record whose SAMPLING is blocked still ages, and the age
+            # is what the TTL reads).  The measured value is read by the
+            # LEDGER's OWN reader (``item_measured_bytes``) so the
+            # backstop can never disagree with the pricing that
+            # saturated the fleet.
+            ttl_candidates = [
+                (tracking_id, record)
+                for tracking_id, record in list(self._registry.items())
+                if record.claim_token is None
+                and getattr(record, "state", "") != STATE_KILL_FAILED
+                and item_measured_bytes(record) == 0
+                and self._tick_age(record) >= RAM_GUARD_ORPHAN_TTL_TICKS
             ]
         # ── PHASE 2 — the dir-presence probe, OUTSIDE the lock ──
         # The probe can FORK (``systemctl show`` — the cgroup cache's TTL
@@ -2578,8 +2800,46 @@ class RamGuard:
             for tracking_id, record in candidates
             if self._sweep_skippable_candidate(record)
         }
+        # ── PHASE 2b — the TTL's liveness probe, OUTSIDE the lock ──
+        # The same discipline: the platform's liveness answers are I/O
+        # (the cgroup cache's read may fork) ⇒ they never run under the
+        # guard lock.  The answer is CACHED per unit per tick, so this
+        # probe adds NO fork beyond the tick's own.
+        ttl_clear = {
+            tracking_id: self._ttl_liveness_clear(record)
+            for tracking_id, record in ttl_candidates
+        }
         # ── PHASE 3 — the authoritative gates + the retire (locked) ──
         with self._lock:
+            # ── PHASE 3a — the ORPHAN TTL BACKSTOP (it OVERRIDES the F7
+            # skip: it runs FIRST and it never consults the skip). ──
+            for tracking_id, record in ttl_candidates:
+                if tracking_id not in self._registry:
+                    continue
+                if self._registry.get(tracking_id) is not record:
+                    # the id was re-registered with a DIFFERENT record
+                    # while we probed ⇒ never retire the wrong one
+                    continue
+                if record.claim_token is not None:
+                    continue
+                if getattr(record, "state", "") == STATE_KILL_FAILED:
+                    continue
+                if item_measured_bytes(record) != 0:
+                    continue
+                if self._tick_age(record) < RAM_GUARD_ORPHAN_TTL_TICKS:
+                    continue
+                if not ttl_clear.get(tracking_id, False):
+                    # there IS evidence of a live payload process ⇒ the
+                    # paper is KEPT (fail-safe).
+                    continue
+                self._retire_record(tracking_id, record)
+                logger.debug(
+                    "ram-guard: the orphan TTL backstop reclaimed a "
+                    "0-measured reservation (tracking_id=%s age_ticks=%d)",
+                    tracking_id,
+                    self._tick_age(record),
+                )
+            # ── PHASE 3b — the sweep's own candidates (unchanged) ──
             for tracking_id, record in candidates:
                 if tracking_id not in self._registry:
                     continue
@@ -2603,6 +2863,49 @@ class RamGuard:
                     )
                     continue
                 self._retire_record(tracking_id, record)
+
+    def _tick_age(self, record) -> int:
+        """The record's TICK AGE — ``ticks - registered_tick``.
+
+        The age is a property of the record's LIFETIME (the tick counter
+        at registration), never of its measurement: a record whose
+        sampling is blocked (never sampled) still ages, and the orphan
+        TTL backstop reads the age, not the sample count.
+        """
+        registered = int(getattr(record, "registered_tick", 0) or 0)
+        return max(0, int(self._ticks) - registered)
+
+    def _ttl_liveness_clear(self, record) -> bool:
+        """Is there NO evidence of a live payload process?  (the TTL's leg)
+
+        **FAIL-SAFE.**  A probe that answers ``None``/UNKNOWN keeps the
+        paper: only a POSITIVE "the payload is gone" answer clears it.
+
+        * the env-stamp index (the tick's OWN) — a live process carries
+          this execution's ownership stamp ⇒ the payload lives;
+        * the observed member set — empty;
+        * a SERVICE-CONTAINED record — the UNIT's cgroup is GONE
+          (``_unit_alive`` is ``False``) or EMPTY
+          (``_unit_cgroup_empty`` is ``True``); the containment's
+          liveness is the payload's liveness, because the payload lives
+          in the unit's cgroup;
+        * a TRACKED record — its OWN group's liveness, and its group
+          membership must be KNOWN (a never-sampled record's membership
+          is UNKNOWN ⇒ the paper is kept).
+        """
+        if (self._tick_stamp_index or {}).get(record.tracking_id):
+            return False
+        if tuple(getattr(record, "members", ()) or ()):
+            return False
+        if not self._is_service_contained(record):
+            return (
+                int(getattr(record, "samples", 0) or 0) > 0
+                and int(getattr(record, "group_member_count", 0) or 0) <= 0
+                and bool(getattr(record, "group_scan_complete", True))
+            )
+        if self._unit_alive(record) is False:
+            return True
+        return self._unit_cgroup_empty(record) is True
 
     def _sweep_skippable_candidate(self, record) -> bool:
         """Could this record be SKIPPED by the F7 gate?  (the probe filter)

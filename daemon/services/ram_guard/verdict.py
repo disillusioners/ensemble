@@ -233,6 +233,19 @@ class SpawnRecord:
     #: emptiness alone cannot distinguish "the execution is over" from
     #: "the execution has not started".  Operational (never published).
     unit_seen_non_empty: bool = False
+    #: The CONSECUTIVE ticks the PROVEN-GONE evidence has held (the
+    #: tick-rate retire leg's counter — the orphan net).  Reset by ANY
+    #: observation that does not satisfy the WHOLE predicate: one
+    #: observation is never enough (the same discipline as
+    #: ``RAM_GUARD_UNIT_EMPTY_TICKS``).  Operational (never published).
+    proven_gone_ticks: int = 0
+    #: The guard's TICK COUNTER at REGISTRATION — the tick-age base of
+    #: the orphan TTL backstop (``RAM_GUARD_ORPHAN_TTL_TICKS``).  It is
+    #: stamped under the lock at registration so a record whose SAMPLING
+    #: is blocked (never sampled) still ages: the age is a property of
+    #: the RECORD's lifetime, not of its measurement.  Operational (never
+    #: published).
+    registered_tick: int = 0
     #: The EPISODE-scoped claim token (§17.6) — ``None`` when unclaimed.
     claim_token: Optional[int] = None
     #: Whether this record has EVER been claimed (§18.5 slot reservation).

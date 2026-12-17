@@ -1411,10 +1411,31 @@ class TestTheUnitVanishRetirement:
         confirmation (the caller stopped the unit), never the fence.
         ``test_the_fence_off_gate_is_not_the_release_refusal`` (below)
         keeps the two apart.
+
+        **THE 2026-12-17 ORPHAN COMMISSION (this node is RE-PINNED).**
+        The fence-OFF deferral still holds for the R6 *inference* — the
+        fence-gated leg (``_retire_vanished_units``) stays INERT — but
+        the DEFERRED SHAPE is no longer the whole story.  The fleet was
+        saturating on the ORPHAN shape: a contained exec that ran and
+        exited BETWEEN two ticks (its unit was garbage collected ⇒ the
+        lane's fast path was unwinnable; the unit was never observed
+        NON-EMPTY ⇒ the tick-path empty-cgroup leg refused it) stranded
+        256 MiB of 0-measured paper per orphan for up to a full 25-tick
+        sweep period.
+
+        The PROVEN-GONE tick-rate leg is FENCE-INDEPENDENT — it does not
+        infer "the payload is dead" from the cgroup's absence, it demands
+        POSITIVE evidence from four independent sources, twice in a row —
+        so the PROVEN-GONE shape is now RETIRED (part (a) below).  Every
+        OTHER shape keeps the deferral (part (b)): the unit-state read
+        FAILED (⇒ UNKNOWN), the cgroup DIRECTORY is PRESENT, a live
+        env-stamped process, a CLAIMED record and a KILL_FAILED record.
         """
+        # ── (a) the PROVEN-GONE shape ⇒ the new leg retires it ──
         for samples in (True, False):
             guard, reader, record = _service_guard(
-                tmp_path / ("stranded" if not samples else "clean"),
+                tmp_path
+                / ("proven-gone-%s" % ("stranded" if not samples else "clean")),
                 monkeypatch,
                 fence=False,
                 samples=samples,
@@ -1422,18 +1443,99 @@ class TestTheUnitVanishRetirement:
             reader.state = _unit_state(**ALIVE)
             guard._tick_once()
             before = _fleet_reserved(guard)
+            assert before > 0, before
             _vanish(guard, reader)
             for _ in range(3):
                 guard._tick_once()
-            # the paper is NOT RETURNED (the record is still watched) — it
-            # may be REDUCED to the small floor (leg B's accounting cure),
-            # but the fleet still holds paper for a vanished execution.
-            assert _fleet_reserved(guard) > 0, _fleet_reserved(guard)
-            assert _fleet_reserved(guard) <= before, _fleet_reserved(guard)
-            assert record.tracking_id in guard._registry
-            # the retire leg NEVER fired (the fence is OFF ⇒ the GONE
-            # predicate is UNKNOWN ⇒ the reservation is KEPT)
+            # the PROVEN-GONE evidence held TWICE ⇒ the orphan is
+            # retired and its paper is back.
+            assert record.tracking_id not in guard._registry, (
+                "the proven-gone orphan was NOT retired by the new leg"
+            )
+            assert record.reservation_returned is True
+            assert _fleet_reserved(guard) == 0, _fleet_reserved(guard)
+            # the FENCE-GATED leg never fired (the fence is OFF ⇒ the GONE
+            # predicate is UNKNOWN ⇒ that leg is INERT).
             assert guard._retire_vanished_units() == 0
+
+        # ── (b) every OTHER shape ⇒ the deferral is intact ──
+        # The shape: the unit's cgroup DIRECTORY is PRESENT (its
+        # ``cgroup.procs`` is empty) and the payload was never observed
+        # in it ⇒ the F7 skip holds the record in the ordinary sweep, so
+        # only the orphan net's own legs could take it.
+        def _deferral_shape(name):
+            guard, reader, record = _service_guard(
+                tmp_path / name,
+                monkeypatch,
+                fence=False,
+                alive=True,
+                cgroup_empty=True,
+            )
+            reader.state = _unit_state(**ALIVE)
+            for _ in range(2):
+                guard._tick_once()
+            return guard, reader, record
+
+        # (b1) the unit-state read FAILED ⇒ UNKNOWN ⇒ the paper is KEPT.
+        # (b2) the cgroup DIRECTORY is PRESENT ⇒ the paper is KEPT.
+        # Both live INSIDE the orphan TTL's window — the TTL backstop is
+        # the hard end of the deferral (its own file pins that), so these
+        # two shapes are pinned over the TICK-RATE legs' window.
+        for name, state in (
+            ("deferral-read-failed", _unit_state(read_failed=True, returncode=1)),
+            ("deferral-dir-present", _unit_state(**ALIVE)),
+        ):
+            guard, reader, record = _deferral_shape(name)
+            reader.state = state
+            for _ in range(3):
+                guard._tick_once()
+            assert record.tracking_id in guard._registry, (
+                "the fence-off deferral did NOT hold for the %s shape" % name
+            )
+            assert _fleet_reserved(guard) > 0, _fleet_reserved(guard)
+            assert guard._retire_vanished_units() == 0
+
+        # (b3) a live env-stamped process ⇒ the paper is KEPT.
+        # (b4) a CLAIMED record ⇒ the paper is KEPT (the lane owns it).
+        # (b5) a KILL_FAILED record ⇒ the paper is KEPT (its survivors
+        #      may still hold their memory).
+        # These three are blocked at the TTL backstop too ⇒ they are
+        # pinned over the FULL TTL window.
+        from daemon.services.ram_guard.guard import RAM_GUARD_ORPHAN_TTL_TICKS
+
+        # (b3)
+        guard, reader, record = _deferral_shape("deferral-stamped")
+        monkeypatch.setattr(
+            guard, "_scan_env_stamp_index", lambda records: {"t-1": (4242,)}
+        )
+        for _ in range(RAM_GUARD_ORPHAN_TTL_TICKS + 5):
+            guard._tick_once()
+        assert record.tracking_id in guard._registry, (
+            "the fence-off deferral did NOT hold for the stamped shape"
+        )
+        assert record.reservation_returned is False
+
+        # (b4)
+        guard, reader, record = _deferral_shape("deferral-claimed")
+        record.claim_token = 4242
+        for _ in range(RAM_GUARD_ORPHAN_TTL_TICKS + 5):
+            guard._tick_once()
+        assert record.tracking_id in guard._registry, (
+            "the fence-off deferral did NOT hold for the claimed shape"
+        )
+        assert record.reservation_returned is False
+
+        # (b5)
+        guard, reader, record = _deferral_shape("deferral-kill-failed")
+        from daemon.services.ram_guard.verdict import STATE_KILL_FAILED
+
+        record.state = STATE_KILL_FAILED
+        for _ in range(RAM_GUARD_ORPHAN_TTL_TICKS + 5):
+            guard._tick_once()
+        assert record.tracking_id in guard._registry, (
+            "the fence-off deferral did NOT hold for the kill-failed shape"
+        )
+        assert record.reservation_returned is False
 
     def test_the_fence_off_gate_is_not_the_release_refusal(
         self, tmp_path, monkeypatch
