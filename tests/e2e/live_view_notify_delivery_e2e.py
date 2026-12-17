@@ -1391,10 +1391,45 @@ async def scenario_custom_agent(harness: Harness) -> dict[str, Any]:
     neg["project_id"] = project2["project_id"]
     bad_agent = "custom:notify-e2e-nonexistent-" + str(int(time.time()))
     neg["agent_id"] = bad_agent
-    creator2 = api.spawn_instance(bad_agent, project2["project_id"])
+    # Spawn with a resolvable agent (the spawn endpoint validates
+    # agent_id), then flip the instance row's agent_id to a
+    # non-resolving value so the sidecar door's pre-validation refuses.
+    creator2 = api.spawn_instance("worker", project2["project_id"])
     creator2_id = creator2["instance_id"]
     harness.created["instance_ids"].append(creator2_id)
-    neg["creator"] = {"instance_id": creator2_id, "spawn_status": creator2.get("status")}
+    # Direct DB update (test scaffolding) — sets the instance's
+    # agent_id to a value resolvable on NEITHER process.
+    _upd = (
+        "UPDATE instances SET agent_id = '" + bad_agent + "' "
+        "WHERE instance_id = '" + creator2_id + "'"
+    )
+    _ = db_query  # keep reference
+    # Use a write-capable helper.
+    _env = {k: harness.env_values[k] for k in (
+        "POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_DB",
+        "POSTGRES_USER", "POSTGRES_PASSWORD",
+    )}
+    _snippet = (
+        "import os, psycopg\n"
+        "conn = psycopg.connect(host=os.environ['POSTGRES_HOST'], "
+        "port=os.environ['POSTGRES_PORT'], dbname=os.environ['POSTGRES_DB'], "
+        "user=os.environ['POSTGRES_USER'], password=os.environ['POSTGRES_PASSWORD'])\n"
+        "conn.execute(" + repr(_upd) + ")\n"
+        "conn.commit()\n"
+        "conn.close()\n"
+        "print('ok')\n"
+    )
+    import subprocess as _sp
+    _r = _sp.run(
+        [str(harness.venv_python()), "-c", _snippet],
+        env={**_env, "PATH": os.environ.get("PATH", ""),
+             "PYTHONDONTWRITEBYTECODE": "1"},
+        capture_output=True, text=True, timeout=120,
+    )
+    if _r.returncode != 0:
+        raise HarnessError("agent_id update failed: " + _r.stderr.strip()[-800:])
+    neg["creator"] = {"instance_id": creator2_id, "spawn_status": creator2.get("status"),
+                      "agent_id_overridden_to": bad_agent}
 
     rel2 = f"qa/{harness.tag_prefix}-custom-neg.html"
     view2 = publish_interactive_view(
