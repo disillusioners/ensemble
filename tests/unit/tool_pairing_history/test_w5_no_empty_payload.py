@@ -1,7 +1,7 @@
 """W5 pin — an all-ToolMessage payload must NEVER be emptied by the heal.
 
 Lane: ``feature/tool-pairing-empty-id`` (warnings-fix round; mutation row
-M49 — ``test-plan.md`` §2).
+M53 — ``test-plan.md`` §2).
 
 WHAT IS UNDER TEST
 ------------------
@@ -19,7 +19,7 @@ The fix: the S1 pre-step is SKIPPED when the payload carries no
 ``has_any_aimessage`` guard and preserves the at-least-one-message
 contract). The heal keeps every message.
 
-MUTATION NOTE (for P4): mutation M49 (remove the no-AIMessage guard ⇒
+MUTATION NOTE (for P4): mutation M53 (remove the no-AIMessage guard ⇒
 the pre-step runs on the all-TM payload) ⇒ RED: the payload is emptied
 (``assert messages`` fails on an empty list).
 """
@@ -39,7 +39,7 @@ def _stray_tm(i: int) -> ToolMessage:
 def test_all_tool_message_payload_never_emptied():
     """W5 — an all-ToolMessage payload heals to ITSELF, never to ``[]``.
 
-    Mutation M49 (drop the no-AIMessage pre-step guard) ⇒ RED: every
+    Mutation M53 (drop the no-AIMessage pre-step guard) ⇒ RED: every
     stray falsy-id TM is (y)-dropped and the payload reaches
     ``invoke([])`` (``messages == []``).
     """
