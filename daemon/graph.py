@@ -9584,6 +9584,27 @@ def _declared_tool_call_ids(messages: list[BaseMessage]) -> set[str]:
     return ids
 
 
+def _readdable_absent_tool_riders(
+    absent_riders: list[BaseMessage],
+    declared_ids: set[str],
+) -> list[ToolMessage]:
+    """The (i)-branch TM riders ABSENT from a prefix that are RE-ADDED.
+
+    The D50 per-kind rule for riders the prefix does not carry (both
+    assembly arms): an AIMessage rider is DROPPED — a surgery-removed
+    AIMessage is never resurrected (M25's intent); a ToolMessage rider is
+    RE-ADDED only when the AI it answers still declares that id in the
+    surviving prefix — BOTH fields (M46's shape, the D50 re-add
+    predicate). Returns ONLY the re-addable ToolMessages, in rider order.
+    """
+    return [
+        tm
+        for tm in absent_riders
+        if isinstance(tm, ToolMessage)
+        and getattr(tm, "tool_call_id", "") in declared_ids
+    ]
+
+
 def _substitute_riders_into_prefix(
     prefix: list[BaseMessage],
     riders: list[BaseMessage],
@@ -12042,13 +12063,14 @@ def create_agent_node(
         # which must stay live under OFF (a whole-gate wrap would have
         # disabled it, changing OFF-state behaviour). The
         # ``isinstance`` guard is NOT relaxed.
-        if isinstance(response, AIMessage) and (
+        _w4_gate_admits_response = isinstance(response, AIMessage) and (
             getattr(response, "tool_calls", None)
             or (
                 _tool_pairing_reid_switch_on()
                 and getattr(response, "invalid_tool_calls", None)
             )
-        ):
+        )
+        if _w4_gate_admits_response:
             response, _w4_reid_count = dedupe_incoming_tool_call_ids(
                 response, messages, instance_short=instance_short,
             )
@@ -12067,11 +12089,13 @@ def create_agent_node(
                 _repair_channel,
                 [*pairing_rewritten_aimessages, *pairing_reid_branch_tms],
             )
+            # The surviving AIMessages' declared ids — BOTH fields (mirror
+            # of ``_extract_tool_call_ids``) — derived ONCE from the
+            # SUBSTITUTED channel so a healed declaration counts (G10);
+            # both consumers below (the pairing-placeholder filter and the
+            # (i)-branch TM re-add predicate) read this one derivation.
+            _channel_ai_tc_ids = _declared_tool_call_ids(_repair_channel)
             if pairing_synthesized_msgs:
-                # The surviving AIMessages' declared ids — BOTH fields
-                # (mirror of ``_extract_tool_call_ids``) — derived from the
-                # SUBSTITUTED prefix so a healed declaration counts.
-                _channel_ai_tc_ids = _declared_tool_call_ids(_repair_channel)
                 _kept_pairing = [
                     p
                     for p in pairing_synthesized_msgs
@@ -12094,18 +12118,9 @@ def create_agent_node(
             # (M25's intent). A (i)-branch ToolMessage rider is RE-ADDED
             # when the AI it answers still declares that id in the
             # surviving prefix — BOTH fields (M46's shape).
-            _kept_reid_tms: list[ToolMessage] = []
-            _absent_tms = [r for r in _absent_riders if isinstance(r, ToolMessage)]
-            if _absent_tms:
-                _surviving_declared_ids = _declared_tool_call_ids(
-                    _repair_channel
-                )
-                _kept_reid_tms = [
-                    tm
-                    for tm in _absent_tms
-                    if getattr(tm, "tool_call_id", "")
-                    in _surviving_declared_ids
-                ]
+            _kept_reid_tms = _readdable_absent_tool_riders(
+                _absent_riders, _channel_ai_tc_ids
+            )
             outgoing = [
                 *pairing_remove_sentinels,
                 *_repair_channel,
@@ -12131,12 +12146,9 @@ def create_agent_node(
                 [*pairing_rewritten_aimessages, *pairing_reid_branch_tms],
             )
             _precall_declared_ids = _declared_tool_call_ids(_precall_channel)
-            _precall_kept_tms = [
-                tm
-                for tm in _precall_absent
-                if isinstance(tm, ToolMessage)
-                and getattr(tm, "tool_call_id", "") in _precall_declared_ids
-            ]
+            _precall_kept_tms = _readdable_absent_tool_riders(
+                _precall_absent, _precall_declared_ids
+            )
             outgoing: list[BaseMessage] = [
                 *pairing_remove_sentinels,
                 *_precall_channel,
