@@ -368,6 +368,73 @@ class TestW4OffState:
 
 
 # ---------------------------------------------------------------------------
+# W4 (warning) — the fresh path writes the D3 marker
+# ---------------------------------------------------------------------------
+
+
+class TestW4FreshPathD3Marker:
+    """W4 — ``dedupe_incoming_tool_call_ids`` records the FINAL minted ids
+    on the D3 forensic marker (``additional_kwargs["tool_pairing_reid"]``)
+    after a successful same-field write-back. Without the write, a
+    fresh-path synthetic is invisible to the next pass's provenance read
+    (``_read_reid_marker_ids``) and the cross-pass move-not-mint (D39)
+    cannot see it — a fresh-path synthetic loses provenance.
+
+    Mutation M48 (drop the marker write) ⇒ RED: the fresh-path synthetic
+    carries no ``tool_pairing_reid`` provenance (``[] != [minted ids]``).
+    """
+
+    def test_w4_fresh_path_writes_d3_marker_with_final_ids(self):
+        from daemon.tool_pairing_history import (
+            TOOL_PAIRING_REID_MARKER,
+            _read_reid_marker_ids,
+        )
+
+        fresh = AIMessage(
+            content="",
+            id="fresh-marker",
+            tool_calls=[_tc("")],
+            invalid_tool_calls=[_itc("")],
+        )
+        _, count = dedupe_incoming_tool_call_ids(fresh, [])
+        assert count == 2
+        expected = [
+            _synthetic_tc_id("fresh-marker", 0),
+            _synthetic_tc_id("fresh-marker", 1),
+        ]
+        assert _read_reid_marker_ids(fresh) == expected
+        assert fresh.additional_kwargs[TOOL_PAIRING_REID_MARKER] == expected
+
+    def test_w4_marker_records_the_post_salt_final_ids(self):
+        """The marker records the FINAL (post-salt) minted ids — the same
+        id the entry actually carries on the wire."""
+        from daemon.tool_pairing_history import _read_reid_marker_ids
+
+        committed = [
+            ToolMessage(
+                content="prior", tool_call_id=_synthetic_tc_id("fresh-s", 0)
+            )
+        ]
+        fresh = AIMessage(content="", id="fresh-s", tool_calls=[_tc("")])
+        _, count = dedupe_incoming_tool_call_ids(fresh, committed)
+        assert count == 1
+        assert fresh.tool_calls[0]["id"] == _synthetic_tc_id("fresh-s", 0, salt=1)
+        assert _read_reid_marker_ids(fresh) == [
+            _synthetic_tc_id("fresh-s", 0, salt=1)
+        ]
+
+    def test_w4_no_marker_when_nothing_minted(self):
+        from daemon.tool_pairing_history import TOOL_PAIRING_REID_MARKER
+
+        healthy = AIMessage(
+            content="", id="fresh-healthy", tool_calls=[_tc("call_ok")]
+        )
+        _, count = dedupe_incoming_tool_call_ids(healthy, [])
+        assert count == 0
+        assert TOOL_PAIRING_REID_MARKER not in healthy.additional_kwargs
+
+
+# ---------------------------------------------------------------------------
 # M23 — the commit gate admits an invalid-only response (B1, graph.py:11736)
 # ---------------------------------------------------------------------------
 

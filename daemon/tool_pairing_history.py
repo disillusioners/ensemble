@@ -1532,7 +1532,11 @@ def dedupe_incoming_tool_call_ids(
     same-id entry in ONE message becomes ``__dup{N}``. The sweep
     walks ``tool_calls`` AND ``invalid_tool_calls``, and each
     rebuilt list is written back to the SAME field it came from.
-    With SW1 OFF every gated branch is inert and the duplicate
+    The FINAL minted ids are recorded on the D3 forensic marker
+    (``additional_kwargs["tool_pairing_reid"]``) after a successful
+    write-back — the fresh-path half of the cross-pass move-not-mint
+    provenance (the S1 pre-step writes the same marker for history
+    mints). With SW1 OFF every gated branch is inert and the duplicate
     re-id below behaves exactly as it did before this lane.
     """
     if not isinstance(new_ai_message, AIMessage):
@@ -1605,6 +1609,7 @@ def dedupe_incoming_tool_call_ids(
 
     reid_count = 0
     collision_index = 0
+    minted_ids: list[str] = []
     new_tool_calls: list | None = None
     new_invalid_calls: list | None = None
     # F7(c): the sweep walks BOTH fields in OpenAI wire emission order
@@ -1647,6 +1652,10 @@ def dedupe_incoming_tool_call_ids(
                     salt += 1
                 reid_block.add(new_id)
                 existing_ids.add(new_id)
+                # W4 (D3 on the fresh path) — collect the FINAL minted id
+                # (post-salt); the marker below records exactly these so
+                # the next pass's move-not-mint reads real provenance.
+                minted_ids.append(new_id)
                 rebuilt.append(_entry_with_id(tc, new_id))
                 changed = True
                 reid_count += 1
@@ -1708,6 +1717,17 @@ def dedupe_incoming_tool_call_ids(
                 f"— relying on W1 full-history heal at next dispatch"
             )
             return new_ai_message, 0
+        if minted_ids:
+            # W4 (D3 on the fresh path) — record the FINAL minted ids on
+            # the D3 forensic marker (the SAME contract as the S1
+            # pre-step's marker write). Written ONLY after the write-back
+            # succeeded: the marker must record ids that actually reached
+            # the wire, so the next pass's cross-pass move-not-mint
+            # (D39) reads real provenance instead of minting a second
+            # answer. SW1 OFF ⇒ no mints ⇒ no marker write.
+            _write_reid_marker_ids(
+                new_ai_message, list(dict.fromkeys(minted_ids))
+            )
         logger.warning(
             f"[ToolPairing:FULL] W4 producer guard re-id "
             f"{reid_count} duplicate tool_call_id(s) for "
