@@ -588,6 +588,21 @@ def _ensure_tool_result_pairing(
     return synthesized
 
 
+def _tool_pairing_reid_switch_on() -> bool:
+    """True iff SW1 (``ENSEMBLE_TOOL_PAIRING_REID_EMPTY_IDS``) is ON.
+
+    F31's commit-boundary gate reads SW1 through the SAME lazy access
+    path as ``tool_pairing_history._enable_empty_id_healing`` (a
+    function-local import of the config module around the boot-time
+    cached no-arg getter) so a test that monkeypatches the cached getter
+    takes effect immediately, and so this module never participates in
+    the ``config`` import cycle.
+    """
+    from . import config as _config
+
+    return _config.get_tool_pairing_reid_empty_ids_enabled()
+
+
 def _ensure_full_history_pairing(
     messages: list[BaseMessage],
     instance_short: str = "",
@@ -9978,6 +9993,15 @@ def create_agent_node(
         # adjacent blocks); W4 ``dedupe_incoming_tool_call_ids``
         # prevents dup-ids at the commit boundary.
         pairing_remove_sentinels: list[RemoveMessage] = []
+        # P2 (T2.1) — the re-id accumulators (F9): the heal's
+        # ``rewritten_messages`` (re-id'd ``AIMessage``s — S1/W4 falsy
+        # re-ids) and its sibling (i)-branch TM field
+        # ``reid_branch_tool_messages`` (D44) are collected here so the
+        # C2 return upserts them by ``.id`` and the repair STICKS in the
+        # checkpoint. Empty unless a SW1-gated producer ran, so every
+        # consumer arm below is a no-op under OFF.
+        pairing_rewritten_aimessages: list[AIMessage] = []
+        pairing_reid_branch_tms: list[ToolMessage] = []
         if injection_slot is not None:
             pending_list = injection_slot.get(instance_id)
             if pending_list:
@@ -10798,6 +10822,18 @@ def create_agent_node(
                         RemoveMessage(id=mid)
                         for mid in _pairing_heal_report.removed_message_ids
                     )
+                # P2 (T2.6, F9) — W1 arm threads the re-id fields: the
+                # re-id'd AIMessages upsert by ``.id`` (position
+                # preserved) and the (i)-branch re-id'd real TMs upsert
+                # by their own unchanged ``.id`` (D44). No-op when empty.
+                if _pairing_heal_report.rewritten_messages:
+                    pairing_rewritten_aimessages.extend(
+                        _pairing_heal_report.rewritten_messages
+                    )
+                if _pairing_heal_report.reid_branch_tool_messages:
+                    pairing_reid_branch_tms.extend(
+                        _pairing_heal_report.reid_branch_tool_messages
+                    )
 
                 # Use run_in_executor to avoid blocking the event loop.
                 # This allows SSE streaming to continue while LLM processes.
@@ -10842,9 +10878,21 @@ def create_agent_node(
                     RemoveMessage(id=mid)
                     for mid in _w2_report.removed_message_ids
                 )
+            # P2 (T2.7, F10) — W2 primary arm threads the re-id fields
+            # (same contract as the W1 arm; no-op when empty).
+            if _w2_report.rewritten_messages:
+                pairing_rewritten_aimessages.extend(
+                    _w2_report.rewritten_messages
+                )
+            if _w2_report.reid_branch_tool_messages:
+                pairing_reid_branch_tms.extend(
+                    _w2_report.reid_branch_tool_messages
+                )
             if (
                 not _w2_report.synthesized
                 and not _w2_report.removed_message_ids
+                and not _w2_report.rewritten_messages
+                and not _w2_report.moved_ids
             ):
                 # Defensive: the gateway flagged a pairing-invalid
                 # signature but the validator found NOTHING to heal.
@@ -10853,6 +10901,12 @@ def create_agent_node(
                 # AIMessage without a redundant ToolMessage). Bounded
                 # by ONE retry even here — the second failure will
                 # raise and the existing path takes over.
+                #
+                # P2 (T2.9, F12/D6) — the predicate also requires an
+                # empty ``rewritten_messages`` AND an empty
+                # ``moved_ids`` entry: a re-id-ONLY heal and a
+                # move-only heal (an answer MOVED, no id re-id'd) are
+                # both real heals and must NOT be mislogged here.
                 logger.warning(
                     f"[ToolPairing:FULL] W2 reactive heal found no "
                     f"healable violation for {instance_short} — "
@@ -11299,6 +11353,19 @@ def create_agent_node(
                         RemoveMessage(id=mid)
                         for mid in _w2_compact_report.removed_message_ids
                     )
+                # P2 (T2.8, F11/D13) — the post-compaction W2 arm gets
+                # its OWN hop: thread the re-id fields exactly like the
+                # primary arms (the log-only pre-heal at the top of this
+                # handler has NO hop — U9 — and is intentionally left
+                # log-only; no seventh arm).
+                if _w2_compact_report.rewritten_messages:
+                    pairing_rewritten_aimessages.extend(
+                        _w2_compact_report.rewritten_messages
+                    )
+                if _w2_compact_report.reid_branch_tool_messages:
+                    pairing_reid_branch_tms.extend(
+                        _w2_compact_report.reid_branch_tool_messages
+                    )
                 try:
                     response = await loop.run_in_executor(
                         None,
@@ -11733,7 +11800,23 @@ def create_agent_node(
         # provider loses determinism), this guard re-ids the colliding
         # entries at the commit boundary so the gateway never sees a
         # count-duplicate that could mask an adjacency violation.
-        if isinstance(response, AIMessage) and getattr(response, "tool_calls", None):
+        # F31 (B1/T2.5) — the commit-boundary gate admits
+        # ``invalid_tool_calls``-only responses so a Shape-A fresh
+        # response actually reaches W4. SW1 gates the relaxed term: with
+        # SW1 OFF the expression reduces to today's full line verbatim
+        # (``isinstance(response, AIMessage) and getattr(response,
+        # "tool_calls", None)") — OFF restores today's behaviour
+        # EXACTLY, including the pre-existing duplicate re-id below,
+        # which must stay live under OFF (a whole-gate wrap would have
+        # disabled it, changing OFF-state behaviour). The
+        # ``isinstance`` guard is NOT relaxed.
+        if isinstance(response, AIMessage) and (
+            getattr(response, "tool_calls", None)
+            or (
+                _tool_pairing_reid_switch_on()
+                and getattr(response, "invalid_tool_calls", None)
+            )
+        ):
             response, _w4_reid_count = dedupe_incoming_tool_call_ids(
                 response, messages, instance_short=instance_short,
             )
@@ -11764,9 +11847,55 @@ def create_agent_node(
                     )
             else:
                 _kept_pairing = []
+            # P2 (T2.10, F13a) — arm (a): the re-id lists ride AFTER
+            # ``_repair_channel`` (the prefix starts with
+            # ``RemoveMessage(REMOVE_ALL_MESSAGES)`` and the reducer
+            # truncates ``right``). LEADER AMENDMENT A1 (D46) — the
+            # surgery filter SPLITS the predicate by list: the re-id'd
+            # AIMessage list keeps entries whose message ``.id`` is in
+            # the surviving-message-id set derived from
+            # ``_repair_channel`` (ALL surviving message types), so a
+            # surgery-removed AIMessage is not resurrected; the sibling
+            # (i)-branch TM list keeps entries whose ``tool_call_id`` is
+            # in the declared tool_call ids of the surviving AIMessages
+            # (the ``_channel_ai_tc_ids`` derivation — a ToolMessage's
+            # own ``.id`` is a different id space, so the single
+            # message-id predicate would drop every (i)-branch TM
+            # whenever arm (a) runs). Both lists are empty unless a
+            # SW1-gated producer ran, so this block is a no-op under OFF
+            # and when no heal fired.
+            if pairing_rewritten_aimessages or pairing_reid_branch_tms:
+                _repair_surviving_msg_ids = {
+                    m.id
+                    for m in _repair_channel
+                    if getattr(m, "id", None)
+                }
+                _repair_surviving_ai_tc_ids = {
+                    tc.get("id", "")
+                    for m in _repair_channel
+                    if getattr(m, "tool_calls", None)
+                    for tc in (m.tool_calls or [])
+                    if tc.get("id", "")
+                }
+                _kept_reid_aimessages = [
+                    m
+                    for m in pairing_rewritten_aimessages
+                    if getattr(m, "id", None) in _repair_surviving_msg_ids
+                ]
+                _kept_reid_tms = [
+                    tm
+                    for tm in pairing_reid_branch_tms
+                    if getattr(tm, "tool_call_id", "")
+                    in _repair_surviving_ai_tc_ids
+                ]
+            else:
+                _kept_reid_aimessages = []
+                _kept_reid_tms = []
             outgoing = [
                 *pairing_remove_sentinels,
                 *_repair_channel,
+                *_kept_reid_aimessages,
+                *_kept_reid_tms,
                 *_kept_pairing,
                 *injected_msgs,
                 *injected_report_msgs,
@@ -11777,6 +11906,10 @@ def create_agent_node(
                 *pairing_remove_sentinels,
                 *_precall_outcome.outgoing_prefix,
                 *pairing_synthesized_msgs,
+                # P2 (T2.11, F13b) — the precall-prefix arm carries the
+                # re-id lists too (empty ⇒ no-op).
+                *pairing_rewritten_aimessages,
+                *pairing_reid_branch_tms,
                 response,
             ]
         else:
@@ -11786,10 +11919,17 @@ def create_agent_node(
                 or injected_report_msgs
                 or pairing_synthesized_msgs
                 or pairing_remove_sentinels
+                # P2 (T2.12, F13c/A-M3) — the guard also admits a
+                # re-id-ONLY return through the plain (most common) arm;
+                # a re-id-only return is otherwise silently dropped.
+                or pairing_rewritten_aimessages
+                or pairing_reid_branch_tms
             ):
                 outgoing = (
                     list(pairing_remove_sentinels)
                     + list(pairing_synthesized_msgs)
+                    + list(pairing_rewritten_aimessages)
+                    + list(pairing_reid_branch_tms)
                     + list(injected_msgs)
                     + list(injected_report_msgs)
                     + outgoing  # response stays last (matches pre-F2 :3391-3395)
