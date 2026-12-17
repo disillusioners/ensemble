@@ -8,10 +8,12 @@ completeness lever + the per-removal gate, the process-domain normaliser split, 
 ruling that DELETES the ancestor-cwd clause.
 Base (origin/latest at plan-open): f7149382f813725f63fcd339fa36940b70b636d9
 Integration branch: feature/close-gate-occupancy-unknown-refuse
-Integration tip: **1960869e1** — **NOT landed**. origin/latest has MOVED since the lane base
-(f7149382f -> 49d92c366, the qna-angular-spa landing: 52 files, +11773/-134, ZERO overlap with
-this lane's files — the landing merge will be clean). Per the
-standing order: NO LANDING until a FRESH reviewer and a FRESH tester pass the new tip.
+Integration tip: **9bc149115** — the MERGED tip (M10): `merge --no-ff origin/latest
+(49d92c366, the qna-angular-spa landing — 52 files, +11773/-134, ZERO overlap with this lane's
+8 files, all byte-identical after the merge; MERGE_HEAD absent, tree clean, zero conflicts).
+Because the merge commit carries latest as a parent, the landing remains a fast-forward.
+**NOT landed** — per the standing order: NO LANDING until a FRESH reviewer and a FRESH tester
+pass THIS tip (9bc149115).
 No tag cut, no releases/ write, no stage, no bump, no promote, no registry/DB contact.
 
 Merge order (dependency order, each `merge --no-ff`):
@@ -24,6 +26,7 @@ Merge order (dependency order, each `merge --no-ff`):
   slot 7  …-m7-domain-split  bf55c987c -> 151e1849b   (process-domain normaliser)
   slot 8  …-m8-tests-pack    5be1d13a0 -> 157294168
   slot 9  …-m9-root-predicate 7fef39064 -> 1960869e1  (ancestor-cwd clause DELETED + ruled semantics)
+  slot 10 merge(origin/latest) 704886d4b + 49d92c366 -> 9bc149115 (M10: the moved base, --no-ff)
   plus: 38aa0112b (handoff v1), 6c5b9b5fb (tester evidence — Carried B, committed deliberately).
 
 ## Files touched across modules
