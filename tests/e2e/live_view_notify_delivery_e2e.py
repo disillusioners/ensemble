@@ -576,9 +576,12 @@ class Harness:
             "ENSEMBLE_DB_AMBIENT_ALLOW": "1",
             # The RAM guard's own budget must not refusal-loop the boot.
             "ENSEMBLE_RAM_GUARD": "0",
-            # Scale scenario: lift the per-view notify cap (default 5/hour)
-            # so 10 notifies with distinct hashes all queue.
-            "ENSEMBLE_LIVE_VIEW_NOTIFY_MAX_PER_HOUR": "1000",
+            # Scale scenarios lift the per-view notify cap (default 5/hour)
+            # so 10 notifies with distinct hashes all queue. Other
+            # scenarios keep the default cap to exercise the 429 path.
+            **({"ENSEMBLE_LIVE_VIEW_NOTIFY_MAX_PER_HOUR": "1000"}
+               if str(getattr(self.args, "scenario", "")).startswith("scale")
+               else {}),
         }
         if self.env_values.get("SYSTEM_ENCRYPTION_KEY"):
             env["SYSTEM_ENCRYPTION_KEY"] = self.env_values["SYSTEM_ENCRYPTION_KEY"]
@@ -1740,6 +1743,105 @@ async def scenario_scale_idle(harness: Harness) -> dict[str, Any]:
     out["distinct_hashes"] = len(set(hashes)) == len(hashes)
     return out
 
+async def scenario_negatives_cap_dedup(harness: Harness) -> dict[str, Any]:
+    """Negatives: default cap (5) + dedup short-circuit."""
+    out: dict[str, Any] = {}
+    api = MainApi(harness)
+    project = api.create_project(f"{harness.tag_prefix}-negcap")
+    harness.created["project_ids"].append(project["project_id"])
+    out["project_id"] = project["project_id"]
+    creator = api.spawn_instance(CREATOR_AGENT, project["project_id"])
+    creator_id = creator["instance_id"]
+    harness.created["instance_ids"].append(creator_id)
+    out["creator_id"] = creator_id
+
+    rel = f"qa/{harness.tag_prefix}-negcap.html"
+    view = publish_interactive_view(
+        harness,
+        creator_instance_id=creator_id,
+        creator_agent_id=CREATOR_AGENT,
+        project_id=project["project_id"],
+        title=f"{harness.tag_prefix} negcap",
+        questions=[{
+            "text": "What should the negcap run check?",
+            "type": "text",
+            "required": True,
+            "options": None,
+            "recommended": None,
+        }],
+        rel_path=rel,
+    )
+    out["view_id"] = view["view_id"]
+    viewer = Viewer("reports", rel, harness.sidecar_base)
+    post = viewer.enter_passcode(view["passcode"])
+    if not post.get("set_cookie_present"):
+        raise HarnessError(f"passcode POST did not grant a cookie: {post}")
+    shell = viewer.shell_page()
+    token = (shell.pop("_bootstrap") or {}).get("token")
+    if not token:
+        raise HarnessError("the served page carried no bootstrap token")
+
+    # 5 distinct hashes -> 200 queued.
+    queued = []
+    for i in range(5):
+        flow = answer_and_notify(
+            viewer,
+            view_id=view["view_id"],
+            write_token=token,
+            question_id=view["question_ids"][0],
+            answer_text=f"negcap answer {i}",
+            note=f"negcap-{i}",
+        )
+        notify_body = flow["notify"]["body"] if isinstance(flow["notify"]["body"], dict) else {}
+        if flow["notify"]["status_code"] != 200:
+            raise HarnessError(f"negcap queued {i} failed: {flow['notify']}")
+        if notify_body.get("creator_signal") != "queued":
+            raise HarnessError(f"negcap queued {i} signal != queued: {notify_body}")
+        queued.append(notify_body)
+    out["queued_count"] = len(queued)
+    out["queued_hashes"] = [q.get("answer_set_hash") for q in queued]
+
+    # 6th -> 429 + Retry-After + capped, nothing written.
+    before6 = lane_counts(harness, view["view_id"])
+    flow6 = answer_and_notify(
+        viewer,
+        view_id=view["view_id"],
+        write_token=token,
+        question_id=view["question_ids"][0],
+        answer_text="negcap answer 5 (sixth)",
+        note="negcap-5",
+    )
+    out["sixth_status_code"] = flow6["notify"]["status_code"]
+    out["sixth_retry_after"] = flow6["notify"].get("retry_after")
+    out["sixth_body"] = flow6["notify"].get("body")
+    if flow6["notify"]["status_code"] != 429:
+        raise HarnessError(f"negcap 6th expected 429, got {flow6['notify']['status_code']}")
+    body6 = flow6["notify"]["body"] if isinstance(flow6["notify"]["body"], dict) else {}
+    if body6.get("creator_signal") != "capped":
+        raise HarnessError(f"negcap 6th creator_signal != capped: {body6}")
+    after6 = lane_counts(harness, view["view_id"])
+    out["lane_before_sixth"] = before6
+    out["lane_after_sixth"] = after6
+    if before6 != after6:
+        raise HarnessError(f"negcap 6th wrote rows: before={before6} after={after6}")
+
+    # Repeat the SAME committed hash -> no new row, dedup short-circuit.
+    # Re-commit the last queued answer (same hash) by re-answering with
+    # the same text, then notify.
+    last_answer = "negcap answer 4"
+    # Re-answer with the same text as the 5th queued (index 4).
+    recommit_flow = answer_and_notify(
+        viewer,
+        view_id=view["view_id"],
+        write_token=token,
+        question_id=view["question_ids"][0],
+        answer_text="negcap answer 4",
+        note="negcap-dedup",
+    )
+    out["dedup_status_code"] = recommit_flow["notify"]["status_code"]
+    out["dedup_body"] = recommit_flow["notify"].get("body")
+    return out
+
 async def scenario_smoke(harness: Harness) -> dict[str, Any]:
     """Boot both, publish, ONE notify, prove the transcript carries it."""
     out: dict[str, Any] = {}
@@ -2292,6 +2394,7 @@ SCENARIOS = {
     "custom-agent": scenario_custom_agent,
     "scale-midturn": scenario_scale_midturn,
     "scale-idle": scenario_scale_idle,
+    "negatives-cap-dedup": scenario_negatives_cap_dedup,
 }
 
 
