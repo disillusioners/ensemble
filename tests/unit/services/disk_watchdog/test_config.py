@@ -123,3 +123,58 @@ def test_sustain_s_key_in_roster():
     assert spec.requires_restart is True
     field = LimitsConfig.model_fields["disk_watchdog_sustain_s"]
     assert field.default == DISK_WATCHDOG_SUSTAIN_S
+
+
+def test_resolve_exposes_all_thirteen_keys(engine, monkeypatch):
+    """disk-cleanup-v2: the seven trigger-matrix knobs ride the SAME
+    one-truth chain and `as_dict` exposes all 13 + the validity pair."""
+    from daemon.constants import (
+        DISK_WATCHDOG_BACKOFF_BASE_S,
+        DISK_WATCHDOG_BACKOFF_CAP_S,
+        DISK_WATCHDOG_CRITICAL_SUSTAIN_S,
+        DISK_WATCHDOG_MIN_SPACING_S,
+        DISK_WATCHDOG_NOOP_THRESHOLD_BYTES,
+        DISK_WATCHDOG_OWNER_NOTICE_ENABLED,
+        DISK_WATCHDOG_OWNER_SIZE_FLOOR_BYTES,
+    )
+    from daemon.services import settings_service
+    from daemon.services.disk_watchdog.config import (
+        KEYS,
+        resolve_watchdog_config,
+    )
+
+    assert len(KEYS) == 13
+    assert len(set(KEYS)) == 13
+    for var in (
+        "LIMITS_DISK_WATCHDOG_CRITICAL_SUSTAIN_S",
+        "LIMITS_DISK_WATCHDOG_MIN_SPACING_S",
+        "LIMITS_DISK_WATCHDOG_BACKOFF_BASE_S",
+        "LIMITS_DISK_WATCHDOG_BACKOFF_CAP_S",
+        "LIMITS_DISK_WATCHDOG_NOOP_THRESHOLD_BYTES",
+        "LIMITS_DISK_WATCHDOG_OWNER_NOTICE_ENABLED",
+        "LIMITS_DISK_WATCHDOG_OWNER_SIZE_FLOOR_BYTES",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    settings_service.set_settings_resolution_snapshot(None)
+    cfg = resolve_watchdog_config(engine)
+    assert cfg.valid is True
+    assert cfg.critical_sustain_s == DISK_WATCHDOG_CRITICAL_SUSTAIN_S
+    assert cfg.min_spacing_s == DISK_WATCHDOG_MIN_SPACING_S
+    assert cfg.backoff_base_s == DISK_WATCHDOG_BACKOFF_BASE_S
+    assert cfg.backoff_cap_s == DISK_WATCHDOG_BACKOFF_CAP_S
+    assert cfg.noop_threshold_bytes == DISK_WATCHDOG_NOOP_THRESHOLD_BYTES
+    assert cfg.owner_notice_enabled == DISK_WATCHDOG_OWNER_NOTICE_ENABLED
+    assert cfg.owner_size_floor_bytes == DISK_WATCHDOG_OWNER_SIZE_FLOOR_BYTES
+    view = cfg.as_dict()
+    for key in (
+        "critical_sustain_s",
+        "min_spacing_s",
+        "backoff_base_s",
+        "backoff_cap_s",
+        "noop_threshold_bytes",
+        "owner_notice_enabled",
+        "owner_size_floor_bytes",
+        "valid",
+        "invalid_reason",
+    ):
+        assert key in view

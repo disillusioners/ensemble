@@ -453,17 +453,38 @@ def latest_reclaim_lane_anchor(
 
 
 def read_lane_state(engine: Any, population: str) -> Any | None:
-    """The ``disk_watchdog_lane_state`` row for ``population`` (or None)."""
+    """The ``disk_watchdog_lane_state`` row for ``population`` (or None).
+
+    Returns a DETACHED, fully-populated instance: the values are copied
+    out inside the session, so a caller can read every attribute after
+    the session closes (never a lazy refresh on a closed session).
+    """
     from sqlmodel import Session
 
     from daemon.models.disk_watchdog import DiskWatchdogLaneState
 
     with Session(engine) as session:
-        return session.get(DiskWatchdogLaneState, population)
+        row = session.get(DiskWatchdogLaneState, population)
+        if row is None:
+            return None
+        return DiskWatchdogLaneState(
+            population=row.population,
+            consecutive_noop_lanes=row.consecutive_noop_lanes,
+            last_lane_ref=row.last_lane_ref,
+            last_outcome=row.last_outcome,
+            last_reclaimed_bytes=row.last_reclaimed_bytes,
+            next_auto_dispatch_at=row.next_auto_dispatch_at,
+            updated_at=row.updated_at,
+        )
 
 
 def write_lane_state(engine: Any, row: Any) -> None:
-    """Upsert ONE ``disk_watchdog_lane_state`` row (PK = population)."""
+    """Upsert ONE ``disk_watchdog_lane_state`` row (PK = population).
+
+    The caller's instance is only READ, never added to the session: the
+    values are copied into a session-owned row, so a caller may reuse
+    its object for a second write without a detached-refresh error.
+    """
     from sqlmodel import Session
 
     from daemon.models.disk_watchdog import DiskWatchdogLaneState
@@ -471,15 +492,14 @@ def write_lane_state(engine: Any, row: Any) -> None:
     with Session(engine) as session:
         found = session.get(DiskWatchdogLaneState, row.population)
         if found is None:
-            session.add(row)
-        else:
-            found.consecutive_noop_lanes = row.consecutive_noop_lanes
-            found.last_lane_ref = row.last_lane_ref
-            found.last_outcome = row.last_outcome
-            found.last_reclaimed_bytes = row.last_reclaimed_bytes
-            found.next_auto_dispatch_at = row.next_auto_dispatch_at
-            found.updated_at = row.updated_at
-            session.add(found)
+            found = DiskWatchdogLaneState(population=row.population)
+        found.consecutive_noop_lanes = row.consecutive_noop_lanes
+        found.last_lane_ref = row.last_lane_ref
+        found.last_outcome = row.last_outcome
+        found.last_reclaimed_bytes = row.last_reclaimed_bytes
+        found.next_auto_dispatch_at = row.next_auto_dispatch_at
+        found.updated_at = row.updated_at
+        session.add(found)
         session.commit()
 
 
