@@ -936,41 +936,73 @@ class TestMoveNotMint:
     def test_pre_salt_id_recorded_idempotence_regression(self):
         """M44 — the marker records the FINAL (post-salt) minted id.
 
-        Mutation M44 (record the pre-salt id) ⇒ RED: the move-not-mint
-        lookup misses the wire id and a second answer is minted.
+        M44 fix iteration: the fixture NO LONGER supplies the marker
+        value. Dispatch 1 runs the production collision loop (the salt
+        bumps past a foreign declaration) and the D3 marker must carry
+        the FINAL id, so a repeated heal re-uses the SAME id — recording
+        the PRE-SALT id mints a different id on the repeat (the stated
+        idempotence / collision regression).
         """
-        pre_salt = _synthetic_tc_id("m-salt", 0)
-        post_salt = _synthetic_tc_id("m-salt", 0, salt=1)
-        real_answer = _tm(post_salt, content="answer", msg_id="tm-salt")
+        collided = _synthetic_tc_id("m-salt", 0)
+        bumped = _synthetic_tc_id("m-salt", 0, salt=1)
+        assert collided != bumped
 
-        def build(marker_id: str):
+        def build(marker_ids):
+            kwargs = (
+                {TOOL_PAIRING_REID_MARKER: list(marker_ids)}
+                if marker_ids
+                else {}
+            )
             return [
-                HumanMessage(content="hi"),
+                HumanMessage(content="hi", id="h-salt"),
                 AIMessage(
                     content="",
                     id="m-salt",
-                    tool_calls=[_tc(post_salt)],
-                    additional_kwargs={TOOL_PAIRING_REID_MARKER: [marker_id]},
+                    tool_calls=[_tc("")],
+                    additional_kwargs=dict(kwargs),
                 ),
-                AIMessage(content="later", id="m-later-5"),
-                real_answer,
+                AIMessage(
+                    content="foreign",
+                    id="m-salt-foreign",
+                    tool_calls=[_tc(collided)],
+                ),
+                _tm(collided, content="answer", msg_id="tm-salt"),
             ]
 
-        # Correct marker value (FINAL id) ⇒ move, no mint, idempotent.
-        correct = build(post_salt)
-        report = validate_and_heal_messages(correct)
-        assert report.moved_ids == [post_salt]
-        assert report.synthesized == []
-        assert len(_answers(correct, post_salt)) == 1
-        # Re-running on the (now adjacent) payload changes nothing.
-        again = validate_and_heal_messages(correct)
-        assert again.moved_ids == [] and again.synthesized == []
+        # Dispatch 1: production mints the FINAL (post-salt) id and
+        # writes the marker. The fixture supplies NO marker value.
+        dispatch_1 = build([])
+        first_report = validate_and_heal_messages(dispatch_1)
+        final_id = dispatch_1[1].tool_calls[0]["id"]
+        assert final_id == bumped, (
+            f"M44: the salt must bump past the foreign declaration, "
+            f"got {final_id!r}"
+        )
+        assert [m.tool_call_id for m in first_report.synthesized] == [bumped]
 
-        # Pre-salt marker value (the mutation's effect) ⇒ lookup misses.
-        stale = build(pre_salt)
-        stale_report = validate_and_heal_messages(stale)
-        assert stale_report.moved_ids == []
-        assert stale_report.synthesized != []
+        # Dispatch 2: the SAME input re-heals carrying the dispatch-1
+        # production marker (what persistence preserves) with the falsy
+        # ENTRY shape (the re-id did not persist) — the mint must REUSE
+        # the FINAL id, never the pre-salt one.
+        dispatch_2 = build(
+            dispatch_1[1].additional_kwargs[TOOL_PAIRING_REID_MARKER]
+        )
+        validate_and_heal_messages(dispatch_2)
+
+        assert dispatch_2[1].tool_calls[0]["id"] == final_id, (
+            "M44: a repeated heal minted a DIFFERENT (pre-salt) id: "
+            f"{dispatch_2[1].tool_calls[0]['id']!r} != {final_id!r}"
+        )
+        assert len(_answers(dispatch_2, final_id)) == 1
+        # The foreign declaration keeps exactly its own answer.
+        assert len(_answers(dispatch_2, collided)) == 1
+        # The D3 marker carries the FINAL post-salt id (not the pre-salt).
+        assert dispatch_1[1].additional_kwargs.get(
+            TOOL_PAIRING_REID_MARKER
+        ) == [final_id], (
+            "M44: the D3 marker must record the FINAL (post-salt) id, "
+            f"got {dispatch_1[1].additional_kwargs.get(TOOL_PAIRING_REID_MARKER)!r}"
+        )
 
 
 # ---------------------------------------------------------------------------
