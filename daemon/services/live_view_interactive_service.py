@@ -37,6 +37,7 @@ from urllib.parse import urljoin, urlsplit
 
 from sqlmodel import Session, SQLModel, delete, select
 
+from daemon.config import LiveViewNotifyCapConfig
 from daemon.repositories.live_view_interactive.models import (
     LiveViewInteractiveAnswer,
     LiveViewInteractiveCommit,
@@ -549,9 +550,23 @@ def _materialize_embeds_in_detail(
 
 
 class LiveViewInteractiveService:
-    def __init__(self, engine, *, clock: Optional[Callable] = None) -> None:
+    def __init__(
+        self,
+        engine,
+        *,
+        clock: Optional[Callable] = None,
+        notify_cap: Any = None,
+    ) -> None:
         self._engine = engine
         self._clock = clock
+        # The per-view notify cap's knob section (the config object). The
+        # DEFAULT is the house default (enabled, 5 per rolling hour) —
+        # a caller that passes None gets exactly the shipped posture.
+        self._notify_cap = (
+            notify_cap
+            if notify_cap is not None
+            else LiveViewNotifyCapConfig()
+        )
 
     def _now(self) -> str:
         if self._clock is not None:
@@ -1550,6 +1565,36 @@ class LiveViewInteractiveService:
             "last_notified_hash": last_notified_hash,
             "last_notified_at": last_notified_at,
         }
+
+    def check_notify_cap(
+        self, view_id: str, *, now: Optional[datetime] = None
+    ) -> Any:
+        """The per-view notify cap's verdict (the derived rolling count).
+
+        The count is taken from the durable notify-lane rows themselves —
+        the ``job_queue_items`` rows whose ``idempotency_key`` carries
+        the view-scoped notify prefix (``qa-notify:{view_id}:``) and
+        whose ``created_at`` falls inside the rolling window. No new
+        table, no schema change, no migration: the lane's own rows ARE
+        the ledger.
+
+        THE ORDERING CONTRACT (the router's): this check runs AFTER the
+        dedup short-circuit and BEFORE any write, so a repeat with the
+        same ``answer_set_hash`` costs nothing and a capped notify writes
+        NOTHING.
+        """
+        from daemon.services.live_view_notify_cap import evaluate_notify_cap
+
+        return evaluate_notify_cap(
+            self._engine,
+            view_id,
+            enabled=bool(getattr(self._notify_cap, "enabled", True)),
+            max_per_hour=int(getattr(self._notify_cap, "max_per_hour", 5)),
+            window_seconds=int(
+                getattr(self._notify_cap, "window_seconds", 3600)
+            ),
+            now=now,
+        )
 
     def mark_notified(
         self, view_id: str, last_notified_hash: Optional[str] = None

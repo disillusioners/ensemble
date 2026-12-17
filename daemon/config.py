@@ -6757,6 +6757,65 @@ class LiveViewsConfig(BaseSettings):
         return v
 
 
+class LiveViewNotifyCapConfig(BaseSettings):
+    """Configuration for the PER-VIEW notify cap (notify message lane).
+
+    The sidecar's ``/notify`` (and ``/commit``'s auto-signal) reach the
+    creator's queue through the shared message lane, so an anonymous
+    viewer can otherwise flood that queue at machine speed. This section
+    bounds the number of notify-lane SIGNALS per view inside a rolling
+    window.
+
+    THE WINDOW IS ROLLING AND THE LEDGER IS DERIVED: the count is taken
+    from the durable notify-lane ``job_queue_items`` rows themselves —
+    the rows whose ``idempotency_key`` carries the view-scoped notify
+    prefix (``qa-notify:{view_id}:``) and whose ``created_at`` falls
+    inside the window. No new table, no schema change, no migration: the
+    lane's own rows ARE the ledger.
+
+    THE CAP IS PER VIEW, THEREFORE IT APPLIES ON BOTH SURFACES — the
+    interactive router is SHARED between the MAIN and the public-surface
+    sidecar, so the same bound governs both. A sidecar-only cap would be
+    a lie (the MAIN serves the same anonymous write path).
+
+    Environment prefix ``ENSEMBLE_LIVE_VIEW_NOTIFY_`` — auto-covered by
+    the tests' ``_TRACKED_ENV_PREFIXES = ("OPENAI_", "ENSEMBLE_")`` prefix
+    match in ``tests/conftest.py``. ENV-ONLY (the ``prompt_assent`` /
+    ``nest_report`` precedent): this section has NO config.yaml block and
+    ``load_config`` has NO pass-through for it, so a hand-added yaml
+    block would be silently ignored — and would ALSO shadow the env knob
+    (explicit kwargs beat env at pydantic-init).
+    """
+
+    model_config = SettingsConfigDict(env_prefix="ENSEMBLE_LIVE_VIEW_NOTIFY_")
+
+    enabled: bool = Field(
+        default=True,
+        description="Kill-switch for the per-view notify cap. False "
+                    "disables the cap entirely (the notify lane then "
+                    "behaves as it did before the cap landed). "
+                    "Env: ENSEMBLE_LIVE_VIEW_NOTIFY_ENABLED.",
+    )
+    max_per_hour: int = Field(
+        default=5,
+        ge=1,
+        description="M — the maximum number of notify-lane signals per "
+                    "view inside the rolling window. A notify beyond M "
+                    "is refused with 429 (nothing is written); a commit's "
+                    "auto-signal beyond M is SKIPPED (the commit stays "
+                    "durable). Env: ENSEMBLE_LIVE_VIEW_NOTIFY_MAX_PER_HOUR.",
+    )
+    window_seconds: int = Field(
+        default=3600,
+        ge=1,
+        description="The ROLLING window the cap counts inside, in "
+                    "seconds. The count is derived from the notify-lane "
+                    "JobItems' ``created_at`` — a job older than the "
+                    "window no longer consumes budget. "
+                    "Env: ENSEMBLE_LIVE_VIEW_NOTIFY_WINDOW_SECONDS.",
+    )
+
+
 class AuthConfig(BaseSettings):
     """OAuth2 authentication settings (oauth2-auth Phase 1 config surface).
 
@@ -8907,6 +8966,16 @@ class Config(BaseSettings):
     )
     mcp_pool: McpPoolConfig = Field(default_factory=McpPoolConfig)
     live_views: LiveViewsConfig = Field(default_factory=LiveViewsConfig)
+    # live-view notify cap (2026-12-17): the per-view notify-lane signal
+    # bound (class LiveViewNotifyCapConfig, env prefix
+    # ENSEMBLE_LIVE_VIEW_NOTIFY_). Peers with `live_views:` — ENV-ONLY
+    # (the prompt_assent / nest_report precedent): no config.yaml block
+    # and no load_config pass-through, so the env tier is canonical for
+    # absent keys. The cap is PER VIEW ⇒ it binds the MAIN and the
+    # public-surface sidecar alike (the interactive router is shared).
+    live_view_notify_cap: LiveViewNotifyCapConfig = Field(
+        default_factory=LiveViewNotifyCapConfig
+    )
     skill_evolution: SkillEvolutionConfig = Field(default_factory=SkillEvolutionConfig)
     # project-skill-loader (2026-10-31 Phase 4): the file-backed project
     # skill source knob section (env prefix
