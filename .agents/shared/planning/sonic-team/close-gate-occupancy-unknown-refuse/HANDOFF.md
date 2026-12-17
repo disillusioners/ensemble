@@ -8,12 +8,12 @@ completeness lever + the per-removal gate, the process-domain normaliser split, 
 ruling that DELETES the ancestor-cwd clause.
 Base (origin/latest at plan-open): f7149382f813725f63fcd339fa36940b70b636d9
 Integration branch: feature/close-gate-occupancy-unknown-refuse
-Integration tip: **9bc149115** — the MERGED tip (M10): `merge --no-ff origin/latest
-(49d92c366, the qna-angular-spa landing — 52 files, +11773/-134, ZERO overlap with this lane's
-8 files, all byte-identical after the merge; MERGE_HEAD absent, tree clean, zero conflicts).
-Because the merge commit carries latest as a parent, the landing remains a fast-forward.
-**NOT landed** — per the standing order: NO LANDING until a FRESH reviewer and a FRESH tester
-pass THIS tip (9bc149115).
+Integration tip: **9dcddac14** — the MERGED tip: `9bc149115` (M10: `merge --no-ff
+origin/latest` 49d92c366, the qna-angular-spa landing — 52 files, +11773/-134, ZERO overlap
+with this lane's 8 files, all byte-identical; MERGE_HEAD absent, tree clean, zero conflicts)
+plus the M11 leg-attribution merge. Because the merge commit carries latest as a parent, the
+landing remains a fast-forward. **NOT landed** — per the standing order: NO LANDING until a
+FRESH reviewer and a FRESH tester pass THIS tip (9dcddac14).
 No tag cut, no releases/ write, no stage, no bump, no promote, no registry/DB contact.
 
 Merge order (dependency order, each `merge --no-ff`):
@@ -27,6 +27,7 @@ Merge order (dependency order, each `merge --no-ff`):
   slot 8  …-m8-tests-pack    5be1d13a0 -> 157294168
   slot 9  …-m9-root-predicate 7fef39064 -> 1960869e1  (ancestor-cwd clause DELETED + ruled semantics)
   slot 10 merge(origin/latest) 704886d4b + 49d92c366 -> 9bc149115 (M10: the moved base, --no-ff)
+  slot 11 …-m11-leg-attribution 99d01a3e7+fdd2a531a -> 9dcddac14 (M11: principle (2) — every verdict names its legs)
   plus: 38aa0112b (handoff v1), 6c5b9b5fb (tester evidence — Carried B, committed deliberately).
 
 ## Files touched across modules
@@ -48,7 +49,7 @@ Merge order (dependency order, each `merge --no-ff`):
 
 ### Tests (m2, m4, m8, m9) + the pack
 - tests/unit/test_retire_stage_trees.py · tests/unit/test_disk_reclaim_eligibility.py
-  (both registered packs) — 271 tests at the tip.
+  (both registered packs) — 277 tests at the tip.
 - test/packs/disk_auto_mgmt_seam_probes.sh — N9 ONLY (re-pinned twice); N2/N6 untouched.
 
 ### Evidence
@@ -91,7 +92,13 @@ The removal decision is a **per-removal occupancy gate** over **two merged legs*
 6. **RECEIPTS ARE SPACE-FREE.** `ownership=unavailable(vocabulary-import-failed:…)` now
    sanitises `VOCAB_ERR` (the `VOCAB_ERR` VALUE itself is unchanged; `--json` keeps the
    human-readable shape).
-7. **NOTHING WEAKENED.** D7 `held=` leg, proc tri-state, every existing refusal, the pointer-copy
+7. **PRINCIPLE (2) — EVERY VERDICT NAMES ITS LEG(S)** (M11). Each leg prefixes its OWN reason at
+   its construction site (`proc:` / `lsof:`) and the strict merge no longer adds one, so a
+   single-leg verdict is attributable instead of averaged away:
+   `held` proc-only `proc:pids:…` · lsof-only `lsof:pids:…` · both `lsof:pids:…;proc:pids:…`;
+   `unknown` `proc:…` / `lsof:…`; `not-held` `lsof:no-all-uid-holder;proc:no-in-scope-holder`
+   (verified on the real host). Every reason stays SPACE-FREE.
+8. **NOTHING WEAKENED.** D7 `held=` leg, proc tri-state, every existing refusal, the pointer-copy
    guard, `git worktree remove`-only, the `--proc-root` seam, the cgroup ruling's narrowness, F2,
    F3 and stdout byte-identity all stand.
 
@@ -177,7 +184,7 @@ cd /home/nea/ensemble-src-wt-close-gate-occupancy-unknown-refuse
 /home/nea/ensemble-src/.venv/bin/python -m pytest \
   tests/unit/test_retire_stage_trees.py tests/unit/test_disk_reclaim_eligibility.py \
   -q -p no:cacheprovider
-#    expected: 271 passed (196 + 75)
+#    expected: 277 passed (202 + 75)
 
 # 2. the registered seam pack (sandbox-only)
 bash test/packs/disk_auto_mgmt_seam_probes.sh
