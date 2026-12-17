@@ -2000,6 +2000,63 @@ class TestM9RootPredicateRuling:
         assert decision.verdict == core.OCCUPANCY_HELD
         assert decision.held_pids == (88,)
 
+    def test_a_hand_built_row_with_a_symlinked_source_holds(self, tmp_path):
+        """REALPATH EVERY SOURCE BEFORE COMPARISON — a source that arrives
+        UNRESOLVED (a hand-built row, a captured name) is resolved before it
+        is compared, so a SYMLINK into the tree holds.
+
+        THE DECISION-TIME REALPATH (the leg readers also resolve at
+        collection time; this pins the decision-site guarantee).
+        """
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        link = tmp_path / "link-into-tree"
+        os.symlink(str(tree), str(link))
+        row = core.OccupancyPidRow(pid=43014, uid=os.getuid(), cwd=str(link))
+        scan = core.OccupancyScan(rows=(row,))
+        decision = core.evaluate_occupancy(scan, str(tree),
+                                           owner_uid=os.getuid())
+        assert decision.verdict == core.OCCUPANCY_HELD
+        assert decision.held_pids == (43014,)
+        assert decision.reason == "pids:43014:cwd"
+
+    def test_the_lsof_leg_keeps_an_unresolvable_name_instead_of_going_unknown(
+            self, tmp_path, monkeypatch):
+        """THE LSOF LEG'S OWN REALPATH FALLBACK (its M6 capture contract,
+        KEPT) — an unresolvable captured name keeps its RAW text and is still
+        COMPARED; the lsof leg does NOT go UNKNOWN on it.
+
+        THE ASYMMETRY (stated in the code, the runbook §S4b and the module
+        report, and flagged for the front door): the /proc leg keeps the
+        STRICT M9 §5 rule (a realpath failure on a non-deleted source is a
+        NAMED UNKNOWN leg => REFUSE), the lsof leg keeps its capture
+        contract.  The captured names are KERNEL-resolved by lsof itself and
+        the unprivileged parser cannot traverse a root-owned directory to
+        confirm that — the strict rule would make the PRIMARY leg
+        permanently UNKNOWN on any host with root-owned files.
+        """
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        magic = "/m9-magic-unresolvable-name"
+        scan = core.LsofScan(
+            state=core.LSOF_COMPLETE,
+            cwd_paths={},
+            open_paths={99: (magic,)},
+            pids_seen=1,
+        )
+        real_realpath = os.path.realpath
+
+        def exploding_realpath(path, *args, **kwargs):
+            if str(path) == magic:
+                raise OSError(13, "Permission denied")
+            return real_realpath(path, *args, **kwargs)
+
+        monkeypatch.setattr(core.os.path, "realpath", exploding_realpath)
+        decision = core.evaluate_lsof_occupancy(scan, str(tree))
+        assert decision.verdict == core.OCCUPANCY_NOT_HELD
+        assert decision.unknown_reasons == ()
+        assert decision.held_pids == ()
+
     def test_a_realpath_failure_on_a_source_is_a_named_unknown_leg(
             self, tmp_path, monkeypatch):
         """M9 §5 — a REALPATH FAILURE on a NON-deleted source is a LEG

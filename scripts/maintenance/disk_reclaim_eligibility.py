@@ -2417,9 +2417,20 @@ def evaluate_lsof_occupancy(
     UNKNOWN iff the capture is not :data:`LSOF_COMPLETE` (an untrustworthy
     capture is never a clearance), the tree path is unparseable or its
     realpath fails (the same both-sides guards as the /proc leg), or an
-    open-file source cannot be normalised or resolved (F1: an unparseable
-    hold source is never a silent skip; a realpath failure is a leg failure
-    => UNKNOWN, never a clearance).
+    open-file source cannot be normalised (F1: an unparseable hold source is
+    never a silent skip).
+
+    THE REALPATH-FALLBACK ASYMMETRY (stated, and flagged for the front
+    door): a captured name that cannot be realpath'd by the UNPRIVILEGED
+    parser keeps its RAW text and is still COMPARED — the lsof capture's own
+    M6 contract ("an unresolvable name is never silently cleared": the
+    captured names are KERNEL-resolved by lsof itself, and the unprivileged
+    parser merely cannot traverse a root-owned directory to confirm it).
+    The /proc leg keeps the STRICT M9 §5 rule instead — a realpath failure
+    on a NON-deleted source is a NAMED UNKNOWN leg (=> REFUSE).  The
+    lsof leg cannot take the strict rule without becoming permanently
+    UNKNOWN on any host with root-owned files, which would refuse every
+    retirement at the per-removal gate.
 
     ``(deleted)`` NOTE (the M9 asymmetry, stated): the lsof capture is NOT a
     ``/proc`` LINK leg — a captured name whose trailing ``" (deleted)"`` was
@@ -2470,10 +2481,23 @@ def evaluate_lsof_occupancy(
             unknown_reasons.append(f"pid={pid};leg=lsof-cwd:unparseable-path")
             continue
         resolved, realpath_error = _realpath_hold_source(cwd)
-        if realpath_error:
-            unknown_reasons.append(
-                f"pid={pid};leg=lsof-cwd:realpath-failed:{realpath_error}")
-            continue
+        if resolved is None and realpath_error:
+            # THE LSOF LEG'S OWN FALLBACK (its M6 capture contract, KEPT):
+            # an unresolvable captured name keeps its RAW text — the name is
+            # still COMPARED (never dropped, never a silent clear).  The
+            # captured names are KERNEL-resolved by lsof itself; the
+            # unprivileged parser merely cannot traverse a root-owned
+            # directory to CONFIRM the resolution, and on this host that is
+            # the normal case for every root-owned name.
+            #
+            # THE ASYMMETRY WITH THE /proc LEG (stated, and flagged for the
+            # front door): the /proc leg keeps the strict M9 §5 rule — a
+            # realpath failure on a NON-deleted source is a NAMED UNKNOWN leg
+            # (=> REFUSE).  Turning the lsof leg's unresolvable names into
+            # UNKNOWN legs would make the PRIMARY leg permanently UNKNOWN on
+            # any host with root-owned files, and every retirement would be
+            # refused by the per-removal gate.
+            resolved = cwd
         if path_is_within_process(resolved, tree):
             # NO ancestor-cwd clause: a cwd ABOVE the tree never holds it
             # (the M9 ROOT-PREDICATE RULING) — the direct test is the whole
@@ -2493,10 +2517,10 @@ def evaluate_lsof_occupancy(
                     f"pid={pid};leg=lsof-fd:unparseable-path")
                 continue
             resolved, realpath_error = _realpath_hold_source(source)
-            if realpath_error:
-                unknown_reasons.append(
-                    f"pid={pid};leg=lsof-fd:realpath-failed:{realpath_error}")
-                continue
+            if resolved is None and realpath_error:
+                # THE SAME FALLBACK AS THE CWD DIMENSION (above): the raw
+                # captured name is still compared — never dropped.
+                resolved = source
             if path_is_within_process(resolved, tree):
                 held_pids.append(pid)
                 hold_legs.append((pid, "fd"))
