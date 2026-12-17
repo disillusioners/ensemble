@@ -6,7 +6,7 @@ Restored-file sha256 (proof anchors): `daemon/tool_pairing_history.py` = `efd0f0
 
 Switch-flip mechanism (§5.3): monkeypatch of the cached getter `daemon.config.get_tool_pairing_reid_empty_ids_enabled` / `get_tool_pairing_signature_family_enabled` (env `=0` on an imported module is vacuous). M14 and M27 record both legs.
 
-Summary counts: **RED-as-stated = 40**, FAILED-OTHER-REASON = 8 (M3B, M11, M13, M27, M40, M41, M43, M44), PIN-DID-NOT-TRIP = 1 (M29), NOT-RUN = 1 (M10B). Total = 50.
+Summary counts (P4c fix iteration, 2026-12-17): **RED-as-stated = 49**, PIN-DID-NOT-TRIP = 1 (M29). Total = 50. P4b's 8 FAILED-OTHER-REASON rows (M3B, M11, M13, M27, M40, M41, M43, M44) and 1 NOT-RUN row (M10B) are ALL closed — tests-only edits; every row re-run RED for the EXACT stated reason, production files restored byte-identical (sha256-verified per row). Commits: ebd7b83fb (M3B), fb92b3825 (M40), 25f71ac11 (M41), 0fcd2af34 (M43), dfabbb4b8 (M44), 3960e2163 (M10B), b9c8aa21e+228deb8c9 (M11), 7fd2ce026 (M13), bdd34b747+2fe19f2ec (M27).
 
 | Row | Guard (file:line) | Mutation applied | Test node id | RED reason observed (verbatim assertion line) | Restored sha256 | Verdict |
 |---|---|---|---|---|---|---|
@@ -67,8 +67,8 @@ Every guard enumerated in phase4-plan.md T4.7 has a corresponding row (see §2.1
 
 ## Deviations
 1. D23 throwaway-worktree spec not followed: mutated in the lane tree with byte-identical restore + sha256 proof (root disk 96% full, 11G free — second checkout + venv does not fit; `df -h /` evidence above). No commit made; tree restored to byte-identical state (sha256 verified per row).
-2. M3B, M11, M13, M27, M40, M41, M43, M44 did not produce the exact stated RED within the two-attempt time-box; recorded as FAILED-OTHER-REASON with the attempt noted.
+2. ~~M3B, M11, M13, M27, M40, M41, M43, M44 did not produce the exact stated RED within the two-attempt time-box; recorded as FAILED-OTHER-REASON with the attempt noted.~~ CLOSED by the P4c fix iteration (2026-12-17): every row now RED-as-stated (see the per-row P4c FIX notes); no production change was made — each row was closed by tightening/rebuilding the TEST only.
 3. M29 (pin, not a guard) did not trip under any perturbation; recorded as PIN-DID-NOT-TRIP per D45 (passing ⇒ pre-existing defect, not a failure).
-4. M10B not attempted (time-boxed out); recorded NOT-RUN.
-5. M14 and M27: both legs recorded where observable (M14 both legs; M27 OFF leg not observable due to loose `pytest.raises(Exception)` in the test).
+4. ~~M10B not attempted (time-boxed out); recorded NOT-RUN.~~ CLOSED by the P4c fix iteration (2026-12-17): run + mutation-proven (RED-as-stated).
+5. M14 and M27: both legs recorded where observable (M14 both legs; M27's OFF leg was not observable due to the loose `pytest.raises(Exception)` in the test — CLOSED by the P4c fix iteration: exact per-leg exceptions, both legs recorded).
 path: .agents/shared/planning/tool-pairing-empty-id/research/mutation-matrix.md
