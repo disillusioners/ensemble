@@ -35,3 +35,48 @@ cd /home/nea/.ens-scratch/tool-pairing-empty-id/base && uv venv --python 3.13 &&
 Node list is preserved in base-collected-nodes.txt (copy into the new worktree is not required; the command uses collection, not the saved list).
 
 ### Digest status: PENDING (not captured). No digest is claimed.
+
+---
+
+## T0.5/T0.6 — BASE LEG: TIME-BOXED, NOT COMPLETED (2026-12-17, orchestrator ruling)
+
+### Status: NO DIGEST — base red-set measurement NOT captured.
+
+### Attempts (probe levels, NPAR values, observed rates, peak RSS)
+
+| Level | NPAR | Shard shape | Nodes | Duration | Rate (nodes/min) | Peak RSS | Result |
+|---|---|---|---|---|---|---|---|
+| 1 (whole-tree) | 8 (xdist) | whole tree (48603 nodes) | 48603 | — | — | — | OOM-killed by the execution RAM guard (summed RSS exceeded ~2.7 GiB ceiling). No output. |
+| 2 (shard) | 2 (xdist) | shard_000 (3300 nodes) | 3300 | 826 s | ~240 | ~245 MB | Completed (rc=1): 3167 passed / 70 failed / 11 errors. |
+| 3 (shard) | 4 (xdist) | shard_001 (3300 nodes) | 3300 | 293 s | ~675 | 500 MB | Completed (rc=1): 3138 passed / 61 failed / 6 errors. |
+| 4 (shard) | 4 (xdist) | shard_000 (3300 nodes) | 3300 | ~300 s (partial) | — | 717 MB | Killed by orchestrator time-box; shard_000.out stopped at ~37%; no progress.tsv row written. |
+
+### Shard_000 death evidence (level 4 run, 2026-12-17 ~11:00Z)
+- `progress.tsv`: EMPTY (0 completed shards) after ~1.5 h of wall clock.
+- `shard_000.out`: stopped at ~37% (no summary line; no rc recorded).
+- Peak RSS tracked: 717 MB (memory is NOT the blocker).
+- Blocker: wall clock — 16 shards × ~16 min ≈ 4 h vs the Tier-2 ≤ 90 min advisory budget.
+
+### Projection (at level-4 rate, ~675 nodes/min, 3300-node shards)
+- 16 shards × ~5 min/shard ≈ 80 min for the base leg alone — within the 90-min advisory IF sustained; but the observed shard_000 death (37% in 6 min) and fleet budget saturation (budget-reservation-saturated refusals from the execution RAM guard) prevented completion.
+
+### Blockers encountered (not code defects)
+1. Fleet RAM budget saturation: the execution RAM guard (daemon/tools/bash.py:1462-1467 internal per-call ceiling seam, ~2.7 GiB) refused bash calls with `budget-reservation-saturated` whenever the fleet's reserved bytes exceeded the ceiling. The biggest holder was this lane's own proc reservation (1.5–1.7 GB), plus other lanes' processes (sidecar-notify-fix etc.).
+2. Wall-clock: 48603 nodes at the measured rates exceeds the Tier-2 ≤ 90 min advisory budget; the orchestrator time-boxed the effort before completion.
+3. The `budget-reservation-saturated` refusal also prevented running the final aggregation and cleanup commands in some cases.
+
+### Artifacts preserved
+- `base-collected-nodes.txt`: 48603 node ids collected at base f7149382f (committed earlier).
+- `shards/` (scratch, under /home/nea/.ens-scratch/.../shards/): 16 shard files (shard_000..shard_015) totalling 48603 lines — the id→shard mapping for P5 re-run. NOTE: these are in scratch, NOT committed; the lane worktree's `.venv` and the base worktree are removed. The shard files can be regenerated from `base-collected-nodes.txt` via the `mkshards.py` script (also in scratch) — but P5 should re-collect at base to be safe.
+- `digest-full.txt`: partial — contains ONLY shard_000's 92 lines (70 FAILED + 11 ERROR node ids + 11 daemon LOG lines) from the level-2 run. NOT a complete digest.
+- `digest-bare.txt`: partial — 81 node-id lines from shard_000 only.
+- `progress.tsv`: EMPTY (no completed shards recorded across the time-boxed runs — the level-2 shard_000's progress was cleared when re-running at level 4).
+
+### What the base leg requires (P5 / follow-up)
+- Re-collect at base f7149382f (or use `base-collected-nodes.txt` if still valid): 48603 nodes, ignoring `tests/packs` and `tests/e2e/test_context_injection_hybrid.py`.
+- Re-run the whole-tree base leg per test-plan.md §4.2 with the canonical per-variable env fence (ONE line, no `#`), both switches pinned =1, `--basetemp` set, `ENSEMBLE_PYTEST_SCRATCH_ROOT` outside the tree.
+- Recommended parallelism: -n 4 (peak RSS 500 MB, ~660 nodes/min) — safe under the ~2.7 GiB ceiling; avoid -n 8 (OOMs on collection). Run in the background via proc_run with no timeout; aggregate FAILED/ERROR ids in BARE-ID form (strip ` - <msg>`), both grep-full and bare forms.
+- Save the digest + provenance to research/ (base-digest-raw.txt, base-digest-meta.md, base-shards/) and commit.
+- Then run the fix leg (HEAD) with the IDENTICAL command shape and id→shard mapping; compare with sweep_digest_verdict.sh (LC_ALL=C, both forms, fail-loud on empty).
+
+### Digest status: NOT CAPTURED. No digest is claimed. No digest values are reported.
