@@ -1691,8 +1691,14 @@ async def scenario_scale_midturn(harness: Harness) -> dict[str, Any]:
                      finalized=d["finalized"],
                      elapsed=round(time.monotonic() - t1, 1))
     out["finalize_elapsed_s"] = round(time.monotonic() - t1, 1)
+    # The poll outcome is not authoritative: recheck each job in the DB.
+    for d, j in zip(deliveries, jobs):
+        d["recheck"] = _recheck_finalized(
+            harness, view_id=view["view_id"],
+            job_id=j["job_id"], message_id=j["message_id"],
+        )
     out["deliveries"] = deliveries
-    not_fin = [d["i"] for d in deliveries if not d["finalized"]]
+    not_fin = [d["i"] for d in deliveries if not d["recheck"]["finalized"]]
     if not_fin:
         raise HarnessError(f"scale-midturn not finalized: {not_fin}")
 
@@ -1814,8 +1820,13 @@ async def scenario_scale_idle(harness: Harness) -> dict[str, Any]:
                      finalized=d["finalized"],
                      elapsed=round(time.monotonic() - t1, 1))
     out["finalize_elapsed_s"] = round(time.monotonic() - t1, 1)
+    for d, j in zip(deliveries, jobs):
+        d["recheck"] = _recheck_finalized(
+            harness, view_id=view["view_id"],
+            job_id=j["job_id"], message_id=j["message_id"],
+        )
     out["deliveries"] = deliveries
-    not_fin = [d["i"] for d in deliveries if not d["finalized"]]
+    not_fin = [d["i"] for d in deliveries if not d["recheck"]["finalized"]]
     if not_fin:
         raise HarnessError(f"scale-idle not finalized: {not_fin}")
 
@@ -2605,6 +2616,39 @@ async def _delivery_leg(
         )
     leg["final_lane_counts"] = lane_counts(harness, view["view_id"])
     return leg
+
+
+def _recheck_finalized(
+    harness: Harness, *, view_id: str, job_id: str, message_id: str
+) -> dict[str, Any]:
+    """The FINAL DB truth for one job (a poll window is not authoritative).
+
+    A poll that timed out while the job was still queued says nothing
+    about the job's eventual state: the finalization of a whole batch is
+    serialized, so an EARLY job can finalize after its own window. This
+    re-read is the evidence of record for the final assert.
+    """
+    job = next(
+        (r for r in job_rows(harness, view_id) if r.get("job_id") == job_id), {}
+    )
+    mrow = next(
+        (r for r in message_queue_rows(harness, view_id)
+         if r.get("message_id") == message_id), {}
+    )
+    locks = lane_counts(harness, view_id).get("job_locks", 0)
+    state = {
+        "job_admission_state": job.get("admission_state"),
+        "job_task_status": job.get("task_status"),
+        "message_status": mrow.get("status"),
+        "job_locks": locks,
+    }
+    state["finalized"] = (
+        str(state["job_admission_state"] or "") in JOB_TERMINAL_STATES
+        and str(state["job_task_status"] or "") in TASK_TERMINAL_STATES
+        and str(state["message_status"] or "") in MESSAGE_CONSUMED_STATES
+        and locks == 0
+    )
+    return state
 
 
 def _tool_call_in_flight_now(harness: Harness, instance_id: str) -> bool:
