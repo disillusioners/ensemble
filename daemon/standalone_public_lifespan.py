@@ -535,7 +535,7 @@ def _build_sidecar_message_lane(
     # is a custom agent (MAJOR-1(a)). Non-fatal: a DB read failure must
     # not block boot (the R-B4 posture).
     try:
-        from daemon.repositories.custom_agent_configs import (
+        from daemon.repositories.factory import (
             create_custom_agent_config_repository,
         )
         from daemon.registry import get_registry as _get_registry_cc
