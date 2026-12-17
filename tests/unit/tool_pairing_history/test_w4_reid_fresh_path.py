@@ -337,6 +337,35 @@ class TestW4OffState:
         assert count_dup == 1
         assert regen.tool_calls[0]["id"] == "call_x__dup1"
 
+    def test_w4_off_invalid_field_untouched(self, monkeypatch):
+        """W1 pin — with SW1 OFF the sweep is the BASE ``tool_calls``-only
+        walk: an ``invalid_tool_calls`` entry whose id is ALREADY COMMITTED
+        ships UNCHANGED (no ``__dup{N}`` rename, no write-back, count 0).
+        The invalid-field sweep extension is SW1-gated (§6.1 row F7(c)
+        claims gated); today the rename + same-field write-back run under
+        SW1=0 — an undisclosed OFF deviation this pin closes.
+
+        Mutation M47 (drop the SW1 gate on the invalid-field branch) ⇒
+        RED: the committed invalid-field id is renamed ``__dup1`` and
+        ``reid_count != 0`` with the switch OFF.
+        """
+        _sw1_off(monkeypatch)
+        committed = [
+            ToolMessage(content="done", tool_call_id="call_x", id="tm-x")
+        ]
+        fresh = AIMessage(
+            content="",
+            id="off-inv-field",
+            tool_calls=[_tc("call_ok")],
+            invalid_tool_calls=[_itc("call_x")],
+        )
+        _, count = dedupe_incoming_tool_call_ids(fresh, committed)
+        # OFF: the invalid field is not walked at all — no rename, no
+        # write-back, nothing counted.
+        assert count == 0
+        assert fresh.invalid_tool_calls[0]["id"] == "call_x"
+        assert fresh.tool_calls[0]["id"] == "call_ok"
+
 
 # ---------------------------------------------------------------------------
 # M23 — the commit gate admits an invalid-only response (B1, graph.py:11736)

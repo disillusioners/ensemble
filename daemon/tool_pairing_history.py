@@ -1616,6 +1616,16 @@ def dedupe_incoming_tool_call_ids(
         entries = tool_calls if field_name == "tool_calls" else invalid_calls
         if not entries:
             continue
+        if field_name == "invalid_tool_calls" and not sw1_on:
+            # W1 — the invalid-field sweep extension is SW1-gated (§6.1
+            # row F7(c) claims gated): with SW1 OFF the walk is the BASE
+            # ``tool_calls``-only walk, so a committed id riding
+            # ``invalid_tool_calls`` ships unchanged — no ``__dup{N}``
+            # rename, no write-back, nothing counted. The duplicate
+            # re-id at the commit boundary stays ``tool_calls``-only
+            # when the switch is off, exactly as it did before this
+            # lane (M14 clause 4 OFF semantics).
+            continue
         rebuilt: list = []
         changed = False
         for tc in entries:
