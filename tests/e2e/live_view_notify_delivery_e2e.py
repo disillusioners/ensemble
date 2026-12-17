@@ -16,25 +16,28 @@ the REAL viewer flow (passcode gate -> grant cookie -> shell page ->
 SCENARIOS (parameterised)
 -------------------------
     smoke      boot both processes, publish, drive ONE notify, prove the
-               creator transcript carries it, tear down.
-    delivery   MID-TURN + IDLE creator states, one notify each.
-    scale      N=10 notifies per state (cap raised via an env override),
-               every job finalized, locks released, queue unblocked.
-    negatives  cap (6th = 429 + Retry-After, nothing written), dedup
-               (same hash = no new row), terminal creator (503
-               ``creator_instance_not_found`` + status terminal),
-               superseded creator (503 + status superseded, not revived).
-    custom-agent
-               a DB-defined custom agent as the creator queues + delivers
-               on the real boot (positive arm), and a creator whose
-               agent_id is not discoverable is a typed refusal with zero
-               rows (negative arm).
+               creator transcript carries it, tear down.  THE FENCE
+               REGRESSION GUARD — it stays intact in every later commit.
+    delivery   MID-TURN + IDLE creator states, one notify each, each
+               observed THROUGH THE POLL to consumption AND finalization
+               (the job row terminal, the message row consumed, the task
+               row terminal, ``job_locks`` back to 0).
+
+IMPLEMENTED SCENARIOS = ``smoke`` + ``delivery`` (the ``SCENARIOS`` dict
+below is the authority: a name that is not in that dict is NOT runnable,
+and this docstring never advertises a scenario the dict does not hold).
 
 PACK GROUPING (measured, see the report): each group must fit under
-``timeout 300``.  ``smoke`` is the smallest; ``delivery`` is two states;
-``scale`` is 20 notifies + a probe; ``negatives`` is split into
-``negatives-cap-dedup`` and ``negatives-creator`` when the measured boot
-+ flow cannot fit one group.
+``timeout 300``.  ``smoke`` is the smallest; ``delivery`` is two states
+(one slow tool call + one idle wake-up).
+
+PORTS (OVERRIDABLE — documented ENV OVERRIDES)
+----------------------------------------------
+* ``--main-port`` (default 8079) and ``--sidecar-port`` (default 9850).
+  Both processes are ASSERTED to have bound the REQUESTED port (the
+  bind-retry log line is the witness) — a mismatch refuses the run.
+  A pack that runs beside another lane's run overrides both (e.g. 18079 /
+  19850) so the two never collide.
 
 FENCES (the house rules, carried by the RUN)
 --------------------------------------------
@@ -96,14 +99,22 @@ from typing import Any
 
 WT = Path(__file__).resolve().parents[2]
 
-MAIN_PORT = 8079
-SIDECAR_PORT = 9850
+#: The DEFAULT ports. Both are OVERRIDABLE (``--main-port`` /
+#: ``--sidecar-port``) so a pack can run beside another lane's run on
+#: 8079/9850 — the override is documented in the header (ENV OVERRIDES)
+#: and ASSERTED (both processes must bind the requested port).
+DEFAULT_MAIN_PORT = 8079
+DEFAULT_SIDECAR_PORT = 9850
 
 BOOT_DEADLINE_S = 240.0
 BOOT_SLO_S = 120.0
 
-MAIN_BASE = f"http://127.0.0.1:{MAIN_PORT}"
-SIDECAR_BASE = f"http://127.0.0.1:{SIDECAR_PORT}"
+def main_base(port: int) -> str:
+    return f"http://127.0.0.1:{port}"
+
+
+def sidecar_base(port: int) -> str:
+    return f"http://127.0.0.1:{port}"
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -157,6 +168,26 @@ SIDE_EFFECT_OVERRIDES: dict[str, str] = {
 
 class HarnessError(RuntimeError):
     """A harness-level refusal (preflight, port, fence)."""
+
+
+def _custom_agent_discovery_lines(proc: Process) -> list[str]:
+    """The sidecar's OWN custom-agent discovery lines (the resolution proof).
+
+    The sidecar lifespan mirrors MAIN's ``discover_custom_agents`` sweep
+    (``daemon/standalone_public_lifespan.py``), so the line
+    ``[LiveViews] custom-agent discovery: registered N`` proves the
+    SIDECAR process resolved the DB-defined custom agents. MAIN logs its
+    own line separately (``[Startup] custom-agent discovery``) — the two
+    are cited side by side so the reader can see which process did what.
+    """
+    try:
+        text = proc.log_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    return [
+        line for line in text.splitlines()
+        if "custom-agent discovery" in line
+    ]
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -312,6 +343,12 @@ class Harness:
 
     def __init__(self, args: argparse.Namespace) -> None:
         self.args = args
+        self.main_port: int = int(getattr(args, "main_port", DEFAULT_MAIN_PORT))
+        self.sidecar_port: int = int(
+            getattr(args, "sidecar_port", DEFAULT_SIDECAR_PORT)
+        )
+        self.main_base = main_base(self.main_port)
+        self.sidecar_base = sidecar_base(self.sidecar_port)
         self.procs: list[Process] = []
         self.root: Path | None = None
         self.code_root: Path | None = None
@@ -418,9 +455,13 @@ class Harness:
             "POSTGRES_DB": self.env_values["POSTGRES_DB"],
             "POSTGRES_USER": self.env_values["POSTGRES_USER"],
             "POSTGRES_PASSWORD": self.env_values["POSTGRES_PASSWORD"],
-            "PORT": self.env_values["DAEMON_PORT"],
+            # The bind port is the KNOB (the fence .env carries the
+            # dev port; a pack-parallel run overrides it). The config
+            # substitutes ${PORT:-8088} from the env, so PORT and
+            # DAEMON_PORT must BOTH carry the requested port.
+            "PORT": str(self.main_port),
             "HOST": "127.0.0.1",
-            "DAEMON_PORT": self.env_values["DAEMON_PORT"],
+            "DAEMON_PORT": str(self.main_port),
             "DAEMON_HOST": "127.0.0.1",
             # The dev checkout's LLM lane (a real LLM for the creator turns).
             "OPENAI_BASE_URL": self.env_values["OPENAI_BASE_URL"],
@@ -521,14 +562,19 @@ class Harness:
             "main", [str(self.venv_python()), "-m", "daemon"], env,
         )
         booted, code, _body = wait_for_http(
-            f"{MAIN_BASE}/livez", deadline_s=BOOT_DEADLINE_S, label="MAIN /livez"
+            f"{self.main_base}/livez", deadline_s=BOOT_DEADLINE_S,
+            label="MAIN /livez",
         )
         ready_s, ready_code, _ = wait_for_http(
-            f"{MAIN_BASE}/readyz", deadline_s=max(10.0, BOOT_DEADLINE_S - booted),
+            f"{self.main_base}/readyz",
+            deadline_s=max(10.0, BOOT_DEADLINE_S - booted),
             label="MAIN /readyz",
         )
+        bound = self._assert_bound_port(proc, self.main_port, "MAIN")
         return {
             "pid": proc.pid,
+            "port": self.main_port,
+            "bound_port": bound,
             "livez_seconds": round(booted, 1),
             "readyz_seconds": round(booted + ready_s, 1),
             "livez_code": code,
@@ -545,25 +591,61 @@ class Harness:
             {
                 "ENSEMBLE_LIVE_VIEWS_STANDALONE_ROLE": "public-surface",
                 "ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST": "127.0.0.1",
-                "ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_PORT": str(SIDECAR_PORT),
-                "ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL": SIDECAR_BASE,
+                "ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_PORT": str(self.sidecar_port),
+                "ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL": self.sidecar_base,
             }
         )
         proc = self.spawn(
             "sidecar", [str(self.venv_python()), "-m", "daemon"], env,
         )
         booted, code, body = wait_for_http(
-            f"{SIDECAR_BASE}/views/livez",
+            f"{self.sidecar_base}/views/livez",
             deadline_s=BOOT_DEADLINE_S,
             label="sidecar /views/livez",
         )
+        bound = self._assert_bound_port(proc, self.sidecar_port, "sidecar")
         return {
             "pid": proc.pid,
+            "port": self.sidecar_port,
+            "bound_port": bound,
             "boot_seconds": round(booted, 1),
             "health_code": code,
             "health_body": json.loads(body) if body else {},
             "slo_120s": booted <= BOOT_SLO_S,
+            # THE SIDECAR-SIDE RESOLUTION EVIDENCE: the sidecar's OWN
+            # lifespan mirrors MAIN's custom-agent discovery, so a
+            # DB-defined custom agent resolves IN THE SIDECAR PROCESS.
+            "custom_agent_discovery": _custom_agent_discovery_lines(proc),
         }
+
+    def _assert_bound_port(self, proc: Process, port: int, label: str) -> int:
+        """Assert the process bound the REQUESTED port (not the default).
+
+        The bind-retry log line is the proof (``Bound 127.0.0.1:<port> on
+        attempt N``). A mismatch means the port knob did not reach the
+        process — the run is refused (never silently probed on the wrong
+        port).
+        """
+        deadline = time.monotonic() + 30
+        bound: int | None = None
+        while time.monotonic() < deadline:
+            for line in proc.log_path.read_text(
+                encoding="utf-8", errors="replace"
+            ).splitlines():
+                match = re.search(r"Bound 127\.0\.0\.1:(\d+) on attempt", line)
+                if match:
+                    bound = int(match.group(1))
+                    break
+            if bound is not None:
+                break
+            time.sleep(0.5)
+        if bound is None:
+            raise HarnessError(f"{label} never logged a bind line")
+        if bound != port:
+            raise HarnessError(
+                f"{label} bound port {bound} but the harness asked for {port}"
+            )
+        return bound
 
     # ── teardown ────────────────────────────────────────────────────
 
@@ -589,14 +671,17 @@ class Harness:
             else:
                 entry["exit_code"] = p.proc.returncode
             killed.append(entry)
-        for port in (MAIN_PORT, SIDECAR_PORT):
+        for port in (self.main_port, self.sidecar_port):
             deadline = time.monotonic() + 30
             while not port_free(port) and time.monotonic() < deadline:
                 time.sleep(0.5)
         self.procs.clear()
         return {
             "processes": killed,
-            "ports_free": {MAIN_PORT: port_free(MAIN_PORT), SIDECAR_PORT: port_free(SIDECAR_PORT)},
+            "ports_free": {
+                self.main_port: port_free(self.main_port),
+                self.sidecar_port: port_free(self.sidecar_port),
+            },
         }
 
     # ── evidence ────────────────────────────────────────────────────
@@ -703,7 +788,7 @@ class MainApi:
 
     def create_project(self, name: str) -> dict[str, Any]:
         code, _h, body = http_call(
-            "POST", f"{MAIN_BASE}/api/projects",
+            "POST", f"{self.h.main_base}/api/projects",
             json_body={
                 "name": name,
                 "project_type": "software",
@@ -717,7 +802,7 @@ class MainApi:
 
     def spawn_instance(self, agent_id: str, project_id: str) -> dict[str, Any]:
         code, _h, body = http_call(
-            "POST", f"{MAIN_BASE}/api/instances",
+            "POST", f"{self.h.main_base}/api/instances",
             json_body={"agent_id": agent_id, "project_id": project_id},
         )
         if code != 201:
@@ -725,14 +810,14 @@ class MainApi:
         return json.loads(body)
 
     def instance_info(self, instance_id: str) -> dict[str, Any]:
-        code, _h, body = http_call("GET", f"{MAIN_BASE}/api/instances/{instance_id}")
+        code, _h, body = http_call("GET", f"{self.h.main_base}/api/instances/{instance_id}")
         if code != 200:
             raise HarnessError(f"GET /api/instances/{instance_id} -> {code}")
         return json.loads(body)
 
     def messages(self, instance_id: str) -> list[dict[str, Any]]:
         code, _h, body = http_call(
-            "GET", f"{MAIN_BASE}/api/instances/{instance_id}/messages"
+            "GET", f"{self.h.main_base}/api/instances/{instance_id}/messages"
         )
         if code != 200:
             raise HarnessError(f"GET messages -> {code}")
@@ -740,20 +825,20 @@ class MainApi:
 
     def send_message(self, instance_id: str, content: str) -> dict[str, Any]:
         code, _h, body = http_call(
-            "POST", f"{MAIN_BASE}/api/instances/{instance_id}/messages",
+            "POST", f"{self.h.main_base}/api/instances/{instance_id}/messages",
             json_body={"content": content},
         )
         return {"status_code": code, "body": _safe_json(body)}
 
     def terminate(self, instance_id: str) -> dict[str, Any]:
         code, _h, body = http_call(
-            "DELETE", f"{MAIN_BASE}/api/instances/{instance_id}",
+            "DELETE", f"{self.h.main_base}/api/instances/{instance_id}",
         )
         return {"status_code": code, "body": _safe_json(body)}
 
     def create_custom_agent(self, user_name: str) -> dict[str, Any]:
         code, _h, body = http_call(
-            "POST", f"{MAIN_BASE}/api/custom-agents",
+            "POST", f"{self.h.main_base}/api/custom-agents",
             json_body={
                 "user_name": user_name,
                 "name": f"Notify E2E {user_name}",
@@ -882,15 +967,16 @@ print(render_interactive_page(view_id={payload["view_id"]!r}, title={title!r},
 class Viewer:
     """The browser-shaped client the served page is written for."""
 
-    def __init__(self, root: str, rel: str) -> None:
-        self.url = f"{SIDECAR_BASE}/views/public/{root}/{rel}"
+    def __init__(self, root: str, rel: str, base: str) -> None:
+        self.base = base
+        self.url = f"{base}/views/public/{root}/{rel}"
         self.cookies: dict[str, str] = {}
 
     def enter_passcode(self, passcode: str) -> dict[str, Any]:
         code, headers, body = http_call(
             "POST", self.url,
             form_body={"code": passcode},
-            headers={"Origin": SIDECAR_BASE, "Accept": "text/html"},
+            headers={"Origin": self.base, "Accept": "text/html"},
             cookies=self.cookies,
             follow_redirects=False,
         )
@@ -931,7 +1017,7 @@ class Viewer:
 
     def api(self, action: str, **payload: Any) -> dict[str, Any]:
         code, headers, body = http_call(
-            "POST", f"{SIDECAR_BASE}/views/public/interactive/{payload.pop('view_id')}/{action}",
+            "POST", f"{self.base}/views/public/interactive/{payload.pop('view_id')}/{action}",
             json_body=payload.pop("json"),
             headers=payload.pop("headers"),
         )
@@ -1086,7 +1172,9 @@ async def scenario_smoke(harness: Harness) -> dict[str, Any]:
         "page_bytes": view["page_bytes"],
     }
 
-    viewer = Viewer("reports", f"qa/{harness.tag_prefix}-smoke.html")
+    viewer = Viewer(
+        "reports", f"qa/{harness.tag_prefix}-smoke.html", harness.sidecar_base
+    )
     post = viewer.enter_passcode(view["passcode"])
     out["passcode_post"] = post
     if not post.get("set_cookie_present"):
@@ -1172,8 +1260,397 @@ def _strip_keys(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+# ─────────────────────────────────────────────────────────────────────
+# The delivery poll (the REQUIRED finalization/consumption witness)
+# ─────────────────────────────────────────────────────────────────────
+
+#: The terminal states of the three lane rows. The job row's terminal
+#: vocabulary is ``daemon/repositories/job_queue/models.py``
+#: (``AdmissionState``); the task + message rows use
+#: ``TaskStatus`` / ``MessageStatus``.
+JOB_TERMINAL_STATES = frozenset({"done", "failed", "dead_letter", "cancelled"})
+TASK_TERMINAL_STATES = frozenset({"completed", "failed", "cancelled"})
+MESSAGE_CONSUMED_STATES = frozenset({"completed"})
+
+
+def _transcript_roles(messages: list[dict[str, Any]]) -> list[str]:
+    """The transcript skeleton (role per message) — the ORDER evidence."""
+    return [str(m.get("role") or m.get("type") or "?") for m in messages]
+
+
+def _tool_call_entries(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every tool call in the transcript with its index + output state."""
+    entries: list[dict[str, Any]] = []
+    for index, message in enumerate(messages):
+        for call in message.get("tool_calls") or []:
+            entries.append({
+                "index": index,
+                "id": call.get("id"),
+                "name": call.get("name"),
+                "arguments": call.get("arguments"),
+                "output_present": bool(call.get("output")),
+                "output_head": str(call.get("output") or "")[:160],
+            })
+    return entries
+
+
+def _notify_index(messages: list[dict[str, Any]], needle: str) -> int | None:
+    for index, message in enumerate(messages):
+        if needle in str(message.get("content") or ""):
+            return index
+    return None
+
+
+def _next_assistant_index(
+    messages: list[dict[str, Any]], after: int
+) -> int | None:
+    for index in range(after + 1, len(messages)):
+        role = messages[index].get("role") or messages[index].get("type")
+        if role in ("assistant", "ai"):
+            return index
+    return None
+
+
+def poll_delivery(
+    harness: Harness,
+    *,
+    instance_id: str,
+    view_id: str,
+    job_id: str,
+    message_id: str,
+    notify_needle: str,
+    timeout_s: float,
+    require_assistant_after: bool = True,
+) -> dict[str, Any]:
+    """POLL until the notify is CONSUMED **and** FINALIZED.
+
+    A snapshot is NOT evidence of delivery: the job row may still be
+    ``queued`` while the turn is running. This poll observes the whole
+    lifecycle with a deadline and records the milestones:
+
+    * ``consumed_at`` — the first observation where the notify message is
+      in the creator's transcript (the message reached the creator);
+    * ``assistant_after_at`` — the first observation where an assistant
+      message FOLLOWS the notify (the creator ACTED on it);
+    * ``finalized_at`` — the first observation where the job row is
+      terminal AND the message row is consumed AND the task row is
+      terminal AND ``job_locks`` is 0 (MAIN claimed AND finalized the
+      row and released the slot).
+    """
+    api = MainApi(harness)
+    started = time.monotonic()
+    notify_at = started
+    consumed_at: float | None = None
+    assistant_after_at: float | None = None
+    finalized_at: float | None = None
+    order: dict[str, Any] = {}
+    last_state: dict[str, Any] = {}
+    polls = 0
+    while time.monotonic() - started < timeout_s:
+        polls += 1
+        rows = job_rows(harness, view_id)
+        job = next((r for r in rows if r.get("job_id") == job_id), {})
+        mrows = message_queue_rows(harness, view_id)
+        mrow = next((r for r in mrows if r.get("message_id") == message_id), {})
+        locks = lane_counts(harness, view_id).get("job_locks", 0)
+        last_state = {
+            "job_admission_state": job.get("admission_state"),
+            "job_task_work_id": job.get("work_id"),
+            "job_task_status": job.get("task_status"),
+            "message_status": mrow.get("status"),
+            "message_task_status": mrow.get("task_status"),
+            "job_locks": locks,
+        }
+        try:
+            messages = api.messages(instance_id)
+        except HarnessError:
+            messages = []
+        n_index = _notify_index(messages, notify_needle)
+        if n_index is not None and consumed_at is None:
+            consumed_at = time.monotonic()
+            tools = _tool_call_entries(messages)
+            order = {
+                "notify_index": n_index,
+                "tool_calls": tools,
+                "roles": _transcript_roles(messages),
+                "assistant_with_tool_call_index": next(
+                    (t["index"] for t in tools), None
+                ),
+            }
+        if n_index is not None:
+            a_index = _next_assistant_index(messages, n_index)
+            if a_index is not None:
+                if assistant_after_at is None:
+                    assistant_after_at = time.monotonic()
+                order["next_assistant_index"] = a_index
+        job_terminal = str(last_state.get("job_admission_state") or "") in (
+            JOB_TERMINAL_STATES
+        )
+        task_terminal = str(last_state.get("job_task_status") or "") in (
+            TASK_TERMINAL_STATES
+        )
+        msg_consumed = str(last_state.get("message_status") or "") in (
+            MESSAGE_CONSUMED_STATES
+        )
+        if (
+            job_terminal and task_terminal and msg_consumed
+            and int(last_state.get("job_locks") or 0) == 0
+        ):
+            finalized_at = time.monotonic()
+            break
+        time.sleep(2.0)
+    return {
+        "polls": polls,
+        "notify_to_consumption_s": (
+            round(consumed_at - notify_at, 1) if consumed_at else None
+        ),
+        "notify_to_finalization_s": (
+            round(finalized_at - notify_at, 1) if finalized_at else None
+        ),
+        "notify_to_assistant_after_s": (
+            round(assistant_after_at - notify_at, 1) if assistant_after_at else None
+        ),
+        "consumed": consumed_at is not None,
+        "assistant_after": assistant_after_at is not None,
+        "finalized": finalized_at is not None,
+        "final_state": last_state,
+        "order": order,
+    }
+
+
+async def scenario_delivery(harness: Harness) -> dict[str, Any]:
+    """THE CRITICAL LEG — MID-TURN + IDLE delivery, observed to FINALIZE.
+
+    MID-TURN: the creator is RUNNING with a slow tool call IN FLIGHT at
+    notify time; the notify must reach the creator at its NEXT LLM call
+    (the transcript ORDER is the proof) and the lane rows must reach
+    their terminal states with ``job_locks`` back to 0.
+
+    IDLE: the creator is non-terminal idle at notify time; the notify
+    wakes a REAL turn (status RUNNING, an assistant turn follows) and the
+    same finalization poll observes the terminal states.
+    """
+    out: dict[str, Any] = {}
+    api = MainApi(harness)
+    project = api.create_project(f"{harness.tag_prefix}-delivery")
+    harness.created["project_ids"].append(project["project_id"])
+    out["project"] = {"project_id": project["project_id"]}
+    out["mid_turn"] = await _delivery_leg(harness, api, project["project_id"], "mid-turn")
+    out["idle"] = await _delivery_leg(harness, api, project["project_id"], "idle")
+    return out
+
+
+async def _delivery_leg(
+    harness: Harness, api: MainApi, project_id: str, state: str
+) -> dict[str, Any]:
+    """One delivery leg (mid-turn or idle)."""
+    leg: dict[str, Any] = {"state": state}
+    creator = api.spawn_instance(CREATOR_AGENT, project_id)
+    creator_id = creator["instance_id"]
+    harness.created["instance_ids"].append(creator_id)
+    leg["creator"] = {"instance_id": creator_id, "spawn_status": creator.get("status")}
+
+    if state == "mid-turn":
+        # Wake the creator with a SLOW tool call so the notify lands
+        # while the tool is in flight.
+        sent = api.send_message(
+            creator_id,
+            "Run exactly one bash command: sleep 45 . Then summarize in "
+            "one short sentence. Do not run any other command.",
+        )
+        leg["wake_send"] = {"status_code": sent["status_code"]}
+        in_flight = _wait_for_tool_call_in_flight(
+            harness, creator_id, timeout_s=180
+        )
+        leg["tool_call_in_flight"] = in_flight
+        if not in_flight.get("in_flight"):
+            raise HarnessError(
+                f"mid-turn: no tool call went in flight: {in_flight}"
+            )
+    else:
+        # IDLE: the creator must be non-terminal and idle at notify time.
+        info = api.instance_info(creator_id)
+        leg["status_at_notify"] = info.get("status")
+        if info.get("status") != "idle":
+            raise HarnessError(
+                f"idle leg: the creator is {info.get('status')!r}, not idle"
+            )
+
+    # publish + the viewer flow
+    rel = f"qa/{harness.tag_prefix}-delivery-{state}.html"
+    view = publish_interactive_view(
+        harness,
+        creator_instance_id=creator_id,
+        creator_agent_id=CREATOR_AGENT,
+        project_id=project_id,
+        title=f"{harness.tag_prefix} delivery {state}",
+        questions=[{
+            "text": "What should the delivery run check?",
+            "type": "text",
+            "required": True,
+            "options": None,
+            "recommended": None,
+        }],
+        rel_path=rel,
+    )
+    leg["view"] = {"view_id": view["view_id"], "page_bytes": view["page_bytes"]}
+    viewer = Viewer("reports", rel, harness.sidecar_base)
+    post = viewer.enter_passcode(view["passcode"])
+    if not post.get("set_cookie_present"):
+        raise HarnessError(f"passcode POST did not grant a cookie: {post}")
+    shell = viewer.shell_page()
+    token = (shell.pop("_bootstrap") or {}).get("token")
+    if not token:
+        raise HarnessError("the served page carried no bootstrap token")
+
+    if state == "mid-turn":
+        info = api.instance_info(creator_id)
+        leg["status_at_notify"] = info.get("status")
+        if info.get("status") != "running":
+            raise HarnessError(
+                f"mid-turn: the creator is {info.get('status')!r} at notify "
+                "time (the leg requires RUNNING with a tool call in flight)"
+            )
+
+    before = lane_counts(harness, view["view_id"])
+    flow = answer_and_notify(
+        viewer,
+        view_id=view["view_id"],
+        write_token=token,
+        question_id=view["question_ids"][0],
+        answer_text=f"delivery answer {state}",
+        note=f"notify-e2e-{state}",
+    )
+    leg["flow"] = flow
+    notify_body = flow["notify"]["body"] if isinstance(flow["notify"]["body"], dict) else {}
+    if flow["notify"]["status_code"] != 200:
+        raise HarnessError(f"notify did not succeed: {flow['notify']}")
+    if notify_body.get("creator_signal") != "queued":
+        raise HarnessError(f"creator_signal != queued: {notify_body}")
+    job_id = notify_body.get("job_id")
+    message_id = notify_body.get("message_id")
+
+    after = lane_counts(harness, view["view_id"])
+    leg["lane_counts"] = {"before": before, "after": after}
+
+    # The delivery poll — the REQUIRED finalization witness.
+    delivery = poll_delivery(
+        harness,
+        instance_id=creator_id,
+        view_id=view["view_id"],
+        job_id=job_id,
+        message_id=message_id,
+        notify_needle="live-view interactive",
+        timeout_s=240.0,
+    )
+    leg["delivery"] = delivery
+    if not delivery["consumed"]:
+        raise HarnessError(f"the notify never reached the transcript: {delivery}")
+    if not delivery["assistant_after"]:
+        raise HarnessError(
+            f"no assistant turn followed the notify: {delivery}"
+        )
+    if not delivery["finalized"]:
+        raise HarnessError(f"the lane rows never finalized: {delivery}")
+    order = delivery.get("order") or {}
+    tool_index = order.get("assistant_with_tool_call_index")
+    notify_index = order.get("notify_index")
+    if state == "mid-turn":
+        if tool_index is None or notify_index is None or notify_index <= tool_index:
+            raise HarnessError(
+                f"mid-turn ORDER broken: the notify did not land after the "
+                f"in-flight tool call: {order}"
+            )
+        leg["order_proof"] = {
+            "tool_call_assistant_index": tool_index,
+            "notify_index": notify_index,
+            "next_assistant_index": order.get("next_assistant_index"),
+            "tool_result_present": any(
+                t.get("output_present") for t in order.get("tool_calls") or []
+            ),
+            "roles": order.get("roles"),
+        }
+    else:
+        # IDLE: a REAL turn started (status RUNNING) after the notify.
+        turn = _wait_for_turn_start(harness, creator_id, timeout_s=120)
+        leg["turn_start"] = turn
+        leg["final_status"] = api.instance_info(creator_id).get("status")
+    leg["final_lane_counts"] = lane_counts(harness, view["view_id"])
+    return leg
+
+
+def _wait_for_tool_call_in_flight(
+    harness: Harness, instance_id: str, *, timeout_s: float
+) -> dict[str, Any]:
+    """Wait until the creator is RUNNING with a tool call IN FLIGHT.
+
+    "In flight" = the assistant message carries a tool call whose
+    ``output`` is still None (the tool has not returned yet). The poll
+    cites the observation (status + the tool call + the roles).
+    """
+    api = MainApi(harness)
+    started = time.monotonic()
+    last: dict[str, Any] = {}
+    while time.monotonic() - started < timeout_s:
+        try:
+            info = api.instance_info(instance_id)
+            messages = api.messages(instance_id)
+        except HarnessError:
+            time.sleep(1.0)
+            continue
+        tools = _tool_call_entries(messages)
+        pending = [t for t in tools if not t.get("output_present")]
+        last = {
+            "status": info.get("status"),
+            "tool_calls": tools,
+            "roles": _transcript_roles(messages),
+            "waited_s": round(time.monotonic() - started, 1),
+        }
+        if info.get("status") == "running" and pending:
+            last["in_flight"] = True
+            last["in_flight_tool"] = pending[-1]
+            return last
+        time.sleep(1.0)
+    last["in_flight"] = False
+    return last
+
+
+def _wait_for_turn_start(
+    harness: Harness, instance_id: str, *, timeout_s: float
+) -> dict[str, Any]:
+    """Wait until the creator starts a REAL turn (status RUNNING).
+
+    The status is a best-effort witness: a short turn can start AND
+    finish between two polls, so the transcript (an assistant message
+    after the notify) is the primary proof and this is the citation.
+    """
+    api = MainApi(harness)
+    started = time.monotonic()
+    seen_running = False
+    while time.monotonic() - started < timeout_s:
+        try:
+            info = api.instance_info(instance_id)
+        except HarnessError:
+            time.sleep(1.0)
+            continue
+        if info.get("status") == "running":
+            seen_running = True
+            return {
+                "saw_running": True,
+                "latency_s": round(time.monotonic() - started, 1),
+                "status": info.get("status"),
+            }
+        time.sleep(1.0)
+    return {
+        "saw_running": seen_running,
+        "latency_s": round(time.monotonic() - started, 1),
+        "status": info.get("status") if "info" in dir() else None,
+    }
+
+
 SCENARIOS = {
     "smoke": scenario_smoke,
+    "delivery": scenario_delivery,
 }
 
 
@@ -1198,6 +1675,15 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="boot an explicit tree instead (wins over --code-sha)",
     )
     parser.add_argument(
+        "--main-port", type=int, default=DEFAULT_MAIN_PORT,
+        help=f"the MAIN's bind port (default {DEFAULT_MAIN_PORT}; the "
+             "override lets a pack run beside another lane's run)",
+    )
+    parser.add_argument(
+        "--sidecar-port", type=int, default=DEFAULT_SIDECAR_PORT,
+        help=f"the sidecar's bind port (default {DEFAULT_SIDECAR_PORT})",
+    )
+    parser.add_argument(
         "--keep", action="store_true",
         help="keep the fence root (no rm) for inspection",
     )
@@ -1215,7 +1701,9 @@ def run(argv: list[str]) -> int:
         harness.open_evidence()
         harness.prepare_code_root()
         resolved = harness.assert_import_resolves()
-        for port, label in ((MAIN_PORT, "MAIN"), (SIDECAR_PORT, "sidecar")):
+        for port, label in (
+            (harness.main_port, "MAIN"), (harness.sidecar_port, "sidecar")
+        ):
             if not port_free(port):
                 holder = listener_pid(port)
                 raise HarnessError(
@@ -1234,7 +1722,13 @@ def run(argv: list[str]) -> int:
                  "--", "daemon/", "frontend/", "agents/"],
                 cwd=str(WT), capture_output=True, text=True,
             ).stdout.strip().splitlines(),
-            "ports_free_at_start": {MAIN_PORT: True, SIDECAR_PORT: True},
+            "ports_free_at_start": {
+                harness.main_port: True, harness.sidecar_port: True,
+            },
+            "ports": {
+                "main": harness.main_port,
+                "sidecar": harness.sidecar_port,
+            },
         }
         final["main_boot"] = harness.boot_main()
         final["sidecar_boot"] = harness.boot_sidecar()
