@@ -29,9 +29,9 @@ SCENARIOS (parameterised)
                the same poll observes the terminal states.
 
 IMPLEMENTED SCENARIOS = ``smoke`` + ``delivery-midturn`` +
-``delivery-idle`` (the ``SCENARIOS`` dict below is the authority: a name
-that is not in that dict is NOT runnable, and this docstring never
-advertises a scenario the dict does not hold).
+``delivery-idle`` + ``custom-agent`` (the ``SCENARIOS`` dict below is the
+authority: a name that is not in that dict is NOT runnable, and this
+docstring never advertises a scenario the dict does not hold).
 
 PACK GROUPING (measured, see the report): each group must fit under
 ``timeout 300``.  The delivery legs are TWO groups: measured together
@@ -368,6 +368,8 @@ class Harness:
             "project_ids": [], "instance_ids": [], "view_ids": [],
             "custom_agents": [],
         }
+        self.custom_agent_id: str | None = None
+        self.custom_agent_user_name: str | None = None
 
     # ── fence ─────────────────────────────────────────────────────────
 
@@ -434,6 +436,102 @@ class Harness:
             key: ("WT/.env" if key in fence_env else str(DEV_CHECKOUT / ".env"))
             for key in sorted(self.env_values)
         }
+
+    def create_custom_agent_row(self, code_root: Path) -> str:
+        """Create a DB-defined custom agent the way the product does.
+
+        Uses the SAME repository + lifecycle service the daemon's
+        ``POST /api/custom-agents`` route uses (R-A1: config row + v1
+        approved prompt_versions in one transaction). Runs in the
+        harness process against the shared dev DB BEFORE boot, so both
+        MAIN and the sidecar discover it at startup (the sidecar
+        lifespan mirrors ``discover_custom_agents``).
+
+        Returns the wire-form agent_id (``custom:<user_name>``).
+        """
+        import sys
+        if str(code_root) not in sys.path:
+            sys.path.insert(0, str(code_root))
+        # Build a psycopg engine from the fence env (same shape the
+        # daemon uses).
+        from sqlalchemy import create_engine
+        from sqlalchemy.engine import URL
+        host = self.env_values["POSTGRES_HOST"]
+        port = int(self.env_values["POSTGRES_PORT"])
+        db = self.env_values["POSTGRES_DB"]
+        user = self.env_values["POSTGRES_USER"]
+        password = self.env_values["POSTGRES_PASSWORD"]
+        url = URL.create(
+            drivername="postgresql+psycopg",
+            username=user,
+            password=password,
+            host=host,
+            port=port,
+            database=db,
+        ).render_as_string(hide_password=False)
+        engine = create_engine(url, echo=False, pool_pre_ping=True)
+
+        from daemon.repositories.custom_agent_configs.repository import (
+            create_custom_agent_config_repository,
+        )
+        from daemon.repositories.prompt_version.repository import (
+            PromptVersionRepository,
+            ActorContext,
+        )
+        from daemon.services.custom_agent_lifecycle_service import (
+            CustomAgentLifecycleService,
+        )
+        import asyncio
+
+        cfg_repo = create_custom_agent_config_repository(
+            engine=engine, create_tables=True
+        )
+        pv_repo = PromptVersionRepository(engine=engine)
+        # Ensure prompt_versions table exists too.
+        try:
+            from sqlmodel import SQLModel
+            from daemon.repositories.prompt_version.models import (
+                PromptVersion, PromptAuditEvent, PromptTemplateBaseline,
+            )
+            SQLModel.metadata.create_all(engine)
+        except Exception:
+            pass
+        svc = CustomAgentLifecycleService(
+            config_repo=cfg_repo, prompt_version_repo=pv_repo
+        )
+        user_name = "notifye2e" + self.tag_prefix.replace("-", "").lower()[-8:]
+        # keep it short / valid (alphanumeric + hyphen + underscore)
+        user_name = "notifye2e" + str(int(time.time()))[-6:]
+        actor = ActorContext(
+            subject="notify-e2e-harness@example.com",
+            auth_method="session",
+            instance_id=None,
+            agent_id=None,
+            version_tag="",
+        )
+
+        async def _run():
+            return await svc.create_custom_agent(
+                user_name=user_name,
+                name=f"Notify E2E {user_name}",
+                actor=actor,
+                soul_md=(
+                    "You are a notify-e2e custom agent. "
+                    "When asked to summarize, answer in one short sentence."
+                ),
+                description="ephemeral custom agent (notify e2e)",
+            )
+
+        result = asyncio.run(_run())
+        agent_id = result["agent_id"]
+        self.custom_agent_id = agent_id
+        self.custom_agent_user_name = user_name
+        self.created.setdefault("custom_agent_ids", []).append(agent_id)
+        try:
+            engine.dispose()
+        except Exception:
+            pass
+        return agent_id
 
     def base_env(self, *, data_dir: Path, log_dir: Path) -> dict[str, str]:
         """The common fenced environment for BOTH processes.
@@ -1174,6 +1272,191 @@ def message_queue_rows(harness: Harness, view_id: str) -> list[dict[str, Any]]:
 # ─────────────────────────────────────────────────────────────────────
 
 
+async def scenario_custom_agent(harness: Harness) -> dict[str, Any]:
+    """Custom-agent creator arm — real sidecar door pre-validation.
+
+    POSITIVE: a creator whose agent_id is a DB-defined custom agent
+    (created before boot via the product's own repository + lifecycle
+    service). Expect notify -> 200, creator_signal "queued", the row
+    travels the shared lane, MAIN claims + finalizes, and the creator
+    transcript carries the notify.
+
+    NEGATIVE: a creator whose agent_id resolves on NEITHER process ->
+    typed refusal (creator_agent_not_found / agent_not_found) and ZERO
+    lane rows (message_queue, job_queue_items, task unchanged, job_locks 0).
+    """
+    out: dict[str, Any] = {}
+    api = MainApi(harness)
+
+    # Sidecar-side resolution evidence (captured from the sidecar log).
+    sidecar_log = (harness.root / "logs" / "sidecar.log").read_text(
+        encoding="utf-8", errors="replace"
+    ) if harness.root else ""
+    discovery_lines = [
+        ln for ln in sidecar_log.splitlines()
+        if "custom-agent discovery" in ln
+    ]
+    out["sidecar_custom_agent_discovery"] = discovery_lines[:5]
+
+    # ── POSITIVE arm ──
+    pos: dict[str, Any] = {}
+    project = api.create_project(f"{harness.tag_prefix}-custom-pos")
+    harness.created["project_ids"].append(project["project_id"])
+    pos["project_id"] = project["project_id"]
+    agent_id = harness.custom_agent_id
+    assert agent_id is not None, "custom agent was not created before boot"
+    pos["agent_id"] = agent_id
+    creator = api.spawn_instance(agent_id, project["project_id"])
+    creator_id = creator["instance_id"]
+    harness.created["instance_ids"].append(creator_id)
+    pos["creator"] = {"instance_id": creator_id, "spawn_status": creator.get("status")}
+
+    rel = f"qa/{harness.tag_prefix}-custom-pos.html"
+    view = publish_interactive_view(
+        harness,
+        creator_instance_id=creator_id,
+        creator_agent_id=agent_id,
+        project_id=project["project_id"],
+        title=f"{harness.tag_prefix} custom pos",
+        questions=[{
+            "text": "What should the custom-agent run check?",
+            "type": "text",
+            "required": True,
+            "options": None,
+            "recommended": None,
+        }],
+        rel_path=rel,
+    )
+    pos["view"] = {"view_id": view["view_id"], "page_bytes": view["page_bytes"]}
+    viewer = Viewer("reports", rel, harness.sidecar_base)
+    post = viewer.enter_passcode(view["passcode"])
+    if not post.get("set_cookie_present"):
+        raise HarnessError(f"passcode POST did not grant a cookie: {post}")
+    shell = viewer.shell_page()
+    token = (shell.pop("_bootstrap") or {}).get("token")
+    if not token:
+        raise HarnessError("the served page carried no bootstrap token")
+
+    before = lane_counts(harness, view["view_id"])
+    flow = answer_and_notify(
+        viewer,
+        view_id=view["view_id"],
+        write_token=token,
+        question_id=view["question_ids"][0],
+        answer_text="custom-agent positive answer",
+        note="notify-e2e-custom-pos",
+    )
+    pos["flow"] = flow
+    notify_body = flow["notify"]["body"] if isinstance(flow["notify"]["body"], dict) else {}
+    if flow["notify"]["status_code"] != 200:
+        raise HarnessError(f"positive notify did not succeed: {flow['notify']}")
+    if notify_body.get("creator_signal") != "queued":
+        raise HarnessError(f"positive creator_signal != queued: {notify_body}")
+    job_id = notify_body.get("job_id")
+    message_id = notify_body.get("message_id")
+    after = lane_counts(harness, view["view_id"])
+    pos["lane_counts"] = {"before": before, "after": after}
+
+    delivery = poll_delivery(
+        harness,
+        instance_id=creator_id,
+        view_id=view["view_id"],
+        job_id=job_id,
+        message_id=message_id,
+        notify_needle="live-view interactive",
+        timeout_s=240.0,
+    )
+    pos["delivery"] = delivery
+    if not delivery["consumed"]:
+        raise HarnessError(f"positive: notify never reached transcript: {delivery}")
+    if not delivery["assistant_after"]:
+        raise HarnessError(f"positive: no assistant turn followed: {delivery}")
+    if not delivery["finalized"]:
+        raise HarnessError(f"positive: lane rows never finalized: {delivery}")
+    pos["final_state"] = delivery["final_state"]
+    pos["final_lane_counts"] = lane_counts(harness, view["view_id"])
+
+    transcript = _wait_for_transcript(
+        harness, creator_id, needle="live-view interactive", timeout_s=60
+    )
+    pos["transcript"] = transcript
+    if not transcript.get("found"):
+        raise HarnessError("positive: notify not in creator transcript")
+    out["positive"] = pos
+
+    # ── NEGATIVE arm ──
+    neg: dict[str, Any] = {}
+    project2 = api.create_project(f"{harness.tag_prefix}-custom-neg")
+    harness.created["project_ids"].append(project2["project_id"])
+    neg["project_id"] = project2["project_id"]
+    bad_agent = "custom:notify-e2e-nonexistent-" + str(int(time.time()))
+    neg["agent_id"] = bad_agent
+    creator2 = api.spawn_instance(bad_agent, project2["project_id"])
+    creator2_id = creator2["instance_id"]
+    harness.created["instance_ids"].append(creator2_id)
+    neg["creator"] = {"instance_id": creator2_id, "spawn_status": creator2.get("status")}
+
+    rel2 = f"qa/{harness.tag_prefix}-custom-neg.html"
+    view2 = publish_interactive_view(
+        harness,
+        creator_instance_id=creator2_id,
+        creator_agent_id=bad_agent,
+        project_id=project2["project_id"],
+        title=f"{harness.tag_prefix} custom neg",
+        questions=[{
+            "text": "What should the custom-agent run check?",
+            "type": "text",
+            "required": True,
+            "options": None,
+            "recommended": None,
+        }],
+        rel_path=rel2,
+    )
+    neg["view"] = {"view_id": view2["view_id"], "page_bytes": view2["page_bytes"]}
+    viewer2 = Viewer("reports", rel2, harness.sidecar_base)
+    post2 = viewer2.enter_passcode(view2["passcode"])
+    if not post2.get("set_cookie_present"):
+        raise HarnessError(f"passcode POST did not grant a cookie: {post2}")
+    shell2 = viewer2.shell_page()
+    token2 = (shell2.pop("_bootstrap") or {}).get("token")
+    if not token2:
+        raise HarnessError("the served page carried no bootstrap token")
+
+    before2 = lane_counts(harness, view2["view_id"])
+    flow2 = answer_and_notify(
+        viewer2,
+        view_id=view2["view_id"],
+        write_token=token2,
+        question_id=view2["question_ids"][0],
+        answer_text="custom-agent negative answer",
+        note="notify-e2e-custom-neg",
+    )
+    neg["flow"] = flow2
+    notify_body2 = flow2["notify"]["body"] if isinstance(flow2["notify"]["body"], dict) else {}
+    neg["notify_status_code"] = flow2["notify"]["status_code"]
+    neg["notify_body"] = notify_body2
+    # Expect typed refusal.
+    if flow2["notify"]["status_code"] != 503:
+        raise HarnessError(
+            f"negative: expected 503, got {flow2['notify']['status_code']}: {flow2['notify']}"
+        )
+    if notify_body2.get("creator_instance_status") != "agent_not_found":
+        raise HarnessError(
+            f"negative: expected creator_instance_status=agent_not_found, "
+            f"got {notify_body2.get('creator_instance_status')!r}: {notify_body2}"
+        )
+    after2 = lane_counts(harness, view2["view_id"])
+    neg["lane_counts"] = {"before": before2, "after": after2}
+    if before2 != after2:
+        raise HarnessError(
+            f"negative: lane rows changed: before={before2} after={after2}"
+        )
+    if after2.get("job_locks", 0) != 0:
+        raise HarnessError(f"negative: job_locks != 0: {after2}")
+    out["negative"] = neg
+
+    return out
+
 async def scenario_smoke(harness: Harness) -> dict[str, Any]:
     """Boot both, publish, ONE notify, prove the transcript carries it."""
     out: dict[str, Any] = {}
@@ -1723,6 +2006,7 @@ SCENARIOS = {
     "smoke": scenario_smoke,
     "delivery-midturn": scenario_delivery_midturn,
     "delivery-idle": scenario_delivery_idle,
+    "custom-agent": scenario_custom_agent,
 }
 
 
@@ -1773,6 +2057,14 @@ def run(argv: list[str]) -> int:
         harness.open_evidence()
         harness.prepare_code_root()
         resolved = harness.assert_import_resolves()
+        # Create the DB-defined custom agent BEFORE boot, so both
+        # processes discover it at startup (the sidecar lifespan mirrors
+        # discover_custom_agents). Stored on the harness for the
+        # custom-agent scenario.
+        harness.custom_agent_id = harness.create_custom_agent_row(
+            harness.code_root
+        )
+        harness.created["custom_agents"].append(harness.custom_agent_id)
         for port, label in (
             (harness.main_port, "MAIN"), (harness.sidecar_port, "sidecar")
         ):
