@@ -372,6 +372,38 @@ DISK_WATCHDOG_SAMPLE_INTERVAL_S: int = 60
 # day; beyond that the two-sample rule degenerates into a daily sweep
 # instead of a watchdog). Bounds mirror the Field + registry below.
 DISK_WATCHDOG_SUSTAIN_S: int = 300
+# Critical-leg confirmation window (seconds): the relay (critical)
+# threshold requires >= 2 samples ALL >= relay_ratio SPANNING >= this
+# many seconds. 120 s at the 60 s cadence = three contiguous samples
+# (0/60/120) — a single one-minute spike never starts a lane. Floor 10,
+# ceiling 3600 (an hour; a longer confirmation window is no longer a
+# watchdog). Bounds mirror the Field + registry below.
+DISK_WATCHDOG_CRITICAL_SUSTAIN_S: int = 120
+# Minimum spacing (seconds) between a PRODUCTIVE lane's settle and the
+# next AUTOMATIC dispatch (anti-runaway). Floor 60, ceiling 86400 (a
+# day). Bounds mirror the Field + registry below.
+DISK_WATCHDOG_MIN_SPACING_S: int = 900
+# Anti-runaway backoff BASE (seconds) after a no-op/failed/unknown lane:
+# the deadline doubles per consecutive no-op lane,
+# min(base * 2**(n-1), cap). Floor 60, ceiling 86400 (a day). Bounds
+# mirror the Field + registry below.
+DISK_WATCHDOG_BACKOFF_BASE_S: int = 3600
+# Anti-runaway backoff CAP (seconds): the doubling ceiling (6 h). Floor
+# 900 (never below the base's meaningful range), ceiling 86400 (a day).
+# Bounds mirror the Field + registry below.
+DISK_WATCHDOG_BACKOFF_CAP_S: int = 21600
+# A lane is PRODUCTIVE when its parsed reclaimed bytes reach this floor
+# AND it took a non-empty action. 0 = every parsed result is productive.
+# Byte counter (BigInteger in the Field). Bounds mirror the Field +
+# registry below.
+DISK_WATCHDOG_NOOP_THRESHOLD_BYTES: int = 1073741824
+# Owner-tap enable (bool): when True the watchdog may notice a live
+# instance holding a large /tmp entry. Never deletes anything.
+DISK_WATCHDOG_OWNER_NOTICE_ENABLED: bool = True
+# Owner-tap size floor (bytes): a /tmp entry at or above this total
+# size (300 MiB default) is a candidate for attribution. 0 = every
+# entry qualifies. Bounds mirror the Field + registry below.
+DISK_WATCHDOG_OWNER_SIZE_FLOOR_BYTES: int = 314572800
 
 # ── Checkpoint readiness sentinel (incident 2026-10-10, W1) ─────────────
 # Fixed, discoverable namespace for the checkpoint-saver readiness

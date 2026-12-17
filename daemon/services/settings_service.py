@@ -159,8 +159,17 @@ THIRTY-TWO entries. v1.6 (2026-12-13, disk-watchdog CORE-SERVICE lane)
 adds the SIXTH disk-watchdog knob ``limits.disk_watchdog_sustain_s``
 (the evaluator's two-sample sustain window). Later lanes added further
 keys (the supersession and background-admission knobs among them), so
-the registry now carries THIRTY-FIVE entries. ``len(MANAGED_KEYS)`` is
-the authoritative census; this prose is history, not truth.
+the registry now carries THIRTY-FIVE entries. v1.7 (2026-12-17,
+disk-cleanup-v2) adds the SEVEN trigger-matrix disk-watchdog knobs
+(``limits.disk_watchdog_critical_sustain_s`` /
+``limits.disk_watchdog_min_spacing_s`` /
+``limits.disk_watchdog_backoff_base_s`` /
+``limits.disk_watchdog_backoff_cap_s`` /
+``limits.disk_watchdog_noop_threshold_bytes`` /
+``limits.disk_watchdog_owner_notice_enabled`` /
+``limits.disk_watchdog_owner_size_floor_bytes``) — the registry now
+carries FORTY-TWO entries. ``len(MANAGED_KEYS)`` is the authoritative
+census; this prose is history, not truth.
 """
 
 from __future__ import annotations
@@ -1223,6 +1232,144 @@ MANAGED_KEYS: dict[str, ManagedKeySpec] = {
             "Effective precedence: DB override > env var "
             "LIMITS_DISK_WATCHDOG_SUSTAIN_S > config.yaml literal > "
             "default."
+        ),
+    ),
+    "limits.disk_watchdog_critical_sustain_s": ManagedKeySpec(
+        key="limits.disk_watchdog_critical_sustain_s",
+        config_path="limits.disk_watchdog_critical_sustain_s",
+        env_var="LIMITS_DISK_WATCHDOG_CRITICAL_SUSTAIN_S",
+        value_type="int",
+        # Mirrors LimitsConfig.disk_watchdog_critical_sustain_s
+        # Field(default=DISK_WATCHDOG_CRITICAL_SUSTAIN_S, ge=10, le=3600)
+        # — daemon/constants.py. The critical-leg confirmation window.
+        default=constants.DISK_WATCHDOG_CRITICAL_SUSTAIN_S,
+        ge=10,
+        le=3600,
+        requires_restart=True,
+        sensitive=False,
+        description=(
+            "Critical-leg confirmation window (seconds) for the "
+            "watchdog evaluator — the relay threshold requires >= 2 "
+            "samples spanning >= this many seconds (120 s at the 60 s "
+            "cadence = three contiguous samples). Boot-applied. "
+            "Effective precedence: DB override > env var "
+            "LIMITS_DISK_WATCHDOG_CRITICAL_SUSTAIN_S > config.yaml "
+            "literal > default."
+        ),
+    ),
+    "limits.disk_watchdog_min_spacing_s": ManagedKeySpec(
+        key="limits.disk_watchdog_min_spacing_s",
+        config_path="limits.disk_watchdog_min_spacing_s",
+        env_var="LIMITS_DISK_WATCHDOG_MIN_SPACING_S",
+        value_type="int",
+        # Mirrors LimitsConfig.disk_watchdog_min_spacing_s
+        # Field(default=DISK_WATCHDOG_MIN_SPACING_S, ge=60, le=86400).
+        default=constants.DISK_WATCHDOG_MIN_SPACING_S,
+        ge=60,
+        le=86400,
+        requires_restart=True,
+        sensitive=False,
+        description=(
+            "Minimum spacing (seconds) between a productive lane's "
+            "settle and the next automatic dispatch. Boot-applied. "
+            "Effective precedence: DB override > env var "
+            "LIMITS_DISK_WATCHDOG_MIN_SPACING_S > config.yaml literal "
+            "> default."
+        ),
+    ),
+    "limits.disk_watchdog_backoff_base_s": ManagedKeySpec(
+        key="limits.disk_watchdog_backoff_base_s",
+        config_path="limits.disk_watchdog_backoff_base_s",
+        env_var="LIMITS_DISK_WATCHDOG_BACKOFF_BASE_S",
+        value_type="int",
+        # Mirrors LimitsConfig.disk_watchdog_backoff_base_s
+        # Field(default=DISK_WATCHDOG_BACKOFF_BASE_S, ge=60, le=86400).
+        default=constants.DISK_WATCHDOG_BACKOFF_BASE_S,
+        ge=60,
+        le=86400,
+        requires_restart=True,
+        sensitive=False,
+        description=(
+            "Anti-runaway backoff base (seconds) after a no-op lane; "
+            "doubles per consecutive no-op lane up to the cap. "
+            "Boot-applied. Effective precedence: DB override > env var "
+            "LIMITS_DISK_WATCHDOG_BACKOFF_BASE_S > config.yaml literal "
+            "> default."
+        ),
+    ),
+    "limits.disk_watchdog_backoff_cap_s": ManagedKeySpec(
+        key="limits.disk_watchdog_backoff_cap_s",
+        config_path="limits.disk_watchdog_backoff_cap_s",
+        env_var="LIMITS_DISK_WATCHDOG_BACKOFF_CAP_S",
+        value_type="int",
+        # Mirrors LimitsConfig.disk_watchdog_backoff_cap_s
+        # Field(default=DISK_WATCHDOG_BACKOFF_CAP_S, ge=900, le=86400).
+        default=constants.DISK_WATCHDOG_BACKOFF_CAP_S,
+        ge=900,
+        le=86400,
+        requires_restart=True,
+        sensitive=False,
+        description=(
+            "Anti-runaway backoff cap (seconds) — the doubling "
+            "ceiling. Boot-applied. Effective precedence: DB override "
+            "> env var LIMITS_DISK_WATCHDOG_BACKOFF_CAP_S > config.yaml "
+            "literal > default."
+        ),
+    ),
+    "limits.disk_watchdog_noop_threshold_bytes": ManagedKeySpec(
+        key="limits.disk_watchdog_noop_threshold_bytes",
+        config_path="limits.disk_watchdog_noop_threshold_bytes",
+        env_var="LIMITS_DISK_WATCHDOG_NOOP_THRESHOLD_BYTES",
+        value_type="int",
+        # Mirrors LimitsConfig.disk_watchdog_noop_threshold_bytes
+        # Field(default=DISK_WATCHDOG_NOOP_THRESHOLD_BYTES, ge=0).
+        default=constants.DISK_WATCHDOG_NOOP_THRESHOLD_BYTES,
+        ge=0,
+        requires_restart=True,
+        sensitive=False,
+        description=(
+            "A lane is productive when its reclaimed bytes reach this "
+            "floor AND it took a non-empty action. Boot-applied. "
+            "Effective precedence: DB override > env var "
+            "LIMITS_DISK_WATCHDOG_NOOP_THRESHOLD_BYTES > config.yaml "
+            "literal > default."
+        ),
+    ),
+    "limits.disk_watchdog_owner_notice_enabled": ManagedKeySpec(
+        key="limits.disk_watchdog_owner_notice_enabled",
+        config_path="limits.disk_watchdog_owner_notice_enabled",
+        env_var="LIMITS_DISK_WATCHDOG_OWNER_NOTICE_ENABLED",
+        value_type="bool",
+        # Mirrors LimitsConfig.disk_watchdog_owner_notice_enabled
+        # Field(default=DISK_WATCHDOG_OWNER_NOTICE_ENABLED).
+        default=constants.DISK_WATCHDOG_OWNER_NOTICE_ENABLED,
+        requires_restart=True,
+        sensitive=False,
+        description=(
+            "Owner-tap enable: notice a live instance holding a large "
+            "/tmp entry (never deletes anything). Boot-applied. "
+            "Effective precedence: DB override > env var "
+            "LIMITS_DISK_WATCHDOG_OWNER_NOTICE_ENABLED > config.yaml "
+            "literal > default."
+        ),
+    ),
+    "limits.disk_watchdog_owner_size_floor_bytes": ManagedKeySpec(
+        key="limits.disk_watchdog_owner_size_floor_bytes",
+        config_path="limits.disk_watchdog_owner_size_floor_bytes",
+        env_var="LIMITS_DISK_WATCHDOG_OWNER_SIZE_FLOOR_BYTES",
+        value_type="int",
+        # Mirrors LimitsConfig.disk_watchdog_owner_size_floor_bytes
+        # Field(default=DISK_WATCHDOG_OWNER_SIZE_FLOOR_BYTES, ge=0).
+        default=constants.DISK_WATCHDOG_OWNER_SIZE_FLOOR_BYTES,
+        ge=0,
+        requires_restart=True,
+        sensitive=False,
+        description=(
+            "Owner-tap size floor in BYTES (300 MiB default; 0 = every "
+            "/tmp entry qualifies). Boot-applied. Effective precedence: "
+            "DB override > env var "
+            "LIMITS_DISK_WATCHDOG_OWNER_SIZE_FLOOR_BYTES > config.yaml "
+            "literal > default."
         ),
     ),
 }

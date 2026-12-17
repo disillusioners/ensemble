@@ -55,9 +55,16 @@ from .constants import (
     CHECKPOINT_MAX_PER_THREAD_FLOOR,
     DB_OFFLOAD_DRAIN_BOUND_S,
     DB_OFFLOAD_MAX_WORKERS_DEFAULT,
+    DISK_WATCHDOG_BACKOFF_BASE_S,
+    DISK_WATCHDOG_BACKOFF_CAP_S,
     DISK_WATCHDOG_CAUTION_BYTES,
     DISK_WATCHDOG_CAP_RATIO,
+    DISK_WATCHDOG_CRITICAL_SUSTAIN_S,
+    DISK_WATCHDOG_MIN_SPACING_S,
     DISK_WATCHDOG_MOUNT,
+    DISK_WATCHDOG_NOOP_THRESHOLD_BYTES,
+    DISK_WATCHDOG_OWNER_NOTICE_ENABLED,
+    DISK_WATCHDOG_OWNER_SIZE_FLOOR_BYTES,
     DISK_WATCHDOG_RELAY_RATIO,
     DISK_WATCHDOG_SAMPLE_INTERVAL_S,
     DISK_WATCHDOG_SUSTAIN_S,
@@ -1131,6 +1138,75 @@ class LimitsConfig(BaseSettings):
             ">= threshold spanning >= this many seconds (anti-spike "
             "rule). Boot-applied. Env "
             "LIMITS_DISK_WATCHDOG_SUSTAIN_S."
+        ),
+    )
+    disk_watchdog_critical_sustain_s: int = Field(
+        default=DISK_WATCHDOG_CRITICAL_SUSTAIN_S,
+        ge=10,
+        le=3600,
+        description=(
+            "Critical-leg confirmation window (seconds): the relay "
+            "threshold requires >= 2 samples ALL >= relay_ratio "
+            "spanning >= this many seconds (120 s at the 60 s cadence "
+            "= three contiguous samples). Boot-applied. Env "
+            "LIMITS_DISK_WATCHDOG_CRITICAL_SUSTAIN_S."
+        ),
+    )
+    disk_watchdog_min_spacing_s: int = Field(
+        default=DISK_WATCHDOG_MIN_SPACING_S,
+        ge=60,
+        le=86400,
+        description=(
+            "Minimum spacing (seconds) between a productive lane's "
+            "settle and the next AUTOMATIC dispatch (anti-runaway). "
+            "Boot-applied. Env LIMITS_DISK_WATCHDOG_MIN_SPACING_S."
+        ),
+    )
+    disk_watchdog_backoff_base_s: int = Field(
+        default=DISK_WATCHDOG_BACKOFF_BASE_S,
+        ge=60,
+        le=86400,
+        description=(
+            "Anti-runaway backoff base (seconds) after a no-op lane; "
+            "doubles per consecutive no-op lane up to the cap. "
+            "Boot-applied. Env LIMITS_DISK_WATCHDOG_BACKOFF_BASE_S."
+        ),
+    )
+    disk_watchdog_backoff_cap_s: int = Field(
+        default=DISK_WATCHDOG_BACKOFF_CAP_S,
+        ge=900,
+        le=86400,
+        description=(
+            "Anti-runaway backoff cap (seconds) — the doubling "
+            "ceiling. Boot-applied. Env "
+            "LIMITS_DISK_WATCHDOG_BACKOFF_CAP_S."
+        ),
+    )
+    disk_watchdog_noop_threshold_bytes: int = Field(
+        default=DISK_WATCHDOG_NOOP_THRESHOLD_BYTES,
+        ge=0,
+        description=(
+            "A lane is productive when its reclaimed bytes reach this "
+            "floor AND it took a non-empty action (0 = every parsed "
+            "result is productive). Boot-applied. Env "
+            "LIMITS_DISK_WATCHDOG_NOOP_THRESHOLD_BYTES."
+        ),
+    )
+    disk_watchdog_owner_notice_enabled: bool = Field(
+        default=DISK_WATCHDOG_OWNER_NOTICE_ENABLED,
+        description=(
+            "Owner-tap enable: notice a live instance holding a large "
+            "/tmp entry (never deletes anything). Boot-applied. Env "
+            "LIMITS_DISK_WATCHDOG_OWNER_NOTICE_ENABLED."
+        ),
+    )
+    disk_watchdog_owner_size_floor_bytes: int = Field(
+        default=DISK_WATCHDOG_OWNER_SIZE_FLOOR_BYTES,
+        ge=0,
+        description=(
+            "Owner-tap size floor in BYTES (300 MiB default; 0 = every "
+            "/tmp entry qualifies). Boot-applied. Env "
+            "LIMITS_DISK_WATCHDOG_OWNER_SIZE_FLOOR_BYTES."
         ),
     )
 
