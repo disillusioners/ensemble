@@ -412,7 +412,9 @@ def _enable_empty_id_healing() -> bool:
     return _config.get_tool_pairing_reid_empty_ids_enabled()
 
 
-def _extract_tool_call_ids(msg: BaseMessage) -> list[str]:
+def _extract_tool_call_ids(
+    msg: BaseMessage, *, sw1_on: bool | None = None
+) -> list[str]:
     """Return the ``tool_call_id``s carried by ``msg`` as a list of str.
 
     For ``AIMessage``: the union of ids from BOTH ``msg.tool_calls``
@@ -431,6 +433,13 @@ def _extract_tool_call_ids(msg: BaseMessage) -> list[str]:
     so any consumer of this helper sees the full pairing surface.
     Tool_calls are emitted first (order-of-emission; no semantic
     overlap — a single id is never in both fields).
+
+    ``sw1_on`` (N1): callers that already resolved the SW1 switch ONCE
+    per scan (``validate_and_heal_messages`` / ``has_pairing_violations``)
+    thread the resolved value here so the H2 gate below does not
+    re-resolve the cached getter per ``AIMessage``. ``None`` (the
+    default) resolves per call — the standalone-helper contract, and
+    what the direct unit-test calls rely on.
 
     For ``ToolMessage``: ``[msg.tool_call_id]`` when present.
     For every other message type: empty list.
@@ -469,7 +478,9 @@ def _extract_tool_call_ids(msg: BaseMessage) -> list[str]:
         # falsy-id skip above is UNCHANGED — the
         # ``test_extract_tool_call_ids_skips_malformed_invalid_entry`` pin
         # (the extractor's truthiness contract) stays GREEN.
-        if _enable_empty_id_healing():
+        # N1 — the caller-threaded SW1 resolution wins when provided;
+        # standalone callers resolve per call (unchanged contract).
+        if (sw1_on if sw1_on is not None else _enable_empty_id_healing()):
             return list(dict.fromkeys(ids))
         return ids
     if isinstance(msg, ToolMessage):
@@ -1011,7 +1022,7 @@ def validate_and_heal_messages(
         new_list.append(msg)
 
         if isinstance(msg, AIMessage):
-            ai_tc_ids = _extract_tool_call_ids(msg)
+            ai_tc_ids = _extract_tool_call_ids(msg, sw1_on=sw1_on)
             if ai_tc_ids:
                 block_end = next_non_tool_after[i]
                 # Copy any existing TMs in the adjacent block into the
@@ -1200,7 +1211,7 @@ def validate_and_heal_messages(
                 # New nearest preceding non-Tool message — refresh
                 # the tracking set with this AIMessage's tc_ids.
                 last_non_tool_tc_ids = {
-                    tc_id for tc_id in _extract_tool_call_ids(m)
+                    tc_id for tc_id in _extract_tool_call_ids(m, sw1_on=sw1_on)
                     if tc_id
                 }
                 final_list.append(m)
@@ -1413,7 +1424,7 @@ def has_pairing_violations(messages: Iterable[BaseMessage]) -> bool:
             if reid_empty_ids:
                 for _entry, _field, _ordinal in _iter_falsy_id_entries(msg):
                     return True
-            ai_tc_ids = _extract_tool_call_ids(msg)
+            ai_tc_ids = _extract_tool_call_ids(msg, sw1_on=reid_empty_ids)
             if ai_tc_ids:
                 block_end = next_non_tool_after[i]
                 block_tc_ids: set[str] = set()
