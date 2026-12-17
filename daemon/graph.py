@@ -50,7 +50,7 @@ from .tool_pairing_history import (
 from typing import Any, Callable, ClassVar, Mapping, NamedTuple, Optional, Protocol, cast
 from dataclasses import dataclass, field, replace as _replace
 from datetime import datetime, timezone
-from inspect import signature
+from inspect import currentframe, signature
 from pathlib import Path
 import asyncio
 import hashlib
@@ -3941,7 +3941,7 @@ async def _maybe_pre_terminal_repair(
                 f"{len(_repair_full_heal.synthesized)} "
                 f"removed={len(_repair_full_heal.removed_message_ids)}"
             )
-        _refuse_empty_messages(new_full_messages, "daemon/graph.py:3945")
+        _refuse_empty_messages(new_full_messages)
         new_response = await loop.run_in_executor(
             None, lambda: current_llm.invoke(new_full_messages)
         )
@@ -9495,29 +9495,48 @@ def create_agent_repair_ghost_node(
 # ---------------------------------------------------------------------------
 
 
-def _refuse_empty_messages(messages, site=""):
+def _refuse_empty_messages(messages, site=None):
     """Refuse an empty message list loudly (W5 defensive belt).
 
     Returns ``messages`` unchanged when it is non-empty. Raises a clear
-    ``ValueError`` naming ``site`` when ``messages`` is empty/falsy, so an
-    empty payload can never silently reach ``current_llm.invoke``.
+    ``ValueError`` naming the CALL SITE when ``messages`` is empty/falsy,
+    so an empty payload can never silently reach ``current_llm.invoke``.
+
+    Y5a — the site is SELF-MEASURED, not hand-written: the belt reads the
+    calling frame's own file and source line. A literal at the call site
+    goes STALE the moment the file moves (the message then names a line
+    that no longer holds the call — the M54 row cited lines that had
+    already drifted), so all five production sites pass NO literal and the
+    site is derived. ``site`` remains available as an explicit override
+    (the unit tests use it); production never passes it.
+
+    The measurement is one frame up: ``f_back`` is the frame of the
+    CALLER, so ``f_lineno`` is the line of the belt call itself and
+    ``f_globals["__file__"]`` is the file that holds it.
     """
+    if site is None:
+        frame = currentframe()
+        caller = frame.f_back if frame is not None else None
+        lineno = (
+            getattr(caller, "f_lineno", None) if caller is not None else None
+        )
+        caller_file = (
+            (getattr(caller, "f_globals", {}) or {}).get("__file__")
+            if caller is not None
+            else None
+        )
+        site = (
+            f"{caller_file}:{lineno}"
+            if lineno and caller_file
+            else f"<unknown-call-site>:{lineno}" if lineno
+            else "<unknown-call-site>"
+        )
     if not messages:
         raise ValueError(
             f"W5 belt: refusing empty message list at {site!r} — "
             "an empty payload must never reach current_llm.invoke"
         )
     return messages
-
-
-# Aliases — one helper, several natural names (the call sites use
-# ``_refuse_empty_messages``; the aliases keep the belt discoverable).
-_refuse_empty_message_list = _refuse_empty_messages
-_require_non_empty_messages = _refuse_empty_messages
-_assert_non_empty_messages = _refuse_empty_messages
-_guard_empty_message_list = _refuse_empty_messages
-_ensure_non_empty_messages = _refuse_empty_messages
-_check_non_empty_messages = _refuse_empty_messages
 
 
 # ---------------------------------------------------------------------------
@@ -11024,7 +11043,7 @@ def create_agent_node(
                 # Use run_in_executor to avoid blocking the event loop.
                 # This allows SSE streaming to continue while LLM processes.
                 loop = asyncio.get_running_loop()
-                _refuse_empty_messages(full_messages, "daemon/graph.py:10993")
+                _refuse_empty_messages(full_messages)
                 response = await loop.run_in_executor(
                     None,
                     lambda: current_llm.invoke(full_messages)
@@ -11101,7 +11120,7 @@ def create_agent_node(
                 )
             loop = asyncio.get_running_loop()
             try:
-                _refuse_empty_messages(full_messages, "daemon/graph.py:11069")
+                _refuse_empty_messages(full_messages)
                 response = await loop.run_in_executor(
                     None,
                     lambda: current_llm.invoke(full_messages)
@@ -11513,7 +11532,7 @@ def create_agent_node(
             # 50%-tail floor distinction.
             loop = asyncio.get_running_loop()
             try:
-                _refuse_empty_messages(compact_messages, "daemon/graph.py:11480")
+                _refuse_empty_messages(compact_messages)
                 response = await loop.run_in_executor(
                     None,
                     lambda: current_llm.invoke(compact_messages)
@@ -11556,7 +11575,7 @@ def create_agent_node(
                         _w2_compact_report.reid_branch_tool_messages
                     )
                 try:
-                    _refuse_empty_messages(compact_messages, "daemon/graph.py:11522")
+                    _refuse_empty_messages(compact_messages)
                     response = await loop.run_in_executor(
                         None,
                         lambda: current_llm.invoke(compact_messages)
