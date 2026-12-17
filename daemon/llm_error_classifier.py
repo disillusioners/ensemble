@@ -1173,10 +1173,12 @@ def classify_llm_errors(llm_with_tools: Any) -> RunnableLambda:
 
             _provider_msg = _extract_provider_message(e)
             _pairing_sig = None
-            try:
-                _sw2_on = get_tool_pairing_signature_family_enabled()
-            except Exception:
-                _sw2_on = True
+            # N4 — fail-loud alignment with SW1's resolver: the SW2
+            # getter raises on an unrecognized/malformed switch value
+            # (kill-switch convention). A swallow-here re-defaulted the
+            # switch to ON and HID the malformed value; a malformed
+            # switch must be VISIBLE, not fail-open.
+            _sw2_on = get_tool_pairing_signature_family_enabled()
             if _sw2_on:
                 _pairing_sig = _matches_pairing_invalid(_provider_msg)
                 if _pairing_sig is None:
