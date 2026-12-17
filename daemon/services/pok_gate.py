@@ -45,8 +45,10 @@ What lives here
   forward, never a borrowed default);
 * the bounded verdict CACHE (T7.8 / T8.13 — ASK replays AS-ASK with a
   FRESH ``gate_id``; the ANSWERED outcome is NEVER cached as ACCEPT);
-* the judge CLIENT (T7.2 — per-attempt HTTP timeout + wall cap, the
-  factory re-reads the failover URL);
+* the judge CLIENT (T7.2 — ONE streaming call through the shared
+  embedded-LLM helper ``stream_text``; per-attempt HTTP timeout + the
+  hard total cap both derived from the LIVE remaining wall, the HA
+  facade performs the primary→backup swap itself);
 * the PENDING-ASK store (T8.6 — in-process, TTL 1200s, owner-scoped,
   NO live-store writes) and the six typed refusals (T8.7).
 
@@ -76,6 +78,7 @@ from typing import Any, Callable, Mapping, Sequence
 
 from daemon.repositories.pok.repository import redact_credential_shapes
 
+from .embedded_llm_stream import stream_text
 from .pok_gate_timeout_resolver import (
     GATE_MAX_RETRIES,
     GATE_WALL_CLOCK_CAP_S,
@@ -1222,43 +1225,58 @@ def _house_llm_call(
     shape_sink: dict | None = None,
     max_tokens_override: int | None = None,
 ) -> JudgeAnswer:
-    """ONE judge call through the house failover facade (T7.2).
+    """ONE judge call through the shared embedded-LLM stream helper (T7.2).
 
-    Mirrors the ``memoir_persona_gate._house_llm_call`` precedent:
-    ``invoke_raw_with_failover(factory, llm_config)`` — the factory
-    RE-READS the failover URL on every attempt (capturing it in a
-    closure would break the primary→backup swap), the per-attempt HTTP
-    timeout rides the client, and the wall clock rides the facade.
+    The judge rides ``daemon.services.embedded_llm_stream.stream_text`` —
+    the ONE shared seam for embedded (non-graph) LLM callers: streaming
+    on the wire (llm-supervisor-proxy emits SSE heartbeats only for
+    ``"stream": true`` requests, so Cloudflare's ~125 s read window
+    cannot kill the call), the MAIN agents' engine
+    (``ThinkingChatOpenAI`` via ``clean_llm_config``), and the shared HA
+    facade (``wrap_langchain_failover``). The facade performs the
+    primary→backup swap ITSELF: it reads ``base_url`` /
+    ``base_url_backup`` from the config dict it is handed
+    (``llm_failover.py:617-700``), so the judge no longer re-reads the
+    failover URL per attempt — the engine swap removed the raw
+    ``openai.OpenAI`` factory and with it the per-factory-entry
+    re-derivation.
 
-    THE WALL BINDS EVERY REQUEST (the Emperor's 2026-11-25 five-minute
-    ruling): the facade evaluates its own wall cap ONLY BETWEEN
-    attempts, so a per-request timeout captured ONCE (at client-build
-    time) cannot bound the cycle — the LAST facade attempt could start
-    just before expiry and then run the FULL per-attempt timeout with
-    nothing left to kill it (the worst case was wall + one attempt,
-    ~600s, NOT the ruled 300s). The wall therefore reaches the factory
-    as an ABSOLUTE monotonic instant (``deadline`` — NOT a pre-computed
-    duration), and the factory RE-DERIVES the client timeout from the
-    LIVE remaining wall on EVERY entry (the factory is re-entered once
-    per facade attempt)::
+    THE WALL STILL BINDS EVERY REQUEST (the Emperor's 2026-11-25
+    five-minute ruling): the deadline is an ABSOLUTE monotonic instant
+    (``deadline`` — NOT a pre-computed duration) and ONE call re-derives
+    its budgets from the LIVE remaining wall at entry::
 
         remaining = request_deadline - time.monotonic()
-        client_timeout = min(timeout_s, remaining)
+        per_attempt_timeout_s = min(timeout_s, remaining)   # the httpx read deadline
+        total_cap_s = remaining                             # the HARD total cap
 
-    A non-positive ``remaining`` ABORTS the request with the fail-closed
-    timeout error (:class:`POKGateUnavailable` ``"timeout"``) — a
-    client is NEVER built with a non-positive timeout. ``deadline=None``
-    means NO cycle deadline was supplied (a direct call outside the
-    judge cycle): the facade's own wall window, measured from THIS
-    call, is used instead — the request is bounded either way.
+    A non-positive ``remaining`` ABORTS the call with the fail-closed
+    timeout error (:class:`POKGateUnavailable` ``"timeout"``) BEFORE any
+    request is made. ``deadline=None`` means NO cycle deadline was
+    supplied (a direct call outside the judge cycle): the facade's own
+    wall window, measured from THIS call, is used instead — the request
+    is bounded either way.
 
-    THE FACTORY RECORDS THE SHAPE, IT DOES NOT CLASSIFY IT (M1): the
-    factory RETURNS a :class:`JudgeAnswer` carrying BOTH raw fields
-    (``content`` AND ``reasoning_content``) plus the observed shape
-    (``finish_reason``, the two lengths, and the proxy's
-    ``response_model`` / ``response_id`` / ``usage``) into
-    ``shape_sink``. It NEVER raises ``truncated`` itself: a COMPLETE
-    parseable verdict that happens to arrive with
+    ``total_cap_s`` is STRICT — ``remaining``, never a floored value: a
+    cap ABOVE the remaining wall would let the call outlive the gate's
+    deadline. The helper's worker-thread cap is the only MID-FLIGHT cut
+    in the stack (the facade's own ``wall_clock_cap_s`` is a
+    BETWEEN-attempts stop and never cuts a request already in flight),
+    so a request that starts near expiry is CUT mid-flight
+    (``EmbeddedLLMTimeout`` — a ``TimeoutError`` subclass the gate's
+    timeout leg classifies), and it cannot run past the deadline.
+    ``cancel_grace_s=0.0`` bounds the RETURN: the cancellation is still
+    issued before the (zero) wait, only the exit OBSERVATION is skipped —
+    the default 2.0 s post-cap exit-wait would delay the return past the
+    deadline.
+
+    THE SEAM RECORDS THE SHAPE, IT DOES NOT CLASSIFY IT (M1): the
+    helper fills the response sink with the aggregated ``AIMessage``'s
+    shape (``finish_reason``, the two lengths, and the proxy's
+    ``response_model`` / ``response_id`` / ``usage``) and this seam adds
+    ``model`` — the sink carries exactly the shape keys the caller's
+    ``shape_sink`` has always carried. It NEVER raises ``truncated``
+    itself: a COMPLETE parseable verdict that happens to arrive with
     ``finish_reason="length"`` (the answer was cut AFTER the JSON was
     finished) must NOT be discarded — the classification is the
     CALLER's job, and it may only call the answer ``truncated`` once a
@@ -1266,18 +1284,17 @@ def _house_llm_call(
     ``pok_gate_unavailable reason=truncated`` refusals into refusals of
     a perfectly good verdict.
 
+    KNOWN SEMANTIC DELTA (diagnostic-only): ``response_id`` is now
+    LangChain's aggregated message id (``lc_run--…``), NOT the provider
+    ``chatcmpl-…`` id — the field feeds the truncated/unparsable WARNING
+    log's per-request discriminator and nothing else; the log keeps its
+    key.
+
     ``max_tokens_override`` lets the caller raise the completion cap
     for ONE escalated attempt (M1). It is applied to the SAME
-    ``max_tokens`` argument the factory always sends, so the provider
+    ``max_tokens`` argument the seam always sends, so the provider
     default is still never relied on.
     """
-    import openai  # noqa: PLC0415 — lazy init
-
-    from daemon.services.llm_failover import (
-        current_failover_url,
-        invoke_raw_with_failover,
-    )
-
     config = dict(llm_config or {})
     api_key = str(config.get("api_key") or "")
     base_url = config.get("base_url")
@@ -1296,120 +1313,122 @@ def _house_llm_call(
 
     # THE WALL EVERY REQUEST MUST FIT INSIDE: the cycle deadline (an
     # ABSOLUTE monotonic instant) when the caller handed one, else the
-    # facade's own wall window measured from THIS call. The request
-    # timeout is re-derived from it on EVERY factory entry.
+    # facade's own wall window measured from THIS call. The per-attempt
+    # timeout and the hard total cap are derived from it ONCE, HERE —
+    # ONE ``stream_text`` call owns the whole attempt cycle (the facade
+    # inside it re-enters no factory; the primary→backup swap is its
+    # own job).
     request_deadline = (
         float(deadline)
         if deadline is not None
         else time.monotonic() + float(wall_clock_cap_s)
     )
 
-    # The completion cap is resolved ONCE per house call (outside the
-    # factory closure) and passed EXPLICITLY — the provider default is
-    # NEVER relied on (M1). An escalation override (M1) wins when supplied.
+    # The completion cap is resolved ONCE per house call and passed
+    # EXPLICITLY — the provider default is NEVER relied on (M1). An
+    # escalation override (M1) wins when supplied.
     max_tokens = (
         int(max_tokens_override)
         if max_tokens_override is not None
         else get_gate_max_tokens()
     )
 
-    def _factory() -> str:
-        url = current_failover_url() or base_url
-        # THE PER-REQUEST TIMEOUT IS RE-DERIVED HERE, ON EVERY FACTORY
-        # ENTRY (the facade re-enters the factory once per attempt):
-        # it is bounded by the LIVE remaining wall, so a request that
-        # starts near expiry can NEVER run the full per-attempt budget.
-        remaining = request_deadline - time.monotonic()
-        if remaining <= 0:
-            # The wall is spent — ABORT the request (the fail-closed
-            # timeout error). Never build a client with a non-positive
-            # timeout.
-            raise POKGateUnavailable("timeout")
-        request_timeout = min(float(timeout_s), remaining)
-        client = openai.OpenAI(
-            api_key=api_key,
-            base_url=url or None,
-            timeout=request_timeout,
-            max_retries=0,
-        )
-        response = client.chat.completions.create(
-            model=model,
+    # THE LIVE REMAINING WALL at entry: the fail-closed pre-check today's
+    # factory ran on EVERY entry, verbatim — the wall is spent ⇒ abort
+    # BEFORE any request (never hand a non-positive timeout to the
+    # engine).
+    remaining = request_deadline - time.monotonic()
+    if remaining <= 0:
+        raise POKGateUnavailable("timeout")
+    # Per-attempt HTTP read deadline: bounded by the LIVE remaining wall,
+    # so a request that starts near expiry can NEVER run the full
+    # per-attempt budget (today's ``min(...)``, preserved).
+    per_attempt_timeout_s = min(float(timeout_s), remaining)
+
+    # The facade's empty-response guard raises this typed error INSIDE
+    # its retry scope (``daemon/llm_error_classifier.py:988``) — the
+    # migrated path's "no choices" outcome (lazy import: the module
+    # stays import-neutral about the engine pieces it does not own).
+    from daemon.response_validation import EmptyLLMResponseError
+
+    # The helper's sink is LOCAL and always present: the ANSWER is built
+    # from it even when the caller passed no ``shape_sink`` (a direct
+    # call outside the judge cycle still returns the verdict).
+    response_sink: dict = {}
+
+    try:
+        stream_text(
+            llm_config={
+                "base_url": base_url,
+                "base_url_backup": base_url_backup,
+                "api_key": api_key,
+            },
             messages=[{"role": "system", "content": _system_content},
                      {"role": "user", "content": _user_content}],
+            model=model,
             temperature=0.0,
             max_tokens=max_tokens,
+            per_attempt_timeout_s=per_attempt_timeout_s,
+            # STRICT: the hard total cap is the remaining wall itself —
+            # NEVER the caller's ``max(remaining, 1.0)`` facade floor
+            # (that floor existed for tenacity's between-attempts delay;
+            # a cap above ``remaining`` would let the call outlive the
+            # gate's deadline). The helper's worker-thread cap cuts the
+            # request MID-FLIGHT (cancellation) when the wall expires.
+            total_cap_s=remaining,
+            transient_max=3,
+            timeout_max=2,
+            sdk_max_retries=0,
+            cancel_grace_s=0.0,
+            site="pok_gate.judge",
+            response_sink=response_sink,
         )
-        choices = getattr(response, "choices", None) or []
-        if not choices:
-            if shape_sink is not None:
-                shape_sink.update(
-                    {
-                        "model": model,
-                        "response_model": None,
-                        "response_id": None,
-                        "usage": None,
-                        "finish_reason": None,
-                        "content_len": 0,
-                        "reasoning_len": 0,
-                    }
-                )
-            raise ValueError("pok_gate_response_empty: no choices")
-        message = getattr(choices[0], "message", None)
-        finish_reason = getattr(choices[0], "finish_reason", None)
-        reasoning_content = getattr(message, "reasoning_content", None)
-        content = getattr(message, "content", None)
+    except EmptyLLMResponseError:
+        # An empty aggregated answer (the facade's empty-response guard
+        # fired inside its retry scope) — today's no-choices outcome,
+        # VERBATIM: the empty shape is recorded and the typed
+        # ``pok_gate_response_empty`` ValueError surfaces, which the
+        # gate classifies ``llm_error`` (D2 fail-closed).
         if shape_sink is not None:
             shape_sink.update(
                 {
                     "model": model,
-                    "finish_reason": finish_reason,
-                    "content_len": len(content or ""),
-                    "reasoning_len": len(reasoning_content or ""),
+                    "response_model": None,
+                    "response_id": None,
+                    "usage": None,
+                    "finish_reason": None,
+                    "content_len": 0,
+                    "reasoning_len": 0,
                 }
             )
-        # SHAPE IS RECORDED, NOT CLASSIFIED HERE (M1): the factory no
+        raise ValueError("pok_gate_response_empty: no choices") from None
+
+    if shape_sink is not None:
+        # The helper fills everything EXCEPT ``model`` (the caller knows
+        # the model it asked for) — add it so the sink carries today's
+        # exact key set. ``content`` / ``reasoning_content`` ride along
+        # from the helper's sink; the judge reads the raw fields from
+        # the returned :class:`JudgeAnswer`.
+        shape_sink.update(response_sink)
+        shape_sink["model"] = model
+        # SHAPE IS RECORDED, NOT CLASSIFIED HERE (M1): the seam no
         # longer discards a complete parseable verdict just because
         # finish_reason=="length". Classification happens in
         # ``_call_judge_with_retry`` AFTER a parse failure — ``truncated``
         # only when the parse failed AND (finish_reason=="length" OR both
         # fields are empty). A complete parseable content with
         # finish_reason=="length" is ACCEPTED.
-        response_model = getattr(response, "model", None)
-        response_id = getattr(response, "id", None)
-        usage = getattr(response, "usage", None)
-        if shape_sink is not None:
-            shape_sink.update(
-                {
-                    "model": model,
-                    "response_model": response_model,
-                    "response_id": response_id,
-                    "usage": usage,
-                    "finish_reason": finish_reason,
-                    "content_len": len(content or ""),
-                    "reasoning_len": len(reasoning_content or ""),
-                }
-            )
-        return JudgeAnswer(
-            content=(str(content) if content is not None else None),
-            reasoning_content=(
-                str(reasoning_content) if reasoning_content is not None else None
-            ),
-        )
-
-    result = invoke_raw_with_failover(
-        _factory,
-        {"base_url": base_url, "base_url_backup": base_url_backup, "api_key": api_key},
-        wall_clock_cap_s=float(wall_clock_cap_s),
-    )
-    if isinstance(result, JudgeAnswer):
-        return result
-    # Back-compat: a factory result that is not already a JudgeAnswer
-    # (e.g. a test double returning a bare str) is wrapped.
-    if isinstance(result, str):
-        return JudgeAnswer(content=result, reasoning_content=None)
+    aggregated_content = response_sink.get("content")
+    aggregated_reasoning = response_sink.get("reasoning_content")
     return JudgeAnswer(
-        content=getattr(result, "content", None),
-        reasoning_content=getattr(result, "reasoning_content", None),
+        content=(
+            str(aggregated_content) if aggregated_content is not None else None
+        ),
+        reasoning_content=(
+            str(aggregated_reasoning)
+            if aggregated_reasoning is not None
+            else None
+        ),
     )
 
 
