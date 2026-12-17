@@ -2801,7 +2801,10 @@ def test_the_notify_path_never_logs_the_full_view_id(caplog, job_service):
         resp = client.post(
             f"{INTERACTIVE_PREFIX}/{view_id}/notify", headers=_auth(token)
         )
-    assert resp.status_code == 200
+    # MAJOR-1: the dedup stamp could not be persisted ⇒ the notify
+    # answers an honest 503 (the signal is in the lane, but a repeat
+    # could duplicate it) instead of a 200 claiming it was recorded.
+    assert resp.status_code == 503
     _assert_logs_are_prefix_only(caplog, [view_id])
     # the ``/notify`` site FIRED (non-vacuous) and carries the PREFIX —
     # the diagnostic stays correlatable
@@ -2980,7 +2983,9 @@ def test_all_four_type_only_sites_fire_and_stay_prefix_only(caplog, job_service)
         resp = _exploding_client(notify_svc, jobs=job_service).post(
             f"{INTERACTIVE_PREFIX}/{notify_id}/notify", headers=_auth(notify_token)
         )
-        assert resp.status_code == 200
+        # MAJOR-1: an unpersisted dedup stamp is answered honestly (503);
+        # the log-hygiene site still fires.
+        assert resp.status_code == 503
 
     # every site FIRED (the leg is not vacuous) …
     _assert_site_fired(

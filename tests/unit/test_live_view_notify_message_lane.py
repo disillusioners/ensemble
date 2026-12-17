@@ -1350,16 +1350,19 @@ class TestTheDoorErrorBranches:
     async def test_the_door_never_reports_queued_when_the_lane_result_is_not_queued(
         self, public_surface
     ):
-        """(iii) A non-queued lane result is NEVER reported as ``queued``.
+        """(iii) A non-queued lane result is adjudicated by ROW REALITY.
 
         The shared lane can return with a Task but without a claimable
         signal: ``not_queued_reason`` is the deferred-pause marker (the
-        target was NOT woken) or a task_id read-back failure. The door's
-        contract (``sidecar_message_lane.py``) is ``refused:enqueue_
-        failed`` + ``rows_committed=True``, and the ROUTER's mark-notified
-        gate keys on the exact ``queued`` value — so a non-queued signal
-        must NOT stamp ``last_notified_hash`` (the dedup budget is not
-        burned; the viewer can re-notify once the race clears).
+        Task was SKIPPED) or a task_id read-back failure (the Task row
+        EXISTS). The door decides by ROW REALITY, never by the reason
+        token:
+
+        * Task row committed ⇒ queued-class; the ROUTER stamps
+          ``last_notified_hash`` and answers ``notified: true`` with the
+          PERSISTED hash.
+        * no Task row ⇒ ``refused:enqueue_failed``; the router answers
+          503 and never claims ``notified: true`` nor echoes a hash.
         """
         app = public_surface
         creator = _seed_creator_with_status(app, "idle")
@@ -1368,18 +1371,41 @@ class TestTheDoorErrorBranches:
         )
         headers = {"X-View-Write-Token": write_token}
 
+        from sqlmodel import Session
+
+        from daemon.repositories.task.models import Task
         from daemon.services.instance_messaging import InstanceMessagingService
         from daemon.services.messaging_types import AsyncMessageResult
 
         original_enqueue = InstanceMessagingService.enqueue_message_job
 
-        def _not_queued(reason):
+        def _not_queued(reason, *, write_task: bool):
+            """A lane result with a reason; ``write_task`` models the row.
+
+            ``task_id_refresh_failed`` means the commit SUCCEEDED and only
+            the id read-back failed ⇒ the Task row exists. The
+            ``deferred_pause_marker`` means the Task was SKIPPED ⇒ it
+            does not.
+            """
+
             async def _fake(self, *args, **kwargs):
+                work_id = kwargs.get("work_id")
+                if write_task:
+                    with Session(app.state.engine) as session:
+                        session.add(
+                            Task(
+                                task_type="process_message",
+                                instance_id=creator,
+                                status="pending",
+                                work_id=work_id,
+                            )
+                        )
+                        session.commit()
                 return AsyncMessageResult(
                     message_id="m-not-queued",
                     instance_id=creator,
                     status="queued",
-                    job_id="job-not-queued",
+                    job_id=work_id,
                     queued=False,
                     not_queued_reason=reason,
                 )
@@ -1396,10 +1422,10 @@ class TestTheDoorErrorBranches:
 
         service.mark_notified = _recording_mark
         try:
-            # The DOOR-DIRECT leg: the second reason variant, asserted on
-            # the door's own result.
+            # ── the DOOR-DIRECT leg: the Task EXISTS (the refresh failure
+            # is a post-commit defect) ⇒ queued-class, never refused.
             InstanceMessagingService.enqueue_message_job = _not_queued(
-                "task_id_refresh_failed"
+                "task_id_refresh_failed", write_task=True
             )
             door = _build_door(app)
             door_result = await door.enqueue_creator_signal(
@@ -1408,20 +1434,17 @@ class TestTheDoorErrorBranches:
                 source="live-view-interactive",
                 idempotency_key="qa-notify:doorprobe:not-queued",
             )
-            assert door_result.creator_signal == "refused:enqueue_failed", (
-                door_result
-            )
-            assert door_result.creator_signal != "queued", door_result
+            assert door_result.creator_signal == "queued", door_result
             assert door_result.rows_committed is True, door_result
             assert (
                 door_result.not_queued_reason == "task_id_refresh_failed"
             ), door_result
 
-            # The ROUTER leg: the marker reason through the real notify
-            # route. The body carries the non-queued signal, and the
-            # mark-notified gate does NOT fire.
+            # ── the ROUTER leg 1: the Task was SKIPPED (the marker) ⇒ the
+            # body is a 503 refusal: no ``notified: true``, no hash echo,
+            # no dedup stamp burned.
             InstanceMessagingService.enqueue_message_job = _not_queued(
-                "deferred_pause_marker"
+                "deferred_pause_marker", write_task=False
             )
             async with _http_client(app) as client:
                 answer = await client.post(
@@ -1438,10 +1461,13 @@ class TestTheDoorErrorBranches:
                     headers=headers,
                     json={"message": "please check the answers"},
                 )
-            assert notify.status_code == 200, notify.text
+            assert notify.status_code == 503, notify.text
             body = notify.json()
             assert body.get("creator_signal") == "refused:enqueue_failed", body
             assert body.get("creator_signal") != "queued", body
+            assert body.get("error") == "enqueue_failed", body
+            assert "notified" not in body, body
+            assert "last_notified_hash" not in body, body
             # THE GATE: mark_notified was never called for the non-queued
             # signal, and the view's dedup stamp is still empty.
             assert mark_calls == [], mark_calls
@@ -1449,9 +1475,123 @@ class TestTheDoorErrorBranches:
             assert state.get("last_notified_hash") is None, state.get(
                 "last_notified_hash"
             )
+
+            # ── the ROUTER leg 2: the Task EXISTS ⇒ 200, ``notified`` true
+            # and the PERSISTED hash echoed (a repeat cannot duplicate).
+            InstanceMessagingService.enqueue_message_job = _not_queued(
+                "task_id_refresh_failed", write_task=True
+            )
+            async with _http_client(app) as client:
+                notify2 = await client.post(
+                    f"/views/public/interactive/{view_id}/notify",
+                    headers=headers,
+                    json={"message": "please check the answers"},
+                )
+            assert notify2.status_code == 200, notify2.text
+            body2 = notify2.json()
+            assert body2.get("notified") is True, body2
+            assert body2.get("creator_signal") == "queued", body2
+            persisted = service.read_state(view_id).get("last_notified_hash")
+            assert persisted is not None, body2
+            assert body2.get("last_notified_hash") == persisted, body2
+            assert mark_calls == [persisted], (mark_calls, persisted)
         finally:
             InstanceMessagingService.enqueue_message_job = original_enqueue
             service.mark_notified = original_mark
+
+    async def test_the_door_refuses_an_exception_with_no_committed_row(
+        self, public_surface
+    ):
+        """MAJOR-1: an exception with NO committed Task row is a REFUSAL.
+
+        The prelude itself failed (nothing was written) ⇒ row reality is
+        False ⇒ the typed refusal. This pins the False arm: an
+        always-True row-reality read would report a delivery that never
+        happened.
+        """
+        app = public_surface
+        creator = _seed_creator_with_status(app, "idle")
+        door = _build_door(app)
+
+        from daemon.services.instance_messaging import InstanceMessagingService
+        from daemon.services.sidecar_message_lane import CreatorSignalRefused
+
+        original_prepare = InstanceMessagingService._prepare_enqueued_message
+
+        def _raising_prepare(*args, **kwargs):
+            raise RuntimeError("prelude exploded before any row")
+
+        InstanceMessagingService._prepare_enqueued_message = _raising_prepare
+        try:
+            with pytest.raises(CreatorSignalRefused) as excinfo:
+                await door.enqueue_creator_signal(
+                    instance_id=creator,
+                    message="[live-view interactive] no-row probe",
+                    source="live-view-interactive",
+                    idempotency_key="qa-notify:doorprobe:no-row",
+                )
+            assert excinfo.value.reason == "enqueue_failed", excinfo.value
+            assert excinfo.value.status == "unknown", excinfo.value
+            counts = _counts(app, "no-row")
+            assert counts["task"] == 0, counts
+            assert counts["message_queue"] == 0, counts
+        finally:
+            InstanceMessagingService._prepare_enqueued_message = (
+                original_prepare
+            )
+
+    async def test_the_door_reports_unknown_when_the_row_read_fails(
+        self, public_surface
+    ):
+        """MINOR: a failing row-reality read is UNKNOWN, never a guess.
+
+        ``_rows_committed`` failing on its own read must not collapse into
+        a confident refusal (nor a delivery claim): the door raises the
+        typed ``signal_state_unknown`` refusal and the router answers an
+        honest 503.
+        """
+        app = public_surface
+        creator = _seed_creator_with_status(app, "idle")
+        door = _build_door(app)
+
+        import daemon.services.sidecar_message_lane as _lane
+        from daemon.services.sidecar_message_lane import CreatorSignalRefused
+
+        original_rows_committed = _lane._rows_committed
+
+        # A read failure INSIDE _rows_committed is its own None arm
+        # (pinned directly: a broken engine must not answer False).
+        class _BrokenEngine:
+            def connect(self):
+                raise RuntimeError("db hiccup on the read-back")
+
+        assert _lane._rows_committed(_BrokenEngine(), work_id="w") is None
+
+        def _unknown_rows_committed(*args, **kwargs):
+            return None
+
+        _lane._rows_committed = _unknown_rows_committed
+
+        original_enqueue = app.state.job_queue_service.enqueue
+
+        async def _raising_enqueue(**kwargs):
+            # The Task IS committed before enqueue raises (the prelude ran)
+            # but the read-back is broken ⇒ UNKNOWN, not refused.
+            raise ValueError("Agent not found: developer")
+
+        app.state.job_queue_service.enqueue = _raising_enqueue
+        try:
+            with pytest.raises(CreatorSignalRefused) as excinfo:
+                await door.enqueue_creator_signal(
+                    instance_id=creator,
+                    message="[live-view interactive] unknown probe",
+                    source="live-view-interactive",
+                    idempotency_key="qa-notify:doorprobe:unknown",
+                )
+            assert excinfo.value.reason == "signal_state_unknown", excinfo.value
+        finally:
+            _lane._rows_committed = original_rows_committed
+            app.state.job_queue_service.enqueue = original_enqueue
 
 
 class TestTheCappedCommit:
