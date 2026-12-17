@@ -1564,11 +1564,8 @@ def _creator_note(harness: Harness) -> str:
 def _scale_n(harness: Harness, *, default: int) -> int:
     """The scale N: --scale-n when given, else the scenario default.
 
-    MEASURED per-notify finalization (2026-12-17, this lane): mid-turn
-    ~30 s, idle ~130 s. The pack's cap is 300 s and a boot costs ~35 s,
-    so the defaults are the largest N that fits with the probe:
-    mid-turn 5 (~170 s), idle 1 (~130 s; 2 queued idle notifies finalize
-    at ~260 s because the creator's turn serializes them).
+    The defaults are the MEASURED ceilings that fit the pack's 300 s cap:
+    mid-turn 5, idle 7 (both >= the RED leg's 5-slot threshold).
     """
     value = getattr(harness.args, "scale_n", None)
     return int(value) if value else default
@@ -1759,7 +1756,7 @@ async def scenario_scale_idle(harness: Harness) -> dict[str, Any]:
     if info.get("status") != "idle":
         raise HarnessError(f"scale-idle: creator not idle: {info.get('status')}")
 
-    N = _scale_n(harness, default=1)
+    N = _scale_n(harness, default=7)
     out["n"] = N
     jobs: list[dict[str, Any]] = []
     t0 = time.monotonic()
@@ -2843,13 +2840,12 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument(
         "--scale-n", type=int, default=None,
-        help="number of notifies for the scale scenarios (default: 5 for "
-             "scale-midturn, 1 for scale-idle). MEASURED: mid-turn "
-             "finalization is ~30 s per notify and idle ~130 s per notify, "
-             "SERIALIZED (the creator's turn processes the queued messages "
-             "one after another; the first job finalizes only at turn end), "
-             "so N=10 cannot fit the pack's 300 s cap; a larger N needs a "
-             "cap override on the pack side.",
+        help="number of notifies for the scale scenarios (defaults are the "
+             "MEASURED ceilings under the pack's 300 s cap: 5 for "
+             "scale-midturn, 7 for scale-idle). Finalization is SERIALIZED "
+             "on the creator's turn (~25-30 s per notify), so N=10 cannot "
+             "fit; the defaults are >= the RED leg's 5-slot threshold. A "
+             "larger N still runs — pass --scale-n.",
     )
     parser.add_argument(
         "--keep", action="store_true",
