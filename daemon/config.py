@@ -11753,12 +11753,9 @@ def load_config(config_path: str | None = None) -> Config:
     )
     logger.info(
         "[ToolPairing] reid_empty_ids=%s (env ENSEMBLE_TOOL_PAIRING_REID_EMPTY_IDS), "
-        "signature_family_env=%s (env ENSEMBLE_TOOL_PAIRING_SIGNATURE_FAMILY)",
+        "signature_family=%s (env ENSEMBLE_TOOL_PAIRING_SIGNATURE_FAMILY)",
         _tool_pairing_reid_empty_ids_enabled,
-        _clean_env_value(
-            os.environ.get("ENSEMBLE_TOOL_PAIRING_SIGNATURE_FAMILY")
-        )
-        or "<unset:default-on>",
+        _tool_pairing_signature_family_enabled,
     )
 
     # Push the non-status transient-channel pattern lists into the
