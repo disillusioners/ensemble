@@ -3,189 +3,178 @@
 HANDOFF_PATH = .agents/shared/planning/sonic-team/close-gate-occupancy-unknown-refuse/HANDOFF.md
 
 Commission: make the stage-tree Close Gate's PER-REMOVAL OCCUPANCY LEG uid-scoped and
-fail-closed on UNKNOWN (a tree must never be removed behind an incomplete holder scan).
+fail-closed on UNKNOWN, then (three binding addenda) the cgroup ruling, the privileged lsof
+completeness lever + the per-removal gate, and the process-domain normaliser split.
 Base (origin/latest at plan-open): f7149382f813725f63fcd339fa36940b70b636d9
 Integration branch: feature/close-gate-occupancy-unknown-refuse
-Integration tip: 650ba028e — **NOT landed** (origin/latest is still f7149382f). See
-"Known risks" #1 and the report: the house gate had not run when this handoff was authored,
-and the change carries a ruling-level operational finding.
+Integration tip: **157294168** — **NOT landed** (origin/latest is still f7149382f). Per the
+re-dispatch order: NO LANDING until a FRESH reviewer and a FRESH tester pass the new tip.
 No tag cut, no releases/ write, no stage, no bump, no promote, no registry/DB contact.
 
 Merge order (dependency order, each `merge --no-ff`):
-  slot 1  feature/close-gate-occupancy-unknown-refuse-m1-core   @ 7f18f1a30 -> b26c83261
-  slot 2  feature/close-gate-occupancy-unknown-refuse-m2-tests  @ 53c64b6d7 -> 650ba028e
+  slot 1  …-m1-core          7f18f1a30 -> b26c83261   (core + executor + runbook)
+  slot 2  …-m2-tests         53c64b6d7 -> 650ba028e   (22 tests + the ruling re-pin)
+  slot 3  …-m3-fix           d4f0066e4 -> 00faa4a6a   (cgroup ruling + F1/F2/F3 + runbook)
+  slot 4  …-m4-fix-tests     d0bc78c85 -> 20cf47d14   (ruling/F1/F2/F3 tests + N9 re-pin)
+  slot 5  …-m5-fix           0904009fd -> 65cc1de03   (space-free F2 token + pack capture hygiene)
+  slot 6  …-m6-addendum      db4efabd0 -> 285559ddd   (per-removal gate + privileged lsof leg)
+  slot 7  …-m7-domain-split  bf55c987c -> 151e1849b   (process-domain normaliser split)
+  slot 8  …-m8-tests-pack    5be1d13a0 -> 157294168   (domain-split tests + FACT-2 re-points + N9)
+  plus: 38aa0112b (handoff v1), 6c5b9b5fb (tester evidence, Carried B — committed deliberately).
 
 ## Files touched across modules
 
-### m1-core — feature/close-gate-occupancy-unknown-refuse-m1-core @ 7f18f1a30
-- scripts/maintenance/disk_reclaim_eligibility.py (+661) — the canonical core: a NEW
-  owner-uid-scoped occupancy vocabulary and collector (`OCCUPANCY_HELD/NOT_HELD/UNKNOWN`,
-  `OCCUPANCY_ANCESTOR_CWD_HOLDS`, `tree_owner_uid`, `collect_occupancy_scan`,
-  `evaluate_occupancy`, `OccupancyPidRow/Scan/Decision`). `read_process_table()` is UNCHANGED
-  (other callers keep their semantics).
-- scripts/maintenance/retire_stage_trees.sh (+153 / -2) — the executor: one cached
-  uid-scoped scan per decision pass, `occupancy=`/`occupancy_reason=`/`occupancy_pids` on the
-  record (text + --json), `occupancy-held(...)`/`occupancy-unknown(...)` refusal tokens,
-  apply-mode `REFUSE(occupancy-unknown) <path> reason=...` on STDERR, volatile counters on
-  STDERR only (stdout byte-identity preserved).
-- docs/runbooks/stage-tree-lifecycle.md (+63) — new §S4b: the leg in full, the other-uid rule,
-  and the measured host state.
+### Source (m1, m3, m5, m6, m7)
+- scripts/maintenance/disk_reclaim_eligibility.py — the occupancy vocabulary + collector +
+  `evaluate_occupancy`; the cgroup ruling; the lsof leg (`LsofScan`, `parse_lsof_fpn`,
+  `evaluate_lsof_occupancy`, `merge_occupancy_legs`); and (m7) `normalise_process_path` +
+  `path_is_within_process`, with `normalise_path` BYTE-IDENTICAL (verified: both bodies 1251
+  chars, equal).
+- scripts/maintenance/retire_stage_trees.sh — the executor: cached scans, `occupancy=` /
+  detail-on-stderr / `--json` fields, the PER-REMOVAL GATE (`REFUSE(now-occupancy-unknown)`,
+  rc=4), the lsof capture (cwd + ONE global, no `+D`), the F2 stand-ins + `_spacefree`.
+- docs/runbooks/stage-tree-lifecycle.md — §S4b: the leg, the ruling, the two legs + strict
+  merge + the gate, the +D ban, the rc=1 distinction, the hidepid latent trigger, the domain
+  split, the measured paragraphs.
 
-### m2-tests — feature/close-gate-occupancy-unknown-refuse-m2-tests @ 53c64b6d7
-- tests/unit/test_retire_stage_trees.py (+414 / -10) — the registered pack
-  `retire_stage_trees`; 10 executor-seam cases + the re-pinned ruling test; the fixture
-  builder `write_proc_entry` now models `status`/`fd/`/`maps`/cmdline tokens.
-- tests/unit/test_disk_reclaim_eligibility.py (+247) — the registered pack
-  `disk_reclaim_eligibility`; 12 core-level cases.
+### Tests (m2, m4, m8) + the pack
+- tests/unit/test_retire_stage_trees.py (registered pack `retire_stage_trees`)
+- tests/unit/test_disk_reclaim_eligibility.py (registered pack `disk_reclaim_eligibility`)
+- test/packs/disk_auto_mgmt_seam_probes.sh (N9 ONLY — re-pinned twice; N2/N6 untouched)
 
-### integration (this lane)
-- .agents/shared/planning/sonic-team/close-gate-occupancy-unknown-refuse/HANDOFF.md (this file)
-- M1-BRIEF.md / M2-BRIEF.md — UNTRACKED dispatch briefs, deleted at close (not committed).
+### Evidence (committed deliberately — Carried B)
+- .agents/tester/RESULTS/sonic-close-gate-occupancy-unknown-refuse-results.md (the round-1
+  TEST: PASS record for tip 38aa0112b; a FRESH gate must produce a new one for 157294168)
 
 ## What changed
 
-The per-removal occupancy question ("is a live process standing in this tree?") is now asked
-**uid-scoped** and **fails closed**:
+The removal decision is now made by a **per-removal occupancy gate** over **two merged legs**:
 
-1. **Scope** is the TREE OWNER's uid (`os.stat(tree).st_uid`; a failed stat is UNKNOWN). A pid
-   is in scope only when its uid equals the owner's. A pid's uid is read from
-   `/proc/<pid>/status` `Uid:` (real uid); the pid-dir owner is a fallback ONLY when `status`
-   is absent; an unreadable `status` (or neither source) makes the pid's scope UNKNOWN.
-   **Other-uid processes are out of scope by construction** — stated in a code comment in both
-   files and in the runbook §S4b.
-2. **Legs** per in-scope pid: `cwd`, `exe`, EVERY `/proc/<pid>/fd/*` link, the `maps` file
-   (6th field, `maxsplit=5`) and `cmdline` (absolute-path tokens only). Paths are resolved with
-   `realpath` AFTER stripping a trailing `" (deleted)"`. The `exe`/`fd`/`maps`/`cmdline` legs
-   close the ENSEMBLE-49 blind spot (a tree-local interpreter is nobody's cwd).
-3. **HELD** iff a resolved hold source lies within the tree, OR (the **ancestor-cwd clause**,
-   the named constant `OCCUPANCY_ANCESTOR_CWD_HOLDS`) the tree lies within a process's cwd.
-   The scanner's own process tree (self, direct children, ancestors) is excluded.
-4. **UNKNOWN** iff any in-scope leg cannot be read for a reason other than "the entry is gone"
-   (ENOENT is a mid-scan race: counted as vanished, telemetry only), or a uid is
-   undeterminable, or the owner stat fails, or the scan itself errors.
-5. **UNKNOWN ⇒ REFUSE** — in dry-run AND in apply. Dry-run prints the per-tree verdict and the
-   reason (`occupancy=<verdict> occupancy_reason=<detail>`); in apply the fresh per-removal
-   re-decision prints `REFUSE(occupancy-unknown) <path> reason=<detail>` on STDERR and the tree
-   is NEVER removed. An unrecognised verdict value is refused as
-   `occupancy-unknown(unrecognised-verdict:...)` — fail-closed against future drift.
+1. **LEGS.** (i) The privileged **lsof** leg — PRIMARY, ALL-UID: cwd via
+   `sudo -n lsof -a -d cwd -Fpn`, open files via ONE global `sudo -n lsof -Fpn` parsed in
+   Python (**never `+D`** — it times out), ONE cached capture per decision pass, rc=1 + EMPTY
+   stderr = complete/no holders vs rc=1 + stderr / rc>=2 / timeout = ERROR ⇒ UNKNOWN.
+   (ii) The **uid-scoped /proc** leg — FALLBACK, owner-uid only, five legs (cwd, exe, every
+   fd/*, maps, cmdline), under the **cgroup ruling** (an unreadable same-uid pid is OUT OF
+   SCOPE only when EVERY hierarchy line resolves under
+   `user.slice/user-<uid>.slice/user@<uid>.service/init.scope`; anything else ⇒ UNKNOWN with
+   pid + comm + cgroup).
+2. **MERGE IS STRICT.** HELD if either leg finds a holder; UNKNOWN if either leg is
+   unknown/incomplete; NOT_HELD only when both are COMPLETE and holder-free. The lsof success
+   never masks a /proc error and vice-versa.
+3. **NORMALISER IS SPLIT BY DOMAIN.** `normalise_path` (registry) is byte-identical and still
+   refuses interior whitespace; `normalise_process_path` refuses ONLY NUL/CR/newline (no
+   surrounding-whitespace strip, trailing slashes collapsed keeping `/`) and
+   `path_is_within_process` is used for EVERY occupancy leg, the TREE side, and the
+   ancestor-cwd clause. F1's fail-closed guard is preserved, narrowed to real refusals.
+4. **THE GATE (FACT 2).** `evaluate_tree` records the occupancy verdict (text line
+   `occupancy=<verdict>`, STDERR `occupancy-detail:`, `--json` fields) but **refuses nothing**
+   — the process census is permanently partial on this host. The refusal lives in the
+   --apply loop, between the fresh re-decision and `git worktree remove`:
+   `REFUSE(now-occupancy-unknown) <path> reason=held:<detail>|unknown:<detail>` on STDERR,
+   rc=4, tree NEVER removed — unless that tree's per-removal occupancy is COMPLETE and
+   HOLDER-FREE. Nothing else in the apply loop changed (still `git worktree remove` only).
+5. **NOTHING WEAKENED.** D7 `held=` leg, proc tri-state, every existing refusal, the
+   pointer-copy guard, `git worktree remove`-only, the `--proc-root` seam, the cgroup ruling's
+   component-wise/every-line/leaf-only narrowness, F2, F3 and stdout byte-identity all stand.
 
-**Nothing was weakened.** The D7 unscoped `held=` leg, the proc tri-state
-(complete/partial/unavailable), every existing refusal reason, the D4/unpushed/dirty/ownership/
-successor legs, the pointer-copy guard, `git worktree remove`-only, and the `--proc-root` test
-seam are unchanged. The new leg is ADDITIONAL and the stricter of the two decides a removal.
-
-**Measured on this host (dry-run from `/tmp`, real repo, NO `--apply`, merged tree):**
-`candidates=17 keep=2 refuse=15 retire=0`; `occupancy=unknown` on ALL 17; the scan costs
-~17 s per pass. The same dry-run at BASE also prints `retire=0` — but for a DIFFERENT reason:
-with no `--census` the ownership gate refuses every non-keep tree
-(`ownership-census=unavailable(no-census-source)`), so a no-census run CANNOT isolate the new
-leg's marginal effect. What is certain: the occupancy verdict is `unknown` for every candidate,
-so any tree whose other axes would permit retirement is refused while the two non-dumpable pids
-live (Known risks #1).
+**FINAL DRY-RUN (tip 157294168, from /tmp, real repo, NEVER --apply, rc=0):**
+`candidates=17 keep=2 refuse=15 retire=0` · occupancy **17 held / 0 unknown / 0 not-held** ·
+lsof leg **complete** (`source=sudo pids=300 cwd-names=300 open-names=21735 excluded=3
+elapsed_ms=1827`) · /proc leg `scanned=294 excluded=3 vanished=0` · per-pass ~17.5 s.
+The 16-unknown case that the domain split targeted has COLLAPSED (0 `unparseable-path`).
 
 ## What is UNTESTED
 
-- **The real-host HOLD paths.** `occupancy=held` was never observed on the real host (0 of 17);
-  the cwd/fd/maps/cmdline/ancestor-cwd HOLD paths are proven only on synthetic fixtures.
-- **The real-host apply path.** Never exercised — by fence, `--apply` was never run against the
-  real repo/host. The apply-mode refusal is proven only against a synthetic fixture repo
-  (`test_apply_refuses_an_unknown_occupancy_and_the_tree_survives`).
-- **The occupancy leg's marginal effect under a real census.** Not measured: a no-census dry-run
-  refuses everything at base too. Measuring it needs a whole-table census file (a read of the
-  remote registry), which this lane did not touch.
-- **The registered seam pack `test/packs/disk_auto_mgmt_seam_probes.sh`.** N2/N6/N9 are RED at
-  BASE and at the merged tip — identical (6 passed / 3 failed both sides, per the M2 module's
-  read-only run from a sibling worktree). Pre-existing, NOT caused by this work; not fixed here
-  (out of scope). N9 in particular expects an unreadable `/proc` entry to REFUSE with the
-  literal token `unknown-held`; the D7 partial ruling stopped it refusing at base, and this
-  change restores the REFUSAL but names it `occupancy-unknown(...)` — the node needs a one-line
-  re-pin by the pack's owner.
-- **The full repo suite and other packs** were not run (only the two registered pytest modules).
-- **A privileged read of non-dumpable pids** — the remedy for Known risks #1 — is neither
-  implemented nor tested (it is a ruling, not an implementation change).
-- **The real-install copy of the core** (release payload) is not exercised here.
+- **The real-host apply path.** Never exercised (fence). The per-removal gate is proven only on
+  synthetic fixtures and the `--lsof-fixture` seam.
+- **The real-host all-UID lsof leg's hold detection beyond the ancestor-cwd class** — only
+  synthetic captures are exercised by tests.
+- **The maps leg's narrowed F1 guard is UNREACHABLE** (M8 anomaly `863e79f6`): a NUL in a maps
+  pathname raises `ValueError` and CR/newline is truncated by `splitlines` before the guard
+  sees it. Minor; reported to the owning coder.
+- **The pack's N2/N6** — red at BASE and at the tip (7 passed / 2 failed): the pack's census
+  fixture lacks the `scope: whole-table` marker. Pre-existing, out of scope, untouched.
+- The full repo suite / other packs; the real-install copy of the core.
 
 ## Known risks
 
-1. **OPERATIONAL (ruling needed): the leg is INERT on this host.** uid-scoping collapses the
-   blind set from 253 unscoped unreadable entries to **2 in-scope** ones — `2327019`
-   (`systemd --user`) and `2327020` (`(sd-pam)`), both uid 1000 but **non-dumpable**, so their
-   `cwd`/`exe`/`fd`/`maps` are `PermissionError` even though their `status` is readable. Under
-   §4 that makes EVERY candidate `occupancy=unknown` ⇒ REFUSE ⇒ `retire=0` while those two
-   processes live — the reclaim lane is blocked on a host at 91% disk. The brief's premise
-   ("uid-scoping makes the scan COMPLETE") is falsified by non-dumpable processes. The
-   house-consistent remedy is the EXISTING two-role split — run the **read** leg privileged so
-   non-dumpable pids are inspectable — rather than weakening UNKNOWN⇒refuse. A narrower named
-   exclusion, or accepting the inertness, are the alternatives. **This is a ruling, not a code
-   defect: the leg is implemented literally and the refusal is the safe direction.** The
-   ancestor-cwd clause did NOT fire on this host (no in-scope cwd covers a candidate tree).
-2. **`occupancy_reason` is up to 1551 chars** on the text line (one entry per failing fd of the
-   two blind pids). It is space-free by construction (the receipt parser splits on whitespace),
-   but the evidence should collapse to the distinct pids + a leg count. Not fixed.
-3. **Scan cost.** ~17 s per dry-run pass (fd+maps over ~68 in-scope pids). In `--apply` the
-   fresh per-removal re-decision re-scans PER CANDIDATE ⇒ O(candidates × scan) — 17 candidates
-   ≈ 5 min, which can exceed the house 600 s bash rule and needs `proc`/an explicit raise.
-4. **A dead-at-birth coder on m2-tests.** The first `m2-tests` instance emitted raw tool-call
-   markup as text and completed with ZERO work (no branch, files untouched); replaced once with
-   a clean context. Anomaly `ea50d6d8` (cluster `8e49e029`). Lesson: a turn like that looks like
-   progress on the report channel — the repo state is the only trustworthy witness.
-5. **chmod-000 fixtures require a non-root runner** (root ignores the mode); no root-guard skip
-   was added, matching the file's existing idiom.
-6. **The apply-mode test's mechanism** relies on git listing worktrees by path (the carrier is
-   removed before the survivor, which is what makes the fresh scan fail). The order is asserted
-   in-test, so a git ordering change fails loudly rather than silently.
-7. **The m2-tests fixture boundary:** the OLDER uid-unscoped D7 cwd census still names an
-   other-uid pid in a fake `/proc` fixture (`held=pids:42407`). Not a live defect (on a real
-   host another uid's cwd is unreadable, so the old leg degrades to a loud
-   `held=unknown(census-partial)`), but the new leg's uid scope is only visible where the old
-   leg is blind. Reported by the coder as anomaly `6a9f07c8`.
-8. **No `wt.claim`/`wt.active` census row was written for this lane's worktree** — the
-   commission's hard fence forbids registry/DB contact, so this deviates deliberately from the
-   usual census-row duty. The tree's lifecycle is reported here instead.
+1. **THE RESIDUAL (headline) — the gate is still INERT, now by HELD not UNKNOWN.** Every
+   candidate is HELD by **249 pids, every one via the `ancestor-cwd` leg**, and **no other
+   leg**: `pid=1 systemd`, `pid=2 kthreadd`, and ~247 kernel workers
+   (`kworker/R-rcu_g`, `rcu_tasks_kthread`, `ksoftirqd/0`, `migration/0`, `idle_inject/0`,
+   `cpuhp/0`, …), **all with cwd `/`**. The clause never fired under the uid-scoped /proc leg
+   (measured: **0** same-uid pids at `/` or `/home/nea`), but the **all-uid lsof leg turns
+   `init`'s cwd into an ancestor of every tree**. `retire=0` in apply until ruled. Options:
+   (a) scope the ancestor clause to the tree OWNER's uid (matching the /proc leg), (b) exclude
+   `/` (or any cwd that is an ancestor of every candidate), (c) flip
+   `OCCUPANCY_ANCESTOR_CWD_HOLDS`. **A RULING, not a code defect — not narrowed by this lane.**
+2. **Residual UNKNOWN table: EMPTY** (the leader asked for pid/leg/cgroup per residual UNKNOWN
+   — there are none). The transient `sudo` class (same-uid, non-dumpable, non-init cgroup)
+   would still be a `/proc`-leg UNKNOWN under the strict merge, but it did not occur in the
+   final measurement.
+3. **`ownership=unavailable(vocabulary-import-failed:{VOCAB_ERR})`** (executor ~:794) still
+   carries the space-bearing `VOCAB_ERR` into the whitespace-delimited receipt — the same
+   defect family as F2, one site left (anomaly `e14e3f1c`, out of scope).
+4. **Scan cost.** ~17.5 s per pass (the /proc scan dominates; the lsof capture is ~1.8 s). In
+   --apply the fresh per-removal re-decision re-scans per candidate ⇒ O(candidates × scan).
+5. **Determinism rule for tests.** Every executor test must pass `--proc-root` (the lsof leg
+   abstains by design) or `--lsof-fixture`; a test running the executor against the real host
+   would be host-dependent (init holds everything).
+6. **The lsof leg's own-tree exclusion** is transitive over /proc only; under `--proc-root`
+   seams the leg abstains by design.
+7. **chmod-000 fixtures require a non-root runner** (root ignores the mode).
+8. **No `wt.claim`/`wt.active` census row was written** — deliberate, per the registry/DB fence.
+9. **Lane/tooling incidents:** the first m2-tests coder died at birth emitting raw tool-call
+   markup (anomaly `ea50d6d8`); the fleet RAM guard saturated twice and blocked this lane's
+   bash surface (anomaly `b57e8e15`).
 
 ## How to verify
 
-On the merged tree (tip 650ba028e), from a cwd that is NOT an ancestor of any candidate tree:
+On the merged tree (tip 157294168), from a cwd that is NOT an ancestor of any candidate tree:
 
 ```bash
-# 1. the two registered pytest modules (gate-verifiable packs)
+# 1. both registered pytest modules (gate-verifiable packs)
 cd /home/nea/ensemble-src-wt-close-gate-occupancy-unknown-refuse
 /home/nea/ensemble-src/.venv/bin/python -m pytest \
   tests/unit/test_retire_stage_trees.py tests/unit/test_disk_reclaim_eligibility.py \
   -q -p no:cacheprovider
-#    expected: 174 passed (56 + 118)
+#    expected: 254 passed (180 + 74)
 
-# 2. dry-run against the REAL repo — NEVER --apply — from /tmp
+# 2. the registered seam pack (sandbox-only, read-only against the real host)
+bash test/packs/disk_auto_mgmt_seam_probes.sh
+#    expected: 7 passed / 2 failed (N2, N6 — pre-existing at BASE), N9 GREEN
+
+# 3. dry-run against the REAL repo — NEVER --apply — from /tmp
 cd /tmp && bash /home/nea/ensemble-src-wt-close-gate-occupancy-unknown-refuse/scripts/maintenance/retire_stage_trees.sh \
   --repo /home/nea/ensemble-src
-#    expected: candidates=17 keep=2 refuse=15 retire=0, occupancy=unknown on all 17,
-#              stderr `occupancy-census telemetry: uid=1000:scanned=...;excluded=...`
+#    expected: candidates=17 keep=2 refuse=15 retire=0, occupancy=held x17,
+#              stderr `lsof-census telemetry: state=complete(...)`
 
-# 3. the leg's tokens are on the record
-#    grep -o 'occupancy=[a-z-]*' <dry-run stdout> | sort | uniq -c
-#    grep -o 'occupancy_reason=[^ ]*' <dry-run stdout> | head -1
+# 4. the residual: every holder is the ancestor-cwd leg on cwd=/
+grep '^occupancy-detail:' <stderr> | grep -o '[0-9]*:[a-z-]*' | sed 's/^[0-9]*://' | sort | uniq -c
 
-# 4. mutation check (the tests are load-bearing): restore the two source files to base and
-#    re-run step 1 — expected 23 failed / 151 passed; then restore with
-#    git checkout HEAD -- scripts/maintenance/retire_stage_trees.sh scripts/maintenance/disk_reclaim_eligibility.py
+# 5. the domain split (registry normaliser strict, process normaliser permissive)
+python3 -c "import sys; sys.path.insert(0,'scripts/maintenance'); import disk_reclaim_eligibility as d; \
+print(d.normalise_path('/a b/c'), d.normalise_process_path('/a b/c'), d.path_is_within_process('/tmp/foobar','/tmp/foo'))"
+#    expected: None /a b/c False
 ```
 
 ## Bash-raises used
 
-none — no bash raise was consumed. Notes for the record: the fleet RAM guard refused ~10 short
-commands transiently (`budget-reservation-saturated`) and every retry succeeded; one command
-was refused by the bash tool's own guard for an unexpanded `$WT` variable in a git path
-(re-issued with a literal path); the 50 s pytest run went to `proc` (`proc-14efc271`), not to a
-blocking bash call and not to a raise.
+none — no bash raise was consumed. For the record: the fleet RAM guard refused ~12 short
+commands across two saturation windows (`budget-reservation-saturated`, one window with
+`fleet_remaining_bytes` negative) — anomaly `b57e8e15`; the bash tool's own guard refused two
+commands (an unexpanded `$WT` in a git path; a commit paired with an index-mutating verb) and
+both were re-issued in the compliant form. Long runs went to `proc`, never to a raise.
 
 ## Complexity self-assessment
 
-**medium** — as assessed at §2.5 (explore → plan → verdict → dispatch), and unchanged by the
-implementation. No handover was raised and no override applies. The band came from the plan:
-two coupled safety-critical files (a 1113-line executor and a 2210-line decision core), a
-fail-open→fail-closed flip on a destructive operation, 46 pre-existing pinned tests plus a
-registered seam pack, and a semantic that interacts with the 2026-12-15 D7 partial-census
-ruling. What kept it OUT of `high`: no DB/schema/release surface, a contract pinned before
-dispatch, a failure direction that is fail-closed, and a test module that mutation-proves the
-change. The operational consequence in "Known risks" #1 is a RULING question, not complexity —
-but it is the reason this tip is not landed.
+**medium** — as assessed at §2.5 (explore → plan → verdict → dispatch), unchanged. The
+commission grew by three binding addenda (cgroup ruling, lsof lever + per-removal gate,
+process-domain normaliser split) but each was a contract-pinned change in the same two
+safety-critical files plus their tests; no DB/schema/release surface; every failure direction is
+fail-closed. What kept it out of `high`: a pinned contract before every dispatch, a registered
+test suite that mutation-proves each change, and the fact that the operational consequences
+(inertness) are RULING questions the leader resolves — not complexity. The band is not softened
+by the fact that the work is NOT landed: that is a gate decision, not a complexity verdict.
