@@ -1270,13 +1270,30 @@ def _house_llm_call(
     the default 2.0 s post-cap exit-wait would delay the return past the
     deadline.
 
+    Check 1 (the engine's own truncation gate in
+    ``validate_llm_response``) is suppressed via ``check_truncation=False``
+    passed to the seam: the judge's M1 owns truncation classification — a
+    parseable verdict with ``finish_reason="length"`` must be ACCEPTED and
+    an unparsable one classified ``truncated`` to fire the escalated retry.
+    Without it the facade burns its transient budget raising
+    ``LLMResponseValidationError`` and the gate classifies ``llm_error``
+    (the exact 128-live-refusals defect). Checks 2 (malformed tool calls)
+    and 3 (empty -> ``EmptyLLMResponseError``) are never gated.
+
     THE SEAM RECORDS THE SHAPE, IT DOES NOT CLASSIFY IT (M1): the
     helper fills the response sink with the aggregated ``AIMessage``'s
     shape (``finish_reason``, the two lengths, and the proxy's
-    ``response_model`` / ``response_id`` / ``usage``) and this seam adds
-    ``model`` — the sink carries exactly the shape keys the caller's
-    ``shape_sink`` has always carried. It NEVER raises ``truncated``
-    itself: a COMPLETE parseable verdict that happens to arrive with
+    ``response_model`` / ``response_id`` / ``usage``) plus the raw
+    ``content`` / ``reasoning_content`` fields. The judge reads the raw
+    fields into the returned :class:`JudgeAnswer`; this seam pops them so
+    the ``shape_sink`` stays CONTENT-FREE — it carries only the shape
+    fields it has always carried (``model`` / ``finish_reason`` /
+    ``content_len`` / ``reasoning_len`` / ``response_model`` /
+    ``response_id`` / ``usage``), none of the verdict text. Keeping the
+    raw text in the sink would leak the verdict into the diagnostic
+    shape log, which is content-free by contract. It NEVER raises
+    ``truncated`` itself: a COMPLETE parseable verdict that happens to
+    arrive with
     ``finish_reason="length"`` (the answer was cut AFTER the JSON was
     finished) must NOT be discarded — the classification is the
     CALLER's job, and it may only call the answer ``truncated`` once a
@@ -1381,6 +1398,7 @@ def _house_llm_call(
             sdk_max_retries=0,
             cancel_grace_s=0.0,
             site="pok_gate.judge",
+            check_truncation=False,
             response_sink=response_sink,
         )
     except EmptyLLMResponseError:
@@ -1409,7 +1427,13 @@ def _house_llm_call(
         # exact key set. ``content`` / ``reasoning_content`` ride along
         # from the helper's sink; the judge reads the raw fields from
         # the returned :class:`JudgeAnswer`.
-        shape_sink.update(response_sink)
+        shape_sink.update(
+            {
+                k: v
+                for k, v in response_sink.items()
+                if k not in ("content", "reasoning_content")
+            }
+        )
         shape_sink["model"] = model
         # SHAPE IS RECORDED, NOT CLASSIFIED HERE (M1): the seam no
         # longer discards a complete parseable verdict just because
