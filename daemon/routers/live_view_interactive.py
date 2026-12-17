@@ -171,6 +171,7 @@ INTERACTIVE_PREFIX = "/views/public/interactive"
 #:     the ``error`` field always agree.
 #: ``capped`` — the per-view notify cap refused the signal.
 CREATOR_SIGNAL_QUEUED = "queued"
+# never emitted by this surface (mid-turn FIFO lives in MAIN's process)
 CREATOR_SIGNAL_CONSUMED_MID_TURN = "consumed_mid_turn"
 CREATOR_SIGNAL_CAPPED = "capped"
 CREATOR_SIGNAL_REFUSED_PREFIX = "refused:"
@@ -1021,17 +1022,6 @@ def _notify_failure_fields(reason: str | None) -> tuple[str, str, str]:
             "creator_instance_not_found",
             "creator instance not found",
             "not_found",
-        )
-    if detail == "creator_agent_not_found":
-        # MAJOR-1(a): the door pre-validated the creator's agent_id and
-        # refused (ZERO rows) — the agent is not resolvable on this
-        # surface. The closed row is the catch-all (an agent fact must
-        # not masquerade as an instance fact, O2's taxonomy fix).
-        return (
-            "enqueue_failed",
-            "creator agent not found on this surface — no signal was "
-            "enqueued",
-            "agent_not_found",
         )
     if detail == "creator_agent_not_found":
         # MAJOR-1(a): the door pre-validated the creator's agent_id and

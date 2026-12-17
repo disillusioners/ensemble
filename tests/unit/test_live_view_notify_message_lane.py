@@ -1231,6 +1231,112 @@ class TestTheDoorErrorBranches:
         # restore
         app.state.job_queue_service.enqueue = original_enqueue
 
+    async def test_the_door_never_reports_queued_when_the_lane_result_is_not_queued(
+        self, public_surface
+    ):
+        """(iii) A non-queued lane result is NEVER reported as ``queued``.
+
+        The shared lane can return with a Task but without a claimable
+        signal: ``not_queued_reason`` is the deferred-pause marker (the
+        target was NOT woken) or a task_id read-back failure. The door's
+        contract (``sidecar_message_lane.py``) is ``refused:enqueue_
+        failed`` + ``rows_committed=True``, and the ROUTER's mark-notified
+        gate keys on the exact ``queued`` value — so a non-queued signal
+        must NOT stamp ``last_notified_hash`` (the dedup budget is not
+        burned; the viewer can re-notify once the race clears).
+        """
+        app = public_surface
+        creator = _seed_creator_with_status(app, "idle")
+        view_id, write_token, question_id = _define_view_with_question(
+            app, creator, "not-queued"
+        )
+        headers = {"X-View-Write-Token": write_token}
+
+        from daemon.services.instance_messaging import InstanceMessagingService
+        from daemon.services.messaging_types import AsyncMessageResult
+
+        original_enqueue = InstanceMessagingService.enqueue_message_job
+
+        def _not_queued(reason):
+            async def _fake(self, *args, **kwargs):
+                return AsyncMessageResult(
+                    message_id="m-not-queued",
+                    instance_id=creator,
+                    status="queued",
+                    job_id="job-not-queued",
+                    queued=False,
+                    not_queued_reason=reason,
+                )
+
+            return _fake
+
+        service = app.state.live_view_interactive_service
+        mark_calls: list[str] = []
+        original_mark = service.mark_notified
+
+        def _recording_mark(view_id_arg, **kwargs):
+            mark_calls.append(kwargs.get("last_notified_hash"))
+            return original_mark(view_id_arg, **kwargs)
+
+        service.mark_notified = _recording_mark
+        try:
+            # The DOOR-DIRECT leg: the second reason variant, asserted on
+            # the door's own result.
+            InstanceMessagingService.enqueue_message_job = _not_queued(
+                "task_id_refresh_failed"
+            )
+            door = _build_door(app)
+            door_result = await door.enqueue_creator_signal(
+                instance_id=creator,
+                message="[live-view interactive] not-queued probe",
+                source="live-view-interactive",
+                idempotency_key="qa-notify:doorprobe:not-queued",
+            )
+            assert door_result.creator_signal == "refused:enqueue_failed", (
+                door_result
+            )
+            assert door_result.creator_signal != "queued", door_result
+            assert door_result.rows_committed is True, door_result
+            assert (
+                door_result.not_queued_reason == "task_id_refresh_failed"
+            ), door_result
+
+            # The ROUTER leg: the marker reason through the real notify
+            # route. The body carries the non-queued signal, and the
+            # mark-notified gate does NOT fire.
+            InstanceMessagingService.enqueue_message_job = _not_queued(
+                "deferred_pause_marker"
+            )
+            async with _http_client(app) as client:
+                answer = await client.post(
+                    f"/views/public/interactive/{view_id}/answer",
+                    headers=headers,
+                    json={
+                        "question_id": question_id,
+                        "value": {"mode": "custom", "text": "answer 0"},
+                    },
+                )
+                assert answer.status_code == 200, answer.text
+                notify = await client.post(
+                    f"/views/public/interactive/{view_id}/notify",
+                    headers=headers,
+                    json={"message": "please check the answers"},
+                )
+            assert notify.status_code == 200, notify.text
+            body = notify.json()
+            assert body.get("creator_signal") == "refused:enqueue_failed", body
+            assert body.get("creator_signal") != "queued", body
+            # THE GATE: mark_notified was never called for the non-queued
+            # signal, and the view's dedup stamp is still empty.
+            assert mark_calls == [], mark_calls
+            state = service.read_state(view_id)
+            assert state.get("last_notified_hash") is None, state.get(
+                "last_notified_hash"
+            )
+        finally:
+            InstanceMessagingService.enqueue_message_job = original_enqueue
+            service.mark_notified = original_mark
+
 
 class TestTheCappedCommit:
     """THE CAPPED /commit AUTO-SIGNAL — the signal is SKIPPED, the commit stays durable."""
