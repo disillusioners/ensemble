@@ -103,7 +103,7 @@ class TestPreterminalSiteReceivesSanitizedPayload:
     @pytest.mark.asyncio
     async def test_preterminal_site_receives_sanitized_payload(self, monkeypatch):
         from daemon.config import _reset_symptom_repair_ladder_for_tests
-        from daemon.graph import create_agent_node
+        from daemon.graph import _maybe_pre_terminal_repair
         from daemon.response_validation import LLMResponseValidationError
         from daemon.services.symptom_repair_engine import SymptomRepairEngine
         from tests.helpers.symptom_repair import ok_summarizer
@@ -114,50 +114,66 @@ class TestPreterminalSiteReceivesSanitizedPayload:
             SymptomRepairEngine, "_summarize", staticmethod(ok_summarizer)
         )
 
+        # M13 fix iteration: the repair site is driven DIRECTLY with an
+        # UNHEALED falsy-id phantom — the main-path W1 heal has NOT run on
+        # these objects (the exact shape the I5 comment describes: the
+        # repair surgery carried a stale violation into the repair
+        # history), so the I5 heal at the repair site is the ONLY
+        # sanitizer of the re-invoke payload. Bypassing it (the mutation)
+        # is observable: the falsy id reaches the re-invoke payload and
+        # the fake LLM records "".
         class _Provider:
             def __init__(self):
                 self.calls = []
-                self._seq = 0
 
             def invoke(self, messages):
                 self.calls.append(list(messages))
-                self._seq += 1
-                if self._seq == 1:
-                    raise LLMResponseValidationError(
-                        "truncated response",
-                        response=AIMessage(
-                            content="partial",
-                            response_metadata={"finish_reason": "length"},
-                            id="trunc-1",
-                        ),
-                    )
                 return AIMessage(content="post-surgery healed", id="post-2")
 
         provider = _Provider()
-        # seed state with a falsy-id phantom so the heal at the I5 site
-        # is exercised on the re-invoke payload.
-        state = [
+        phantom = AIMessage(content="", id="m-phantom", tool_calls=[_tc("")])
+        messages = [
             HumanMessage(content="hi", id="h-1"),
-            AIMessage(content="", id="m-phantom", tool_calls=[_tc("")]),
+            phantom,
         ]
-        config = {"configurable": {"thread_id": "test-preterminal-sanitized"}}
-        agent_node = create_agent_node(
-            provider,
-            system_prompt="You are helpful.",
-            compactor=None,
-            graph_ref=[None],
-            config=config,
-            llm_config={"model": "gpt-4o"},
+        exc = LLMResponseValidationError(
+            "truncated response",
+            response=AIMessage(
+                content="partial",
+                response_metadata={"finish_reason": "length"},
+                id="trunc-1",
+            ),
         )
-
-        # Need the falsy-id phantom to ride the messages; inject via state.
-        result = await agent_node({"messages": state})
-
-        # The re-invoke (2nd call) payload must contain zero falsy ids.
-        assert len(provider.calls) >= 2, (
-            f"expected pre-terminal re-invoke, got {len(provider.calls)} calls"
+        outcome = await _maybe_pre_terminal_repair(
+            messages=list(messages),
+            full_messages=[
+                SystemMessage(content="You are helpful.")
+            ] + list(messages),
+            instance_id="test-preterminal-sanitized",
+            instance_short="test-preterminal-sanitized",
+            config={
+                "configurable": {
+                    "thread_id": "test-preterminal-sanitized"
+                }
+            },
+            injected_msg=None,
+            system_prompt="You are helpful.",
+            llm_config={"model": "gpt-4o"},
+            durable_budget_used=0,
+            turn_id="turn-m13",
+            exc=exc,
+            current_llm=provider,
+            turn_repair_latch=None,
+        )
+        assert outcome is not None and outcome.recovered, (
+            "M13: the I5 pre-terminal repair must fire and recover"
+        )
+        # Exactly ONE recorded call: the post-surgery re-invoke.
+        assert len(provider.calls) == 1, (
+            f"expected the I5 re-invoke, got {len(provider.calls)} calls"
         )
         reinvoked_payload = provider.calls[-1]
+        # The re-invoke payload must contain zero falsy ids.
         assert not any(
             (isinstance(e, dict) and (e.get("id") in ("", None)))
             for m in reinvoked_payload
@@ -168,6 +184,11 @@ class TestPreterminalSiteReceivesSanitizedPayload:
         declared = _declared_ids(reinvoked_payload)
         assert all(isinstance(i, str) and i.strip() != "" for i in declared), (
             f"M13: empty declared id in pre-terminal payload: {declared!r}"
+        )
+        # The I5 heal sanitized the SHARED phantom object (the heal runs
+        # on new_full_messages, which carries the same object).
+        assert phantom.tool_calls[0]["id"] != "", (
+            "M13: the I5 heal left the falsy entry un-sanitized"
         )
 
 
