@@ -1723,7 +1723,9 @@ async def scenario_scale_idle(harness: Harness) -> dict[str, Any]:
             job_id=j["job_id"],
             message_id=j["message_id"],
             notify_needle="live-view interactive",
-            timeout_s=60.0,
+            # MEASURED: one idle notify finalizes at ~130 s (delivery-idle:
+            # 128.6 s) — a 60 s window never observes it.
+            timeout_s=180.0,
         )
         deliveries.append({"i": j["i"], "consumed": d["consumed"],
                            "assistant_after": d["assistant_after"],
