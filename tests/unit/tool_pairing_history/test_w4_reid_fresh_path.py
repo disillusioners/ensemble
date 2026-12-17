@@ -345,7 +345,7 @@ class TestW4OffState:
         claims gated); today the rename + same-field write-back run under
         SW1=0 — an undisclosed OFF deviation this pin closes.
 
-        Mutation M47 (drop the SW1 gate on the invalid-field branch) ⇒
+        Mutation M51 (drop the SW1 gate on the invalid-field branch) ⇒
         RED: the committed invalid-field id is renamed ``__dup1`` and
         ``reid_count != 0`` with the switch OFF.
         """
@@ -380,7 +380,7 @@ class TestW4FreshPathD3Marker:
     (``_read_reid_marker_ids``) and the cross-pass move-not-mint (D39)
     cannot see it — a fresh-path synthetic loses provenance.
 
-    Mutation M48 (drop the marker write) ⇒ RED: the fresh-path synthetic
+    Mutation M52 (drop the marker write) ⇒ RED: the fresh-path synthetic
     carries no ``tool_pairing_reid`` provenance (``[] != [minted ids]``).
     """
 
