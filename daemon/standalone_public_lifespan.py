@@ -40,6 +40,7 @@ import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, AsyncIterator
 
@@ -77,20 +78,200 @@ STANDALONE_POOL_SIZE = 5
 PARITY_REFRESH_INTERVAL_S = 15.0
 
 
-class BoardServiceShim:
-    """The ``app.state.manager`` shim — it carries ONLY ``.board_service``.
+class PublicSurfaceDeliveryUnavailable(RuntimeError):
+    """The public-surface sidecar CANNOT deliver a creator notification.
 
-    The board page's ONLY manager use is
-    ``daemon/routers/live_views.py``'s ``getattr(app.state.manager,
-    None)`` → ``getattr(manager, "board_service", None)``, and a missing
-    manager degrades to "unavailable" (never a 500). The shim satisfies
-    that defensive contract WITHOUT exposing the agent plane: it has no
-    ``instance_manager`` and its attribute set is exactly
-    ``{"board_service"}``.
+    ROUND-5 INTERIM (A) — TYPED, NOT ``AttributeError``: the sidecar's
+    message lane is UNWIRED. Enqueueing a Task-less message JobItem
+    from this process never terminalizes (the terminal transition
+    belongs to the MAIN's ``JobFeedbackObserver``, which requires a
+    Task row this surface does not create), so every enqueued job
+    reset to QUEUED on MAIN restart and re-admitted — never terminal —
+    and at ``concurrency_limit=5`` on ``system_parallel_queue`` five
+    distinct notifies exhausted the project's queue slots (defect B1),
+    while ``/notify`` answered 200 ``notified:true`` over a signal
+    that provably never delivered (defect B2).
+
+    The shim raises THIS error instead of delegating; the interactive
+    router maps it to the honest 503
+    ``public_surface_delivery_unavailable`` — never the misleading
+    ``creator_instance_not_found`` (O2). The delegation path itself is
+    KEPT and unit-pinned: a future delivery path (escalated options
+    B/C, Emperor-owned) re-wires a queue service into the shim — a
+    WIRING change, not a rewrite of this contract.
     """
 
-    def __init__(self, board_service: Any) -> None:
+
+class BoardServiceShim:
+    """The ``app.state.manager`` shim — the board lane AND the message lane.
+
+    TWO consumers read ``app.state.manager`` on the public surface:
+
+    * the BOARD page — ``daemon/routers/live_views.py``'s
+      ``getattr(app.state.manager, None)`` → ``getattr(manager,
+      "board_service", None)``; a missing manager degrades to
+      "unavailable" (never a 500);
+    * the INTERACTIVE write lane — ``daemon/routers/live_view_interactive.py``'s
+      ``manager.enqueue_message_job(...)`` on the ``/notify`` path
+      (``_enqueue_creator_job``).  ROUND-5 INTERIM (A): the message
+      lane is UNWIRED — ``enqueue_message_job`` raises the TYPED
+      :class:`PublicSurfaceDeliveryUnavailable` (never an
+      ``AttributeError``, never a silent drop), which the router maps
+      to the honest 503 ``public_surface_delivery_unavailable``.
+      Enqueueing a Task-less message row from this surface was the
+      B1/B2 defect: the job never terminalizes and the 200 claimed a
+      delivery that cannot happen.
+
+    PUBLIC ATTRIBUTE SET — THE CONTRACT
+    (:data:`BOARD_SERVICE_SHIM_ATTRIBUTE_SET`):
+    ``{"board_service", "job_queue_service"}`` plus the
+    :meth:`enqueue_message_job` method. Nothing else is exposed: there
+    is no ``instance_manager`` and no claim surface (the instance
+    read-repository the message lane consults is PRIVATE —
+    ``_instance_repository``). The CONTRACT (attribute set) is
+    unchanged by the interim; the PRODUCTION WIRING passes
+    ``job_queue_service=None`` (the interim unwiring), so the attribute
+    is present but carries no service.
+
+    :meth:`enqueue_message_job` mirrors
+    ``Manager.enqueue_message_job``'s SIGNATURE (the interactive
+    router's call shape — positionals ``instance_id`` / ``message`` /
+    ``source`` / ``priority`` plus the message-lane keyword-only
+    extras). ON THE INTERIM SURFACE it raises
+    :class:`PublicSurfaceDeliveryUnavailable` before anything else:
+    no creator instance lookup, no JobItem row, no queue slot.
+
+    THE KEPT DELEGATION PATH (future delivery, NOT the interim): when
+    a queue service IS injected, the method delegates to the
+    ENQUEUE-ONLY ``JobQueueService.enqueue(job_type="message", ...)``
+    — it resolves the creator instance row (agent_id / project_id /
+    agent_tag — the same resolution ``InstanceMessagingService.enqueue_message_job``
+    performs) and writes the MESSAGE JobItem. That path is pinned by
+    the unit trio over doubles; a future delivery path (escalated
+    options B/C, Emperor-owned) is a WIRING change that re-injects a
+    queue service, not a rewrite of this code.
+
+    WHAT THE SIDECAR DOES NOT DO (deliberately): no ``MessageQueue`` /
+    ``Task`` row is written here — that is the full messaging
+    service's ``_prepare_enqueued_message`` prelude, and the messaging
+    service is a claim-side collaborator the public role must not
+    start. The ``ValueError`` on a missing creator instance mirrors the
+    messaging service's own read-back guard (D4(ii/iii),
+    ``instance_messaging.py:3141``) so the router's
+    ``creator_instance_not_found`` mapping keeps the trigger the main
+    has; any other exception surfaces as ``enqueue_failed``.
+    """
+
+    def __init__(
+        self,
+        board_service: Any,
+        job_queue_service: Any = None,
+        instance_repository: Any = None,
+    ) -> None:
         self.board_service = board_service
+        self.job_queue_service = job_queue_service
+        self._instance_repository = instance_repository
+
+    async def enqueue_message_job(
+        self,
+        instance_id: str,
+        message: str,
+        source: str = "api",
+        priority: int = 1,
+        images: list[str] | None = None,
+        metadata: dict[str, Any] | None = None,
+        *,
+        is_deferred: bool = False,
+        is_background: bool = False,
+        queue_id: str | None = None,
+        image_refs: list[str] | None = None,
+        idempotency_key: str | None = None,
+        dispatch_chain: dict[str, Any] | None = None,
+        mission_id: str | None = None,
+        audit_sink: Any = None,
+        work_id: str | None = None,
+    ) -> "SidecarEnqueueResult":
+        """Enqueue a MESSAGE JobItem for the creator on the enqueue-only queue.
+
+        Signature-faithful to ``Manager.enqueue_message_job``
+        (``daemon/manager.py:12922``). The metadata fold
+        (``images`` / ``is_deferred`` / ``is_background``) is the exact
+        fold ``InstanceMessagingService.enqueue_message_job`` applies on
+        its ``enqueue`` call (``instance_messaging.py:4227-4234``).
+        ``mission_id`` / ``image_refs`` / ``audit_sink`` are accepted
+        for SIGNATURE parity only — they land on the
+        MessageQueue/Task rows, which do not exist on this surface (no
+        messaging prelude here; the MAIN's lane owns delivery).
+        """
+        if self.job_queue_service is None:
+            # ROUND-5 INTERIM (A) — the TYPED refusal, raised BEFORE any
+            # instance lookup, any JobItem row, any queue slot. The
+            # router maps this to the honest 503
+            # ``public_surface_delivery_unavailable`` (never the
+            # misleading ``creator_instance_not_found``, never a 200).
+            raise PublicSurfaceDeliveryUnavailable(
+                "creator delivery is unavailable on the public-surface "
+                "sidecar: the message lane is unwired (round-5 interim "
+                "ruling) — no creator job was enqueued"
+            )
+        instance = None
+        if self._instance_repository is not None:
+            instance = await asyncio.to_thread(
+                self._instance_repository.get, instance_id
+            )
+        if instance is None:
+            # The messaging service's read-back guard shape: raise BEFORE
+            # any row is written; the router maps ValueError to
+            # ``creator_instance_not_found``.
+            raise ValueError(
+                f"ERROR: instance '{instance_id}' not found. "
+                f"Message not enqueued — no creator job was written."
+            )
+        job = await self.job_queue_service.enqueue(
+            agent_id=getattr(instance, "agent_id", None) or "default",
+            message=message,
+            source=source,
+            project_id=getattr(instance, "project_id", None),
+            priority=priority,
+            metadata={
+                **(metadata or {}),
+                "images": images or [],
+                "is_deferred": is_deferred,
+                "is_background": is_background,
+            },
+            queue_id=queue_id,
+            idempotency_key=idempotency_key,
+            job_type="message",
+            instance_id=instance_id,
+            agent_tag=getattr(instance, "agent_tag", None),
+            job_id=work_id,
+            dispatch_chain=dispatch_chain,
+        )
+        return SidecarEnqueueResult(
+            instance_id=instance_id,
+            job_id=str(getattr(job, "job_id", "") or ""),
+            message_id=getattr(job, "message_id", None),
+        )
+
+
+@dataclass(frozen=True)
+class SidecarEnqueueResult:
+    """The sidecar's answer to :meth:`BoardServiceShim.enqueue_message_job`.
+
+    Shape-compatible with what the interactive router reads via
+    ``getattr`` (``job_id`` / ``message_id``), and HONEST about this
+    surface's truth: the creator signal IS a JobItem (``job_id``), and
+    no MessageQueue row exists here, so ``message_id`` is ``None`` until
+    the MAIN's message lane mints and stamps one. (The canonical
+    ``AsyncMessageResult`` requires a non-optional ``message_id`` and
+    carries messaging-lane ``queued`` polarity that does not apply to
+    this JobItem-only lane — hence a local, explicit type.)
+    """
+
+    instance_id: str
+    job_id: str
+    message_id: str | None = None
+    status: str = "queued"
 
 
 def _derive_data_dir() -> Path:
@@ -105,6 +286,60 @@ def _derive_data_dir() -> Path:
         or os.environ.get("DATA_DIR")
         or "./data"
     )
+
+
+def _assert_data_dir_parity(data_dir: Any) -> None:
+    """OP2 — refuse to boot when the data-dir sources DISAGREE.
+
+    The sidecar and the MAIN process agree about every published page
+    only as long as both derive the SAME ``reports`` root. Today they
+    agree because the live ``.env`` sets neither ``ENSEMBLE_DATA_DIR``
+    nor ``DATA_DIR`` and the unit's Environment whitelist omits both —
+    so each process falls back to ``./data``. An operator who ADDS
+    ``ENSEMBLE_DATA_DIR`` moves ONE side's reports root: pages are then
+    minted into (and served from) different directories, and every
+    published view 404s anonymously with NO error anywhere.
+
+    This check makes an IN-PROCESS disagreement a BOOT FAILURE instead
+    of a silent divergence: whenever a data-dir env var is present, the
+    ``reports`` path it names MUST resolve to the path this process
+    actually uses. RESIDUAL (deploy-gate owned, stated explicitly): the
+    sidecar cannot see the MAIN's environment, so the check cannot
+    detect "main has the var, the unit does not forward it" — the
+    wrapper/unit must keep its data-dir handling in lockstep (runbook
+    item; never set ``ENSEMBLE_DATA_DIR`` without forwarding it to the
+    ``ensemble-views`` unit).
+
+    OP2 RULING (round-2 review of 2eff01759, binding): **THIS IS NOT A
+    PRODUCTION DETECTOR.** The production entry point
+    (``daemon/__main__.py::_serve_public_surface``) calls
+    ``create_public_surface_app(config)`` with NO ``data_dir``, so both
+    sides of the comparison derive from the SAME environment and the
+    assert can never fire in production — it is a TAUTOLOGY there. It
+    stays because it DOES catch an explicit-argument disagreement (a
+    caller passing a ``data_dir`` that contradicts the env). The
+    cross-process residual is carried as an OPERATOR DEPLOY GATE, not
+    code: never set ``ENSEMBLE_DATA_DIR`` (or ``DATA_DIR``) without
+    forwarding it to the ``ensemble-views`` unit.
+    """
+    from pathlib import Path
+
+    env_value = os.environ.get("ENSEMBLE_DATA_DIR") or os.environ.get(
+        "DATA_DIR"
+    )
+    if not env_value:
+        return
+    env_reports = (Path(env_value) / "reports").resolve()
+    actual_reports = (Path(data_dir) / "reports").resolve()
+    if env_reports != actual_reports:
+        raise RuntimeError(
+            "[LiveViews] data_dir parity check FAILED — the public "
+            f"surface would serve 'reports' from {actual_reports} but "
+            f"the data-dir env names {env_reports}: the main app and the "
+            "sidecar would disagree about every published page. Forward "
+            "the SAME data-dir env to the ensemble-views unit (or set "
+            "neither) and restart. Refusing to boot."
+        )
 
 
 def _build_engine(ensemble_config: Any, config: Any) -> Any:
@@ -186,6 +421,11 @@ def _build_enqueue_only_queue_service(engine: Any, config: Any) -> Any:
     ⇒ NO dispatch bus, NO watcher repo, NO stored-watch repo, NO work
     resolver, NO retry engine — every one of those is a
     claim/dispatch-side collaborator.
+
+    ROUND-5 INTERIM (A): the built service is NOT handed to the
+    manager shim (the /notify message lane refuses TYPED instead) —
+    it stays on ``app.state`` for the FUTURE delivery path, which is
+    a wiring change, not a rewrite.
     """
     from daemon.repositories import create_job_repository
     from daemon.repositories.job_queue.lock_repository import LockRepository
@@ -193,7 +433,10 @@ def _build_enqueue_only_queue_service(engine: Any, config: Any) -> Any:
     from daemon.services.job_lock_manager import JobLockManager
     from daemon.services.job_queue_service import JobQueueService
 
-    job_repository = create_job_repository(engine=engine, create_tables=True)
+    # O3: create_tables=False — the internet-facing process must NOT run
+    # create_all on the SHARED database (the MAIN owns the schema). The
+    # scratch-DB tests provision their own schema explicitly.
+    job_repository = create_job_repository(engine=engine, create_tables=False)
     lock_manager = JobLockManager(lock_repo=LockRepository(engine=engine))
     queue_repo = JobQueueRepository(engine=engine)
     service = JobQueueService(
@@ -204,6 +447,41 @@ def _build_enqueue_only_queue_service(engine: Any, config: Any) -> Any:
     )
     service.set_event_loop(asyncio.get_running_loop())
     service.set_config(getattr(config, "job_system", None))
+
+    # ── the SYSTEM-DEFAULT-PROJECT constant (the MAIN's startup step,
+    #    replayed in this process) ──
+    # ``JobQueueService.enqueue`` normalizes ``project_id=None`` through
+    # ``daemon.services.project_normalizer.normalize_project_id``, which
+    # raises while ``daemon.constants.SYSTEM_DEFAULT_PROJECT_ID`` is
+    # None. The MAIN establishes that constant at ITS startup
+    # (``daemon/api.py:3602`` → ``ensure_system_default_project``) — an
+    # IN-PROCESS write this SEPARATE PROCESS never sees. ROUND-5
+    # INTERIM (A): the sidecar performs NO enqueue (the shim refuses
+    # typed), so this replay serves only the FUTURE delivery path —
+    # it is kept because it is get-or-create and idempotent against
+    # the SHARED database (the deterministic uuid5 row the main
+    # already owns in production), and the wiring change that
+    # re-enables delivery needs it. O3: create_tables=False (the
+    # MAIN owns the schema; this process must not create_all it).
+    try:
+        from daemon import constants as daemon_constants
+        from daemon.repositories import create_project_repository
+
+        project_repository = create_project_repository(
+            engine=engine, create_tables=False
+        )
+        daemon_constants.SYSTEM_DEFAULT_PROJECT_ID = (
+            project_repository.ensure_system_default_project()
+        )
+    except Exception as exc:  # the future delivery path degrades; boot continues
+        logger.warning(
+            "[LiveViews] the system-default-project constant could NOT be "
+            "initialised — the FUTURE delivery path (currently unwired, "
+            "round-5 interim A) would need it: %s: %s",
+            type(exc).__name__,
+            exc,
+        )
+
     return service
 
 
@@ -220,8 +498,27 @@ def _effective_base_tier(
     )
     if declared:
         env_value = os.environ.get("ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL")
-        if env_value and env_value.strip() == str(declared).strip():
-            return "env"
+        if env_value:
+            # F-8: compare the NORMALIZED values. The config field holds
+            # the D1b-injected NORMALIZED base (trailing slash stripped,
+            # scheme lowercased), so comparing it against the RAW env
+            # string mislabelled the tier as ``yaml`` for a trailing
+            # "/" or an uppercase scheme — even though the ENV tier
+            # drove the value. The oracle is the SAME one the config
+            # tier uses (``_validate_external_base_url_shape`` ⇒ the
+            # service's own normalization), so the two tiers can never
+            # disagree about spelling.
+            from daemon.config import _validate_external_base_url_shape
+
+            env_normalized = _validate_external_base_url_shape(env_value)
+            declared_normalized = _validate_external_base_url_shape(
+                str(declared)
+            )
+            if (
+                env_normalized is not None
+                and env_normalized == declared_normalized
+            ):
+                return "env"
         return "yaml"
     try:
         if recorder is not None and recorder.latest() is not None:
@@ -249,12 +546,18 @@ async def public_surface_lifespan(app: Any) -> AsyncIterator[None]:
         )
 
     started: list[str] = []
+    # Live-view REGISTRY entries this lifespan injected (reports,
+    # qa-app) — observed for the boot log only; never part of the
+    # service manifest.
+    _injected_roots: list[str] = []
     engine: Any = None
     parity_task: asyncio.Task | None = None
 
     try:
         data_dir = getattr(app.state, "data_dir", None) or _derive_data_dir()
         app.state.data_dir = data_dir
+        # OP2 — fail loud on a data-dir disagreement (see the helper).
+        _assert_data_dir_parity(data_dir)
 
         # ── the ensemble config + the standalone's OWN engine ──
         from daemon.ensemble_config import EnsembleConfig
@@ -297,6 +600,40 @@ async def public_surface_lifespan(app: Any) -> AsyncIterator[None]:
 
         # ── the manager-free shortname resolver ──
         shortname_resolver = _build_shortname_resolver(engine)
+
+        # ── the daemon-injected live-view roots — BEFORE the service ──
+        # R-SIDECAR-REPORTS (qna-angular-spa Phase 1): the MAIN lifespan
+        # injects the ``reports`` root (``daemon/api.py``) because its
+        # path derives from the RUNTIME data_dir and an operator
+        # ``live_views.roots:`` block REPLACES the seed dict. The
+        # sidecar's lifespan never ran that injection, so a published
+        # Q&A page answered RootNotFoundError (uniform 404) on the
+        # public origin. Same semantics, same helper shape (idempotent,
+        # never overrides an operator-declared entry, fail-soft on a
+        # None data_dir, ``.resolve()`` on the path).
+        #
+        # R-ASSET-GATE / E9 part (1): the ``qa-app`` asset root is
+        # registered HERE (sidecar only — the main app never sees it)
+        # and must be registered BEFORE the LiveViewsService is built:
+        # the service snapshots the config tree at construction, and an
+        # operator-declared ``qa-app`` entry is honoured verbatim.
+        from daemon.services.live_views import (
+            inject_qa_app_asset_root,
+            inject_reports_live_view_root,
+        )
+
+        if inject_reports_live_view_root(config, data_dir):
+            _injected_roots.append("reports")
+        if inject_qa_app_asset_root(config):
+            _injected_roots.append("qa-app")
+        if _injected_roots:
+            # Roots are REGISTRY entries, not services — deliberately NOT
+            # added to ``started`` (the [STARTUP-MANIFEST] service set is
+            # an allowlist contract). One line keeps the boot evidence.
+            logger.info(
+                "[LiveViews] public-surface live-view roots injected: %s",
+                ", ".join(_injected_roots),
+            )
 
         # ── the live-views service ──
         bind_host = (
@@ -384,19 +721,45 @@ async def public_surface_lifespan(app: Any) -> AsyncIterator[None]:
                     exc,
                 )
 
-        # ── the board service + the manager shim ──
-        # The board page is one of the public routes; a permanently
-        # "unavailable" board on a public surface is a broken product.
-        from daemon.services.board_service import BoardService
-
-        board_service = BoardService(engine=engine)
-        app.state.manager = BoardServiceShim(board_service)
-        started.append("board_service")
-
         # ── the enqueue-only job queue service ──
+        # ROUND-5 INTERIM (A): built but NOT wired into the manager shim
+        # below. Enqueueing a Task-less message JobItem from this surface
+        # never terminalizes (B1: the terminal transition belongs to the
+        # MAIN's JobFeedbackObserver, which needs a Task this surface
+        # does not create — five notifies exhaust the parallel queue's
+        # concurrency_limit=5 slots) and the 200 claimed a delivery that
+        # cannot happen (B2). The shim now refuses TYPED
+        # (PublicSurfaceDeliveryUnavailable) and the router answers the
+        # honest 503. The service STAYS on app.state so a future
+        # delivery path (escalated options B/C, Emperor-owned) is a
+        # WIRING change — hand the service back to the shim — not a
+        # rewrite.
         job_queue_service = _build_enqueue_only_queue_service(engine, config)
         app.state.job_queue_service = job_queue_service
         started.append("job_queue_service")
+
+        # ── the board service + the manager shim ──
+        # The board page is one of the public routes; a permanently
+        # "unavailable" board on a public surface is a broken product.
+        # The message lane is DELIBERATELY not handed to the shim
+        # (the interim above); the instance read-repository backs the
+        # shim's creator lookup FOR THE FUTURE delivery path (the
+        # delegation code is kept + unit-pinned).
+        from daemon.repositories import create_instance_repository
+        from daemon.services.board_service import BoardService
+
+        board_service = BoardService(engine=engine)
+        # O3: the internet-facing process must NOT run create_all on the
+        # SHARED database — the MAIN owns the schema; this process only
+        # reads it.
+        instance_repository = create_instance_repository(
+            engine=engine, create_tables=False
+        )
+        app.state.manager = BoardServiceShim(
+            board_service,
+            instance_repository=instance_repository,
+        )
+        started.append("board_service")
 
         # ── the auth-chain tier-2 fallback copy ──
         # The tripwire compares the CONFIGURED mint base with the
@@ -506,9 +869,16 @@ __all__ = [
     "BOARD_SERVICE_SHIM_ATTRIBUTE_SET",
     "BoardServiceShim",
     "PARITY_REFRESH_INTERVAL_S",
+    "PublicSurfaceDeliveryUnavailable",
     "STANDALONE_POOL_SIZE",
+    "SidecarEnqueueResult",
     "public_surface_lifespan",
 ]
 
-#: The shim's attribute set — the CONTRACT (the plan's assertion).
-BOARD_SERVICE_SHIM_ATTRIBUTE_SET = frozenset({"board_service"})
+#: The shim's PUBLIC instance-attribute set — the CONTRACT
+#: (:meth:`BoardServiceShim.__init__` is its single writer; the shim's
+#: ``enqueue_message_job`` METHOD is part of the surface too, pinned by
+#: the unit tests alongside this constant).
+BOARD_SERVICE_SHIM_ATTRIBUTE_SET = frozenset(
+    {"board_service", "job_queue_service"}
+)

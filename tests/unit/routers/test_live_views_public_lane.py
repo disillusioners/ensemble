@@ -2142,7 +2142,8 @@ class TestServiceWiring:
 
 
 # ─────────────────────────────────────────────────────────────────
-# Group J — req5 direct-lane byte-parity (AC3)
+# Group J0 — req5 direct-lane byte-parity (AC3)
+# (renamed from a duplicated 'Group J' label — Phase-3 review)
 # ─────────────────────────────────────────────────────────────────
 
 
@@ -2661,3 +2662,1326 @@ class TestWRotationFailPin:
         # WRONG path → failure page (the strike counter
         # ticked; rotation does NOT bypass the lockout).
         assert "<form" in body
+
+# ─────────────────────────────────────────────────────────────────
+# Group J — qna-angular-spa ASSET LANE (R-ASSET-GATE / E9)
+#
+# The 8-leg contract from `.agents/shared/planning/qna-angular-spa/
+# plan.md` §3.3, plus the asset-lane closeouts (C5): the cache-header
+# MERGE ORDER, the explicit `default-src 'none'` CSP, the `woff2`
+# MIME, and the ETag on the NON-media serve path.
+#
+# Harness shape: a REAL `LiveViewsService` over a tmp release payload
+# dir, with the router's payload-dir indirection
+# (`daemon.routers.live_views._qa_app_payload_dir`) patched at the
+# SAME directory the `qa-app` root points at. Everything else — the
+# guard chain, the gate order, the uniform 404 envelope — is the
+# production code path.
+# ─────────────────────────────────────────────────────────────────
+
+
+def _build_asset_client(
+    payload: pathlib.Path,
+    *,
+    root_name: str = "qa-app",
+    read_only: bool = True,
+    allowed_extensions=None,
+    root_path=None,
+    passcode_service=None,
+    cipher=None,
+    extra_roots=None,
+    public_surface: bool = True,
+):
+    """Mount the public lane over a configurable ``qa-app`` root.
+
+    Every knob is a REFUSAL input: ``read_only``, the allow-list, the
+    root name and the configured path are exactly the four conditions
+    the exemption asserts, so one helper covers legs (i)–(viii).
+    """
+    from daemon.routers import live_views as lv_router_module
+    from daemon.services.live_views import QA_APP_ASSET_EXTENSIONS
+
+    if allowed_extensions is None:
+        allowed_extensions = list(QA_APP_ASSET_EXTENSIONS)
+
+    cfg = LiveViewsConfig()
+    cfg.roots[root_name] = LiveViewsRootConfig(
+        type="filesystem",
+        path=str(root_path if root_path is not None else payload),
+        allowed_extensions=list(allowed_extensions),
+        read_only=read_only,
+    )
+    for name, entry in (extra_roots or {}).items():
+        cfg.roots[name] = entry
+
+    service = LiveViewsService(config=cfg)
+    app = FastAPI()
+    app.include_router(build_router())
+    # P2 role gate: the exemption requires the app to identify as the
+    # public surface (the sidecar factory sets this; the MAIN never
+    # does). ``public_surface=False`` builds the MAIN-shaped app.
+    if public_surface:
+        app.state.public_surface_role = True
+    app.state.live_views_service = service
+    if passcode_service is not None:
+        app.state.view_passcode_service = passcode_service
+    if cipher is not None:
+        app.state.view_passcode_cipher = cipher
+        app.state.view_passcode_grant_ttl_seconds = 86400
+    return TestClient(app)
+
+
+def _patch_qa_app_payload(
+    monkeypatch: pytest.MonkeyPatch, path: pathlib.Path
+) -> None:
+    """Patch BOTH qa-app payload seams (F4, round-3 review).
+
+    Same discipline as ``test_live_views_spa_shell.py::_patch_qa_app_payload``:
+    the ROUTER lane reads ``_qa_app_payload_dir`` (the router's own module
+    indirection), while ``daemon/tools/live_view_qa.py::_load_shell_template``
+    and the router's indirection body itself read
+    ``daemon.services.live_views.qa_app_asset_root_dir`` DIRECTLY. A
+    single-seam patch is hermetic only for one lane: on a CLEAN export (no
+    untracked ``frontend/dist/frontend/browser/qa-app`` payload) the other
+    lane falls through to the real derivation. Both seams go to the SAME
+    fixture path — exactly what the production derivation points at.
+    """
+    from daemon.routers import live_views as lv_router_module
+    from daemon.services import live_views as lv_service
+
+    monkeypatch.setattr(
+        lv_router_module, "_qa_app_payload_dir", lambda: path
+    )
+    monkeypatch.setattr(
+        lv_service, "qa_app_asset_root_dir", lambda: path
+    )
+
+
+@pytest.fixture
+def qa_app_payload(tmp_path: pathlib.Path) -> pathlib.Path:
+    """A real qa-app release payload dir + BOTH payload seams patched."""
+    payload = tmp_path / "release" / "qa-app"
+    payload.mkdir(parents=True)
+    (payload / "main-ABC123DE.js").write_text("console.log('bundle');")
+    (payload / "styles-DEF456GH.css").write_text("body{color:#000}")
+    (payload / "entry.js").write_text("console.log('entry');")
+    (payload / "entry.css").write_text("/* entry */")
+    (payload / "inter-var.woff2").write_bytes(b"\x00\x01\x02woff2-bytes")
+    (payload / "index.html").write_text("<html>never served</html>")
+    (payload / "notes.txt").write_text("not an asset extension")
+
+    monkeypatch = pytest.MonkeyPatch()
+    _patch_qa_app_payload(monkeypatch, payload)
+    try:
+        yield payload
+    finally:
+        monkeypatch.undo()
+
+
+@pytest.fixture
+def asset_client(qa_app_payload, passcode_service, cipher):
+    """The public lane with the exempt ``qa-app`` root (no rows minted)."""
+    return _build_asset_client(
+        qa_app_payload,
+        passcode_service=passcode_service,
+        cipher=cipher,
+    )
+
+
+#: The fixed header names every uniform-404 comparison checks (the
+#: server adds date/server which vary per response BY DESIGN).
+_UNIFORM_404_FIXED_HEADERS = (
+    "content-length",
+    "content-type",
+    "cache-control",
+    "x-content-type-options",
+)
+
+
+def _uniform_404_reference(
+    client: TestClient,
+) -> tuple[int, bytes, tuple[tuple[str, str | None], ...]]:
+    """The uniform 404 (an unregistered root, no row) — body AND headers.
+
+    T1 (Phase-3 review): status + body alone let a header drift slip
+    through (e.g. an asset-lane ``Cache-Control`` leaking onto a miss).
+    The reference carries the fixed header set so every leg compares
+    all three.
+    """
+    resp = client.get("/views/public/never-registered/nothing.js")
+    assert resp.status_code == 404
+    headers = tuple(
+        (name, resp.headers.get(name))
+        for name in _UNIFORM_404_FIXED_HEADERS
+    )
+    return resp.status_code, resp.content, headers
+
+
+def _assert_uniform_404(resp, reference) -> None:
+    """T1 — a miss matches the reference on status, body AND headers."""
+    ref_status, ref_body, ref_headers = reference
+    assert resp.status_code == ref_status
+    assert resp.content == ref_body
+    headers = tuple(
+        (name, resp.headers.get(name))
+        for name in _UNIFORM_404_FIXED_HEADERS
+    )
+    assert headers == ref_headers, (
+        f"uniform-404 header drift: {headers!r} != {ref_headers!r}"
+    )
+
+
+class TestAssetLaneLegI:
+    """(i) 200 for a ``qa-app`` asset with NO passcode row + header set."""
+
+    def test_asset_served_without_passcode_row(self, asset_client):
+        resp = asset_client.get("/views/public/qa-app/main-ABC123DE.js")
+
+        assert resp.status_code == 200, resp.text[:200]
+        assert resp.headers["Content-Type"].startswith("application/javascript")
+        assert resp.headers["X-Content-Type-Options"] == "nosniff"
+        # Cache-Control OVERRIDES the catch-all `private, max-age=60`
+        # (merge order: `_HARDENING_HEADERS` first, asset set last).
+        assert resp.headers["Cache-Control"] == (
+            "public, max-age=31536000, immutable"
+        )
+        assert resp.headers["Content-Security-Policy"] == "default-src 'none'"
+        assert "set-cookie" not in resp.headers
+        assert "console.log('bundle');" in resp.text
+
+    def test_asset_served_withOUT_any_passcode_service_wired(
+        self, qa_app_payload
+    ):
+        """The gate-bypass is TOTAL: no passcode service at all ⇒ still 200.
+
+        The exemption runs BEFORE gate #3, so a sidecar whose passcode
+        subsystem failed to wire still serves the bundle (the lane must
+        not depend on the gate it bypasses).
+        """
+        client = _build_asset_client(qa_app_payload)
+        resp = client.get("/views/public/qa-app/main-ABC123DE.js")
+        assert resp.status_code == 200
+
+    def test_head_mirrors_get_headers(self, asset_client):
+        """B1 — HEAD mirrors GET: cache policy, CSP, nosniff, the SAME
+        content-derived ETag, the REAL Content-Length, and a 304 on a
+        matching ``If-None-Match`` with GET's 304 header set."""
+        get = asset_client.get("/views/public/qa-app/main-ABC123DE.js")
+        assert get.status_code == 200
+
+        resp = asset_client.head("/views/public/qa-app/main-ABC123DE.js")
+        assert resp.status_code == 200
+        assert resp.headers["Cache-Control"] == (
+            "public, max-age=31536000, immutable"
+        )
+        assert resp.headers["Content-Security-Policy"] == "default-src 'none'"
+        assert resp.headers["X-Content-Type-Options"] == "nosniff"
+        # B1: the validator and the entity length are the GET's.
+        assert resp.headers["ETag"] == get.headers["ETag"]
+        assert resp.headers["Content-Length"] == get.headers["Content-Length"]
+
+        not_modified = asset_client.head(
+            "/views/public/qa-app/main-ABC123DE.js",
+            headers={"If-None-Match": get.headers["ETag"]},
+        )
+        assert not_modified.status_code == 304
+        assert not_modified.headers["ETag"] == get.headers["ETag"]
+        assert not_modified.headers["Cache-Control"] == (
+            "public, max-age=31536000, immutable"
+        )
+        assert not_modified.headers["Content-Security-Policy"] == (
+            "default-src 'none'"
+        )
+        assert not_modified.headers["X-Content-Type-Options"] == "nosniff"
+        # S9 (round-2 review of 2eff01759): the HEAD 200 mirrors GET's
+        # Content-Type (the entity headers are the entity's).
+        assert resp.headers["Content-Type"] == get.headers["Content-Type"]
+        assert resp.headers["Content-Type"].startswith("application/javascript")
+        assert "set-cookie" not in resp.headers
+
+
+class TestExemptAssetPredicateMemoisation:
+    """F5 (round-2 review of 2eff01759) — the exemption predicate is
+    evaluated ONCE per request.
+
+    ``_is_exempt_asset_root`` memoises its verdict on
+    ``request.state.qa_app_exempt_asset_root``
+    (``daemon/routers/live_views.py``, the SINGLE-EVALUATION contract):
+    a public GET evaluates the uncached body (``_compute_exempt_asset_root``)
+    once in ``_public_resolve`` and every later call in the SAME
+    request (``_serve_resolved_target``'s asset-header merge, the HEAD
+    mirror) reuses the memo. The probe counts the UNCACHED body: a
+    memo-less regression doubles the count per request; a GLOBAL cache
+    regression freezes the count across requests.
+    """
+
+    def test_predicate_evaluated_once_per_get(
+        self, asset_client, monkeypatch
+    ):
+        from daemon.routers import live_views as lv_router_module
+
+        calls: list[tuple[str, bool]] = []
+        original = lv_router_module._compute_exempt_asset_root
+
+        def _counting(service, root_name, *, request):
+            calls.append((root_name, True))
+            return original(service, root_name, request=request)
+
+        monkeypatch.setattr(
+            lv_router_module, "_compute_exempt_asset_root", _counting
+        )
+        resp = asset_client.get("/views/public/qa-app/main-ABC123DE.js")
+        assert resp.status_code == 200
+        # resolve → serve: the uncached body ran EXACTLY once.
+        assert len(calls) == 1, (
+            "the exemption predicate was re-evaluated within ONE GET — "
+            f"the request.state memoisation regressed: {calls!r}"
+        )
+
+    def test_predicate_evaluated_once_per_head(
+        self, asset_client, monkeypatch
+    ):
+        from daemon.routers import live_views as lv_router_module
+
+        calls: list[tuple[str, bool]] = []
+        original = lv_router_module._compute_exempt_asset_root
+
+        def _counting(service, root_name, *, request):
+            calls.append((root_name, True))
+            return original(service, root_name, request=request)
+
+        monkeypatch.setattr(
+            lv_router_module, "_compute_exempt_asset_root", _counting
+        )
+        resp = asset_client.head("/views/public/qa-app/main-ABC123DE.js")
+        assert resp.status_code == 200
+        assert len(calls) == 1, (
+            "the HEAD lane re-evaluated the predicate: "
+            f"{calls!r}"
+        )
+
+    def test_memo_is_per_request_not_global(
+        self, asset_client, monkeypatch
+    ):
+        """Two requests = two evaluations (the memo cannot leak).
+
+        A module-level cache would serve the second request (and any
+        later config change) from the first request's verdict — the
+        per-request ``request.state`` store is the contract.
+        """
+        from daemon.routers import live_views as lv_router_module
+
+        calls: list[tuple[str, bool]] = []
+        original = lv_router_module._compute_exempt_asset_root
+
+        def _counting(service, root_name, *, request):
+            calls.append((root_name, True))
+            return original(service, root_name, request=request)
+
+        monkeypatch.setattr(
+            lv_router_module, "_compute_exempt_asset_root", _counting
+        )
+        assert asset_client.get("/views/public/qa-app/main-ABC123DE.js").status_code == 200
+        assert asset_client.get("/views/public/qa-app/main-ABC123DE.js").status_code == 200
+        assert len(calls) == 2, (
+            f"expected ONE evaluation per request (2 total), got {calls!r}"
+        )
+
+    def test_memoisation_holds_for_a_refused_root_too(
+        self, qa_app_payload, passcode_service, cipher, monkeypatch,
+        tmp_path,
+    ):
+        """A REFUSAL (False) is memoised the same way.
+
+        ``getattr(request.state, ..., None)`` reads the memo as a
+        plain attribute — a ``False`` verdict MUST short-circuit the
+        re-evaluation exactly like a ``True`` one (the refusal paths
+        are the hot ones: every non-exempt root probes them).
+
+        **F-9: THE CALL COUNT ALONE DOES NOT DISCRIMINATE.** A refused
+        root's route consults the predicate exactly ONCE, so the count
+        is 1 whether the memo was written or not — the old assertion
+        passed with the memoisation removed. The counting double now
+        CAPTURES THE REQUEST, so the discriminating leg is the MEMO
+        WRITE itself: the refusal must be STORED on ``request.state``
+        as ``False`` (a falsy verdict that was never stored leaves the
+        attribute ABSENT — the same absence a removed memoisation
+        would leave).
+        """
+        from daemon.routers import live_views as lv_router_module
+
+        non_asset = _build_asset_client(
+            qa_app_payload,
+            allowed_extensions=["js", "css", "woff2", "txt"],
+            passcode_service=passcode_service,
+            cipher=cipher,
+        )
+        calls: list[tuple[str, bool]] = []
+        captured: list = []
+        original = lv_router_module._compute_exempt_asset_root
+
+        def _counting(service, root_name, *, request):
+            verdict = original(service, root_name, request=request)
+            calls.append((root_name, verdict))
+            captured.append(request)
+            return verdict
+
+        monkeypatch.setattr(
+            lv_router_module, "_compute_exempt_asset_root", _counting
+        )
+        resp = non_asset.get("/views/public/qa-app/main-ABC123DE.js")
+        assert resp.status_code == 404
+        assert calls and calls[0][1] is False
+        assert len(calls) == 1
+        # The REFUSAL WAS MEMOISED: the falsy verdict is STORED on the
+        # request state (an absent attribute means the memo was never
+        # written — the discriminating leg).
+        assert captured, "the predicate was never consulted"
+        memo = getattr(
+            captured[0].state, "qa_app_exempt_asset_root", None
+        )
+        assert memo is False, (
+            "the refusal was NOT memoised on request.state: "
+            f"{memo!r}"
+        )
+
+
+class TestAssetLaneLegII:
+    """(ii) a non-exempt root with no row → byte-identical uniform 404."""
+
+    def test_reports_root_without_row_is_uniform_404(
+        self, qa_app_payload, passcode_service, cipher, tmp_path
+    ):
+        reports = tmp_path / "reports"
+        reports.mkdir()
+        (reports / "page.html").write_text("<h1>report</h1>")
+        client = _build_asset_client(
+            qa_app_payload,
+            passcode_service=passcode_service,
+            cipher=cipher,
+            extra_roots={
+                "reports": LiveViewsRootConfig(
+                    type="filesystem",
+                    path=str(reports.resolve()),
+                    allowed_extensions=["html"],
+                )
+            },
+        )
+        reference = _uniform_404_reference(client)
+
+        resp = client.get("/views/public/reports/page.html")
+
+        _assert_uniform_404(resp, reference)
+
+    def test_asset_shaped_path_on_non_exempt_root_is_uniform_404(
+        self, qa_app_payload, passcode_service, cipher
+    ):
+        """The SAME `.js` name on a non-exempt root is not exempt."""
+        client = _build_asset_client(
+            qa_app_payload,
+            passcode_service=passcode_service,
+            cipher=cipher,
+            extra_roots={
+                "assets": LiveViewsRootConfig(
+                    type="filesystem",
+                    path=str(qa_app_payload),
+                    allowed_extensions=["js"],
+                )
+            },
+        )
+        reference = _uniform_404_reference(client)
+
+        resp = client.get("/views/public/assets/main-ABC123DE.js")
+
+        _assert_uniform_404(resp, reference)
+
+
+class TestAssetLaneLegIII:
+    """(iii) html / out-of-allow-list extensions 404."""
+
+    def test_html_in_payload_dir_is_refused(self, asset_client):
+        reference = _uniform_404_reference(asset_client)
+        resp = asset_client.get("/views/public/qa-app/index.html")
+        _assert_uniform_404(resp, reference)
+
+    def test_out_of_allow_list_extension_is_refused(self, asset_client):
+        reference = _uniform_404_reference(asset_client)
+        resp = asset_client.get("/views/public/qa-app/notes.txt")
+        _assert_uniform_404(resp, reference)
+
+
+class TestAssetLaneLegIV:
+    """(iv) traversal / encoded traversal / symlink escape 404."""
+
+    def test_dotdot_traversal_is_refused(self, asset_client):
+        """T3 — the HTTP probe alone is NON-DISCRIMINATING.
+
+        httpx normalises ``..`` segments BEFORE the request is sent, so
+        the wire request is just ``/views/secret.js`` (an unregistered
+        root) and the 404 proves nothing about the shape gate. The
+        DISCRIMINATING assertion is the pure predicate the resolver
+        applies; the encoded leg below exercises the guard chain end to
+        end.
+        """
+        from daemon.services.live_views import is_well_formed_rel_path
+
+        assert is_well_formed_rel_path("../secret.js") is False
+        # And the normalised probe still lands on the uniform 404.
+        reference = _uniform_404_reference(asset_client)
+        resp = asset_client.get("/views/public/qa-app/../secret.js")
+        _assert_uniform_404(resp, reference)
+
+    def test_encoded_traversal_is_refused(self, asset_client):
+        reference = _uniform_404_reference(asset_client)
+        resp = asset_client.get("/views/public/qa-app/%2e%2e/secret.js")
+        _assert_uniform_404(resp, reference)
+
+    def test_symlink_escape_is_refused(
+        self, qa_app_payload, asset_client, tmp_path
+    ):
+        outside = tmp_path / "outside-secret.js"
+        outside.write_text("secret();")
+        (qa_app_payload / "leak.js").symlink_to(outside)
+
+        reference = _uniform_404_reference(asset_client)
+        resp = asset_client.get("/views/public/qa-app/leak.js")
+
+        _assert_uniform_404(resp, reference)
+
+
+class TestAssetLaneLegV:
+    """(v) an html-capable allow-list cannot obtain the exemption."""
+
+    def test_allow_list_containing_html_is_refused(self, qa_app_payload):
+        client = _build_asset_client(
+            qa_app_payload,
+            allowed_extensions=["js", "css", "html"],
+        )
+        reference = _uniform_404_reference(client)
+
+        resp = client.get("/views/public/qa-app/main-ABC123DE.js")
+
+        _assert_uniform_404(resp, reference)
+
+    def test_allow_list_containing_markdown_is_refused(self, qa_app_payload):
+        """P1 — ``.md`` renders as an HTML DOCUMENT before the asset
+        branch: a markdown-capable exempt root would be an anonymous
+        document lane."""
+        for doc_ext in ("md", "markdown", "mmd", "mermaid"):
+            client = _build_asset_client(
+                qa_app_payload,
+                allowed_extensions=["js", "css", doc_ext],
+            )
+            reference = _uniform_404_reference(client)
+            resp = client.get("/views/public/qa-app/main-ABC123DE.js")
+            _assert_uniform_404(resp, reference)
+
+    def test_allow_list_containing_a_media_extension_is_refused(
+        self, qa_app_payload
+    ):
+        """P1 — media streams with no document CSP and a Range surface."""
+        for media_ext in ("mp4", "mp3", "webm"):
+            client = _build_asset_client(
+                qa_app_payload,
+                allowed_extensions=["js", "css", media_ext],
+            )
+            reference = _uniform_404_reference(client)
+            resp = client.get("/views/public/qa-app/main-ABC123DE.js")
+            _assert_uniform_404(resp, reference)
+
+    def test_allow_list_of_none_is_refused(self, qa_app_payload):
+        """``None`` = NO extension gate ⇒ html would be servable ⇒ refuse."""
+        cfg = LiveViewsConfig()
+        cfg.roots["qa-app"] = LiveViewsRootConfig(
+            type="filesystem",
+            path=str(qa_app_payload),
+            allowed_extensions=None,
+            read_only=True,
+        )
+        app = FastAPI()
+        app.include_router(build_router())
+        # The role gate is satisfied so each leg proves its STATED
+        # refusal condition (not the P2 gate).
+        app.state.public_surface_role = True
+        app.state.live_views_service = LiveViewsService(config=cfg)
+        client = TestClient(app)
+
+        reference = _uniform_404_reference(client)
+        resp = client.get("/views/public/qa-app/main-ABC123DE.js")
+        _assert_uniform_404(resp, reference)
+
+    def test_allow_list_outside_the_closed_asset_set_is_refused(
+        self, qa_app_payload
+    ):
+        """S6 (round-2 review of 2eff01759) — the allow-list must be a
+        SUBSET of the closed build-artifact set.
+
+        The document/media refusals above are a DENY-LIST: a future
+        extension that is neither document-capable nor media would
+        otherwise grant an anonymous lane the asset lockdown never
+        audited. Any extension outside ``QA_APP_ASSET_EXTENSIONS``
+        refuses the exemption and drops onto gate #3's uniform 404.
+        """
+        from daemon.services.live_views import QA_APP_ASSET_EXTENSIONS
+
+        assert "txt" not in QA_APP_ASSET_EXTENSIONS
+        client = _build_asset_client(
+            qa_app_payload,
+            allowed_extensions=["js", "css", "woff2", "txt"],
+        )
+        reference = _uniform_404_reference(client)
+        resp = client.get("/views/public/qa-app/main-ABC123DE.js")
+        _assert_uniform_404(resp, reference)
+
+    def test_the_exact_closed_set_still_qualifies(self, qa_app_payload):
+        """S6 control — the registry's OWN closed set passes the subset
+        gate (the injection shape keeps working)."""
+        from daemon.services.live_views import QA_APP_ASSET_EXTENSIONS
+
+        client = _build_asset_client(
+            qa_app_payload,
+            allowed_extensions=list(QA_APP_ASSET_EXTENSIONS),
+        )
+        resp = client.get("/views/public/qa-app/main-ABC123DE.js")
+        assert resp.status_code == 200
+
+
+class TestAssetLaneLegVI:
+    """(vi) POST to the exempt root → uniform 404."""
+
+    def test_post_is_uniform_404(self, asset_client):
+        reference = _uniform_404_reference(asset_client)
+        resp = asset_client.post(
+            "/views/public/qa-app/main-ABC123DE.js",
+            data={"code": "anything"},
+            follow_redirects=False,
+        )
+        _assert_uniform_404(resp, reference)
+
+
+class TestAssetLaneLegVII:
+    """(vii) — UNREGISTERED-ROOT REFUSAL (relabelled, T2).
+
+    The stated purpose ("the root exists on the sidecar only") is NOT
+    what this leg proves: its client's registry is ``planning`` only,
+    so the 404 is the ordinary unregistered-root refusal. The
+    STRUCTURAL half is the pair of pins below (the sidecar factory
+    registers the root; the main app factory never does) — the two
+    pieces together are what make the leg meaningful. A behavioural
+    probe against the REAL ``create_app()`` is deliberately omitted
+    (booting the main app in a unit test drags the whole lifespan).
+    """
+
+    def test_unregistered_root_refusal_on_a_main_shaped_app(self, client):
+        """``client`` = the main-shaped app (planning root only)."""
+        reference = _uniform_404_reference(client)
+        resp = client.get("/views/public/qa-app/main-ABC123DE.js")
+        _assert_uniform_404(resp, reference)
+
+    def test_structural_pair_sidecar_registers_and_main_never_does(self):
+        """The privilege of registering ``qa-app`` belongs to the sidecar."""
+        import pathlib as _pathlib
+
+        repo = _pathlib.Path(__file__).resolve().parents[3]
+        sidecar = (repo / "daemon" / "standalone_public_lifespan.py").read_text(
+            encoding="utf-8"
+        )
+        main = (repo / "daemon" / "api.py").read_text(encoding="utf-8")
+        assert "inject_qa_app_asset_root(config)" in sidecar
+        assert "inject_qa_app_asset_root" not in main
+
+
+class TestAssetLaneLegVIII:
+    """(viii) read_only / exact-path / root-name are REFUSALS."""
+
+    def test_root_without_read_only_is_refused(self, qa_app_payload):
+        client = _build_asset_client(qa_app_payload, read_only=False)
+        reference = _uniform_404_reference(client)
+
+        resp = client.get("/views/public/qa-app/main-ABC123DE.js")
+
+        _assert_uniform_404(resp, reference)
+
+    def test_root_at_a_different_path_is_refused(
+        self, qa_app_payload, tmp_path
+    ):
+        other = tmp_path / "somewhere-else"
+        other.mkdir()
+        (other / "main-ABC123DE.js").write_text("console.log('other');")
+
+        client = _build_asset_client(
+            qa_app_payload, read_only=True, root_path=other
+        )
+        reference = _uniform_404_reference(client)
+
+        resp = client.get("/views/public/qa-app/main-ABC123DE.js")
+
+        _assert_uniform_404(resp, reference)
+
+    def test_another_root_name_with_the_exact_conditions_is_refused(
+        self, qa_app_payload
+    ):
+        """Root-KEYED: the right shape under a different name is not exempt."""
+        client = _build_asset_client(qa_app_payload, root_name="assets")
+        reference = _uniform_404_reference(client)
+
+        resp = client.get("/views/public/assets/main-ABC123DE.js")
+
+        _assert_uniform_404(resp, reference)
+
+    def test_disabled_root_is_refused(self, qa_app_payload):
+        cfg = LiveViewsConfig()
+        # A disabled root SKIPS the shape validator; set enabled=False on
+        # the constructed entry via model_copy (a disabled root never
+        # resolves, so the exemption must refuse it).
+        entry = LiveViewsRootConfig(
+            type="filesystem",
+            path=str(qa_app_payload),
+            allowed_extensions=["js"],
+            read_only=True,
+        ).model_copy(update={"enabled": False})
+        cfg.roots["qa-app"] = entry
+        app = FastAPI()
+        app.include_router(build_router())
+        # The role gate is satisfied so each leg proves its STATED
+        # refusal condition (not the P2 gate).
+        app.state.public_surface_role = True
+        app.state.live_views_service = LiveViewsService(config=cfg)
+        client = TestClient(app)
+
+        reference = _uniform_404_reference(client)
+        resp = client.get("/views/public/qa-app/main-ABC123DE.js")
+        _assert_uniform_404(resp, reference)
+
+
+class TestP2RoleGate:
+    """P2 — the exemption requires the app to BE the public surface.
+
+    ``config.yaml`` is shared between the main app and the sidecar, so
+    without the role gate one operator-declared conforming ``qa-app``
+    entry would hand MAIN the same anonymous lane. The flag is set ONLY
+    by the sidecar factory.
+    """
+
+    def test_a_main_shaped_app_gets_no_exemption(
+        self, qa_app_payload, passcode_service, cipher
+    ):
+        client = _build_asset_client(
+            qa_app_payload,
+            passcode_service=passcode_service,
+            cipher=cipher,
+            public_surface=False,
+        )
+        reference = _uniform_404_reference(client)
+        resp = client.get("/views/public/qa-app/main-ABC123DE.js")
+        _assert_uniform_404(resp, reference)
+
+    def test_the_sidecar_factory_sets_the_role_flag(self):
+        import pathlib as _pathlib
+
+        repo = _pathlib.Path(__file__).resolve().parents[3]
+        text = (repo / "daemon" / "standalone_public_app.py").read_text(
+            encoding="utf-8"
+        )
+        assert "public_surface_role = True" in text
+
+    def test_the_main_app_factory_never_sets_the_role_flag(self):
+        import pathlib as _pathlib
+
+        repo = _pathlib.Path(__file__).resolve().parents[3]
+        text = (repo / "daemon" / "api.py").read_text(encoding="utf-8")
+        assert "public_surface_role" not in text
+
+
+class TestAssetLaneCloseouts:
+    """C5 closeouts: R-ASSET-PIN entry names, ETag, woff2 MIME, merge order."""
+
+    def test_stable_entry_name_is_no_cache_with_etag(self, asset_client):
+        resp = asset_client.get("/views/public/qa-app/entry.js")
+
+        assert resp.status_code == 200
+        assert resp.headers["Cache-Control"] == "no-cache"
+        assert resp.headers["ETag"]
+
+    def test_conditional_304_on_the_non_media_path(self, asset_client):
+        first = asset_client.get("/views/public/qa-app/entry.css")
+        assert first.status_code == 200
+        etag = first.headers["ETag"]
+        assert etag
+
+        second = asset_client.get(
+            "/views/public/qa-app/entry.css",
+            headers={"If-None-Match": etag},
+        )
+        assert second.status_code == 304
+        assert second.headers["ETag"] == etag
+        assert second.headers["Cache-Control"] == "no-cache"
+        assert second.content == b""
+
+    def test_woff2_mime_is_served_from_the_closed_map(self, asset_client):
+        from daemon.services.live_views import mime_for_extension
+
+        assert mime_for_extension("woff2") == "font/woff2"
+        resp = asset_client.get("/views/public/qa-app/inter-var.woff2")
+        assert resp.status_code == 200
+        assert resp.headers["Content-Type"] == "font/woff2"
+
+    def test_every_allowlisted_font_and_icon_extension_is_mapped(self):
+        """Phase-3 cheap fix — no allow-listed extension is unmapped."""
+        from daemon.services.live_views import (
+            QA_APP_ASSET_EXTENSIONS,
+            mime_for_extension,
+        )
+
+        assert mime_for_extension("woff") == "font/woff"
+        assert mime_for_extension("ttf") == "font/ttf"
+        assert mime_for_extension("ico") == "image/x-icon"
+        unmapped = [
+            ext
+            for ext in QA_APP_ASSET_EXTENSIONS
+            if mime_for_extension(ext) == "application/octet-stream"
+        ]
+        assert unmapped == [], (
+            f"allow-listed extension(s) with no MIME entry: {unmapped}"
+        )
+
+    def test_op1_unhashed_non_entry_asset_is_no_cache_with_etag(
+        self, asset_client
+    ):
+        """OP1 — ``immutable`` ONLY on content-hashed names.
+
+        ``inter-var.woff2`` carries no hash segment (the build copies
+        unhashed assets too): a redeploy that changes it must never be
+        stale for a year ⇒ ``no-cache`` + ETag.
+        """
+        resp = asset_client.get("/views/public/qa-app/inter-var.woff2")
+        assert resp.status_code == 200
+        assert resp.headers["Cache-Control"] == "no-cache"
+        assert resp.headers["ETag"]
+
+    def test_op1_hashed_name_is_immutable(self, asset_client):
+        resp = asset_client.get("/views/public/qa-app/main-ABC123DE.js")
+        assert resp.headers["Cache-Control"] == (
+            "public, max-age=31536000, immutable"
+        )
+
+    def test_op1_short_suffix_is_not_treated_as_a_hash(self, asset_client, qa_app_payload):
+        """A ``-abc123``-shaped tail shorter than the hash length is
+        revalidated (bias: a missed hash costs a revalidation, a false
+        immutable costs a year)."""
+        (qa_app_payload / "logo-v2.js").write_text("console.log(1);")
+        resp = asset_client.get("/views/public/qa-app/logo-v2.js")
+        assert resp.status_code == 200
+        assert resp.headers["Cache-Control"] == "no-cache"
+
+    def test_cache_control_merge_order_overrides_the_hardening_set(
+        self, asset_client
+    ):
+        """The asset header set is merged AFTER ``_HARDENING_HEADERS``.
+
+        Mutation that flips this RED: swap the merge order in
+        ``_serve_resolved_target`` — the response then carries the
+        catch-all's ``private, max-age=60`` and a 60s cache horizon
+        replaces the immutable one.
+        """
+        from daemon.routers.live_views import _HARDENING_HEADERS
+
+        resp = asset_client.get("/views/public/qa-app/main-ABC123DE.js")
+
+        assert _HARDENING_HEADERS["Cache-Control"] == "private, max-age=60"
+        assert resp.headers["Cache-Control"] != _HARDENING_HEADERS["Cache-Control"]
+        assert resp.headers["Cache-Control"] == (
+            "public, max-age=31536000, immutable"
+        )
+
+    def test_non_asset_root_keeps_byte_identical_headers(
+        self, client, in_memory_store, cipher
+    ):
+        """A GRANTED serve on a NON-asset root is unchanged (T4).
+
+        T4 (Phase-3 review): the original shape probed a
+        never-registered root — a 404 that proves nothing about the
+        200 path. This leg MINTS a row + issues a grant on the
+        registered ``planning`` root and pins the exact 200 header
+        set: no ETag, the catch-all cache horizon, no CSP for a
+        non-reports root — the asset branch is invisible outside the
+        exempt root.
+        """
+        rel = "ens/feat/design/mockups/landing.html"
+        plaintext = generate_passcode()
+        in_memory_store.upsert(
+            "planning", rel, wrapped_passcode=cipher.wrap(plaintext.encode())
+        )
+        client.cookies.set(
+            GRANT_COOKIE_NAME,
+            issue_grant_cookie(
+                cipher=cipher,
+                root_name="planning",
+                rel_path=rel,
+                generation=1,
+                ttl_seconds=86400,
+            ).decode("ascii"),
+        )
+        resp = client.get(f"/views/public/planning/{rel}")
+        assert resp.status_code == 200
+        headers = dict(resp.headers)
+        assert "etag" not in headers
+        assert headers["cache-control"] == "private, max-age=60"
+        assert "content-security-policy" not in headers
+        assert headers["x-content-type-options"] == "nosniff"
+        assert int(headers["content-length"]) == len(resp.content)
+
+        # The unminted path stays the uniform 404 (historical shape).
+        miss = client.get("/views/public/never-registered/nothing.js")
+        assert miss.status_code == 404
+        assert miss.headers["Cache-Control"] == "private, max-age=60"
+        assert "etag" not in miss.headers
+
+
+# ─────────────────────────────────────────────────────────────────
+# Group K — Mermaid asset CORS (qna-angular-spa ruling (a))
+#
+# The SANDBOXED detail frame is an OPAQUE origin: its fetch of the
+# mermaid asset carries ``Origin: null`` and the browser applies the
+# CORS check. The sanctioned response is the literal ``*`` — NO
+# ``Access-Control-Allow-Credentials``, NO Origin echo, NO
+# ``Vary: Origin`` — scoped ONLY to the two mermaid asset routes.
+# ─────────────────────────────────────────────────────────────────
+
+
+class TestMermaidAssetCors:
+    """`Access-Control-Allow-Origin: *` on the mermaid routes only."""
+
+    _DIRECT = "/views/assets/mermaid/mermaid.min.js"
+    _PUBLIC = "/views/public/assets/mermaid/mermaid.min.js"
+
+    def test_present_on_200_both_aliases_with_null_origin(self, client):
+        for path in (self._DIRECT, self._PUBLIC):
+            resp = client.get(path, headers={"Origin": "null"})
+            assert resp.status_code == 200, path
+            headers = dict(resp.headers)
+            assert headers["access-control-allow-origin"] == "*", path
+            # No credentials, no echo, no cache-axis Vary.
+            assert "access-control-allow-credentials" not in headers, path
+            assert "vary" not in headers, path
+
+    def test_present_on_304(self, client):
+        first = client.get(self._PUBLIC)
+        etag = first.headers["ETag"]
+        resp = client.get(
+            self._PUBLIC,
+            headers={"Origin": "null", "If-None-Match": etag},
+        )
+        assert resp.status_code == 304
+        assert resp.headers["access-control-allow-origin"] == "*"
+
+    def test_present_on_the_500_envelope(self, client, monkeypatch):
+        from daemon.services import live_views as lv_service
+
+        def _boom():
+            raise RuntimeError("hash mismatch")
+
+        monkeypatch.setattr(lv_service, "_vendored_mermaid_asset", _boom)
+        resp = client.get(self._PUBLIC, headers={"Origin": "null"})
+        assert resp.status_code == 500
+        assert resp.headers["access-control-allow-origin"] == "*"
+
+    def test_present_on_head(self, client):
+        resp = client.head(self._PUBLIC, headers={"Origin": "null"})
+        assert resp.status_code == 200
+        assert resp.headers["access-control-allow-origin"] == "*"
+
+    def test_absent_on_the_qa_app_asset_lane(self, asset_client):
+        resp = asset_client.get(
+            "/views/public/qa-app/entry.js", headers={"Origin": "null"}
+        )
+        assert resp.status_code == 200
+        assert "access-control-allow-origin" not in dict(resp.headers)
+
+    def test_absent_on_every_other_views_lane(
+        self, client, in_memory_store, cipher
+    ):
+        # A uniform 404, an interstitial page and a granted page all
+        # stay CORS-free — the exemption is the two mermaid routes ONLY.
+        # F3 (round-2 review of 2eff01759): the loop now probes ALL
+        # THREE postures the docstring claims, not just the 404s.
+        from daemon.services.view_passcode_service import generate_passcode
+
+        for path in (
+            "/views/public/never-registered/nothing.js",
+            "/views/assets/planning/ens/no-such-file.html",
+        ):
+            resp = client.get(path, headers={"Origin": "null"})
+            assert "access-control-allow-origin" not in dict(resp.headers), (
+                path
+            )
+
+        # The INTERSTITIAL page (a minted row, no grant cookie): 200
+        # HTML — and still no CORS header.
+        plaintext = generate_passcode()
+        in_memory_store.upsert(
+            "planning",
+            "ens/feat/design/mockups/landing.html",
+            wrapped_passcode=cipher.wrap(plaintext.encode("ascii")),
+        )
+        interstitial = client.get(
+            "/views/public/planning/ens/feat/design/mockups/landing.html",
+            headers={"Origin": "null"},
+        )
+        assert interstitial.status_code == 200
+        assert (
+            "access-control-allow-origin"
+            not in dict(interstitial.headers)
+        )
+
+        # The GRANTED page (minted row + valid grant cookie): 200
+        # content — and still no CORS header.
+        from daemon.services.view_passcode_service import issue_grant_cookie
+
+        token = issue_grant_cookie(
+            cipher=cipher,
+            root_name="planning",
+            rel_path="ens/feat/design/mockups/landing.html",
+            generation=1,
+            ttl_seconds=86400,
+        )
+        client.cookies.set(GRANT_COOKIE_NAME, token.decode("ascii"))
+        granted = client.get(
+            "/views/public/planning/ens/feat/design/mockups/landing.html",
+            headers={"Origin": "null"},
+        )
+        assert granted.status_code == 200
+        assert b"Landing" in granted.content
+        assert "access-control-allow-origin" not in dict(granted.headers)
+        client.cookies.clear()
+
+
+# ─────────────────────────────────────────────────────────────────
+# Group L — S1 (Phase-1 review): HEAD carries the ETag on the asset
+# lane, mirroring GET's content-derived validator.
+# ─────────────────────────────────────────────────────────────────
+
+
+class TestS1HeadEtag:
+    def test_head_carries_the_same_etag_get_serves(self, asset_client):
+        get = asset_client.get("/views/public/qa-app/entry.js")
+        assert get.status_code == 200
+        head = asset_client.head("/views/public/qa-app/entry.js")
+        assert head.status_code == 200
+        assert head.headers["ETag"] == get.headers["ETag"]
+        # B1: the REAL entity length, not the historical CL 0.
+        assert head.headers["Content-Length"] == get.headers["Content-Length"]
+
+    def test_head_etag_on_a_hashed_chunk_too(self, asset_client):
+        get = asset_client.get("/views/public/qa-app/main-ABC123DE.js")
+        head = asset_client.head("/views/public/qa-app/main-ABC123DE.js")
+        assert head.headers["ETag"] == get.headers["ETag"]
+        assert head.headers["Cache-Control"] == (
+            "public, max-age=31536000, immutable"
+        )
+
+    def test_head_etag_is_content_derived_not_stat_derived(
+        self, asset_client, qa_app_payload
+    ):
+        """A content change with the SAME size changes the HEAD ETag."""
+        before = asset_client.head("/views/public/qa-app/entry.js")
+        target = qa_app_payload / "entry.js"
+        original = target.read_text()
+        target.write_text(original.replace("entry", "ENTRY"))
+        after = asset_client.head("/views/public/qa-app/entry.js")
+        assert before.headers["ETag"] != after.headers["ETag"]
+
+    def test_non_asset_granted_page_head_still_has_no_etag(self, client):
+        # The S1 ETag is scoped to the exempt asset root: a non-asset
+        # non-media HEAD keeps the historical CL-0 shape (and the
+        # unminted path keeps the uniform 404 — both are ETag-free).
+        resp = client.head("/views/public/never-registered/nothing.js")
+        assert resp.status_code == 404
+        assert "etag" not in dict(resp.headers)
+
+
+# ─────────────────────────────────────────────────────────────────
+# Group M — S3 (Phase-1 review): granted-200 non-asset-root header
+# pin. The asset branch must be INVISIBLE outside the exempt root.
+# ─────────────────────────────────────────────────────────────────
+
+
+def _build_reports_client(reports_dir, passcode_service, cipher):
+    cfg = LiveViewsConfig()
+    cfg.roots["reports"] = LiveViewsRootConfig(
+        type="filesystem",
+        path=str(reports_dir),
+        allowed_extensions=["html"],
+    )
+    service = LiveViewsService(config=cfg)
+    app = FastAPI()
+    app.include_router(build_router())
+    app.state.live_views_service = service
+    app.state.view_passcode_service = passcode_service
+    app.state.view_passcode_cipher = cipher
+    app.state.view_passcode_grant_ttl_seconds = 86400
+    return TestClient(app)
+
+
+class TestS3GrantedReportsHeaders:
+    def test_granted_200_exact_header_set(
+        self, tmp_path, passcode_service, cipher, in_memory_store
+    ):
+        reports = tmp_path / "reports"
+        (reports / "qa").mkdir(parents=True)
+        (reports / "qa" / "ordinary.html").write_text(
+            "<!DOCTYPE html><html><body>hi</body></html>",
+            encoding="utf-8",
+        )
+        client = _build_reports_client(reports, passcode_service, cipher)
+        plaintext = generate_passcode()
+        in_memory_store.upsert(
+            "reports",
+            "qa/ordinary.html",
+            wrapped_passcode=cipher.wrap(plaintext.encode("ascii")),
+        )
+
+        grant = client.post(
+            "/views/public/reports/qa/ordinary.html",
+            data={"code": plaintext},
+            follow_redirects=False,
+            headers={"X-Forwarded-Proto": "https"},
+        )
+        assert grant.status_code == 303
+        # The grant cookie is Secure ⇒ the httpx jar withholds it on the
+        # plain-http test base URL; set the SAME issued cookie directly
+        # (the established ``_grant`` pattern in this module).
+        client.cookies.set(
+            GRANT_COOKIE_NAME,
+            issue_grant_cookie(
+                cipher=cipher,
+                root_name="reports",
+                rel_path="qa/ordinary.html",
+                generation=1,
+                ttl_seconds=86400,
+            ).decode("ascii"),
+        )
+
+        resp = client.get("/views/public/reports/qa/ordinary.html")
+        assert resp.status_code == 200
+        headers = dict(resp.headers)
+        # NO ETag (asset-lane-only), the catch-all cache horizon holds,
+        # and the reports raw-lane CSP is unchanged.
+        assert "etag" not in headers
+        assert headers["cache-control"] == "private, max-age=60"
+        assert headers["content-security-policy"] == "sandbox allow-scripts"
+        assert headers["x-content-type-options"] == "nosniff"
+        assert int(headers["content-length"]) == len(resp.content)
+        # The GET itself mints no cookie (write-amplification pin).
+        assert "set-cookie" not in headers
+        # The exact 200 header set (fixed headers only — the server
+        # adds date/server).
+        fixed = {
+            key: value
+            for key, value in headers.items()
+            if key.lower() not in ("date", "server")
+        }
+        assert fixed == {
+            "content-length": str(len(resp.content)),
+            "content-type": "text/html; charset=utf-8",
+            "cache-control": "private, max-age=60",
+            "content-security-policy": "sandbox allow-scripts",
+            "x-content-type-options": "nosniff",
+        }
+
+        # S1: the granted HEAD carries the same shape — CL 0, no ETag.
+        head = client.head("/views/public/reports/qa/ordinary.html")
+        assert head.status_code == 200
+        assert head.headers["Content-Length"] == "0"
+        assert "etag" not in dict(head.headers)
+
+
+# ─────────────────────────────────────────────────────────────────
+# Group N — S4 (Phase-1 review): the uniform-404 equality compares
+# HEADERS as well as body; the Accept: text/html case pins status +
+# media type only.
+# ─────────────────────────────────────────────────────────────────
+
+
+class TestS4Uniform404HeaderEquality:
+    _FIXED_HEADERS = ("content-length", "content-type", "cache-control",
+                      "x-content-type-options")
+
+    def test_uniform_404_headers_match_the_direct_lane(self, client):
+        direct = client.get("/views/planning/ens/no-such-file.html")
+        assert direct.status_code == 404
+        for probe in (
+            "/views/public/nonexistent/ens/foo.html",
+            "/views/public/planning/ens/feat/design/mockups/never_minted.html",
+            "/views/public/planning/ens/../etc/passwd",
+            "/views/public/planning/ens/feat/design/mockups/landing.exe",
+        ):
+            resp = client.get(probe)
+            assert resp.status_code == 404, probe
+            for header in self._FIXED_HEADERS:
+                assert resp.headers.get(header) == direct.headers.get(
+                    header
+                ), f"{probe!r}: header {header} drifted"
+            # No asset-lane header leaked onto a 404.
+            assert "etag" not in dict(resp.headers), probe
+
+    def test_asset_lane_uniform_404_matches_the_reference_headers(
+        self, asset_client
+    ):
+        reference = asset_client.get(
+            "/views/public/never-registered/nothing.js"
+        )
+        for probe in (
+            "/views/public/qa-app/html-page.html",
+            "/views/public/qa-app/notes.txt",
+            "/views/public/qa-app/leak-../../etc/passwd",
+        ):
+            resp = asset_client.get(probe)
+            assert resp.status_code == 404, probe
+            for header in self._FIXED_HEADERS:
+                assert resp.headers.get(header) == reference.headers.get(
+                    header
+                ), f"{probe!r}: header {header} drifted"
+            assert "access-control-allow-origin" not in dict(resp.headers)
+
+    def test_accept_text_html_404_pins_status_and_media_type_only(
+        self, client
+    ):
+        """An ``Accept: text/html`` 404 is a DIFFERENT representation.
+
+        R3 (views-session-bypass): a browser navigation gets the HTML
+        404 page; a programmatic consumer gets the JSON envelope. The
+        byte-equality discipline therefore does NOT apply across the
+        two representations (their bodies and header sets differ BY
+        DESIGN) — the contract on the Accept-varying lane is the
+        STATUS + the MEDIA TYPE, which is what this test pins.
+        """
+        json_404 = client.get("/views/public/never-registered/nothing.js")
+        assert json_404.status_code == 404
+        assert json_404.headers["content-type"].startswith("application/json")
+
+        html_404 = client.get(
+            "/views/public/never-registered/nothing.js",
+            headers={"Accept": "text/html"},
+        )
+        assert html_404.status_code == 404
+        assert html_404.headers["content-type"].startswith("text/html")
+        # The representations differ by design — byte comparison is
+        # invalid here (documented above); status + media type align.
+        assert html_404.content != json_404.content
+
+
+# ─────────────────────────────────────────────────────────────────
+# Group O — D3b precondition leg (x): an agent-planted script under
+# the seed roots is NOT anonymously fetchable on the public lane.
+# ─────────────────────────────────────────────────────────────────
+
+
+def _build_seed_roots_client(workdir, passcode_service, cipher):
+    """Roots shaped EXACTLY like the config.py seeds (no extension gate)."""
+    cfg = LiveViewsConfig()
+    cfg.roots["designer-artifact"] = LiveViewsRootConfig(
+        type="project_scoped",
+        path=".agents/shared/planning",
+        required_rel_subpath=["design", "mockups"],
+    )
+    cfg.roots["planning"] = LiveViewsRootConfig(
+        type="project_scoped",
+        path=".agents/shared/planning",
+    )
+    service = LiveViewsService(
+        config=cfg,
+        project_workdir_by_shortname_resolver=lambda shortname: (
+            str(workdir) if shortname == "ens" else None
+        ),
+    )
+    app = FastAPI()
+    app.include_router(build_router())
+    app.state.live_views_service = service
+    app.state.view_passcode_service = passcode_service
+    app.state.view_passcode_cipher = cipher
+    app.state.view_passcode_grant_ttl_seconds = 86400
+    return TestClient(app)
+
+
+class TestLegXSeedRootsNotAnonymous:
+    """(x) — `.js` under planning/designer-artifact → uniform 404.
+
+    The seed roots carry NO extension gate (the premise 'no
+    agent-writable root serves a script MIME' is FALSE at base) — the
+    anonymous public lane is closed by GATE #3 instead: no passcode row
+    exists for a non-``reports`` path, so every probe is the
+    byte-identical uniform 404.
+    """
+
+    def _plant(self, workdir) -> None:
+        planning = workdir / ".agents" / "shared" / "planning" / "ens"
+        (planning / "feat" / "design" / "mockups").mkdir(parents=True)
+        (planning / "evil.js").write_text("alert(1);")
+        (planning / "feat" / "design" / "mockups" / "evil.js").write_text(
+            "alert(2);"
+        )
+
+    def test_planted_js_is_a_uniform_404_on_the_public_lane(
+        self, tmp_path, passcode_service, cipher
+    ):
+        workdir = tmp_path / "proj"
+        workdir.mkdir()
+        self._plant(workdir)
+        client = _build_seed_roots_client(workdir, passcode_service, cipher)
+        reference = client.get(
+            "/views/public/never-registered/nothing.js"
+        )
+        assert reference.status_code == 404
+        for path in (
+            "/views/public/planning/ens/evil.js",
+            "/views/public/designer-artifact/ens/feat/design/mockups/evil.js",
+        ):
+            resp = client.get(path)
+            assert resp.status_code == 404, path
+            assert resp.content == reference.content, path
+            assert "access-control-allow-origin" not in dict(resp.headers)
+
+    def test_an_operator_session_cookie_does_not_open_the_lane(
+        self, tmp_path, passcode_service, cipher
+    ):
+        """The sidecar never wires ``auth_service`` (leg (z) daemon half).
+
+        A random session cookie is carried but the session verifier is
+        absent on this app, so ``resolve_views_session`` returns None
+        and the anonymous flow stands — still the uniform 404.
+        """
+        workdir = tmp_path / "proj"
+        workdir.mkdir()
+        self._plant(workdir)
+        client = _build_seed_roots_client(workdir, passcode_service, cipher)
+        assert getattr(client.app.state, "auth_service", None) is None
+        client.cookies.set("ensemble_sid", "forged-session-id")
+        resp = client.get("/views/public/planning/ens/evil.js")
+        assert resp.status_code == 404
+
+
+# ─────────────────────────────────────────────────────────────────
+# Group P — O7 (Phase-1 review): source maps never publish.
+# ─────────────────────────────────────────────────────────────────
+
+
+class TestO7SourceMapsNotPublished:
+    def test_map_is_not_in_the_allow_list(self):
+        from daemon.services.live_views import (
+            QA_APP_ASSET_EXTENSIONS,
+            mime_for_extension,
+        )
+
+        assert "map" not in QA_APP_ASSET_EXTENSIONS
+        # Even a future map file would serve as the unknown-type
+        # fallback — never as a script/text type.
+        assert mime_for_extension("map") == "application/octet-stream"
+
+    def test_js_map_is_refused_on_the_asset_lane(
+        self, asset_client, qa_app_payload
+    ):
+        (qa_app_payload / "main-ABC123DE.js.map").write_text("{}")
+        resp = asset_client.get("/views/public/qa-app/main-ABC123DE.js.map")
+        assert resp.status_code == 404
+        assert "etag" not in dict(resp.headers)

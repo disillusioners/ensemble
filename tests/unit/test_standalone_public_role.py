@@ -142,6 +142,40 @@ def _stub_config(*, enabled: bool = True, db_path: str | None = None):
     )
 
 
+def _provision_scratch_schema(db_path) -> None:
+    """Emit the full SQLModel schema onto a scratch SQLite database.
+
+    O3 (round-5 ruling): the sidecar's repository constructions run with
+    ``create_tables=False`` — the internet-facing process must never
+    ``create_all`` on the SHARED database (the MAIN owns the schema).
+    The scratch databases booted by the real-lifespan legs therefore
+    provision their OWN schema here. Importing every repository model
+    module registers the tables on the shared SQLModel metadata;
+    ``create_all`` emits them onto the FILE-BACKED scratch DB (never
+    ``:memory:`` — the services open a new Session, hence a new
+    connection, per call).
+    """
+    import importlib
+    import pkgutil
+
+    from sqlalchemy import create_engine
+    from sqlmodel import SQLModel
+
+    import daemon.repositories as _repos_pkg
+
+    for info in pkgutil.walk_packages(
+        _repos_pkg.__path__, _repos_pkg.__name__ + "."
+    ):
+        if info.name.endswith(".models") or info.name.endswith("_models"):
+            importlib.import_module(info.name)
+    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+    engine = create_engine(f"sqlite:///{db_path}")
+    try:
+        SQLModel.metadata.create_all(engine)
+    finally:
+        engine.dispose()
+
+
 class _StubLiveViewsService:
     """The live-views service double — every read resolves to the uniform 404."""
 
@@ -258,6 +292,38 @@ def _public_paths(app) -> set[str]:
 # ─────────────────────────────────────────────────────────────────────
 
 
+@pytest.fixture(autouse=True, scope="module")
+def _scrub_ambient_data_dir_env():
+    """S3 (round-2 review of 2eff01759) — the sidecar fixtures never
+    see a hostile ambient data dir.
+
+    ``_assert_data_dir_parity`` (OP2) refuses to boot when a data-dir
+    env var names a ``reports`` root that disagrees with the explicit
+    ``data_dir`` these fixtures pass. An ambient ``ENSEMBLE_DATA_DIR``
+    or ``DATA_DIR`` (an operator shell, a shared CI runner) therefore
+    turns the sidecar fixtures red — the tests must not depend on the
+    caller's environment.
+
+    MODULE scope, not function scope: ``started_run`` and
+    ``lifespan_sweep_probe`` are MODULE-scoped fixtures, and a
+    function-scoped autouse fixture cannot run before them (pytest
+    instantiates module-scoped fixtures once, outside any function
+    fixture's lifetime) — the hostile env would still reach
+    ``create_public_surface_app`` there. A module-scoped autouse
+    fixture is instantiated FIRST within its scope, so every
+    module-scoped fixture in this file sees the scrubbed env.
+    ``tests/conftest.py`` tracks both names too, so a leak cannot
+    survive the test either.
+    """
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.delenv("ENSEMBLE_DATA_DIR", raising=False)
+    monkeypatch.delenv("DATA_DIR", raising=False)
+    try:
+        yield
+    finally:
+        monkeypatch.undo()
+
+
 @pytest.fixture(scope="module")
 def scratch_root():
     """A scratch root OUTSIDE the repo and OUTSIDE ``$HOME``.
@@ -350,6 +416,7 @@ def started_run(scratch_root):
     root_logger.setLevel(logging.INFO)
     try:
         cfg = _stub_config(db_path=str(scratch_root / "lifespan" / "instances.db"))
+        _provision_scratch_schema(scratch_root / "lifespan" / "instances.db")
         app = create_public_surface_app(
             cfg, data_dir=scratch_root / "lifespan"
         )
@@ -438,6 +505,7 @@ def lifespan_sweep_probe(scratch_root):
     )
     try:
         cfg = _stub_config(db_path=str(scratch_root / "sweep" / "instances.db"))
+        _provision_scratch_schema(scratch_root / "sweep" / "instances.db")
         app = create_public_surface_app(cfg, data_dir=scratch_root / "sweep")
         with TestClient(app):
             pass  # entering the client runs the role-scoped lifespan
@@ -689,6 +757,55 @@ def test_boot_log_reports_the_resolved_role_and_its_tier(
         assert "source=role-overlay" in line, (
             f"the {label} boot line lost the base URL's tier token: {line!r}"
         )
+
+
+def test_effective_base_tier_normalises_before_comparing(monkeypatch):
+    """F-8: THE TIER LABELLER COMPARES THE NORMALIZED VALUES.
+
+    The config field carries the D1b-injected NORMALIZED base (trailing
+    slash stripped, scheme lowercased), so comparing it against the RAW
+    env string mislabelled the tier as ``yaml`` for a trailing ``/`` or
+    an uppercase scheme — even though the ENV tier drove the value.
+    The oracle is the SAME one the config tier uses
+    (``_validate_external_base_url_shape`` ⇒ the service's own
+    normalization), so the two tiers can never disagree about spelling.
+
+    A genuinely DIFFERENT value still labels as ``yaml`` (the label is
+    not weakened — only the comparison is normalised).
+    """
+    from daemon.standalone_public_lifespan import _effective_base_tier
+
+    class _Cfg:
+        class live_views:
+            external_base_url = "https://view.ensem.dev"
+
+    # The trailing slash the NORMALIZED field never carries.
+    monkeypatch.setenv(
+        "ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL",
+        "https://view.ensem.dev/",
+    )
+    assert _effective_base_tier(_Cfg, None, None) == "env"
+
+    # The uppercase scheme the NORMALIZED field never carries.
+    monkeypatch.setenv(
+        "ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL",
+        "HTTPS://view.ensem.dev",
+    )
+    assert _effective_base_tier(_Cfg, None, None) == "env"
+
+    # A DIFFERENT value is still the yaml tier (the label is not
+    # weakened by the normalisation).
+    monkeypatch.setenv(
+        "ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL",
+        "https://www.ensem.dev",
+    )
+    assert _effective_base_tier(_Cfg, None, None) == "yaml"
+
+    # No env at all ⇒ the yaml tier (the env tier is silent).
+    monkeypatch.delenv(
+        "ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL", raising=False
+    )
+    assert _effective_base_tier(_Cfg, None, None) == "yaml"
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -1310,6 +1427,15 @@ def test_no_cors_headers_on_any_public_response(client):
     ``access-control-allow-methods``, no ``access-control-allow-headers``
     and no ``vary: origin``.
 
+    ONE ruled exception (qna-angular-spa Phase 3, CORS ruling (a)):
+    the two MERMAID ASSET routes carry the literal
+    ``Access-Control-Allow-Origin: *`` — the sandboxed SPA detail frame
+    is an OPAQUE origin, so its asset fetch sends ``Origin: null`` and
+    the browser applies the CORS check. The exemption is EXACT-MATCH on
+    those two paths; every other public response keeps the structural
+    deny posture (and even the exempt responses carry NO
+    ``allow-credentials`` and NO ``vary: origin``).
+
     The standalone mounts NO ``CORSMiddleware`` ⇒ the deny posture is
     structural (there is nothing to grant), not incidental.
     """
@@ -1325,6 +1451,12 @@ def test_no_cors_headers_on_any_public_response(client):
         "structural"
     )
 
+    #: The ONE ruled CORS exemption (mermaid asset, both aliases).
+    mermaid_exempt = {
+        "/views/public/assets/mermaid/mermaid.min.js",
+        "/views/assets/mermaid/mermaid.min.js",
+    }
+
     forbidden = (
         "access-control-allow-origin",
         "access-control-allow-credentials",
@@ -1334,10 +1466,21 @@ def test_no_cors_headers_on_any_public_response(client):
     for method, path, kwargs in _public_probe_requests():
         response = client.request(method, path, follow_redirects=False, **kwargs)
         headers = {key.lower() for key in response.headers}
-        for name in forbidden:
-            assert name not in headers, (
-                f"{method} {path} carries the CORS header {name!r}"
-            )
+        if path in mermaid_exempt:
+            # Ruling (a): the literal wildcard IS the sanctioned value —
+            # nothing else may ride along.
+            assert (
+                response.headers.get("access-control-allow-origin") == "*"
+            ), f"{method} {path} lost its ruled ACAO"
+            for name in forbidden[1:]:
+                assert name not in headers, (
+                    f"{method} {path} carries the CORS header {name!r}"
+                )
+        else:
+            for name in forbidden:
+                assert name not in headers, (
+                    f"{method} {path} carries the CORS header {name!r}"
+                )
         vary = response.headers.get("vary", "")
         assert "origin" not in vary.lower(), (
             f"{method} {path} carries 'vary: {vary}'"
@@ -2263,6 +2406,9 @@ async def test_queue_service_is_enqueue_only_and_cannot_claim(scratch_root):
 
     db_path = scratch_root / "queue" / "queue.db"
     db_path.parent.mkdir(parents=True, exist_ok=True)
+    # O3: the builder no longer create_all's — the scratch DB carries
+    # its own schema, provisioned here.
+    _provision_scratch_schema(db_path)
     engine = create_engine(str(db_path))
 
     config = _stub_config(db_path=str(db_path))
@@ -2318,3 +2464,795 @@ def create_engine(db_path: str):
     from sqlalchemy import create_engine as _create_engine
 
     return _create_engine(f"sqlite:///{db_path}")
+
+
+# ─────────────────────────────────────────────────────────────────────
+# qna-angular-spa Phase 1 — R-SIDECAR-REPORTS + the qa-app asset root
+# (plan §2.1 / §3.3 conditions 2 and 3; decisions.md E9)
+#
+# The sidecar lifespan must serve what the MAIN lifespan serves for
+# published pages (the ``reports`` root) and must register the
+# read-only ``qa-app`` asset root — BOTH before the ``LiveViewsService``
+# is built, because the service snapshots the config tree.
+# ─────────────────────────────────────────────────────────────────────
+
+
+def _inject_helper():
+    from daemon.services.live_views import inject_reports_live_view_root
+
+    return inject_reports_live_view_root
+
+
+class TestSidecarReportsRootInjection:
+    """``inject_reports_live_view_root`` — the MAIN's semantics, sidecar side."""
+
+    def test_injects_an_absolute_resolved_path(self, scratch_root):
+        cfg = _stub_config()
+        injected = _inject_helper()(cfg, scratch_root / "data")
+
+        assert injected is True
+        entry = cfg.live_views.roots["reports"]
+        expected = str((scratch_root / "data" / "reports").resolve())
+        assert entry.path == expected
+        assert Path(entry.path).is_absolute(), (
+            "the .resolve() is LOAD-BEARING — a relative default './data' "
+            "would otherwise yield a non-absolute root and every page 404s"
+        )
+        assert entry.allowed_extensions == ["html"]
+        assert entry.type == "filesystem"
+        assert entry.read_only is False
+
+    def test_relative_data_dir_is_resolved(self, monkeypatch, scratch_root):
+        """A RELATIVE data_dir still yields an absolute root path."""
+        monkeypatch.chdir(scratch_root)
+        cfg = _stub_config()
+
+        assert _inject_helper()(cfg, Path("./data")) is True
+        assert Path(cfg.live_views.roots["reports"].path).is_absolute()
+
+    def test_is_idempotent(self, scratch_root):
+        cfg = _stub_config()
+        assert _inject_helper()(cfg, scratch_root / "data") is True
+        first = cfg.live_views.roots["reports"]
+
+        assert _inject_helper()(cfg, scratch_root / "other") is False
+        assert cfg.live_views.roots["reports"] is first, (
+            "a second injection REPLACED the root — it must be idempotent"
+        )
+
+    def test_never_overrides_an_operator_declared_entry(self, scratch_root):
+        from daemon.config import LiveViewsRootConfig
+
+        cfg = _stub_config()
+        operator_entry = LiveViewsRootConfig(
+            type="filesystem",
+            path=str((scratch_root / "operator-reports").resolve()),
+            allowed_extensions=["html", "md"],
+        )
+        cfg.live_views.roots["reports"] = operator_entry
+
+        assert _inject_helper()(cfg, scratch_root / "data") is False
+        assert cfg.live_views.roots["reports"] is operator_entry
+
+    def test_fails_soft_on_none_data_dir(self):
+        cfg = _stub_config()
+        assert _inject_helper()(cfg, None) is False
+        assert "reports" not in cfg.live_views.roots
+
+    def test_fails_soft_without_a_roots_mapping(self):
+        cfg = _stub_config()
+        cfg.live_views.roots = None
+        assert _inject_helper()(cfg, "/tmp/whatever") is False
+
+
+class TestSidecarQaAppAssetRoot:
+    """``inject_qa_app_asset_root`` — the sidecar-ONLY read-only root."""
+
+    def test_registers_the_read_only_qa_app_root(self):
+        from daemon.config import LiveViewsRootConfig
+        from daemon.services.live_views import (
+            QA_APP_ASSET_EXTENSIONS,
+            inject_qa_app_asset_root,
+            qa_app_asset_root_dir,
+        )
+
+        cfg = _stub_config()
+        assert inject_qa_app_asset_root(cfg) is True
+
+        entry = cfg.live_views.roots["qa-app"]
+        assert isinstance(entry, LiveViewsRootConfig)
+        assert entry.read_only is True
+        assert entry.type == "filesystem"
+        assert entry.path == str(qa_app_asset_root_dir())
+        assert entry.path.endswith("frontend/dist/frontend/browser/qa-app")
+        assert "html" not in entry.allowed_extensions
+        assert "htm" not in entry.allowed_extensions
+        assert set(entry.allowed_extensions) == set(QA_APP_ASSET_EXTENSIONS)
+
+    def test_qa_app_is_not_a_reserved_root_name(self):
+        from daemon.services.live_views import is_reserved_root_name
+
+        assert is_reserved_root_name("qa-app") is False
+
+    def test_is_idempotent_and_never_overrides_operator_entry(self):
+        from daemon.config import LiveViewsRootConfig
+        from daemon.services.live_views import inject_qa_app_asset_root
+
+        cfg = _stub_config()
+        operator_entry = LiveViewsRootConfig(
+            type="filesystem", path="/operator/qa-app", allowed_extensions=["js"]
+        )
+        cfg.live_views.roots["qa-app"] = operator_entry
+
+        assert inject_qa_app_asset_root(cfg) is False
+        assert cfg.live_views.roots["qa-app"] is operator_entry
+
+
+class TestLifespanInjectsTheRoots:
+    """THE RUNTIME HALF — the lifespan itself injects both roots."""
+
+    def test_lifespan_registers_reports_and_qa_app(self, scratch_root):
+        from daemon.services.live_views import qa_app_asset_root_dir
+
+        monkeypatch = pytest.MonkeyPatch()
+        monkeypatch.setenv("SYSTEM_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
+        monkeypatch.setenv("ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES", "0")
+        monkeypatch.setenv("ENSEMBLE_RAM_GUARD", "0")
+        from daemon import standalone_public_lifespan as lifespan_module
+
+        monkeypatch.setattr(lifespan_module, "_resolve_install_dir", lambda: None)
+        try:
+            data_dir = scratch_root / "inject" / "data"
+            (data_dir).mkdir(parents=True, exist_ok=True)
+            cfg = _stub_config(db_path=str(scratch_root / "inject" / "instances.db"))
+            app = create_public_surface_app(cfg, data_dir=data_dir)
+            with TestClient(app):
+                pass  # entering the client runs the role-scoped lifespan
+        finally:
+            monkeypatch.undo()
+
+        roots = cfg.live_views.roots
+        assert "reports" in roots, (
+            "R-SIDECAR-REPORTS: the sidecar lifespan did not inject the "
+            "reports root — every published page would 404 on the public origin"
+        )
+        assert roots["reports"].path == str((data_dir / "reports").resolve())
+        assert roots["reports"].allowed_extensions == ["html"]
+
+        assert "qa-app" in roots, (
+            "R-ASSET-GATE part (1): the sidecar lifespan did not register the "
+            "qa-app asset root"
+        )
+        assert roots["qa-app"].read_only is True
+        assert roots["qa-app"].path == str(qa_app_asset_root_dir())
+
+    def test_granted_page_on_the_reports_root_serves_200(self, scratch_root):
+        """A published page + a passcode grant serve 200 over the sidecar app.
+
+        This is the R-SIDECAR-REPORTS proof in-process: before the fix the
+        injected root did not exist on the sidecar, so
+        ``resolve_for_instance`` raised ``RootNotFoundError`` and the granted
+        GET collapsed to the uniform 404. The grant cookie is issued
+        DIRECTLY (the ``Secure`` attribute would be filtered by an httpx
+        cookie jar over the plain-HTTP test transport) — the resolution +
+        serving path under test is unchanged.
+        """
+        from daemon.services.view_passcode_service import issue_grant_cookie
+
+        monkeypatch = pytest.MonkeyPatch()
+        monkeypatch.setenv("SYSTEM_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
+        monkeypatch.setenv("ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES", "0")
+        monkeypatch.setenv("ENSEMBLE_RAM_GUARD", "0")
+        from daemon import standalone_public_lifespan as lifespan_module
+
+        monkeypatch.setattr(lifespan_module, "_resolve_install_dir", lambda: None)
+        try:
+            data_dir = scratch_root / "granted" / "data"
+            reports_dir = data_dir / "reports"
+            reports_dir.mkdir(parents=True, exist_ok=True)
+            rel = "qa-probe.html"
+            (reports_dir / rel).write_text("<html><body>published page</body></html>")
+
+            cfg = _stub_config(db_path=str(scratch_root / "granted" / "instances.db"))
+            # O3: the sidecar no longer create_all's — the scratch DB
+            # carries its own schema, provisioned here.
+            _provision_scratch_schema(scratch_root / "granted" / "instances.db")
+            app = create_public_surface_app(cfg, data_dir=data_dir)
+            with TestClient(app) as client:
+                passcode_service = app.state.view_passcode_service
+                cipher = app.state.view_passcode_cipher
+                minted = passcode_service.mint("reports", rel, actor="probe")
+                row = passcode_service.get_row("reports", rel)
+                assert row is not None
+
+                token = issue_grant_cookie(
+                    cipher=cipher,
+                    root_name="reports",
+                    rel_path=rel,
+                    generation=row.generation,
+                    ttl_seconds=86400,
+                )
+                # ``issue_grant_cookie`` returns the Fernet ciphertext
+                # BYTES (URL-safe base64) — the cookie value is its
+                # ASCII decode, exactly what the router's
+                # ``Set-Cookie`` emits.
+                cookie_value = (
+                    token.decode("ascii") if isinstance(token, bytes) else token
+                )
+
+                response = client.get(
+                    f"/views/public/reports/{rel}",
+                    headers={"Cookie": f"view_grant={cookie_value}"},
+                )
+                assert response.status_code == 200, (
+                    "R-SIDECAR-REPORTS: a granted page on the sidecar's "
+                    f"reports root did not serve (status={response.status_code})"
+                )
+                assert "published page" in response.text
+                assert minted.passcode
+        finally:
+            monkeypatch.undo()
+
+
+class TestQaAppRegistrationIsSidecarOnly:
+    """(vii) STRUCTURAL half — the root is registered by the sidecar ONLY.
+
+    The behavioural half (a public-lane app without the root 404s) lives
+    in ``tests/unit/routers/test_live_views_public_lane.py``. This pin
+    closes the other direction: NO non-test daemon module other than the
+    sidecar lifespan calls ``inject_qa_app_asset_root`` — so the main app
+    can never grow the asset root by accident (E9 part (1) is
+    sidecar-scoped by construction).
+    """
+
+    def test_only_the_sidecar_lifespan_calls_the_injector(self):
+        definition_module = DAEMON_PKG / "services" / "live_views.py"
+        callers: set[str] = set()
+
+        for path in DAEMON_PKG.rglob("*.py"):
+            if path == definition_module:
+                continue
+            text = path.read_text(encoding="utf-8", errors="replace")
+            if "inject_qa_app_asset_root(" in text:
+                callers.add(str(path.relative_to(REPO_ROOT)))
+
+        assert callers == {"daemon/standalone_public_lifespan.py"}, (
+            "the qa-app asset root must be registered by the public-surface "
+            f"sidecar ONLY; callers found: {sorted(callers)}"
+        )
+
+    def test_the_main_app_module_does_not_mention_the_asset_root(self):
+        api_text = (DAEMON_PKG / "api.py").read_text(encoding="utf-8")
+        assert "qa-app" not in api_text, (
+            "daemon/api.py must stay untouched by the E9 asset lane"
+        )
+        assert "QA_APP_ASSET_ROOT_NAME" not in api_text
+
+
+# ─────────────────────────────────────────────────────────────────────
+# D1 (final test gate) → ROUND-5 INTERIM (A) — /notify on the REAL
+# sidecar boot
+#
+# THE D1 DEFECT (history): the sidecar's ``app.state.manager`` shim
+# carried ONLY ``board_service``. The interactive router's notify path
+# calls ``manager.enqueue_message_job(...)``
+# (``live_view_interactive.py``) → ``AttributeError`` → the router's
+# ``enqueue_failed`` arm → **503** on
+# ``POST /views/public/interactive/<vid>/notify``. D1 made the shim
+# DELEGATE to the enqueue-only queue service.
+#
+# THE ROUND-5 DEFECTS (why D1's delegation was UNWIRED): the delegated
+# enqueue wrote a TASK-LESS message JobItem that never terminalizes
+# (B1: five notifies exhaust ``system_parallel_queue``'s
+# ``concurrency_limit=5`` slots, refusing every further message job on
+# the project's parallel queue until restart) while ``/notify``
+# answered 200 ``notified:true`` over a signal that provably never
+# delivers (B2), with dedup making the false success STICKY.
+#
+# THE MASK: ``tests/browser/serve_qa_fixture.py``'s old stand-in
+# manager SUPPLIED ``enqueue_message_job`` — a manager the real sidecar
+# never had, so every fixture-driven notify leg passed over a defect
+# the real boot reproduces. The fixture now wires the REAL shim over
+# doubles (kept — it exercises the shim's KEPT delegation logic).
+#
+# These tests boot via ``create_public_surface_app`` + the REAL
+# role-scoped lifespan — NEVER through the fixture — and pin the
+# round-5 interim contract: the honest 503 refusal with ZERO job rows
+# and ZERO queue slots (the B1 regression guard).
+# ─────────────────────────────────────────────────────────────────────
+
+import asyncio
+import contextlib
+import importlib.util
+import uuid as _uuid
+
+
+@contextlib.contextmanager
+def _boot_real_public_surface(scratch_root, tag: str):
+    """Boot the REAL public-surface app (factory + role lifespan), fenced.
+
+    Mirrors ``started_run`` / ``lifespan_sweep_probe``: scratch SQLite
+    inside the scratch root (outside repo and HOME), throwaway Fernet
+    key, install-dir resolution pinned off, and the boot-sweep / RAM
+    guard pinned EXPLICITLY at 0 (never ``env -u``). Yields
+    ``(client, app)``.
+    """
+    from daemon import standalone_public_lifespan as lifespan_module
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setenv(
+        "SYSTEM_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii")
+    )
+    monkeypatch.setattr(lifespan_module, "_resolve_install_dir", lambda: None)
+    monkeypatch.setenv("ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES", "0")
+    monkeypatch.setenv("ENSEMBLE_RAM_GUARD", "0")
+    try:
+        root = scratch_root / tag
+        root.mkdir(parents=True, exist_ok=True)
+        cfg = _stub_config(db_path=str(root / "instances.db"))
+        # O3: the sidecar no longer create_all's the shared DB — the
+        # scratch DB carries its own schema, provisioned here.
+        _provision_scratch_schema(root / "instances.db")
+        app = create_public_surface_app(cfg, data_dir=root)
+        with TestClient(app) as client:
+            yield client, app
+    finally:
+        monkeypatch.undo()
+
+
+def _seed_creator_instance_and_parallel_queue(scratch_root, tag: str) -> str:
+    """Seed the creator Instance row + the project's system parallel queue.
+
+    Returns the creator instance id. The MAIN provisions system queues at
+    ITS startup; the sidecar only CONSUMES them. A scratch sidecar DB
+    therefore gets its own copy, replayed with the REAL repositories —
+    the same row ``JobQueueMgmtService.auto_provision_system_queues``
+    writes for ``system_parallel_queue`` (the queue a MESSAGE job
+    resolves by ``job_type``).
+    """
+    from daemon.constants import SYSTEM_DEFAULT_PROJECT_ID
+    from daemon.repositories.instance.models import Instance
+    from daemon.repositories.job_queue.queue_repository import JobQueueRepository
+    from sqlmodel import Session
+
+    creator_instance_id = str(_uuid.uuid4())
+    engine = create_engine(str(scratch_root / tag / "instances.db"))
+    try:
+        with Session(engine) as session:
+            session.add(
+                Instance(
+                    instance_id=creator_instance_id,
+                    agent_id="developer",
+                    agent_dir=str((REPO_ROOT / "agents" / "developer").resolve()),
+                )
+            )
+            session.commit()
+        JobQueueRepository(engine=engine).create(
+            project_id=SYSTEM_DEFAULT_PROJECT_ID,
+            queue_name="system_parallel_queue",
+            queue_type="parallel",
+            concurrency_limit=5,
+            is_system=True,
+        )
+    finally:
+        engine.dispose()
+    return creator_instance_id
+
+
+def _count_job_rows_and_locks(scratch_root, tag: str) -> tuple[int, int]:
+    """Count ``(job_queue_items, job_locks)`` rows in the scratch DB.
+
+    THE B1 REGRESSION GUARD's measuring stick: an enqueue writes a
+    ``job_queue_items`` row; a CLAIM (the MAIN's lane) takes a
+    ``job_locks`` slot. The interim refusal must move NEITHER count —
+    zero rows created, zero slots consumed.
+    """
+    from sqlalchemy import create_engine, text
+
+    engine = create_engine(f"sqlite:///{scratch_root / tag / 'instances.db'}")
+    try:
+        with engine.connect() as conn:
+            jobs = conn.execute(
+                text("SELECT COUNT(*) FROM job_queue_items")
+            ).scalar_one()
+            locks = conn.execute(
+                text("SELECT COUNT(*) FROM job_locks")
+            ).scalar_one()
+        return int(jobs), int(locks)
+    finally:
+        engine.dispose()
+
+
+def _define_one_required_question(app, creator_instance_id):
+    """Create a real view + ONE required single-choice question (with detail)."""
+    service = app.state.live_view_interactive_service
+    view_id, write_token = service.create_view(
+        root_name="reports",
+        rel_path="qa-d1-notify.html",
+        title="D1 notify probe",
+        creator_agent_id="developer",
+        creator_instance_id=creator_instance_id,
+    )
+    question_ids = service.define_questions(
+        view_id,
+        [
+            {
+                "type": "single",
+                "text": "Which layout should we ship?",
+                "required": True,
+                "options": ["Option A", "Option B"],
+                "recommended": "Option A",
+                "detail": "A short detail document for the detail route.",
+            }
+        ],
+    )
+    return view_id, write_token, question_ids[0]
+
+
+class TestNotifyOnTheRealSidecarBoot:
+    """ROUND-5 INTERIM (A) — the REAL factory + the REAL lifespan + notify.
+
+    This test class is the REAL-FACTORY coverage the plan's gate demanded
+    (``tests/browser/serve_qa_fixture.py`` masked the D1 defect). History:
+    D1 made the shim DELEGATE to the enqueue-only queue service, which
+    enqueued a Task-less message JobItem — round-5 found that row never
+    terminalizes (B1: five notifies exhaust ``system_parallel_queue``'s
+    ``concurrency_limit=5`` slots, refusing every further message job
+    until restart) and that ``/notify`` answered ``200 notified:true``
+    over a signal that provably never delivers (B2). The interim UNWIRES
+    the lane: ``/notify`` answers the honest 503
+    ``public_surface_delivery_unavailable`` and writes NO job row.
+    """
+
+    def test_answer_commit_and_notify_refuses_honestly_with_zero_job_rows(
+        self, scratch_root
+    ):
+        """THE B1 REGRESSION GUARD on the REAL sidecar boot.
+
+        Weeks-long invariant pinned here, in order:
+        1. the five NON-notify endpoints keep their statuses;
+        2. ``/commit`` stays 200 (durable) with its auto-signal refusing
+           honestly (never a 503 rewrite of the commit);
+        3. ``/notify`` answers 503 ``public_surface_delivery_unavailable``
+           with ``creator_instance_status: "delivery_unavailable"`` —
+           NEVER ``creator_instance_not_found``, NEVER ``notified:true``;
+        4. NO ``job_queue_items`` row and NO ``job_locks`` row exist
+           after the signalling endpoints (the slot-exhaustion guard);
+        5. a SECOND notify with the same answer set still answers the
+           same honest 503 — the B2 false success cannot become sticky
+           (no ``last_notified_hash`` was ever stamped).
+        """
+        with _boot_real_public_surface(scratch_root, "d1notify") as (
+            client,
+            app,
+        ):
+            creator_instance_id = _seed_creator_instance_and_parallel_queue(
+                scratch_root, "d1notify"
+            )
+            view_id, write_token, question_id = _define_one_required_question(
+                app, creator_instance_id
+            )
+            headers = {"X-View-Write-Token": write_token}
+
+            # ── the five NON-NOTIFY endpoints: statuses unchanged ──
+            state = client.get(
+                f"/views/public/interactive/{view_id}/state", headers=headers
+            )
+            assert state.status_code == 200, state.text
+
+            answer = client.post(
+                f"/views/public/interactive/{view_id}/answer",
+                headers=headers,
+                json={"question_id": question_id, "value": "Option A"},
+            )
+            assert answer.status_code == 200, answer.text
+
+            # THE BASELINE for the B1 guard: zero job rows, zero slots.
+            jobs_before, locks_before = _count_job_rows_and_locks(
+                scratch_root, "d1notify"
+            )
+            assert (jobs_before, locks_before) == (0, 0)
+
+            # /commit is D2=K: 200 unchanged. It ALSO auto-signals the
+            # creator (best-effort) — the interim refuses that signal
+            # honestly, so the commit stays 200 and NO job row appears.
+            commit = client.post(
+                f"/views/public/interactive/{view_id}/commit",
+                headers=headers,
+                json={},
+            )
+            assert commit.status_code == 200, commit.text
+
+            # ── THE DEFECT'S ENDPOINT: /notify answers the honest 503 ──
+            # Change the answer so /notify has NEW work to signal.
+            changed = client.post(
+                f"/views/public/interactive/{view_id}/answer",
+                headers=headers,
+                json={"question_id": question_id, "value": "Option B"},
+            )
+            assert changed.status_code == 200, changed.text
+            notify = client.post(
+                f"/views/public/interactive/{view_id}/notify",
+                headers=headers,
+                json={"message": "please check the answers"},
+            )
+            assert notify.status_code == 503, (
+                "the interim must REFUSE honestly (503) — a 200 would "
+                f"re-open B2: status={notify.status_code} body={notify.text}"
+            )
+            body = notify.json()
+            assert body.get("error") == (
+                "public_surface_delivery_unavailable"
+            ), body
+            assert body.get("creator_instance_status") == (
+                "delivery_unavailable"
+            ), body
+            assert body.get("creator_instance_status") != "ok", body
+            # The false-success vocabulary is GONE from the refusal body.
+            assert "notified" not in body, body
+            assert body.get("job_id") is None, body
+            # The human reason states the honest delivery fact.
+            assert "unavailable" in str(body.get("reason", "")).lower(), body
+            # O2: the refusal must NOT masquerade as a missing creator.
+            assert body.get("error") != "creator_instance_not_found", body
+
+            # ── THE B1 REGRESSION GUARD — zero rows, zero slots ──
+            jobs_after, locks_after = _count_job_rows_and_locks(
+                scratch_root, "d1notify"
+            )
+            assert jobs_after == jobs_before == 0, (
+                "a Task-less message JobItem was created by the notify "
+                f"lane (job_queue_items {jobs_before} → {jobs_after}) — "
+                "B1's slot-exhaustion path is back"
+            )
+            assert locks_after == locks_before == 0, (
+                "a job_locks slot was consumed by the notify lane "
+                f"(job_locks {locks_before} → {locks_after})"
+            )
+
+            # ── B2 — the refusal is not sticky-false-SUCCESS: a second
+            # notify for the SAME answer set answers the SAME honest 503
+            # (no dedup 200 — no notified hash was ever stamped) ──
+            notify2 = client.post(
+                f"/views/public/interactive/{view_id}/notify",
+                headers=headers,
+                json={"message": "same answers again"},
+            )
+            assert notify2.status_code == 503, notify2.text
+            assert notify2.json().get("error") == (
+                "public_surface_delivery_unavailable"
+            ), notify2.text
+
+            # The notify-state sidecar carries NO notified stamp — there
+            # is nothing for a false success to stick to.
+            service = app.state.live_view_interactive_service
+            state_after = service.read_state(view_id)
+            assert state_after.get("last_notified_hash") is None, (
+                f"an undeliverable signal stamped last_notified: {state_after!r}"
+            )
+
+            # ── the remaining two endpoints: unchanged contracts ──
+            detail = client.get(
+                f"/views/public/interactive/{view_id}/detail/1"
+            )
+            assert detail.status_code == 200, detail.text
+
+            # The embed route serves MATERIALIZED embeds only; this view
+            # has none, so the uniform 404 is the unchanged contract.
+            embed = client.get(
+                f"/views/public/interactive/{view_id}/embed/1/0"
+            )
+            assert embed.status_code == 404, embed.text
+
+    def test_ghost_creator_still_answers_the_honest_delivery_refusal(
+        self, scratch_root
+    ):
+        """O2 — a delivery refusal NEVER masquerades as an instance fact.
+
+        The interim shim raises the TYPED refusal BEFORE any creator
+        lookup, so even a view whose creator instance row is GONE answers
+        ``public_surface_delivery_unavailable`` (the delivery-capability
+        fact) — NOT the misleading ``creator_instance_not_found``. That
+        is the taxonomy close the ruling asked for on this path.
+        """
+        with _boot_real_public_surface(scratch_root, "d1absent") as (
+            client,
+            app,
+        ):
+            # NOTE: NO instance row seeded for this creator id.
+            ghost_id = str(_uuid.uuid4())
+            view_id, write_token, question_id = _define_one_required_question(
+                app, ghost_id
+            )
+            headers = {"X-View-Write-Token": write_token}
+            assert (
+                client.post(
+                    f"/views/public/interactive/{view_id}/answer",
+                    headers=headers,
+                    json={"question_id": question_id, "value": "Option A"},
+                ).status_code
+                == 200
+            )
+            assert (
+                client.post(
+                    f"/views/public/interactive/{view_id}/commit",
+                    headers=headers,
+                    json={},
+                ).status_code
+                == 200
+            )
+            notify = client.post(
+                f"/views/public/interactive/{view_id}/notify",
+                headers=headers,
+                json={"message": "hello"},
+            )
+            assert notify.status_code == 503, notify.text
+            assert notify.json().get("error") == (
+                "public_surface_delivery_unavailable"
+            ), notify.text
+            assert notify.json().get("error") != (
+                "creator_instance_not_found"
+            ), notify.text
+
+
+class TestBoardServiceShimMessageLane:
+    """Unit leg — the shim's ``enqueue_message_job`` contract.
+
+    Fast and deterministic; the real boot above is the heavyweight leg.
+    Three behaviors: the TYPED refusal on the PRODUCTION wiring (no queue
+    service — round-5 interim A), the KEPT delegation path when a queue
+    service IS injected (the future delivery path: a wiring change, not a
+    rewrite), and the public-attribute contract.
+    """
+
+    @staticmethod
+    def _make_shim(recorded: dict, *, instance=None):
+        from daemon.standalone_public_lifespan import BoardServiceShim
+
+        class _QueueDouble:
+            async def enqueue(self, **kwargs):
+                recorded.update(kwargs)
+                return types.SimpleNamespace(
+                    job_id="job-abc", message_id=None
+                )
+
+        class _InstanceRepoDouble:
+            def get(self, instance_id):
+                if instance is None:
+                    return None
+                return types.SimpleNamespace(**instance)
+
+        return BoardServiceShim(
+            None,
+            job_queue_service=_QueueDouble(),
+            instance_repository=_InstanceRepoDouble(),
+        )
+
+    def test_delegates_to_the_enqueue_only_queue_service(self):
+        """THE KEPT FUTURE DELIVERY PATH (round-5 ruling item 5).
+
+        When a queue service IS injected the shim delegates correctly —
+        so a future delivery path (escalated options B/C, Emperor-owned)
+        is a WIRING change that re-injects the service, not a rewrite.
+        """
+        recorded: dict = {}
+        shim = self._make_shim(
+            recorded,
+            instance={
+                "agent_id": "developer",
+                "project_id": "proj-1",
+                "agent_tag": None,
+            },
+        )
+        result = asyncio.run(
+            shim.enqueue_message_job(
+                instance_id="inst-1",
+                message="hello",
+                source="live-view-interactive",
+                priority=5,
+                idempotency_key="qa-notify:v:h",
+            )
+        )
+        assert result.job_id == "job-abc"
+        assert recorded["job_type"] == "message"
+        assert recorded["instance_id"] == "inst-1"
+        assert recorded["agent_id"] == "developer"
+        assert recorded["project_id"] == "proj-1"
+        assert recorded["source"] == "live-view-interactive"
+        assert recorded["priority"] == 5
+        assert recorded["idempotency_key"] == "qa-notify:v:h"
+        # The messaging lane's metadata fold (images / flags) is preserved.
+        assert recorded["metadata"]["images"] == []
+        assert recorded["metadata"]["is_deferred"] is False
+        assert recorded["metadata"]["is_background"] is False
+
+    def test_unwired_shim_raises_the_typed_delivery_refusal(self):
+        """ROUND-5 INTERIM (A) — the PRODUCTION wiring.
+
+        ``job_queue_service=None`` (the lifespan's interim wiring) ⇒ the
+        TYPED ``PublicSurfaceDeliveryUnavailable``, raised BEFORE any
+        instance lookup — never ``AttributeError``, never a silent drop,
+        never a row written.
+        """
+        from daemon.standalone_public_lifespan import (
+            BoardServiceShim,
+            PublicSurfaceDeliveryUnavailable,
+        )
+
+        class _ExplodingInstanceRepo:
+            def get(self, instance_id):  # pragma: no cover - must not run
+                raise AssertionError(
+                    "the unwired shim must refuse BEFORE the instance lookup"
+                )
+
+        shim = BoardServiceShim(
+            None, instance_repository=_ExplodingInstanceRepo()
+        )
+        with pytest.raises(PublicSurfaceDeliveryUnavailable) as excinfo:
+            asyncio.run(
+                shim.enqueue_message_job(
+                    instance_id="inst-1", message="hello"
+                )
+            )
+        # The error is the CLEARLY-NAMED typed refusal, not a bare
+        # AttributeError/RuntimeError, and its text states the fact.
+        assert type(excinfo.value).__name__ == (
+            "PublicSurfaceDeliveryUnavailable"
+        )
+        assert "unavailable" in str(excinfo.value).lower()
+
+    def test_missing_instance_raises_value_error(self):
+        shim = self._make_shim({}, instance=None)
+        with pytest.raises(ValueError):
+            asyncio.run(
+                shim.enqueue_message_job(
+                    instance_id="ghost", message="hello"
+                )
+            )
+
+    def test_attribute_contract_constant_matches_the_shim(self):
+        """``BOARD_SERVICE_SHIM_ATTRIBUTE_SET`` IS the shim's public
+        instance-attribute set — the contract cannot drift silently."""
+        from daemon.standalone_public_lifespan import (
+            BOARD_SERVICE_SHIM_ATTRIBUTE_SET,
+            BoardServiceShim,
+        )
+
+        shim = BoardServiceShim(None)
+        public_attrs = {
+            name for name in vars(shim) if not name.startswith("_")
+        }
+        assert public_attrs == set(BOARD_SERVICE_SHIM_ATTRIBUTE_SET)
+        assert callable(getattr(shim, "enqueue_message_job", None))
+
+
+def test_serve_qa_fixture_manager_is_the_real_shim():
+    """THE MASKING ROOT — the browser fixture must wire the REAL shim.
+
+    The old ``_FixtureManager`` supplied ``enqueue_message_job`` while
+    the real sidecar shim lacked it; every fixture-driven notify leg
+    passed over the 503 the real boot reproduces. Wiring the real class
+    makes the fixture's manager the same attribute surface the sidecar
+    boots, and this pin keeps it that way.
+    """
+    from daemon.standalone_public_lifespan import (
+        BOARD_SERVICE_SHIM_ATTRIBUTE_SET,
+        BoardServiceShim,
+    )
+
+    fixture_path = REPO_ROOT / "tests" / "browser" / "serve_qa_fixture.py"
+    spec = importlib.util.spec_from_file_location(
+        "serve_qa_fixture_d1_probe", fixture_path
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    manager = module.build_fixture_manager()
+    assert type(manager) is BoardServiceShim, (
+        "the fixture manager is a stand-in, not the real sidecar shim — "
+        "this is exactly how D1 was masked"
+    )
+    assert {
+        name for name in vars(manager) if not name.startswith("_")
+    } == set(BOARD_SERVICE_SHIM_ATTRIBUTE_SET)
+    assert callable(getattr(manager, "enqueue_message_job", None))

@@ -23,6 +23,10 @@ WHAT IS REAL HERE
   file-backed SQLite engine.
 * ``daemon.services.live_view_qa_render.render_interactive_page`` —
   the page renderer (the exact bytes the ``view_qa_publish`` tool ships).
+* ``daemon.standalone_public_lifespan.BoardServiceShim`` — the REAL
+  sidecar manager shim, over doubled collaborators only (see
+  ``build_fixture_manager``; a stand-in manager once masked a real
+  ``/notify`` 503 — never again).
 
 ROUTER ORDER IS LOAD-BEARING
 -----------------------------
@@ -493,6 +497,73 @@ def _stage_page(target: Path, payload: bytes) -> Path:
     return tmp
 
 
+#: The creator instance id the fixture's view is published under.
+FIXTURE_CREATOR_INSTANCE_ID = "qa-fixture"
+
+
+def build_fixture_manager():
+    """The fixture's ``app.state.manager``: the REAL shim over two doubles.
+
+    D1 LESSON (final test gate): the previous ``_FixtureManager`` stood
+    in for the whole manager and SUPPLIED ``enqueue_message_job`` while
+    the real sidecar shim lacked it — so the browser harness's notify
+    legs passed against a manager the sidecar never had, and the real
+    boot 503'd. The fixture now wires the REAL
+    ``daemon.standalone_public_lifespan.BoardServiceShim`` (the exact
+    class the public lifespan installs) and doubles only its
+    COLLABORATORS:
+
+    * ``_FixtureInstanceRepository`` — resolves the seeded creator
+      instance to ``agent_id="qa-fixture"`` (the registry does not know
+      it; the double exists so the shim's REAL lookup path runs);
+    * ``_FixtureQueueService`` — mirrors ``JobQueueService.enqueue``'s
+      keyword signature, records every call, and returns a
+      JobItem-shaped object.
+
+    The shim's dispatch code (signature acceptance, the metadata fold,
+    the missing-instance ``ValueError``, the result shape) is therefore
+    exercised by the fixture, not mocked past it. A parity unit test
+    pins that this returns a REAL ``BoardServiceShim`` whose public
+    attribute set equals ``BOARD_SERVICE_SHIM_ATTRIBUTE_SET``.
+    """
+    from types import SimpleNamespace
+
+    from daemon.standalone_public_lifespan import BoardServiceShim
+
+    class _FixtureQueueService:
+        """A faithful double of the enqueue-only ``JobQueueService``."""
+
+        def __init__(self) -> None:
+            self.message_calls: list[dict] = []
+
+        async def enqueue(self, **kwargs):
+            self.message_calls.append(dict(kwargs))
+            return SimpleNamespace(
+                job_id=f"job-{len(self.message_calls)}",
+                message_id=None,
+                admission_state="queued",
+            )
+
+    class _FixtureInstanceRepository:
+        """Resolves the fixture's creator instance id (and nothing else)."""
+
+        def get(self, instance_id):
+            if instance_id != FIXTURE_CREATOR_INSTANCE_ID:
+                return None
+            return SimpleNamespace(
+                instance_id=instance_id,
+                agent_id=FIXTURE_CREATOR_INSTANCE_ID,
+                project_id=None,
+                agent_tag=None,
+            )
+
+    return BoardServiceShim(
+        board_service=None,
+        job_queue_service=_FixtureQueueService(),
+        instance_repository=_FixtureInstanceRepository(),
+    )
+
+
 def build_fixture(
     *,
     host: str,
@@ -601,33 +672,15 @@ def build_fixture(
     app.state.omit_connect_self = bool(omit_connect_self)
 
     # The MESSAGE LANE (contract C): /notify enqueues via
-    # ``app.state.manager.enqueue_message_job``. A minimal double —
-    # the fixture never spawns a fresh instance and never writes a
-    # task job; it just returns a message-shaped result so the
-    # notify feedback legs can assert the 200 envelope. The REAL
-    # router + service still run; only the daemon's manager (absent
-    # in this standalone fixture) is stood in.
-    class _FixtureManager:
-        def __init__(self) -> None:
-            self.message_calls: list[dict] = []
-
-        async def enqueue_message_job(
-            self, instance_id, message, source="live-view-interactive", priority=5, **kw
-        ):
-            from types import SimpleNamespace
-
-            self.message_calls.append(
-                {"instance_id": instance_id, "message": message, "priority": priority}
-            )
-            mid = f"msg-{len(self.message_calls)}"
-            return SimpleNamespace(
-                message_id=mid,
-                instance_id=instance_id,
-                status="queued",
-                job_id=f"job-{len(self.message_calls)}",
-            )
-
-    fixture_manager = _FixtureManager()
+    # ``app.state.manager.enqueue_message_job``. The fixture wires the
+    # REAL ``BoardServiceShim`` — the exact class the sidecar boots —
+    # over two faithful doubles (a creator-instance read repository and
+    # an enqueue-only queue service mirroring ``JobQueueService.enqueue``).
+    # D1 LESSON: the old stand-in supplied ``enqueue_message_job`` while
+    # the REAL shim lacked it, so every fixture-driven notify leg passed
+    # over the 503 the real boot reproduced. Only the shim's
+    # COLLABORATORS may be doubled here — never the shim itself.
+    fixture_manager = build_fixture_manager()
     app.state.manager = fixture_manager
 
     # OPT-IN CSP override: only active when --omit-connect-self (or the

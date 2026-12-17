@@ -661,6 +661,11 @@ _TRACKED_ENV_EXACT = frozenset({
     "OPENAI_REASONING_ECHO_DISABLED_MODELS",
     "OPENAI_MODEL_KEYWORDS",
     "ENSEMBLE_DATA_DIR",
+    # S3 (round-2 review of 2eff01759): the bare DATA_DIR fallback the
+    # sidecar's data-dir derivation reads (``_derive_data_dir``) — an
+    # ambient value makes the OP2 parity assert refuse the test app;
+    # tracked here so a test-written value cannot survive the test.
+    "DATA_DIR",
     "TEMP",
     "TMP",
     "QUEUE_DISCARD_ON_STARTUP",
