@@ -78,6 +78,7 @@ from langchain_core.messages import (
 from daemon.tool_pairing_history import (
     TOOL_PAIRING_REID_MARKER,
     _synthetic_tc_id,
+    has_pairing_violations,
 )
 
 
@@ -758,6 +759,9 @@ class TestAssemblyArms:
         reducer. Mutation: drop the re-add predicate
         (``_kept_reid_tms = []``) ⇒ the surgery-removed (i)-branch TM is
         never re-added ⇒ 1 declared / 0 answered on the surgery path.
+
+        G1: the merged channel must carry NO pairing violation — the
+        re-added answer sits next to the declaration it answers.
         """
         import daemon.graph as graph_module
         from daemon.graph import _DurableLoopOutcome
@@ -772,6 +776,13 @@ class TestAssemblyArms:
         # re-ids it in place, so the surviving copy DECLARES the
         # synthetic) but NOT the re-id'd real TM: only the arm-(a) TM
         # hop can carry it, filtered by tool_call_id.
+        #
+        # G1 — the surgery prefix ENDS with the declaring AI (the loop
+        # surgery dropped the trailing human turn): the re-added answer
+        # therefore lands next to the declaration it answers, so the
+        # merged channel is pairing-clean. The PRODUCTION placement is
+        # untouched — the (i)-branch TM still rides at the channel TAIL
+        # (the pre-existing D50 placement, ledgered in the matrix).
         outcome = _DurableLoopOutcome(
             messages=[m for m in full if not isinstance(m, SystemMessage)],
             full_messages=list(full),
@@ -779,7 +790,6 @@ class TestAssemblyArms:
                 RemoveMessage(id=_reducer()[1]),
                 HumanMessage(content="q", id="h-q"),
                 ai_keep,
-                HumanMessage(content="next", id="h-n"),
             ],
             budget_used_new=1,
         )
@@ -822,6 +832,145 @@ class TestAssemblyArms:
             "M49 (D50): the (i)-branch TM re-added after the prefix must "
             "land exactly once through add_messages"
         )
+        # G1 — the merged channel must carry NO pairing violation: the
+        # re-added answer sits next to the declaration it answers, so
+        # the channel is clean for the strict gateway.
+        assert not has_pairing_violations(merged), (
+            "G1: the merged channel must carry no pairing violation — the "
+            "re-added (i)-branch TM must answer the declaration it belongs to"
+        )
+
+    @pytest.mark.asyncio
+    async def test_arm_a_shape_a_invalid_field_declaration_readded_once(
+        self, monkeypatch
+    ):
+        """Y1 — the W2 Shape-A pin: the declaration lives ONLY in
+        ``invalid_tool_calls``.
+
+        Shape A is the shape langchain-openai produces for a
+        malformed-args call: ``tool_calls=[]`` and the call lives in
+        ``invalid_tool_calls``. The (i)-branch TM is ABSENT from the
+        surgery prefix, so only the arm-(a) re-add predicate can carry
+        it — and that predicate reads the surviving channel's declared
+        ids from BOTH fields. With the declaration in the invalid field
+        only, a predicate that reads ``tool_calls`` alone cannot see it
+        ⇒ the answer is never re-added ⇒ 1 declared / 0 answered.
+
+        The pin: the TM is re-added EXACTLY ONCE through ``add_messages``
+        and the merged channel carries NO pairing violation.
+
+        MUTATION (matrix row M55): restrict the both-fields tuple in
+        ``daemon/graph.py::_declared_tool_call_ids`` to
+        ``("tool_calls",)`` ⇒ the invalid-field declaration is invisible
+        ⇒ the TM is not re-added ⇒ RED.
+        """
+        import daemon.graph as graph_module
+        from daemon.graph import _DurableLoopOutcome
+
+        sys_msg = SystemMessage(content="You are helpful.")
+        human_q = HumanMessage(content="q", id="h-q")
+        # SHAPE A — the call is declared through the INVALID field only.
+        ai_keep = AIMessage(
+            content="",
+            id="m-keep",
+            tool_calls=[],
+            invalid_tool_calls=[_itc("")],
+        )
+        tm_keep = _tm("", content="partial", msg_id="tm-keep")
+        human_next = HumanMessage(content="next", id="h-n")
+        full = [sys_msg, human_q, ai_keep, tm_keep, human_next]
+        # The surgery keeps the PARENT AI (the SAME object — the heal
+        # re-ids it in place) but NOT the (i)-branch TM: only the
+        # arm-(a) re-add predicate can carry it.
+        outcome = _DurableLoopOutcome(
+            messages=[m for m in full if not isinstance(m, SystemMessage)],
+            full_messages=list(full),
+            surgery_prefix=[
+                RemoveMessage(id=_reducer()[1]),
+                HumanMessage(content="q", id="h-q"),
+                ai_keep,
+            ],
+            budget_used_new=1,
+        )
+
+        async def _fake_durable(**kwargs):
+            return outcome
+
+        monkeypatch.setattr(
+            graph_module, "_maybe_durable_loop_repair", _fake_durable
+        )
+        fake = _ScriptedLLM()
+        node = _build_node(fake)
+        result = await node(
+            {"messages": [m for m in full if not isinstance(m, SystemMessage)]}
+        )
+        outgoing = result["messages"]
+        synthetic = _synthetic_tc_id("m-keep", 0)
+        carried_tm = next(
+            (
+                m
+                for m in outgoing
+                if isinstance(m, ToolMessage)
+                and getattr(m, "id", None) == "tm-keep"
+            ),
+            None,
+        )
+        assert carried_tm is not None and carried_tm.tool_call_id == synthetic, (
+            "Y1 (Shape A): the (i)-branch TM must be carried — the "
+            "declaration lives in invalid_tool_calls, so the re-add "
+            "predicate must read BOTH fields"
+        )
+        add_messages, _ = _reducer()
+        merged = add_messages(
+            [m for m in full if not isinstance(m, SystemMessage)],
+            result["messages"],
+        )
+        assert sum(1 for m in merged if m.id == "tm-keep") == 1, (
+            "Y1 (Shape A): the (i)-branch TM re-added after the prefix must "
+            "land exactly once through add_messages"
+        )
+        assert not has_pairing_violations(merged), (
+            "Y1 (Shape A): the merged channel must carry no pairing "
+            "violation — the invalid-field declaration is answered"
+        )
+
+    @pytest.mark.asyncio
+    async def test_response_id_collapse_logs_error(self, caplog):
+        """G2 — a collapsed id that belongs to the RESPONSE is ERROR-logged.
+
+        The response is the LAST message of the channel: when the
+        post-assembly invariant drops it (its id was already carried by
+        an earlier message after the sentinel) the model's ANSWER is
+        lost from the channel — far louder than a duplicated prefix
+        entry. The collapse itself is UNCHANGED (the first occurrence is
+        kept — no exemption for the final element); only the LOG LEVEL
+        changes.
+        """
+        import logging
+
+        from daemon.graph import _collapse_duplicate_ids_after_sentinel
+
+        sentinel_id = _reducer()[1]
+        outgoing = [
+            RemoveMessage(id=sentinel_id),
+            ToolMessage(content="dup", tool_call_id="call_x", id="dup-id"),
+            AIMessage(content="the answer", id="dup-id"),
+        ]
+        with caplog.at_level(logging.ERROR):
+            collapsed = _collapse_duplicate_ids_after_sentinel(
+                outgoing, instance_short="g2-pin"
+            )
+        # The collapse keeps the FIRST occurrence — the response itself
+        # is dropped (no exemption for the final element).
+        assert len(collapsed) == 2
+        assert isinstance(collapsed[-1], ToolMessage)
+        assert getattr(collapsed[-1], "id", None) == "dup-id"
+        # ... and the loss of the response is ERROR-logged.
+        errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
+        assert errors, (
+            "G2: collapsing the RESPONSE message id must log at ERROR level"
+        )
+        assert "RESPONSE" in errors[0].getMessage()
 
     @pytest.mark.asyncio
     async def test_arm_b_pairing_stub_duplicate_collapsed(self, monkeypatch):
