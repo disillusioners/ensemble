@@ -78,17 +78,54 @@ async def test_new_signature_triggers_w2_heal_once():
 
 @pytest.mark.asyncio
 async def test_signature_switch_off_restores_terminal_reraise(monkeypatch):
-    # monkeypatch the cached getter to False
+    """M27 (SW2 kill-switch, §5.3 mechanism 2 + non-vacuity) — TWO legs,
+    each with the EXACT expected exception (the old loose
+    ``pytest.raises(Exception)`` passed regardless of whether the gated
+    family/raise fired, so the gate-break mutation was unobservable):
+
+    OFF leg (the cached getter monkeypatched to False, gate intact): the
+    pairing check must NOT fire — the bare ``openai.APIError`` channel
+    takes today's terminal re-raise, so the node surfaces the RAW
+    ``openai.APIError``. Under the code-level gate-break mutation the
+    family/raise fires with the switch off and THIS leg is RED
+    (ToolPairingInvalidError is raised instead).
+
+    ON-state leg (the switch genuinely on): the family signature fires,
+    the W2 heal-once retry runs, and the node surfaces
+    ``ToolPairingInvalidError`` after the second rejection.
+    """
     import daemon.config as cfg
 
-    monkeypatch.setattr(cfg, "get_tool_pairing_signature_family_enabled", lambda: False)
-    # also patch the name imported inside the block? It imports from .config at call time,
-    # so patching daemon.config is enough.
+    # ---- OFF leg: SW2 monkeypatched False, gate intact ----
+    monkeypatch.setattr(
+        cfg, "get_tool_pairing_signature_family_enabled", lambda: False
+    )
     state = _poisoned_history()
     fake = _BareFakeLLM(_BareFakeLLM.ALWAYS_REJECT)
     node = _build_agent_node(fake, "bare-off")
-    with pytest.raises(Exception):
+    with pytest.raises(openai.APIError) as exc_info:
         await node({"messages": state})
+    assert not isinstance(exc_info.value, ToolPairingInvalidError), (
+        "M27 OFF leg: the SW2-gated family/raise fired with the switch off"
+    )
+    assert fake.invocations == 1, (
+        "M27 OFF leg: a pairing-shaped retry fired with the switch off "
+        f"({fake.invocations} invocations)"
+    )
+
+    # ---- ON-state leg: SW2 genuinely on ----
+    monkeypatch.setattr(
+        cfg, "get_tool_pairing_signature_family_enabled", lambda: True
+    )
+    state_on = _poisoned_history()
+    fake_on = _BareFakeLLM(_BareFakeLLM.ALWAYS_REJECT)
+    node_on = _build_agent_node(fake_on, "bare-on")
+    with pytest.raises(ToolPairingInvalidError):
+        await node_on({"messages": state_on})
+    assert fake_on.invocations == 2, (
+        f"M27 ON leg: expected the W2 heal-once retry "
+        f"(2 invocations), got {fake_on.invocations}"
+    )
 
 
 @pytest.mark.asyncio
