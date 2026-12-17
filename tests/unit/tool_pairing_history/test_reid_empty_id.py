@@ -886,41 +886,52 @@ class TestMoveNotMint:
         provenance, dispatch 2 cannot find the existing answer and mints a
         second one.
 
-        Mutation M43 (drop the marker write) ⇒ RED: two answers for one id.
+        M43 fix iteration: the fixture NO LONGER pre-seeds
+        ``additional_kwargs["tool_pairing_reid"]`` — the marker must come
+        from the PRODUCTION write at dispatch 1, so dropping the write is
+        observable at dispatch 2 (a second stub is minted).
         """
-        synthetic = _synthetic_tc_id("m-marker", 0)
+        # Dispatch 1: production mints S, writes the D3 marker, and the
+        # Phase-1 missing-computation mints the stub. The fixture supplies
+        # NO marker value.
+        dispatch_1 = [
+            HumanMessage(content="hi", id="h-marker"),
+            AIMessage(content="", id="m-marker", tool_calls=[_tc("")]),
+        ]
+        first_report = validate_and_heal_messages(dispatch_1)
+        synthetic = dispatch_1[1].tool_calls[0]["id"]
+        assert synthetic == _synthetic_tc_id("m-marker", 0)
+        assert [m.tool_call_id for m in first_report.synthesized] == [synthetic]
 
-        def build(with_marker: bool):
-            kwargs = (
-                {TOOL_PAIRING_REID_MARKER: [synthetic]} if with_marker else {}
-            )
-            return [
-                HumanMessage(content="hi"),
-                AIMessage(
-                    content="",
-                    id="m-marker",
-                    tool_calls=[_tc(synthetic)],
-                    additional_kwargs=kwargs,
-                ),
-                AIMessage(content="later", id="m-later-4"),
-                _tm(synthetic, content="the answer", msg_id="tm-marker"),
-            ]
+        # Dispatch 2: the PERSISTED mid-history shape — the dispatch-1
+        # answer (stub) sits at the channel END (add_messages appended it),
+        # NOT adjacent. The provenance that lets the heal MOVE it instead
+        # of minting is the marker the production WRITE recorded.
+        dispatch_2 = [
+            dispatch_1[0],
+            dispatch_1[1],
+            AIMessage(content="later", id="m-later-4"),
+            dispatch_1[2],
+        ]
+        second_report = validate_and_heal_messages(dispatch_2)
 
-        # With the marker: the answer is MOVED, nothing is minted.
-        with_marker = build(with_marker=True)
-        report = validate_and_heal_messages(with_marker)
-        assert report.moved_ids == [synthetic]
-        assert report.synthesized == []
-        assert len(_answers(with_marker, synthetic)) == 1
-
-        # Without it (the mutation's effect): the machinery is blind to the
-        # provenance and MINTS a second answer for the same declared id
-        # (the original result is then orphan-removed) — the B7 defect.
-        without_marker = build(with_marker=False)
-        blind_report = validate_and_heal_messages(without_marker)
-        assert blind_report.moved_ids == []
-        assert blind_report.synthesized != []
-        assert blind_report.synthesized[0].tool_call_id == synthetic
+        # THE GUARD (M43): dispatch 2 must NOT mint a second stub — the
+        # marker (from the production write) routes the move-not-mint.
+        assert second_report.synthesized == [], (
+            "M43: dispatch 2 minted a SECOND stub — the D3 marker write "
+            "was dropped, so the cross-pass move-not-mint has no "
+            "provenance to read (1 declared / 2 answered)"
+        )
+        assert second_report.moved_ids == [synthetic]
+        assert len(_answers(dispatch_2, synthetic)) == 1, (
+            "M43: 1 declared / 2 answered after the marker write was dropped"
+        )
+        # The marker content IS the production write (final minted id).
+        assert dispatch_1[1].additional_kwargs.get(
+            TOOL_PAIRING_REID_MARKER
+        ) == [synthetic], (
+            "M43: the D3 marker must carry the production-written FINAL id"
+        )
 
     def test_pre_salt_id_recorded_idempotence_regression(self):
         """M44 — the marker records the FINAL (post-salt) minted id.
