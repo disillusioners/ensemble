@@ -22,11 +22,26 @@ current instant, not against a fixed bucket that resets on a boundary).
 
 THE PREFIX IS NOTIFY-ONLY AND VIEW-SCOPED
 ------------------------------------------
-``qa-notify:{view_id}:`` is produced by exactly ONE call site — the
-interactive router's notify + commit signals — so the count can never
+``qa-notify:{view_id}:`` is produced by exactly ONE **module** —
+``daemon/routers/live_view_interactive.py`` — at exactly TWO call
+sites: the ``/notify`` signal and the ``/commit`` auto-signal (both
+build the key at the ``_enqueue_creator_job`` call, and both are
+notify-lane signals for the SAME ``view_id``). So the count can never
 pick up an unrelated message job, and two different views can never
 share a budget (the view id is embedded verbatim between the prefix and
 the trailing ``:``).
+
+THE CAP'S SCOPE — A VIEWER-FLOOD BOUND, NOT AN AGENT-RATE LIMIT
+----------------------------------------------------------------
+The cap counts the interactive ROUTER's two call sites (above). The
+agent-facing QA tool's ``view_qa_notify`` (``daemon/tools/live_view_qa.py``)
+enqueues with the SAME origin string (``live-view-interactive``) but
+carries NO ``qa-notify:`` idempotency key ⇒ its signals are neither
+counted nor capped. That is deliberate: the cap bounds an ANONYMOUS
+viewer's flood of the creator's queue (the write-token lane), not an
+agent's own notify rate. The tool's origin constant is NOT changed here —
+that would be a behaviour change on an agent-facing surface, outside this
+ruling; the boundary is DISCLOSED instead.
 
 THE ORDERING CONTRACT
 ---------------------
