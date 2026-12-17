@@ -323,7 +323,9 @@ __all__ = [
     "CensusSummary",
     # decision functions
     "normalise_path",
+    "normalise_process_path",
     "path_is_within",
+    "path_is_within_process",
     "resolve_registration",
     "resolve_requested_candidates",
     "evaluate_liveness",
@@ -1173,9 +1175,48 @@ def path_is_within(child: str | None, parent: str | None) -> bool:
     return c.startswith(p + "/")
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# STEP 1 — candidate vs registered worktree (EXACT registered paths only)
-# ─────────────────────────────────────────────────────────────────────────────
+def normalise_process_path(raw) -> str | None:
+    """Normalise a PROCESS path (cwd/exe/fd/maps/cmdline/lsof name), or None.
+
+    WHY a separate normaliser (domain split, M7): ``normalise_path`` is a
+    REGISTRY-domain rule — interior whitespace is never what a registry row
+    means, so it refuses.  Process paths are POSIX paths where interior
+    whitespace is legal and common (57 tracked paths in this repo carry a
+    space).  Reusing the registry rule there misclassified one legitimate
+    open-file name as UNKNOWN and took 16 of 17 candidates with it.
+
+    Hard refusals here are ONLY the genuinely unparseable bytes: None,
+    non-str, empty, NUL, CR, newline.  Surrounding whitespace is NOT
+    stripped (stripping would collide distinct paths).  Trailing slashes
+    collapse, keeping root ``/``.
+    """
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        return None
+    if raw == "":
+        return None
+    text = raw
+    if "\x00" in text or "\r" in text or "\n" in text:
+        return None
+    if text == "/":
+        return text
+    while len(text) > 1 and text.endswith("/"):
+        text = text[:-1]
+    return text or None
+
+
+def path_is_within_process(child, parent) -> bool:
+    """Component-wise containment using the PROCESS normaliser on both sides."""
+    c = normalise_process_path(child)
+    p = normalise_process_path(parent)
+    if not c or not p:
+        return False
+    if c == p:
+        return True
+    if p == "/":
+        return True
+    return c.startswith(p + "/")
 
 
 def resolve_registration(
@@ -2033,10 +2074,10 @@ def evaluate_occupancy(
     clearance.  A source that is ABSENT (``None`` / empty) is not a leg
     failure and stays skipped.
     """
-    tree = normalise_path(tree_real_path)
+    tree = normalise_process_path(tree_real_path)
     if not tree:
-        # ADJUDICATION (kept): the SAME ``normalise_path`` gates both sides of
-        # ``path_is_within``, so an unparseable TREE path would make EVERY
+        # ADJUDICATION (kept): the SAME normaliser gates both sides of
+        # containment, so an unparseable TREE path would make EVERY
         # comparison False and the tree unconditionally removable.  This guard
         # is what keeps that from happening — no code path may bypass it.
         return OccupancyDecision(
@@ -2111,7 +2152,7 @@ def evaluate_occupancy(
                 if not isinstance(source, str) or not source.strip():
                     # ABSENT is not a leg failure: it stays skipped.
                     continue
-                if normalise_path(source) is None:
+                if normalise_process_path(source) is None:
                     # F1 (BLOCKING fail-open): a hold source that cannot be
                     # parsed is NEVER a clearance.  ``path_is_within`` reads
                     # an unparseable source as "not within" — so without
@@ -2122,7 +2163,7 @@ def evaluate_occupancy(
                     unknown_reasons.append(
                         f"pid={row.pid};leg={leg}:unparseable-path")
                     continue
-                if path_is_within(source, tree):
+                if path_is_within_process(source, tree):
                     trigger = leg
                     break
             if trigger is not None:
@@ -2130,7 +2171,7 @@ def evaluate_occupancy(
         if trigger is None and OCCUPANCY_ANCESTOR_CWD_HOLDS and row.cwd:
             # THE ANCESTOR-CWD CLAUSE — the tree lies inside this process's
             # cwd, so the process is standing in the tree's parent.
-            if path_is_within(tree, row.cwd):
+            if path_is_within_process(tree, row.cwd):
                 trigger = "ancestor-cwd"
         if trigger is not None:
             held_pids.append(row.pid)
@@ -2322,7 +2363,7 @@ def evaluate_lsof_occupancy(
     ancestors, and its TRANSITIVE descendants — the ``sudo``/``lsof``
     children the capture spawns): a scan must never hold itself.
     """
-    tree = normalise_path(tree_real_path)
+    tree = normalise_process_path(tree_real_path)
     if not tree:
         return OccupancyDecision(
             verdict=OCCUPANCY_UNKNOWN,
@@ -2344,13 +2385,13 @@ def evaluate_lsof_occupancy(
             continue
         if not cwd:
             continue
-        if normalise_path(cwd) is None:
+        if normalise_process_path(cwd) is None:
             unknown_reasons.append(f"pid={pid};leg=lsof-cwd:unparseable-path")
             continue
-        if path_is_within(cwd, tree):
+        if path_is_within_process(cwd, tree):
             held_pids.append(pid)
             hold_legs.append((pid, "cwd"))
-        elif OCCUPANCY_ANCESTOR_CWD_HOLDS and path_is_within(tree, cwd):
+        elif OCCUPANCY_ANCESTOR_CWD_HOLDS and path_is_within_process(tree, cwd):
             held_pids.append(pid)
             hold_legs.append((pid, "ancestor-cwd"))
 
@@ -2360,12 +2401,12 @@ def evaluate_lsof_occupancy(
         for source in paths:
             if not isinstance(source, str) or not source.strip():
                 continue  # ABSENT is not a leg failure
-            if normalise_path(source) is None:
+            if normalise_process_path(source) is None:
                 # F1: a hold source that cannot be parsed is NEVER a clear.
                 unknown_reasons.append(
                     f"pid={pid};leg=lsof-fd:unparseable-path")
                 continue
-            if path_is_within(source, tree):
+            if path_is_within_process(source, tree):
                 held_pids.append(pid)
                 hold_legs.append((pid, "fd"))
                 break
@@ -2863,7 +2904,7 @@ def tree_owner_uid(tree_real_path: str) -> tuple[int | None, str | None]:
     the caller turns it into an UNKNOWN verdict, because "we could not read
     the tree's owner" is not "the tree is free".
     """
-    path = normalise_path(tree_real_path)
+    path = normalise_process_path(tree_real_path)
     if not path:
         return None, "owner-uid:tree-path-unparseable"
     try:
@@ -3036,7 +3077,7 @@ def _read_fd_paths(pid_dir: str, pid: int) -> tuple[tuple[str, ...], list[str], 
             vanished += 1
             continue
         resolved = _resolve_hold_path(target)
-        if resolved and normalise_path(resolved) is None:
+        if resolved and normalise_process_path(resolved) is None:
             # F1: a NON-EMPTY source that fails to normalise is an UNKNOWN
             # leg, never a clearance (recorded here so no consumer of the
             # row can see it as a clean miss).
@@ -3080,7 +3121,7 @@ def _read_maps_paths(pid_dir: str, pid: int) -> tuple[tuple[str, ...], list[str]
             # A non-absolute string can never lie inside an ABSOLUTE tree, so
             # dropping it loses no hold evidence (it is NOT the F1 case).
             continue
-        if normalise_path(resolved) is None:
+        if normalise_process_path(resolved) is None:
             # F1: an ABSOLUTE pathname the scan cannot normalise (interior
             # whitespace in a legal filename) IS a hold source it cannot
             # match — UNKNOWN, never a clearance.
@@ -3118,7 +3159,7 @@ def _read_cmdline_paths(pid_dir: str, pid: int) -> tuple[tuple[str, ...], list[s
             # "python3" into an UNKNOWN would refuse every tree on every host.
             continue
         resolved = _resolve_hold_path(token)
-        if resolved and normalise_path(resolved) is None:
+        if resolved and normalise_process_path(resolved) is None:
             # F1: an ABSOLUTE token that fails to normalise is a source the
             # scan cannot parse — UNKNOWN, never a clearance.
             errors.append(f"pid={pid};leg=cmdline:unparseable-path")
@@ -3226,7 +3267,7 @@ def _scan_pid_legs(pid_dir: str, row: OccupancyPidRow) -> OccupancyPidRow:
         vanished += 1
     else:
         cwd = _resolve_hold_path(target)
-        if cwd is not None and normalise_path(cwd) is None:
+        if cwd is not None and normalise_process_path(cwd) is None:
             # F1: a NON-EMPTY cwd that fails to normalise (interior
             # whitespace) is not a clear — an UNKNOWN leg.
             errors.append(f"pid={row.pid};leg=cwd:unparseable-path")
@@ -3238,7 +3279,7 @@ def _scan_pid_legs(pid_dir: str, row: OccupancyPidRow) -> OccupancyPidRow:
         vanished += 1
     else:
         exe = _resolve_hold_path(target)
-        if exe is not None and normalise_path(exe) is None:
+        if exe is not None and normalise_process_path(exe) is None:
             errors.append(f"pid={row.pid};leg=exe:unparseable-path")
 
     fd_paths, fd_errors, fd_gone = _read_fd_paths(pid_dir, row.pid)

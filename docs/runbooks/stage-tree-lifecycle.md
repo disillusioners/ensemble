@@ -413,7 +413,7 @@ candidate tree:
    deleted file is still a hold source, because the kernel keeps the inode alive.
    The `exe`/`fd`/`maps`/`cmdline` legs close the ENSEMBLE-49 blind spot: a tree-local
    interpreter is nobody's `cwd`, so a `cwd`-only scan cannot see it.
-   **AN UNPARSEABLE HOLD SOURCE IS NOT A CLEAR (F1).** `normalise_path` refuses interior
+   **AN UNPARSEABLE HOLD SOURCE IS NOT A CLEAR (F1).** Two normalisers now split by domain (M7): `normalise_path` is the REGISTRY-domain rule and refuses interior whitespace (no registry row means such a path); `normalise_process_path` is the PROCESS-domain rule and accepts interior whitespace — POSIX paths may contain spaces, and 57 tracked paths in this repo do. EVERY occupancy leg (cwd, exe, fd/*, maps, cmdline, lsof-cwd, lsof-open-files), the TREE side of the containment test, the ancestor-cwd clause and `tree_owner_uid` use `normalise_process_path`. The F1 guard now fires ONLY on genuinely unparseable bytes (None, non-str, empty, NUL, CR, newline) — `pid=<pid>;leg=<leg>:unparseable-path` — never on a space-bearing path. A NON-EMPTY source that fails the process normaliser is therefore a leg ERROR and the verdict is UNKNOWN — never a silent skip. Registry-domain sites (`resolve_registration`, `resolve_requested_candidates`, the container rule) keep `normalise_path` and its strict semantics. 57 tracked paths in this repo carry a space (e.g. `.agents/tester/RESULTS/assets/2026-10-18-liveview-passcode/journey/Default/Account Web Data`), and every stage tree is a checkout of it, so the case is reachable, not theoretical.
    whitespace — correctly, since no registry row means such a path — but the containment
    test reads an unparseable source as "not within". A NON-EMPTY `cwd`/`exe`/`fd`/`maps`/
    `cmdline` source that fails to normalise is therefore a leg ERROR
@@ -436,7 +436,7 @@ candidate tree:
    REFUSES: the tree is never removed behind an incomplete scan. `ENOENT` is a RACE (the
    pid vanished mid-scan) — it is counted as vanished (telemetry, STDERR only) and it is
    not a refusal. An unparseable TREE path is likewise UNKNOWN (`tree-path-unparseable`) —
-   the same `normalise_path` gates both sides of the containment test, so an unparseable
+   the same process normaliser gates both sides of the containment test, so an unparseable
    tree would otherwise compare "not within" against every source and read as removable.
 6. **THE FRONT-DOOR RULING — unreadable same-uid processes are classified BY CGROUP
    (2026-12-16).** A pid that would be UNKNOWN — leg read errors, or an undeterminable uid
