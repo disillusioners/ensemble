@@ -1681,7 +1681,7 @@ class TestOccupancyLeg:
         assert decision.held_pids == ()
         assert decision.unknown_reasons == ()
         assert decision.in_scope_pids == (42404,)
-        assert decision.reason == "no-in-scope-holder"
+        assert decision.reason == "proc:no-in-scope-holder"
 
     def test_an_unreadable_leg_is_unknown_never_a_clearance(self, tmp_path):
         """CASE 4 — a READABLE status (the uid IS known) with an UNREADABLE
@@ -1760,7 +1760,7 @@ class TestOccupancyLeg:
         decision = self._decide(proc, tree)
         assert decision.verdict == core.OCCUPANCY_NOT_HELD
         assert decision.held_pids == ()
-        assert decision.reason == "no-in-scope-holder"
+        assert decision.reason == "proc:no-in-scope-holder"
 
     def test_the_ancestor_cwd_clause_is_gone(self):
         """THE CLAUSE IS DELETED — no constant, no clause, no dead code
@@ -2234,7 +2234,7 @@ class TestTheFrontDoorRuling:
             decision = self._decide(proc, tree)
             assert decision.verdict == core.OCCUPANCY_NOT_HELD
             assert decision.unknown_reasons == (), decision.reason
-            assert decision.reason == "no-in-scope-holder"
+            assert decision.reason == "proc:no-in-scope-holder"
             assert decision.held_pids == ()
             assert 42501 not in decision.in_scope_pids
         finally:
@@ -2252,7 +2252,7 @@ class TestTheFrontDoorRuling:
         try:
             decision = self._decide(proc, tree)
             assert decision.verdict == core.OCCUPANCY_UNKNOWN
-            assert decision.reason != "no-in-scope-holder"
+            assert decision.reason != "proc:no-in-scope-holder"
             assert "pid=42502" in decision.reason
         finally:
             os.chmod(entry / "fd", 0o755)
@@ -2549,14 +2549,14 @@ class TestUnparseableHoldSources:
     @pytest.mark.parametrize("leg", F1_CASES)
     def test_the_evaluator_refuses_the_tree(self, tmp_path, leg):
         """EVALUATOR side: the decision is UNKNOWN (=> REFUSE), never
-        ``no-in-scope-holder``."""
+        ``proc:no-in-scope-holder``."""
         tree, proc = self._fixture(tmp_path)
         _unparseable_pid(proc, 42602, leg)
         scan = core.collect_occupancy_scan(str(proc))
         decision = core.evaluate_occupancy(
             scan, str(tree), owner_uid=os.getuid(), owner_uid_error=None)
         assert decision.verdict == core.OCCUPANCY_UNKNOWN, decision.reason
-        assert decision.reason != "no-in-scope-holder"
+        assert decision.reason != "proc:no-in-scope-holder"
         assert "unparseable-path" in decision.reason, decision.reason
         assert "pid=42602" in decision.reason
         assert not any(ch.isspace() for ch in decision.reason), decision.reason
@@ -2586,7 +2586,7 @@ class TestUnparseableHoldSources:
         decision = core.evaluate_occupancy(
             scan, str(tree), owner_uid=os.getuid(), owner_uid_error=None)
         assert decision.verdict == core.OCCUPANCY_NOT_HELD
-        assert decision.reason == "no-in-scope-holder"
+        assert decision.reason == "proc:no-in-scope-holder"
         assert decision.unknown_reasons == ()
 
     def test_pseudo_paths_and_relative_tokens_are_never_leg_failures(self, tmp_path):
@@ -2775,7 +2775,7 @@ class TestProcessDomain:
         decision = core.evaluate_occupancy(
             scan, str(tree), owner_uid=os.getuid(), owner_uid_error=None)
         assert decision.verdict == core.OCCUPANCY_NOT_HELD, decision.reason
-        assert decision.reason == "no-in-scope-holder", decision.reason
+        assert decision.reason == "proc:no-in-scope-holder", decision.reason
         assert decision.unknown_reasons == ()
 
     def test_a_whitespace_bearing_open_file_is_held_by_the_lsof_leg(self, tmp_path):
@@ -2967,3 +2967,14 @@ class TestM11LegAttribution:
         assert decision.verdict == core.OCCUPANCY_UNKNOWN
         assert decision.reason.startswith("lsof:"), decision.reason
         assert "pid=42904" in decision.reason
+
+    def test_not_held_merged_names_both_legs(self):
+        lsof_dec = core.OccupancyDecision(
+            verdict=core.OCCUPANCY_NOT_HELD, reason="lsof:no-all-uid-holder",
+            held_pids=())
+        proc_dec = core.OccupancyDecision(
+            verdict=core.OCCUPANCY_NOT_HELD, reason="proc:no-in-scope-holder",
+            held_pids=())
+        merged = core.merge_occupancy_legs(lsof_dec, proc_dec)
+        assert merged.verdict == core.OCCUPANCY_NOT_HELD
+        assert merged.reason == "lsof:no-all-uid-holder;proc:no-in-scope-holder", merged.reason

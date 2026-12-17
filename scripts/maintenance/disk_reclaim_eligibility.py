@@ -2255,7 +2255,7 @@ def evaluate_occupancy(
         )
     return OccupancyDecision(
         verdict=OCCUPANCY_NOT_HELD,
-        reason="no-in-scope-holder",
+        reason="proc:no-in-scope-holder",
         in_scope_pids=tuple(sorted(in_scope)),
         vanished=vanished,
         deleted_clears=deleted_clears,
@@ -2616,10 +2616,17 @@ def merge_occupancy_legs(
             unknown_reasons=named,
         )
 
-    # Both legs COMPLETE and holder-free — the ONLY clearance.
+    # Both legs COMPLETE and holder-free — the ONLY clearance.  Name BOTH
+    # legs, the same way the HELD/UNKNOWN branches do, so a clearance is
+    # as attributable as a refusal; keep the `or` fallback only for an
+    # empty string.
+    if primary.reason and fallback.reason:
+        reason = f"{primary.reason};{fallback.reason}"
+    else:
+        reason = fallback.reason or primary.reason or "lsof-and-proc-complete-no-holder"
     return OccupancyDecision(
         verdict=OCCUPANCY_NOT_HELD,
-        reason=fallback.reason or "lsof-and-proc-complete-no-holder",
+        reason=reason,
     )
 
 

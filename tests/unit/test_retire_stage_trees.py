@@ -1020,7 +1020,7 @@ def test_occupancy_not_held_when_every_leg_resolves_outside_the_tree(fixture_rep
     line = verdicts(r.stdout)[fr["wts"]["retire"]]
     f = fields(line)
     assert f["occupancy"] == "not-held", line
-    assert occupancy_detail(r.stderr, fr["wts"]["retire"])["reason"] == "no-in-scope-holder", r.stderr
+    assert occupancy_detail(r.stderr, fr["wts"]["retire"])["reason"] == "proc:no-in-scope-holder", r.stderr
     assert "occupancy-held(" not in line, line
     assert "occupancy-unknown(" not in line, line
     # the OTHER axes still decide the final verdict
@@ -1126,7 +1126,7 @@ def test_occupancy_ignores_a_process_running_as_another_uid(fixture_repo, tmp_pa
     # the OCCUPANCY leg ignores it: not held, not unknown, and NOT NAMED.
     assert f["occupancy"] == "not-held", line
     detail = occupancy_detail(r.stderr, fr["wts"]["retire"])
-    assert detail["reason"] == "no-in-scope-holder", r.stderr
+    assert detail["reason"] == "proc:no-in-scope-holder", r.stderr
     assert "42407" not in detail["reason"], r.stderr
     assert "occupancy-held(" not in line, line
     assert "occupancy-unknown(" not in line, line
@@ -1243,7 +1243,7 @@ def test_occupancy_exempts_the_owners_user_systemd_manager(fixture_repo, tmp_pat
         f = fields(line)
         assert f["occupancy"] == "not-held", line
         detail = occupancy_detail(r.stderr, fr["wts"]["retire"])
-        assert detail["reason"] == "no-in-scope-holder", r.stderr
+        assert detail["reason"] == "proc:no-in-scope-holder", r.stderr
         assert "42430" not in detail["reason"], r.stderr
         assert "occupancy-unknown(" not in line, line
         assert "occupancy-held(" not in line, line
@@ -1338,7 +1338,7 @@ def test_a_whitespace_bearing_hold_source_is_an_ordinary_source_not_unknown(
     f = fields(line)
     assert f["occupancy"] == "not-held", line
     detail = occupancy_detail(r.stderr, fr["wts"]["retire"])
-    assert detail["reason"] == "no-in-scope-holder", detail
+    assert detail["reason"] == "proc:no-in-scope-holder", detail
     assert "unparseable-path" not in detail["reason"], detail
     assert "occupancy-unknown(" not in line, line
     assert "occupancy-held(" not in line, line
@@ -1424,7 +1424,7 @@ def test_a_whitespace_bearing_open_file_outside_the_tree_is_not_held(fixture_rep
     line = verdicts(r.stdout)[fr["wts"]["retire"]]
     assert fields(line)["occupancy"] == "not-held", line
     detail = occupancy_detail(r.stderr, fr["wts"]["retire"])
-    assert detail["reason"] == "no-in-scope-holder", detail
+    assert detail["reason"] == "proc:no-in-scope-holder", detail
     assert "unparseable-path" not in detail["reason"], detail
 
 
@@ -1706,7 +1706,7 @@ def test_text_stdout_has_no_occupancy_reason_and_stderr_names_every_candidate(
     assert r.returncode == 0, r.stderr
     # 1. NO reason on stdout — not as a field, not anywhere
     assert "occupancy_reason=" not in r.stdout, r.stdout
-    assert "no-in-scope-holder" not in r.stdout, r.stdout
+    assert "proc:no-in-scope-holder" not in r.stdout, r.stdout
     # 2. exactly ONE detail line per candidate, and the paths LINE UP
     candidates = verdicts(r.stdout)
     detail_lines = [ln for ln in r.stderr.splitlines()
