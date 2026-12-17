@@ -824,10 +824,13 @@ class SnapshotSearchService:
     ) -> str:
         """Run a chat completion for stage 3 LLM selection.
 
-        Production path constructs a fresh ``openai.OpenAI`` client
-        from ``self._llm_config`` (HA-failover-aware). Tests can
-        inject a pre-built client via ``client=`` (mirrors the
-        skill-side pattern).
+        Production calls the shared streaming helper
+        :func:`daemon.services.embedded_llm_stream.stream_text`
+        (streaming wire, hard total cap 45 s, per-attempt 600 s,
+        facade retry 3/2, SDK retries off, ``check_truncation=False``
+        = raw-SDK parity so a truncated body surfaces to the parser).
+        Tests can inject a pre-built client via ``client=`` (the
+        bypass seam stays).
 
         Returns:
             The raw response text (JSON extraction happens in
@@ -878,6 +881,9 @@ class SnapshotSearchService:
         # read timeout is 600 s (``openai.DEFAULT_TIMEOUT``); the total
         # wall stays the facade's 45 s default (``invoke_raw_with_failover``'s
         # ``wall_clock_cap_s``) — never the helper's 180 s default.
+        # ``check_truncation=False`` restores raw-SDK parity: a
+        # ``finish_reason="length"`` response is returned INTACT to the
+        # parser instead of raising after the facade burns its retries.
         try:
             return await asyncio.to_thread(
                 stream_text,
@@ -893,6 +899,7 @@ class SnapshotSearchService:
                 transient_max=3,
                 timeout_max=2,
                 sdk_max_retries=0,
+                check_truncation=False,
                 site="snapshot_search._llm_select",
             )
         except EmptyLLMResponseError:
