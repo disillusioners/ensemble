@@ -609,19 +609,101 @@ v1's §4a described a **pre-reconciliation divergence** between this file and `p
 
 **What exactly is opened in the public-role fence — ONE thing.** The door is *creator-bound* (the `instance_id` comes from the view row — `_creator_fields`, `daemon/routers/live_view_interactive.py:650` — never from the request body), *origin-tagged* (only `live-view-interactive`, `sidecar_message_lane.py:83`; any other origin ⇒ typed refusal, zero rows), and *narrower than MAIN* on one point (below). The Task-less delegation path (the B1 defect) is **GONE**: without a door the shim raises the typed interim refusal and the queue service is never consulted (`daemon/standalone_public_lifespan.py` — the shim's `enqueue_message_job`). `BOARD_SERVICE_SHIM_ATTRIBUTE_SET` (`:957`) is **UNCHANGED** (the door is a private collaborator), **no route** and **no started service** is added (`PUBLIC_ALLOWLIST`, `daemon/standalone_public_app.py:100-113`) ⇒ **R-EQUALITY holds**.
 
+**MAJOR-1 (2026-12-17 verify→fix 1) — the zero-row claim is corrected.** A
+`ValueError` raised by the shared lane's `JobQueueService.enqueue`
+(`daemon/services/job_queue_service.py:1573-1577`, `:1702-1705` — "Agent not
+found" / "No system … queue found") fires **AFTER** the shared prelude has
+already committed MessageQueue + Task
+(`daemon/services/instance_messaging.py:3114`, `:3314-3346`, `:3384-3406`;
+enqueue at `:4226-4251`). The door decides by **ROW REALITY**, not by the
+exception alone: a pre-commit refusal (origin / missing creator / terminal /
+superseded / non-resolving agent) ⇒ typed refusal, **ZERO rows**; a
+post-commit failure ⇒ the Task is authoritative ⇒ the door emits the
+queued-class signal (``creator_signal="queued"``, ``rows_committed=True``)
+and the router stamps ``last_notified_hash``. A non-queued lane result (the
+deferred-pause marker / a task_id refresh failure) is **NEVER** reported as
+``"queued"`` — it rides ``refused:enqueue_failed``. Empty ``job_id`` ⇒
+failure. The regression pins are
+``TestTheDoorErrorBranches::test_the_door_refuses_a_non_resolving_agent_with_zero_rows``
+and ``…::test_the_door_reports_queued_on_a_post_commit_failure``.
+
 **The grep-pin + negative-control contract.** (i) *Static*: neither the door nor the sidecar modules reference `spawn_instance`, `job_type="task"`, `job_queue_mgmt_service`, `job_processor` or `worker_pool`. (ii) *Negative control A*: a wrong origin / a missing creator ⇒ typed refusal, **zero rows**. (iii) *Negative control B*: the public route set contains no other job-creating path; both signalling endpoints reach the queue **only** through the door. (iv) *Negative control C*: the shim exposes no generic enqueue. (v) The door module joins `NEW_STANDALONE_MODULES` so the AC13 static import ban + the runtime import-graph detector cover it.
 
 **The trap correction (measured — the brief's wording was imprecise).** The claim-gate sibling belt (`daemon/services/job_queue_service.py:5209-5288`) allows **at most one ACTIVE message JobItem per instance**. So **ONE** stuck (Task-less) notify pins **ONE** `job_locks` slot **forever** *and* starves that creator (every further notify for it is DECLINED); the **five** `system_parallel_queue` slots (`concurrency_limit=5`, `daemon/services/job_queue_mgmt_service.py:65`) are exhausted by **five DISTINCT creators**, not by five notifies on one view. The claim primitive is `JobQueueService.start_job` (`:5030` → `JobRepository.start_job_atomic_with_lock`, `daemon/repositories/job_queue/repository.py:3922`); the slot claim is `LockRepository.try_acquire_slot` (`daemon/repositories/job_queue/lock_repository.py:222`, UNIQUE `(project_id, queue_id, lock_slot)`, `daemon/repositories/job_queue/models.py:502-511`).
 
 **`consumed_mid_turn` is UNREACHABLE from this lane (and pinned).** Mid-turn consumption happens through the **RAM FIFO** — `daemon/manager.py:2015` (`_pending_injections` / `set_injection`), consumed by the agent node at the next LLM call (`daemon/graph.py:316`, `InjectionSlot`) — and that FIFO lives in the **MAIN's process**. The notify lane is **durable** (MessageQueue + Task + JobItem) on BOTH surfaces and delivers at the creator's **next turn start**; the mid-turn routes are MAIN's HTTP `/messages` RUNNING branch (`daemon/routers/messages.py:224-245`) and `job_inject` (`daemon/tools/job_queue.py:3623`). ⇒ the surface emits **`queued`** on success, and a unit pin asserts it **never** emits `consumed_mid_turn`.
 
-**The cap (D10).** ≤ **5** notify-lane signals per **rolling** hour per view, **default-on**, config-named `ENSEMBLE_LIVE_VIEW_NOTIFY_ENABLED` / `_MAX_PER_HOUR` / `_WINDOW_SECONDS` (`daemon/config.py:6760` — the ENV-ONLY knob-section precedent). The ledger is **DERIVED, not new**: the count is taken from the durable notify-lane `job_queue_items` rows themselves — the rows whose `idempotency_key` carries the view-scoped prefix `qa-notify:{view_id}:` (`daemon/services/live_view_notify_cap.py:65` — `NOTIFY_IDEMPOTENCY_PREFIX`, `:117` — `count_notify_signals_in_window`) and whose `created_at` falls inside the window. **No new table, no schema change, no migration** (the fallback — a new table + its own `.sql` — was NOT needed). The three preconditions were verified: **(a)** `job_queue_items.created_at` is an ISO-8601 TEXT column (`daemon/repositories/job_queue/models.py:357`); **(b)** nothing prunes JobItems on a routine horizon — `hard_delete_terminal()` has **no production caller** (tests only) and the only hard deletes are the instance-tree / project deletions; **(c)** the `qa-notify:` prefix is produced by exactly **one module** (`daemon/routers/live_view_interactive.py`) at exactly **two call sites** — the `/notify` signal and the `/commit` auto-signal (both build the key at the `_enqueue_creator_job` call, and both are notify-lane signals for the same `view_id`) — so the count can never pick up an unrelated message job and two views can never share a budget. **Cost bound:** ≤3 small statements per accepted notify — the JobItem the lane writes anyway, one indexed COUNT (reads at most the cap's worth of rows) and the window evaluation — **no extra table and no extra write**. **Ordering:** the **dedup short-circuit FIRST** (a repeat with the same `answer_set_hash` costs nothing and never burns budget) and the **cap SECOND** — a capped notify writes **NOTHING** and answers **429** with an honest body + `Retry-After`; a capped `/commit` keeps its durable answer-set commit and **skips** the signal (`creator_signal: "capped"`). **Both surfaces:** the interactive router is shared ⇒ the cap binds the MAIN and the sidecar alike — **a deliberate behaviour change on the MAIN's `/notify`** (kill-switch `enabled=false`).
+**The cap (D10).** ≤ **5** notify-lane signals per **rolling** hour per view, **default-on**, config-named `ENSEMBLE_LIVE_VIEW_NOTIFY_ENABLED` / `_MAX_PER_HOUR` / `_WINDOW_SECONDS` (`daemon/config.py:6760` — the ENV-ONLY knob-section precedent). The ledger is **DERIVED, not new**: the count is taken from the durable notify-lane `job_queue_items` rows themselves — the rows whose `idempotency_key` carries the view-scoped prefix `qa-notify:{view_id}:` (`daemon/services/live_view_notify_cap.py:65` — `NOTIFY_IDEMPOTENCY_PREFIX`, `:117` — `count_notify_signals_in_window`) and whose `created_at` falls inside the window. **No new table, no schema change, no migration** (the fallback — a new table + its own `.sql` — was NOT needed). The three preconditions were verified: **(a)** `job_queue_items.created_at` is an ISO-8601 TEXT column (`daemon/repositories/job_queue/models.py:357`); **(b)** nothing prunes JobItems on a routine horizon — `hard_delete_terminal()` has **no production caller** (tests only) and the only hard deletes are the instance-tree / project deletions; **(c)** the `qa-notify:` prefix is produced by exactly **one module** (`daemon/routers/live_view_interactive.py`) at exactly **two call sites** — the `/notify` signal and the `/commit` auto-signal (both build the key at the `_enqueue_creator_job` call, and both are notify-lane signals for the same `view_id`) — so the count can never pick up an unrelated message job and two views can never share a budget. **Cost bound:** ≤3 small statements per accepted notify — the JobItem the lane writes anyway, one SELECT (safety ceiling 1000 rows — the count is then filtered in Python so it agrees with ``_parse_created_at``'s tolerant parser) and the window evaluation — **no extra table and no extra write**. When capped and the oldest counted signal is unknown (non-conforming rows), ``Retry-After = window_seconds``.
+
+**The cap's REALIZED bound (disclosed, MIN-a).** The check→enqueue pair is
+NOT atomic across processes: under a burst of concurrent notifies the
+realized admission can exceed M (Probe B measured accepted=10 on a cap-5
+with distinct hashes, collapsing to ≤5 + burst×clients via the idempotency
+partial-unique index). The realized bound is therefore
+``≤ M + (concurrent clients × burst)`` per view per window — a flood bound,
+not a hard ceiling. A per-process lock would not fix it (the MAIN and the
+sidecar are separate processes sharing the DB); a hard ceiling needs a
+DB-level constraint, which is out of scope for this ruling. The honest
+statement is: the cap bounds the *typical* flood and the realized worst
+case is ``M + burst × clients``.
+
+**The deferred-question-guard divergence (disclosed, MIN-g).** The facade
+stubs ``_deferred_question_pause`` as a permanently empty set
+(`sidecar_message_lane.py` — the `_SidecarManagerFacade._deferred_question_pause`
+attribute), which DISABLES the shared lane's deferred-pause marker guard
+(`instance_messaging.py:3255-3256 → :3309-3319`). On the MAIN the marker is
+set by the in-graph pause choreography, which the sidecar never runs, so
+the marker can never fire there — the guard is effectively a no-op on this
+surface. Disclosed as a known divergence; no code change.
+
+**The PAUSED-creator note (disclosed, MIN-h).** A PAUSED creator is not
+refused: the door enqueues (the instance flips PAUSED→RUNNING via the
+shared lane's auto-resume) and MAIN claims ACTIVE, holding a
+``job_locks`` slot until resume — parity with MAIN. Five paused creators
+can pin all five parallel-queue slots. Disclosed as a known divergence; no
+code change.
+
+**The supersession fail_closed posture (disclosed, MIN-f).** The sidecar
+facade sets ``_settings_service = None``, so the supersession fence's
+read-error posture is fail-OPEN (the default) — the sidecar inherits
+fail-open and cannot opt into fail_closed. The fence's gate itself is
+inherited (G1, zero rows on a superseded creator). Disclosed as a known
+divergence.
+
+**The terminal-refusal TOCTOU (disclosed, MIN-e).** The door's terminal
+gate reads the creator row, then the shared prelude re-reads and flips it;
+a creator finalizing in that gap could be revived by the prelude before
+the door's refusal lands. The G1 supersession fence is the backstop; a
+post-commit re-read + compensating terminalization is out of scope for
+this ruling. Disclosed as a known race. **Ordering:** the **dedup short-circuit FIRST** (a repeat with the same `answer_set_hash` costs nothing and never burns budget) and the **cap SECOND** — a capped notify writes **NOTHING** and answers **429** with an honest body + `Retry-After`; a capped `/commit` keeps its durable answer-set commit and **skips** the signal (`creator_signal: "capped"`). **Both surfaces:** the interactive router is shared ⇒ the cap binds the MAIN and the sidecar alike — **a deliberate behaviour change on the MAIN's `/notify`** (kill-switch `enabled=false`).
 
 **THE CAP'S SCOPE — a viewer-flood bound, not an agent-rate limit.** The cap counts the interactive **router's** two call sites (above). The agent-facing QA tool's `view_qa_notify` (`daemon/tools/live_view_qa.py`) enqueues with the **same** origin string (`live-view-interactive`) but carries **no** `qa-notify:` idempotency key ⇒ its signals are **neither counted nor capped**. That is deliberate — the cap bounds an ANONYMOUS viewer's flood of the creator's queue (the write-token lane), not an agent's own notify rate — and the tool's origin constant is **NOT changed** here (that would be a behaviour change on an agent-facing surface, outside this ruling; the boundary is DISCLOSED instead).
 
-**The superseded mapping (Q3).** A superseded creator maps to the **existing closed row** `creator_instance_not_found` with the additive `creator_instance_status: "superseded"` — **no vocabulary growth** (`_NOTIFY_ERROR_ROWS`, `daemon/routers/live_view_interactive.py:901-906`). Zero rows, the creator **not** revived, and the fence's **release semantics untouched** (the door only inherits the G1 gate inside the shared prelude — `daemon/services/instance_messaging.py:3157`; it never calls a releaser). A **terminal** creator maps to the same row with status `"terminal"`.
+**The superseded mapping (Q3).** A superseded creator maps to the **existing closed row** `creator_instance_not_found` with the additive `creator_instance_status: "superseded"` — **no vocabulary growth** (`_NOTIFY_ERROR_ROWS`, `daemon/routers/live_view_interactive.py:980-985`). Zero rows, the creator **not** revived, and the fence's **release semantics untouched** (the door only inherits the G1 gate inside the shared prelude — `daemon/services/instance_messaging.py:3157`; it never calls a releaser). A **terminal** creator maps to the same row with status `"terminal"`.
 
 **The three deliberate divergences from MAIN (disclosed).** (1) A **terminal** creator is **refused**, not revived — the shared prelude *would* revive it (`daemon/services/instance_messaging.py:3390-3399`); the public surface never revives a finished creator. (2) **No title generation** — it is a MAIN-side LLM effect and the sidecar has no LLM client (the door's facade stubs `_generate_and_broadcast_title`). (3) **No SSE emit** — the sidecar has no live hub (the facade stubs `_live_hub.stream_status_change`); the status flip still lands in the DB, which MAIN reads.
+
+**The `creator_signal` field (Q1).** The ruled vocabulary is
+``queued`` | ``consumed_mid_turn`` | ``refused:<reason>`` | ``capped``.
+The surface emits ``queued`` on success; ``consumed_mid_turn`` is
+DOCUMENTED BUT UNREACHABLE from this lane (the mid-turn RAM FIFO lives
+in the MAIN's process — the notify lane is durable and delivers at the
+creator's next turn start), and a unit pin asserts the surface never
+emits it. A refusal's reason is a row of the lane's CLOSED taxonomy, so
+the signal and the ``error`` field always agree.
+
+**The `creator_signal` honesty mapping (verify→fix 1).** A POST-COMMIT
+failure (the shared prelude has already committed MessageQueue + Task
+before ``JobQueueService.enqueue`` runs) does **NOT** say ``refused:*``:
+the Task is authoritative, so the door emits the queued-class signal
+(``creator_signal="queued"``, ``rows_committed=True``) and the router
+stamps ``last_notified_hash``. A non-queued lane result (the
+deferred-pause marker / a task_id refresh failure) is **NEVER** reported
+as ``"queued"`` — it rides ``refused:enqueue_failed``. Empty
+``job_id`` ⇒ failure. Decide by ROW REALITY, not by the exception alone.
+The regression pins are
+``TestTheDoorErrorBranches::test_the_door_refuses_a_non_resolving_agent_with_zero_rows``
+and ``…::test_the_door_reports_queued_on_a_post_commit_failure``.
 
 **The dropped `creator_instance_id`.** The notify / commit / 503 bodies no longer carry the creator's instance id — the viewer is anonymous and must not learn it (the body carries the lane's own follow-up instead). A consumer grep over the frontend, the tests and the docs found **no real consumer** (the only readers were the router's own tests, updated in this lane).
 

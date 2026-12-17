@@ -43,6 +43,17 @@ agent's own notify rate. The tool's origin constant is NOT changed here —
 that would be a behaviour change on an agent-facing surface, outside this
 ruling; the boundary is DISCLOSED instead.
 
+COST BOUND
+----------
+Per accepted notify: the JobItem the lane writes anyway, ONE SELECT
+(safety ceiling 1000 rows — the count is then filtered in Python so it
+agrees with ``_parse_created_at``'s tolerant parser), and the window
+evaluation. NO extra table and NO extra write. The filter is applied in
+Python (not in SQL) so a non-conforming ``created_at`` row is excluded
+from BOTH the count AND the oldest, and is flagged — it cannot silently
+make the cap bite without a ``Retry-After`` (when capped and the oldest
+is unknown, ``Retry-After = window_seconds``).
+
 THE ORDERING CONTRACT
 ---------------------
 The cap is checked AFTER the dedup short-circuit and BEFORE any write:
@@ -126,8 +137,24 @@ def count_notify_signals_in_window(
     Returns ``(count, oldest_created_at)`` — the oldest counted signal is
     what the honest ``Retry-After`` is computed from.
 
+    THE WINDOW IS APPLIED IN PYTHON, NOT IN SQL: the ``created_at`` column
+    is ISO-8601 TEXT, and the (tolerant) ``_parse_created_at`` parser
+    (which normalises a naive stamp to UTC) is the single source of
+    truth for what "inside the window" means. Comparing the raw TEXT in
+    SQL would silently disagree with the parser on a non-conforming row
+    (the reviewer's MAJOR-1-adjacent finding: one malformed row would be
+    excluded from the count while making ``oldest`` None, so the cap
+    would bite with ``retry_after_seconds: 0``).
+
     The ``JobItem`` model is imported LAZILY (the module-scope import
     weight of the public surface's service graph stays unchanged).
+
+    The query carries a ``.limit(1000)`` safety ceiling so it never
+    materialises the whole history for a hot view; the count is then
+    filtered in Python (below) so it agrees with ``_parse_created_at``.
+    A non-conforming ``created_at`` row is excluded from BOTH the count
+    AND the oldest, and is flagged (it cannot silently make the cap bite
+    without a ``Retry-After``).
     """
     from sqlalchemy import func
     from sqlmodel import select
@@ -135,21 +162,42 @@ def count_notify_signals_in_window(
     from daemon.repositories.job_queue.models import JobItem
 
     instant = now or datetime.now(timezone.utc)
-    since = (instant - timedelta(seconds=window_seconds)).isoformat()
+    since = instant - timedelta(seconds=window_seconds)
     prefix = notify_idempotency_prefix(view_id)
+    # Escape the LIKE metacharacters (cheap — the view id is 128-bit hex,
+    # but a LIKE injection must never be possible).
+    escaped_prefix = (
+        prefix.replace("\\", "\\\\")
+        .replace("%", "\\%")
+        .replace("_", "\\_")
+    )
     with engine.connect() as conn:
-        row = conn.execute(
-            select(
-                func.count(JobItem.job_id),
-                func.min(JobItem.created_at),
-            ).where(
-                JobItem.idempotency_key.like(f"{prefix}%"),
-                JobItem.created_at >= since,
+        rows = conn.execute(
+            select(JobItem.idempotency_key, JobItem.created_at).where(
+                JobItem.idempotency_key.like(
+                    f"{escaped_prefix}%", escape="\\"
+                ),
                 JobItem.deleted_at.is_(None),
-            )
-        ).first()
-    count = int(row[0] or 0) if row is not None else 0
-    oldest = _parse_created_at(row[1]) if row is not None else None
+            ).limit(1000)
+        ).all()
+    non_conforming = 0
+    in_window: list[datetime] = []
+    for _key, created_at in rows:
+        parsed = _parse_created_at(created_at)
+        if parsed is None:
+            non_conforming += 1
+            continue
+        if parsed >= since:
+            in_window.append(parsed)
+    if non_conforming:
+        logger.warning(
+            "[LiveViewNotifyCap] %d notify-lane row(s) for view %s had a "
+            "non-conforming created_at and were excluded from the cap count",
+            non_conforming,
+            view_id[:8],
+        )
+    count = len(in_window)
+    oldest = min(in_window) if in_window else None
     return count, oldest
 
 
@@ -192,9 +240,10 @@ def evaluate_notify_cap(
         )
     except Exception as exc:  # noqa: BLE001 — the cap is a flood bound
         logger.warning(
-            "[LiveViewInteractive] notify-cap read failed for view %s: %s",
+            "[LiveViewNotifyCap] notify-cap read failed for view %s: %s: %s",
             view_id[:8],
             type(exc).__name__,
+            exc,
         )
         return NotifyCapDecision(
             allowed=True,
@@ -217,6 +266,10 @@ def evaluate_notify_cap(
     if oldest is not None:
         delta = (oldest + timedelta(seconds=window) - instant).total_seconds()
         retry_after = max(1, int(delta // 1) + 1)
+    elif count >= limit:
+        # oldest unknown (non-conforming rows, or a read that returned
+        # no parseable timestamp) — be honest: wait a full window.
+        retry_after = window
     return NotifyCapDecision(
         allowed=False,
         count=count,

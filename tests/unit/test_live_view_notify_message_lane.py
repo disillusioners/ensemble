@@ -37,7 +37,6 @@ rule — two live installs were deleted by an unfenced HOME-shaped fixture).
 from __future__ import annotations
 
 import importlib
-import os
 import pkgutil
 import shutil
 import tempfile
@@ -349,6 +348,11 @@ def _seed_system_parallel_queue(app) -> None:
 
 def _seed_creator_with_status(app, status: str) -> str:
     """Seed one creator Instance row with an explicit status."""
+    return _seed_creator_with_agent(app, "developer", status)
+
+
+def _seed_creator_with_agent(app, agent_id: str, status: str) -> str:
+    """Seed one creator Instance row with an explicit agent + status."""
     from daemon.repositories.instance.models import Instance
     from sqlmodel import Session
 
@@ -358,7 +362,7 @@ def _seed_creator_with_status(app, status: str) -> str:
         session.add(
             Instance(
                 instance_id=instance_id,
-                agent_id="developer",
+                agent_id=agent_id,
                 agent_dir=str((REPO_ROOT / "agents" / "developer").resolve()),
                 status=status,
             )
@@ -1143,3 +1147,211 @@ class TestTheCreatorSignalVocabulary:
             assert signal in ("queued", "capped") or str(signal).startswith(
                 "refused:"
             ), signal
+
+
+class TestTheDoorErrorBranches:
+    """THE DOOR'S ERROR BRANCHES — MAJOR-1's two regression pins.
+
+    (i) A non-resolving agent is refused BEFORE any row is written
+        (pre-commit ⇒ ``refused:enqueue_failed``, zero rows).
+    (ii) A post-commit failure (the shared prelude already committed
+        MessageQueue + Task, then ``enqueue`` raises) is NOT reported
+        as ``refused:*``: the Task is authoritative, so the door emits
+        the queued-class signal and the router stamps
+        ``last_notified_hash``. Decide by ROW REALITY, not by the
+        exception alone.
+    """
+
+    async def test_the_door_refuses_a_non_resolving_agent_with_zero_rows(
+        self, public_surface
+    ):
+        """MAJOR-1(a) — pre-commit refusal: typed, zero rows."""
+        app = public_surface
+        creator = _seed_creator_with_agent(
+            app, "custom:does-not-exist", "idle"
+        )
+        door = _build_door(app)
+
+        from daemon.services.sidecar_message_lane import CreatorSignalRefused
+
+        with pytest.raises(CreatorSignalRefused) as excinfo:
+            await door.enqueue_creator_signal(
+                instance_id=creator,
+                message="[live-view interactive] agent-not-found probe",
+                source="live-view-interactive",
+                idempotency_key="qa-notify:doorprobe:agent-not-found",
+            )
+        assert excinfo.value.reason == "creator_agent_not_found", excinfo.value
+        assert excinfo.value.status == "agent_not_found", excinfo.value
+        counts = _counts(app, "door")
+        assert counts == {
+            "job_queue_items": 0,
+            "job_locks": 0,
+            "message_queue": 0,
+            "task": 0,
+        }, counts
+
+    async def test_the_door_reports_queued_on_a_post_commit_failure(
+        self, public_surface
+    ):
+        """MAJOR-1(b) — post-commit failure ⇒ queued-class signal + rows."""
+        app = public_surface
+        creator = _seed_creator_with_status(app, "idle")
+        door = _build_door(app)
+
+        # Simulate a post-commit failure: the shared prelude has already
+        # committed MessageQueue + Task before enqueue runs. Monkeypatch
+        # the queue service's enqueue to raise AFTER the prelude.
+        original_enqueue = app.state.job_queue_service.enqueue
+
+        async def _raising_enqueue(**kwargs):
+            raise ValueError("Agent not found: developer")
+
+        app.state.job_queue_service.enqueue = _raising_enqueue
+
+        result = await door.enqueue_creator_signal(
+            instance_id=creator,
+            message="[live-view interactive] post-commit probe",
+            source="live-view-interactive",
+            idempotency_key="qa-notify:doorprobe:post-commit",
+        )
+        # The signal is NOT reported as refused — the rows are
+        # authoritative.
+        assert getattr(result, "creator_signal", None) == "queued", result
+        assert getattr(result, "rows_committed", False) is True, result
+        counts = _counts(app, "door")
+        assert counts["message_queue"] == 1, counts
+        assert counts["task"] == 1, counts
+        assert counts["job_queue_items"] == 0, counts
+        # the Task is claimable (PENDING)
+        tasks = _task_rows(app)
+        assert len(tasks) == 1, tasks
+        assert tasks[0][1] == "pending", tasks
+
+        # restore
+        app.state.job_queue_service.enqueue = original_enqueue
+
+
+class TestTheCappedCommit:
+    """THE CAPPED /commit AUTO-SIGNAL — the signal is SKIPPED, the commit stays durable."""
+
+    async def test_a_capped_notify_skips_the_commit_auto_signal(self, public_surface):
+        app = public_surface
+        creator = _seed_creator_with_status(app, "idle")
+        view_id, write_token, question_id = _define_view_with_question(
+            app, creator, "capped-commit"
+        )
+        headers = {"X-View-Write-Token": write_token}
+        async with _http_client(app) as client:
+            # saturate the cap (5)
+            for index in range(5):
+                a = await client.post(
+                    f"/views/public/interactive/{view_id}/answer",
+                    headers=headers,
+                    json={
+                        "question_id": question_id,
+                        "value": {"mode": "custom", "text": f"answer {index}"},
+                    },
+                )
+                assert a.status_code == 200, a.text
+                n = await client.post(
+                    f"/views/public/interactive/{view_id}/notify",
+                    headers=headers,
+                    json={"message": "please check the answers"},
+                )
+                assert n.status_code == 200, n.text
+            # a NEW commit (a new answer set) — the auto-signal is capped
+            a = await client.post(
+                f"/views/public/interactive/{view_id}/answer",
+                headers=headers,
+                json={
+                    "question_id": question_id,
+                    "value": {"mode": "custom", "text": "answer 5"},
+                },
+            )
+            assert a.status_code == 200, a.text
+            commit = await client.post(
+                f"/views/public/interactive/{view_id}/commit",
+                headers=headers,
+                json={},
+            )
+            assert commit.status_code == 200, commit.text
+            body = commit.json()
+            assert body.get("creator_signal") == "capped", body
+            assert body.get("job_id") is None, body
+        counts = _counts(app, "capped-commit")
+        # the commit's auto-signal wrote NOTHING on the message lane
+        assert counts["job_queue_items"] == 5, counts
+        assert counts["task"] == 5, counts
+
+
+class TestTheCapReadFailureFailsOpen:
+    """THE CAP READ FAILS OPEN — the notify succeeds + reason 'cap_read_failed'."""
+
+    async def test_the_cap_read_failure_fails_open(self, public_surface):
+        app = public_surface
+        creator = _seed_creator_with_status(app, "idle")
+        view_id, write_token, question_id = _define_view_with_question(
+            app, creator, "cap-read-fail"
+        )
+        headers = {"X-View-Write-Token": write_token}
+        service = app.state.live_view_interactive_service
+        # make the cap's count query raise
+        import daemon.services.live_view_notify_cap as _cap
+
+        _original = _cap.count_notify_signals_in_window
+
+        def _raising(*a, **k):
+            raise RuntimeError("db hiccup")
+
+        _cap.count_notify_signals_in_window = _raising
+        async with _http_client(app) as client:
+            answer = await client.post(
+                f"/views/public/interactive/{view_id}/answer",
+                headers=headers,
+                json={
+                    "question_id": question_id,
+                    "value": {"mode": "custom", "text": "answer 0"},
+                },
+            )
+            assert answer.status_code == 200, answer.text
+            notify = await client.post(
+                f"/views/public/interactive/{view_id}/notify",
+                headers=headers,
+                json={"message": "please check the answers"},
+            )
+            assert notify.status_code == 200, notify.text
+            body = notify.json()
+            assert body.get("creator_signal") == "queued", body
+        counts = _counts(app, "cap-read-fail")
+        assert counts["job_queue_items"] == 1, counts
+        # restore
+        _cap.count_notify_signals_in_window = _original
+
+
+class TestTheTerminalStatuses:
+    """THE FOUR TERMINAL STATUSES — each refused, zero rows, not revived."""
+
+    @pytest.mark.parametrize("status", ["completed", "error", "terminated", "failed"])
+    async def test_the_door_refuses_each_terminal_status(self, public_surface, status):
+        app = public_surface
+        creator = _seed_creator_with_status(app, status)
+        door = _build_door(app)
+
+        from daemon.services.sidecar_message_lane import CreatorSignalRefused
+
+        with pytest.raises(CreatorSignalRefused) as excinfo:
+            await door.enqueue_creator_signal(
+                instance_id=creator,
+                message="[live-view interactive] terminal probe",
+                source="live-view-interactive",
+                idempotency_key=f"qa-notify:doorprobe:terminal-{status}",
+            )
+        assert excinfo.value.reason == "creator_instance_terminal", excinfo.value
+        assert excinfo.value.status == "terminal", excinfo.value
+        counts = _counts(app, "door")
+        assert counts["job_queue_items"] == 0, counts
+        assert counts["task"] == 0, counts
+        assert _creator_status(app, creator) == status, (
+            "a terminal creator must NOT be revived"
+        )

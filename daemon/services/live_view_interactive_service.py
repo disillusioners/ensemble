@@ -555,7 +555,7 @@ class LiveViewInteractiveService:
         engine,
         *,
         clock: Optional[Callable] = None,
-        notify_cap: Any = None,
+        notify_cap: "LiveViewNotifyCapConfig | None" = None,
     ) -> None:
         self._engine = engine
         self._clock = clock
@@ -1588,11 +1588,9 @@ class LiveViewInteractiveService:
         return evaluate_notify_cap(
             self._engine,
             view_id,
-            enabled=bool(getattr(self._notify_cap, "enabled", True)),
-            max_per_hour=int(getattr(self._notify_cap, "max_per_hour", 5)),
-            window_seconds=int(
-                getattr(self._notify_cap, "window_seconds", 3600)
-            ),
+            enabled=bool(self._notify_cap.enabled),
+            max_per_hour=int(self._notify_cap.max_per_hour),
+            window_seconds=int(self._notify_cap.window_seconds),
             now=now,
         )
 

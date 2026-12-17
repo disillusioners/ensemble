@@ -114,12 +114,32 @@ class CreatorSignalRefused(ValueError):
 
 @dataclass(frozen=True)
 class DoorEnqueueResult:
-    """The door's answer — the shared lane's handles."""
+    """The door's answer — the shared lane's handles + its own verdict.
+
+    ``creator_signal`` is the ADDITIVE lane field the router carries in
+    its body: ``queued`` / ``consumed_mid_turn`` / ``refused:<reason>`` /
+    ``capped``. The door emits ``queued`` only when the lane actually
+    produced a claimable Task (``result.queued`` is True); a non-queued
+    lane result (the deferred-pause marker) is NEVER reported as
+    ``queued`` — it rides the refusal row instead.
+
+    ``not_queued_reason`` is the lane's own reason (``deferred_pause_
+    marker`` / ``task_id_refresh_failed``) — propagated for diagnostics
+    and for the regression pins.
+
+    ``rows_committed`` records ROW REALITY (MAJOR-1(b)): True when the
+    shared prelude's transaction committed (MessageQueue + Task rows
+    exist) — i.e. when a failure is POST-COMMIT and the signal must be
+    reported as the queued-class value rather than ``refused:*``.
+    """
 
     instance_id: str
-    job_id: str
+    job_id: str | None = None
     message_id: str | None = None
     status: str = "queued"
+    creator_signal: str = "queued"
+    not_queued_reason: str | None = None
+    rows_committed: bool = False
 
 
 class _NoopLiveHub:
@@ -151,6 +171,13 @@ class _SidecarManagerFacade:
 
         self.engine = engine
         self.write_guard = WritePauseGuard()
+        # DISCLOSED DIVERGENCE (MIN-g): the facade stubs the deferred-
+        # question marker as a permanently empty set, which DISABLES the
+        # shared lane's deferred-pause marker guard
+        # (instance_messaging.py:3255-3256 -> :3309-3319). On the MAIN
+        # the marker is set by the in-graph pause choreography; the
+        # sidecar never runs that choreography, so the marker can never
+        # fire here. Disclosed in the decisions.md Round-6 record.
         self._deferred_question_pause: set[str] = set()
         self._instance_repository = instance_repository
         self._job_queue_service = job_queue_service
@@ -171,6 +198,47 @@ class _SidecarManagerFacade:
         return None
 
 
+def _rows_committed(
+    engine: Any,
+    *,
+    instance_id: str,
+    source: str,
+    started_at: "datetime",
+) -> bool:
+    """ROW REALITY (MAJOR-1(b)): did the shared prelude commit a
+    MessageQueue row for this call?
+
+    The shared prelude commits MessageQueue + Task in its own transaction
+    BEFORE ``JobQueueService.enqueue`` runs, so any failure inside
+    ``enqueue`` (or after) leaves the rows committed. The door decides
+    "queued-class vs refused" by ROW REALITY, not by the exception alone.
+    """
+    from datetime import datetime as _dt
+    from sqlmodel import Session, select
+
+    from daemon.repositories.message_queue.models import MessageQueue
+
+    try:
+        with Session(engine) as session:
+            rows = session.exec(
+                select(MessageQueue).where(
+                    MessageQueue.instance_id == instance_id,
+                    MessageQueue.source == source,
+                )
+            ).all()
+    except Exception:  # noqa: BLE001 — fail closed (treat as pre-commit)
+        return False
+    for row in rows:
+        enqueued = getattr(row, "enqueued_at", None)
+        if isinstance(enqueued, _dt) and enqueued >= started_at.replace(
+            tzinfo=None
+        ):
+            return True
+        if isinstance(enqueued, str) and enqueued >= started_at.isoformat():
+            return True
+    return False
+
+
 class PublicSurfaceMessageLane:
     """THE DOOR — the public surface's single creator-signal entry point.
 
@@ -181,10 +249,18 @@ class PublicSurfaceMessageLane:
             idempotency_key=...,
         )
 
-    A refusal raises :class:`CreatorSignalRefused` — with ZERO rows
-    written (the refusal is raised BEFORE the shared call, and the
-    shared call's own refusals — the missing instance, the supersession
-    fence — abort their transaction).
+    A PRE-COMMIT refusal raises :class:`CreatorSignalRefused` — with
+    ZERO rows written (the refusal is raised BEFORE the shared call, and
+    the shared call's own refusals — the missing instance, the
+    supersession fence — abort their transaction).
+
+    A POST-COMMIT failure (the shared prelude has already committed
+    MessageQueue + Task before ``JobQueueService.enqueue`` runs) does NOT
+    raise and does NOT say ``refused:*``: the Task is authoritative, so
+    the door emits the queued-class signal (``creator_signal="queued"``,
+    ``rows_committed=True``) and the router stamps
+    ``last_notified_hash``. Decide by ROW REALITY, not by the exception
+    alone.
     """
 
     def __init__(
@@ -220,6 +296,20 @@ class PublicSurfaceMessageLane:
         Raises :class:`CreatorSignalRefused` (ZERO rows written) when the
         origin is not the notify origin, the creator is missing, the
         creator is terminal, or the supersession fence refuses.
+
+        MAJOR-1 (a) — the creator's ``agent_id`` is PRE-VALIDATED here,
+        before the shared call: a non-resolving agent would make the
+        shared lane's ``enqueue`` raise POST-COMMIT (the prelude has
+        already written MessageQueue + Task) — a signal reported as
+        refused while the rows are claimable. Refusing BEFORE anything
+        is written keeps the zero-row guarantee honest.
+
+        MAJOR-1 (b) — a failure AFTER the prelude committed (the rows
+        already exist) is NOT reported as ``refused:*``: the Task is
+        authoritative, so the door emits the queued-class signal and the
+        router stamps ``last_notified_hash``. Only a pre-commit failure
+        may say refused (zero rows). The decision is made by ROW REALITY,
+        not by the exception alone.
         """
         if source != NOTIFY_SOURCE:
             raise CreatorSignalRefused("wrong_origin", status="unknown")
@@ -237,6 +327,21 @@ class PublicSurfaceMessageLane:
             # terminal creator. The public surface refuses instead.
             raise CreatorSignalRefused(
                 "creator_instance_terminal", status="terminal"
+            )
+
+        # PRE-VALIDATE the creator's agent_id (MAJOR-1(a)): a
+        # non-resolving agent would make the shared lane's enqueue raise
+        # POST-COMMIT (the prelude has already written MessageQueue +
+        # Task) — a signal reported as refused while the rows are
+        # claimable. Refuse BEFORE anything is written.
+        from daemon.registry import get_registry as _get_registry
+
+        agent_meta = _get_registry().get_resolved(
+            getattr(instance, "agent_id", None)
+        )
+        if agent_meta is None:
+            raise CreatorSignalRefused(
+                "creator_agent_not_found", status="agent_not_found"
             )
 
         # LAZY imports — the module-scope closure of this file stays
@@ -257,6 +362,9 @@ class PublicSurfaceMessageLane:
         messaging = InstanceMessagingService(
             manager=facade, cancellation_service=CancellationService(facade)
         )
+        from datetime import datetime as _dt, timezone as _tz
+
+        started_at = _dt.now(_tz.utc)
         try:
             result = await messaging.enqueue_message_job(
                 instance_id=instance_id,
@@ -273,20 +381,79 @@ class PublicSurfaceMessageLane:
             raise CreatorSignalRefused(
                 "creator_instance_superseded", status="superseded"
             ) from exc
-        except ValueError as exc:
-            # ANY OTHER ValueError from the shared lane (e.g. the queue
-            # service's "no system parallel queue found for project") is
-            # NOT an instance fact ⇒ the catch-all taxonomy row, never a
-            # missing-creator masquerade (O2's taxonomy fix).
+        except Exception as exc:  # noqa: BLE001
+            # MAJOR-1(b): ROW REALITY. The shared prelude commits
+            # MessageQueue + Task BEFORE enqueue runs, so any exception
+            # here means the rows are already committed — the Task is
+            # authoritative. Decide by ROW REALITY, not by the exception
+            # alone: if a MessageQueue row for this call exists, emit the
+            # queued-class signal (never refused:*); only a pre-commit
+            # failure (no row) may say refused.
+            if _rows_committed(
+                self._engine,
+                instance_id=instance_id,
+                source=source,
+                started_at=started_at,
+            ):
+                logger.warning(
+                    "[LiveViewInteractive] creator signal enqueue raised "
+                    "POST-COMMIT for view-less instance %s: %s — the "
+                    "MessageQueue + Task rows are authoritative, reporting "
+                    "queued",
+                    instance_id[:8],
+                    type(exc).__name__,
+                )
+                return DoorEnqueueResult(
+                    instance_id=instance_id,
+                    job_id=None,
+                    message_id=None,
+                    status="queued",
+                    creator_signal="queued",
+                    not_queued_reason=None,
+                    rows_committed=True,
+                )
             raise CreatorSignalRefused(
                 "enqueue_failed", status="unknown"
             ) from exc
+
+        # Read the lane's NOT-QUEUED reason (hygiene: a non-queued
+        # result — the deferred-pause marker / a task_id refresh failure
+        # — must NOT be reported as "queued"; empty job_id = failure).
+        # NOTE: ``AsyncMessageResult.queued`` is the QUEUE-CAPACITY
+        # boolean (True = the queue is saturated), NOT the "was the job
+        # actually enqueued" boolean — so the door keys off
+        # ``not_queued_reason`` (None ⇒ the Task was created ⇒ the
+        # signal is claimable).
+        not_queued_reason = getattr(result, "not_queued_reason", None)
         job_id = getattr(result, "job_id", None)
         message_id = getattr(result, "message_id", None)
+        if not job_id:
+            # empty job_id = failure
+            raise CreatorSignalRefused("enqueue_failed", status="unknown")
+        if not_queued_reason:
+            logger.warning(
+                "[LiveViewInteractive] creator signal NOT claimable "
+                "(not_queued_reason=%s) for instance %s",
+                not_queued_reason,
+                instance_id[:8],
+            )
+            return DoorEnqueueResult(
+                instance_id=instance_id,
+                job_id=str(job_id),
+                message_id=str(message_id) if message_id else None,
+                status="queued",
+                creator_signal="refused:enqueue_failed",
+                not_queued_reason=not_queued_reason,
+                rows_committed=True,
+            )
         return DoorEnqueueResult(
             instance_id=instance_id,
-            job_id=str(job_id) if job_id else "",
+            job_id=str(job_id),
             message_id=str(message_id) if message_id else None,
+            status="queued",
+            creator_signal="queued",
+            not_queued_reason=None,
+            rows_committed=True,
         )
 
 
