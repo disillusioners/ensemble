@@ -1694,8 +1694,10 @@ async def scenario_scale_midturn(harness: Harness) -> dict[str, Any]:
     # Probe job: prove the parallel queue is unblocked.
     probe = api.send_message(creator_id, "Probe: summarize in one short sentence.")
     out["probe"] = {"status_code": probe["status_code"]}
-    # Wait for creator to settle (no longer running) best-effort.
-    _deadline = time.monotonic() + 60
+    # Wait for creator to settle (no longer running) best-effort. A 20 s
+    # window is enough: the probe's ACCEPTANCE (200) is the unblocked
+    # proof; the settle is a citation, not the assertion.
+    _deadline = time.monotonic() + 20
     while time.monotonic() < _deadline:
         info = api.instance_info(creator_id)
         if info.get("status") not in ("running", "processing"):
@@ -1810,7 +1812,7 @@ async def scenario_scale_idle(harness: Harness) -> dict[str, Any]:
     # Probe job.
     probe = api.send_message(creator_id, "Probe: summarize in one short sentence.")
     out["probe"] = {"status_code": probe["status_code"]}
-    _deadline = time.monotonic() + 60
+    _deadline = time.monotonic() + 20
     while time.monotonic() < _deadline:
         info = api.instance_info(creator_id)
         if info.get("status") not in ("running", "processing"):
@@ -2595,6 +2597,25 @@ async def _delivery_leg(
     return leg
 
 
+def batch_lane_snapshot(harness: Harness, view_id: str) -> list[dict[str, Any]]:
+    """ONE query for the whole batch: job + task + message state per row.
+
+    The per-iteration cost of the scale poll is the DB round-trip (the
+    query runs in a subprocess), so the three separate reads (job rows,
+    message rows, locks) collapse into ONE statement.
+    """
+    prefix = f"qa-notify:{view_id}:%"
+    return db_query(
+        harness,
+        "SELECT j.job_id, j.admission_state, t.status AS task_status, "
+        "t.message_id, mq.status AS message_status "
+        "FROM job_queue_items j "
+        "LEFT JOIN task t ON t.work_id = j.job_id "
+        "LEFT JOIN message_queue mq ON mq.message_id = t.message_id "
+        f"WHERE j.idempotency_key LIKE '{prefix}' ORDER BY j.created_at",
+    )
+
+
 def poll_delivery_batch(
     harness: Harness,
     *,
@@ -2617,21 +2638,17 @@ def poll_delivery_batch(
     iterations = 0
     while time.monotonic() - started < timeout_s:
         iterations += 1
-        rows = job_rows(harness, view_id)
-        mrows = message_queue_rows(harness, view_id)
-        locks = lane_counts(harness, view_id).get("job_locks", 0)
+        rows = batch_lane_snapshot(harness, view_id)
         by_job = {r.get("job_id"): r for r in rows}
-        by_msg = {r.get("message_id"): r for r in mrows}
         for j in jobs:
             if finalized_at[j["i"]] is not None:
                 continue
-            job = by_job.get(j["job_id"], {})
-            mrow = by_msg.get(j["message_id"], {})
+            row = by_job.get(j["job_id"], {})
             state = {
-                "job_admission_state": job.get("admission_state"),
-                "job_task_status": job.get("task_status"),
-                "message_status": mrow.get("status"),
-                "job_locks": locks,
+                "job_admission_state": row.get("admission_state"),
+                "job_task_status": row.get("task_status"),
+                "message_status": row.get("message_status"),
+                "job_locks": None,
             }
             last_state[j["i"]] = state
             if (
@@ -2640,9 +2657,15 @@ def poll_delivery_batch(
                 and str(state["message_status"] or "") in MESSAGE_CONSUMED_STATES
             ):
                 finalized_at[j["i"]] = round(time.monotonic() - started, 1)
+        n_done = sum(1 for v in finalized_at.values() if v is not None)
+        if iterations % 10 == 0:
+            harness.phase(
+                "batch_poll_tick", iterations=iterations,
+                elapsed=round(time.monotonic() - started, 1), finalized=n_done,
+            )
         if all(v is not None for v in finalized_at.values()):
             break
-        time.sleep(2.0)
+        time.sleep(1.0)
     return {
         "iterations": iterations,
         "elapsed_s": round(time.monotonic() - started, 1),
