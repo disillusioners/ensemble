@@ -72,6 +72,8 @@ import openai
 from .llm_failover import current_failover_url, invoke_raw_with_failover
 from .skill_embedding_service import SkillEmbeddingService
 
+from .embedded_llm_stream import stream_text
+
 logger = logging.getLogger(__name__)
 
 
@@ -246,30 +248,36 @@ def _do_chat_call(
     system_prompt: str,
     user_prompt: str,
     *,
+    chat_base_url_backup: str | None = None,
     http_client: Any | None = None,
-) -> Any:
-    """Run a chat completion via a fresh OpenAI-compatible client.
+) -> str:
+    """Run a chat completion via the shared embedded-LLM streaming helper.
 
-    Mirror of :func:`daemon.services.skill_embedding_service._do_chat_call`.
-    Module-level helper so the HA facade can re-enter it on every
-    retry attempt — the closure-pattern with late-bound defaults
-    would risk capturing the wrong URL across retries.
+    Mirror of :func:`daemon.services.skill_embedding_service`'s migrated
+    trigger-query path. Module-level helper so the production call path
+    (and the test seam) can re-enter it; the HA failover + retry budget
+    now live inside :func:`stream_text`.
     """
-    url = current_failover_url() or chat_base_url
-    client_kwargs: dict[str, Any] = {
-        "api_key": chat_api_key or "",
-        "base_url": url or None,
+    failover_config = {
+        "base_url": chat_base_url,
+        "base_url_backup": chat_base_url_backup,
+        "api_key": chat_api_key,
     }
-    if http_client is not None:
-        client_kwargs["http_client"] = http_client
-    client = openai.OpenAI(**client_kwargs)
-    return client.chat.completions.create(
-        model=chat_model,
+    return stream_text(
+        llm_config=failover_config,
         messages=[
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
+        model=chat_model,
         temperature=0.7,
+        per_attempt_timeout_s=600.0,
+        total_cap_s=45.0,
+        transient_max=3,
+        timeout_max=2,
+        sdk_max_retries=0,
+        http_client=http_client,
+        site="snapshot_embedding.trigger_queries",
     )
 
 
@@ -294,7 +302,15 @@ def _do_embed_call(
 
 
 def _extract_chat_content(response: Any) -> str:
-    """Pull the textual content out of a chat completion response."""
+    """Pull the textual content out of a chat completion response.
+
+    Accepts a plain ``str`` (the shape the production path produces —
+    the shared embedded-LLM helper :func:`stream_text` aggregates the SSE
+    chunks into the final text before handing it back) as well as the
+    common ``response.choices[0].message.content`` shape.
+    """
+    if isinstance(response, str):
+        return response
     try:
         choices = getattr(response, "choices", None) or []
         if not choices:
@@ -430,24 +446,16 @@ class SnapshotEmbeddingService:
             chat_base_url = self._resolve_chat_base_url()
             chat_api_key = self._resolve_chat_api_key()
 
-            chat_failover_config = {
-                "base_url": chat_base_url,
-                "base_url_backup": self.llm_config.get("base_url_backup"),
-                "api_key": chat_api_key,
-            }
-            chat_callable = lambda: _do_chat_call(
+            raw_text = await asyncio.to_thread(
+                _do_chat_call,
                 chat_model=chat_model,
                 chat_base_url=chat_base_url,
                 chat_api_key=chat_api_key,
                 system_prompt=system_prompt,
                 user_prompt=user_prompt,
+                chat_base_url_backup=self.llm_config.get("base_url_backup"),
             )
-            response = await asyncio.to_thread(
-                invoke_raw_with_failover,
-                chat_callable,
-                chat_failover_config,
-            )
-            raw_text = _extract_chat_content(response)
+            raw_text = _extract_chat_content(raw_text)
             queries = _parse_trigger_queries(raw_text)
             return _clamp_queries(queries)
         except Exception as e:
