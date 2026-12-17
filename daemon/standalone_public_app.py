@@ -585,6 +585,14 @@ def create_public_surface_app(
     app.state.config = config
     app.state.data_dir = Path(data_dir) if data_dir is not None else None
     app.state.public_health = PublicHealthState()
+    # P2 role gate (qna-angular-spa Phase 3): the qa-app anonymous
+    # asset exemption is evaluated only for an app that IDENTIFIES as
+    # the public surface. ``config.yaml`` is shared with the main app,
+    # so without this flag one operator-declared conforming ``qa-app``
+    # entry would hand the MAIN app the same anonymous lane. Set HERE,
+    # in the sidecar factory ONLY — the main app never sets it, so the
+    # exemption is structurally impossible there.
+    app.state.public_surface_role = True
 
     # ── the middleware stack (EXPLICIT AND MINIMAL) ──
     # Registration order is REVERSED execution order: the LAST added

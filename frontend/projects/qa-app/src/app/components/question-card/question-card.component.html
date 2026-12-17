@@ -1,0 +1,122 @@
+<article class="card" [class.is-saving]="saving()" data-testid="question-card">
+  <header class="card-head">
+    <span class="ordinal" aria-hidden="true">{{ question().ordinal }}</span>
+    <div class="head-text">
+      <h2 class="question-text">{{ question().text }}</h2>
+      <p class="question-meta">
+        <span class="badge badge-type">{{ typeLabel() }}</span>
+        @if (question().required) {
+          <span class="badge badge-required">Required</span>
+        }
+        @if (question().recommended_option !== null) {
+          <span class="badge badge-recommended">A recommendation is marked</span>
+        }
+      </p>
+    </div>
+    <button
+      type="button"
+      class="ghost detail-btn"
+      data-testid="detail-btn"
+      [attr.aria-label]="'More detail for question ' + question().ordinal"
+      (click)="detail.emit()"
+    >
+      <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+        <path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13Zm0 3a1 1 0 1 1 0 2 1 1 0 0 1 0-2Zm.9 7.1H7.1V7.2h1.8v4.4Z" />
+      </svg>
+      <span>More detail</span>
+    </button>
+  </header>
+
+  <div class="card-body">
+    @if (isText()) {
+      <label class="field-label" [attr.for]="textId()">Your answer</label>
+      <textarea
+        [id]="textId()"
+        class="text-input"
+        rows="4"
+        [attr.maxlength]="maxChars"
+        [value]="textDraft()"
+        [disabled]="disabled()"
+        placeholder="Type your answer"
+        data-testid="text-input"
+        (input)="onTextInput($event)"
+        (blur)="flush()"
+      ></textarea>
+      <p class="counter" [class.counter-over]="textOverLimit()" data-testid="text-counter">
+        {{ textLength() }} / {{ maxChars }}
+      </p>
+    } @else if (!hasOptions()) {
+      <p class="hint">This question has no listed options — write your own answer.</p>
+    } @else {
+      <fieldset class="options">
+        <legend class="visually-hidden">{{ typeLabel() }}</legend>
+        @for (option of question().options; track $index) {
+          <label class="option">
+            <input
+              [type]="isMulti() ? 'checkbox' : 'radio'"
+              [name]="groupName()"
+              [value]="option"
+              [checked]="isOptionChecked(option)"
+              [disabled]="disabled()"
+              (change)="onOptionChange(option, $event)"
+            />
+            <span class="option-text">{{ option }}</span>
+            @if (option === question().recommended_option) {
+              <span class="badge badge-recommended">Recommended</span>
+            }
+          </label>
+        }
+      </fieldset>
+      @if (multiEmpty()) {
+        <p class="hint hint-warn">Select at least one option, or use the custom answer below.</p>
+      }
+    }
+
+    @if (customAvailable()) {
+      <div class="custom">
+        <button
+          type="button"
+          class="chip"
+          [class.is-on]="customMode()"
+          [disabled]="disabled()"
+          [attr.aria-expanded]="customMode()"
+          data-testid="custom-toggle"
+          (click)="toggleCustom()"
+        >
+          {{ customMode() ? 'Use a listed option instead' : 'Other / custom answer' }}
+        </button>
+        @if (customMode()) {
+          <label class="field-label" [attr.for]="customId()">Your own answer</label>
+          <textarea
+            [id]="customId()"
+            class="text-input"
+            rows="3"
+            [attr.maxlength]="maxChars"
+            [value]="customText()"
+            [disabled]="disabled()"
+            placeholder="Write your own answer"
+            data-testid="custom-input"
+            (input)="onCustomInput($event)"
+            (blur)="flush()"
+          ></textarea>
+          <p class="counter" [class.counter-over]="customOverLimit()" data-testid="custom-counter">
+            {{ customRawLength() }} / {{ maxChars }}
+          </p>
+          @if (customLength() === 0) {
+            <p class="hint hint-warn">A custom answer must not be blank.</p>
+          }
+        }
+      </div>
+    }
+  </div>
+
+  <footer class="card-foot">
+    @if (saving()) {
+      <span class="save-chip is-saving" role="status" data-testid="save-chip">Saving…</span>
+    } @else if (hasError()) {
+      <span class="save-chip is-error" role="status" data-testid="save-chip">Not saved — retry</span>
+    } @else if (question().saved_at !== null) {
+      <span class="save-chip is-saved" role="status" data-testid="save-chip">Saved</span>
+    }
+  </footer>
+</article>

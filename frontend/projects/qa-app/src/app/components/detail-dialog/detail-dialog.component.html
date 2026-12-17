@@ -1,0 +1,56 @@
+<div class="dialog" [class.is-expanded]="expanded()">
+  <header class="dialog-head">
+    <div class="dialog-titles">
+      <p class="dialog-eyebrow">Question {{ data.ordinal }} · detail</p>
+      <p class="dialog-question">{{ data.questionText }}</p>
+    </div>
+    <div class="dialog-actions">
+      <button
+        type="button"
+        class="icon-btn"
+        data-testid="detail-expand"
+        [attr.aria-pressed]="expanded()"
+        [attr.aria-label]="expanded() ? 'Exit full screen' : 'Full screen'"
+        (click)="toggleFullscreen()"
+      >
+        @if (expanded()) {
+          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <path d="M6 2v4H2v1.5h5.5V2H6Zm4 12v-4h4V8.5H8.5V14H10Z" />
+          </svg>
+        } @else {
+          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <path d="M2 2h5v1.5H3.5V7H2V2Zm12 12H9v-1.5h3.5V9H14v5Z" />
+          </svg>
+        }
+      </button>
+      <button
+        type="button"
+        class="icon-btn"
+        data-testid="detail-close"
+        aria-label="Close detail"
+        (click)="close()"
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+          <path d="m4 4 8 8m0-8-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none" />
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="dialog-frame-wrap">
+    @if (!frameLoaded()) {
+      <p class="frame-loading" role="status">Loading detail…</p>
+    }
+    <iframe
+      #frame
+      class="detail-frame"
+      data-testid="detail-iframe"
+      [src]="data.url"
+      [title]="'Detail for question ' + data.ordinal"
+      sandbox="allow-scripts"
+      referrerpolicy="no-referrer"
+      loading="eager"
+      (load)="onFrameLoad()"
+    ></iframe>
+  </div>
+</div>

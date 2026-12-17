@@ -1,0 +1,98 @@
+@use '@angular/cdk' as cdk;
+
+/*
+ * Q&A shell (qa-app) global styles.
+ *
+ * Deliberately NO Material theme: only MatDialog (behaviour) is used, so the
+ * overlay plumbing comes from the CDK mixin and the dialog surface is styled with
+ * the house palette below. This keeps the initial CSS bundle small enough for the
+ * 400 kB warn budget and avoids pulling a full M3 theme into a 6-question page.
+ */
+@include cdk.overlay();
+@include cdk.a11y-visually-hidden();
+
+:root {
+  --bg: #0f172a;
+  --text: #e2e8f0;
+  --surface: #1e293b;
+  --surface-2: #273449;
+  --border: #334155;
+  --border-strong: #475569;
+  --muted: #94a3b8;
+  --accent: #38bdf8;
+  --accent-strong: #0ea5e9;
+  --accent-dim: #0e7490;
+  --danger: #f87171;
+  --warn: #fbbf24;
+  --ok: #4ade80;
+
+  color-scheme: dark;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    'Helvetica Neue',
+    Arial,
+    'Noto Sans',
+    sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+button,
+input,
+textarea {
+  font-family: inherit;
+}
+
+/* ---- Material dialog shell (MatDialog behaviour, house-palette surface) ---- */
+
+.qa-dialog-panel {
+  --mat-dialog-container-color: var(--surface);
+  --mat-dialog-container-shape: 14px;
+  --mat-dialog-container-elevation-shadow: 0 24px 60px rgb(2 6 23 / 55%);
+}
+
+.qa-dialog-panel .mat-mdc-dialog-surface {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.qa-dialog-backdrop {
+  background: rgb(2 6 23 / 68%);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}

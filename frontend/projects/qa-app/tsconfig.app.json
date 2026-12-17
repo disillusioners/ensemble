@@ -1,0 +1,12 @@
+/* qa-app — the Q&A live-view SPA (Phase 4 of the qna-angular-spa plan).
+   Extends the workspace tsconfig so the strictness/target policy is shared with the
+   main frontend; only the entry scope differs. */
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "outDir": "../../out-tsc/qa-app",
+    "types": []
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": ["src/**/*.spec.ts"]
+}
