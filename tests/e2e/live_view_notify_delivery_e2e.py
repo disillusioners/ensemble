@@ -837,8 +837,14 @@ class Harness:
     # ── evidence ────────────────────────────────────────────────────
 
     def open_evidence(self) -> None:
+        # The stamp is SECOND-resolution and other lanes run this harness
+        # concurrently on the same host: a pid suffix keeps each run's dir
+        # unique (a collision would make a later `ls -dt` read the WRONG
+        # run's evidence).
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        self.evidence_dir = Path(f"/tmp/notify-e2e-evidence-{stamp}")
+        self.evidence_dir = Path(
+            f"/tmp/notify-e2e-evidence-{stamp}-{os.getpid()}"
+        )
         self.evidence_dir.mkdir(parents=True, exist_ok=False)
 
     def record(self, name: str, payload: Any) -> None:
