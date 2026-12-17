@@ -200,3 +200,42 @@ def test_secret_redaction_helper():
 
     out = _redact_secret_shaped_tokens("key=sk-abcdefghijklmnopqrstuvwxyz payload")
     assert "sk-abcdefghijklmnopqrstuvwxyz" not in out
+
+
+def test_secret_redaction_covers_underscored_prefixes():
+    """Y4 — N3's ``\\b`` anchor could not fire after ``_``.
+
+    ``_`` is a WORD character, so ``\\b`` never matched between the
+    ``_`` and the keyword: ``api_key_abcdefgh123456`` shipped
+    UNREDACTED. The negative lookbehind fixes it — while an embedded
+    keyword inside an innocuous word stays untouched.
+
+    MUTATION (matrix row M57): restore the ``\\b`` anchor ⇒ RED: the
+    secret-shaped token survives.
+    """
+    from daemon.llm_error_classifier import _redact_secret_shaped_tokens
+
+    out = _redact_secret_shaped_tokens("api_key_abcdefgh123456")
+    assert "abcdefgh123456" not in out, (
+        f"a secret-shaped token must be redacted; got {out!r}"
+    )
+    assert "[REDACTED]" in out
+
+    # The N3 twin: a keyword embedded in an innocuous word must NOT be
+    # redacted (the ``monkey…`` → ``key…`` false positive stays closed).
+    untouched = _redact_secret_shaped_tokens("monkeybusiness1234")
+    assert "monkeybusiness1234" in untouched, (
+        f"an innocuous word must not be redacted; got {untouched!r}"
+    )
+    assert "[REDACTED]" not in untouched
+
+
+def test_secret_redaction_covers_hyphenated_values():
+    """Y4 — the hyphenated value form (``sk-live-…``) is redacted too."""
+    from daemon.llm_error_classifier import _redact_secret_shaped_tokens
+
+    out = _redact_secret_shaped_tokens("sk-live-abcdefghijklmnop")
+    assert "abcdefghijklmnop" not in out, (
+        f"a hyphenated secret must be redacted; got {out!r}"
+    )
+    assert "[REDACTED]" in out

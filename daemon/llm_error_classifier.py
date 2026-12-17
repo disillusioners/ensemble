@@ -591,11 +591,18 @@ def _redact_secret_shaped_tokens(text: str) -> str:
     """Redact secret-shaped tokens from a harvest message (best-effort)."""
     try:
         out = text
-        # N3 — the keyword alternation is WORD-BOUNDARY anchored: without
-        # the leading ``\b`` a keyword embedded in an innocuous word
-        # ("monkey…" → "key…") matched and redacted a slice of it.
+        # N3 — the keyword alternation is anchored by a NEGATIVE LOOKBEHIND
+        # (not a word boundary): ``\b`` cannot fire right after ``_``
+        # (``_`` is a word character), so a secret shaped
+        # ``api_key_abcdefgh123456`` slipped through unredacted. The
+        # lookbehind only rejects an ALPHANUMERIC predecessor, so the
+        # keyword may be preceded by ``_``/``-`` (the common
+        # ``<prefix>_<secret>`` shapes) while an embedded keyword inside
+        # an innocuous word ("monkeybusiness1234" → "key…") is still NOT
+        # matched.
         out = re.sub(
-            r"(?i)\b(?:sk|pk|api|token|secret|key)[-_]?[A-Za-z0-9]{8,}",
+            r"(?i)(?<![A-Za-z0-9])(?:sk|pk|api|token|secret|key)"
+            r"(?:[-_][A-Za-z0-9-]{8,}|[A-Za-z0-9]{8,})",
             "[REDACTED]",
             out,
         )
