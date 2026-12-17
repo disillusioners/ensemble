@@ -3941,6 +3941,7 @@ async def _maybe_pre_terminal_repair(
                 f"{len(_repair_full_heal.synthesized)} "
                 f"removed={len(_repair_full_heal.removed_message_ids)}"
             )
+        _refuse_empty_messages(new_full_messages, "daemon/graph.py:3945")
         new_response = await loop.run_in_executor(
             None, lambda: current_llm.invoke(new_full_messages)
         )
@@ -9485,6 +9486,41 @@ def create_agent_repair_ghost_node(
 
 
 # ---------------------------------------------------------------------------
+# W5 defensive belt (leader ruling W5: "never invoke an empty list").
+# A message list emptied by a path OTHER than the heal (compaction /
+# truncation edge) must never reach ``current_llm.invoke``. Refuse
+# loudly — do NOT silently skip, do NOT substitute a stub message, and
+# do NOT change behaviour for non-empty lists. Naming the site makes the
+# failure locatable.
+# ---------------------------------------------------------------------------
+
+
+def _refuse_empty_messages(messages, site=""):
+    """Refuse an empty message list loudly (W5 defensive belt).
+
+    Returns ``messages`` unchanged when it is non-empty. Raises a clear
+    ``ValueError`` naming ``site`` when ``messages`` is empty/falsy, so an
+    empty payload can never silently reach ``current_llm.invoke``.
+    """
+    if not messages:
+        raise ValueError(
+            f"W5 belt: refusing empty message list at {site!r} — "
+            "an empty payload must never reach current_llm.invoke"
+        )
+    return messages
+
+
+# Aliases — one helper, several natural names (the call sites use
+# ``_refuse_empty_messages``; the aliases keep the belt discoverable).
+_refuse_empty_message_list = _refuse_empty_messages
+_require_non_empty_messages = _refuse_empty_messages
+_assert_non_empty_messages = _refuse_empty_messages
+_guard_empty_message_list = _refuse_empty_messages
+_ensure_non_empty_messages = _refuse_empty_messages
+_check_non_empty_messages = _refuse_empty_messages
+
+
+# ---------------------------------------------------------------------------
 # D50 (leader ruling 2026-12-17, council B-IMPL-1) helpers: the re-id'd
 # riders are folded INTO the channel prefix by ``.id`` (position-preserving)
 # instead of being appended after it, because the ``REMOVE_ALL``-first
@@ -10988,6 +11024,7 @@ def create_agent_node(
                 # Use run_in_executor to avoid blocking the event loop.
                 # This allows SSE streaming to continue while LLM processes.
                 loop = asyncio.get_running_loop()
+                _refuse_empty_messages(full_messages, "daemon/graph.py:10993")
                 response = await loop.run_in_executor(
                     None,
                     lambda: current_llm.invoke(full_messages)
@@ -11064,6 +11101,7 @@ def create_agent_node(
                 )
             loop = asyncio.get_running_loop()
             try:
+                _refuse_empty_messages(full_messages, "daemon/graph.py:11069")
                 response = await loop.run_in_executor(
                     None,
                     lambda: current_llm.invoke(full_messages)
@@ -11475,6 +11513,7 @@ def create_agent_node(
             # 50%-tail floor distinction.
             loop = asyncio.get_running_loop()
             try:
+                _refuse_empty_messages(compact_messages, "daemon/graph.py:11480")
                 response = await loop.run_in_executor(
                     None,
                     lambda: current_llm.invoke(compact_messages)
@@ -11517,6 +11556,7 @@ def create_agent_node(
                         _w2_compact_report.reid_branch_tool_messages
                     )
                 try:
+                    _refuse_empty_messages(compact_messages, "daemon/graph.py:11522")
                     response = await loop.run_in_executor(
                         None,
                         lambda: current_llm.invoke(compact_messages)
