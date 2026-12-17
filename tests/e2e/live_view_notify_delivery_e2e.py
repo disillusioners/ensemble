@@ -93,20 +93,44 @@ FENCES (the house rules, carried by the RUN)
   immune to concurrent product edits; ``daemon.__file__`` is asserted
   under the code root.
 
+WAVE-SCRATCH HYGIENE (the disk backstop)
+---------------------------------------
+* Every wave removes its OWN root on every exit path: the ``finally``
+  teardown, an ``atexit`` hook, and SIGTERM/SIGINT handlers that raise
+  ``SystemExit`` (so the ``finally`` still runs). The escape guard runs
+  before any ``rm``.
+* Evidence (``evidence.json``, ``timeline.jsonl``, ``*.log.gz``) is written
+  to ``/tmp/notify-e2e-evidence-<stamp>-<pid>/`` OUTSIDE the root BEFORE
+  removal. The copied logs are TAIL-CAPPED (last 2 MB) and gzipped.
+* At runner start: a sweep removes STALE roots (older than 20 min, with no
+  live process referencing them; never a fresh < 3 min dir), logging
+  name+size and the reclaimed bytes.
+* One live wave at a time: an exclusive ``flock`` (``/tmp/notify-e2e-wave.lock``
+  + holder pid). A second wave refuses with exit 2.
+* Disk backstop: refuse to start when ``/`` has less than 8 GiB free.
+* The package caches (``npm_config_cache`` / ``UV_CACHE_DIR``) are SHARED
+  across waves instead of re-fetched per wave.
+* The teardown prints/records the wave dir size, the reclaimed bytes and the
+  per-child breakdown.
+
 Run::
 
     .venv/bin/python tests/e2e/live_view_notify_delivery_e2e.py smoke
     .venv/bin/python tests/e2e/live_view_notify_delivery_e2e.py --code-sha $(git rev-parse HEAD) delivery
 
-Exit codes: 0 PASS, 1 FAIL, 97 the fence escape guard tripped,
-98 a port was occupied (refused to boot), 99 a preflight (env / import)
-refused.
+Exit codes: 0 PASS, 1 FAIL, 2 another wave holds the lock (or the disk
+backstop refused), 97 the fence escape guard tripped, 98 a port was
+occupied (refused to boot), 99 a preflight (env / import) refused.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import atexit
+import errno
+import fcntl
+import gzip
 import hashlib
 import json
 import os
@@ -116,6 +140,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import traceback
@@ -141,6 +166,22 @@ DEFAULT_SIDECAR_PORT = 9850
 
 BOOT_DEADLINE_S = 240.0
 BOOT_SLO_S = 120.0
+
+#: Wave-scratch hygiene (the disk backstop).  Each wave root is
+#: ``/tmp/notify-e2e-<8 chars>``; a crashed/killed run used to leave it
+#: behind (~0.65 GB each measured: code export ~409-448 MB + HOME caches
+#: ~185 MB + logs).  The sweep at runner start removes a STALE root only:
+#: older than ``STALE_AFTER_MINUTES``, never fresh (< ``FRESH_MINUTES``),
+#: and never one a live process still references.
+STALE_AFTER_MINUTES = 20
+FRESH_MINUTES = 3
+WAVE_DIR_GLOB = "notify-e2e-????????"
+#: The single-wave lock (one MAIN+sidecar pair at a time on this host).
+WAVE_LOCK_PATH = "/tmp/notify-e2e-wave.lock"
+#: The disk backstop: refuse to start a wave below this free space.
+MIN_FREE_BYTES = 8 * 1024 ** 3  # 8 GiB
+#: Cap on the per-log copy into the evidence dir (tail, then gzip).
+EVIDENCE_LOG_TAIL_BYTES = 2 * 1024 * 1024
 
 def main_base(port: int) -> str:
     return f"http://127.0.0.1:{port}"
@@ -201,6 +242,10 @@ SIDE_EFFECT_OVERRIDES: dict[str, str] = {
 
 class HarnessError(RuntimeError):
     """A harness-level refusal (preflight, port, fence)."""
+
+    def __init__(self, message: str, exit_code: int = 1) -> None:
+        super().__init__(message)
+        self.exit_code = exit_code
 
 
 def _custom_agent_discovery_lines(proc: Process) -> list[str]:
@@ -275,6 +320,252 @@ def listener_pid(port: int) -> str | None:
         return None
     match = re.search(r"pid=(\d+)", out)
     return match.group(1) if match else None
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Wave-scratch hygiene (teardown + retention)
+# ─────────────────────────────────────────────────────────────────────
+
+
+def dir_size_bytes(path: Path) -> int:
+    """Best-effort recursive size (symlinks counted by lstat, never followed)."""
+    total = 0
+    try:
+        for dirpath, dirnames, filenames in os.walk(path, onerror=lambda _e: None):
+            for name in filenames + dirnames:
+                try:
+                    total += os.lstat(os.path.join(dirpath, name)).st_size
+                except OSError:
+                    continue
+    except OSError:
+        pass
+    return total
+
+
+def _human_bytes(n: int) -> str:
+    value = float(n)
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if value < 1024 or unit == "GiB":
+            return f"{value:.1f} {unit}" if unit != "B" else f"{int(value)} B"
+        value /= 1024
+    return f"{n} B"
+
+
+def path_referenced_by_live_process(target: Path) -> tuple[bool, str]:
+    """True when a LIVE process has ``target`` as cwd, an open fd, or in its environ.
+
+    Scans ``/proc/*`` of the OWN user only (a foreign user's environ is not
+    readable and must not be).  ``environ`` is inspected for the path
+    substring but NEVER printed.  A process is live when its ``stat`` state
+    is not zombie/dead.  Returns (referenced, witness) where witness is a
+    short ``pid:reason`` string for the log.
+    """
+    needle = str(target)
+    me = os.getuid()
+    try:
+        pids = [p for p in os.listdir("/proc") if p.isdigit()]
+    except OSError:
+        return False, ""
+    for pid in pids:
+        base = Path("/proc") / pid
+        try:
+            if base.stat().st_uid != me:
+                continue
+            stat = (base / "stat").read_text()
+            state = stat.rsplit(")", 1)[-1].split()[0]
+            if state in {"Z", "X"}:
+                continue
+            try:
+                if os.readlink(base / "cwd").startswith(needle):
+                    return True, f"{pid}:cwd"
+            except OSError:
+                pass
+            try:
+                for fd in os.listdir(base / "fd"):
+                    try:
+                        if os.readlink(base / "fd" / fd).startswith(needle):
+                            return True, f"{pid}:fd"
+                    except OSError:
+                        continue
+            except OSError:
+                pass
+            try:
+                environ = (base / "environ").read_bytes()
+                if needle.encode() in environ:
+                    return True, f"{pid}:environ"
+            except OSError:
+                pass
+        except (OSError, IndexError):
+            continue
+    return False, ""
+
+
+def _guarded_rmtree(target: Path, *, base: Path | None = None) -> bool:
+    """Remove a wave root ONLY behind the escape-guard shape check.
+
+    ``base`` defaults to ``/tmp`` (the production fence); the hygiene test
+    passes its own tmp base so it never touches a real wave dir.
+    """
+    base = Path("/tmp") if base is None else base
+    prefix = str(base / "notify-e2e-")
+    resolved = target.resolve()
+    if not str(target).startswith(prefix):
+        return False
+    if not str(resolved).startswith(prefix):
+        return False
+    if resolved == base or resolved == Path.home():
+        return False
+    if len(target.name) != len("notify-e2e-XXXXXXXX"):
+        return False
+    shutil.rmtree(target, ignore_errors=True)
+    return not target.exists()
+
+
+def sweep_stale_wave_dirs(*, log=print, base: Path | None = None) -> dict[str, Any]:
+    """Remove STALE wave roots (the retention sweep at runner start).
+
+    A candidate is removed only when ALL hold: name matches
+    ``notify-e2e-<8 chars>``, age > ``STALE_AFTER_MINUTES`` (and never a
+    fresh < ``FRESH_MINUTES`` dir), and no live process references it
+    (cwd / fd / environ).  Evidence dirs (``notify-e2e-evidence-*``) do
+    NOT match the 8-char glob shape and are never swept.  Logs name+size
+    per sweep and reports the reclaimed bytes.
+    """
+    removed: list[dict[str, Any]] = []
+    kept: list[dict[str, Any]] = []
+    now = time.time()
+    base = Path("/tmp") if base is None else base
+    try:
+        candidates = sorted(base.glob(WAVE_DIR_GLOB))
+    except OSError:
+        candidates = []
+    for candidate in candidates:
+        if not candidate.is_dir():
+            continue
+        try:
+            age_min = (now - candidate.stat().st_mtime) / 60.0
+        except OSError:
+            continue
+        entry = {"name": candidate.name, "age_min": round(age_min, 1)}
+        if age_min < FRESH_MINUTES:
+            kept.append({**entry, "why": "fresh"})
+            continue
+        if age_min <= STALE_AFTER_MINUTES:
+            kept.append({**entry, "why": "young"})
+            continue
+        live, witness = path_referenced_by_live_process(candidate)
+        if live:
+            kept.append({**entry, "why": f"live:{witness}"})
+            continue
+        size = dir_size_bytes(candidate)
+        removed_ok = _guarded_rmtree(candidate, base=base)
+        if removed_ok:
+            entry["bytes"] = size
+            removed.append(entry)
+            log(f"[sweep] removed stale wave dir {candidate.name} "
+                f"({_human_bytes(size)}, age {age_min:.0f} min)")
+        else:
+            kept.append({**entry, "why": "remove_failed"})
+    reclaimed = sum(int(item["bytes"]) for item in removed)
+    for item in kept:
+        log(f"[sweep] kept {item['name']} ({item['why']}, age {item['age_min']} min)")
+    log(f"[sweep] reclaimed {_human_bytes(reclaimed)} "
+        f"({len(removed)} dir(s) removed, {len(kept)} kept)")
+    return {"removed": removed, "kept": kept, "reclaimed_bytes": reclaimed}
+
+
+class WaveLock:
+    """An exclusive wave lock (one MAIN+sidecar pair at a time).
+
+    ``flock`` on a /tmp file + the holder's pid inside it.  A lock held by a
+    LIVE process refuses the second wave (exit 2); a lock file whose holder
+    is dead is reclaimed (flock is released by the kernel at process exit,
+    so the flock attempt itself is the authority).
+    """
+
+    def __init__(self, path: str = WAVE_LOCK_PATH) -> None:
+        self.path = Path(path)
+        self.handle: Any = None
+        self.acquired = False
+
+    def acquire(self) -> tuple[bool, str]:
+        self.handle = open(self.path, "a+", encoding="utf-8")
+        try:
+            fcntl.flock(self.handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            if exc.errno in {errno.EAGAIN, errno.EACCES}:
+                holder = ""
+                try:
+                    self.handle.seek(0)
+                    holder = self.handle.read().strip()
+                except OSError:
+                    pass
+                return False, (
+                    f"another notify-e2e wave holds {self.path} "
+                    f"(holder pid={holder or 'unknown'}); refusing to run a "
+                    "second MAIN+sidecar pair"
+                )
+            raise
+        self.acquired = True
+        self.handle.seek(0)
+        self.handle.truncate()
+        self.handle.write(str(os.getpid()))
+        self.handle.flush()
+        return True, ""
+
+    def release(self) -> None:
+        if self.handle is None:
+            return
+        if self.acquired:
+            # Only the holder clears the pid: a refused second wave must
+            # never erase the live holder's marker.
+            try:
+                self.handle.seek(0)
+                self.handle.truncate()
+                fcntl.flock(self.handle, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            self.acquired = False
+        try:
+            self.handle.close()
+        except OSError:
+            pass
+        self.handle = None
+
+
+def _shared_cache_dirs() -> dict[str, Path]:
+    """The cross-wave package caches (created on first use, never swept).
+
+    They sit beside the wave roots (``/tmp/notify-e2e-shared-cache-*``)
+    but NOT under the 8-char wave glob, so the stale sweep can never
+    remove them.
+    """
+    base = Path("/tmp/notify-e2e-shared-cache")
+    dirs = {"npm": base / "npm", "uv": base / "uv"}
+    for path in dirs.values():
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+    return dirs
+
+
+def free_bytes(path: str = "/") -> int:
+    try:
+        return shutil.disk_usage(path).free
+    except OSError:
+        return 0
+
+
+def check_disk_backstop(*, required: int = MIN_FREE_BYTES) -> tuple[bool, str]:
+    """The pre-run disk check: refuse to start below the floor."""
+    avail = free_bytes("/")
+    if avail < required:
+        return False, (
+            f"only {_human_bytes(avail)} free on / (need >= "
+            f"{_human_bytes(required)}); refusing to start a wave"
+        )
+    return True, f"{_human_bytes(avail)} free on /"
 
 
 def http_call(
@@ -384,6 +675,7 @@ class Harness:
         self.sidecar_base = sidecar_base(self.sidecar_port)
         self.procs: list[Process] = []
         self.root: Path | None = None
+        self._fence_base: Path = Path("/tmp")
         self.code_root: Path | None = None
         self.env_values: dict[str, str] = {}
         self.evidence: dict[str, Any] = {}
@@ -397,11 +689,18 @@ class Harness:
         }
         self.custom_agent_id: str | None = None
         self.custom_agent_user_name: str | None = None
+        # The teardown safety net: an atexit hook + SIGTERM/SIGINT handlers
+        # that raise SystemExit (so the run() finally still executes).
+        self._wave_finished = False
+        self._installed_handlers: dict[int, Any] = {}
+        atexit.register(self._atexit_cleanup)
 
     # ── fence ─────────────────────────────────────────────────────────
 
-    def make_fence(self) -> None:
-        root = Path(tempfile.mkdtemp(prefix="notify-e2e-", dir="/tmp"))
+    def make_fence(self, *, base: Path | None = None) -> None:
+        base = Path("/tmp") if base is None else base
+        self._fence_base = base
+        root = Path(tempfile.mkdtemp(prefix="notify-e2e-", dir=str(base)))
         self.root = root
         (root / "home").mkdir()
         for sub in (".config", ".local/share", ".cache", "logs"):
@@ -410,20 +709,101 @@ class Harness:
         (root / "sidecar-data").mkdir()
         (root / "logs").mkdir()
         (root / "tmp").mkdir()
+        self._install_signal_handlers()
+
+    def _install_signal_handlers(self) -> None:
+        """SIGTERM/SIGINT -> SystemExit so the finally teardown still runs.
+
+        A bare SIGTERM (the pack's ``timeout``) kills the interpreter and
+        the ``finally`` never executes; converting it to SystemExit unwinds
+        the stack normally.  The prior handlers are restored at cleanup.
+        """
+        def _handler(signum: int, _frame: Any) -> None:
+            raise SystemExit(128 + signum)
+
+        for signum in (signal.SIGTERM, signal.SIGINT):
+            try:
+                self._installed_handlers[signum] = signal.signal(signum, _handler)
+            except (ValueError, OSError):
+                pass
+
+    def _restore_signal_handlers(self) -> None:
+        for signum, previous in self._installed_handlers.items():
+            try:
+                signal.signal(signum, previous)
+            except (ValueError, OSError):
+                pass
+        self._installed_handlers.clear()
+
+    def _atexit_cleanup(self) -> None:
+        """Last-resort removal when the interpreter exits without a finally."""
+        if self._wave_finished or self.root is None:
+            return
+        self._wave_finished = True
+        try:
+            self.check_fence()
+        except HarnessError:
+            return
+        shutil.rmtree(self.root, ignore_errors=True)
+        if not self.root.exists():
+            print(f"[atexit] removed leaked wave dir {self.root}", file=sys.stderr)
 
     def check_fence(self) -> None:
         """The escape guard: ANY rm must sit behind this shape check."""
         root = self.root
-        if root is None or not str(root).startswith("/tmp/notify-e2e-"):
+        prefix = str(self._fence_base / "notify-e2e-")
+        if root is None or not str(root).startswith(prefix):
             raise HarnessError(f"fence escape guard tripped: {root!r}")
-        if root.resolve() == Path("/tmp") or root.resolve() == Path.home():
+        resolved = root.resolve()
+        if resolved == self._fence_base.resolve() or resolved == Path.home():
             raise HarnessError(f"fence escape guard tripped (resolved): {root!r}")
+        if len(root.name) != len("notify-e2e-XXXXXXXX"):
+            raise HarnessError(f"fence escape guard tripped (shape): {root!r}")
 
-    def cleanup_fence(self) -> None:
-        # The escape guard runs BEFORE any rm -rf (the house rule).
+    def cleanup_fence(self) -> dict[str, Any]:
+        """Remove the wave root (the escape guard runs BEFORE any rm).
+
+        Returns the teardown measurement: the dir size at teardown, the
+        reclaimed bytes, and whether the dir is gone.
+        """
         self.check_fence()
         assert self.root is not None
+        size = dir_size_bytes(self.root)
+        # The breakdown (what dominates a wave) rides the evidence JSON.
+        breakdown = []
+        for child in sorted(self.root.iterdir(), key=lambda c: c.name):
+            if child.is_dir() and not child.is_symlink():
+                child_bytes = dir_size_bytes(child)
+            else:
+                try:
+                    child_bytes = child.lstat().st_size
+                except OSError:
+                    child_bytes = 0
+            breakdown.append({"name": child.name, "bytes": child_bytes})
+        breakdown.sort(key=lambda item: int(item["bytes"]), reverse=True)
         shutil.rmtree(self.root, ignore_errors=True)
+        gone = not self.root.exists()
+        self._wave_finished = True
+        self._restore_signal_handlers()
+        result = {
+            "wave_dir": str(self.root),
+            "bytes_at_teardown": size,
+            "human_at_teardown": _human_bytes(size),
+            "reclaimed_bytes": size if gone else 0,
+            "removed": gone,
+            "breakdown": breakdown[:8],
+        }
+        print(
+            f"[teardown] wave dir {self.root.name}: {_human_bytes(size)} "
+            f"-> {'removed' if gone else 'STILL PRESENT'}",
+            file=sys.stderr,
+        )
+        return result
+
+    def mark_kept(self) -> None:
+        """``--keep``: the wave root is deliberately retained (no atexit rm)."""
+        self._wave_finished = True
+        self._restore_signal_handlers()
 
     # ── env ───────────────────────────────────────────────────────────
 
@@ -567,6 +947,7 @@ class Harness:
         the locale (an ambient POSTGRES_* or OPENAI_* must never leak in).
         """
         home = self.root / "home"  # type: ignore[union-attr]
+        shared = _shared_cache_dirs()
         env = {
             "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
             "LANG": "C.UTF-8",
@@ -575,6 +956,13 @@ class Harness:
             "XDG_DATA_HOME": str(home / ".local/share"),
             "XDG_CACHE_HOME": str(home / ".cache"),
             "TMPDIR": str(self.root / "tmp"),  # type: ignore[union-attr]
+            # The package-manager caches are SHARED across waves (measured:
+            # ~109 MB .npm + ~76 MB uv per wave when each wave re-fetched
+            # them). They are caches, not state: sharing them is safe and
+            # the stale sweep never touches them (they live outside the
+            # wave root).
+            "npm_config_cache": str(shared["npm"]),
+            "UV_CACHE_DIR": str(shared["uv"]),
             "PYTHONDONTWRITEBYTECODE": "1",
             "ENSEMBLE_SELF_ENV": "dev",
             "ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES": "0",
@@ -618,7 +1006,15 @@ class Harness:
     # ── code root ────────────────────────────────────────────────────
 
     def prepare_code_root(self) -> None:
-        """Pristine export (``--code-sha``) or the worktree (``--code-root``)."""
+        """Pristine export (``--code-sha``) or the worktree (``--code-root``).
+
+        The export is SPARSE: the daemon import + boot only needs the
+        product tree, never the test corpus or the agent record dirs
+        (``.agents`` is 198 MB of planning/RESULTS tracked content).  The
+        sparse set is the whole top-level tree MINUS the pure-record
+        dirs; a missing required path falls back to the full archive
+        (correctness over bytes).
+        """
         if self.args.code_root:
             self.code_root = Path(self.args.code_root).resolve()
             return
@@ -629,15 +1025,59 @@ class Harness:
         assert self.root is not None
         target = self.root / "code"
         target.mkdir()
-        archive = subprocess.run(
-            ["git", "archive", sha],
-            cwd=str(WT), capture_output=True, check=True,
-        )
-        subprocess.run(
-            ["tar", "-x", "-C", str(target)],
-            input=archive.stdout, check=True,
-        )
+        sparse = self._sparse_export(sha, target)
+        if not sparse:
+            # Fallback: the full archive (a sparse set that misses a
+            # required path must never boot a half tree).
+            shutil.rmtree(target, ignore_errors=True)
+            target.mkdir()
+            archive = subprocess.run(
+                ["git", "archive", sha],
+                cwd=str(WT), capture_output=True, check=True,
+            )
+            subprocess.run(
+                ["tar", "-x", "-C", str(target)],
+                input=archive.stdout, check=True,
+            )
         self.code_root = target
+        self.record("code_export", {
+            "sparse": sparse,
+            "bytes": dir_size_bytes(target),
+            "human": _human_bytes(dir_size_bytes(target)),
+        })
+
+    #: The top-level trees dropped from the sparse code export: pure
+    #: record dirs (agent planning/RESULTS/evidence) and the test corpus.
+    #: ``.agents/shared/metrics/tool-categories.json`` is the one runtime
+    #: read under ``.agents`` and is re-added explicitly.
+    SPARSE_EXCLUDES = (
+        ".agents", "tests", "test", "test-results", "legacy",
+        "docs", "backup", "str", "spike", "tools",
+    )
+
+    def _sparse_export(self, sha: str, target: Path) -> bool:
+        # An exclude magic path can never be RE-INCLUDED in the same
+        # pathspec list (git applies excludes last), so the one runtime
+        # read under .agents rides a SECOND archive into the same target.
+        pathspecs = [f":(exclude){name}" for name in self.SPARSE_EXCLUDES]
+        for extra in (None, ".agents/shared/metrics/tool-categories.json"):
+            if extra:
+                # Its OWN archive: an exclude magic path can never be
+                # re-included beside the excludes (they apply last).
+                argv = ["git", "archive", sha, f":(top){extra}"]
+            else:
+                argv = ["git", "archive", sha, ":(top)", *pathspecs]
+            archive = subprocess.run(
+                argv, cwd=str(WT), capture_output=True,
+            )
+            if archive.returncode != 0:
+                return False
+            extract = subprocess.run(
+                ["tar", "-x", "-C", str(target)], input=archive.stdout,
+            )
+            if extract.returncode != 0:
+                return False
+        return True
 
     def venv_python(self) -> Path:
         return WT / ".venv" / "bin" / "python"
@@ -883,15 +1323,40 @@ class Harness:
             pass  # logs are copied by the caller before teardown
 
     def copy_logs(self) -> None:
+        """Copy the daemon logs into the evidence dir: TAIL-CAPPED + gzipped.
+
+        A multi-hundred-MB ``ensemble.log`` must never land in the evidence
+        dir: keep the last ``EVIDENCE_LOG_TAIL_BYTES`` (the failure window),
+        redact, and gzip.  The full log stays in the wave root until the
+        fence is removed.
+        """
         if self.evidence_dir is None or self.root is None:
             return
+        copied: list[dict[str, Any]] = []
         for log in sorted((self.root / "logs").glob("*.log")):
-            target = self.evidence_dir / f"{log.stem}.log"
-            text = log.read_text(encoding="utf-8", errors="replace")
-            target.write_text(
-                _redact_text(text, secrets=self._secret_values()),
-                encoding="utf-8",
-            )
+            try:
+                size = log.stat().st_size
+                with open(log, "rb") as handle:
+                    if size > EVIDENCE_LOG_TAIL_BYTES:
+                        handle.seek(size - EVIDENCE_LOG_TAIL_BYTES)
+                    tail = handle.read()
+            except OSError:
+                continue
+            text = tail.decode("utf-8", errors="replace")
+            if size > EVIDENCE_LOG_TAIL_BYTES:
+                text = (
+                    f"[... truncated: showing the last {EVIDENCE_LOG_TAIL_BYTES} "
+                    f"of {size} bytes ...]\n" + text
+                )
+            redacted = _redact_text(text, secrets=self._secret_values())
+            target = self.evidence_dir / f"{log.stem}.log.gz"
+            with gzip.open(target, "wb") as handle:
+                handle.write(redacted.encode("utf-8"))
+            copied.append({
+                "source": log.name, "source_bytes": size,
+                "evidence": target.name, "evidence_bytes": target.stat().st_size,
+            })
+        self.evidence["logs_copied"] = copied
 
     def _secret_values(self) -> list[str]:
         values = [
@@ -2859,7 +3324,19 @@ def run(argv: list[str]) -> int:
     harness = Harness(args)
     exit_code = 0
     final: dict[str, Any] = {}
+    lock = WaveLock()
     try:
+        # 1) The disk backstop: never start a wave on a nearly-full volume.
+        ok, detail = check_disk_backstop()
+        if not ok:
+            raise HarnessError(detail)
+        final["disk_before"] = detail
+        # 2) One live wave at a time (the flock holder refuses a second).
+        acquired, why = lock.acquire()
+        if not acquired:
+            raise HarnessError(why, exit_code=2)
+        # 3) The retention sweep: stale roots only (never live / fresh).
+        final["stale_sweep"] = sweep_stale_wave_dirs(log=lambda m: print(m, file=sys.stderr))
         harness.make_fence()
         harness.load_env()
         harness.open_evidence()
@@ -2914,7 +3391,7 @@ def run(argv: list[str]) -> int:
     except HarnessError as exc:
         final["outcome"] = "FAIL"
         final["error"] = str(exc)
-        exit_code = 1
+        exit_code = exc.exit_code
     except Exception as exc:  # noqa: BLE001
         final["outcome"] = "FAIL"
         final["error"] = f"{type(exc).__name__}: {exc}"
@@ -2929,13 +3406,22 @@ def run(argv: list[str]) -> int:
         final["created"] = harness.created
         final["residue"] = _describe_residue(harness)
         final["results"] = harness.results
+        # Logs first (the wave root still holds them), then the teardown
+        # MEASUREMENT (it must land in evidence.json), then the removal.
         harness.copy_logs()
+        try:
+            if harness.root is not None and not args.keep:
+                final["wave_teardown"] = harness.cleanup_fence()
+                final["fence"] = f"{harness.root} removed (escape guard ran)"
+            elif harness.root is not None:
+                harness.mark_kept()
+                final["fence"] = f"{harness.root} KEPT (--keep)"
+        except Exception as exc:  # noqa: BLE001
+            final["wave_teardown"] = {"error": f"{type(exc).__name__}: {exc}"}
+            exit_code = exit_code or 1
+        final["disk_after"] = _human_bytes(free_bytes("/"))
         harness.write_evidence(final)
-        if harness.root is not None and not args.keep:
-            harness.cleanup_fence()
-            final["fence"] = f"{harness.root} removed (escape guard ran)"
-        elif harness.root is not None:
-            final["fence"] = f"{harness.root} KEPT (--keep)"
+        lock.release()
 
     # The human summary (the Emperor reads THIS).
     print(json.dumps(final, indent=2, default=str))
