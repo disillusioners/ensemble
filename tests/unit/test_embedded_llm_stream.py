@@ -1451,6 +1451,170 @@ class TestCapCancellation:
         blocks for at most that long after the cap fired."""
         assert CANCEL_GRACE_S == 2.0
 
+    def test_cancel_grace_zero_returns_at_the_cap_and_still_cancels(
+        self, caplog
+    ):
+        """``cancel_grace_s=0.0`` skips the exit WAIT (and the exit
+        OBSERVATION) — the caller returns at the cap, and the in-flight
+        call is STILL cancelled (the cancel is issued before the join)."""
+        per_attempt = 5.0
+        total_cap = 0.6
+        stream = _ScriptedStream(
+            [], interval_s=0.05, read_deadline_s=per_attempt, endless=True,
+            prefix=CONNECTED,
+        )
+        tap = ScriptedTap(lambda: stream)
+        client = _watchdog_client(tap)
+        started = time.monotonic()
+        try:
+            with caplog.at_level(
+                logging.WARNING, logger="daemon.services.embedded_llm_stream"
+            ):
+                with pytest.raises(EmbeddedLLMTimeout):
+                    stream_text(
+                        llm_config=_llm_config(),
+                        messages=[{"role": "user", "content": SECRET_PROMPT}],
+                        per_attempt_timeout_s=per_attempt,
+                        total_cap_s=total_cap,
+                        cancel_grace_s=0.0,
+                        http_client=client,
+                    )
+            elapsed = time.monotonic() - started
+        finally:
+            client.close()
+            wd.reset_registry()
+            stream.close()
+
+        assert elapsed < total_cap + 0.5, (
+            f"cancel_grace_s=0.0 must return at the cap (elapsed {elapsed:.2f}s "
+            f"for a {total_cap}s cap) — the caller must not pay the default "
+            "2.0 s grace"
+        )
+        assert stream.close_calls >= 1, (
+            "the cancellation is issued BEFORE the join — the in-flight "
+            "stream must still be closed with cancel_grace_s=0.0"
+        )
+
+    def test_cancel_grace_zero_reports_worker_exited_unknown(self, caplog):
+        """With no wait the exit was NOT observed — the warning must say
+        ``worker_exited=unknown`` and must NOT claim True/False."""
+        per_attempt = 5.0
+        total_cap = 0.5
+        stream = _ScriptedStream(
+            [], interval_s=0.05, read_deadline_s=per_attempt, endless=True,
+            prefix=CONNECTED,
+        )
+        tap = ScriptedTap(lambda: stream)
+        client = _watchdog_client(tap)
+        try:
+            with caplog.at_level(
+                logging.WARNING, logger="daemon.services.embedded_llm_stream"
+            ):
+                with pytest.raises(EmbeddedLLMTimeout):
+                    stream_text(
+                        llm_config=_llm_config(),
+                        messages=[{"role": "user", "content": SECRET_PROMPT}],
+                        per_attempt_timeout_s=per_attempt,
+                        total_cap_s=total_cap,
+                        cancel_grace_s=0.0,
+                        http_client=client,
+                    )
+        finally:
+            client.close()
+            wd.reset_registry()
+            stream.close()
+
+        warning = "\n".join(
+            rec.getMessage()
+            for rec in caplog.records
+            if rec.levelno == logging.WARNING
+        )
+        assert "worker_exited=unknown" in warning, (
+            f"with no wait the exit must be reported as unknown: {warning!r}"
+        )
+        assert "worker_exited=True" not in warning
+        assert "worker_exited=False" not in warning
+
+    def test_the_default_grace_is_two_seconds_and_is_observed(self, caplog):
+        """The default is 2.0 s AND the default path reports a real
+        observation (``worker_exited=True|False``), never ``unknown``."""
+        import inspect
+
+        params = inspect.signature(stream_text).parameters
+        assert params["cancel_grace_s"].default == 2.0, (
+            "the default cancel grace must stay 2.0 s "
+            f"(got {params['cancel_grace_s'].default!r})"
+        )
+
+        per_attempt = 5.0
+        total_cap = 0.5
+        stream = _ScriptedStream(
+            [], interval_s=0.05, read_deadline_s=per_attempt, endless=True,
+            prefix=CONNECTED,
+        )
+        tap = ScriptedTap(lambda: stream)
+        client = _watchdog_client(tap)
+        try:
+            with caplog.at_level(
+                logging.WARNING, logger="daemon.services.embedded_llm_stream"
+            ):
+                with pytest.raises(EmbeddedLLMTimeout):
+                    stream_text(
+                        llm_config=_llm_config(),
+                        messages=[{"role": "user", "content": SECRET_PROMPT}],
+                        per_attempt_timeout_s=per_attempt,
+                        total_cap_s=total_cap,
+                        http_client=client,
+                    )
+        finally:
+            client.close()
+            wd.reset_registry()
+            stream.close()
+
+        warning = "\n".join(
+            rec.getMessage()
+            for rec in caplog.records
+            if rec.levelno == logging.WARNING
+        )
+        assert "worker_exited=unknown" not in warning, (
+            f"the default path WAITS — it must report an observation: {warning!r}"
+        )
+        assert "worker_exited=" in warning
+
+    @pytest.mark.parametrize(
+        "bad",
+        [
+            -1.0,
+            float("nan"),
+            float("inf"),
+            float("-inf"),
+            "2.0",
+        ],
+    )
+    def test_invalid_cancel_grace_is_rejected(self, bad, caplog):
+        """An invalid ``cancel_grace_s`` fails LOUD (ValueError) before
+        any request is made — never clamped silently."""
+        tap = WireTap()
+        client = _client(tap)
+        try:
+            with caplog.at_level(
+                logging.INFO, logger="daemon.services.embedded_llm_stream"
+            ):
+                with pytest.raises(ValueError):
+                    stream_text(
+                        llm_config=_llm_config(),
+                        messages=[{"role": "user", "content": SECRET_PROMPT}],
+                        cancel_grace_s=bad,
+                        http_client=client,
+                    )
+        finally:
+            client.close()
+
+        assert tap.bodies == [], (
+            "an invalid cancel_grace_s must be rejected BEFORE any request "
+            "goes out"
+        )
+
 
 # ---------------------------------------------------------------------------
 # (c) RESPONSE-SHAPE SINK — the aggregated message's shape

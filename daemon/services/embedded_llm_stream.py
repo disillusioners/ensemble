@@ -94,7 +94,11 @@ When it expires, the call is now CANCELLED, not abandoned:
   wake a blocked ``recv``);
 * the caller then joins the worker for at most ``CANCEL_GRACE_S``
   seconds and logs whether the worker actually EXITED
-  (``worker_exited=True/False``) in the cap warning;
+  (``worker_exited=True/False``) in the cap warning. A caller whose wall
+  must bound the RETURN time passes ``cancel_grace_s=0.0``: the
+  cancellation is STILL issued before the (zero) wait, only the exit
+  OBSERVATION is skipped — and the warning then says
+  ``worker_exited=unknown``, because nothing was checked;
 * a cancelled scope also makes the watchdog transport raise an httpx
   error class fail-fast for any LATER request on that thread, so a
   facade retry that sneaks past the wall never starts a new HTTP
@@ -171,6 +175,7 @@ IN-PROCESS ONLY: it is never logged.
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 from typing import Any, Sequence
@@ -198,7 +203,37 @@ __all__ = [
 # cancellation before it gives up on it (and raises the cap timeout).
 # The worker stays a DAEMON thread either way — this only bounds how
 # long the CALLER blocks after the cap fired.
+#
+# It is the DEFAULT of ``stream_text``'s ``cancel_grace_s`` kwarg: a
+# caller whose wall must bound the RETURN time (an external deadline)
+# passes ``0.0`` and skips the exit OBSERVATION — the cancellation is
+# still issued before the (zero) wait.
 CANCEL_GRACE_S = 2.0
+
+
+def _validate_cancel_grace_s(value: Any) -> float:
+    """Validate the caller's ``cancel_grace_s`` — fail loud, never clamp.
+
+    A finite number ``>= 0`` is accepted (and returned as a float).
+    Anything else — a negative number, ``NaN``, ``+/-inf`` or a
+    non-numeric value — raises :class:`ValueError` BEFORE any request
+    is made. Silently clamping a bad value would hide the caller's
+    mistake behind a different deadline than the one it asked for.
+    """
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        raise ValueError(
+            f"cancel_grace_s must be a finite number >= 0, got {value!r}"
+        )
+    number = float(value)
+    if math.isnan(number) or math.isinf(number):
+        raise ValueError(
+            f"cancel_grace_s must be a finite number >= 0, got {value!r}"
+        )
+    if number < 0:
+        raise ValueError(
+            f"cancel_grace_s must be a finite number >= 0, got {value!r}"
+        )
+    return number
 
 
 # Proxy identity header pair — mirrors the inline block in
@@ -495,6 +530,7 @@ def stream_text(
     headers: dict[str, str] | None = None,
     site: str = "embedded",
     response_sink: dict | None = None,
+    cancel_grace_s: float = CANCEL_GRACE_S,
 ) -> str:
     """Make ONE streaming chat call through the MAIN agents' engine.
 
@@ -545,6 +581,24 @@ def stream_text(
             ``content_len`` / ``reasoning_len``). IN-PROCESS ONLY — the
             sink is never logged. ``model`` is deliberately NOT set (the
             caller knows the model it asked for).
+        cancel_grace_s: How long the caller waits for the worker thread
+            to notice the cancellation, AFTER the cap fired (default
+            ``CANCEL_GRACE_S`` = 2.0 s). The contract: the CANCELLATION
+            is always issued BEFORE the wait — ``0.0`` skips the wait
+            (``join(0)``) and therefore skips the exit OBSERVATION only;
+            the in-flight call is still cut, and the worker still exits on
+            its own (it stays a DAEMON thread). A caller whose wall must
+            bound the RETURN time (an external deadline) passes ``0.0``:
+            it trades the "thread returned" signal for a prompt return.
+            The default 2.0 trades up to 2 s of caller latency for a
+            VERIFIED "thread returned" signal, which the cap warning
+            reports as ``worker_exited=True|False``. With ``0.0`` the
+            warning reports ``worker_exited=unknown`` — the exit was not
+            observed and must not be claimed. An invalid value (negative,
+            ``NaN``, ``+/-inf`` or non-numeric) raises :class:`ValueError`
+            before any request is made — never clamped silently. The
+            daemon-thread property and the :class:`EmbeddedLLMTimeout`
+            contract are unchanged either way.
 
     Returns:
         The aggregated assistant text (``""`` when the response carried no
@@ -571,6 +625,7 @@ def stream_text(
     model_label = str(llm_config.get("model") or "")
     outcome_class = "http-error"
     try:
+        cancel_grace = _validate_cancel_grace_s(cancel_grace_s)
         cfg = _build_request_config(
             llm_config,
             model=model,
@@ -636,12 +691,19 @@ def stream_text(
         worker.join(total_cap_s)
         if worker.is_alive():
             # CANCEL the in-flight call (best effort) BEFORE raising, then
-            # give the worker a bounded moment to notice.
+            # give the worker a bounded moment to notice. The CANCELLATION
+            # is always issued first — ``cancel_grace_s=0`` skips only the
+            # wait (and therefore the exit OBSERVATION).
             closed = scope.force_close(
                 f"embedded LLM total cap {total_cap_s}s expired"
             )
-            worker.join(CANCEL_GRACE_S)
-            worker_exited = not worker.is_alive()
+            worker.join(cancel_grace)
+            if cancel_grace > 0:
+                worker_exited = "True" if not worker.is_alive() else "False"
+            else:
+                # No wait -> the exit was NOT observed. Claiming True/False
+                # here would be a claim nobody checked.
+                worker_exited = "unknown"
             logger.warning(
                 "[EmbeddedLLMStream] total cap %.1fs expired — cancelled the "
                 "in-flight call (closed=%d stream(s), worker_exited=%s)",
