@@ -915,6 +915,20 @@ def has_pairing_violations(messages: Iterable[BaseMessage]) -> bool:
     violation detectable from the current message set?
 
     Returns ``True`` iff ANY of:
+      * **L1 (gated by SW1 — empty-id hardening):** any ``AIMessage``
+        entry in ``tool_calls`` OR ``invalid_tool_calls`` carries a falsy
+        id (``""``/``None``) — a real wire-declared call with no
+        answerable identity. L1 is evaluated FIRST (before the adjacency
+        leg) so a phantom-only history — whose falsy entries are invisible
+        to ``_extract_tool_call_ids`` and therefore produce no adjacency
+        signal at all — is still flagged and reaches the heal;
+      * **L1b (gated by SW1, ordered AFTER L1):** any ``ToolMessage``
+        whose ``tool_call_id`` is falsy (``""``/``None``) anywhere in the
+        payload — a stray answer with no declared identity, invisible to
+        both the adjacency leg (falsy ids never join a block set) and the
+        block-ownership leg (which skips falsy ids). Its heal action is
+        the (x)/(y) stray-TM rule: re-id-and-move onto an unanswered
+        re-id-provenance id when one exists, else drop from the payload;
       * any ``AIMessage(tool_calls=[...])`` carries a
         ``tool_call_id`` not satisfied by an IMMEDIATELY-adjacent
         ``ToolMessage`` (the load-bearing strict-gateway rule);
@@ -982,8 +996,21 @@ def has_pairing_violations(messages: Iterable[BaseMessage]) -> bool:
     # is flagged as stranded.
     last_non_tool_tc_ids: set[str] = set()
 
+    # SW1 (boot-time kill-switch) — resolved ONCE per probe call. OFF ⇒
+    # neither L1 nor L1b exists: today's single-pass behaviour, byte for
+    # byte (a phantom-only history probes CLEAN and the stray TM stays
+    # invisible, exactly like HEAD).
+    reid_empty_ids = _enable_empty_id_healing()
+
     for i, msg in enumerate(msgs_list):
         if isinstance(msg, AIMessage):
+            # L1 (SW1) — any falsy id in EITHER field is a violation. This
+            # runs BEFORE the adjacency leg because a message whose only
+            # entries are falsy yields ``ai_tc_ids == []`` and would skip
+            # the adjacency check entirely (the phantom-only shape).
+            if reid_empty_ids:
+                for _entry, _field, _ordinal in _iter_falsy_id_entries(msg):
+                    return True
             ai_tc_ids = _extract_tool_call_ids(msg)
             if ai_tc_ids:
                 block_end = next_non_tool_after[i]
@@ -1011,6 +1038,12 @@ def has_pairing_violations(messages: Iterable[BaseMessage]) -> bool:
                 continue
             tc_id = getattr(msg, "tool_call_id", None)
             if not tc_id:
+                # L1b (SW1) — a stray answer with no declared identity.
+                # Today this shape is probe-INVISIBLE (both the adjacency
+                # and the block-ownership legs skip falsy ids) and ships on
+                # every dispatch. OFF ⇒ keep today's skip.
+                if reid_empty_ids:
+                    return True
                 continue
             # Block-ownership check: TM's nearest preceding
             # non-Tool message must have issued its tc_id. If the
