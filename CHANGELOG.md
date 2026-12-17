@@ -5,6 +5,15 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.32.86] — 2026-12-17
+
+### POK-gate evidence-layer FOLLOW-UP — the new pack's RED path is reachable again (TEST-ONLY; runtime unchanged)
+
+- **Fixes the reviewer's one blocking finding in the v0.32.85 pack** (`test/packs/sonic_pok_gate_embedded_stream_migration_unit_test.sh`): the phase-2 pytest run sat behind an active `set -e`, so on any RED run the script aborted at the timeout line before `RC=$?` / `cat "${LOG}"` — the `RESULT: TIMEOUT` branch, the passed-count pin and `RESULT: FAIL (rc=…)` were unreachable and the log was deleted by the cleanup trap. The phase-2 `timeout … pytest` is now wrapped in `set +e` / `set -e`, matching the house idiom (`bash_spawn_reaper_feature_test.sh:85-90`) and the script's own phase-1/self-test legs; `-p no:cacheprovider` is added to the collect and run pytest invocations.
+- **RED-path proof at the new tip:** with the M-1 needle removed from `daemon/services/pok_gate.py` the pack prints the pytest log and summary (`6 failed, 14 passed`) and reaches `RESULT: FAIL (passed=14 != 20)`, exit rc=1; source restored byte-identically (sha256 `813aa330…` pre==post), tree clean.
+- **GREEN at the new tip:** pack -> `IMPORT GUARD: PASS` / `COLLECTION GATE: PASS (20 nodes)` / `20 passed` / `SELF-TEST: PASS` / `RESULT: PASS (20 passed, rc=0)`; `bash -n` clean; 15-file gate set **731 passed / 1 failed / 0 errors** (the single failure is the pre-existing `test_pok_gate_answer_is_in_known_tool_names` tool-count pin).
+- **No change to the test module or runtime:** diff `762069c9c..cedd1e100` = 1 file, +4/−2 (the pack script only); this bump adds only the 5 version files. `v0.32.85` is not re-cut.
+
 ## [v0.32.85] — 2026-12-17
 
 ### POK-gate embedded-stream evidence layer — portable again and gate-verifiable (TEST-ONLY; runtime unchanged)
