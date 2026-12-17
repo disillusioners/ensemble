@@ -5,6 +5,15 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.32.85] — 2026-12-17
+
+### POK-gate embedded-stream evidence layer — portable again and gate-verifiable (TEST-ONLY; runtime unchanged)
+
+- **Repairs the v0.32.84 evidence-layer defect.** `tests/unit/test_pok_gate_embedded_stream_migration.py` hardcoded the dev worktree `/home/nea/ensemble-src-wt-els-pokgate-fix1` (subprocess cwd, `PYTHONPATH`, the `pok_gate.py` path) and opened that path at MODULE scope, so once the Close Gate deleted that tree the module raised `FileNotFoundError` at COLLECTION in every other checkout — all 20 nodes dead, including in the staged release tree. The repo root and the source path are now derived from the module under test (`Path(pok_gate.__file__).resolve()`), cwd/`PYTHONPATH` are runtime-derived, and the source read moved into a function-scoped fixture. No absolute literals remain.
+- **Gate-verifiable now.** The module had no `.agents/tester/PACKS.md` row and no pack script, so a dead collection never went RED in the gate. New pack `test/packs/sonic_pok_gate_embedded_stream_migration_unit_test.sh` (fail-loud interpreter, per-variable DB scrub, explicit `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0`, realpath import guard, mktemp scratch, dual-layer timeout) pins EXACTLY 20 collected / 20 passed and carries a self-test leg proving a defect-class module goes RED.
+- **Behaviour preserved; runtime unchanged.** All 20 node IDs are identical to v0.32.84 (AST diff 20/20, same order); the M-1/M-2 needles are byte-identical; the transient patch -> restore of `daemon/services/pok_gate.py` stays sha256-verified. Nothing under `daemon/**` was modified except the `__version__` literal of this bump.
+- **Measured in fresh trees, not the dev tree.** At the raw v0.32.84 tag the module is uncollectable (`711 passed / 1 failed / 1 error` on the 15-file gate set; 20 defs uncollectable); on the merged tip the pack reports 20 collected / 20 passed and the same gate set reports `731 passed / 1 failed / 0 errors` (the one failure is the pre-existing `test_pok_gate_answer_is_in_known_tool_names` tool-count pin). Mutant legs re-run on the merged tip, each RED then byte-identical restore: M-1 (2 failed), M-2 (1 failed), drop-the-header (2 failed), never-logs (8 failed), never-cancels (4 failed).
+
 ## [v0.32.84] — 2026-12-17
 
 ### Embedded LLM streaming engine — FIX-1: M1 truncation semantics restored on the production judge path
