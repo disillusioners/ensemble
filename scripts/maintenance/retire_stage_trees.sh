@@ -348,6 +348,18 @@ try:
 except Exception as exc:  # fail closed — refuse, never guess
     VOCAB_OK, VOCAB_ERR = False, f"{type(exc).__name__}: {exc}"
 
+
+def _spacefree(text):
+    """F2 (reviewer 2026-12-16): collapse any whitespace run to ONE `_`.
+
+    The occupancy refusal is interpolated into a whitespace-DELIMITED
+    receipt token, so the interpolated error must be SPACE-FREE.  VOCAB_ERR
+    itself keeps its human-readable shape (``"ExcType: message"`` — the
+    ownership reason reads it verbatim); only the occupancy construction
+    site sanitises.
+    """
+    return "_".join(str(text).split())
+
 if not VOCAB_OK:
     # ── F2 (reviewer 2026-12-16, MAJOR) — THE FAIL-CLOSED PATH MUST NOT CRASH
     # Every occupancy construction/comparison site below uses these names.
@@ -731,7 +743,12 @@ class Ctx:
         if not VOCAB_OK:
             return OccupancyDecision(
                 verdict=OCCUPANCY_UNKNOWN,
-                reason=f"occupancy-vocabulary-import-failed:{VOCAB_ERR}",
+                # F2: the token lands in a whitespace-delimited receipt
+                # (stdout `reasons=`, the --apply REFUSE receipt), so the
+                # interpolated import error is sanitised SPACE-FREE here —
+                # VOCAB_ERR itself keeps its spaced shape (the ownership
+                # reason at ownership_reason() reads it verbatim).
+                reason=f"occupancy-vocabulary-import-failed:{_spacefree(VOCAB_ERR)}",
             )
         owner_uid, owner_error = tree_owner_uid(real_path)
         if owner_uid is None:

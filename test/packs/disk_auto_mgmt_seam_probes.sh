@@ -158,7 +158,14 @@ mkdir -p "$PROC_UNREADABLE/99999/cmdline"
 EX_ARGS=(--repo "$SRC" --install-root "$INSTALL" --current v9.9.9 --rollback v9.9.8)
 
 DRY="$(timeout 120 bash "$SCRIPT" "${EX_ARGS[@]}" --census "$CENSUS" --proc-root "$PROC_CLEAN" 2>&1)"
-verdict_of() { printf '%s\n' "$DRY" | grep -F " $SANDBOX/$1 " | head -1; }
+# F3 (reviewer 2026-12-16): the executor prints a per-candidate STDERR
+# `occupancy-detail: <path> ...` line that CONTAINS the candidate path and
+# flushes BEFORE stdout's block buffer — so without this drop the FIRST
+# matching line is the detail line (no verdict token) and every verdict
+# probe reads garbage.  Capture hygiene ONLY: drop the detail lines here,
+# once, in the SHARED helper (the N9 probe captures below carry the same
+# drop inline, consistent with this helper).
+verdict_of() { printf '%s\n' "$DRY" | grep -F " $SANDBOX/$1 " | grep -v '^occupancy-detail:' | head -1; }
 
 # N9's two BEHAVIOURAL probes are captured HERE, before N6's --apply removes
 # the otherwise-eligible CONTROL tree (after the apply there is no eligible
