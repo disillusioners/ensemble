@@ -6,7 +6,7 @@
 # belonged to NO registered pack ("a pack that is not registered is not
 # gate-verifiable").
 #
-#   tests/unit/test_embedded_llm_stream.py              (40 nodes)
+#   tests/unit/test_embedded_llm_stream.py              (48 nodes)
 #   tests/unit/test_skill_embedded_stream_migration.py  ( 4 nodes)
 #   tests/unit/test_llm_stream_watchdog.py              (56 nodes)
 #
@@ -124,9 +124,9 @@ if [ "${MISSING}" -ne 0 ]; then
   exit 1
 fi
 
-# MEASURED at this tip: 40 (helper) + 4 (migration pins) + 56 (watchdog
-# vehicle + cancel scope) = 100.
-EXPECTED_PASSED_N=100
+# MEASURED at this tip: 48 (helper) + 4 (migration pins) + 56 (watchdog
+# vehicle + cancel scope) = 108.
+EXPECTED_PASSED_N=108
 
 SCRATCH="$(mktemp -d -t sonic-els-unit-XXXXXX)"
 LOG="$(mktemp -t sonic-els-unit-log-XXXXXX)"
