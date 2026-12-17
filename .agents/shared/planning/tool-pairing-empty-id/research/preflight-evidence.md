@@ -142,3 +142,30 @@ Lane made no edits to daemon/migrations/versions/. No migration file added by th
 ## Commit
 
 Evidence note committed on feature/tool-pairing-empty-id. No push, no merge, no version bump.
+
+---
+
+## T0.0 (amended, A3/D48) — U1 Acceptance Canary — ACCEPTED
+
+**Leader ruling applied 2026-12-17:** the canary request MUST carry a minimal leading user turn before the assistant tool_call + matching tool message (D48 / §10). The 3 original attempts above (INCONCLUSIVE, upstream_error_code 1214 "The messages parameter is illegal") were a *structural* message-list rule (no user turn), NOT a pairing-family body. The diagnostic carrying the IDENTICAL synthetic `call_<24hex>` pair plus a leading user turn returned HTTP 200 (finish_reason stop) ⇒ U1 = ACCEPTED on the diagnostic.
+
+### Re-run under the amended spec (1 attempt, ACCEPTED)
+
+- call_id used: call_9563f715ea6604c02a707a4e
+- HTTP status: 200
+- elapsed: 1.011s
+- finish_reason: stop
+- body excerpt: `{"id":"bd94cf2c4c6f71f9eda47ce08d33e607","object":"chat.completion","created":1797499594,"model":"agentic","choices":[{"index":0,"message":{"role":"assistant","content":"pong 🏓"},"finish_reason":"stop"}],"usage":{"prompt_tokens":313,"completion_tokens":7,"total_tokens":320}}`
+- pairing_family_match: False (no pairing error in body)
+
+### Request shape (amended, no secrets, no project data)
+
+- Dev proxy config sourced from /home/nea/ensemble-src/.env at process start. Values recorded as name + sha256 prefix only:
+  - OPENAI_BASE_URL: sha256=a584eb4e6e60 (len=24)
+  - OPENAI_API_KEY: sha256=e33c34f5af42 (len=67)
+  - OPENAI_MODEL: sha256=c247e9808f5e (len=7)  [resolves to model id "agentic"]
+- `tools = [{"type":"function","function":{"name":"ping","description":"returns pong","parameters":{"type":"object","properties":{},"additionalProperties":false}}}]`
+- `messages = [{"role":"user","content":"ping please"}, {"role":"assistant","content":"","tool_calls":[{"id":"call_<24hex>","type":"function","function":{"name":"ping","arguments":"{}"}}]}, {"role":"tool","tool_call_id":"call_<24hex>","content":"pong"}]`
+- POST {OPENAI_BASE_URL}/chat/completions, model=OPENAI_MODEL, Authorization: Bearer <key> (header only).
+
+### Verdict: ACCEPTED (HTTP 200, no pairing-400). P1–P6 may proceed.
