@@ -1165,3 +1165,295 @@ class TestPostClaimErrorBestEffortClose:
         assert wd._force_unblock(entry, 5.0, reg) is False
         entry.response.close.assert_not_called()
         entry.response.shutdown.assert_not_called()
+
+
+# ═══════════════════════════════════════════════════════════════════
+# The cancel scope (the embedded helper's total-cap cancellation)
+# ═══════════════════════════════════════════════════════════════════
+
+
+class _FakeSock:
+    """Socket-like stub that RECORDS its shutdown() calls."""
+
+    def __init__(self) -> None:
+        self.shutdowns: list[int] = []
+
+    def fileno(self) -> int:
+        return 7
+
+    def shutdown(self, how: int) -> None:
+        self.shutdowns.append(how)
+
+
+class _SockChainStream:
+    """The middle of the pinned private-attribute chain (``_sock``)."""
+
+    def __init__(self, sock: _FakeSock) -> None:
+        self._sock = sock
+
+    def close(self) -> None:
+        pass
+
+
+class _SockChainResponse:
+    """A response whose socket chain resolves to a fake sock."""
+
+    def __init__(self, sock: _FakeSock) -> None:
+        self.stream = _SockChainStream(sock)
+        self.closes = 0
+
+    def close(self) -> None:
+        self.closes += 1
+
+
+class TestStreamCancelScope:
+    """The cancel scope: bind / attach / force_close / thread isolation."""
+
+    def test_scope_registers_and_force_close_claims_the_entry(self):
+        reg = wd.StreamWatchdogRegistry()
+        sock = _FakeSock()
+        response = _SockChainResponse(sock)
+        entry = wd.WatchedStreamEntry(response=response)
+        reg.register(entry)
+
+        scope = wd.StreamCancelScope()
+        scope.attach(entry, reg)
+        assert len(reg) == 1
+
+        assert scope.force_close("test") == 1, "one stream was closed"
+        assert len(reg) == 0, "the claimed entry is popped from the registry"
+        assert scope.cancelled is True
+        assert scope.reason == "test"
+
+    def test_force_close_uses_the_shutdown_vehicle_exactly_once(self):
+        """The PRIMARY vehicle is ``sock.shutdown(SHUT_RDWR)`` — the same
+        spike-proven wake-up the stall sweeper uses (``response.close()``
+        alone does NOT wake a blocked recv)."""
+        reg = wd.StreamWatchdogRegistry()
+        sock = _FakeSock()
+        response = _SockChainResponse(sock)
+        entry = wd.WatchedStreamEntry(response=response)
+        reg.register(entry)
+
+        scope = wd.StreamCancelScope()
+        scope.attach(entry, reg)
+        assert scope.force_close("cap") == 1
+
+        assert sock.shutdowns == [socket.SHUT_RDWR], (
+            f"the socket must be shutdown exactly once with SHUT_RDWR "
+            f"(got {sock.shutdowns!r})"
+        )
+        assert response.closes == 0, (
+            "the close() fallback must NOT run when the shutdown vehicle works"
+        )
+
+    def test_skip_the_shutdown_mutant_turns_the_vehicle_pin_red(self):
+        """MUTATION: a vehicle that skips the socket shutdown (falls back
+        to ``response.close()`` only) must turn the vehicle pin RED — the
+        close-only path does NOT wake a blocked recv."""
+        reg = wd.StreamWatchdogRegistry()
+        sock = _FakeSock()
+        response = _SockChainResponse(sock)
+        entry = wd.WatchedStreamEntry(response=response)
+        reg.register(entry)
+
+        scope = wd.StreamCancelScope()
+        scope.attach(entry, reg)
+        # THE MUTATION: the socket chain resolves to nothing.
+        real_find = wd._find_network_sock
+        wd._find_network_sock = lambda obj: None
+        try:
+            scope.force_close("cap")
+        finally:
+            wd._find_network_sock = real_find
+
+        assert sock.shutdowns == [], (
+            "the mutant must not shut the socket down — the pin must go RED"
+        )
+        assert response.closes == 1, "the mutant fell back to close()"
+
+        # The GREEN control: with the real vehicle the shutdown happens.
+        sock2 = _FakeSock()
+        response2 = _SockChainResponse(sock2)
+        entry2 = wd.WatchedStreamEntry(response=response2)
+        reg.register(entry2)
+        scope2 = wd.StreamCancelScope()
+        scope2.attach(entry2, reg)
+        assert scope2.force_close("cap") == 1
+        assert sock2.shutdowns == [socket.SHUT_RDWR]
+
+    def test_force_close_is_idempotent(self):
+        """A second ``force_close`` closes nothing and returns 0 — the
+        scope never double-closes a stream."""
+        reg = wd.StreamWatchdogRegistry()
+        sock = _FakeSock()
+        entry = wd.WatchedStreamEntry(response=_SockChainResponse(sock))
+        reg.register(entry)
+        scope = wd.StreamCancelScope()
+        scope.attach(entry, reg)
+
+        assert scope.force_close("first") == 1
+        assert scope.force_close("second") == 0, "the repeat call closes nothing"
+        assert sock.shutdowns == [socket.SHUT_RDWR], "no double shutdown"
+
+    def test_force_close_never_raises(self):
+        """A cancel must never raise — even when the underlying close
+        explodes."""
+        reg = wd.StreamWatchdogRegistry()
+
+        class _BoomResponse:
+            @property
+            def stream(self):  # noqa: D401 — a test double
+                raise RuntimeError("boom")
+
+            def close(self):
+                raise RuntimeError("boom")
+
+        entry = wd.WatchedStreamEntry(response=_BoomResponse())
+        reg.register(entry)
+        scope = wd.StreamCancelScope()
+        scope.attach(entry, reg)
+
+        assert scope.force_close("cap") == 0, "the close failed — nothing closed"
+
+    def test_w2_is_preserved_a_deregistered_stream_is_never_touched(self):
+        """W2: a stream that already completed (deregistered) is NOT
+        claimed — its socket may be back in the pool serving an innocent
+        request."""
+        reg = wd.StreamWatchdogRegistry()
+        sock = _FakeSock()
+        response = _SockChainResponse(sock)
+        entry = wd.WatchedStreamEntry(response=response)
+        reg.register(entry)
+        reg.deregister(entry)  # the stream completed on its own
+
+        scope = wd.StreamCancelScope()
+        scope.attach(entry, reg)
+        assert scope.force_close("cap") == 0, "a non-member is never closed"
+        assert sock.shutdowns == [], "a non-member's socket must stay untouched"
+        assert response.closes == 0
+
+    def test_entries_on_a_thread_without_a_scope_are_untouched(self):
+        """A stream registered on a thread with NO bound scope is not
+        cancelled by another thread's scope."""
+        reg = wd.StreamWatchdogRegistry()
+        sock = _FakeSock()
+        entry = wd.WatchedStreamEntry(response=_SockChainResponse(sock))
+        reg.register(entry)
+
+        scope = wd.StreamCancelScope()  # NOT bound to this thread
+        scope.attach(entry, reg)
+        assert scope.force_close("cap") == 1
+
+        # the transport on a thread with no scope registers nothing:
+        other = wd.StreamWatchdogRegistry()
+        assert len(other) == 0
+
+    def test_two_threads_with_separate_scopes_never_cross(self):
+        """Thread isolation: each thread's scope sees only its OWN
+        entries — a scope never cancels another thread's stream."""
+        reg = wd.StreamWatchdogRegistry()
+        socks = {"a": _FakeSock(), "b": _FakeSock()}
+        entries = {}
+        for key in ("a", "b"):
+            entries[key] = wd.WatchedStreamEntry(response=_SockChainResponse(socks[key]))
+            reg.register(entries[key])
+
+        scopes = {"a": wd.StreamCancelScope(), "b": wd.StreamCancelScope()}
+        results = {}
+
+        def worker(key):
+            wd.bind_current_thread(scopes[key])
+            try:
+                scopes[key].attach(entries[key], reg)
+                time.sleep(0.05)
+                results[key] = scopes[key].force_close("cap")
+            finally:
+                wd.unbind_current_thread()
+
+        threads = [threading.Thread(target=worker, args=(k,)) for k in ("a", "b")]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(5)
+
+        assert results == {"a": 1, "b": 1}, "each scope closed only its own entry"
+        assert socks["a"].shutdowns == [socket.SHUT_RDWR]
+        assert socks["b"].shutdowns == [socket.SHUT_RDWR]
+
+    def test_the_transport_registers_its_entries_with_the_bound_scope(self):
+        """The transport attaches each newly-registered entry to the
+        scope bound to the CURRENT thread."""
+        reg = wd.StreamWatchdogRegistry()
+        scope = wd.StreamCancelScope()
+        transport = wd.WatchdogHTTPTransport(
+            httpx.MockTransport(
+                lambda request: httpx.Response(
+                    200,
+                    headers={"Content-Type": "text/event-stream"},
+                    content=b"data: [DONE]\n\n",
+                    request=request,
+                )
+            ),
+            registry=reg,
+        )
+        wd.bind_current_thread(scope)
+        try:
+            response = transport.handle_request(
+                httpx.Request("GET", "http://proxy.test.local/v1/chat")
+            )
+        finally:
+            wd.unbind_current_thread()
+
+        assert len(reg) == 1, "the entry is registered"
+        assert scope.force_close("cap") == 1, (
+            "the scope owns the transport's entry — it can cancel it"
+        )
+        response.close()
+
+    def test_a_cancelled_scope_makes_the_transport_fail_fast(self):
+        """A cancelled scope raises an httpx error class for any LATER
+        request on that thread — a facade retry must not start a new
+        HTTP request."""
+        reg = wd.StreamWatchdogRegistry()
+        scope = wd.StreamCancelScope()
+        scope.force_close("cap")
+
+        sent = []
+
+        def handler(request):
+            sent.append(request)
+            return httpx.Response(200, content=b"{}", request=request)
+
+        transport = wd.WatchdogHTTPTransport(httpx.MockTransport(handler), registry=reg)
+        wd.bind_current_thread(scope)
+        try:
+            with pytest.raises(httpx.HTTPError):
+                transport.handle_request(
+                    httpx.Request("GET", "http://proxy.test.local/v1/chat")
+                )
+        finally:
+            wd.unbind_current_thread()
+        assert sent == [], "the inner transport must NOT be reached"
+
+    def test_bind_and_unbind_are_thread_local(self):
+        """``bind_current_thread`` / ``unbind_current_thread`` are
+        THREAD-LOCAL: a binding on one thread is invisible on another."""
+        scope = wd.StreamCancelScope()
+        wd.bind_current_thread(scope)
+        try:
+            assert wd.current_cancel_scope() is scope
+            seen = {}
+
+            def worker():
+                seen["scope"] = wd.current_cancel_scope()
+
+            t = threading.Thread(target=worker)
+            t.start()
+            t.join(5)
+            assert seen["scope"] is None, "another thread sees NO scope"
+        finally:
+            wd.unbind_current_thread()
+        assert wd.current_cancel_scope() is None
+        wd.unbind_current_thread()  # idempotent — no raise
+

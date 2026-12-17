@@ -69,6 +69,19 @@ wrapper, no registry entry, zero overhead). Raw-SDK sites are
 deliberately NOT wired (non-streaming; a stall threshold would
 false-abort legitimate generations).
 
+Cancel scope (the embedded helper's total cap)
+----------------------------------------------
+:func:`bind_current_thread` / :class:`StreamCancelScope` let a CALLER
+cancel the in-flight response of a call it owns: the transport registers
+each freshly-created SSE entry with the scope bound to the CURRENT
+thread, and ``scope.force_close(reason)`` cancels them all with the SAME
+spike-proven vehicle the stall sweeper uses (``registry.claim`` ->
+``_find_network_sock`` -> ``sock.shutdown(SHUT_RDWR)``, ``response.close()``
+as the fallback). A cancelled scope also makes ``handle_request`` raise
+an httpx error class fail-fast, so a retry that sneaks past the caller's
+wall never starts a new request. The ASYNC transport is deliberately
+untouched (the async client is dormant in this daemon).
+
 Always-on
 ---------
 No disable flag (repo fix/flag policy): the watchdog is always-on with
@@ -354,6 +367,17 @@ class WatchdogHTTPTransport(httpx.BaseTransport):
         )
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
+        # A cancelled scope means the caller's total cap already fired on
+        # THIS thread: a facade retry must not start a new HTTP request.
+        # Fail fast with an httpx error class (the openai SDK re-types it
+        # to its own connection/timeout error, which the facade's retry
+        # predicate classifies like any other transport failure).
+        scope = current_cancel_scope()
+        if scope is not None and scope.cancelled:
+            raise httpx.ConnectError(
+                "embedded LLM call cancelled: the total cap already fired on "
+                "this thread (no request was sent)"
+            )
         response = self._inner.handle_request(request)
         if not _is_sse_response(response):
             return response
@@ -362,6 +386,10 @@ class WatchdogHTTPTransport(httpx.BaseTransport):
             response.stream, entry, self._registry
         )
         self._registry.register(entry)
+        if scope is not None:
+            # The entry belongs to the caller's cancel scope: the total
+            # cap can now CANCEL this in-flight response.
+            scope.attach(entry, self._registry)
         return response
 
     def close(self) -> None:
@@ -548,6 +576,168 @@ def _force_unblock(
         return False
 
 
+# ─── Cancel scope (the total-cap cancellation vehicle) ──────────────
+
+
+class StreamCancelScope:
+    """A cancel scope for the watched streams registered on ONE thread.
+
+    Why
+    ---
+    The embedded-LLM helper's HARD TOTAL cap used to ABANDON the call:
+    the worker thread kept running until its own httpx read deadline
+    (the live incident: 2026-12-16 21:40:08Z). The cap must instead
+    CANCEL the in-flight response so the worker returns promptly.
+
+    A scope is the vehicle for that. The transport registers every
+    freshly-created SSE entry with the scope bound to the CURRENT thread
+    (see :func:`bind_current_thread`), and :meth:`force_close` cancels
+    them all with the SAME spike-proven vehicle the stall sweeper uses
+    (``registry.claim`` -> ``_find_network_sock`` ->
+    ``sock.shutdown(socket.SHUT_RDWR)``, with a ``response.close()``
+    fallback — ``response.close()`` alone does NOT wake a blocked recv).
+
+    Contract
+    --------
+    * :meth:`force_close` NEVER raises and is IDEMPOTENT — a second call
+      closes nothing and returns ``0`` (the entries were already popped).
+    * The count it returns is the number of streams THIS call closed.
+    * A cancelled scope makes ``WatchdogHTTPTransport.handle_request``
+      raise an httpx error class fail-fast for any LATER request on that
+      thread — a facade retry that sneaks past the wall must not start a
+      new HTTP request.
+    * Entries registered on a thread with NO bound scope are untouched
+      (the scope is opt-in; the daemon-wide sweep still owns them).
+    * The scope is THREAD-LOCAL by construction: two threads with two
+      scopes never see each other's entries.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._entries: list[tuple[WatchedStreamEntry, "StreamWatchdogRegistry"]] = []
+        self._cancelled = False
+        self._reason: str | None = None
+
+    @property
+    def cancelled(self) -> bool:
+        """True once :meth:`force_close` (or any cancel) has fired."""
+        with self._lock:
+            return self._cancelled
+
+    @property
+    def reason(self) -> str | None:
+        """The cancel reason recorded by the first :meth:`force_close`."""
+        with self._lock:
+            return self._reason
+
+    def attach(
+        self,
+        entry: WatchedStreamEntry,
+        registry: "StreamWatchdogRegistry",
+    ) -> None:
+        """Register a freshly-created entry with this scope.
+
+        Called by the transport on the thread that issued the request.
+        If the scope was ALREADY cancelled, the entry is cancelled at
+        once — the request started after the wall, so it must not run.
+        """
+        with self._lock:
+            if not self._cancelled:
+                self._entries.append((entry, registry))
+                return
+        _cancel_entry(entry, registry)
+
+    def force_close(self, reason: str) -> int:
+        """Cancel every stream registered on this scope.
+
+        Never raises. Returns the number of streams THIS call closed
+        (``0`` on a repeat call — the scope is idempotent).
+        """
+        with self._lock:
+            self._cancelled = True
+            if self._reason is None:
+                self._reason = reason
+            pending = list(self._entries)
+            self._entries.clear()
+        closed = 0
+        for entry, registry in pending:
+            try:
+                if _cancel_entry(entry, registry):
+                    closed += 1
+            except Exception:  # noqa: BLE001 — a cancel must never raise
+                logger.exception("[StreamWatchdog] cancel-scope close failed")
+        return closed
+
+
+# The per-thread scope binding. A thread with NO bound scope pays ZERO
+# cost: the transport reads the thread-local and finds nothing.
+_thread_scopes = threading.local()
+
+
+def bind_current_thread(scope: StreamCancelScope) -> None:
+    """Bind ``scope`` to the CURRENT thread.
+
+    Call it on the thread that issues the HTTP requests (the embedded
+    helper's worker thread), so the transport can register its entries
+    with that scope.
+    """
+    _thread_scopes.scope = scope
+
+
+def unbind_current_thread() -> None:
+    """Unbind the CURRENT thread's scope (idempotent)."""
+    try:
+        del _thread_scopes.scope
+    except AttributeError:
+        pass
+
+
+def current_cancel_scope() -> StreamCancelScope | None:
+    """The scope bound to the CURRENT thread, or ``None``."""
+    return getattr(_thread_scopes, "scope", None)
+
+
+def _cancel_entry(
+    entry: WatchedStreamEntry,
+    registry: "StreamWatchdogRegistry",
+) -> bool:
+    """Cancel ONE watched stream. Never raises.
+
+    Returns ``True`` when this caller CLAIMED the entry (it was still a
+    live registry member) and acted on it; ``False`` when the entry was
+    already gone (the stream completed/closed on its own — W2: its
+    socket may already be back in the pool, so it must NOT be touched).
+
+    Primary vehicle: ``sock.shutdown(SHUT_RDWR)`` — the same
+    spike-proven wake-up the stall sweeper uses (``response.close()``
+    alone does NOT unblock a blocked ``recv``). The
+    ``response.close()`` fallback applies when the pinned private chain
+    does not resolve to a socket (unknown transport shape / already torn
+    down) or when ``shutdown()`` itself raises ``OSError``.
+    """
+    try:
+        if not registry.claim(entry):
+            return False
+        sock = _find_network_sock(entry.response)
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+                return True
+            except OSError:
+                pass
+        entry.response.close()
+        return True
+    except Exception:  # noqa: BLE001 — a cancel must never raise
+        try:
+            entry.response.close()
+        except Exception:  # noqa: BLE001 — cleanup is best-effort here
+            logger.debug(
+                "[StreamWatchdog] post-error response.close() also failed",
+                exc_info=True,
+            )
+        return False
+
+
 def sweep_once(
     registry: StreamWatchdogRegistry,
     threshold_seconds: float,
@@ -705,11 +895,14 @@ def reset_registry() -> None:
 
 __all__ = [
     "STREAM_WATCHDOG_REGISTRY",
+    "StreamCancelScope",
     "StreamStalledError",
     "StreamWatchdogRegistry",
     "WatchedStreamEntry",
     "WatchdogAsyncHTTPTransport",
     "WatchdogHTTPTransport",
+    "bind_current_thread",
+    "current_cancel_scope",
     "get_or_build_watchdog_clients",
     "make_watchdog_async_httpx_client",
     "make_watchdog_httpx_client",
@@ -717,4 +910,5 @@ __all__ = [
     "reset_registry",
     "run_stream_watchdog_loop",
     "sweep_once",
+    "unbind_current_thread",
 ]

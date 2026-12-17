@@ -44,6 +44,9 @@ cap and its ``EmbeddedLLMTimeout`` — is exercised for real.
 from __future__ import annotations
 
 import json
+import logging
+import socket
+import threading
 import time
 from typing import Any, Callable
 
@@ -51,11 +54,20 @@ import httpx
 import pytest
 
 from daemon.services.embedded_llm_stream import (
+    CANCEL_GRACE_S,
     EmbeddedLLMTimeout,
     stream_text,
 )
+from daemon.services import llm_stream_watchdog as wd
 
 PROXY_BASE_URL = "https://llm.test.local/v1"
+
+# Distinctive, never-logged-by-anyone strings: the observability pin
+# asserts that NOTHING of the caller's data reaches the log line.
+SECRET_PROMPT = "USER-SECRET-PROMPT-9f3c"
+SECRET_COMPLETION = "COMPLETION-SECRET-TEXT-7a12"
+SECRET_KEY = "sk-SECRET-KEY-4b8e"
+SECRET_REASONING = "REASONING-SECRET-THINK-2d5f"
 
 # --- SSE wire fixtures ------------------------------------------------------
 
@@ -135,7 +147,7 @@ def _llm_config(**extra: Any) -> dict:
     """A minimal daemon-shaped LLM config dict."""
     cfg = {
         "base_url": PROXY_BASE_URL,
-        "api_key": "test-key",
+        "api_key": SECRET_KEY,
         "model": "test-model",
     }
     cfg.update(extra)
@@ -210,6 +222,9 @@ class _ScriptedStream(httpx.SyncByteStream):
         self.yields = 0
         self.read_timeouts = 0
         self.max_gap = 0.0
+        # How many times the stream's close hook fired — the observable
+        # proof that the in-flight response was CANCELLED.
+        self.close_calls = 0
 
     def __iter__(self):
         last = time.monotonic()
@@ -240,6 +255,7 @@ class _ScriptedStream(httpx.SyncByteStream):
 
     def close(self) -> None:
         self._closed = True
+        self.close_calls += 1
 
 
 class ScriptedTap:
@@ -442,19 +458,23 @@ class TestLegCDeadlineSeparation:
     def test_c1_endless_heartbeats_hit_the_total_cap_not_the_read_deadline(self):
         """(c) A stream that keeps heartbeating forever without finishing
         does NOT trip the per-attempt read deadline (bytes keep flowing) but
-        DOES raise ``EmbeddedLLMTimeout`` at ``total_cap_s``."""
+        DOES raise ``EmbeddedLLMTimeout`` at ``total_cap_s`` — AND the cap
+        CANCELS the in-flight response (the worker is released, not
+        abandoned)."""
         per_attempt = 5.0
         total_cap = 1.0
         stream = _ScriptedStream([], interval_s=0.05, read_deadline_s=per_attempt,
                                  endless=True, prefix=CONNECTED)
         tap = ScriptedTap(lambda: stream)
-        client = _client(tap)
+        # The WATCHDOG-wrapped client — the production shape — so the
+        # in-flight SSE response is registered and can be CANCELLED.
+        client = _watchdog_client(tap)
         started = time.monotonic()
         try:
             with pytest.raises(EmbeddedLLMTimeout):
                 stream_text(
                     llm_config=_llm_config(),
-                    messages=[{"role": "user", "content": "hi"}],
+                    messages=[{"role": "user", "content": SECRET_PROMPT}],
                     per_attempt_timeout_s=per_attempt,
                     total_cap_s=total_cap,
                     http_client=client,
@@ -462,6 +482,7 @@ class TestLegCDeadlineSeparation:
             elapsed = time.monotonic() - started
         finally:
             client.close()
+            wd.reset_registry()
 
         assert elapsed >= total_cap * 0.8, (
             f"the cap must not fire early (elapsed {elapsed:.2f}s, cap {total_cap}s)"
@@ -477,9 +498,13 @@ class TestLegCDeadlineSeparation:
         assert stream.yields > 5, (
             f"the stream must have kept producing bytes (got {stream.yields} yields)"
         )
-        # Stop the abandoned worker's stream (the worker is a daemon thread
-        # and dies with the process, but the fake stream should not keep
-        # spinning for the rest of the session).
+        # The cap CANCELLED the in-flight response: the stream's close hook
+        # fired (the response was closed under the worker's feet).
+        assert stream.close_calls >= 1, (
+            "the total cap must close the in-flight stream — the abandoned "
+            "worker would keep the socket open until its own httpx deadline"
+        )
+        # Stop the worker's stream if it is still spinning.
         stream.close()
 
     def test_c2_small_inter_byte_gap_completes_normally(self):
@@ -640,6 +665,76 @@ class _RecordingFacade:
 class _StubResponse:
     def __init__(self, content: Any) -> None:
         self.content = content
+
+
+def _real_wrap_langchain_failover():
+    """The REAL HA facade factory (imported lazily so the module import
+    order stays clean)."""
+    from daemon.services.llm_failover import wrap_langchain_failover
+
+    return wrap_langchain_failover
+
+
+def _FacadeReturning(content: Any) -> _RecordingFacade:
+    """A facade stub whose ``invoke`` returns ``content``."""
+
+    class _Facade(_RecordingFacade):
+        def __call__(self, chat_client, llm_config, **kwargs):
+            facade = self
+
+            class _Binding:
+                def invoke(self, messages):
+                    facade.calls.append(messages)
+                    return _StubResponse(content)
+
+            facade.client = chat_client
+            facade.llm_config = llm_config
+            facade.kwargs = kwargs
+            return _Binding()
+
+    return _Facade()
+
+
+def _FacadeRaising(exc: BaseException) -> _RecordingFacade:
+    """A facade stub whose ``invoke`` raises ``exc``."""
+
+    class _Facade(_RecordingFacade):
+        def __call__(self, chat_client, llm_config, **kwargs):
+            facade = self
+
+            class _Binding:
+                def invoke(self, messages):
+                    facade.calls.append(messages)
+                    raise exc
+
+            facade.client = chat_client
+            facade.llm_config = llm_config
+            facade.kwargs = kwargs
+            return _Binding()
+
+    return _Facade()
+
+
+def _FacadeHanging() -> _RecordingFacade:
+    """A facade stub whose ``invoke`` never returns (the total cap must
+    fire)."""
+
+    class _Facade(_RecordingFacade):
+        def __call__(self, chat_client, llm_config, **kwargs):
+            facade = self
+
+            class _Binding:
+                def invoke(self, messages):
+                    facade.calls.append(messages)
+                    time.sleep(30)
+                    return _StubResponse("never")
+
+            facade.client = chat_client
+            facade.llm_config = llm_config
+            facade.kwargs = kwargs
+            return _Binding()
+
+    return _Facade()
 
 
 class TestPolicyPlumbing:
@@ -832,3 +927,656 @@ class TestTotalCap:
             "worker pins the interpreter shutdown"
         )
         assert worker.name == "els-stream"
+
+
+# ---------------------------------------------------------------------------
+# (a) OBSERVABILITY — exactly ONE content-free INFO line per helper call
+# ---------------------------------------------------------------------------
+
+
+def _observability_lines(caplog) -> list[str]:
+    """The observability lines (INFO only — the cap WARNING is a different
+    record and must not be confused with the outcome line)."""
+    return [
+        rec.getMessage()
+        for rec in caplog.records
+        if rec.levelno == logging.INFO
+        and rec.getMessage().startswith("[EmbeddedLLMStream] site=")
+    ]
+
+
+def _assert_observability(
+    caplog,
+    *,
+    site: str,
+    model: str,
+    outcome: str,
+) -> str:
+    """Assert EXACTLY ONE observability line, with the right fields.
+
+    Returns the line's message so the caller can assert on the duration.
+    """
+    lines = _observability_lines(caplog)
+    assert len(lines) == 1, (
+        f"expected EXACTLY ONE observability line, got {len(lines)}: {lines!r}"
+    )
+    msg = lines[0]
+    assert f"site={site}" in msg, f"the site label is missing from {msg!r}"
+    assert f"model={model}" in msg, f"the effective model is missing from {msg!r}"
+    assert f"outcome={outcome}" in msg, (
+        f"the outcome class must be {outcome!r} in {msg!r}"
+    )
+    assert "duration_s=" in msg, f"the duration is missing from {msg!r}"
+    # The duration is a float with three decimals.
+    tail = msg.split("duration_s=", 1)[1]
+    number = tail.split(" ", 1)[0]
+    assert len(number.split(".")[1]) == 3, (
+        f"the duration must be formatted with three decimals (got {number!r})"
+    )
+    float(number)
+    return msg
+
+
+def _no_secrets_in_records(caplog) -> None:
+    """No prompt, no completion, no reasoning, no key — EVER."""
+    joined = "\n".join(rec.getMessage() for rec in caplog.records)
+    for secret in (SECRET_PROMPT, SECRET_COMPLETION, SECRET_REASONING, SECRET_KEY):
+        assert secret not in joined, (
+            f"the observability line leaked caller data ({secret!r})"
+        )
+
+
+class TestObservability:
+    """(a) ONE content-free INFO line per call, on EVERY exit path."""
+
+    def test_ok_outcome_line(self, caplog):
+        """The happy path emits exactly one INFO line with
+        ``outcome=ok``."""
+        tap = WireTap()
+        client = _client(tap)
+        try:
+            with caplog.at_level(
+                logging.INFO, logger="daemon.services.embedded_llm_stream"
+            ):
+                text = stream_text(
+                    llm_config=_llm_config(),
+                    messages=[{"role": "user", "content": SECRET_PROMPT}],
+                    http_client=client,
+                    site="snapshot_search._llm_select",
+                )
+        finally:
+            client.close()
+
+        assert text == HELLO_TEXT
+        _assert_observability(
+            caplog,
+            site="snapshot_search._llm_select",
+            model="test-model",
+            outcome="ok",
+        )
+
+    def test_empty_outcome_line(self, caplog, monkeypatch):
+        """An empty answer is ``outcome=empty`` (not an error)."""
+        monkeypatch.setattr(
+            "daemon.services.llm_failover.wrap_langchain_failover",
+            _FacadeReturning(""),
+        )
+        with caplog.at_level(
+            logging.INFO, logger="daemon.services.embedded_llm_stream"
+        ):
+            assert stream_text(
+                llm_config=_llm_config(),
+                messages=[{"role": "user", "content": SECRET_PROMPT}],
+            ) == ""
+        _assert_observability(
+            caplog, site="embedded", model="test-model", outcome="empty"
+        )
+
+    def test_empty_response_error_outcome_line(self, caplog, monkeypatch):
+        """The facade's empty-response error is ``outcome=empty`` too."""
+        from daemon.response_validation import EmptyLLMResponseError
+
+        monkeypatch.setattr(
+            "daemon.services.llm_failover.wrap_langchain_failover",
+            _FacadeRaising(EmptyLLMResponseError("empty turn")),
+        )
+        with caplog.at_level(
+            logging.INFO, logger="daemon.services.embedded_llm_stream"
+        ):
+            with pytest.raises(EmptyLLMResponseError):
+                stream_text(
+                    llm_config=_llm_config(),
+                    messages=[{"role": "user", "content": SECRET_PROMPT}],
+                )
+        _assert_observability(
+            caplog, site="embedded", model="test-model", outcome="empty"
+        )
+
+    def test_total_cap_outcome_line(self, caplog, monkeypatch):
+        """Our own hard cap is ``outcome=total-cap`` — NOT ``timeout``
+        (the cap is a TimeoutError subclass, so the order matters)."""
+        monkeypatch.setattr(
+            "daemon.services.llm_failover.wrap_langchain_failover",
+            _FacadeHanging(),
+        )
+        with caplog.at_level(
+            logging.INFO, logger="daemon.services.embedded_llm_stream"
+        ):
+            with pytest.raises(EmbeddedLLMTimeout):
+                stream_text(
+                    llm_config=_llm_config(),
+                    messages=[{"role": "user", "content": SECRET_PROMPT}],
+                    total_cap_s=0.3,
+                )
+        _assert_observability(
+            caplog, site="embedded", model="test-model", outcome="total-cap"
+        )
+
+    def test_transport_timeout_outcome_line(self, caplog, monkeypatch):
+        """A TRANSPORT timeout is ``outcome=timeout``."""
+        monkeypatch.setattr(
+            "daemon.services.llm_failover.wrap_langchain_failover",
+            _FacadeRaising(httpx.ReadTimeout("transport read timeout")),
+        )
+        with caplog.at_level(
+            logging.INFO, logger="daemon.services.embedded_llm_stream"
+        ):
+            with pytest.raises(httpx.ReadTimeout):
+                stream_text(
+                    llm_config=_llm_config(),
+                    messages=[{"role": "user", "content": SECRET_PROMPT}],
+                )
+        _assert_observability(
+            caplog, site="embedded", model="test-model", outcome="timeout"
+        )
+
+    def test_http_error_outcome_line(self, caplog, monkeypatch):
+        """Anything else is ``outcome=http-error``."""
+        monkeypatch.setattr(
+            "daemon.services.llm_failover.wrap_langchain_failover",
+            _FacadeRaising(RuntimeError("boom")),
+        )
+        with caplog.at_level(
+            logging.INFO, logger="daemon.services.embedded_llm_stream"
+        ):
+            with pytest.raises(RuntimeError):
+                stream_text(
+                    llm_config=_llm_config(),
+                    messages=[{"role": "user", "content": SECRET_PROMPT}],
+                )
+        _assert_observability(
+            caplog, site="embedded", model="test-model", outcome="http-error"
+        )
+
+    def test_the_line_carries_no_caller_data(self, caplog):
+        """The line is CONTENT-FREE: no prompt, no completion, no key, no
+        base URL."""
+        chunks = [
+            _chunk({"role": "assistant"}),
+            _chunk({"content": SECRET_COMPLETION}),
+            _chunk({}, finish_reason="stop", usage=V2_USAGE),
+        ]
+        tap = WireTap(sse=_sse_bytes(chunks))
+        client = _client(tap)
+        try:
+            with caplog.at_level(
+                logging.INFO, logger="daemon.services.embedded_llm_stream"
+            ):
+                stream_text(
+                    llm_config=_llm_config(),
+                    messages=[{"role": "user", "content": SECRET_PROMPT}],
+                    http_client=client,
+                )
+        finally:
+            client.close()
+
+        _assert_observability(
+            caplog, site="embedded", model="test-model", outcome="ok"
+        )
+        _no_secrets_in_records(caplog)
+        els_lines = "\n".join(
+            rec.getMessage()
+            for rec in caplog.records
+            if rec.name == "daemon.services.embedded_llm_stream"
+        )
+        assert PROXY_BASE_URL not in els_lines, (
+            "the base URL must never reach the observability line"
+        )
+
+    def test_observability_mutation_never_logs_turns_it_red(
+        self, caplog, monkeypatch
+    ):
+        """MUTATION: a helper that never logs must turn the observability
+        pin RED — and the restored helper must be GREEN again."""
+        import daemon.services.embedded_llm_stream as els
+
+        real_logger = els.logger
+
+        class _SilentLogger:
+            def info(self, *args, **kwargs):  # noqa: D401 — a test double
+                return None
+
+            def warning(self, *args, **kwargs):
+                return None
+
+            def debug(self, *args, **kwargs):
+                return None
+
+            def exception(self, *args, **kwargs):
+                return None
+
+            def isEnabledFor(self, level):  # noqa: N802 — logging API
+                return True
+
+        tap = WireTap()
+        client = _client(tap)
+        monkeypatch.setattr(els, "logger", _SilentLogger())
+        try:
+            with caplog.at_level(
+                logging.INFO, logger="daemon.services.embedded_llm_stream"
+            ):
+                stream_text(
+                    llm_config=_llm_config(),
+                    messages=[{"role": "user", "content": SECRET_PROMPT}],
+                    http_client=client,
+                )
+        finally:
+            client.close()
+
+        # The mutant emits NO line — the pin MUST fail.
+        with pytest.raises(AssertionError):
+            _assert_observability(
+                caplog, site="embedded", model="test-model", outcome="ok"
+            )
+
+        # GREEN control: with the logger restored the line is back.
+        monkeypatch.setattr(els, "logger", real_logger)
+        caplog.clear()
+        tap2 = WireTap()
+        client2 = _client(tap2)
+        try:
+            with caplog.at_level(
+                logging.INFO, logger="daemon.services.embedded_llm_stream"
+            ):
+                stream_text(
+                    llm_config=_llm_config(),
+                    messages=[{"role": "user", "content": SECRET_PROMPT}],
+                    http_client=client2,
+                )
+        finally:
+            client2.close()
+        _assert_observability(
+            caplog, site="embedded", model="test-model", outcome="ok"
+        )
+
+
+# ---------------------------------------------------------------------------
+# (b) CAP-CANCELLATION — the cap CUTS the in-flight call
+# ---------------------------------------------------------------------------
+
+
+class _FakeSock:
+    """Socket-like stub that RECORDS its shutdown() calls."""
+
+    def __init__(self) -> None:
+        self.shutdowns: list[int] = []
+
+    def fileno(self) -> int:
+        return 7
+
+    def shutdown(self, how: int) -> None:
+        self.shutdowns.append(how)
+
+
+def _watchdog_client(tap: Any) -> httpx.Client:
+    """A client whose transport is the WATCHDOG-wrapped mock — the shape
+    the production singleton has (so the transport registers the in-flight
+    SSE response with the cancel scope)."""
+    return httpx.Client(
+        transport=wd.WatchdogHTTPTransport(httpx.MockTransport(tap.handler)),
+        base_url=PROXY_BASE_URL,
+    )
+
+
+class TestCapCancellation:
+    """(b) The total cap CANCELS the in-flight response."""
+
+    def test_cap_cancels_the_in_flight_stream_and_the_worker_exits(
+        self, caplog, monkeypatch
+    ):
+        """The cap expiry CANCELS the in-flight SSE response: the stream's
+        close hook fires, the worker exits within the grace, and the cap
+        warning says so."""
+        seen: dict[str, Any] = {}
+        real_wrap = _real_wrap_langchain_failover()
+
+        def capturing_wrap(chat_client, llm_config, **kwargs):
+            binding = real_wrap(chat_client, llm_config, **kwargs)
+            facade = self
+
+            class _Proxy:
+                def invoke(self, messages):
+                    seen["thread"] = threading.current_thread()
+                    return binding.invoke(messages)
+
+            return _Proxy()
+
+        monkeypatch.setattr(
+            "daemon.services.llm_failover.wrap_langchain_failover", capturing_wrap
+        )
+
+        per_attempt = 5.0
+        total_cap = 0.6
+        stream = _ScriptedStream(
+            [], interval_s=0.05, read_deadline_s=per_attempt, endless=True,
+            prefix=CONNECTED,
+        )
+        tap = ScriptedTap(lambda: stream)
+        client = _watchdog_client(tap)
+        try:
+            with caplog.at_level(
+                logging.WARNING, logger="daemon.services.embedded_llm_stream"
+            ):
+                with pytest.raises(EmbeddedLLMTimeout):
+                    stream_text(
+                        llm_config=_llm_config(),
+                        messages=[{"role": "user", "content": SECRET_PROMPT}],
+                        per_attempt_timeout_s=per_attempt,
+                        total_cap_s=total_cap,
+                        http_client=client,
+                    )
+        finally:
+            client.close()
+            wd.reset_registry()
+
+        # The in-flight response was CANCELLED: the stream's close hook
+        # fired (the response was closed under the worker's feet).
+        assert stream.close_calls >= 1, (
+            "the cap expiry must close the in-flight stream (the close hook "
+            "never fired)"
+        )
+        # The worker thread is GONE within the grace.
+        worker = seen.get("thread")
+        assert worker is not None, "the worker thread was never observed"
+        assert not worker.is_alive(), (
+            "the worker must have exited within the cancel grace"
+        )
+        warning = "\n".join(
+            rec.getMessage()
+            for rec in caplog.records
+            if rec.levelno == logging.WARNING
+        )
+        assert "total cap" in warning, "the cap warning must be emitted"
+        assert "worker_exited=True" in warning, (
+            f"the cap warning must report the worker's exit: {warning!r}"
+        )
+
+    def test_cap_cancellation_mutation_never_cancels_turns_it_red(
+        self, caplog, monkeypatch
+    ):
+        """MUTATION: a scope whose ``force_close`` never cancels must turn
+        the cancellation pin RED — and the restored scope must be GREEN."""
+        per_attempt = 5.0
+        total_cap = 0.6
+
+        def run_once() -> str:
+            stream = _ScriptedStream(
+                [], interval_s=0.05, read_deadline_s=per_attempt, endless=True,
+                prefix=CONNECTED,
+            )
+            tap = ScriptedTap(lambda: stream)
+            client = _watchdog_client(tap)
+            try:
+                with caplog.at_level(
+                    logging.WARNING, logger="daemon.services.embedded_llm_stream"
+                ):
+                    with pytest.raises(EmbeddedLLMTimeout):
+                        stream_text(
+                            llm_config=_llm_config(),
+                            messages=[{"role": "user", "content": SECRET_PROMPT}],
+                            per_attempt_timeout_s=per_attempt,
+                            total_cap_s=total_cap,
+                            http_client=client,
+                        )
+            finally:
+                client.close()
+                wd.reset_registry()
+            return stream
+
+        # THE MUTATION: the scope never cancels anything.
+        monkeypatch.setattr(
+            wd.StreamCancelScope, "force_close", lambda self, reason: 0
+        )
+        mutated_stream = run_once()
+        assert mutated_stream.close_calls == 0, (
+            "the mutant must NOT close the in-flight stream"
+        )
+        warning = "\n".join(
+            rec.getMessage()
+            for rec in caplog.records
+            if rec.levelno == logging.WARNING
+        )
+        assert "worker_exited=False" in warning, (
+            f"with no cancellation the worker cannot exit: {warning!r}"
+        )
+
+        # GREEN control: the restored scope cancels the in-flight call.
+        monkeypatch.undo()
+        caplog.clear()
+        restored_stream = run_once()
+        assert restored_stream.close_calls >= 1, (
+            "the restored scope must close the in-flight stream"
+        )
+
+    def test_cap_cancellation_uses_the_socket_shutdown_vehicle(
+        self, caplog, monkeypatch
+    ):
+        """The socket-like leg: when the response's socket chain resolves,
+        the cancel shuts the socket down with ``SHUT_RDWR`` — EXACTLY
+        once — and the close() fallback does not run."""
+        sock = _FakeSock()
+        real_find = wd._find_network_sock
+        monkeypatch.setattr(wd, "_find_network_sock", lambda obj: sock)
+
+        per_attempt = 5.0
+        total_cap = 0.5
+        stream = _ScriptedStream(
+            [], interval_s=0.05, read_deadline_s=per_attempt, endless=True,
+            prefix=CONNECTED,
+        )
+        tap = ScriptedTap(lambda: stream)
+        client = _watchdog_client(tap)
+        try:
+            with caplog.at_level(
+                logging.WARNING, logger="daemon.services.embedded_llm_stream"
+            ):
+                with pytest.raises(EmbeddedLLMTimeout):
+                    stream_text(
+                        llm_config=_llm_config(),
+                        messages=[{"role": "user", "content": SECRET_PROMPT}],
+                        per_attempt_timeout_s=per_attempt,
+                        total_cap_s=total_cap,
+                        http_client=client,
+                    )
+        finally:
+            client.close()
+            wd.reset_registry()
+            stream.close()
+
+        assert sock.shutdowns == [socket.SHUT_RDWR], (
+            f"the socket must be shutdown exactly once with SHUT_RDWR "
+            f"(got {sock.shutdowns!r})"
+        )
+
+    def test_skip_the_shutdown_mutant_turns_the_vehicle_pin_red(
+        self, caplog, monkeypatch
+    ):
+        """MUTATION: a vehicle that skips the socket shutdown (falls back to
+        ``response.close()``) must turn the vehicle pin RED — the close-only
+        path does NOT wake a blocked recv."""
+        sock = _FakeSock()
+        monkeypatch.setattr(wd, "_find_network_sock", lambda obj: None)
+
+        per_attempt = 5.0
+        total_cap = 0.5
+        stream = _ScriptedStream(
+            [], interval_s=0.05, read_deadline_s=per_attempt, endless=True,
+            prefix=CONNECTED,
+        )
+        tap = ScriptedTap(lambda: stream)
+        client = _watchdog_client(tap)
+        try:
+            with caplog.at_level(
+                logging.WARNING, logger="daemon.services.embedded_llm_stream"
+            ):
+                with pytest.raises(EmbeddedLLMTimeout):
+                    stream_text(
+                        llm_config=_llm_config(),
+                        messages=[{"role": "user", "content": SECRET_PROMPT}],
+                        per_attempt_timeout_s=per_attempt,
+                        total_cap_s=total_cap,
+                        http_client=client,
+                    )
+        finally:
+            client.close()
+            wd.reset_registry()
+            stream.close()
+
+        assert sock.shutdowns == [], (
+            "the mutant must not shut the socket down — the pin must go RED"
+        )
+
+    def test_the_cancel_grace_is_bounded(self):
+        """The cancel grace is a module constant (2.0 s) — the caller
+        blocks for at most that long after the cap fired."""
+        assert CANCEL_GRACE_S == 2.0
+
+
+# ---------------------------------------------------------------------------
+# (c) RESPONSE-SHAPE SINK — the aggregated message's shape
+# ---------------------------------------------------------------------------
+
+
+class TestResponseSink:
+    """(c) The response sink carries the aggregated message's shape."""
+
+    def _sink_wire_call(self, sink: dict, chunks: list[dict] | None = None):
+        chunks = chunks or [
+            _chunk({"role": "assistant"}),
+            _chunk({"content": SECRET_COMPLETION}),
+            _chunk({}, finish_reason="stop", usage=V2_USAGE),
+        ]
+        tap = WireTap(sse=_sse_bytes(chunks))
+        client = _client(tap)
+        try:
+            stream_text(
+                llm_config=_llm_config(),
+                messages=[{"role": "user", "content": SECRET_PROMPT}],
+                http_client=client,
+                response_sink=sink,
+            )
+        finally:
+            client.close()
+
+    def test_the_sink_carries_every_key(self):
+        """Every documented key is present — and ``model`` is NOT (the
+        caller knows the model it asked for)."""
+        sink: dict[str, Any] = {}
+        self._sink_wire_call(sink)
+
+        assert set(sink) == {
+            "content",
+            "reasoning_content",
+            "finish_reason",
+            "response_model",
+            "response_id",
+            "usage",
+            "content_len",
+            "reasoning_len",
+        }, f"the sink's key set moved: {sorted(sink)!r}"
+        assert "model" not in sink, (
+            "the sink must NOT carry 'model' — the caller knows the model "
+            "it requested"
+        )
+        assert sink["content"] == SECRET_COMPLETION
+        assert sink["content_len"] == len(SECRET_COMPLETION)
+        assert sink["finish_reason"] == "stop"
+        assert sink["response_model"] == "test-model"
+        assert isinstance(sink["response_id"], str) and sink["response_id"]
+        assert sink["usage"]["total_tokens"] == 46
+
+    def test_the_sink_is_not_written_when_the_call_fails(self, caplog, monkeypatch):
+        """A failed call leaves the sink untouched — the sink describes a
+        SUCCESSFUL invoke only."""
+        sink: dict[str, Any] = {}
+        monkeypatch.setattr(
+            "daemon.services.llm_failover.wrap_langchain_failover",
+            _FacadeRaising(RuntimeError("boom")),
+        )
+        with caplog.at_level(
+            logging.INFO, logger="daemon.services.embedded_llm_stream"
+        ):
+            with pytest.raises(RuntimeError):
+                stream_text(
+                    llm_config=_llm_config(),
+                    messages=[{"role": "user", "content": SECRET_PROMPT}],
+                    response_sink=sink,
+                )
+        assert sink == {}, f"the sink must stay empty on failure (got {sink!r})"
+
+    def test_reasoning_content_survives_the_streaming_aggregation(self):
+        """THE EMPIRICAL PROOF: a ``reasoning_content`` delta on the wire
+        survives the streaming aggregation and is carried by
+        ``additional_kwargs["reasoning_content"]`` (the path
+        ``ThinkingChatOpenAI._convert_delta_to_message_chunk`` writes)."""
+        captured: dict[str, Any] = {}
+        real_wrap = _real_wrap_langchain_failover()
+
+        def capturing_wrap(chat_client, llm_config, **kwargs):
+            binding = real_wrap(chat_client, llm_config, **kwargs)
+
+            class _Proxy:
+                def invoke(self, messages):
+                    result = binding.invoke(messages)
+                    captured["message"] = result
+                    return result
+
+            return _Proxy()
+
+        chunks = [
+            _chunk(
+                {"role": "assistant", "content": "", "reasoning_content": SECRET_REASONING}
+            ),
+            _chunk({"content": SECRET_COMPLETION}),
+            _chunk({}, finish_reason="stop", usage=V2_USAGE),
+        ]
+        sink: dict[str, Any] = {}
+        tap = WireTap(sse=_sse_bytes(chunks))
+        client = _client(tap)
+        import daemon.services.llm_failover as lf
+
+        original = lf.wrap_langchain_failover
+        lf.wrap_langchain_failover = capturing_wrap
+        try:
+            stream_text(
+                llm_config=_llm_config(),
+                messages=[{"role": "user", "content": SECRET_PROMPT}],
+                http_client=client,
+                response_sink=sink,
+            )
+        finally:
+            lf.wrap_langchain_failover = original
+            client.close()
+
+        message = captured["message"]
+        assert message.additional_kwargs.get("reasoning_content") == SECRET_REASONING, (
+            "the reasoning MUST survive the streaming aggregation in "
+            "additional_kwargs['reasoning_content']"
+        )
+        assert getattr(message, "reasoning_content", None) is None, (
+            "the reasoning is NOT a top-level attribute — the carrier path is "
+            "additional_kwargs"
+        )
+        assert sink["reasoning_content"] == SECRET_REASONING
+        assert sink["reasoning_len"] == len(SECRET_REASONING)
+

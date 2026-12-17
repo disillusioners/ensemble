@@ -6,18 +6,25 @@
 # belonged to NO registered pack ("a pack that is not registered is not
 # gate-verifiable").
 #
-#   tests/unit/test_embedded_llm_stream.py              (24 nodes)
+#   tests/unit/test_embedded_llm_stream.py              (40 nodes)
 #   tests/unit/test_skill_embedded_stream_migration.py  ( 4 nodes)
+#   tests/unit/test_llm_stream_watchdog.py              (56 nodes)
 #
-# WHY THESE TWO. `test_embedded_llm_stream.py` is the helper suite itself
+# WHY THESE THREE. `test_embedded_llm_stream.py` is the helper suite itself
 # (the wire flag, the heartbeat-interleaved SSE aggregation, the deadline
 # separation, the retry budget, the daemon worker thread, the in-suite
-# mutation leg). `test_skill_embedded_stream_migration.py` is the
+# mutation leg, the observability line, the cap-cancellation and the
+# response-shape sink). `test_skill_embedded_stream_migration.py` is the
 # parameter-contract pin for the three migrated skill chat paths PLUS the
 # negative pin that no raw-SDK chat construction survives on
-# `skill_search_service` / `skill_evolution_service`. Together they are the
-# per-site half of the proof whose WIRE half lives in
-# `sonic_embedded_llm_stream_wire_unit_test.sh`.
+# `skill_search_service` / `skill_evolution_service`.
+# `test_llm_stream_watchdog.py` is the vehicle the helper's total-cap
+# CANCELLATION rides on (the cancel scope, the socket-shutdown vehicle, the
+# W2 membership re-check and the daemon-wide sweep). It used to belong to
+# NO registered pack — "a pack that is not registered is not
+# gate-verifiable" — so it is registered here, next to the caller that
+# depends on it. Together they are the per-site half of the proof whose
+# WIRE half lives in `sonic_embedded_llm_stream_wire_unit_test.sh`.
 #
 # NETWORK-FREE / DB-FREE. No daemon boot, no DB, no live LLM call. The
 # helper is mocked at the module seam or driven through an httpx
@@ -104,7 +111,7 @@ SCRUB=(
 )
 
 # ── the declared targets (a missing module must FAIL, not vanish) ────────────
-TARGET=(tests/unit/test_embedded_llm_stream.py tests/unit/test_skill_embedded_stream_migration.py)
+TARGET=(tests/unit/test_embedded_llm_stream.py tests/unit/test_skill_embedded_stream_migration.py tests/unit/test_llm_stream_watchdog.py)
 MISSING=0
 for t in "${TARGET[@]}"; do
   if [ ! -f "${t}" ]; then
@@ -117,8 +124,9 @@ if [ "${MISSING}" -ne 0 ]; then
   exit 1
 fi
 
-# MEASURED at the registering tip: 24 (helper) + 4 (migration pins) = 28.
-EXPECTED_PASSED_N=28
+# MEASURED at this tip: 40 (helper) + 4 (migration pins) + 56 (watchdog
+# vehicle + cancel scope) = 100.
+EXPECTED_PASSED_N=100
 
 SCRATCH="$(mktemp -d -t sonic-els-unit-XXXXXX)"
 LOG="$(mktemp -t sonic-els-unit-log-XXXXXX)"
