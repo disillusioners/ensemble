@@ -631,9 +631,8 @@ class TestAssemblyArms:
         )
         fake = _ScriptedLLM()
         node = _build_node(fake)
-        result = await node(
-            {"messages": [m for m in full if not isinstance(m, SystemMessage)]}
-        )
+        channel = [m for m in full if not isinstance(m, SystemMessage)]
+        result = await node({"messages": channel})
         outgoing = result["messages"]
         synthetic_a = _synthetic_tc_id("m-a", 0)
         synthetic_b = _synthetic_tc_id("m-b", 0)
@@ -644,21 +643,34 @@ class TestAssemblyArms:
         assert carried_a is not None and carried_a.tool_calls[0]["id"] == synthetic_a, (
             "M25: a surviving re-id'd AIMessage must be carried (upserted)"
         )
-        # ... placed AFTER the surgery prefix content ...
+        # ... SUBSTITUTED into the prefix by ``.id`` (D50): the re-id'd
+        # AIMessage occupies the prefix's OWN slot — position-preserving,
+        # so the stale pre-heal copy is replaced IN PLACE rather than
+        # duplicated alongside it. The ``REMOVE_ALL``-first reducer path
+        # performs NO id-merge (langgraph/graph/message.py:212-213), so a
+        # rider that also rides AFTER the prefix lands in the channel
+        # TWICE (B7 — 1 declared / 2 answered).
         prefix_last = next(
             i
             for i in range(len(outgoing) - 1, -1, -1)
             if getattr(outgoing[i], "id", None) == "h-n"
         )
-        assert outgoing.index(carried_a) > prefix_last, (
-            "M25: the re-id list rides AFTER _repair_channel (the "
-            "REMOVE_ALL sentinel truncates anything placed before it)"
+        assert outgoing.index(carried_a) < prefix_last, (
+            "M25/D50: the re-id'd AIMessage is SUBSTITUTED into "
+            "_repair_channel by ``.id`` (position-preserving) — it must "
+            "occupy the prefix's own slot, not ride as a SECOND copy "
+            "after the prefix"
         )
         # ... and the surgery-removed phantom is NOT resurrected.
         assert _find_ai(outgoing, "m-b") is None, (
             "M25: a surgery-removed AIMessage must not be resurrected"
         )
         assert not _answers(outgoing, synthetic_b)
+        # D50 — the reducer-level proof: merged through the REAL
+        # ``add_messages``, the channel carries the re-id'd id EXACTLY ONCE.
+        add_messages, _ = _reducer()
+        merged = add_messages(channel, result["messages"])
+        assert sum(1 for m in merged if m.id == "m-a") == 1
 
     @pytest.mark.asyncio
     async def test_arm_b_threads_the_reid_and_tm_lists(self, monkeypatch):
@@ -720,6 +732,18 @@ class TestAssemblyArms:
             "arm (b) as well (the prefix's stale falsy copy is upserted "
             "over by the healed one)"
         )
+        # D50 — the reducer-level proof for arm (b): merged through the
+        # REAL ``add_messages``, the channel carries the re-id'd id
+        # EXACTLY ONCE. The ``REMOVE_ALL``-first path returns
+        # ``right[idx + 1:]`` verbatim (NO id-merge —
+        # langgraph/graph/message.py:212-213), so a rider that is ALSO
+        # present in the prefix lands in the channel TWICE.
+        add_messages, _ = _reducer()
+        merged = add_messages(
+            [HumanMessage(content="hi", id="h-1")], result["messages"]
+        )
+        assert sum(1 for m in merged if m.id == "m-pre") == 1
+        assert sum(1 for m in merged if m.id == "tm-pre") == 1
 
     @pytest.mark.asyncio
     async def test_arm_a_tm_list_filtered_by_tool_call_id(self, monkeypatch):
@@ -778,6 +802,63 @@ class TestAssemblyArms:
             "M46 (A1/D46): the (i)-branch TM whose parent survives must be "
             "carried — filtering the TM list by message .id (a different "
             "id space) drops every (i)-branch TM on the surgery path"
+        )
+        # M49 (D50) — the M46 shape through the REAL reducer: the re-added
+        # (i)-branch TM lands in the channel EXACTLY ONCE.
+        add_messages, _ = _reducer()
+        merged = add_messages(
+            [m for m in full if not isinstance(m, SystemMessage)],
+            result["messages"],
+        )
+        assert sum(1 for m in merged if m.id == "tm-keep") == 1, (
+            "M49 (D50): the (i)-branch TM re-added after the prefix must "
+            "land exactly once through add_messages"
+        )
+
+    @pytest.mark.asyncio
+    async def test_arm_b_pairing_stub_duplicate_collapsed(self, monkeypatch):
+        """M50 / N7 / D50 — the arm-(b) pairing-stub duplicate.
+
+        The precall hook inserts stubs IN PLACE into the compacted channel
+        AND extends ``pairing_synthesized_msgs`` with them, so at BASE each
+        stub rides the prefix twice (``graph.py:9287`` + ``:9315`` vs the
+        rider list at ``:11908``). The switch-independent post-assembly
+        no-duplicate-ids invariant collapses the second copy.
+        """
+        import daemon.graph as graph_module
+        from daemon.graph import _PreCall95Outcome
+
+        stub = _tm("call-x", content="placeholder", msg_id="tm-stub")
+        prefix = [
+            RemoveMessage(id=_reducer()[1]),
+            HumanMessage(content="q", id="h-q"),
+            AIMessage(content="", id="m-x", tool_calls=[_tc("call-x")]),
+            stub,
+        ]
+        outcome = _PreCall95Outcome(
+            rebuilt_payload=list(prefix[1:]),
+            outgoing_prefix=prefix,
+            compacted_at="2026-12-17T00:00:00Z",
+        )
+
+        async def _fake_precall(**kwargs):
+            # N7: the helper inserts in place AND accumulates.
+            kwargs["pairing_synthesized_msgs"].append(stub)
+            return outcome
+
+        monkeypatch.setattr(
+            graph_module, "_maybe_precall_compact_95", _fake_precall
+        )
+        fake = _ScriptedLLM()
+        node = _build_node(fake)
+        channel = [HumanMessage(content="hi", id="h-1")]
+        result = await node({"messages": channel})
+        add_messages, _ = _reducer()
+        merged = add_messages(channel, result["messages"])
+        assert sum(1 for m in merged if m.id == "tm-stub") == 1, (
+            "M50 (D50/N7): the arm-(b) pairing stub rides both the prefix "
+            "and the rider list at BASE — the post-assembly invariant must "
+            "collapse it to ONE entry in the channel"
         )
 
 

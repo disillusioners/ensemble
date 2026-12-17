@@ -9484,6 +9484,156 @@ def create_agent_repair_ghost_node(
     return agent_repair_ghost_node
 
 
+# ---------------------------------------------------------------------------
+# D50 (leader ruling 2026-12-17, council B-IMPL-1) helpers: the re-id'd
+# riders are folded INTO the channel prefix by ``.id`` (position-preserving)
+# instead of being appended after it, because the ``REMOVE_ALL``-first
+# reducer path returns ``right[remove_all_idx + 1:]`` VERBATIM — NO
+# id-merge (langgraph/graph/message.py:212-213) — so an appended rider
+# that is ALREADY present in the prefix lands in the channel TWICE
+# (B7 — 1 declared / 2 answered). The post-assembly invariant then
+# collapses any residual duplicate id after the sentinel (SWITCH-
+# INDEPENDENT — it runs under both switch states).
+# ---------------------------------------------------------------------------
+
+
+def _declared_tool_call_ids(messages: list[BaseMessage]) -> set[str]:
+    """The tool_call ids DECLARED by the AIMessages in ``messages``.
+
+    Mirrors ``daemon.tool_pairing_history._extract_tool_call_ids``: the
+    BOTH-fields union (``tool_calls`` AND ``invalid_tool_calls``). A
+    malformed entry contributes nothing, exactly like
+    ``_tc_id_from_entry``. Only AIMessage-shaped entries declare ids: a
+    ToolMessage's ``tool_call_id`` is an ANSWER, never a declaration, so
+    it is never counted here.
+
+    D50: the (i)-branch TM re-add predicate MUST read both fields — an
+    ``invalid_tool_calls``-only declaration is a first-class citizen of
+    the pairing semantics on the OpenAI wire, so a TM that answers it
+    must be re-addable. The twin derivation at graph.py:11826
+    (``_channel_ai_tc_ids``) mirrors this for the pairing-placeholder
+    filter.
+    """
+    ids: set[str] = set()
+    for _m in messages:
+        if not isinstance(_m, AIMessage):
+            continue
+        for _field in ("tool_calls", "invalid_tool_calls"):
+            for _entry in (getattr(_m, _field, None) or []):
+                if isinstance(_entry, dict):
+                    _tc_id = _entry.get("id")
+                else:
+                    _tc_id = getattr(_entry, "id", None)
+                if _tc_id:
+                    ids.add(_tc_id)
+    return ids
+
+
+def _substitute_riders_into_prefix(
+    prefix: list[BaseMessage],
+    riders: list[BaseMessage],
+) -> tuple[list[BaseMessage], list[BaseMessage]]:
+    """SUBSTITUTE the re-id'd riders INTO ``prefix`` by ``.id`` (D50).
+
+    The ``REMOVE_ALL_MESSAGES``-first reducer path returns
+    ``right[remove_all_idx + 1:]`` VERBATIM — NO id-merge
+    (``langgraph/graph/message.py:212-213``) — so a rider that is ALREADY
+    present in the prefix must NOT be appended after it: that lands the
+    same message id in the channel TWICE (B7 — 1 declared / 2 answered).
+
+    Each rider whose ``.id`` matches a prefix entry REPLACES that entry
+    IN PLACE (position-preserving — in production it is the SAME object
+    the heal re-id'd, so this is a no-op; where the prefix holds a
+    STALE twin, the healed entry takes its slot). A rider with no
+    matching prefix entry is returned in ``absent`` — the caller applies
+    the per-kind rule (an AIMessage rider absent from the prefix is
+    DROPPED — M25's intent, never resurrected; a ToolMessage rider
+    absent from the prefix is RE-ADDED only when the re-add predicate
+    holds).
+
+    The ``RemoveMessage(REMOVE_ALL_MESSAGES)`` sentinel is never a
+    substitution target.
+    """
+    _out = list(prefix)
+    _slot_by_id: dict[str, int] = {}
+    for _i, _m in enumerate(_out):
+        if isinstance(_m, RemoveMessage):
+            continue
+        _mid = getattr(_m, "id", None)
+        if _mid and _mid not in _slot_by_id:
+            _slot_by_id[_mid] = _i
+    _absent: list[BaseMessage] = []
+    for _rider in riders:
+        _rid = getattr(_rider, "id", None)
+        _slot = _slot_by_id.get(_rid) if _rid else None
+        if _slot is None:
+            _absent.append(_rider)
+            continue
+        _out[_slot] = _rider
+    return _out, _absent
+
+
+def _collapse_duplicate_ids_after_sentinel(
+    outgoing: list[BaseMessage],
+    instance_short: str = "",
+) -> list[BaseMessage]:
+    """D50 — the POST-ASSEMBLY no-duplicate-ids invariant.
+
+    The ``REMOVE_ALL_MESSAGES``-first reducer path returns
+    ``right[remove_all_idx + 1:]`` VERBATIM — NO id-merge — so any
+    duplicate message id that survives the assembly lands in the
+    channel TWICE (B7 — 1 declared / 2 answered). Keep the FIRST
+    occurrence after the sentinel and LOG every collapse.
+
+    Only the region AFTER the ``RemoveMessage(REMOVE_ALL_MESSAGES)``
+    sentinel is considered: everything before it is discarded by the
+    reducer's slice anyway. Entries without a truthy ``.id`` are left
+    alone (the reducer assigns them fresh uuids) and ``RemoveMessage``
+    markers are never treated as content duplicates.
+
+    SWITCH-INDEPENDENT (D50): this runs under BOTH switch states and
+    is a correctness fix, not a gated feature — it is the disclosed SC8
+    exception ("arm-(b) pairing-stub duplicate now collapsed — bug fix,
+    SW-independent"). It also collapses the pre-existing arm-(b)
+    ``pairing_synthesized_msgs`` stub duplication (council N7: stubs
+    inserted in place at graph.py:9287 ride both the prefix at :9315
+    and the rider list at :11908 at BASE).
+    """
+    from .compaction import make_remove_all_sentinel
+
+    _sentinel_id = getattr(make_remove_all_sentinel(), "id", None)
+    _sentinel_idx: int | None = None
+    for _i, _m in enumerate(outgoing):
+        if (
+            isinstance(_m, RemoveMessage)
+            and getattr(_m, "id", None) == _sentinel_id
+        ):
+            _sentinel_idx = _i
+            break
+    if _sentinel_idx is None:
+        return outgoing
+    _seen: set[str] = set()
+    _collapsed: list[str] = []
+    _out: list[BaseMessage] = list(outgoing[: _sentinel_idx + 1])
+    for _m in outgoing[_sentinel_idx + 1 :]:
+        _mid = getattr(_m, "id", None)
+        if _mid and not isinstance(_m, RemoveMessage):
+            if _mid in _seen:
+                _collapsed.append(_mid)
+                continue
+            _seen.add(_mid)
+        _out.append(_m)
+    if _collapsed:
+        logger.warning(
+            "[ToolPairing:Assembly] collapsed %d duplicate message id(s) "
+            "after the sentinel for %s (ids=%s)",
+            len(_collapsed),
+            instance_short,
+            _collapsed[:5],
+        )
+    return _out
+
+
 def create_agent_node(
     llm_with_tools,
     system_prompt: str,
@@ -11822,14 +11972,24 @@ def create_agent_node(
             )
         if _repair_surgery_prefix is not None:
             _repair_channel = list(_repair_surgery_prefix)
+            # D50 — SUBSTITUTE the re-id'd riders INTO the prefix by
+            # ``.id`` (position-preserving) instead of appending them
+            # after it: the ``REMOVE_ALL``-first reducer path performs
+            # NO id-merge, so an appended rider that is ALREADY present in
+            # the prefix lands in the channel TWICE (B7 — 1 declared / 2
+            # answered). In production the prefix entry IS the same object
+            # the heal re-id'd, so the substitution is a no-op there;
+            # where the surgery prefix holds a STALE twin, the healed
+            # entry takes its slot.
+            _repair_channel, _absent_riders = _substitute_riders_into_prefix(
+                _repair_channel,
+                [*pairing_rewritten_aimessages, *pairing_reid_branch_tms],
+            )
             if pairing_synthesized_msgs:
-                _channel_ai_tc_ids = {
-                    tc.get("id", "")
-                    for m in _repair_channel
-                    if getattr(m, "tool_calls", None)
-                    for tc in (m.tool_calls or [])
-                    if tc.get("id", "")
-                }
+                # The surviving AIMessages' declared ids — BOTH fields
+                # (mirror of ``_extract_tool_call_ids``) — derived from the
+                # SUBSTITUTED prefix so a healed declaration counts.
+                _channel_ai_tc_ids = _declared_tool_call_ids(_repair_channel)
                 _kept_pairing = [
                     p
                     for p in pairing_synthesized_msgs
@@ -11847,54 +12007,26 @@ def create_agent_node(
                     )
             else:
                 _kept_pairing = []
-            # P2 (T2.10, F13a) — arm (a): the re-id lists ride AFTER
-            # ``_repair_channel`` (the prefix starts with
-            # ``RemoveMessage(REMOVE_ALL_MESSAGES)`` and the reducer
-            # truncates ``right``). LEADER AMENDMENT A1 (D46) — the
-            # surgery filter SPLITS the predicate by list: the re-id'd
-            # AIMessage list keeps entries whose message ``.id`` is in
-            # the surviving-message-id set derived from
-            # ``_repair_channel`` (ALL surviving message types), so a
-            # surgery-removed AIMessage is not resurrected; the sibling
-            # (i)-branch TM list keeps entries whose ``tool_call_id`` is
-            # in the declared tool_call ids of the surviving AIMessages
-            # (the ``_channel_ai_tc_ids`` derivation — a ToolMessage's
-            # own ``.id`` is a different id space, so the single
-            # message-id predicate would drop every (i)-branch TM
-            # whenever arm (a) runs). Both lists are empty unless a
-            # SW1-gated producer ran, so this block is a no-op under OFF
-            # and when no heal fired.
-            if pairing_rewritten_aimessages or pairing_reid_branch_tms:
-                _repair_surviving_msg_ids = {
-                    m.id
-                    for m in _repair_channel
-                    if getattr(m, "id", None)
-                }
-                _repair_surviving_ai_tc_ids = {
-                    tc.get("id", "")
-                    for m in _repair_channel
-                    if getattr(m, "tool_calls", None)
-                    for tc in (m.tool_calls or [])
-                    if tc.get("id", "")
-                }
-                _kept_reid_aimessages = [
-                    m
-                    for m in pairing_rewritten_aimessages
-                    if getattr(m, "id", None) in _repair_surviving_msg_ids
-                ]
+            # A rider ABSENT from the prefix: an AIMessage rider is
+            # DROPPED — a surgery-removed AIMessage is never resurrected
+            # (M25's intent). A (i)-branch ToolMessage rider is RE-ADDED
+            # when the AI it answers still declares that id in the
+            # surviving prefix — BOTH fields (M46's shape).
+            _kept_reid_tms: list[ToolMessage] = []
+            _absent_tms = [r for r in _absent_riders if isinstance(r, ToolMessage)]
+            if _absent_tms:
+                _surviving_declared_ids = _declared_tool_call_ids(
+                    _repair_channel
+                )
                 _kept_reid_tms = [
                     tm
-                    for tm in pairing_reid_branch_tms
+                    for tm in _absent_tms
                     if getattr(tm, "tool_call_id", "")
-                    in _repair_surviving_ai_tc_ids
+                    in _surviving_declared_ids
                 ]
-            else:
-                _kept_reid_aimessages = []
-                _kept_reid_tms = []
             outgoing = [
                 *pairing_remove_sentinels,
                 *_repair_channel,
-                *_kept_reid_aimessages,
                 *_kept_reid_tms,
                 *_kept_pairing,
                 *injected_msgs,
@@ -11902,14 +12034,32 @@ def create_agent_node(
                 response,
             ]
         elif _precall_outcome.outgoing_prefix is not None:
+            # D50 — same fold as arm (a): substitute the re-id'd riders
+            # INTO the precall prefix by ``.id`` (the prefix's copies are
+            # FRESH objects with the SAME ids — the aget_state re-read
+            # precedent — so the healed entry must take the stale twin's
+            # slot, never ride as a second copy). Per the same ruling,
+            # only ABSENT riders are considered for append: an absent
+            # AIMessage rider is DROPPED (M25's intent) and an absent
+            # ToolMessage rider is RE-ADDED only when its (re-id'd)
+            # ``tool_call_id`` is still declared by the substituted prefix
+            # (BOTH fields).
+            _precall_channel, _precall_absent = _substitute_riders_into_prefix(
+                list(_precall_outcome.outgoing_prefix),
+                [*pairing_rewritten_aimessages, *pairing_reid_branch_tms],
+            )
+            _precall_declared_ids = _declared_tool_call_ids(_precall_channel)
+            _precall_kept_tms = [
+                tm
+                for tm in _precall_absent
+                if isinstance(tm, ToolMessage)
+                and getattr(tm, "tool_call_id", "") in _precall_declared_ids
+            ]
             outgoing: list[BaseMessage] = [
                 *pairing_remove_sentinels,
-                *_precall_outcome.outgoing_prefix,
+                *_precall_channel,
                 *pairing_synthesized_msgs,
-                # P2 (T2.11, F13b) — the precall-prefix arm carries the
-                # re-id lists too (empty ⇒ no-op).
-                *pairing_rewritten_aimessages,
-                *pairing_reid_branch_tms,
+                *_precall_kept_tms,
                 response,
             ]
         else:
@@ -11934,6 +12084,17 @@ def create_agent_node(
                     + list(injected_report_msgs)
                     + outgoing  # response stays last (matches pre-F2 :3391-3395)
                 )
+        # D50 — the POST-ASSEMBLY no-duplicate-ids invariant (SWITCH-
+        # INDEPENDENT): the ``REMOVE_ALL``-first reducer path returns
+        # ``right[remove_all_idx + 1:]`` VERBATIM with NO id-merge, so a
+        # rider that is already present in the prefix would land the same
+        # message id in the channel TWICE (B7). Arm (a) folds its riders
+        # into the prefix by id above; this is the invariant that closes
+        # arms (b)/(c) and any residual (e.g. the pre-existing arm-(b)
+        # pairing-stub duplication, council N7).
+        outgoing = _collapse_duplicate_ids_after_sentinel(
+            outgoing, instance_short=instance_short
+        )
         # C2 (Phase 1): fire the message_metadata tap on the
         # NODE-RETURN persisted list (decisions.md D1 + D10 +
         # D17). ``RemoveMessage`` markers are filtered inside the slot
