@@ -109,9 +109,8 @@ import re
 from collections import Counter
 from typing import Any, Literal
 
-import openai
-
-from .llm_failover import current_failover_url, invoke_raw_with_failover
+from .embedded_llm_stream import stream_text
+from ..response_validation import EmptyLLMResponseError
 from .skill_search_service import (  # DRIFT-PIN: direct import — sibling-drift hazard
     _bm25_score,
     _extract_json_object,
@@ -843,26 +842,11 @@ class SnapshotSearchService:
             "api_key": api_key,
         }
 
-        if client is None:
-            def _call() -> Any:
-                url = current_failover_url() or base_url
-                kwargs: dict[str, Any] = {
-                    "api_key": api_key or "",
-                    "base_url": url or None,
-                }
-                c = openai.OpenAI(**kwargs)
-                return c.chat.completions.create(
-                    model=chosen_model,
-                    messages=[
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": user_prompt},
-                    ],
-                    temperature=0.0,
-                )
-            response = await asyncio.to_thread(
-                invoke_raw_with_failover, _call, failover_config
-            )
-        else:
+        if client is not None:
+            # Test path: a pre-built OpenAI-compatible client was
+            # injected — bypass the helper entirely. The injection
+            # pattern is preserved for unit tests that hand the
+            # service a fake client.
             response = await asyncio.to_thread(
                 client.chat.completions.create,
                 chosen_model,
@@ -872,17 +856,49 @@ class SnapshotSearchService:
                 ],
                 0.0,
             )
+            try:
+                choices = getattr(response, "choices", None) or []
+                if not choices:
+                    return ""
+                first = choices[0]
+                message = getattr(first, "message", None)
+                if message is None:
+                    return ""
+                return str(getattr(message, "content", "") or "")
+            except Exception:  # pragma: no cover - defensive belt
+                return ""
 
+        # Production path: the shared embedded-LLM streaming helper.
+        # See ``daemon.services.embedded_llm_stream`` — it composes
+        # ``clean_llm_config`` + ``ThinkingChatOpenAI`` + the LangChain
+        # HA facade, sends ``"stream": true`` on the wire (proxy SSE
+        # heartbeats keep the connection alive past Cloudflare's ~125 s
+        # read window), and owns the retry budget (SDK retries are OFF:
+        # ``sdk_max_retries=0``). The openai SDK's per-attempt default
+        # read timeout is 600 s (``openai.DEFAULT_TIMEOUT``); the total
+        # wall stays the facade's 45 s default (``invoke_raw_with_failover``'s
+        # ``wall_clock_cap_s``) — never the helper's 180 s default.
         try:
-            choices = getattr(response, "choices", None) or []
-            if not choices:
-                return ""
-            first = choices[0]
-            message = getattr(first, "message", None)
-            if message is None:
-                return ""
-            return str(getattr(message, "content", "") or "")
-        except Exception:  # pragma: no cover - defensive belt
+            return await asyncio.to_thread(
+                stream_text,
+                llm_config=failover_config,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                model=chosen_model,
+                temperature=0.0,
+                per_attempt_timeout_s=600.0,
+                total_cap_s=45.0,
+                transient_max=3,
+                timeout_max=2,
+                sdk_max_retries=0,
+                site="snapshot_search._llm_select",
+            )
+        except EmptyLLMResponseError:
+            # Empty response → "" so ``_llm_select`` keeps its LOCAL
+            # ``parsed is None`` fallback to ``reranked[:limit]``.
+            # Never widen the ``parsed == []`` decline case.
             return ""
 
     @staticmethod
