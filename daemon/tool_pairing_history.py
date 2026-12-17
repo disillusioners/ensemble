@@ -351,17 +351,26 @@ def _synthetic_tc_id(message_id: str, ordinal: int, *, salt: int = 0) -> str:
 def _entry_with_id(entry, new_id: str):
     """Return a copy of one tool-call entry carrying ``new_id``.
 
-    Dict entries (the only shape ``langchain_openai`` emits) become a NEW
-    dict — ``{**entry, "id": new_id}`` — so the rebuilt field is a list of
-    new dicts (D9). Object entries are copied the same way the W4 producer
-    guard does it (``model_copy`` / ``dataclasses.replace``), which is an
-    ENTRY-level copy; the ``AIMessage`` itself is never copied.
+    Dict entries (the only shape ``langchain_openai`` emits — the
+    ``ToolCall`` TypedDict) become a NEW dict — ``{**entry, "id": new_id}`` —
+    so the rebuilt field is a list of new dicts (D9).
+
+    Object entries are shallow-copied and re-stamped. NOTE (D9): the
+    "never ``model_copy``" rule is about the ``AIMessage`` — copying the
+    MESSAGE breaks the identity-based removal (``:719-727``) and the Phase-1
+    substitution; copying an ENTRY is exactly what the W4 producer guard
+    already does. The object branch is defensive only (entries are dicts on
+    the OpenAI wire) and falls back to the original entry if the copy fails.
     """
     if isinstance(entry, dict):
         return {**entry, "id": new_id}
+    import copy as _copy
+
     try:
-        return entry.model_copy(update={"id": new_id})  # type: ignore[attr-defined]
-    except AttributeError:
+        clone = _copy.copy(entry)
+        setattr(clone, "id", new_id)
+        return clone
+    except Exception:  # pragma: no cover - defensive, dicts are the norm
         try:
             from dataclasses import replace as _dc_replace
 

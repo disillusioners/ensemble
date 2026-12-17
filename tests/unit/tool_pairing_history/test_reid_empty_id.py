@@ -118,7 +118,10 @@ def _declared_ids(msgs) -> list[str]:
             continue
         for field in ("tool_calls", "invalid_tool_calls"):
             for entry in (getattr(m, field, None) or []):
-                out.append(entry.get("id") if isinstance(entry, dict) else getattr(entry, "id", None))
+                if isinstance(entry, dict):
+                    out.append(entry.get("id"))
+                else:
+                    out.append(getattr(entry, "id", None))
     return out
 
 
