@@ -9686,6 +9686,29 @@ def _collapse_duplicate_ids_after_sentinel(
             instance_short,
             _collapsed[:5],
         )
+        # G2 — the RESPONSE is the LAST message of the channel (every
+        # assembly arm appends it last). When the collapse drops the
+        # RESPONSE itself — its id was already carried by an earlier
+        # message after the sentinel — the model's ANSWER is lost from
+        # the channel: a materially louder condition than a duplicated
+        # prefix entry, so it is logged at ERROR level. LOG ONLY: the
+        # collapse keeps the FIRST occurrence (no exemption for the
+        # final element) — this is a diagnostic, not a behaviour change.
+        _response = None
+        for _m in reversed(outgoing):
+            if not isinstance(_m, RemoveMessage):
+                _response = _m
+                break
+        _response_id = getattr(_response, "id", None) if _response is not None else None
+        if _response_id and _response_id in _collapsed:
+            logger.error(
+                "[ToolPairing:Assembly] the RESPONSE message id %s was "
+                "COLLAPSED for %s (an earlier message after the sentinel "
+                "carried the same id) — the model's answer was dropped "
+                "from the channel",
+                _response_id,
+                instance_short,
+            )
     return _out
 
 
