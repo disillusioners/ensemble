@@ -99,7 +99,9 @@ def test_mixed_payload_still_heals_strays_when_aimessage_present():
     assert len(messages) == 2
 
 
-def test_mixed_payload_without_aimessage_drops_the_stray_and_stays_non_empty():
+def test_mixed_payload_without_aimessage_drops_the_stray_and_stays_non_empty(
+    monkeypatch,
+):
     """Y3 — the W5 guard is narrowed to the ALL-STRAY payload.
 
     The guard used to skip the WHOLE pre-step for EVERY AIMessage-free
@@ -110,13 +112,23 @@ def test_mixed_payload_without_aimessage_drops_the_stray_and_stays_non_empty():
     EMPTY the payload — so a mixed payload keeps the pre-step, drops its
     stray, and stays non-empty.
 
+    SW1 is pinned ON for this pin (the guard is SW1-gated), so the pin
+    holds under BOTH ambient switch states.
+
     MUTATION (matrix row M56): restore the broad guard
     (``if sw1_on and payload_has_aimessage:``) ⇒ RED: the stray
     survives in the payload.
     """
     from langchain_core.messages import SystemMessage
 
+    import daemon.config as config_module
     from daemon.graph import _refuse_empty_messages
+
+    monkeypatch.setattr(
+        config_module,
+        "get_tool_pairing_reid_empty_ids_enabled",
+        lambda: True,
+    )
 
     system = SystemMessage(content="You are helpful.")
     real = ToolMessage(
