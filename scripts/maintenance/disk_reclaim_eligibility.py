@@ -259,7 +259,7 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable, Mapping, Sequence
 
 __all__ = [
@@ -2578,7 +2578,15 @@ def merge_occupancy_legs(
     """
     known = (OCCUPANCY_HELD, OCCUPANCY_NOT_HELD, OCCUPANCY_UNKNOWN)
     if primary is None:
-        # The lsof leg did not participate (TEST SEAM): the fallback alone.
+        # The lsof leg did not participate (TEST SEAM): the fallback decides
+        # ALONE — but STILL through the verdict gate (M12, 2026-12-17): an
+        # UNRECOGNISED fallback verdict maps to UNKNOWN (fail closed) and is
+        # never returned verbatim.  A None primary must not bypass the union
+        # rule's guarantee that only HELD / NOT_HELD / UNKNOWN ever leave
+        # this function.  The other fields ride through unchanged
+        # (dataclasses.replace — same decision, verdict demoted).
+        if fallback.verdict not in known:
+            return replace(fallback, verdict=OCCUPANCY_UNKNOWN)
         return fallback
     primary_v = primary.verdict if primary.verdict in known else OCCUPANCY_UNKNOWN
     fallback_v = fallback.verdict if fallback.verdict in known else OCCUPANCY_UNKNOWN

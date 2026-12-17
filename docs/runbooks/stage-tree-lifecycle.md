@@ -425,13 +425,6 @@ candidate tree:
    The `exe`/`fd`/`maps`/`cmdline` legs close the ENSEMBLE-49 blind spot: a tree-local
    interpreter is nobody's `cwd`, so a `cwd`-only scan cannot see it.
    **AN UNPARSEABLE HOLD SOURCE IS NOT A CLEAR (F1).** Two normalisers now split by domain (M7): `normalise_path` is the REGISTRY-domain rule and refuses interior whitespace (no registry row means such a path); `normalise_process_path` is the PROCESS-domain rule and accepts interior whitespace — POSIX paths may contain spaces, and 57 tracked paths in this repo do. EVERY occupancy leg (cwd, exe, fd/*, maps, cmdline, lsof-cwd, lsof-open-files), the TREE side of the containment test and `tree_owner_uid` use `normalise_process_path`. The F1 guard now fires ONLY on genuinely unparseable bytes (None, non-str, empty, NUL, CR, newline) — `pid=<pid>;leg=<leg>:unparseable-path` — never on a space-bearing path. A NON-EMPTY source that fails the process normaliser is therefore a leg ERROR and the verdict is UNKNOWN — never a silent skip. A REALPATH FAILURE on a NON-deleted source in the `/proc` LEG is likewise a NAMED leg error (`pid=<pid>;leg=<leg>:realpath-failed:<ExcName>`) => UNKNOWN => REFUSE — caught and named, never raised out of the scan (M9 §5). The `lsof` LEG keeps its OWN capture contract instead: an unresolvable captured name keeps its RAW text and is still compared (never dropped) — the captured names are KERNEL-resolved by lsof, and the unprivileged parser cannot traverse a root-owned directory to confirm that; the strict rule there would make the PRIMARY leg permanently UNKNOWN on any host with root-owned files. Registry-domain sites (`resolve_registration`, `resolve_requested_candidates`, the container rule) keep `normalise_path` and its strict semantics. 57 tracked paths in this repo carry a space (e.g. `.agents/tester/RESULTS/assets/2026-10-18-liveview-passcode/journey/Default/Account Web Data`), and every stage tree is a checkout of it, so the case is reachable, not theoretical.
-   whitespace — correctly, since no registry row means such a path — but the containment
-   test reads an unparseable source as "not within". A NON-EMPTY `cwd`/`exe`/`fd`/`maps`/
-   `cmdline` source that fails to normalise is therefore a leg ERROR
-   (`pid=<pid>;leg=<leg>:unparseable-path`) and the verdict is UNKNOWN — never a silent
-   skip. 57 tracked paths in this repo carry a space (e.g.
-   `.agents/tester/RESULTS/assets/2026-10-18-liveview-passcode/journey/Default/Account Web Data`),
-   and every stage tree is a checkout of it, so the case is reachable, not theoretical.
    The collector records the same condition one layer up (a leg reader that cannot
    resolve/normalise an ABSOLUTE source records a leg error instead of dropping it). An
    ABSENT source (`None`/empty) and a RELATIVE token are not leg failures — they are not
@@ -535,16 +528,30 @@ parse, the exclusions), with ONE capture per pass regardless of the candidate co
 **WHICH LEG MADE THE CENSUS COMPLETE: the `lsof` leg.** It is the leg that SEES the
 processes outside uid 1000; the `/proc` leg was and stays complete only for the owner's uid.
 
-**THE DRY-RUN TODAY.** `candidates=17 keep=2 refuse=15 retire=0`; the occupancy
-distribution is **17 × `unknown`, 0 held, 0 not-held**. The 15 refusals are the OTHER
+**THE DRY-RUN AT THIS TIP (re-measured 2026-12-17, post-M9/M11).** `candidates=18
+keep=3 refuse=15 retire=0`; the occupancy distribution is **18 × `not-held`, 0 held,
+0 unknown**, and EVERY clearance names BOTH legs (the M11 attribution):
+`reason=lsof:no-all-uid-holder;proc:no-in-scope-holder`. The 15 refusals are the OTHER
 gates (the ownership census is `unavailable(no-census-source)` without `--census`, the
-voided staged pins, `dirty=1` trees, the successor proof). The merged verdict is UNKNOWN on
-every candidate because BOTH legs must be COMPLETE and holder-free for `not-held`, and the
-`/proc` leg is UNKNOWN on this host: the unprivileged five-leg scan cannot read a handful
-of same-uid fds/maps/cmdlines of live GUI processes (interior-whitespace paths such as a
-Chromium profile, which F1 correctly keeps an UNKNOWN leg rather than a silent clear).
-`occupancy=unknown` in a DRY-RUN is a REPORT, not a refusal (FACT 2). Two consecutive runs
-printed byte-identical STDOUT.
+voided staged pins whose release dir is absent, `dirty=1` trees, the ownership
+`census_read_incomplete` refusals). `occupancy=not-held` in a DRY-RUN is a REPORT, not a
+removal (FACT 2 — the occupancy refusal lives in the PER-REMOVAL GATE inside `--apply`).
+The M9 ROOT-PREDICATE RULING (2026-12-17) deleted the ancestor-cwd clause — a cwd
+strictly ABOVE the tree holds nothing — and M7 made interior whitespace ORDINARY in the
+process domain, so the whitespace-bearing sources (e.g. a Chromium profile) that used to
+read as an UNKNOWN leg are compared normally; only a genuinely unparseable byte
+(NUL/CR/LF) still names its leg and stays UNKNOWN. Two consecutive runs printed
+byte-identical STDOUT (re-measured 2026-12-17).
+
+**THE F1-ERA FIGURES (2026-12-16, PAST MEASUREMENT — superseded by M7/M9, kept for
+provenance).** Under the PRE-M7 strict-whitespace rule the same real-host dry run
+measured `candidates=17 keep=2 refuse=15 retire=0` with **17 × `unknown`, 0 held,
+0 not-held**: the unprivileged five-leg scan could not read a handful of same-uid
+fds/maps/cmdlines of live GUI processes (interior-whitespace paths such as a Chromium
+profile), which the F1 guard of the day correctly kept as an UNKNOWN leg rather than a
+silent clear. M7 replaced refusal-by-whitespace with the two-domain normaliser split and
+the class disappeared; M9 deleted the ancestor-cwd clause; M11 made every verdict name
+its leg(s).
 
 **THE PRE-ADDENDUM FIGURES (2026-12-16, branch ...-m3-fix, for provenance).** `267` pids
 scanned (`excluded=3`, `vanished=0`); the occupancy verdict distribution was
