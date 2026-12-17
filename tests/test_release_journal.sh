@@ -52,6 +52,19 @@ export TMPDIR="$HBK_SCRATCH_DIR"
 # exit — the per-run containment must not become a 7th leak class.
 _register_fixture "$TMPDIR"
 
+# _seed_qa_app_bundle <fake-repo-root> — the qa-app SPA bundle is a REQUIRED
+# stage payload source (qna-angular-spa phase 6): stage.sh REFUSES exit 78
+# unless frontend/dist/frontend/browser/qa-app/{index.html,entry.js,entry.css}
+# all exist. Every fixture repo this suite stages from must seed it, or the
+# whole stage section measures the qa-app guard instead of its own subject.
+_seed_qa_app_bundle() {
+    local _qa_dir="$1/frontend/dist/frontend/browser/qa-app"
+    mkdir -p "$_qa_dir"
+    printf 'stub-qa-shell\n'     > "$_qa_dir/index.html"
+    printf 'stub-qa-entry-js\n'  > "$_qa_dir/entry.js"
+    printf 'stub-qa-entry-css\n' > "$_qa_dir/entry.css"
+}
+
 PASS=0
 FAIL=0
 FAILED_TESTS=""
@@ -183,6 +196,7 @@ printf 'stub-agent-definition\n' > "$FAKE_REPO/agents/leader/soul.md"
 printf 'port: ${PORT:-8088}\n' > "$FAKE_REPO/config.yaml"
 printf 'stub-index\n' > "$FAKE_REPO/frontend/dist/frontend/browser/index.html"
 printf 'stub-app\n' > "$FAKE_REPO/frontend/dist/frontend/browser/main.js"
+_seed_qa_app_bundle "$FAKE_REPO"
 # docs/guidelines/ stub payload — the guideline library is a REQUIRED
 # payload source (stage.sh docs/guidelines precondition guard, same
 # exit-78 family as the plugins/ guard whose fixture omission stranded
@@ -198,7 +212,14 @@ printf 'CREATE TABLE x (id int);\n' > "$FAKE_REPO/daemon/migrations/versions/202
 # the stamper lives under frontend/dist/ and must be INVISIBLE to
 # `git status --porcelain`, or the honest dirty probe classifies the
 # sidecar itself as an uncommitted change (self-referential dirty-build).
-printf 'dist/\n*.build-provenance.json\n' > "$FAKE_REPO/.gitignore"
+# `__pycache__/` + `*.py[cod]` belong to that shape too (real .gitignore:2-3):
+# this suite's own journal-helper sections run journal_splice.py, which
+# imports its sibling journal_read → CPython writes
+# scripts/upgrade/__pycache__/journal_read.cpython-*.pyc INSIDE the fixture
+# repo BEFORE the first run_stage; untracked, the next
+# _stamp_provenance_for_repo stamps git_dirty:true and every stage refuses
+# dirty-build (measured: 7 such refusals with the incomplete ignore shape).
+printf 'dist/\n*.build-provenance.json\n__pycache__/\n*.py[cod]\n' > "$FAKE_REPO/.gitignore"
 
 # a stub binary "serving" nothing — staging only, no daemon in unit tests
 printf '#!/bin/bash\nexit 78\n' > "$FIXTURE/stub-prod"
@@ -3218,6 +3239,7 @@ printf 'stub-agent-definition\n' > "$FAKE_REPO_DROP/agents/leader/soul.md"
 printf 'port: ${PORT:-8088}\n' > "$FAKE_REPO_DROP/config.yaml"
 printf 'stub-index\n' > "$FAKE_REPO_DROP/frontend/dist/frontend/browser/index.html"
 printf 'stub-app\n' > "$FAKE_REPO_DROP/frontend/dist/frontend/browser/main.js"
+_seed_qa_app_bundle "$FAKE_REPO_DROP"
 printf '#!/bin/bash\n# stub launcher (unit fixture)\n' > "$FAKE_REPO_DROP/launcher.sh"
 chmod +x "$FAKE_REPO_DROP/launcher.sh"
 # the load-bearing line — destructive DDL makes the rider refuse on unset
@@ -3235,6 +3257,13 @@ cp "$FAKE_REPO/daemon/plugin_subsystem/promote_staleness.py" \
 # real stage.sh, whose docs/guidelines precondition guard would otherwise
 # refuse every 9x rollback_safe-rider stage with exit 78.
 cp -R "$FAKE_REPO/docs/guidelines" "$FAKE_REPO_DROP/docs/guidelines"
+# Same ignore shape as FAKE_REPO (and the real repo). The DROP fixture is
+# re-stamped before EVERY DROP_STAGE call (two of them), so its FE sidecar
+# must be invisible to the dirty probe — otherwise the FIRST DROP_STAGE
+# leaves an untracked sidecar behind and the SECOND stamps git_dirty:true
+# and refuses dirty-build instead of the DROP rider under test.
+# __pycache__/ for the same journal_splice reason as FAKE_REPO.
+printf 'dist/\n*.build-provenance.json\n__pycache__/\n*.py[cod]\n' > "$FAKE_REPO_DROP/.gitignore"
 git -C "$FAKE_REPO_DROP" init -q
 git -C "$FAKE_REPO_DROP" add -A 2>/dev/null
 git -C "$FAKE_REPO_DROP" -c user.email=t@t -c user.name=t commit -qm fixture

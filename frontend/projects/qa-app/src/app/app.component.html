@@ -1,0 +1,130 @@
+<div class="page">
+  <header class="page-head">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" focusable="false">
+          <path d="M6 6h12M6 12h12M6 18h7" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none" />
+        </svg>
+      </span>
+      <div class="brand-text">
+        <h1 class="title" data-testid="view-title">{{ state.title() }}</h1>
+        <p class="subtitle">Answer the questions below — each answer saves as you go.</p>
+      </div>
+    </div>
+
+    @if (state.fatal() === null && !state.loading()) {
+      <div class="progress" role="group" aria-label="Completion">
+        <span class="progress-text" data-testid="progress">{{ state.progressLabel() }}</span>
+        <div class="progress-bar" aria-hidden="true">
+          <div
+            class="progress-fill"
+            [class.is-full]="state.remainingRequired() === 0"
+            [style.width.%]="state.requiredTotal() === 0 ? 100 : (state.requiredAnswered() / state.requiredTotal()) * 100"
+          ></div>
+        </div>
+      </div>
+    }
+  </header>
+
+  @if (state.offline()) {
+    <div class="banner banner-warn" role="status" data-testid="offline-banner">
+      You are offline — answers will not save until the connection returns.
+    </div>
+  }
+
+  @if (state.fatal() !== null) {
+    <section class="fatal" role="alert" data-testid="fatal">
+      <span class="fatal-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" focusable="false">
+          <path d="M12 3 2.5 20h19L12 3Zm0 5.5v6m0 2.8v.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none" />
+        </svg>
+      </span>
+      <p class="fatal-text">{{ fatalMessage() }}</p>
+      @if (canRetry()) {
+        <button type="button" class="btn btn-primary" data-testid="fatal-retry" (click)="reload()">
+          Reload
+        </button>
+      }
+    </section>
+  } @else if (state.loading()) {
+    <div class="loading" role="status" data-testid="loading">Loading questions…</div>
+  } @else if (state.notLoaded()) {
+    <section class="fatal" role="alert" data-testid="load-error">
+      <span class="fatal-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" focusable="false">
+          <path d="M12 3 2.5 20h19L12 3Zm0 5.5v6m0 2.8v.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none" />
+        </svg>
+      </span>
+      <p class="fatal-text" data-testid="load-error-text">{{ state.loadError() ?? 'The view could not be loaded.' }}</p>
+      <button type="button" class="btn btn-primary" data-testid="load-retry" (click)="retryLoad()">Retry</button>
+    </section>
+  } @else {
+    @if (state.inlineError() !== null) {
+      <div class="banner banner-error" role="alert" data-testid="inline-error">
+        {{ state.inlineError() }}
+      </div>
+    }
+
+    @if (state.notice() !== null) {
+      <div
+        class="banner"
+        [class.banner-ok]="state.notice()?.kind === 'commit-ok' || state.notice()?.kind === 'notify-ok'"
+        [class.banner-warn]="state.notice()?.kind === 'notify-noop' || state.notice()?.kind === 'rate-limited'"
+        [class.banner-error]="state.notice()?.kind === 'commit-error' || state.notice()?.kind === 'notify-conflict' || state.notice()?.kind === 'notify-retry' || state.notice()?.kind === 'commit-conflict'"
+        role="status"
+        data-testid="notice"
+      >
+        <span class="banner-text">{{ state.notice()?.message }}</span>
+        <button type="button" class="ghost banner-dismiss" aria-label="Dismiss message" (click)="state.dismissNotice()">
+          Dismiss
+        </button>
+      </div>
+    }
+
+    <main class="questions" data-testid="question-list">
+      @for (question of state.questions(); track question.id) {
+        <qa-question-card
+          [question]="question"
+          [saving]="state.isSaving(question.id)"
+          [hasError]="state.hasError(question.id)"
+          [disabled]="state.inputsDisabled()"
+          (save)="onSave(question.id, $event)"
+          (detail)="openDetail(question)"
+        />
+      } @empty {
+        <p class="empty">This view has no questions yet.</p>
+      }
+    </main>
+
+    <footer class="bar" data-testid="action-bar">
+      <div class="bar-state">
+        <span class="save-state" role="status" aria-live="polite" data-testid="save-state">{{ saveLabel() }}</span>
+        @if (state.lastNotifiedAt() !== null) {
+          <span class="bar-meta" data-testid="last-notified">
+            Creator notified at {{ formatTime(state.lastNotifiedAt()) }}
+          </span>
+        }
+      </div>
+      <div class="bar-actions">
+        <button
+          type="button"
+          class="btn btn-secondary"
+          data-testid="commit-btn"
+          [disabled]="!state.canCommit()"
+          (click)="state.commit()"
+        >
+          Commit answers
+        </button>
+        <button
+          type="button"
+          class="btn btn-primary"
+          data-testid="notify-btn"
+          [disabled]="!state.canNotify()"
+          (click)="state.notify()"
+        >
+          {{ state.busy() ? 'Working…' : 'Notify creator' }}
+        </button>
+      </div>
+    </footer>
+  }
+</div>

@@ -111,7 +111,7 @@ import threading
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Callable, Literal
+from typing import TYPE_CHECKING, Any, Callable, Literal
 
 if TYPE_CHECKING:
     from daemon.config import LiveViewsConfig, LiveViewsRootConfig
@@ -175,6 +175,176 @@ PUBLIC_NAMESPACE: str = "/views/public"
 # consumer, so the public name is the right call.
 MAX_SERVED_BYTES: int = 32 * 1024 * 1024  # 32 MiB
 
+# ─────────────────────────────────────────────────────────────────
+# The qa-app asset root (qna-angular-spa, R-ASSET-GATE / E9).
+#
+# The Angular SPA's build artifacts are served by the EXISTING public
+# catch-all from a READ-ONLY, sidecar-only root. Three constants make
+# the mechanism single-sourced:
+#
+# * the root NAME (``qa-app``) — never in RESERVED_ROOT_NAMES, so the
+#   registry accepts it; the exemption branch in the router is
+#   ROOT-KEYED on this exact name (no new path string anywhere);
+# * the EXTENSION allow-list — it must EXCLUDE ``html`` (the shell page
+#   is published in the ``reports`` root; an html-serving asset root
+#   would be an anonymous HTML lane, so the exemption REFUSES it);
+# * the PAYLOAD DIR — the release artifact location
+#   ``<BASE_DIR>/frontend/dist/frontend/browser/qa-app``. The exemption
+#   refuses a root whose configured path is not EXACTLY this directory
+#   (R-ASSET-WRITABLE: a writable path must never obtain the lane).
+# ─────────────────────────────────────────────────────────────────
+
+#: Root name for the daemon-owned SPA asset bundle.
+QA_APP_ASSET_ROOT_NAME: str = "qa-app"
+
+#: Build-artifact extensions the bundle may contain. Deliberately NO
+#: ``html`` / ``htm``: the exemption refuses an html-capable root.
+#: Deliberately NO ``map`` either (O7, Phase-1 review): a
+#: ``.js.map`` source map must never publish anonymously — the
+#: closed ``_EXT_TO_MIME`` map has no entry for it anyway, so
+#: allowing the extension would serve maps as ``application/
+#: octet-stream``. The qa-app postbuild gate forbids
+#: ``sourceMappingURL`` in the emitted bundles, so no legitimate
+#: consumer fetches a map.
+QA_APP_ASSET_EXTENSIONS: tuple[str, ...] = (
+    "js",
+    "mjs",
+    "css",
+    "woff2",
+    "woff",
+    "ttf",
+    "json",
+    "svg",
+    "ico",
+    "png",
+    "webp",
+)
+
+#: Stable (un-hashed) entry names — R-ASSET-PIN. These are the ONLY
+#: bundle files served ``no-cache`` + ETag; every other (hashed) chunk
+#: is ``immutable``.
+QA_APP_STABLE_ENTRY_NAMES: frozenset[str] = frozenset({"entry.js", "entry.css"})
+
+
+def qa_app_asset_root_dir() -> Path:
+    """Return the qa-app release payload directory.
+
+    Derivation is the SAME as ``daemon/api.py``'s BASE_DIR /
+    FRONTEND_DIST pair (frozen → the executable's directory; source →
+    the repo root), extended with the ``qa-app`` bundle directory the
+    Phase-4 build writes (``outputPath`` inside
+    ``frontend/dist/frontend/browser/qa-app``, so ``stage.sh``'s
+    existing FE copy carries it into ``releases/<v>/``).
+
+    The path is returned UNRESOLVED-but-absolute in the source tree
+    (``__file__``-relative); callers compare with ``.resolve()`` on BOTH
+    sides so a symlinked install dir cannot produce a false negative.
+    The directory is NOT required to exist — registration is a
+    declaration; a missing bundle 404s through the ordinary guard chain
+    (the boot-time bundle check is a later phase).
+    """
+    import sys
+
+    if getattr(sys, "frozen", False):
+        base_dir = Path(sys.executable).parent
+    else:
+        # this file: <repo>/daemon/services/live_views.py → <repo>
+        base_dir = Path(__file__).parent.parent.parent
+    return base_dir / "frontend" / "dist" / "frontend" / "browser" / QA_APP_ASSET_ROOT_NAME
+
+
+def inject_reports_live_view_root(config: Any, data_dir: Any) -> bool:
+    """Inject the daemon-managed ``reports`` live-view root.
+
+    SIDECAR REPLICA of ``daemon/api.py``'s helper of the same name
+    (qna-angular-spa Phase 1, R-SIDECAR-REPORTS). The public-surface
+    sidecar builds its OWN ``LiveViewsService`` from
+    ``config.live_views`` and NEVER ran the main lifespan's injection —
+    so a published Q&A page in ``reports`` answered ``RootNotFoundError``
+    (uniform 404) on the public origin.
+
+    Semantics are IDENTICAL to the main's helper (and must stay so):
+
+    * IDEMPOTENT — a second call is a no-op;
+    * NEVER overrides an operator-declared ``reports`` entry;
+    * ``path = str((Path(data_dir) / "reports").resolve())`` — the
+      ``.resolve()`` is LOAD-BEARING (A-30 / architect §5.6 G1): the
+      default chain ends at the RELATIVE ``./data``, and the filesystem
+      resolver refuses a non-absolute root ⇒ every page 404s behind a
+      misleading "not configured" error;
+    * ``allowed_extensions=["html"]`` (reports are pages, never assets);
+    * fail-soft — ``data_dir is None`` leaves the root ABSENT.
+
+    Args:
+        config: The loaded daemon config (its ``live_views.roots``
+            mapping is mutated in place).
+        data_dir: The runtime data dir — absolute or relative.
+
+    Returns:
+        True iff the root was injected by this call.
+    """
+    from daemon.config import LiveViewsRootConfig
+
+    roots = getattr(getattr(config, "live_views", None), "roots", None)
+    if not isinstance(roots, dict):
+        return False
+    if "reports" in roots:
+        # An operator-declared entry is honoured verbatim.
+        return False
+    if data_dir is None:
+        return False
+    roots["reports"] = LiveViewsRootConfig(
+        type="filesystem",
+        path=str((Path(data_dir) / "reports").resolve()),
+        allowed_extensions=["html"],
+        description=(
+            "Agent-written report pages (view_write). "
+            "Daemon-injected — do not declare it in config.yaml."
+        ),
+    )
+    return True
+
+
+def inject_qa_app_asset_root(config: Any) -> bool:
+    """Register the read-only ``qa-app`` asset root (SIDECAR ONLY).
+
+    R-ASSET-GATE / E9 part (1). Called by the public-surface lifespan
+    BEFORE the ``LiveViewsService`` is constructed; the main app never
+    calls it, so ``/views/public/qa-app/...`` does not exist there
+    (leg (vii) of the 8-leg contract).
+
+    The registered entry is the exemption's INPUT: the router's
+    root-keyed branch refuses unless the configured entry is
+    ``read_only``, points EXACTLY at :func:`qa_app_asset_root_dir`, and
+    excludes ``html`` from its allow-list. An operator-declared
+    ``qa-app`` entry is honoured verbatim (never overridden) — and then
+    the exemption simply refuses if that entry does not satisfy the
+    three conditions (fail-closed).
+
+    Returns:
+        True iff the root was injected by this call.
+    """
+    from daemon.config import LiveViewsRootConfig
+
+    roots = getattr(getattr(config, "live_views", None), "roots", None)
+    if not isinstance(roots, dict):
+        return False
+    if QA_APP_ASSET_ROOT_NAME in roots:
+        return False
+    roots[QA_APP_ASSET_ROOT_NAME] = LiveViewsRootConfig(
+        type="filesystem",
+        path=str(qa_app_asset_root_dir()),
+        allowed_extensions=list(QA_APP_ASSET_EXTENSIONS),
+        read_only=True,
+        description=(
+            "Angular SPA build artifacts (qna-angular-spa). Read-only, "
+            "daemon-injected on the public-surface sidecar ONLY — do not "
+            "declare it in config.yaml and never point it at a writable "
+            "directory (the public asset exemption refuses otherwise)."
+        ),
+    )
+    return True
+
 # Minimal extension→MIME map for the Phase 1 surface. Anything
 # not in this map returns ``application/octet-stream`` (the safe
 # "I don't know" answer — the browser still renders the bytes
@@ -220,6 +390,17 @@ _EXT_TO_MIME: dict[str, str] = {
     "opus": "audio/opus",
     "wav": "audio/wav",
     "flac": "audio/flac",
+    # Self-hosted web font (qna-angular-spa asset lane, 2026-12-16).
+    # A font the browser cannot type-map to a working ``@font-face``
+    # is a silent layout failure — the closed map must name it.
+    "woff2": "font/woff2",
+    # The remaining font/icon types the qa-app allow-list names
+    # (Phase-3 review, cheap fix): an allow-listed extension with NO
+    # map entry silently serves as ``application/octet-stream``, which
+    # browsers refuse to apply as a face/icon. Map them explicitly.
+    "woff": "font/woff",
+    "ttf": "font/ttf",
+    "ico": "image/x-icon",
 }
 
 
@@ -988,6 +1169,19 @@ class LiveViewsService:
         """Return True iff ``root_name`` is registered (regardless of enabled)."""
         return root_name in self._config.roots
 
+    def root_config(self, root_name: str) -> "LiveViewsRootConfig | None":
+        """Return the CONFIGURED registry entry for ``root_name`` (or None).
+
+        Read-only accessor for policy consumers that need MORE than the
+        resolved directory — specifically the public-lane asset
+        exemption (qna-angular-spa R-ASSET-GATE / E9), which must assert
+        ``read_only``, the exact payload path and an html-free
+        allow-list on the CONFIGURED entry before it serves anything
+        anonymously. ``None`` for an unknown root (uniform-404 posture —
+        the accessor never synthesizes an entry).
+        """
+        return self._config.roots.get(root_name)
+
     def root_path(self, root_name: str) -> Path | None:
         """Return the ABSOLUTE directory of a registered filesystem root.
 
@@ -1374,11 +1568,18 @@ class LiveViewsService:
             ):
                 raise PathNotFoundError(rel_path)
 
-        # Existence + regular-file check:
-        if not candidate.is_file():
-            raise PathNotFoundError(rel_path)
-
-        size = candidate.stat().st_size
+        # Existence + regular-file check. BOTH the ``is_file()`` probe
+        # and the ``stat()`` are wrapped: on a now-ANONYMOUSLY-reachable
+        # lane an EACCES / EIO / ELOOP from either call must not escape
+        # as a FastAPI 500 — that would be a 500-vs-404 existence
+        # oracle (Phase-3 review, cheap fix). Collapse into the SAME
+        # typed uniform 404 as a missing file.
+        try:
+            if not candidate.is_file():
+                raise PathNotFoundError(rel_path)
+            size = candidate.stat().st_size
+        except OSError as exc:
+            raise PathNotFoundError(rel_path) from exc
         ext = extension_for(rel_path)
         if is_media_extension(ext):
             max_media = self._config.max_media_bytes

@@ -492,13 +492,16 @@ class TestGateWallBoundsTheWholeCycle:
     under the FULL 300s client timeout with nothing left to kill it
     (the worst case was wall + one attempt ≈ 600s).
 
-    These pins drive the REAL house path (``_house_llm_call`` + the
-    REAL failover facade) with a FAKE CLOCK and a FAKE ``openai``
-    client that RECORDS the timeout it is handed:
+    These pins drive the REAL house path (``_house_llm_call`` through
+    the migrated ``stream_text`` seam) with a FAKE CLOCK and a FAKE
+    ``stream_text`` seam that RECORDS the per-attempt timeout and the
+    hard total cap it is handed:
 
-    * EVERY recorded request timeout is <= the LIVE remaining wall at
-      the moment that client was built — a request that starts near
+    * EVERY recorded per-attempt timeout is <= the LIVE remaining wall
+      at the moment the call was made — a request that starts near
       expiry CANNOT run the full 300s;
+    * the recorded hard total cap is EXACTLY the remaining wall (never
+      a floored value) — the call cannot outlive the gate's deadline;
     * the cycle ends FAIL-CLOSED (``POKGateUnavailable("timeout")``)
       when the clock passes the wall, and the elapsed time NEVER
       exceeds the wall.
@@ -537,48 +540,47 @@ class TestGateWallBoundsTheWholeCycle:
         return judge_pok_write(**kwargs)
 
     @staticmethod
-    def _install_recording_client(monkeypatch, clock, behaviour):
-        """Install a fake ``openai`` module whose client RECORDS the
-        per-request timeout it is handed (plus the clock reading at
-        build time).
+    def _install_recording_stream(monkeypatch, clock, behaviour):
+        """Install a fake ``daemon.services.pok_gate.stream_text`` that
+        RECORDS the per-attempt timeout AND the hard total cap it is
+        handed (plus the clock reading at call time).
 
-        ``behaviour(call_index, timeout)`` runs inside
-        ``chat.completions.create`` — it advances the fake clock and/or
-        raises to simulate a hanging request.
+        ``behaviour(call_index, per_attempt_timeout_s)`` runs inside the
+        fake — it advances the fake clock and/or raises to simulate a
+        hanging request.
         """
-        import sys
-        import types
-
         recorded: list[dict] = []
 
-        class _Completions:
-            def create(self, **kwargs):
-                index = len(recorded) - 1
-                behaviour(index, recorded[index]["timeout"])
-                message = type("_M", (), {"content": _judge_payload()})()
-                choice = type("_C", (), {"message": message})()
-                return type("_R", (), {"choices": [choice]})()
+        def _fake_stream_text(**kwargs):
+            recorded.append(
+                {
+                    "per_attempt_timeout_s": float(
+                        kwargs.get("per_attempt_timeout_s")
+                    ),
+                    "total_cap_s": float(kwargs.get("total_cap_s")),
+                    "at": clock.monotonic(),
+                }
+            )
+            index = len(recorded) - 1
+            behaviour(index, recorded[index]["per_attempt_timeout_s"])
+            # The REAL seam fills the sink on success — mirror that (the
+            # gate's M1 classification reads the sink).
+            from daemon.services import embedded_llm_stream as els
 
-        class _Chat:
-            completions = _Completions()
-
-        class _Client:
-            chat = _Chat()
-
-            def __init__(self, **kwargs):
-                recorded.append(
-                    {
-                        "timeout": float(kwargs.get("timeout")),
-                        "at": clock.monotonic(),
-                    }
+            text = _judge_payload()
+            sink = kwargs.get("response_sink")
+            if sink is not None:
+                sink.update(
+                    els._response_sink_fields(
+                        _make_response(content=text), text
+                    )
                 )
+            return text
 
-        fake_openai = types.ModuleType("openai")
-        fake_openai.OpenAI = _Client
-        monkeypatch.setitem(sys.modules, "openai", fake_openai)
+        monkeypatch.setattr(pok_gate, "stream_text", _fake_stream_text)
         # the judge path reads the clock through the module namespace
         # (``pok_gate.time``) — the fake clock is the ONLY clock the
-        # gate and the house factory see.
+        # gate and the house seam see.
         monkeypatch.setattr(pok_gate, "time", _FakeTimeModule(clock))
         return recorded
 
@@ -587,8 +589,10 @@ class TestGateWallBoundsTheWholeCycle:
         """The facade's exponential-jitter backoff sleeps REAL seconds
         between attempts (tenacity's default wait: ~1s, 2s, 4s, 8s
         across the facade's 5-attempt ceiling) — neutralise it (the
-        WAIT is not under test here; the per-request timeout DERIVATION
-        is)."""
+        WAIT is not under test here; the per-attempt timeout DERIVATION
+        is). In the migrated seam ``stream_text`` is faked, so the
+        facade is never reached on this path — the neutralisation stays
+        as belt-and-braces for any real-seam path."""
         from daemon.services import llm_failover
         from tenacity import wait_none
 
@@ -599,15 +603,15 @@ class TestGateWallBoundsTheWholeCycle:
     def test_a_request_that_starts_near_expiry_cannot_run_the_full_budget(
         self, monkeypatch
     ) -> None:
-        """PIN (j): the per-request timeout is RE-DERIVED from the LIVE
-        remaining wall on EVERY facade attempt.
+        """PIN (j): the per-attempt timeout is RE-DERIVED from the LIVE
+        remaining wall on EVERY judge attempt.
 
         The first request consumes 295 of the 300 wall-seconds and
-        times out; the facade re-enters the factory with 5 seconds
-        left. The SECOND client must be handed <= 5s — it CANNOT run
-        the full 300s. The defect: the timeout was captured ONCE (at
-        client-build time), so every facade attempt got the same
-        value and the last attempt could outlive the wall by a whole
+        times out; the gate retries with 5 seconds left. The SECOND
+        ``stream_text`` call must be handed <= 5s — it CANNOT run the
+        full 300s. The pre-migration defect (the timeout captured ONCE
+        at client-build time) would have handed every attempt the same
+        value and let the last attempt outlive the wall by a whole
         attempt."""
         clock = _FakeMonotonicClock()
         deadline = clock.monotonic() + get_gate_wall_clock_cap_s()
@@ -615,9 +619,9 @@ class TestGateWallBoundsTheWholeCycle:
         def _behaviour(index: int, timeout: float) -> None:
             if index == 0:
                 clock.advance(295.0)
-                raise TimeoutError("fake house client: request timed out")
+                raise TimeoutError("fake house seam: request timed out")
 
-        recorded = self._install_recording_client(
+        recorded = self._install_recording_stream(
             monkeypatch, clock, _behaviour
         )
         self._neutralise_backoff(monkeypatch)
@@ -626,13 +630,17 @@ class TestGateWallBoundsTheWholeCycle:
         assert verdict.verdict == "ACCEPT"
         assert len(recorded) == 2
         # the FIRST request had the whole wall ...
-        assert recorded[0]["timeout"] == 300.0
+        assert recorded[0]["per_attempt_timeout_s"] == 300.0
+        assert recorded[0]["total_cap_s"] == 300.0
         # ... the SECOND (near-expiry) request was CUT to the live
         # remaining wall.
         live_remaining = deadline - recorded[1]["at"]
         assert live_remaining == 5.0
-        assert recorded[1]["timeout"] <= live_remaining
-        assert recorded[1]["timeout"] < 300.0
+        assert recorded[1]["per_attempt_timeout_s"] <= live_remaining
+        assert recorded[1]["per_attempt_timeout_s"] < 300.0
+        # and the hard total cap is the remaining wall itself — never a
+        # floored value above it.
+        assert recorded[1]["total_cap_s"] <= live_remaining
 
     def test_the_cycle_ends_fail_closed_and_never_outlives_the_wall(
         self, monkeypatch
@@ -643,19 +651,19 @@ class TestGateWallBoundsTheWholeCycle:
         Every request hangs for its FULL handed timeout. The cycle
         stops AT the wall: the elapsed time never exceeds the cap, the
         wall is spent ⇒ the fail-closed timeout error (never a
-        reject), and NO client is built once the wall is spent (the
-        abort happens BEFORE the client exists — a client is never
-        built with a non-positive timeout). The pre-fix code (ONE
-        captured client timeout for every attempt) ran the cycle PAST
-        the wall by a full attempt."""
+        reject), and NO second ``stream_text`` call is made once the
+        wall is spent (the abort happens BEFORE the call exists — the
+        seam is never handed a non-positive timeout). The pre-fix code
+        (ONE captured client timeout for every attempt) ran the cycle
+        PAST the wall by a full attempt."""
         clock = _FakeMonotonicClock()
         deadline = clock.monotonic() + get_gate_wall_clock_cap_s()
 
         def _behaviour(index: int, timeout: float) -> None:
             clock.advance(timeout)
-            raise TimeoutError("fake house client: request timed out")
+            raise TimeoutError("fake house seam: request timed out")
 
-        recorded = self._install_recording_client(
+        recorded = self._install_recording_stream(
             monkeypatch, clock, _behaviour
         )
         self._neutralise_backoff(monkeypatch)
@@ -666,10 +674,12 @@ class TestGateWallBoundsTheWholeCycle:
         assert excinfo.value.reason == "timeout"
         # the WHOLE cycle stayed inside the wall
         assert clock.monotonic() <= deadline
-        # EVERY request was cut to the live remaining wall
+        # EVERY request was cut to the live remaining wall, and its
+        # hard total cap was EXACTLY that remaining wall
         for entry in recorded:
-            assert entry["timeout"] <= deadline - entry["at"]
-        # and NO client was built after the wall was spent
+            assert entry["per_attempt_timeout_s"] <= deadline - entry["at"]
+            assert entry["total_cap_s"] <= deadline - entry["at"]
+        # and NO second stream_text call was made after the wall was spent
         assert len(recorded) == 1
 
 
@@ -1630,37 +1640,21 @@ class TestPromptClauses:
         assert "DIGEST" in prompt.user
 
     def test_the_house_call_sends_system_and_user_roles(self, monkeypatch) -> None:
-        import sys
-        import types
-
-        captured = {}
-
-        class _Completions:
-            def create(self, **kwargs):
-                captured["messages"] = kwargs.get("messages")
-                class _M:
-                    content = (
+        calls = _install_scripted_stream(
+            monkeypatch,
+            [
+                {
+                    "content": (
                         '{"verdict": "ACCEPT", "family": "scope", '
                         '"explanation": "ok", "alternative": null, '
                         '"confidence": 0.9, "target_slug": null, '
                         '"merged_body_proposal": null, "proposed_slug": null, '
                         '"question": null}'
-                    )
-
-                class _C:
-                    message = _M()
-
-                return type("R", (), {"choices": [_C()]})()
-
-        class _Chat:
-            completions = _Completions()
-
-        class _Client:
-            chat = _Chat()
-
-        fake_openai = types.ModuleType("openai")
-        fake_openai.OpenAI = lambda **kwargs: _Client()
-        monkeypatch.setitem(sys.modules, "openai", fake_openai)
+                    ),
+                    "finish_reason": "stop",
+                }
+            ],
+        )
 
         from daemon.services import pok_gate
 
@@ -1672,7 +1666,7 @@ class TestPromptClauses:
             timeout_s=10.0,
             wall_clock_cap_s=10.0,
         )
-        msgs = captured["messages"]
+        msgs = calls[0]["messages"]
         assert len(msgs) == 2
         assert msgs[0]["role"] == "system"
         assert msgs[1]["role"] == "user"
@@ -1938,49 +1932,18 @@ class TestJudgeCompletionCap:
 
     @staticmethod
     def _judge_once(monkeypatch, state, recorded, **overrides):
-        import sys
-        import types
-
-        class _Completions:
-            def create(self, **kwargs):
-                recorded.append(dict(kwargs))
-                msg = type(
-                    "_M",
-                    (),
-                    {
-                        "content": state.get("content"),
-                        "reasoning_content": state.get("reasoning_content"),
-                    },
-                )()
-                choice = type(
-                    "_C",
-                    (),
-                    {
-                        "message": msg,
-                        "finish_reason": state.get("finish_reason", "stop"),
-                    },
-                )()
-                resp = type("_R", (), {"choices": [choice]})()
-                return resp
-
-        class _Chat:
-            completions = _Completions()
-
-        class _Client:
-            chat = _Chat()
-
-            def __init__(self, **kwargs):
-                pass
-
-        fake_openai = types.ModuleType("openai")
-        fake_openai.OpenAI = _Client
-        monkeypatch.setitem(sys.modules, "openai", fake_openai)
-
-        from daemon.services import llm_failover
-        from tenacity import wait_none
-
-        monkeypatch.setattr(
-            llm_failover, "wait_exponential_jitter", lambda: wait_none()
+        # The migrated judge seam: a fake ``stream_text`` whose ONE call
+        # replays ``state`` (recorded = the full ``stream_text`` kwargs).
+        _install_scripted_stream(
+            monkeypatch,
+            [
+                {
+                    "content": state.get("content"),
+                    "reasoning_content": state.get("reasoning_content"),
+                    "finish_reason": state.get("finish_reason", "stop"),
+                }
+            ],
+            recorded=recorded,
         )
 
         from daemon.services.pok_gate import judge_pok_write
@@ -2182,68 +2145,73 @@ def _make_response(
     response_id=None,
     usage=None,
 ):
-    """Build a fake chat-completion response.
+    """Build a fake AGGREGATED LangChain ``AIMessage``-shaped response.
 
-    The proxy-level fields (``model`` / ``id`` / ``usage``) are added
-    ONLY when supplied — a response that carries none of them MUST stay
-    usable (the absent-safe path).
+    The spec keys keep the test suite's legacy raw-SDK names; they map
+    onto the aggregated message the migrated judge seam consumes:
+
+    * ``content`` → ``.content``;
+    * ``reasoning_content`` → ``additional_kwargs["reasoning_content"]``
+      (where ``ThinkingChatOpenAI`` parks it);
+    * ``finish_reason`` / ``response_model`` → ``response_metadata``;
+    * ``response_id`` → the message ``id``;
+    * ``usage`` → ``usage_metadata``.
+
+    A response WITHOUT model / id / usage must stay usable — the fields
+    carry ``None`` and the sink readers use ``getattr(..., None)`` /
+    ``metadata.get(...)``, so the absent-safe path is preserved.
     """
-    msg = type(
-        "_M", (), {"content": content, "reasoning_content": reasoning_content}
+    return type(
+        "_A",
+        (),
+        {
+            "content": content,
+            "additional_kwargs": {"reasoning_content": reasoning_content},
+            "response_metadata": {
+                "finish_reason": finish_reason,
+                "model_name": response_model,
+            },
+            "id": response_id,
+            "usage_metadata": usage,
+        },
     )()
-    choice = type(
-        "_C", (), {"message": msg, "finish_reason": finish_reason}
-    )()
-    attrs = {"choices": [choice]}
-    if response_model is not None:
-        attrs["model"] = response_model
-    if response_id is not None:
-        attrs["id"] = response_id
-    if usage is not None:
-        attrs["usage"] = usage
-    return type("_R", (), attrs)()
 
 
-def _install_scripted_client(monkeypatch, script):
-    """Install a fake ``openai`` module whose ``create`` replays ``script``.
+def _install_scripted_stream(monkeypatch, script, *, recorded=None):
+    """Install a fake ``daemon.services.pok_gate.stream_text`` whose ONE
+    call per attempt replays ``script`` (the migrated judge seam — the
+    raw ``openai.OpenAI`` factory is gone).
 
-    Every call is RECORDED (the full kwargs) so a test can assert the
-    completion cap and the SYSTEM prompt that reached the wire on EACH
-    attempt. An exhausted script REPLAYS the last entry — the call
-    COUNT is what proves "no third call".
+    Every call is RECORDED (the full ``stream_text`` kwargs) so a test
+    can assert the completion cap and the SYSTEM prompt that reached
+    the seam on EACH attempt. An exhausted script REPLAYS the last
+    entry — the call COUNT is what proves "no third call".
+
+    The fake fills the ``response_sink`` the gate hands it with the
+    AGGREGATED message shape — the REAL helper's sink contract
+    (``embedded_llm_stream._response_sink_fields``) — and returns the
+    aggregated text, so the gate's M1 shape classification runs against
+    the same sink the production seam fills.
     """
-    import sys
-    import types
+    from daemon.services import embedded_llm_stream as els
 
-    calls: list[dict] = []
+    if recorded is None:
+        recorded: list[dict] = []
+
     remaining = list(script)
 
-    class _Completions:
-        def create(self, **kwargs):
-            calls.append(dict(kwargs))
-            spec = remaining.pop(0) if remaining else dict(script[-1])
-            return _make_response(**spec)
+    def _fake_stream_text(**kwargs):
+        recorded.append(dict(kwargs))
+        spec = dict(remaining.pop(0) if remaining else dict(script[-1]))
+        message = _make_response(**spec)
+        text = message.content if isinstance(message.content, str) else ""
+        sink = kwargs.get("response_sink")
+        if sink is not None:
+            sink.update(els._response_sink_fields(message, text))
+        return text
 
-    class _Chat:
-        completions = _Completions()
-
-    class _Client:
-        chat = _Chat()
-
-        def __init__(self, **kwargs):
-            pass
-
-    fake_openai = types.ModuleType("openai")
-    fake_openai.OpenAI = _Client
-    monkeypatch.setitem(sys.modules, "openai", fake_openai)
-
-    from daemon.services import llm_failover
-    from tenacity import wait_none
-
-    monkeypatch.setattr(
-        llm_failover, "wait_exponential_jitter", lambda: wait_none()
-    )
-    return calls
+    monkeypatch.setattr(pok_gate, "stream_text", _fake_stream_text)
+    return recorded
 
 
 class TestJudgeQuickGroupShape:
@@ -2307,7 +2275,7 @@ class TestJudgeQuickGroupShape:
     ) -> None:
         """The WHOLE path: the factory returns both fields, the gate
         reads the reasoning one, and the write is judged — NOT refused."""
-        calls = _install_scripted_client(
+        calls = _install_scripted_stream(
             monkeypatch,
             [
                 {
@@ -2327,7 +2295,7 @@ class TestJudgeQuickGroupShape:
     ) -> None:
         """Content-first: a parseable content is used even when the
         reasoning field carries something else."""
-        calls = _install_scripted_client(
+        calls = _install_scripted_stream(
             monkeypatch,
             [
                 {
@@ -2346,7 +2314,7 @@ class TestJudgeQuickGroupShape:
     ) -> None:
         """A garbage content field is SKIPPED, not fatal — the reasoning
         field still carries the verdict."""
-        calls = _install_scripted_client(
+        calls = _install_scripted_stream(
             monkeypatch,
             [
                 {
@@ -2367,7 +2335,7 @@ class TestJudgeQuickGroupShape:
     ) -> None:
         """The probe-1 defect: a valid verdict JSON must NEVER be
         discarded because the answer was cut AFTER it was written."""
-        calls = _install_scripted_client(
+        calls = _install_scripted_stream(
             monkeypatch,
             [
                 {
@@ -2387,7 +2355,7 @@ class TestJudgeQuickGroupShape:
         self, monkeypatch
     ) -> None:
         """A partial answer that was cut → truncated (NOT unparsable)."""
-        calls = _install_scripted_client(
+        calls = _install_scripted_stream(
             monkeypatch,
             [
                 {
@@ -2407,7 +2375,7 @@ class TestJudgeQuickGroupShape:
     ) -> None:
         """Garbage that was NOT cut → unparsable (the shape is not a
         truncation, so it is not labelled one)."""
-        calls = _install_scripted_client(
+        calls = _install_scripted_stream(
             monkeypatch,
             [
                 {
@@ -2427,7 +2395,7 @@ class TestJudgeQuickGroupShape:
     ) -> None:
         """Nothing arrived at all → truncated (the shape says the answer
         never made it)."""
-        calls = _install_scripted_client(
+        calls = _install_scripted_stream(
             monkeypatch,
             [
                 {
@@ -2454,7 +2422,7 @@ class TestJudgeQuickGroupShape:
 
         os.environ["POK_GATE_MAX_TOKENS"] = "1024"
         reset_gate_timeout_resolver_for_tests()
-        calls = _install_scripted_client(
+        calls = _install_scripted_stream(
             monkeypatch,
             [
                 {
@@ -2488,7 +2456,7 @@ class TestJudgeQuickGroupShape:
         """The default cap (8192) sits BELOW the clamp (32768) — the
         escalation therefore GROWS the cap (8192 → 16384) and adds the
         JSON-only clause. The lever is alive."""
-        calls = _install_scripted_client(
+        calls = _install_scripted_stream(
             monkeypatch,
             [
                 {
@@ -2514,7 +2482,7 @@ class TestJudgeQuickGroupShape:
     ) -> None:
         """The escalation is a REAL second chance: a truncated first
         attempt followed by a good one is JUDGED, not refused."""
-        calls = _install_scripted_client(
+        calls = _install_scripted_stream(
             monkeypatch,
             [
                 {
@@ -2540,7 +2508,7 @@ class TestJudgeQuickGroupShape:
         self, monkeypatch
     ) -> None:
         """The retry budget is ONE — the escalation never loops."""
-        calls = _install_scripted_client(
+        calls = _install_scripted_stream(
             monkeypatch,
             [
                 {
@@ -2560,7 +2528,7 @@ class TestJudgeQuickGroupShape:
     ) -> None:
         """Only a TRUNCATION escalates — an unparsable answer keeps the
         plain retry semantics (no clause, no cap change)."""
-        calls = _install_scripted_client(
+        calls = _install_scripted_stream(
             monkeypatch,
             [
                 {
@@ -2586,7 +2554,7 @@ class TestJudgeQuickGroupShape:
     ) -> None:
         """The proxy request id is the ONLY per-request discriminator
         (the members are NOT identifiable client-side) — it is logged."""
-        calls = _install_scripted_client(
+        calls = _install_scripted_stream(
             monkeypatch,
             [
                 {
@@ -2616,7 +2584,7 @@ class TestJudgeQuickGroupShape:
         """The shape sink — the dict the gate hands the client — carries
         the proxy fields."""
         sink: dict = {}
-        _install_scripted_client(
+        _install_scripted_stream(
             monkeypatch,
             [
                 {
@@ -2647,7 +2615,7 @@ class TestJudgeQuickGroupShape:
     ) -> None:
         """A response WITHOUT model / id / usage must still work — the
         fields are read with ``getattr(..., None)``."""
-        calls = _install_scripted_client(
+        calls = _install_scripted_stream(
             monkeypatch,
             [
                 {
@@ -2683,7 +2651,7 @@ class TestJudgeQuickGroupShape:
         """T6a — content empty, the COMPLETE verdict in the REASONING
         field, ``finish_reason="length"``: the verdict must SURVIVE the
         whole path (``_call_judge_with_retry`` → parse → finalize)."""
-        calls = _install_scripted_client(
+        calls = _install_scripted_stream(
             monkeypatch,
             [
                 {
@@ -2705,7 +2673,7 @@ class TestJudgeQuickGroupShape:
     ) -> None:
         """T6b — the SAME shape with NO verdict anywhere: the gate fails
         CLOSED (never a silent pass-through)."""
-        calls = _install_scripted_client(
+        calls = _install_scripted_stream(
             monkeypatch,
             [
                 {
@@ -2728,7 +2696,7 @@ class TestJudgeQuickGroupShape:
     ) -> None:
         """T6c — the ordinary shape: the verdict in the CONTENT field
         with ``"family": null`` and ``finish_reason="stop"``."""
-        calls = _install_scripted_client(
+        calls = _install_scripted_stream(
             monkeypatch,
             [
                 {
@@ -2749,7 +2717,7 @@ class TestJudgeQuickGroupShape:
         """T6d — attempt 0 truncated → attempt 1 is sent with a cap
         ABOVE the default. The clamp used to EQUAL the default, which
         made the escalation dead by construction."""
-        calls = _install_scripted_client(
+        calls = _install_scripted_stream(
             monkeypatch,
             [
                 {
@@ -2794,7 +2762,7 @@ class TestJudgeQuickGroupShape:
     # ── (h) M2 attribution: verdict source in the shape sink + success log ──
 
     def _capture_shape_sink(self, monkeypatch, script):
-        calls = _install_scripted_client(monkeypatch, script)
+        calls = _install_scripted_stream(monkeypatch, script)
         captured = {}
         fake = pok_gate._house_llm_call
 
@@ -2879,7 +2847,7 @@ class TestJudgeQuickGroupShape:
                     "POK_GATE_MAX_TOKENS"):
             os.environ.pop(var, None)
         reset_gate_timeout_resolver_for_tests()
-        calls = _install_scripted_client(
+        calls = _install_scripted_stream(
             monkeypatch,
             [
                 {
@@ -2910,7 +2878,7 @@ class TestJudgeQuickGroupShape:
         reset_gate_timeout_resolver_for_tests()
         for var in ("ENSEMBLE_POK_GATE_TIMEOUT_S", "ENSEMBLE_POK_GATE_WALL_CLOCK_S"):
             os.environ.pop(var, None)
-        calls = _install_scripted_client(
+        calls = _install_scripted_stream(
             monkeypatch,
             [
                 {
@@ -2940,7 +2908,7 @@ class TestJudgeQuickGroupShape:
         reset_gate_timeout_resolver_for_tests()
         for var in ("ENSEMBLE_POK_GATE_TIMEOUT_S", "ENSEMBLE_POK_GATE_WALL_CLOCK_S"):
             os.environ.pop(var, None)
-        calls = _install_scripted_client(
+        calls = _install_scripted_stream(
             monkeypatch,
             [
                 {
