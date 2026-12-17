@@ -8,7 +8,9 @@ completeness lever + the per-removal gate, the process-domain normaliser split, 
 ruling that DELETES the ancestor-cwd clause.
 Base (origin/latest at plan-open): f7149382f813725f63fcd339fa36940b70b636d9
 Integration branch: feature/close-gate-occupancy-unknown-refuse
-Integration tip: **1960869e1** — **NOT landed** (origin/latest is still f7149382f). Per the
+Integration tip: **1960869e1** — **NOT landed**. origin/latest has MOVED since the lane base
+(f7149382f -> 49d92c366, the qna-angular-spa landing: 52 files, +11773/-134, ZERO overlap with
+this lane's files — the landing merge will be clean). Per the
 standing order: NO LANDING until a FRESH reviewer and a FRESH tester pass the new tip.
 No tag cut, no releases/ write, no stage, no bump, no promote, no registry/DB contact.
 
