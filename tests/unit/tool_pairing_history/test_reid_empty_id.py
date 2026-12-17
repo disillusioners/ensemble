@@ -836,7 +836,16 @@ class TestMoveNotMint:
     def test_no_two_tool_messages_for_one_id_after_a_move(self):
         """F1 — the moved source is suppressed at its ORIGINAL position; the
         list length/positions used by the walk (``n``, adjacency) are the
-        ORIGINAL ones."""
+        ORIGINAL ones.
+
+        M40 fix iteration: the ARITY COUNT (exactly one ToolMessage per
+        declared id across the whole payload) is the FIRST assertion —
+        under the mutation (the move applied by mutating ``messages``
+        before the Phase-1 rebuild consumes the original-list ``n`` /
+        ``next_non_tool_after``) the stale block scan misses the relocated
+        answer and a stub is minted besides it ⇒ ``two TMs for one id``,
+        not a length mismatch.
+        """
         synthetic = _synthetic_tc_id("m-sup", 0)
         moved = _tm(synthetic, content="moved", msg_id="tm-sup")
         ai = AIMessage(
@@ -856,9 +865,19 @@ class TestMoveNotMint:
 
         report = validate_and_heal_messages(msgs)
 
-        assert len(msgs) == before_len  # a move adds/removes nothing
-        assert msgs[1] is ai and msgs[2] is moved  # moved adjacent
+        # THE GUARD (M40): count ToolMessages per declared id — exactly
+        # one result per declared id across the WHOLE payload. Under the
+        # mutation the moved source survives (un-suppressed) next to a
+        # freshly minted stub ⇒ TWO TMs for one id.
+        for declared in _declared_ids(msgs):
+            assert len(_answers(msgs, declared)) == 1, (
+                f"two TMs for one id after a move: {declared}"
+            )
         assert sum(1 for m in msgs if m is moved) == 1
+        # Then the structural claims: a move adds/removes nothing and the
+        # moved object landed adjacent.
+        assert len(msgs) == before_len
+        assert msgs[1] is ai and msgs[2] is moved  # moved adjacent
         assert _answers(msgs, synthetic) == [moved]
         assert report.moved_ids == [synthetic]
 
