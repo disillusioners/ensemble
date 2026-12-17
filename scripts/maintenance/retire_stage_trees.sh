@@ -335,7 +335,19 @@ ROLLBACK=""
 STAGED=""
 CENSUS="${ENSEMBLE_WT_CENSUS:-}"
 PROC_ROOT="/proc"
-LSOF_FIXTURE="${ENSEMBLE_LSOF_FIXTURE:-}"
+# THE LSOF-FIXTURE SEAM, PROVENANCE-TRACKED (M12 residual b, 2026-12-17):
+# `ENSEMBLE_LSOF_FIXTURE` is an AMBIENT environment variable — a prod env
+# carrying it would substitute a synthetic all-uid capture and, with a
+# NOT_HELD /proc leg, let the per-removal gate CLEAR a real removal.  THE
+# GUARD (fail closed): the ENV-derived value is honoured ONLY outside
+# --apply; in --apply mode a SET env var is a HARD-REFUSE — named
+# `lsof-fixture-env-in-apply-mode`, rc=78, remove nothing — checked in the
+# shell BEFORE the embedded python starts, so no apply-mode run is ever
+# influenced by the ambient variable.  The explicit `--lsof-fixture` ARG is
+# a deliberate act (the dry-run tests drive it) and keeps working in every
+# mode; the ARG wins over the ENV value when both are present.
+LSOF_FIXTURE_ENV="${ENSEMBLE_LSOF_FIXTURE:-}"
+LSOF_FIXTURE_CLI=""
 APPLY=0
 JSON=0
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -349,7 +361,7 @@ while [[ $# -gt 0 ]]; do
     --staged) STAGED="${STAGED:+${STAGED},}$2"; shift 2 ;;
     --census) CENSUS="$2"; shift 2 ;;
     --proc-root) PROC_ROOT="$2"; shift 2 ;;   # TEST SEAM ONLY — never in prod
-    --lsof-fixture) LSOF_FIXTURE="$2"; shift 2 ;;   # TEST SEAM ONLY — never in prod
+    --lsof-fixture) LSOF_FIXTURE_CLI="$2"; shift 2 ;;   # TEST SEAM ONLY — never in prod
     --apply) APPLY=1; shift ;;
     --json) JSON=1; shift ;;
     --ceremony-closed) shift ;;   # legacy no-op — NOT required to act
@@ -357,6 +369,19 @@ while [[ $# -gt 0 ]]; do
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
 done
+
+# ── THE APPLY-MODE FIXTURE GUARD (M12 residual b) — fail closed, first ────
+# In --apply mode the ENV-derived fixture seam is a HARD-REFUSE: a prod
+# environment carrying ENSEMBLE_LSOF_FIXTURE must never be able to force
+# NOT_HELD and clear a real removal.  This fires BEFORE any repo/install-
+# root contact — nothing is read, nothing is removed.  The explicit
+# --lsof-fixture ARG is not covered (deliberate act, tests drive it in
+# dry-run); the ARG still wins over the ENV value when both are set.
+LSOF_FIXTURE="${LSOF_FIXTURE_CLI:-${LSOF_FIXTURE_ENV}}"
+if [[ "$APPLY" == 1 && -n "$LSOF_FIXTURE_ENV" ]]; then
+  echo "REFUSE(lsof-fixture-env-in-apply-mode): ENSEMBLE_LSOF_FIXTURE is set in --apply mode — the ENV-derived fixture seam must never influence a real apply-mode run (it could force NOT_HELD and clear a removal). Unset the variable, or drop --apply." >&2
+  exit 78
+fi
 
 if [[ -z "$CURRENT" ]]; then
   if [[ -L "$INSTALL_ROOT/current" ]]; then
@@ -848,10 +873,17 @@ class Ctx:
         owner_uid, owner_error = tree_owner_uid(real_path)
         if owner_uid is None:
             # The tree's OWNER could not be read: the SCOPE is unknown, so
-            # the scan cannot be scoped at all.  Fail closed.
+            # the scan cannot be scoped at all.  Fail closed.  (M12, 2026-
+            # 12-17: the reason carries the LEG PREFIX — `proc:` — exactly
+            # like the core's identical failure in evaluate_occupancy
+            # (disk_reclaim_eligibility.py: `proc:{owner_uid_error or ...}`),
+            # so every verdict line names its leg.  `tree_owner_uid`'s error
+            # shapes (`owner-uid-unreadable:<ExcName>`,
+            # `owner-uid:tree-path-unparseable`) and the fallback are
+            # space-free, so the prefixed token stays receipt-safe.)
             return OccupancyDecision(
                 verdict=OCCUPANCY_UNKNOWN,
-                reason=owner_error or "owner-uid-unknown",
+                reason=f"proc:{owner_error or 'owner-uid-unknown'}",
             )
         scan = self.occupancy_scan(owner_uid)
         return evaluate_occupancy(
@@ -874,6 +906,18 @@ class Ctx:
         a subprocess kill, not an rc=124 — both are classified the same way
         (an ERROR capture) by parse_lsof_fpn.
 
+        A SPAWN FAILURE NEVER RAISES (M12 residual a, 2026-12-17): a missing
+        or unexecutable `sudo` (`FileNotFoundError` — covered by `OSError`,
+        as are permission/exec-format failures) is caught here and returned
+        as an ERROR capture — ``(stdout="", stderr="spawn-failed:<ExcName>",
+        returncode=127, timed_out=False)``.  rc=127 with stderr classifies
+        as ERROR everywhere the capture flows: the probe reads `rc != 0`
+        (`lsof-refused:rc=127:spawn-failed:<ExcName>`) and parse_lsof_fpn
+        reads `rc >= 2` (`lsof-rc=127:stderr=...`) — either way the leg's
+        census is ERROR => the merged verdict is UNKNOWN => REFUSE.  A box
+        without sudo degrades to the fail-closed refusal, never a crash out
+        of the scan.
+
         THE ``--`` IS LOAD-BEARING: ``sudo -n lsof -a -d cwd -Fpn`` makes
         sudo parse ``-a``/``-d`` as ITS OWN options and print its usage
         (measured: rc=1, usage on stderr).  ``sudo -n -- lsof ...`` passes
@@ -889,6 +933,8 @@ class Ctx:
                 timeout=self._LSOF_SUDO_TIMEOUT_S)
         except subprocess.TimeoutExpired:
             return "", "", None, True
+        except OSError as exc:  # FileNotFoundError is an OSError subclass
+            return "", f"spawn-failed:{type(exc).__name__}", 127, False
         return r.stdout, r.stderr, r.returncode, False
 
     def _lsof_from_sudo(self):
@@ -1004,6 +1050,14 @@ class Ctx:
             uid-scoped fallback decides alone (a seam run is never a prod
             receipt);
           * otherwise the REAL capture (probe + two measured sudo lsof legs).
+
+        PROVENANCE (M12 residual b, 2026-12-17): the fixture value this
+        module receives is PROVENANCE-SCREENED at the shell boundary — the
+        ENV-derived `ENSEMBLE_LSOF_FIXTURE` is honoured only OUTSIDE apply
+        mode; an apply-mode run with the env var set is HARD-REFUSED there
+        (`lsof-fixture-env-in-apply-mode`, rc=78) before this python starts.
+        The explicit `--lsof-fixture` ARG may still drive the seam here (the
+        dry-run tests); it never arrives in a real apply run on its own.
         """
         if self._lsof_capture is not None:
             return self._lsof_capture
@@ -1281,6 +1335,13 @@ def evaluate_tree(block, ctx):
     # untrusted, so its occupancy is not evaluated at all — the pointer-copy
     # guard refuses it outright.
     if pointer_err:
+        # EXPLICIT EXCEPTION (M12, 2026-12-17) — the ONE leg-less reason in
+        # the occupancy vocabulary.  `pointer-copy(identity-untrusted)` is
+        # DELIBERATELY not `lsof:`/`proc:`-prefixed: NO leg ran here — the
+        # tree's git identity is untrusted (D14 pointer-copy guard), so
+        # neither the /proc leg nor the lsof leg was consulted, and there is
+        # no leg to attribute.  The token's shape is pinned as-is; the
+        # refusal it feeds (the pointer-copy refusal below) is absolute.
         occ = OccupancyDecision(
             verdict=OCCUPANCY_UNKNOWN,
             reason="pointer-copy(identity-untrusted)",
