@@ -1951,11 +1951,13 @@ async def scenario_negatives_creator(harness: Harness) -> dict[str, Any]:
     # Write a supersession row directly (tagged direct row).
     import uuid as _uuid
     succ_id = str(_uuid.uuid4())
+    _now = datetime.datetime.now(datetime.timezone.utc).isoformat()
     _upd = (
         "INSERT INTO instance_supersessions "
-        "(id, predecessor_instance_id, successor_instance_id, "
+        "(id, created_at, predecessor_instance_id, successor_instance_id, "
         "binding_source_id, binding_external_user_id, status) VALUES ("
         "'" + str(_uuid.uuid4()) + "', "
+        "'" + _now + "', "
         "'" + creator2_id + "', "
         "'" + succ_id + "', "
         "'notify-e2e-tag', 'notify-e2e-tag', 'pending')"
