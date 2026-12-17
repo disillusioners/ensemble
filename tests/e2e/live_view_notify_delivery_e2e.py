@@ -471,7 +471,7 @@ class Harness:
         ).render_as_string(hide_password=False)
         engine = create_engine(url, echo=False, pool_pre_ping=True)
 
-        from daemon.repositories.custom_agent_configs.repository import (
+        from daemon.repositories.factory import (
             create_custom_agent_config_repository,
         )
         from daemon.repositories.prompt_version.repository import (
