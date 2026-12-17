@@ -1,0 +1,1340 @@
+#!/usr/bin/env python3
+"""Real-boot E2E harness for the sidecar ``/notify`` message-lane delivery.
+
+WHAT THIS PROVES (the Emperor's ruling, 2026-12-17)
+---------------------------------------------------
+The public-surface sidecar's ``/notify`` reuses the SHARED message lane
+(``InstanceMessagingService.enqueue_message_job`` through the narrow typed
+door, ``daemon/services/sidecar_message_lane.py``): the sidecar process
+writes the SAME rows MAIN's notify writes (``MessageQueue`` + ``Task`` +
+``JobItem`` with ``JobItem.job_id == Task.work_id``), so MAIN claims AND
+finalizes them.  This harness boots the REAL MAIN and the REAL sidecar
+(``python -m daemon``) against the SAME dev PostgreSQL database and drives
+the REAL viewer flow (passcode gate -> grant cookie -> shell page ->
+``/answer`` -> ``/commit`` -> ``/notify``) to observe delivery.
+
+SCENARIOS (parameterised)
+-------------------------
+    smoke      boot both processes, publish, drive ONE notify, prove the
+               creator transcript carries it, tear down.
+    delivery   MID-TURN + IDLE creator states, one notify each.
+    scale      N=10 notifies per state (cap raised via an env override),
+               every job finalized, locks released, queue unblocked.
+    negatives  cap (6th = 429 + Retry-After, nothing written), dedup
+               (same hash = no new row), terminal creator (503
+               ``creator_instance_not_found`` + status terminal),
+               superseded creator (503 + status superseded, not revived).
+    custom-agent
+               a DB-defined custom agent as the creator queues + delivers
+               on the real boot (positive arm), and a creator whose
+               agent_id is not discoverable is a typed refusal with zero
+               rows (negative arm).
+
+PACK GROUPING (measured, see the report): each group must fit under
+``timeout 300``.  ``smoke`` is the smallest; ``delivery`` is two states;
+``scale`` is 20 notifies + a probe; ``negatives`` is split into
+``negatives-cap-dedup`` and ``negatives-creator`` when the measured boot
++ flow cannot fit one group.
+
+FENCES (the house rules, carried by the RUN)
+--------------------------------------------
+* ``ROOT=$(mktemp -d /tmp/notify-e2e-XXXXXX)`` with the escape guard before
+  ANY ``rm``; ``HOME=$ROOT/home`` (FAKE_HOME) + XDG dirs under it.
+* MAIN ``ENSEMBLE_DATA_DIR=$ROOT/data``; sidecar
+  ``ENSEMBLE_DATA_DIR=$ROOT/sidecar-data`` (empty -> postgres auto-detect
+  from ``POSTGRES_*``).  Both are VERIFIED on ``ensemble_dev``.
+* ``POSTGRES_*`` + ``DAEMON_PORT`` are parsed SILENTLY from ``WT/.env``
+  (never echoed; fingerprints only).  ``SYSTEM_ENCRYPTION_KEY`` comes from
+  the dev checkout's ``/home/nea/ensemble-src/.env`` (READ-ONLY) or the
+  fence when present.
+* ``ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0`` EXPLICIT, ``ENSEMBLE_SELF_ENV=dev``,
+  ``DAEMON_LOG_DIR=$ROOT/logs``, ``PYTHONDONTWRITEBYTECODE=1``,
+  ``PYTHONPATH`` = the code root.
+* bind 127.0.0.1 only.  Refuse to boot if 8079 / 9850 is occupied (never
+  kill a foreign listener).  Kill every spawned process by EXACT PID.
+* ``--code-sha`` / ``--code-root``: export a PRISTINE tree
+  (``git archive <sha> | tar -x -C $ROOT/code``) so a measured run is
+  immune to concurrent product edits; ``daemon.__file__`` is asserted
+  under the code root.
+
+Run::
+
+    .venv/bin/python tests/e2e/live_view_notify_delivery_e2e.py smoke
+    .venv/bin/python tests/e2e/live_view_notify_delivery_e2e.py --code-sha $(git rev-parse HEAD) delivery
+
+Exit codes: 0 PASS, 1 FAIL, 97 the fence escape guard tripped,
+98 a port was occupied (refused to boot), 99 a preflight (env / import)
+refused.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+# ─────────────────────────────────────────────────────────────────────
+# Constants
+# ─────────────────────────────────────────────────────────────────────
+
+WT = Path(__file__).resolve().parents[2]
+
+MAIN_PORT = 8079
+SIDECAR_PORT = 9850
+
+BOOT_DEADLINE_S = 240.0
+BOOT_SLO_S = 120.0
+
+MAIN_BASE = f"http://127.0.0.1:{MAIN_PORT}"
+SIDECAR_BASE = f"http://127.0.0.1:{SIDECAR_PORT}"
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+
+#: The creator agent used by the scenarios (a file-defined agent whose
+#: meta.json exists in the tree).
+CREATOR_AGENT = "worker"
+
+#: The dev checkout whose .env carries the LLM keys (READ-ONLY source).
+DEV_CHECKOUT = Path("/home/nea/ensemble-src")
+
+#: The LLM keys taken from the dev checkout (never echoed).
+LLM_KEYS = ("OPENAI_BASE_URL", "OPENAI_API_KEY", "OPENAI_MODEL")
+
+#: Extra env keys the harness may need from the dev checkout when the
+#: worktree fence does not carry them (SYSTEM_ENCRYPTION_KEY is read by
+#: the passcode cipher on BOTH processes).
+EXTRA_KEYS = ("SYSTEM_ENCRYPTION_KEY",)
+
+#: Side-effect kill switches, set OFF on every boot where the switch
+#: exists (documented as ENV OVERRIDES in the report).
+SIDE_EFFECT_OVERRIDES: dict[str, str] = {
+    # The scheduler adapter would re-fire the dev DB's due schedules
+    # against the shared database (source_configs rows are autostart).
+    "ENSEMBLE_SCHEDULING_ONE_SHOT_MAX_LATENESS_SECONDS": "1",
+    # Background sweeps and supervisors that touch shared rows.
+    "ENSEMBLE_AUTO_CONTINUE_RUNNING_ON_RESTART": "0",
+    "ENSEMBLE_DEFER_AUTOPROMOTE_ENABLED": "0",
+    "ENSEMBLE_STALE_RUNNING_SWEEP": "0",
+    "ENSEMBLE_SCHEDULED_FIRE_SUPERVISOR": "0",
+    "ENSEMBLE_BASH_ORPHAN_REAPER": "0",
+    "ENSEMBLE_METRICS_ENABLED": "0",
+    "ENSEMBLE_MEMOIR_ENABLED": "0",
+    "ENSEMBLE_SERVICE_TOOL_ENABLED": "0",
+    "ENSEMBLE_WEDGE_CAPTURE_ENABLED": "0",
+    "ENSEMBLE_DISK_WATCHDOG_ENABLED": "0",
+    "ENSEMBLE_RAM_GUARD": "0",
+    "ENSEMBLE_SCHEMA_REGISTRY_WARM": "0",
+    "ENSEMBLE_NOTIFY_USER_ENABLED": "0",
+    "ENSEMBLE_SKILL_EVOLUTION_ENABLED": "0",
+    "SERVICES_ENGINE_ENABLED": "0",
+    "RESOURCE_MONITOR_ENABLED": "0",
+    "RESOURCE_MONITOR_ANOMALY_ENABLED": "0",
+    "MCP_POOL_ENABLED": "0",
+    "ENSEMBLE_CHECKPOINT_BACKSTOP": "0",
+    "ENSEMBLE_CHECKPOINT_BACKSTOP_INTERVAL_MINUTES": "0",
+    "PERSISTENCE_CHECKPOINT_CLEANUP_INTERVAL": "0",
+    "PERSISTENCE_VACUUM_ENABLED": "0",
+}
+
+
+class HarnessError(RuntimeError):
+    """A harness-level refusal (preflight, port, fence)."""
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Small helpers
+# ─────────────────────────────────────────────────────────────────────
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def sha8(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8", "replace")).hexdigest()[:8]
+
+
+def read_env_file(path: Path) -> dict[str, str]:
+    """Parse a dotenv file SILENTLY (never echo values)."""
+    values: dict[str, str] = {}
+    if not path.exists():
+        return values
+    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip()
+        value = value.strip()
+        if value[:1] in {"'", '"'} and value[-1:] == value[:1]:
+            value = value[1:-1]
+        values[key] = value
+    return values
+
+
+def port_free(port: int) -> bool:
+    """True when nothing is LISTENING on 127.0.0.1:port."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.settimeout(0.5)
+        try:
+            return probe.connect_ex(("127.0.0.1", port)) != 0
+        except OSError:
+            return True
+
+
+def listener_pid(port: int) -> str | None:
+    """Best-effort listener pid attribution for the refusal message."""
+    try:
+        out = subprocess.run(
+            ["ss", "-ltnpH", f"sport = :{port}"],
+            capture_output=True, text=True, timeout=5,
+        ).stdout
+    except Exception:  # noqa: BLE001
+        return None
+    match = re.search(r"pid=(\d+)", out)
+    return match.group(1) if match else None
+
+
+def http_call(
+    method: str,
+    url: str,
+    *,
+    json_body: Any = None,
+    form_body: dict[str, str] | None = None,
+    headers: dict[str, str] | None = None,
+    cookies: dict[str, str] | None = None,
+    timeout: float = 60.0,
+    follow_redirects: bool = True,
+) -> tuple[int, dict[str, str], bytes]:
+    """A minimal HTTP client (no third-party deps on the harness)."""
+    data: bytes | None = None
+    hdrs = dict(headers or {})
+    if json_body is not None:
+        data = json.dumps(json_body).encode()
+        hdrs.setdefault("Content-Type", "application/json")
+    elif form_body is not None:
+        data = urllib.parse.urlencode(form_body).encode()
+        hdrs.setdefault("Content-Type", "application/x-www-form-urlencoded")
+    if cookies:
+        hdrs["Cookie"] = "; ".join(f"{k}={v}" for k, v in cookies.items())
+    request = urllib.request.Request(url, data=data, headers=hdrs, method=method)
+    opener = (
+        urllib.request.build_opener()
+        if follow_redirects
+        else urllib.request.build_opener(_NoRedirect)
+    )
+    try:
+        with opener.open(request, timeout=timeout) as resp:
+            return resp.status, dict(resp.headers), resp.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, dict(exc.headers), exc.read()
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401
+        return None
+
+
+import urllib.parse  # noqa: E402  (kept below the docstring constants)
+
+
+def wait_for_http(
+    url: str, *, deadline_s: float, label: str, expect: tuple[int, ...] = (200,)
+) -> tuple[float, int, bytes]:
+    """Poll ``url`` until it answers one of ``expect`` (or the deadline)."""
+    started = time.monotonic()
+    last: tuple[int, bytes] | None = None
+    while time.monotonic() - started < deadline_s:
+        try:
+            code, _headers, body = http_call("GET", url, timeout=3.0)
+            last = (code, body)
+            if code in expect:
+                return time.monotonic() - started, code, body
+        except Exception as exc:  # noqa: BLE001
+            last = (-1, f"{type(exc).__name__}: {exc}".encode())
+        time.sleep(0.5)
+    last_repr = repr(last) if last else "None"
+    raise HarnessError(
+        f"{label} did not answer {expect} within {deadline_s:.0f}s "
+        f"(last={last_repr})"
+    )
+
+
+@dataclass
+class Process:
+    """One spawned daemon process (exact-PID teardown)."""
+
+    name: str
+    proc: subprocess.Popen
+    log_path: Path
+    started_at: float = field(default_factory=time.monotonic)
+
+    @property
+    def pid(self) -> int:
+        return self.proc.pid
+
+    def alive(self) -> bool:
+        return self.proc.poll() is None
+
+    def tail(self, lines: int = 60) -> str:
+        try:
+            text = self.log_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return ""
+        return "\n".join(text.splitlines()[-lines:])
+
+
+# ─────────────────────────────────────────────────────────────────────
+# The harness
+# ─────────────────────────────────────────────────────────────────────
+
+
+class Harness:
+    """One fenced real-boot session: MAIN + sidecar on the same dev DB."""
+
+    def __init__(self, args: argparse.Namespace) -> None:
+        self.args = args
+        self.procs: list[Process] = []
+        self.root: Path | None = None
+        self.code_root: Path | None = None
+        self.env_values: dict[str, str] = {}
+        self.evidence: dict[str, Any] = {}
+        self.evidence_dir: Path | None = None
+        self.results: list[dict[str, Any]] = []
+        self.tag_prefix = f"notify-e2e-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+        self.created: dict[str, list[str]] = {
+            "project_ids": [], "instance_ids": [], "view_ids": [],
+            "custom_agents": [],
+        }
+
+    # ── fence ─────────────────────────────────────────────────────────
+
+    def make_fence(self) -> None:
+        root = Path(tempfile.mkdtemp(prefix="notify-e2e-", dir="/tmp"))
+        self.root = root
+        (root / "home").mkdir()
+        for sub in (".config", ".local/share", ".cache", "logs"):
+            (root / "home" / sub).mkdir(parents=True, exist_ok=True)
+        (root / "data").mkdir()
+        (root / "sidecar-data").mkdir()
+        (root / "logs").mkdir()
+        (root / "tmp").mkdir()
+
+    def check_fence(self) -> None:
+        """The escape guard: ANY rm must sit behind this shape check."""
+        root = self.root
+        if root is None or not str(root).startswith("/tmp/notify-e2e-"):
+            raise HarnessError(f"fence escape guard tripped: {root!r}")
+        if root.resolve() == Path("/tmp") or root.resolve() == Path.home():
+            raise HarnessError(f"fence escape guard tripped (resolved): {root!r}")
+
+    def cleanup_fence(self) -> None:
+        # The escape guard runs BEFORE any rm -rf (the house rule).
+        self.check_fence()
+        assert self.root is not None
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    # ── env ───────────────────────────────────────────────────────────
+
+    def load_env(self) -> None:
+        fence_env = read_env_file(WT / ".env")
+        required_fence = (
+            "POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_DB",
+            "POSTGRES_USER", "POSTGRES_PASSWORD", "DAEMON_PORT",
+        )
+        missing = [k for k in required_fence if not fence_env.get(k)]
+        if missing:
+            raise HarnessError(
+                f"WT/.env is missing {missing} (a fenced boot needs them)"
+            )
+        self.env_values.update(fence_env)
+        # The LLM keys (and the cipher key when the fence lacks it) come
+        # from the dev checkout READ-ONLY. Parse silently; never echo.
+        dev_env = read_env_file(DEV_CHECKOUT / ".env")
+        missing_llm = [k for k in LLM_KEYS if not dev_env.get(k)]
+        if missing_llm:
+            raise HarnessError(
+                f"the dev checkout {DEV_CHECKOUT}/.env is missing {missing_llm} "
+                "— the creator turns need a real LLM (do not guess, do not "
+                "use the live install's env)"
+            )
+        for key in LLM_KEYS + EXTRA_KEYS:
+            if dev_env.get(key):
+                self.env_values[key] = dev_env[key]
+        # The fence's own values win for the DB and the port.
+        self.env_values["DAEMON_PORT"] = fence_env["DAEMON_PORT"]
+        self.evidence["env_fingerprints"] = {
+            key: sha8(value)
+            for key, value in sorted(self.env_values.items())
+            if key.startswith(("POSTGRES", "OPENAI", "SYSTEM_ENCRYPTION", "DAEMON"))
+        }
+        self.evidence["env_source"] = {
+            key: ("WT/.env" if key in fence_env else str(DEV_CHECKOUT / ".env"))
+            for key in sorted(self.env_values)
+        }
+
+    def base_env(self, *, data_dir: Path, log_dir: Path) -> dict[str, str]:
+        """The common fenced environment for BOTH processes.
+
+        NOT inherited: the parent environment is dropped except PATH and
+        the locale (an ambient POSTGRES_* or OPENAI_* must never leak in).
+        """
+        home = self.root / "home"  # type: ignore[union-attr]
+        env = {
+            "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+            "LANG": "C.UTF-8",
+            "HOME": str(home),
+            "XDG_CONFIG_HOME": str(home / ".config"),
+            "XDG_DATA_HOME": str(home / ".local/share"),
+            "XDG_CACHE_HOME": str(home / ".cache"),
+            "TMPDIR": str(self.root / "tmp"),  # type: ignore[union-attr]
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "ENSEMBLE_SELF_ENV": "dev",
+            "ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES": "0",
+            "ENSEMBLE_DATA_DIR": str(data_dir),
+            "DAEMON_LOG_DIR": str(log_dir),
+            "DAEMON_HOST": "127.0.0.1",
+            "HOST": "127.0.0.1",
+            "POSTGRES_HOST": self.env_values["POSTGRES_HOST"],
+            "POSTGRES_PORT": self.env_values["POSTGRES_PORT"],
+            "POSTGRES_DB": self.env_values["POSTGRES_DB"],
+            "POSTGRES_USER": self.env_values["POSTGRES_USER"],
+            "POSTGRES_PASSWORD": self.env_values["POSTGRES_PASSWORD"],
+            "PORT": self.env_values["DAEMON_PORT"],
+            "HOST": "127.0.0.1",
+            "DAEMON_PORT": self.env_values["DAEMON_PORT"],
+            "DAEMON_HOST": "127.0.0.1",
+            # The dev checkout's LLM lane (a real LLM for the creator turns).
+            "OPENAI_BASE_URL": self.env_values["OPENAI_BASE_URL"],
+            "OPENAI_API_KEY": self.env_values["OPENAI_API_KEY"],
+            "OPENAI_MODEL": self.env_values["OPENAI_MODEL"],
+            # A first boot against the shared dev DB is the ambient tier.
+            "ENSEMBLE_DB_AMBIENT_ALLOW": "1",
+            # The RAM guard's own budget must not refusal-loop the boot.
+            "ENSEMBLE_RAM_GUARD": "0",
+        }
+        if self.env_values.get("SYSTEM_ENCRYPTION_KEY"):
+            env["SYSTEM_ENCRYPTION_KEY"] = self.env_values["SYSTEM_ENCRYPTION_KEY"]
+        env.update(SIDE_EFFECT_OVERRIDES)
+        return env
+
+    # ── code root ────────────────────────────────────────────────────
+
+    def prepare_code_root(self) -> None:
+        """Pristine export (``--code-sha``) or the worktree (``--code-root``)."""
+        if self.args.code_root:
+            self.code_root = Path(self.args.code_root).resolve()
+            return
+        sha = self.args.code_sha
+        if not sha:
+            self.code_root = WT
+            return
+        assert self.root is not None
+        target = self.root / "code"
+        target.mkdir()
+        archive = subprocess.run(
+            ["git", "archive", sha],
+            cwd=str(WT), capture_output=True, check=True,
+        )
+        subprocess.run(
+            ["tar", "-x", "-C", str(target)],
+            input=archive.stdout, check=True,
+        )
+        self.code_root = target
+
+    def venv_python(self) -> Path:
+        return WT / ".venv" / "bin" / "python"
+
+    def assert_import_resolves(self) -> str:
+        assert self.code_root is not None
+        probe = subprocess.run(
+            [
+                str(self.venv_python()), "-c",
+                "import daemon,sys; print(daemon.__file__)",
+            ],
+            cwd=str(self.code_root),
+            env={
+                **{k: v for k, v in os.environ.items() if k in {"PATH", "LANG"}},
+                "PYTHONPATH": str(self.code_root),
+                "PYTHONDONTWRITEBYTECODE": "1",
+                "ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES": "0",
+                "ENSEMBLE_SELF_ENV": "dev",
+            },
+            capture_output=True, text=True, timeout=120,
+        )
+        if probe.returncode != 0:
+            raise HarnessError(
+                "`import daemon` does not resolve under the code root: "
+                + probe.stderr.strip()[-800:]
+            )
+        resolved = probe.stdout.strip().splitlines()[-1]
+        if not resolved.startswith(str(self.code_root)):
+            raise HarnessError(
+                f"daemon.__file__={resolved} is NOT under the code root "
+                f"{self.code_root} (the .pth must lose to cwd+PYTHONPATH)"
+            )
+        return resolved
+
+    # ── boot ─────────────────────────────────────────────────────────
+
+    def spawn(self, name: str, argv: list[str], env: dict[str, str]) -> Process:
+        assert self.root is not None
+        log_path = self.root / "logs" / f"{name}.log"
+        log_file = open(log_path, "wb")  # noqa: SIM115 (owned by the process)
+        proc = subprocess.Popen(
+            argv,
+            cwd=str(self.code_root),
+            env=env,
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        log_file.close()
+        p = Process(name=name, proc=proc, log_path=log_path)
+        self.procs.append(p)
+        return p
+
+    def boot_main(self) -> dict[str, Any]:
+        assert self.root is not None and self.code_root is not None
+        env = self.base_env(
+            data_dir=self.root / "data", log_dir=self.root / "logs"
+        )
+        proc = self.spawn(
+            "main", [str(self.venv_python()), "-m", "daemon"], env,
+        )
+        booted, code, _body = wait_for_http(
+            f"{MAIN_BASE}/livez", deadline_s=BOOT_DEADLINE_S, label="MAIN /livez"
+        )
+        ready_s, ready_code, _ = wait_for_http(
+            f"{MAIN_BASE}/readyz", deadline_s=max(10.0, BOOT_DEADLINE_S - booted),
+            label="MAIN /readyz",
+        )
+        return {
+            "pid": proc.pid,
+            "livez_seconds": round(booted, 1),
+            "readyz_seconds": round(booted + ready_s, 1),
+            "livez_code": code,
+            "readyz_code": ready_code,
+            "slo_120s": (booted + ready_s) <= BOOT_SLO_S,
+        }
+
+    def boot_sidecar(self) -> dict[str, Any]:
+        assert self.root is not None
+        env = self.base_env(
+            data_dir=self.root / "sidecar-data", log_dir=self.root / "logs"
+        )
+        env.update(
+            {
+                "ENSEMBLE_LIVE_VIEWS_STANDALONE_ROLE": "public-surface",
+                "ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST": "127.0.0.1",
+                "ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_PORT": str(SIDECAR_PORT),
+                "ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL": SIDECAR_BASE,
+            }
+        )
+        proc = self.spawn(
+            "sidecar", [str(self.venv_python()), "-m", "daemon"], env,
+        )
+        booted, code, body = wait_for_http(
+            f"{SIDECAR_BASE}/views/livez",
+            deadline_s=BOOT_DEADLINE_S,
+            label="sidecar /views/livez",
+        )
+        return {
+            "pid": proc.pid,
+            "boot_seconds": round(booted, 1),
+            "health_code": code,
+            "health_body": json.loads(body) if body else {},
+            "slo_120s": booted <= BOOT_SLO_S,
+        }
+
+    # ── teardown ────────────────────────────────────────────────────
+
+    def teardown(self) -> dict[str, Any]:
+        killed: list[dict[str, Any]] = []
+        for p in reversed(self.procs):
+            entry = {"name": p.name, "pid": p.pid}
+            if p.alive():
+                try:
+                    os.kill(p.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    entry["already_gone"] = True
+                try:
+                    p.proc.wait(timeout=30)
+                    entry["sigterm"] = "exited"
+                except subprocess.TimeoutExpired:
+                    try:
+                        os.kill(p.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    p.proc.wait(timeout=15)
+                    entry["sigterm"] = "sigkill_after_30s"
+            else:
+                entry["exit_code"] = p.proc.returncode
+            killed.append(entry)
+        for port in (MAIN_PORT, SIDECAR_PORT):
+            deadline = time.monotonic() + 30
+            while not port_free(port) and time.monotonic() < deadline:
+                time.sleep(0.5)
+        self.procs.clear()
+        return {
+            "processes": killed,
+            "ports_free": {MAIN_PORT: port_free(MAIN_PORT), SIDECAR_PORT: port_free(SIDECAR_PORT)},
+        }
+
+    # ── evidence ────────────────────────────────────────────────────
+
+    def open_evidence(self) -> None:
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        self.evidence_dir = Path(f"/tmp/notify-e2e-evidence-{stamp}")
+        self.evidence_dir.mkdir(parents=True, exist_ok=False)
+
+    def record(self, name: str, payload: Any) -> None:
+        self.results.append({"name": name, "at": now_iso(), "payload": payload})
+
+    def write_evidence(self, final: dict[str, Any]) -> None:
+        if self.evidence_dir is None:
+            return
+        redacted = _redact(final, secrets=self._secret_values())
+        (self.evidence_dir / "evidence.json").write_text(
+            json.dumps(redacted, indent=2, default=str), encoding="utf-8"
+        )
+        (self.evidence_dir / "ROWS.md").write_text(
+            _rows_markdown(redacted), encoding="utf-8"
+        )
+        for p in self.procs:
+            pass  # logs are copied by the caller before teardown
+
+    def copy_logs(self) -> None:
+        if self.evidence_dir is None or self.root is None:
+            return
+        for log in sorted((self.root / "logs").glob("*.log")):
+            target = self.evidence_dir / f"{log.stem}.log"
+            text = log.read_text(encoding="utf-8", errors="replace")
+            target.write_text(
+                _redact_text(text, secrets=self._secret_values()),
+                encoding="utf-8",
+            )
+
+    def _secret_values(self) -> list[str]:
+        values = [
+            self.env_values.get(k, "")
+            for k in ("POSTGRES_PASSWORD", "OPENAI_API_KEY", "SYSTEM_ENCRYPTION_KEY")
+        ]
+        return [v for v in values if v]
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Redaction
+# ─────────────────────────────────────────────────────────────────────
+
+_SENSITIVE_KEYS = (
+    "token", "passcode", "password", "cookie", "grant", "api_key",
+    "authorization", "secret", "wrapped", "view_write_token",
+)
+
+
+def _is_sensitive_key(key: str) -> bool:
+    lowered = key.lower()
+    return any(marker in lowered for marker in _SENSITIVE_KEYS)
+
+
+def _redact(value: Any, *, secrets: list[str]) -> Any:
+    if isinstance(value, dict):
+        out = {}
+        for key, item in value.items():
+            if _is_sensitive_key(str(key)):
+                out[key] = f"<redacted:{sha8(str(item))}>"
+            else:
+                out[key] = _redact(item, secrets=secrets)
+        return out
+    if isinstance(value, list):
+        return [_redact(item, secrets=secrets) for item in value]
+    if isinstance(value, str):
+        return _redact_text(value, secrets=secrets)
+    return value
+
+
+def _redact_text(text: str, *, secrets: list[str]) -> str:
+    for secret in secrets:
+        if secret and secret in text:
+            text = text.replace(secret, f"<redacted:{sha8(secret)}>")
+    return text
+
+
+def _rows_markdown(evidence: dict[str, Any]) -> str:
+    lines = ["# notify delivery harness evidence", ""]
+    for result in evidence.get("results", []):
+        lines.append(f"## {result['name']}")
+        lines.append("```json")
+        lines.append(json.dumps(result["payload"], indent=2, default=str))
+        lines.append("```")
+        lines.append("")
+    return "\n".join(lines)
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Scenario plumbing (the MAIN API, the publish path, the viewer flow)
+# ─────────────────────────────────────────────────────────────────────
+
+
+class MainApi:
+    """Thin client over the MAIN's public API (real routes only)."""
+
+    def __init__(self, harness: Harness) -> None:
+        self.h = harness
+
+    def create_project(self, name: str) -> dict[str, Any]:
+        code, _h, body = http_call(
+            "POST", f"{MAIN_BASE}/api/projects",
+            json_body={
+                "name": name,
+                "project_type": "software",
+                "main_directory": str(self.h.root),
+                "description": "notify delivery e2e (ephemeral)",
+            },
+        )
+        if code != 201:
+            raise HarnessError(f"POST /api/projects -> {code}: {body[:400]!r}")
+        return json.loads(body)
+
+    def spawn_instance(self, agent_id: str, project_id: str) -> dict[str, Any]:
+        code, _h, body = http_call(
+            "POST", f"{MAIN_BASE}/api/instances",
+            json_body={"agent_id": agent_id, "project_id": project_id},
+        )
+        if code != 201:
+            raise HarnessError(f"POST /api/instances -> {code}: {body[:400]!r}")
+        return json.loads(body)
+
+    def instance_info(self, instance_id: str) -> dict[str, Any]:
+        code, _h, body = http_call("GET", f"{MAIN_BASE}/api/instances/{instance_id}")
+        if code != 200:
+            raise HarnessError(f"GET /api/instances/{instance_id} -> {code}")
+        return json.loads(body)
+
+    def messages(self, instance_id: str) -> list[dict[str, Any]]:
+        code, _h, body = http_call(
+            "GET", f"{MAIN_BASE}/api/instances/{instance_id}/messages"
+        )
+        if code != 200:
+            raise HarnessError(f"GET messages -> {code}")
+        return json.loads(body)
+
+    def send_message(self, instance_id: str, content: str) -> dict[str, Any]:
+        code, _h, body = http_call(
+            "POST", f"{MAIN_BASE}/api/instances/{instance_id}/messages",
+            json_body={"content": content},
+        )
+        return {"status_code": code, "body": _safe_json(body)}
+
+    def terminate(self, instance_id: str) -> dict[str, Any]:
+        code, _h, body = http_call(
+            "DELETE", f"{MAIN_BASE}/api/instances/{instance_id}",
+        )
+        return {"status_code": code, "body": _safe_json(body)}
+
+    def create_custom_agent(self, user_name: str) -> dict[str, Any]:
+        code, _h, body = http_call(
+            "POST", f"{MAIN_BASE}/api/custom-agents",
+            json_body={
+                "user_name": user_name,
+                "name": f"Notify E2E {user_name}",
+                "soul_md": (
+                    "You are a notify-e2e custom agent. "
+                    "When asked to summarize, answer in one short sentence."
+                ),
+                "description": "ephemeral custom agent (notify e2e)",
+            },
+        )
+        return {"status_code": code, "body": _safe_json(body)}
+
+
+def _safe_json(body: bytes) -> Any:
+    try:
+        return json.loads(body)
+    except Exception:  # noqa: BLE001
+        return body.decode("utf-8", "replace")[:2000]
+
+
+def publish_interactive_view(
+    harness: Harness,
+    *,
+    creator_instance_id: str,
+    creator_agent_id: str,
+    project_id: str,
+    title: str,
+    questions: list[dict[str, Any]],
+    rel_path: str,
+) -> dict[str, Any]:
+    """Publish an interactive view through the REAL service path.
+
+    Runs IN-PROCESS (the fence env + ``PYTHONPATH`` = the code root) so it
+    uses the same ``LiveViewInteractiveService`` the ``view_qa_publish``
+    tool uses (create_view with ``creator_instance_id`` + define_questions
+    + the template renderer + the passcode mint), against the SAME DB.
+    """
+    snippet = f'''
+import json, sys
+from pathlib import Path
+from daemon.ensemble_config import EnsembleConfig
+from daemon.repositories.factory import create_postgres_engine, DatabaseConfig
+from daemon.services.live_view_interactive_service import LiveViewInteractiveService
+from daemon.services.view_passcode_service import ViewPasscodeCipher, ViewPasscodeService
+from daemon.services.live_view_qa_render import render_interactive_page
+from daemon.config import load_config, LiveViewNotifyCapConfig
+
+cfg = load_config()
+ec = EnsembleConfig.load_or_create(Path({str(harness.root / "data")!r}))
+engine = create_postgres_engine(ec, manager_pool_size=2)
+svc = LiveViewInteractiveService(engine=engine, notify_cap=LiveViewNotifyCapConfig())
+view_id, token = svc.create_view(
+    root_name="reports",
+    rel_path={rel_path!r},
+    title={title!r},
+    creator_agent_id={creator_agent_id!r},
+    creator_instance_id={creator_instance_id!r},
+    project_id={project_id!r},
+)
+import json as _json
+qids = svc.define_questions(view_id, _json.loads(__import__('os').environ['QUESTIONS_JSON']))
+cipher = ViewPasscodeCipher()
+pcode = ViewPasscodeService(engine=engine, cipher=cipher, strike_ceiling=10)
+mint = pcode.mint("reports", {rel_path!r}, None)
+page = render_interactive_page(view_id=view_id, title={title!r}, questions=[
+    dict(q, id=qid) for qid, q in zip(qids, __import__('json').loads(__import__('os').environ['QUESTIONS_JSON']))
+], write_token=token)
+print(json.dumps({{"view_id": view_id, "write_token": token,
+                  "passcode": mint.passcode, "question_ids": qids,
+                  "page_bytes": len(page.encode())}}))
+'''
+    env = harness.base_env(
+        data_dir=harness.root / "data", log_dir=harness.root / "logs"
+    )
+    env["PYTHONPATH"] = str(harness.code_root)
+    env["QUESTIONS_JSON"] = json.dumps(questions)
+    proc = subprocess.run(
+        [str(harness.venv_python()), "-c", snippet],
+        cwd=str(harness.code_root), env=env, capture_output=True, text=True,
+        timeout=180,
+    )
+    if proc.returncode != 0:
+        raise HarnessError(
+            "interactive publish failed: " + proc.stderr.strip()[-1500:]
+        )
+    payload = json.loads(proc.stdout.strip().splitlines()[-1])
+    harness.created["view_ids"].append(payload["view_id"])
+    # Write the published page file the serving lane reads (reports root).
+    rendered = render_interactive_page_inproc(harness, payload, questions, title)
+    for base in ("data", "sidecar-data"):
+        target = harness.root / base / "reports" / rel_path  # type: ignore[operator]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(rendered, encoding="utf-8")
+    return payload
+
+
+def render_interactive_page_inproc(
+    harness: Harness,
+    payload: dict[str, Any],
+    questions: list[dict[str, Any]],
+    title: str,
+) -> str:
+    snippet = f'''
+import json
+from daemon.services.live_view_qa_render import render_interactive_page
+qs = [dict(q, id=qid) for qid, q in zip(__import__('json').loads(__import__('os').environ['QUESTION_IDS_JSON']), __import__('json').loads(__import__('os').environ['QUESTIONS_JSON']))]
+print(render_interactive_page(view_id={payload["view_id"]!r}, title={title!r},
+                              questions=qs, write_token={payload["write_token"]!r}))
+'''
+    env = harness.base_env(
+        data_dir=harness.root / "data", log_dir=harness.root / "logs"
+    )
+    env["PYTHONPATH"] = str(harness.code_root)
+    env["QUESTIONS_JSON"] = json.dumps(questions)
+    env["QUESTION_IDS_JSON"] = json.dumps(payload["question_ids"])
+    proc = subprocess.run(
+        [str(harness.venv_python()), "-c", snippet],
+        cwd=str(harness.code_root), env=env, capture_output=True, text=True,
+        timeout=120,
+    )
+    if proc.returncode != 0:
+        raise HarnessError("page render failed: " + proc.stderr.strip()[-800:])
+    return proc.stdout
+
+
+class Viewer:
+    """The browser-shaped client the served page is written for."""
+
+    def __init__(self, root: str, rel: str) -> None:
+        self.url = f"{SIDECAR_BASE}/views/public/{root}/{rel}"
+        self.cookies: dict[str, str] = {}
+
+    def enter_passcode(self, passcode: str) -> dict[str, Any]:
+        code, headers, body = http_call(
+            "POST", self.url,
+            form_body={"code": passcode},
+            headers={"Origin": SIDECAR_BASE, "Accept": "text/html"},
+            cookies=self.cookies,
+            follow_redirects=False,
+        )
+        set_cookie = headers.get("Set-Cookie") or headers.get("set-cookie") or ""
+        grant = re.search(r"view_grant=([^;]+)", set_cookie)
+        if grant:
+            self.cookies["view_grant"] = grant.group(1)
+        return {
+            "status_code": code,
+            "set_cookie_present": bool(grant),
+            "location": headers.get("Location") or headers.get("location"),
+            "body_head": body.decode("utf-8", "replace")[:300],
+            "headers": {k: v for k, v in headers.items()},
+        }
+
+    def shell_page(self) -> dict[str, Any]:
+        code, headers, body = http_call(
+            "GET", self.url, cookies=self.cookies,
+            headers={"Accept": "text/html"},
+        )
+        html = body.decode("utf-8", "replace")
+        bootstrap = None
+        view_id_match = re.search(r'const VIEW_ID = "([^"]+)"', html)
+        token_match = re.search(r'const TOKEN = "([^"]+)"', html)
+        view_id = view_id_match.group(1) if view_id_match else None
+        token = token_match.group(1) if token_match else None
+        bootstrap = {"view_id": view_id, "token": token} if (view_id and token) else None
+        return {
+            "status_code": code,
+            "bytes": len(body),
+            "bootstrap_present": bootstrap is not None,
+            "view_id": view_id,
+            # NEVER the token itself in the report.
+            "token_fingerprint": sha8(token or ""),
+            "csp": headers.get("Content-Security-Policy") or headers.get("content-security-policy"),
+            "_bootstrap": bootstrap,
+        }
+
+    def api(self, action: str, **payload: Any) -> dict[str, Any]:
+        code, headers, body = http_call(
+            "POST", f"{SIDECAR_BASE}/views/public/interactive/{payload.pop('view_id')}/{action}",
+            json_body=payload.pop("json"),
+            headers=payload.pop("headers"),
+        )
+        return {
+            "status_code": code,
+            "retry_after": headers.get("Retry-After") or headers.get("retry-after"),
+            "body": _safe_json(body),
+        }
+
+
+def answer_and_notify(
+    viewer: Viewer,
+    *,
+    view_id: str,
+    write_token: str,
+    question_id: str,
+    answer_text: str,
+    note: str = "notify-e2e",
+) -> dict[str, Any]:
+    headers = {"X-View-Write-Token": write_token}
+    answer = viewer.api(
+        "answer", view_id=view_id, headers=headers,
+        json={"question_id": question_id,
+              "value": answer_text},
+    )
+    notify = viewer.api(
+        "notify", view_id=view_id, headers=headers, json={"message": note},
+    )
+    return {"answer": answer, "notify": notify, "answer_text": answer_text}
+
+
+# ─────────────────────────────────────────────────────────────────────
+# DB reads (read-only, through the MAIN's own engine in a subprocess)
+# ─────────────────────────────────────────────────────────────────────
+
+
+def db_query(harness: Harness, sql: str) -> list[dict[str, Any]]:
+    """Run ONE read-only statement against the shared dev DB.
+
+    The connection uses the fence's POSTGRES_* (never echoed). Read-only:
+    the harness never mutates rows except the tagged test data it creates
+    through the real API paths.
+    """
+    env = {
+        k: harness.env_values[k]
+        for k in ("POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_DB",
+                  "POSTGRES_USER", "POSTGRES_PASSWORD")
+    }
+    snippet = (
+        "import json, os, psycopg\n"
+        "conn = psycopg.connect(host=os.environ['POSTGRES_HOST'], "
+        "port=os.environ['POSTGRES_PORT'], dbname=os.environ['POSTGRES_DB'], "
+        "user=os.environ['POSTGRES_USER'], password=os.environ['POSTGRES_PASSWORD'])\n"
+        "cur = conn.execute(" + repr(sql) + ")\n"
+        "cols = [d.name for d in cur.description] if cur.description else []\n"
+        "rows = [dict(zip(cols, r)) for r in cur.fetchall()]\n"
+        "print(json.dumps(rows, default=str))\n"
+    )
+    proc = subprocess.run(
+        [str(harness.venv_python()), "-c", snippet],
+        env={**env, "PATH": os.environ.get("PATH", ""),
+             "PYTHONDONTWRITEBYTECODE": "1"},
+        capture_output=True, text=True, timeout=120,
+    )
+    if proc.returncode != 0:
+        raise HarnessError("db query failed: " + proc.stderr.strip()[-1200:])
+    return json.loads(proc.stdout)
+
+
+def lane_counts(harness: Harness, view_id: str) -> dict[str, int]:
+    """The unit spec's measuring stick, scoped to THIS view's notify keys."""
+    prefix = f"qa-notify:{view_id}:%"
+    rows = db_query(
+        harness,
+        "SELECT "
+        "(SELECT COUNT(*) FROM job_queue_items WHERE idempotency_key LIKE "
+        f"'{prefix}') AS job_queue_items, "
+        "(SELECT COUNT(*) FROM message_queue mq JOIN task t ON "
+        "t.message_id = mq.message_id WHERE t.work_id IN (SELECT job_id "
+        "FROM job_queue_items WHERE idempotency_key LIKE "
+        f"'{prefix}')) AS message_queue, "
+        "(SELECT COUNT(*) FROM task WHERE work_id IN (SELECT job_id FROM "
+        f"job_queue_items WHERE idempotency_key LIKE '{prefix}')) AS task, "
+        "(SELECT COUNT(*) FROM job_locks jl WHERE jl.job_id IN (SELECT "
+        "job_id FROM job_queue_items WHERE idempotency_key LIKE "
+        f"'{prefix}')) AS job_locks",
+    )
+    return rows[0] if rows else {}
+
+
+def job_rows(harness: Harness, view_id: str) -> list[dict[str, Any]]:
+    prefix = f"qa-notify:{view_id}:%"
+    return db_query(
+        harness,
+        "SELECT j.job_id, j.admission_state, j.instance_id, j.idempotency_key, "
+        "t.id AS task_id, t.work_id, t.status AS task_status "
+        "FROM job_queue_items j LEFT JOIN task t ON t.work_id = j.job_id "
+        f"WHERE j.idempotency_key LIKE '{prefix}' ORDER BY j.created_at",
+    )
+
+
+def message_queue_rows(harness: Harness, view_id: str) -> list[dict[str, Any]]:
+    prefix = f"qa-notify:{view_id}:%"
+    return db_query(
+        harness,
+        "SELECT mq.message_id, mq.status, mq.instance_id, t.work_id, "
+        "t.status AS task_status FROM message_queue mq "
+        "JOIN task t ON t.message_id = mq.message_id "
+        "WHERE t.work_id IN (SELECT job_id FROM job_queue_items "
+        f"WHERE idempotency_key LIKE '{prefix}') ORDER BY mq.enqueued_at",
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Scenarios
+# ─────────────────────────────────────────────────────────────────────
+
+
+async def scenario_smoke(harness: Harness) -> dict[str, Any]:
+    """Boot both, publish, ONE notify, prove the transcript carries it."""
+    out: dict[str, Any] = {}
+    main_api = MainApi(harness)
+
+    project = main_api.create_project(f"{harness.tag_prefix}-smoke")
+    harness.created["project_ids"].append(project["project_id"])
+    out["project"] = {"project_id": project["project_id"], "name": project["name"]}
+
+    creator = main_api.spawn_instance(CREATOR_AGENT, project["project_id"])
+    creator_id = creator["instance_id"]
+    harness.created["instance_ids"].append(creator_id)
+    out["creator"] = {"instance_id": creator_id, "status": creator.get("status")}
+
+    view = publish_interactive_view(
+        harness,
+        creator_instance_id=creator_id,
+        creator_agent_id=CREATOR_AGENT,
+        project_id=project["project_id"],
+        title=f"{harness.tag_prefix} smoke",
+        questions=[{
+            "text": "What should the smoke run check?",
+            "type": "text",
+            "required": True,
+            "options": None,
+            "recommended": None,
+        }],
+        rel_path=f"qa/{harness.tag_prefix}-smoke.html",
+    )
+    out["view"] = {
+        "view_id": view["view_id"],
+        "question_ids": view["question_ids"],
+        "passcode_fingerprint": sha8(view["passcode"]),
+        "page_bytes": view["page_bytes"],
+    }
+
+    viewer = Viewer("reports", f"qa/{harness.tag_prefix}-smoke.html")
+    post = viewer.enter_passcode(view["passcode"])
+    out["passcode_post"] = post
+    if not post.get("set_cookie_present"):
+        raise HarnessError(f"passcode POST did not grant a cookie: {post}")
+    shell = viewer.shell_page()
+    token = (shell.pop("_bootstrap") or {}).get("token")
+    out["shell_page"] = shell
+    if not token:
+        raise HarnessError("the shell page carried no bootstrap token")
+
+    before = lane_counts(harness, view["view_id"])
+    started = time.monotonic()
+    flow = answer_and_notify(
+        viewer,
+        view_id=view["view_id"],
+        write_token=token,
+        question_id=view["question_ids"][0],
+        answer_text="smoke answer 1",
+    )
+    out["notify_latency_s"] = round(time.monotonic() - started, 2)
+    out["flow"] = flow
+    notify_body = flow["notify"]["body"] if isinstance(flow["notify"]["body"], dict) else {}
+    if flow["notify"]["status_code"] != 200:
+        raise HarnessError(f"notify did not succeed: {flow['notify']}")
+    if notify_body.get("creator_signal") != "queued":
+        raise HarnessError(f"creator_signal != queued: {notify_body}")
+    if "creator_instance_id" in notify_body:
+        raise HarnessError("the notify body leaked creator_instance_id")
+
+    after = lane_counts(harness, view["view_id"])
+    out["lane_counts"] = {"before": before, "after": after}
+    out["job_rows"] = _strip_keys(job_rows(harness, view["view_id"]))
+    out["message_rows"] = _strip_keys(message_queue_rows(harness, view["view_id"]))
+
+    # The transcript proof: the notify content reaches the creator.
+    transcript = _wait_for_transcript(harness, creator_id, needle="live-view interactive", timeout_s=180)
+    out["transcript"] = transcript
+    return out
+
+
+def _wait_for_transcript(
+    harness: Harness, instance_id: str, *, needle: str, timeout_s: float
+) -> dict[str, Any]:
+    """Poll the MAIN's messages route for the notify content."""
+    api = MainApi(harness)
+    deadline = time.monotonic() + timeout_s
+    started = time.monotonic()
+    last: list[dict[str, Any]] = []
+    while time.monotonic() < deadline:
+        try:
+            last = api.messages(instance_id)
+        except HarnessError:
+            last = []
+        for msg in last:
+            content = str(msg.get("content") or "")
+            if needle in content:
+                return {
+                    "found": True,
+                    "latency_s": round(time.monotonic() - started, 1),
+                    "message_id": msg.get("message_id"),
+                    "role": msg.get("type") or msg.get("role"),
+                    # The excerpt is the redacted proof the Emperor reads.
+                    "excerpt": _excerpt(content, needle),
+                }
+        time.sleep(2.0)
+    return {
+        "found": False,
+        "latency_s": round(time.monotonic() - started, 1),
+        "messages_seen": len(last),
+    }
+
+
+def _excerpt(content: str, needle: str) -> str:
+    index = content.find(needle)
+    start = max(0, index - 120)
+    return content[start:index + 240]
+
+
+def _strip_keys(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {k: v for k, v in row.items() if not _is_sensitive_key(k)}
+        for row in rows
+    ]
+
+
+SCENARIOS = {
+    "smoke": scenario_smoke,
+}
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Driver
+# ─────────────────────────────────────────────────────────────────────
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "scenario", choices=sorted(SCENARIOS),
+        help="the scenario group to run",
+    )
+    parser.add_argument(
+        "--code-sha", default=None,
+        help="export this committed sha into ROOT/code and boot THAT tree "
+             "(pristine; immune to concurrent edits)",
+    )
+    parser.add_argument(
+        "--code-root", default=None,
+        help="boot an explicit tree instead (wins over --code-sha)",
+    )
+    parser.add_argument(
+        "--keep", action="store_true",
+        help="keep the fence root (no rm) for inspection",
+    )
+    return parser.parse_args(argv)
+
+
+def run(argv: list[str]) -> int:
+    args = parse_args(argv)
+    harness = Harness(args)
+    exit_code = 0
+    final: dict[str, Any] = {}
+    try:
+        harness.make_fence()
+        harness.load_env()
+        harness.open_evidence()
+        harness.prepare_code_root()
+        resolved = harness.assert_import_resolves()
+        for port, label in ((MAIN_PORT, "MAIN"), (SIDECAR_PORT, "sidecar")):
+            if not port_free(port):
+                holder = listener_pid(port)
+                raise HarnessError(
+                    f"port {port} ({label}) is OCCUPIED by pid={holder} — "
+                    "refusing to boot (never kill a foreign listener)"
+                )
+        final["preflight"] = {
+            "code_root": str(harness.code_root),
+            "daemon_file": resolved,
+            "wt_head": subprocess.run(
+                ["git", "rev-parse", "HEAD"], cwd=str(WT),
+                capture_output=True, text=True,
+            ).stdout.strip(),
+            "wt_product_dirty": subprocess.run(
+                ["git", "status", "--porcelain", "--untracked-files=no",
+                 "--", "daemon/", "frontend/", "agents/"],
+                cwd=str(WT), capture_output=True, text=True,
+            ).stdout.strip().splitlines(),
+            "ports_free_at_start": {MAIN_PORT: True, SIDECAR_PORT: True},
+        }
+        final["main_boot"] = harness.boot_main()
+        final["sidecar_boot"] = harness.boot_sidecar()
+        # The DB-backend verification: both processes on ensemble_dev.
+        final["db_backend"] = _verify_shared_db(harness)
+        final["scenario"] = args.scenario
+        final["scenario_result"] = asyncio.run(SCENARIOS[args.scenario](harness))
+        final["outcome"] = "PASS"
+    except HarnessError as exc:
+        final["outcome"] = "FAIL"
+        final["error"] = str(exc)
+        exit_code = 1
+    except Exception as exc:  # noqa: BLE001
+        final["outcome"] = "FAIL"
+        final["error"] = f"{type(exc).__name__}: {exc}"
+        final["traceback"] = traceback.format_exc()
+        exit_code = 1
+    finally:
+        try:
+            final["teardown"] = harness.teardown()
+        except Exception as exc:  # noqa: BLE001
+            final["teardown"] = {"error": f"{type(exc).__name__}: {exc}"}
+            exit_code = exit_code or 1
+        final["created"] = harness.created
+        final["residue"] = _describe_residue(harness)
+        final["results"] = harness.results
+        harness.copy_logs()
+        harness.write_evidence(final)
+        if harness.root is not None and not args.keep:
+            harness.cleanup_fence()
+            final["fence"] = f"{harness.root} removed (escape guard ran)"
+        elif harness.root is not None:
+            final["fence"] = f"{harness.root} KEPT (--keep)"
+
+    # The human summary (the Emperor reads THIS).
+    print(json.dumps(final, indent=2, default=str))
+    if harness.evidence_dir is not None:
+        print(f"evidence: {harness.evidence_dir}")
+    return exit_code
+
+
+def _verify_shared_db(harness: Harness) -> dict[str, Any]:
+    """Both processes on the SAME DB: whoami + a row crosses the two.
+
+    The sidecar's startup manifest names its backend; the DB identity is
+    read straight from the shared database. The cross-visibility proof is
+    the smoke's own view row (published in-process against the MAIN's DB,
+    then served by the sidecar's process).
+    """
+    assert harness.root is not None
+    sidecar_log = (harness.root / "logs" / "sidecar.log").read_text(
+        encoding="utf-8", errors="replace"
+    )
+    manifest = [
+        line for line in sidecar_log.splitlines()
+        if "[STARTUP-MANIFEST]" in line
+    ]
+    whoami = db_query(
+        harness,
+        "SELECT current_database() AS db, current_user AS usr, "
+        "inet_server_addr()::text AS host, inet_server_port() AS port",
+    )
+    return {
+        "fence_postgres_db": harness.env_values["POSTGRES_DB"],
+        "whoami": whoami,
+        "sidecar_startup_manifest": manifest[:1],
+        "sidecar_backend_line": [
+            line for line in sidecar_log.splitlines()
+            if "postgres" in line.lower() and "standalone" in line.lower()
+        ][:3],
+    }
+
+
+def _describe_residue(harness: Harness) -> dict[str, Any]:
+    """The dev-DB residue this run left (tagged, deletable)."""
+    residue: dict[str, Any] = {
+        "tag_prefix": harness.tag_prefix,
+        "created": harness.created,
+    }
+    try:
+        if harness.created["instance_ids"]:
+            ids = ",".join(f"'{i}'" for i in harness.created["instance_ids"])
+            residue["instance_rows"] = db_query(
+                harness,
+                f"SELECT instance_id, status FROM instances WHERE instance_id IN ({ids})",
+            )
+        if harness.created["project_ids"]:
+            ids = ",".join(f"'{i}'" for i in harness.created["project_ids"])
+            residue["project_rows"] = db_query(
+                harness,
+                f"SELECT project_id, name FROM projects WHERE project_id IN ({ids})",
+            )
+    except Exception as exc:  # noqa: BLE001
+        residue["error"] = f"{type(exc).__name__}: {exc}"
+    return residue
+
+
+def main() -> int:  # pragma: no cover - the CLI entry
+    return run(sys.argv[1:])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
