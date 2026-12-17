@@ -263,3 +263,159 @@ def test_token_is_bound_to_kind_and_population():
     assert ev.consume_token(
         verdict.token, kind=verdict.kind, population=verdict.population
     ) is True
+
+
+# ── W5 (disk-cleanup-v2): the two-leg level model ─────────────────────────
+
+
+def test_critical_fires_while_cap_leg_unmet():
+    """The critical leg is INDEPENDENT of the cap leg: used_ratio above
+    relay sustained over critical_sustain_s fires while the 300 s cap
+    leg has not."""
+    ev = Evaluator(
+        _cfg(
+            cap_ratio=0.97,
+            relay_ratio=0.95,
+            sustain_s=300,
+            critical_sustain_s=120,
+        )
+    )
+    verdict = ev.evaluate(
+        [
+            make_sample(used_ratio=0.96, offset_s=0.0),
+            make_sample(used_ratio=0.96, offset_s=60.0),
+            make_sample(used_ratio=0.96, offset_s=120.0),
+        ]
+    )
+    assert verdict.sustained is False  # the cap leg (0.96 < 0.97) unmet
+    assert verdict.critical is True
+    assert verdict.level == "critical"
+    assert verdict.relay is True
+    assert verdict.authorised is True
+    assert verdict.token != ""
+
+
+def test_critical_single_sample_does_not_fire():
+    """C4: ONE sample at >= critical never fires (needs the sustained
+    critical window)."""
+    ev = Evaluator(_cfg(critical_sustain_s=120))
+    verdict = ev.evaluate([make_sample(used_ratio=0.99, offset_s=0.0)])
+    assert verdict.critical is False
+    assert verdict.level == "none"
+    assert verdict.relay is False
+    assert verdict.token == ""
+
+
+def test_critical_two_samples_spanning_60s_do_not_fire():
+    """Two samples spanning 60 s < critical_sustain_s (120) do not fire
+    the critical leg."""
+    ev = Evaluator(_cfg(critical_sustain_s=120))
+    verdict = ev.evaluate(
+        [
+            make_sample(used_ratio=0.99, offset_s=0.0),
+            make_sample(used_ratio=0.99, offset_s=60.0),
+        ]
+    )
+    assert verdict.critical is False
+
+
+def test_cap_leg_fires_with_300s_window_while_critical_false():
+    """The cap leg keeps its own 300 s window: 0.93 >= cap sustained 300 s
+    fires level "cap" while the critical leg (0.93 < relay 0.95) is False."""
+    ev = Evaluator(_cfg(cap_ratio=0.91, relay_ratio=0.95, sustain_s=300))
+    verdict = ev.evaluate(
+        [
+            make_sample(used_ratio=0.93, offset_s=0.0),
+            make_sample(used_ratio=0.93, offset_s=300.0),
+        ]
+    )
+    assert verdict.sustained is True
+    assert verdict.critical is False
+    assert verdict.level == "cap"
+    assert verdict.relay is False  # the cap breach alone is not relay
+
+
+def test_relay_semantic_change_is_pinned():
+    """W5 pin for leader ruling 4: ``relay`` now MEANS the critical leg.
+
+    * a cap-sustained verdict below relay has ``relay`` False (the OLD
+      meaning would have said False too, but for a different reason —
+      here it is pinned as "the critical leg did not fire");
+    * a critical verdict has ``relay`` True even when the cap leg is
+      unmet (the OLD ``relay_breach and sustained`` would have said
+      False here).
+    """
+    ev = Evaluator(_cfg(cap_ratio=0.92, relay_ratio=0.95, sustain_s=300))
+    cap_only = ev.evaluate(
+        [
+            make_sample(used_ratio=0.93, offset_s=0.0),
+            make_sample(used_ratio=0.93, offset_s=300.0),
+        ]
+    )
+    assert cap_only.sustained is True
+    assert cap_only.critical is False
+    assert cap_only.relay is False
+
+    ev2 = Evaluator(
+        _cfg(
+            cap_ratio=0.99,  # the cap leg cannot fire at 0.96
+            relay_ratio=0.95,
+            sustain_s=300,
+            critical_sustain_s=120,
+        )
+    )
+    critical_only = ev2.evaluate(
+        [
+            make_sample(used_ratio=0.96, offset_s=0.0),
+            make_sample(used_ratio=0.96, offset_s=60.0),
+            make_sample(used_ratio=0.96, offset_s=120.0),
+        ]
+    )
+    assert critical_only.sustained is False
+    assert critical_only.critical is True
+    # THE SEMANTIC CHANGE: relay True with the cap leg unmet (the old
+    # ``relay_breach and sustained`` would have been False).
+    assert critical_only.relay is True
+
+
+def test_config_invalid_level_none():
+    """The config-invalid branch carries critical=False and level "none"."""
+    ev = Evaluator(_cfg(valid=False, invalid_reason="relay <= cap"))
+    verdict = ev.evaluate(
+        [
+            make_sample(used_ratio=0.99, offset_s=0.0),
+            make_sample(used_ratio=0.99, offset_s=300.0),
+        ]
+    )
+    assert verdict.critical is False
+    assert verdict.level == "none"
+    assert verdict.authorised is False
+
+
+def test_mint_operator_override_authorised_and_one_shot():
+    """mint_operator_override mints an AUTHORISED below-cap verdict whose
+    token verifies for (KIND_DISK_CLEANUP, population) and burns once."""
+    from daemon.services.disk_watchdog.evaluator import KIND_DISK_CLEANUP
+
+    ev = Evaluator(_cfg())
+    override = ev.mint_operator_override(used_ratio=0.5, avail_bytes=1 << 40)
+    assert override.authorised is True
+    assert override.authorised_by == "operator-override"
+    assert override.level == "below-cap"
+    assert override.sustained is False
+    assert override.critical is False
+    assert override.kind == KIND_DISK_CLEANUP
+    assert override.population == "host:/"
+    assert override.config_valid is True
+    assert ev.verify_token(
+        override.token, kind=KIND_DISK_CLEANUP, population="host:/"
+    ) is True
+    assert ev.consume_token(
+        override.token, kind=KIND_DISK_CLEANUP, population="host:/"
+    ) is True
+    # One-shot: the burn is final.
+    assert ev.verify_token(
+        override.token, kind=KIND_DISK_CLEANUP, population="host:/"
+    ) is False
+    # The override is NOT recorded as the last evaluation outcome.
+    assert ev.last_verdict is None

@@ -160,6 +160,9 @@ def test_anchor_read_failure_fails_closed(engine):
         def latest_anchor(self, *_a, **_k):
             raise RuntimeError("ledger unreadable")
 
+        def latest_reclaim_lane_anchor(self, *_a, **_k):
+            raise RuntimeError("ledger unreadable")
+
     monkey = pytest.MonkeyPatch()
     monkey.setattr(
         "daemon.services.disk_watchdog.fences.storage",
@@ -276,3 +279,271 @@ def test_pre_dispatch_refuses_unknown_census_end_to_end(engine):
     assert decision.admissible is False
     assert "UNKNOWN" in decision.reason_text
     assert decision.census["census"] == "unknown"
+
+
+# ── W8 (disk-cleanup-v2): mode gating, anchor source, spacing ─────────────
+
+
+def _insert_terminal_lane(
+    engine,
+    *,
+    job_id,
+    message,
+    state="done",
+    created_at=None,
+):
+    """A TERMINAL job row carrying a typed token (the ledger anchor)."""
+    from datetime import datetime, timezone
+
+    stamp = created_at or datetime.now(timezone.utc).replace(
+        tzinfo=None
+    ).isoformat()
+    with Session(engine) as session:
+        session.add(
+            JobItem(
+                job_id=job_id,
+                agent_id="maintenancer",
+                agent_dir="/agents/maintenancer",
+                message=message,
+                admission_state=state,
+                created_at=stamp,
+            )
+        )
+        session.commit()
+
+
+def _set_backoff(engine, fences, minutes=10):
+    from datetime import datetime, timedelta, timezone
+
+    until = (
+        datetime.now(timezone.utc).replace(tzinfo=None)
+        + timedelta(minutes=minutes)
+    ).isoformat()
+    storage.set_backoff(engine, fences.population(), until)
+    return until
+
+
+def _record_noop_lane(engine, fences, lane_ref="lane-prev"):
+    """Settle a no-op lane → a future anti-runaway deadline."""
+    from daemon.services.disk_watchdog import lane_state
+
+    return lane_state.record_outcome(
+        engine,
+        fences.population(),
+        lane_ref,
+        "no-op",
+        0,
+        noop_threshold_bytes=1024,
+        base_s=3600,
+        cap_s=21600,
+        min_spacing_s=900,
+    )
+
+
+def test_manual_skips_rule6(engine):
+    """Leader ruling 2: manual bypasses rule 6 at any level."""
+    fences = Fences(engine, _cfg())
+    fences.record_anchor("disk-cleanup", "job-0001")
+    auto = fences.pre_dispatch("disk-cleanup")
+    assert auto.admissible is False
+    assert "rule 6" in auto.reason_text
+    manual = fences.pre_dispatch("disk-cleanup", mode="manual")
+    assert manual.admissible is True, manual.reasons
+    assert manual.mode == "manual"
+
+
+def test_manual_skips_spacing_and_post_void_backoff(engine):
+    """Manual bypasses BOTH the post-void backoff and the anti-runaway
+    spacing deadline (leader ruling 2)."""
+    fences = Fences(engine, _cfg())
+    _set_backoff(engine, fences)
+    _record_noop_lane(engine, fences)
+    auto = fences.pre_dispatch("disk-cleanup")
+    assert auto.admissible is False
+    assert "backoff" in auto.reason_text
+    assert "anti-runaway spacing" in auto.reason_text
+    manual = fences.pre_dispatch("disk-cleanup", mode="manual")
+    assert manual.admissible is True, manual.reasons
+
+
+def test_manual_still_refused_by_rule3(engine):
+    """The one-lane census binds in EVERY mode, manual included."""
+    _insert_live_job(engine, "work\nkind=disk-cleanup", job_id="j-live")
+    fences = Fences(engine, _cfg())
+    manual = fences.pre_dispatch("disk-cleanup", mode="manual")
+    assert manual.admissible is False
+    assert "rule 3" in manual.reason_text
+    assert "in flight" in manual.reason_text or "in-flight" in manual.reason_text
+
+
+def test_auto_critical_skips_rule6_only(engine):
+    """C-modes: auto-critical bypasses rule 6; spacing, post-void backoff
+    and rule 3 still apply."""
+    fences = Fences(engine, _cfg())
+    fences.record_anchor("disk-cleanup", "job-0001")
+    critical = fences.pre_dispatch("disk-cleanup", mode="auto-critical")
+    assert critical.admissible is True, critical.reasons
+    # backoff still applies
+    _set_backoff(engine, fences)
+    with_backoff = fences.pre_dispatch("disk-cleanup", mode="auto-critical")
+    assert with_backoff.admissible is False
+    assert "backoff" in with_backoff.reason_text
+
+
+def test_auto_critical_spacing_still_applies(engine):
+    fences = Fences(engine, _cfg())
+    _record_noop_lane(engine, fences)
+    decision = fences.pre_dispatch("disk-cleanup", mode="auto-critical")
+    assert decision.admissible is False
+    assert "anti-runaway spacing" in decision.reason_text
+
+
+def test_timer_and_auto_apply_all_four_gates(engine):
+    """Timer and auto are identical at the fence layer: anchor, spacing,
+    backoff and census all apply."""
+    for mode in ("timer", "auto"):
+        fences = Fences(engine, _cfg())
+        fences.record_anchor("disk-cleanup", f"job-{mode}")
+        decision = fences.pre_dispatch("disk-cleanup", mode=mode)
+        assert decision.admissible is False, mode
+        assert "rule 6" in decision.reason_text, mode
+        assert decision.mode == mode
+
+
+def test_unknown_mode_refused_fail_closed(engine):
+    fences = Fences(engine, _cfg())
+    decision = fences.pre_dispatch("disk-cleanup", mode="bogus-mode")
+    assert decision.admissible is False
+    assert "unknown dispatch mode" in decision.reason_text
+    assert "fail-closed" in decision.reason_text
+
+
+def test_anchor_source_in_the_view(engine):
+    fences = Fences(engine, _cfg())
+    fences.record_anchor("disk-cleanup", "job-0001")
+    ok, _, view = fences.check_lane_window("disk-cleanup")
+    assert ok is False
+    assert view["anchor_source"] == "anchor-row"
+    decision = fences.pre_dispatch("disk-cleanup")
+    assert decision.anchor_source == "anchor-row"
+
+
+def test_newest_of_two_ledger_wins(engine):
+    """A ledger lane NEWER than the anchor row is the effective anchor."""
+    from datetime import datetime, timedelta, timezone
+
+    fences = Fences(engine, _cfg())
+    anchor_id = fences.record_anchor("disk-cleanup", "job-own")
+    old = (
+        datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=5)
+    ).isoformat()
+    with Session(engine) as session:
+        row = session.get(DiskWatchdogLaneAnchor, anchor_id)
+        row.dispatched_at = old
+        session.add(row)
+        session.commit()
+    _insert_terminal_lane(
+        engine,
+        job_id="job-front-door",
+        message="reclaim\nkind=disk-cleanup",
+    )
+    ok, _, view = fences.check_lane_window("disk-cleanup")
+    assert ok is False
+    assert view["anchor_source"] == "dispatch-ledger"
+    assert view["lane_ref"] == "job-front-door"
+
+
+def test_newest_of_two_anchor_row_wins(engine):
+    """A ledger lane OLDER than the anchor row: the anchor row wins."""
+    from datetime import datetime, timedelta, timezone
+
+    fences = Fences(engine, _cfg())
+    fences.record_anchor("disk-cleanup", "job-own")
+    old = (
+        datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=5)
+    ).isoformat()
+    _insert_terminal_lane(
+        engine,
+        job_id="job-old-ledger",
+        message="reclaim\nkind=disk-cleanup",
+        created_at=old,
+    )
+    ok, _, view = fences.check_lane_window("disk-cleanup")
+    assert ok is False
+    assert view["anchor_source"] == "anchor-row"
+    assert view["lane_ref"] == "job-own"
+
+
+def test_unreadable_anchor_refuses_in_every_mode(engine):
+    """Design §3: an UNREADABLE anchor ledger is a fail-closed posture, not
+    the positive rule-6 gate — it refuses even in manual/auto-critical."""
+
+    class _Boom:
+        def latest_anchor(self, *_a, **_k):
+            raise RuntimeError("ledger unreadable")
+
+        def latest_reclaim_lane_anchor(self, *_a, **_k):
+            raise RuntimeError("ledger unreadable")
+
+    fences = Fences(engine, _cfg())
+    monkey = pytest.MonkeyPatch()
+    monkey.setattr(
+        "daemon.services.disk_watchdog.fences.storage",
+        _Boom(),
+    )
+    try:
+        for mode in ("auto", "timer", "auto-critical", "manual"):
+            decision = fences.pre_dispatch(
+                "disk-cleanup", mode=mode, live_probe=lambda: []
+            )
+            assert decision.admissible is False, mode
+            assert "fail-closed" in decision.reason_text, mode
+    finally:
+        monkey.undo()
+
+
+def test_ledger_read_failure_fails_closed(engine):
+    """A ledger read failure never reads as "no lane" — BARRED."""
+
+    class _Boom:
+        def latest_anchor(self, *_a, **_k):
+            return None
+
+        def latest_reclaim_lane_anchor(self, *_a, **_k):
+            raise RuntimeError("ledger unreadable")
+
+    fences = Fences(engine, _cfg())
+    monkey = pytest.MonkeyPatch()
+    monkey.setattr(
+        "daemon.services.disk_watchdog.fences.storage",
+        _Boom(),
+    )
+    try:
+        ok, _, view = fences.check_lane_window("disk-cleanup")
+    finally:
+        monkey.undo()
+    assert ok is False
+    assert "error" in view
+
+
+def test_ledger_rule_is_kind_filtered(engine):
+    """Design §6 asymmetry: the LEDGER anchor is kind-filtered (a
+    worktree-reclaim ledger lane does not bar a disk-cleanup request)
+    while the anchor ROW stays kind-agnostic."""
+    fences = Fences(engine, _cfg())
+    _insert_terminal_lane(
+        engine,
+        job_id="job-wt",
+        message="reclaim\nkind=worktree-reclaim",
+    )
+    # Ledger kind-filtered: a disk-cleanup request is NOT barred by it.
+    ok, _, view = fences.check_lane_window("disk-cleanup")
+    assert ok is True
+    assert view == {} or view.get("expired")
+    # The anchor ROW remains kind-agnostic: a worktree-reclaim anchor row
+    # DOES bar a disk-cleanup request.
+    fences.record_anchor("worktree-reclaim", "job-anchor-wt")
+    ok2, _, view2 = fences.check_lane_window("disk-cleanup")
+    assert ok2 is False
+    assert view2["kind"] == "worktree-reclaim"
+    assert view2["anchor_source"] == "anchor-row"

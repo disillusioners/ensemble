@@ -13,9 +13,24 @@ never fires. The rule applies to BOTH breach dimensions independently:
 * ``avail_breach``  — ``avail_bytes <= caution_bytes`` sustained
 
 ``sustained = ratio_breach OR avail_breach`` (each leg already
-two-sample-proven). ``ratio >= relay_ratio`` (sustained) escalates
-severity to relay/critical — it NEVER bypasses a fence: the fences
+two-sample-proven).
+
+THE TWO-LEG LEVEL MODEL (disk-cleanup-v2): next to the cap leg above
+there is a CRITICAL leg — ``used_ratio >= relay_ratio`` sustained over
+its OWN, shorter window ``critical_sustain_s`` (default 120 s vs the
+cap leg's 300 s). The critical leg is INDEPENDENT of the cap leg: it can
+fire while ``sustained`` is still False. ``level`` derives the highest
+fired leg (``"critical"`` > ``"cap"`` > ``"none"``) and ``relay`` now
+MEANS "the critical leg fired" (it used to mean relay-breach AND
+cap-sustained). A critical verdict NEVER bypasses a fence: the fences
 bind every dispatch regardless of severity.
+
+THE OPERATOR OVERRIDE (the manual trigger's authorisation): the
+Emperor's trigger matrix lets a manual run-now dispatch at ANY level
+(rule 6 bypassed at the fence layer; the one-lane census still binds).
+The evaluator stays the SOLE minting authority: ``mint_operator_override``
+mints a one-shot token for a below-cap manual request, marked
+``authorised_by="operator-override"``.
 
 THE CAPABILITY MINT (K4(a) rule 5): a sustained verdict mints a
 one-shot capability token into the evaluator's LIVE set (bounded, TTL
@@ -77,12 +92,35 @@ class ReclaimVerdict:
     reason: str = ""
     token: str = ""
     samples_considered: tuple = field(default_factory=tuple)
+    #: disk-cleanup-v2 two-leg model: the CRITICAL leg fired
+    #: (``used_ratio >= relay_ratio`` sustained over
+    #: ``critical_sustain_s``), independent of ``sustained`` (the cap leg).
+    critical: bool = False
+    #: ``"none" | "cap" | "critical"`` — the highest fired leg.
+    level: str = "none"
+    #: ``"evaluator"`` for an evaluated verdict; ``"operator-override"``
+    #: for the manual run-now mint at a non-breaching level.
+    authorised_by: str = "evaluator"
 
     @property
     def authorised(self) -> bool:
         """True ONLY when this verdict may open actuation: the
-        evaluator judged a sustained breach AND minted a token."""
-        return bool(self.sustained and self.token)
+        evaluator judged a sustained (cap) or critical breach AND
+        minted a token.
+
+        The manual path's operator override carries no breach by
+        construction (it exists for a below-cap run-now), so its
+        ``authorised_by`` marker stands in for the breach legs: the
+        token is still an evaluator mint, one-shot and bound.
+        """
+        return bool(
+            (
+                self.sustained
+                or self.critical
+                or self.authorised_by == "operator-override"
+            )
+            and self.token
+        )
 
 
 class Evaluator:
@@ -160,6 +198,8 @@ class Evaluator:
                 caution_bytes=cfg.caution_bytes,
                 sustain_s=cfg.sustain_s,
                 config_valid=False,
+                critical=False,
+                level="none",
                 reason=(
                     "config degraded (NEUTRAL): destructive trigger "
                     "fail-closed; alert fail-open — "
@@ -178,24 +218,37 @@ class Evaluator:
             lambda s: s.avail_bytes <= cfg.caution_bytes,
         )
         sustained = bool(ratio_breach or avail_breach)
-        relay_breach, _ = self._two_sample(
+        # disk-cleanup-v2: the CRITICAL leg is INDEPENDENT of the cap leg
+        # and carries its OWN (shorter) sustain window. ``relay`` is now
+        # this leg's outcome (leader ruling 4) — the old meaning (relay
+        # breach AND cap-sustained) is superseded; the semantic change is
+        # pinned by test.
+        critical, critical_span = self._two_sample(
             samples,
             lambda s: s.used_ratio >= cfg.relay_ratio,
+            sustain_s=cfg.critical_sustain_s,
         )
         last = samples[-1] if samples else None
+        level = "critical" if critical else "cap" if sustained else "none"
 
-        if sustained:
+        if sustained or critical:
             parts = []
-            if ratio_breach:
+            if critical:
                 parts.append(
-                    f"used_ratio {last.used_ratio:.4f} >= cap "
-                    f"{cfg.cap_ratio:.4f} sustained {ratio_span:.0f}s"
+                    f"CRITICAL: used_ratio {last.used_ratio:.4f} >= relay "
+                    f"{cfg.relay_ratio:.4f} sustained {critical_span:.0f}s"
                 )
-            if avail_breach:
-                parts.append(
-                    f"avail {last.avail_bytes}B <= caution "
-                    f"{cfg.caution_bytes}B sustained {avail_span:.0f}s"
-                )
+            if sustained:
+                if ratio_breach:
+                    parts.append(
+                        f"used_ratio {last.used_ratio:.4f} >= cap "
+                        f"{cfg.cap_ratio:.4f} sustained {ratio_span:.0f}s"
+                    )
+                if avail_breach:
+                    parts.append(
+                        f"avail {last.avail_bytes}B <= caution "
+                        f"{cfg.caution_bytes}B sustained {avail_span:.0f}s"
+                    )
             reason = "SUSTAINED BREACH: " + "; ".join(parts)
             token = self._mint(
                 kind=KIND_DISK_CLEANUP,
@@ -221,7 +274,7 @@ class Evaluator:
             sustained=sustained,
             ratio_breach=ratio_breach,
             avail_breach=avail_breach,
-            relay=bool(relay_breach and sustained),
+            relay=bool(critical),
             used_ratio=last.used_ratio if last else 0.0,
             avail_bytes=last.avail_bytes if last else 0,
             cap_ratio=cfg.cap_ratio,
@@ -232,11 +285,64 @@ class Evaluator:
             reason=reason,
             token=token,
             samples_considered=tuple(samples[-8:]),
+            critical=bool(critical),
+            level=level,
         )
         self._last_verdict = verdict
         return verdict
 
-    # ── the capability mint (rule 5) ────────────────────────────────────
+    def mint_operator_override(
+        self,
+        *,
+        used_ratio: float,
+        avail_bytes: int,
+        issued_at: float | None = None,
+    ) -> ReclaimVerdict:
+        """Mint the MANUAL trigger's operator-override authorisation.
+
+        The Emperor's trigger matrix (disk-cleanup-v2 §0) lets a manual
+        run-now dispatch at ANY level, including below the cap; the
+        fence layer bypasses rule 6 for that mode while the one-lane
+        census still binds. The evaluator stays the SOLE minting
+        authority (K4(a)): this method mints a normal one-shot token
+        bound to ``(KIND_DISK_CLEANUP, population)`` for a request whose
+        live tick produced no sustained/critical breach, and marks the
+        verdict ``authorised_by="operator-override"`` / ``level="below-cap"``.
+
+        The verdict is NOT recorded as ``last_verdict``: an override is
+        a per-request authorisation, not an evaluation outcome.
+        """
+        cfg = self._config
+        return ReclaimVerdict(
+            issued_at_epoch=self._clock(),
+            kind=KIND_DISK_CLEANUP,
+            population=self.population(),
+            sustained=False,
+            ratio_breach=False,
+            avail_breach=False,
+            relay=False,
+            used_ratio=used_ratio,
+            avail_bytes=avail_bytes,
+            cap_ratio=cfg.cap_ratio,
+            relay_ratio=cfg.relay_ratio,
+            caution_bytes=cfg.caution_bytes,
+            sustain_s=cfg.sustain_s,
+            config_valid=True,
+            reason=(
+                "operator override: run-now at a non-breaching level "
+                "(Emperor trigger matrix: the request path bypasses rule 6; "
+                "the one-lane census still binds)"
+            ),
+            token=self._mint(
+                kind=KIND_DISK_CLEANUP,
+                population=self.population(),
+                used_ratio=used_ratio,
+                issued_at=issued_at if issued_at is not None else self._clock(),
+            ),
+            critical=False,
+            level="below-cap",
+            authorised_by="operator-override",
+        )
 
     def _mint(self, *, kind: str, population: str, used_ratio: float,
               issued_at: float) -> str:
@@ -365,15 +471,20 @@ class Evaluator:
         self,
         samples: Sequence[Sample],
         predicate: Callable[[Sample], bool],  # type: ignore[valid-type]
+        *,
+        sustain_s: float | None = None,
     ) -> tuple[bool, float]:
         """The MANDATORY two-sample rule.
 
         Returns ``(breached, span_seconds)``: breached only when >= 2
         samples ALL satisfy the predicate AND the epoch span between
-        the FIRST and LAST breaching sample is >= ``sustain_s``.
+        the FIRST and LAST breaching sample is >= the sustain window
+        (``sustain_s``; None ⇒ ``cfg.sustain_s``, so the cap leg's
+        behaviour is byte-identical to before the two-leg model).
         ONE spike (or two coincident stamps) never fires.
         """
         cfg = self._config
+        window_s = float(cfg.sustain_s if sustain_s is None else sustain_s)
         breaching = [s for s in samples if predicate(s)]
         if len(breaching) < 2:
             return False, 0.0
@@ -397,7 +508,7 @@ class Evaluator:
         if newest_epoch is None or oldest_epoch is None:
             return False, 0.0
         span = newest_epoch - oldest_epoch
-        if span < float(cfg.sustain_s):
+        if span < window_s:
             return False, span
         return True, span
 

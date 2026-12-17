@@ -12,14 +12,26 @@ this process just minted). A second lane on the SAME population
 inside the window is barred outright; a DIFFERENT population is
 admissible.
 
-The 24 h window is KIND-AGNOSTIC (fix-round 1 ruling): rule 6 counts
-ONE lane per population per window regardless of the lane's kind — a
-live ``disk-cleanup`` anchor bars a ``worktree-reclaim`` dispatch on
-the same population, and vice versa. The anchor row still CARRIES its
-``kind`` (the record; the (kind, population, dispatched_at) index
-stays). Only rule 3's census is KIND-FILTERED — by explicit design, a
-live ``worktree-reclaim`` lane does not suppress a ``disk-cleanup``
-CENSUS check.
+TWO SOURCES, ONE EFFECTIVE ANCHOR (disk-cleanup-v2 §6): the rule-6
+read consults the anchor ROW (this service's own lanes) AND the
+dispatch LEDGER (``storage.latest_reclaim_lane_anchor``: the newest
+TERMINAL ``job_queue_items`` row whose commission's final line carries
+``kind=<requested kind>``) so a ``kind=disk-cleanup`` lane dispatched by
+ANY OTHER dispatcher (front door, another instance, a system wake)
+still opens the 24 h window instead of sidestepping it. The effective
+anchor is the NEWEST of the two by dispatch time; the view names its
+source (``anchor_source`` = "anchor-row" | "dispatch-ledger"). A read
+failure of EITHER source is BARRED (fail-closed) — never "no lane".
+
+The 24 h window is KIND-AGNOSTIC for the anchor ROW (fix-round 1
+ruling): rule 6 counts ONE lane per population per window regardless of
+the row's kind. The LEDGER side is KIND-FILTERED to the requested kind
+(deliberate asymmetry, design §6): R3 names ``kind=disk-cleanup`` and
+broadening the ledger rule to every reclaim family would change the
+existing kind-agnostic-window semantics for foreign families. Only
+rule 3's census is KIND-FILTERED by explicit design, a live
+``worktree-reclaim`` lane does not suppress a ``disk-cleanup`` CENSUS
+check.
 
 ``population`` = the lane's TARGET population — the fenced unit. For
 this service the fenced unit is the FILESYSTEM, so the default is
@@ -73,6 +85,24 @@ Rule 5 — exhausted class with a lane running ⇒ REPORT
 When the trigger fires but rule 6 bars a new lane (a lane already
 dispatched for this population inside 24 h), the fence does NOT go
 silent: the caller alerts (rule 5 — report, never silence).
+
+The dispatch MODES (disk-cleanup-v2 §2/§5)
+==========================================
+``pre_dispatch(kind, mode=...)`` is the single switch:
+
+* ``auto``          — the cap-level evaluator tick path: ALL gates
+                      (post-void backoff, spacing, rule 6, rule 3).
+* ``timer``         — the hourly row's request: ALL gates (the 24 h rule
+                      is unchanged for the timer).
+* ``auto-critical`` — the metric event at >= 95%: rule 6 BYPASSED;
+                      backoff + spacing + rule 3 APPLY.
+* ``manual``        — the operator/front-door run-now: rule 6, backoff
+                      and spacing BYPASSED; rule 3 APPLIES (the one-lane
+                      census binds in EVERY mode).
+
+An unknown mode is refused fail-closed. The gate order is
+backoff -> spacing -> rule 6 -> rule 3; every reason is collected so the
+alert says everything at once.
 """
 
 from __future__ import annotations
@@ -152,14 +182,72 @@ FENCE_TEXT = (
 )
 
 
+#: The dispatch MODES (design §2): the single switch for which fences
+#: apply. ``auto`` = the cap-level evaluator tick, ``timer`` = the hourly
+#: row's request, ``auto-critical`` = the metric event at >= 95%,
+#: ``manual`` = the operator/front-door run-now.
+DISPATCH_MODES: tuple[str, ...] = ("auto", "auto-critical", "timer", "manual")
+
+
+def _naive_utc(dt):
+    """Drop a tz to naive UTC (the package's TZ posture) for comparisons.
+
+    A tz-aware stamp is converted to UTC before its tzinfo is dropped;
+    a naive stamp is assumed already UTC.
+    """
+    from datetime import timezone
+
+    if dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+
+def _newest_anchor_view(
+    row_view: dict | None, ledger_view: dict | None
+) -> dict | None:
+    """The NEWER of the two rule-6 anchor views (leader ruling 3).
+
+    ``dispatched_at``/``created_at`` are naive-UTC ISO TEXT, so a parsed
+    datetime comparison decides; an unparseable stamp on one side never
+    silently wins the window (the caller's parse then fails closed).
+    When both are present and equal, the anchor ROW wins (it is the
+    dispatch-moment reservation this service wrote).
+    """
+    from datetime import datetime
+
+    if row_view is None:
+        return ledger_view
+    if ledger_view is None:
+        return row_view
+    try:
+        row_dt = _naive_utc(
+            datetime.fromisoformat(str(row_view.get("dispatched_at", "")))
+        )
+        ledger_dt = _naive_utc(
+            datetime.fromisoformat(str(ledger_view.get("dispatched_at", "")))
+        )
+    except (TypeError, ValueError):
+        # An unparseable stamp cannot be proven older: let the anchor-row
+        # path keep its existing fail-closed parse handling.
+        return row_view
+    return ledger_view if ledger_dt > row_dt else row_view
+
+
 @dataclass(frozen=True)
 class FenceDecision:
-    """The fences' verdict for one dispatch request."""
+    """The fences' verdict for one dispatch request.
+
+    ``mode`` echoes the dispatch mode the decision was made under;
+    ``anchor_source`` names the effective rule-6 anchor source
+    ("anchor-row" | "dispatch-ledger" | "" when no anchor applied).
+    """
 
     admissible: bool
     reasons: tuple[str, ...] = field(default_factory=tuple)
     census: dict = field(default_factory=dict)
     next_allowed_at: str | None = None
+    mode: str = "auto"
+    anchor_source: str = ""
 
     @property
     def reason_text(self) -> str:
@@ -357,25 +445,36 @@ class Fences:
     ) -> tuple[bool, str | None, dict]:
         """Rule 6 read: is a lane for ``population`` admissible now?
 
-        KIND-AGNOSTIC by ruling (fix-round 1): the 24 h window is
-        population-only — a lane of ANY kind dispatched for this
-        population inside the window bars the next lane (rule 6 is
-        "AT MOST ONE reclaim lane per 24 h per population"). ``kind``
-        stays in the signature for the refusal text and the anchor
-        view; the row itself still carries its kind as the record.
-        Rule 3's census remains KIND-FILTERED by explicit design.
+        The anchor ROW is KIND-AGNOSTIC by ruling (fix-round 1): the
+        24 h window is population-only — a lane of ANY kind dispatched
+        for this population inside the window bars the next lane (rule 6
+        is "AT MOST ONE reclaim lane per 24 h per population"). ``kind``
+        stays in the signature for the refusal text and the anchor view;
+        the row itself still carries its kind as the record.
+
+        The dispatch LEDGER source is KIND-FILTERED to ``kind``
+        (deliberate asymmetry, design §6): ``storage.latest_reclaim_lane_anchor``
+        returns the newest TERMINAL job whose commission ends
+        ``kind=<kind>`` inside the window. The EFFECTIVE anchor is the
+        NEWEST of the two by dispatch time (leader ruling 3); the view's
+        ``anchor_source`` names which one won.
 
         Returns ``(admissible, next_allowed_at_iso, anchor_view)``.
         ``admissible=False`` means a lane was dispatched for this
         population inside the 24 h window — barred outright (the
-        caller still ALERTS, rule 5).
+        caller still ALERTS, rule 5). A read failure of EITHER source
+        is BARRED (fail-closed) with the error in the view.
         """
         pop = population or self.population()
         anchor = None
         try:
             anchor = storage.latest_anchor(self._engine, pop)
+            ledger = storage.latest_reclaim_lane_anchor(
+                self._engine, pop, kind=kind, window_s=LANE_WINDOW_S
+            )
         except Exception as exc:  # noqa: BLE001 — an unreadable anchor
-            # table is a FAIL-CLOSED fence error, not an admissibility
+            # table (or ledger) is a FAIL-CLOSED fence error, not an
+            # admissibility signal
             logger.warning(
                 "[disk-watchdog] rule-6 anchor read failed (%s: %s) — "
                 "treating as BARRED (fail-closed)",
@@ -385,27 +484,46 @@ class Fences:
             return False, None, {
                 "error": f"anchor read failed: {type(exc).__name__}: {exc}"
             }
-        if anchor is None:
+
+        row_view: dict | None = None
+        if anchor is not None:
+            row_view = {
+                "kind": anchor.kind,
+                "lane_ref": anchor.lane_ref,
+                "dispatched_at": anchor.dispatched_at,
+                "population": anchor.population,
+                "anchor_source": "anchor-row",
+            }
+        ledger_view: dict | None = None
+        if ledger is not None:
+            ledger_message = getattr(ledger, "message", None) or ""
+            ledger_view = {
+                "kind": (
+                    getattr(ledger, "kind", None)
+                    or extract_kind_token(ledger_message)
+                    or kind
+                ),
+                "lane_ref": getattr(ledger, "job_id", "") or "",
+                "dispatched_at": getattr(ledger, "created_at", "") or "",
+                "population": pop,
+                "anchor_source": "dispatch-ledger",
+            }
+
+        effective = _newest_anchor_view(row_view, ledger_view)
+        if effective is None:
             return True, None, {}
         try:
             from datetime import datetime, timedelta
 
-            dispatched = datetime.fromisoformat(str(anchor.dispatched_at))
+            dispatched = _naive_utc(datetime.fromisoformat(str(effective["dispatched_at"])))
             next_allowed = (dispatched + timedelta(seconds=LANE_WINDOW_S)).isoformat()
             now = datetime.fromisoformat(storage.now_iso())
             if (now - dispatched).total_seconds() < LANE_WINDOW_S:
-                return False, next_allowed, {
-                    "kind": anchor.kind,
-                    "lane_ref": anchor.lane_ref,
-                    "dispatched_at": anchor.dispatched_at,
-                    "population": anchor.population,
-                }
-            return True, None, {
-                "kind": anchor.kind,
-                "lane_ref": anchor.lane_ref,
-                "dispatched_at": anchor.dispatched_at,
-                "expired": True,
-            }
+                return False, next_allowed, effective
+            expired = dict(effective)
+            expired.pop("population", None)
+            expired["expired"] = True
+            return True, None, expired
         except Exception as exc:  # noqa: BLE001 — an unparseable stamp
             # cannot be proven outside the window ⇒ fail-closed
             logger.warning(
@@ -417,6 +535,7 @@ class Fences:
             return False, None, {
                 "error": f"anchor stamp unparseable: {type(exc).__name__}",
                 "lane_ref": getattr(anchor, "lane_ref", ""),
+                "anchor_source": effective.get("anchor_source", ""),
             }
 
     def record_anchor(
@@ -549,26 +668,42 @@ class Fences:
 
     # ── the composite pre-dispatch check ────────────────────────────────
 
-    def _rule6_reason(self, kind: str) -> tuple[bool, tuple[str, ...], dict]:
+    def _rule6_reason(
+        self, kind: str, *, mode: str = "auto"
+    ) -> tuple[bool, tuple[str, ...], dict]:
         """The rule-6 read → (ok, reasons, anchor_view).
 
-        ``kind`` is the REQUESTED kind — the barring anchor may be of a
-        DIFFERENT kind (the 24 h window is population-only, kind-
-        agnostic); the refusal text names the anchor's ACTUAL kind.
+        ``kind`` is the REQUESTED kind — the barring anchor ROW may be of
+        a DIFFERENT kind (the 24 h window is population-only, kind-
+        agnostic); the refusal text names the anchor's ACTUAL kind and
+        its SOURCE (anchor-row vs dispatch-ledger).
+
+        MODE-GATED (design §5): rule 6 is BYPASSED for ``manual`` (the
+        Emperor's trigger matrix: manual always bypasses) and for
+        ``auto-critical`` (the metric event at >= 95% runs right away).
+        The window is still READ so the view (and ``anchor_source``)
+        stays honest; only the refusal is skipped.
+
+        EXCEPTION: an UNREADABLE anchor ledger is a fail-closed posture
+        (design §3: "unreadable anchor … still refuse"), not the
+        positive rule-6 gate — it refuses in EVERY mode.
         """
         window_ok, _next_allowed, anchor_view = self.check_lane_window(kind)
-        if window_ok:
-            return True, (), anchor_view
         if anchor_view.get("error"):
             return False, (
                 "rule 6 (24h/population): anchor ledger unreadable — "
                 "fail-closed refuse",
             ), anchor_view
+        if mode in ("manual", "auto-critical"):
+            return True, (), anchor_view
+        if window_ok:
+            return True, (), anchor_view
         return False, (
             f"rule 6 (ONE lane per 24h per population): a "
             f"{anchor_view.get('kind', 'reclaim')} lane was already "
             f"dispatched for {self.population()} at "
-            f"{anchor_view.get('dispatched_at', 'unknown')} "
+            f"{anchor_view.get('dispatched_at', 'unknown')} via "
+            f"{anchor_view.get('anchor_source', 'anchor-row')} "
             f"(lane_ref={anchor_view.get('lane_ref', 'unknown')}) — "
             "second lane barred outright (ANY kind — the 24h window "
             "is population-only)",
@@ -593,14 +728,20 @@ class Fences:
             "same-kind in-flight suppresses",
         ), census_view
 
-    def _backoff_reason(self) -> str | None:
+    def _backoff_reason(self, *, mode: str = "auto") -> str | None:
         """K2: refuse a retry while the post-void backoff is live.
 
         The row PERSISTS across restart by construction (a table). An
         unreadable backoff NEVER bars forever (fail-open on the read is
         fine here: rule 6 still governs success lanes; a lost backoff
         only re-admits the storm, never a wrong dispatch).
+
+        MODE-GATED (leader ruling 2): the backoff is unchanged for every
+        automatic mode and SKIPPED for ``manual`` (the operator escape
+        hatch). ``disk_watchdog_status`` still SHOWS the backoff state.
         """
+        if mode == "manual":
+            return None
         try:
             until = storage.backoff_until(self._engine, self.population())
         except Exception:  # noqa: BLE001 — a read failure never bars forever
@@ -625,26 +766,69 @@ class Fences:
             )
         return None
 
+    def _spacing_reason(self, mode: str) -> str | None:
+        """R2: the anti-runaway spacing gate (design §4/§5).
+
+        Reads the lane state for this population and returns
+        ``lane_state.gate_reason`` while the next automatic dispatch is
+        still in the future. MODE-GATED: skipped for ``manual``; applied
+        for ``auto``, ``auto-critical`` and ``timer``.
+
+        A read failure NEVER bars (log + None) — the same posture as the
+        backoff read: rule 6 still governs success lanes, and a lost
+        deadline only re-admits a lane, never a wrong dispatch.
+        """
+        if mode == "manual":
+            return None
+        try:
+            from . import lane_state
+
+            state = lane_state.read_state(self._engine, self.population())
+            return lane_state.gate_reason(state)
+        except Exception:  # noqa: BLE001 — a read failure never bars forever
+            logger.warning(
+                "[disk-watchdog] lane-state read failed — proceeding",
+                exc_info=True,
+            )
+            return None
+
     def pre_dispatch(
         self,
         kind: str,
         *,
+        mode: str = "auto",
         live_probe: Callable[[], list[Any]] | None = None,
     ) -> FenceDecision:
-        """The post-void backoff, then both fences (rule 6, rule 3).
+        """The mode-aware composite fence (design §2/§5).
 
-        The FIRST refusal wins and its reason is the one the alert
-        says. All checks are read-only here — the anchor is written
-        by actuation at the dispatch moment only. ``live_probe`` is
-        the census test seam (None = the real in-process ledger read).
+        Gate order (first refusal wins, but ALL reasons are collected so
+        the alert says everything at once):
+
+        1. the post-void backoff (skipped for ``manual``),
+        2. the anti-runaway spacing (skipped for ``manual``),
+        3. rule 6 (skipped for ``manual`` and ``auto-critical``),
+        4. rule 3 (applies in EVERY mode — the one-lane census binds).
+
+        An unknown ``mode`` refuses fail-closed. All checks are read-only
+        here — the anchor is written by actuation at the dispatch moment
+        only. ``live_probe`` is the census test seam (None = the real
+        in-process ledger read).
         """
-        backoff_reason = self._backoff_reason()
-        r6_ok, r6_reasons, _anchor_view = self._rule6_reason(kind)
+        if mode not in DISPATCH_MODES:
+            return FenceDecision(
+                admissible=False,
+                reasons=(f"unknown dispatch mode {mode} (fail-closed refuse)",),
+                mode=str(mode),
+            )
+        backoff_reason = self._backoff_reason(mode=mode)
+        spacing_reason = self._spacing_reason(mode)
+        r6_ok, r6_reasons, anchor_view = self._rule6_reason(kind, mode=mode)
         r3_ok, r3_reasons, census_view = self._rule3_reason(
             kind, live_probe=live_probe
         )
         reasons = (
             ((backoff_reason,) if backoff_reason else ())
+            + ((spacing_reason,) if spacing_reason else ())
             + tuple(r6_reasons)
             + tuple(r3_reasons)
         )
@@ -652,4 +836,6 @@ class Fences:
             admissible=not reasons,
             reasons=reasons,
             census=census_view,
+            mode=mode,
+            anchor_source=str(anchor_view.get("anchor_source", "") or ""),
         )
