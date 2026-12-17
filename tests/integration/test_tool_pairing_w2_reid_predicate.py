@@ -747,10 +747,18 @@ class TestAssemblyArms:
 
     @pytest.mark.asyncio
     async def test_arm_a_tm_list_filtered_by_tool_call_id(self, monkeypatch):
-        """A1 / D46 — the (i)-branch TM predicate. Mutation: filter the TM
-        list by message ``.id`` against the surviving-AIMessage message-id
-        set (the pre-amendment single predicate) ⇒ RED "the (i)-branch TM
-        is dropped whenever arm (a) runs"."""
+        """RED node for BOTH M46 and M49 (distinct RED reasons).
+
+        M46 (A1 / D46): the (i)-branch TM predicate. Mutation: filter the
+        TM list by message ``.id`` against the surviving-AIMessage
+        message-id set (the pre-amendment single predicate) ⇒ RED "the
+        (i)-branch TM is dropped whenever arm (a) runs".
+
+        M49 (D50): the same predicate shape exercised through the REAL
+        reducer. Mutation: drop the re-add predicate
+        (``_kept_reid_tms = []``) ⇒ the surgery-removed (i)-branch TM is
+        never re-added ⇒ 1 declared / 0 answered on the surgery path.
+        """
         import daemon.graph as graph_module
         from daemon.graph import _DurableLoopOutcome
 
