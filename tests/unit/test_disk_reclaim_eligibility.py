@@ -1739,10 +1739,17 @@ class TestOccupancyLeg:
         assert unscoped.held_pids == ()
         assert "42408" not in unscoped.reason
 
-    def test_a_cwd_that_is_the_trees_ancestor_is_a_hold(self, tmp_path):
-        """CASE 6 — the ANCESTOR-CWD clause: a process whose cwd is the
-        tree's PARENT holds the tree (removing the tree removes a directory
-        that process is standing in)."""
+    def test_a_cwd_that_is_the_trees_ancestor_is_NOT_a_hold(self, tmp_path):
+        """THE M9 ROOT-PREDICATE RULING (2026-12-17) — the ANCESTOR-CWD
+        CLAUSE IS DELETED.
+
+        A process whose cwd is the tree's PARENT does NOT hold the tree: a
+        cwd STRICTLY ABOVE the tree's real root never holds it (the direct
+        component-wise test IS the whole predicate — AT holds, BELOW holds,
+        ABOVE never holds).  The former clause made a cwd of ``/`` an
+        ancestor of every tree, which was degenerate; the front door ruled
+        it out ENTIRELY, with no special case for ``/``.
+        """
         parent = tmp_path / "parent"
         parent.mkdir()
         tree = parent / "tree"
@@ -1751,14 +1758,21 @@ class TestOccupancyLeg:
         proc.mkdir()
         _fake_proc_pid(proc, 42409, cwd=str(parent))
         decision = self._decide(proc, tree)
-        assert decision.verdict == core.OCCUPANCY_HELD
-        assert decision.held_pids == (42409,)
-        assert decision.reason == "pids:42409:ancestor-cwd"
+        assert decision.verdict == core.OCCUPANCY_NOT_HELD
+        assert decision.held_pids == ()
+        assert decision.reason == "no-in-scope-holder"
 
-    def test_the_ancestor_cwd_clause_is_a_named_constant(self):
-        """The clause is ON, and it is a NAMED CONSTANT — so a future ruling
-        is a one-line change here, not a hunt through the executor."""
-        assert core.OCCUPANCY_ANCESTOR_CWD_HOLDS is True
+    def test_the_ancestor_cwd_clause_is_gone(self):
+        """THE CLAUSE IS DELETED — no constant, no clause, no dead code
+        that reads as coverage.  The direct test carries the semantics."""
+        assert not hasattr(core, "OCCUPANCY_ANCESTOR_CWD_HOLDS")
+        # ABOVE never holds — the direct component-wise test.
+        assert core.path_is_within_process("/home/nea", "/home/nea/tree") is False
+        assert core.path_is_within_process("/", "/home/nea/tree") is False
+        # AT holds, BELOW holds.
+        assert core.path_is_within_process("/home/nea/tree", "/home/nea/tree") is True
+        assert core.path_is_within_process("/home/nea/tree/sub",
+                                           "/home/nea/tree") is True
 
     def test_a_vanished_leg_is_telemetry_never_a_refusal(self, tmp_path):
         """ENOENT is a RACE (the process died mid-scan), not a blind spot:
@@ -1788,6 +1802,259 @@ class TestOccupancyLeg:
         assert decision.verdict == core.OCCUPANCY_NOT_HELD
         assert decision.held_pids == ()
         assert 42411 not in decision.in_scope_pids
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# THE M9 ROOT-PREDICATE RULING (2026-12-17) — THE SEVEN RULE TESTS
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# THE RULING (component-wise, REALPATH BOTH SIDES, symlink-resolved): a tree
+# is HELD iff (a) some process's cwd is AT or BELOW the tree's real root, OR
+# (b) some open fd / exe / mapped file resolves AT or BELOW the tree's real
+# root.  A cwd STRICTLY ABOVE the tree root NEVER holds it — the former
+# ancestor-cwd clause is DELETED (no special case for ``/``).  A cwd or fd
+# LINK whose target ends in ``" (deleted)"`` is a CLEAR: not a hold, not an
+# UNKNOWN.
+#
+# THE SEVEN CASES live in ONE class so the mutation check can target them
+# exactly (``-k M9RootPredicate``): restoring the pre-M9 core must turn
+# these RED.
+
+class TestM9RootPredicateRuling:
+    """THE M9 ROOT-PREDICATE RULING — the seven rule cases."""
+
+    @staticmethod
+    def _fixture(tmp_path):
+        """A tree, a directory OUTSIDE it, and a fake /proc root."""
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        proc = tmp_path / "proc"
+        proc.mkdir()
+        return tree, outside, proc
+
+    @staticmethod
+    def _decide(proc, tree, *, uids=None):
+        scan = core.collect_occupancy_scan(str(proc), uids=uids)
+        owner_uid, owner_error = core.tree_owner_uid(str(tree))
+        return core.evaluate_occupancy(scan, str(tree), owner_uid=owner_uid,
+                                       owner_uid_error=owner_error)
+
+    def test_rule_1_a_cwd_at_the_filesystem_root_holds_nothing(self, tmp_path):
+        """RULE 1 — a cwd of ``/`` holds NOTHING.
+
+        ``/`` is an ancestor of every tree, so the DELETED ancestor-cwd
+        clause would have made it hold every candidate on the host.  Under
+        the ruled semantics a cwd STRICTLY ABOVE the tree root never holds
+        it, and there is no special case for ``/``.
+        """
+        tree, _outside, proc = self._fixture(tmp_path)
+        _fake_proc_pid(proc, 43001, cwd="/")
+        decision = self._decide(proc, tree)
+        assert decision.verdict == core.OCCUPANCY_NOT_HELD
+        assert decision.held_pids == ()
+        assert decision.unknown_reasons == ()
+
+    def test_rule_2_a_cwd_above_the_tree_holds_nothing(self, tmp_path):
+        """RULE 2 — a cwd ABOVE the tree (``/home/nea``, and the fixture's
+        own parent) holds NOTHING."""
+        tree, _outside, proc = self._fixture(tmp_path)
+        _fake_proc_pid(proc, 43002, cwd="/home/nea")
+        decision = self._decide(proc, tree)
+        assert decision.verdict == core.OCCUPANCY_NOT_HELD
+        assert decision.held_pids == ()
+        # the fixture's parent directory — the same shape, one level up
+        proc2 = tmp_path / "proc2"
+        proc2.mkdir()
+        _fake_proc_pid(proc2, 43003, cwd=str(tmp_path))
+        decision2 = self._decide(proc2, tree)
+        assert decision2.verdict == core.OCCUPANCY_NOT_HELD
+        assert decision2.held_pids == ()
+
+    def test_rule_3_a_cwd_at_the_tree_root_holds(self, tmp_path):
+        """RULE 3 — a cwd AT the tree's real root HOLDS it."""
+        tree, _outside, proc = self._fixture(tmp_path)
+        _fake_proc_pid(proc, 43004, cwd=str(tree))
+        decision = self._decide(proc, tree)
+        assert decision.verdict == core.OCCUPANCY_HELD
+        assert decision.held_pids == (43004,)
+        assert decision.reason == "pids:43004:cwd"
+
+    def test_rule_4_a_cwd_in_a_subdirectory_holds(self, tmp_path):
+        """RULE 4 — a cwd BELOW the tree's real root (a subdirectory) HOLDS
+        it."""
+        tree, _outside, proc = self._fixture(tmp_path)
+        sub = tree / "sub" / "deeper"
+        sub.mkdir(parents=True)
+        _fake_proc_pid(proc, 43005, cwd=str(sub))
+        decision = self._decide(proc, tree)
+        assert decision.verdict == core.OCCUPANCY_HELD
+        assert decision.held_pids == (43005,)
+        assert decision.reason == "pids:43005:cwd"
+
+    def test_rule_5_an_open_fd_under_the_tree_holds_with_the_cwd_elsewhere(
+            self, tmp_path):
+        """RULE 5 — an open fd UNDER the tree holds it, even when the
+        process's cwd is somewhere else entirely."""
+        tree, outside, proc = self._fixture(tmp_path)
+        handle = tree / "data.bin"
+        handle.write_bytes(b"x")
+        _fake_proc_pid(proc, 43006, cwd=str(outside),
+                       fds={"3": str(handle)})
+        decision = self._decide(proc, tree)
+        assert decision.verdict == core.OCCUPANCY_HELD
+        assert decision.held_pids == (43006,)
+        assert decision.reason == "pids:43006:fd"
+
+    def test_rule_6_a_deleted_cwd_is_a_clear_not_an_unknown(self, tmp_path):
+        """RULE 6 — a cwd LINK whose target ends in ``" (deleted)"`` is a
+        CLEAR: the directory is already gone, so it neither holds the tree
+        nor is a blind spot.  NOT a hold, NOT an UNKNOWN.
+
+        THE TARGET IS INSIDE THE TREE ON PURPOSE: the pre-M9 code stripped
+        ``" (deleted)"`` and compared the STRIPPED path, so it HELD this
+        tree.  The ruling says a deleted link is a CLEAR — the directory is
+        already gone — so the verdict is not-held.
+        """
+        tree, _outside, proc = self._fixture(tmp_path)
+        _fake_proc_pid(proc, 43007, cwd=str(tree / "gone (deleted)"))
+        decision = self._decide(proc, tree)
+        assert decision.verdict == core.OCCUPANCY_NOT_HELD
+        assert decision.held_pids == ()
+        assert decision.unknown_reasons == ()
+        assert decision.deleted_clears == 1
+
+    def test_rule_7_a_symlinked_path_into_the_tree_holds(self, tmp_path):
+        """RULE 7 — a SYMLINK into the tree holds it (REALPATH BOTH SIDES).
+
+        The source is named through a symlink; the comparison runs against
+        the RESOLVED path on both sides, so the holder is seen.
+        """
+        tree, _outside, proc = self._fixture(tmp_path)
+        link = tmp_path / "link-into-tree"
+        os.symlink(str(tree), str(link))
+        _fake_proc_pid(proc, 43008, cwd=str(link))
+        decision = self._decide(proc, tree)
+        assert decision.verdict == core.OCCUPANCY_HELD
+        assert decision.held_pids == (43008,)
+        assert decision.reason == "pids:43008:cwd"
+
+    # ── the companions the ruling names alongside the seven ────────────────
+
+    def test_a_deleted_fd_link_is_a_clear_not_an_unknown(self, tmp_path):
+        """THE SAME CLEAR ON THE fd LINK LEG — a deleted fd is a CLEAR (the
+        stripped path would lie INSIDE the tree, so the pre-M9 code held
+        it)."""
+        tree, outside, proc = self._fixture(tmp_path)
+        _fake_proc_pid(proc, 43009, cwd=str(outside),
+                       fds={"3": str(tree / "gone (deleted)")})
+        decision = self._decide(proc, tree)
+        assert decision.verdict == core.OCCUPANCY_NOT_HELD
+        assert decision.held_pids == ()
+        assert decision.unknown_reasons == ()
+        assert decision.deleted_clears == 1
+
+    def test_a_deleted_exe_keeps_the_strip_and_compare_behaviour(self, tmp_path):
+        """THE (deleted) ASYMMETRY, PINNED: only the cwd/fd LINK legs are
+        clears.  ``exe`` KEEPS strip-and-compare — a deleted exe whose
+        stripped path lies in the tree still HOLDS (the fail-closed side)."""
+        tree, _outside, proc = self._fixture(tmp_path)
+        _fake_proc_pid(proc, 43010, cwd=str(tmp_path / "outside-cwd"),
+                       exe=str(tree / "runner (deleted)"))
+        (tmp_path / "outside-cwd").mkdir(exist_ok=True)
+        decision = self._decide(proc, tree)
+        assert decision.verdict == core.OCCUPANCY_HELD
+        assert decision.held_pids == (43010,)
+        assert decision.reason == "pids:43010:exe"
+
+    def test_the_lsof_leg_never_holds_on_a_cwd_above_the_tree(self, tmp_path):
+        """THE LSOF LEG'S ANCESTOR CLAUSE IS DELETED TOO — a captured cwd
+        ABOVE the tree holds nothing."""
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        scan = core.LsofScan(
+            state=core.LSOF_COMPLETE,
+            cwd_paths={77: "/home/nea"},
+            open_paths={},
+            pids_seen=1,
+        )
+        decision = core.evaluate_lsof_occupancy(scan, str(tree))
+        assert decision.verdict == core.OCCUPANCY_NOT_HELD
+        assert decision.held_pids == ()
+
+    def test_the_lsof_leg_holds_a_symlinked_path_into_the_tree(self, tmp_path):
+        """THE LSOF LEG REALPATHS BOTH SIDES TOO — a symlink into the tree
+        holds."""
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        link = tmp_path / "link-into-tree"
+        os.symlink(str(tree), str(link))
+        scan = core.LsofScan(
+            state=core.LSOF_COMPLETE,
+            cwd_paths={},
+            open_paths={88: (str(link),)},
+            pids_seen=1,
+        )
+        decision = core.evaluate_lsof_occupancy(scan, str(tree))
+        assert decision.verdict == core.OCCUPANCY_HELD
+        assert decision.held_pids == (88,)
+
+    def test_a_realpath_failure_on_a_source_is_a_named_unknown_leg(
+            self, tmp_path, monkeypatch):
+        """M9 §5 — a REALPATH FAILURE on a NON-deleted source is a LEG
+        FAILURE => UNKNOWN => REFUSE.  It is caught and NAMED, never raised
+        out of the scan."""
+        tree, outside, proc = self._fixture(tmp_path)
+        handle = tree / "data.bin"
+        handle.write_bytes(b"x")
+        _fake_proc_pid(proc, 43011, cwd=str(outside),
+                       fds={"3": str(handle)})
+        real_realpath = os.path.realpath
+
+        def exploding_realpath(path, *args, **kwargs):
+            if str(path) == str(handle):
+                raise OSError(40, "Too many levels of symbolic links")
+            return real_realpath(path, *args, **kwargs)
+
+        monkeypatch.setattr(core.os.path, "realpath", exploding_realpath)
+        decision = self._decide(proc, tree)
+        assert decision.verdict == core.OCCUPANCY_UNKNOWN
+        assert decision.held_pids == ()
+        assert any("realpath-failed" in reason
+                   for reason in decision.unknown_reasons), decision.reason
+
+    def test_the_maps_leg_names_a_nul_pathname_instead_of_crashing(self,
+                                                                   tmp_path):
+        """THE MAPS-GUARD FIX — the pre-M9 guard was UNREACHABLE (a NUL
+        raised ValueError inside realpath before it could fire).  The raw
+        pathname is now checked FIRST: the leg is NAMED
+        (``pid=<pid>;leg=maps:unparseable-path`` => UNKNOWN), and the scan
+        does not crash."""
+        pid_dir = tmp_path / "pid"
+        pid_dir.mkdir()
+        (pid_dir / "maps").write_text(
+            "7f1c00000000-7f1c00002000 r-xp 00000000 08:01 4242 "
+            "/tmp/tree/li\x00b.so\n", encoding="utf-8")
+        paths, errors, vanished = core._read_maps_paths(str(pid_dir), 43012)
+        assert paths == ()
+        assert vanished == 0
+        assert errors, "the leg must NAME the failure"
+        assert any("leg=maps:unparseable-path" in err for err in errors), errors
+
+    def test_a_maps_leg_unparseable_path_is_unknown_never_a_clear(self,
+                                                                   tmp_path):
+        """THE SAME, END TO END — the maps leg's named error reaches the
+        verdict as UNKNOWN, never as a clearance."""
+        tree, outside, proc = self._fixture(tmp_path)
+        entry = _fake_proc_pid(proc, 43013, cwd=str(outside))
+        (entry / "maps").write_text(
+            "7f1c00000000-7f1c00002000 r-xp 00000000 08:01 4242 "
+            "/tmp/tree/li\x00b.so\n", encoding="utf-8")
+        decision = self._decide(proc, tree)
+        assert decision.verdict == core.OCCUPANCY_UNKNOWN
+        assert any("leg=maps:unparseable-path" in reason
+                   for reason in decision.unknown_reasons), decision.reason
 
 
 # ─────────────────────────────────────────────────────────────────────────────

@@ -29,8 +29,9 @@ the census is now OWNER-UID-SCOPED (the scope is the tree OWNER's uid, so a
 process running as another uid is out of scope BY CONSTRUCTION), its legs are
 cwd + exe + every fd/* link + maps + cmdline, and an UNREADABLE leg, an
 undeterminable uid or a failed scan is UNKNOWN — and UNKNOWN REFUSES.  The
-six cases (held by cwd / held by an open fd / not-held / unknown => refuse /
-other-uid ignored / ancestor-cwd) are pinned against a FAKE /proc tree, and
+cases (held by cwd / held by an open fd / not-held / unknown => refuse /
+other-uid ignored / a cwd ABOVE the tree holds NOTHING — the M9
+root-predicate ruling) are pinned against a FAKE /proc tree, and
 EVERY one of them pins the OCCUPANCY VERDICT BY NAME, not only the final
 verdict: the verdict must be pinned where it is decided.
 
@@ -1159,17 +1160,18 @@ def test_occupancy_not_held_and_the_tree_retires_when_no_holder_exists(fixture_r
     assert "RETIRE" in line, line
 
 
-def test_occupancy_held_when_a_holder_sits_in_the_trees_parent(fixture_repo, tmp_path):
-    """CASE 6 — the ANCESTOR-CWD clause.
+def test_occupancy_not_held_when_a_holder_sits_in_the_trees_parent(fixture_repo, tmp_path):
+    """THE M9 ROOT-PREDICATE RULING (2026-12-17) — the ANCESTOR-CWD CLAUSE
+    IS DELETED.
 
-    A process whose cwd is the tree's PARENT directory holds the tree:
-    removing the tree removes a directory that process is standing in.  The
-    leg is NAMED, so the receipt says which clause fired.
+    A process whose cwd is the tree's PARENT directory does NOT hold the
+    tree: a cwd STRICTLY ABOVE the tree's real root never holds it (no
+    special case for ``/``).  The clause was DELETED at BOTH legs — the
+    uid-scoped ``/proc`` leg and the privileged ``lsof`` leg — and the
+    constant itself is gone: no dead clause that reads as coverage.
 
-    THE CLAUSE IS THE /proc LEG'S (uid-scoped) one — under a ``--proc-root``
-    seam the privileged lsof leg ABSTAINS, so this clause decides alone and
-    the ALL-UID behaviour of the lsof leg's own ancestor-cwd clause is NOT
-    pinned here (the leader rules on that one).
+    Under the ``--proc-root`` seam the privileged lsof leg ABSTAINS, so the
+    uid-scoped leg decides alone here.
 
     FACT 2: the verdict is CLASSIFIED, not refused, in the dry run.
     """
@@ -1180,8 +1182,8 @@ def test_occupancy_held_when_a_holder_sits_in_the_trees_parent(fixture_repo, tmp
     assert r.returncode == 0, r.stderr
     line = verdicts(r.stdout)[fr["wts"]["retire"]]
     f = fields(line)
-    assert f["occupancy"] == "held", line
-    assert occupancy_detail(r.stderr, fr["wts"]["retire"])["reason"] == "pids:42408:ancestor-cwd", r.stderr
+    assert f["occupancy"] == "not-held", line
+    assert "ancestor-cwd" not in line, line
     assert "occupancy-held(" not in line, line
     assert "occupancy-unknown(" not in line, line
     assert "REFUSE" not in line, line
@@ -1358,9 +1360,10 @@ def test_a_whitespace_bearing_hold_source_is_an_ordinary_source_not_unknown(
 # executor through a SEAM — ``--proc-root`` (the privileged lsof leg ABSTAINS
 # under it, by design) or ``--lsof-fixture`` (a synthetic capture).  On the
 # REAL host the ALL-UID lsof leg sees ~249 pids whose cwd is ``/`` (init +
-# kernel threads) and the ancestor-cwd clause would make every candidate
-# HELD; a test that ran the executor against the real host would therefore be
-# host-dependent, and no such test exists in this file.
+# kernel threads); under the M9 ROOT-PREDICATE RULING (2026-12-17) a cwd
+# ABOVE the tree holds NOTHING (the ancestor-cwd clause is DELETED), but the
+# real host is still host-dependent for other reasons, so no executor test
+# runs against the real host in this file.
 
 
 def lsof_fixture(tmp_path, name, payload):
@@ -1631,6 +1634,56 @@ def test_occupancy_import_failure_token_is_space_free(fixture_repo, tmp_path):
     assert detail["occupancy"] == "unknown"
     assert not any(ch.isspace() for ch in detail["reason"]), detail
     assert "vocab_off_line" in detail["reason"], detail
+
+
+def test_the_ownership_unavailable_token_is_space_free(fixture_repo, tmp_path):
+    """M9 — the OWNERSHIP site's ``ownership=unavailable(...)`` token must be
+    SPACE-FREE too.
+
+    The token travels inside the whitespace-DELIMITED ``reasons=`` field of
+    the candidate line, so an interpolated exception message with SPACES
+    used to split the token on the parser (the occupancy site was already
+    sanitised — this site was not).  ``VOCAB_ERR`` itself keeps its
+    human-readable shape (``"ExcType: message"`` — the ``--json``
+    ``ownership_vocabulary.error`` field reads it verbatim); only the
+    TOKEN is sanitised.
+    """
+    fr = fixture_repo
+    lane = os.path.join(str(tmp_path), "import-lane-ownership-spaced")
+    os.makedirs(lane)
+    script_copy = os.path.join(lane, "retire_stage_trees.sh")
+    with open(SCRIPT, "r", encoding="utf-8") as fh:
+        body = fh.read()
+    with open(script_copy, "w", encoding="utf-8") as fh:
+        fh.write(body)
+    with open(os.path.join(lane, "disk_reclaim_eligibility.py"), "w",
+              encoding="utf-8") as fh:
+        # a SPACE-BEARING message — the shape that used to split the token
+        fh.write('raise RuntimeError("vocab off line")\n')
+    args = permissive_args(fr, tmp_path)
+    _assert_not_live_shaped(args)
+    r = subprocess.run(["bash", script_copy, *args],
+                       capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, r.stderr
+    assert "Traceback" not in r.stderr, r.stderr
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    assert "REFUSE" in line, line
+    m = re.search(r"ownership=unavailable\(([^)]*)\)", line)
+    assert m, line
+    token = m.group(1)
+    assert not any(ch.isspace() for ch in token), line
+    assert token.startswith("vocabulary-import-failed:"), line
+    assert "vocab_off_line" in token, line
+    assert "vocab off line" not in token, line
+    # the --json field keeps the human-readable shape (the VALUE is
+    # unchanged — only the receipt token is sanitised)
+    args_json = list(args) + ["--json"]
+    r_json = subprocess.run(["bash", script_copy, *args_json],
+                            capture_output=True, text=True, timeout=300)
+    assert r_json.returncode == 0, r_json.stderr
+    doc = json.loads(r_json.stdout)
+    assert doc["ownership_vocabulary"]["imported"] is False
+    assert doc["ownership_vocabulary"]["error"] == "RuntimeError: vocab off line"
 
 
 # --------------------------------------------------------------------------

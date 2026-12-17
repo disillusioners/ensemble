@@ -291,7 +291,6 @@ __all__ = [
     "OCCUPANCY_HELD",
     "OCCUPANCY_NOT_HELD",
     "OCCUPANCY_UNKNOWN",
-    "OCCUPANCY_ANCESTOR_CWD_HOLDS",
     "LSOF_COMPLETE",
     "LSOF_ERROR",
     "RECLAIMABLE",
@@ -517,18 +516,6 @@ OCCUPANCY_NOT_HELD = "not-held"
 #: uid, or one of the legs could not be read.  A REFUSAL (fail closed):
 #: "we could not tell" must never read as "it is free".
 OCCUPANCY_UNKNOWN = "unknown"
-
-#: THE ANCESTOR-CWD CLAUSE — a process whose cwd is an ANCESTOR of the tree
-#: HOLDS it (removing the tree removes a directory that process is sitting
-#: in).  It is a NAMED CONSTANT so that a future ruling is a ONE-LINE change
-#: here, and not a hunt through the executor.
-#:
-#: THE RULING IS LITERAL: the clause is ON.  It is also the clause with the
-#: widest reach — a process whose cwd is "/" is an ancestor of every tree —
-#: which is why the scanner's OWN process tree is excluded from the scan
-#: (self, direct children, ancestors) and why the clause lives here, visible,
-#: instead of inside a comprehension nobody can find.
-OCCUPANCY_ANCESTOR_CWD_HOLDS = True
 
 # ── THE LSOF LEG'S CAPTURE STATE (the privileged completeness lever) ────────
 #: The privileged ``sudo -n lsof`` capture is TRUSTWORTHY: rc 0 with empty
@@ -869,6 +856,11 @@ class OccupancyPidRow:
     ``vanished`` counts the legs that were GONE mid-scan — a race, not a blind
     spot, and a counter (telemetry), never a refusal on its own.
 
+    ``deleted_clears`` counts the cwd/fd LINK legs whose target ended in
+    ``" (deleted)"`` — per the M9 ROOT-PREDICATE RULING (2026-12-17) that
+    link is a CLEAR: the directory is already gone, so it neither holds the
+    tree nor is a blind spot (not a hold, not an UNKNOWN — telemetry only).
+
     ``comm`` / ``comm_error`` and ``cgroup`` / ``cgroup_error`` are THE
     FRONT-DOOR RULING's EVIDENCE (2026-12-16), read ONLY for the pids that
     would otherwise be UNKNOWN (an undeterminable uid, or leg read errors):
@@ -894,6 +886,7 @@ class OccupancyPidRow:
     cmdline_paths: tuple[str, ...] = ()
     leg_errors: tuple[str, ...] = ()
     vanished: int = 0
+    deleted_clears: int = 0
     comm: str | None = None
     comm_error: str | None = None
     cgroup: tuple[str, ...] = ()
@@ -972,10 +965,15 @@ class OccupancyDecision:
 
     ``reason`` is the named detail: the holder pids AND the leg that saw the
     hold for a HOLD (``pids:<pid>:<leg>`` — the leg is one of ``cwd``,
-    ``exe``, ``fd``, ``maps``, ``cmdline``, ``ancestor-cwd``), the
-    pid-and-leg names for an UNKNOWN, and a stable marker for a clear.
+    ``exe``, ``fd``, ``maps``, ``cmdline``), the pid-and-leg names for an
+    UNKNOWN, and a stable marker for a clear.
     ``held_pids`` names the HOLDERS (empty when the verdict is not a hold).
     ``unknown_reasons`` names every leg that could not be evaluated.
+    ``deleted_clears`` counts the cwd/fd LINK legs whose target ended in
+    ``" (deleted)"`` — a CLEAR under the M9 ROOT-PREDICATE RULING (2026-12-17):
+    the directory is already gone, so the link neither holds the tree nor is
+    a blind spot (telemetry only, never a refusal and never a clearance
+    input).
 
     NOTE ON OTHER-UID PROCESSES (QUALIFIED — M6 addendum, 2026-12-17): they
     are OUT OF SCOPE BY CONSTRUCTION OF THIS /PROC LEG — a process running
@@ -992,6 +990,7 @@ class OccupancyDecision:
     unknown_reasons: tuple[str, ...] = ()
     in_scope_pids: tuple[int, ...] = ()
     vanished: int = 0
+    deleted_clears: int = 0
 
     @property
     def held(self) -> bool:
@@ -2036,10 +2035,15 @@ def evaluate_occupancy(
     The exe/fd/maps/cmdline legs exist because a cwd-only scan misses a
     tree-local interpreter, an open handle and a mapped file (ENSEMBLE-49).
 
-    HELD iff a resolved hold source lies WITHIN the tree, or (with
-    :data:`OCCUPANCY_ANCESTOR_CWD_HOLDS`) the tree lies WITHIN the
-    process's resolved cwd — a process whose cwd is an ancestor of the tree
-    holds it.
+    HELD iff a resolved hold source lies AT or BELOW the tree's REAL root —
+    component-wise, REALPATH ON BOTH SIDES (the M9 ROOT-PREDICATE RULING,
+    2026-12-17): the tree's real root is resolved ONCE per decision here, and
+    every source is realpath'd before comparison, so a SYMLINK into the tree
+    holds.  A cwd STRICTLY ABOVE the tree root NEVER holds it — the former
+    ancestor-cwd clause is DELETED (a cwd of ``/`` or any other ancestor is
+    not a hold, no special case anywhere).  A cwd or fd LINK whose target
+    ends in ``" (deleted)"`` is a CLEAR — the directory is already gone: not
+    a hold, not an UNKNOWN, counted as ``deleted_clears`` (telemetry).
 
     UNKNOWN iff a leg could not be read for a reason OTHER than "the entry is
     gone": a PermissionError, any other OSError, an undeterminable uid, or a
@@ -2084,6 +2088,25 @@ def evaluate_occupancy(
             verdict=OCCUPANCY_UNKNOWN,
             reason="tree-path-unparseable",
         )
+    # THE M9 RULING: REALPATH THE TREE ONCE PER DECISION — the comparisons
+    # below run against the tree's REAL root, so a candidate named THROUGH a
+    # symlink compares against what the holder actually stands in.
+    try:
+        tree_real = os.path.realpath(tree)
+    except (OSError, ValueError) as exc:
+        # A tree whose real root cannot be resolved is a leg failure (the
+        # same fail-closed class as a source realpath failure): UNKNOWN,
+        # never a clearance.
+        return OccupancyDecision(
+            verdict=OCCUPANCY_UNKNOWN,
+            reason=f"tree-realpath-failed:{type(exc).__name__}",
+        )
+    tree = normalise_process_path(tree_real) or ""
+    if not tree:
+        return OccupancyDecision(
+            verdict=OCCUPANCY_UNKNOWN,
+            reason="tree-path-unparseable",
+        )
     if scan.scan_error:
         return OccupancyDecision(
             verdict=OCCUPANCY_UNKNOWN,
@@ -2100,6 +2123,7 @@ def evaluate_occupancy(
     held_pids: list[int] = []
     hold_legs: list[tuple[int, str]] = []
     vanished = 0
+    deleted_clears = 0
 
     for row in scan.rows:
         if row.uid is None:
@@ -2112,11 +2136,13 @@ def evaluate_occupancy(
             # stays UNKNOWN => REFUSE, named with pid + comm + cgroup.
             if _pid_is_out_of_scope_by_cgroup(row.cgroup, owner_uid):
                 vanished += row.vanished
+                deleted_clears += row.deleted_clears
                 continue
             unknown_reasons.append(
                 _ruling_unknown_reason(row, uid_error=row.uid_error or "uid-unknown")
             )
             vanished += row.vanished
+            deleted_clears += row.deleted_clears
             continue
         if row.uid != owner_uid:
             # OTHER-UID PROCESSES ARE OUT OF SCOPE BY CONSTRUCTION.
@@ -2128,9 +2154,11 @@ def evaluate_occupancy(
             # OUT OF SCOPE entirely: neither the named legs nor any readable
             # source on it can hold a checkout.
             vanished += row.vanished
+            deleted_clears += row.deleted_clears
             continue
         in_scope.append(row.pid)
         vanished += row.vanished
+        deleted_clears += row.deleted_clears
         if row.leg_errors:
             unknown_reasons.extend(row.leg_errors)
             # The ruling's refusal names WHERE the unclassifiable process
@@ -2163,16 +2191,40 @@ def evaluate_occupancy(
                     unknown_reasons.append(
                         f"pid={row.pid};leg={leg}:unparseable-path")
                     continue
-                if path_is_within_process(source, tree):
+                if leg in ("cwd", "fd") and _deleted_link_clear(source):
+                    # THE M9 CLEAR AT THE DECISION BOUNDARY: a cwd/fd LINK
+                    # whose target ends in ``" (deleted)"`` is a CLEAR — the
+                    # directory is already gone (not a hold, not an
+                    # UNKNOWN).  The leg readers already drop these (and
+                    # count them as ``deleted_clears``); the check here
+                    # keeps the ruling true for a hand-built row too.  The
+                    # ``exe``/``maps``/``cmdline``/lsof legs are NOT in this
+                    # set — they keep the strip-and-compare behaviour.
+                    deleted_clears += 1
+                    continue
+                # THE M9 RULING: REALPATH EVERY SOURCE BEFORE COMPARISON,
+                # symlink-resolved — a SYMLINK into the tree holds.  (The leg
+                # readers resolve at collection time too; this is the
+                # decision-time guarantee for hand-built rows and for a
+                # source that changed between the two moments.)  A realpath
+                # FAILURE on a NON-deleted source is a leg failure => UNKNOWN
+                # (fail closed) — it is caught and NAMED, never raised out of
+                # the scan.
+                resolved, realpath_error = _realpath_hold_source(source)
+                if realpath_error:
+                    unknown_reasons.append(
+                        f"pid={row.pid};leg={leg}:realpath-failed:{realpath_error}")
+                    continue
+                if path_is_within_process(resolved, tree):
                     trigger = leg
                     break
             if trigger is not None:
                 break
-        if trigger is None and OCCUPANCY_ANCESTOR_CWD_HOLDS and row.cwd:
-            # THE ANCESTOR-CWD CLAUSE — the tree lies inside this process's
-            # cwd, so the process is standing in the tree's parent.
-            if path_is_within_process(tree, row.cwd):
-                trigger = "ancestor-cwd"
+        # THE ANCESTOR-CWD CLAUSE IS DELETED (M9 ROOT-PREDICATE RULING,
+        # 2026-12-17): a cwd STRICTLY ABOVE the tree root NEVER holds it —
+        # no special case for ``/`` or any other ancestor.  The direct
+        # component-wise test above IS the whole predicate: AT the tree root
+        # holds, BELOW holds, ABOVE never holds.
         if trigger is not None:
             held_pids.append(row.pid)
             hold_legs.append((row.pid, trigger))
@@ -2188,6 +2240,7 @@ def evaluate_occupancy(
             unknown_reasons=named,
             in_scope_pids=tuple(sorted(in_scope)),
             vanished=vanished,
+            deleted_clears=deleted_clears,
         )
     if held_pids:
         pids = tuple(sorted(set(held_pids)))
@@ -2198,12 +2251,14 @@ def evaluate_occupancy(
             held_pids=pids,
             in_scope_pids=tuple(sorted(in_scope)),
             vanished=vanished,
+            deleted_clears=deleted_clears,
         )
     return OccupancyDecision(
         verdict=OCCUPANCY_NOT_HELD,
         reason="no-in-scope-holder",
         in_scope_pids=tuple(sorted(in_scope)),
         vanished=vanished,
+        deleted_clears=deleted_clears,
     )
 
 
@@ -2333,7 +2388,10 @@ def parse_lsof_fpn(
                 continue  # a pseudo-name is not a filesystem hold source
             try:
                 resolved = os.path.realpath(raw)
-            except OSError:
+            except (OSError, ValueError):
+                # An unresolvable name keeps its RAW text (an unresolvable
+                # name is never silently cleared) — and a ValueError (an
+                # embedded NUL) can never escape the parse.
                 resolved = raw
             names_by_pid[current].append(resolved)
     return LSOF_COMPLETE, None, names_by_pid
@@ -2347,23 +2405,46 @@ def evaluate_lsof_occupancy(
 ) -> OccupancyDecision:
     """The LSOF leg's verdict for ONE candidate tree (ALL uids).
 
-    HELD iff a captured cwd of ANY pid lies within the tree (or — the
-    ANCESTOR-CWD clause, the same named constant the /proc leg uses — the
-    tree lies within a pid's captured cwd), or an open-file path of ANY pid
-    lies within the tree.  The pid set is ALL-UID: this leg is what sees the
-    root-owned or foreign-uid holder the uid-scoped /proc leg excludes by
-    construction.
+    HELD iff a captured cwd of ANY pid resolves AT or BELOW the tree's REAL
+    root, or an open-file path of ANY pid does — component-wise, REALPATH ON
+    BOTH SIDES (the M9 ROOT-PREDICATE RULING, 2026-12-17): the tree's real
+    root is resolved ONCE per decision here and every captured source is
+    realpath'd before comparison.  A cwd STRICTLY ABOVE the tree root NEVER
+    holds it — the former ancestor-cwd clause is DELETED, no special case
+    for ``/``.  The pid set is ALL-UID: this leg is what sees the root-owned
+    or foreign-uid holder the uid-scoped /proc leg excludes by construction.
 
     UNKNOWN iff the capture is not :data:`LSOF_COMPLETE` (an untrustworthy
-    capture is never a clearance), the tree path is unparseable (the same
-    both-sides guard as the /proc leg), or an open-file source cannot be
-    normalised (F1: an unparseable hold source is never a silent skip).
+    capture is never a clearance), the tree path is unparseable or its
+    realpath fails (the same both-sides guards as the /proc leg), or an
+    open-file source cannot be normalised or resolved (F1: an unparseable
+    hold source is never a silent skip; a realpath failure is a leg failure
+    => UNKNOWN, never a clearance).
+
+    ``(deleted)`` NOTE (the M9 asymmetry, stated): the lsof capture is NOT a
+    ``/proc`` LINK leg — a captured name whose trailing ``" (deleted)"`` was
+    stripped in :func:`parse_lsof_fpn` keeps the strip-and-compare behaviour
+    (a deleted name whose stripped path lies in the tree still HOLDS, the
+    fail-closed side).  Only the /proc leg's cwd/fd LINK legs treat a
+    ``(deleted)`` link as a CLEAR.
 
     ``exclude_pids`` carries the scanner's OWN process tree (self, its
     ancestors, and its TRANSITIVE descendants — the ``sudo``/``lsof``
     children the capture spawns): a scan must never hold itself.
     """
     tree = normalise_process_path(tree_real_path)
+    if not tree:
+        return OccupancyDecision(
+            verdict=OCCUPANCY_UNKNOWN,
+            reason="tree-path-unparseable",
+        )
+    try:
+        tree = normalise_process_path(os.path.realpath(tree)) or ""
+    except (OSError, ValueError) as exc:
+        return OccupancyDecision(
+            verdict=OCCUPANCY_UNKNOWN,
+            reason=f"tree-realpath-failed:{type(exc).__name__}",
+        )
     if not tree:
         return OccupancyDecision(
             verdict=OCCUPANCY_UNKNOWN,
@@ -2388,12 +2469,17 @@ def evaluate_lsof_occupancy(
         if normalise_process_path(cwd) is None:
             unknown_reasons.append(f"pid={pid};leg=lsof-cwd:unparseable-path")
             continue
-        if path_is_within_process(cwd, tree):
+        resolved, realpath_error = _realpath_hold_source(cwd)
+        if realpath_error:
+            unknown_reasons.append(
+                f"pid={pid};leg=lsof-cwd:realpath-failed:{realpath_error}")
+            continue
+        if path_is_within_process(resolved, tree):
+            # NO ancestor-cwd clause: a cwd ABOVE the tree never holds it
+            # (the M9 ROOT-PREDICATE RULING) — the direct test is the whole
+            # predicate.
             held_pids.append(pid)
             hold_legs.append((pid, "cwd"))
-        elif OCCUPANCY_ANCESTOR_CWD_HOLDS and path_is_within_process(tree, cwd):
-            held_pids.append(pid)
-            hold_legs.append((pid, "ancestor-cwd"))
 
     for pid, paths in sorted(scan.open_paths.items()):
         if pid in excluded:
@@ -2406,7 +2492,12 @@ def evaluate_lsof_occupancy(
                 unknown_reasons.append(
                     f"pid={pid};leg=lsof-fd:unparseable-path")
                 continue
-            if path_is_within_process(source, tree):
+            resolved, realpath_error = _realpath_hold_source(source)
+            if realpath_error:
+                unknown_reasons.append(
+                    f"pid={pid};leg=lsof-fd:realpath-failed:{realpath_error}")
+                continue
+            if path_is_within_process(resolved, tree):
                 held_pids.append(pid)
                 hold_legs.append((pid, "fd"))
                 break
@@ -2989,8 +3080,10 @@ def _own_process_tree(proc_root: str, own_pid: int) -> set[int]:
     scanner's parent chain is standing wherever the scanner was started.
 
     The walk is bounded (:data:`_OCCUPANCY_ANCESTOR_HOPS` hops) and STOPS AT
-    PID 1 — init is not the scanner's tree, and init's cwd is ``/``, which
-    the ancestor-cwd clause would otherwise read as holding every tree.
+    PID 1 — init is not the scanner's tree.  (The pre-M9 comment pinned this
+    to the ancestor-cwd clause; that clause is DELETED — under the ruled
+    semantics init's ``/`` cwd could never hold a checkout anyway, and the
+    exclusion stands for its own reason: a scan must never hold ITSELF.)
     """
     excluded = {own_pid}
     try:
@@ -3016,21 +3109,83 @@ def _own_process_tree(proc_root: str, own_pid: int) -> set[int]:
     return excluded
 
 
-def _resolve_hold_path(raw: str | None) -> str | None:
-    """Resolve a hold source to an absolute real path.
+def _resolve_hold_source(raw: str | None) -> tuple[str | None, str | None]:
+    """Resolve ONE hold source: strip, absolute-check, realpath.
 
-    The trailing ``" (deleted)"`` suffix is stripped FIRST — a deleted file
-    is still a hold source (the kernel keeps the inode alive) — and only
-    ABSOLUTE paths are hold sources at all.
+    Returns ``(resolved, error)``:
+
+    * the trailing ``" (deleted)"`` suffix is stripped FIRST — the caller
+      decides what a deleted source MEANS per leg (the M9 RULING: a CLEAR on
+      the /proc cwd/fd LINK legs, strip-and-compare on ``exe``/maps/cmdline
+      and the lsof capture — see :func:`_deleted_link_clear`);
+    * only ABSOLUTE paths are hold sources at all — anything else resolves
+      to ``(None, None)`` (not a hold source, not a failure);
+    * a REALPATH FAILURE (OSError, or ValueError on embedded NUL) returns
+      ``(None, <ExcName>)`` — the caller records a NAMED LEG FAILURE =>
+      UNKNOWN (fail closed, M9 ruling §5); it never raises out of the scan.
     """
     if not raw:
-        return None
+        return None, None
     text = raw.strip()
     if text.endswith(" (deleted)"):
         text = text[: -len(" (deleted)")].rstrip()
     if not text.startswith("/"):
-        return None
-    return os.path.realpath(text)
+        return None, None
+    try:
+        return os.path.realpath(text), None
+    except (OSError, ValueError) as exc:
+        return None, type(exc).__name__
+
+
+def _realpath_hold_source(raw: str) -> tuple[str | None, str | None]:
+    """Decision-time realpath of ONE hold source (M9: realpath BOTH sides).
+
+    The leg readers already resolve at collection time; this is the
+    comparison-time guarantee — a source that arrives unresolved (a
+    hand-built row, a captured name) still resolves before it is compared,
+    so a SYMLINK into the tree holds.  A failure is ``(None, <ExcName>)`` —
+    a named leg failure, never a clearance, never a raise.
+    """
+    text = raw.strip()
+    if not text.startswith("/"):
+        return None, None
+    try:
+        return os.path.realpath(text), None
+    except (OSError, ValueError) as exc:
+        return None, type(exc).__name__
+
+
+def _deleted_link_clear(raw: str | None) -> bool:
+    """True when a LINK TARGET ends in ``" (deleted)"`` — the M9 CLEAR.
+
+    THE M9 ROOT-PREDICATE RULING (2026-12-17), scoped LITERALLY to the
+    ruling's wording: a ``cwd`` or ``fd`` LINK whose target ends in
+    ``" (deleted)"`` does NOT hold the tree — the directory is already gone.
+    It is a CLEAR (not a hold, not an UNKNOWN; counted as
+    ``deleted_clears``).  ``exe``, the ``maps`` pathname, ``cmdline`` tokens
+    and the lsof capture KEEP the strip-and-compare behaviour (a deleted
+    name whose stripped path lies in the tree still holds — the fail-closed
+    side): that asymmetry is the ruling's own wording, stated in the
+    runbook §S4b and the module report.
+    """
+    if not raw:
+        return False
+    return raw.strip().endswith(" (deleted)")
+
+
+def _resolve_hold_path(raw: str | None) -> str | None:
+    """Resolve a hold source to an absolute real path — the LEG READERS use
+    :func:`_resolve_hold_source`, which surfaces a realpath FAILURE as a
+    named leg error (UNKNOWN, fail closed).
+
+    The trailing ``" (deleted)"`` suffix is stripped FIRST — a deleted file
+    is still a hold source ON THE STRIP-AND-COMPARE LEGS (``exe``, maps,
+    cmdline, lsof — the kernel keeps the inode alive) — and only ABSOLUTE
+    paths are hold sources at all.  A realpath FAILURE resolves to ``None``
+    here.
+    """
+    resolved, _error = _resolve_hold_source(raw)
+    return resolved
 
 
 def _read_link(path: str) -> tuple[str | None, str | None, bool]:
@@ -3047,8 +3202,9 @@ def _read_link(path: str) -> tuple[str | None, str | None, bool]:
         return None, f"{type(exc).__name__}", False
 
 
-def _read_fd_paths(pid_dir: str, pid: int) -> tuple[tuple[str, ...], list[str], int]:
-    """EVERY open file descriptor's target — ``(paths, errors, vanished)``.
+def _read_fd_paths(pid_dir: str, pid: int) -> tuple[tuple[str, ...], list[str], int, int]:
+    """EVERY open file descriptor's target — ``(paths, errors, vanished,
+    deleted_clears)``.
 
     The fd leg is what catches a process holding a file INSIDE the tree
     without its cwd being there (a daemon with the tree's config open, a
@@ -3056,18 +3212,23 @@ def _read_fd_paths(pid_dir: str, pid: int) -> tuple[tuple[str, ...], list[str], 
 
     A resolved target that CANNOT BE NORMALISED (F1: interior whitespace in
     a legal POSIX filename) is a leg ERROR — ``unparseable-path`` — never a
-    silent drop: a source the scan cannot parse is not a clear.
+    silent drop: a source the scan cannot parse is not a clear.  A REALPATH
+    failure on a NON-deleted target is likewise a NAMED leg error (UNKNOWN,
+    fail closed).  A target ending in ``" (deleted)"`` is a CLEAR — the M9
+    ruling: the fd's file is already gone, so it neither holds nor is a
+    blind spot (counted as ``deleted_clears``, telemetry only).
     """
     fd_dir = os.path.join(pid_dir, "fd")
     try:
         names = sorted(os.listdir(fd_dir))
     except FileNotFoundError:
-        return (), [], 1
+        return (), [], 1, 0
     except OSError as exc:
-        return (), [f"pid={pid};leg=fd:{type(exc).__name__}"], 0
+        return (), [f"pid={pid};leg=fd:{type(exc).__name__}"], 0, 0
     paths: list[str] = []
     errors: list[str] = []
     vanished = 0
+    deleted_clears = 0
     for name in names:
         target, error, gone = _read_link(os.path.join(fd_dir, name))
         if error:
@@ -3076,7 +3237,16 @@ def _read_fd_paths(pid_dir: str, pid: int) -> tuple[tuple[str, ...], list[str], 
         if gone:
             vanished += 1
             continue
-        resolved = _resolve_hold_path(target)
+        if _deleted_link_clear(target):
+            # THE M9 ROOT-PREDICATE RULING: a deleted fd LINK is a CLEAR.
+            deleted_clears += 1
+            continue
+        resolved, realpath_error = _resolve_hold_source(target)
+        if realpath_error:
+            # M9 §5: a realpath failure on a NON-deleted source is a leg
+            # failure => UNKNOWN — caught and named, never a raise.
+            errors.append(f"pid={pid};leg=fd/{name}:realpath-failed:{realpath_error}")
+            continue
         if resolved and normalise_process_path(resolved) is None:
             # F1: a NON-EMPTY source that fails to normalise is an UNKNOWN
             # leg, never a clearance (recorded here so no consumer of the
@@ -3085,7 +3255,7 @@ def _read_fd_paths(pid_dir: str, pid: int) -> tuple[tuple[str, ...], list[str], 
             continue
         if resolved:
             paths.append(resolved)
-    return tuple(paths), errors, vanished
+    return tuple(paths), errors, vanished, deleted_clears
 
 
 def _read_maps_paths(pid_dir: str, pid: int) -> tuple[tuple[str, ...], list[str], int]:
@@ -3111,9 +3281,28 @@ def _read_maps_paths(pid_dir: str, pid: int) -> tuple[tuple[str, ...], list[str]
         pathname = parts[5].strip()
         if not pathname or pathname.startswith("["):
             continue  # [heap], [stack], [vdso], [anon:...] — pseudo paths, not files
-        resolved = _resolve_hold_path(pathname)
+        if "\x00" in pathname or "\r" in pathname or "\n" in pathname:
+            # THE M9 MAPS-GUARD FIX — this branch WAS UNREACHABLE (the
+            # pre-M9 guard sat AFTER realpath, where a NUL had already
+            # raised ValueError and CR/LF were consumed by splitlines()/
+            # split()).  The hard refusals are now checked on the RAW
+            # pathname BEFORE the resolver: NUL is the reachable
+            # case (a NUL byte in the maps pathname field no longer crashes
+            # the scan — it names the leg), CR/LF cannot survive
+            # ``splitlines()``/``split(None, 5)`` on this file but are
+            # checked anyway so the guard is TOTAL against the process
+            # normaliser's hard refusals.  ``pid=<pid>;leg=maps:
+            # unparseable-path`` is UNKNOWN — never a clearance.
+            errors.append(f"pid={pid};leg=maps:unparseable-path")
+            continue
+        resolved, realpath_error = _resolve_hold_source(pathname)
+        if realpath_error:
+            # M9 §5: a realpath failure on a NON-deleted source is a leg
+            # failure => UNKNOWN — caught and named, never a raise.
+            errors.append(f"pid={pid};leg=maps:realpath-failed:{realpath_error}")
+            continue
         if resolved is None:
-            # `_resolve_hold_path` drops NON-ABSOLUTE pathnames — and that is
+            # The resolver drops NON-ABSOLUTE pathnames — and that is
             # correct here: the kernel prints an ABSOLUTE path for every real
             # file, so anything else in the pathname field is an in-kernel
             # pseudo-name (`anon_inode:[io_uring]`, measured on this host's
@@ -3122,9 +3311,11 @@ def _read_maps_paths(pid_dir: str, pid: int) -> tuple[tuple[str, ...], list[str]
             # dropping it loses no hold evidence (it is NOT the F1 case).
             continue
         if normalise_process_path(resolved) is None:
-            # F1: an ABSOLUTE pathname the scan cannot normalise (interior
-            # whitespace in a legal filename) IS a hold source it cannot
-            # match — UNKNOWN, never a clearance.
+            # F1 (kept — REACHABLE after the raw pre-check): an ABSOLUTE
+            # pathname whose FS-resolved target carries CR/LF (legal POSIX
+            # filenames the RAW maps line can never carry — the kernel
+            # prints them, ``splitlines()`` splits them) fails the process
+            # normaliser on the RESOLVED side.  UNKNOWN, never a clearance.
             errors.append(f"pid={pid};leg=maps:unparseable-path")
             continue
         paths.append(resolved)
@@ -3158,7 +3349,12 @@ def _read_cmdline_paths(pid_dir: str, pid: int) -> tuple[tuple[str, ...], list[s
             # SKIP (runbook §S4b item 3), never a leg failure: turning every
             # "python3" into an UNKNOWN would refuse every tree on every host.
             continue
-        resolved = _resolve_hold_path(token)
+        resolved, realpath_error = _resolve_hold_source(token)
+        if realpath_error:
+            # M9 §5: a realpath failure on a NON-deleted source is a leg
+            # failure => UNKNOWN — caught and named, never a raise.
+            errors.append(f"pid={pid};leg=cmdline:realpath-failed:{realpath_error}")
+            continue
         if resolved and normalise_process_path(resolved) is None:
             # F1: an ABSOLUTE token that fails to normalise is a source the
             # scan cannot parse — UNKNOWN, never a clearance.
@@ -3246,6 +3442,7 @@ def _with_ruling_evidence(pid_dir: str, row: OccupancyPidRow) -> OccupancyPidRow
         cmdline_paths=row.cmdline_paths,
         leg_errors=row.leg_errors,
         vanished=row.vanished,
+        deleted_clears=row.deleted_clears,
         comm=comm,
         comm_error=comm_error,
         cgroup=cgroup,
@@ -3257,6 +3454,7 @@ def _scan_pid_legs(pid_dir: str, row: OccupancyPidRow) -> OccupancyPidRow:
     """Read the FIVE legs of ONE process and fold them into its row."""
     errors: list[str] = []
     vanished = 0
+    deleted_clears = 0
     cwd: str | None = None
     exe: str | None = None
 
@@ -3265,9 +3463,18 @@ def _scan_pid_legs(pid_dir: str, row: OccupancyPidRow) -> OccupancyPidRow:
         errors.append(f"pid={row.pid};leg=cwd:{error}")
     elif gone:
         vanished += 1
+    elif _deleted_link_clear(target):
+        # THE M9 ROOT-PREDICATE RULING: a cwd LINK whose target ends in
+        # ``" (deleted)"`` is a CLEAR — the directory is already gone; not a
+        # hold, not an UNKNOWN, counted (telemetry only).
+        deleted_clears += 1
     else:
-        cwd = _resolve_hold_path(target)
-        if cwd is not None and normalise_process_path(cwd) is None:
+        cwd, realpath_error = _resolve_hold_source(target)
+        if realpath_error:
+            # M9 §5: a realpath failure on a NON-deleted source is a leg
+            # failure => UNKNOWN — caught and named, never a raise.
+            errors.append(f"pid={row.pid};leg=cwd:realpath-failed:{realpath_error}")
+        elif cwd is not None and normalise_process_path(cwd) is None:
             # F1: a NON-EMPTY cwd that fails to normalise (interior
             # whitespace) is not a clear — an UNKNOWN leg.
             errors.append(f"pid={row.pid};leg=cwd:unparseable-path")
@@ -3278,13 +3485,20 @@ def _scan_pid_legs(pid_dir: str, row: OccupancyPidRow) -> OccupancyPidRow:
     elif gone:
         vanished += 1
     else:
-        exe = _resolve_hold_path(target)
-        if exe is not None and normalise_process_path(exe) is None:
+        # THE M9 ASYMMETRY (stated): ``exe`` KEEPS the strip-and-compare
+        # behaviour — a deleted exe whose stripped path lies in the tree
+        # still HOLDS (the fail-closed side); only the cwd/fd LINK legs are
+        # clears.
+        exe, realpath_error = _resolve_hold_source(target)
+        if realpath_error:
+            errors.append(f"pid={row.pid};leg=exe:realpath-failed:{realpath_error}")
+        elif exe is not None and normalise_process_path(exe) is None:
             errors.append(f"pid={row.pid};leg=exe:unparseable-path")
 
-    fd_paths, fd_errors, fd_gone = _read_fd_paths(pid_dir, row.pid)
+    fd_paths, fd_errors, fd_gone, fd_deletes = _read_fd_paths(pid_dir, row.pid)
     errors.extend(fd_errors)
     vanished += fd_gone
+    deleted_clears += fd_deletes
 
     maps_paths, maps_errors, maps_gone = _read_maps_paths(pid_dir, row.pid)
     errors.extend(maps_errors)
@@ -3305,6 +3519,7 @@ def _scan_pid_legs(pid_dir: str, row: OccupancyPidRow) -> OccupancyPidRow:
         cmdline_paths=cmdline_paths,
         leg_errors=tuple(errors),
         vanished=vanished,
+        deleted_clears=deleted_clears,
     )
 
 
