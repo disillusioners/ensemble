@@ -409,11 +409,22 @@ candidate tree:
    Bracketed pseudo-paths (`[heap]`, `[stack]`, …), kernel pseudo-names in the maps
    pathname field (`anon_inode:[io_uring]` — a NON-absolute name is never a filesystem
    path, the same class as `[heap]`) and non-absolute cmdline tokens are ignored. Every
-   path is resolved with `realpath` AFTER the trailing `" (deleted)"` suffix is stripped — a
-   deleted file is still a hold source, because the kernel keeps the inode alive.
+   path is resolved with `realpath` (M9: on the SOURCE side at collection time AND again
+   at comparison time, on the TREE side once per decision — symlink-resolved, so a
+   SYMLINK into the tree holds). **THE `(deleted)` ASYMMETRY (M9 ROOT-PREDICATE RULING,
+   2026-12-17, scoped LITERALLY to the ruling's wording):** a `cwd` or `fd` LINK whose
+   target ends in `" (deleted)"` is a **CLEAR** — the directory/file is already gone; it
+   neither holds the tree nor is a blind spot (not a hold, not an UNKNOWN; counted as
+   `deleted_clears`, telemetry only). The `exe` link, the `maps` pathname, `cmdline`
+   tokens and BOTH lsof dimensions KEEP the strip-and-compare behaviour: their trailing
+   `" (deleted)"` is stripped first and the stripped path is compared — a deleted name
+   whose stripped path lies in the tree still HOLDS (the fail-closed side; the kernel
+   keeps the inode alive). The maps hard refusals (NUL/CR/LF) are checked on the RAW
+   pathname BEFORE `realpath` — a NUL byte in a maps pathname names the leg
+   (`pid=<pid>;leg=maps:unparseable-path`) instead of crashing the scan.
    The `exe`/`fd`/`maps`/`cmdline` legs close the ENSEMBLE-49 blind spot: a tree-local
    interpreter is nobody's `cwd`, so a `cwd`-only scan cannot see it.
-   **AN UNPARSEABLE HOLD SOURCE IS NOT A CLEAR (F1).** Two normalisers now split by domain (M7): `normalise_path` is the REGISTRY-domain rule and refuses interior whitespace (no registry row means such a path); `normalise_process_path` is the PROCESS-domain rule and accepts interior whitespace — POSIX paths may contain spaces, and 57 tracked paths in this repo do. EVERY occupancy leg (cwd, exe, fd/*, maps, cmdline, lsof-cwd, lsof-open-files), the TREE side of the containment test, the ancestor-cwd clause and `tree_owner_uid` use `normalise_process_path`. The F1 guard now fires ONLY on genuinely unparseable bytes (None, non-str, empty, NUL, CR, newline) — `pid=<pid>;leg=<leg>:unparseable-path` — never on a space-bearing path. A NON-EMPTY source that fails the process normaliser is therefore a leg ERROR and the verdict is UNKNOWN — never a silent skip. Registry-domain sites (`resolve_registration`, `resolve_requested_candidates`, the container rule) keep `normalise_path` and its strict semantics. 57 tracked paths in this repo carry a space (e.g. `.agents/tester/RESULTS/assets/2026-10-18-liveview-passcode/journey/Default/Account Web Data`), and every stage tree is a checkout of it, so the case is reachable, not theoretical.
+   **AN UNPARSEABLE HOLD SOURCE IS NOT A CLEAR (F1).** Two normalisers now split by domain (M7): `normalise_path` is the REGISTRY-domain rule and refuses interior whitespace (no registry row means such a path); `normalise_process_path` is the PROCESS-domain rule and accepts interior whitespace — POSIX paths may contain spaces, and 57 tracked paths in this repo do. EVERY occupancy leg (cwd, exe, fd/*, maps, cmdline, lsof-cwd, lsof-open-files), the TREE side of the containment test and `tree_owner_uid` use `normalise_process_path`. The F1 guard now fires ONLY on genuinely unparseable bytes (None, non-str, empty, NUL, CR, newline) — `pid=<pid>;leg=<leg>:unparseable-path` — never on a space-bearing path. A NON-EMPTY source that fails the process normaliser is therefore a leg ERROR and the verdict is UNKNOWN — never a silent skip. A REALPATH FAILURE on a NON-deleted source in the `/proc` LEG is likewise a NAMED leg error (`pid=<pid>;leg=<leg>:realpath-failed:<ExcName>`) => UNKNOWN => REFUSE — caught and named, never raised out of the scan (M9 §5). The `lsof` LEG keeps its OWN capture contract instead: an unresolvable captured name keeps its RAW text and is still compared (never dropped) — the captured names are KERNEL-resolved by lsof, and the unprivileged parser cannot traverse a root-owned directory to confirm that; the strict rule there would make the PRIMARY leg permanently UNKNOWN on any host with root-owned files. Registry-domain sites (`resolve_registration`, `resolve_requested_candidates`, the container rule) keep `normalise_path` and its strict semantics. 57 tracked paths in this repo carry a space (e.g. `.agents/tester/RESULTS/assets/2026-10-18-liveview-passcode/journey/Default/Account Web Data`), and every stage tree is a checkout of it, so the case is reachable, not theoretical.
    whitespace — correctly, since no registry row means such a path — but the containment
    test reads an unparseable source as "not within". A NON-EMPTY `cwd`/`exe`/`fd`/`maps`/
    `cmdline` source that fails to normalise is therefore a leg ERROR
@@ -425,11 +436,18 @@ candidate tree:
    resolve/normalise an ABSOLUTE source records a leg error instead of dropping it). An
    ABSENT source (`None`/empty) and a RELATIVE token are not leg failures — they are not
    hold sources at all.
-4. **HELD** iff a resolved hold source lies WITHIN the tree, or — the **ANCESTOR-CWD CLAUSE**
-   (`OCCUPANCY_ANCESTOR_CWD_HOLDS`, a named constant in the core, so a future ruling is a
-   one-line change) — the tree lies WITHIN a process's resolved `cwd`. The scanner's OWN
-   process tree (itself, its direct children, its ancestors) is EXCLUDED: a scan must never
-   hold itself.
+4. **HELD** iff a resolved hold source lies AT or BELOW the tree's REAL root —
+   component-wise, REALPATH ON BOTH SIDES, symlink-resolved (**THE M9 ROOT-PREDICATE
+   RULING, 2026-12-17**): the tree's real root is resolved ONCE per decision in
+   `evaluate_occupancy` (and `evaluate_lsof_occupancy`), and every source is realpath'd
+   before comparison, so a symlink into the tree holds. **THE ANCESTOR-CWD CLAUSE IS
+   DELETED** — the former `OCCUPANCY_ANCESTOR_CWD_HOLDS` constant and both of its sites
+   (/proc leg, lsof leg) are GONE: a cwd STRICTLY ABOVE the tree root (`/`, `/home`,
+   `/home/nea`, the worktrees' parent) NEVER holds the tree, and there is NO special case
+   for `/` — the direct component-wise test IS the whole predicate (AT holds, BELOW
+   holds, ABOVE never holds). A cwd/fd LINK ending in `" (deleted)"` is a CLEAR (item 3).
+   The scanner's OWN process tree (itself, its direct children, its ancestors) is still
+   EXCLUDED: a scan must never hold itself.
 5. **UNKNOWN ⇒ REFUSE.** A leg that cannot be read for any reason other than "the entry is
    gone" (a `PermissionError`, any other `OSError`, an unparseable hold source, an
    undeterminable uid that does not classify below, a failed scan) is UNKNOWN, and UNKNOWN

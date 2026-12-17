@@ -164,10 +164,13 @@
 #       (`tree-path-unparseable`).
 #     * the scanner's OWN process tree (itself, its direct children, its
 #       ancestors) is EXCLUDED: a scan must never hold itself.
-#     * the ANCESTOR-CWD CLAUSE (a process whose cwd is an ANCESTOR of the
-#       tree holds it) is ON, as a NAMED CONSTANT in the core
-#       (OCCUPANCY_ANCESTOR_CWD_HOLDS) so a future ruling is a one-line
-#       change and not a hunt through this file.
+#     * THE M9 ROOT-PREDICATE RULING (2026-12-17): a tree is HELD iff a
+#       resolved hold source (realpath BOTH sides, symlink-resolved) is AT
+#       or BELOW the tree's REAL root.  The former ANCESTOR-CWD CLAUSE (a
+#       process whose cwd is an ANCESTOR of the tree holds it) is DELETED —
+#       a cwd STRICTLY ABOVE the tree root (`/`, `/home`, `/home/nea`) NEVER
+#       holds it, no special case anywhere; a cwd/fd LINK ending in
+#       ` (deleted)` is a CLEAR.
 #
 # THE PRIVILEGED LSOF LEG — THE COMPLETENESS LEVER (FACT 3, M6 ADDENDUM,
 #   2026-12-17; PRIMARY):
@@ -1120,7 +1123,14 @@ class Ctx:
     def ownership_reason(self, path):
         """Named refusal for the ownership gate, or None when permissive."""
         if not VOCAB_OK:
-            return f"ownership=unavailable(vocabulary-import-failed:{VOCAB_ERR})"
+            # M9: the token lands in a whitespace-DELIMITED receipt, so the
+            # interpolated import error is sanitised SPACE-FREE here too —
+            # same discipline as the occupancy site (the occupancy refusal
+            # already used _spacefree); VOCAB_ERR itself keeps its spaced
+            # human-readable shape (the --json ownership_vocabulary.error
+            # field reads it verbatim).
+            return (f"ownership=unavailable(vocabulary-import-failed:"
+                    f"{_spacefree(VOCAB_ERR)})")
         decision = evaluate_lane_ownership(
             path, self.ownerships, census_complete=self.census_complete)
         if decision.verdict in REFUSING_OWNERSHIP:
