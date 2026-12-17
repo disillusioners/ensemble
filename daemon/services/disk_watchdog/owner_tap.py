@@ -1,0 +1,870 @@
+"""``disk_watchdog.owner_tap`` — the owner tap (R6).
+
+Who created the big temporary artefacts? The tap answers with EVIDENCE
+ONLY — never a guess:
+
+* **path (a) — a live holder.** A process whose ``cwd`` / ``root`` /
+  ``exe`` / ``fd/*`` points inside the candidate entry; its cgroup
+  names the RAM-guard unit, whose tracking id resolves to an instance
+  through the durable spawn ledger.
+* **path (b) — the spawn event.** A spawn-ledger row whose command
+  line names the candidate inside the entry's creation window.
+
+Contract (binding for the service that calls this module):
+
+* **Never raises.** Every public entry point swallows its failures.
+* **Never deletes anything.** This module only READS the filesystem
+  and only WRITES notice rows and board cards.
+* **Never writes the alert row** — the service records the alert from
+  the dict this module returns.
+* **Never imports the service module** (a services → services import
+  cycle would be import-hostile); the service is a duck-typed
+  argument — ``engine`` / ``manager`` / ``config`` / ``fences``.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import time
+from datetime import datetime, timezone
+from typing import Any
+
+from . import storage
+
+logger = logging.getLogger(__name__)
+
+#: The scan cadence (seconds) — at most one tap per population per ten
+#: minutes while the verdict stays at or above the cap.
+SCAN_INTERVAL_S = 600.0
+
+#: The notice kind (the durable ledger's service-owned vocabulary).
+NOTICE_KIND = "owner_tap"
+
+#: The durable rate limit (seconds) — one notice per owner per 6 h.
+NOTICE_INTERVAL_S = 21600.0
+
+#: The scan root (the first-level entries of the system temp dir).
+TMP_ROOT = "/tmp"
+
+#: The default entry age window (seconds) — 24 h.
+MAX_ENTRY_AGE_S = 86400
+
+#: The spawn-event window tail (seconds) — an entry may be created a
+#: little AFTER its mtime stamp (the ledger write races the file).
+SPAWN_WINDOW_TAIL_S = 3600.0
+
+#: The walk budget for a directory (entries / seconds).
+WALK_BUDGET_ENTRIES = 2000
+WALK_BUDGET_S = 5.0
+
+#: The board tag (the human-facing surface) and its system author id.
+BOARD_TAG = "disk-owner-tap"
+BOARD_AUTHOR = "system:disk-watchdog"
+
+#: The RAM-guard unit name (the cgroup marker the holder path reads).
+UNIT_MARKER = "ensemble-exec-"
+UNIT_SUFFIX = ".service"
+
+#: The terminal instance statuses — their owner is gone (no notice).
+TERMINAL_STATUSES = frozenset(
+    {"completed", "terminated", "error", "failed"}
+)
+
+#: The per-population last-scan stamps (in-memory; the tap is a
+#: best-effort courtesy lane, not a durable ledger).
+_LAST_SCAN_AT: dict[str, float] = {}
+
+
+# ── small helpers ──────────────────────────────────────────────────────
+
+
+def _now_epoch() -> float:
+    """The wall-clock now (module level so a test can freeze it)."""
+    return time.time()
+
+
+def _parse_iso(value: Any) -> datetime | None:
+    """Parse an ISO stamp into a naive-UTC datetime (None if unusable)."""
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except (TypeError, ValueError):
+        return None
+    if parsed.tzinfo:
+        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+    return parsed
+
+
+def _epoch_of(value: Any) -> float | None:
+    """An ISO stamp as an epoch (None if unusable)."""
+    parsed = _parse_iso(value)
+    if parsed is None:
+        return None
+    return parsed.replace(tzinfo=timezone.utc).timestamp()
+
+
+def _human_bytes(value: Any) -> str:
+    """A byte count as a short human string."""
+    try:
+        size = float(value or 0)
+    except (TypeError, ValueError):
+        return "unknown"
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if abs(size) < 1024.0 or unit == "TiB":
+            return f"{size:.1f} {unit}"
+        size /= 1024.0
+    return f"{size:.1f} TiB"
+
+
+def _human_age(seconds: Any) -> str:
+    """An age in seconds as a short human string."""
+    try:
+        age = max(0.0, float(seconds or 0.0))
+    except (TypeError, ValueError):
+        return "unknown age"
+    if age < 3600.0:
+        return f"{int(age // 60)} min old"
+    if age < 86400.0:
+        return f"{age / 3600.0:.1f} h old"
+    return f"{age / 86400.0:.1f} d old"
+
+
+def _population(service: Any) -> str:
+    """The fenced population (``host:{mount}``)."""
+    try:
+        fences = getattr(service, "fences", None)
+        if fences is not None:
+            return str(fences.population())
+    except Exception:  # noqa: BLE001 — the population is cosmetic here
+        logger.warning(
+            "[disk-watchdog] owner tap population read failed",
+            exc_info=True,
+        )
+    return ""
+
+
+# ── the scan ───────────────────────────────────────────────────────────
+
+
+def _walk_size(
+    path: str, *, budget_entries: int, budget_s: float
+) -> tuple[int, bool]:
+    """The bounded size of a directory — ``(bytes, size_exact)``.
+
+    The walk never follows symlinks and never raises; a walk that runs
+    out of budget returns what it measured with ``size_exact=False``
+    (the honest "at least" claim — the entry still qualifies).
+    """
+    total = 0
+    counted = 0
+    started = time.monotonic()
+    try:
+        walker = os.walk(path, followlinks=False)
+    except OSError:
+        return 0, True
+    try:
+        for root, _dirs, files in walker:
+            for name in files:
+                counted += 1
+                if counted > budget_entries:
+                    return total, False
+                if (time.monotonic() - started) > budget_s:
+                    return total, False
+                try:
+                    stat = os.stat(
+                        os.path.join(root, name), follow_symlinks=False
+                    )
+                except OSError:
+                    continue
+                total += int(getattr(stat, "st_size", 0) or 0)
+    except OSError:
+        return total, False
+    return total, True
+
+
+def _entry_record(
+    item: Any,
+    *,
+    floor_bytes: int,
+    now: float,
+    max_age_s: int,
+    walk_budget_entries: int,
+    walk_budget_s: float,
+) -> dict | None:
+    """One scanned entry (or None when it does not qualify)."""
+    try:
+        if item.is_symlink():
+            return None  # never follow symlinks
+        stat = item.stat(follow_symlinks=False)
+    except OSError:
+        return None  # vanished mid-scan — never raise, never guess
+    try:
+        mtime = float(getattr(stat, "st_mtime", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        return None
+    if (now - mtime) > max_age_s:
+        return None
+    size_exact = True
+    try:
+        is_dir = item.is_dir(follow_symlinks=False)
+    except OSError:
+        return None
+    if is_dir:
+        size, size_exact = _walk_size(
+            item.path,
+            budget_entries=walk_budget_entries,
+            budget_s=walk_budget_s,
+        )
+    else:
+        size = int(getattr(stat, "st_size", 0) or 0)
+    if size_exact and size < floor_bytes:
+        return None
+    return {
+        "path": str(item.path),
+        "size_bytes": int(size),
+        "mtime_epoch": mtime,
+        "size_exact": bool(size_exact),
+    }
+
+
+def scan_tmp_entries(
+    floor_bytes: int,
+    *,
+    tmp_root: str = TMP_ROOT,
+    now_epoch: float | None = None,
+    max_age_s: int = MAX_ENTRY_AGE_S,
+    walk_budget_entries: int = WALK_BUDGET_ENTRIES,
+    walk_budget_s: float = WALK_BUDGET_S,
+) -> list[dict]:
+    """The first-level temp entries at or above ``floor_bytes``.
+
+    Only the FIRST level of ``tmp_root`` is scanned. A file's size is
+    its ``st_size``; a directory's size is a BOUNDED walk (the entry
+    count / time budget) — a walk that exhausts its budget still
+    qualifies, with ``size_exact=False``. ``st_mtime`` is the
+    documented proxy for "created" (``ctime`` is metadata-change time).
+
+    Each entry is ``{"path", "size_bytes", "mtime_epoch",
+    "size_exact"}``. The function NEVER raises.
+    """
+    entries: list[dict] = []
+    try:
+        floor = int(floor_bytes or 0)
+    except (TypeError, ValueError):
+        floor = 0
+    now = float(now_epoch) if now_epoch is not None else _now_epoch()
+    root = str(tmp_root or TMP_ROOT)
+    try:
+        scanner = os.scandir(root)
+    except OSError as exc:
+        logger.warning(
+            "[disk-watchdog] owner tap: %s is unreadable: %s", root, exc
+        )
+        return entries
+    try:
+        with scanner:
+            for item in scanner:
+                found = _entry_record(
+                    item,
+                    floor_bytes=floor,
+                    now=now,
+                    max_age_s=max_age_s,
+                    walk_budget_entries=walk_budget_entries,
+                    walk_budget_s=walk_budget_s,
+                )
+                if found is not None:
+                    entries.append(found)
+    except OSError as exc:
+        logger.warning(
+            "[disk-watchdog] owner tap: the %s scan ended early: %s",
+            root,
+            exc,
+        )
+    return entries
+
+
+# ── the attribution (evidence only) ────────────────────────────────────
+
+
+def _unit_name(tracking_id: str) -> str:
+    """The RAM-guard unit name for a tracking id (the platform's own
+    builder, so the name never drifts from the enforcer's)."""
+    try:
+        from daemon.services.ram_guard.platform import linux_cgroup
+
+        return str(linux_cgroup.build_unit_name(tracking_id))
+    except Exception:  # noqa: BLE001 — the local shape mirrors the platform
+        logger.warning(
+            "[disk-watchdog] owner tap: the unit-name builder is "
+            "unavailable — using the built-in shape",
+            exc_info=True,
+        )
+        return f"{UNIT_MARKER}{tracking_id}{UNIT_SUFFIX}"
+
+
+def _read_proc_cgroup(pid_dir: str) -> str:
+    """The cgroup path of one process — read INLINE.
+
+    The boot sweep's own helper is not importable from here: that
+    module's NAME carries a token the package's static pin forbids in
+    this package's code. The read is three lines (read the file, take
+    the last non-empty line, take its third colon-field).
+    """
+    try:
+        with open(os.path.join(pid_dir, "cgroup"), "rb") as handle:
+            raw = handle.read()
+    except OSError:
+        return ""
+    text = raw.decode("utf-8", "replace")
+    lines = [line for line in text.splitlines() if line.strip()]
+    if not lines:
+        return ""
+    parts = lines[-1].split(":", 2)
+    if len(parts) < 3:
+        return ""
+    return parts[2]
+
+
+def _unit_from_cgroup(cgroup: str) -> str:
+    """The RAM-guard unit name inside a cgroup path ("" when absent)."""
+    if not cgroup:
+        return ""
+    index = cgroup.find(UNIT_MARKER)
+    if index < 0:
+        return ""
+    rest = cgroup[index + len(UNIT_MARKER):]
+    end = rest.find(UNIT_SUFFIX)
+    if end < 0:
+        return ""
+    return cgroup[index:index + len(UNIT_MARKER) + end + len(UNIT_SUFFIX)]
+
+
+def _readlink(path: str) -> str | None:
+    """A symlink target (None when unreadable)."""
+    try:
+        target = os.readlink(path)
+    except OSError:
+        return None
+    if not target:
+        return None
+    if target.endswith(" (deleted)"):
+        target = target[: -len(" (deleted)")]
+    return target
+
+
+def _inside(target: str, candidate: str) -> bool:
+    """Is ``target`` the candidate path or inside it?"""
+    if not target or not candidate:
+        return False
+    root = candidate.rstrip("/")
+    return target == root or target.startswith(root + "/")
+
+
+def _holder_links(pid_dir: str):
+    """The link targets of one process (cwd, root, exe, fd/*)."""
+    for link in ("cwd", "root", "exe"):
+        target = _readlink(os.path.join(pid_dir, link))
+        if target:
+            yield target
+    fd_dir = os.path.join(pid_dir, "fd")
+    try:
+        names = os.listdir(fd_dir)
+    except OSError:
+        return
+    for name in names:
+        target = _readlink(os.path.join(fd_dir, name))
+        if target:
+            yield target
+
+
+def _bash_spawn_rows(engine: Any, manager: Any = None) -> list[Any]:
+    """The durable spawn-ledger rows.
+
+    The manager holds no spawn repository in production, so the ledger
+    is read from the daemon's OWN engine (the same in-process posture
+    the rest of the package uses). A manager-provided repository (a
+    test double, a future wiring) wins when it exposes one.
+    """
+    rows = _rows_from_manager(manager)
+    if rows:
+        return rows
+    return _rows_from_engine(engine)
+
+
+def _rows_from_manager(manager: Any) -> list[Any]:
+    """The ledger rows from a manager-provided repository (if any)."""
+    if manager is None:
+        return []
+    repo = None
+    for attribute in ("_bash_spawn_repository", "bash_spawn_repository"):
+        repo = getattr(manager, attribute, None)
+        if repo is not None:
+            break
+    if repo is None:
+        return []
+    for method in ("list_all", "list_rows", "list_open_all"):
+        func = getattr(repo, method, None)
+        if not callable(func):
+            continue
+        try:
+            rows = list(func() or [])
+        except Exception as exc:  # noqa: BLE001 — the engine is the fallback
+            logger.warning(
+                "[disk-watchdog] owner tap: the spawn-ledger repository "
+                "read failed: %s: %s",
+                type(exc).__name__,
+                exc,
+            )
+            continue
+        if rows:
+            return rows
+    return []
+
+
+def _rows_from_engine(engine: Any) -> list[Any]:
+    """The ledger rows from the daemon's own engine."""
+    if engine is None:
+        return []
+    try:
+        from sqlmodel import Session, select
+
+        from daemon.repositories.bash_spawn.models import BashSpawnRecord
+
+        with Session(engine) as session:
+            rows = session.exec(select(BashSpawnRecord).limit(500)).all()
+        return list(rows)
+    except Exception as exc:  # noqa: BLE001 — no ledger, no attribution
+        logger.warning(
+            "[disk-watchdog] owner tap: the spawn-ledger read failed: %s: %s",
+            type(exc).__name__,
+            exc,
+        )
+        return []
+
+
+def _instance_from_cgroup(pid_dir: str, rows: list[Any]) -> str | None:
+    """The instance owning a holding process (via its cgroup's unit)."""
+    unit = _unit_from_cgroup(_read_proc_cgroup(pid_dir))
+    if not unit:
+        return None
+    for row in rows:
+        tracking = str(getattr(row, "tracking_id", "") or "")
+        if not tracking:
+            continue
+        if _unit_name(tracking) != unit:
+            continue
+        instance = str(getattr(row, "instance_id", "") or "")
+        if instance:
+            return instance
+    return None
+
+
+def _holder_instance(
+    path: str, rows: list[Any], *, proc_root: str
+) -> str | None:
+    """The instance of a LIVE HOLDER of the candidate path (or None)."""
+    try:
+        names = os.listdir(proc_root)
+    except OSError:
+        return None
+    for name in names:
+        # Only the numeric pid directories — the "self" / "thread-self"
+        # links are never holders.
+        if not name.isdigit():
+            continue
+        pid_dir = os.path.join(proc_root, name)
+        for target in _holder_links(pid_dir):
+            if not _inside(target, path):
+                continue
+            instance = _instance_from_cgroup(pid_dir, rows)
+            if instance:
+                return instance
+    return None
+
+
+def _spawn_event_instance(
+    path: str, rows: list[Any], entry: dict, *, now_epoch: float | None
+) -> str | None:
+    """The instance of the SPAWN EVENT that named the candidate path."""
+    try:
+        mtime = float((entry or {}).get("mtime_epoch", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        mtime = 0.0
+    window_start = mtime - MAX_ENTRY_AGE_S
+    window_end = mtime + SPAWN_WINDOW_TAIL_S
+    for row in rows:
+        command = str(getattr(row, "command_sanitized", "") or "")
+        if not command or path not in command:
+            continue
+        created = _epoch_of(getattr(row, "created_at", ""))
+        if created is None:
+            continue
+        if not (window_start <= created <= window_end):
+            continue
+        instance = str(getattr(row, "instance_id", "") or "")
+        if instance:
+            return instance
+    return None
+
+
+def attribute(
+    entry: dict,
+    engine: Any,
+    manager: Any,
+    *,
+    proc_root: str = "/proc",
+    now_epoch: float | None = None,
+) -> dict:
+    """The owning instance of one candidate entry — EVIDENCE ONLY.
+
+    Returns ``{"instance_id": str | None, "evidence":
+    "holder-cgroup" | "spawn-cmdline" | ""}``. Never guesses, never
+    raises.
+    """
+    result: dict[str, Any] = {"instance_id": None, "evidence": ""}
+    try:
+        path = str((entry or {}).get("path", "") or "")
+        if not path:
+            return result
+        rows = _bash_spawn_rows(engine, manager)
+        holder = _holder_instance(path, rows, proc_root=proc_root)
+        if holder:
+            result["instance_id"] = holder
+            result["evidence"] = "holder-cgroup"
+            return result
+        spawned = _spawn_event_instance(
+            path, rows, entry or {}, now_epoch=now_epoch
+        )
+        if spawned:
+            result["instance_id"] = spawned
+            result["evidence"] = "spawn-cmdline"
+        return result
+    except Exception as exc:  # noqa: BLE001 — never raise out of a read
+        logger.warning(
+            "[disk-watchdog] owner tap attribution failed: %s: %s",
+            type(exc).__name__,
+            exc,
+        )
+        return result
+
+
+# ── the notice + the board card ────────────────────────────────────────
+
+
+def _owner_is_dead(manager: Any, instance_id: str) -> bool:
+    """Is the owner gone (terminal status, or no row at all)?"""
+    try:
+        repo = getattr(manager, "_instance_repository", None)
+        if repo is None:
+            return False
+        row = repo.get(instance_id)
+    except Exception:  # noqa: BLE001 — an unreadable owner is not dead
+        logger.warning(
+            "[disk-watchdog] owner tap: the owner row read failed",
+            exc_info=True,
+        )
+        return False
+    if row is None:
+        return True
+    status = getattr(row, "status", "")
+    value = getattr(status, "value", status)
+    return str(value or "").lower() in TERMINAL_STATUSES
+
+
+def _rate_limited(engine: Any, instance_id: str, now_epoch: float) -> bool:
+    """Was this owner notified within the last six hours?"""
+    try:
+        latest = storage.latest_notice(
+            engine, kind=NOTICE_KIND, subject=instance_id
+        )
+    except Exception as exc:  # noqa: BLE001 — an unreadable ledger is open
+        logger.warning(
+            "[disk-watchdog] owner tap: the notice read failed: %s: %s",
+            type(exc).__name__,
+            exc,
+        )
+        return False
+    if latest is None:
+        return False
+    notified = _parse_iso(getattr(latest, "notified_at", ""))
+    if notified is None:
+        return False
+    notified_epoch = notified.replace(tzinfo=timezone.utc).timestamp()
+    return (now_epoch - notified_epoch) < NOTICE_INTERVAL_S
+
+
+def _notice_message(finding: dict) -> str:
+    """The owner-facing notice text."""
+    return (
+        f"your process created {finding.get('path', '')} "
+        f"({_human_bytes(finding.get('size_bytes', 0))}, "
+        f"{_human_age(finding.get('age_s', 0))}); "
+        "remove it when the step ends; one sandbox per runner / "
+        "review in place"
+    )
+
+
+def _insert_notice(
+    engine: Any,
+    population: str,
+    instance_id: str,
+    finding: dict,
+    notified_at: str,
+) -> None:
+    """The durable notice row (the six-hour per-owner rate limit)."""
+    try:
+        from daemon.models.disk_watchdog import DiskWatchdogNotice
+
+        row = DiskWatchdogNotice(
+            kind=NOTICE_KIND,
+            population=population,
+            subject=instance_id,
+            path=str(finding.get("path", "") or ""),
+            size_bytes=int(finding.get("size_bytes", 0) or 0),
+            notified_at=notified_at,
+            outcome="sent",
+            payload={
+                "path": str(finding.get("path", "") or ""),
+                "size_bytes": int(finding.get("size_bytes", 0) or 0),
+                "evidence": str(finding.get("evidence", "") or ""),
+                "age_s": float(finding.get("age_s", 0.0) or 0.0),
+            },
+        )
+        storage.insert_notice(engine, row)
+    except Exception as exc:  # noqa: BLE001 — the ledger write is best-effort
+        logger.warning(
+            "[disk-watchdog] owner tap notice write failed: %s: %s",
+            type(exc).__name__,
+            exc,
+        )
+
+
+def _board_service(manager: Any) -> Any:
+    """The manager's board service (or None — a degraded board)."""
+    if manager is None:
+        return None
+    for attribute in ("_board_service", "board_service"):
+        board = getattr(manager, attribute, None)
+        if board is not None:
+            return board
+    return None
+
+
+def _board_body(result: dict, verdict: Any = None) -> str:
+    """The board card body (the attribution findings)."""
+    try:
+        used_ratio = float(getattr(verdict, "used_ratio", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        used_ratio = 0.0
+    level = str(getattr(verdict, "level", "") or "")
+    lines = [
+        "disk owner tap — temporary artefacts at or above the size floor.",
+        f"verdict: {level or 'unknown'} — {used_ratio * 100:.1f}% used.",
+        "",
+    ]
+    notices = result.get("notices_sent") or []
+    if notices:
+        lines.append("attributed (owner notified):")
+        for item in notices:
+            lines.append(
+                f"- {item.get('path', '')} "
+                f"({_human_bytes(item.get('size_bytes', 0))}) — "
+                f"owner {item.get('instance_id', '')} "
+                f"[{item.get('evidence', '')}]"
+            )
+        lines.append("")
+    dead = result.get("owner_dead") or []
+    if dead:
+        lines.append("attributed (owner gone — no notice):")
+        for item in dead:
+            lines.append(
+                f"- {item.get('path', '')} "
+                f"({_human_bytes(item.get('size_bytes', 0))}) — "
+                f"owner {item.get('instance_id', '')} is terminal"
+            )
+        lines.append("")
+    unattributed = result.get("unattributed") or []
+    if unattributed:
+        lines.append("unattributed (no evidence — never guessed):")
+        for item in unattributed:
+            lines.append(
+                f"- {item.get('path', '')} "
+                f"({_human_bytes(item.get('size_bytes', 0))})"
+            )
+    return "\n".join(lines)
+
+
+def _post_board(service: Any, result: dict, verdict: Any = None) -> dict | None:
+    """The board card (deduped against OPEN items carrying the tag)."""
+    board = _board_service(getattr(service, "manager", None))
+    if board is None:
+        return None
+    try:
+        existing = board.list_items(status="open", tag=BOARD_TAG, limit=50)
+    except Exception as exc:  # noqa: BLE001 — the card is best-effort
+        logger.warning(
+            "[disk-watchdog] owner tap board read failed: %s: %s",
+            type(exc).__name__,
+            exc,
+        )
+        existing = None
+    items: list[Any] = []
+    if isinstance(existing, dict):
+        items = list(existing.get("items") or [])
+    elif isinstance(existing, list):
+        items = list(existing)
+    if items:
+        first = items[0]
+        item_id = first.get("id", "") if isinstance(first, dict) else ""
+        return {
+            "item_id": str(item_id or ""),
+            "created": False,
+            "detail": "an open card already carries the tag",
+        }
+    try:
+        created = board.create_item(
+            title="disk owner tap — temporary artefacts to review",
+            body_md=_board_body(result, verdict),
+            tags=[BOARD_TAG],
+            created_by_instance=BOARD_AUTHOR,
+        )
+    except Exception as exc:  # noqa: BLE001 — the card is best-effort
+        logger.warning(
+            "[disk-watchdog] owner tap board write failed: %s: %s",
+            type(exc).__name__,
+            exc,
+        )
+        return {
+            "item_id": "",
+            "created": False,
+            "detail": f"the board write failed: {type(exc).__name__}",
+        }
+    item_id = created.get("id", "") if isinstance(created, dict) else ""
+    return {
+        "item_id": str(item_id or ""),
+        "created": True,
+        "detail": "card created",
+    }
+
+
+# ── the public entry point ─────────────────────────────────────────────
+
+
+async def run_owner_tap(
+    service: Any,
+    verdict: Any,
+    *,
+    tmp_root: str | None = None,
+    proc_root: str = "/proc",
+) -> dict:
+    """Run the owner tap (at most once per ten minutes per population).
+
+    Returns ``{"enabled", "scanned", "skipped_reason", "entries",
+    "notices_sent", "unattributed", "owner_dead", "board_item"}``. The
+    function NEVER raises and NEVER deletes anything.
+    """
+    result: dict[str, Any] = {
+        "enabled": False,
+        "scanned": False,
+        "skipped_reason": "",
+        "entries": [],
+        "notices_sent": [],
+        "unattributed": [],
+        "owner_dead": [],
+        "board_item": None,
+    }
+    try:
+        cfg = getattr(service, "config", None)
+        enabled = bool(getattr(cfg, "owner_notice_enabled", False))
+        result["enabled"] = enabled
+        if not enabled:
+            result["skipped_reason"] = "disabled"
+            return result
+
+        population = _population(service)
+        now = _now_epoch()
+        last = _LAST_SCAN_AT.get(population)
+        if last is not None and (now - last) < SCAN_INTERVAL_S:
+            result["skipped_reason"] = "scan-interval"
+            return result
+
+        try:
+            floor = int(getattr(cfg, "owner_size_floor_bytes", 0) or 0)
+        except (TypeError, ValueError):
+            floor = 0
+        entries = scan_tmp_entries(
+            floor, tmp_root=str(tmp_root or TMP_ROOT), now_epoch=now
+        )
+        _LAST_SCAN_AT[population] = now
+        result["scanned"] = True
+
+        engine = getattr(service, "engine", None)
+        manager = getattr(service, "manager", None)
+        for entry in entries:
+            finding: dict[str, Any] = {
+                "path": str(entry.get("path", "") or ""),
+                "size_bytes": int(entry.get("size_bytes", 0) or 0),
+                "age_s": max(
+                    0.0, now - float(entry.get("mtime_epoch", now) or now)
+                ),
+                "instance_id": None,
+                "evidence": "",
+                "outcome": "unattributed",
+            }
+            attribution = attribute(
+                entry, engine, manager, proc_root=proc_root, now_epoch=now
+            )
+            finding["instance_id"] = attribution.get("instance_id")
+            finding["evidence"] = str(attribution.get("evidence", "") or "")
+            owner_id = finding["instance_id"]
+            if not owner_id:
+                finding["outcome"] = "unattributed"
+                result["unattributed"].append(finding)
+                result["entries"].append(finding)
+                continue
+            if _owner_is_dead(manager, owner_id):
+                finding["outcome"] = "owner-dead"
+                result["owner_dead"].append(finding)
+                result["entries"].append(finding)
+                continue
+            if _rate_limited(engine, owner_id, now):
+                finding["outcome"] = "rate-limited"
+                result["entries"].append(finding)
+                continue
+            try:
+                await manager.enqueue_message_job(
+                    owner_id,
+                    _notice_message(finding),
+                    source="system:disk_watchdog_owner_tap",
+                )
+            except Exception as exc:  # noqa: BLE001 — one owner, one failure
+                finding["outcome"] = f"enqueue-failed: {type(exc).__name__}"
+                logger.warning(
+                    "[disk-watchdog] owner tap notice to %s failed: %s: %s",
+                    owner_id,
+                    type(exc).__name__,
+                    exc,
+                )
+                result["entries"].append(finding)
+                continue
+            notified_at = storage.now_iso()
+            finding["outcome"] = "notified"
+            finding["notified_at"] = notified_at
+            _insert_notice(engine, population, owner_id, finding, notified_at)
+            result["notices_sent"].append(finding)
+            result["entries"].append(finding)
+
+        if entries:
+            result["board_item"] = _post_board(service, result, verdict)
+        return result
+    except Exception as exc:  # noqa: BLE001 — never raise out of the lane
+        logger.warning(
+            "[disk-watchdog] owner tap failed: %s: %s",
+            type(exc).__name__,
+            exc,
+            exc_info=True,
+        )
+        result["skipped_reason"] = f"error: {type(exc).__name__}: {exc}"
+        return result
