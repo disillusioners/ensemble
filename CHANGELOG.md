@@ -5,6 +5,15 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.32.84] — 2026-12-17
+
+### Embedded LLM streaming engine — FIX-1: M1 truncation semantics restored on the production judge path
+
+- **Fixes the v0.32.83 defect (SUPERSEDED-DEFECTIVE — do not promote v0.32.83).** The migrated judge path rode the engine's `validate_llm_response` Check 1, which raised ``LLMResponseValidationError`` whenever ``finish_reason == "length"`` — transient-classified, so the facade burned its retry budget and re-raised, and the POK gate classified ``llm_error``: a COMPLETE parseable verdict was refused (the 128-live-refusals defect) and an unparsable one never reached the M1 ``truncated`` classification or its escalated retry. The snapshot sites lost truncated-but-parseable content (search fell back to rerank order; trigger queries returned ``[]``).
+- **Source suppression (not catch-after):** ``check_truncation: bool = True`` is threaded ``validate_llm_response`` (gates Check 1 ONLY; Check 2 malformed tool calls and Check 3 empty unchanged) → ``classify_llm_errors`` → ``ChatFailoverBinding`` / ``wrap_langchain_failover`` → ``stream_text``. Default ON — graph, compaction, title-gen, memoir and skill callers are unchanged. The POK judge, snapshot search and snapshot embedding pass ``check_truncation=False`` for raw-SDK parity (no retry burn, no wall-clock starvation of the escalated retry).
+- **pok_gate:** ``shape_sink`` is content-free again (``content`` / ``reasoning_content`` live only in the ``JudgeAnswer``); ``_call_judge_with_retry`` untouched.
+- **Tests (real wire, no scripted seam):** length + parseable verdict ACCEPTED on attempt 1 (1 request); length + unparsable → ``truncated`` → escalated retry (JSON-only clause + max_tokens 16384) → ``POKGateUnavailable("truncated")``; length + both-empty → ``truncated``; empty → ``llm_error``; snapshot: LLM-picked order wins over rerank fallback, trigger queries parsed (1 request each). Mutants that re-break M1 go RED (restore byte-identical → GREEN). Unit pack 113 nodes PASS; merged-tip gate run 731 passed / 1 pre-existing base-red.
+
 ## [v0.32.83] — 2026-12-17
 
 ### Embedded LLM streaming engine — the last 3 non-streaming call sites, cap cancellation, observability
