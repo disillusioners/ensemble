@@ -1632,10 +1632,20 @@ async def _delivery_leg(
             "roles": order.get("roles"),
         }
     else:
-        # IDLE: a REAL turn started (status RUNNING) after the notify.
-        turn = _wait_for_turn_start(harness, creator_id, timeout_s=120)
+        # IDLE: the notify woke a REAL turn. The primary proof is the
+        # assistant message that FOLLOWS the notify (poll_delivery's
+        # ``assistant_after`` milestone, observed above); the status-RUNNING
+        # witness is best-effort and is captured here with a SHORT window
+        # so a turn that already finished does not burn the budget.
+        turn = _wait_for_turn_start(harness, creator_id, timeout_s=5)
         leg["turn_start"] = turn
         leg["final_status"] = api.instance_info(creator_id).get("status")
+        # The assistant_after milestone from poll_delivery is the durable
+        # proof that a turn ran after the notify (it survives even when
+        # the status window missed a fast turn).
+        leg["assistant_after_at_s"] = delivery.get(
+            "notify_to_assistant_after_s"
+        )
     leg["final_lane_counts"] = lane_counts(harness, view["view_id"])
     return leg
 
