@@ -1624,6 +1624,122 @@ async def scenario_scale_midturn(harness: Harness) -> dict[str, Any]:
     out["distinct_hashes"] = len(set(hashes)) == len(hashes)
     return out
 
+async def scenario_scale_idle(harness: Harness) -> dict[str, Any]:
+    """Scale: N=10 notifies while the creator is idle."""
+    out: dict[str, Any] = {}
+    api = MainApi(harness)
+    project = api.create_project(f"{harness.tag_prefix}-scale-idle")
+    harness.created["project_ids"].append(project["project_id"])
+    out["project_id"] = project["project_id"]
+    creator = api.spawn_instance(CREATOR_AGENT, project["project_id"])
+    creator_id = creator["instance_id"]
+    harness.created["instance_ids"].append(creator_id)
+    out["creator_id"] = creator_id
+
+    rel = f"qa/{harness.tag_prefix}-scale-idle.html"
+    view = publish_interactive_view(
+        harness,
+        creator_instance_id=creator_id,
+        creator_agent_id=CREATOR_AGENT,
+        project_id=project["project_id"],
+        title=f"{harness.tag_prefix} scale idle",
+        questions=[{
+            "text": "What should the scale run check?",
+            "type": "text",
+            "required": True,
+            "options": None,
+            "recommended": None,
+        }],
+        rel_path=rel,
+    )
+    out["view_id"] = view["view_id"]
+    viewer = Viewer("reports", rel, harness.sidecar_base)
+    post = viewer.enter_passcode(view["passcode"])
+    if not post.get("set_cookie_present"):
+        raise HarnessError(f"passcode POST did not grant a cookie: {post}")
+    shell = viewer.shell_page()
+    token = (shell.pop("_bootstrap") or {}).get("token")
+    if not token:
+        raise HarnessError("the served page carried no bootstrap token")
+
+    # Ensure idle at notify time.
+    info = api.instance_info(creator_id)
+    out["status_at_notify"] = info.get("status")
+    if info.get("status") != "idle":
+        raise HarnessError(f"scale-idle: creator not idle: {info.get('status')}")
+
+    N = 10
+    jobs: list[dict[str, Any]] = []
+    t0 = time.monotonic()
+    for i in range(N):
+        flow = answer_and_notify(
+            viewer,
+            view_id=view["view_id"],
+            write_token=token,
+            question_id=view["question_ids"][0],
+            answer_text=f"scale idle answer {i}",
+            note=f"scale-idle-{i}",
+        )
+        notify_body = flow["notify"]["body"] if isinstance(flow["notify"]["body"], dict) else {}
+        if flow["notify"]["status_code"] != 200:
+            raise HarnessError(f"scale-idle notify {i} failed: {flow['notify']}")
+        if notify_body.get("creator_signal") != "queued":
+            raise HarnessError(f"scale-idle notify {i} signal != queued: {notify_body}")
+        jobs.append({
+            "i": i,
+            "job_id": notify_body.get("job_id"),
+            "message_id": notify_body.get("message_id"),
+            "hash": notify_body.get("answer_set_hash"),
+        })
+    out["enqueue_elapsed_s"] = round(time.monotonic() - t0, 1)
+    out["n_enqueued"] = len(jobs)
+    harness.phase("scale_idle_enqueued", n=len(jobs), elapsed=out["enqueue_elapsed_s"])
+
+    deliveries = []
+    t1 = time.monotonic()
+    for j in jobs:
+        harness.phase("scale_idle_poll_start", i=j["i"])
+        d = poll_delivery(
+            harness,
+            instance_id=creator_id,
+            view_id=view["view_id"],
+            job_id=j["job_id"],
+            message_id=j["message_id"],
+            notify_needle="live-view interactive",
+            timeout_s=60.0,
+        )
+        deliveries.append({"i": j["i"], "consumed": d["consumed"],
+                           "assistant_after": d["assistant_after"],
+                           "finalized": d["finalized"],
+                           "final_state": d["final_state"]})
+        harness.phase("scale_idle_poll_done", i=j["i"],
+                     finalized=d["finalized"],
+                     elapsed=round(time.monotonic() - t1, 1))
+    out["finalize_elapsed_s"] = round(time.monotonic() - t1, 1)
+    out["deliveries"] = deliveries
+    not_fin = [d["i"] for d in deliveries if not d["finalized"]]
+    if not_fin:
+        raise HarnessError(f"scale-idle not finalized: {not_fin}")
+
+    # Probe job.
+    probe = api.send_message(creator_id, "Probe: summarize in one short sentence.")
+    out["probe"] = {"status_code": probe["status_code"]}
+    _deadline = time.monotonic() + 60
+    while time.monotonic() < _deadline:
+        info = api.instance_info(creator_id)
+        if info.get("status") not in ("running", "processing"):
+            break
+        time.sleep(1.0)
+    out["probe_final_status"] = api.instance_info(creator_id).get("status")
+
+    out["final_lane_counts"] = lane_counts(harness, view["view_id"])
+    jr = job_rows(harness, view["view_id"])
+    out["job_row_count"] = len(jr)
+    out["admission_states"] = sorted({r.get("admission_state") for r in jr})
+    hashes = [j["hash"] for j in jobs]
+    out["distinct_hashes"] = len(set(hashes)) == len(hashes)
+    return out
+
 async def scenario_smoke(harness: Harness) -> dict[str, Any]:
     """Boot both, publish, ONE notify, prove the transcript carries it."""
     out: dict[str, Any] = {}
@@ -2175,6 +2291,7 @@ SCENARIOS = {
     "delivery-idle": scenario_delivery_idle,
     "custom-agent": scenario_custom_agent,
     "scale-midturn": scenario_scale_midturn,
+    "scale-idle": scenario_scale_idle,
 }
 
 
