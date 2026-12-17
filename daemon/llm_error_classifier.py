@@ -591,8 +591,11 @@ def _redact_secret_shaped_tokens(text: str) -> str:
     """Redact secret-shaped tokens from a harvest message (best-effort)."""
     try:
         out = text
+        # N3 — the keyword alternation is WORD-BOUNDARY anchored: without
+        # the leading ``\b`` a keyword embedded in an innocuous word
+        # ("monkey…" → "key…") matched and redacted a slice of it.
         out = re.sub(
-            r"(?i)(?:sk|pk|api|token|secret|key)[-_]?[A-Za-z0-9]{8,}",
+            r"(?i)\b(?:sk|pk|api|token|secret|key)[-_]?[A-Za-z0-9]{8,}",
             "[REDACTED]",
             out,
         )
