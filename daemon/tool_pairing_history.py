@@ -360,7 +360,9 @@ def _entry_with_id(entry, new_id: str):
     MESSAGE breaks the identity-based removal (``:719-727``) and the Phase-1
     substitution; copying an ENTRY is exactly what the W4 producer guard
     already does. The object branch is defensive only (entries are dicts on
-    the OpenAI wire) and falls back to the original entry if the copy fails.
+    the OpenAI wire) and falls back to the original entry if the copy fails
+    — N2: that fall-back logs a WARNING, because the returned entry still
+    carries its FALSY id (the re-id did not land).
     """
     if isinstance(entry, dict):
         return {**entry, "id": new_id}
@@ -376,6 +378,18 @@ def _entry_with_id(entry, new_id: str):
 
             return _dc_replace(entry, id=new_id)
         except Exception:  # pragma: no cover - defensive
+            # N2 — the copy AND the dataclass replace both failed: the
+            # ORIGINAL entry is returned, so the re-id did NOT land and
+            # the entry still carries its FALSY id. Say so out loud
+            # (the W1 full-history heal picks it up at the next
+            # dispatch) — a silent fall-back would hide a real
+            # degradation.
+            logger.warning(
+                "[ToolPairing:FULL] could not clone an entry to re-id it "
+                "(non-dict, copy + dataclass-replace both failed) — the "
+                "ORIGINAL entry ships with its falsy id unchanged; "
+                "relying on the W1 full-history heal at the next dispatch"
+            )
             return entry
 
 
