@@ -100,6 +100,62 @@
           "defaultConfiguration": "development"
         }
       }
+    },
+    "qa-app": {
+      "projectType": "application",
+      "root": "projects/qa-app",
+      "sourceRoot": "projects/qa-app/src",
+      "prefix": "qa",
+      "architect": {
+        "build": {
+          "builder": "@angular/build:application",
+          "options": {
+            "browser": "projects/qa-app/src/main.ts",
+            "index": "projects/qa-app/src/index.html",
+            "tsConfig": "projects/qa-app/tsconfig.app.json",
+            "inlineStyleLanguage": "scss",
+            "polyfills": [],
+            "assets": [],
+            "styles": [
+              "projects/qa-app/src/styles.scss"
+            ],
+            "outputPath": {
+              "base": "dist/frontend/browser/qa-app",
+              "browser": ""
+            },
+            "deployUrl": "/views/public/qa-app/"
+          },
+          "configurations": {
+            "production": {
+              "budgets": [
+                {
+                  "type": "initial",
+                  "maximumWarning": "400kB",
+                  "maximumError": "1MB"
+                },
+                {
+                  "type": "anyComponentStyle",
+                  "maximumWarning": "8kB",
+                  "maximumError": "24kB"
+                }
+              ],
+              "outputHashing": "all",
+              "optimization": {
+                "styles": {
+                  "inlineCritical": false
+                }
+              }
+            },
+            "development": {
+              "optimization": false,
+              "extractLicenses": false,
+              "sourceMap": true,
+              "namedChunks": true
+            }
+          },
+          "defaultConfiguration": "production"
+        }
+      }
     }
   }
 }

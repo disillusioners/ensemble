@@ -6181,6 +6181,24 @@ class LiveViewsRootConfig(BaseModel):
         default=True,
         description="When false, the root is registered but every request 404s.",
     )
+    # R-ASSET-GATE / E9 (qna-angular-spa, 2026-12-16): the ONLY field the
+    # anonymous asset-lane exemption asserts. A root flagged read-only is
+    # a build artifact tree (the `qa-app` SPA bundle) the daemon never
+    # writes; the public-lane exemption in `daemon/routers/live_views.py`
+    # REFUSES a root that does not set it. Default False keeps every
+    # existing seed root and every operator config byte-identical
+    # (serialization-compatible: the default is omitted on dump only
+    # when the caller asks for defaults; the field itself is additive).
+    read_only: bool = Field(
+        default=False,
+        description=(
+            "Mark the root as read-only daemon-owned asset storage. The "
+            "public-lane asset exemption (root-keyed, `qa-app` ONLY) "
+            "REFUSES a root without this flag — a writable root must never "
+            "obtain an anonymous serve lane. Default False: every "
+            "operator-declared and seeded root stays exactly as before."
+        ),
+    )
     allowed_extensions: list[str] | None = Field(
         default=None,
         description=(
@@ -9739,6 +9757,12 @@ ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_PORT = (
     "ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_PORT"
 )
 ENSEMBLE_LIVE_VIEWS_TRUSTED_FRONT = "ENSEMBLE_LIVE_VIEWS_TRUSTED_FRONT"
+# qna-angular-spa D1b — the PER-PROCESS PUBLIC ORIGIN. The name is
+# DERIVED from the config prefix + the flat field name (same shape as
+# the bind/trusted_front constants above); it is the UNIT-OWNED env
+# var (E6): the wrapper's ALLOWED_ENV_NAMES + UNIT_OWNED_ENV_NAMES and
+# the unit's Environment= line must carry it — never the shared .env.
+ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL = "ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL"
 
 
 def _resolve_service_tool_enabled(ens_value: str | None, yaml_value: Any) -> bool:
@@ -10120,6 +10144,172 @@ def _resolve_live_views_trusted_front(
         yaml_raw=yaml_value,
         yaml_malformed=yaml_malformed,
     )
+
+
+class LiveViewsExternalBaseResolution(NamedTuple):
+    """THE RESOLVED ``external_base_url`` ANCHOR — PURE (no daemon state).
+
+    qna-angular-spa D1b: the ``trusted_front`` SHAPE (env wins; the yaml
+    stays the SHARED DEFAULT), applied ONLY when the process's
+    ENV-RESOLVED role is the public surface (see
+    :func:`_external_base_url_role_gate_armed` — the gate reads the ROLE
+    ENV itself, never the yaml-forgeable ``standalone_role`` field).
+
+    Attributes:
+        value: The resolved, NORMALIZED base (the same normalization
+            ``LiveViewsService._validate_external_base_url`` applies —
+            trailing slash stripped, scheme lowercased), or ``None``
+            when both tiers are silent.
+        source: ``"env"`` / ``"yaml"`` / ``"default"`` — same vocabulary
+            as :class:`TrustedFrontResolution.source`.
+        env_raw: The cleaned env string, or ``None`` when absent.
+        yaml_raw: The raw yaml value (or ``None``).
+        env_malformed: True when the env tier carried a non-empty value
+            that is not a valid base. The RESOLVER ignores it (the tier
+            is treated as silent) and FLAGS it; the CALLER decides: in
+            the ARMED branch (the only production caller) a malformed
+            env value RAISES (F-2 — the house's fail-loud convention,
+            mirroring the yaml tier), because a silent fallback to the
+            ``www`` default is indistinguishable from "the wrapper never
+            landed at all".
+        yaml_malformed: True when the yaml carries a value that is not
+            a valid base. A malformed YAML value RAISES in the caller
+            (the house's fail-loud convention for operator-authored
+            yaml), so this flag is only ever False on a successful
+            resolution.
+    """
+
+    value: str | None
+    source: str
+    env_raw: str | None
+    yaml_raw: Any
+    env_malformed: bool
+    yaml_malformed: bool
+
+
+def _validate_external_base_url_shape(value: str) -> str | None:
+    """Validate a base URL the way the SERVICE validates it (the oracle).
+
+    Lazy-imports ``BaseURLResolver._validate_external_base_url`` — the
+    single normalization/structural gate the runtime consumer applies —
+    so the config tier cannot accept a value the service would refuse
+    (or normalize it differently). Returns the normalized value, or
+    ``None`` when malformed. config.py stays a leaf at IMPORT time (the
+    lazy import mirrors the ``roots`` validator's pattern above).
+    """
+    from daemon.services.live_views import BaseURLResolver
+
+    return BaseURLResolver._validate_external_base_url(value)
+
+
+def _resolve_live_views_external_base_url(
+    ens_value: str | None, yaml_value: Any
+) -> LiveViewsExternalBaseResolution:
+    """Pure resolver for ``ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL`` (D1b).
+
+    **THE ENV TIER WINS; THE YAML MAY SERVE AS A DEFAULT** — the
+    ``trusted_front`` shape, NOT the bind-key env-only shape: both
+    processes share the install yaml, and the MAIN's unit is not this
+    lane's artifact, so a yaml ``www`` value must survive as the
+    main's default. The caller applies the result ONLY when the
+    ENV-RESOLVED role is the public surface (the role gate); in every
+    other process the yaml tier stands untouched (today's init-kwarg
+    pass-through).
+
+    The tier comparison is on the NORMALIZED values (the service's own
+    normalization — trailing slash, scheme case) so ``…dev`` and
+    ``…dev/`` are the SAME value.
+
+    A MALFORMED ENV value is IGNORED by the resolver (the env tier is
+    treated as silent) and FLAGGED; the CALLER decides — in the ARMED
+    branch it RAISES (F-2: a malformed armed-sidecar env value is a
+    config error, mirroring the MALFORMED YAML value, which RAISES in
+    the caller — the house's fail-loud convention for operator-authored
+    values). The EMPTY env stays silent (the legitimate "not armed"
+    case).
+
+    Empty-string safe on the env tier (the ``_clean_env_value``
+    contract: a bare ``KEY=`` line in ``.env`` normalizes to UNSET).
+    """
+    cleaned_env = _clean_env_value(ens_value)
+    env_normalized: str | None = None
+    env_malformed = False
+    if cleaned_env is not None:
+        env_normalized = _validate_external_base_url_shape(cleaned_env)
+        if env_normalized is None:
+            env_malformed = True
+
+    yaml_normalized: str | None = None
+    yaml_malformed = False
+    if yaml_value is not None:
+        if isinstance(yaml_value, str) and not yaml_value.strip():
+            yaml_value = None  # a blank yaml value is NOT a value
+        else:
+            yaml_normalized = _validate_external_base_url_shape(
+                str(yaml_value)
+            )
+            if yaml_normalized is None:
+                yaml_malformed = True
+
+    if env_normalized is not None:
+        return LiveViewsExternalBaseResolution(
+            value=env_normalized,
+            source="env",
+            env_raw=cleaned_env,
+            yaml_raw=yaml_value,
+            env_malformed=env_malformed,
+            yaml_malformed=yaml_malformed,
+        )
+    if yaml_normalized is not None:
+        return LiveViewsExternalBaseResolution(
+            value=yaml_normalized,
+            source="yaml",
+            env_raw=cleaned_env,
+            yaml_raw=yaml_value,
+            env_malformed=env_malformed,
+            yaml_malformed=yaml_malformed,
+        )
+    return LiveViewsExternalBaseResolution(
+        value=None,
+        source="default",
+        env_raw=cleaned_env,
+        yaml_raw=yaml_value,
+        env_malformed=env_malformed,
+        yaml_malformed=yaml_malformed,
+    )
+
+
+def _external_base_url_role_gate_armed(env_role_raw: str | None) -> bool:
+    """The D1b role gate — PURE.
+
+    Arms the ``external_base_url`` carve-out ONLY for the public
+    surface. **THE ROLE IS READ FROM THE ENV ITSELF** (the raw value is
+    passed in by the caller, which reads it through
+    ``standalone_mode.read_role_from_env`` — ``config.py`` never reads
+    the role's env directly): the yaml is copied WHOLESALE into init
+    kwargs (``load_config`` builds ``live_views_config`` from the yaml
+    block) and ``standalone_role`` is never popped (only
+    ``standalone_role_yaml`` is), so a forged yaml role MUST NOT arm
+    the gate — the same B1 ruling that made the role env-only for the
+    boot dispatch.
+
+    The dispatch is the BOOT DISPATCH ITSELF
+    (``standalone_mode.resolve_role_dispatch``) with ``yaml_role=None``:
+    its exact-env rule (the raw bytes must equal ``public-surface`` —
+    no trimming, no case folding) is the wrapper guard's rule too, so
+    the daemon and the wrapper can never disagree about which process
+    this is. A padded or case-folded value resolves NEUTRAL/REFUSE and
+    the gate stays OFF.
+    """
+    if env_role_raw is None:
+        return False
+    from daemon.services.standalone_mode import (
+        DISPATCH_PUBLIC_SURFACE,
+        resolve_role_dispatch,
+    )
+
+    dispatch = resolve_role_dispatch(env_role_raw, yaml_role=None)
+    return dispatch.decision == DISPATCH_PUBLIC_SURFACE
 
 
 def _install_service_tool_enabled(value: bool) -> None:
@@ -11249,6 +11439,110 @@ def load_config(config_path: str | None = None) -> Config:
         _lv_trusted_front.value,
         _lv_trusted_front.source,
     )
+
+    # ─────────────────────────────────────────────────────────────────
+    # qna-angular-spa D1b: the PER-PROCESS PUBLIC ORIGIN —
+    # ``external_base_url`` in the trusted_front SHAPE, ROLE-GATED on
+    # the ENV-RESOLVED role.
+    #
+    # The yaml is SHARED by the main and the sidecar; the sidecar's
+    # public origin (view.ensem.dev) must not touch the MAIN's (www).
+    # The bind-key env-only shape would apply to BOTH processes and
+    # strip the main's www — forbidden. So:
+    #
+    # * the carve-out ARMS ONLY when the process's ENV-RESOLVED role is
+    #   the public surface (:func:`_external_base_url_role_gate_armed`
+    #   reads the ROLE ENV itself through the boot dispatch's exact-env
+    #   rule — never the yaml-forgeable ``standalone_role`` field);
+    # * when ARMED, the resolution is RESOLVE-then-INJECT (pop the yaml
+    #   key, inject the resolved value) so the init-kwarg-beats-env
+    #   inversion cannot occur, and a two-tier DISAGREEMENT is reported
+    #   LOUDLY with BOTH values named (env wins);
+    # * when NOT armed, the yaml tier stands UNTOUCHED (the main keeps
+    #   its yaml ``www`` even if its environment carries a sidecar
+    #   value) — byte-identical to today's pass-through.
+    # ─────────────────────────────────────────────────────────────────
+    from daemon.services.standalone_mode import read_role_from_env
+
+    _lv_env_role_raw = read_role_from_env()
+    if _external_base_url_role_gate_armed(_lv_env_role_raw):
+        _lv_external_base = _resolve_live_views_external_base_url(
+            os.environ.get(ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL),
+            _lv_yaml_block.get("external_base_url"),
+        )
+        if _lv_external_base.yaml_malformed:
+            raise ValueError(
+                f"Invalid live_views.external_base_url value "
+                f"{_lv_external_base.yaml_raw!r} — expected an "
+                f"http(s):// base URL with no path or userinfo"
+            )
+        if _lv_external_base.env_malformed:
+            # F-2 (final small round): a malformed ARMED-sidecar env
+            # value is a CONFIG ERROR — it RAISES, mirroring the yaml
+            # tier (which raises in the armed branch only). The old
+            # behaviour (a WARNING + the ``www`` default) was SILENT
+            # in the one way that hurts: its end state is
+            # INDISTINGUISHABLE from "the wrapper never landed at
+            # all" (a 403 storm that reads as an attack). The EMPTY
+            # env stays SILENT — that is the legitimate "not armed"
+            # case, not a malformed one.
+            #
+            # The RAW VALUE IS NOT ECHOED: an operator-set env value
+            # can carry secret-shaped text, so the error NAMES THE
+            # VARIABLE and the expected shape only.
+            raise ValueError(
+                f"Invalid {ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL} value — "
+                f"expected an http(s):// base URL with no path or "
+                f"userinfo (the accepted shape is scheme://host[:port])"
+            )
+        if (
+            _lv_external_base.env_raw is not None
+            and _lv_external_base.yaml_raw is not None
+            and _lv_external_base.source == "env"
+            and _validate_external_base_url_shape(
+                str(_lv_external_base.yaml_raw)
+            )
+            != _lv_external_base.value
+        ):
+            logger.warning(
+                "[LiveViews] external_base_url DISAGREEMENT: the ENV tier "
+                "says %s (%s=%r) and the install yaml says %s "
+                "(live_views.external_base_url=%r) — they DISAGREE; the "
+                "ENV tier WINS (the yaml serves only as the shared "
+                "default when the env tier is silent). The resolved "
+                "value is %s (source=%s).",
+                _lv_external_base.value,
+                ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL,
+                _lv_external_base.env_raw,
+                _validate_external_base_url_shape(
+                    str(_lv_external_base.yaml_raw)
+                ),
+                _lv_external_base.yaml_raw,
+                _lv_external_base.value,
+                _lv_external_base.source,
+            )
+        live_views_config.pop("external_base_url", None)
+        live_views_config["external_base_url"] = _lv_external_base.value
+        logger.info(
+            "[LiveViews] external_base_url=%s (source=%s, "
+            "role_gate=armed role=%r) — the D1b carve-out is applied "
+            "for THIS process only",
+            _lv_external_base.value,
+            _lv_external_base.source,
+            _lv_env_role_raw,
+        )
+    else:
+        # NOT ARMED — the yaml tier stands untouched (the main keeps
+        # its yaml value; the init-kwarg pass-through is today's
+        # behavior, byte-identical). The role gate NEVER consults the
+        # yaml's standalone_role: a forged yaml role must not arm this.
+        logger.info(
+            "[LiveViews] external_base_url carve-out not armed "
+            "(role_gate=off for role=%r) — live_views.external_base_url "
+            "resolves from the yaml/init-kwarg tier (%r)",
+            _lv_env_role_raw,
+            _lv_yaml_block.get("external_base_url"),
+        )
     # Operator can override / disable individual seed roots by
     # writing a ``live_views.roots:`` block in config.yaml —
     # pydantic REPLACES the default dict (the seeded

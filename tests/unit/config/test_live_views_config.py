@@ -363,3 +363,78 @@ class TestMaxMediaBytes:
             _resolve_live_views_max_media_bytes(None, [4096])
         with pytest.raises(ValueError):
             _resolve_live_views_max_media_bytes(None, {"v": 4096})
+
+
+# ===========================================================================
+# Group: read_only (qna-angular-spa R-ASSET-GATE / E9)
+# ===========================================================================
+
+
+class TestReadOnlyField:
+    """``LiveViewsRootConfig.read_only`` — the asset-exemption input.
+
+    The field is ADDITIVE: its default (``False``) must leave every
+    seeded root, every operator-declared root and every serialized
+    config shape exactly as before (a config that never mentions the
+    key loads clean and dumps ``read_only: false``).
+    """
+
+    def test_default_is_false(self):
+        entry = LiveViewsRootConfig(type="filesystem", path="/tmp/whatever")
+        assert entry.read_only is False
+
+    def test_explicit_true_is_preserved(self):
+        entry = LiveViewsRootConfig(
+            type="filesystem", path="/tmp/whatever", read_only=True
+        )
+        assert entry.read_only is True
+
+    def test_seed_roots_are_not_read_only(self):
+        """EVERY existing seed root keeps read_only=False (no behaviour flip)."""
+        from daemon.config import _seed_phase1_roots
+
+        seeds = _seed_phase1_roots()
+        assert seeds, "the seed set is empty — the fixture premise is wrong"
+        assert all(entry.read_only is False for entry in seeds.values())
+
+    def test_default_config_roots_are_not_read_only(self):
+        assert all(
+            entry.read_only is False for entry in LiveViewsConfig().roots.values()
+        )
+
+    def test_absent_key_in_a_config_payload_defaults_false(self):
+        """Serialization compatibility: a payload WITHOUT the key loads."""
+        entry = LiveViewsRootConfig.model_validate(
+            {"type": "filesystem", "path": "/tmp/whatever"}
+        )
+        assert entry.read_only is False
+
+    def test_dump_and_revalidate_round_trips_the_field(self):
+        entry = LiveViewsRootConfig(
+            type="filesystem",
+            path="/tmp/whatever",
+            allowed_extensions=["js", "css"],
+            read_only=True,
+        )
+        dumped = entry.model_dump()
+        assert dumped["read_only"] is True
+
+        again = LiveViewsRootConfig.model_validate(dumped)
+        assert again.read_only is True
+        assert again.allowed_extensions == ["js", "css"]
+
+    def test_read_only_does_not_relax_the_shape_validator(self):
+        """A read_only root is still a normal root — path still required."""
+        with pytest.raises(ValidationError):
+            LiveViewsRootConfig(type="filesystem", path="", read_only=True)
+
+    def test_read_only_coexists_with_the_allow_list(self):
+        """The exemption's two refusal inputs are independent fields."""
+        entry = LiveViewsRootConfig(
+            type="filesystem",
+            path="/tmp/whatever",
+            allowed_extensions=["js", "css", "woff2"],
+            read_only=True,
+        )
+        assert "html" not in entry.allowed_extensions
+        assert entry.read_only is True

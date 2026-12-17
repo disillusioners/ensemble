@@ -12,6 +12,7 @@ row-level invariants for the interactive Q&A publishing lane.
 import asyncio
 import importlib
 import inspect
+import json
 import logging
 import os
 import re
@@ -2089,3 +2090,115 @@ def test_discard_view_rows_discard_raises_logs_prefix_and_type_only(caplog):
     records = _tool_site_records(caplog, "discard_view raised", level="ERROR")
     assert all("RuntimeError" in r.getMessage() for r in records)
     _assert_tool_error_logs_carry_no_full_id(caplog, [view_id])
+
+
+# ─────────────────────────────────────────────────────────────────
+# qna-angular-spa Phase 3 — the publish-time RENDERER SELECTOR
+# (D5/D5a: ``template`` | ``shell``; soak default = ``template``).
+# ─────────────────────────────────────────────────────────────────
+
+
+_CANONICAL_SHELL_TEMPLATE = (
+    "<!doctype html>\n"
+    '<html lang="en">\n'
+    "<head>\n"
+    '  <meta charset="utf-8">\n'
+    '  <meta name="ensemble-view" content="spa-shell">\n'
+    "  <title>Q&amp;A</title>\n"
+    "</head>\n"
+    "<body>\n"
+    '  <qa-root ngCspNonce="__CSP_NONCE__"></qa-root>\n'
+    '  <script type="application/json" id="ens-qa-bootstrap">'
+    '{"view_id": __VIEW_ID__, "token": __TOKEN__}</script>\n'
+    '  <script src="/views/public/qa-app/entry.js" type="module" '
+    'nonce="__CSP_NONCE__"></script>\n'
+    "</body>\n"
+    "</html>\n"
+)
+
+_QA_QUESTION = {
+    "text": "Which option?",
+    "type": "text",
+    "required": False,
+    "options": None,
+    "recommended": None,
+}
+
+
+def _install_shell_bundle(tmp_path, monkeypatch):
+    """Patch the shell-template source at the SAME seam publish reads."""
+    from daemon.services import live_views as lv_service
+
+    payload = tmp_path / "qa-app-bundle"
+    payload.mkdir()
+    (payload / "index.html").write_text(
+        _CANONICAL_SHELL_TEMPLATE, encoding="utf-8"
+    )
+    (payload / "entry.js").write_text("console.log('entry');")
+    (payload / "entry.css").write_text("/* entry */")
+    monkeypatch.setattr(lv_service, "qa_app_asset_root_dir", lambda: payload)
+    return payload
+
+
+def test_publish_default_renderer_is_template(manager, tmp_path):
+    """The SOAK default publishes a template page (NO shell marker)."""
+    publish, _answers, _notify, _rotate = _tools(manager)
+    out = _call(
+        publish, path="qa/default.html", title="t",
+        questions=[dict(_QA_QUESTION)],
+    )
+    assert "Error" not in out.splitlines()[0], out
+    page = manager.live_views_service.root_path("reports") / "qa/default.html"
+    text = page.read_text(encoding="utf-8")
+    assert '<meta name="ensemble-view" content="spa-shell">' not in text
+    assert "__CSP_NONCE__" in text
+
+
+def test_publish_shell_renderer_bakes_the_marker_and_token(
+    manager, tmp_path, monkeypatch
+):
+    _install_shell_bundle(tmp_path, monkeypatch)
+    publish, _answers, _notify, _rotate = _tools(manager)
+    out = _call(
+        publish, path="qa/spa.html", title="t",
+        questions=[dict(_QA_QUESTION)], renderer="shell",
+    )
+    assert "Error" not in out.splitlines()[0], out
+    page = manager.live_views_service.root_path("reports") / "qa/spa.html"
+    text = page.read_text(encoding="utf-8")
+    assert '<meta name="ensemble-view" content="spa-shell">' in text
+    # The token + view id are BAKED as json.dumps string literals; the
+    # nonce placeholder rides to the serve path.
+    assert "__TOKEN__" not in text and "__VIEW_ID__" not in text
+    assert "__CSP_NONCE__" in text
+    view_id = manager.live_view_interactive_service._views and list(
+        manager.live_view_interactive_service._views
+    )[-1]
+    assert json.dumps(view_id) in text
+
+
+def test_publish_shell_without_a_built_bundle_is_refused(
+    manager, tmp_path, monkeypatch
+):
+    from daemon.services import live_views as lv_service
+
+    empty = tmp_path / "empty-bundle"
+    empty.mkdir()
+    monkeypatch.setattr(lv_service, "qa_app_asset_root_dir", lambda: empty)
+    publish, _answers, _notify, _rotate = _tools(manager)
+    out = _call(
+        publish, path="qa/spa.html", title="t",
+        questions=[dict(_QA_QUESTION)], renderer="shell",
+    )
+    assert out.startswith("Error")
+    assert "shell bundle is not built" in out
+
+
+def test_publish_refuses_an_unknown_renderer(manager):
+    publish, _answers, _notify, _rotate = _tools(manager)
+    out = _call(
+        publish, path="qa/x.html", title="t",
+        questions=[dict(_QA_QUESTION)], renderer="spa",
+    )
+    assert out.startswith("Error")
+    assert "unknown renderer" in out

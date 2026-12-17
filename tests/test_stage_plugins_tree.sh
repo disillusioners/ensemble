@@ -84,6 +84,22 @@ _seed_executor_family() {
     return 0
 }
 
+# _seed_qa_app_bundle <fake-repo-root> — the qa-app SPA bundle is a REQUIRED
+# stage payload source (qna-angular-spa phase 6): stage.sh REFUSES exit 78
+# unless frontend/dist/frontend/browser/qa-app/{index.html,entry.js,entry.css}
+# all exist. Every fixture build here must seed it — the ones that expect a
+# GREEN stage, AND the no-plugins/ ones that expect a refusal from a LATER
+# precondition (the plugins/ guard runs first, but a refusal must stay
+# attributable to the precondition under test, never to an unrelated missing
+# payload source).
+_seed_qa_app_bundle() {
+    local _qa_dir="$1/frontend/dist/frontend/browser/qa-app"
+    mkdir -p "$_qa_dir"
+    printf 'stub-qa-shell\n'     > "$_qa_dir/index.html"
+    printf 'stub-qa-entry-js\n'  > "$_qa_dir/entry.js"
+    printf 'stub-qa-entry-css\n' > "$_qa_dir/entry.css"
+}
+
 PASS=0
 FAIL=0
 FAILED_TESTS=""
@@ -154,6 +170,7 @@ printf 'stub-agent-definition\n' > "$FAKE_REPO/agents/leader/soul.md"
 printf 'port: ${PORT:-8088}\n' > "$FAKE_REPO/config.yaml"
 printf 'stub-index\n' > "$FAKE_REPO/frontend/dist/frontend/browser/index.html"
 printf 'stub-app\n' > "$FAKE_REPO/frontend/dist/frontend/browser/main.js"
+_seed_qa_app_bundle "$FAKE_REPO"
 printf 'CREATE TABLE x (id int);\n' > "$FAKE_REPO/daemon/migrations/versions/20260101_000001_init.sql"
 
 # Stub plugins/ payload — two plugins so the per-file map is non-trivial
@@ -197,6 +214,7 @@ _reset_fixture_repo() {
     printf 'port: ${PORT:-8088}\n' > "$FAKE_REPO/config.yaml"
     printf 'stub-index\n' > "$FAKE_REPO/frontend/dist/frontend/browser/index.html"
     printf 'stub-app\n' > "$FAKE_REPO/frontend/dist/frontend/browser/main.js"
+    _seed_qa_app_bundle "$FAKE_REPO"
     printf 'CREATE TABLE x (id int);\n' > "$FAKE_REPO/daemon/migrations/versions/20260101_000001_init.sql"
     printf 'plugin: opendesign\nlicense: Apache-2.0\nschema_version: 1.0.3\n' > \
         "$FAKE_REPO/plugins/opendesign/MANIFEST.yaml"
@@ -400,6 +418,7 @@ printf 'stub-agent-definition\n' > "$FAKE_REPO/agents/leader/soul.md"
 printf 'port: ${PORT:-8088}\n' > "$FAKE_REPO/config.yaml"
 printf 'stub-index\n' > "$FAKE_REPO/frontend/dist/frontend/browser/index.html"
 printf 'stub-app\n' > "$FAKE_REPO/frontend/dist/frontend/browser/main.js"
+_seed_qa_app_bundle "$FAKE_REPO"
 printf 'CREATE TABLE x (id int);\n' > "$FAKE_REPO/daemon/migrations/versions/20260101_000001_init.sql"
 printf 'dist/\n*.build-provenance.json\n' > "$FAKE_REPO/.gitignore"
 git -C "$FAKE_REPO" init -q
@@ -495,6 +514,7 @@ printf 'stub-agent-definition\n' > "$FAKE_REPO/agents/leader/soul.md"
 printf 'port: ${PORT:-8088}\n' > "$FAKE_REPO/config.yaml"
 printf 'stub-index\n' > "$FAKE_REPO/frontend/dist/frontend/browser/index.html"
 printf 'stub-app\n' > "$FAKE_REPO/frontend/dist/frontend/browser/main.js"
+_seed_qa_app_bundle "$FAKE_REPO"
 printf 'CREATE TABLE x (id int);\n' > "$FAKE_REPO/daemon/migrations/versions/20260101_000001_init.sql"
 printf 'dist/\n*.build-provenance.json\n' > "$FAKE_REPO/.gitignore"
 git -C "$FAKE_REPO" init -q

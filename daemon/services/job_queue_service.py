@@ -210,6 +210,21 @@ STATUS_ALIASES: dict[str, str] = {
 }
 
 
+def _idempotency_log_prefix(key: str | None) -> str:
+    """The log-safe idempotency-key prefix (O5, round-5 ruling).
+
+    The notify lane's key embeds the FULL view id
+    (``qa-notify:{view_id}:{answer_set_hash}``) and the view id is the
+    WHOLE access control on the anonymous detail/embed routes — an
+    INFO line must never carry it verbatim. Diagnostics carry at most
+    the first 16 characters (the ``qa-notify:`` family marker plus at
+    most 6 view-id characters — inside the Q1.3 8-char prefix rule).
+    """
+    if not key:
+        return ""
+    return key[:16] + ("…" if len(key) > 16 else "")
+
+
 def normalize_statuses(statuses: list[str] | None) -> list[str] | None:
     """Resolve natural-language status aliases to canonical job status values.
 
@@ -1634,7 +1649,7 @@ class JobQueueService:
                     )
                     if created_time < ttl_cutoff:
                         logger.info(
-                            f"Idempotency key '{idempotency_key}' matched job {job.job_id} "
+                            f"Idempotency key '{_idempotency_log_prefix(idempotency_key)}' matched job {job.job_id} "
                             f"but exceeded TTL ({self._idempotency_key_ttl_hours}h), retrying insert"
                         )
                         job = None  # fall through to a fresh insert below
@@ -1649,12 +1664,12 @@ class JobQueueService:
                     }
                     if job.admission_state not in terminal_admission:
                         logger.debug(
-                            f"Idempotency key '{idempotency_key}' matched existing job {job.job_id} "
+                            f"Idempotency key '{_idempotency_log_prefix(idempotency_key)}' matched existing job {job.job_id} "
                             f"(admission_state={job.admission_state})"
                         )
                         return job
                     logger.info(
-                        f"Idempotency key '{idempotency_key}' matched terminal job {job.job_id}, "
+                        f"Idempotency key '{_idempotency_log_prefix(idempotency_key)}' matched terminal job {job.job_id}, "
                         "creating new job"
                     )
 
