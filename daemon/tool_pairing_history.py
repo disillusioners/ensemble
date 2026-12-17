@@ -972,8 +972,23 @@ def validate_and_heal_messages(
     # that the Phase-1 rebuild applies below (the payload never carries two
     # ToolMessages for one id). With SW1 OFF the plan is empty and this
     # function behaves exactly as it does today.
+    #
+    # W5 — the pre-step is ALSO skipped when the payload carries NO
+    # AIMessage. An all-ToolMessage payload has no pairing semantics to
+    # heal: no AIMessage means no declared id and no re-id provenance, so
+    # the pre-step's only possible action there is the (y) stray-drop —
+    # and when EVERY TM is a stray falsy-id TM, the drop empties the
+    # payload entirely (``messages.clear()`` ⇒ the caller's
+    # ``current_llm.invoke([])``). A NEW reach since L1b routes an
+    # all-TM payload into the heal. Skipping the pre-step keeps every
+    # message: the orphan-removal leg below already carries the same
+    # no-AIMessage guard (``has_any_aimessage``) and preserves the
+    # at-least-one-message contract. The switch is resolved ONCE per scan
+    # here (N1) and threaded into the per-AIMessage extractor calls.
+    sw1_on = _enable_empty_id_healing()
+    payload_has_aimessage = any(isinstance(m, AIMessage) for m in messages)
     plan = _EmptyIdPrestepPlan()
-    if _enable_empty_id_healing():
+    if sw1_on and payload_has_aimessage:
         plan = _apply_empty_id_prestep(messages, next_non_tool_after, report)
 
     # Phase 1: walk left-to-right; for each AIMessage(tc), build the
