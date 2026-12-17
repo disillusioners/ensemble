@@ -185,6 +185,75 @@ class _ErrorTap:
         )
 
 
+class _CustomSseTap:
+    """Transport handler serving a caller-built SSE body (records the
+    bodies)."""
+
+    def __init__(self, sse):
+        self.bodies = []
+        self._sse = sse
+
+    def handler(self, request):
+        self.bodies.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            headers={"Content-Type": "text/event-stream"},
+            content=self._sse,
+            request=request,
+        )
+
+
+class _EndlessHeartbeat(httpx.SyncByteStream):
+    """An in-flight SSE stream that NEVER finishes: it keeps emitting the
+    proxy's heartbeat comments until it is cancelled/closed."""
+
+    def __init__(self, interval_s=0.02):
+        self._interval = interval_s
+        self._closed = False
+        self.yields = 0
+        self.close_calls = 0
+
+    def __iter__(self):
+        yield CONNECTED
+        while not self._closed:
+            time.sleep(self._interval)
+            self.yields += 1
+            yield HEARTBEAT
+
+    def close(self):
+        self._closed = True
+        self.close_calls += 1
+
+
+class _ScriptedTap:
+    """Transport handler serving a fresh scripted stream per request."""
+
+    def __init__(self, stream_factory):
+        self._factory = stream_factory
+        self.bodies = []
+        self.streams = []
+
+    def handler(self, request):
+        self.bodies.append(json.loads(request.content))
+        stream = self._factory()
+        self.streams.append(stream)
+        return httpx.Response(
+            200,
+            headers={"Content-Type": "text/event-stream"},
+            stream=stream,
+            request=request,
+        )
+
+
+def _watchdog_client(tap):
+    """The production client shape: the watchdog transport registers the
+    in-flight SSE response with the cancel scope (so the cap can CANCEL)."""
+    return httpx.Client(
+        transport=wd.WatchdogHTTPTransport(httpx.MockTransport(tap.handler)),
+        base_url=PROXY_BASE_URL,
+    )
+
+
 def _mock_client(tap):
     return httpx.Client(transport=httpx.MockTransport(tap.handler), base_url=PROXY_BASE_URL)
 
@@ -269,6 +338,72 @@ def _assert_wire(tap):
 
 
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# (i) WIRE leg through the REAL helper
+# ---------------------------------------------------------------------------
+
+
+class TestWireLegThroughTheRealHelper:
+    def test_wire_carries_stream_identity_and_the_judge_request(
+        self, monkeypatch
+    ) -> None:
+        """(i) ONE request through the REAL ``stream_text``: ``stream: true``,
+        the proxy identity pair + buffer header, the model, temperature 0.0,
+        the completion cap and the system+user messages — and the aggregated
+        answer comes back as the JudgeAnswer. The shape sink carries the
+        content-free shape key set (never the verdict text)."""
+        tap = _WireTap()
+        client = _mock_client(tap)
+        _install_real_seam(monkeypatch, client)
+        sink: dict = {}
+        try:
+            answer = _house_llm_call(
+                _llm_config(),
+                _prompt(),
+                model=MODEL,
+                timeout_s=10.0,
+                wall_clock_cap_s=10.0,
+                shape_sink=sink,
+            )
+        finally:
+            client.close()
+
+        _assert_wire(tap)
+        assert parse_verdict_payload(answer)["verdict"] == "ACCEPT"
+        assert sink["model"] == MODEL
+        assert sink["finish_reason"] == "stop"
+        assert sink["content_len"] == len(_JUDGE_JSON)
+        assert sink["reasoning_len"] == 0
+        assert "response_model" in sink and "response_id" in sink
+        # Known semantic delta (diagnostic-only): response_id is the
+        # LangChain aggregated id, not the provider chatcmpl-… id.
+        assert str(sink["response_id"]).startswith("lc_run--")
+        # CONTENT-FREE sink: the verdict text never lands in the shape sink.
+        assert "content" not in sink
+        assert "reasoning_content" not in sink
+
+    def test_a_judge_payload_streamed_in_chunks_parses_to_the_verdict(
+        self, monkeypatch
+    ) -> None:
+        """(i) The verdict arrives through the SSE aggregation (comments
+        interleaved) and survives to the parser."""
+        tap = _WireTap()
+        client = _mock_client(tap)
+        _install_real_seam(monkeypatch, client)
+        try:
+            answer = _house_llm_call(
+                _llm_config(),
+                _prompt(),
+                model=MODEL,
+                timeout_s=10.0,
+                wall_clock_cap_s=10.0,
+            )
+        finally:
+            client.close()
+        assert parse_verdict_payload(answer)["verdict"] == "ACCEPT"
+        assert parse_verdict_payload(answer)["family"] == "scope"
+
+
 # (1) length + complete parseable verdict -> ACCEPTED on attempt 1
 # ---------------------------------------------------------------------------
 
@@ -455,6 +590,129 @@ class TestExactKwargsShipped:
 
 
 # ---------------------------------------------------------------------------
+class TestDeadlineFencePins:
+    def test_no_deadline_uses_the_calls_own_wall_window(self, monkeypatch) -> None:
+        """(ii) ``deadline=None`` (a direct call outside the judge cycle):
+        the wall window is measured from THIS call — the request is bounded
+        either way. Driven through the REAL wire: the call completes inside
+        the 2 s wall and exactly one request is made."""
+        tap = _WireTap()
+        client = _mock_client(tap)
+        _install_real_seam(monkeypatch, client)
+        try:
+            answer = _house_llm_call(
+                _llm_config(),
+                _prompt(),
+                model=MODEL,
+                timeout_s=30.0,
+                wall_clock_cap_s=2.0,
+            )
+        finally:
+            client.close()
+        assert parse_verdict_payload(answer)["verdict"] == "ACCEPT"
+        assert len(tap.bodies) == 1
+
+    def test_a_spent_deadline_aborts_before_any_request(self, monkeypatch) -> None:
+        """(ii) The fail-closed pre-check, verbatim: a non-positive
+        remaining wall raises ``POKGateUnavailable("timeout")`` BEFORE any
+        request is made (the transport sees ZERO requests)."""
+        tap = _WireTap()
+        client = _mock_client(tap)
+        _install_real_seam(monkeypatch, client)
+        try:
+            with pytest.raises(POKGateUnavailable) as excinfo:
+                _house_llm_call(
+                    _llm_config(),
+                    _prompt(),
+                    model=MODEL,
+                    timeout_s=600.0,
+                    wall_clock_cap_s=600.0,
+                    deadline=time.monotonic() - 0.001,
+                )
+        finally:
+            client.close()
+        assert excinfo.value.reason == "timeout"
+        assert tap.bodies == [], "no request may be made once the wall is spent"
+
+    def test_no_config_never_reaches_out(self, monkeypatch) -> None:
+        """The no-config guard survives the swap: no base_url and no api_key
+        ⇒ ``POKGateUnavailable("llm_error")`` with NO request on the wire."""
+        tap = _WireTap()
+        client = _mock_client(tap)
+        _install_real_seam(monkeypatch, client)
+        try:
+            with pytest.raises(POKGateUnavailable) as excinfo:
+                _house_llm_call(
+                    {}, _prompt(), model=MODEL, timeout_s=10.0, wall_clock_cap_s=10.0
+                )
+        finally:
+            client.close()
+        assert excinfo.value.reason == "llm_error"
+        assert tap.bodies == []
+
+
+class TestClassificationThroughTheRealHelper:
+    def _pin_fast_wall(self, monkeypatch, cap_s=5.0):
+        """Drive the judge cycle with a fast wall (the resolver clamps env
+        values up to 30 s, so the getters are patched directly)."""
+        monkeypatch.setattr(pok_gate, "get_gate_wall_clock_cap_s", lambda: cap_s)
+        monkeypatch.setattr(pok_gate, "get_gate_timeout_s", lambda: cap_s)
+        monkeypatch.setattr(pok_gate, "get_gate_max_retries", lambda: 1)
+
+    def test_a_hanging_sse_stream_classifies_timeout(self, monkeypatch) -> None:
+        """(ii) An SSE stream that only ever heartbeats under a 0.5 s
+        deadline: the helper's hard cap fires (``EmbeddedLLMTimeout`` — a
+        ``TimeoutError``, hence the gate's timeout leg), the cycle retries
+        once, and the spent wall ends the gate with
+        ``POKGateUnavailable("timeout")``. ONE request is made; the retry
+        dies at the wall, not at the provider."""
+        assert issubclass(els.EmbeddedLLMTimeout, TimeoutError)
+        stream = _EndlessHeartbeat()
+        tap = _ScriptedTap(lambda: stream)
+        client = _watchdog_client(tap)
+        monkeypatch.setattr(pok_gate, "get_gate_wall_clock_cap_s", lambda: 0.5)
+        monkeypatch.setattr(pok_gate, "get_gate_timeout_s", lambda: 600.0)
+        monkeypatch.setattr(pok_gate, "get_gate_max_retries", lambda: 1)
+        _install_real_seam(monkeypatch, client)
+        started = time.monotonic()
+        try:
+            with pytest.raises(POKGateUnavailable) as excinfo:
+                _gate_call()
+            elapsed = time.monotonic() - started
+        finally:
+            client.close()
+            wd.reset_registry()
+
+        assert excinfo.value.reason == "timeout"
+        assert excinfo.value.code == "pok_gate_unavailable"
+        # The cap fired (not an instant error) and the whole cycle stayed
+        # near the 0.5 s wall — never a full per-attempt budget.
+        assert elapsed >= 0.4, f"the cap must not fire early ({elapsed:.2f}s)"
+        assert elapsed < 5.0, (
+            f"the cycle outlived the wall ({elapsed:.2f}s) — the per-attempt "
+            "timeout ran instead of the total cap"
+        )
+        assert stream.yields > 3, "the stream must have kept heartbeating"
+        # ONE request: the gate's retry found the wall spent and aborted.
+        assert len(tap.bodies) == 1
+
+    def test_an_http_error_classifies_llm_error(self, monkeypatch) -> None:
+        """(ii) An HTTP error exhausts the facade's retry budget and the
+        gate classifies it ``llm_error`` (D2 fail-closed), then retries once
+        before surfacing."""
+        tap = _ErrorTap(500)
+        client = _mock_client(tap)
+        self._pin_fast_wall(monkeypatch)
+        _install_real_seam(monkeypatch, client)
+        try:
+            with pytest.raises(POKGateUnavailable) as excinfo:
+                _gate_call()
+        finally:
+            client.close()
+        assert excinfo.value.reason == "llm_error"
+        assert tap.requests >= 1
+
+
 # drop-the-header mutation leg (kept green)
 # ---------------------------------------------------------------------------
 
@@ -548,7 +806,9 @@ class TestMutants:
     ):
         """M-1: dropping ``check_truncation=False`` from the call makes
         (1) classify llm_error (the verdict is refused) and (2) classify
-        llm_error instead of truncated/escalated. RED with the mutation,
+        llm_error instead of truncated/escalated. The restored WIRE pin
+        (a plain finish_reason="stop" answer) stays GREEN under M-1, so
+        only the length legs prove the mutation. RED with the mutation,
         GREEN once the source is restored byte-identical."""
         original = open(_POK_GATE_PATH, "rb").read()
         original_sha = hashlib.sha256(original).hexdigest()
@@ -614,6 +874,33 @@ class TestMutants:
 
 
 _POK_GATE_SOURCE = open(_POK_GATE_PATH).read()
+
+
+class TestM1ShapePins:
+    def test_a_reasoning_only_response_parses_from_the_reasoning_fallback(
+        self, monkeypatch
+    ) -> None:
+        """(iii) The verdict in ``reasoning_content`` (content empty) parses
+        through the reasoning fallback. REAL WIRE: the SSE delta carries
+        ONLY ``reasoning_content``; reasoning survives the streaming
+        aggregation via ``additional_kwargs["reasoning_content"]``."""
+        sse = (
+            CONNECTED
+            + _sse_event(_chunk({"role": "assistant"}))
+            + _sse_event(_chunk({"reasoning_content": _JUDGE_JSON}))
+            + HEARTBEAT
+            + _sse_event(_chunk({}, finish_reason="stop", usage=_USAGE))
+            + DONE
+        )
+        tap = _CustomSseTap(sse)
+        client = _mock_client(tap)
+        _install_real_seam(monkeypatch, client)
+        try:
+            raw = _gate_call()
+        finally:
+            client.close()
+        assert parse_verdict_payload(raw)["verdict"] == "ACCEPT"
+        assert len(tap.bodies) == 1
 
 
 class TestNegativePins:
