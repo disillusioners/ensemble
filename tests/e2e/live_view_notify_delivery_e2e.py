@@ -2869,14 +2869,16 @@ def run(argv: list[str]) -> int:
         harness.open_evidence()
         harness.prepare_code_root()
         resolved = harness.assert_import_resolves()
-        # Create the DB-defined custom agent BEFORE boot, so both
-        # processes discover it at startup (the sidecar lifespan mirrors
-        # discover_custom_agents). Stored on the harness for the
-        # custom-agent scenario.
-        harness.custom_agent_id = harness.create_custom_agent_row(
-            harness.code_root
-        )
-        harness.created["custom_agents"].append(harness.custom_agent_id)
+        # The DB-defined custom agent exists only for the custom-agent
+        # scenario (it costs a DB connect + create_all, and every other
+        # scenario is on a tight 300 s budget): created BEFORE boot so
+        # both processes discover it at startup (the sidecar lifespan
+        # mirrors discover_custom_agents).
+        if args.scenario == "custom-agent":
+            harness.custom_agent_id = harness.create_custom_agent_row(
+                harness.code_root
+            )
+            harness.created["custom_agents"].append(harness.custom_agent_id)
         for port, label in (
             (harness.main_port, "MAIN"), (harness.sidecar_port, "sidecar")
         ):
