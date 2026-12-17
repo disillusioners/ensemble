@@ -82,6 +82,37 @@ class TestPairingSignatureFamily:
         assert pinned == "tool call result does not follow tool call"
         assert pinned is not None
 
+        # M11 fix iteration — the REPORTED signature: for a body carrying
+        # BOTH the canonical phrase and a family phrase, the classifier's
+        # channel block must report the CANONICAL signature. Reordering
+        # the two matcher passes (family first) flips the reported
+        # signature to the family label ⇒ the stated RED.
+        import openai
+        from unittest.mock import MagicMock
+
+        from langchain_core.messages import HumanMessage
+
+        from daemon.llm_error_classifier import classify_llm_errors
+
+        class _BothPhrasesFake:
+            def invoke(self, messages, **kwargs):
+                req = MagicMock()
+                raise openai.APIError(
+                    message=msg,
+                    request=req,
+                    body={"error": {"message": msg, "code": 2013}},
+                )
+
+        wrapped = classify_llm_errors(_BothPhrasesFake())
+        with pytest.raises(ToolPairingInvalidError) as exc_info:
+            wrapped.invoke([HumanMessage(content="hi")])
+        assert exc_info.value.signature == (
+            "tool call result does not follow tool call"
+        ), (
+            "M11: the canonical body must report the CANONICAL signature, "
+            f"got the family rule {exc_info.value.signature!r}"
+        )
+
     # M36
     def test_four_pinned_literals_are_byte_identical(self):
         from daemon.llm_error_classifier import ToolPairingInvalidError
