@@ -1669,38 +1669,27 @@ async def scenario_scale_midturn(harness: Harness) -> dict[str, Any]:
     out["n_enqueued"] = len(jobs)
     harness.phase("scale_midturn_enqueued", n=len(jobs), elapsed=out["enqueue_elapsed_s"])
 
-    # Poll each job to finalization.
-    deliveries = []
-    t1 = time.monotonic()
-    for j in jobs:
-        harness.phase("scale_midturn_poll_start", i=j["i"])
-        d = poll_delivery(
-            harness,
-            instance_id=creator_id,
-            view_id=view["view_id"],
-            job_id=j["job_id"],
-            message_id=j["message_id"],
-            notify_needle="live-view interactive",
-            timeout_s=60.0,
-        )
-        deliveries.append({"i": j["i"], "consumed": d["consumed"],
-                           "assistant_after": d["assistant_after"],
-                           "finalized": d["finalized"],
-                           "final_state": d["final_state"]})
-        harness.phase("scale_midturn_poll_done", i=j["i"],
-                     finalized=d["finalized"],
-                     elapsed=round(time.monotonic() - t1, 1))
-    out["finalize_elapsed_s"] = round(time.monotonic() - t1, 1)
-    # The poll outcome is not authoritative: recheck each job in the DB.
-    for d, j in zip(deliveries, jobs):
-        d["recheck"] = _recheck_finalized(
-            harness, view_id=view["view_id"],
-            job_id=j["job_id"], message_id=j["message_id"],
-        )
-    out["deliveries"] = deliveries
-    not_fin = [d["i"] for d in deliveries if not d["recheck"]["finalized"]]
+    # Poll the WHOLE batch in ONE loop (a snapshot covers every job).
+    harness.phase("scale_midturn_batch_poll_start", n=len(jobs))
+    batch = poll_delivery_batch(
+        harness, view_id=view["view_id"], jobs=jobs, timeout_s=240.0,
+    )
+    out["batch_poll"] = batch
+    harness.phase(
+        "scale_midturn_batch_poll_done",
+        elapsed=batch["elapsed_s"],
+        finalized=sorted(
+            i for i, at in batch["per_job_finalized_at_s"].items()
+            if at is not None
+        ),
+    )
+    not_fin = [
+        i for i, at in batch["per_job_finalized_at_s"].items() if at is None
+    ]
     if not_fin:
         raise HarnessError(f"scale-midturn not finalized: {not_fin}")
+    if batch["final_locks"] != 0:
+        raise HarnessError(f"scale-midturn job_locks != 0: {batch['final_locks']}")
 
     # Probe job: prove the parallel queue is unblocked.
     probe = api.send_message(creator_id, "Probe: summarize in one short sentence.")
@@ -1797,38 +1786,26 @@ async def scenario_scale_idle(harness: Harness) -> dict[str, Any]:
     out["creator_style"] = _creator_style(harness)
     harness.phase("scale_idle_enqueued", n=len(jobs), elapsed=out["enqueue_elapsed_s"])
 
-    deliveries = []
-    t1 = time.monotonic()
-    for j in jobs:
-        harness.phase("scale_idle_poll_start", i=j["i"])
-        d = poll_delivery(
-            harness,
-            instance_id=creator_id,
-            view_id=view["view_id"],
-            job_id=j["job_id"],
-            message_id=j["message_id"],
-            notify_needle="live-view interactive",
-            # MEASURED: one idle notify finalizes at ~130 s (delivery-idle:
-            # 128.6 s) — a 60 s window never observes it.
-            timeout_s=180.0,
-        )
-        deliveries.append({"i": j["i"], "consumed": d["consumed"],
-                           "assistant_after": d["assistant_after"],
-                           "finalized": d["finalized"],
-                           "final_state": d["final_state"]})
-        harness.phase("scale_idle_poll_done", i=j["i"],
-                     finalized=d["finalized"],
-                     elapsed=round(time.monotonic() - t1, 1))
-    out["finalize_elapsed_s"] = round(time.monotonic() - t1, 1)
-    for d, j in zip(deliveries, jobs):
-        d["recheck"] = _recheck_finalized(
-            harness, view_id=view["view_id"],
-            job_id=j["job_id"], message_id=j["message_id"],
-        )
-    out["deliveries"] = deliveries
-    not_fin = [d["i"] for d in deliveries if not d["recheck"]["finalized"]]
+    harness.phase("scale_idle_batch_poll_start", n=len(jobs))
+    batch = poll_delivery_batch(
+        harness, view_id=view["view_id"], jobs=jobs, timeout_s=240.0,
+    )
+    out["batch_poll"] = batch
+    harness.phase(
+        "scale_idle_batch_poll_done",
+        elapsed=batch["elapsed_s"],
+        finalized=sorted(
+            i for i, at in batch["per_job_finalized_at_s"].items()
+            if at is not None
+        ),
+    )
+    not_fin = [
+        i for i, at in batch["per_job_finalized_at_s"].items() if at is None
+    ]
     if not_fin:
         raise HarnessError(f"scale-idle not finalized: {not_fin}")
+    if batch["final_locks"] != 0:
+        raise HarnessError(f"scale-idle job_locks != 0: {batch['final_locks']}")
 
     # Probe job.
     probe = api.send_message(creator_id, "Probe: summarize in one short sentence.")
@@ -2616,6 +2593,63 @@ async def _delivery_leg(
         )
     leg["final_lane_counts"] = lane_counts(harness, view["view_id"])
     return leg
+
+
+def poll_delivery_batch(
+    harness: Harness,
+    *,
+    view_id: str,
+    jobs: list[dict[str, Any]],
+    timeout_s: float,
+) -> dict[str, Any]:
+    """Poll a WHOLE batch in ONE loop (a snapshot covers every job).
+
+    Per-job polling wastes the budget: each job's window would restart the
+    same DB reads the batch needs once. This loop records, per job, the
+    first elapsed second at which it was FINALIZED (job row terminal, its
+    message consumed, its task terminal) and stops when every job is
+    finalized or the deadline hits. ``job_locks`` is read once per
+    iteration (the lane-wide slot count).
+    """
+    started = time.monotonic()
+    finalized_at: dict[int, float | None] = {j["i"]: None for j in jobs}
+    last_state: dict[int, dict[str, Any]] = {}
+    iterations = 0
+    while time.monotonic() - started < timeout_s:
+        iterations += 1
+        rows = job_rows(harness, view_id)
+        mrows = message_queue_rows(harness, view_id)
+        locks = lane_counts(harness, view_id).get("job_locks", 0)
+        by_job = {r.get("job_id"): r for r in rows}
+        by_msg = {r.get("message_id"): r for r in mrows}
+        for j in jobs:
+            if finalized_at[j["i"]] is not None:
+                continue
+            job = by_job.get(j["job_id"], {})
+            mrow = by_msg.get(j["message_id"], {})
+            state = {
+                "job_admission_state": job.get("admission_state"),
+                "job_task_status": job.get("task_status"),
+                "message_status": mrow.get("status"),
+                "job_locks": locks,
+            }
+            last_state[j["i"]] = state
+            if (
+                str(state["job_admission_state"] or "") in JOB_TERMINAL_STATES
+                and str(state["job_task_status"] or "") in TASK_TERMINAL_STATES
+                and str(state["message_status"] or "") in MESSAGE_CONSUMED_STATES
+            ):
+                finalized_at[j["i"]] = round(time.monotonic() - started, 1)
+        if all(v is not None for v in finalized_at.values()):
+            break
+        time.sleep(2.0)
+    return {
+        "iterations": iterations,
+        "elapsed_s": round(time.monotonic() - started, 1),
+        "per_job_finalized_at_s": finalized_at,
+        "per_job_last_state": last_state,
+        "final_locks": lane_counts(harness, view_id).get("job_locks", 0),
+    }
 
 
 def _recheck_finalized(
