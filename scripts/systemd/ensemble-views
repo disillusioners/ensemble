@@ -153,6 +153,7 @@ ALLOWED_ENV_NAMES=(
     ENSEMBLE_LIVE_VIEWS_TRUSTED_FRONT
     ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES
     ENSEMBLE_RAM_GUARD
+    ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL
 )
 
 # The UNIT-OWNED markers: the operational markers the unit states
@@ -166,12 +167,21 @@ ALLOWED_ENV_NAMES=(
 # .env value would re-arm a host-wide sweep the unit pinned off. These keep
 # the unit's value; everything else follows the house rule (the .env wins,
 # the inherited value is the fallback).
+#
+# The external base URL is UNIT-OWNED for the same reason, and it was the
+# one name this wrapper's `env -i` allow-list OMITTED: the views unit's
+# drop-in states it, but an unlisted name never reaches the child, so the
+# drop-in would be INERT and every passcode POST on the sidecar would 403
+# after the promote (D1b/E6). It is unit-owned rather than .env-followed
+# because the shared .env is the MAIN's lane, while the external base URL
+# is the views unit's own statement of its public origin.
 UNIT_OWNED_ENV_NAMES=(
     ENSEMBLE_LIVE_VIEWS_STANDALONE_ROLE
     ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST
     ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_PORT
     ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES
     ENSEMBLE_RAM_GUARD
+    ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL
 )
 
 # ── 1. INSTALL_DIR — the house resolution ──────────────────────────────────
