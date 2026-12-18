@@ -37,6 +37,7 @@ boundary values for scenarios 10 and 11.
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import MagicMock
 
 import pytest
@@ -46,6 +47,22 @@ from daemon.services.todo_manager import (
     MAX_SUBTASK_TEXT_LENGTH,
     TodoManager,
 )
+
+
+@pytest.fixture(autouse=True)
+async def _bind_the_offload_seam_to_this_loop():
+    """Bind the off-loop seam to THIS test's event loop.
+
+    The ``db_offload`` seam captures its loop ONCE (correct in production:
+    one process, one loop) but pytest-asyncio gives every async test its
+    OWN loop, so a stale gate would wedge with "Future attached to a
+    different loop". ``configure(loop=...)`` is the seam's own public
+    re-configuration entry point.
+    """
+    from daemon.services import db_offload
+
+    db_offload.configure(loop=asyncio.get_running_loop())
+    yield
 
 
 # =============================================================================

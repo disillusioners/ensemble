@@ -49,12 +49,16 @@ strings through unchanged.
 import json
 import logging
 from builtins import list as _list_type
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 
 from ._schema_registry import tool
 from ._tool_registry import register_tool_category
 from daemon.services.todo_manager import _normalize_subtask_status
+from daemon.services.todo_store import (
+    TodoStoreConflictError,
+    TodoStoreUnavailableError,
+)
 
 if TYPE_CHECKING:
     from daemon.manager import InstanceManager
@@ -246,6 +250,31 @@ def _format_graph(todos: list[dict], verbose: bool = False) -> str:
     return "\n".join(lines)
 
 
+async def _offload(fn: Any, *args: Any, **kwargs: Any) -> Any:
+    """Run one synchronous todo-store call on the ``db-offload`` seam.
+
+    The durable todo store is DB-backed and fully synchronous; calling it
+    directly from a tool body would block the event loop for the duration
+    of the SELECT/commit. This is the house tool-local offload helper
+    (same shape as ``daemon/tools/metrics_read.py`` /
+    ``daemon/tools/nest_report_read.py``): import the seam lazily so tool
+    import ordering stays untouched, then await it with the BOUND method
+    plus the caller's arguments.
+
+    Args:
+        fn: The bound synchronous callable (a ``manager._todo_manager``
+            method).
+        *args: Positional arguments forwarded verbatim.
+        **kwargs: Keyword arguments forwarded verbatim.
+
+    Returns:
+        Whatever ``fn`` returned.
+    """
+    from daemon.services.db_offload import offload as _off
+
+    return await _off(fn, *args, **kwargs)
+
+
 async def _emit_update(
     live_event_hub: "LiveEventHub | None",
     current_instance_id: str,
@@ -326,13 +355,23 @@ def create_todo_tools(
         try:
             if items is None:
                 return "ERROR: Provide items (a flat list of strings)."
-            todos = manager._todo_manager.create(
-                current_instance_id, items
+            todos = await _offload(
+                manager._todo_manager.create, current_instance_id, items
             )
             await _emit_update(live_event_hub, current_instance_id, todos)
             return (
                 f"\u2705 Todo list created with {len(todos)} items:\n"
                 f"{_format_graph(todos)}"
+            )
+        except TodoStoreUnavailableError as e:
+            return (
+                f"ERROR: todo store unavailable \u2014 {e}. The durable todo "
+                "store is not accepting writes; nothing was persisted."
+            )
+        except TodoStoreConflictError as e:
+            return (
+                f"ERROR: todo store conflict \u2014 {e}. Re-read the graph "
+                "with todo_view and retry."
             )
         except Exception as e:
             return f"ERROR: Failed to create todo list: {e}"
@@ -373,13 +412,26 @@ A 200-node cap is enforced.
         try:
             if nodes is None:
                 return "ERROR: Provide nodes (an explicit graph spec)."
-            todos = manager._todo_manager.create_graph(
-                current_instance_id, nodes, edges or []
+            todos = await _offload(
+                manager._todo_manager.create_graph,
+                current_instance_id,
+                nodes,
+                edges or [],
             )
             await _emit_update(live_event_hub, current_instance_id, todos)
             return (
                 f"\u2705 Todo graph created with {len(todos)} nodes:\n"
                 f"{_format_graph(todos)}"
+            )
+        except TodoStoreUnavailableError as e:
+            return (
+                f"ERROR: todo store unavailable \u2014 {e}. The durable todo "
+                "store is not accepting writes; nothing was persisted."
+            )
+        except TodoStoreConflictError as e:
+            return (
+                f"ERROR: todo store conflict \u2014 {e}. Re-read the graph "
+                "with todo_view and retry."
             )
         except Exception as e:
             return f"ERROR: Failed to create todo graph: {e}"
@@ -435,8 +487,11 @@ is rejected with a clear error message. A 200-node cap is enforced.
             status: pending | in_progress | done (aliases accepted).
         """
         try:
-            result = manager._todo_manager.update_by_index(
-                current_instance_id, index, status
+            result = await _offload(
+                manager._todo_manager.update_by_index,
+                current_instance_id,
+                index,
+                status,
             )
             lookup_desc = f"index={index}"
             if result is None:
@@ -454,6 +509,16 @@ is rejected with a clear error message. A 200-node cap is enforced.
             body = _format_graph(todos)
             room_note = await _room_nudge_note(manager, current_instance_id)
             return f"{head}\n\n{body}{reminder}{room_note}"
+        except TodoStoreUnavailableError as e:
+            return (
+                f"ERROR: todo store unavailable \u2014 {e}. The durable todo "
+                "store is not accepting writes; nothing was persisted."
+            )
+        except TodoStoreConflictError as e:
+            return (
+                f"ERROR: todo store conflict \u2014 {e}. Re-read the graph "
+                "with todo_view and retry."
+            )
         except Exception as e:
             return f"ERROR: Failed to update todo: {e}"
 
@@ -492,8 +557,11 @@ mutation occurs. For node-id-based updates, use ``todo_graph_update``.
             status: pending | in_progress | done (aliases accepted).
         """
         try:
-            result = manager._todo_manager.update(
-                current_instance_id, node_id, status
+            result = await _offload(
+                manager._todo_manager.update,
+                current_instance_id,
+                node_id,
+                status,
             )
             lookup_desc = f"node_id={node_id!r}"
             if result is None:
@@ -511,6 +579,16 @@ mutation occurs. For node-id-based updates, use ``todo_graph_update``.
             body = _format_graph(todos)
             room_note = await _room_nudge_note(manager, current_instance_id)
             return f"{head}\n\n{body}{reminder}{room_note}"
+        except TodoStoreUnavailableError as e:
+            return (
+                f"ERROR: todo store unavailable \u2014 {e}. The durable todo "
+                "store is not accepting writes; nothing was persisted."
+            )
+        except TodoStoreConflictError as e:
+            return (
+                f"ERROR: todo store conflict \u2014 {e}. Re-read the graph "
+                "with todo_view and retry."
+            )
         except Exception as e:
             return f"ERROR: Failed to update todo: {e}"
 
@@ -549,10 +627,22 @@ mutation occurs. For index-based updates on a flat list, use
             verbose: If True, show all sub-tasks per node (default truncates at 5).
         """
         try:
-            todos = manager._todo_manager.get_all(current_instance_id)
+            todos = await _offload(
+                manager._todo_manager.get_all, current_instance_id
+            )
             return (
                 f"\U0001f4cb Current todo graph:\n"
                 f"{_format_graph(todos, verbose=verbose)}"
+            )
+        except TodoStoreUnavailableError as e:
+            return (
+                f"ERROR: todo store unavailable \u2014 {e}. The durable todo "
+                "store is not accepting writes; nothing was persisted."
+            )
+        except TodoStoreConflictError as e:
+            return (
+                f"ERROR: todo store conflict \u2014 {e}. Re-read the graph "
+                "with todo_view and retry."
             )
         except Exception as e:
             return f"ERROR: Failed to read todo graph: {e}"
@@ -583,9 +673,19 @@ Returns:
     async def todo_clear() -> str:
         """Clear all todos for this instance."""
         try:
-            manager._todo_manager.clear(current_instance_id)
+            await _offload(manager._todo_manager.clear, current_instance_id)
             await _emit_update(live_event_hub, current_instance_id, [])
             return "\U0001f5d1\ufe0f Todo graph cleared."
+        except TodoStoreUnavailableError as e:
+            return (
+                f"ERROR: todo store unavailable \u2014 {e}. The durable todo "
+                "store is not accepting writes; nothing was persisted."
+            )
+        except TodoStoreConflictError as e:
+            return (
+                f"ERROR: todo store conflict \u2014 {e}. Re-read the graph "
+                "with todo_view and retry."
+            )
         except Exception as e:
             return f"ERROR: Failed to clear todo graph: {e}"
 
@@ -608,8 +708,11 @@ return ``ERROR:`` because the nodes no longer exist.
             to_id: Successor node ID.
         """
         try:
-            result = manager._todo_manager.add_edge(
-                current_instance_id, from_id, to_id
+            result = await _offload(
+                manager._todo_manager.add_edge,
+                current_instance_id,
+                from_id,
+                to_id,
             )
             if result is None:
                 return (
@@ -620,6 +723,16 @@ return ``ERROR:`` because the nodes no longer exist.
             nodes = result["nodes"]
             await _emit_update(live_event_hub, current_instance_id, nodes)
             return f"\u2705 Edge added: {from_id} \u2192 {to_id}\n{_format_graph(nodes)}"
+        except TodoStoreUnavailableError as e:
+            return (
+                f"ERROR: todo store unavailable \u2014 {e}. The durable todo "
+                "store is not accepting writes; nothing was persisted."
+            )
+        except TodoStoreConflictError as e:
+            return (
+                f"ERROR: todo store conflict \u2014 {e}. Re-read the graph "
+                "with todo_view and retry."
+            )
         except Exception as e:
             return f"ERROR: Failed to add edge: {e}"
 
@@ -655,8 +768,11 @@ Returns:
             to_id: Successor node ID.
         """
         try:
-            result = manager._todo_manager.remove_edge(
-                current_instance_id, from_id, to_id
+            result = await _offload(
+                manager._todo_manager.remove_edge,
+                current_instance_id,
+                from_id,
+                to_id,
             )
             if result is None:
                 return (
@@ -668,6 +784,16 @@ Returns:
             return (
                 f"\u2705 Edge removed: {from_id} \u2192 {to_id}\n"
                 f"{_format_graph(nodes)}"
+            )
+        except TodoStoreUnavailableError as e:
+            return (
+                f"ERROR: todo store unavailable \u2014 {e}. The durable todo "
+                "store is not accepting writes; nothing was persisted."
+            )
+        except TodoStoreConflictError as e:
+            return (
+                f"ERROR: todo store conflict \u2014 {e}. Re-read the graph "
+                "with todo_view and retry."
             )
         except Exception as e:
             return f"ERROR: Failed to remove edge: {e}"
@@ -761,8 +887,11 @@ Returns:
                     "ERROR: Provide at least one sub-task description "
                     "(list cannot be empty)."
                 )
-            result = manager._todo_manager.add_subtasks(
-                current_instance_id, node_id, texts
+            result = await _offload(
+                manager._todo_manager.add_subtasks,
+                current_instance_id,
+                node_id,
+                texts,
             )
             if result is None:
                 # The manager raises ValueError for "max sub-tasks
@@ -798,6 +927,16 @@ Returns:
             # exactly as on the other carriers).
             room_note = await _room_nudge_note(manager, current_instance_id)
             return f"{head}\n\n{body}{room_note}"
+        except TodoStoreUnavailableError as e:
+            return (
+                f"ERROR: todo store unavailable \u2014 {e}. The durable todo "
+                "store is not accepting writes; nothing was persisted."
+            )
+        except TodoStoreConflictError as e:
+            return (
+                f"ERROR: todo store conflict \u2014 {e}. Re-read the graph "
+                "with todo_view and retry."
+            )
         except Exception as e:
             return f"ERROR: Failed to add sub-task: {e}"
 
@@ -880,8 +1019,13 @@ Returns:
                     f"ERROR: Invalid sub-task status '{status}'. "
                     f"Use 'pending' or 'done'."
                 )
-            result = manager._todo_manager.update_subtask(
-                current_instance_id, node_id, subtask_id, status, auto_complete
+            result = await _offload(
+                manager._todo_manager.update_subtask,
+                current_instance_id,
+                node_id,
+                subtask_id,
+                status,
+                auto_complete,
             )
             if result is None:
                 # Covers all rejection paths uniformly: missing instance,
@@ -938,6 +1082,16 @@ Returns:
                 f"{head}{extra}{reminder}\n\n"
                 f"{_format_graph(todos, verbose=False)}"
                 f"{room_note}"
+            )
+        except TodoStoreUnavailableError as e:
+            return (
+                f"ERROR: todo store unavailable \u2014 {e}. The durable todo "
+                "store is not accepting writes; nothing was persisted."
+            )
+        except TodoStoreConflictError as e:
+            return (
+                f"ERROR: todo store conflict \u2014 {e}. Re-read the graph "
+                "with todo_view and retry."
             )
         except Exception as e:
             return f"ERROR: Failed to update sub-task: {e}"
@@ -996,8 +1150,11 @@ Returns:
             subtask_id: Sub-task ID to remove.
         """
         try:
-            result = manager._todo_manager.remove_subtask(
-                current_instance_id, node_id, subtask_id
+            result = await _offload(
+                manager._todo_manager.remove_subtask,
+                current_instance_id,
+                node_id,
+                subtask_id,
             )
             if result is None:
                 return (
@@ -1016,6 +1173,16 @@ Returns:
                 f"Removed sub-task '{subtask_id}' from node '{node_id}'.\n\n"
                 f"{_format_graph(todos, verbose=False)}"
                 f"{room_note}"
+            )
+        except TodoStoreUnavailableError as e:
+            return (
+                f"ERROR: todo store unavailable \u2014 {e}. The durable todo "
+                "store is not accepting writes; nothing was persisted."
+            )
+        except TodoStoreConflictError as e:
+            return (
+                f"ERROR: todo store conflict \u2014 {e}. Re-read the graph "
+                "with todo_view and retry."
             )
         except Exception as e:
             return f"ERROR: Failed to remove sub-task: {e}"
