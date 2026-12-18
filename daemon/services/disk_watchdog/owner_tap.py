@@ -884,3 +884,139 @@ async def run_owner_tap(
         )
         result["skipped_reason"] = f"error: {type(exc).__name__}: {exc}"
         return result
+
+
+# ── the deleted-open holder notices (R10, additive) ────────────────────
+
+
+def _deleted_open_message(holder: dict) -> str:
+    """The owner-facing notice text for one deleted-open holder."""
+    if holder.get("size_exact"):
+        what = f"a deleted {_human_bytes(holder.get('bytes', 0))} file"
+    else:
+        what = "a deleted file of unknown size"
+    return (
+        f"your process holds {what} ({holder.get('path', '')}); "
+        "close/reopen it to free"
+    )
+
+
+def _insert_deleted_open_notice(
+    engine: Any,
+    population: str,
+    instance_id: str,
+    holder: dict,
+    notified_at: str,
+) -> None:
+    """The durable notice row for one deleted-open holder notice.
+
+    Uses the owner tap's kind and the SAME six-hour per-owner ledger as
+    the /tmp notices; the payload names what the notice was about
+    (``{"kind": "deleted-open", "pid": ...}``).
+    """
+    try:
+        from daemon.models.disk_watchdog import DiskWatchdogNotice
+
+        row = DiskWatchdogNotice(
+            kind=NOTICE_KIND,
+            population=population,
+            subject=instance_id,
+            path=str(holder.get("path", "") or ""),
+            size_bytes=int(holder.get("bytes", 0) or 0),
+            notified_at=notified_at,
+            outcome="sent",
+            payload={"kind": "deleted-open", "pid": holder.get("pid")},
+        )
+        storage.insert_notice(engine, row)
+    except Exception as exc:  # noqa: BLE001 — the ledger write is best-effort
+        logger.warning(
+            "[disk-watchdog] deleted-open notice write failed: %s: %s",
+            type(exc).__name__,
+            exc,
+        )
+
+
+async def notify_deleted_open_holders(
+    service: Any, scan: dict
+) -> list[dict]:
+    """Notify the owners of the top deleted-but-open holders (R10).
+
+    For each holder WITH an ``instance_id`` (evidence only): the owner
+    must be alive (the same ``_owner_is_dead`` read) and not
+    rate-limited (the SAME 6 h ``owner_tap`` notice ledger). One notice
+    per holder path per owner: the holder list is already one entry per
+    open fd, so duplicate ``(instance_id, path)`` pairs inside one scan
+    are collapsed first.
+
+    NOTIFY ONLY: this never kills, signals, closes an fd, or deletes
+    anything. Holders with no attributed owner stay in the scan's
+    ``unattributed`` list so the caller lists them for the human (the
+    alert payload and the board card), exactly like an unattributed
+    /tmp entry. NEVER raises.
+    """
+    sent: list[dict] = []
+    try:
+        holders = list((scan or {}).get("top_holders") or [])
+        if not holders:
+            return sent
+        engine = getattr(service, "engine", None)
+        manager = getattr(service, "manager", None)
+        population = _population(service)
+        now = _now_epoch()
+        seen: set[tuple[str, str]] = set()
+        for holder in holders:
+            owner_id = holder.get("instance_id")
+            if not owner_id:
+                continue  # the human list owns it (never guessed)
+            path = str(holder.get("path", "") or "")
+            pair = (str(owner_id), path)
+            if pair in seen:
+                continue  # one notice per holder path per owner
+            seen.add(pair)
+            finding: dict[str, Any] = {
+                "path": path,
+                "size_bytes": int(holder.get("bytes", 0) or 0),
+                "size_exact": bool(holder.get("size_exact")),
+                "pid": holder.get("pid"),
+                "instance_id": owner_id,
+                "evidence": str(holder.get("evidence", "") or ""),
+                "outcome": "unattributed",
+            }
+            if _owner_is_dead(manager, owner_id):
+                finding["outcome"] = "owner-dead"
+                continue
+            if _rate_limited(engine, owner_id, now):
+                finding["outcome"] = "rate-limited"
+                continue
+            try:
+                await manager.enqueue_message_job(
+                    owner_id,
+                    _deleted_open_message(holder),
+                    source="system:disk_watchdog_owner_tap",
+                )
+            except Exception as exc:  # noqa: BLE001 — one owner, one failure
+                finding["outcome"] = f"enqueue-failed: {type(exc).__name__}"
+                logger.warning(
+                    "[disk-watchdog] deleted-open notice to %s failed: "
+                    "%s: %s",
+                    owner_id,
+                    type(exc).__name__,
+                    exc,
+                )
+                continue
+            notified_at = storage.now_iso()
+            finding["outcome"] = "notified"
+            finding["notified_at"] = notified_at
+            _insert_deleted_open_notice(
+                engine, population, owner_id, holder, notified_at
+            )
+            sent.append(finding)
+        return sent
+    except Exception as exc:  # noqa: BLE001 — never raise out of the lane
+        logger.warning(
+            "[disk-watchdog] deleted-open owner notices failed: %s: %s",
+            type(exc).__name__,
+            exc,
+            exc_info=True,
+        )
+        return sent

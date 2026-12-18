@@ -1526,7 +1526,10 @@ SEALED_SHA_BASELINES: dict[str, str] = {
     # spacing, backoff base/cap, no-op threshold, owner-notice enable, owner
     # size floor). Prior value
     # dd3c0bfe42b30582503c292f1009cda9918d266b3a657d4c23e661ad5d6bb40d.
-    "daemon/constants.py": "c503a0d03f111d8158bc742e30cebcf53df25ad407b2e3ba41b382206caf898f",
+    # daemon/constants.py re-pinned 2026-12-18 (disk-cleanup-v2 R10: the
+    # deleted-open alert threshold default). Prior value
+    # c503a0d03f111d8158bc742e30cebcf53df25ad407b2e3ba41b382206caf898f.
+    "daemon/constants.py": "83c480df66f36454211be7b221559c5788805e54499d8037599c38f6bcba1979",
     # Phase C — 20 agent canonical-home files
     # agents/approver/rule.md re-pinned 2026-11-05 (nest-anomaly-report phase 5 /
     # C8): the duty section was APPENDED to this file by the phase-5 duty

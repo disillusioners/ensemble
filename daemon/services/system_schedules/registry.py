@@ -200,7 +200,7 @@ def _disk_watchdog_backstop_member() -> SystemScheduleDef:
     from daemon.services.disk_watchdog.liveness import GAUGE_SUSTAINED
 
     # The managed keys (resolved lazily — ONE truth, no drift): the
-    # thirteen disk-watchdog knobs the row's thresholds name.
+    # fourteen disk-watchdog knobs the row's thresholds name.
     from daemon.services.disk_watchdog.config import KEYS as _WATCHDOG_KEYS
 
     return SystemScheduleDef(

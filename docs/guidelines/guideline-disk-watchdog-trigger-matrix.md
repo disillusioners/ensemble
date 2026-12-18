@@ -1,7 +1,7 @@
 # guideline-disk-watchdog-trigger-matrix
 
 **Status:** draft
-**Feature:** the disk watchdog's **trigger matrix** — the four dispatch modes (manual / timer / metric-critical / cap-level), the two-leg level model (`none` / `below-cap` / `cap` / `critical`), the anti-runaway lane state, the rule-6 anchor consistency, the critical human alert, the owner tap, and the thirteen system-locked thresholds — landed on branch `feature/disk-cleanup-v2` (commission `disk-cleanup-v2`). NOT merged, NOT staged, NOT promoted.
+**Feature:** the disk watchdog's **trigger matrix** — the four dispatch modes (manual / timer / metric-critical / cap-level), the two-leg level model (`none` / `below-cap` / `cap` / `critical`), the anti-runaway lane state, the rule-6 anchor consistency, the critical human alert, the owner tap, the deleted-but-open estimate, and the fourteen system-locked thresholds — landed on branch `feature/disk-cleanup-v2` (commission `disk-cleanup-v2`). NOT merged, NOT staged, NOT promoted.
 **Audience:** operator / agent
 
 ## 1. Purpose & doctrine
@@ -58,7 +58,7 @@ The anti-runaway state machine's outcomes — `productive`, `no-op`, `failed`, `
 
 ## 3. EXACT enablement steps
 
-There is no per-feature enable flag to turn on: the watchdog is armed at boot and the trigger matrix is always live. What an operator can change is the ARM and the thirteen thresholds.
+There is no per-feature enable flag to turn on: the watchdog is armed at boot and the trigger matrix is always live. What an operator can change is the ARM and the fourteen thresholds.
 
 ### 3.1 The arm (the only switch that stops the service)
 
@@ -67,7 +67,7 @@ There is no per-feature enable flag to turn on: the watchdog is armed at boot an
 
 There is **NO managed-key kill switch**: no `limits.disk_watchdog_enabled` exists, and the K4(a) static pin (`tests/unit/services/disk_watchdog/test_k4a_static_pins.py::test_no_enable_disable_managed_key_for_service`) fails if one appears. The one allowlisted key is `limits.disk_watchdog_owner_notice_enabled` — an owner-TAP toggle, not a service switch.
 
-### 3.2 The thirteen thresholds — all SYSTEM-LOCKED, all boot-applied
+### 3.2 The fourteen thresholds — all SYSTEM-LOCKED, all boot-applied
 
 Resolution order is the house ladder: **DB override > env var > `config.yaml` literal > default**. Every key is `requires_restart=True` (read ONCE at arm time — a live re-read would produce two threshold sets in one process). Every key with the `limits.disk_watchdog_` prefix is SYSTEM-LOCKED: `settings_set` / `settings_clear` REFUSE it with `SYSTEM_SETTING_READ_ONLY`, and `settings_get` reports `{"locked": true, "writable": false}`. The operator path is the daemon control surface (env / yaml / boot), never a managed-key write.
 
@@ -162,6 +162,14 @@ Each entry names (a) the wrong move, (b) the silent consequence, (c) the signal.
 - **The hourly row REPORTS unless it can dispatch.** The wrong move: have the wake always call `run_now`. The silent consequence: the row manufactures refusals every hour (noise in the alert stream) and — worse — teaches an operator that a refusal is normal. The signal: the row's payload names the exact conditions (`census counts empty`, `every anchors[].admissible is true`, no anchor blocking, not in backoff) and says REPORT ONLY otherwise.
 
 - **At the critical level the hourly row makes NO run-now request.** The wrong move: let the hourly row request a run at the critical level. The silent consequence: the metric path (which owns the critical bypass) and the hourly path both open lanes for the same breach. The signal: the row's payload says "the metric path owns that bypass and dispatches immediately".
+
+- **The deleted-but-open estimate is a LOWER BOUND whenever an entry could not be sized.** The wrong move: read the byte total as exact. The silent consequence: an operator concludes the held-open space is small while the biggest holder's size was unreadable. The signal: the scan carries `sized_entries` / `count_only_entries` / `lower_bound`, and the alert line says "at least" when any entry was count-only.
+
+- **A scan that cannot run is UNAVAILABLE, never 0.** The wrong move: render a failed `/proc` scan as `0 bytes`. The silent consequence: the one signal that would explain a full disk with an unchanged `du` reads as "nothing held open" exactly when it could not be measured. The signal: `available: false`, `deleted_open_bytes: null`, and the alert line `deleted-but-open estimate UNAVAILABLE: <error>`.
+
+- **The deleted-open path is NOTIFY-only.** The wrong move: treat the named holders as targets to clean. The silent consequence: an fd is closed (or a process signalled) under a live instance still writing through it. The signal: the module only reads `/proc` and only enqueues a notice (one per holder path per owner per 6 h, the shared owner-tap ledger); it never kills, signals, closes an fd or deletes.
+
+- **`limits.disk_watchdog_deleted_open_alert_bytes` gates ONE line, not the estimate.** The wrong move: read a below-threshold estimate as "not reported". The silent consequence: an operator waits for the threshold line and misses the estimate already in the alert. The signal: the estimate line always renders; only the extra "exceed the alert threshold" line is gated (default 2 GiB, SYSTEM-locked like its thirteen siblings).
 
 - **The thresholds are SYSTEM-locked, and "can't disable" also means "can't neuter".** The wrong move: raise `cap_ratio` to `0.99` (or set `relay_ratio` below `cap_ratio`) to quiet the lane. The silent consequence: a threshold that never fires is the same act as cancelling the protected lane — the watch is silently disarmed while the schedule row still reports "armed". The signal: the write is REFUSED (`SYSTEM_SETTING_READ_ONLY`); a cross-key ordering violation degrades the config to NEUTRAL (fail-closed dispatch, fail-open alert) instead of arming a nonsense ladder.
 

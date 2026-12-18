@@ -7,7 +7,7 @@ This file pins:
   payload and thresholds;
 * the registry's INVARIANTS (unique keys, a condition on every member,
   a threshold prefix on every member);
-* the default-thresholds TABLE (the thirteen ``limits.disk_watchdog_*``
+* the default-thresholds TABLE (the fourteen ``limits.disk_watchdog_*``
   keys and their defaults, read from the canonical constants);
 * the documented "HOW MEMBER #2 IS ADDED" procedure — the registry must
   stay the single place a member is declared (a member wired anywhere
@@ -95,7 +95,7 @@ def test_every_member_is_well_formed_and_unique():
         assert member.autostart_default is True
 
 
-def test_the_default_thresholds_table_is_the_thirteen_managed_keys():
+def test_the_default_thresholds_table_is_the_fourteen_managed_keys():
     """C3 — the default-thresholds table (the report's table).
 
     The DEFAULTS come from ``daemon/constants.py`` (the canonical
@@ -141,8 +141,11 @@ def test_the_default_thresholds_table_is_the_thirteen_managed_keys():
         "limits.disk_watchdog_owner_size_floor_bytes": (
             constants.DISK_WATCHDOG_OWNER_SIZE_FLOOR_BYTES
         ),
+        "limits.disk_watchdog_deleted_open_alert_bytes": (
+            constants.DISK_WATCHDOG_DELETED_OPEN_ALERT_BYTES
+        ),
     }
-    assert len(table) == 13
+    assert len(table) == 14
     assert table["limits.disk_watchdog_mount"] == "/"
     assert table["limits.disk_watchdog_cap_ratio"] == 0.90
     assert table["limits.disk_watchdog_caution_bytes"] == 12884901888
@@ -156,6 +159,7 @@ def test_the_default_thresholds_table_is_the_thirteen_managed_keys():
     assert table["limits.disk_watchdog_noop_threshold_bytes"] == 1073741824
     assert table["limits.disk_watchdog_owner_notice_enabled"] is True
     assert table["limits.disk_watchdog_owner_size_floor_bytes"] == 314572800
+    assert table["limits.disk_watchdog_deleted_open_alert_bytes"] == 2147483648
 
 
 def test_the_hourly_payload_is_honest_about_the_trigger_matrix():

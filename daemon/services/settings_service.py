@@ -1372,6 +1372,27 @@ MANAGED_KEYS: dict[str, ManagedKeySpec] = {
             "literal > default."
         ),
     ),
+    "limits.disk_watchdog_deleted_open_alert_bytes": ManagedKeySpec(
+        key="limits.disk_watchdog_deleted_open_alert_bytes",
+        config_path="limits.disk_watchdog_deleted_open_alert_bytes",
+        env_var="LIMITS_DISK_WATCHDOG_DELETED_OPEN_ALERT_BYTES",
+        value_type="int",
+        # Mirrors LimitsConfig.disk_watchdog_deleted_open_alert_bytes
+        # Field(default=DISK_WATCHDOG_DELETED_OPEN_ALERT_BYTES, ge=0).
+        default=constants.DISK_WATCHDOG_DELETED_OPEN_ALERT_BYTES,
+        ge=0,
+        requires_restart=True,
+        sensitive=False,
+        description=(
+            "Deleted-but-open alert threshold in BYTES (2 GiB default): "
+            "when the estimated bytes held by deleted files still open in "
+            "processes exceeds it, the alert carries one explicit "
+            "threshold line. Boot-applied. Effective precedence: DB "
+            "override > env var "
+            "LIMITS_DISK_WATCHDOG_DELETED_OPEN_ALERT_BYTES > config.yaml "
+            "literal > default."
+        ),
+    ),
 }
 
 

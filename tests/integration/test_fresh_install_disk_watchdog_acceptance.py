@@ -1304,8 +1304,9 @@ def test_the_refusal_vocabulary_is_closed_and_the_override_is_unarmed(fake_home)
     # ``limits.disk_watchdog_`` prefix, so it grew with the disk-cleanup-v2
     # trigger-matrix knobs (commission disk-cleanup-v2 R7): six -> thirteen
     # (critical_sustain_s, min_spacing_s, backoff_base_s, backoff_cap_s,
-    # noop_threshold_bytes, owner_notice_enabled, owner_size_floor_bytes).
+    # noop_threshold_bytes, owner_notice_enabled, owner_size_floor_bytes)
+    # and with R10's deleted-open alert threshold (thirteen -> fourteen).
     # The count stays pinned so a registry change must be deliberate — the
     # membership pin lives in tests/unit/services/test_system_locked_settings_unit.py.
-    assert len(SYSTEM_LOCKED_KEYS) == 13
+    assert len(SYSTEM_LOCKED_KEYS) == 14
     assert CODE_SETTING_READ_ONLY not in REFUSAL_CODES  # a DIFFERENT family

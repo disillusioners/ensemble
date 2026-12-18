@@ -1,0 +1,433 @@
+"""DO1-DO9 — the DELETED-BUT-OPEN estimate (R10).
+
+Pins the read-only /proc scan that names files unlinked while a
+process still holds them open:
+
+* **DO1** — a deleted-open fd is counted AND sized (count + bytes).
+* **DO2** — the threshold line fires above the knob and is absent
+  below it.
+* **DO3** — a NORMAL open file is never a false positive.
+* **DO4** — an unreadable proc root is UNAVAILABLE with bytes None
+  (never a false 0).
+* **DO5** — the sized vs count-only split (an unsizeable entry is
+  counted, the total is a LOWER BOUND).
+* **DO6** — the root-mount filter (another device's fd is skipped).
+* **DO7** — the top-holders ordering (bytes descending, count-only
+  last).
+* **DO8** — the 600 s per-population gate.
+* **DO9** — the notice path reuses the owner tap's 6 h ledger and the
+  owner-tap helpers; plus the REAL-world leg: a file opened and
+  unlinked in tmp_path, scanned through THIS test process's own
+  /proc/<pid> directory.
+"""
+
+from __future__ import annotations
+
+import os
+from types import SimpleNamespace
+
+import pytest
+
+from daemon.services.disk_watchdog import deleted_open, owner_tap
+
+from .conftest import FakeManager, watchdog_config
+
+ROOT = "/"
+DEV = 4242
+
+
+# ── the fakes ──────────────────────────────────────────────────────────
+
+
+class FakeStat:
+    """The stat seam: fd links resolve, the root mount has DEV."""
+
+    def __init__(self, entries: dict[str, int], root_dev: int = DEV):
+        self.entries = dict(entries)
+        self.root_dev = root_dev
+
+    def __call__(self, path):
+        if path == ROOT:
+            return SimpleNamespace(st_dev=self.root_dev, st_size=0)
+        if path in self.entries:
+            value = self.entries[path]
+            if isinstance(value, int):
+                return SimpleNamespace(st_dev=self.root_dev, st_size=value)
+            return SimpleNamespace(st_dev=value[0], st_size=value[1])
+        raise FileNotFoundError(f"no such file: {path}")
+
+
+class FakeFences:
+    def __init__(self, population="host:/"):
+        self._population = population
+
+    def population(self):
+        return self._population
+
+
+class FakeService:
+    def __init__(self, *, engine, manager, config=None):
+        self.engine = engine
+        self.manager = manager
+        self.config = config or watchdog_config()
+        self.fences = FakeFences()
+
+
+@pytest.fixture(autouse=True)
+def _reset_scan_state():
+    deleted_open._LAST_SCAN_AT.clear()
+    owner_tap._LAST_SCAN_AT.clear()
+    yield
+    deleted_open._LAST_SCAN_AT.clear()
+    owner_tap._LAST_SCAN_AT.clear()
+
+
+def _make_proc(tmp_path, fds: dict[str, list[str]], comm: str = "python"):
+    """A fake proc root: ``{pid: [fd targets]}`` (fd N -> targets[N])."""
+    proc_root = tmp_path / "proc"
+    proc_root.mkdir(exist_ok=True)
+    for pid, targets in fds.items():
+        pid_dir = proc_root / pid
+        (pid_dir / "fd").mkdir(parents=True, exist_ok=True)
+        (pid_dir / "comm").write_text(comm + "\n", encoding="utf-8")
+        for index, target in enumerate(targets):
+            os.symlink(target, str(pid_dir / "fd" / str(index)))
+    return proc_root
+
+
+def _entries_for(proc_root, sizes: dict[str, int]) -> dict[str, int]:
+    """Map every fd link of the fake proc root to its size."""
+    entries: dict[str, int] = {}
+    for pid_dir in (proc_root).iterdir():
+        fd_dir = pid_dir / "fd"
+        if not fd_dir.is_dir():
+            continue
+        for fd in fd_dir.iterdir():
+            if str(fd) in sizes:
+                entries[str(fd)] = sizes[str(fd)]
+    return entries
+
+
+# ── DO1: count + bytes ────────────────────────────────────────────────
+
+
+def test_do1_a_deleted_open_fd_is_counted_and_sized(tmp_path):
+    proc_root = _make_proc(
+        tmp_path, {"1234": ["/var/tmp/huge.bin (deleted)"]}
+    )
+    stat = FakeStat(_entries_for(proc_root, sizes={}) | {})
+    stat.entries[str(proc_root / "1234" / "fd" / "0")] = 3 * 1024**3
+    scan = deleted_open.scan_deleted_open(
+        proc_root=str(proc_root), root_mount=ROOT, stat_fn=stat
+    )
+    assert scan["available"] is True
+    assert scan["error"] == ""
+    assert scan["deleted_open_bytes"] == 3 * 1024**3
+    assert scan["sized_entries"] == 1
+    assert scan["count_only_entries"] == 0
+    assert scan["lower_bound"] is False
+    holder = scan["top_holders"][0]
+    assert holder["pid"] == 1234
+    assert holder["comm"] == "python"
+    assert holder["path"] == "/var/tmp/huge.bin"
+    assert holder["bytes"] == 3 * 1024**3
+    assert holder["size_exact"] is True
+
+
+# ── DO2: the threshold line ──────────────────────────────────────────
+
+
+def test_do2_the_threshold_line_fires_above_and_not_below():
+    scan = {
+        "available": True,
+        "deleted_open_bytes": 3 * 1024**3,
+        "lower_bound": False,
+        "sized_entries": 1,
+        "count_only_entries": 0,
+        "top_holders": [
+            {
+                "pid": 1,
+                "comm": "python",
+                "unit": "ensemble-exec-abc.service",
+                "bytes": 3 * 1024**3,
+                "size_exact": True,
+            }
+        ],
+    }
+    above = deleted_open.format_deleted_open_lines(scan, 2 * 1024**3)
+    assert len(above) == 2
+    assert "exceed the alert threshold" in above[1]
+    assert "limits.disk_watchdog_deleted_open_alert_bytes" in above[1]
+    below = deleted_open.format_deleted_open_lines(scan, 4 * 1024**3)
+    assert len(below) == 1
+    assert "exceed" not in below[0]
+    assert "3.0 GiB" in below[0]
+    assert "pid 1 (python, ensemble-exec-abc.service)" in below[0]
+
+
+# ── DO3: no false positive on a normal open file ─────────────────────
+
+
+def test_do3_a_normal_open_file_is_not_a_holder(tmp_path):
+    proc_root = _make_proc(tmp_path, {"1234": ["/var/tmp/plain.bin"]})
+    stat = FakeStat(_entries_for(proc_root, sizes={}))
+    stat.entries[str(proc_root / "1234" / "fd" / "0")] = 1024
+    scan = deleted_open.scan_deleted_open(
+        proc_root=str(proc_root), root_mount=ROOT, stat_fn=stat
+    )
+    assert scan["available"] is True
+    assert scan["deleted_open_bytes"] == 0
+    assert scan["sized_entries"] == 0
+    assert scan["count_only_entries"] == 0
+    assert scan["top_holders"] == []
+
+
+# ── DO4: unavailable, never 0 ────────────────────────────────────────
+
+
+def test_do4_an_unreadable_proc_root_is_unavailable_never_zero(tmp_path):
+    missing = tmp_path / "no-such-proc"
+    scan = deleted_open.scan_deleted_open(
+        proc_root=str(missing), root_mount=ROOT, stat_fn=FakeStat({})
+    )
+    assert scan["available"] is False
+    assert scan["deleted_open_bytes"] is None
+    assert scan["error"].startswith("FileNotFoundError:")
+    lines = deleted_open.format_deleted_open_lines(scan, 0)
+    assert lines == [
+        f"deleted-but-open estimate UNAVAILABLE: {scan['error']}"
+    ]
+
+
+def test_do4b_an_unreadable_root_mount_is_unavailable(tmp_path):
+    proc_root = _make_proc(tmp_path, {"1234": ["/x (deleted)"]})
+    scan = deleted_open.scan_deleted_open(
+        proc_root=str(proc_root), root_mount="/no-such-mount",
+        stat_fn=FakeStat({}),
+    )
+    assert scan["available"] is False
+    assert scan["deleted_open_bytes"] is None
+
+
+# ── DO5: sized vs count-only ─────────────────────────────────────────
+
+
+def test_do5_an_unsizeable_entry_is_count_only_and_the_total_is_a_lower_bound(
+    tmp_path,
+):
+    proc_root = _make_proc(
+        tmp_path, {"1234": ["/a (deleted)", "/b (deleted)"]}
+    )
+    stat = FakeStat({})
+    stat.entries[str(proc_root / "1234" / "fd" / "0")] = 1024
+    # fd 1 stays unstatable -> count-only
+    scan = deleted_open.scan_deleted_open(
+        proc_root=str(proc_root), root_mount=ROOT, stat_fn=stat
+    )
+    assert scan["available"] is True
+    assert scan["sized_entries"] == 1
+    assert scan["count_only_entries"] == 1
+    assert scan["deleted_open_bytes"] == 1024
+    assert scan["lower_bound"] is True
+    line = deleted_open.format_deleted_open_lines(scan, 10**12)[0]
+    assert line.startswith("deleted-but-open: at least ")
+    assert "(1 sized, 1 count-only)" in line
+
+
+# ── DO6: the root-mount filter ───────────────────────────────────────
+
+
+def test_do6_an_entry_on_another_device_is_skipped(tmp_path):
+    proc_root = _make_proc(
+        tmp_path, {"1234": ["/other/fs.bin (deleted)"]}
+    )
+    stat = FakeStat({})
+    stat.entries[str(proc_root / "1234" / "fd" / "0")] = (DEV + 1, 5 * 1024**3)
+    scan = deleted_open.scan_deleted_open(
+        proc_root=str(proc_root), root_mount=ROOT, stat_fn=stat
+    )
+    assert scan["deleted_open_bytes"] == 0
+    assert scan["sized_entries"] == 0
+    assert scan["top_holders"] == []
+
+
+# ── DO7: the ordering ───────────────────────────────────────────────
+
+
+def test_do7_top_holders_sort_by_bytes_desc_with_count_only_last(tmp_path):
+    proc_root = _make_proc(
+        tmp_path,
+        {"1": ["/small (deleted)"], "2": ["/big (deleted)"],
+         "3": ["/unknown (deleted)"]},
+    )
+    stat = FakeStat({})
+    stat.entries[str(proc_root / "1" / "fd" / "0")] = 10
+    stat.entries[str(proc_root / "2" / "fd" / "0")] = 5000
+    # pid 3's fd stays unstatable -> count-only, ordered last
+    scan = deleted_open.scan_deleted_open(
+        proc_root=str(proc_root), root_mount=ROOT, stat_fn=stat, top_n=10
+    )
+    paths = [holder["path"] for holder in scan["top_holders"]]
+    assert paths == ["/big", "/small", "/unknown"]
+    assert scan["top_holders"][-1]["size_exact"] is False
+
+
+# ── DO8: the gate ───────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_do8_the_second_scan_inside_ten_minutes_is_skipped(
+    engine, tmp_path,
+):
+    proc_root = _make_proc(tmp_path, {})
+    manager = FakeManager()
+    service = FakeService(engine=engine, manager=manager)
+    first = await deleted_open.run_deleted_open(
+        service, SimpleNamespace(used_ratio=0.93, avail_bytes=10**9),
+        proc_root=str(proc_root),
+    )
+    assert first["scanned"] is True
+    second = await deleted_open.run_deleted_open(
+        service, SimpleNamespace(used_ratio=0.93, avail_bytes=10**9),
+        proc_root=str(proc_root),
+    )
+    assert second["scanned"] is False
+    assert second["skipped_reason"] == "scan-interval"
+
+
+@pytest.mark.asyncio
+async def test_do8b_a_skipped_gate_still_keeps_the_estimate_independent_of_the_owner_knob(
+    engine, tmp_path,
+):
+    """The gate lives in deleted_open, so the estimate runs with the
+    owner-notice knob OFF (only the notices are gated by that knob)."""
+    proc_root = _make_proc(tmp_path, {})
+    service = FakeService(
+        engine=engine,
+        manager=FakeManager(),
+        config=watchdog_config(owner_notice_enabled=False),
+    )
+    result = await deleted_open.run_deleted_open(
+        service, SimpleNamespace(used_ratio=0.93, avail_bytes=10**9),
+        proc_root=str(proc_root),
+    )
+    assert result["scanned"] is True
+    assert result["scan"]["available"] is True
+
+
+# ── DO9: the notice path + the real-world leg ───────────────────────
+
+
+@pytest.mark.asyncio
+async def test_do9_a_holder_owner_is_notified_once_and_rate_limited(
+    engine, tmp_path,
+):
+    from datetime import datetime, timedelta, timezone
+
+    from sqlmodel import Session
+
+    from daemon.models.disk_watchdog import DiskWatchdogNotice
+
+    class _PositionalManager(FakeManager):
+        """The real enqueue signature (positional id + message)."""
+
+        async def enqueue_message_job(
+            self, instance_id, message, **kwargs
+        ):
+            self.delivered.append(
+                {"instance_id": instance_id, "message": message, **kwargs}
+            )
+            return {"status": "queued"}
+
+    manager = _PositionalManager()
+
+    class _InstanceRepo:
+        def get(self, instance_id):
+            if instance_id == "inst-owner-1":
+                return SimpleNamespace(
+                    instance_id="inst-owner-1", status="running"
+                )
+            return None
+
+    manager._instance_repository = _InstanceRepo()
+    service = FakeService(engine=engine, manager=manager)
+    scan = {
+        "top_holders": [
+            {
+                "pid": 42,
+                "comm": "python",
+                "unit": "ensemble-exec-track-1.service",
+                "path": "/var/tmp/huge.bin",
+                "bytes": 3 * 1024**3,
+                "size_exact": True,
+                "instance_id": "inst-owner-1",
+                "evidence": "holder-cgroup",
+            }
+        ]
+    }
+    sent = await owner_tap.notify_deleted_open_holders(service, scan)
+    assert len(sent) == 1
+    assert manager.delivered[0]["instance_id"] == "inst-owner-1"
+    assert manager.delivered[0]["source"] == (
+        "system:disk_watchdog_owner_tap"
+    )
+    message = manager.delivered[0]["message"]
+    assert "deleted 3.0 GiB file" in message
+    assert "/var/tmp/huge.bin" in message
+    assert "close/reopen it to free" in message
+    row = owner_tap.storage.latest_notice(
+        engine, kind=owner_tap.NOTICE_KIND, subject="inst-owner-1"
+    )
+    assert row is not None
+    assert row.path == "/var/tmp/huge.bin"
+    assert row.payload["kind"] == "deleted-open"
+    # The SAME 6 h ledger: a second notice inside the window is skipped.
+    sent_again = await owner_tap.notify_deleted_open_holders(service, scan)
+    assert sent_again == []
+    assert len(manager.delivered) == 1
+    # And the ledger row really is the shared one the /tmp tap reads.
+    one_hour_ago = datetime.now(timezone.utc).replace(
+        tzinfo=None, microsecond=0
+    ) - timedelta(hours=1)
+    with Session(engine) as session:
+        session.add(
+            DiskWatchdogNotice(
+                kind=owner_tap.NOTICE_KIND,
+                population="host:/",
+                subject="inst-owner-2",
+                path="",
+                size_bytes=0,
+                notified_at=one_hour_ago.isoformat(),
+                outcome="sent",
+                payload={},
+            )
+        )
+        session.commit()
+    assert owner_tap._rate_limited(engine, "inst-owner-2", owner_tap._now_epoch())
+
+
+def test_do9b_the_real_proc_readlink_and_stat_path_works(tmp_path):
+    """The real-world leg: open + unlink a REAL file, then scan ONLY this
+    test process's own /proc/<pid> dir (no fake seam)."""
+    size = 4096
+    path = tmp_path / "held-open.bin"
+    handle = open(path, "wb")
+    try:
+        handle.write(b"x" * size)
+        handle.flush()
+        os.unlink(path)
+        pid_dir = f"/proc/{os.getpid()}"
+        scan = deleted_open.scan_deleted_open(
+            proc_root=pid_dir, root_mount="/"
+        )
+    finally:
+        handle.close()
+    assert scan["available"] is True
+    assert scan["sized_entries"] >= 1
+    assert scan["deleted_open_bytes"] >= size
+    paths = [holder["path"] for holder in scan["top_holders"]]
+    assert str(path) in paths
+    holder = next(h for h in scan["top_holders"] if h["path"] == str(path))
+    assert holder["size_exact"] is True
+    assert holder["bytes"] == size
+    assert holder["pid"] == os.getpid()

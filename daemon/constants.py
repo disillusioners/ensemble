@@ -404,6 +404,13 @@ DISK_WATCHDOG_OWNER_NOTICE_ENABLED: bool = True
 # size (300 MiB default) is a candidate for attribution. 0 = every
 # entry qualifies. Bounds mirror the Field + registry below.
 DISK_WATCHDOG_OWNER_SIZE_FLOOR_BYTES: int = 314572800
+# Deleted-but-open alert threshold (bytes): when the /proc estimate of
+# files unlinked while a process still holds them open EXCEEDS this
+# value (2 GiB default), the alert carries one explicit threshold line.
+# Below it the estimate is still reported (the alert line always names
+# the estimate); only the extra "exceeds" line is gated. Floor 0 (every
+# non-zero estimate exceeds it). Bounds mirror the Field + registry.
+DISK_WATCHDOG_DELETED_OPEN_ALERT_BYTES: int = 2147483648
 
 # ── Checkpoint readiness sentinel (incident 2026-10-10, W1) ─────────────
 # Fixed, discoverable namespace for the checkpoint-saver readiness

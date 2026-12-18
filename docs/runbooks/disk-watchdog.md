@@ -204,6 +204,43 @@ unattributed entries listed separately.
 
 ---
 
+## 5b. The deleted-but-open estimate (R10)
+
+Space that `df` counts but `du` cannot see: files UNLINKED while a process
+still holds them open. The 2026-12-17 reboot was the evidence (ext4 recovery
+freed ~72 GB with every visible `du` total unchanged). The watchdog now
+estimates it on every verdict at or above the cap.
+
+**What it scans.** `/proc/<pid>/fd/*` links whose target ends in `" (deleted)"`,
+filtered to the ROOT mount by `st_dev` (== `os.stat(root_mount).st_dev`). The
+former size comes from `os.stat("/proc/<pid>/fd/<n>")` (the deleted inode still
+resolves). No external process is ever launched (`lsof` is NOT spawned).
+
+**Honest sizing.** An entry whose stat fails is COUNT-ONLY: the byte total is
+then a LOWER BOUND and the line says "at least". The scan result carries
+`sized_entries` / `count_only_entries` / `lower_bound` so the split is always
+visible.
+
+**Never a false 0.** A scan that cannot run (unreadable proc root or mount)
+reports `available: false`, `deleted_open_bytes: null` and an error text; the
+alert line reads `deleted-but-open estimate UNAVAILABLE: <error>`.
+
+**Where it lands.** The alert row's payload (`deleted_open`) and
+`disk_watchdog_status`'s `deleted_open` field (the last scan dict; `null` until
+the first scan). Top holders are named (`pid`, `comm`, unit, bytes).
+
+**The holder notices.** A top holder whose cgroup resolves to an instance
+(the same evidence-only attribution as the owner tap) is notified ONCE per
+holder path per owner per 6 h: `your process holds a deleted <size> file
+(<path>); close/reopen it to free`. NOTIFY ONLY — the watchdog never kills,
+signals, closes an fd, or deletes. Unattributed holders are listed for the
+human.
+
+**The bounds.** One scan per population per 600 s (its own gate, independent
+of the owner-notice knob), plus the walk bounds (5000 pids / 20000 fds / 5 s).
+
+---
+
 ## 6. The status surface (`disk_watchdog_status`)
 
 Read-only, NO agent gate. This is the whole operator view.
@@ -211,7 +248,7 @@ Read-only, NO agent gate. This is the whole operator view.
 | Field | What the operator reads it for |
 |---|---|
 | `armed` | the service handle is present |
-| `config` | the thirteen resolved knobs + `valid` + `invalid_reason` (the NEUTRAL posture's reason) |
+| `config` | the fourteen resolved knobs + `valid` + `invalid_reason` (the NEUTRAL posture's reason) |
 | `sampler.running` / `tick_count` / `interval_s` / `ring_depth` | is the sampler alive and how fresh is the data |
 | `sampler.last_error` / `persist_errors` | a failed sample / a failed DB write |
 | `sampler.avg_sample_cost_ms` / `last_sample_cost_ms` / `last_sample_age_s` | the sample cost and the age of the newest sample |
@@ -229,6 +266,7 @@ Read-only, NO agent gate. This is the whole operator view.
 | `spacing.next_auto_dispatch_at` / `in_backoff` / `backoff_remaining_s` / `min_spacing_remaining_s` / `reason` | when the next automatic dispatch is allowed, and why it is barred |
 | `post_void_backoff_until` | the post-failure retry delay |
 | `owner_tap.enabled` / `owner_tap.size_floor_bytes` | whether the tap runs and at what floor |
+| `deleted_open` | the last deleted-but-open scan (`deleted_open_bytes`, `lower_bound`, `sized_entries`, `count_only_entries`, `top_holders`); `null` until the first scan |
 | `critical_notice.last_notified_at` / `next_eligible_at` | the 6 h human-alert window |
 | `watchers.active` | the watch roster |
 | `backstop_schedule_id` / `backstop_label` | the hourly row's identity |
@@ -312,7 +350,7 @@ and dispatches immediately); (4) it never messages the human's chat.
 
 ## 8. The knobs — defaults, bounds, and how to change them
 
-All thirteen are SYSTEM-LOCKED (a `settings_set` / `settings_clear` is refused
+All fourteen are SYSTEM-LOCKED (a `settings_set` / `settings_clear` is refused
 with `SYSTEM_SETTING_READ_ONLY`; `settings_get` reports
 `{"locked": true, "writable": false}`) and all are BOOT-APPLIED
 (`requires_restart=True` — the values are read ONCE at arm time).
@@ -332,6 +370,7 @@ with `SYSTEM_SETTING_READ_ONLY`; `settings_get` reports
 | `limits.disk_watchdog_noop_threshold_bytes` | `LIMITS_DISK_WATCHDOG_NOOP_THRESHOLD_BYTES` | int | `1073741824` (1 GiB) | `>= 0` |
 | `limits.disk_watchdog_owner_notice_enabled` | `LIMITS_DISK_WATCHDOG_OWNER_NOTICE_ENABLED` | bool | `true` | — |
 | `limits.disk_watchdog_owner_size_floor_bytes` | `LIMITS_DISK_WATCHDOG_OWNER_SIZE_FLOOR_BYTES` | int | `314572800` (300 MiB) | `>= 0` |
+| `limits.disk_watchdog_deleted_open_alert_bytes` | `LIMITS_DISK_WATCHDOG_DELETED_OPEN_ALERT_BYTES` | int | `2147483648` (2 GiB) | `>= 0` |
 
 **The resolution ladder:** DB override > env var > `config.yaml` literal >
 default. The operator path is the daemon control surface (env / yaml / boot) —

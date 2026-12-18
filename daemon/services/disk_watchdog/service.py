@@ -228,6 +228,9 @@ class DiskWatchdogService:
         # the cap is reached.
         self._alert_last_at: dict[tuple, float] = {}
         self._armed_at: str | None = None
+        # R10: the last deleted-but-open scan dict (None until the first
+        # scan) — the ``status()["deleted_open"]`` field.
+        self._last_deleted_open: dict | None = None
         # W1/M15: the manual-tick mute is the ``_MANUAL_TICK`` CONTEXT
         # variable — set only in run_now's own context (propagated into
         # its to_thread worker). A scheduled tick has its own context and
@@ -1328,6 +1331,74 @@ class DiskWatchdogService:
                 "[disk-watchdog] owner-tap hand-off FAILED", exc_info=True
             )
 
+    def _maybe_run_deleted_open(self) -> None:
+        """Hand the DELETED-BUT-OPEN estimate to the loop (R10).
+
+        Runs on every verdict at or above the cap (sustained or
+        critical) regardless of the owner-notice knob: the estimate
+        has its own 600 s per-population gate. Read-only /proc scan +
+        notify only. The tick never dies here.
+        """
+        verdict = self.evaluator.last_verdict
+        if verdict is None:
+            return
+        if not (
+            verdict.sustained or getattr(verdict, "critical", False)
+        ):
+            return
+        try:
+            self._hand_off(self._emit_deleted_open(verdict))
+        except Exception:  # noqa: BLE001 — the tick never dies here
+            logger.warning(
+                "[disk-watchdog] deleted-open hand-off FAILED", exc_info=True
+            )
+
+    async def _emit_deleted_open(self, verdict: ReclaimVerdict) -> None:
+        """Run the deleted-open pass and record its receipt."""
+        try:
+            from .deleted_open import run_deleted_open
+
+            result = await run_deleted_open(self, verdict)
+        except ImportError:
+            logger.debug(
+                "[disk-watchdog] deleted_open module not available yet — "
+                "the deleted-open estimate is skipped"
+            )
+            return
+        except Exception:  # noqa: BLE001 — the tick never dies here
+            logger.warning(
+                "[disk-watchdog] deleted-open pass FAILED", exc_info=True
+            )
+            return
+        if not isinstance(result, dict):
+            result = {"scanned": False, "skipped_reason": "no result"}
+        scan = result.get("scan")
+        if isinstance(scan, dict):
+            self._last_deleted_open = scan
+        if result.get("skipped_reason") == "scan-interval":
+            # A rate-limit skip writes NO alert row (nothing new).
+            return
+        lines = [str(line) for line in result.get("lines") or []]
+        text = "; ".join(lines) or (
+            "deleted-but-open estimate skipped: "
+            f"{result.get('skipped_reason', 'no result')}"
+        )
+        scan_minute = storage.now_iso()[:16]
+        await self._alert_once(
+            key=("deleted_open", scan_minute),
+            severity=(
+                "critical"
+                if getattr(verdict, "critical", False)
+                else "caution"
+            ),
+            state="firing",
+            text=text,
+            used_ratio=verdict.used_ratio,
+            avail_bytes=verdict.avail_bytes,
+            payload={"deleted_open": result},
+            cfg=self.config,
+        )
+
     async def _emit_owner_tap(self, verdict: ReclaimVerdict) -> None:
         """Run the owner tap and record its receipt (once per scan)."""
         try:
@@ -1391,6 +1462,7 @@ class DiskWatchdogService:
         # neither may kill the tick.
         self._maybe_emit_critical_alert()
         self._maybe_run_owner_tap()
+        self._maybe_run_deleted_open()
         if sample is not None:
             return
         age = self.sampler.last_sample_age_seconds()
@@ -1906,6 +1978,7 @@ class DiskWatchdogService:
                 "enabled": bool(self.config.owner_notice_enabled),
                 "size_floor_bytes": int(self.config.owner_size_floor_bytes),
             },
+            "deleted_open": self._last_deleted_open,
             "critical_notice": self._critical_notice_view(population),
             "watchers": self._watchers_view(),
             "backstop_schedule_id": self._backstop_source_id,

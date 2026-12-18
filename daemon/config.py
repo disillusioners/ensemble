@@ -65,6 +65,7 @@ from .constants import (
     DISK_WATCHDOG_NOOP_THRESHOLD_BYTES,
     DISK_WATCHDOG_OWNER_NOTICE_ENABLED,
     DISK_WATCHDOG_OWNER_SIZE_FLOOR_BYTES,
+    DISK_WATCHDOG_DELETED_OPEN_ALERT_BYTES,
     DISK_WATCHDOG_RELAY_RATIO,
     DISK_WATCHDOG_SAMPLE_INTERVAL_S,
     DISK_WATCHDOG_SUSTAIN_S,
@@ -1207,6 +1208,17 @@ class LimitsConfig(BaseSettings):
             "Owner-tap size floor in BYTES (300 MiB default; 0 = every "
             "/tmp entry qualifies). Boot-applied. Env "
             "LIMITS_DISK_WATCHDOG_OWNER_SIZE_FLOOR_BYTES."
+        ),
+    )
+    disk_watchdog_deleted_open_alert_bytes: int = Field(
+        default=DISK_WATCHDOG_DELETED_OPEN_ALERT_BYTES,
+        ge=0,
+        description=(
+            "Deleted-but-open alert threshold in BYTES (2 GiB default): "
+            "when the estimated bytes held by deleted files still open "
+            "in processes exceeds it, the alert carries one explicit "
+            "threshold line. Boot-applied. Env "
+            "LIMITS_DISK_WATCHDOG_DELETED_OPEN_ALERT_BYTES."
         ),
     )
 

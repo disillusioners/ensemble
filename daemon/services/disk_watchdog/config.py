@@ -1,6 +1,6 @@
 """``disk_watchdog.config`` — arm-time settings resolution.
 
-Reads the THIRTEEN disk-watchdog managed keys through the ONE-truth chain
+Reads the FOURTEEN disk-watchdog managed keys through the ONE-truth chain
 (daemon.constants → LimitsConfig → MANAGED_KEYS; DB > env > yaml >
 default) via the shared settings resolver, ONCE at arm time (every
 key is ``requires_restart=True`` — a boot-applied read; a live re-read
@@ -28,8 +28,9 @@ from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
 
-#: The thirteen managed keys resolved at arm time (order = resolution
-#: order: the original six first, then the seven trigger-matrix knobs).
+#: The fourteen managed keys resolved at arm time (order =
+#: resolution order: the original six first, then the seven
+#: trigger-matrix knobs, then the deleted-open alert threshold).
 KEYS: tuple[str, ...] = (
     "limits.disk_watchdog_mount",
     "limits.disk_watchdog_cap_ratio",
@@ -44,12 +45,13 @@ KEYS: tuple[str, ...] = (
     "limits.disk_watchdog_noop_threshold_bytes",
     "limits.disk_watchdog_owner_notice_enabled",
     "limits.disk_watchdog_owner_size_floor_bytes",
+    "limits.disk_watchdog_deleted_open_alert_bytes",
 )
 
 
 @dataclass(frozen=True)
 class WatchdogConfig:
-    """The arm-time snapshot of the thirteen resolved managed keys.
+    """The arm-time snapshot of the fourteen resolved managed keys.
 
     ``valid=False`` marks the NEUTRAL posture: every destructive
     trigger refuses (fail-closed, said via alert) while alerting
@@ -72,6 +74,9 @@ class WatchdogConfig:
     noop_threshold_bytes: int = 1073741824
     owner_notice_enabled: bool = True
     owner_size_floor_bytes: int = 314572800
+    # The deleted-but-open alert threshold (R10) — defaulted like the
+    # seven above so every existing constructor call keeps working.
+    deleted_open_alert_bytes: int = 2147483648
     valid: bool = True
     invalid_reason: str = ""
 
@@ -90,13 +95,14 @@ class WatchdogConfig:
             "noop_threshold_bytes": self.noop_threshold_bytes,
             "owner_notice_enabled": self.owner_notice_enabled,
             "owner_size_floor_bytes": self.owner_size_floor_bytes,
+            "deleted_open_alert_bytes": self.deleted_open_alert_bytes,
             "valid": self.valid,
             "invalid_reason": self.invalid_reason,
         }
 
 
 def resolve_watchdog_config(db_engine: object) -> WatchdogConfig:
-    """Resolve the thirteen keys through the shared 4-tier ladder.
+    """Resolve the fourteen keys through the shared 4-tier ladder.
 
     Any failure (missing service, unknown key, bad DB tier, semantic
     ordering violation) yields a ``valid=False`` config — NEVER a
@@ -140,6 +146,9 @@ def resolve_watchdog_config(db_engine: object) -> WatchdogConfig:
         owner_size_floor_bytes = int(
             values["limits.disk_watchdog_owner_size_floor_bytes"]
         )
+        deleted_open_alert_bytes = int(
+            values["limits.disk_watchdog_deleted_open_alert_bytes"]
+        )
     except Exception as exc:  # noqa: BLE001 — degrade NEUTRAL, never raise
         logger.warning(
             "[disk-watchdog] config resolution FAILED (%s: %s) — "
@@ -161,6 +170,7 @@ def resolve_watchdog_config(db_engine: object) -> WatchdogConfig:
             noop_threshold_bytes=1073741824,
             owner_notice_enabled=True,
             owner_size_floor_bytes=314572800,
+            deleted_open_alert_bytes=2147483648,
             valid=False,
             invalid_reason=(
                 f"config resolution failed: {type(exc).__name__}: {exc}"
@@ -191,6 +201,7 @@ def resolve_watchdog_config(db_engine: object) -> WatchdogConfig:
             noop_threshold_bytes=noop_threshold_bytes,
             owner_notice_enabled=owner_notice_enabled,
             owner_size_floor_bytes=owner_size_floor_bytes,
+            deleted_open_alert_bytes=deleted_open_alert_bytes,
             valid=False,
             invalid_reason=reason,
         )
@@ -227,6 +238,7 @@ def resolve_watchdog_config(db_engine: object) -> WatchdogConfig:
             noop_threshold_bytes=noop_threshold_bytes,
             owner_notice_enabled=owner_notice_enabled,
             owner_size_floor_bytes=owner_size_floor_bytes,
+            deleted_open_alert_bytes=deleted_open_alert_bytes,
             valid=False,
             invalid_reason=reason,
         )
@@ -245,6 +257,7 @@ def resolve_watchdog_config(db_engine: object) -> WatchdogConfig:
         noop_threshold_bytes=noop_threshold_bytes,
         owner_notice_enabled=owner_notice_enabled,
         owner_size_floor_bytes=owner_size_floor_bytes,
+        deleted_open_alert_bytes=deleted_open_alert_bytes,
         valid=True,
         invalid_reason="",
     )
