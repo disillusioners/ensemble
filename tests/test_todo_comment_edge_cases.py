@@ -492,7 +492,16 @@ def client_with_hub():
         request.app.state.live_hub = hub
         return await call_next(request)
 
-    return TestClient(app), manager, hub
+    from daemon.services import db_offload
+
+    client = TestClient(app)
+    client.__enter__()
+    # A bare TestClient opens a FRESH portal (and loop) per request; entering
+    # the portal makes every request share ONE loop. The db_offload seam is a
+    # process-level singleton bound to the loop that first used it, so re-arm
+    # it here (``loop=None`` ⇒ lazy bind to this client's loop).
+    db_offload.configure(loop=None)
+    return client, manager, hub
 
 
 @pytest.fixture
@@ -516,7 +525,16 @@ def client_with_missing_instance():
         request.app.state.live_hub = hub
         return await call_next(request)
 
-    return TestClient(app), manager, hub
+    from daemon.services import db_offload
+
+    client = TestClient(app)
+    client.__enter__()
+    # A bare TestClient opens a FRESH portal (and loop) per request; entering
+    # the portal makes every request share ONE loop. The db_offload seam is a
+    # process-level singleton bound to the loop that first used it, so re-arm
+    # it here (``loop=None`` ⇒ lazy bind to this client's loop).
+    db_offload.configure(loop=None)
+    return client, manager, hub
 
 
 class TestRouterSSEOnCommentEdgeCases:

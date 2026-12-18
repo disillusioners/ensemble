@@ -142,6 +142,21 @@ def _post(svc, room_id, author="owner-1", author_name="lead",
     ))
 
 
+def _run(coro):
+    """Run one coroutine in a FRESH loop with the offload seam re-armed.
+
+    Each ``asyncio.run`` is a NEW event loop, but the ``db_offload`` seam
+    captures its loop ONCE, so a coroutine that reaches a todo tool must
+    first drop the captured loop (``configure(loop=None)``) and let the
+    seam lazily bind to the loop ``asyncio.run`` is about to create.
+    Tests that never reach the seam keep plain ``asyncio.run``.
+    """
+    from daemon.services import db_offload
+
+    db_offload.configure(loop=None)
+    return asyncio.run(coro)
+
+
 #: Page size for the read-all helper — one page covers the pin rooms.
 _READ_ALL_LIMIT = 1000
 
@@ -201,12 +216,12 @@ class TestTodoBoundaryArm:
         _new_turn(mgr, iid)
         tools = create_todo_tools(mgr, iid, None)
         by_name = {t.name: t for t in tools}
-        created = asyncio.run(by_name["todo_list_create"].coroutine(
+        created = _run(by_name["todo_list_create"].coroutine(
             items=["step one", "step two"]))
         assert "ERROR" not in created
         _post(stack["svc"], stack["room_id"])  # unread=1
         node_id = mgr._todo_manager.get_graph(iid)["nodes"][0]["id"]
-        result = asyncio.run(by_name["todo_graph_update"].coroutine(
+        result = _run(by_name["todo_graph_update"].coroutine(
             node_id=node_id,
             status="in_progress",
         ))
@@ -269,19 +284,19 @@ class TestCarrierCoverage:
     def _setup_node_with_subtask(self, stack, tools):
         """Create a node carrying one sub-task (no room message yet, so
         the setup itself cannot consume the latch)."""
-        asyncio.run(tools["todo_graph_create"].coroutine(
+        _run(tools["todo_graph_create"].coroutine(
             nodes=[{"id": "n-a1", "text": "parent", "status": "pending"}]
         ))
-        asyncio.run(tools["todo_graph_add_subtask"].coroutine(
+        _run(tools["todo_graph_add_subtask"].coroutine(
             node_id="n-a1", list=["child item"]
         ))
         return "n-a1"
 
     def test_list_update_carries_the_nudge(self, stack):
         tools = self._tools(stack)
-        asyncio.run(tools["todo_list_create"].coroutine(items=["a", "b"]))
+        _run(tools["todo_list_create"].coroutine(items=["a", "b"]))
         self._arm(stack)
-        result = asyncio.run(tools["todo_list_update"].coroutine(
+        result = _run(tools["todo_list_update"].coroutine(
             index=0, status="in_progress"))
         assert "ERROR" not in result
         assert "unread" in result and "team chat" in result, (
@@ -291,11 +306,11 @@ class TestCarrierCoverage:
 
     def test_graph_update_carries_the_nudge(self, stack):
         tools = self._tools(stack)
-        asyncio.run(tools["todo_graph_create"].coroutine(
+        _run(tools["todo_graph_create"].coroutine(
             nodes=[{"id": "n-b2", "text": "parent", "status": "pending"}]
         ))
         self._arm(stack)
-        result = asyncio.run(tools["todo_graph_update"].coroutine(
+        result = _run(tools["todo_graph_update"].coroutine(
             node_id="n-b2", status="in_progress"))
         assert "ERROR" not in result
         assert "unread" in result and "team chat" in result, (
@@ -308,7 +323,7 @@ class TestCarrierCoverage:
         graph = stack["manager"]._todo_manager.get_graph("mem-1")
         subtask_id = graph["nodes"][0]["subtasks"][0]["id"]
         self._arm(stack)
-        result = asyncio.run(tools["todo_graph_update_subtask"].coroutine(
+        result = _run(tools["todo_graph_update_subtask"].coroutine(
             node_id=node_id, subtask_id=subtask_id, status="done"))
         assert "ERROR" not in result
         assert "unread" in result and "team chat" in result, (
@@ -317,11 +332,11 @@ class TestCarrierCoverage:
 
     def test_add_subtask_carries_the_nudge(self, stack):
         tools = self._tools(stack)
-        asyncio.run(tools["todo_graph_create"].coroutine(
+        _run(tools["todo_graph_create"].coroutine(
             nodes=[{"id": "n-c3", "text": "parent", "status": "pending"}]
         ))
         self._arm(stack)
-        result = asyncio.run(tools["todo_graph_add_subtask"].coroutine(
+        result = _run(tools["todo_graph_add_subtask"].coroutine(
             node_id="n-c3", list=["fresh child"]))
         assert "ERROR" not in result
         assert "unread" in result and "team chat" in result, (
@@ -335,7 +350,7 @@ class TestCarrierCoverage:
         graph = stack["manager"]._todo_manager.get_graph("mem-1")
         subtask_id = graph["nodes"][0]["subtasks"][0]["id"]
         self._arm(stack)
-        result = asyncio.run(tools["todo_graph_remove_subtask"].coroutine(
+        result = _run(tools["todo_graph_remove_subtask"].coroutine(
             node_id=node_id, subtask_id=subtask_id))
         assert "ERROR" not in result
         assert "unread" in result and "team chat" in result, (
