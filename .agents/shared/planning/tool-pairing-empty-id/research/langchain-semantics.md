@@ -360,7 +360,7 @@ end-to-end test.
 
 | Literal | Ref(s) |
 |---|---|
-| `openai: invalid params, tool call result does not follow tool call (2013)` | tests/unit/tool_pairing_history/test_w2_wiring.py:75; tests/unit/tool_pairing_history/test_full_history_heal.py:1101-1105; tests/unit/test_llm_error_classifier.py:1208, :1644; tests/integration/test_tool_pairing_original_symptom.py:87; daemon/config.py:2269 |
+| `openai: invalid params, tool call result does not follow tool call (2013)` | tests/unit/tool_pairing_history/test_w2_wiring.py:75; tests/unit/tool_pairing_history/test_full_history_heal.py:1101-1105; tests/unit/test_llm_error_classifier.py:1208, :1650; tests/integration/test_tool_pairing_original_symptom.py:87; daemon/config.py:2269 |
 | `tool call result does not follow tool call` (bare canonical sig) | llm_error_classifier.py:474; test_full_history_heal.py:1105 asserts the match |
 | `messages with role 'tool' must be a response to a preceeding message with 'tool_calls'` | llm_error_classifier.py:475, :461-462; test_full_history_heal.py:1110-1112; tests/integration/test_tool_pairing_original_symptom.py:247 (+ _v2.py:299) |
 | `invalid parameter: messages with role 'tool'` | llm_error_classifier.py:477, :466-467 |
