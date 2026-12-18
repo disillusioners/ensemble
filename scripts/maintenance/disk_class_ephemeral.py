@@ -111,8 +111,17 @@ from typing import Any, Callable, Mapping, Optional, Sequence
 # ---------------------------------------------------------------------------
 HERE = os.path.dirname(os.path.abspath(__file__))
 _PARENT = os.path.dirname(HERE)
-INSTALLED_MAINTENANCE_DIR = "/home/nea/agents-ensemble/current/scripts/maintenance"
-INSTALLED_SCRIPTS_DIR = "/home/nea/agents-ensemble/current/scripts"
+#: The installed-layout fallback ROOT for sibling lookup (the installed
+#: ``scripts/`` dir); the maintenance fallback derives from it.  Overridable
+#: from the environment (``ENSEMBLE_JANITOR_SIBLING_FALLBACK_DIR``) so a
+#: STAGED-LAYOUT probe can neutralize the installed tree — point it at a
+#: nonexistent dir — and never resolve a sibling from the live install.
+#: Unset (or empty) = today's bytes: the live install path.
+INSTALLED_SCRIPTS_DIR = (
+    os.environ.get("ENSEMBLE_JANITOR_SIBLING_FALLBACK_DIR")
+    or "/home/nea/agents-ensemble/current/scripts"
+)
+INSTALLED_MAINTENANCE_DIR = os.path.join(INSTALLED_SCRIPTS_DIR, "maintenance")
 
 # The family's ONE typed refusal is DECLARED by the root sibling
 # (``disk_class_budget.SiblingUnavailable``) and re-exported here.  Until the
@@ -171,14 +180,14 @@ _velocity = _load_sibling("disk_velocity", (HERE, INSTALLED_MAINTENANCE_DIR))
 _detector = _load_sibling("disk_inflight_detector", (HERE, INSTALLED_MAINTENANCE_DIR))
 # The scratch keep-3 + creator-PID-marker precedent lives OUTSIDE the
 # maintenance family (scripts/pytest_scratch.py) — same search convention.
-# It is NOT a declared member of the shipped set (executor_family_paths), so
-# a staged payload does not carry it.  The janitor then DEGRADES — fail-closed
-# and RECORDED (``SCRATCH_PRECEDENT_UNAVAILABLE`` → report key + stderr),
-# never silent and never a re-declared constant: without the precedent's
-# marker vocabulary NO unit can be recognised as marked, so every unit reads
-# as UNMARKED ("an unmarked dir is NEVER deleted" — liveness UNKNOWN ⇒ never
-# reclaimable) and ``--apply`` refuses rc=2.  The four maintenance-family
-# siblings above stay HARD refusals.
+# It IS a declared member of the shipped set (executor_family_paths) and a
+# staged payload carries it.  The DEGRADE below is only a fail-closed guard
+# for a layout that LACKS it — RECORDED (``SCRATCH_PRECEDENT_UNAVAILABLE`` →
+# report key + stderr), never silent and never a re-declared constant: without
+# the precedent's marker vocabulary NO unit can be recognised as marked, so
+# every unit reads as UNMARKED ("an unmarked dir is NEVER deleted" — liveness
+# UNKNOWN ⇒ never reclaimable) and ``--apply`` refuses rc=2.  The four
+# maintenance-family siblings above stay HARD refusals.
 SCRATCH_PRECEDENT_UNAVAILABLE: Optional[str] = None
 try:
     _scratch = _load_sibling("pytest_scratch", (_PARENT, INSTALLED_SCRIPTS_DIR))
@@ -963,8 +972,9 @@ def run_pass(
         "mode": "apply" if apply else "measure",
         "census_complete": gate.complete,
         "census_reason": gate.reason,
-        # None unless the pytest_scratch precedent is absent (a staged payload):
-        # then the RECORDED degrade reason — never a silent swallow.
+        # None unless the pytest_scratch precedent is absent (e.g. an
+        # incomplete / pre-closure payload): then the RECORDED degrade
+        # reason — never a silent swallow.
         "scratch_precedent_unavailable": SCRATCH_PRECEDENT_UNAVAILABLE,
         "allocation": {},
         "candidates": [],

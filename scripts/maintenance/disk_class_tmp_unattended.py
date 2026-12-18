@@ -173,8 +173,17 @@ from typing import Any, Optional, Sequence
 HERE = os.path.dirname(os.path.abspath(__file__))
 _PARENT = os.path.dirname(HERE)
 REPO_ROOT = os.path.dirname(_PARENT)
-INSTALLED_MAINTENANCE_DIR = "/home/nea/agents-ensemble/current/scripts/maintenance"
-INSTALLED_SCRIPTS_DIR = "/home/nea/agents-ensemble/current/scripts"
+#: The installed-layout fallback ROOT for sibling lookup (the installed
+#: ``scripts/`` dir); the maintenance fallback derives from it.  Overridable
+#: from the environment (``ENSEMBLE_JANITOR_SIBLING_FALLBACK_DIR``) so a
+#: STAGED-LAYOUT probe can neutralize the installed tree — point it at a
+#: nonexistent dir — and never resolve a sibling from the live install.
+#: Unset (or empty) = today's bytes: the live install path.
+INSTALLED_SCRIPTS_DIR = (
+    os.environ.get("ENSEMBLE_JANITOR_SIBLING_FALLBACK_DIR")
+    or "/home/nea/agents-ensemble/current/scripts"
+)
+INSTALLED_MAINTENANCE_DIR = os.path.join(INSTALLED_SCRIPTS_DIR, "maintenance")
 
 CLASS_KEY = "tmp-first-level-unattended"
 AGE_THRESHOLD_S = 3 * 86400
