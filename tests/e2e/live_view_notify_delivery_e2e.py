@@ -39,11 +39,15 @@ SCENARIOS (parameterised)
                N notifies with DISTINCT answer-set hashes (cap lifted),
                each a 200 notified:true whose body echoes the persisted
                stamp (the DB stamp is re-checked once after the batch: the
-               last notify's hash), each observed to finalization, then a
-               PROBE message proving the queue is unblocked.
-               ``--scale-n`` sets N; ``--creator-style fast`` EXISTS (the
-               scale scenarios' default) and keeps each wake turn to one
-               short sentence.
+               last notify's hash), each observed to finalization.  The
+               PROBE (parallel queue unblocked) is sent BEFORE the
+               batch-finalization wait, and the run ends with the MEASURED
+               per-notify finalization latency + the predicted N_max.
+               ``--scale-n`` sets N; ``--creator-model`` pins the
+               creator's model (the scale legs default to the fastest
+               model the proxy publishes); ``--creator-style fast``
+               exists (the scale default) and keeps each wake turn to
+               one short sentence.
     negatives-cap-dedup
                the default cap: 5 distinct notifies queue (200
                notified:true, each stamping its own hash), the 6th is 429
@@ -102,6 +106,45 @@ PACK GROUPING (measured, see the report): each group must fit under
 ``timeout 300``.  MEASURED per-notify finalization: mid-turn ~30 s, idle
 ~130 s (SERIALIZED on the creator's turn) — the scale defaults are the
 largest N that fits, and the delivery legs are TWO groups.
+
+THE PACK BUDGET (the poll windows are DERIVED, never fixed)
+-----------------------------------------------------------
+* The pack's 300 s cap is NON-NEGOTIABLE — the harness NEVER raises it.
+  It DERIVES its poll windows instead: ``poll_window = (pack start +
+  budget) - now - reserve``, where the budget is ``NOTIFY_E2E_PACK_BUDGET_S``
+  (default 280 s) and the reserve (40 s) covers the probe + the
+  children-first teardown + the evidence write.  A fixed 240 s window
+  could not fit inside a wave that already spent ~90 s on the boot +
+  publish, so the scale legs were KILLED by the cap with their evidence
+  unwritten.
+* THE PROBE GOES FIRST: the parallel-queue-unblocked probe is sent right
+  after the N notifies are enqueued — BEFORE the batch-finalization
+  wait — so it is on the wire (and in the evidence stream) even when the
+  batch poll runs out of budget.  Its 200 = the queue still accepts work
+  while the batch drains.
+* INCREMENTAL EVIDENCE: every notify observation, every batch-poll
+  snapshot (with the per-job first-finalized latency), the probe result
+  and the lane counts are APPENDED to the evidence dir AS THEY HAPPEN
+  (``<stream>.jsonl``, flushed + fsynced).  Only ``timeline.jsonl``
+  survived a cap-killed wave before; now the body-level evidence does
+  too.
+* THE CREATOR'S MODEL (TTQA): the scale legs default to a FAST chat
+  model.  The harness probes the proxy's model list ONCE
+  (``GET {OPENAI_BASE_URL}/models`` — the key is never printed, only the
+  ids are recorded) and picks the fastest class it finds
+  (mini/flash/haiku/...); ``--creator-model`` pins one; if none exists
+  it says so and keeps the daemon default.  The model rides the
+  PRODUCT's own declared-model slot (a DB-defined custom agent's
+  ``llm_model`` — the same field ``POST /api/custom-agents`` carries)
+  and the instance is created by the product's own
+  ``POST /api/instances``: no product file is touched and no metadata is
+  hand-written.  WHY: the scale leg proves the JOB/QUEUE machinery, not
+  the model's verbosity.
+* THE EXIT ORDER: the spawned children die FIRST (SIGTERM -> <=10 s ->
+  SIGKILL, by exact pid), THEN the evidence is written, THEN the wave
+  dir is removed, THEN ``wave-teardown.json`` lands (the child pids, the
+  exit statuses, the elapsed times).  A MAIN outliving its wave was
+  MEASURED (~4 min, jobs still finalizing against the dev DB).
 
 CREATOR STYLE (a scenario override, ``--creator-style fast|realistic``)
 -----------------------------------------------------------------------
@@ -231,6 +274,129 @@ WAVE_LOCK_PATH = "/tmp/notify-e2e-wave.lock"
 MIN_FREE_BYTES = 8 * 1024 ** 3  # 8 GiB
 #: Cap on the per-log copy into the evidence dir (tail, then gzip).
 EVIDENCE_LOG_TAIL_BYTES = 2 * 1024 * 1024
+
+#: THE PACK BUDGET (the wall clock the pack gives this wave).
+#:
+#: The pack's 300 s cap is NON-NEGOTIABLE — the harness NEVER raises it.
+#: What the harness does instead is DERIVE its poll windows from the
+#: budget: ``poll_window = (pack_start + budget) - now - reserve``.  A
+#: fixed 240 s poll window could not fit inside a wave that already
+#: spent 90 s on the boot + publish, so the leg was killed by the cap
+#: with its evidence unwritten.  Override with ``NOTIFY_E2E_PACK_BUDGET_S``
+#: (the pack knows its own number; the default is the 300 s cap minus the
+#: teardown reserve).
+PACK_BUDGET_ENV = "NOTIFY_E2E_PACK_BUDGET_S"
+PACK_BUDGET_S_DEFAULT = 280.0
+
+#: The reserve the poll window leaves for the PROBE + the teardown
+#: (the children-first kill + the evidence write + the wave-dir removal).
+#: The lead's floor is 40 s; the measured teardown (2 children x
+#: SIGTERM->SIGKILL) + the evidence + the ~600 MB dir removal is ~34 s.
+POLL_RESERVE_S = 40.0
+
+#: The model-id CLASSES the scale legs look for, FASTEST FIRST.  The
+#: proxy publishes family members ("agentic-Main", "agentic-mini",
+#: "coding-free", "opendesign-flash", ...); a mini/flash/haiku-class
+#: member is the small chat model the scale legs want (TTQA — the leg
+#: proves the JOB/QUEUE machinery, not the creator's verbosity).
+FAST_MODEL_CLASSES: tuple[str, ...] = (
+    "mini", "flash", "haiku", "lite", "nano", "tiny",
+    "turbo", "fast", "quick", "free",
+)
+
+#: A model id must LOOK like an id before it is ever put on a wire: the
+#: id comes from an EXTERNAL service (the proxy's model list), so it is
+#: DATA, never an instruction — it is only ever matched against the
+#: class patterns above and validated against this charset.
+MODEL_ID_SAFE_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,64}$")
+
+
+def _pack_budget_s() -> float:
+    """The pack's wall-clock budget for this wave (in seconds).
+
+    ``NOTIFY_E2E_PACK_BUDGET_S`` wins (the pack knows its own cap);
+    otherwise the default.  A non-numeric or non-positive value falls
+    back to the default (never a zero/negative budget).
+    """
+    raw = os.environ.get(PACK_BUDGET_ENV, "")
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return PACK_BUDGET_S_DEFAULT
+    return value if value > 0 else PACK_BUDGET_S_DEFAULT
+
+
+def probe_model_ids(harness: Harness) -> dict[str, Any]:
+    """Probe the proxy's model list ONCE — the IDS only, never the key.
+
+    ``GET {OPENAI_BASE_URL}/models`` with the key from the dev .env.  The
+    key is never printed, never recorded and never leaves the process;
+    only the model IDS are returned (they are the input to the
+    fast-model pick).  The list is EXTERNAL DATA: it is only ever
+    matched against :data:`FAST_MODEL_CLASSES` and validated against
+    :data:`MODEL_ID_SAFE_RE` — it is never executed and never obeyed.
+    """
+    base = str(harness.env_values.get("OPENAI_BASE_URL", "") or "").rstrip("/")
+    key = str(harness.env_values.get("OPENAI_API_KEY", "") or "")
+    out: dict[str, Any] = {
+        "base_host": base.split("/")[2] if base.count("/") >= 2 else None,
+        "key_present": bool(key),
+        "model_ids": [],
+        "error": None,
+    }
+    if not base or not key:
+        out["error"] = "the dev .env carries no OPENAI_BASE_URL/OPENAI_API_KEY"
+        return out
+    try:
+        request = urllib.request.Request(
+            base + "/models", headers={"Authorization": "Bearer " + key}
+        )
+        with urllib.request.urlopen(request, timeout=30) as response:
+            payload = json.loads(response.read().decode("utf-8", "replace"))
+    except Exception as exc:  # noqa: BLE001 — a probe failure is not fatal
+        out["error"] = f"{type(exc).__name__}: {exc}"
+        return out
+    ids = sorted(
+        {
+            str(item.get("id") or "").strip()
+            for item in (payload.get("data") or [])
+            if isinstance(item, dict) and item.get("id")
+        }
+    )
+    out["model_ids"] = [i for i in ids if MODEL_ID_SAFE_RE.match(i)]
+    out["model_count"] = len(out["model_ids"])
+    return out
+
+
+def pick_fast_model(
+    model_ids: list[str], *, default_model: str | None = None
+) -> tuple[str | None, str]:
+    """Pick the FASTEST chat model among the probed ids.
+
+    The classes are tried in order (:data:`FAST_MODEL_CLASSES`); within a
+    class the id whose FAMILY matches the daemon's default model wins
+    (a drop-in for the creator's tier), then the lexicographically first
+    id.  Returns ``(model_id, reason)`` — ``(None, reason)`` when no
+    candidate exists (the caller then keeps the daemon default and says
+    so in the evidence).
+    """
+    family = (default_model or "").split("-")[0].lower()
+    for klass in FAST_MODEL_CLASSES:
+        candidates = [
+            mid for mid in model_ids
+            if klass in mid.lower() and MODEL_ID_SAFE_RE.match(mid)
+        ]
+        if not candidates:
+            continue
+        same_family = sorted(
+            (c for c in candidates if c.lower().startswith(family)),
+            key=lambda c: (len(c), c),
+        )
+        if same_family:
+            return same_family[0], f"class:{klass} (same family as {default_model})"
+        return sorted(candidates, key=lambda c: (len(c), c))[0], f"class:{klass}"
+    return None, "no fast-class model in the proxy's model list"
+
 
 def main_base(port: int) -> str:
     return f"http://127.0.0.1:{port}"
@@ -732,6 +898,21 @@ class Harness:
         self.results: list[dict[str, Any]] = []
         self.timeline: list[dict[str, Any]] = []
         self.logs_copied: list[dict[str, Any]] = []
+        # THE PACK BUDGET: the wave's wall clock.  The poll windows are
+        # DERIVED from it (never a fixed 240 s) so a leg finishes — or
+        # fails WITH its evidence — inside the pack's cap.
+        self.started_monotonic = time.monotonic()
+        self.budget_s = _pack_budget_s()
+        # The incremental evidence streams (appended AS THE EVENTS HAPPEN
+        # so a cap-killed wave is still auditable at body level).
+        self._streams: dict[str, Any] = {}
+        # The children-first teardown's record (one entry per child).
+        self.child_kill_log: list[dict[str, Any]] = []
+        # The creator's model (the scale legs' TTQA lever) + its source.
+        self.creator_model: str | None = None
+        self.creator_model_source: str = "daemon-default"
+        self.model_list_ids: list[str] = []
+        self.creator_agent_id: str | None = None
         self.tag_prefix = f"notify-e2e-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
         self.created: dict[str, list[str]] = {
             "project_ids": [], "instance_ids": [], "view_ids": [],
@@ -786,7 +967,12 @@ class Harness:
         self._installed_handlers.clear()
 
     def _atexit_cleanup(self) -> None:
-        """Last-resort removal when the interpreter exits without a finally."""
+        """Last-resort net when the interpreter exits without a finally.
+
+        THE CHILDREN DIE FIRST here too: a leaked MAIN outlives the wave
+        and keeps finalizing jobs against the shared dev DB (MEASURED:
+        ~4 min).  Then the wave root is removed.
+        """
         if self._wave_finished or self.root is None:
             return
         self._wave_finished = True
@@ -794,6 +980,10 @@ class Harness:
             self.check_fence()
         except HarnessError:
             return
+        try:
+            self._kill_children(grace_s=5.0)
+        except Exception:  # noqa: BLE001 — the net must never raise
+            pass
         shutil.rmtree(self.root, ignore_errors=True)
         if not self.root.exists():
             print(f"[atexit] removed leaked wave dir {self.root}", file=sys.stderr)
@@ -894,7 +1084,13 @@ class Harness:
             for key in sorted(self.env_values)
         }
 
-    def create_custom_agent_row(self, code_root: Path) -> str:
+    def create_custom_agent_row(
+        self,
+        code_root: Path,
+        *,
+        llm_model: str | None = None,
+        tools_allow: list[str] | None = None,
+    ) -> str:
         """Create a DB-defined custom agent the way the product does.
 
         Uses the SAME repository + lifecycle service the daemon's
@@ -903,6 +1099,12 @@ class Harness:
         harness process against the shared dev DB BEFORE boot, so both
         MAIN and the sidecar discover it at startup (the sidecar
         lifespan mirrors ``discover_custom_agents``).
+
+        ``llm_model`` is the PRODUCT's own declared-model slot (the same
+        field the HTTP route's body carries): the spawned instance
+        resolves it as the agent's model, so the scale legs can put the
+        creator on a fast chat model WITHOUT touching a product file and
+        WITHOUT hand-rolling a metadata write.
 
         Returns the wire-form agent_id (``custom:<user_name>``).
         """
@@ -977,6 +1179,11 @@ class Harness:
                     "When asked to summarize, answer in one short sentence."
                 ),
                 description="ephemeral custom agent (notify e2e)",
+                # The PRODUCT's declared-model slot (the HTTP route's
+                # body carries the same field) + the tools the scale
+                # legs need (the mid-turn leg runs a slow bash call).
+                **({"llm_model": llm_model} if llm_model else {}),
+                **({"tools_allow": tools_allow} if tools_allow else {}),
             )
 
         result = asyncio.run(_run())
@@ -1287,42 +1494,204 @@ class Harness:
             )
         return bound
 
+    # ── budget ─────────────────────────────────────────────────────────
+
+    def budget_deadline(self) -> float:
+        """The monotonic deadline of THIS wave (pack start + budget)."""
+        return self.started_monotonic + self.budget_s
+
+    def remaining_budget(self, reserve_s: float = POLL_RESERVE_S) -> float:
+        """The poll window LEFT: ``deadline - now - reserve``.
+
+        The reserve covers the probe + the children-first teardown + the
+        evidence write + the wave-dir removal.  NEVER a fixed window: a
+        wave that booted slowly (or a pack with a smaller cap) gets a
+        proportionally smaller poll window, so the leg finishes INSIDE
+        the cap instead of being killed by it.
+        """
+        return max(
+            0.0, self.budget_deadline() - time.monotonic() - reserve_s
+        )
+
+    def budget_report(self) -> dict[str, Any]:
+        now = time.monotonic()
+        return {
+            "budget_s": self.budget_s,
+            "budget_source": os.environ.get(PACK_BUDGET_ENV) or "default",
+            "elapsed_s": round(now - self.started_monotonic, 1),
+            "remaining_s": round(max(0.0, self.budget_deadline() - now), 1),
+            "reserve_s": POLL_RESERVE_S,
+        }
+
+    # ── incremental evidence streams ──────────────────────────────────
+
+    #: The streams are appended AS THE EVENTS HAPPEN.  Only
+    #: ``timeline.jsonl`` used to survive a cap-killed wave (the final
+    #: ``write_evidence`` ran AFTER the scenario), so a killed wave had a
+    #: phase trail but no body-level evidence.  Every stream below is
+    #: appended + flushed (+fsync) as its event happens.
+    STREAM_NAMES = (
+        "notify-observations",   # one line per notify: status + body + stamp
+        "batch-poll-snapshots",  # the scale poll's per-iteration snapshots
+        "probe-results",         # the parallel-queue-unblocked probe
+        "lane-counts",           # the lane row counts (every read)
+        "wave-events",           # the lifecycle events (boot/teardown/kill)
+    )
+
+    def open_stream(self, name: str) -> None:
+        """Open ONE append-only JSONL stream in the evidence dir."""
+        if self.evidence_dir is None:
+            return
+        handle = self._streams.get(name)
+        if handle is not None:
+            return
+        try:
+            handle = open(
+                self.evidence_dir / f"{name}.jsonl", "a", encoding="utf-8"
+            )
+        except OSError:
+            return
+        self._streams[name] = handle
+
+    def stream_write(self, name: str, payload: Any) -> None:
+        """APPEND one line to a stream and FLUSH it (durably).
+
+        The flush (+fsync) is the whole point: a wave killed by the
+        pack's cap must leave the body-level evidence ON DISK, not in a
+        buffer that dies with the process.
+        """
+        handle = self._streams.get(name)
+        if handle is None:
+            self.open_stream(name)
+            handle = self._streams.get(name)
+        if handle is None:
+            return
+        entry = {
+            "at": now_iso(),
+            "t": round(time.monotonic(), 1),
+            "event": payload,
+        }
+        try:
+            handle.write(json.dumps(entry, default=str) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        except (OSError, ValueError, TypeError):
+            pass
+
+    def close_streams(self) -> None:
+        for handle in self._streams.values():
+            try:
+                handle.flush()
+                os.fsync(handle.fileno())
+                handle.close()
+            except (OSError, ValueError):
+                pass
+        self._streams.clear()
+
     # ── teardown ────────────────────────────────────────────────────
 
-    def teardown(self) -> dict[str, Any]:
+    #: The child's SIGTERM grace.  The daemon DRAINS its in-flight work
+    #: on SIGTERM (a graceful shutdown), so the grace is SHORT and the
+    #: SIGKILL escalation is unconditional: a cap-killed wave must never
+    #: leave a MAIN outliving it (MEASURED: MAIN outlived the wave by
+    #: ~4 min while jobs 6-10 kept finalizing against the dev DB).
+    CHILD_SIGTERM_GRACE_S = 10.0
+    CHILD_SIGKILL_GRACE_S = 5.0
+
+    def _kill_children(
+        self, *, grace_s: float | None = None
+    ) -> list[dict[str, Any]]:
+        """Kill every spawned child BY EXACT PID: SIGTERM -> SIGKILL.
+
+        THE ORDERING IS THE CONTRACT: the children die FIRST (they are
+        the only thing that can outlive the wave), THEN the evidence is
+        written, THEN the wave dir is removed.  One record per child:
+        ``{name, pid, exit_code, sigterm, sigkill, elapsed_s}``.
+        """
+        grace = self.CHILD_SIGTERM_GRACE_S if grace_s is None else grace_s
         killed: list[dict[str, Any]] = []
         for p in reversed(self.procs):
-            entry = {"name": p.name, "pid": p.pid}
+            started = time.monotonic()
+            entry: dict[str, Any] = {"name": p.name, "pid": p.pid}
             if p.alive():
                 try:
                     os.kill(p.pid, signal.SIGTERM)
+                    entry["sigterm"] = "sent"
                 except ProcessLookupError:
-                    entry["already_gone"] = True
+                    entry["sigterm"] = "already_gone"
                 try:
-                    p.proc.wait(timeout=30)
+                    p.proc.wait(timeout=grace)
                     entry["sigterm"] = "exited"
                 except subprocess.TimeoutExpired:
+                    entry["sigterm"] = "escalated"
                     try:
                         os.kill(p.pid, signal.SIGKILL)
+                        entry["sigkill"] = "sent"
                     except ProcessLookupError:
-                        pass
-                    p.proc.wait(timeout=15)
-                    entry["sigterm"] = "sigkill_after_30s"
+                        entry["sigkill"] = "already_gone"
+                    try:
+                        p.proc.wait(timeout=self.CHILD_SIGKILL_GRACE_S)
+                    except subprocess.TimeoutExpired:
+                        entry["sigkill"] = "still_running"
             else:
-                entry["exit_code"] = p.proc.returncode
+                entry["sigterm"] = "not_running"
+            entry["exit_code"] = p.proc.returncode
+            entry["elapsed_s"] = round(time.monotonic() - started, 2)
             killed.append(entry)
+            self.stream_write("wave-events", {"event": "child_killed", **entry})
+        self.procs.clear()
+        return killed
+
+    def teardown(self) -> dict[str, Any]:
+        """CHILDREN FIRST, then the ports, then the measurement."""
+        started = time.monotonic()
+        killed = self._kill_children()
         for port in (self.main_port, self.sidecar_port):
-            deadline = time.monotonic() + 30
+            deadline = time.monotonic() + 10
             while not port_free(port) and time.monotonic() < deadline:
                 time.sleep(0.5)
-        self.procs.clear()
-        return {
+        self.child_kill_log = killed
+        result = {
             "processes": killed,
+            "elapsed_s": round(time.monotonic() - started, 2),
             "ports_free": {
                 self.main_port: port_free(self.main_port),
                 self.sidecar_port: port_free(self.sidecar_port),
             },
         }
+        self.stream_write("wave-events", {"event": "teardown", **result})
+        return result
+
+    def write_wave_teardown(self, final: dict[str, Any]) -> None:
+        """WRITE ``wave-teardown.json`` — the cap-kill audit trail.
+
+        ``{child pids, exit statuses, elapsed, the wave dir, the
+        reclaimed bytes, the order that ran}``.  It lands AFTER the wave
+        dir is removed, so it carries the reclamation measurement too.
+        """
+        if self.evidence_dir is None:
+            return
+        payload = {
+            "at": now_iso(),
+            "order": [
+                "kill_children (SIGTERM -> SIGKILL, exact pid)",
+                "copy_logs",
+                "write_evidence",
+                "remove_wave_dir",
+                "write_wave_teardown",
+            ],
+            "children": self.child_kill_log,
+            "teardown": final.get("teardown"),
+            "wave_teardown": final.get("wave_teardown"),
+            "fence": final.get("fence"),
+            "budget": final.get("budget"),
+        }
+        try:
+            (self.evidence_dir / "wave-teardown.json").write_text(
+                json.dumps(payload, indent=2, default=str), encoding="utf-8"
+            )
+        except OSError:
+            pass
 
     # ── evidence ────────────────────────────────────────────────────
 
@@ -1336,6 +1705,14 @@ class Harness:
             f"/tmp/notify-e2e-evidence-{stamp}-{os.getpid()}"
         )
         self.evidence_dir.mkdir(parents=True, exist_ok=False)
+        # The streams are OPENED NOW (before the scenario) so a
+        # cap-killed wave leaves body-level evidence on disk.
+        for name in self.STREAM_NAMES:
+            self.open_stream(name)
+        self.stream_write(
+            "wave-events",
+            {"event": "evidence_opened", "budget": self.budget_report()},
+        )
 
     def record(self, name: str, payload: Any) -> None:
         self.results.append({"name": name, "at": now_iso(), "payload": payload})
@@ -1808,7 +2185,13 @@ def lane_counts(harness: Harness, view_id: str) -> dict[str, int]:
         "job_id FROM job_queue_items WHERE idempotency_key LIKE "
         f"'{prefix}')) AS job_locks",
     )
-    return rows[0] if rows else {}
+    counts = rows[0] if rows else {}
+    # The lane counts are EVIDENCE: every read is streamed as it happens,
+    # so a cap-killed wave still shows the row counts (before/after).
+    harness.stream_write(
+        "lane-counts", {"view_id": view_id, "counts": counts}
+    )
+    return counts
 
 
 def job_rows(harness: Harness, view_id: str) -> list[dict[str, Any]]:
@@ -1885,6 +2268,10 @@ def observe_notify(
         "persisted_stamp": notify_stamp_state(harness, view_id),
     }
     harness.record(f"notify-observation {label}", observation)
+    # The stream is the AUDIT TRAIL: a cap-killed wave must leave the
+    # body-level evidence (status + redacted body + the persisted stamp)
+    # on disk, not only in the final evidence.json.
+    harness.stream_write("notify-observations", observation)
     return observation
 
 
@@ -2391,13 +2778,19 @@ def _scale_n(harness: Harness, *, default: int) -> int:
 
 
 async def scenario_scale_midturn(harness: Harness) -> dict[str, Any]:
-    """Scale: N=10 notifies while the creator is mid-turn (slow tool)."""
+    """Scale: N notifies while the creator is mid-turn (slow tool)."""
     out: dict[str, Any] = {}
     api = MainApi(harness)
     project = api.create_project(f"{harness.tag_prefix}-scale-mid")
     harness.created["project_ids"].append(project["project_id"])
     out["project_id"] = project["project_id"]
-    creator = api.spawn_instance(CREATOR_AGENT, project["project_id"])
+    # THE CREATOR: the fast-model custom agent when the model probe
+    # found one (TTQA), else the file-defined worker.
+    creator_agent = harness.creator_agent_id or CREATOR_AGENT
+    out["creator_agent"] = creator_agent
+    out["creator_model"] = harness.creator_model
+    out["creator_model_source"] = harness.creator_model_source
+    creator = api.spawn_instance(creator_agent, project["project_id"])
     creator_id = creator["instance_id"]
     harness.created["instance_ids"].append(creator_id)
     out["creator_id"] = creator_id
@@ -2417,7 +2810,10 @@ async def scenario_scale_midturn(harness: Harness) -> dict[str, Any]:
         "one short sentence. Do not run any other command.",
     )
     out["wake_send"] = {"status_code": sent["status_code"]}
-    in_flight = _wait_for_tool_call_in_flight(harness, creator_id, timeout_s=180)
+    in_flight = _wait_for_tool_call_in_flight(
+        harness, creator_id,
+        timeout_s=harness.remaining_budget(reserve_s=POLL_RESERVE_S),
+    )
     out["tool_call_in_flight"] = {
         "in_flight": in_flight.get("in_flight"),
         "waited_s": in_flight.get("waited_s"),
@@ -2429,7 +2825,7 @@ async def scenario_scale_midturn(harness: Harness) -> dict[str, Any]:
     view = publish_interactive_view(
         harness,
         creator_instance_id=creator_id,
-        creator_agent_id=CREATOR_AGENT,
+        creator_agent_id=creator_agent,
         project_id=project["project_id"],
         title=f"{harness.tag_prefix} scale mid",
         questions=[{
@@ -2501,10 +2897,34 @@ async def scenario_scale_midturn(harness: Harness) -> dict[str, Any]:
     out["n_enqueued"] = len(jobs)
     harness.phase("scale_midturn_enqueued", n=len(jobs), elapsed=out["enqueue_elapsed_s"])
 
+    # THE PROBE GOES FIRST (2026-12-18): the parallel-queue-unblocked
+    # proof is sent BEFORE the batch-finalization wait, so it is on the
+    # wire (and in the evidence stream) even when the batch poll runs
+    # out of budget.  Its 200 = the queue still ACCEPTS work while the
+    # batch drains.
+    probe = api.send_message(creator_id, "Probe: summarize in one short sentence.")
+    out["probe"] = {
+        "status_code": probe["status_code"],
+        "sent_before_batch_poll": True,
+    }
+    harness.stream_write("probe-results", out["probe"])
+    harness.phase("scale_midturn_probe_sent", status=probe["status_code"])
+
+    # THE POLL WINDOW IS BUDGET-DERIVED (never a fixed 240 s): the wave's
+    # deadline is (pack start + budget) and the reserve covers the probe +
+    # the children-first teardown + the evidence write.
+    poll_started_at = time.monotonic()
+    poll_window = harness.remaining_budget(reserve_s=POLL_RESERVE_S)
+    out["poll_window_s"] = round(poll_window, 1)
+    out["poll_window_source"] = (
+        f"budget {harness.budget_s}s - elapsed "
+        f"{round(poll_started_at - harness.started_monotonic, 1)}s "
+        f"- reserve {POLL_RESERVE_S}s"
+    )
     # Poll the WHOLE batch in ONE loop (a snapshot covers every job).
     harness.phase("scale_midturn_batch_poll_start", n=len(jobs))
     batch = poll_delivery_batch(
-        harness, view_id=view["view_id"], jobs=jobs, timeout_s=240.0,
+        harness, view_id=view["view_id"], jobs=jobs, timeout_s=poll_window,
     )
     out["batch_poll"] = batch
     harness.phase(
@@ -2523,12 +2943,18 @@ async def scenario_scale_midturn(harness: Harness) -> dict[str, Any]:
     if batch["final_locks"] != 0:
         raise HarnessError(f"scale-midturn job_locks != 0: {batch['final_locks']}")
 
-    # Probe job: prove the parallel queue is unblocked.
-    probe = api.send_message(creator_id, "Probe: summarize in one short sentence.")
-    out["probe"] = {"status_code": probe["status_code"]}
-    # Wait for creator to settle (no longer running) best-effort. A 5 s
-    # window: the probe's ACCEPTANCE (200) is the unblocked proof; the
-    # settle is a citation, not the assertion (and the pack cap is tight).
+    # THE MEASURED FIT: the per-notify finalization latency + the N_max
+    # that fits the pack budget at that rate (the lead's deliverable).
+    out["fit"] = _scale_fit_report(
+        harness,
+        batch=batch,
+        n_jobs=len(jobs),
+        overhead_s=poll_started_at - harness.started_monotonic,
+    )
+
+    # The creator settles (no longer running) best-effort — a citation,
+    # not the assertion (the pack cap is tight).  The probe itself was
+    # sent BEFORE the batch poll.
     _deadline = time.monotonic() + 5
     while time.monotonic() < _deadline:
         info = api.instance_info(creator_id)
@@ -2548,13 +2974,19 @@ async def scenario_scale_midturn(harness: Harness) -> dict[str, Any]:
     return out
 
 async def scenario_scale_idle(harness: Harness) -> dict[str, Any]:
-    """Scale: N=10 notifies while the creator is idle."""
+    """Scale: N notifies while the creator is idle."""
     out: dict[str, Any] = {}
     api = MainApi(harness)
     project = api.create_project(f"{harness.tag_prefix}-scale-idle")
     harness.created["project_ids"].append(project["project_id"])
     out["project_id"] = project["project_id"]
-    creator = api.spawn_instance(CREATOR_AGENT, project["project_id"])
+    # THE CREATOR: the fast-model custom agent when the model probe
+    # found one (TTQA), else the file-defined worker.
+    creator_agent = harness.creator_agent_id or CREATOR_AGENT
+    out["creator_agent"] = creator_agent
+    out["creator_model"] = harness.creator_model
+    out["creator_model_source"] = harness.creator_model_source
+    creator = api.spawn_instance(creator_agent, project["project_id"])
     creator_id = creator["instance_id"]
     harness.created["instance_ids"].append(creator_id)
     out["creator_id"] = creator_id
@@ -2563,7 +2995,7 @@ async def scenario_scale_idle(harness: Harness) -> dict[str, Any]:
     view = publish_interactive_view(
         harness,
         creator_instance_id=creator_id,
-        creator_agent_id=CREATOR_AGENT,
+        creator_agent_id=creator_agent,
         project_id=project["project_id"],
         title=f"{harness.tag_prefix} scale idle",
         questions=[{
@@ -2633,9 +3065,30 @@ async def scenario_scale_idle(harness: Harness) -> dict[str, Any]:
     out["creator_style"] = _creator_style(harness)
     harness.phase("scale_idle_enqueued", n=len(jobs), elapsed=out["enqueue_elapsed_s"])
 
+    # THE PROBE GOES FIRST (2026-12-18): the parallel-queue-unblocked
+    # proof is sent BEFORE the batch-finalization wait, so it is on the
+    # wire (and in the evidence stream) even when the batch poll runs
+    # out of budget.
+    probe = api.send_message(creator_id, "Probe: summarize in one short sentence.")
+    out["probe"] = {
+        "status_code": probe["status_code"],
+        "sent_before_batch_poll": True,
+    }
+    harness.stream_write("probe-results", out["probe"])
+    harness.phase("scale_idle_probe_sent", status=probe["status_code"])
+
+    # THE POLL WINDOW IS BUDGET-DERIVED (never a fixed 240 s).
+    poll_started_at = time.monotonic()
+    poll_window = harness.remaining_budget(reserve_s=POLL_RESERVE_S)
+    out["poll_window_s"] = round(poll_window, 1)
+    out["poll_window_source"] = (
+        f"budget {harness.budget_s}s - elapsed "
+        f"{round(poll_started_at - harness.started_monotonic, 1)}s "
+        f"- reserve {POLL_RESERVE_S}s"
+    )
     harness.phase("scale_idle_batch_poll_start", n=len(jobs))
     batch = poll_delivery_batch(
-        harness, view_id=view["view_id"], jobs=jobs, timeout_s=240.0,
+        harness, view_id=view["view_id"], jobs=jobs, timeout_s=poll_window,
     )
     out["batch_poll"] = batch
     harness.phase(
@@ -2654,9 +3107,17 @@ async def scenario_scale_idle(harness: Harness) -> dict[str, Any]:
     if batch["final_locks"] != 0:
         raise HarnessError(f"scale-idle job_locks != 0: {batch['final_locks']}")
 
-    # Probe job.
-    probe = api.send_message(creator_id, "Probe: summarize in one short sentence.")
-    out["probe"] = {"status_code": probe["status_code"]}
+    # THE MEASURED FIT: the per-notify finalization latency + the N_max
+    # that fits the pack budget at that rate.
+    out["fit"] = _scale_fit_report(
+        harness,
+        batch=batch,
+        n_jobs=len(jobs),
+        overhead_s=poll_started_at - harness.started_monotonic,
+    )
+
+    # The creator settles (no longer running) best-effort — a citation,
+    # not the assertion.  The probe itself was sent BEFORE the batch poll.
     _deadline = time.monotonic() + 5
     while time.monotonic() < _deadline:
         info = api.instance_info(creator_id)
@@ -3399,7 +3860,8 @@ async def _delivery_leg(
         )
         leg["wake_send"] = {"status_code": sent["status_code"]}
         in_flight = _wait_for_tool_call_in_flight(
-            harness, creator_id, timeout_s=180
+            harness, creator_id,
+            timeout_s=harness.remaining_budget(reserve_s=POLL_RESERVE_S),
         )
         leg["tool_call_in_flight"] = in_flight
         if not in_flight.get("in_flight"):
@@ -3476,7 +3938,9 @@ async def _delivery_leg(
     after = lane_counts(harness, view["view_id"])
     leg["lane_counts"] = {"before": before, "after": after}
 
-    # The delivery poll — the REQUIRED finalization witness.
+    # The delivery poll — the REQUIRED finalization witness.  Its window
+    # is BUDGET-DERIVED (never a fixed 240 s): the wave's deadline is
+    # (pack start + budget) and the reserve covers the teardown.
     delivery = poll_delivery(
         harness,
         instance_id=creator_id,
@@ -3484,7 +3948,7 @@ async def _delivery_leg(
         job_id=job_id,
         message_id=message_id,
         notify_needle="live-view interactive",
-        timeout_s=240.0,
+        timeout_s=harness.remaining_budget(reserve_s=POLL_RESERVE_S),
     )
     leg["delivery"] = delivery
     if not delivery["consumed"]:
@@ -3532,6 +3996,54 @@ async def _delivery_leg(
     return leg
 
 
+def _scale_fit_report(
+    harness: Harness,
+    *,
+    batch: dict[str, Any],
+    n_jobs: int,
+    overhead_s: float,
+) -> dict[str, Any]:
+    """The MEASURED per-notify finalization latency + the predicted fit.
+
+    The finalizations are SERIALIZED on the creator's turn, so the cost
+    of ONE notify is ``(the last finalization second) / (the jobs that
+    finalized)`` — not the mean of the individual latencies (that would
+    understate the serialized rate).  ``N_max`` is then how many notifies
+    fit the pack budget at that rate, after the wave's fixed overhead
+    (boot + publish + the enqueue loop).
+
+    Printed at the end of every scale run (the lead reads the fit).
+    """
+    latencies = [
+        float(v) for v in (batch.get("per_job_finalized_at_s") or {}).values()
+        if v is not None
+    ]
+    serialized = (
+        round(max(latencies) / len(latencies), 1) if latencies else None
+    )
+    usable = max(0.0, harness.budget_s - overhead_s)
+    n_max = int(usable // serialized) if serialized else None
+    report = {
+        "measured_per_notify_finalization_s": serialized,
+        "measured_per_notify_latencies_s": latencies,
+        "fixed_overhead_s": round(overhead_s, 1),
+        "usable_budget_s": round(usable, 1),
+        "predicted_n_max": n_max,
+        "n_requested": n_jobs,
+        "n_finalized": len(latencies),
+        "budget": harness.budget_report(),
+    }
+    print(
+        f"[scale] per-notify finalization {serialized}s | fixed overhead "
+        f"{report['fixed_overhead_s']}s | predicted N_max {n_max} "
+        f"(budget {harness.budget_s}s, N requested {n_jobs}, "
+        f"finalized {len(latencies)})",
+        file=sys.stderr,
+    )
+    harness.stream_write("wave-events", {"event": "scale_fit", **report})
+    return report
+
+
 def batch_lane_snapshot(harness: Harness, view_id: str) -> list[dict[str, Any]]:
     """ONE query for the whole batch: job + task + message state per row.
 
@@ -3543,7 +4055,10 @@ def batch_lane_snapshot(harness: Harness, view_id: str) -> list[dict[str, Any]]:
     return db_query(
         harness,
         "SELECT j.job_id, j.admission_state, t.status AS task_status, "
-        "t.message_id, mq.status AS message_status "
+        "t.message_id, mq.status AS message_status, "
+        "(SELECT COUNT(*) FROM job_locks jl WHERE jl.job_id IN "
+        "(SELECT job_id FROM job_queue_items WHERE idempotency_key LIKE "
+        f"'{prefix}')) AS job_locks "
         "FROM job_queue_items j "
         "LEFT JOIN task t ON t.work_id = j.job_id "
         "LEFT JOIN message_queue mq ON mq.message_id = t.message_id "
@@ -3575,6 +4090,10 @@ def poll_delivery_batch(
         iterations += 1
         rows = batch_lane_snapshot(harness, view_id)
         by_job = {r.get("job_id"): r for r in rows}
+        locks = next(
+            (r.get("job_locks") for r in rows if r.get("job_locks") is not None),
+            None,
+        )
         for j in jobs:
             if finalized_at[j["i"]] is not None:
                 continue
@@ -3583,7 +4102,7 @@ def poll_delivery_batch(
                 "job_admission_state": row.get("admission_state"),
                 "job_task_status": row.get("task_status"),
                 "message_status": row.get("message_status"),
-                "job_locks": None,
+                "job_locks": locks,
             }
             last_state[j["i"]] = state
             if (
@@ -3593,6 +4112,21 @@ def poll_delivery_batch(
             ):
                 finalized_at[j["i"]] = round(time.monotonic() - started, 1)
         n_done = sum(1 for v in finalized_at.values() if v is not None)
+        # THE SNAPSHOT STREAM: the per-job first-finalized latency (and
+        # the states behind it) land on disk AS THEY ARE OBSERVED — a
+        # cap-killed wave still shows how far the batch got.
+        harness.stream_write(
+            "batch-poll-snapshots",
+            {
+                "view_id": view_id,
+                "iteration": iterations,
+                "elapsed_s": round(time.monotonic() - started, 1),
+                "n_jobs": len(jobs),
+                "n_finalized": n_done,
+                "per_job_first_finalized_at_s": dict(finalized_at),
+                "job_locks": locks,
+            },
+        )
         if iterations % 10 == 0:
             harness.phase(
                 "batch_poll_tick", iterations=iterations,
@@ -3607,6 +4141,7 @@ def poll_delivery_batch(
         "per_job_finalized_at_s": finalized_at,
         "per_job_last_state": last_state,
         "final_locks": lane_counts(harness, view_id).get("job_locks", 0),
+        "timeout_s": round(timeout_s, 1),
     }
 
 
@@ -3778,12 +4313,27 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument(
         "--scale-n", type=int, default=None,
-        help="number of notifies for the scale scenarios (defaults are the "
-             "MEASURED ceilings under the pack's 300 s cap: 5 for "
-             "scale-midturn, 7 for scale-idle). Finalization is SERIALIZED "
-             "on the creator's turn (~25-30 s per notify), so N=10 cannot "
-             "fit; the defaults are >= the RED leg's 5-slot threshold. A "
-             "larger N still runs — pass --scale-n.",
+        help="number of notifies for the scale scenarios (defaults: 5 for "
+             "scale-midturn, 7 for scale-idle — the MEASURED ceilings). "
+             "The finalization is SERIALIZED on the creator's turn, so the "
+             "fit depends on the creator's model (the scale legs default "
+             "to a fast one; see --creator-model) and on the pack budget "
+             "(NOTIFY_E2E_PACK_BUDGET_S): the run prints the MEASURED "
+             "per-notify finalization latency and the predicted N_max at "
+             "the end. A larger N still runs — pass --scale-n.",
+    )
+    parser.add_argument(
+        "--creator-model", default=None,
+        help="the LLM model the creator instance runs on. The scale "
+             "scenarios DEFAULT to a fast model: the harness probes the "
+             "proxy's model list once (GET {OPENAI_BASE_URL}/models, ids "
+             "only — never the key) and picks the fastest chat class it "
+             "finds (mini/flash/haiku/...); if none exists it says so "
+             "and keeps the daemon default. WHY: TTQA — the scale leg "
+             "proves the JOB/QUEUE machinery, not the model's latency. "
+             "The model rides the PRODUCT's own declared-model slot "
+             "(a DB-defined custom agent's llm_model), and the instance "
+             "is created by the product's own POST /api/instances.",
     )
     parser.add_argument(
         "--keep", action="store_true",
@@ -3815,16 +4365,76 @@ def run(argv: list[str]) -> int:
         harness.open_evidence()
         harness.prepare_code_root()
         resolved = harness.assert_import_resolves()
-        # The DB-defined custom agent exists only for the custom-agent
-        # scenario (it costs a DB connect + create_all, and every other
-        # scenario is on a tight 300 s budget): created BEFORE boot so
-        # both processes discover it at startup (the sidecar lifespan
-        # mirrors discover_custom_agents).
-        if args.scenario == "custom-agent":
+        # THE CREATOR'S MODEL (the scale legs' TTQA lever): probe the
+        # proxy's model list ONCE (ids only) and pick the fastest chat
+        # class, unless --creator-model pins one.  The model rides the
+        # PRODUCT's own declared-model slot (a DB-defined custom agent's
+        # llm_model) and the instance is created by the product's own
+        # POST /api/instances — no product file is touched and no
+        # metadata is hand-written.
+        model_probe = probe_model_ids(harness)
+        harness.model_list_ids = list(model_probe.get("model_ids") or [])
+        requested_model = getattr(args, "creator_model", None)
+        if requested_model:
+            if requested_model in harness.model_list_ids:
+                harness.creator_model = requested_model
+                harness.creator_model_source = "flag"
+            else:
+                harness.creator_model = None
+                harness.creator_model_source = (
+                    "flag-not-in-proxy-model-list (kept the daemon default)"
+                )
+        elif harness.model_list_ids:
+            picked, reason = pick_fast_model(
+                harness.model_list_ids,
+                default_model=str(harness.env_values.get("OPENAI_MODEL", "")),
+            )
+            harness.creator_model = picked
+            harness.creator_model_source = (
+                f"auto-pick ({reason})" if picked else
+                f"no fast model available ({reason})"
+            )
+        else:
+            harness.creator_model_source = (
+                f"no model list (kept the daemon default): "
+                f"{model_probe.get('error')}"
+            )
+        final["model_probe"] = {
+            "base_host": model_probe.get("base_host"),
+            "model_count": model_probe.get("model_count", 0),
+            "model_ids": harness.model_list_ids,
+            "error": model_probe.get("error"),
+            "creator_model": harness.creator_model,
+            "creator_model_source": harness.creator_model_source,
+        }
+        # The DB-defined custom agent: for the custom-agent scenario
+        # (its own subject) and for the scale scenarios WHEN a fast
+        # model was found (the creator runs on it).  It costs a DB
+        # connect + create_all, so the other scenarios skip it (they are
+        # on a tight 300 s budget): created BEFORE boot so both
+        # processes discover it at startup (the sidecar lifespan mirrors
+        # discover_custom_agents).
+        wants_custom_agent = args.scenario == "custom-agent" or (
+            str(args.scenario).startswith("scale") and harness.creator_model
+        )
+        if wants_custom_agent:
             harness.custom_agent_id = harness.create_custom_agent_row(
-                harness.code_root
+                harness.code_root,
+                llm_model=(
+                    harness.creator_model
+                    if str(args.scenario).startswith("scale")
+                    else None
+                ),
+                # The scale-midturn leg needs a bash tool call in flight.
+                tools_allow=(
+                    ["bash", "time", "filesystem"]
+                    if str(args.scenario).startswith("scale")
+                    else None
+                ),
             )
             harness.created["custom_agents"].append(harness.custom_agent_id)
+            if str(args.scenario).startswith("scale"):
+                harness.creator_agent_id = harness.custom_agent_id
         for port, label in (
             (harness.main_port, "MAIN"), (harness.sidecar_port, "sidecar")
         ):
@@ -3871,6 +4481,13 @@ def run(argv: list[str]) -> int:
         final["traceback"] = traceback.format_exc()
         exit_code = 1
     finally:
+        # THE EXIT ORDER (the contract): the CHILDREN die FIRST (they
+        # are the only thing that can outlive the wave), THEN the logs
+        # are copied, THEN the evidence is written, THEN the wave dir is
+        # removed, THEN wave-teardown.json lands (it carries the
+        # reclamation measurement).  A cap-killed wave (SIGTERM -> the
+        # handler raises SystemExit -> this finally) therefore leaves
+        # both the body-level streams AND the teardown audit on disk.
         try:
             final["teardown"] = harness.teardown()
         except Exception as exc:  # noqa: BLE001
@@ -3879,10 +4496,12 @@ def run(argv: list[str]) -> int:
         final["created"] = harness.created
         final["residue"] = _describe_residue(harness)
         final["results"] = harness.results
-        # Logs first (the wave root still holds them), then the teardown
-        # MEASUREMENT (it must land in evidence.json), then the removal.
+        final["budget"] = harness.budget_report()
+        # Logs first (the wave root still holds them), then the evidence
+        # (before the removal), then the removal + its measurement.
         harness.copy_logs()
         final["logs_copied"] = harness.logs_copied
+        harness.write_evidence(final)
         try:
             if harness.root is not None and not args.keep:
                 final["wave_teardown"] = harness.cleanup_fence()
@@ -3894,7 +4513,11 @@ def run(argv: list[str]) -> int:
             final["wave_teardown"] = {"error": f"{type(exc).__name__}: {exc}"}
             exit_code = exit_code or 1
         final["disk_after"] = _human_bytes(free_bytes("/"))
+        # The evidence is written AGAIN (the reclamation measurement is
+        # only known after the removal) and the teardown audit lands.
         harness.write_evidence(final)
+        harness.write_wave_teardown(final)
+        harness.close_streams()
         lock.release()
 
     # The human summary (the Emperor reads THIS).
