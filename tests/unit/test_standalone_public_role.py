@@ -2811,6 +2811,12 @@ def _boot_real_public_surface(scratch_root, tag: str):
     monkeypatch.setattr(lifespan_module, "_resolve_install_dir", lambda: None)
     monkeypatch.setenv("ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES", "0")
     monkeypatch.setenv("ENSEMBLE_RAM_GUARD", "0")
+    # MA-9 fence + boot-sweep pin (mirror started_run / lifespan_sweep_probe).
+    for _pg in ("POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_DB",
+                "POSTGRES_USER", "POSTGRES_PASSWORD"):
+        monkeypatch.delenv(_pg, raising=False)
+    monkeypatch.delenv("ENSEMBLE_DATA_DIR", raising=False)
+    monkeypatch.delenv("DATA_DIR", raising=False)
     try:
         root = scratch_root / tag
         root.mkdir(parents=True, exist_ok=True)
