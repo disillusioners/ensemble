@@ -733,7 +733,12 @@ class TestManagedKeysConsistency:
         # MERGE 2026-12-15 (giter, keep-both): both re-baselines compose —
         # 27 + 2 (supersession) + 6 (disk-watchdog) = 35. Verified by the
         # ManagedKeySpec( call-site census: latest 29, lane 33, merged 35.
-        assert len(MANAGED_KEYS) == 35
+        # RE-PINNED 35 -> 43 (commission disk-cleanup-v2): the R7 seven
+        # trigger-matrix watchdogs keys (critical_sustain_s, min_spacing_s,
+        # backoff_base_s, backoff_cap_s, noop_threshold_bytes,
+        # owner_notice_enabled, owner_size_floor_bytes) and R10's
+        # deleted_open_alert_bytes. Plain registry-tracker update.
+        assert len(MANAGED_KEYS) == 43
         EXPECTED_MANAGED_KEYS = frozenset({
             "decision_global_enabled",
             "decision_seam_snapshot_l3_selection_enabled",
@@ -745,9 +750,17 @@ class TestManagedKeysConsistency:
             "limits.chat_worker_pool_size",
             "limits.checkpoint_pool_max_size",
             "limits.checkpoint_pool_timeout_s",
+            "limits.disk_watchdog_backoff_base_s",
+            "limits.disk_watchdog_backoff_cap_s",
             "limits.disk_watchdog_cap_ratio",
             "limits.disk_watchdog_caution_bytes",
+            "limits.disk_watchdog_critical_sustain_s",
+            "limits.disk_watchdog_deleted_open_alert_bytes",
+            "limits.disk_watchdog_min_spacing_s",
             "limits.disk_watchdog_mount",
+            "limits.disk_watchdog_noop_threshold_bytes",
+            "limits.disk_watchdog_owner_notice_enabled",
+            "limits.disk_watchdog_owner_size_floor_bytes",
             "limits.disk_watchdog_relay_ratio",
             "limits.disk_watchdog_sample_interval_s",
             "limits.disk_watchdog_sustain_s",
