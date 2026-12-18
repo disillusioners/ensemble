@@ -9565,7 +9565,7 @@ def _declared_tool_call_ids(messages: list[BaseMessage]) -> set[str]:
     D50: the (i)-branch TM re-add predicate MUST read both fields — an
     ``invalid_tool_calls``-only declaration is a first-class citizen of
     the pairing semantics on the OpenAI wire, so a TM that answers it
-    must be re-addable. The twin derivation at graph.py:11826
+    must be re-addable. The single shared derivation at graph.py:12097
     (``_channel_ai_tc_ids``) mirrors this for the pairing-placeholder
     filter.
     """

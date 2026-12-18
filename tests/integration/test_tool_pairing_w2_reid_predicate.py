@@ -859,6 +859,13 @@ class TestAssemblyArms:
         The pin: the TM is re-added EXACTLY ONCE through ``add_messages``
         and the merged channel carries NO pairing violation.
 
+        NOTE (fixture-specific): the ``not has_pairing_violations(merged)``
+        assertion holds here because the parent AI is LAST in the surgery
+        prefix (tail == adjacent) — a placement property of THIS fixture,
+        NOT a general placement invariant. Ledger G1 (re-added TMs ride at
+        the channel tail; insert into the parent's adjacent block, append
+        as fallback) is already ledgered; do not duplicate as G6.
+
         MUTATION (matrix row M55): restrict the both-fields tuple in
         ``daemon/graph.py::_declared_tool_call_ids`` to
         ``("tool_calls",)`` ⇒ the invalid-field declaration is invisible

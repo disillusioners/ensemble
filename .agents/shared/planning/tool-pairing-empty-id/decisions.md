@@ -194,7 +194,7 @@ R1–R7 are carried from `semantics-decision.md` (v2-amended); R8–R15 are plan
 | R13 | Pre-existing stale-sentinel `ValueError` (B8) | high | unknown | M29 pin; fix in-lane only if it trips | P4 |
 | R14 | Family over-matches, burning one provider call per unhealable body | low | medium | R3 excludes args/schema bodies; heal-once bounds it; SW2 disables | P3 |
 | R15 | Harvest WARN leaks args or secrets | medium | medium | ≤300 chars, no args, redaction, sha256 prefix; M28 | P3 |
-| R16 | The W5 belt's `ValueError` escapes unclassified at the three invoke sites outside the classified wrapper (`graph.py:11104`, `:11516`, `:11559`) | low | low (unreachable by design — W5 removed the only known emptying path) | Accepted by design (G3): the belt is a loud tripwire, not a recovery path — a new emptying path fails loudly instead of shipping `invoke([])` to the provider | P2/P4 |
+| R16 | The W5 belt's `ValueError` escapes unclassified at the three invoke sites outside the classified wrapper (`graph.py:11167`, `:11579`, `:11622`) | low | low (unreachable by design — W5 removed the only known emptying path) | Accepted by design (G3): the belt is a loud tripwire, not a recovery path — a new emptying path fails loudly instead of shipping `invoke([])` to the provider | P2/P4 |
 
 ---
 
@@ -346,10 +346,10 @@ Ruled 2026-12-17 on the code-review council's **B-IMPL-1** (REJECTED tip `9b3330
 - **Switch-independence — the OFF-state (SW1=0, SW2=0) observable diff list vs base, COMPLETE (v2, Y2 fold — five items + N4,
   each labelled bug-fix or diagnostic, none of them gated)**:
   - **Payload (2)** — (1) arm-(b) pairing-stub duplicate collapsed (**bug fix**, disclosed) ; (2) arm-(a) `_kept_pairing` now keeps an
-    `invalid_tool_calls`-sourced stub because `_channel_ai_tc_ids` reads BOTH fields (`graph.py:12032-12037`) (**benign bug fix**, previously
+    `invalid_tool_calls`-sourced stub because `_channel_ai_tc_ids` reads BOTH fields (`graph.py:12097`) (**benign bug fix**, previously
     undisclosed).
   - **Log (2)** — (3) the ungated F29 harvest WARN (**diagnostic**, disclosed) ; (4) the harvest's redaction body
-    (`llm_error_classifier.py:598`) (**diagnostic**, previously undisclosed).
+    (`llm_error_classifier.py:643`) (**diagnostic**, previously undisclosed).
   - **Boot (1)** — (5) the boot INFO line prints the **resolved bool** (`config.py:11754-11759`) instead of the raw env string
     (**diagnostic**, previously undisclosed).
   - **N4 (listed separately)** — the classifier's SW2 read is **fail-loud on a MALFORMED value**; a booted daemon never reaches it
