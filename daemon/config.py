@@ -9671,6 +9671,10 @@ def _resolve_empty_guard_compaction_skip(env_value: str | None) -> bool:
 _SYMPTOM_REPAIR_LADDER_ENABLED: bool | None = None
 _REPAIR_LOOP_DURABLE_ENABLED: bool | None = None
 
+# tool-pairing empty-id hardening (SW1) — cached resolution slot.
+# See ``get_tool_pairing_reid_empty_ids_enabled`` below.
+_TOOL_PAIRING_REID_EMPTY_IDS_ENABLED: bool | None = None
+
 
 def _resolve_symptom_repair_ladder(env_value: str | None) -> bool:
     """Pure resolver for the ``ENSEMBLE_SYMPTOM_REPAIR_LADDER`` master kill-switch.
@@ -9729,6 +9733,146 @@ def get_repair_loop_durable_enabled() -> bool:
             else _parse_bool_switch(raw, setting="ENSEMBLE_REPAIR_LOOP_DURABLE")
         )
     return _REPAIR_LOOP_DURABLE_ENABLED
+
+
+# ---------------------------------------------------------------------------
+# Tool-pairing empty-id hardening — SW1
+# ``ENSEMBLE_TOOL_PAIRING_REID_EMPTY_IDS`` (boot-time kill-switch, default ON)
+# ---------------------------------------------------------------------------
+#
+# Same contract as the symptom-repair ladder knobs above (ADR-0008 kill-switch
+# convention): resolved ONCE at config-resolution time, installed by
+# ``load_config``, read at runtime through the cached no-arg getter only.
+# Default ON when the env value is absent or empty; an unrecognized non-empty
+# value RAISES (boot fails loud — never silently defaulted).
+#
+# ON  ⇒ the pairing probe sees a falsy ``tool_call`` id (legs L1/L1b), the
+#       heal pre-step re-ids it to a provider-shaped deterministic
+#       ``call_<24hex>`` id and answers it, and the ``tool_calls`` ∪
+#       ``invalid_tool_calls`` union is order-preserving-deduped.
+# OFF ⇒ today's behaviour byte-for-byte: the probe reports CLEAN on a
+#       phantom-only history, the heal mints no synthetic id, moves no
+#       ``ToolMessage``, rewrites nothing, and the union is today's union.
+#
+# The companion switch ``ENSEMBLE_TOOL_PAIRING_SIGNATURE_FAMILY`` (SW2, the
+# classifier family gate) resolves through its own getter; the boot INFO line
+# written by ``load_config`` is the SINGLE owner that names BOTH env vars.
+
+
+def _resolve_tool_pairing_reid_empty_ids(env_value: str | None) -> bool:
+    """Pure resolver for the ``ENSEMBLE_TOOL_PAIRING_REID_EMPTY_IDS`` switch.
+
+    Default ON when absent/empty; an unrecognized non-empty value raises
+    :class:`ValueError` naming the knob (kill-switch convention).
+    """
+    cleaned = _clean_env_value(env_value)
+    if cleaned is None:
+        return True  # documented default ON (restart-pending activation)
+    return _parse_bool_switch(
+        cleaned, setting="ENSEMBLE_TOOL_PAIRING_REID_EMPTY_IDS"
+    )
+
+
+def get_tool_pairing_reid_empty_ids_enabled() -> bool:
+    """Read the resolved empty-id re-id kill-switch (no-arg, cached).
+
+    Warm cache (``load_config`` already ran): return the installed value.
+    Cold cache (tests / programmatic boots that never call ``load_config``):
+    resolve ONCE from the env directly and cache — an unrecognized non-empty
+    value raises (fail loud, never silently defaulted). SILENT either way;
+    the boot INFO line is owned by ``load_config``.
+
+    This getter is the ONLY access path ``daemon.tool_pairing_history`` uses
+    for the switch (probe legs L1/L1b, the S1 heal pre-step, and H2).
+    """
+    global _TOOL_PAIRING_REID_EMPTY_IDS_ENABLED
+    if _TOOL_PAIRING_REID_EMPTY_IDS_ENABLED is None:
+        raw = _clean_env_value(
+            os.environ.get("ENSEMBLE_TOOL_PAIRING_REID_EMPTY_IDS")
+        )
+        _TOOL_PAIRING_REID_EMPTY_IDS_ENABLED = (
+            True
+            if raw is None
+            else _parse_bool_switch(
+                raw, setting="ENSEMBLE_TOOL_PAIRING_REID_EMPTY_IDS"
+            )
+        )
+    return _TOOL_PAIRING_REID_EMPTY_IDS_ENABLED
+
+
+def _install_tool_pairing_reid_empty_ids_config(*, enabled: bool) -> None:
+    """Install the resolved SW1 value (boot path — called by ``load_config``).
+
+    Mirrors ``install_symptom_repair_ladder_config``: the RESOLVED value is
+    installed once at config-resolution time so the runtime gates and the boot
+    log can never disagree. Restart-required to pick up an env flip.
+    """
+    global _TOOL_PAIRING_REID_EMPTY_IDS_ENABLED
+    _TOOL_PAIRING_REID_EMPTY_IDS_ENABLED = bool(enabled)
+
+
+def _reset_tool_pairing_reid_empty_ids_for_tests() -> None:
+    """Clear the cached SW1 state (unit-test isolation only)."""
+    global _TOOL_PAIRING_REID_EMPTY_IDS_ENABLED
+    _TOOL_PAIRING_REID_EMPTY_IDS_ENABLED = None
+
+
+# ---------------------------------------------------------------------------
+# Tool-pairing empty-id hardening — SW2 (signature family)
+# ``ENSEMBLE_TOOL_PAIRING_SIGNATURE_FAMILY`` (boot-time kill-switch, default
+# ON) — companion to SW1. Resolves through the same kill-switch convention.
+# ---------------------------------------------------------------------------
+_TOOL_PAIRING_SIGNATURE_FAMILY_ENABLED: bool | None = None
+
+
+def _resolve_tool_pairing_signature_family(env_value: str | None) -> bool:
+    """Pure resolver for the ``ENSEMBLE_TOOL_PAIRING_SIGNATURE_FAMILY`` switch.
+
+    Default ON when absent/empty; an unrecognized non-empty value raises
+    :class:`ValueError` naming the knob (kill-switch convention).
+    """
+    cleaned = _clean_env_value(env_value)
+    if cleaned is None:
+        return True  # documented default ON (restart-pending activation)
+    return _parse_bool_switch(
+        cleaned, setting="ENSEMBLE_TOOL_PAIRING_SIGNATURE_FAMILY"
+    )
+
+
+def get_tool_pairing_signature_family_enabled() -> bool:
+    """Read the resolved signature-family kill-switch (no-arg, cached).
+
+    Warm cache (``load_config`` already ran): return the installed value.
+    Cold cache (tests / programmatic boots that never call ``load_config``):
+    resolve ONCE from the env directly and cache — an unrecognized non-empty
+    value raises (fail loud, never silently defaulted). SILENT either way;
+    the boot INFO line is owned by ``load_config``.
+    """
+    global _TOOL_PAIRING_SIGNATURE_FAMILY_ENABLED
+    if _TOOL_PAIRING_SIGNATURE_FAMILY_ENABLED is None:
+        raw = _clean_env_value(
+            os.environ.get("ENSEMBLE_TOOL_PAIRING_SIGNATURE_FAMILY")
+        )
+        _TOOL_PAIRING_SIGNATURE_FAMILY_ENABLED = (
+            True
+            if raw is None
+            else _parse_bool_switch(
+                raw, setting="ENSEMBLE_TOOL_PAIRING_SIGNATURE_FAMILY"
+            )
+        )
+    return _TOOL_PAIRING_SIGNATURE_FAMILY_ENABLED
+
+
+def _install_tool_pairing_signature_family_config(*, enabled: bool) -> None:
+    """Install the resolved SW2 value (boot path — called by ``load_config``)."""
+    global _TOOL_PAIRING_SIGNATURE_FAMILY_ENABLED
+    _TOOL_PAIRING_SIGNATURE_FAMILY_ENABLED = bool(enabled)
+
+
+def _reset_tool_pairing_signature_family_for_tests() -> None:
+    """Clear the cached SW2 state (unit-test isolation only)."""
+    global _TOOL_PAIRING_SIGNATURE_FAMILY_ENABLED
+    _TOOL_PAIRING_SIGNATURE_FAMILY_ENABLED = None
 
 
 def _install_symptom_repair_ladder_config(
@@ -12033,6 +12177,36 @@ def load_config(config_path: str | None = None) -> Config:
         "repair_loop_durable=%s (env ENSEMBLE_REPAIR_LOOP_DURABLE)",
         _symptom_ladder_enabled,
         _repair_loop_durable_enabled,
+    )
+
+    # Tool-pairing empty-id hardening switches (lane feature/tool-pairing-
+    # empty-id). SW1 is resolved + installed here; the shared boot INFO line
+    # below is the SINGLE owner naming BOTH switch env vars (SW2's getter is
+    # asserted against this line, never written by a second site).
+    _tool_pairing_reid_empty_ids_enabled = (
+        _resolve_tool_pairing_reid_empty_ids(
+            os.environ.get("ENSEMBLE_TOOL_PAIRING_REID_EMPTY_IDS")
+        )
+    )
+    _install_tool_pairing_reid_empty_ids_config(
+        enabled=_tool_pairing_reid_empty_ids_enabled
+    )
+    # SW2 (signature family) — resolved + installed here. The boot INFO line
+    # below (F8-owned) names BOTH switch env vars; SW2's getter is asserted
+    # against this line, never written by a second site.
+    _tool_pairing_signature_family_enabled = (
+        _resolve_tool_pairing_signature_family(
+            os.environ.get("ENSEMBLE_TOOL_PAIRING_SIGNATURE_FAMILY")
+        )
+    )
+    _install_tool_pairing_signature_family_config(
+        enabled=_tool_pairing_signature_family_enabled
+    )
+    logger.info(
+        "[ToolPairing] reid_empty_ids=%s (env ENSEMBLE_TOOL_PAIRING_REID_EMPTY_IDS), "
+        "signature_family=%s (env ENSEMBLE_TOOL_PAIRING_SIGNATURE_FAMILY)",
+        _tool_pairing_reid_empty_ids_enabled,
+        _tool_pairing_signature_family_enabled,
     )
 
     # Push the non-status transient-channel pattern lists into the

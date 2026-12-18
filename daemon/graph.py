@@ -50,7 +50,7 @@ from .tool_pairing_history import (
 from typing import Any, Callable, ClassVar, Mapping, NamedTuple, Optional, Protocol, cast
 from dataclasses import dataclass, field, replace as _replace
 from datetime import datetime, timezone
-from inspect import signature
+from inspect import currentframe, signature
 from pathlib import Path
 import asyncio
 import hashlib
@@ -586,6 +586,21 @@ def _ensure_tool_result_pairing(
         )
 
     return synthesized
+
+
+def _tool_pairing_reid_switch_on() -> bool:
+    """True iff SW1 (``ENSEMBLE_TOOL_PAIRING_REID_EMPTY_IDS``) is ON.
+
+    F31's commit-boundary gate reads SW1 through the SAME lazy access
+    path as ``tool_pairing_history._enable_empty_id_healing`` (a
+    function-local import of the config module around the boot-time
+    cached no-arg getter) so a test that monkeypatches the cached getter
+    takes effect immediately, and so this module never participates in
+    the ``config`` import cycle.
+    """
+    from . import config as _config
+
+    return _config.get_tool_pairing_reid_empty_ids_enabled()
 
 
 def _ensure_full_history_pairing(
@@ -3926,6 +3941,7 @@ async def _maybe_pre_terminal_repair(
                 f"{len(_repair_full_heal.synthesized)} "
                 f"removed={len(_repair_full_heal.removed_message_ids)}"
             )
+        _refuse_empty_messages(new_full_messages)
         new_response = await loop.run_in_executor(
             None, lambda: current_llm.invoke(new_full_messages)
         )
@@ -9469,6 +9485,254 @@ def create_agent_repair_ghost_node(
     return agent_repair_ghost_node
 
 
+# ---------------------------------------------------------------------------
+# W5 defensive belt (leader ruling W5: "never invoke an empty list").
+# A message list emptied by a path OTHER than the heal (compaction /
+# truncation edge) must never reach ``current_llm.invoke``. Refuse
+# loudly — do NOT silently skip, do NOT substitute a stub message, and
+# do NOT change behaviour for non-empty lists. Naming the site makes the
+# failure locatable.
+# ---------------------------------------------------------------------------
+
+
+def _refuse_empty_messages(messages, site=None):
+    """Refuse an empty message list loudly (W5 defensive belt).
+
+    Returns ``messages`` unchanged when it is non-empty. Raises a clear
+    ``ValueError`` naming the CALL SITE when ``messages`` is empty/falsy,
+    so an empty payload can never silently reach ``current_llm.invoke``.
+
+    Y5a — the site is SELF-MEASURED, not hand-written: the belt reads the
+    calling frame's own file and source line. A literal at the call site
+    goes STALE the moment the file moves (the message then names a line
+    that no longer holds the call — the M54 row cited lines that had
+    already drifted), so all five production sites pass NO literal and the
+    site is derived. ``site`` remains available as an explicit override
+    (the unit tests use it); production never passes it.
+
+    The measurement is one frame up: ``f_back`` is the frame of the
+    CALLER, so ``f_lineno`` is the line of the belt call itself and
+    ``f_globals["__file__"]`` is the file that holds it.
+    """
+    if site is None:
+        frame = currentframe()
+        caller = frame.f_back if frame is not None else None
+        lineno = (
+            getattr(caller, "f_lineno", None) if caller is not None else None
+        )
+        caller_file = (
+            (getattr(caller, "f_globals", {}) or {}).get("__file__")
+            if caller is not None
+            else None
+        )
+        site = (
+            f"{caller_file}:{lineno}"
+            if lineno and caller_file
+            else f"<unknown-call-site>:{lineno}" if lineno
+            else "<unknown-call-site>"
+        )
+    if not messages:
+        raise ValueError(
+            f"W5 belt: refusing empty message list at {site!r} — "
+            "an empty payload must never reach current_llm.invoke"
+        )
+    return messages
+
+
+# ---------------------------------------------------------------------------
+# D50 (leader ruling 2026-12-17, council B-IMPL-1) helpers: the re-id'd
+# riders are folded INTO the channel prefix by ``.id`` (position-preserving)
+# instead of being appended after it, because the ``REMOVE_ALL``-first
+# reducer path returns ``right[remove_all_idx + 1:]`` VERBATIM — NO
+# id-merge (langgraph/graph/message.py:212-213) — so an appended rider
+# that is ALREADY present in the prefix lands in the channel TWICE
+# (B7 — 1 declared / 2 answered). The post-assembly invariant then
+# collapses any residual duplicate id after the sentinel (SWITCH-
+# INDEPENDENT — it runs under both switch states).
+# ---------------------------------------------------------------------------
+
+
+def _declared_tool_call_ids(messages: list[BaseMessage]) -> set[str]:
+    """The tool_call ids DECLARED by the AIMessages in ``messages``.
+
+    Mirrors ``daemon.tool_pairing_history._extract_tool_call_ids``: the
+    BOTH-fields union (``tool_calls`` AND ``invalid_tool_calls``). A
+    malformed entry contributes nothing, exactly like
+    ``_tc_id_from_entry``. Only AIMessage-shaped entries declare ids: a
+    ToolMessage's ``tool_call_id`` is an ANSWER, never a declaration, so
+    it is never counted here.
+
+    D50: the (i)-branch TM re-add predicate MUST read both fields — an
+    ``invalid_tool_calls``-only declaration is a first-class citizen of
+    the pairing semantics on the OpenAI wire, so a TM that answers it
+    must be re-addable. The single shared derivation at graph.py:12097
+    (``_channel_ai_tc_ids``) mirrors this for the pairing-placeholder
+    filter.
+    """
+    ids: set[str] = set()
+    for _m in messages:
+        if not isinstance(_m, AIMessage):
+            continue
+        for _field in ("tool_calls", "invalid_tool_calls"):
+            for _entry in (getattr(_m, _field, None) or []):
+                if isinstance(_entry, dict):
+                    _tc_id = _entry.get("id")
+                else:
+                    _tc_id = getattr(_entry, "id", None)
+                if _tc_id:
+                    ids.add(_tc_id)
+    return ids
+
+
+def _readdable_absent_tool_riders(
+    absent_riders: list[BaseMessage],
+    declared_ids: set[str],
+) -> list[ToolMessage]:
+    """The (i)-branch TM riders ABSENT from a prefix that are RE-ADDED.
+
+    The D50 per-kind rule for riders the prefix does not carry (both
+    assembly arms): an AIMessage rider is DROPPED — a surgery-removed
+    AIMessage is never resurrected (M25's intent); a ToolMessage rider is
+    RE-ADDED only when the AI it answers still declares that id in the
+    surviving prefix — BOTH fields (M46's shape, the D50 re-add
+    predicate). Returns ONLY the re-addable ToolMessages, in rider order.
+    """
+    return [
+        tm
+        for tm in absent_riders
+        if isinstance(tm, ToolMessage)
+        and getattr(tm, "tool_call_id", "") in declared_ids
+    ]
+
+
+def _substitute_riders_into_prefix(
+    prefix: list[BaseMessage],
+    riders: list[BaseMessage],
+) -> tuple[list[BaseMessage], list[BaseMessage]]:
+    """SUBSTITUTE the re-id'd riders INTO ``prefix`` by ``.id`` (D50).
+
+    The ``REMOVE_ALL_MESSAGES``-first reducer path returns
+    ``right[remove_all_idx + 1:]`` VERBATIM — NO id-merge
+    (``langgraph/graph/message.py:212-213``) — so a rider that is ALREADY
+    present in the prefix must NOT be appended after it: that lands the
+    same message id in the channel TWICE (B7 — 1 declared / 2 answered).
+
+    Each rider whose ``.id`` matches a prefix entry REPLACES that entry
+    IN PLACE (position-preserving — in production it is the SAME object
+    the heal re-id'd, so this is a no-op; where the prefix holds a
+    STALE twin, the healed entry takes its slot). A rider with no
+    matching prefix entry is returned in ``absent`` — the caller applies
+    the per-kind rule (an AIMessage rider absent from the prefix is
+    DROPPED — M25's intent, never resurrected; a ToolMessage rider
+    absent from the prefix is RE-ADDED only when the re-add predicate
+    holds).
+
+    The ``RemoveMessage(REMOVE_ALL_MESSAGES)`` sentinel is never a
+    substitution target.
+    """
+    _out = list(prefix)
+    _slot_by_id: dict[str, int] = {}
+    for _i, _m in enumerate(_out):
+        if isinstance(_m, RemoveMessage):
+            continue
+        _mid = getattr(_m, "id", None)
+        if _mid and _mid not in _slot_by_id:
+            _slot_by_id[_mid] = _i
+    _absent: list[BaseMessage] = []
+    for _rider in riders:
+        _rid = getattr(_rider, "id", None)
+        _slot = _slot_by_id.get(_rid) if _rid else None
+        if _slot is None:
+            _absent.append(_rider)
+            continue
+        _out[_slot] = _rider
+    return _out, _absent
+
+
+def _collapse_duplicate_ids_after_sentinel(
+    outgoing: list[BaseMessage],
+    instance_short: str = "",
+) -> list[BaseMessage]:
+    """D50 — the POST-ASSEMBLY no-duplicate-ids invariant.
+
+    The ``REMOVE_ALL_MESSAGES``-first reducer path returns
+    ``right[remove_all_idx + 1:]`` VERBATIM — NO id-merge — so any
+    duplicate message id that survives the assembly lands in the
+    channel TWICE (B7 — 1 declared / 2 answered). Keep the FIRST
+    occurrence after the sentinel and LOG every collapse.
+
+    Only the region AFTER the ``RemoveMessage(REMOVE_ALL_MESSAGES)``
+    sentinel is considered: everything before it is discarded by the
+    reducer's slice anyway. Entries without a truthy ``.id`` are left
+    alone (the reducer assigns them fresh uuids) and ``RemoveMessage``
+    markers are never treated as content duplicates.
+
+    SWITCH-INDEPENDENT (D50): this runs under BOTH switch states and
+    is a correctness fix, not a gated feature — it is the disclosed SC8
+    exception ("arm-(b) pairing-stub duplicate now collapsed — bug fix,
+    SW-independent"). It also collapses the pre-existing arm-(b)
+    ``pairing_synthesized_msgs`` stub duplication (council N7: stubs
+    inserted in place at graph.py:9287 ride both the prefix at :9315
+    and the rider list at :11908 at BASE).
+    """
+    from .compaction import make_remove_all_sentinel
+
+    _sentinel_id = getattr(make_remove_all_sentinel(), "id", None)
+    _sentinel_idx: int | None = None
+    for _i, _m in enumerate(outgoing):
+        if (
+            isinstance(_m, RemoveMessage)
+            and getattr(_m, "id", None) == _sentinel_id
+        ):
+            _sentinel_idx = _i
+            break
+    if _sentinel_idx is None:
+        return outgoing
+    _seen: set[str] = set()
+    _collapsed: list[str] = []
+    _out: list[BaseMessage] = list(outgoing[: _sentinel_idx + 1])
+    for _m in outgoing[_sentinel_idx + 1 :]:
+        _mid = getattr(_m, "id", None)
+        if _mid and not isinstance(_m, RemoveMessage):
+            if _mid in _seen:
+                _collapsed.append(_mid)
+                continue
+            _seen.add(_mid)
+        _out.append(_m)
+    if _collapsed:
+        logger.warning(
+            "[ToolPairing:Assembly] collapsed %d duplicate message id(s) "
+            "after the sentinel for %s (ids=%s)",
+            len(_collapsed),
+            instance_short,
+            _collapsed[:5],
+        )
+        # G2 — the RESPONSE is the LAST message of the channel (every
+        # assembly arm appends it last). When the collapse drops the
+        # RESPONSE itself — its id was already carried by an earlier
+        # message after the sentinel — the model's ANSWER is lost from
+        # the channel: a materially louder condition than a duplicated
+        # prefix entry, so it is logged at ERROR level. LOG ONLY: the
+        # collapse keeps the FIRST occurrence (no exemption for the
+        # final element) — this is a diagnostic, not a behaviour change.
+        _response = None
+        for _m in reversed(outgoing):
+            if not isinstance(_m, RemoveMessage):
+                _response = _m
+                break
+        _response_id = getattr(_response, "id", None) if _response is not None else None
+        if _response_id and _response_id in _collapsed:
+            logger.error(
+                "[ToolPairing:Assembly] the RESPONSE message id %s was "
+                "COLLAPSED for %s (an earlier message after the sentinel "
+                "carried the same id) — the model's answer was dropped "
+                "from the channel",
+                _response_id,
+                instance_short,
+            )
+    return _out
+
+
 def create_agent_node(
     llm_with_tools,
     system_prompt: str,
@@ -9978,6 +10242,15 @@ def create_agent_node(
         # adjacent blocks); W4 ``dedupe_incoming_tool_call_ids``
         # prevents dup-ids at the commit boundary.
         pairing_remove_sentinels: list[RemoveMessage] = []
+        # P2 (T2.1) — the re-id accumulators (F9): the heal's
+        # ``rewritten_messages`` (re-id'd ``AIMessage``s — S1/W4 falsy
+        # re-ids) and its sibling (i)-branch TM field
+        # ``reid_branch_tool_messages`` (D44) are collected here so the
+        # C2 return upserts them by ``.id`` and the repair STICKS in the
+        # checkpoint. Empty unless a SW1-gated producer ran, so every
+        # consumer arm below is a no-op under OFF.
+        pairing_rewritten_aimessages: list[AIMessage] = []
+        pairing_reid_branch_tms: list[ToolMessage] = []
         if injection_slot is not None:
             pending_list = injection_slot.get(instance_id)
             if pending_list:
@@ -10798,10 +11071,23 @@ def create_agent_node(
                         RemoveMessage(id=mid)
                         for mid in _pairing_heal_report.removed_message_ids
                     )
+                # P2 (T2.6, F9) — W1 arm threads the re-id fields: the
+                # re-id'd AIMessages upsert by ``.id`` (position
+                # preserved) and the (i)-branch re-id'd real TMs upsert
+                # by their own unchanged ``.id`` (D44). No-op when empty.
+                if _pairing_heal_report.rewritten_messages:
+                    pairing_rewritten_aimessages.extend(
+                        _pairing_heal_report.rewritten_messages
+                    )
+                if _pairing_heal_report.reid_branch_tool_messages:
+                    pairing_reid_branch_tms.extend(
+                        _pairing_heal_report.reid_branch_tool_messages
+                    )
 
                 # Use run_in_executor to avoid blocking the event loop.
                 # This allows SSE streaming to continue while LLM processes.
                 loop = asyncio.get_running_loop()
+                _refuse_empty_messages(full_messages)
                 response = await loop.run_in_executor(
                     None,
                     lambda: current_llm.invoke(full_messages)
@@ -10842,9 +11128,21 @@ def create_agent_node(
                     RemoveMessage(id=mid)
                     for mid in _w2_report.removed_message_ids
                 )
+            # P2 (T2.7, F10) — W2 primary arm threads the re-id fields
+            # (same contract as the W1 arm; no-op when empty).
+            if _w2_report.rewritten_messages:
+                pairing_rewritten_aimessages.extend(
+                    _w2_report.rewritten_messages
+                )
+            if _w2_report.reid_branch_tool_messages:
+                pairing_reid_branch_tms.extend(
+                    _w2_report.reid_branch_tool_messages
+                )
             if (
                 not _w2_report.synthesized
                 and not _w2_report.removed_message_ids
+                and not _w2_report.rewritten_messages
+                and not _w2_report.moved_ids
             ):
                 # Defensive: the gateway flagged a pairing-invalid
                 # signature but the validator found NOTHING to heal.
@@ -10853,6 +11151,12 @@ def create_agent_node(
                 # AIMessage without a redundant ToolMessage). Bounded
                 # by ONE retry even here — the second failure will
                 # raise and the existing path takes over.
+                #
+                # P2 (T2.9, F12/D6) — the predicate also requires an
+                # empty ``rewritten_messages`` AND an empty
+                # ``moved_ids`` entry: a re-id-ONLY heal and a
+                # move-only heal (an answer MOVED, no id re-id'd) are
+                # both real heals and must NOT be mislogged here.
                 logger.warning(
                     f"[ToolPairing:FULL] W2 reactive heal found no "
                     f"healable violation for {instance_short} — "
@@ -10860,6 +11164,7 @@ def create_agent_node(
                 )
             loop = asyncio.get_running_loop()
             try:
+                _refuse_empty_messages(full_messages)
                 response = await loop.run_in_executor(
                     None,
                     lambda: current_llm.invoke(full_messages)
@@ -11271,6 +11576,7 @@ def create_agent_node(
             # 50%-tail floor distinction.
             loop = asyncio.get_running_loop()
             try:
+                _refuse_empty_messages(compact_messages)
                 response = await loop.run_in_executor(
                     None,
                     lambda: current_llm.invoke(compact_messages)
@@ -11299,7 +11605,21 @@ def create_agent_node(
                         RemoveMessage(id=mid)
                         for mid in _w2_compact_report.removed_message_ids
                     )
+                # P2 (T2.8, F11/D13) — the post-compaction W2 arm gets
+                # its OWN hop: thread the re-id fields exactly like the
+                # primary arms (the log-only pre-heal at the top of this
+                # handler has NO hop — U9 — and is intentionally left
+                # log-only; no seventh arm).
+                if _w2_compact_report.rewritten_messages:
+                    pairing_rewritten_aimessages.extend(
+                        _w2_compact_report.rewritten_messages
+                    )
+                if _w2_compact_report.reid_branch_tool_messages:
+                    pairing_reid_branch_tms.extend(
+                        _w2_compact_report.reid_branch_tool_messages
+                    )
                 try:
+                    _refuse_empty_messages(compact_messages)
                     response = await loop.run_in_executor(
                         None,
                         lambda: current_llm.invoke(compact_messages)
@@ -11733,20 +12053,49 @@ def create_agent_node(
         # provider loses determinism), this guard re-ids the colliding
         # entries at the commit boundary so the gateway never sees a
         # count-duplicate that could mask an adjacency violation.
-        if isinstance(response, AIMessage) and getattr(response, "tool_calls", None):
+        # F31 (B1/T2.5) — the commit-boundary gate admits
+        # ``invalid_tool_calls``-only responses so a Shape-A fresh
+        # response actually reaches W4. SW1 gates the relaxed term: with
+        # SW1 OFF the expression reduces to today's full line verbatim
+        # (``isinstance(response, AIMessage) and getattr(response,
+        # "tool_calls", None)") — OFF restores today's behaviour
+        # EXACTLY, including the pre-existing duplicate re-id below,
+        # which must stay live under OFF (a whole-gate wrap would have
+        # disabled it, changing OFF-state behaviour). The
+        # ``isinstance`` guard is NOT relaxed.
+        _w4_gate_admits_response = isinstance(response, AIMessage) and (
+            getattr(response, "tool_calls", None)
+            or (
+                _tool_pairing_reid_switch_on()
+                and getattr(response, "invalid_tool_calls", None)
+            )
+        )
+        if _w4_gate_admits_response:
             response, _w4_reid_count = dedupe_incoming_tool_call_ids(
                 response, messages, instance_short=instance_short,
             )
         if _repair_surgery_prefix is not None:
             _repair_channel = list(_repair_surgery_prefix)
+            # D50 — SUBSTITUTE the re-id'd riders INTO the prefix by
+            # ``.id`` (position-preserving) instead of appending them
+            # after it: the ``REMOVE_ALL``-first reducer path performs
+            # NO id-merge, so an appended rider that is ALREADY present in
+            # the prefix lands in the channel TWICE (B7 — 1 declared / 2
+            # answered). In production the prefix entry IS the same object
+            # the heal re-id'd, so the substitution is a no-op there;
+            # where the surgery prefix holds a STALE twin, the healed
+            # entry takes its slot.
+            _repair_channel, _absent_riders = _substitute_riders_into_prefix(
+                _repair_channel,
+                [*pairing_rewritten_aimessages, *pairing_reid_branch_tms],
+            )
+            # The surviving AIMessages' declared ids — BOTH fields (mirror
+            # of ``_extract_tool_call_ids``) — derived ONCE from the
+            # SUBSTITUTED channel so a healed declaration counts (G10);
+            # both consumers below (the pairing-placeholder filter and the
+            # (i)-branch TM re-add predicate) read this one derivation.
+            _channel_ai_tc_ids = _declared_tool_call_ids(_repair_channel)
             if pairing_synthesized_msgs:
-                _channel_ai_tc_ids = {
-                    tc.get("id", "")
-                    for m in _repair_channel
-                    if getattr(m, "tool_calls", None)
-                    for tc in (m.tool_calls or [])
-                    if tc.get("id", "")
-                }
                 _kept_pairing = [
                     p
                     for p in pairing_synthesized_msgs
@@ -11764,19 +12113,47 @@ def create_agent_node(
                     )
             else:
                 _kept_pairing = []
+            # A rider ABSENT from the prefix: an AIMessage rider is
+            # DROPPED — a surgery-removed AIMessage is never resurrected
+            # (M25's intent). A (i)-branch ToolMessage rider is RE-ADDED
+            # when the AI it answers still declares that id in the
+            # surviving prefix — BOTH fields (M46's shape).
+            _kept_reid_tms = _readdable_absent_tool_riders(
+                _absent_riders, _channel_ai_tc_ids
+            )
             outgoing = [
                 *pairing_remove_sentinels,
                 *_repair_channel,
+                *_kept_reid_tms,
                 *_kept_pairing,
                 *injected_msgs,
                 *injected_report_msgs,
                 response,
             ]
         elif _precall_outcome.outgoing_prefix is not None:
+            # D50 — same fold as arm (a): substitute the re-id'd riders
+            # INTO the precall prefix by ``.id`` (the prefix's copies are
+            # FRESH objects with the SAME ids — the aget_state re-read
+            # precedent — so the healed entry must take the stale twin's
+            # slot, never ride as a second copy). Per the same ruling,
+            # only ABSENT riders are considered for append: an absent
+            # AIMessage rider is DROPPED (M25's intent) and an absent
+            # ToolMessage rider is RE-ADDED only when its (re-id'd)
+            # ``tool_call_id`` is still declared by the substituted prefix
+            # (BOTH fields).
+            _precall_channel, _precall_absent = _substitute_riders_into_prefix(
+                list(_precall_outcome.outgoing_prefix),
+                [*pairing_rewritten_aimessages, *pairing_reid_branch_tms],
+            )
+            _precall_declared_ids = _declared_tool_call_ids(_precall_channel)
+            _precall_kept_tms = _readdable_absent_tool_riders(
+                _precall_absent, _precall_declared_ids
+            )
             outgoing: list[BaseMessage] = [
                 *pairing_remove_sentinels,
-                *_precall_outcome.outgoing_prefix,
+                *_precall_channel,
                 *pairing_synthesized_msgs,
+                *_precall_kept_tms,
                 response,
             ]
         else:
@@ -11786,14 +12163,32 @@ def create_agent_node(
                 or injected_report_msgs
                 or pairing_synthesized_msgs
                 or pairing_remove_sentinels
+                # P2 (T2.12, F13c/A-M3) — the guard also admits a
+                # re-id-ONLY return through the plain (most common) arm;
+                # a re-id-only return is otherwise silently dropped.
+                or pairing_rewritten_aimessages
+                or pairing_reid_branch_tms
             ):
                 outgoing = (
                     list(pairing_remove_sentinels)
                     + list(pairing_synthesized_msgs)
+                    + list(pairing_rewritten_aimessages)
+                    + list(pairing_reid_branch_tms)
                     + list(injected_msgs)
                     + list(injected_report_msgs)
                     + outgoing  # response stays last (matches pre-F2 :3391-3395)
                 )
+        # D50 — the POST-ASSEMBLY no-duplicate-ids invariant (SWITCH-
+        # INDEPENDENT): the ``REMOVE_ALL``-first reducer path returns
+        # ``right[remove_all_idx + 1:]`` VERBATIM with NO id-merge, so a
+        # rider that is already present in the prefix would land the same
+        # message id in the channel TWICE (B7). Arm (a) folds its riders
+        # into the prefix by id above; this is the invariant that closes
+        # arms (b)/(c) and any residual (e.g. the pre-existing arm-(b)
+        # pairing-stub duplication, council N7).
+        outgoing = _collapse_duplicate_ids_after_sentinel(
+            outgoing, instance_short=instance_short
+        )
         # C2 (Phase 1): fire the message_metadata tap on the
         # NODE-RETURN persisted list (decisions.md D1 + D10 +
         # D17). ``RemoveMessage`` markers are filtered inside the slot

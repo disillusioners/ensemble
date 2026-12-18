@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import logging
 import re
+import hashlib
 from dataclasses import dataclass
 from typing import Any
+from collections.abc import Mapping
 
 import httpx
 import openai
@@ -499,6 +501,195 @@ def _matches_pairing_invalid(msg: str) -> str | None:
         if sig.lower() in lowered:
             return sig
     return None
+
+
+# ---------------------------------------------------------------------------
+# Normalized family matcher (P3) — applied to the *extracted* provider
+# message on the bare-``openai.APIError`` channel only. The four pinned
+# literals above stay byte-identical and are matched FIRST (raw) by
+# ``_matches_pairing_invalid``; this family is the SECOND pass and only
+# runs when SW2 (``ENSEMBLE_TOOL_PAIRING_SIGNATURE_FAMILY``) is ON.
+# ---------------------------------------------------------------------------
+
+#: Family signature labels (one per rule family). Matched on normalized
+#: text: lowercased, ``_`` -> space, whitespace collapsed, and the
+#: apostrophe variants ``’‘´`` -> ``'``.
+_FAMILY_SIGNATURE_LABELS: tuple[tuple[str, str], ...] = (
+    (r"\bduplicate tool call ids?\b", "duplicate tool call id (family)"),
+    (r"\btool results?(?:'s)? tool id\b", "tool result's tool id (family)"),
+    (r"\btool call ids? (?:is |was )?(?:not )?(?:invalid|malformed|empty|missing|not valid)\b", "tool call id is invalid (family)"),
+    (r"\binvalid tool call ids?\b", "invalid tool call id (family)"),
+    (r"\btool calls? (?:must|has to|should) be followed by\b", "tool call must be followed by (family)"),
+    (r"\bunanswered tool call\b", "unanswered tool call (family)"),
+)
+
+
+def _normalize_pairing_text(text: str) -> str:
+    """Normalize provider text for the family matcher (never raises)."""
+    try:
+        out = str(text).lower()
+    except Exception:  # pragma: no cover - defensive
+        out = ""
+    for ch in ("\u2019", "\u2018", "\u00b4"):
+        out = out.replace(ch, "'")
+    out = out.replace("_", " ")
+    out = re.sub(r"\s+", " ", out).strip()
+    return out
+
+
+def _matches_pairing_family(msg: str) -> str | None:
+    """Return the family signature label on a normalized match, else None.
+
+    The four pinned literals are NOT re-checked here — callers run them
+    first on the raw string. R3 deliberately excludes args/schema bodies
+    (``tool call arguments are invalid`` does not match).
+    """
+    try:
+        normalized = _normalize_pairing_text(msg)
+    except Exception:  # pragma: no cover - defensive
+        return None
+    for pattern, label in _FAMILY_SIGNATURE_LABELS:
+        try:
+            if re.search(pattern, normalized):
+                return label
+        except re.error:
+            continue
+    return None
+
+
+def _provider_message_from_body(body: Any) -> str | None:
+    """Rungs (a)/(b) of the extraction ladder — the ``body`` mapping read.
+
+    Rung (a) reads ``body["message"]``; when that yields no usable
+    string, rung (b) reads ``body["error"]["message"]``. Every read is
+    never-raising (a non-``Mapping`` body or a raising ``.get`` yields
+    ``None``). Returns the first usable string, else ``None`` — the
+    caller then falls through to rung (c), ``str(e)``.
+    """
+    if not isinstance(body, Mapping):
+        return None
+    msg = None
+    try:
+        msg = body.get("message", None)
+    except Exception:
+        msg = None
+    if isinstance(msg, str) and msg:
+        return msg
+    try:
+        err = body.get("error", None)
+    except Exception:
+        err = None
+    if isinstance(err, Mapping):
+        try:
+            msg = err.get("message", None)
+        except Exception:
+            msg = None
+    return msg if isinstance(msg, str) and msg else None
+
+
+def _extract_provider_message(e: Any) -> str:
+    """Never-raising ladder: ``Mapping.get("message")`` -> ``body["error"]["message"]`` -> ``str(e)``.
+
+    Rungs (a)/(b) live in :func:`_provider_message_from_body`; rung (c)
+    stringifies the exception itself. The final ``isinstance`` guard is
+    defensive: every path above already yields a ``str``.
+    """
+    try:
+        body = getattr(e, "body", None)
+    except Exception:
+        body = None
+    msg = _provider_message_from_body(body)
+    if not isinstance(msg, str) or not msg:
+        try:
+            msg = str(e)
+        except Exception:
+            msg = ""
+    return msg if isinstance(msg, str) else str(msg)
+
+
+#: Y4 — the keyword alternation is anchored by a NEGATIVE LOOKBEHIND
+#: (not a word boundary): ``\b`` cannot fire right after ``_``
+#: (``_`` is a word character), so a secret shaped
+#: ``api_key_abcdefgh123456`` slipped through unredacted. The
+#: lookbehind only rejects an ALPHANUMERIC predecessor, so the
+#: keyword may be preceded by ``_``/``-`` (the common
+#: ``<prefix>_<secret>`` shapes) while an embedded keyword inside
+#: an innocuous word ("monkeybusiness1234" → "key…") is still NOT
+#: matched. (``(?i)`` is inline — the pattern is case-insensitive
+#: regardless of call-site flags.)
+_SECRET_SHAPED_TOKEN_RE = re.compile(
+    r"(?i)(?<![A-Za-z0-9])(?:sk|pk|api|token|secret|key)"
+    r"(?:[-_][A-Za-z0-9-]{8,}|[A-Za-z0-9]{8,})"
+)
+
+#: JWT-shaped triples (header.payload.signature).
+_JWT_TRIPLE_RE = re.compile(
+    r"[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"
+)
+
+#: F29 — tool-ish provider bodies worth a harvest WARN (ungated).
+_TOOLISH_BODY_RE = re.compile(r"tool[ _-]?call|tool[ _-]?result", re.IGNORECASE)
+
+
+def _redact_secret_shaped_tokens(text: str) -> str:
+    """Redact secret-shaped tokens from a harvest message (best-effort).
+
+    Two redaction rungs: the secret-shaped keyword tokens
+    (:data:`_SECRET_SHAPED_TOKEN_RE`) then the JWT-shaped triples
+    (:data:`_JWT_TRIPLE_RE`). Never raises — a failure returns the
+    input unchanged.
+    """
+    try:
+        out = _SECRET_SHAPED_TOKEN_RE.sub("[REDACTED]", text)
+        out = _JWT_TRIPLE_RE.sub("[REDACTED]", out)
+        return out
+    except Exception:
+        return text
+
+
+def _pairing_signature_for_provider_message(provider_msg: str) -> str | None:
+    """F28 — the pairing signature for an extracted provider message.
+
+    The four pinned literals are matched FIRST on the RAW text
+    (:func:`_matches_pairing_invalid`), then the normalized family
+    (:func:`_matches_pairing_family`). SW2 gates the CHECK: with the
+    switch OFF no signature is derived (the extraction ladder and the
+    F29 harvest WARN stay UNCONDITIONAL). N4 — the SW2 getter is called
+    even when the switch is off and raises on an unrecognized/malformed
+    switch value (fail-loud alignment with SW1's resolver; a malformed
+    switch must be VISIBLE, not fail-open).
+    """
+    from .config import get_tool_pairing_signature_family_enabled
+
+    if not get_tool_pairing_signature_family_enabled():
+        return None
+    sig = _matches_pairing_invalid(provider_msg)
+    if sig is None:
+        sig = _matches_pairing_family(provider_msg)
+    return sig
+
+
+def _warn_unmatched_toolish_body(e: BaseException, provider_msg: str) -> None:
+    """F29 — harvest WARN (ungated) for unmatched tool-ish bodies.
+
+    A body whose message carries a tool-call/tool-result phrase but
+    matched NO pairing signature is logged (redacted + truncated) with a
+    sha256 prefix of the full message so recurring shapes can be
+    correlated across harvests without shipping the raw body.
+    """
+    if not _TOOLISH_BODY_RE.search(provider_msg):
+        return
+    _trunc = _redact_secret_shaped_tokens(provider_msg)[:300]
+    _code = getattr(e, "code", None)
+    _prefix = hashlib.sha256(provider_msg.encode("utf-8", "replace")).hexdigest()[:12]
+    logger.warning(
+        "[LLM] Tool-pairing harvest (unmatched tool-ish body): "
+        "msg=%r type=%s code=%r sha256=%s",
+        _trunc,
+        type(e).__name__,
+        _code,
+        _prefix,
+    )
 
 
 # Exceptions that with_retry should catch and retry — server/connection errors
@@ -1073,6 +1264,25 @@ def classify_llm_errors(
             if wrapper is not None:
                 logger.warning(f"[LLM] Transient API error (bare, pattern-matched), will retry: {_truncate_error(e)}")
                 raise wrapper from e
+
+            # F28 (P3): pairing check on the bare-`openai.APIError` channel.
+            # SW2 gates the family/pairing CHECK only; the extraction ladder
+            # and the F29 harvest WARN stay UNCONDITIONAL.
+            _provider_msg = _extract_provider_message(e)
+            _pairing_sig = _pairing_signature_for_provider_message(
+                _provider_msg
+            )
+            if _pairing_sig is not None:
+                logger.warning(
+                    f"[LLM] Tool-pairing-invalid (signature={_pairing_sig!r}); "
+                    f"reactive W2 heal-once retry will fire at agent_node: "
+                    f"{_truncate_error(e)}"
+                )
+                raise ToolPairingInvalidError(e, _pairing_sig) from e
+
+            # F29 (P3): harvest WARN (ungated) for unmatched tool-ish bodies.
+            _warn_unmatched_toolish_body(e, _provider_msg)
+
             logger.error(f"[LLM] Non-retryable API error: {_truncate_error(e)}")
             raise
         except MalformedLLMResponseError as e:
