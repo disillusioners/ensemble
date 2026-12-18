@@ -6149,6 +6149,7 @@ EXECUTOR_FAMILY_PATHS: tuple[str, ...] = (
     "scripts/maintenance/run_disk_inflight_detector.sh",
     "scripts/maintenance/retire_stage_trees.sh",
     "scripts/maintenance/worktree_retire.py",
+    "scripts/pytest_scratch.py",
     "daemon/plugin_subsystem/promote_staleness.py",
     "daemon/plugin_subsystem/config_compat_check.py",
     "daemon/plugin_subsystem/config_compat_contract.py",

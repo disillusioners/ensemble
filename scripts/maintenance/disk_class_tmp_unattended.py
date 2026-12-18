@@ -28,7 +28,10 @@ than the literal ruling (commission HANDOFF, Known risks #4): it makes the
 day-one count smaller, never larger.
 
 CONSUME, DO NOT RE-IMPLEMENT: ``_load_sibling`` searches HERE then the
-installed maintenance dir; a sibling that will not load is a HARD refusal.
+installed maintenance dir; a sibling that will not load is a HARD refusal —
+the ONE exception is the OPTIONAL ``disk_class_ephemeral`` load below, whose
+guard catches the family's typed refusal (even one raised INSIDE the
+ephemeral import) and records the degrade.
 Loaded siblings — WHAT IS ACTUALLY USED (and what is NOT):
 
   * ``disk_class_budget``     -> ``entry_for(CLASS_KEY)`` ONLY (defensive: may
@@ -215,8 +218,30 @@ NESTED_DEPTH_CAP = 6
 NESTED_ENTRY_CAP = 10000
 
 
-class SiblingUnavailable(RuntimeError):
-    pass
+# The family's ONE typed refusal is DECLARED by the root sibling
+# (``disk_class_budget.SiblingUnavailable``) and re-exported here.  Until the
+# root has loaded there is no typed refusal to raise, so a MISSING ROOT is the
+# plain ``RuntimeError``; the name is rebound to the ONE class object right
+# after the root loads and every later raise shares that identity — so the
+# optional-sibling guard below catches a refusal raised INSIDE the ephemeral
+# janitor's own import (two unrelated classes of the same name made that guard
+# dead code: the staged payload of 2026-12-17 crashed this module at import).
+SiblingUnavailable = RuntimeError
+
+
+def _loaded_sibling(path: str) -> Any:
+    """The family module ALREADY loaded from ``path`` (resolved), or ``None``.
+
+    ONE module object PER FILE: a sibling that this janitor — or another
+    janitor's own import — has already executed is REUSED, never re-executed.
+    That is what makes class IDENTITY survive across the family (the root
+    sibling's ``SiblingUnavailable`` is the same object everywhere).
+    """
+    target = os.path.realpath(path)
+    for module in list(sys.modules.values()):
+        if getattr(module, "__disk_sibling_file__", None) == target:
+            return module
+    return None
 
 
 def _load_sibling(name: str, search_dirs: Sequence[str]) -> Any:
@@ -225,12 +250,20 @@ def _load_sibling(name: str, search_dirs: Sequence[str]) -> Any:
         path = os.path.join(base, name + ".py")
         if not os.path.isfile(path):
             continue
+        cached = _loaded_sibling(path)
+        if cached is not None:
+            return cached
         spec = importlib.util.spec_from_file_location(f"tmp_unattended_janitor.{name}", path)
         if spec is None or spec.loader is None:
             continue
         module = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = module
-        spec.loader.exec_module(module)
+        try:
+            spec.loader.exec_module(module)
+        except BaseException:
+            sys.modules.pop(spec.name, None)  # a half-executed sibling is never reused
+            raise
+        module.__disk_sibling_file__ = os.path.realpath(path)
         return module
     raise SiblingUnavailable(
         f"sibling {name}.py not found in {list(search_dirs)} — the janitor "
@@ -239,12 +272,27 @@ def _load_sibling(name: str, search_dirs: Sequence[str]) -> Any:
 
 
 _budget = _load_sibling("disk_class_budget", (HERE, INSTALLED_MAINTENANCE_DIR))
+SiblingUnavailable = _budget.SiblingUnavailable  # the family's ONE class object
 _elig = _load_sibling("disk_reclaim_eligibility", (HERE, INSTALLED_MAINTENANCE_DIR))
 _wt = _load_sibling("worktree_retire", (HERE, INSTALLED_MAINTENANCE_DIR))
+# OPTIONAL sibling: the registered-worktree census falls back to the SAME
+# ``git worktree list --porcelain`` probe (``registered_worktree_set`` below).
+# The guard catches the family's ONE typed refusal wherever it originates —
+# including INSIDE the ephemeral import — and the degrade is RECORDED
+# (``_ephemeral_unavailable_reason`` + stderr), never silent.  Any OTHER
+# exception is a defect and still propagates.
+_ephemeral_unavailable_reason: Optional[str] = None
 try:
     _ephemeral = _load_sibling("disk_class_ephemeral", (HERE, INSTALLED_MAINTENANCE_DIR))
-except SiblingUnavailable:
+except SiblingUnavailable as _eph_exc:
     _ephemeral = None
+    _ephemeral_unavailable_reason = str(_eph_exc)
+    sys.stderr.write(
+        "[disk_class_tmp_unattended] DEGRADED: optional sibling "
+        f"disk_class_ephemeral unavailable — {_ephemeral_unavailable_reason}; "
+        "the registered-worktree census falls back to 'git worktree list "
+        "--porcelain'\n"
+    )
 
 _budget_entry = None
 _budget_note = None
@@ -896,6 +944,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             "git_repos": {"count": git_count, "bytes": git_bytes},
             "holds": holds_count,
             "registered_worktrees_under_tmp": reg_under_tmp,
+            # None when the optional disk_class_ephemeral sibling loaded; the
+            # RECORDED reason when it did not (a degraded pass must say so in
+            # its RESULT, not only on stderr).
+            "ephemeral_unavailable_reason": _ephemeral_unavailable_reason,
             "df_before": df_before,
             "df_after": df_after,
             "rc": rc,

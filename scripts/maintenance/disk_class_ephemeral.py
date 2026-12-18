@@ -105,16 +105,37 @@ from typing import Any, Callable, Mapping, Optional, Sequence
 # Sibling loading — the family is flat files, not a package.  Same convention
 # as the detector's velocity loader: search the tree this file lives in
 # first, then the installed tree.  A sibling that will not load is a HARD
-# refusal (the janitor must never guess a budget or re-declare a verdict).
+# refusal (the janitor must never guess a budget or re-declare a verdict) —
+# the ONE recorded exception is the outside-the-family pytest_scratch
+# precedent (see ``SCRATCH_PRECEDENT_UNAVAILABLE`` below).
 # ---------------------------------------------------------------------------
 HERE = os.path.dirname(os.path.abspath(__file__))
 _PARENT = os.path.dirname(HERE)
 INSTALLED_MAINTENANCE_DIR = "/home/nea/agents-ensemble/current/scripts/maintenance"
 INSTALLED_SCRIPTS_DIR = "/home/nea/agents-ensemble/current/scripts"
 
+# The family's ONE typed refusal is DECLARED by the root sibling
+# (``disk_class_budget.SiblingUnavailable``) and re-exported here.  Until the
+# root has loaded there is no typed refusal to raise, so a MISSING ROOT is the
+# plain ``RuntimeError``; the name is rebound to the ONE class object right
+# after the root loads and every later raise shares that identity — a
+# cross-module ``except SiblingUnavailable`` in a sibling janitor catches it.
+SiblingUnavailable = RuntimeError
 
-class SiblingUnavailable(RuntimeError):
-    """A sibling maintenance module could not be located or loaded."""
+
+def _loaded_sibling(path: str) -> Any:
+    """The family module ALREADY loaded from ``path`` (resolved), or ``None``.
+
+    ONE module object PER FILE: a sibling that this janitor — or another
+    janitor's own import — has already executed is REUSED, never re-executed.
+    That is what makes class IDENTITY survive across the family (the root
+    sibling's ``SiblingUnavailable`` is the same object everywhere).
+    """
+    target = os.path.realpath(path)
+    for module in list(sys.modules.values()):
+        if getattr(module, "__disk_sibling_file__", None) == target:
+            return module
+    return None
 
 
 def _load_sibling(name: str, search_dirs: Sequence[str]) -> Any:
@@ -122,12 +143,20 @@ def _load_sibling(name: str, search_dirs: Sequence[str]) -> Any:
         path = os.path.join(base, name + ".py")
         if not os.path.isfile(path):
             continue
+        cached = _loaded_sibling(path)
+        if cached is not None:
+            return cached
         spec = importlib.util.spec_from_file_location(f"ephemeral_janitor.{name}", path)
         if spec is None or spec.loader is None:
             continue
         module = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = module
-        spec.loader.exec_module(module)
+        try:
+            spec.loader.exec_module(module)
+        except BaseException:
+            sys.modules.pop(spec.name, None)  # a half-executed sibling is never reused
+            raise
+        module.__disk_sibling_file__ = os.path.realpath(path)
         return module
     raise SiblingUnavailable(
         f"sibling {name}.py not found in {list(search_dirs)} — the janitor "
@@ -136,28 +165,49 @@ def _load_sibling(name: str, search_dirs: Sequence[str]) -> Any:
 
 
 _budget = _load_sibling("disk_class_budget", (HERE, INSTALLED_MAINTENANCE_DIR))
+SiblingUnavailable = _budget.SiblingUnavailable  # the family's ONE class object
 _elig = _load_sibling("disk_reclaim_eligibility", (HERE, INSTALLED_MAINTENANCE_DIR))
 _velocity = _load_sibling("disk_velocity", (HERE, INSTALLED_MAINTENANCE_DIR))
 _detector = _load_sibling("disk_inflight_detector", (HERE, INSTALLED_MAINTENANCE_DIR))
 # The scratch keep-3 + creator-PID-marker precedent lives OUTSIDE the
 # maintenance family (scripts/pytest_scratch.py) — same search convention.
-_scratch = _load_sibling("pytest_scratch", (_PARENT, INSTALLED_SCRIPTS_DIR))
+# It is NOT a declared member of the shipped set (executor_family_paths), so
+# a staged payload does not carry it.  The janitor then DEGRADES — fail-closed
+# and RECORDED (``SCRATCH_PRECEDENT_UNAVAILABLE`` → report key + stderr),
+# never silent and never a re-declared constant: without the precedent's
+# marker vocabulary NO unit can be recognised as marked, so every unit reads
+# as UNMARKED ("an unmarked dir is NEVER deleted" — liveness UNKNOWN ⇒ never
+# reclaimable) and ``--apply`` refuses rc=2.  The four maintenance-family
+# siblings above stay HARD refusals.
+SCRATCH_PRECEDENT_UNAVAILABLE: Optional[str] = None
+try:
+    _scratch = _load_sibling("pytest_scratch", (_PARENT, INSTALLED_SCRIPTS_DIR))
+except SiblingUnavailable as _scratch_exc:
+    _scratch = None
+    SCRATCH_PRECEDENT_UNAVAILABLE = str(_scratch_exc)
+    sys.stderr.write(
+        "[disk_class_ephemeral] DEGRADED: the pytest_scratch precedent is "
+        f"unavailable — {SCRATCH_PRECEDENT_UNAVAILABLE}; the creator-PID "
+        "vocabulary is unknown, so every unit reads as UNMARKED (never "
+        "reclaimable) and --apply refuses\n"
+    )
 
 # ---------------------------------------------------------------------------
 # The class — the sibling's ONE spec, consumed (never re-authored)
 # ---------------------------------------------------------------------------
 CLASS_KEY = "ephemeral-dir"
 EPHEMERAL_SEGMENT = ".ephemeral"
-#: The creator-PID marker name — the ``pytest_scratch`` precedent's own name.
-CREATOR_PID_MARKER = _scratch.SESSION_PID_FILENAME
+#: The creator-PID marker name — the ``pytest_scratch`` precedent's own name
+#: (``None`` when the precedent is unavailable: every unit is unmarked).
+CREATOR_PID_MARKER = _scratch.SESSION_PID_FILENAME if _scratch is not None else None
 #: Strict-PID shape — the precedent's own regex (never a hand-rolled one).
-CREATOR_PID_RE = _scratch.PID_RE
+CREATOR_PID_RE = _scratch.PID_RE if _scratch is not None else None
 DEFAULT_UPSTREAM_REF = "origin/latest"
 
 # Floor aliases — house constants, named not line-pinned.
 UNIVERSAL_FLOOR_S = float(_elig.DEFAULT_STALE_AFTER_S)  # 6 h
 CLASS_AGE_THRESHOLD_S = int(_detector.RECENT_LANE_WINDOW_HOURS) * 3600  # 24 h
-SCRATCH_KEEP = int(_scratch.DEFAULT_KEEP)  # keep-3 scratch count
+SCRATCH_KEEP = int(_scratch.DEFAULT_KEEP) if _scratch is not None else None  # keep-3 scratch count (None = degraded)
 EXPECTED_POLICY_VERSION = _budget.EXPECTED_POLICY_VERSION
 OWNER_ENGAGED_STATES = frozenset(_detector.ENGAGED_INSTANCE_STATES)
 OWNER_IDLE_GRACE_S = int(_detector.DEFAULT_IDLE_GRACE_S)
@@ -445,8 +495,12 @@ def read_creator_pid_marker(unit: str, subtree: Optional[str] = None) -> Optiona
     The marker may sit ON the unit (a directory) or on any container within
     the unit's agent subtree.  ``None`` unless the WHOLE marker content is a
     strict PID — and ``None`` means foreign/corrupt/MISSING: an unmarked
-    unit is never deleted.
+    unit is never deleted.  DEGRADED (precedent unavailable): the marker
+    vocabulary is unknown, so NO unit can be recognised as marked — every
+    unit is unmarked.
     """
+    if CREATOR_PID_MARKER is None or CREATOR_PID_RE is None:
+        return None
     for base in _marker_chain(unit, subtree):
         marker = os.path.join(base, CREATOR_PID_MARKER)
         try:
@@ -909,6 +963,9 @@ def run_pass(
         "mode": "apply" if apply else "measure",
         "census_complete": gate.complete,
         "census_reason": gate.reason,
+        # None unless the pytest_scratch precedent is absent (a staged payload):
+        # then the RECORDED degrade reason — never a silent swallow.
+        "scratch_precedent_unavailable": SCRATCH_PRECEDENT_UNAVAILABLE,
         "allocation": {},
         "candidates": [],
         "selected": [],
@@ -983,6 +1040,11 @@ def run_pass(
         return (EXIT_OK, report)
 
     # ── APPLY gates, in order ───────────────────────────────────────────────
+    if SCRATCH_PRECEDENT_UNAVAILABLE is not None:
+        # DEGRADED pass — the creator-PID vocabulary is unknown, so every unit
+        # is unmarked and nothing is reclaimable; refuse, never pretend.
+        report["refusal"] = "scratch-precedent-unavailable:apply-refused-nothing-removed"
+        return (EXIT_USAGE_REFUSED, report)
     if byte_budget == 0:
         # v1 MEASURE-ONLY interlock — the ruling authority owns the number.
         report["refusal"] = "byte-budget-zero:measure-only-until-the-class-ruling"

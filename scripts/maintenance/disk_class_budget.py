@@ -116,6 +116,7 @@ __all__ = [
     "parse_budget_table_from_policy",
     "policy_budget_class_keys",
     "extract_policy_class_keys",
+    "SiblingUnavailable",
 ]
 
 GIB = 1024 ** 3
@@ -128,6 +129,25 @@ EXPECTED_POLICY_VERSION = "1.3.3"
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_POLICY_PATH = _REPO_ROOT / "agents" / "ari" / "skills-template" / "resource-threshold-response.md"
+
+
+# ---------------------------------------------------------------------------
+# The family's ONE typed refusal.
+#
+# This module is the ROOT sibling: every ``disk_class_*`` janitor loads it
+# first, unconditionally, so it is the one place a class declared here is
+# reachable by all of them.  Each janitor RE-EXPORTS this class object
+# (``SiblingUnavailable = _budget.SiblingUnavailable``) and its loader raises
+# it — so an optional-sibling guard in one janitor
+# (``except SiblingUnavailable: ...``) catches the raise that originates
+# INSIDE another janitor's import.  Two unrelated classes of the same name
+# (one per janitor file) made that guard dead code: the staged payload of
+# 2026-12-17 crashed ``disk_class_tmp_unattended`` at import with the
+# ephemeral janitor's own ``SiblingUnavailable`` flying past the guard.
+# The identity is pinned by tests/unit/scripts/maintenance.
+# ---------------------------------------------------------------------------
+class SiblingUnavailable(RuntimeError):
+    """A sibling maintenance module could not be located or loaded."""
 
 
 # ---------------------------------------------------------------------------
