@@ -75,6 +75,7 @@ def client_with_manager():
     ``tests/unit/routers/test_message_status_endpoint.py``).
     """
     from daemon.routers.instances import router
+    from daemon.services import db_offload
 
     app = FastAPI()
     app.include_router(router, prefix="/api")
@@ -88,7 +89,9 @@ def client_with_manager():
         # so a missing attribute is a no-op.
         return await call_next(request)
 
-    return TestClient(app), state
+    with TestClient(app) as client:
+        db_offload.configure(loop=None)
+        yield client, state
 
 
 @pytest.fixture
@@ -99,6 +102,7 @@ def client_with_live_hub():
     The hub is a MagicMock with an async ``stream_todo_update`` method.
     """
     from daemon.routers.instances import router
+    from daemon.services import db_offload
 
     app = FastAPI()
     app.include_router(router, prefix="/api")
@@ -113,7 +117,9 @@ def client_with_live_hub():
         request.app.state.live_hub = hub
         return await call_next(request)
 
-    return TestClient(app), state, hub
+    with TestClient(app) as client:
+        db_offload.configure(loop=None)
+        yield client, state, hub
 
 
 # =============================================================================
@@ -1574,3 +1580,180 @@ class TestRemoveTodoSubtask:
         # The deleted sub-task is gone; only the kept one remains.
         remaining_ids = [s["id"] for s in parent["subtasks"]]
         assert remaining_ids == [keep_id]
+
+
+# =============================================================================
+# Durable store integration (todo-http-surface module)
+# =============================================================================
+
+
+class TestTodoHttpDurableStore:
+    """New tests pinning the durable-store wiring of the todo HTTP surface."""
+
+    def _engine(self):
+        from sqlalchemy.pool import StaticPool
+        from sqlmodel import SQLModel, create_engine
+
+        eng = create_engine(
+            "sqlite://",
+            poolclass=StaticPool,
+            connect_args={"check_same_thread": False},
+        )
+        SQLModel.metadata.create_all(eng)
+        return eng
+
+    def test_503_on_store_unavailable(self, client_with_manager):
+        from sqlalchemy.exc import OperationalError
+
+        from daemon.repositories.todo_graph.repository import TodoGraphRepository
+        from daemon.services.todo_manager import TodoManager
+        from daemon.services.todo_store import PersistentTodoManager
+
+        client, state = client_with_manager
+
+        class _BoomRepo:
+            def load(self, instance_id):
+                raise OperationalError("SELECT 1", {}, Exception("db down"))
+
+            def save(self, *a, **k):
+                raise OperationalError("INSERT", {}, Exception("db down"))
+
+            def delete(self, *a, **k):
+                raise OperationalError("DELETE", {}, Exception("db down"))
+
+        mgr = _make_manager()
+        mgr._todo_manager = PersistentTodoManager(TodoManager(), _BoomRepo())
+        state["manager"] = mgr
+
+        resp = client.post(
+            "/api/instances/inst-1/todos/edges",
+            json={"from_id": "n-a", "to_id": "n-b"},
+        )
+        assert resp.status_code == 503, resp.text
+        detail = resp.json()["detail"]
+        assert detail["code"] == "SERVICE_UNAVAILABLE"
+
+    def test_409_on_store_conflict(self, client_with_manager):
+        from daemon.repositories.todo_graph.repository import (
+            TodoGraphConflictError,
+            TodoGraphRepository,
+        )
+        from daemon.services.todo_manager import TodoManager
+        from daemon.services.todo_store import PersistentTodoManager
+
+        client, state = client_with_manager
+        engine = self._engine()
+        real = TodoGraphRepository(engine)
+
+        # Seed a graph via a working manager so node ids exist.
+        seeder = PersistentTodoManager(TodoManager(), real)
+        seeder.create("inst-1", ["A", "B", "C"])
+        nodes = seeder.get_all("inst-1")
+        from_id = nodes[0]["id"]
+        to_id = nodes[2]["id"]
+
+        class _ConflictRepo:
+            def load(self, instance_id):
+                return real.load(instance_id)
+
+            def save(self, *a, **k):
+                raise TodoGraphConflictError("simulated")
+
+            def delete(self, *a, **k):
+                return real.delete(*a, **k)
+
+        mgr = _make_manager()
+        mgr._todo_manager = PersistentTodoManager(TodoManager(), _ConflictRepo())
+        state["manager"] = mgr
+
+        resp = client.post(
+            "/api/instances/inst-1/todos/edges",
+            json={"from_id": from_id, "to_id": to_id},
+        )
+        assert resp.status_code == 409, resp.text
+        detail = resp.json()["detail"]
+        assert detail["code"] == "TODO_STORE_CONFLICT"
+
+    def test_durable_round_trip_through_route(self, client_with_manager):
+        from daemon.repositories.todo_graph.repository import TodoGraphRepository
+        from daemon.services.todo_manager import TodoManager
+        from daemon.services.todo_store import PersistentTodoManager
+
+        client, state = client_with_manager
+        engine = self._engine()
+
+        mgr = _make_manager()
+        mgr._todo_manager = PersistentTodoManager(TodoManager(), TodoGraphRepository(engine))
+        mgr._todo_manager.create("inst-1", ["A", "B", "C"])
+        nodes = mgr._todo_manager.get_all("inst-1")
+        from_id = nodes[0]["id"]
+        to_id = nodes[2]["id"]
+        state["manager"] = mgr
+
+        resp = client.post(
+            "/api/instances/inst-1/todos/edges",
+            json={"from_id": from_id, "to_id": to_id},
+        )
+        assert resp.status_code == 200, resp.text
+
+        # Fresh manager over the same engine must see the edge.
+        fresh = PersistentTodoManager(TodoManager(), TodoGraphRepository(engine))
+        graph = fresh.get_graph("inst-1")
+        assert any(e["from"] == from_id and e["to"] == to_id for e in graph["edges"])
+
+    def test_frozen_shape_pin(self, client_with_manager):
+        client, state = client_with_manager
+        mgr = _make_manager()
+        mgr._todo_manager.create("inst-1", ["A", "B", "C"])
+        state["manager"] = mgr
+
+        resp = client.get("/api/instances/inst-1/todos")
+        assert resp.status_code == 200
+        body = resp.json()
+        expected_keys = {"id", "index", "text", "status", "comment", "next_ids", "subtasks"}
+        for item in body:
+            assert set(item.keys()) == expected_keys
+
+    def test_reads_are_offloaded(self, client_with_manager):
+        import threading
+
+        from daemon.repositories.todo_graph.repository import TodoGraphRepository
+        from daemon.services.todo_manager import TodoManager
+        from daemon.services.todo_store import PersistentTodoManager
+
+        client, state = client_with_manager
+        engine = self._engine()
+        real = TodoGraphRepository(engine)
+
+        class _ProbeRepo:
+            def __init__(self, real_repo):
+                self._real = real_repo
+                self.load_threads = []
+
+            def load(self, instance_id):
+                self.load_threads.append(threading.current_thread().name)
+                return self._real.load(instance_id)
+
+            def save(self, *a, **k):
+                return self._real.save(*a, **k)
+
+            def delete(self, *a, **k):
+                return self._real.delete(*a, **k)
+
+        probe = _ProbeRepo(real)
+        mgr = _make_manager()
+        mgr._todo_manager = PersistentTodoManager(TodoManager(), probe)
+        state["manager"] = mgr
+
+        # Cache miss read -> load runs off-loop.
+        resp = client.get("/api/instances/inst-never/todos")
+        assert resp.status_code == 200
+        assert probe.load_threads, "load was not called"
+        assert any(t.startswith("db-offload") for t in probe.load_threads), probe.load_threads
+
+        # Teeth: a direct (non-offloaded) call records the caller thread,
+        # which is NOT a db-offload worker.
+        before = len(probe.load_threads)
+        probe.load("inst-direct")
+        assert len(probe.load_threads) == before + 1
+        assert not probe.load_threads[-1].startswith("db-offload"), probe.load_threads[-1]

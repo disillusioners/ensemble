@@ -2948,7 +2948,7 @@ class InstanceLifecycleService:
             # Pause intentionally retains todos for resume; terminate discards them.
             if hasattr(self._manager, '_todo_manager') and self._manager._todo_manager:
                 try:
-                    self._manager._todo_manager.clear(instance_id)
+                    await asyncio.to_thread(self._manager._todo_manager.clear, instance_id)
                 except Exception as e:
                     logger.warning(f"Failed to clear todo state for {instance_id[:8]}...: {e}")
 
