@@ -2789,6 +2789,34 @@ def _assert_site_fired(
         )
 
 
+def test_notify_stamp_mismatch_answers_503_signal_state_unknown(service, job_service):
+    """MA-1: a NO-OP / MISMATCHING ``mark_notified`` (stamp never
+    persisted) ⇒ the honest 503 ``signal_state_unknown``.
+
+    Even though ``mark_notified`` does NOT raise, the persisted hash
+    never equals the committed hash, so the router must answer 503 with
+    ``error == "signal_state_unknown"``, NO ``notified`` key and NO hash
+    echo (``last_notified_hash``), while the job is still enqueued exactly
+    once.
+    """
+    service.mark_notified = lambda view_id, last_notified_hash=None: None
+    client = _exploding_client(service, jobs=job_service)
+    client.post(
+        f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/answer",
+        headers=_auth(),
+        json={"question_id": "q1", "value": "A"},
+    )
+    resp = client.post(
+        f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/notify", headers=_auth()
+    )
+    assert resp.status_code == 503
+    body = resp.json()
+    assert body.get("reason") == "signal_state_unknown", body
+    assert "notified" not in body, body
+    assert "last_notified_hash" not in body, body
+    assert len(job_service.calls) == 1, job_service.calls
+
+
 def test_the_notify_path_never_logs_the_full_view_id(caplog, job_service):
     """``/notify``'s ``mark_notified`` failure — the PREFIX only.
 
@@ -2805,6 +2833,10 @@ def test_the_notify_path_never_logs_the_full_view_id(caplog, job_service):
     # answers an honest 503 (the signal is in the lane, but a repeat
     # could duplicate it) instead of a 200 claiming it was recorded.
     assert resp.status_code == 503
+    _body = resp.json()
+    assert _body.get("reason") == "signal_state_unknown", _body
+    assert "notified" not in _body, _body
+    assert "last_notified_hash" not in _body, _body
     _assert_logs_are_prefix_only(caplog, [view_id])
     # the ``/notify`` site FIRED (non-vacuous) and carries the PREFIX —
     # the diagnostic stays correlatable
@@ -2986,6 +3018,10 @@ def test_all_four_type_only_sites_fire_and_stay_prefix_only(caplog, job_service)
         # MAJOR-1: an unpersisted dedup stamp is answered honestly (503);
         # the log-hygiene site still fires.
         assert resp.status_code == 503
+        _body = resp.json()
+        assert _body.get("reason") == "signal_state_unknown", _body
+        assert "notified" not in _body, _body
+        assert "last_notified_hash" not in _body, _body
 
     # every site FIRED (the leg is not vacuous) …
     _assert_site_fired(

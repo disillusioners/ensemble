@@ -407,6 +407,14 @@ def started_run(scratch_root):
     monkeypatch = pytest.MonkeyPatch()
     monkeypatch.setenv("SYSTEM_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
     monkeypatch.setattr(lifespan_module, "_resolve_install_dir", lambda: None)
+    # MA-9 fence + boot-sweep pin.
+    monkeypatch.setenv("ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES", "0")
+    monkeypatch.setenv("ENSEMBLE_RAM_GUARD", "0")
+    for _pg in ("POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_DB",
+                "POSTGRES_USER", "POSTGRES_PASSWORD"):
+        monkeypatch.delenv(_pg, raising=False)
+    monkeypatch.delenv("ENSEMBLE_DATA_DIR", raising=False)
+    monkeypatch.delenv("DATA_DIR", raising=False)
 
     records: list[logging.LogRecord] = []
 
@@ -427,6 +435,9 @@ def started_run(scratch_root):
         )
         with TestClient(app):
             pass  # entering the client runs the role-scoped lifespan
+        assert app.state.engine.url.get_backend_name() == "sqlite", (
+            app.state.engine.url
+        )
     finally:
         root_logger.removeHandler(collector)
         root_logger.setLevel(previous_level)
@@ -496,6 +507,12 @@ def lifespan_sweep_probe(scratch_root):
     # strips the ambient guard and the sweep would kill LIVE processes).
     monkeypatch.setenv("ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES", "0")
     monkeypatch.setenv("ENSEMBLE_RAM_GUARD", "0")
+    # MA-9: off-Postgres fence.
+    for _pg in ("POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_DB",
+                "POSTGRES_USER", "POSTGRES_PASSWORD"):
+        monkeypatch.delenv(_pg, raising=False)
+    monkeypatch.delenv("ENSEMBLE_DATA_DIR", raising=False)
+    monkeypatch.delenv("DATA_DIR", raising=False)
 
     calls: list[str] = []
 
@@ -514,6 +531,9 @@ def lifespan_sweep_probe(scratch_root):
         app = create_public_surface_app(cfg, data_dir=scratch_root / "sweep")
         with TestClient(app):
             pass  # entering the client runs the role-scoped lifespan
+        assert app.state.engine.url.get_backend_name() == "sqlite", (
+            app.state.engine.url
+        )
     finally:
         monkeypatch.undo()
 
@@ -2762,7 +2782,7 @@ class TestQaAppRegistrationIsSidecarOnly:
 #
 # These tests boot via ``create_public_surface_app`` + the REAL
 # role-scoped lifespan — NEVER through the fixture — and pin the
-# round-5 interim contract: the honest 503 refusal with ZERO job rows
+# honest 503 refusal with ZERO job rows
 # and ZERO queue slots (the B1 regression guard).
 # ─────────────────────────────────────────────────────────────────────
 
@@ -2800,6 +2820,9 @@ def _boot_real_public_surface(scratch_root, tag: str):
         _provision_scratch_schema(root / "instances.db")
         app = create_public_surface_app(cfg, data_dir=root)
         with TestClient(app) as client:
+            assert app.state.engine.url.get_backend_name() == "sqlite", (
+                app.state.engine.url
+            )
             yield client, app
     finally:
         monkeypatch.undo()
@@ -3182,7 +3205,7 @@ class TestBoardServiceShimMessageLane:
 
     Fast and deterministic; the real boot above is the heavyweight leg.
     Three behaviors: the TYPED refusal on the PRODUCTION wiring (no queue
-    service — round-5 interim A), the KEPT delegation path when a queue
+    service), the delegation path when a queue
     service IS injected (the future delivery path: a wiring change, not a
     rewrite), and the public-attribute contract.
     """
@@ -3266,7 +3289,7 @@ class TestBoardServiceShimMessageLane:
         assert recorded["idempotency_key"] == "qa-notify:v:h"
 
     def test_unwired_shim_raises_the_typed_delivery_refusal(self):
-        """ROUND-5 INTERIM (A) — the PRODUCTION wiring.
+        """PRODUCTION wiring.
 
         ``job_queue_service=None`` (the lifespan's interim wiring) ⇒ the
         TYPED ``PublicSurfaceDeliveryUnavailable``, raised BEFORE any

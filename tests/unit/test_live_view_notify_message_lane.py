@@ -191,6 +191,15 @@ async def _boot_public_surface(scratch_root, *, max_per_hour: int):
     monkeypatch.setattr(lifespan_module, "_resolve_install_dir", lambda: None)
     monkeypatch.setenv("ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES", "0")
     monkeypatch.setenv("ENSEMBLE_RAM_GUARD", "0")
+    # MA-9: off-Postgres fence — scrub ambient POSTGRES_* one variable at
+    # a time (``env -u POSTGRES_*`` is a SILENT NO-OP) so the sidecar
+    # never silently flips to Postgres.
+    for _pg in ("POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_DB",
+                "POSTGRES_USER", "POSTGRES_PASSWORD"):
+        monkeypatch.delenv(_pg, raising=False)
+    # ambient data-dir scrub (mirrors the role suite).
+    monkeypatch.delenv("ENSEMBLE_DATA_DIR", raising=False)
+    monkeypatch.delenv("DATA_DIR", raising=False)
     try:
         # A FRESH scratch DB per test — the counts are the measuring
         # stick, so they must never inherit another test's rows.
@@ -203,8 +212,17 @@ async def _boot_public_surface(scratch_root, *, max_per_hour: int):
         _provision_scratch_schema(root / "instances.db")
         app = create_public_surface_app(cfg, data_dir=root)
         async with app.router.lifespan_context(app):
+            assert app.state.engine.url.get_backend_name() == "sqlite", (
+                app.state.engine.url
+            )
             yield app
     finally:
+        try:
+            from daemon.registry import get_registry
+
+            get_registry().clear_custom_agents()
+        except Exception:  # noqa: BLE001
+            pass
         monkeypatch.undo()
 
 
@@ -1140,13 +1158,6 @@ class TestTheCreatorSignalVocabulary:
             assert notify.status_code == 200, notify.text
             body = notify.json()
             assert body.get("creator_signal") == "queued", body
-            assert body.get("creator_signal") != "consumed_mid_turn", body
-            # the ONLY other vocabulary members are the prefixed refusal
-            # and the cap — never the mid-turn value.
-            signal = body.get("creator_signal")
-            assert signal in ("queued", "capped") or str(signal).startswith(
-                "refused:"
-            ), signal
 
 
 
@@ -1201,6 +1212,12 @@ async def custom_agent_surface(scratch_root):
     monkeypatch.setattr(lifespan_module, "_resolve_install_dir", lambda: None)
     monkeypatch.setenv("ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES", "0")
     monkeypatch.setenv("ENSEMBLE_RAM_GUARD", "0")
+    # MA-9: off-Postgres fence.
+    for _pg in ("POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_DB",
+                "POSTGRES_USER", "POSTGRES_PASSWORD"):
+        monkeypatch.delenv(_pg, raising=False)
+    monkeypatch.delenv("ENSEMBLE_DATA_DIR", raising=False)
+    monkeypatch.delenv("DATA_DIR", raising=False)
     try:
         cfg = _stub_config(
             db_path=str(db_path),
@@ -1208,8 +1225,17 @@ async def custom_agent_surface(scratch_root):
         )
         app = create_public_surface_app(cfg, data_dir=root)
         async with app.router.lifespan_context(app):
+            assert app.state.engine.url.get_backend_name() == "sqlite", (
+                app.state.engine.url
+            )
             yield app
     finally:
+        try:
+            from daemon.registry import get_registry
+
+            get_registry().clear_custom_agents()
+        except Exception:  # noqa: BLE001
+            pass
         monkeypatch.undo()
 
 
@@ -1661,34 +1687,38 @@ class TestTheCapReadFailureFailsOpen:
         # make the cap's count query raise
         import daemon.services.live_view_notify_cap as _cap
 
+        _cap_calls = {"n": 0}
         _original = _cap.count_notify_signals_in_window
 
         def _raising(*a, **k):
+            _cap_calls["n"] += 1
             raise RuntimeError("db hiccup")
 
         _cap.count_notify_signals_in_window = _raising
-        async with _http_client(app) as client:
-            answer = await client.post(
-                f"/views/public/interactive/{view_id}/answer",
-                headers=headers,
-                json={
-                    "question_id": question_id,
-                    "value": {"mode": "custom", "text": "answer 0"},
-                },
-            )
-            assert answer.status_code == 200, answer.text
-            notify = await client.post(
-                f"/views/public/interactive/{view_id}/notify",
-                headers=headers,
-                json={"message": "please check the answers"},
-            )
-            assert notify.status_code == 200, notify.text
-            body = notify.json()
-            assert body.get("creator_signal") == "queued", body
-        counts = _counts(app, "cap-read-fail")
-        assert counts["job_queue_items"] == 1, counts
-        # restore
-        _cap.count_notify_signals_in_window = _original
+        try:
+            async with _http_client(app) as client:
+                answer = await client.post(
+                    f"/views/public/interactive/{view_id}/answer",
+                    headers=headers,
+                    json={
+                        "question_id": question_id,
+                        "value": {"mode": "custom", "text": "answer 0"},
+                    },
+                )
+                assert answer.status_code == 200, answer.text
+                notify = await client.post(
+                    f"/views/public/interactive/{view_id}/notify",
+                    headers=headers,
+                    json={"message": "please check the answers"},
+                )
+                assert notify.status_code == 200, notify.text
+                body = notify.json()
+                assert body.get("creator_signal") == "queued", body
+                assert _cap_calls["n"] >= 1, "cap patch never took effect"
+            counts = _counts(app, "cap-read-fail")
+            assert counts["job_queue_items"] == 1, counts
+        finally:
+            _cap.count_notify_signals_in_window = _original
 
 
 class TestTheTerminalStatuses:
