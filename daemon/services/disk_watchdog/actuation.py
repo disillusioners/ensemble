@@ -2,11 +2,13 @@
 
 EMPEROR RULING K4(a) — BINDING: THE DAEMON EVALUATOR IS THE ONLY AUTHORISER of a reclaim dispatch. The CLI detector is suppress-only: it may refuse a run, it may never authorise one.
 
-The dispatch entry is ``dispatch_reclaim_lane(verdict, ...)`` and it
+The dispatch entry is ``dispatch_reclaim_lane(verdict, ..., mode=...)`` and it
 REQUIRES an evaluator-minted verdict:
 
 * verdict ABSENT (None) ⇒ refused;
-* verdict NOT SUSTAINED ⇒ refused (no breach, no lane);
+* verdict NOT AUTHORISED (no sustained cap breach, no critical leg and no
+  operator override — the verdict's ``authorised`` property is the gate)
+  ⇒ refused (no breach, no lane);
 * verdict FORGED (its token is not in the evaluator's live mint set —
   a hand-built ``ReclaimVerdict`` cannot carry a valid token) ⇒ refused;
 * verdict STALE (token older than the TTL) ⇒ refused and the token
@@ -14,6 +16,13 @@ REQUIRES an evaluator-minted verdict:
 
 The token is verified AND burned at dispatch (one-shot): a replayed
 verdict cannot dispatch twice.
+
+THE DISPATCH MODE (disk-cleanup-v2 §2): ``mode`` selects which fences
+apply — ``"auto"`` (the cap-level tick), ``"auto-critical"`` (the metric
+event at >= 95%), ``"timer"`` (the hourly row's request) and
+``"manual"`` (the operator request). ``manual`` bypasses rule 6 and the
+spacing/backoff gates; ``auto-critical`` bypasses rule 6 only; the
+one-lane census (rule 3) binds in EVERY mode.
 
 THE INTERNAL DISPATCH API (the substance — reported verbatim):
 ``daemon/services/job_queue_service.py::JobQueueService.enqueue`` —
@@ -301,6 +310,7 @@ class Actuator:
         *,
         reason: str = "",
         requester: str = "",
+        mode: str = "auto",
     ) -> DispatchResult:
         """Dispatch ONE reclaim lane for an EVALUATOR-MINTED verdict.
 
@@ -315,10 +325,18 @@ class Actuator:
         * the manual path (``run_now``) awaits it inside the same
           ``follow_through``.
 
+        ``mode`` (disk-cleanup-v2 §2) selects the fence set: ``"auto"``
+        / ``"auto-critical"`` / ``"timer"`` / ``"manual"``. It is passed
+        straight into ``Fences.pre_dispatch(kind, mode=mode)`` — the
+        fence layer owns the mode semantics (manual bypasses rule 6 +
+        spacing + backoff; auto-critical bypasses rule 6; the one-lane
+        census binds in EVERY mode).
+
         THE ONLY authorisation path. Refuses (never dispatches) when:
 
         * ``verdict`` is ABSENT;
-        * the verdict is not SUSTAINED;
+        * the verdict is NOT AUTHORISED (no sustained cap breach, no
+          critical leg, no operator override);
         * the verdict is FORGED (token not in the evaluator's live
           mint set);
         * the verdict is STALE (token past TTL);
@@ -387,12 +405,18 @@ class Actuator:
                     "rule 5); the CLI detector is suppress-only"
                 ),
             )
-        if not verdict.sustained:
+        if not verdict.authorised:
+            # disk-cleanup-v2: the AUTHORISATION gate is the verdict's own
+            # ``authorised`` property — a sustained cap breach, the
+            # critical leg, or the manual path's operator override (the
+            # evaluator remains the only minter either way). A verdict
+            # with none of those (and no live token) never dispatches.
             return DispatchResult(
                 dispatched=False,
                 refused_reason=(
-                    f"refused: verdict not sustained ({verdict.reason}) — "
-                    "no lane without a sustained breach"
+                    f"refused: verdict not authorised ({verdict.reason}) — "
+                    "no lane without a sustained/critical breach (or an "
+                    "operator override)"
                 ),
             )
         if not verdict.config_valid:
@@ -439,7 +463,11 @@ class Actuator:
         agent_id = ""
         try:
             # ── 2a. the fences (rule 6 then rule 3) ───────────────────────
-            decision = self._fences.pre_dispatch(kind)
+            # disk-cleanup-v2 §2: the MODE selects the fence set — the
+            # fence layer owns the semantics (manual bypasses rule 6 +
+            # spacing + backoff; auto-critical bypasses rule 6; the
+            # one-lane census binds in EVERY mode).
+            decision = self._fences.pre_dispatch(kind, mode=mode)
             if not decision.admissible:
                 return DispatchResult(
                     dispatched=False,
@@ -1121,6 +1149,14 @@ class Actuator:
                     "reason": reason,
                     "requester": requester or "scheduled-fire",
                     "settled": "cancelled-dispatch",
+                    # disk-cleanup-v2: the receipt says WHICH authorisation
+                    # opened the lane (an operator override is not a
+                    # sustained breach — never call it one).
+                    "authorised_by": str(
+                        getattr(verdict, "authorised_by", "evaluator")
+                        or "evaluator"
+                    ),
+                    "level": str(getattr(verdict, "level", "none") or "none"),
                 },
                 # NEW-1: the REAL telemetry (never 0.0 / 0 B).
                 used_ratio=float(getattr(verdict, "used_ratio", 0.0) or 0.0),
