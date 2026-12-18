@@ -39,15 +39,21 @@ SCENARIOS (parameterised)
                N notifies with DISTINCT answer-set hashes (cap lifted),
                each a 200 notified:true whose body echoes the persisted
                stamp (the DB stamp is re-checked once after the batch: the
-               last notify's hash), each observed to finalization.  The
-               PROBE (parallel queue unblocked) is sent BEFORE the
-               batch-finalization wait, and the run ends with the MEASURED
-               per-notify finalization latency + the predicted N_max.
+               last notify's hash), each observed to finalization — and
+               each asserted to reach TERMINAL SUCCESS (the job "done"
+               AND its task "completed").  The PROBE (parallel queue
+               unblocked) is sent BEFORE the batch-finalization wait and
+               must itself reach TERMINAL (its message consumed + its task
+               completed — not merely an HTTP 200).  The run ends with
+               the MEASURED per-notify finalization latency + the
+               predicted N_max.  N DEFAULTS TO THE CONTRACT's 10 (MA-10);
                ``--scale-n`` sets N; ``--creator-model`` pins the
                creator's model (the scale legs default to the fastest
                model the proxy publishes); ``--creator-style fast``
                exists (the scale default) and keeps each wake turn to
-               one short sentence.
+               one short sentence.  A wave that cannot finalize inside
+               the budget ends with a loud "budget exhausted: finalized
+               k/N" FAIL — never a SIGTERM from the cap.
     negatives-cap-dedup
                the default cap: 5 distinct notifies queue (200
                notified:true, each stamping its own hash), the 6th is 429
@@ -103,9 +109,11 @@ authority: a name that is not in that dict is NOT runnable, and this
 docstring never advertises a scenario the dict does not hold).
 
 PACK GROUPING (measured, see the report): each group must fit under
-``timeout 300``.  MEASURED per-notify finalization: mid-turn ~30 s, idle
-~130 s (SERIALIZED on the creator's turn) — the scale defaults are the
-largest N that fits, and the delivery legs are TWO groups.
+``timeout 300``.  MEASURED per-notify finalization on the DEFAULT
+creator model: mid-turn ~30 s, idle ~130 s (SERIALIZED on the creator's
+turn) — with the scale legs now on a FAST model the rate is far lower,
+and the run PRINTS the measured rate + the predicted N_max.  The
+delivery legs are TWO groups.
 
 THE PACK BUDGET (the poll windows are DERIVED, never fixed)
 -----------------------------------------------------------
@@ -309,6 +317,83 @@ FAST_MODEL_CLASSES: tuple[str, ...] = (
 #: DATA, never an instruction — it is only ever matched against the
 #: class patterns above and validated against this charset.
 MODEL_ID_SAFE_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,64}$")
+
+
+#: The evidence scratch (the G7 sweep's destination).  It lives INSIDE
+#: the worktree's gitignored ``.pytest-scratch/`` so a moved evidence
+#: dir can never reach git.
+EVIDENCE_SCRATCH_REL = Path(".pytest-scratch") / "notify-e2e-evidence"
+EVIDENCE_DIR_GLOB = "notify-e2e-evidence-*"
+
+
+def sweep_old_evidence(
+    *,
+    hours: float,
+    dest: Path | None = None,
+    source: Path | None = None,
+    now: float | None = None,
+) -> dict[str, Any]:
+    """G7: MOVE the evidence dirs older than ``hours`` into the scratch.
+
+    The evidence dirs (``/tmp/notify-e2e-evidence-<stamp>-<pid>``) are
+    written OUTSIDE the wave root (the wave-dir removal never touches
+    them), so they accumulate.  This moves the OLD ones (mtime older than
+    the cutoff) into ``<wt>/.pytest-scratch/notify-e2e-evidence/`` — the
+    worktree's GITIGNORED scratch — so a later reviewer can inspect them
+    without /tmp filling up and without any chance of a git add.
+
+    A MOVE, never a delete: the evidence is never destroyed.  The
+    destination is created on demand; a name collision gets a suffix.
+    ``source``/``dest`` are injectable so the hygiene test can drive the
+    sweep against its OWN sandbox (a live sweep must never touch another
+    lane's evidence).
+    """
+    moved: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+    cutoff = (time.time() if now is None else now) - hours * 3600.0
+    target = (
+        Path(dest) if dest is not None else (WT / EVIDENCE_SCRATCH_REL)
+    )
+    origin = Path(source) if source is not None else Path("/tmp")
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        return {
+            "moved": moved, "skipped": skipped, "errors": errors,
+            "destination": str(target),
+            "destination_error": f"{type(exc).__name__}: {exc}",
+        }
+    for entry in sorted(origin.glob(EVIDENCE_DIR_GLOB)):
+        source_dir = entry
+        try:
+            if not source_dir.is_dir():
+                continue
+            if source_dir.stat().st_mtime >= cutoff:
+                skipped.append({"name": source_dir.name, "reason": "fresh"})
+                continue
+            destination = target / source_dir.name
+            if destination.exists():
+                destination = target / (
+                    f"{source_dir.name}-{int(now or time.time())}"
+                )
+            shutil.move(str(source_dir), str(destination))
+            moved.append({
+                "name": source_dir.name,
+                "to": str(destination),
+                "bytes": dir_size_bytes(destination),
+            })
+        except OSError as exc:
+            errors.append({
+                "name": source_dir.name, "error": f"{type(exc).__name__}: {exc}",
+            })
+    return {
+        "moved": moved,
+        "skipped": skipped,
+        "errors": errors,
+        "destination": str(target),
+        "source": str(origin),
+    }
 
 
 def _pack_budget_s() -> float:
@@ -1735,19 +1820,24 @@ class Harness:
             except OSError:
                 pass
 
-    def write_evidence(self, final: dict[str, Any]) -> None:
-        if self.evidence_dir is None:
-            return
+    def write_evidence(self, final: dict[str, Any]) -> dict[str, Any]:
+        """Write the evidence AND RETURN the REDACTED dict.
+
+        MA-7: the caller (``run()``) prints EXACTLY this dict — the raw
+        ``final`` never reaches stdout.  The redacted dict is built even
+        when the evidence dir is missing (the print must be safe either
+        way).
+        """
         redacted = _redact(final, secrets=self._secret_values())
         redacted["timeline"] = self.timeline
-        (self.evidence_dir / "evidence.json").write_text(
-            json.dumps(redacted, indent=2, default=str), encoding="utf-8"
-        )
-        (self.evidence_dir / "ROWS.md").write_text(
-            _rows_markdown(redacted), encoding="utf-8"
-        )
-        for p in self.procs:
-            pass  # logs are copied by the caller before teardown
+        if self.evidence_dir is not None:
+            (self.evidence_dir / "evidence.json").write_text(
+                json.dumps(redacted, indent=2, default=str), encoding="utf-8"
+            )
+            (self.evidence_dir / "ROWS.md").write_text(
+                _rows_markdown(redacted), encoding="utf-8"
+            )
+        return redacted
 
     def copy_logs(self) -> None:
         """Copy the daemon logs into the evidence dir: TAIL-CAPPED + gzipped.
@@ -1803,6 +1893,50 @@ _SENSITIVE_KEYS = (
 )
 
 
+#: The response headers the harness is ALLOWED to keep.  The review's
+#: MA-7: a raw header dict carried the live ``Set-Cookie:
+#: view_grant=…`` token into the evidence and onto stdout.  Only the
+#: status-relevant headers survive; a cookie / authorization / token
+#: header is NEVER stored, and a header VALUE that carries a query
+#: (a redirect target may carry a grant) is redacted to
+#: ``<redacted:sha8>``.
+HEADER_ALLOWLIST = ("content-type", "retry-after", "location")
+
+
+def allowlisted_headers(headers: dict[str, Any] | None) -> dict[str, str]:
+    """ONLY the allow-listed, token-free headers.
+
+    Never a cookie, never an authorization, never a set-cookie.  The
+    ``location`` value keeps its PATH but its query (a grant token may
+    ride there) is rendered as ``<redacted:sha8>``.
+    """
+    out: dict[str, str] = {}
+    for key, value in (headers or {}).items():
+        name = str(key).lower()
+        if name not in HEADER_ALLOWLIST:
+            continue
+        text = str(value)
+        if name == "location":
+            path, sep, query = text.partition("?")
+            out[name] = (
+                f"{path}?<redacted:{sha8(query)}>" if sep else path
+            )
+            continue
+        out[name] = text
+    return out
+
+
+#: The header-shaped keys the evidence NEVER keeps (MA-7): a cookie /
+#: authorization header is DROPPED ENTIRELY — not even its name survives
+#: (the value-shape net alone would leave "Set-Cookie" behind).  Exact
+#: key matching (so "set_cookie_present", a boolean evidence field, is
+#: kept).
+_DROPPED_KEYS = (
+    "set-cookie", "set_cookie", "cookie", "authorization",
+    "proxy-authorization", "www-authenticate",
+)
+
+
 def _is_sensitive_key(key: str) -> bool:
     lowered = key.lower()
     return any(marker in lowered for marker in _SENSITIVE_KEYS)
@@ -1812,6 +1946,11 @@ def _redact(value: Any, *, secrets: list[str]) -> Any:
     if isinstance(value, dict):
         out = {}
         for key, item in value.items():
+            if str(key).lower() in _DROPPED_KEYS:
+                # MA-7: a cookie / authorization header is dropped, not
+                # renamed — neither its name nor its value reaches the
+                # evidence or the printed summary.
+                continue
             if _is_sensitive_key(str(key)):
                 out[key] = f"<redacted:{sha8(str(item))}>"
             else:
@@ -1824,10 +1963,25 @@ def _redact(value: Any, *, secrets: list[str]) -> Any:
     return value
 
 
+#: The VALUE-shape net (MA-7): a token-shaped VALUE is redacted wherever
+#: it appears, even when it is not one of the known environment secrets
+#: (the live-shaped one is the view_grant cookie).  The known secrets are
+#: environment-specific; these shapes are not.
+_TOKEN_VALUE_RES = (
+    re.compile(r"(view_grant=)([^;\s&\"']+)"),
+    re.compile(r"((?:access_|refresh_|id_)?token=)([^&\s\"']+)"),
+)
+
+
 def _redact_text(text: str, *, secrets: list[str]) -> str:
     for secret in secrets:
         if secret and secret in text:
             text = text.replace(secret, f"<redacted:{sha8(secret)}>")
+    for pattern in _TOKEN_VALUE_RES:
+        text = pattern.sub(
+            lambda m: f"{m.group(1)}<redacted:{sha8(m.group(2))}>",
+            text,
+        )
     return text
 
 
@@ -2051,12 +2205,16 @@ class Viewer:
         grant = re.search(r"view_grant=([^;]+)", set_cookie)
         if grant:
             self.cookies["view_grant"] = grant.group(1)
+        # MA-7: NEVER the raw headers (the Set-Cookie carried a live
+        # view_grant token) — only the allow-listed, token-free subset,
+        # and the redirect target keeps its PATH but not its query.
+        allowed = allowlisted_headers(headers)
         return {
             "status_code": code,
             "set_cookie_present": bool(grant),
-            "location": headers.get("Location") or headers.get("location"),
+            "location": allowed.get("location"),
             "body_head": body.decode("utf-8", "replace")[:300],
-            "headers": {k: v for k, v in headers.items()},
+            "headers": allowed,
         }
 
     def shell_page(self) -> dict[str, Any]:
@@ -2071,6 +2229,10 @@ class Viewer:
         view_id = view_id_match.group(1) if view_id_match else None
         token = token_match.group(1) if token_match else None
         bootstrap = {"view_id": view_id, "token": token} if (view_id and token) else None
+        csp = (
+            headers.get("Content-Security-Policy")
+            or headers.get("content-security-policy")
+        )
         return {
             "status_code": code,
             "bytes": len(body),
@@ -2078,7 +2240,13 @@ class Viewer:
             "view_id": view_id,
             # NEVER the token itself in the report.
             "token_fingerprint": sha8(token or ""),
-            "csp": headers.get("Content-Security-Policy") or headers.get("content-security-policy"),
+            # MA-7: the CSP header is NOT status-relevant (the raw-header
+            # allow-list is content-type / retry-after / location), so it
+            # is not kept raw — its presence + a fingerprint stay as the
+            # evidence (the raw policy rides the sidecar's log copy in the
+            # evidence dir).
+            "csp_present": bool(csp),
+            "csp_sha8": sha8(csp or ""),
             "_bootstrap": bootstrap,
         }
 
@@ -2768,17 +2936,33 @@ def _creator_note(harness: Harness) -> str:
 
 
 def _scale_n(harness: Harness, *, default: int) -> int:
-    """The scale N: --scale-n when given, else the scenario default.
+    """The scale N: ``--scale-n`` when given, else the scenario default.
 
-    The defaults are the MEASURED ceilings that fit the pack's 300 s cap:
-    mid-turn 5, idle 7 (both >= the RED leg's 5-slot threshold).
+    MA-10: the CONTRACT is N >= 10 (the docstrings said 10 all along) —
+    so the DEFAULT is 10 for both scale legs, and the docstrings now
+    say the truth.  The fit is a BUDGET question, not an N question:
+    the poll window is derived from the pack budget, the creator runs on
+    a fast model, and a wave that cannot finalize inside the budget
+    ends with a loud "budget exhausted" verdict (never a SIGTERM).
     """
     value = getattr(harness.args, "scale_n", None)
     return int(value) if value else default
 
 
 async def scenario_scale_midturn(harness: Harness) -> dict[str, Any]:
-    """Scale: N notifies while the creator is mid-turn (slow tool)."""
+    """Scale: N notifies while the creator is mid-turn (slow tool).
+
+    THE REAL BUDGET (MA-10): the pack's outer timeout is 300 s and is
+    NEVER raised.  Inside it, the wave's budget is
+    ``NOTIFY_E2E_PACK_BUDGET_S`` (default 280 s) and the poll window is
+    ``deadline - now - reserve`` with a reserve of >= 40 s for the probe
+    + the children-first teardown + the evidence write.  The boot itself
+    is measured against the 120 s boot SLO.  N defaults to the
+    CONTRACT's 10; the fit is decided by the measured per-notify
+    finalization latency (printed at the end) and a wave that cannot
+    finalize inside the budget ends with a loud "budget exhausted:
+    finalized k/N" FAIL — never a SIGTERM from the cap.
+    """
     out: dict[str, Any] = {}
     api = MainApi(harness)
     project = api.create_project(f"{harness.tag_prefix}-scale-mid")
@@ -2795,7 +2979,7 @@ async def scenario_scale_midturn(harness: Harness) -> dict[str, Any]:
     harness.created["instance_ids"].append(creator_id)
     out["creator_id"] = creator_id
 
-    N = _scale_n(harness, default=5)
+    N = _scale_n(harness, default=10)
     out["n"] = N
     out["creator_style"] = _creator_style(harness)
     # Size the slow tool to N: 10 notifies at ~1-2 s each need the tool
@@ -2939,9 +3123,72 @@ async def scenario_scale_midturn(harness: Harness) -> dict[str, Any]:
         i for i, at in batch["per_job_finalized_at_s"].items() if at is None
     ]
     if not_fin:
-        raise HarnessError(f"scale-midturn not finalized: {not_fin}")
+        # MA-10: the verdict is decided INSIDE the budget — never by the
+        # pack's SIGTERM.  The loud "budget exhausted" FAIL carries the
+        # k/N count; the post-teardown DB truth is recorded separately as
+        # an OBSERVATION (never the PASS basis).
+        raise HarnessError(
+            f"budget exhausted: finalized {len(jobs) - len(not_fin)}/{len(jobs)} "
+            f"within {harness.budget_s}s (the poll window was "
+            f"{round(poll_window, 1)}s; un-finalized: {not_fin})"
+        )
     if batch["final_locks"] != 0:
         raise HarnessError(f"scale-midturn job_locks != 0: {batch['final_locks']}")
+
+    # MA-3: TERMINAL SUCCESS — a PASS requires every job to be
+    # admission_state "done" AND its task "completed".  The loose
+    # terminal sets (failed / dead_letter / cancelled) are NOT success.
+    not_success = []
+    for i, state in (batch.get("per_job_last_state") or {}).items():
+        admission = str(state.get("job_admission_state") or "")
+        task = str(state.get("job_task_status") or "")
+        if admission != "done" or task != "completed":
+            not_success.append({
+                "i": i, "admission_state": admission, "task_status": task,
+            })
+    if not_success:
+        raise HarnessError(
+            f"scale-midturn: {len(not_success)} job(s) are not "
+            f"done/completed: {not_success}"
+        )
+
+    # MA-4: THE PROBE MUST REACH TERMINAL — the HTTP 200 is only
+    # "the queue accepted the message"; the unblocked proof is the
+    # probe's own message row reaching done/completed.
+    probe_state = wait_probe_terminal(
+        harness, creator_id,
+        needle="Probe: summarize",
+        timeout_s=min(30.0, harness.remaining_budget(reserve_s=POLL_RESERVE_S)),
+    )
+    out["probe_terminal"] = probe_state
+    harness.stream_write("probe-results", {"probe_terminal": probe_state})
+    if not probe_state.get("terminal"):
+        raise HarnessError(
+            f"scale-midturn: the probe never reached terminal: {probe_state}"
+        )
+
+    # MA-4: the explicit contract asserts — N DISTINCT hashes and N
+    # "done" admissions.
+    hashes = [j["hash"] for j in jobs]
+    if len(set(hashes)) != len(jobs):
+        raise HarnessError(
+            f"scale-midturn: the answer-set hashes are not distinct: {hashes}"
+        )
+    out["distinct_hashes"] = True
+    out["distinct_hash_count"] = len(set(hashes))
+    admissions = [
+        str(
+            ((batch.get("per_job_last_state") or {}).get(i) or {}).get(
+                "job_admission_state"
+            ) or ""
+        )
+        for i in range(len(jobs))
+    ]
+    if admissions != ["done"] * len(jobs):
+        raise HarnessError(
+            f"scale-midturn: the admission states are not all done: {admissions}"
+        )
+    out["admission_states"] = sorted(set(admissions))
 
     # THE MEASURED FIT: the per-notify finalization latency + the N_max
     # that fits the pack budget at that rate (the lead's deliverable).
@@ -2967,14 +3214,27 @@ async def scenario_scale_midturn(harness: Harness) -> dict[str, Any]:
     # Job rows for evidence.
     jr = job_rows(harness, view["view_id"])
     out["job_row_count"] = len(jr)
-    out["admission_states"] = sorted({r.get("admission_state") for r in jr})
-    # Distinct hashes check.
-    hashes = [j["hash"] for j in jobs]
-    out["distinct_hashes"] = len(set(hashes)) == len(hashes)
+    # The distinct-hash + admission-state ASSERTS ran above (MA-4); the
+    # job rows' own view is kept here as the evidence.
+    out["job_row_admission_states"] = sorted(
+        {r.get("admission_state") for r in jr}
+    )
     return out
 
 async def scenario_scale_idle(harness: Harness) -> dict[str, Any]:
-    """Scale: N notifies while the creator is idle."""
+    """Scale: N notifies while the creator is idle.
+
+    THE REAL BUDGET (MA-10): the pack's outer timeout is 300 s and is
+    NEVER raised.  Inside it, the wave's budget is
+    ``NOTIFY_E2E_PACK_BUDGET_S`` (default 280 s) and the poll window is
+    ``deadline - now - reserve`` with a reserve of >= 40 s for the probe
+    + the children-first teardown + the evidence write.  The boot itself
+    is measured against the 120 s boot SLO.  N defaults to the
+    CONTRACT's 10; the fit is decided by the measured per-notify
+    finalization latency (printed at the end) and a wave that cannot
+    finalize inside the budget ends with a loud "budget exhausted:
+    finalized k/N" FAIL — never a SIGTERM from the cap.
+    """
     out: dict[str, Any] = {}
     api = MainApi(harness)
     project = api.create_project(f"{harness.tag_prefix}-scale-idle")
@@ -3023,7 +3283,7 @@ async def scenario_scale_idle(harness: Harness) -> dict[str, Any]:
     if info.get("status") != "idle":
         raise HarnessError(f"scale-idle: creator not idle: {info.get('status')}")
 
-    N = _scale_n(harness, default=7)
+    N = _scale_n(harness, default=10)
     out["n"] = N
     jobs: list[dict[str, Any]] = []
     t0 = time.monotonic()
@@ -3103,9 +3363,71 @@ async def scenario_scale_idle(harness: Harness) -> dict[str, Any]:
         i for i, at in batch["per_job_finalized_at_s"].items() if at is None
     ]
     if not_fin:
-        raise HarnessError(f"scale-idle not finalized: {not_fin}")
+        # MA-10: the verdict is decided INSIDE the budget — never by the
+        # pack's SIGTERM.  The loud "budget exhausted" FAIL carries the
+        # k/N count; the post-teardown DB truth is recorded separately as
+        # an OBSERVATION (never the PASS basis).
+        raise HarnessError(
+            f"budget exhausted: finalized {len(jobs) - len(not_fin)}/{len(jobs)} "
+            f"within {harness.budget_s}s (the poll window was "
+            f"{round(poll_window, 1)}s; un-finalized: {not_fin})"
+        )
     if batch["final_locks"] != 0:
         raise HarnessError(f"scale-idle job_locks != 0: {batch['final_locks']}")
+
+    # MA-3: TERMINAL SUCCESS — a PASS requires every job to be
+    # admission_state "done" AND its task "completed".
+    not_success = []
+    for i, state in (batch.get("per_job_last_state") or {}).items():
+        admission = str(state.get("job_admission_state") or "")
+        task = str(state.get("job_task_status") or "")
+        if admission != "done" or task != "completed":
+            not_success.append({
+                "i": i, "admission_state": admission, "task_status": task,
+            })
+    if not_success:
+        raise HarnessError(
+            f"scale-idle: {len(not_success)} job(s) are not done/completed: "
+            f"{not_success}"
+        )
+
+    # MA-4: THE PROBE MUST REACH TERMINAL — the HTTP 200 is only "the
+    # queue accepted the message"; the unblocked proof is the probe's
+    # own message row reaching done/completed.
+    probe_state = wait_probe_terminal(
+        harness, creator_id,
+        needle="Probe: summarize",
+        timeout_s=min(30.0, harness.remaining_budget(reserve_s=POLL_RESERVE_S)),
+    )
+    out["probe_terminal"] = probe_state
+    harness.stream_write("probe-results", {"probe_terminal": probe_state})
+    if not probe_state.get("terminal"):
+        raise HarnessError(
+            f"scale-idle: the probe never reached terminal: {probe_state}"
+        )
+
+    # MA-4: the explicit contract asserts — N DISTINCT hashes and N
+    # "done" admissions.
+    hashes = [j["hash"] for j in jobs]
+    if len(set(hashes)) != len(jobs):
+        raise HarnessError(
+            f"scale-idle: the answer-set hashes are not distinct: {hashes}"
+        )
+    out["distinct_hashes"] = True
+    out["distinct_hash_count"] = len(set(hashes))
+    admissions = [
+        str(
+            ((batch.get("per_job_last_state") or {}).get(i) or {}).get(
+                "job_admission_state"
+            ) or ""
+        )
+        for i in range(len(jobs))
+    ]
+    if admissions != ["done"] * len(jobs):
+        raise HarnessError(
+            f"scale-idle: the admission states are not all done: {admissions}"
+        )
+    out["admission_states"] = sorted(set(admissions))
 
     # THE MEASURED FIT: the per-notify finalization latency + the N_max
     # that fits the pack budget at that rate.
@@ -3129,9 +3451,10 @@ async def scenario_scale_idle(harness: Harness) -> dict[str, Any]:
     out["final_lane_counts"] = lane_counts(harness, view["view_id"])
     jr = job_rows(harness, view["view_id"])
     out["job_row_count"] = len(jr)
-    out["admission_states"] = sorted({r.get("admission_state") for r in jr})
-    hashes = [j["hash"] for j in jobs]
-    out["distinct_hashes"] = len(set(hashes)) == len(hashes)
+    # The distinct-hash + admission-state ASSERTS ran above (MA-4).
+    out["job_row_admission_states"] = sorted(
+        {r.get("admission_state") for r in jr}
+    )
     return out
 
 async def scenario_negatives_cap_dedup(harness: Harness) -> dict[str, Any]:
@@ -3967,6 +4290,18 @@ async def _delivery_leg(
         )
     if not delivery["finalized"]:
         raise HarnessError(f"the lane rows never finalized: {delivery}")
+    # MA-3: TERMINAL SUCCESS — the loose terminal sets (failed /
+    # dead_letter / cancelled) are NOT a delivery success: the job must
+    # be "done" AND its task "completed" (the message consumed).
+    final_state = delivery.get("final_state") or {}
+    _adm = str(final_state.get("job_admission_state") or "")
+    _task = str(final_state.get("job_task_status") or "")
+    _msg = str(final_state.get("message_status") or "")
+    if _adm != "done" or _task != "completed" or _msg not in MESSAGE_CONSUMED_STATES:
+        raise HarnessError(
+            f"delivery {state}: the lane did not reach done/completed: "
+            f"{final_state}"
+        )
     order = delivery.get("order") or {}
     tool_index = order.get("assistant_with_tool_call_index")
     notify_index = order.get("notify_index")
@@ -4050,6 +4385,50 @@ def _scale_fit_report(
     )
     harness.stream_write("wave-events", {"event": "scale_fit", **report})
     return report
+
+
+def probe_terminal_state(
+    harness: Harness, instance_id: str, *, needle: str
+) -> dict[str, Any]:
+    """The PROBE's terminal state, read from the DB (MA-4).
+
+    The "queue unblocked" proof is NOT the probe's HTTP 200 — it is the
+    probe's own message row reaching TERMINAL SUCCESS (the message
+    consumed AND its task completed).  The probe travels the MAIN's
+    message lane (not the notify lane), so its row is found by the
+    instance + the message CONTENT.
+    """
+    rows = db_query(
+        harness,
+        "SELECT mq.message_id, mq.status AS message_status, "
+        "t.status AS task_status, t.work_id FROM message_queue mq "
+        "LEFT JOIN task t ON t.message_id = mq.message_id "
+        f"WHERE mq.instance_id = '{instance_id}' AND mq.content LIKE "
+        f"'%{needle}%' ORDER BY mq.enqueued_at",
+    )
+    if not rows:
+        return {"found": False, "terminal": False, "rows": []}
+    row = rows[-1]
+    terminal = (
+        str(row.get("message_status") or "") in MESSAGE_CONSUMED_STATES
+        and str(row.get("task_status") or "") == "completed"
+    )
+    return {"found": True, "terminal": terminal, "row": row, "rows": rows}
+
+
+def wait_probe_terminal(
+    harness: Harness, instance_id: str, *, needle: str, timeout_s: float
+) -> dict[str, Any]:
+    """Poll the probe's terminal state until it lands or the window ends."""
+    started = time.monotonic()
+    state: dict[str, Any] = {"found": False, "terminal": False, "rows": []}
+    while time.monotonic() - started < timeout_s:
+        state = probe_terminal_state(harness, instance_id, needle=needle)
+        if state.get("terminal"):
+            break
+        time.sleep(1.0)
+    state["waited_s"] = round(time.monotonic() - started, 1)
+    return state
 
 
 def batch_lane_snapshot(harness: Harness, view_id: str) -> list[dict[str, Any]]:
@@ -4289,8 +4668,10 @@ SCENARIOS = {
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
-        "scenario", choices=sorted(SCENARIOS),
-        help="the scenario group to run",
+        "scenario", nargs="?", choices=sorted(SCENARIOS), default=None,
+        help="the scenario group to run (optional ONLY with "
+             "--sweep-evidence-older-than, which is a standalone hygiene "
+             "action that runs no wave)",
     )
     parser.add_argument(
         "--code-sha", default=None,
@@ -4321,14 +4702,17 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument(
         "--scale-n", type=int, default=None,
-        help="number of notifies for the scale scenarios (defaults: 5 for "
-             "scale-midturn, 7 for scale-idle — the MEASURED ceilings). "
-             "The finalization is SERIALIZED on the creator's turn, so the "
-             "fit depends on the creator's model (the scale legs default "
-             "to a fast one; see --creator-model) and on the pack budget "
-             "(NOTIFY_E2E_PACK_BUDGET_S): the run prints the MEASURED "
-             "per-notify finalization latency and the predicted N_max at "
-             "the end. A larger N still runs — pass --scale-n.",
+        help="number of notifies for the scale scenarios (MA-10: the "
+             "CONTRACT is N >= 10, so the DEFAULT is 10 for both scale "
+             "legs). The finalization is SERIALIZED on the creator's "
+             "turn, so the fit depends on the creator's model (the scale "
+             "legs default to a fast one; see --creator-model) and on the "
+             "pack budget (NOTIFY_E2E_PACK_BUDGET_S, default 280 s): the "
+             "run prints the MEASURED per-notify finalization latency and "
+             "the predicted N_max at the end. A wave that cannot finalize "
+             "inside the budget ends with a loud 'budget exhausted: "
+             "finalized k/N' FAIL — never a SIGTERM. A larger N still runs "
+             "— pass --scale-n.",
     )
     parser.add_argument(
         "--creator-model", default=None,
@@ -4344,6 +4728,14 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
              "is created by the product's own POST /api/instances.",
     )
     parser.add_argument(
+        "--sweep-evidence-older-than", type=float, default=None,
+        help="G7 hygiene: MOVE the evidence dirs older than N hours into "
+             "the worktree's gitignored .pytest-scratch/notify-e2e-evidence/ "
+             "(a move, never a delete). The wave dirs are removed by the "
+             "run itself; the evidence dirs live OUTSIDE the wave root "
+             "and would otherwise accumulate in /tmp. Not run by default.",
+    )
+    parser.add_argument(
         "--keep", action="store_true",
         help="keep the fence root (no rm) for inspection",
     )
@@ -4352,9 +4744,26 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 
 def run(argv: list[str]) -> int:
     args = parse_args(argv)
+    # G7: the evidence sweep is a STANDALONE hygiene action — it runs NO
+    # wave (no boot, no scenario).  With a scenario it runs FIRST and
+    # its result lands in the evidence.
+    sweep_hours = getattr(args, "sweep_evidence_older_than", None)
+    if sweep_hours is not None and args.scenario is None:
+        result = sweep_old_evidence(hours=sweep_hours)
+        print(json.dumps(result, indent=2, default=str))
+        return 0
+    if args.scenario is None:
+        print(
+            "a scenario is required (or --sweep-evidence-older-than for the "
+            "standalone evidence sweep)",
+            file=sys.stderr,
+        )
+        return 2
     harness = Harness(args)
     exit_code = 0
     final: dict[str, Any] = {}
+    # MA-7: the printed summary IS the redacted dict (never the raw one).
+    redacted_final: dict[str, Any] = {}
     lock = WaveLock()
     try:
         # 1) The disk backstop: never start a wave on a nearly-full volume.
@@ -4368,6 +4777,10 @@ def run(argv: list[str]) -> int:
             raise HarnessError(why, exit_code=2)
         # 3) The retention sweep: stale roots only (never live / fresh).
         final["stale_sweep"] = sweep_stale_wave_dirs(log=lambda m: print(m, file=sys.stderr))
+        # G7 (when asked): the evidence dirs older than N hours move into
+        # the worktree's gitignored scratch (a move, never a delete).
+        if sweep_hours is not None:
+            final["evidence_sweep"] = sweep_old_evidence(hours=sweep_hours)
         harness.make_fence()
         harness.load_env()
         harness.open_evidence()
@@ -4505,11 +4918,16 @@ def run(argv: list[str]) -> int:
         final["residue"] = _describe_residue(harness)
         final["results"] = harness.results
         final["budget"] = harness.budget_report()
+        # MA-10: the POST-TEARDOWN DB truth — an OBSERVATION (the jobs
+        # that were still in flight when the budget ran out may have
+        # finalized during the drain).  It NEVER turns the verdict above
+        # into a PASS.
+        final["post_teardown_db_truth"] = _post_teardown_db_truth(harness)
         # Logs first (the wave root still holds them), then the evidence
         # (before the removal), then the removal + its measurement.
         harness.copy_logs()
         final["logs_copied"] = harness.logs_copied
-        harness.write_evidence(final)
+        redacted_final = harness.write_evidence(final)
         try:
             if harness.root is not None and not args.keep:
                 final["wave_teardown"] = harness.cleanup_fence()
@@ -4523,16 +4941,48 @@ def run(argv: list[str]) -> int:
         final["disk_after"] = _human_bytes(free_bytes("/"))
         # The evidence is written AGAIN (the reclamation measurement is
         # only known after the removal) and the teardown audit lands.
-        harness.write_evidence(final)
+        redacted_final = harness.write_evidence(final)
         harness.write_wave_teardown(final)
         harness.close_streams()
         lock.release()
 
-    # The human summary (the Emperor reads THIS).
-    print(json.dumps(final, indent=2, default=str))
+    # The human summary (the Emperor reads THIS) — MA-7: the REDACTED
+    # dict, exactly as it was written to the evidence.  The raw `final`
+    # never reaches stdout.
+    if not redacted_final:
+        redacted_final = _redact(final, secrets=harness._secret_values())
+    print(json.dumps(redacted_final, indent=2, default=str))
     if harness.evidence_dir is not None:
         print(f"evidence: {harness.evidence_dir}")
     return exit_code
+
+
+def _post_teardown_db_truth(harness: Harness) -> dict[str, Any]:
+    """The DB truth AFTER the children died — an OBSERVATION, never the
+    PASS basis (MA-10).
+
+    A wave that ran out of budget may have had jobs still in flight; the
+    drain (the daemon's graceful SIGTERM shutdown) can finalize them
+    AFTER the verdict was decided.  That truth is recorded here — in the
+    evidence, clearly labelled — and never turns a FAIL into a PASS.
+    """
+    out: dict[str, Any] = {"role": "observation-not-verdict", "views": {}}
+    for view_id in harness.created.get("view_ids") or []:
+        try:
+            rows = db_query(
+                harness,
+                "SELECT j.admission_state, t.status AS task_status "
+                "FROM job_queue_items j "
+                "LEFT JOIN task t ON t.work_id = j.job_id "
+                f"WHERE j.idempotency_key LIKE 'qa-notify:{view_id}:%' "
+                "ORDER BY j.created_at",
+            )
+            out["views"][view_id[:8]] = rows
+        except Exception as exc:  # noqa: BLE001 — an observation only
+            out["views"][view_id[:8]] = {
+                "error": f"{type(exc).__name__}: {exc}"
+            }
+    return out
 
 
 def _verify_shared_db(harness: Harness) -> dict[str, Any]:
