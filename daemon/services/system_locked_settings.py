@@ -14,7 +14,9 @@ WHAT IS LOCKED
 registry is the ONE truth for managed keys (the K4(a) static pin already
 asserts no enable/disable key exists), so adding a future watchdog knob
 extends the lock BY CONSTRUCTION — there is no second hand-maintained list
-to drift.  Today the set is the six knobs:
+to drift.  Today the set is the fourteen knobs (commission disk-cleanup-v2 R7
+added the seven trigger-matrix keys and R10 added the deleted-but-open
+estimate alert threshold):
 
     limits.disk_watchdog_mount
     limits.disk_watchdog_cap_ratio
@@ -22,10 +24,17 @@ to drift.  Today the set is the six knobs:
     limits.disk_watchdog_relay_ratio
     limits.disk_watchdog_sample_interval_s
     limits.disk_watchdog_sustain_s
+    limits.disk_watchdog_critical_sustain_s
+    limits.disk_watchdog_min_spacing_s
+    limits.disk_watchdog_backoff_base_s
+    limits.disk_watchdog_backoff_cap_s
+    limits.disk_watchdog_noop_threshold_bytes
+    limits.disk_watchdog_owner_notice_enabled
+    limits.disk_watchdog_owner_size_floor_bytes
+    limits.disk_watchdog_deleted_open_alert_bytes
 
-A pin in ``tests/unit/services/test_system_locked_settings_unit.py`` fixes
-the count at SIX and the exact membership, so a registry change must be
-deliberate.
+The count is pinned in tests/unit/services/test_system_locked_settings_unit.py
+(forty-three managed keys, fourteen locked).
 
 WHERE IT BITES
 --------------
