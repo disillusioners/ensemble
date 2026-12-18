@@ -30,20 +30,69 @@ SCENARIOS (parameterised)
     custom-agent
                a creator that is a DB-DEFINED custom agent (created via the
                product's own repository + lifecycle service before boot) ->
-               queued + delivered, resolved by the SIDECAR's discovery; an
-               undiscoverable agent_id -> typed refusal + zero rows.
+               200 notified:true + the PERSISTED stamp == answer_set_hash
+               + delivered, resolved by the SIDECAR's discovery; an
+               undiscoverable agent_id -> 503 refused:enqueue_failed
+               (creator_instance_status agent_not_found) + zero lane rows
+               + the dedup stamp NOT burned.
     scale-midturn / scale-idle
                N notifies with DISTINCT answer-set hashes (cap lifted),
-               each observed to finalization, then a PROBE message proving
-               the queue is unblocked.  ``--scale-n`` sets N.
+               each a 200 notified:true whose body echoes the persisted
+               stamp (the DB stamp is re-checked once after the batch: the
+               last notify's hash), each observed to finalization, then a
+               PROBE message proving the queue is unblocked.
+               ``--scale-n`` sets N; ``--creator-style fast`` EXISTS (the
+               scale scenarios' default) and keeps each wake turn to one
+               short sentence.
     negatives-cap-dedup
-               the default cap: 5 distinct notifies queue, the 6th is 429
-               (+ Retry-After, creator_signal capped, zero rows); a repeat
-               of the committed hash short-circuits (no new row).
+               the default cap: 5 distinct notifies queue (200
+               notified:true, each stamping its own hash), the 6th is 429
+               (+ Retry-After, error notify_rate_limited, creator_signal
+               capped, the limit/count/window fields, zero rows, the stamp
+               untouched); a repeat of the committed hash STILL answers
+               200 notified:false no_changes_since_last_notify (the
+               short-circuit predates the cap, costs nothing and writes no
+               new row — fix round 2 did NOT turn it into a refusal).
     negatives-creator
-               a TERMINAL creator -> 503 + status terminal, zero rows; a
-               SUPERSEDED creator -> 503 + status superseded, zero rows,
-               the supersession row and instance status unchanged.
+               a TERMINAL creator -> 503 refused:creator_instance_not_found
+               (creator_instance_status terminal; NO notified key, NO hash
+               echo, the dedup stamp NOT burned, zero lane rows, NOT
+               revived); a SUPERSEDED creator -> 503
+               refused:creator_instance_not_found (creator_instance_status
+               superseded; the same guarantees, the supersession row and
+               the instance status unchanged).
+
+THE NOTIFY CONTRACT (fix round 2 — the shapes these scenarios assert)
+---------------------------------------------------------------------
+Derived from the product code at the FINAL product HEAD
+(``daemon/routers/live_view_interactive.py`` +
+``daemon/services/sidecar_message_lane.py``), cross-checked against the
+developer's unit oracle (``tests/unit/test_live_view_notify_message_lane.py``):
+
+* SUCCESS — ``200`` carries ``notified: true`` ONLY when the signal is
+  ``queued`` (a dispatch Task exists — the ONLY success authority) AND
+  the dedup stamp is PERSISTED and equals ``answer_set_hash``. The body's
+  ``last_notified_hash`` is READ BACK from the DB (never echoed from the
+  commit payload), ``creator_instance_status`` is ``ok``, and the
+  creator's instance id never appears.
+* REFUSAL — ``503`` with the closed taxonomy row in ``error``, the human
+  detail in ``reason``, the additive ``creator_instance_status``, and
+  ``creator_signal: refused:<row>`` AGREEING with ``error``. A refusal
+  NEVER claims delivery: no ``notified`` key, no hash echo, no
+  ``notified_at``. The commit row IS durable (``committed_at`` present)
+  but the dedup stamp is NOT burned.
+* DEDUP — a repeat with the same answer-set hash STILL answers ``200``
+  with ``notified: false`` + ``reason: no_changes_since_last_notify``
+  (the short-circuit runs BEFORE the cap; it is unchanged by fix round 2).
+* CAP — ``429`` with ``error: notify_rate_limited`` + ``creator_signal:
+  capped`` + the ``limit`` / ``window_seconds`` / ``count`` /
+  ``retry_after_seconds`` fields and a matching ``Retry-After`` header.
+  Nothing is written and the stamp is untouched.
+
+EVERY notify in EVERY scenario is RECORDED before it is asserted (the
+``notify-observation <label>`` entries in the evidence): the exact HTTP
+status, the REDACTED body and the PERSISTED stamp state read after the
+call — so the gate report can quote what the Emperor will literally see.
 
 IMPLEMENTED SCENARIOS = the ``SCENARIOS`` dict below (it is the
 authority: a name that is not in that dict is NOT runnable, and this
@@ -1670,14 +1719,25 @@ class Viewer:
 
 
 def answer_and_notify(
+    harness: "Harness",
     viewer: Viewer,
     *,
+    label: str,
     view_id: str,
     write_token: str,
     question_id: str,
     answer_text: str,
     note: str = "notify-e2e",
 ) -> dict[str, Any]:
+    """One viewer flow: ``/answer`` then ``/notify``, observed.
+
+    EVERY notify in EVERY scenario flows through here, and the notify is
+    RECORDED (``observe_notify``) before the caller asserts anything: the
+    exact HTTP status + the redacted body + the persisted stamp state are
+    in the evidence no matter which assertion the scenario then makes.
+    ``harness`` and ``label`` are REQUIRED — a caller that cannot name the
+    observation has no business issuing the notify.
+    """
     headers = {"X-View-Write-Token": write_token}
     answer = viewer.api(
         "answer", view_id=view_id, headers=headers,
@@ -1687,7 +1747,9 @@ def answer_and_notify(
     notify = viewer.api(
         "notify", view_id=view_id, headers=headers, json={"message": note},
     )
-    return {"answer": answer, "notify": notify, "answer_text": answer_text}
+    flow = {"answer": answer, "notify": notify, "answer_text": answer_text}
+    observe_notify(harness, view_id, label, notify)
+    return flow
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -1772,6 +1834,290 @@ def message_queue_rows(harness: Harness, view_id: str) -> list[dict[str, Any]]:
     )
 
 
+def notify_stamp_state(harness: Harness, view_id: str) -> dict[str, Any]:
+    """The view's PERSISTED dedup stamp row (a read-only DB read).
+
+    The dedup stamp lives in ``live_view_interactive_view_notify_state``
+    and is written ONLY by ``mark_notified`` — which the router calls
+    solely on the path that earns ``200 notified:true``. A view with no
+    successful notify has NO row ⇒ ``last_notified_hash`` is None (this
+    is the fix-round-2 contract's ground truth: the body may claim a
+    stamp only when THIS row carries it).
+    """
+    rows = db_query(
+        harness,
+        "SELECT last_notified_hash, last_notified_at FROM "
+        "live_view_interactive_view_notify_state "
+        f"WHERE view_id = '{view_id}'",
+    )
+    if not rows:
+        return {
+            "last_notified_hash": None,
+            "last_notified_at": None,
+            "row_present": False,
+        }
+    row = rows[0]
+    return {
+        "last_notified_hash": row.get("last_notified_hash"),
+        "last_notified_at": row.get("last_notified_at"),
+        "row_present": True,
+    }
+
+
+def observe_notify(
+    harness: Harness, view_id: str, label: str, notify: dict[str, Any]
+) -> dict[str, Any]:
+    """RECORD one notify observation — status + redacted body + stamp.
+
+    Called unconditionally by ``answer_and_notify`` for EVERY notify in
+    EVERY scenario, BEFORE any scenario assertion: the evidence then
+    carries exactly what the viewer saw — the HTTP status, the REDACTED
+    body (``_redact``; no token/passcode ever enters a notify body, but
+    the redaction runs anyway), and the persisted stamp state read AFTER
+    the call. The gate report can quote this verbatim.
+    """
+    observation = {
+        "label": label,
+        "view_id": view_id,
+        "status_code": notify.get("status_code"),
+        "retry_after": notify.get("retry_after"),
+        "body": _redact(notify.get("body"), secrets=harness._secret_values()),
+        "persisted_stamp": notify_stamp_state(harness, view_id),
+    }
+    harness.record(f"notify-observation {label}", observation)
+    return observation
+
+
+def _notify_body(notify: dict[str, Any]) -> dict[str, Any]:
+    body = notify.get("body")
+    return body if isinstance(body, dict) else {}
+
+
+def assert_notify_queued_shape(
+    harness: Harness,
+    view_id: str,
+    notify: dict[str, Any],
+    *,
+    label: str,
+    with_stamp_db_check: bool = True,
+) -> dict[str, Any]:
+    """The fix-round-2 SUCCESS contract (``200 notified:true``).
+
+    200 is answered ONLY after the signal state is provably good:
+    ``creator_signal == "queued"`` (a dispatch Task exists — the ONLY
+    success authority) AND the dedup stamp is PERSISTED and equals
+    ``answer_set_hash``. The body's ``last_notified_hash`` is read back
+    from the DB (never echoed from the commit payload), the creator's
+    instance id never appears, and ``creator_instance_status`` is ``ok``.
+
+    ``with_stamp_db_check=False`` skips the per-notify DB read (the scale
+    loops use it; they re-check the stamp once after the batch).
+    """
+    code = notify.get("status_code")
+    body = _notify_body(notify)
+    if code != 200:
+        raise HarnessError(f"{label}: expected 200, got {code}: {notify}")
+    if body.get("notified") is not True:
+        raise HarnessError(f"{label}: notified is not true: {body}")
+    if body.get("committed") is not True:
+        raise HarnessError(f"{label}: committed is not true: {body}")
+    if body.get("creator_signal") != "queued":
+        raise HarnessError(f"{label}: creator_signal != queued: {body}")
+    if body.get("creator_instance_status") != "ok":
+        raise HarnessError(
+            f"{label}: creator_instance_status != ok: {body}"
+        )
+    answer_hash = body.get("answer_set_hash")
+    if not isinstance(answer_hash, str) or not answer_hash:
+        raise HarnessError(f"{label}: no answer_set_hash: {body}")
+    if body.get("last_notified_hash") != answer_hash:
+        raise HarnessError(
+            f"{label}: last_notified_hash != answer_set_hash (the body must "
+            f"echo the PERSISTED stamp, never the commit payload): {body}"
+        )
+    for key in ("committed_at", "job_id", "message_id", "notified_at"):
+        if key not in body:
+            raise HarnessError(f"{label}: 200 body missing {key!r}: {body}")
+    if "creator_instance_id" in body:
+        raise HarnessError(f"{label}: the 200 body leaked creator_instance_id")
+    if with_stamp_db_check:
+        stamp = notify_stamp_state(harness, view_id)
+        if stamp.get("last_notified_hash") != answer_hash:
+            raise HarnessError(
+                f"{label}: the persisted stamp "
+                f"({stamp.get('last_notified_hash')!r}) != the response "
+                f"answer_set_hash ({answer_hash!r})"
+            )
+    return body
+
+
+def assert_notify_refusal_shape(
+    harness: Harness,
+    view_id: str,
+    notify: dict[str, Any],
+    *,
+    label: str,
+    error_row: str,
+    signal: str,
+    status_detail: str,
+) -> dict[str, Any]:
+    """The fix-round-2 REFUSAL contract (503 — honest, stamp not burned).
+
+    A refusal answers 503 with the closed taxonomy row in ``error``, the
+    human detail in ``reason``, the additive ``creator_instance_status``,
+    and ``creator_signal: refused:<row>`` AGREEING with ``error`` — and
+    it NEVER claims delivery: no ``notified`` key, no hash echo, no
+    ``notified_at``. The commit row IS durable (``committed_at`` present
+    in the body) but the dedup stamp is NOT burned: ``mark_notified``
+    never ran, so the view's stamp row is absent/NULL.
+    """
+    code = notify.get("status_code")
+    body = _notify_body(notify)
+    if code != 503:
+        raise HarnessError(f"{label}: expected 503, got {code}: {notify}")
+    if body.get("error") != error_row:
+        raise HarnessError(f"{label}: error row != {error_row!r}: {body}")
+    if body.get("creator_signal") != signal:
+        raise HarnessError(f"{label}: creator_signal != {signal!r}: {body}")
+    if body.get("creator_instance_status") != status_detail:
+        raise HarnessError(
+            f"{label}: creator_instance_status != {status_detail!r}: {body}"
+        )
+    reason = body.get("reason")
+    if not isinstance(reason, str) or not reason:
+        raise HarnessError(f"{label}: the 503 body carries no reason: {body}")
+    refused_hash = body.get("answer_set_hash")
+    if not isinstance(refused_hash, str) or not refused_hash:
+        raise HarnessError(
+            f"{label}: the 503 body carries no committed answer_set_hash: "
+            f"{body}"
+        )
+    if "committed_at" not in body:
+        raise HarnessError(
+            f"{label}: the 503 body carries no committed_at (the commit row "
+            f"is durable even on a refusal): {body}"
+        )
+    for forbidden in ("notified", "last_notified_hash", "notified_at"):
+        if forbidden in body:
+            raise HarnessError(
+                f"{label}: the refusal body carries {forbidden!r} (a refusal "
+                f"never claims delivery nor echoes a stamp): {body}"
+            )
+    if "creator_instance_id" in body:
+        raise HarnessError(f"{label}: the 503 body leaked creator_instance_id")
+    stamp = notify_stamp_state(harness, view_id)
+    if stamp.get("last_notified_hash") is not None:
+        raise HarnessError(
+            f"{label}: the dedup stamp was BURNED by a refusal: {stamp}"
+        )
+    return body
+
+
+def assert_notify_capped_shape(
+    notify: dict[str, Any], *, label: str
+) -> dict[str, Any]:
+    """The CAP contract (429): honest body + Retry-After; no delivery claim.
+
+    A capped notify writes NOTHING and claims NOTHING: the body carries
+    ``error: notify_rate_limited`` + ``creator_signal: capped`` + the
+    ``limit`` / ``window_seconds`` / ``count`` / ``retry_after_seconds``
+    fields (count == limit), the ``Retry-After`` header mirrors
+    ``retry_after_seconds``, and there is no ``notified`` key and no hash
+    echo. The cap is checked AFTER the dedup short-circuit and BEFORE any
+    write.
+    """
+    code = notify.get("status_code")
+    body = _notify_body(notify)
+    if code != 429:
+        raise HarnessError(f"{label}: expected 429, got {code}: {notify}")
+    if body.get("error") != "notify_rate_limited":
+        raise HarnessError(f"{label}: error != notify_rate_limited: {body}")
+    if body.get("creator_signal") != "capped":
+        raise HarnessError(f"{label}: creator_signal != capped: {body}")
+    limit = body.get("limit")
+    count = body.get("count")
+    window = body.get("window_seconds")
+    retry_after = body.get("retry_after_seconds")
+    for name, value in (
+        ("limit", limit), ("count", count),
+        ("window_seconds", window), ("retry_after_seconds", retry_after),
+    ):
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise HarnessError(f"{label}: 429 body {name} not an int: {body}")
+    if count != limit:
+        raise HarnessError(f"{label}: capped count {count} != limit {limit}")
+    if retry_after <= 0:
+        raise HarnessError(
+            f"{label}: capped retry_after_seconds <= 0: {body}"
+        )
+    if window <= 0:
+        raise HarnessError(f"{label}: capped window_seconds <= 0: {body}")
+    header_retry = notify.get("retry_after")
+    if str(retry_after) != str(header_retry):
+        raise HarnessError(
+            f"{label}: Retry-After header ({header_retry!r}) != body "
+            f"retry_after_seconds ({retry_after!r})"
+        )
+    for forbidden in ("notified", "last_notified_hash"):
+        if forbidden in body:
+            raise HarnessError(
+                f"{label}: the 429 body carries {forbidden!r}: {body}"
+            )
+    return body
+
+
+def assert_notify_dedup_shape(
+    harness: Harness,
+    view_id: str,
+    notify: dict[str, Any],
+    *,
+    label: str,
+) -> dict[str, Any]:
+    """The DEDUP short-circuit contract (``200 notified:false`` — UNCHANGED).
+
+    A repeat with the SAME answer-set hash STILL answers 200 (the
+    short-circuit predates the cap check and fix round 2 did NOT turn it
+    into a refusal — the unit oracle
+    ``test_a_dedup_repeat_does_not_burn_cap_budget`` pins it): ``notified:
+    false`` + ``reason: no_changes_since_last_notify`` + ``creator_signal:
+    queued`` + the hash pair agreeing, and the stamp (persisted by the
+    earlier successful notify) equal to it. It enqueues nothing and
+    commits nothing.
+    """
+    code = notify.get("status_code")
+    body = _notify_body(notify)
+    if code != 200:
+        raise HarnessError(f"{label}: expected 200, got {code}: {notify}")
+    if body.get("notified") is not False:
+        raise HarnessError(f"{label}: dedup notified is not false: {body}")
+    if body.get("reason") != "no_changes_since_last_notify":
+        raise HarnessError(f"{label}: dedup reason mismatch: {body}")
+    if body.get("creator_signal") != "queued":
+        raise HarnessError(f"{label}: dedup creator_signal != queued: {body}")
+    answer_hash = body.get("answer_set_hash")
+    if not isinstance(answer_hash, str) or not answer_hash:
+        raise HarnessError(f"{label}: dedup body has no answer_set_hash: {body}")
+    if body.get("last_notified_hash") != answer_hash:
+        raise HarnessError(f"{label}: dedup hash pair mismatch: {body}")
+    if "last_notified_at" not in body:
+        raise HarnessError(
+            f"{label}: dedup body missing last_notified_at: {body}"
+        )
+    for forbidden in ("committed", "job_id", "message_id"):
+        if forbidden in body:
+            raise HarnessError(
+                f"{label}: dedup short-circuit must not enqueue or commit "
+                f"(body carries {forbidden!r}): {body}"
+            )
+    stamp = notify_stamp_state(harness, view_id)
+    if stamp.get("last_notified_hash") != answer_hash:
+        raise HarnessError(
+            f"{label}: dedup stamp ({stamp.get('last_notified_hash')!r}) != "
+            f"the repeated hash ({answer_hash!r})"
+        )
+    return body
+
+
 # ─────────────────────────────────────────────────────────────────────
 # Scenarios
 # ─────────────────────────────────────────────────────────────────────
@@ -1782,13 +2128,17 @@ async def scenario_custom_agent(harness: Harness) -> dict[str, Any]:
 
     POSITIVE: a creator whose agent_id is a DB-defined custom agent
     (created before boot via the product's own repository + lifecycle
-    service). Expect notify -> 200, creator_signal "queued", the row
-    travels the shared lane, MAIN claims + finalizes, and the creator
-    transcript carries the notify.
+    service). Expect notify -> 200, creator_signal "queued", the PERSISTED
+    stamp == the response's answer_set_hash, the row travels the shared
+    lane, MAIN claims + finalizes, and the creator transcript carries the
+    notify.
 
     NEGATIVE: a creator whose agent_id resolves on NEITHER process ->
-    typed refusal (creator_agent_not_found / agent_not_found) and ZERO
-    lane rows (message_queue, job_queue_items, task unchanged, job_locks 0).
+    the 503 refusal (error enqueue_failed / creator_signal
+    refused:enqueue_failed / creator_instance_status agent_not_found — an
+    AGENT fact never masquerades as an instance fact), NO notified key,
+    NO hash echo, the dedup stamp NOT burned, and ZERO lane rows
+    (message_queue, job_queue_items, task unchanged, job_locks 0).
     """
     out: dict[str, Any] = {}
     api = MainApi(harness)
@@ -1844,7 +2194,8 @@ async def scenario_custom_agent(harness: Harness) -> dict[str, Any]:
 
     before = lane_counts(harness, view["view_id"])
     flow = answer_and_notify(
-        viewer,
+        harness, viewer,
+        label="custom-agent positive",
         view_id=view["view_id"],
         write_token=token,
         question_id=view["question_ids"][0],
@@ -1852,11 +2203,10 @@ async def scenario_custom_agent(harness: Harness) -> dict[str, Any]:
         note="notify-e2e-custom-pos",
     )
     pos["flow"] = flow
-    notify_body = flow["notify"]["body"] if isinstance(flow["notify"]["body"], dict) else {}
-    if flow["notify"]["status_code"] != 200:
-        raise HarnessError(f"positive notify did not succeed: {flow['notify']}")
-    if notify_body.get("creator_signal") != "queued":
-        raise HarnessError(f"positive creator_signal != queued: {notify_body}")
+    notify_body = assert_notify_queued_shape(
+        harness, view["view_id"], flow["notify"],
+        label="custom-agent positive",
+    )
     job_id = notify_body.get("job_id")
     message_id = notify_body.get("message_id")
     after = lane_counts(harness, view["view_id"])
@@ -1964,7 +2314,8 @@ async def scenario_custom_agent(harness: Harness) -> dict[str, Any]:
 
     before2 = lane_counts(harness, view2["view_id"])
     flow2 = answer_and_notify(
-        viewer2,
+        harness, viewer2,
+        label="custom-agent negative",
         view_id=view2["view_id"],
         write_token=token2,
         question_id=view2["question_ids"][0],
@@ -1972,19 +2323,21 @@ async def scenario_custom_agent(harness: Harness) -> dict[str, Any]:
         note="notify-e2e-custom-neg",
     )
     neg["flow"] = flow2
-    notify_body2 = flow2["notify"]["body"] if isinstance(flow2["notify"]["body"], dict) else {}
     neg["notify_status_code"] = flow2["notify"]["status_code"]
+    # The fix-round-2 refusal contract: 503 + error enqueue_failed (an
+    # AGENT fact must not masquerade as an instance fact, so the closed
+    # catch-all row carries it) + creator_signal refused:enqueue_failed +
+    # creator_instance_status agent_not_found — no notified key, no hash
+    # echo, and the dedup stamp NOT burned. Oracle: the MAJOR-1(a) unit
+    # leg ``test_the_door_refuses_a_non_resolving_agent_with_zero_rows``.
+    notify_body2 = assert_notify_refusal_shape(
+        harness, view2["view_id"], flow2["notify"],
+        label="custom-agent negative",
+        error_row="enqueue_failed",
+        signal="refused:enqueue_failed",
+        status_detail="agent_not_found",
+    )
     neg["notify_body"] = notify_body2
-    # Expect typed refusal.
-    if flow2["notify"]["status_code"] != 503:
-        raise HarnessError(
-            f"negative: expected 503, got {flow2['notify']['status_code']}: {flow2['notify']}"
-        )
-    if notify_body2.get("creator_instance_status") != "agent_not_found":
-        raise HarnessError(
-            f"negative: expected creator_instance_status=agent_not_found, "
-            f"got {notify_body2.get('creator_instance_status')!r}: {notify_body2}"
-        )
     after2 = lane_counts(harness, view2["view_id"])
     neg["lane_counts"] = {"before": before2, "after": after2}
     if before2 != after2:
@@ -2102,18 +2455,23 @@ async def scenario_scale_midturn(harness: Harness) -> dict[str, Any]:
     t0 = time.monotonic()
     for i in range(N):
         flow = answer_and_notify(
-            viewer,
+            harness, viewer,
+            label=f"scale-midturn #{i + 1}/{N}",
             view_id=view["view_id"],
             write_token=token,
             question_id=view["question_ids"][0],
             answer_text=f"scale mid answer {i}",
             note=f"scale-mid-{i} {_creator_note(harness)}",
         )
-        notify_body = flow["notify"]["body"] if isinstance(flow["notify"]["body"], dict) else {}
-        if flow["notify"]["status_code"] != 200:
-            raise HarnessError(f"scale-midturn notify {i} failed: {flow['notify']}")
-        if notify_body.get("creator_signal") != "queued":
-            raise HarnessError(f"scale-midturn notify {i} signal != queued: {notify_body}")
+        # The 200-queued path only (the cap is lifted for the scale
+        # scenarios); the body-level stamp check runs per notify and the
+        # DB stamp is re-checked ONCE after the loop (one DB round-trip
+        # instead of N — the batch poll below owns the DB budget).
+        notify_body = assert_notify_queued_shape(
+            harness, view["view_id"], flow["notify"],
+            label=f"scale-midturn #{i + 1}/{N}",
+            with_stamp_db_check=False,
+        )
         jobs.append({
             "i": i,
             "job_id": notify_body.get("job_id"),
@@ -2128,6 +2486,17 @@ async def scenario_scale_midturn(harness: Harness) -> dict[str, Any]:
                 f"scale-midturn notify {i}: creator is {_st!r} "
                 f"(in_flight={_inf}) at notify time"
             )
+    # The DB stamp check for the WHOLE batch: every 200 stamped its own
+    # hash, so the persisted stamp now equals the LAST notify's hash.
+    stamp = notify_stamp_state(harness, view["view_id"])
+    last_hash = jobs[-1]["hash"] if jobs else None
+    if stamp.get("last_notified_hash") != last_hash:
+        raise HarnessError(
+            f"scale-midturn: the persisted stamp "
+            f"({stamp.get('last_notified_hash')!r}) != the last notify's "
+            f"answer_set_hash ({last_hash!r})"
+        )
+    out["stamp_hash_matches_last_notify"] = True
     out["enqueue_elapsed_s"] = round(time.monotonic() - t0, 1)
     out["n_enqueued"] = len(jobs)
     harness.phase("scale_midturn_enqueued", n=len(jobs), elapsed=out["enqueue_elapsed_s"])
@@ -2228,24 +2597,37 @@ async def scenario_scale_idle(harness: Harness) -> dict[str, Any]:
     t0 = time.monotonic()
     for i in range(N):
         flow = answer_and_notify(
-            viewer,
+            harness, viewer,
+            label=f"scale-idle #{i + 1}/{N}",
             view_id=view["view_id"],
             write_token=token,
             question_id=view["question_ids"][0],
             answer_text=f"scale idle answer {i}",
             note=f"scale-idle-{i} {_creator_note(harness)}",
         )
-        notify_body = flow["notify"]["body"] if isinstance(flow["notify"]["body"], dict) else {}
-        if flow["notify"]["status_code"] != 200:
-            raise HarnessError(f"scale-idle notify {i} failed: {flow['notify']}")
-        if notify_body.get("creator_signal") != "queued":
-            raise HarnessError(f"scale-idle notify {i} signal != queued: {notify_body}")
+        # The 200-queued path only; body-level stamp check per notify,
+        # the DB stamp re-checked ONCE after the loop.
+        notify_body = assert_notify_queued_shape(
+            harness, view["view_id"], flow["notify"],
+            label=f"scale-idle #{i + 1}/{N}",
+            with_stamp_db_check=False,
+        )
         jobs.append({
             "i": i,
             "job_id": notify_body.get("job_id"),
             "message_id": notify_body.get("message_id"),
             "hash": notify_body.get("answer_set_hash"),
         })
+    # The DB stamp check for the whole batch: the LAST notify's hash.
+    stamp = notify_stamp_state(harness, view["view_id"])
+    last_hash = jobs[-1]["hash"] if jobs else None
+    if stamp.get("last_notified_hash") != last_hash:
+        raise HarnessError(
+            f"scale-idle: the persisted stamp "
+            f"({stamp.get('last_notified_hash')!r}) != the last notify's "
+            f"answer_set_hash ({last_hash!r})"
+        )
+    out["stamp_hash_matches_last_notify"] = True
     out["enqueue_elapsed_s"] = round(time.monotonic() - t0, 1)
     out["n_enqueued"] = len(jobs)
     out["creator_style"] = _creator_style(harness)
@@ -2292,7 +2674,21 @@ async def scenario_scale_idle(harness: Harness) -> dict[str, Any]:
     return out
 
 async def scenario_negatives_cap_dedup(harness: Harness) -> dict[str, Any]:
-    """Negatives: default cap (5) + dedup short-circuit."""
+    """Negatives: default cap (5) + dedup short-circuit.
+
+    The cap: 5 distinct notifies queue (200 notified:true, each stamping
+    its own hash); the 6th is 429 (error notify_rate_limited +
+    creator_signal capped + limit/window/count/retry_after fields +
+    a matching Retry-After header), writes NOTHING and leaves the stamp
+    untouched.
+
+    The dedup repeat: re-answering with the 5th notify's text reproduces
+    its answer-set hash, so the notify short-circuits — STILL ``200``
+    (``notified: false`` + ``reason: no_changes_since_last_notify`` +
+    ``creator_signal: queued``), NOT a 503 and NOT a 429: the short-circuit
+    runs BEFORE the cap check, so the repeat costs nothing and writes no
+    new row.
+    """
     out: dict[str, Any] = {}
     api = MainApi(harness)
     project = api.create_project(f"{harness.tag_prefix}-negcap")
@@ -2329,30 +2725,33 @@ async def scenario_negatives_cap_dedup(harness: Harness) -> dict[str, Any]:
     if not token:
         raise HarnessError("the served page carried no bootstrap token")
 
-    # 5 distinct hashes -> 200 queued.
+    # 5 distinct hashes -> 200 queued (each stamps its own hash).
     queued = []
     for i in range(5):
         flow = answer_and_notify(
-            viewer,
+            harness, viewer,
+            label=f"negcap queued #{i + 1}/5",
             view_id=view["view_id"],
             write_token=token,
             question_id=view["question_ids"][0],
             answer_text=f"negcap answer {i}",
             note=f"negcap-{i}",
         )
-        notify_body = flow["notify"]["body"] if isinstance(flow["notify"]["body"], dict) else {}
-        if flow["notify"]["status_code"] != 200:
-            raise HarnessError(f"negcap queued {i} failed: {flow['notify']}")
-        if notify_body.get("creator_signal") != "queued":
-            raise HarnessError(f"negcap queued {i} signal != queued: {notify_body}")
-        queued.append(notify_body)
+        queued.append(
+            assert_notify_queued_shape(
+                harness, view["view_id"], flow["notify"],
+                label=f"negcap queued #{i + 1}/5",
+            )
+        )
     out["queued_count"] = len(queued)
     out["queued_hashes"] = [q.get("answer_set_hash") for q in queued]
 
-    # 6th -> 429 + Retry-After + capped, nothing written.
+    # 6th -> 429 + Retry-After + capped, nothing written, stamp untouched.
     before6 = lane_counts(harness, view["view_id"])
+    stamp_before6 = notify_stamp_state(harness, view["view_id"])
     flow6 = answer_and_notify(
-        viewer,
+        harness, viewer,
+        label="negcap sixth (capped)",
         view_id=view["view_id"],
         write_token=token,
         question_id=view["question_ids"][0],
@@ -2362,24 +2761,38 @@ async def scenario_negatives_cap_dedup(harness: Harness) -> dict[str, Any]:
     out["sixth_status_code"] = flow6["notify"]["status_code"]
     out["sixth_retry_after"] = flow6["notify"].get("retry_after")
     out["sixth_body"] = flow6["notify"].get("body")
-    if flow6["notify"]["status_code"] != 429:
-        raise HarnessError(f"negcap 6th expected 429, got {flow6['notify']['status_code']}")
-    body6 = flow6["notify"]["body"] if isinstance(flow6["notify"]["body"], dict) else {}
-    if body6.get("creator_signal") != "capped":
-        raise HarnessError(f"negcap 6th creator_signal != capped: {body6}")
+    body6 = assert_notify_capped_shape(
+        flow6["notify"], label="negcap sixth (capped)"
+    )
+    out["sixth_limit"] = body6.get("limit")
+    out["sixth_count"] = body6.get("count")
+    out["sixth_window_seconds"] = body6.get("window_seconds")
     after6 = lane_counts(harness, view["view_id"])
     out["lane_before_sixth"] = before6
     out["lane_after_sixth"] = after6
     if before6 != after6:
         raise HarnessError(f"negcap 6th wrote rows: before={before6} after={after6}")
+    # The cap writes nothing — the dedup stamp of the 5th notify stands.
+    stamp_after6 = notify_stamp_state(harness, view["view_id"])
+    out["stamp_before_sixth"] = stamp_before6
+    out["stamp_after_sixth"] = stamp_after6
+    if stamp_after6.get("last_notified_hash") != stamp_before6.get(
+        "last_notified_hash"
+    ):
+        raise HarnessError(
+            f"negcap 6th moved the dedup stamp: {stamp_before6} -> "
+            f"{stamp_after6}"
+        )
 
     # Repeat the SAME committed hash -> no new row, dedup short-circuit.
     # Re-commit the last queued answer (same hash) by re-answering with
     # the same text, then notify.
     last_answer = "negcap answer 4"
     # Re-answer with the same text as the 5th queued (index 4).
+    before_dedup = lane_counts(harness, view["view_id"])
     recommit_flow = answer_and_notify(
-        viewer,
+        harness, viewer,
+        label="negcap dedup repeat",
         view_id=view["view_id"],
         write_token=token,
         question_id=view["question_ids"][0],
@@ -2388,10 +2801,38 @@ async def scenario_negatives_cap_dedup(harness: Harness) -> dict[str, Any]:
     )
     out["dedup_status_code"] = recommit_flow["notify"]["status_code"]
     out["dedup_body"] = recommit_flow["notify"].get("body")
+    # THE REPEAT IS STILL A 200 NO-CHANGE (fix round 2 did NOT turn the
+    # dedup short-circuit into a refusal): the short-circuit runs BEFORE
+    # the cap, costs nothing and writes nothing. Oracle: the unit leg
+    # ``test_a_dedup_repeat_does_not_burn_cap_budget``.
+    dedup_body = assert_notify_dedup_shape(
+        harness, view["view_id"], recommit_flow["notify"],
+        label="negcap dedup repeat",
+    )
+    out["dedup_notified"] = dedup_body.get("notified")
+    out["dedup_reason"] = dedup_body.get("reason")
+    after_dedup = lane_counts(harness, view["view_id"])
+    out["lane_before_dedup"] = before_dedup
+    out["lane_after_dedup"] = after_dedup
+    if before_dedup != after_dedup:
+        raise HarnessError(
+            f"negcap dedup repeat wrote rows: before={before_dedup} "
+            f"after={after_dedup}"
+        )
     return out
 
 async def scenario_negatives_creator(harness: Harness) -> dict[str, Any]:
-    """Negatives: terminal + superseded creator."""
+    """Negatives: terminal + superseded creator.
+
+    Both arms are the fix-round-2 REFUSAL contract: ``503`` with the
+    closed taxonomy row in ``error``, the human detail in ``reason``, the
+    additive ``creator_instance_status`` (terminal / superseded) and
+    ``creator_signal: refused:creator_instance_not_found`` agreeing with
+    ``error``. Neither arm carries a ``notified`` key nor echoes a hash,
+    neither burns the dedup stamp, neither writes a lane row, and neither
+    revives the creator (the supersession row and the instance status stay
+    unchanged).
+    """
     out: dict[str, Any] = {}
     api = MainApi(harness)
 
@@ -2439,7 +2880,8 @@ async def scenario_negatives_creator(harness: Harness) -> dict[str, Any]:
 
     before = lane_counts(harness, view["view_id"])
     flow = answer_and_notify(
-        viewer,
+        harness, viewer,
+        label="negatives-creator terminal",
         view_id=view["view_id"],
         write_token=token,
         question_id=view["question_ids"][0],
@@ -2447,17 +2889,34 @@ async def scenario_negatives_creator(harness: Harness) -> dict[str, Any]:
         note="negterm",
     )
     term["notify_status_code"] = flow["notify"]["status_code"]
-    term["notify_body"] = flow["notify"].get("body")
-    body = flow["notify"].get("body") if isinstance(flow["notify"].get("body"), dict) else {}
-    if flow["notify"]["status_code"] != 503:
-        raise HarnessError(f"negterm expected 503, got {flow['notify']['status_code']}")
-    if body.get("creator_instance_status") != "terminal":
-        raise HarnessError(f"negterm expected status terminal, got {body.get('creator_instance_status')!r}")
+    # THE REFUSAL CONTRACT (fix round 2): 503 + error
+    # creator_instance_not_found (the closed row) + creator_signal
+    # refused:creator_instance_not_found + creator_instance_status
+    # terminal — NO notified key, NO hash echo, the dedup stamp NOT
+    # burned. Oracle: the unit legs
+    # ``test_the_door_refuses_a_terminal_creator_without_reviving_it`` and
+    # ``test_the_door_refuses_each_terminal_status``.
+    term["notify_body"] = assert_notify_refusal_shape(
+        harness, view["view_id"], flow["notify"],
+        label="negatives-creator terminal",
+        error_row="creator_instance_not_found",
+        signal="refused:creator_instance_not_found",
+        status_detail="terminal",
+    )
     after = lane_counts(harness, view["view_id"])
     term["lane_before"] = before
     term["lane_after"] = after
     if before != after:
         raise HarnessError(f"negterm wrote rows: before={before} after={after}")
+    # NOT REVIVED: the door is narrower than MAIN — the shared prelude
+    # would revive a terminal creator; the public surface refuses.
+    status_after_notify = api.instance_info(creator_id).get("status")
+    term["status_after_notify"] = status_after_notify
+    if status_after_notify != term["status_after_terminate"]:
+        raise HarnessError(
+            f"negterm: the creator was revived ({term['status_after_terminate']!r}"
+            f" -> {status_after_notify!r})"
+        )
     out["terminal"] = term
 
     # ── SUPERSEDED arm ──
@@ -2547,7 +3006,8 @@ async def scenario_negatives_creator(harness: Harness) -> dict[str, Any]:
 
     before = lane_counts(harness, view2["view_id"])
     flow2 = answer_and_notify(
-        viewer2,
+        harness, viewer2,
+        label="negatives-creator superseded",
         view_id=view2["view_id"],
         write_token=token2,
         question_id=view2["question_ids"][0],
@@ -2555,12 +3015,19 @@ async def scenario_negatives_creator(harness: Harness) -> dict[str, Any]:
         note="negsup",
     )
     sup["notify_status_code"] = flow2["notify"]["status_code"]
-    sup["notify_body"] = flow2["notify"].get("body")
-    body2 = flow2["notify"].get("body") if isinstance(flow2["notify"].get("body"), dict) else {}
-    if flow2["notify"]["status_code"] != 503:
-        raise HarnessError(f"negsup expected 503, got {flow2['notify']['status_code']}")
-    if body2.get("creator_instance_status") != "superseded":
-        raise HarnessError(f"negsup expected status superseded, got {body2.get('creator_instance_status')!r}")
+    # THE SUPERSESSION FENCE (fix round 2): the same 503 refusal shape —
+    # error creator_instance_not_found + creator_signal
+    # refused:creator_instance_not_found + creator_instance_status
+    # superseded; no notified key, no hash echo, stamp not burned, the
+    # creator NOT revived. Oracle: the unit leg
+    # ``test_the_door_refuses_a_superseded_creator_without_reviving_it``.
+    sup["notify_body"] = assert_notify_refusal_shape(
+        harness, view2["view_id"], flow2["notify"],
+        label="negatives-creator superseded",
+        error_row="creator_instance_not_found",
+        signal="refused:creator_instance_not_found",
+        status_detail="superseded",
+    )
 
     after = lane_counts(harness, view2["view_id"])
     sup["lane_before"] = before
@@ -2636,7 +3103,8 @@ async def scenario_smoke(harness: Harness) -> dict[str, Any]:
     before = lane_counts(harness, view["view_id"])
     started = time.monotonic()
     flow = answer_and_notify(
-        viewer,
+        harness, viewer,
+        label="smoke #1",
         view_id=view["view_id"],
         write_token=token,
         question_id=view["question_ids"][0],
@@ -2644,13 +3112,13 @@ async def scenario_smoke(harness: Harness) -> dict[str, Any]:
     )
     out["notify_latency_s"] = round(time.monotonic() - started, 2)
     out["flow"] = flow
-    notify_body = flow["notify"]["body"] if isinstance(flow["notify"]["body"], dict) else {}
-    if flow["notify"]["status_code"] != 200:
-        raise HarnessError(f"notify did not succeed: {flow['notify']}")
-    if notify_body.get("creator_signal") != "queued":
-        raise HarnessError(f"creator_signal != queued: {notify_body}")
-    if "creator_instance_id" in notify_body:
-        raise HarnessError("the notify body leaked creator_instance_id")
+    # The fix-round-2 success contract: 200 notified:true, only because the
+    # stamp is PERSISTED and equals the answer_set_hash (the body echoes
+    # the persisted hash), and the creator's instance id never appears.
+    notify_body = assert_notify_queued_shape(
+        harness, view["view_id"], flow["notify"], label="smoke #1"
+    )
+    out["notify_body"] = notify_body
 
     after = lane_counts(harness, view["view_id"])
     out["lane_counts"] = {"before": before, "after": after}
@@ -2985,7 +3453,8 @@ async def _delivery_leg(
 
     before = lane_counts(harness, view["view_id"])
     flow = answer_and_notify(
-        viewer,
+        harness, viewer,
+        label=f"delivery {state}",
         view_id=view["view_id"],
         write_token=token,
         question_id=view["question_ids"][0],
@@ -2993,11 +3462,14 @@ async def _delivery_leg(
         note=f"notify-e2e-{state}",
     )
     leg["flow"] = flow
-    notify_body = flow["notify"]["body"] if isinstance(flow["notify"]["body"], dict) else {}
-    if flow["notify"]["status_code"] != 200:
-        raise HarnessError(f"notify did not succeed: {flow['notify']}")
-    if notify_body.get("creator_signal") != "queued":
-        raise HarnessError(f"creator_signal != queued: {notify_body}")
+    # The fix-round-2 success contract: 200 notified:true REQUIRES the
+    # stamp to be persisted and equal to the answer_set_hash (DB-checked
+    # here), and the body's last_notified_hash is that persisted stamp.
+    notify_body = assert_notify_queued_shape(
+        harness, view["view_id"], flow["notify"],
+        label=f"delivery {state}",
+    )
+    leg["notify_stamp_hash"] = notify_body.get("last_notified_hash")
     job_id = notify_body.get("job_id")
     message_id = notify_body.get("message_id")
 
