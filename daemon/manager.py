@@ -208,6 +208,8 @@ from .services.maintenance import (
     backstop_registration_params,
 )
 from .services.todo_manager import TodoManager
+from .services.todo_store import PersistentTodoManager  # todo-store-core: durable wrapper
+from .repositories.todo_graph.repository import TodoGraphRepository  # todo-store-core: durable todo-graph store
 from .services.question_manager import QuestionManager
 from .cancellation import (
     CancellationToken,
@@ -1316,6 +1318,14 @@ class InstanceManager:
             DiskWatchdogWatcher,
         )
 
+        # todo-store-core (per-instance todo store persistence): register
+        # the durable todo-graph table BEFORE create_all so the PG boot
+        # path materializes it on existing PG databases (the
+        # app_settings / resource_monitor / disk_watchdog precedent).
+        # Brand-new table ⇒ NO ``_ensure_postgres_columns`` mirror; the
+        # SQLite path is 20261218_120000_create_instance_todo_graphs.sql.
+        from .repositories.todo_graph.models import InstanceTodoGraph  # noqa: F401  # todo-store-core: register before create_all
+
         # L3: the backoff table is boot-critical (a missing row re-admits
         # the dispatch storm) — fail the boot loudly if it is not regged.
         assert "disk_watchdog_backoff" in SQLModel.metadata.tables
@@ -2339,8 +2349,15 @@ class InstanceManager:
         event_repo = EventRepository(engine=self._engine)
         self._event_bus = EventBus(event_repo=event_repo)
 
-        # Per-instance in-memory todo state for the todo tool surface
-        self._todo_manager = TodoManager()
+        # Per-instance todo state for the todo tool surface. The durable
+        # tier (todo-store-core): the DB (``instance_todo_graphs``) is the
+        # source of truth, RAM is a cache — PersistentTodoManager
+        # delegates to the pure in-memory TodoGraphManager and mirrors
+        # every mutation to the durable row via TodoGraphRepository
+        # (CAS, commit-before-ack, fail-loud on DB failure).
+        self._todo_manager = PersistentTodoManager(
+            TodoManager(), TodoGraphRepository(self._engine)
+        )
 
         # Per-instance in-memory question-pack state for the question tool
         # surface. QuestionManager mirrors TodoManager's threading.Lock +

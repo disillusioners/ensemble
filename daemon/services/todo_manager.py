@@ -9,9 +9,12 @@ on all structural mutations and exposes both graph primitives
 legacy flat-list API (``create(instance_id, list[str])``) which auto-
 converts to a linear chain for backward compatibility.
 
-Todos are not persisted; they exist for the lifetime of the daemon
-process and are used by the todo tool surface during a single instance
-run.
+Todos are not persisted HERE: :class:`TodoGraphManager` stays the pure
+in-memory engine and its state exists for the lifetime of the daemon
+process. The durable tier lives in ``daemon/services/todo_store.py``
+(:class:`PersistentTodoManager` — DB is the source of truth, RAM is a
+cache); it rehydrates this manager wholesale via
+:meth:`TodoGraphManager.install_snapshot`.
 
 Thread Safety:
     All state mutations and snapshot reads are guarded by a single
@@ -615,6 +618,52 @@ class TodoGraphManager:
         """
         with self._lock:
             self._instance_graphs.pop(instance_id, None)
+
+    def install_snapshot(self, instance_id: str, nodes: list[dict]) -> None:
+        """Wholesale-install a graph from a list of frozen 7-key dicts.
+
+        Durable-tier loader: :class:`daemon.services.todo_store.
+        PersistentTodoManager` calls this on a cache miss to rehydrate
+        the committed DB state (``instance_todo_graphs.graph``) into
+        RAM. Pure shape mapping — NO validation side effects beyond
+        the field mapping itself (no cycle check, no cap check): the
+        snapshot is committed state by construction and must load
+        verbatim, else the durable tier could never rehydrate a graph
+        it itself wrote.
+
+        Mapping: the list order is the insertion order; each dict is
+        the frozen seven-key schema (``id``, ``index``, ``text``,
+        ``status``, ``comment``, ``next_ids``, ``subtasks`` — subtask
+        items are ``{id, text, status}``). Rebuilt as
+        :class:`TodoNode` / :class:`SubTask` objects keyed by node id.
+
+        Args:
+            instance_id: Owning instance identifier (REPLACES any
+                in-memory graph for the instance).
+            nodes: The frozen node dicts to install.
+        """
+        rebuilt: dict[str, TodoNode] = {}
+        for i, node_dict in enumerate(nodes):
+            subtasks = [
+                SubTask(
+                    id=st["id"],
+                    text=st["text"],
+                    status=st["status"],
+                )
+                for st in (node_dict.get("subtasks") or [])
+            ]
+            node = TodoNode(
+                id=node_dict["id"],
+                text=node_dict["text"],
+                status=node_dict["status"],
+                comment=node_dict.get("comment", ""),
+                next_ids=list(node_dict.get("next_ids") or []),
+                index=node_dict.get("index", i),
+                subtasks=subtasks,
+            )
+            rebuilt[node.id] = node
+        with self._lock:
+            self._instance_graphs[instance_id] = rebuilt
 
     # ------------------------------------------------------------------
     # Public graph-mutation API
