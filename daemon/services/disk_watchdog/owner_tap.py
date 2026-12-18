@@ -131,6 +131,12 @@ def _human_age(seconds: Any) -> str:
     return f"{age / 86400.0:.1f} d old"
 
 
+def _owner_notice_enabled(service: Any) -> bool:
+    """The single owner-notice knob read (shared by both tap paths)."""
+    cfg = getattr(service, "config", None)
+    return bool(getattr(cfg, "owner_notice_enabled", False))
+
+
 def _population(service: Any) -> str:
     """The fenced population (``host:{mount}``)."""
     try:
@@ -433,7 +439,13 @@ def _rows_from_engine(engine: Any) -> list[Any]:
         from daemon.repositories.bash_spawn.models import BashSpawnRecord
 
         with Session(engine) as session:
-            rows = session.exec(select(BashSpawnRecord).limit(500)).all()
+            # created_at is a naive-UTC ISO Text column, so lexicographic
+            # order == chronological order.
+            rows = session.exec(
+                select(BashSpawnRecord)
+                .order_by(BashSpawnRecord.created_at.desc())
+                .limit(500)
+            ).all()
         return list(rows)
     except Exception as exc:  # noqa: BLE001 — no ledger, no attribution
         logger.warning(
@@ -899,7 +911,7 @@ async def run_owner_tap(
     }
     try:
         cfg = getattr(service, "config", None)
-        enabled = bool(getattr(cfg, "owner_notice_enabled", False))
+        enabled = _owner_notice_enabled(service)
         result["enabled"] = enabled
         if not enabled:
             result["skipped_reason"] = "disabled"
@@ -1067,6 +1079,8 @@ async def notify_deleted_open_holders(
     """
     sent: list[dict] = []
     try:
+        if not _owner_notice_enabled(service):
+            return sent
         holders = list((scan or {}).get("top_holders") or [])
         if not holders:
             return sent

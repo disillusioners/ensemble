@@ -705,3 +705,81 @@ def test_r10_the_board_card_lists_both_holder_kinds_and_the_estimate():
     assert second["created"] is False
     assert second["detail"] == "the open card's body was refreshed in place"
     assert len(manager.board_service.items) == 1
+
+# ── ITEM 6: static "never deletes / never kills / never closes" pin ──────
+
+
+import ast
+import pathlib
+
+
+def _owner_tap_path() -> pathlib.Path:
+    return pathlib.Path(__file__).parents[4] / "daemon/services/disk_watchdog/owner_tap.py"
+
+
+FORBIDDEN_CALL_ATTRS = {"remove", "unlink", "rmdir", "rmtree", "kill", "killpg", "close"}
+
+
+def _forbidden_hits(path: pathlib.Path) -> list[tuple[int, str]]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    hits: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name in ("shutil", "signal"):
+                    hits.append((node.lineno, f"import {alias.name}"))
+        if isinstance(node, ast.ImportFrom):
+            if node.module in ("os", "shutil", "signal", "pathlib"):
+                for alias in node.names:
+                    if alias.name in FORBIDDEN_CALL_ATTRS:
+                        hits.append(
+                            (node.lineno, f"from {node.module} import {alias.name}")
+                        )
+                    if node.module in ("shutil", "signal"):
+                        hits.append(
+                            (node.lineno, f"from {node.module} import ...")
+                        )
+        if isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Attribute):
+                if (
+                    isinstance(func.value, ast.Name)
+                    and func.value.id == "os"
+                    and func.attr in FORBIDDEN_CALL_ATTRS
+                ):
+                    hits.append((node.lineno, f"os.{func.attr}(...)"))
+                if (
+                    isinstance(func.value, ast.Name)
+                    and func.value.id == "shutil"
+                    and func.attr == "rmtree"
+                ):
+                    hits.append((node.lineno, "shutil.rmtree(...)"))
+                if isinstance(func.value, ast.Name) and func.value.id == "signal":
+                    hits.append((node.lineno, f"signal.{func.attr}(...)"))
+                if func.attr in ("unlink", "rmdir"):
+                    hits.append((node.lineno, f".{func.attr}(...)"))
+    return hits
+
+
+def test_static_owner_tap_never_deletes_kills_or_closes():
+    hits = _forbidden_hits(_owner_tap_path())
+    assert not hits, "forbidden destructive calls in owner_tap.py: " + ", ".join(
+        f"line {ln}: {desc}" for ln, desc in hits
+    )
+
+
+@pytest.mark.asyncio
+async def test_behavioural_owner_tap_does_not_delete_tmp_entry(engine, tmp_path):
+    entry = tmp_path / "held.bin"
+    entry.write_text("x", encoding="utf-8")
+    assert entry.exists()
+    from types import SimpleNamespace
+
+    service = FakeService(engine=engine, manager=FakeManager())
+    await owner_tap.run_owner_tap(
+        service,
+        SimpleNamespace(used_ratio=0.93, avail_bytes=10**9),
+        tmp_root=str(tmp_path),
+        proc_root=str(tmp_path / "proc"),
+    )
+    assert entry.exists()

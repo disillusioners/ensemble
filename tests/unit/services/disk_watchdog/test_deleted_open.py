@@ -300,8 +300,9 @@ async def test_do8_the_second_scan_inside_ten_minutes_is_skipped(
 async def test_do8b_a_skipped_gate_still_keeps_the_estimate_independent_of_the_owner_knob(
     engine, tmp_path,
 ):
-    """The gate lives in deleted_open, so the estimate runs with the
-    owner-notice knob OFF (only the notices are gated by that knob)."""
+    """The ESTIMATE runs with the owner-notice knob OFF: only the
+    holder notices are gated by that knob (in owner_tap), so the scan
+    and its top holders survive."""
     proc_root = _make_proc(tmp_path, {})
     service = FakeService(
         engine=engine,
@@ -563,3 +564,106 @@ async def test_do10d_an_unavailable_scan_still_writes_its_one_line_alert(
         "deleted-but-open estimate UNAVAILABLE:"
     )
     assert result["skipped_reason"] == ""
+
+# ── ITEM 6: static "never deletes / never kills / never closes" pin ──────
+
+
+import ast
+import pathlib
+
+
+def _deleted_open_path() -> pathlib.Path:
+    return pathlib.Path(__file__).parents[4] / "daemon/services/disk_watchdog/deleted_open.py"
+
+
+FORBIDDEN_CALL_ATTRS_DO = {"remove", "unlink", "rmdir", "rmtree", "kill", "killpg", "close"}
+
+
+def _forbidden_hits_do(path: pathlib.Path) -> list[tuple[int, str]]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    hits: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name in ("shutil", "signal"):
+                    hits.append((node.lineno, f"import {alias.name}"))
+        if isinstance(node, ast.ImportFrom):
+            if node.module in ("os", "shutil", "signal", "pathlib"):
+                for alias in node.names:
+                    if alias.name in FORBIDDEN_CALL_ATTRS_DO:
+                        hits.append(
+                            (node.lineno, f"from {node.module} import {alias.name}")
+                        )
+                    if node.module in ("shutil", "signal"):
+                        hits.append(
+                            (node.lineno, f"from {node.module} import ...")
+                        )
+        if isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Attribute):
+                if (
+                    isinstance(func.value, ast.Name)
+                    and func.value.id == "os"
+                    and func.attr in FORBIDDEN_CALL_ATTRS_DO
+                ):
+                    hits.append((node.lineno, f"os.{func.attr}(...)"))
+                if (
+                    isinstance(func.value, ast.Name)
+                    and func.value.id == "shutil"
+                    and func.attr == "rmtree"
+                ):
+                    hits.append((node.lineno, "shutil.rmtree(...)"))
+                if isinstance(func.value, ast.Name) and func.value.id == "signal":
+                    hits.append((node.lineno, f"signal.{func.attr}(...)"))
+                if func.attr in ("unlink", "rmdir"):
+                    hits.append((node.lineno, f".{func.attr}(...)"))
+    return hits
+
+
+def test_static_deleted_open_never_deletes_kills_or_closes():
+    hits = _forbidden_hits_do(_deleted_open_path())
+    assert not hits, "forbidden destructive calls in deleted_open.py: " + ", ".join(
+        f"line {ln}: {desc}" for ln, desc in hits
+    )
+
+
+@pytest.mark.asyncio
+async def test_behavioural_deleted_open_does_not_delete_tmp_entry(engine, tmp_path):
+    entry = tmp_path / "held.bin"
+    entry.write_text("x", encoding="utf-8")
+    assert entry.exists()
+    from types import SimpleNamespace
+
+    # Use the module's FakeService if present; otherwise conftest.
+    try:
+        service = FakeService(engine=engine, manager=FakeManager())
+    except NameError:
+        from .conftest import FakeService as _FS
+
+        service = _FS(engine=engine, manager=FakeManager())
+    monkeypatch = None
+    import unittest.mock as _m
+
+    # stub scan to avoid /proc
+    def _stub(**kw):
+        return {
+            "available": True,
+            "error": "",
+            "deleted_open_bytes": 1,
+            "lower_bound": False,
+            "sized_entries": 0,
+            "count_only_entries": 0,
+            "top_holders": [],
+        }
+
+    import daemon.services.disk_watchdog.deleted_open as _do
+
+    orig = _do.scan_deleted_open
+    _do.scan_deleted_open = _stub
+    try:
+        await _do.run_deleted_open(
+            service, SimpleNamespace(used_ratio=0.93, avail_bytes=10**9)
+        )
+    finally:
+        _do.scan_deleted_open = orig
+    assert entry.exists()

@@ -945,3 +945,77 @@ async def test_status_shows_the_spacing_deadline_and_the_backoff(engine):
     assert view["spacing"]["backoff_remaining_s"] > 0
     assert view["spacing"]["reason"]
     assert view["post_void_backoff_until"]
+
+# ── ITEM 5: full timer level x state grid (nine cells) ───────────────────
+
+
+import pytest as _pytest
+
+
+@_pytest.mark.parametrize(
+    "level,state",
+    [
+        ("below_cap", "anchor_none"),
+        ("below_cap", "anchor_fresh"),
+        ("below_cap", "lane_in_flight"),
+        ("cap", "anchor_none"),
+        ("cap", "anchor_fresh"),
+        ("cap", "lane_in_flight"),
+        ("critical", "anchor_none"),
+        ("critical", "anchor_fresh"),
+        ("critical", "lane_in_flight"),
+    ],
+    ids=[
+        "below_cap_anchor_none_dispatches",
+        "below_cap_anchor_fresh_refused_rule6",
+        "below_cap_lane_in_flight_refused_census",
+        "cap_anchor_none_dispatches",
+        "cap_anchor_fresh_refused_rule6",
+        "cap_lane_in_flight_refused_census",
+        "critical_anchor_none_dispatches",
+        "critical_anchor_fresh_refused_rule6",
+        "critical_lane_in_flight_refused_census",
+    ],
+)
+@_pytest.mark.asyncio
+async def test_timer_level_state_grid(engine, monkeypatch, level, state):
+    from .test_run_now import _stub_statvfs
+
+    if level == "below_cap":
+        ratio = 0.50
+        seed = False
+    elif level == "cap":
+        ratio = STUB_CAP
+        seed = True
+    else:
+        ratio = STUB_CRITICAL
+        seed = True
+
+    monkeypatch.setattr(
+        "daemon.services.disk_watchdog.sampler.statvfs_sample",
+        _stub_statvfs(ratio),
+    )
+    live_rows = _live_lane_rows() if state == "lane_in_flight" else []
+    jobs = FakeJobQueueService()
+    svc = _svc(engine, job_service=jobs, live_rows=live_rows)
+    if seed:
+        _seed_ring(engine, svc, ratio)
+    if state == "anchor_fresh":
+        svc.fences.record_anchor("disk-cleanup", "job-earlier")
+
+    result = await svc.run_now(
+        reason="hourly", requester_agent_id="ari", trigger="timer"
+    )
+
+    if state == "anchor_none":
+        assert result["dispatched"] is True, result.get("refused")
+        assert result["effective_mode"] == "timer"
+        assert jobs.calls
+    elif state == "anchor_fresh":
+        assert result["dispatched"] is False
+        assert "rule 6" in result["refused"]
+        assert jobs.calls == []
+    else:
+        assert result["dispatched"] is False
+        assert "rule 3" in result["refused"]
+        assert jobs.calls == []

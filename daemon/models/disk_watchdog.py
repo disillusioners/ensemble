@@ -1,7 +1,7 @@
 """``disk_watchdog`` — DATA + SETTINGS FOUNDATION for the system-level
 disk watchdog service (feature/system-disk-metric-alert).
 
-Five SQLModel tables. Storage posture (the ``resource_monitor`` /
+Seven SQLModel tables. Storage posture (the ``resource_monitor`` /
 ``maintenance_task_ledger`` precedents):
 
 * **SQLite** — the companion migration
