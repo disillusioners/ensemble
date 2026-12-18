@@ -113,25 +113,16 @@ vocabulary (401 / 404 / 400 / 409 / 429 / 503). ``/answer`` and
 ``/state`` enqueue nothing and are NOT limited. The limiter fails
 OPEN on internal error, the passcode limiter's posture.
 
-ROUND-5 INTERIM (A) — THE MESSAGE LANE IS UNWIRED
---------------------------------------------------
-On the public-surface sidecar the enqueue step ALWAYS refuses: the
-shim raises the TYPED
-``daemon.standalone_public_lifespan.PublicSurfaceDeliveryUnavailable``
-and this router maps it to 503
-``public_surface_delivery_unavailable`` with
-``creator_instance_status: "delivery_unavailable"`` — never
-``creator_instance_not_found`` (O2: a delivery-capability refusal is
-not an instance fact), never a 200 ``notified:true`` (B2: the old
-body claimed a delivery that provably never happened). No JobItem
-row is written and no queue slot is consumed — B1's slot-exhaustion
-DoS (five notifies → ``system_parallel_queue``'s
-``concurrency_limit=5`` exhausted → every message job on the
-project's parallel queue refused until restart) is structurally
-impossible. The rate-limit bucket above still bounds the ENDPOINTS
-(the refusal is honest, not free). A future delivery path
-(escalated options B/C, Emperor-owned) is a WIRING change on the
-lifespan side; this taxonomy row stays.
+THE MESSAGE LANE (2026-12-17 — the door): on the public-surface
+sidecar the notify step goes through the TYPED door
+(``daemon.services.sidecar_message_lane.PublicSurfaceMessageLane``),
+which calls the SHARED message lane in this process and writes the
+SAME rows MAIN's notify writes (MessageQueue + Task + JobItem, with
+``JobItem.job_id == Task.work_id``). The interim refusal
+(``public_surface_delivery_unavailable``) survives ONLY as the
+fail-closed default — it is raised when NO door is injected (the shim
+has no queue service AND no message lane). The rate-limit bucket above
+still bounds the ENDPOINTS.
 
 SIZE RATIONALE
 --------------
@@ -161,6 +152,29 @@ logger = logging.getLogger(__name__)
 #: The interactive lane's URL prefix — under the anonymous public
 #: prefix (see the module docstring).
 INTERACTIVE_PREFIX = "/views/public/interactive"
+
+# ── the creator-signal vocabulary (2026-12-17) ──────────────────────────
+#
+#: The ADDITIVE lane field ``creator_signal`` — the lane's own
+#: follow-up, carried by the ``/commit`` and ``/notify`` bodies.
+#:
+#: ``queued`` — the creator signal is in the lane.
+#: ``consumed_mid_turn`` — the creator consumed it INSIDE a live turn.
+#:     DOCUMENTED BUT UNREACHABLE from this lane: mid-turn consumption
+#:     happens through the MAIN's RAM FIFO (``daemon/manager.py`` —
+#:     ``_pending_injections`` / ``set_injection``), which lives in the
+#:     MAIN's PROCESS; the notify lane is DURABLE (MessageQueue + Task
+#:     + JobItem) and delivers at the creator's NEXT turn start. This
+#:     surface NEVER emits the value — a unit pin asserts it.
+#: ``refused:<reason>`` — the typed refusal; the reason is a row of the
+#:     lane's CLOSED taxonomy (``_NOTIFY_ERROR_ROWS``), so the signal and
+#:     the ``error`` field always agree.
+#: ``capped`` — the per-view notify cap refused the signal.
+CREATOR_SIGNAL_QUEUED = "queued"
+# never emitted by this surface (mid-turn FIFO lives in MAIN's process)
+CREATOR_SIGNAL_CONSUMED_MID_TURN = "consumed_mid_turn"
+CREATOR_SIGNAL_CAPPED = "capped"
+CREATOR_SIGNAL_REFUSED_PREFIX = "refused:"
 
 #: The write-token header (C2). The token may also travel in the
 #: JSON body under the ``token`` field.
@@ -589,6 +603,78 @@ def _normalize_commit(result: Any, view_id: str) -> dict[str, Any]:
     return data
 
 
+def _notify_idempotency_prefix(view_id: str) -> str:
+    """Single source of the notify-lane idempotency-key prefix.
+
+    The cap module owns the prefix (``NOTIFY_IDEMPOTENCY_PREFIX`` =
+    ``qa-notify:``); the router builds both producer keys via this
+    helper so the two call sites (``/notify`` and the ``/commit``
+    auto-signal) and the cap's count can never drift apart.
+    """
+    from daemon.services.live_view_notify_cap import notify_idempotency_prefix
+
+    return notify_idempotency_prefix(view_id)
+
+
+def _notify_cap_decision(service: Any, view_id: str) -> Any:
+    """The per-view notify cap's verdict — ``None`` when there is none.
+
+    The cap lives on the SERVICE (it owns the engine); the router asks
+    for the verdict. A service that exposes no cap check ⇒ ``None``
+    ⇒ no cap is enforced (the fail-OPEN posture the lane's per-client
+    token bucket already uses). A raising check also degrades to
+    fail-open: the cap is a FLOOD bound, not a correctness gate, and
+    failing closed would turn a DB hiccup into an outage of the notify
+    lane.
+    """
+    checker = getattr(service, "check_notify_cap", None)
+    if not callable(checker):
+        return None
+    # The cap ALREADY fails open on a read failure (reason=
+    # "cap_read_failed") — do NOT wrap it in a second try/except that
+    # drops the reason and returns None (the earlier two-layer design).
+    # Only guard against an unexpected non-flood-bound exception, and
+    # when that happens return the SAME fail-open decision carrying
+    # the reason, so the lane's verdict stays honest.
+    try:
+        return checker(view_id)
+    except Exception as exc:  # noqa: BLE001 — the cap is a flood bound
+        # TYPE only: the cap's LIKE binds the full view id, so a
+        # StatementError's text can echo it back.
+        logger.warning(
+            "[LiveViewInteractive] notify-cap check failed for view %s: %s",
+            _view_id_log_prefix(view_id),
+            type(exc).__name__,
+        )
+        from daemon.services.live_view_notify_cap import NotifyCapDecision
+
+        # Carry the configured M/window (not a hard-coded 5/3600) so the
+        # fail-open fallback stays honest about the house posture.
+        _cap_cfg = getattr(service, "_notify_cap", None)
+        _limit = int(getattr(_cap_cfg, "max_per_hour", 5) or 5)
+        _window = int(getattr(_cap_cfg, "window_seconds", 3600) or 3600)
+
+        return NotifyCapDecision(
+            allowed=True,
+            count=0,
+            limit=_limit,
+            window_seconds=_window,
+            retry_after_seconds=0,
+            reason="cap_read_failed",
+        )
+
+
+def _refusal_signal(reason: str | None) -> str:
+    """The lane's refusal signal — ``refused:<row>`` (a closed-taxonomy row).
+
+    The reason maps through :func:`_notify_failure_fields`, so the
+    signal NEVER invents a vocabulary row: the ``error`` field and the
+    ``creator_signal`` field always agree.
+    """
+    error_row, _human_reason, _status = _notify_failure_fields(reason)
+    return f"{CREATOR_SIGNAL_REFUSED_PREFIX}{error_row}"
+
+
 def _creator_fields(view: Any) -> tuple[str | None, str | None, str | None]:
     """Return ``(agent_id, instance_id, project_id)`` of the creator."""
     agent_id = getattr(view, "creator_agent_id", None)
@@ -883,19 +969,20 @@ async def _authorize(
 
 #: The notify lane's 503 taxonomy — SETTLED (see security-design.md
 #: §8.5 and the dated "settled envelope" note); EXTENDED by the
-#: ROUND-5 INTERIM (A). The ``error`` field carries the taxonomy ROW
-#: and the human detail rides in ``reason``;
+#: 2026-12-17 door. The ``error`` field carries the taxonomy ROW and
+#: the human detail rides in ``reason``;
 #: ``creator_instance_status`` says WHICH instance condition failed.
 #: The four rows are exhaustive — every enqueue failure lands on one
 #: of them:
 #:
-#:     public_surface_delivery_unavailable — the sidecar's message
-#:                                  lane is UNWIRED (round-5 interim
-#:                                  A): no creator job is enqueued
-#:                                  from this surface at all
+#:     public_surface_delivery_unavailable — no door is injected (the
+#:                                  fail-closed default): no creator
+#:                                  job is enqueued and no row is
+#:                                  written.
 #:     creator_instance_not_found  — the creator instance is gone
-#:                                  (absent on the view, or the message
-#:                                  lane raised ValueError)
+#:                                  (absent on the view) or the door
+#:                                  refused a terminal / superseded
+#:                                  creator.
 #:     messaging_service_not_wired — no manager on ``app.state``
 #:     enqueue_failed              — any other enqueue exception
 _NOTIFY_ERROR_ROWS: tuple[str, ...] = (
@@ -943,6 +1030,53 @@ def _notify_failure_fields(reason: str | None) -> tuple[str, str, str]:
             "creator instance not found",
             "not_found",
         )
+    if detail == "creator_agent_not_found":
+        # MAJOR-1(a): the door pre-validated the creator's agent_id and
+        # refused (ZERO rows) — the agent is not resolvable on this
+        # surface. The closed row is the catch-all (an agent fact must
+        # not masquerade as an instance fact, O2's taxonomy fix).
+        return (
+            "enqueue_failed",
+            "creator agent not found on this surface — no signal was "
+            "enqueued",
+            "agent_not_found",
+        )
+    if detail == "creator_instance_terminal":
+        # The door is NARROWER THAN MAIN: the shared prelude would revive
+        # a terminal creator, so the public surface refuses instead. The
+        # row stays the CLOSED ``creator_instance_not_found`` row (no
+        # vocabulary growth) and the additive status says WHICH condition
+        # failed.
+        return (
+            "creator_instance_not_found",
+            "creator instance is terminal — this surface never revives a "
+            "finished creator (no signal was enqueued and no row was "
+            "written)",
+            "terminal",
+        )
+    if detail == "creator_instance_superseded":
+        # The supersession fence (G1) fired inside the shared lane's
+        # prelude: zero rows, the creator NOT revived. The fence's
+        # RELEASE semantics are untouched — the door only inherits the
+        # gate. Same closed row, additive status.
+        return (
+            "creator_instance_not_found",
+            "creator instance is superseded — the supersession fence "
+            "refused the signal (no signal was enqueued and no row was "
+            "written)",
+            "superseded",
+        )
+    if detail == "wrong_origin":
+        # The door is origin-tagged: only the notify origin is accepted.
+        # Unreachable from the public route (the router always passes
+        # the notify source) — the catch-all row keeps the vocabulary
+        # closed.
+        return (
+            "enqueue_failed",
+            "creator signal refused — the lane accepts the notify origin "
+            "only",
+            "unknown",
+        )
     if detail == "absent_on_view":
         return (
             "creator_instance_not_found",
@@ -964,14 +1098,28 @@ async def _enqueue_creator_job(
     message: str,
     *,
     idempotency_key: str | None = None,
-) -> tuple[str | None, str | None, bool, str | None]:
+) -> tuple[str | None, str | None, bool, str | None, str | None]:
     """Enqueue a message for the view's creator agent via the message lane.
 
-    Returns ``(job_id, message_id, ok, reason)``. ``ok`` is False when
-    the manager is not wired, the view has no creator instance, or the
-    enqueue raised — the caller decides whether that is fatal (for
-    ``/notify`` it is; for ``/commit`` it is not: the commit itself is
-    already durable).
+    Returns ``(job_id, message_id, ok, reason, creator_signal)``.
+    ``ok`` is False when the manager is not wired, the view has no
+    creator instance, or the enqueue raised — the caller decides
+    whether that is fatal (for ``/notify`` it is; for ``/commit`` it is
+    not: the commit itself is already durable).
+
+    ``creator_signal`` is the ONLY success authority the caller may
+    read: ``queued`` means the creator's dispatch Task exists (the
+    target WILL be woken); anything else (``refused:*``) means it does
+    not, or its state is unknown. A ``refused:*`` signal is never a
+    delivery claim, even when ``ok`` is True (the lane wrote a message
+    row without a dispatch Task).
+
+    ``creator_signal`` is the ADDITIVE lane field (2026-12-17): ``queued``
+    on success, ``refused:<reason>`` on a typed refusal. It is NEVER
+    ``consumed_mid_turn`` from this lane — see the module docstring's
+    note: mid-turn consumption happens in the MAIN's RAM FIFO, which
+    this surface cannot observe (the notify lane is durable and
+    delivers at the next turn start).
 
     ``job_id`` is the job handle and ``message_id`` the message handle
     — the manager returns an ``AsyncMessageResult`` carrying BOTH, and
@@ -990,13 +1138,13 @@ async def _enqueue_creator_job(
             "[LiveViewInteractive] messaging service not wired — "
             "creator notification dropped"
         )
-        return None, None, False, "messaging_service_not_wired"
+        return None, None, False, "messaging_service_not_wired", None
     if not instance_id:
         logger.warning(
             "[LiveViewInteractive] view has no creator instance — "
             "creator notification dropped"
         )
-        return None, None, False, "absent_on_view"
+        return None, None, False, "absent_on_view", None
     enqueue_kwargs: dict[str, Any] = {}
     if idempotency_key:
         enqueue_kwargs["idempotency_key"] = idempotency_key
@@ -1024,14 +1172,33 @@ async def _enqueue_creator_job(
             "public-surface sidecar (view %s) — signal not enqueued",
             _view_id_log_prefix(str(getattr(view, "id", "") or "")) or "unknown",
         )
-        return None, None, False, "public_surface_delivery_unavailable"
+        return (
+            None,
+            None,
+            False,
+            "public_surface_delivery_unavailable",
+            None,
+        )
     except ValueError as exc:  # the caller maps this
+        # The door's typed refusals (a missing / terminal / superseded
+        # creator) carry their reason token on the exception — the
+        # shared lane's own missing-instance guard carries none, so the
+        # fallback stays the LEGACY ``creator_instance_not_found`` row
+        # (the MAIN's mapping is unchanged — no pin churn).
+        reason = getattr(exc, "reason", None)
+        if not isinstance(reason, str) or not reason:
+            reason = "creator_instance_not_found"
+        # LOG HYGIENE: the PREFIX (never the full view id) + the human
+        # reason + the exception TYPE — never the exception TEXT (it can
+        # echo the id back as a DB bound parameter).
+        _error_row, human_reason, _status = _notify_failure_fields(reason)
         logger.warning(
-            "[LiveViewInteractive] creator instance not found (view %s): %s",
+            "[LiveViewInteractive] creator signal refused (view %s): %s (%s)",
             _view_id_log_prefix(str(getattr(view, "id", "") or "")) or "unknown",
+            human_reason,
             type(exc).__name__,
         )
-        return None, None, False, "creator_instance_not_found"
+        return None, None, False, reason, None
     except Exception as exc:  # noqa: BLE001 — the caller maps this
         logger.warning(
             "[LiveViewInteractive] creator message enqueue failed "
@@ -1039,16 +1206,26 @@ async def _enqueue_creator_job(
             _view_id_log_prefix(str(getattr(view, "id", "") or "")) or "unknown",
             type(exc).__name__,
         )
-        return None, None, False, f"enqueue_failed ({type(exc).__name__})"
+        return None, None, False, f"enqueue_failed ({type(exc).__name__})", None
     job_id = getattr(result, "job_id", None)
     if not job_id:
-        job_id = getattr(result, "message_id", None)
+        # empty job_id = failure (the lane deliberately carries
+        # queued/not_queued_reason and writes no JobItem when not queued)
+        message_id = getattr(result, "message_id", None)
+        return (
+            None,
+            message_id if isinstance(message_id, str) else None,
+            True,
+            None,
+            getattr(result, "creator_signal", None) or CREATOR_SIGNAL_QUEUED,
+        )
     message_id = getattr(result, "message_id", None)
     return (
         job_id if isinstance(job_id, str) else None,
         message_id if isinstance(message_id, str) else None,
         True,
         None,
+        getattr(result, "creator_signal", None) or CREATOR_SIGNAL_QUEUED,
     )
 
 
@@ -1447,14 +1624,13 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
         (``qa-notify:{view_id}:{answer_set_hash}``) as defense in
         depth under the route-level dedup.
 
-        ROUND-5 INTERIM (A): on the public-surface sidecar the signal
-        ALWAYS refuses (503 taxonomy via the notify lane; the commit
-        itself stays 200 — it is already durable). No signal succeeds,
-        so the persisted-hash dedup above is INERT on this surface:
-        every commit attempts the signal, every attempt is refused
-        honestly, no JobItem row is written, no queue slot is
-        consumed. The rate-limit token is still spent (the flood
-        vector is request volume, not signal success).
+        THE DOOR (2026-12-17): on the public-surface sidecar the
+        commit's auto-signal goes through the typed door, so it
+        SUCCEEDS (200, ``creator_signal: "queued"``) when the door is
+        wired, and refuses honestly (503) otherwise. The persisted-hash
+        dedup above is LIVE on this surface: an identical commit does
+        not enqueue a second signal. The rate-limit token is still
+        spent (the flood vector is request volume, not signal success).
         """
         guard = await _authorize(request, view_id)
         if isinstance(guard, Response):
@@ -1493,41 +1669,72 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
         if isinstance(state_for_dedup, dict):
             last_notified = state_for_dedup.get("last_notified_hash")
         job_id = None
+        creator_signal: str | None = None
         if not (last_notified is not None and last_notified == committed_hash):
-            job_id, _message_id, ok, _reason = await _enqueue_creator_job(
-                request,
-                view,
-                _commit_message(view, view_id, payload),
-                idempotency_key=(
-                    f"qa-notify:{view_id}:{committed_hash}"
-                    if isinstance(committed_hash, str) and committed_hash
-                    else None
-                ),
-            )
-            if not ok:
-                job_id = None
+            # THE CAP (2026-12-17): the per-view notify cap is checked
+            # AFTER the dedup short-circuit and BEFORE the signal. A
+            # capped commit keeps its DURABLE answer-set commit (the
+            # commit is the endpoint's own effect) and simply SKIPS the
+            # creator signal — the body says so (``creator_signal:
+            # "capped"``). Nothing is written on the message lane.
+            cap_decision = _notify_cap_decision(service, view_id)
+            if cap_decision is not None and not cap_decision.allowed:
+                creator_signal = CREATOR_SIGNAL_CAPPED
             else:
-                # O5 — the commit's OWN signal PERSISTS the notified
-                # hash. Without this the next identical /commit would
-                # still find ``last_notified_hash`` NULL and enqueue a
-                # SECOND creator signal for the SAME answer set (the
-                # "no duplicate creator signals" rule).
-                try:
-                    await asyncio.to_thread(
-                        service.mark_notified,
-                        view_id,
-                        last_notified_hash=committed_hash,
-                    )
-                except Exception as exc:  # noqa: BLE001 — best effort
-                    # Q1.3: the PREFIX — never the full 128-bit view id —
-                    # and the exception TYPE only. The exception TEXT can
-                    # echo the id back as a DB bound parameter.
-                    logger.warning(
-                        "[LiveViewInteractive] mark_notified failed for %s: %s",
-                        _view_id_log_prefix(view_id),
-                        type(exc).__name__,
-                    )
+                (
+                    job_id,
+                    _message_id,
+                    ok,
+                    _reason,
+                    creator_signal,
+                ) = await _enqueue_creator_job(
+                    request,
+                    view,
+                    _commit_message(view, view_id, payload),
+                    idempotency_key=(
+                        (
+                            _notify_idempotency_prefix(view_id) + committed_hash
+                        )
+                        if isinstance(committed_hash, str) and committed_hash
+                        else None
+                    ),
+                )
+                if not ok:
+                    job_id = None
+                    creator_signal = _refusal_signal(_reason)
+                elif creator_signal == CREATOR_SIGNAL_QUEUED:
+                    # O5 — the commit's OWN signal PERSISTS the notified
+                    # hash, but ONLY when a dispatch Task actually exists
+                    # (``queued``). A refused signal (the deferred-pause
+                    # marker) delivered nothing: stamping would burn the
+                    # dedup budget for a signal the creator never got, so
+                    # a repeat commit could no longer retry it. Without
+                    # the stamp the next identical /commit would still
+                    # find ``last_notified_hash`` NULL and enqueue a
+                    # SECOND creator signal for the SAME answer set (the
+                    # "no duplicate creator signals" rule) — the lane's
+                    # idempotency key is the defense in depth there.
+                    try:
+                        await asyncio.to_thread(
+                            service.mark_notified,
+                            view_id,
+                            last_notified_hash=committed_hash,
+                        )
+                    except Exception as exc:  # noqa: BLE001 — best effort
+                        # Q1.3: the PREFIX — never the full 128-bit view id —
+                        # and the exception TYPE only. The exception TEXT can
+                        # echo the id back as a DB bound parameter.
+                        logger.warning(
+                            "[LiveViewInteractive] mark_notified failed for %s: %s",
+                            _view_id_log_prefix(view_id),
+                            type(exc).__name__,
+                        )
         payload["job_id"] = job_id
+        # The ADDITIVE lane field (2026-12-17) — the lane's own
+        # follow-up: ``queued`` (the signal is in the lane) /
+        # ``refused:<reason>`` / ``capped``. The creator's INSTANCE ID is
+        # NEVER in the body — the viewer must not learn it.
+        payload["creator_signal"] = creator_signal or CREATOR_SIGNAL_QUEUED
         return JSONResponse(
             status_code=200,
             content=jsonable_encoder(payload),
@@ -1547,15 +1754,14 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
         short-circuit (200 ``no_changes_since_last_notify``), then the
         commit row + enqueue via the message lane.
 
-        ROUND-5 INTERIM (A): the message lane is UNWIRED on this
-        surface, so the enqueue step ALWAYS refuses — this endpoint
-        answers 503 ``public_surface_delivery_unavailable`` (the honest
-        delivery-capability refusal; B1's Task-less-job slot exhaustion
-        and B2's false ``notified:true`` are both structurally gone
-        because no job is ever written). The dedup stamp never lands
-        (``last_notified_hash`` stays NULL), so the short-circuit 200
-        above is unreachable on this surface — every notify gets the
-        same honest refusal.
+        THE DOOR (2026-12-17): the message lane goes through the
+        typed door on this surface, so the enqueue step SUCCEEDS (200,
+        ``creator_signal: "queued"``) when the door is wired and
+        refuses honestly (503) otherwise. B1's Task-less-job slot
+        exhaustion and B2's false ``notified:true`` are both
+        structurally gone — the rows the door writes carry a Task, so
+        they finalize and release their slot. The dedup stamp lands on
+        a successful signal.
 
         503 on enqueue failure: the taxonomy ROW rides in ``error``
         (``public_surface_delivery_unavailable`` |
@@ -1609,6 +1815,10 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
             return _service_error(exc, view_id)
         last_notified = state.get("last_notified_hash")
         if last_notified is not None and last_notified == current:
+            # THE DEDUP SHORT-CIRCUIT (2026-12-17 ordering): a repeat
+            # with the SAME answer-set hash costs NOTHING and never
+            # burns cap budget — the cap is checked AFTER this
+            # short-circuit.
             return JSONResponse(
                 status_code=200,
                 content={
@@ -1617,8 +1827,38 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
                     "answer_set_hash": current,
                     "last_notified_hash": current,
                     "last_notified_at": state.get("last_notified_at"),
+                    "creator_signal": CREATOR_SIGNAL_QUEUED,
                 },
                 headers=_API_HEADERS,
+            )
+        # THE CAP (2026-12-17): the per-view notify cap is checked
+        # AFTER the dedup short-circuit and BEFORE ANY row write — a
+        # capped notify writes NOTHING (no commit row, no MessageQueue
+        # row, no Task row, no JobItem row) and answers 429 with an
+        # honest body + ``Retry-After``.
+        cap_decision = _notify_cap_decision(service, view_id)
+        if cap_decision is not None and not cap_decision.allowed:
+            retry_after = int(getattr(cap_decision, "retry_after_seconds", 0) or 0)
+            headers = dict(_API_HEADERS)
+            if retry_after > 0:
+                headers["Retry-After"] = str(retry_after)
+            return JSONResponse(
+                status_code=429,
+                content={
+                    "error": "notify_rate_limited",
+                    "reason": (
+                        "the notify cap for this view is exhausted — "
+                        "no signal was enqueued and nothing was written"
+                    ),
+                    "creator_signal": CREATOR_SIGNAL_CAPPED,
+                    "limit": int(getattr(cap_decision, "limit", 0) or 0),
+                    "window_seconds": int(
+                        getattr(cap_decision, "window_seconds", 0) or 0
+                    ),
+                    "count": int(getattr(cap_decision, "count", 0) or 0),
+                    "retry_after_seconds": retry_after,
+                },
+                headers=headers,
             )
         # insert commit row
         try:
@@ -1637,46 +1877,91 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
         # from the COMMIT PAYLOAD (the ``_commit_message`` shape with
         # the answer summary wrapped in the fence); the viewer note is
         # INSIDE the fenced untrusted block.
-        job_id, message_id, ok, reason = await _enqueue_creator_job(
-            request,
-            view,
-            _notify_message(
+        job_id, message_id, ok, reason, creator_signal = (
+            await _enqueue_creator_job(
+                request,
                 view,
-                view_id,
-                note,
-                _normalize_commit(commit_result, view_id),
-            ),
-            idempotency_key=(
-                f"qa-notify:{view_id}:{answer_set_hash}"
-                if isinstance(answer_set_hash, str) and answer_set_hash
-                else None
-            ),
+                _notify_message(
+                    view,
+                    view_id,
+                    note,
+                    _normalize_commit(commit_result, view_id),
+                ),
+                idempotency_key=(
+                    (
+                        _notify_idempotency_prefix(view_id) + answer_set_hash
+                    )
+                    if isinstance(answer_set_hash, str) and answer_set_hash
+                    else None
+                ),
+            )
         )
         if not ok:
             error_row, human_reason, creator_instance_status = (
                 _notify_failure_fields(reason)
             )
-            creator_instance_id_val = _creator_fields(view)[1]
+            # THE CREATOR'S INSTANCE ID IS NEVER IN THE BODY (2026-12-17):
+            # the viewer is anonymous — the body carries the lane's own
+            # follow-up (``creator_signal``) instead.
             return JSONResponse(
                 status_code=503,
                 content={
                     "error": error_row,
                     "reason": human_reason,
-                    "creator_instance_id": creator_instance_id_val,
                     "creator_instance_status": creator_instance_status,
+                    "creator_signal": _refusal_signal(reason),
                     "answer_set_hash": answer_set_hash,
                     "committed_at": committed_at,
                 },
                 headers=_API_HEADERS,
             )
-        # success: write last_notified (the COMMITTED hash — the hash the
-        # commit row carries, not the pre-commit one).
+        # MAJOR-1: a signal that is NOT ``queued`` delivered nothing (no
+        # dispatch Task) OR its state is unknown. The notify is then NOT
+        # reported as successful: the commit is durable, but the creator
+        # was not provably signalled, so the body must not claim
+        # ``notified: true``, must not echo the hash as if it were
+        # persisted, and must not burn the dedup stamp (the viewer can
+        # re-notify). The refusal row is the lane's closed
+        # ``enqueue_failed`` (the state-unknown case says so in
+        # ``reason``).
+        if (creator_signal or CREATOR_SIGNAL_QUEUED) != CREATOR_SIGNAL_QUEUED:
+            from daemon.services.sidecar_message_lane import (
+                CreatorSignalRefused as _CreatorSignalRefused,
+            )
+
+            refusal = _CreatorSignalRefused(
+                "signal_state_unknown"
+                if str(creator_signal).endswith("signal_state_unknown")
+                else "enqueue_failed",
+                status="unknown",
+            )
+            error_row, human_reason, creator_instance_status = (
+                _notify_failure_fields(refusal.reason)
+            )
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "error": error_row,
+                    "reason": human_reason,
+                    "creator_instance_status": creator_instance_status,
+                    "creator_signal": creator_signal,
+                    "answer_set_hash": answer_set_hash,
+                    "committed_at": committed_at,
+                },
+                headers=_API_HEADERS,
+            )
+        # Stamp last_notified ONLY when the signal was actually queued
+        # (MAJOR-1 + the hygiene rule: a non-queued result is NOT
+        # "queued" and must not burn the dedup budget, so the viewer can
+        # re-notify once the race clears).
+        stamp_persisted = False
         try:
             await asyncio.to_thread(
                 service.mark_notified,
                 view_id,
                 last_notified_hash=answer_set_hash,
             )
+            stamp_persisted = True
         except Exception as exc:  # noqa: BLE001
             # Q1.3: the PREFIX — never the full 128-bit view id — and the
             # exception TYPE only. The exception TEXT can echo the id back
@@ -1686,13 +1971,17 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
                 _view_id_log_prefix(view_id),
                 type(exc).__name__,
             )
+        # THE HASH IS ECHOED FROM THE PERSISTED STAMP, NEVER FROM THE
+        # COMMIT PAYLOAD: an unstamped hash would let a repeat notify
+        # re-enqueue a duplicate signal (the router's own no-duplicate
+        # rule) while the body claimed it was recorded.
+        persisted_hash = None
+        notified_at = None
         try:
             state2 = await asyncio.to_thread(service.read_state, view_id)
-            notified_at = (
-                state2.get("last_notified_at")
-                if isinstance(state2, dict)
-                else None
-            )
+            if isinstance(state2, dict):
+                persisted_hash = state2.get("last_notified_hash")
+                notified_at = state2.get("last_notified_at")
         except Exception as exc:  # noqa: BLE001 — best effort
             # The TIMESTAMP is best effort (the notify itself already
             # succeeded). Log the PREFIX + exception TYPE only — never
@@ -1702,19 +1991,42 @@ def build_router(job_rate_limiter: VerifyRateLimiter | None = None) -> APIRouter
                 _view_id_log_prefix(view_id),
                 type(exc).__name__,
             )
-            notified_at = None
-        creator_instance_id_val = _creator_fields(view)[1]
+        if not stamp_persisted or persisted_hash != answer_set_hash:
+            # The signal is in the lane, but the dedup stamp is NOT
+            # provably persisted ⇒ the NEXT identical notify could
+            # enqueue a duplicate. Answer honestly (the signal is not
+            # lost; the 503 says the state could not be recorded).
+            error_row, human_reason, creator_instance_status = (
+                _notify_failure_fields("signal_state_unknown")
+            )
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "error": error_row,
+                    "reason": human_reason,
+                    "creator_instance_status": creator_instance_status,
+                    "creator_signal": creator_signal,
+                    "answer_set_hash": answer_set_hash,
+                    "committed_at": committed_at,
+                    "job_id": job_id,
+                    "message_id": message_id,
+                },
+                headers=_API_HEADERS,
+            )
         return JSONResponse(
             status_code=200,
             content={
                 "notified": True,
                 "committed": True,
                 "answer_set_hash": answer_set_hash,
-                "last_notified_hash": answer_set_hash,
+                "last_notified_hash": persisted_hash,
                 "committed_at": committed_at,
                 "job_id": job_id,
                 "message_id": message_id,
-                "creator_instance_id": creator_instance_id_val,
+                # THE CREATOR'S INSTANCE ID IS NEVER IN THE BODY (2026-12-17)
+                # — the viewer is anonymous. The lane's own follow-up
+                # replaces it.
+                "creator_signal": creator_signal,
                 "creator_instance_status": "ok",
                 "notified_at": notified_at,
             },
@@ -1783,4 +2095,13 @@ __all__ = [
     "JOB_RATE_LIMIT_CAPACITY",
     "JOB_RATE_LIMIT_REFILL_PER_MINUTE",
     "build_router",
+    # The creator-signal vocabulary (2026-12-17) — the ruled set. The
+    # ``consumed_mid_turn`` member is NEVER EMITTED by this surface (the
+    # mid-turn RAM FIFO lives in the MAIN's process, unobservable here):
+    # see the never-emit pin in
+    # ``tests/unit/test_live_view_notify_message_lane.py``.
+    "CREATOR_SIGNAL_QUEUED",
+    "CREATOR_SIGNAL_CONSUMED_MID_TURN",
+    "CREATOR_SIGNAL_CAPPED",
+    "CREATOR_SIGNAL_REFUSED_PREFIX",
 ]

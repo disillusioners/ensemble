@@ -948,6 +948,10 @@ def _wire_live_view_interactive_service(
 
         live_view_interactive_service = LiveViewInteractiveService(
             engine=manager.engine,
+            # The per-view notify cap's knob section (2026-12-17). The
+            # cap is PER VIEW ⇒ it binds the MAIN and the public-surface
+            # sidecar alike (this router is shared).
+            notify_cap=getattr(config, "live_view_notify_cap", None),
         )
         app.state.live_view_interactive_service = (
             live_view_interactive_service

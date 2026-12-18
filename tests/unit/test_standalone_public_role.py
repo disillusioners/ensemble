@@ -94,6 +94,11 @@ NEW_STANDALONE_MODULES = (
     "daemon.standalone_public_lifespan",
     "daemon.services.standalone_mode",
     "daemon.routers.live_views_fenced",
+    # THE MESSAGE-LANE DOOR (2026-12-17) — the public surface's one
+    # typed door onto the shared message lane. It joins the AC13 static
+    # import ban + the runtime import-graph detector: it must not pull
+    # ``daemon.manager`` / ``daemon.api`` into the public process.
+    "daemon.services.sidecar_message_lane",
 )
 
 #: AC13's forbidden targets — the module-level ``app = create_app()`` runs
@@ -402,6 +407,14 @@ def started_run(scratch_root):
     monkeypatch = pytest.MonkeyPatch()
     monkeypatch.setenv("SYSTEM_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
     monkeypatch.setattr(lifespan_module, "_resolve_install_dir", lambda: None)
+    # MA-9 fence + boot-sweep pin.
+    monkeypatch.setenv("ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES", "0")
+    monkeypatch.setenv("ENSEMBLE_RAM_GUARD", "0")
+    for _pg in ("POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_DB",
+                "POSTGRES_USER", "POSTGRES_PASSWORD"):
+        monkeypatch.delenv(_pg, raising=False)
+    monkeypatch.delenv("ENSEMBLE_DATA_DIR", raising=False)
+    monkeypatch.delenv("DATA_DIR", raising=False)
 
     records: list[logging.LogRecord] = []
 
@@ -422,6 +435,9 @@ def started_run(scratch_root):
         )
         with TestClient(app):
             pass  # entering the client runs the role-scoped lifespan
+        assert app.state.engine.url.get_backend_name() == "sqlite", (
+            app.state.engine.url
+        )
     finally:
         root_logger.removeHandler(collector)
         root_logger.setLevel(previous_level)
@@ -491,6 +507,12 @@ def lifespan_sweep_probe(scratch_root):
     # strips the ambient guard and the sweep would kill LIVE processes).
     monkeypatch.setenv("ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES", "0")
     monkeypatch.setenv("ENSEMBLE_RAM_GUARD", "0")
+    # MA-9: off-Postgres fence.
+    for _pg in ("POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_DB",
+                "POSTGRES_USER", "POSTGRES_PASSWORD"):
+        monkeypatch.delenv(_pg, raising=False)
+    monkeypatch.delenv("ENSEMBLE_DATA_DIR", raising=False)
+    monkeypatch.delenv("DATA_DIR", raising=False)
 
     calls: list[str] = []
 
@@ -509,6 +531,9 @@ def lifespan_sweep_probe(scratch_root):
         app = create_public_surface_app(cfg, data_dir=scratch_root / "sweep")
         with TestClient(app):
             pass  # entering the client runs the role-scoped lifespan
+        assert app.state.engine.url.get_backend_name() == "sqlite", (
+            app.state.engine.url
+        )
     finally:
         monkeypatch.undo()
 
@@ -2730,8 +2755,8 @@ class TestQaAppRegistrationIsSidecarOnly:
 
 
 # ─────────────────────────────────────────────────────────────────────
-# D1 (final test gate) → ROUND-5 INTERIM (A) — /notify on the REAL
-# sidecar boot
+# D1 (final test gate) → THE MESSAGE-LANE DOOR (2026-12-17) — /notify on
+# the REAL sidecar boot
 #
 # THE D1 DEFECT (history): the sidecar's ``app.state.manager`` shim
 # carried ONLY ``board_service``. The interactive router's notify path
@@ -2757,7 +2782,7 @@ class TestQaAppRegistrationIsSidecarOnly:
 #
 # These tests boot via ``create_public_surface_app`` + the REAL
 # role-scoped lifespan — NEVER through the fixture — and pin the
-# round-5 interim contract: the honest 503 refusal with ZERO job rows
+# honest 503 refusal with ZERO job rows
 # and ZERO queue slots (the B1 regression guard).
 # ─────────────────────────────────────────────────────────────────────
 
@@ -2786,6 +2811,12 @@ def _boot_real_public_surface(scratch_root, tag: str):
     monkeypatch.setattr(lifespan_module, "_resolve_install_dir", lambda: None)
     monkeypatch.setenv("ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES", "0")
     monkeypatch.setenv("ENSEMBLE_RAM_GUARD", "0")
+    # MA-9 fence + boot-sweep pin (mirror started_run / lifespan_sweep_probe).
+    for _pg in ("POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_DB",
+                "POSTGRES_USER", "POSTGRES_PASSWORD"):
+        monkeypatch.delenv(_pg, raising=False)
+    monkeypatch.delenv("ENSEMBLE_DATA_DIR", raising=False)
+    monkeypatch.delenv("DATA_DIR", raising=False)
     try:
         root = scratch_root / tag
         root.mkdir(parents=True, exist_ok=True)
@@ -2795,6 +2826,9 @@ def _boot_real_public_surface(scratch_root, tag: str):
         _provision_scratch_schema(root / "instances.db")
         app = create_public_surface_app(cfg, data_dir=root)
         with TestClient(app) as client:
+            assert app.state.engine.url.get_backend_name() == "sqlite", (
+                app.state.engine.url
+            )
             yield client, app
     finally:
         monkeypatch.undo()
@@ -2837,6 +2871,38 @@ def _seed_creator_instance_and_parallel_queue(scratch_root, tag: str) -> str:
     finally:
         engine.dispose()
     return creator_instance_id
+
+
+def _job_rows_with_task_links(scratch_root, tag: str) -> list[dict]:
+    """Every JobItem row with its Task linkage (the B1 guard's stick).
+
+    A Task-less message JobItem is the TRAP's defining fact: the MAIN's
+    terminal transition (the ``JobFeedbackObserver``) needs a Task row to
+    key on — without it the row never finalizes and its ``job_locks``
+    slot is never released.
+    """
+    from sqlalchemy import create_engine, text
+
+    engine = create_engine(f"sqlite:///{scratch_root / tag / 'instances.db'}")
+    try:
+        with engine.connect() as conn:
+            rows = conn.execute(
+                text(
+                    "SELECT j.job_id, t.id AS task_id, t.work_id AS task_work_id "
+                    "FROM job_queue_items j "
+                    "LEFT JOIN task t ON t.work_id = j.job_id"
+                )
+            ).all()
+        return [
+            {
+                "job_id": r[0],
+                "task_id": r[1],
+                "task_work_id": r[2],
+            }
+            for r in rows
+        ]
+    finally:
+        engine.dispose()
 
 
 def _count_job_rows_and_locks(scratch_root, tag: str) -> tuple[int, int]:
@@ -2890,7 +2956,8 @@ def _define_one_required_question(app, creator_instance_id):
 
 
 class TestNotifyOnTheRealSidecarBoot:
-    """ROUND-5 INTERIM (A) — the REAL factory + the REAL lifespan + notify.
+    """THE MESSAGE-LANE DOOR (2026-12-17) — the REAL factory + the REAL
+    lifespan + notify.
 
     This test class is the REAL-FACTORY coverage the plan's gate demanded
     (``tests/browser/serve_qa_fixture.py`` masked the D1 defect). History:
@@ -2899,28 +2966,38 @@ class TestNotifyOnTheRealSidecarBoot:
     terminalizes (B1: five notifies exhaust ``system_parallel_queue``'s
     ``concurrency_limit=5`` slots, refusing every further message job
     until restart) and that ``/notify`` answered ``200 notified:true``
-    over a signal that provably never delivers (B2). The interim UNWIRES
-    the lane: ``/notify`` answers the honest 503
-    ``public_surface_delivery_unavailable`` and writes NO job row.
+    over a signal that provably never delivers (B2). The interim UNWIRED
+    the lane (the typed 503 ``public_surface_delivery_unavailable``). The
+    DOOR (2026-12-17) replaces it: ``/notify`` signals through the
+    shared message lane, writing the SAME rows MAIN's notify writes
+    (MessageQueue + Task + JobItem, ``JobItem.job_id == Task.work_id``),
+    so MAIN claims AND finalizes them. The interim survives only as the
+    fail-closed default (no door ⇒ the typed 503).
     """
 
-    def test_answer_commit_and_notify_refuses_honestly_with_zero_job_rows(
+    def test_answer_commit_and_notify_signals_through_the_door(
         self, scratch_root
     ):
-        """THE B1 REGRESSION GUARD on the REAL sidecar boot.
+        """THE B1 REGRESSION GUARD, INVERTED (2026-12-17, the door).
 
-        Weeks-long invariant pinned here, in order:
+        The interim's guard was "the notify writes NOTHING" (the
+        fail-closed refusal). THE DOOR replaces it with the REAL
+        invariant — the notify writes the SHARED message-lane rows, and
+        the trap's defining fact (a row with NO Task) is structurally
+        gone:
+
         1. the five NON-notify endpoints keep their statuses;
-        2. ``/commit`` stays 200 (durable) with its auto-signal refusing
-           honestly (never a 503 rewrite of the commit);
-        3. ``/notify`` answers 503 ``public_surface_delivery_unavailable``
-           with ``creator_instance_status: "delivery_unavailable"`` —
-           NEVER ``creator_instance_not_found``, NEVER ``notified:true``;
-        4. NO ``job_queue_items`` row and NO ``job_locks`` row exist
-           after the signalling endpoints (the slot-exhaustion guard);
-        5. a SECOND notify with the same answer set still answers the
-           same honest 503 — the B2 false success cannot become sticky
-           (no ``last_notified_hash`` was ever stamped).
+        2. ``/commit`` stays 200 (durable) and its auto-signal succeeds
+           through the door;
+        3. ``/notify`` answers 200 with ``creator_signal: "queued"`` —
+           and NEVER ``consumed_mid_turn`` (the mid-turn RAM FIFO lives
+           in the MAIN's process; this surface cannot observe it);
+        4. the message-lane rows ARE written — one ``job_queue_items``,
+           one ``message_queue`` AND one ``task`` row, with
+           ``JobItem.job_id == Task.work_id`` (the linkage the MAIN's
+           observer keys on) — and NO ``job_locks`` slot is consumed
+           (the claim side lives in MAIN);
+        5. the creator's INSTANCE ID is never in the body.
         """
         with _boot_real_public_surface(scratch_root, "d1notify") as (
             client,
@@ -2954,16 +3031,19 @@ class TestNotifyOnTheRealSidecarBoot:
             assert (jobs_before, locks_before) == (0, 0)
 
             # /commit is D2=K: 200 unchanged. It ALSO auto-signals the
-            # creator (best-effort) — the interim refuses that signal
-            # honestly, so the commit stays 200 and NO job row appears.
+            # creator (best-effort) — through the DOOR, so the commit
+            # stays 200 and the signal's rows appear.
             commit = client.post(
                 f"/views/public/interactive/{view_id}/commit",
                 headers=headers,
                 json={},
             )
             assert commit.status_code == 200, commit.text
+            assert commit.json().get("creator_signal") == "queued", (
+                commit.text
+            )
 
-            # ── THE DEFECT'S ENDPOINT: /notify answers the honest 503 ──
+            # ── THE DOOR'S ENDPOINT: /notify signals through the lane ──
             # Change the answer so /notify has NEW work to signal.
             changed = client.post(
                 f"/views/public/interactive/{view_id}/answer",
@@ -2976,59 +3056,77 @@ class TestNotifyOnTheRealSidecarBoot:
                 headers=headers,
                 json={"message": "please check the answers"},
             )
-            assert notify.status_code == 503, (
-                "the interim must REFUSE honestly (503) — a 200 would "
-                f"re-open B2: status={notify.status_code} body={notify.text}"
+            assert notify.status_code == 200, (
+                f"the door must signal: status={notify.status_code} "
+                f"body={notify.text}"
             )
             body = notify.json()
-            assert body.get("error") == (
-                "public_surface_delivery_unavailable"
-            ), body
-            assert body.get("creator_instance_status") == (
-                "delivery_unavailable"
-            ), body
-            assert body.get("creator_instance_status") != "ok", body
-            # The false-success vocabulary is GONE from the refusal body.
-            assert "notified" not in body, body
-            assert body.get("job_id") is None, body
-            # The human reason states the honest delivery fact.
-            assert "unavailable" in str(body.get("reason", "")).lower(), body
-            # O2: the refusal must NOT masquerade as a missing creator.
-            assert body.get("error") != "creator_instance_not_found", body
+            assert body.get("notified") is True, body
+            assert body.get("creator_signal") == "queued", body
+            # NEVER consumed_mid_turn from this surface (the mid-turn RAM
+            # FIFO lives in the MAIN's process).
+            assert body.get("creator_signal") != "consumed_mid_turn", body
+            # The creator's INSTANCE ID is never in the body.
+            assert "creator_instance_id" not in body, body
 
-            # ── THE B1 REGRESSION GUARD — zero rows, zero slots ──
+            # ── THE B1 REGRESSION GUARD, INVERTED — the Task row exists ──
+            # The trap's defining fact was a message JobItem with NO Task
+            # row: the MAIN's terminal transition has nothing to key on,
+            # so the row never finalizes and its job_locks slot is never
+            # released. THE DOOR writes the SAME rows MAIN's notify
+            # writes — so the Task row MUST be there.
             jobs_after, locks_after = _count_job_rows_and_locks(
                 scratch_root, "d1notify"
             )
-            assert jobs_after == jobs_before == 0, (
-                "a Task-less message JobItem was created by the notify "
-                f"lane (job_queue_items {jobs_before} → {jobs_after}) — "
-                "B1's slot-exhaustion path is back"
+            # TWO signals: the /commit's auto-signal (its own answer set)
+            # and the /notify's — one JobItem each.
+            assert jobs_after == jobs_before + 2, (
+                "the commit's auto-signal and the notify must create one "
+                "message JobItem each "
+                f"(job_queue_items {jobs_before} → {jobs_after})"
             )
             assert locks_after == locks_before == 0, (
                 "a job_locks slot was consumed by the notify lane "
-                f"(job_locks {locks_before} → {locks_after})"
+                f"(job_locks {locks_before} → {locks_after}) — the claim "
+                "side lives in MAIN"
+            )
+            rows = _job_rows_with_task_links(scratch_root, "d1notify")
+            assert rows, "the notify wrote no JobItem row"
+            assert all(row["task_work_id"] == row["job_id"] for row in rows), (
+                "JobItem.job_id MUST equal Task.work_id (the linkage the "
+                f"MAIN's observer keys on): {rows}"
+            )
+            assert all(row["task_id"] is not None for row in rows), (
+                f"a Task-less message JobItem is back (B1): {rows}"
             )
 
-            # ── B2 — the refusal is not sticky-false-SUCCESS: a second
-            # notify for the SAME answer set answers the SAME honest 503
-            # (no dedup 200 — no notified hash was ever stamped) ──
+            # ── B2 — the dedup is honest: a second notify for the SAME
+            # answer set answers the idempotent 200 (the hash WAS
+            # stamped) — never a second signal. ──
             notify2 = client.post(
                 f"/views/public/interactive/{view_id}/notify",
                 headers=headers,
                 json={"message": "same answers again"},
             )
-            assert notify2.status_code == 503, notify2.text
-            assert notify2.json().get("error") == (
-                "public_surface_delivery_unavailable"
+            assert notify2.status_code == 200, notify2.text
+            assert notify2.json().get("notified") is False, notify2.text
+            assert notify2.json().get("reason") == (
+                "no_changes_since_last_notify"
             ), notify2.text
+            jobs_after2, _locks_after2 = _count_job_rows_and_locks(
+                scratch_root, "d1notify"
+            )
+            assert jobs_after2 == jobs_after, (
+                "the dedup short-circuit must not create a second signal "
+                f"({jobs_after} → {jobs_after2})"
+            )
 
-            # The notify-state sidecar carries NO notified stamp — there
-            # is nothing for a false success to stick to.
+            # The notify-state sidecar carries the notified stamp — the
+            # signal was REALLY enqueued.
             service = app.state.live_view_interactive_service
             state_after = service.read_state(view_id)
-            assert state_after.get("last_notified_hash") is None, (
-                f"an undeliverable signal stamped last_notified: {state_after!r}"
+            assert state_after.get("last_notified_hash") is not None, (
+                f"the delivered signal stamped no last_notified: {state_after!r}"
             )
 
             # ── the remaining two endpoints: unchanged contracts ──
@@ -3044,16 +3142,19 @@ class TestNotifyOnTheRealSidecarBoot:
             )
             assert embed.status_code == 404, embed.text
 
-    def test_ghost_creator_still_answers_the_honest_delivery_refusal(
+    def test_ghost_creator_answers_the_honest_instance_refusal(
         self, scratch_root
     ):
-        """O2 — a delivery refusal NEVER masquerades as an instance fact.
+        """THE MISSING-CREATOR FACT (2026-12-17) — the door's own gate.
 
-        The interim shim raises the TYPED refusal BEFORE any creator
-        lookup, so even a view whose creator instance row is GONE answers
-        ``public_surface_delivery_unavailable`` (the delivery-capability
-        fact) — NOT the misleading ``creator_instance_not_found``. That
-        is the taxonomy close the ruling asked for on this path.
+        The door re-reads the creator row BEFORE the shared lane, so a
+        view whose creator instance row is GONE answers the HONEST
+        instance fact — 503 ``creator_instance_not_found`` with
+        ``creator_instance_status: "not_found"`` — and writes ZERO rows.
+        (Under the interim the answer was the delivery-capability fact
+        ``public_surface_delivery_unavailable``; the door makes the
+        refusal SPECIFIC, and it never claims a delivery that cannot
+        happen.)
         """
         with _boot_real_public_surface(scratch_root, "d1absent") as (
             client,
@@ -3088,11 +3189,21 @@ class TestNotifyOnTheRealSidecarBoot:
             )
             assert notify.status_code == 503, notify.text
             assert notify.json().get("error") == (
-                "public_surface_delivery_unavailable"
-            ), notify.text
-            assert notify.json().get("error") != (
                 "creator_instance_not_found"
             ), notify.text
+            assert notify.json().get("creator_instance_status") == (
+                "not_found"
+            ), notify.text
+            assert notify.json().get("creator_signal") == (
+                "refused:creator_instance_not_found"
+            ), notify.text
+            # ZERO rows — a refused creator signal writes nothing.
+            jobs_after, locks_after = _count_job_rows_and_locks(
+                scratch_root, "d1absent"
+            )
+            assert (jobs_after, locks_after) == (0, 0), (
+                f"a refused signal wrote rows: {jobs_after} / {locks_after}"
+            )
 
 
 class TestBoardServiceShimMessageLane:
@@ -3100,49 +3211,72 @@ class TestBoardServiceShimMessageLane:
 
     Fast and deterministic; the real boot above is the heavyweight leg.
     Three behaviors: the TYPED refusal on the PRODUCTION wiring (no queue
-    service — round-5 interim A), the KEPT delegation path when a queue
+    service), the delegation path when a queue
     service IS injected (the future delivery path: a wiring change, not a
     rewrite), and the public-attribute contract.
     """
 
-    @staticmethod
-    def _make_shim(recorded: dict, *, instance=None):
-        from daemon.standalone_public_lifespan import BoardServiceShim
+    def test_without_a_door_the_shim_refuses_typed_and_never_delegates(self):
+        """THE FAIL-CLOSED DEFAULT (2026-12-17).
 
-        class _QueueDouble:
-            async def enqueue(self, **kwargs):
-                recorded.update(kwargs)
-                return types.SimpleNamespace(
-                    job_id="job-abc", message_id=None
-                )
-
-        class _InstanceRepoDouble:
-            def get(self, instance_id):
-                if instance is None:
-                    return None
-                return types.SimpleNamespace(**instance)
-
-        return BoardServiceShim(
-            None,
-            job_queue_service=_QueueDouble(),
-            instance_repository=_InstanceRepoDouble(),
+        The Task-less delegation path (the B1 defect — a message row with
+        NO Task never terminalizes, so its ``job_locks`` slot is never
+        released) is GONE: the queue service is NEVER consulted. Without
+        a door the shim raises the TYPED interim refusal, and the
+        injected queue service is never called.
+        """
+        from daemon.standalone_public_lifespan import (
+            BoardServiceShim,
+            PublicSurfaceDeliveryUnavailable,
         )
 
-    def test_delegates_to_the_enqueue_only_queue_service(self):
-        """THE KEPT FUTURE DELIVERY PATH (round-5 ruling item 5).
-
-        When a queue service IS injected the shim delegates correctly —
-        so a future delivery path (escalated options B/C, Emperor-owned)
-        is a WIRING change that re-injects the service, not a rewrite.
-        """
         recorded: dict = {}
-        shim = self._make_shim(
-            recorded,
-            instance={
-                "agent_id": "developer",
-                "project_id": "proj-1",
-                "agent_tag": None,
-            },
+
+        class _QueueDouble:
+            async def enqueue(self, **kwargs):  # pragma: no cover
+                recorded.update(kwargs)
+                return types.SimpleNamespace(job_id="job-abc", message_id=None)
+
+        shim = BoardServiceShim(
+            None,
+            job_queue_service=_QueueDouble(),
+            instance_repository=None,
+        )
+        with pytest.raises(PublicSurfaceDeliveryUnavailable):
+            asyncio.run(
+                shim.enqueue_message_job(
+                    instance_id="inst-1",
+                    message="hello",
+                    source="live-view-interactive",
+                    idempotency_key="qa-notify:v:h",
+                )
+            )
+        assert recorded == {}, (
+            "the Task-less delegation path must be unreachable"
+        )
+
+    def test_the_door_is_the_only_delegating_path(self):
+        """THE DOOR (2026-12-17) — the shim delegates to the DOOR.
+
+        The door receives the creator-bound call shape and its answer is
+        the shim's answer; the queue service is never consulted.
+        """
+        from daemon.standalone_public_lifespan import BoardServiceShim
+
+        recorded: dict = {}
+
+        class _DoorDouble:
+            async def enqueue_creator_signal(self, **kwargs):
+                recorded.update(kwargs)
+                return types.SimpleNamespace(
+                    job_id="job-door", message_id="msg-door"
+                )
+
+        shim = BoardServiceShim(
+            None,
+            job_queue_service=None,
+            instance_repository=None,
+            message_lane=_DoorDouble(),
         )
         result = asyncio.run(
             shim.enqueue_message_job(
@@ -3153,21 +3287,15 @@ class TestBoardServiceShimMessageLane:
                 idempotency_key="qa-notify:v:h",
             )
         )
-        assert result.job_id == "job-abc"
-        assert recorded["job_type"] == "message"
+        assert result.job_id == "job-door"
+        assert result.message_id == "msg-door"
         assert recorded["instance_id"] == "inst-1"
-        assert recorded["agent_id"] == "developer"
-        assert recorded["project_id"] == "proj-1"
         assert recorded["source"] == "live-view-interactive"
         assert recorded["priority"] == 5
         assert recorded["idempotency_key"] == "qa-notify:v:h"
-        # The messaging lane's metadata fold (images / flags) is preserved.
-        assert recorded["metadata"]["images"] == []
-        assert recorded["metadata"]["is_deferred"] is False
-        assert recorded["metadata"]["is_background"] is False
 
     def test_unwired_shim_raises_the_typed_delivery_refusal(self):
-        """ROUND-5 INTERIM (A) — the PRODUCTION wiring.
+        """PRODUCTION wiring.
 
         ``job_queue_service=None`` (the lifespan's interim wiring) ⇒ the
         TYPED ``PublicSurfaceDeliveryUnavailable``, raised BEFORE any
@@ -3201,14 +3329,38 @@ class TestBoardServiceShimMessageLane:
         )
         assert "unavailable" in str(excinfo.value).lower()
 
-    def test_missing_instance_raises_value_error(self):
-        shim = self._make_shim({}, instance=None)
-        with pytest.raises(ValueError):
+    def test_a_missing_creator_is_the_DOOR_s_typed_refusal(self):
+        """THE MISSING-CREATOR REFUSAL (2026-12-17) — the door's own gate.
+
+        The door re-reads the creator row and refuses a missing one with
+        a typed refusal (a ``ValueError`` subclass carrying the reason
+        token) — ZERO rows are written.
+        """
+        from daemon.services.sidecar_message_lane import (
+            CreatorSignalRefused,
+            PublicSurfaceMessageLane,
+        )
+
+        class _InstanceRepoDouble:
+            def get(self, instance_id):
+                return None
+
+        door = PublicSurfaceMessageLane(
+            engine=None,
+            instance_repository=_InstanceRepoDouble(),
+            job_queue_service=None,
+            task_repository=None,
+            queue_repository=None,
+        )
+        with pytest.raises(CreatorSignalRefused) as excinfo:
             asyncio.run(
-                shim.enqueue_message_job(
-                    instance_id="ghost", message="hello"
+                door.enqueue_creator_signal(
+                    instance_id="ghost",
+                    message="hello",
+                    source="live-view-interactive",
                 )
             )
+        assert excinfo.value.reason == "creator_instance_not_found"
 
     def test_attribute_contract_constant_matches_the_shim(self):
         """``BOARD_SERVICE_SHIM_ATTRIBUTE_SET`` IS the shim's public

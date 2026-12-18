@@ -71,6 +71,8 @@ const QA_TIMEOUT_MS = Number(process.env.QA_TIMEOUT_MS || 30000);
  * `off` disarms it (the leg is then reported as not run).
  */
 const QA_CONTROL = (process.env.QA_CONTROL || "no-token").toLowerCase();
+/** Opt-in progress trace on stderr (QA_TRACE=1) for long browser runs. */
+const trace = (m) => { if (process.env.QA_TRACE) process.stderr.write("[trace] " + m + "\n"); };
 const CHROME_CANDIDATES = [
   process.env.CHROME_BIN,
   join(homedir(), ".cache/ms-playwright/chromium-1223/chrome-linux64/chrome"),
@@ -1570,7 +1572,9 @@ async function main() {
                  try {
                    const c = r.clone();
                    c.text().then(function (t) {
-                     window.__QA_RESPONSES.push({ url, status: r.status, body: t });
+                     const hdrs = {};
+                     try { r.headers.forEach(function (v, k) { hdrs[k] = v; }); } catch (e) {}
+                     window.__QA_RESPONSES.push({ url, status: r.status, body: t, headers: hdrs });
                    }).catch(function () {});
                  } catch (e) {}
                  return r;
@@ -2384,6 +2388,374 @@ async function main() {
       notifyHashDisabledLeg = { ran: true, pass: false, error: String(error.message) };
     }
     observed.notifyHashDisabledLeg = notifyHashDisabledLeg;
+    observed.notifyHashDisabledLeg = notifyHashDisabledLeg;
+
+    // ── 11a-bis. fixtureDbBackendLeg (MA-9) ──────────────────────
+    // The fixture MUST serve the write lane on its OWN file-backed
+    // SQLite. An ambient POSTGRES_HOST/POSTGRES_DB would auto-detect
+    // a Postgres backend for the public surface
+    // (``ensemble_config.py:212`` → ``_build_engine``), so the
+    // fixture scrubs those vars PER VARIABLE and exposes the backend
+    // it actually serves on. The harness READS that backend and
+    // asserts it is sqlite — a fixture that quietly ran against a
+    // real database would make every other leg meaningless.
+    let fixtureDbBackendLeg = { ran: false, pass: false, reason: "not run" };
+    try {
+      const backendResp = await evaluate(
+        cdp,
+        sessionId,
+        `(async () => { try { const r = await fetch("/__fixture__/notify-lane", {credentials:"omit"}); return {status: r.status, body: await r.json()}; } catch(e){ return {error:String(e)}; } })()`,
+        true,
+      ).catch((e) => ({ error: String(e) }));
+      const backendBody = (backendResp && backendResp.body) || {};
+      fixtureDbBackendLeg = {
+        ran: true,
+        status: backendResp ? backendResp.status : null,
+        dbBackend: backendBody.db_backend === undefined ? null : backendBody.db_backend,
+        error: backendResp ? (backendResp.error || null) : null,
+      };
+      fixtureDbBackendLeg.pass =
+        fixtureDbBackendLeg.status === 200 &&
+        fixtureDbBackendLeg.dbBackend === "sqlite";
+    } catch (error) {
+      fixtureDbBackendLeg = { ran: true, pass: false, error: String(error.message) };
+    }
+    observed.fixtureDbBackendLeg = fixtureDbBackendLeg;
+
+    // ── 11b. notifyCreatorQueuedLeg (contract (a)) ───────────────
+    // The shipped door's queued contract: the REAL notify click above
+    // returned 200 with creator_signal "queued", a job_id, no
+    // creator_instance_id in the body, and the recording double shows
+    // exactly one enqueue carrying the view_id + creator id + the
+    // answer_set_hash.
+    let notifyCreatorQueuedLeg = { ran: false, pass: false, reason: "not run" };
+    try {
+      const observedBody = notifyClickObserved.body || {};
+      const basePathValue = basePath || "";
+      const viewId = basePathValue.split("/").filter(Boolean).pop() || "";
+      const doubleResp = await evaluate(cdp, sessionId,
+        `(async () => { try { const r = await fetch("/__fixture__/notify-lane", {credentials:"omit"}); return await r.json(); } catch(e){ return {error:String(e)}; } })()`, true).catch(() => ({calls:[]}));
+      const calls = (doubleResp && Array.isArray(doubleResp.calls)) ? doubleResp.calls : [];
+      const firstCall = calls.length ? calls[calls.length - 1] : null;
+      const hash = observedBody.answer_set_hash || "";
+      const idempotencyKey = firstCall ? (firstCall.idempotency_key || "") : "";
+      notifyCreatorQueuedLeg = {
+        ran: true,
+        notifyStatus: notifyClickObserved.status,
+        creatorSignal: observedBody.creator_signal || null,
+        jobIdPresent: !!observedBody.job_id,
+        creatorInstanceIdAbsent: !("creator_instance_id" in observedBody),
+        creatorInstanceStatus: observedBody.creator_instance_status || null,
+        doubleCallCount: calls.length,
+        doubleInstanceId: firstCall ? firstCall.instance_id : null,
+        doubleSource: firstCall ? firstCall.source : null,
+        doubleIdempotencyKey: idempotencyKey,
+        doubleMessageHasViewId: !!(firstCall && String(firstCall.message || "").indexOf(viewId) !== -1),
+        idempotencyCarriesHash: !!hash && idempotencyKey.indexOf(hash) !== -1,
+        idempotencyCarriesViewId: !!viewId && idempotencyKey.indexOf(viewId) !== -1,
+      };
+      notifyCreatorQueuedLeg.pass =
+        notifyCreatorQueuedLeg.notifyStatus === 200 &&
+        notifyCreatorQueuedLeg.creatorSignal === "queued" &&
+        notifyCreatorQueuedLeg.jobIdPresent &&
+        notifyCreatorQueuedLeg.creatorInstanceIdAbsent &&
+        notifyCreatorQueuedLeg.creatorInstanceStatus === "ok" &&
+        notifyCreatorQueuedLeg.doubleCallCount >= 1 &&
+        notifyCreatorQueuedLeg.doubleInstanceId === "qa-fixture" &&
+        notifyCreatorQueuedLeg.doubleSource === "live-view-interactive" &&
+        notifyCreatorQueuedLeg.doubleMessageHasViewId &&
+        notifyCreatorQueuedLeg.idempotencyCarriesHash &&
+        notifyCreatorQueuedLeg.idempotencyCarriesViewId;
+    } catch (error) {
+      notifyCreatorQueuedLeg = { ran: true, pass: false, error: String(error.message) };
+    }
+    observed.notifyCreatorQueuedLeg = notifyCreatorQueuedLeg;
+
+    // ── contract legs (e)(c)(d)(b) — the shipped door's outcomes ──
+    // These drive the SAME public endpoints with the page's OWN BASE +
+    // write token (the negative control's pattern): the DOM click path
+    // is already proven by legs 11–13; what these legs pin is the
+    // SERVER contract through the shipped door + the real cap:
+    //   (e) dedup   (c) terminal   (d) superseded   (b) capped
+    const contractApiInjected = await evaluate(
+      cdp,
+      sessionId,
+      `(() => {
+         const BASE = ${JSON.stringify(basePath)};
+         const TOKEN = ${JSON.stringify(writeToken)};
+         window.__QA_API = async (method, suffix, body) => {
+           const init = { method, credentials: "omit",
+                          headers: { "X-View-Write-Token": TOKEN } };
+           if (body !== undefined) {
+             init.headers["Content-Type"] = "application/json";
+             init.body = JSON.stringify(body);
+           }
+           const r = await fetch(BASE + suffix, init);
+           let parsed = null;
+           try { parsed = await r.json(); } catch (e) {}
+           const hdrs = {};
+           try { r.headers.forEach((v, k) => { hdrs[k] = v; }); } catch (e) {}
+           return { status: r.status, body: parsed, headers: hdrs };
+         };
+         window.__QA_DOUBLE = async () => {
+           const r = await fetch("/__fixture__/notify-lane", { credentials: "omit" });
+           const j = await r.json();
+           return j.calls || [];
+         };
+         window.__QA_CTRL = async (path, body) => {
+           const init = { method: "POST", credentials: "omit" };
+           if (body !== undefined) {
+             init.headers = { "Content-Type": "application/json" };
+             init.body = JSON.stringify(body);
+           }
+           const r = await fetch(path, init);
+           let parsed = null;
+           try { parsed = await r.json(); } catch (e) {}
+           return { status: r.status, body: parsed };
+         };
+         window.__QA_EDIT_SEQ = 0;
+         window.__QA_EDIT = async (qid) => {
+           window.__QA_EDIT_SEQ += 1;
+           return window.__QA_API("POST", "/answer",
+             { question_id: qid, value: "contract edit " + window.__QA_EDIT_SEQ });
+         };
+         return true;
+       })()`,
+    ).catch((e) => { trace("contract api injection failed: " + String(e && e.message)); return false; });
+    trace("contract api injected: " + String(contractApiInjected));
+    const textQid = await (async () => {
+      const ts = await legQuestionState("Anything else we should know?");
+      return ts && ts.qid ? ts.qid : null;
+    })();
+
+    // ── 11c. notifyDedupLeg (contract (e)) ───────────────────────
+    // A repeat notify with the SAME answer set: the first POST enqueues,
+    // the immediate repeat answers the EXACT dedup body and produces NO
+    // new enqueue on the recording double.
+    trace("leg start: notifyDedupLeg");
+    let notifyDedupLeg = { ran: false, pass: false, reason: "not run" };
+    try {
+      if (!textQid) throw new Error("no optional text question to edit");
+      await evaluate(cdp, sessionId, `window.__QA_EDIT(${JSON.stringify(textQid)})`, true).catch(() => null);
+      const first = await evaluate(cdp, sessionId, `window.__QA_API("POST", "/notify", {})`, true).catch((e) => ({ error: String(e) }));
+      const afterFirst = await evaluate(cdp, sessionId, `window.__QA_DOUBLE()`, true).catch(() => []);
+      const second = await evaluate(cdp, sessionId, `window.__QA_API("POST", "/notify", {})`, true).catch((e) => ({ error: String(e) }));
+      const afterSecond = await evaluate(cdp, sessionId, `window.__QA_DOUBLE()`, true).catch(() => []);
+      const b1 = (first && first.body) || {};
+      const b2 = (second && second.body) || {};
+      notifyDedupLeg = {
+        ran: true,
+        firstStatus: first ? first.status : null,
+        firstSignal: b1.creator_signal || null,
+        firstJobId: b1.job_id || null,
+        secondStatus: second ? second.status : null,
+        secondNotified: b2.notified === undefined ? null : b2.notified,
+        secondReason: b2.reason || null,
+        secondHashEqualsCurrent: !!(b2.answer_set_hash && b2.answer_set_hash === b2.last_notified_hash),
+        doubleAfterFirst: afterFirst.length,
+        doubleAfterSecond: afterSecond.length,
+        noNewEnqueueOnRepeat: afterSecond.length === afterFirst.length,
+      };
+      notifyDedupLeg.pass =
+        notifyDedupLeg.firstStatus === 200 &&
+        notifyDedupLeg.firstSignal === "queued" &&
+        !!notifyDedupLeg.firstJobId &&
+        notifyDedupLeg.secondStatus === 200 &&
+        notifyDedupLeg.secondNotified === false &&
+        notifyDedupLeg.secondReason === "no_changes_since_last_notify" &&
+        notifyDedupLeg.secondHashEqualsCurrent &&
+        notifyDedupLeg.doubleAfterFirst === notifyDedupLeg.doubleAfterSecond;
+    } catch (error) {
+      notifyDedupLeg = { ran: true, pass: false, error: String(error.message) };
+    }
+    observed.notifyDedupLeg = notifyDedupLeg;
+
+    // ── 11d. notifyCreatorTerminalLeg (contract (c)) ──────────────
+    // A terminal creator is REFUSED through the shipped door: 503
+    // creator_instance_not_found + creator_instance_status "terminal",
+    // and NO enqueue lands on the recording double.
+    trace("leg start: notifyCreatorTerminalLeg");
+    let notifyCreatorTerminalLeg = { ran: false, pass: false, reason: "not run" };
+    try {
+      if (!textQid) throw new Error("no optional text question to edit");
+      await evaluate(cdp, sessionId, `window.__QA_CTRL("/__fixture__/creator-status", {status: "completed"})`, true).catch(() => null);
+      await evaluate(cdp, sessionId, `window.__QA_EDIT(${JSON.stringify(textQid)})`, true).catch(() => null);
+      const before = await evaluate(cdp, sessionId, `window.__QA_DOUBLE()`, true).catch(() => []);
+      const resp = await evaluate(cdp, sessionId, `window.__QA_API("POST", "/notify", {})`, true).catch((e) => ({ error: String(e) }));
+      const after = await evaluate(cdp, sessionId, `window.__QA_DOUBLE()`, true).catch(() => []);
+      const b = (resp && resp.body) || {};
+      notifyCreatorTerminalLeg = {
+        ran: true,
+        status: resp ? resp.status : null,
+        error: b.error || null,
+        creatorInstanceStatus: b.creator_instance_status || null,
+        creatorSignal: b.creator_signal || null,
+        doubleBefore: before.length,
+        doubleAfter: after.length,
+        noNewEnqueue: after.length === before.length,
+      };
+      notifyCreatorTerminalLeg.pass =
+        notifyCreatorTerminalLeg.status === 503 &&
+        notifyCreatorTerminalLeg.error === "creator_instance_not_found" &&
+        notifyCreatorTerminalLeg.creatorInstanceStatus === "terminal" &&
+        notifyCreatorTerminalLeg.creatorSignal === "refused:creator_instance_not_found" &&
+        notifyCreatorTerminalLeg.noNewEnqueue;
+    } catch (error) {
+      notifyCreatorTerminalLeg = { ran: true, pass: false, error: String(error.message) };
+    }
+    observed.notifyCreatorTerminalLeg = notifyCreatorTerminalLeg;
+
+    // ── 11e. notifyCreatorSupersededLeg (contract (d)) ────────────
+    // A superseded creator is REFUSED by the shipped G1 fence: 503
+    // creator_instance_not_found + creator_instance_status
+    // "superseded", NO enqueue on the double.
+    trace("leg start: notifyCreatorSupersededLeg");
+    let notifyCreatorSupersededLeg = { ran: false, pass: false, reason: "not run" };
+    try {
+      if (!textQid) throw new Error("no optional text question to edit");
+      await evaluate(cdp, sessionId, `window.__QA_CTRL("/__fixture__/creator-status", {status: "superseded"})`, true).catch(() => null);
+      await evaluate(cdp, sessionId, `window.__QA_EDIT(${JSON.stringify(textQid)})`, true).catch(() => null);
+      const before = await evaluate(cdp, sessionId, `window.__QA_DOUBLE()`, true).catch(() => []);
+      const resp = await evaluate(cdp, sessionId, `window.__QA_API("POST", "/notify", {})`, true).catch((e) => ({ error: String(e) }));
+      const after = await evaluate(cdp, sessionId, `window.__QA_DOUBLE()`, true).catch(() => []);
+      const b = (resp && resp.body) || {};
+      notifyCreatorSupersededLeg = {
+        ran: true,
+        status: resp ? resp.status : null,
+        error: b.error || null,
+        creatorInstanceStatus: b.creator_instance_status || null,
+        creatorSignal: b.creator_signal || null,
+        doubleBefore: before.length,
+        doubleAfter: after.length,
+        noNewEnqueue: after.length === before.length,
+      };
+      notifyCreatorSupersededLeg.pass =
+        notifyCreatorSupersededLeg.status === 503 &&
+        notifyCreatorSupersededLeg.error === "creator_instance_not_found" &&
+        notifyCreatorSupersededLeg.creatorInstanceStatus === "superseded" &&
+        notifyCreatorSupersededLeg.creatorSignal === "refused:creator_instance_not_found" &&
+        notifyCreatorSupersededLeg.noNewEnqueue;
+    } catch (error) {
+      notifyCreatorSupersededLeg = { ran: true, pass: false, error: String(error.message) };
+    }
+    observed.notifyCreatorSupersededLeg = notifyCreatorSupersededLeg;
+
+    // ── 11f. notifyCapLeg (contract (b)) ─────────────────────────
+    // M distinct-hash notifies enqueue (M = the shipped cap, 5 by
+    // default); the (M+1)th answers 429 + Retry-After + "capped" and
+    // produces NO new enqueue on the recording double.
+    trace("leg start: notifyCapLeg");
+    let notifyCapLeg = { ran: false, pass: false, reason: "not run" };
+    try {
+      if (!textQid) throw new Error("no optional text question to edit");
+      const viewId = basePath.split("/").filter(Boolean).pop();
+      // reset: creator idle (also clears the supersession record), the
+      // cap ledger (the view's notify-lane JobItems), the double.
+      await evaluate(cdp, sessionId, `window.__QA_CTRL("/__fixture__/creator-status", {status: "idle"})`, true).catch(() => null);
+      await evaluate(cdp, sessionId, `window.__QA_CTRL("/__fixture__/cap/reset", {view_id: ${JSON.stringify(basePath.split("/").filter(Boolean).pop())}})`, true).catch(() => null);
+      await evaluate(cdp, sessionId, `window.__QA_CTRL("/__fixture__/notify-lane/reset")`, true).catch(() => null);
+      const steps = [];
+      for (let i = 0; i < 6; i++) {
+        await evaluate(cdp, sessionId, `window.__QA_EDIT(${JSON.stringify(textQid)})`, true).catch(() => null);
+        const before = await evaluate(cdp, sessionId, `window.__QA_DOUBLE()`, true).catch(() => []);
+        const resp = await evaluate(cdp, sessionId, `window.__QA_API("POST", "/notify", {})`, true).catch((e) => ({ error: String(e) }));
+        const after = await evaluate(cdp, sessionId, `window.__QA_DOUBLE()`, true).catch(() => []);
+        const b = (resp && resp.body) || {};
+        steps.push({
+          i,
+          status: resp ? resp.status : null,
+          signal: b.creator_signal || null,
+          error: b.error || null,
+          retryAfter: resp && resp.headers ? (resp.headers["retry-after"] || resp.headers["Retry-After"] || b.retry_after_seconds || null) : null,
+          count: b.count === undefined ? null : b.count,
+          limit: b.limit === undefined ? null : b.limit,
+          windowSeconds: b.window_seconds === undefined ? null : b.window_seconds,
+          enqueued: after.length - before.length,
+        });
+      }
+      const last = steps[steps.length - 1];
+      notifyCapLeg.ran = true;
+      notifyCapLeg.steps = steps;
+      notifyCapLeg.queuedCount = steps.slice(0, 5).filter((st) => st.status === 200 && st.signal === "queued" && st.enqueued === 1).length;
+      notifyCapLeg.cappedStatus = last.status;
+      notifyCapLeg.cappedSignal = last.signal;
+      notifyCapLeg.cappedError = last.error;
+      notifyCapLeg.cappedRetryAfter = last.retryAfter;
+      notifyCapLeg.cappedCount = last.count;
+      notifyCapLeg.cappedLimit = last.limit;
+      notifyCapLeg.cappedNoNewEnqueue = last.enqueued === 0;
+      notifyCapLeg.pass =
+        notifyCapLeg.queuedCount === 5 &&
+        notifyCapLeg.cappedStatus === 429 &&
+        notifyCapLeg.cappedSignal === "capped" &&
+        notifyCapLeg.cappedError === "notify_rate_limited" &&
+        !!notifyCapLeg.cappedRetryAfter &&
+        notifyCapLeg.cappedCount === 5 &&
+        notifyCapLeg.cappedLimit === 5 &&
+        notifyCapLeg.cappedNoNewEnqueue === true;
+    } catch (error) {
+      notifyCapLeg = { ran: true, pass: false, error: String(error.message) };
+    }
+    observed.notifyCapLeg = notifyCapLeg;
+
+    // ── 11g. notifyCapRollingWindowLeg (G9) ─────────────────────
+    // The cap's window is TRUE ROLLING (the ledger IS the lane's own
+    // job_queue_items rows, filtered by created_at against the
+    // window). The 6th distinct-hash notify above was CAPPED (429) on
+    // the SAME ledger. Here the window is advanced PAST
+    // ``window_seconds`` (the SHIPPED value the 429 body reported) by
+    // the fixture's existing ``/__fixture__/cap/advance`` control
+    // route — so the 5 counted rows leave the window, the budget rolls
+    // off, and a 6th DISTINCT-hash notify is accepted again (200
+    // queued, one new enqueue) with the dedup stamp still holding.
+    trace("leg start: notifyCapRollingWindowLeg");
+    let notifyCapRollingWindowLeg = { ran: false, pass: false, reason: "not run" };
+    try {
+      if (!textQid) throw new Error("no optional text question to edit");
+      const viewId = basePath.split("/").filter(Boolean).pop();
+      const capSteps = (notifyCapLeg && notifyCapLeg.steps) || [];
+      const cappedStep = capSteps.length ? capSteps[capSteps.length - 1] : {};
+      const shippedWindow = cappedStep.windowSeconds || 3600;
+      const advanceSeconds = shippedWindow + 60;
+      const before = await evaluate(cdp, sessionId, `window.__QA_DOUBLE()`, true).catch(() => []);
+      const advance = await evaluate(
+        cdp,
+        sessionId,
+        `window.__QA_CTRL("/__fixture__/cap/advance", {view_id: ${JSON.stringify(viewId)}, seconds: ${advanceSeconds}})`,
+        true,
+      ).catch((e) => ({ error: String(e) }));
+      // a DISTINCT hash: the 6th (capped) notify never burned the
+      // dedup stamp, but the 5th did — so the answer must change.
+      await evaluate(cdp, sessionId, `window.__QA_EDIT(${JSON.stringify(textQid)})`, true).catch(() => null);
+      const resp = await evaluate(cdp, sessionId, `window.__QA_API("POST", "/notify", {})`, true).catch((e) => ({ error: String(e) }));
+      const after = await evaluate(cdp, sessionId, `window.__QA_DOUBLE()`, true).catch(() => []);
+      const b = (resp && resp.body) || {};
+      notifyCapRollingWindowLeg = {
+        ran: true,
+        shippedWindowSeconds: shippedWindow,
+        advanceSeconds,
+        advanceStatus: advance ? advance.status : null,
+        advanceRows: advance && advance.body ? (advance.body.rows === undefined ? null : advance.body.rows) : null,
+        status: resp ? resp.status : null,
+        signal: b.creator_signal || null,
+        error: b.error || null,
+        notified: b.notified === undefined ? null : b.notified,
+        stampHolds: !!(b.answer_set_hash && b.answer_set_hash === b.last_notified_hash),
+        enqueued: after.length - before.length,
+      };
+      notifyCapRollingWindowLeg.pass =
+        notifyCapRollingWindowLeg.advanceStatus === 200 &&
+        notifyCapRollingWindowLeg.advanceRows >= 1 &&
+        notifyCapRollingWindowLeg.status === 200 &&
+        notifyCapRollingWindowLeg.signal === "queued" &&
+        notifyCapRollingWindowLeg.notified === true &&
+        notifyCapRollingWindowLeg.stampHolds === true &&
+        notifyCapRollingWindowLeg.enqueued === 1;
+    } catch (error) {
+      notifyCapRollingWindowLeg = { ran: true, pass: false, error: String(error.message) };
+    }
+    observed.notifyCapRollingWindowLeg = notifyCapRollingWindowLeg;
+
 
     // ── 14. cspDeltaLeg ──────────────────────────────────────────
     // DETAIL document CSP == §4.4 full string (nonce substituted),
@@ -3315,6 +3687,13 @@ async function main() {
       "notifyHashDisabledLeg",
       "notifyFeedbackLeg",
       "saveNotifyWithDetailsAndCustomLeg",
+      "fixtureDbBackendLeg",
+      "notifyCreatorQueuedLeg",
+      "notifyDedupLeg",
+      "notifyCreatorTerminalLeg",
+      "notifyCreatorSupersededLeg",
+      "notifyCapLeg",
+      "notifyCapRollingWindowLeg",
       "cspDeltaLeg",
       "detailCloseLeg",
       "embedRendersLeg",

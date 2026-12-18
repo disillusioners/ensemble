@@ -788,10 +788,13 @@ global.fetch = async function (url, opts) {
       });
     }
     if (notifyMode === "fail_503") {
+      // The 2026-12-17 body shape: the creator's INSTANCE ID is never in
+      // the body (the viewer is anonymous) — the lane's own follow-up
+      // (creator_signal) and the status carry the fact.
       return jsonError(503, {
         error: "job_service_unavailable",
         reason: "creator_instance_not_found",
-        creator_instance_id: "inst-designer-1",
+        creator_signal: "refused:creator_instance_not_found",
         creator_instance_status: "not_found",
         answer_set_hash: serverHashes.answer_set_hash,
         committed_at: "2026-01-01T00:00:00Z",
@@ -806,13 +809,15 @@ global.fetch = async function (url, opts) {
     }
     // "ok": commit + signal — the server writes last_notified.
     serverHashes.last_notified_hash = serverHashes.answer_set_hash;
+    // The 2026-12-17 body shape: no creator_instance_id (never in the
+    // body); the lane's own follow-up (creator_signal) instead.
     return jsonResponse(200, {
       notified: true,
       committed: true,
       answer_set_hash: serverHashes.answer_set_hash,
       committed_at: "2026-01-01T00:00:00Z",
       job_id: "job-1",
-      creator_instance_id: "inst-designer-1",
+      creator_signal: "queued",
       creator_instance_status: "ok",
       notified_at: "2026-01-01T00:00:00Z",
     });
@@ -1315,9 +1320,9 @@ function commitPosts() {
   notifyBtn.click();
   await flush(80);
   check(
-    "notify-503: surfaces reason + creator_instance_id + creator_instance_status",
+    "notify-503: surfaces reason + creator_instance_status (no instance id)",
     notifyState.textContent ===
-      "Notify failed 12:34:56 — creator_instance_not_found (creator inst-designer-1: not_found)",
+      "Notify failed 12:34:56 — creator_instance_not_found (creator: not_found)",
     "got " + JSON.stringify(notifyState.textContent)
   );
   check(

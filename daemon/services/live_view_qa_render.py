@@ -928,9 +928,10 @@ _PAGE_SCRIPT = r"""
               if (c) setSaveState(c, "missing", "Missing required answer");
             }
           }
-          if (r.status === 503 && data && (data.creator_instance_id || data.creator_instance_status)) {
-            extra = " (creator " + (data.creator_instance_id || "?") +
-              ": " + (data.creator_instance_status || "unknown") + ")";
+          // 2026-12-17: the creator's INSTANCE ID is never in the body
+          // (the viewer is anonymous) — the status alone is shown.
+          if (r.status === 503 && data && data.creator_instance_status) {
+            extra = " (creator: " + (data.creator_instance_status || "unknown") + ")";
           }
           if (state) {
             state.setAttribute("data-save-state", "error");

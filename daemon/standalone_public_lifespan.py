@@ -81,24 +81,27 @@ PARITY_REFRESH_INTERVAL_S = 15.0
 class PublicSurfaceDeliveryUnavailable(RuntimeError):
     """The public-surface sidecar CANNOT deliver a creator notification.
 
-    ROUND-5 INTERIM (A) — TYPED, NOT ``AttributeError``: the sidecar's
-    message lane is UNWIRED. Enqueueing a Task-less message JobItem
-    from this process never terminalizes (the terminal transition
-    belongs to the MAIN's ``JobFeedbackObserver``, which requires a
-    Task row this surface does not create), so every enqueued job
-    reset to QUEUED on MAIN restart and re-admitted — never terminal —
-    and at ``concurrency_limit=5`` on ``system_parallel_queue`` five
-    distinct notifies exhausted the project's queue slots (defect B1),
-    while ``/notify`` answered 200 ``notified:true`` over a signal
-    that provably never delivered (defect B2).
+    THE FAIL-CLOSED DEFAULT (2026-12-17, the Emperor's ruling): the
+    sidecar's notify lane is closed unless a TYPED door is injected.
+    The door (``daemon/services/sidecar_message_lane.py``) calls the
+    SHARED message lane in this process and writes the SAME rows MAIN's
+    notify writes — so MAIN claims AND finalizes them normally.
+
+    This refusal is raised when NO door is injected (the shim has no
+    ``message_lane``). It is the successor of the round-5 interim (A)
+    refusal: the interim unwired the lane entirely because the D1
+    delegation wrote a Task-less message JobItem that never terminalized
+    (defect B1 — five notifies exhausted
+    ``system_parallel_queue``'s concurrency_limit=5 slots) while
+    ``/notify`` answered 200 ``notified:true`` over a signal that
+    provably never delivered (defect B2). The Task-less delegation
+    path is GONE; the door is the only path that produces rows.
 
     The shim raises THIS error instead of delegating; the interactive
     router maps it to the honest 503
     ``public_surface_delivery_unavailable`` — never the misleading
-    ``creator_instance_not_found`` (O2). The delegation path itself is
-    KEPT and unit-pinned: a future delivery path (escalated options
-    B/C, Emperor-owned) re-wires a queue service into the shim — a
-    WIRING change, not a rewrite of this contract.
+    ``creator_instance_not_found`` (O2). The door itself is the only
+    wiring change that turns the lane on.
     """
 
 
@@ -113,14 +116,14 @@ class BoardServiceShim:
       "unavailable" (never a 500);
     * the INTERACTIVE write lane — ``daemon/routers/live_view_interactive.py``'s
       ``manager.enqueue_message_job(...)`` on the ``/notify`` path
-      (``_enqueue_creator_job``).  ROUND-5 INTERIM (A): the message
-      lane is UNWIRED — ``enqueue_message_job`` raises the TYPED
-      :class:`PublicSurfaceDeliveryUnavailable` (never an
-      ``AttributeError``, never a silent drop), which the router maps
-      to the honest 503 ``public_surface_delivery_unavailable``.
-      Enqueueing a Task-less message row from this surface was the
-      B1/B2 defect: the job never terminalizes and the 200 claimed a
-      delivery that cannot happen.
+      (``_enqueue_creator_job``).  THE DOOR (2026-12-17): when a
+      ``message_lane`` is injected the shim delegates to it — the
+      SHARED message lane, in this process, for the view's RECORDED
+      creator — and the door writes the SAME rows MAIN's notify writes
+      (MessageQueue + Task + JobItem, ``JobItem.job_id == Task.work_id``).
+      WITHOUT a door the typed :class:`PublicSurfaceDeliveryUnavailable`
+      refusal stands (fail-closed): a queue service alone never produces
+      a Task-less message row (the B1 defect is GONE).
 
     PUBLIC ATTRIBUTE SET — THE CONTRACT
     (:data:`BOARD_SERVICE_SHIM_ATTRIBUTE_SET`):
@@ -160,6 +163,19 @@ class BoardServiceShim:
     ``instance_messaging.py:3141``) so the router's
     ``creator_instance_not_found`` mapping keeps the trigger the main
     has; any other exception surfaces as ``enqueue_failed``.
+
+    THE DOOR (2026-12-17, the Emperor's ruling): the Task-less
+    delegation above was the DEFECT (defect B1 — a Task-less message
+    row never terminalizes, so its ``job_locks`` slot is never released
+    and five notifies exhausted ``system_parallel_queue``). The
+    delegation path is therefore REMOVED and the door takes its place:
+    ``message_lane`` (the ``PublicSurfaceMessageLane``) calls the SHARED
+    ``InstanceMessagingService.enqueue_message_job`` — the same code path
+    MAIN's notify uses — so the sidecar writes the SAME MessageQueue +
+    Task + JobItem trio (``JobItem.job_id == Task.work_id``) and MAIN
+    claims AND finalizes the row normally. WITH NO DOOR INJECTED the
+    typed interim refusal stands (fail-closed): a queue service alone
+    NEVER produces a Task-less message row again.
     """
 
     def __init__(
@@ -167,10 +183,16 @@ class BoardServiceShim:
         board_service: Any,
         job_queue_service: Any = None,
         instance_repository: Any = None,
+        message_lane: Any = None,
     ) -> None:
         self.board_service = board_service
         self.job_queue_service = job_queue_service
         self._instance_repository = instance_repository
+        # THE DOOR (2026-12-17) — PRIVATE attribute (the PUBLIC attribute
+        # set — ``BOARD_SERVICE_SHIM_ATTRIBUTE_SET`` — is unchanged: the
+        # door is a collaborator, not a public attribute). ``None`` means
+        # NO DOOR ⇒ the typed interim refusal stands (fail-closed).
+        self._message_lane = message_lane
 
     async def enqueue_message_job(
         self,
@@ -191,7 +213,7 @@ class BoardServiceShim:
         audit_sink: Any = None,
         work_id: str | None = None,
     ) -> "SidecarEnqueueResult":
-        """Enqueue a MESSAGE JobItem for the creator on the enqueue-only queue.
+        """Enqueue a MESSAGE-lane creator signal for the view's creator.
 
         Signature-faithful to ``Manager.enqueue_message_job``
         (``daemon/manager.py:12922``). The metadata fold
@@ -199,58 +221,45 @@ class BoardServiceShim:
         fold ``InstanceMessagingService.enqueue_message_job`` applies on
         its ``enqueue`` call (``instance_messaging.py:4227-4234``).
         ``mission_id`` / ``image_refs`` / ``audit_sink`` are accepted
-        for SIGNATURE parity only — they land on the
-        MessageQueue/Task rows, which do not exist on this surface (no
-        messaging prelude here; the MAIN's lane owns delivery).
+        for SIGNATURE parity only — the door (the shared lane) owns the
+        rows.
+
+        THE DOOR (2026-12-17): the creator signal goes through
+        ``message_lane`` — the SHARED message lane, in this process, for
+        the view's RECORDED creator. The door writes the SAME rows
+        MAIN's notify writes, so MAIN claims AND finalizes them.
+        WITHOUT a door the typed refusal stands (fail-closed) — the
+        Task-less delegation path (the B1 defect) is GONE.
         """
-        if self.job_queue_service is None:
-            # ROUND-5 INTERIM (A) — the TYPED refusal, raised BEFORE any
-            # instance lookup, any JobItem row, any queue slot. The
-            # router maps this to the honest 503
-            # ``public_surface_delivery_unavailable`` (never the
-            # misleading ``creator_instance_not_found``, never a 200).
-            raise PublicSurfaceDeliveryUnavailable(
-                "creator delivery is unavailable on the public-surface "
-                "sidecar: the message lane is unwired (round-5 interim "
-                "ruling) — no creator job was enqueued"
+        if self._message_lane is not None:
+            # THE DOOR (2026-12-17) — the shared message lane, in the
+            # sidecar process, for the view's RECORDED creator. The door
+            # writes the SAME rows MAIN's notify writes (MessageQueue +
+            # Task + JobItem, ``JobItem.job_id == Task.work_id``) so MAIN
+            # claims AND finalizes them normally.
+            door_result = await self._message_lane.enqueue_creator_signal(
+                instance_id=instance_id,
+                message=message,
+                source=source,
+                idempotency_key=idempotency_key,
+                priority=priority,
             )
-        instance = None
-        if self._instance_repository is not None:
-            instance = await asyncio.to_thread(
-                self._instance_repository.get, instance_id
+            return SidecarEnqueueResult(
+                instance_id=instance_id,
+                job_id=getattr(door_result, "job_id", None),
+                message_id=getattr(door_result, "message_id", None),
+                creator_signal=getattr(door_result, "creator_signal", None)
+                or "queued",
             )
-        if instance is None:
-            # The messaging service's read-back guard shape: raise BEFORE
-            # any row is written; the router maps ValueError to
-            # ``creator_instance_not_found``.
-            raise ValueError(
-                f"ERROR: instance '{instance_id}' not found. "
-                f"Message not enqueued — no creator job was written."
-            )
-        job = await self.job_queue_service.enqueue(
-            agent_id=getattr(instance, "agent_id", None) or "default",
-            message=message,
-            source=source,
-            project_id=getattr(instance, "project_id", None),
-            priority=priority,
-            metadata={
-                **(metadata or {}),
-                "images": images or [],
-                "is_deferred": is_deferred,
-                "is_background": is_background,
-            },
-            queue_id=queue_id,
-            idempotency_key=idempotency_key,
-            job_type="message",
-            instance_id=instance_id,
-            agent_tag=getattr(instance, "agent_tag", None),
-            job_id=work_id,
-            dispatch_chain=dispatch_chain,
-        )
-        return SidecarEnqueueResult(
-            instance_id=instance_id,
-            job_id=str(getattr(job, "job_id", "") or ""),
-            message_id=getattr(job, "message_id", None),
+        # NO DOOR ⇒ the typed interim refusal stands (FAIL-CLOSED). The
+        # Task-less delegation path (the B1 defect — a message row with
+        # no Task never terminalizes, so its ``job_locks`` slot is never
+        # released) is GONE: a queue service alone never produces one.
+        raise PublicSurfaceDeliveryUnavailable(
+            "creator delivery is unavailable on the public-surface "
+            "sidecar: the message-lane door is not wired — no creator "
+            "job was enqueued (no job row is written and no queue slot "
+            "is consumed)"
         )
 
 
@@ -260,18 +269,20 @@ class SidecarEnqueueResult:
 
     Shape-compatible with what the interactive router reads via
     ``getattr`` (``job_id`` / ``message_id``), and HONEST about this
-    surface's truth: the creator signal IS a JobItem (``job_id``), and
-    no MessageQueue row exists here, so ``message_id`` is ``None`` until
-    the MAIN's message lane mints and stamps one. (The canonical
-    ``AsyncMessageResult`` requires a non-optional ``message_id`` and
-    carries messaging-lane ``queued`` polarity that does not apply to
-    this JobItem-only lane — hence a local, explicit type.)
+    surface's truth: the creator signal IS a JobItem (``job_id``) AND
+    (since the 2026-12-17 door) it is a FULL message-lane signal — the
+    door writes the SAME MessageQueue + Task + JobItem trio MAIN's
+    notify writes, so ``message_id`` is the real MessageQueue row's id.
+    (The canonical ``AsyncMessageResult`` requires a non-optional
+    ``message_id`` and carries messaging-lane ``queued`` polarity — hence
+    a local, explicit type.)
     """
 
     instance_id: str
-    job_id: str
+    job_id: str | None = None
     message_id: str | None = None
     status: str = "queued"
+    creator_signal: str = "queued"
 
 
 def _derive_data_dir() -> Path:
@@ -422,10 +433,11 @@ def _build_enqueue_only_queue_service(engine: Any, config: Any) -> Any:
     resolver, NO retry engine — every one of those is a
     claim/dispatch-side collaborator.
 
-    ROUND-5 INTERIM (A): the built service is NOT handed to the
-    manager shim (the /notify message lane refuses TYPED instead) —
-    it stays on ``app.state`` for the FUTURE delivery path, which is
-    a wiring change, not a rewrite.
+    THE DOOR (2026-12-17): the built service is handed to the DOOR
+    (``_build_sidecar_message_lane``), which calls the SHARED message
+    lane in this process and uses this service for the JobItem. The
+    service STAYS on ``app.state`` (it is in ``PUBLIC_ALLOWLIST``) so
+    the door can reach it.
     """
     from daemon.repositories import create_job_repository
     from daemon.repositories.job_queue.lock_repository import LockRepository
@@ -455,13 +467,11 @@ def _build_enqueue_only_queue_service(engine: Any, config: Any) -> Any:
     # raises while ``daemon.constants.SYSTEM_DEFAULT_PROJECT_ID`` is
     # None. The MAIN establishes that constant at ITS startup
     # (``daemon/api.py:3602`` → ``ensure_system_default_project``) — an
-    # IN-PROCESS write this SEPARATE PROCESS never sees. ROUND-5
-    # INTERIM (A): the sidecar performs NO enqueue (the shim refuses
-    # typed), so this replay serves only the FUTURE delivery path —
-    # it is kept because it is get-or-create and idempotent against
-    # the SHARED database (the deterministic uuid5 row the main
-    # already owns in production), and the wiring change that
-    # re-enables delivery needs it. O3: create_tables=False (the
+    # IN-PROCESS write this SEPARATE PROCESS never sees. Round-6: the
+    # sidecar NOW enqueues through the message-lane door, so this replay
+    # is load-bearing for the delivery path — it is get-or-create and
+    # idempotent against the SHARED database (the deterministic uuid5 row
+    # the main already owns in production). O3: create_tables=False (the
     # MAIN owns the schema; this process must not create_all it).
     try:
         from daemon import constants as daemon_constants
@@ -483,6 +493,95 @@ def _build_enqueue_only_queue_service(engine: Any, config: Any) -> Any:
         )
 
     return service
+
+
+def _build_sidecar_message_lane(
+    *,
+    engine: Any,
+    instance_repository: Any,
+    job_queue_service: Any,
+    config: Any,
+) -> Any:
+    """THE DOOR (2026-12-17) — the public surface's creator-signal door.
+
+    Built from the sidecar's OWN engine and repositories (the same
+    shared database the MAIN writes — the rows the door writes are the
+    MAIN's message-lane rows). The door's collaborators:
+
+    * the instance read-repository — the creator lookup (the door
+      re-reads the creator and refuses a missing / terminal one);
+    * the enqueue-only ``JobQueueService`` — the JobItem (the shared
+      lane's ``enqueue``);
+    * the TaskRepository — **MANDATORY**: without it the shared lane's
+      dedup compensation is skipped and the PHANTOM Task (the prelude's
+      second, unclaimed Task written on a dedup hit) stays PENDING — a
+      second delivery waiting to be claimed;
+    * the MessageQueueRepository — the dedup compensation's lookup.
+
+    The door is a COLLABORATOR, not a service: it is NOT added to the
+    ``[STARTUP-MANIFEST]`` line and NOT added to ``PUBLIC_ALLOWLIST``
+    (the allow-list is a started-service contract; the door starts
+    nothing).
+
+    A construction failure degrades to NO DOOR (the shim then refuses
+    typed — the fail-closed interim posture): the notify lane stays
+    honest, never half-open.
+    """
+    # Mirror MAIN's custom-agent discovery (daemon/api.py ~:1912) so
+    # DB-defined custom agents resolve on the sidecar too — otherwise the
+    # door's agent pre-validation would refuse every signal whose creator
+    # is a custom agent (MAJOR-1(a)). Non-fatal: a DB read failure must
+    # not block boot (the R-B4 posture).
+    try:
+        from daemon.repositories.factory import (
+            create_custom_agent_config_repository,
+        )
+        from daemon.registry import get_registry as _get_registry_cc
+
+        _cc_repo = create_custom_agent_config_repository(
+            engine=engine, create_tables=False
+        )
+        _cc_registered = _get_registry_cc().discover_custom_agents(
+            config_rows=_cc_repo.list_active(),
+        )
+        logger.info(
+            "[LiveViews] custom-agent discovery: registered %d",
+            _cc_registered,
+        )
+    except Exception as _cc_err:  # noqa: BLE001 — non-fatal
+        logger.warning(
+            "[LiveViews] custom-agent discovery skipped (non-fatal): "
+            "%s: %s",
+            type(_cc_err).__name__,
+            _cc_err,
+        )
+
+    from daemon.repositories.factory import create_message_queue_repository
+    from daemon.repositories.task.repository import TaskRepository
+    from daemon.services.sidecar_message_lane import PublicSurfaceMessageLane
+
+    try:
+        task_repository = TaskRepository(engine=engine)
+        queue_repository = create_message_queue_repository(
+            engine=engine, create_tables=False
+        )
+        return PublicSurfaceMessageLane(
+            engine=engine,
+            instance_repository=instance_repository,
+            job_queue_service=job_queue_service,
+            task_repository=task_repository,
+            queue_repository=queue_repository,
+            config=config,
+        )
+    except Exception as exc:  # noqa: BLE001 — the door degrades, boot continues
+        logger.warning(
+            "[LiveViews] the message-lane DOOR could NOT be built: %s: %s — "
+            "the notify lane stays in its fail-closed state (no door ⇒ "
+            "the typed refusal)",
+            type(exc).__name__,
+            exc,
+        )
+        return None
 
 
 def _effective_base_tier(
@@ -710,7 +809,11 @@ async def public_surface_lifespan(app: Any) -> AsyncIterator[None]:
                     LiveViewInteractiveService,
                 )
 
-                interactive_service = LiveViewInteractiveService(engine=engine)
+                interactive_service = LiveViewInteractiveService(
+                    engine=engine,
+                    # The per-view notify cap's knob section (2026-12-17).
+                    notify_cap=getattr(config, "live_view_notify_cap", None),
+                )
                 app.state.live_view_interactive_service = interactive_service
                 started.append("live_view_interactive_service")
             except Exception as exc:
@@ -722,18 +825,13 @@ async def public_surface_lifespan(app: Any) -> AsyncIterator[None]:
                 )
 
         # ── the enqueue-only job queue service ──
-        # ROUND-5 INTERIM (A): built but NOT wired into the manager shim
-        # below. Enqueueing a Task-less message JobItem from this surface
-        # never terminalizes (B1: the terminal transition belongs to the
-        # MAIN's JobFeedbackObserver, which needs a Task this surface
-        # does not create — five notifies exhaust the parallel queue's
-        # concurrency_limit=5 slots) and the 200 claimed a delivery that
-        # cannot happen (B2). The shim now refuses TYPED
-        # (PublicSurfaceDeliveryUnavailable) and the router answers the
-        # honest 503. The service STAYS on app.state so a future
-        # delivery path (escalated options B/C, Emperor-owned) is a
-        # WIRING change — hand the service back to the shim — not a
-        # rewrite.
+        # THE DOOR (2026-12-17): the enqueue-only service is built here
+        # and handed to the DOOR (``_build_sidecar_message_lane``), which
+        # calls the SHARED message lane in this process. The Task-less
+        # delegation path (the B1 defect) is GONE — the door writes the
+        # SAME rows MAIN's notify writes, so MAIN claims AND finalizes
+        # them. The service STAYS on ``app.state`` (it is in
+        # ``PUBLIC_ALLOWLIST``) so the door can reach it.
         job_queue_service = _build_enqueue_only_queue_service(engine, config)
         app.state.job_queue_service = job_queue_service
         started.append("job_queue_service")
@@ -741,10 +839,10 @@ async def public_surface_lifespan(app: Any) -> AsyncIterator[None]:
         # ── the board service + the manager shim ──
         # The board page is one of the public routes; a permanently
         # "unavailable" board on a public surface is a broken product.
-        # The message lane is DELIBERATELY not handed to the shim
-        # (the interim above); the instance read-repository backs the
-        # shim's creator lookup FOR THE FUTURE delivery path (the
-        # delegation code is kept + unit-pinned).
+        # THE DOOR (2026-12-17): the message lane IS handed to the shim
+        # now — through the narrow typed door, which calls the SHARED
+        # message lane in this process. The instance read-repository
+        # backs the door's creator lookup.
         from daemon.repositories import create_instance_repository
         from daemon.services.board_service import BoardService
 
@@ -755,9 +853,16 @@ async def public_surface_lifespan(app: Any) -> AsyncIterator[None]:
         instance_repository = create_instance_repository(
             engine=engine, create_tables=False
         )
+        message_lane = _build_sidecar_message_lane(
+            engine=engine,
+            instance_repository=instance_repository,
+            job_queue_service=job_queue_service,
+            config=config,
+        )
         app.state.manager = BoardServiceShim(
             board_service,
             instance_repository=instance_repository,
+            message_lane=message_lane,
         )
         started.append("board_service")
 

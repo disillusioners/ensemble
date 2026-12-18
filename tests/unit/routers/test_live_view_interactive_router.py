@@ -765,6 +765,9 @@ def test_notify_success_body(client, service, job_service):
     )
     assert response.status_code == 200
     payload = response.json()
+    # 2026-12-17: the creator's INSTANCE ID is NEVER in the body (the
+    # viewer is anonymous) — the lane's own follow-up
+    # (``creator_signal``) replaces it.
     assert set(payload.keys()) == {
         "notified",
         "committed",
@@ -773,7 +776,7 @@ def test_notify_success_body(client, service, job_service):
         "committed_at",
         "job_id",
         "message_id",
-        "creator_instance_id",
+        "creator_signal",
         "creator_instance_status",
         "notified_at",
     }
@@ -788,7 +791,7 @@ def test_notify_success_body(client, service, job_service):
     assert payload["committed_at"] == "2026-12-12T00:01:00+00:00"
     assert payload["job_id"]
     assert payload["message_id"]
-    assert payload["creator_instance_id"] == "inst-designer-1"
+    assert payload["creator_signal"] == "queued"
     assert payload["creator_instance_status"] == "ok"
     assert payload["notified_at"] == "2026-12-12T00:02:00+00:00"
 
@@ -822,6 +825,7 @@ def test_notify_idempotent_body(client, service, job_service):
         "answer_set_hash",
         "last_notified_hash",
         "last_notified_at",
+        "creator_signal",
     }
     assert payload["notified"] is False
     assert payload["reason"] == "no_changes_since_last_notify"
@@ -1037,7 +1041,7 @@ def test_notify_without_a_job_service_answers_503(service):
     assert set(body.keys()) == {
         "error",
         "reason",
-        "creator_instance_id",
+        "creator_signal",
         "creator_instance_status",
         "answer_set_hash",
         "committed_at",
@@ -1052,7 +1056,7 @@ def test_notify_without_a_job_service_answers_503(service):
     assert body["reason"].startswith("enqueue failed (")
     assert body["error"] == "enqueue_failed"
     assert body["creator_instance_status"] == "unknown"
-    assert body["creator_instance_id"] == "inst-designer-1"
+    assert body["creator_signal"] == "refused:enqueue_failed"
     # the commit row was already inserted — the body carries the hash
     # the service STAMPED at commit
     assert body["answer_set_hash"] == service.views[_VIEW_ID].answer_set_hash
@@ -1088,7 +1092,7 @@ def test_notify_enqueue_runtime_error_answers_503_enqueue_failed(
     assert body["error"] == "enqueue_failed"
     assert body["reason"] == "enqueue failed (RuntimeError)"
     assert body["creator_instance_status"] == "unknown"
-    assert body["creator_instance_id"] == "inst-designer-1"
+    assert body["creator_signal"] == "refused:enqueue_failed"
     # the failure path writes NO last-notified state
     assert service.notified == []
 
@@ -1339,7 +1343,7 @@ def test_notify_regression_live_session_delivery(
     payload = response.json()
     assert payload["notified"] is True
     assert payload["job_id"] == "job-regression"
-    assert payload["creator_instance_id"] == "inst-designer-1"
+    assert payload["creator_signal"] == "queued"
     assert service.notified == [_VIEW_ID]
     _assert_router_no_fresh_spawn(manager, job_service, "inst-designer-1")
     # (v) the message job is enqueued EXACTLY once — no duplicate
@@ -1379,12 +1383,12 @@ def test_notify_regression_absent_instance_503_no_spawn(
     assert set(body.keys()) == {
         "error",
         "reason",
-        "creator_instance_id",
+        "creator_signal",
         "creator_instance_status",
         "answer_set_hash",
         "committed_at",
     }
-    assert body["creator_instance_id"] == "inst-designer-1"
+    assert body["creator_signal"] == "refused:creator_instance_not_found"
     assert body["creator_instance_status"] == "not_found"
     # the hash the service STAMPED at the commit this notify performed
     assert body["answer_set_hash"] == service.views[_VIEW_ID].answer_set_hash
@@ -2785,6 +2789,34 @@ def _assert_site_fired(
         )
 
 
+def test_notify_stamp_mismatch_answers_503_signal_state_unknown(service, job_service):
+    """MA-1: a NO-OP / MISMATCHING ``mark_notified`` (stamp never
+    persisted) ⇒ the honest 503 ``signal_state_unknown``.
+
+    Even though ``mark_notified`` does NOT raise, the persisted hash
+    never equals the committed hash, so the router must answer 503 with
+    ``error == "signal_state_unknown"``, NO ``notified`` key and NO hash
+    echo (``last_notified_hash``), while the job is still enqueued exactly
+    once.
+    """
+    service.mark_notified = lambda view_id, last_notified_hash=None: None
+    client = _exploding_client(service, jobs=job_service)
+    client.post(
+        f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/answer",
+        headers=_auth(),
+        json={"question_id": "q1", "value": "A"},
+    )
+    resp = client.post(
+        f"{INTERACTIVE_PREFIX}/{_VIEW_ID}/notify", headers=_auth()
+    )
+    assert resp.status_code == 503
+    body = resp.json()
+    assert body.get("reason") == "signal_state_unknown", body
+    assert "notified" not in body, body
+    assert "last_notified_hash" not in body, body
+    assert len(job_service.calls) == 1, job_service.calls
+
+
 def test_the_notify_path_never_logs_the_full_view_id(caplog, job_service):
     """``/notify``'s ``mark_notified`` failure — the PREFIX only.
 
@@ -2797,7 +2829,14 @@ def test_the_notify_path_never_logs_the_full_view_id(caplog, job_service):
         resp = client.post(
             f"{INTERACTIVE_PREFIX}/{view_id}/notify", headers=_auth(token)
         )
-    assert resp.status_code == 200
+    # MAJOR-1: the dedup stamp could not be persisted ⇒ the notify
+    # answers an honest 503 (the signal is in the lane, but a repeat
+    # could duplicate it) instead of a 200 claiming it was recorded.
+    assert resp.status_code == 503
+    _body = resp.json()
+    assert _body.get("reason") == "signal_state_unknown", _body
+    assert "notified" not in _body, _body
+    assert "last_notified_hash" not in _body, _body
     _assert_logs_are_prefix_only(caplog, [view_id])
     # the ``/notify`` site FIRED (non-vacuous) and carries the PREFIX —
     # the diagnostic stays correlatable
@@ -2976,7 +3015,13 @@ def test_all_four_type_only_sites_fire_and_stay_prefix_only(caplog, job_service)
         resp = _exploding_client(notify_svc, jobs=job_service).post(
             f"{INTERACTIVE_PREFIX}/{notify_id}/notify", headers=_auth(notify_token)
         )
-        assert resp.status_code == 200
+        # MAJOR-1: an unpersisted dedup stamp is answered honestly (503);
+        # the log-hygiene site still fires.
+        assert resp.status_code == 503
+        _body = resp.json()
+        assert _body.get("reason") == "signal_state_unknown", _body
+        assert "notified" not in _body, _body
+        assert "last_notified_hash" not in _body, _body
 
     # every site FIRED (the leg is not vacuous) …
     _assert_site_fired(

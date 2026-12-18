@@ -17,6 +17,7 @@
 | v2 (2026-12-16) | Architect enrichment applied (no-new-route, token baked at publish, D2=K, etc.). |
 | **v3 (post-review cycle 3)** | Reviewer criticals applied: **E9 = EX two-part** (+ 8-leg test contract), D5a = publish-time selection with C7 data consequence, `?spa` **removed**, **page URL = `/views/public/reports/{rel}`** (C3), **sidecar has no `reports` root → R-SIDECAR-REPORTS**, **R-ASSET-PIN = stable unhashed entry + `no-cache` (+ETag on non-media) + immutable hashed chunks**, wrapper half verified absent, C4 `base-uri 'none'` vs `<base>`, C5 four asset-lane facts, C9 token-at-rest trust boundary, C10 `FORWARDED_ALLOW_IPS` deploy gate, **D7b re-measured ABOVE gate (29 GB)** → delivery-time re-check, npm ci labelling honest, `_build_frontend.sh` exists, `optimization.styles.inlineCritical` default true, `security.autoCsp` default false, `?spa` moot/closed, E8 moot. |
 | **v3 (post-review cycle 3, approver iterations 001–002 applied)** | Shell-vs-template discriminator RULED (shell marker, 64 KiB sniff, `_shell_csp_value`), **R-MARKER** added, D1a row corrected (no FE change under TL), critical path restated, budgets stated vs house defaults, `.nvmrc` label, Phase 5 deferred, rollback pointer, R-ASSET-PIN stable-entry mechanism, D4b verify moved, B1–B6 + notes applied. |
+| **Round 6 (2026-12-17) — the Emperor's ruling on the sidecar notify** | The Task-less interim (A) is CLOSED by the MESSAGE-LANE DOOR: the sidecar's notify calls the SHARED `InstanceMessagingService.enqueue_message_job` through a narrow typed door (creator-bound, origin-tagged, no spawn, no revival), so MAIN claims AND finalizes the row. Escalated **(B) 202-queued-only** and **(C) MAIN-side handoff** are RULED OUT (no new handoff; reuse the existing feature). Added: the per-view notify cap (≤5 per rolling hour, DERIVED ledger, default-on, both surfaces), the additive `creator_signal` field (`consumed_mid_turn` documented-but-unreachable + never-emit pin), the **dropped `creator_instance_id`** (never leak the creator's instance id to the viewer), the superseded→`creator_instance_not_found` + `status: "superseded"` mapping, the measured trap correction (the sibling belt ⇒ ONE stuck notify pins ONE slot and starves that creator; five slots need five distinct creators), and the three deliberate divergences from MAIN (terminal refusal, no title generation, no SSE emit). Board items `wi-49329403` / anomaly `4a7b604c` / the "PK-IntegrityError spawn bug" are **NOT repo-verifiable** — the amendment leans on measured anchors only. |
 | **v3 (post-review cycle 3, approver iteration 003 — HOUSE CAP 3/3 reached) → fixed post-cap** | **Approver history: 001 REJECTED → 002 REJECTED → 003 REJECTED** on 1 blocking: **W3-B1** — legacy template views left with no token-rotation path after the template renderer is retired. **Fix:** **legacy template views are FROZEN for token rotation** post-retirement (the only rotation = re-publish as a shell → conversion, C7); Phase-9 gate condition = flip-day legacy-template inventory + freeze acceptance; §10.1 rows 4/5 cross-ref; rotate-path wording; anchor corrections (CDN-SRI, middleware, `api.py:2746`, `find_view_by_path :628-638`); §5.2/threat cross-ref to R-SEED-ROOTS; build-lane gating owners (leg (y) census, leg (z) → O9, R-ASSET-PIN named in the Phase-3 gate); marker sniff content-level accepted. |
 
 ---
@@ -79,7 +80,7 @@ Binding design constraints: **(1)** same-origin on `view.ensem.dev`, sidecar is 
 7. **🔴 `base-uri 'none'` conflicts with `<base href>`.** FIX = **all-absolute asset URLs** (a root-relative `deployUrl` prefix), **NO `<base>` element**, keep `base-uri 'none'`. Verify with one build; the fallback is `base-uri 'self'` plus an angular.json pin test. Treat `deployUrl` as unverified until that build lands.
 8. **Four asset-lane closeouts (C5):** (1) the catch-all **does** emit `Cache-Control: private, max-age=60` via `_HARDENING_HEADERS` (`routers/live_views.py:156-159` — spot-checked) → the immutable header must **override** it (merge order needs a test); (2) `_raw_lane_csp_headers` returns `{}` for every non-`reports` root (`:202-203` — spot-checked) → `qa-app` assets get **no CSP at all** → set `Content-Security-Policy: default-src 'none'` explicitly; (3) ETag/Last-Modified/Range/206/HEAD hold for **MEDIA extensions only** (`services/live_views.py:363-385`; `routers/live_views.py:2278-2290`); `.js/.css/.woff2` go through `_fd_read` (`:2292`) + plain `Response` (`:2328-2337`) → **NO ETag** → a `no-cache` entry is a full download unless an ETag is added → **ADD the ETag on the non-media path**; (4) `woff2` is absent from `_EXT_TO_MIME` (`services/live_views.py:184-223`) → add `"woff2": "font/woff2"`.
 9. **The write token is baked into the page at PUBLISH, not injected per request.** DB persistence is hash-only; publish writes `__TOKEN__` into the page file; serving substitutes only the nonce (`daemon/routers/live_views.py:374-376` — spot-checked; `daemon/tools/live_view_qa.py:685,694` render call, `:656-663` `create_view`; `live_view_interactive_service.py:577` hash-only `[council]`). ⇒ the SPA shell **is the baked published page**; token lifetime = publish → **re-publish**; rotation = re-publish (and the rotate-token path re-renders as a shell, `live_view_qa.py:1021`).
-10. **Sanitization is CLIENT-SIDE today.** The server only `html.escape`s the markdown fallback; marked + DOMPurify arrive as CDN-SRI scripts (`daemon/services/live_view_qa_render.py:1441`, SRI tags `:1240-1241`; CDN constants `daemon/services/live_views.py:1769-1778` `[council]`). v1's "already passed the server-side sanitizer" was **not buildable** without a new dependency. Under D2=K the detail pipeline is unchanged.
+10. **Sanitization is CLIENT-SIDE today.** The server only `html.escape`s the markdown fallback; marked + DOMPurify arrive as CDN-SRI scripts (`daemon/services/live_view_qa_render.py` — the `<script … integrity=…>` tags, `:1486-1488`; CDN constants `daemon/services/live_views.py:1970-1980` — `MARKED_CDN_URL` / `MARKED_CDN_INTEGRITY` / `DOMPURIFY_CDN_URL` / `DOMPURIFY_CDN_INTEGRITY` `[council]`). v1's "already passed the server-side sanitizer" was **not buildable** without a new dependency. Under D2=K the detail pipeline is unchanged.
 11. **`/state` already IS the bootstrap.** `read_state` returns view meta, questions (id/ordinal/text/answer_type/required/options/answer), counters, `can_commit`, `answer_set_hash`, `last_notified_*` (`live_view_interactive_service.py:1474-1552` `[council]`) ⇒ **no new endpoint is needed**; the six stay verbatim.
 12. **Same-origin is security-superior to hybrid.** H would add CORS to a listener whose whole middleware stack is two middlewares (`daemon/standalone_public_app.py:597-602` — spot-checked), reopen the `Origin: null` class, and split a **host-only** grant cookie across hosts (`daemon/routers/live_views.py:2019-2045` `[council]`).
 13. **The API is origin-unauthenticated BY DESIGN** — `_authorize` runs four checks only (service, token present, view known, token valid; `live_view_interactive.py:778-830` `[council]`); `_same_host_origin_check` has **one** callsite, `_public_post` gate #4 (`routers/live_views.py:3206` `[council]`). So **D1b changes nothing for the API** (v1 open item O1 → answered NO) — it is still mandatory for scheme trust and link minting.
@@ -222,7 +223,7 @@ Binding design constraints: **(1)** same-origin on `view.ensem.dev`, sidecar is 
 
 ### D2 — API surface
 
-**Context.** Six endpoints: `state` (token), `answer` (token), `commit` (token), `notify` (token), `detail/{ordinal}` (anonymous, uniform 404), `embed/{ordinal}/{embed_index}` (anonymous, uniform 404) `[digest]`. `/state` already returns everything a bootstrap needs (`live_view_interactive_service.py:1474-1552` `[council]`). Detail renders through marked+DOMPurify **in the browser** (`live_view_qa_render.py:1441`, SRI tags `:1240-1241`; CDN constants `services/live_views.py:1769-1778` `[council]`).
+**Context.** Six endpoints: `state` (token), `answer` (token), `commit` (token), `notify` (token), `detail/{ordinal}` (anonymous, uniform 404), `embed/{ordinal}/{embed_index}` (anonymous, uniform 404) `[digest]`. `/state` already returns everything a bootstrap needs (`live_view_interactive_service.py:1474-1552` `[council]`). Detail renders through marked+DOMPurify **in the browser** (`live_view_qa_render.py` — the `<script … integrity=…>` tags, `:1486-1488`; CDN constants `services/live_views.py:1970-1980` `[council]`).
 
 **Options.**
 
@@ -237,7 +238,7 @@ Binding design constraints: **(1)** same-origin on `view.ensem.dev`, sidecar is 
 **Recommendation: K — six endpoints verbatim.**
 
 - `/state` **is** the bootstrap; a second endpoint would be a duplicate contract to keep in sync forever.
-- The iframe detail path keeps the **existing** renderer, the **existing** DETAIL-document CSP — `_QA_DETAIL_CSP_TEMPLATE` (top-level) / `_QA_DETAIL_EMBED_CSP_TEMPLATE` (overlay/inline embed modes; `daemon/services/live_view_qa_render.py:1374/:1380`) — and the **existing** `sandbox="allow-scripts"` on the framing iframe. (`_EMBED_DOCUMENT_CSP`, `daemon/routers/live_view_interactive.py:245`, governs a DIFFERENT surface: the materialized-mockup bytes served by the `embed/{ordinal}/{embed_index}` route. v1's citation of it here was wrong; corrected in Phase 3, re-anchored to the definition line (F4) in round 2.) Nothing new to review, and the popup goal is met by a dialog wrapping that iframe.
+- The iframe detail path keeps the **existing** renderer, the **existing** DETAIL-document CSP — `_QA_DETAIL_CSP_TEMPLATE` (top-level) / `_QA_DETAIL_EMBED_CSP_TEMPLATE` (overlay/inline embed modes; `daemon/services/live_view_qa_render.py` — `_QA_DETAIL_CSP_TEMPLATE` `:1432` / `_QA_DETAIL_EMBED_CSP_TEMPLATE` `:1438`) — and the **existing** `sandbox="allow-scripts"` on the framing iframe. (`_EMBED_DOCUMENT_CSP`, `daemon/routers/live_view_interactive.py:245`, governs a DIFFERENT surface: the materialized-mockup bytes served by the `embed/{ordinal}/{embed_index}` route. v1's citation of it here was wrong; corrected in Phase 3, re-anchored to the definition line (F4) in round 2.) Nothing new to review, and the popup goal is met by a dialog wrapping that iframe.
 - It removes the sanitizer-boundary argument entirely: sanitization stays where it is today (client-side DOMPurify in the detail doc + server `html.escape` on the fallback). **v1's "already passed the server-side sanitizer" sentence is withdrawn as not buildable.**
 - If **K+** is ever ruled anyway, its full price is: `?format=json` raw markdown (a query param adds no allow-list string) **+** bundled lockfile-pinned DOMPurify **+** the boundary reworded to "SPA is sanitizer of record for dialog rendering" **+** a CSP widening if mermaid moves into the shell. That price is why K is recommended.
 - `dompurify` presence in `frontend` deps is **UNKNOWN** and matters **only** under K+.
@@ -297,7 +298,7 @@ Binding design constraints: **(1)** same-origin on `view.ensem.dev`, sidecar is 
 
 **(ii) Hashed assets + the stable entry:** `Cache-Control: public, max-age=31536000, immutable` + `X-Content-Type-Options: nosniff` + `Content-Security-Policy: default-src 'none'`; anonymous, no cookie; read-only root only; never `.html`; `woff2` in the MIME map (C5.4); `Cache-Control` must **override** the `private, max-age=60` in `_HARDENING_HEADERS` (C5.1); `default-src 'none'` must be set explicitly because `_raw_lane_csp_headers` returns `{}` for non-`reports` roots (C5.2); **ADD an ETag on the non-media path** because `.js/.css/.woff2` go through `_fd_read` + plain `Response` with no ETag today (C5.3).
 
-**(iii) Detail iframe:** the detail DOCUMENT's own CSP, unchanged — `_QA_DETAIL_EMBED_CSP_TEMPLATE` for the embed modes (the shared detail directive set with `frame-ancestors 'none'` → `'self'`; `daemon/services/live_view_qa_render.py:1380`) + the `sandbox="allow-scripts"` IFRAME ATTRIBUTE our markup carries. (`_EMBED_DOCUMENT_CSP`, `live_view_interactive.py:245`, is the EMBED route's CSP for the materialized MOCKUP bytes — no `frame-ancestors`, the recorded C5 fallback; the opaque-PARENT mechanism is recorded on that constant, Phase 3; anchor re-checked F4, round 2.)
+**(iii) Detail iframe:** the detail DOCUMENT's own CSP, unchanged — `_QA_DETAIL_EMBED_CSP_TEMPLATE` for the embed modes (the shared detail directive set with `frame-ancestors 'none'` → `'self'`; `daemon/services/live_view_qa_render.py` — `_QA_DETAIL_EMBED_CSP_TEMPLATE` `:1438`) + the `sandbox="allow-scripts"` IFRAME ATTRIBUTE our markup carries. (`_EMBED_DOCUMENT_CSP`, `live_view_interactive.py:245`, is the EMBED route's CSP for the materialized MOCKUP bytes — no `frame-ancestors`, the recorded C5 fallback; the opaque-PARENT mechanism is recorded on that constant, Phase 3; anchor re-checked F4, round 2.)
 
 **(iv) CANONICAL DISCRIMINATOR SPEC (shell vs template, D6=0) — the SHELL MARKER.** *Verified fact:* `_interactive_page_response` (`daemon/routers/live_views.py:315-389`) branches **only** on `root_name == _REPORTS_ROOT` + `find_view_by_path` (`:349-369`) and always applies `_interactive_csp_value` (`:383-385`) after the nonce substitution (`:374-376`); every published view mints a row (`create_view`, `daemon/tools/live_view_qa.py:656-663`); **D6=0 adds no type column**.
 - **Discriminator** = a content marker emitted by the **SHELL RENDERER at publish**: `<meta name="ensemble-view" content="spa-shell">` in `<head>` **before any `<script>`**. The template renderer emits none. The `<head>`/before-`<script>` placement is a **publish-side renderer contract**; the serve-side check is content-level within the first 64 KiB — **no `<head>` containment check (ACCEPTED**; a marker beyond 64 KiB is a miss → template branch, fail-closed).
@@ -598,11 +599,154 @@ v1's §4a described a **pre-reconciliation divergence** between this file and `p
 | O23 | **`inject_reports_live_view_root` replication** in the sidecar lifespan | Registration must precede `standalone_public_lifespan.py:310` (service construction); add the pre-build probe "a granted template page serves 200 from 9850" |
 | OP2 | **The sidecar's data-dir parity RESIDUAL** — the sidecar cannot see the MAIN's environment, so the in-process check (`daemon/standalone_public_lifespan.py:110-143`, `_assert_data_dir_parity`) cannot detect "the main has the var, the unit does not forward it" | **RULING: DEFERRED** to the **operator deploy gate** — it is **NOT a production detector**: the production entry point (`daemon/__main__.py::_serve_public_surface` → `create_public_surface_app(config)`) passes NO `data_dir`, so both sides of the comparison derive from the SAME environment and the assert is a TAUTOLOGY there; it catches only an explicit-argument disagreement. **OWNER: operator (deploy gate).** **RESIDUAL (state it at every deploy): never set `ENSEMBLE_DATA_DIR` (or `DATA_DIR`) without forwarding it to the `ensemble-views` unit** — otherwise the two processes derive DIFFERENT `reports` roots and every published view 404s anonymously with NO error anywhere. Lands with the operator's wrapper/unit env edit (the leader's operator list), before any promote that relies on D1b. |
 
+### Round-6 record — the message-lane door (RULED 2026-12-17)
+
+**Status:** RULED + IMPLEMENTED (2026-12-17, lane `fix/sidecar-notify-message-lane`, worktree `/home/nea/ensemble-src-wt-sidecar-notify-fix`, branch off `92abbcae1`). The round-5 interim (A) — the typed `PublicSurfaceDeliveryUnavailable` refusal — is **SUPERSEDED by the door**, and remains the **fail-closed default** when no door is injected.
+
+**The Emperor's ruling (verbatim intent):** *"The ensemble have user messages midturn/endturn queue injection feature … Sidecar notify -> craft their own queue -> keep using that ensemble feature."* ⇒ **reuse the EXISTING message-lane enqueue**. Escalated option **(C)** (a MAIN-side handoff) is **RULED OUT** — no new handoff; the sidecar crafts the rows itself. Escalated option **(B)** (queued-only acknowledgment) is **RULED OUT** — no queued-only acknowledgment.
+
+**D9 — the door.** A new module `daemon/services/sidecar_message_lane.py` (`PublicSurfaceMessageLane.enqueue_creator_signal`, `:209`) calls the **SHARED** `InstanceMessagingService.enqueue_message_job` (`daemon/services/instance_messaging.py:3819` — the code path `job_continue` (`daemon/tools/job_queue.py:2404`) and the messages API (`daemon/routers/messages.py:795`) use) through a narrow manager-shaped facade (`_SidecarManagerFacade`, `:132`). The sidecar therefore writes **the same rows MAIN's notify writes** — MessageQueue + Task + JobItem with `JobItem.job_id == Task.work_id` (`_prepare_enqueued_message`, `daemon/services/instance_messaging.py:2931`) — so MAIN claims **and** finalizes them normally (the terminal transition keys on the Task row: `daemon/services/job_feedback_observer.py:874`, `:962-980`, `:1089`).
+
+**What exactly is opened in the public-role fence — ONE thing.** The door is *creator-bound* (the `instance_id` comes from the view row — `_creator_fields`, `daemon/routers/live_view_interactive.py:671` — never from the request body), *origin-tagged* (only `live-view-interactive`, `sidecar_message_lane.py:83`; any other origin ⇒ typed refusal, zero rows), and *narrower than MAIN* on one point (below). The Task-less delegation path (the B1 defect) is **GONE**: without a door the shim raises the typed interim refusal and the queue service is never consulted (`daemon/standalone_public_lifespan.py` — the shim's `enqueue_message_job`). `BOARD_SERVICE_SHIM_ATTRIBUTE_SET` (`:957`) is **UNCHANGED** (the door is a private collaborator), **no route** and **no started service** is added (`PUBLIC_ALLOWLIST`, `daemon/standalone_public_app.py:100-113`) ⇒ **R-EQUALITY holds**.
+
+**MAJOR-1 (2026-12-17 verify→fix 1) — the zero-row claim is corrected.** A
+`ValueError` raised by the shared lane's `JobQueueService.enqueue`
+(`daemon/services/job_queue_service.py:1573-1577`, `:1702-1705` — "Agent not
+found" / "No system … queue found") fires **AFTER** the shared prelude has
+already committed MessageQueue + Task
+(`daemon/services/instance_messaging.py:3114`, `:3314-3346`, `:3384-3406`;
+enqueue at `:4226-4251`). The door decides by **ROW REALITY**, not by the
+exception alone: a pre-commit refusal (origin / missing creator / terminal /
+superseded / non-resolving agent) ⇒ typed refusal, **ZERO rows**; a
+post-commit failure ⇒ the Task is authoritative ⇒ the door emits the
+queued-class signal (``creator_signal="queued"``, ``rows_committed=True``)
+and the router stamps ``last_notified_hash``. A non-queued lane result is adjudicated by ROW REALITY, never by the
+reason token: the deferred-pause marker (the Task was SKIPPED — no row)
+rides ``refused:enqueue_failed`` and is **NEVER** reported as ``"queued"``;
+a task_id refresh failure (the Task WAS committed) is queued-class
+(``creator_signal="queued"``, ``rows_committed=True``) because the target
+WILL be woken. Empty ``job_id`` ⇒ failure. The regression pins are
+``TestTheDoorErrorBranches::test_the_door_refuses_a_non_resolving_agent_with_zero_rows``
+and ``…::test_the_door_reports_queued_on_a_post_commit_failure``.
+
+**The grep-pin + negative-control contract.** (i) *Static*: neither the door nor the sidecar modules reference `spawn_instance`, `job_type="task"`, `job_queue_mgmt_service`, `job_processor` or `worker_pool`. (ii) *Negative control A*: a wrong origin / a missing creator ⇒ typed refusal, **zero rows**. (iii) *Negative control B*: the public route set contains no other job-creating path; both signalling endpoints reach the queue **only** through the door. (iv) *Negative control C*: the shim exposes no generic enqueue. (v) The door module joins `NEW_STANDALONE_MODULES` so the AC13 static import ban + the runtime import-graph detector cover it.
+
+**The trap correction (measured — the brief's wording was imprecise).** The claim-gate sibling belt (`daemon/services/job_queue_service.py:5209-5288`) allows **at most one ACTIVE message JobItem per instance**. So **ONE** stuck (Task-less) notify pins **ONE** `job_locks` slot **forever** *and* starves that creator (every further notify for it is DECLINED); the **five** `system_parallel_queue` slots (`concurrency_limit=5`, `daemon/services/job_queue_mgmt_service.py:65`) are exhausted by **five DISTINCT creators**, not by five notifies on one view. The claim primitive is `JobQueueService.start_job` (`:5030` → `JobRepository.start_job_atomic_with_lock`, `daemon/repositories/job_queue/repository.py:3922`); the slot claim is `LockRepository.try_acquire_slot` (`daemon/repositories/job_queue/lock_repository.py:222`, UNIQUE `(project_id, queue_id, lock_slot)`, `daemon/repositories/job_queue/models.py:502-511`).
+
+**`consumed_mid_turn` is UNREACHABLE from this lane (and pinned).** Mid-turn consumption happens through the **RAM FIFO** — `daemon/manager.py:2015` (`_pending_injections` / `set_injection`), consumed by the agent node at the next LLM call (`daemon/graph.py:316`, `InjectionSlot`) — and that FIFO lives in the **MAIN's process**. The notify lane is **durable** (MessageQueue + Task + JobItem) on BOTH surfaces and delivers at the creator's **next turn start**; the mid-turn routes are MAIN's HTTP `/messages` RUNNING branch (`daemon/routers/messages.py:224-245`) and `job_inject` (`daemon/tools/job_queue.py:3623`). ⇒ the surface emits **`queued`** on success, and a unit pin asserts it **never** emits `consumed_mid_turn`.
+
+**The cap (D10).** ≤ **5** notify-lane signals per **rolling** hour per view, **default-on**, config-named `ENSEMBLE_LIVE_VIEW_NOTIFY_ENABLED` / `_MAX_PER_HOUR` / `_WINDOW_SECONDS` (`daemon/config.py:6760` — the ENV-ONLY knob-section precedent). The ledger is **DERIVED, not new**: the count is taken from the durable notify-lane `job_queue_items` rows themselves — the rows whose `idempotency_key` carries the view-scoped prefix `qa-notify:{view_id}:` (`daemon/services/live_view_notify_cap.py:65` — `NOTIFY_IDEMPOTENCY_PREFIX`, `:117` — `count_notify_signals_in_window`) and whose `created_at` falls inside the window. **No new table, no schema change, no migration** (the fallback — a new table + its own `.sql` — was NOT needed). The three preconditions were verified: **(a)** `job_queue_items.created_at` is an ISO-8601 TEXT column (`daemon/repositories/job_queue/models.py:357`); **(b)** nothing prunes JobItems on a routine horizon — `hard_delete_terminal()` has **no production caller** (tests only) and the only hard deletes are the instance-tree / project deletions; **(c)** the `qa-notify:` prefix is produced by exactly **one module** (`daemon/routers/live_view_interactive.py`) at exactly **two call sites** — the `/notify` signal and the `/commit` auto-signal (both build the key at the `_enqueue_creator_job` call, and both are notify-lane signals for the same `view_id`) — so the count can never pick up an unrelated message job and two views can never share a budget. **Cost bound:** ≤3 small statements per accepted notify — the JobItem the lane writes anyway, one SELECT (safety ceiling 1000 rows — the count is then filtered in Python so it agrees with ``_parse_created_at``'s tolerant parser) and the window evaluation — **no extra table and no extra write**. When capped and the oldest counted signal is unknown (non-conforming rows), ``Retry-After = window_seconds``.
+
+**The cap's REALIZED bound (disclosed, MIN-a).** The check→enqueue pair is
+NOT atomic across processes: under a burst of concurrent notifies the
+realized admission can exceed M (Probe B measured accepted=10 on a cap-5
+with distinct hashes, collapsing to ≤5 + burst×clients via the idempotency
+partial-unique index). The realized bound is therefore
+``≤ M + (concurrent clients × burst)`` per view per window — a flood bound,
+not a hard ceiling. A per-process lock would not fix it (the MAIN and the
+sidecar are separate processes sharing the DB); a hard ceiling needs a
+DB-level constraint, which is out of scope for this ruling. The honest
+statement is: the cap bounds the *typical* flood and the realized worst
+case is ``M + burst × clients``.
+
+**The deferred-question-guard divergence (disclosed, MIN-g).** The facade
+stubs ``_deferred_question_pause`` as a permanently empty set
+(`sidecar_message_lane.py` — the `_SidecarManagerFacade._deferred_question_pause`
+attribute), which DISABLES the shared lane's deferred-pause marker guard
+(`instance_messaging.py:3255-3256 → :3309-3319`). On the MAIN the marker is
+set by the in-graph pause choreography, which the sidecar never runs, so
+the marker can never fire there — the guard is effectively a no-op on this
+surface. Disclosed as a known divergence; no code change.
+
+**The PAUSED-creator note (disclosed, MIN-h).** A PAUSED creator is not
+refused: the door enqueues (the instance flips PAUSED→RUNNING via the
+shared lane's auto-resume) and MAIN claims ACTIVE, holding a
+``job_locks`` slot until resume — parity with MAIN. Five paused creators
+can pin all five parallel-queue slots. Disclosed as a known divergence; no
+code change.
+
+**The supersession fail_closed posture (disclosed, MIN-f).** The sidecar
+facade sets ``_settings_service = None``, so the supersession fence's
+read-error posture is fail-OPEN (the default) — the sidecar inherits
+fail-open and cannot opt into fail_closed. The fence's gate itself is
+inherited (G1, zero rows on a superseded creator). Disclosed as a known
+divergence.
+
+**The terminal-refusal TOCTOU (disclosed, MIN-e).** The door's terminal
+gate reads the creator row, then the shared prelude re-reads and flips it;
+a creator finalizing in that gap could be revived by the prelude before
+the door's refusal lands. The G1 supersession fence is the backstop; a
+post-commit re-read + compensating terminalization is out of scope for
+this ruling. Disclosed as a known race. **Ordering:** the **dedup short-circuit FIRST** (a repeat with the same `answer_set_hash` costs nothing and never burns budget) and the **cap SECOND** — a capped notify writes **NOTHING** and answers **429** with an honest body + `Retry-After`; a capped `/commit` keeps its durable answer-set commit and **skips** the signal (`creator_signal: "capped"`). **Both surfaces:** the interactive router is shared ⇒ the cap binds the MAIN and the sidecar alike — **a deliberate behaviour change on the MAIN's `/notify`** (kill-switch `enabled=false`).
+
+**THE CAP'S SCOPE — a viewer-flood bound, not an agent-rate limit.** The cap counts the interactive **router's** two call sites (above). The agent-facing QA tool's `view_qa_notify` (`daemon/tools/live_view_qa.py`) enqueues with the **same** origin string (`live-view-interactive`) but carries **no** `qa-notify:` idempotency key ⇒ its signals are **neither counted nor capped**. That is deliberate — the cap bounds an ANONYMOUS viewer's flood of the creator's queue (the write-token lane), not an agent's own notify rate — and the tool's origin constant is **NOT changed** here (that would be a behaviour change on an agent-facing surface, outside this ruling; the boundary is DISCLOSED instead).
+
+**The superseded mapping (Q3).** A superseded creator maps to the **existing closed row** `creator_instance_not_found` with the additive `creator_instance_status: "superseded"` — **no vocabulary growth** (`_NOTIFY_ERROR_ROWS`, `daemon/routers/live_view_interactive.py:981-986`). Zero rows, the creator **not** revived, and the fence's **release semantics untouched** (the door only inherits the G1 gate inside the shared prelude — `daemon/services/instance_messaging.py:3157`; it never calls a releaser). A **terminal** creator maps to the same row with status `"terminal"`.
+
+**The three deliberate divergences from MAIN (disclosed).** (1) A **terminal** creator is **refused**, not revived — the shared prelude *would* revive it (`daemon/services/instance_messaging.py:3390-3399`); the public surface never revives a finished creator. (2) **No title generation** — it is a MAIN-side LLM effect and the sidecar has no LLM client (the door's facade stubs `_generate_and_broadcast_title`). (3) **No SSE emit** — the sidecar has no live hub (the facade stubs `_live_hub.stream_status_change`); the status flip still lands in the DB, which MAIN reads.
+
+**The `creator_signal` field (Q1).** The ruled vocabulary is
+``queued`` | ``consumed_mid_turn`` | ``refused:<reason>`` | ``capped``.
+The surface emits ``queued`` on success; ``consumed_mid_turn`` is
+DOCUMENTED BUT UNREACHABLE from this lane (the mid-turn RAM FIFO lives
+in the MAIN's process — the notify lane is durable and delivers at the
+creator's next turn start), and a unit pin asserts the surface never
+emits it. A refusal's reason is a row of the lane's CLOSED taxonomy, so
+the signal and the ``error`` field always agree.
+
+**The `creator_signal` honesty mapping (verify→fix 1).** A POST-COMMIT
+failure (the shared prelude has already committed MessageQueue + Task
+before ``JobQueueService.enqueue`` runs) does **NOT** say ``refused:*``:
+the Task is authoritative, so the door emits the queued-class signal
+(``creator_signal="queued"``, ``rows_committed=True``) and the router
+stamps ``last_notified_hash``. A non-queued lane result is adjudicated by ROW REALITY, never by the
+reason token: the deferred-pause marker (the Task was SKIPPED — no row)
+rides ``refused:enqueue_failed`` and is **NEVER** reported as ``"queued"``;
+a task_id refresh failure (the Task WAS committed) is queued-class
+(``creator_signal="queued"``, ``rows_committed=True``) because the target
+WILL be woken. Empty ``job_id`` ⇒ failure. Decide by ROW REALITY, not by
+the exception alone.
+The regression pins are
+``TestTheDoorErrorBranches::test_the_door_refuses_a_non_resolving_agent_with_zero_rows``
+and ``…::test_the_door_reports_queued_on_a_post_commit_failure``.
+
+**MAJOR-1(a) mirror — import-path defect and its correction (fix round 1c, 2026-12-17).**
+The mirror that runs inside `_build_sidecar_message_lane` (`daemon/standalone_public_lifespan.py:532-559`) was committed in `d0b52cc27` importing `create_custom_agent_config_repository` from `daemon.repositories.custom_agent_configs` — a module that does **not** export that name (the package carries the repository CLASS; the factory function lives at `daemon/repositories/factory.py:1432` and is re-exported from `daemon/repositories/__init__.py:229` / `__all__:364`). The `ModuleNotFoundError` was raised **inside the mirror's non-fatal R-B4 except**, so it was swallowed and the mirror **silently never ran**: DB-defined custom agents stayed unresolvable on the sidecar, and every notify whose creator was a custom agent was refused with `creator_agent_not_found` despite the row existing. Corrected in `2786414fb` to import from `daemon.repositories.factory`.
+
+**Verification blind spot (durable lesson).** The availability half of MAJOR-1(a) was "verified" by reading the mirror block — a read-only diff review cannot see a runtime import failure hidden behind a non-fatal `except`. The defect was invisible to the verifier that read the diff; it only surfaces when the mirror actually executes. The positive runtime test `TestTheDoorErrorBranches::test_the_door_resolves_a_db_defined_custom_agent` (added in this round) closes that gap: it seeds a DB-defined custom agent, boots the sidecar so the mirror runs, asserts `get_registry().get_resolved(<custom id>) is not None`, then drives `enqueue_creator_signal` and asserts the enqueue succeeds (`creator_signal == "queued"`, MessageQueue + Task + JobItem written, `task_work_id == job_id`, `job_locks == 0`). **Mutation check:** breaking the import path back to the non-existent module makes the test RED (the mirror is swallowed -> the registry has no such agent -> the door's pre-validation raises `creator_agent_not_found`); restoring by editing the file back makes it GREEN again.
+
+**The dropped `creator_instance_id`.** The notify / commit / 503 bodies no longer carry the creator's instance id — the viewer is anonymous and must not learn it (the body carries the lane's own follow-up instead). A consumer grep over the frontend, the tests and the docs found **no real consumer** (the only readers were the router's own tests, updated in this lane).
+
+**Evidence discipline — what is NOT verifiable here.** `wi-49329403`, anomaly `4a7b604c` and the "PK-IntegrityError spawn bug" are **board items, not repo-verifiable** (decisions.md O7 records them as *unread*). The amendment leans on the **measured** anchors: MAIN's message branch is **wake-only, never spawns** (`daemon/services/job_processor.py:1660-1690`) and the W1 anti-respawn guard skips message orphans (`:1158-1162`).
+
+**Delivery is NOT proven by this lane.** The unit evidence (the RED/GREEN pair, the door's positive + negative controls, the cap) plus the tester's **real-boot E2E** (the public sidecar port) and the browser-harness re-point together prove delivery; the sidecar's `/notify` in a live deployment is still unproven until the tester's leg lands. **The browser fixture (`tests/browser/serve_qa_fixture.py`) still wires the REAL shim over doubles with NO door ⇒ its notify legs answer the typed 503** — the tester's re-point.
+
+---
+
+### MAJOR-2 disclosure — registry fallback (dated 2026-12-17, sidecar lane)
+
+A previous round changed `AgentRegistry.get_resolved` (`daemon/registry.py:1097-1140`) to fall back to `_custom_agents` when the base lookup misses. Reviewers ACCEPTED it as a global change (no narrowing, no code change) but it MUST be disclosed. Reasons a sidecar-scoped variant was rejected:
+
+1. `JobQueueService` resolves through the module-global `get_registry()`; `get_version` never consults `_custom_agents`; pre-change semantics were incoherent — `instance_lifecycle.py:4955` starved the `is_custom` branch and a cold restore raised "Agent not found".
+
+The TWO MAIN SEMANTICS CHANGES, stated plainly:
+
+- `daemon/tools/_auth.py:152-164` — pre-change a DB-defined custom caller got `get_resolved → None` ⇒ blanket "Caller agent not found" denial; post-change its DB-declared `team_members` / `tools.allow` ARE evaluated ⇒ a previously-denied custom caller can now be authorized (enforcement, not a bypass — but an authorization-semantics change in MAIN).
+- `daemon/routers/jobs_crud.py:503` — POST `/jobs` with a custom id goes from 404 to accepted + enqueued (`:609-610`) with the sentinel `agent_dir`.
+
+The sentinel `agent_dir` widening (`utils.py` `validate_agent_id`; `routers/mappings.py:76/149`) is a disclosed follow-up.
+
+Corrected PAUSED sentence: the prelude flips only IDLE / WAITING_CHILDREN / terminal (`instance_messaging.py:3396-3400`); a PAUSED creator is NOT auto-resumed.
+
+---
+
 ### Round-5 interim record — the Task-less message row (OPEN design question)
 
 **Status:** INTERIM (A) implemented 2026-12-16 (lane `feature/qna-angular-spa`): the public-surface sidecar's `/notify` message lane is **UNWIRED**. `BoardServiceShim.enqueue_message_job` raises the typed `PublicSurfaceDeliveryUnavailable` (not `AttributeError`), the router maps it to **503 `public_surface_delivery_unavailable`** (`creator_instance_status: "delivery_unavailable"` — never `ok`, never `creator_instance_not_found`), and **no `job_queue_items` row is created and no `job_locks` slot is consumed** (pinned by a real-boot regression test, `tests/unit/test_standalone_public_role.py::TestNotifyOnTheRealSidecarBoot`).
 
 **The open design question (escalated — B/C, Emperor-owned):** what is the REAL delivery path for a public-surface creator notification?
+
+> **CLOSED 2026-12-17 — see the Round-6 record above (the message-lane door).** (B) the queued-only acknowledgment and (C) the MAIN-side handoff are RULED OUT; the door reuses the EXISTING message-lane enqueue. The interim (A) survives only as the **fail-closed default** (no door ⇒ the typed 503).
 
 **Evidence:**
 
@@ -686,7 +830,7 @@ v1's §4a described a **pre-reconciliation divergence** between this file and `p
 - `daemon/services/live_views.py:184-223` (**`_EXT_TO_MIME`, `woff2` absent**)
 - `:363-385` (media extensions get ETag/Range/206/HEAD)
 - `:1087-1092` (`RESERVED_ROOT_NAMES` mirror + `RootNotFoundError` for unregistered roots)
-- `daemon/services/live_view_qa_render.py:952-978` (detail block; no inline expand)
+- `daemon/services/live_view_qa_render.py:953-979` (detail block; no inline expand)
 - `daemon/repositories/live_view_interactive/models.py:61-84` (views table)
 - `frontend/package.json:1-66` (`packageManager npm@10.9.4`; `@angular/build ^21.2.5`)
 - `frontend/angular.json:55-99` (mermaid global script, budgets, `outputHashing: all`)
@@ -711,7 +855,7 @@ v1's §4a described a **pre-reconciliation divergence** between this file and `p
 - `read_state` bootstrap payload (`live_view_interactive_service.py:1474-1552`)
 - hash-only token (`:577`)
 - publish-time baking (`daemon/tools/live_view_qa.py:685,694`; `_rewrite_published_page` `:355,359`)
-- client-side sanitizer (`live_view_qa_render.py:1441`; SRI tags `live_view_qa_render.py:1240-1241`; CDN constants `daemon/services/live_views.py:1769-1778`)
+- client-side sanitizer (`live_view_qa_render.py` — the `<script … integrity=…>` tags, `:1486-1488`; CDN constants `daemon/services/live_views.py:1970-1980`)
 - `reports` root writability gate (`daemon/api.py:442-492`; `services/live_views.py:1349-1355`)
 - main SPA catch-all refusal (`daemon/api.py:8471-8484`)
 - `ProtectSystem=full` (`ensemble-views.service:73-131`)
