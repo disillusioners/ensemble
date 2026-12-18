@@ -783,3 +783,89 @@ async def test_behavioural_owner_tap_does_not_delete_tmp_entry(engine, tmp_path)
         proc_root=str(tmp_path / "proc"),
     )
     assert entry.exists()
+
+# ── 501-row ordered-read test (BLOCKING 2) ───────────────────────────────
+
+
+def test_owner_tap_rows_from_engine_orders_newest_first_at_500_limit(
+    engine, tmp_path,
+):
+    """The spawn-ledger read is newest-first so the 500-row window keeps
+    the newest tracking id even when 501 rows exist (insertion oldest-first
+    would have cut the newest off under the old unordered read)."""
+    from datetime import datetime, timedelta, timezone
+
+    from sqlmodel import Session
+
+    from daemon.repositories.bash_spawn.models import BashSpawnRecord
+
+    BashSpawnRecord.__table__.create(engine, checkfirst=True)
+
+    base = datetime.now(timezone.utc).replace(microsecond=0)
+    tracking_newest = "track-newest-501"
+    tracking_older = "track-older-cut-off"
+    # 501 rows, oldest-first insertion order.
+    with Session(engine) as session:
+        for i in range(501):
+            if i == 500:
+                created = base + timedelta(seconds=500)
+                tracking = tracking_newest
+                instance = "inst-newest-501"
+            elif i == 0:
+                created = base
+                tracking = tracking_older
+                instance = "inst-older-cut-off"
+            else:
+                created = base + timedelta(seconds=i)
+                tracking = f"track-mid-{i}"
+                instance = f"inst-mid-{i}"
+            session.add(
+                BashSpawnRecord(
+                    pid=4000 + i,
+                    pgid=4000 + i,
+                    tracking_id=tracking,
+                    instance_id=instance,
+                    command_sanitized="bash -lc /bin/true",
+                    boot_id="boot-1",
+                    daemon_pid=1,
+                    created_at=created.isoformat(),
+                )
+            )
+        session.commit()
+
+    rows = owner_tap._rows_from_engine(engine)
+    assert len(rows) == 500
+    # newest row is first (max created_at)
+    assert rows[0].tracking_id == tracking_newest
+
+    # holder resolution: newest tracking -> instance resolves
+    entry_path = tmp_path / "held.bin"
+    entry_path.write_bytes(b"x" * 1024)
+    proc_root = tmp_path / "proc"
+    pid_dir = proc_root / "9999"
+    pid_dir.mkdir(parents=True, exist_ok=True)
+    (pid_dir / "cgroup").write_text(
+        f"0::/system.slice/ensemble-exec-{tracking_newest}.service\n",
+        encoding="utf-8",
+    )
+    import os as _os
+
+    _os.symlink(str(entry_path), str(pid_dir / "cwd"))
+    resolved = owner_tap._holder_instance(
+        str(entry_path), rows, proc_root=str(proc_root)
+    )
+    assert resolved == "inst-newest-501"
+
+    # older tracking is cut off -> does not resolve
+    proc_root2 = tmp_path / "proc2"
+    pid_dir2 = proc_root2 / "8888"
+    pid_dir2.mkdir(parents=True, exist_ok=True)
+    (pid_dir2 / "cgroup").write_text(
+        f"0::/system.slice/ensemble-exec-{tracking_older}.service\n",
+        encoding="utf-8",
+    )
+    _os.symlink(str(entry_path), str(pid_dir2 / "cwd"))
+    resolved_older = owner_tap._holder_instance(
+        str(entry_path), rows, proc_root=str(proc_root2)
+    )
+    assert resolved_older is None

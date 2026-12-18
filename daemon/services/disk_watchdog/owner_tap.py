@@ -439,8 +439,8 @@ def _rows_from_engine(engine: Any) -> list[Any]:
         from daemon.repositories.bash_spawn.models import BashSpawnRecord
 
         with Session(engine) as session:
-            # created_at is a naive-UTC ISO Text column, so lexicographic
-            # order == chronological order.
+            # created_at is an AWARE-UTC ISO Text column (now_utc_iso(),
+            # `+00:00` suffix), so lexicographic order == chronological order.
             rows = session.exec(
                 select(BashSpawnRecord)
                 .order_by(BashSpawnRecord.created_at.desc())

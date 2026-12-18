@@ -949,10 +949,7 @@ async def test_status_shows_the_spacing_deadline_and_the_backoff(engine):
 # ── ITEM 5: full timer level x state grid (nine cells) ───────────────────
 
 
-import pytest as _pytest
-
-
-@_pytest.mark.parametrize(
+@pytest.mark.parametrize(
     "level,state",
     [
         ("below_cap", "anchor_none"),
@@ -977,7 +974,7 @@ import pytest as _pytest
         "critical_lane_in_flight_refused_census",
     ],
 )
-@_pytest.mark.asyncio
+@pytest.mark.asyncio
 async def test_timer_level_state_grid(engine, monkeypatch, level, state):
     from .test_run_now import _stub_statvfs
 
@@ -1018,4 +1015,5 @@ async def test_timer_level_state_grid(engine, monkeypatch, level, state):
     else:
         assert result["dispatched"] is False
         assert "rule 3" in result["refused"]
+        assert "rule 6" not in result["refused"]
         assert jobs.calls == []

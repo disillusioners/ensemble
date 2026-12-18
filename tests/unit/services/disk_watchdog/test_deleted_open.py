@@ -628,42 +628,258 @@ def test_static_deleted_open_never_deletes_kills_or_closes():
 
 
 @pytest.mark.asyncio
-async def test_behavioural_deleted_open_does_not_delete_tmp_entry(engine, tmp_path):
+async def test_behavioural_deleted_open_notice_path_does_not_delete_entry(
+    engine, tmp_path,
+):
+    """The notice path runs (enqueue + ledger) and still does not delete."""
+    from types import SimpleNamespace
+
+    from .conftest import FakeManager, watchdog_config
+
     entry = tmp_path / "held.bin"
     entry.write_text("x", encoding="utf-8")
     assert entry.exists()
-    from types import SimpleNamespace
 
-    # Use the module's FakeService if present; otherwise conftest.
-    try:
-        service = FakeService(engine=engine, manager=FakeManager())
-    except NameError:
-        from .conftest import FakeService as _FS
+    class _PositionalManager(FakeManager):
+        async def enqueue_message_job(
+            self, instance_id, message, **kwargs
+        ):
+            self.delivered.append(
+                {"instance_id": instance_id, "message": message, **kwargs}
+            )
+            return {"status": "queued"}
 
-        service = _FS(engine=engine, manager=FakeManager())
-    monkeypatch = None
-    import unittest.mock as _m
+    manager = _PositionalManager()
 
-    # stub scan to avoid /proc
-    def _stub(**kw):
-        return {
-            "available": True,
-            "error": "",
-            "deleted_open_bytes": 1,
-            "lower_bound": False,
-            "sized_entries": 0,
-            "count_only_entries": 0,
-            "top_holders": [],
-        }
+    class _InstanceRepo:
+        def get(self, instance_id):
+            if instance_id == "inst-owner-1":
+                return SimpleNamespace(
+                    instance_id="inst-owner-1", status="running"
+                )
+            return None
 
+    manager._instance_repository = _InstanceRepo()
+
+    scan = {
+        "available": True,
+        "error": "",
+        "deleted_open_bytes": 1024,
+        "lower_bound": False,
+        "sized_entries": 1,
+        "count_only_entries": 0,
+        "top_holders": [
+            {
+                "pid": 11,
+                "comm": "python",
+                "unit": "ensemble-exec-track-1.service",
+                "path": str(entry),
+                "bytes": 1024,
+                "size_exact": True,
+                "instance_id": "inst-owner-1",
+                "evidence": "holder-cgroup",
+            }
+        ],
+    }
+    service = FakeService(
+        engine=engine,
+        manager=manager,
+        config=watchdog_config(owner_notice_enabled=True),
+    )
+
+    sent = await owner_tap.notify_deleted_open_holders(service, scan)
+    assert manager.delivered, "notice enqueued"
+    assert manager.delivered[0]["instance_id"] == "inst-owner-1"
+    row = owner_tap.storage.latest_notice(
+        engine, kind=owner_tap.NOTICE_KIND, subject="inst-owner-1"
+    )
+    assert row is not None
+    assert entry.exists()
+
+# ── BLOCKING 1: effective knob-gate test (attributed + unattributed) ──────
+
+
+@pytest.mark.asyncio
+async def test_deleted_open_knob_off_skips_notices_keeps_estimate_and_board(
+    engine, tmp_path,
+):
+    """Knob OFF: no notices enqueued, no ledger row, estimate+board survive."""
+    from .conftest import FakeManager, watchdog_config
+
+    class _FakeBoard:
+        def __init__(self):
+            self.items = []
+
+        def list_items(self, **kwargs):
+            return {"items": list(self.items), "count": len(self.items)}
+
+        def update_item(self, **kwargs):
+            for item in self.items:
+                if item.get("id") == kwargs.get("item_id"):
+                    if kwargs.get("body_md") is not None:
+                        item["body_md"] = kwargs["body_md"]
+                    return dict(item)
+            raise KeyError(kwargs.get("item_id"))
+
+        def create_item(self, **kwargs):
+            item = {
+                "id": f"board-{len(self.items) + 1}",
+                "title": kwargs.get("title", ""),
+                "body_md": kwargs.get("body_md", ""),
+                "tags": list(kwargs.get("tags") or []),
+                "status": "todo",
+            }
+            self.items.append(item)
+            return item
+
+    manager = FakeManager()
+    manager._board_service = _FakeBoard()
+    # attributed holder (instance resolves) + unattributed holder (no instance)
+    scan = {
+        "available": True,
+        "error": "",
+        "deleted_open_bytes": 3 * 1024**3,
+        "lower_bound": False,
+        "sized_entries": 2,
+        "count_only_entries": 0,
+        "top_holders": [
+            {
+                "pid": 11,
+                "comm": "python",
+                "unit": "ensemble-exec-track-1.service",
+                "path": "/var/tmp/held.bin",
+                "bytes": 2 * 1024**3,
+                "size_exact": True,
+                "instance_id": "inst-owner-1",
+                "evidence": "holder-cgroup",
+            },
+            {
+                "pid": 22,
+                "comm": "node",
+                "unit": "",
+                "path": "/var/tmp/unknown.bin",
+                "bytes": 1 * 1024**3,
+                "size_exact": True,
+                "instance_id": None,
+                "evidence": "",
+            },
+        ],
+    }
+    service = FakeService(
+        engine=engine,
+        manager=manager,
+        config=watchdog_config(owner_notice_enabled=False),
+    )
+
+    # (a) notify returns []
+    sent = await owner_tap.notify_deleted_open_holders(service, scan)
+    assert sent == []
+
+    # (b) no enqueue
+    assert manager.delivered == []
+
+    # (c) no ledger row
+    row = owner_tap.storage.latest_notice(
+        engine, kind=owner_tap.NOTICE_KIND, subject="inst-owner-1"
+    )
+    assert row is None
+
+    # (d) run_deleted_open result still carries estimate + threshold lines
+    # (use a stub scan so the gate does not re-run the /proc walk)
     import daemon.services.disk_watchdog.deleted_open as _do
 
-    orig = _do.scan_deleted_open
-    _do.scan_deleted_open = _stub
+    orig_scan = _do.scan_deleted_open
+    _do.scan_deleted_open = lambda **kw: scan
     try:
-        await _do.run_deleted_open(
-            service, SimpleNamespace(used_ratio=0.93, avail_bytes=10**9)
+        result = await _do.run_deleted_open(
+            service,
+            SimpleNamespace(used_ratio=0.93, avail_bytes=10**9),
         )
     finally:
-        _do.scan_deleted_open = orig
-    assert entry.exists()
+        _do.scan_deleted_open = orig_scan
+    assert result["scan"]["deleted_open_bytes"] == 3 * 1024**3
+    assert result["lines"], "threshold/estimate lines still produced"
+
+    # board card lists BOTH holder kinds
+    posted = owner_tap.post_deleted_open_board(service, scan)
+    assert posted is not None
+    assert len(manager._board_service.items) == 1
+    body = manager._board_service.items[0]["body_md"]
+    assert "attributed:" in body
+    assert "unattributed:" in body
+
+
+@pytest.mark.asyncio
+async def test_deleted_open_knob_on_notices_with_same_scan(engine, tmp_path):
+    """Knob ON: notices enqueued and ledger row written (twin of the OFF test)."""
+    from .conftest import FakeManager, watchdog_config
+
+    manager = FakeManager()
+    # The conftest recorder is keyword-only (`**kwargs`); the production
+    # call passes the id/message POSITIONALLY, so the ON-side fake must
+    # accept that shape (the DO9 precedent).
+    class _PositionalManager(FakeManager):
+        async def enqueue_message_job(
+            self, instance_id, message, **kwargs
+        ):
+            self.delivered.append(
+                {"instance_id": instance_id, "message": message, **kwargs}
+            )
+            return {"status": "queued"}
+
+    manager = _PositionalManager()
+
+    class _InstanceRepo:
+        def get(self, instance_id):
+            if instance_id == "inst-owner-1":
+                return SimpleNamespace(
+                    instance_id="inst-owner-1", status="running"
+                )
+            return None
+
+    manager._instance_repository = _InstanceRepo()
+    scan = {
+        "available": True,
+        "error": "",
+        "deleted_open_bytes": 3 * 1024**3,
+        "lower_bound": False,
+        "sized_entries": 2,
+        "count_only_entries": 0,
+        "top_holders": [
+            {
+                "pid": 11,
+                "comm": "python",
+                "unit": "ensemble-exec-track-1.service",
+                "path": "/var/tmp/held.bin",
+                "bytes": 2 * 1024**3,
+                "size_exact": True,
+                "instance_id": "inst-owner-1",
+                "evidence": "holder-cgroup",
+            },
+            {
+                "pid": 22,
+                "comm": "node",
+                "unit": "",
+                "path": "/var/tmp/unknown.bin",
+                "bytes": 1 * 1024**3,
+                "size_exact": True,
+                "instance_id": None,
+                "evidence": "",
+            },
+        ],
+    }
+    service = FakeService(
+        engine=engine,
+        manager=manager,
+        config=watchdog_config(owner_notice_enabled=True),
+    )
+
+    sent = await owner_tap.notify_deleted_open_holders(service, scan)
+    assert len(sent) >= 1
+    assert manager.delivered, "a notice was enqueued"
+    assert manager.delivered[0]["instance_id"] == "inst-owner-1"
+
+    row = owner_tap.storage.latest_notice(
+        engine, kind=owner_tap.NOTICE_KIND, subject="inst-owner-1"
+    )
+    assert row is not None
