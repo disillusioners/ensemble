@@ -188,9 +188,20 @@ def _disk_watchdog_backstop_member() -> SystemScheduleDef:
     seeded on 2026-12-13 (same system key, same payload, same
     condition) — so an existing install CONVERGES onto this definition
     instead of growing a second row.
+
+    R5 (disk-cleanup-v2 §8): the payload is HONEST about what the wake
+    may do. It runs the status, and it requests a ``timer`` run ONLY
+    when the timer path can actually dispatch; at the critical level it
+    makes NO run-now request at all (the metric path owns that bypass),
+    and it never reaches the human's chat (the daemon-side critical
+    alert is the human channel).
     """
     # The owner's published gauge (resolved lazily — import-safety).
     from daemon.services.disk_watchdog.liveness import GAUGE_SUSTAINED
+
+    # The managed keys (resolved lazily — ONE truth, no drift): the
+    # thirteen disk-watchdog knobs the row's thresholds name.
+    from daemon.services.disk_watchdog.config import KEYS as _WATCHDOG_KEYS
 
     return SystemScheduleDef(
         key="disk_watchdog_backstop_v1",
@@ -207,12 +218,23 @@ def _disk_watchdog_backstop_member() -> SystemScheduleDef:
         payload={
             "agent": "ari",
             "message": (
-                "Hourly disk-watchdog backstop: run disk_watchdog_status. "
-                "If the sustained-breach verdict is firing and NO reclaim "
-                "lane is in flight (check the anchors + the census), "
-                "request disk_watchdog_run_now with the observed evidence. "
-                "The watchdog service owns the two-sample decision — this "
-                "schedule is a backstop, not the mechanism."
+                "Hourly disk-watchdog backstop (the improvement, not the "
+                "mechanism). 1) Run disk_watchdog_status. 2) Request "
+                "disk_watchdog_run_now with trigger=\"timer\" ONLY when "
+                "the timer path can actually dispatch: NO reclaim lane is "
+                "in flight (the census counts are empty AND every "
+                "anchors[].admissible is true), NO anchor is blocking, "
+                "and the lane is NOT in backoff (spacing.in_backoff is "
+                "false, spacing.next_auto_dispatch_at has passed and "
+                "post_void_backoff_until has passed). Otherwise REPORT "
+                "ONLY — never force a run. 3) At the critical level "
+                "(verdict.critical or verdict.level == \"critical\") make "
+                "NO run-now request: the metric path owns that bypass and "
+                "dispatches immediately. 4) Never message the human's "
+                "chat from this row — the daemon-side critical alert is "
+                "the human channel. The watchdog service owns the "
+                "two-sample decision — this schedule is a backstop, not "
+                "the mechanism."
             ),
             "timezone": "UTC",
             "recurrence": "cron",
@@ -221,17 +243,14 @@ def _disk_watchdog_backstop_member() -> SystemScheduleDef:
             "schedule": "0 * * * *",
         },
         settings_key_prefix="limits.disk_watchdog",
-        threshold_keys=(
-            "limits.disk_watchdog_mount",
-            "limits.disk_watchdog_cap_ratio",
-            "limits.disk_watchdog_caution_bytes",
-            "limits.disk_watchdog_relay_ratio",
-            "limits.disk_watchdog_sample_interval_s",
-            "limits.disk_watchdog_sustain_s",
-        ),
+        threshold_keys=tuple(_WATCHDOG_KEYS),
         description=(
             "Hourly disk-watchdog backstop — fires only while the "
-            "watchdog's two-sample sustained-breach verdict is firing."
+            "watchdog's two-sample sustained-breach verdict is firing. "
+            "The wake reports honestly: it requests a timer run only "
+            "when the timer path can actually dispatch, and it makes no "
+            "run-now request at the critical level (the metric path owns "
+            "that bypass)."
         ),
         owner_service_resolver=_disk_watchdog_service,
     )
