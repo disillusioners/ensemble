@@ -362,6 +362,16 @@ class TestErrorCodes:
             "TODO_NOT_FOUND",
             "SERVICE_UNAVAILABLE",
             "BUILTIN_SERVER_PROTECTED",
+            "UNKNOWN_COMMAND",
+            "TMP_IMAGE_NOT_FOUND",
+            "TMP_IMAGE_CONFLICT",
+            "TMP_IMAGE_STORE_FULL",
+            "NO_PENDING_QUESTION",
+            "QUESTION_PACK_LOST",
+            "ANSWER_TARGET_TERMINAL",
+            "QUESTION_PACK_MISMATCH",
+            "JOB_NOT_FOUND",
+            "TODO_STORE_CONFLICT",
         ]
         assert len(values) == len(expected_codes)
         for code in expected_codes:

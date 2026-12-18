@@ -24,6 +24,8 @@ class ErrorCodes(str, Enum):
     MAPPING_ALREADY_EXISTS = "MAPPING_ALREADY_EXISTS"
     TODO_NOT_FOUND = "TODO_NOT_FOUND"
     SERVICE_UNAVAILABLE = "SERVICE_UNAVAILABLE"
+    # 409 for a lost CAS on the durable per-instance todo store.
+    TODO_STORE_CONFLICT = "TODO_STORE_CONFLICT"
     BUILTIN_SERVER_PROTECTED = "BUILTIN_SERVER_PROTECTED"
     # Phase 1 / WS-1.5 — slash-command subsystem. Additive on top of
     # the existing {code, message} envelope (mirrors O13, 2026-08-31);

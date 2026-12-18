@@ -1731,6 +1731,39 @@ async def _check_instance_exists(manager: Any, instance_id: str) -> None:
         )
 
 
+async def _todo_call(fn, *args, **kwargs):
+    """Run a sync ``manager._todo_manager.<op>`` off the event loop.
+
+    Maps durable-store typed failures onto HTTP errors:
+      * ``TodoStoreUnavailableError`` -> 503 SERVICE_UNAVAILABLE
+      * ``TodoStoreConflictError``     -> 409 TODO_STORE_CONFLICT
+    """
+    from daemon.services.db_offload import offload as _offload
+    from daemon.services.todo_store import (
+        TodoStoreConflictError,
+        TodoStoreUnavailableError,
+    )
+
+    try:
+        return await _offload(fn, *args, **kwargs)
+    except TodoStoreUnavailableError as e:
+        raise HTTPException(
+            status_code=503,
+            detail=ErrorResponse(
+                code=ErrorCodes.SERVICE_UNAVAILABLE,
+                message=f"Todo store unavailable: {e}",
+            ).model_dump(),
+        )
+    except TodoStoreConflictError as e:
+        raise HTTPException(
+            status_code=409,
+            detail=ErrorResponse(
+                code=ErrorCodes.TODO_STORE_CONFLICT,
+                message=f"Todo store conflict: {e}",
+            ).model_dump(),
+        )
+
+
 # 8. GET /instances/{instance_id}/todos - Get the instance's todo list
 @router.get("/{instance_id}/todos", dependencies=[scope_required("instances:read")])
 async def get_instance_todos(
@@ -1761,7 +1794,7 @@ async def get_instance_todos(
     """
     manager = _get_manager(request)
     await _check_instance_exists(manager, instance_id)
-    return manager._todo_manager.get_all(instance_id)
+    return await _todo_call(manager._todo_manager.get_all, instance_id)
 
 
 # 8a. GET /instances/{instance_id}/todos/graph - Structured {nodes, edges}
@@ -1789,7 +1822,7 @@ async def get_instance_todo_graph(
     """
     manager = _get_manager(request)
     await _check_instance_exists(manager, instance_id)
-    return manager._todo_manager.get_graph(instance_id)
+    return await _todo_call(manager._todo_manager.get_graph, instance_id)
 
 
 # 8b. POST /instances/{instance_id}/todos/edges - Add a directed edge
@@ -1822,8 +1855,8 @@ async def add_todo_edge(
     manager = _get_manager(request)
     await _check_instance_exists(manager, instance_id)
 
-    result = manager._todo_manager.add_edge(
-        instance_id, body.from_id, body.to_id
+    result = await _todo_call(
+        manager._todo_manager.add_edge, instance_id, body.from_id, body.to_id
     )
     if result is None:
         raise HTTPException(
@@ -1846,7 +1879,7 @@ async def add_todo_edge(
         try:
             await live_hub.stream_todo_update(
                 instance_id,
-                manager._todo_manager.get_all(instance_id),
+                await _todo_call(manager._todo_manager.get_all, instance_id),
             )
         except Exception as e:  # noqa: BLE001
             logger.warning(
@@ -1880,8 +1913,8 @@ async def remove_todo_edge(
     manager = _get_manager(request)
     await _check_instance_exists(manager, instance_id)
 
-    result = manager._todo_manager.remove_edge(
-        instance_id, body.from_id, body.to_id
+    result = await _todo_call(
+        manager._todo_manager.remove_edge, instance_id, body.from_id, body.to_id
     )
     if result is None:
         raise HTTPException(
@@ -1901,7 +1934,7 @@ async def remove_todo_edge(
         try:
             await live_hub.stream_todo_update(
                 instance_id,
-                manager._todo_manager.get_all(instance_id),
+                await _todo_call(manager._todo_manager.get_all, instance_id),
             )
         except Exception as e:  # noqa: BLE001
             logger.warning(
@@ -1947,8 +1980,8 @@ async def add_todo_subtask(
     await _check_instance_exists(manager, instance_id)
 
     try:
-        result = manager._todo_manager.add_subtask(
-            instance_id, node_id, body.text
+        result = await _todo_call(
+            manager._todo_manager.add_subtask, instance_id, node_id, body.text
         )
     except ValueError as e:
         raise HTTPException(
@@ -1973,7 +2006,7 @@ async def add_todo_subtask(
         try:
             await live_hub.stream_todo_update(
                 instance_id,
-                manager._todo_manager.get_all(instance_id),
+                await _todo_call(manager._todo_manager.get_all, instance_id),
             )
         except Exception as e:  # noqa: BLE001
             logger.warning(
@@ -2040,8 +2073,9 @@ async def update_todo_subtask(
             ).model_dump(),
         )
 
-    result = manager._todo_manager.update_subtask(
-        instance_id, node_id, subtask_id, normalized, body.auto_complete
+    result = await _todo_call(
+        manager._todo_manager.update_subtask,
+        instance_id, node_id, subtask_id, normalized, body.auto_complete,
     )
     if result is None:
         raise HTTPException(
@@ -2061,7 +2095,7 @@ async def update_todo_subtask(
         try:
             await live_hub.stream_todo_update(
                 instance_id,
-                manager._todo_manager.get_all(instance_id),
+                await _todo_call(manager._todo_manager.get_all, instance_id),
             )
         except Exception as e:  # noqa: BLE001
             logger.warning(
@@ -2097,8 +2131,8 @@ async def remove_todo_subtask(
     manager = _get_manager(request)
     await _check_instance_exists(manager, instance_id)
 
-    result = manager._todo_manager.remove_subtask(
-        instance_id, node_id, subtask_id
+    result = await _todo_call(
+        manager._todo_manager.remove_subtask, instance_id, node_id, subtask_id
     )
     if result is None:
         raise HTTPException(
@@ -2118,7 +2152,7 @@ async def remove_todo_subtask(
         try:
             await live_hub.stream_todo_update(
                 instance_id,
-                manager._todo_manager.get_all(instance_id),
+                await _todo_call(manager._todo_manager.get_all, instance_id),
             )
         except Exception as e:  # noqa: BLE001
             logger.warning(
@@ -2198,12 +2232,14 @@ async def set_todo_comment(
             # Backward-compat: treat all-numeric path param as insertion-
             # order index. Generated node IDs are ``n-`` prefixed and
             # therefore never all-numeric, so there is no collision risk.
-            updated = manager._todo_manager.set_comment_by_index(
-                instance_id, int(node_id), body.comment
+            updated = await _todo_call(
+                manager._todo_manager.set_comment_by_index,
+                instance_id, int(node_id), body.comment,
             )
         else:
-            updated = manager._todo_manager.set_comment(
-                instance_id, node_id, body.comment
+            updated = await _todo_call(
+                manager._todo_manager.set_comment,
+                instance_id, node_id, body.comment,
             )
     except ValueError as e:
         # node_id/index out of range OR instance has no todo list yet.
@@ -2229,7 +2265,7 @@ async def set_todo_comment(
         try:
             await live_hub.stream_todo_update(
                 instance_id,
-                manager._todo_manager.get_all(instance_id),
+                await _todo_call(manager._todo_manager.get_all, instance_id),
             )
         except Exception as e:  # noqa: BLE001
             logger.warning(
