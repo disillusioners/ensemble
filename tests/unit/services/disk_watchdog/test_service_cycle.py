@@ -222,3 +222,68 @@ def test_import_safe_no_side_effects():
 
     importlib.reload(dw)
     assert dw.get_disk_watchdog() is None
+
+
+@pytest.mark.usefixtures("gauge_roster_isolated")
+@pytest.mark.asyncio
+async def test_follow_through_reports_the_mode_and_the_authoriser(
+    engine, fake_anomaly_reporter
+):
+    """The follow-through's receipt names the MODE and WHO authorised it.
+
+    A CRITICAL verdict runs under ``auto-critical`` (rule 6 bypassed);
+    the receipt never calls an operator override a sustained breach.
+    """
+    jobs = FakeJobQueueService()
+    svc = _service(
+        engine,
+        job_service=jobs,
+        reporter=fake_anomaly_reporter,
+    )
+    svc.sampler.preload(
+        [
+            make_sample(used_ratio=0.99, offset_s=0.0),
+            make_sample(used_ratio=0.99, offset_s=300.0),
+        ]
+    )
+    verdict = svc.evaluator.evaluate(svc.sampler.ring_snapshot())
+    assert verdict.critical is True
+    follow = await svc.follow_through(
+        verdict, reason="cycle test", mode="auto-critical"
+    )
+    assert follow["mode"] == "auto-critical"
+    assert follow["level"] == "critical"
+    assert follow["authorised_by"] == "evaluator"
+    assert follow["dispatched"] is True
+    assert fake_anomaly_reporter.reports
+    assert "critical breach (auto-critical)" in (
+        fake_anomaly_reporter.reports[0]["description"]
+    )
+
+
+@pytest.mark.usefixtures("gauge_roster_isolated")
+@pytest.mark.asyncio
+async def test_the_operator_override_receipt_says_so(
+    engine, fake_anomaly_reporter
+):
+    """An operator override is announced AS an override, never as a breach."""
+    jobs = FakeJobQueueService()
+    svc = _service(
+        engine,
+        job_service=jobs,
+        reporter=fake_anomaly_reporter,
+    )
+    override = svc.evaluator.mint_operator_override(
+        used_ratio=0.50, avail_bytes=1 << 40
+    )
+    follow = await svc.follow_through(
+        override, reason="manual request", mode="manual"
+    )
+    assert follow["authorised_by"] == "operator-override"
+    assert follow["level"] == "below-cap"
+    assert follow["mode"] == "manual"
+    assert follow["dispatched"] is True
+    assert fake_anomaly_reporter.reports
+    assert "operator override (manual)" in (
+        fake_anomaly_reporter.reports[0]["description"]
+    )

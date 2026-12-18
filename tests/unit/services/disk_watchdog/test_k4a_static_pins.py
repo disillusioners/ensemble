@@ -163,16 +163,51 @@ def test_design_note_states_the_ruling_verbatim():
         assert suppress in text, name
 
 
+#: The ONE managed key the broad "no enable/disable key" heuristic may
+#: not swallow (commission disk-cleanup-v2, R7): the OWNER-TAP toggle —
+#: ``limits.disk_watchdog_owner_notice_enabled`` switches the owner
+#: NOTICE (a /tmp leftover owner is told to clean up) on and off. It is
+#: NOT a service kill switch: the watchdog's arm stays the startup env
+#: (``ENSEMBLE_DISK_WATCHDOG_ENABLED``) and no managed key can stop the
+#: sampler, the evaluator or a dispatch.
+_OWNER_NOTICE_ALLOWLIST: frozenset[str] = frozenset(
+    {"limits.disk_watchdog_owner_notice_enabled"}
+)
+
+
 def test_no_enable_disable_managed_key_for_service():
     """The watchdog is NOT killable by settings_set: no enable/disable
-    managed key exists (only the arm ENV, read at startup)."""
+    managed key exists (only the arm ENV, read at startup).
+
+    The ONE exception is the owner-TAP toggle (disk-cleanup-v2 R7) — it
+    gates the owner NOTICE, never the service: the assertions below
+    keep that exception EXPLICIT and SINGULAR.
+    """
     from daemon.services.settings_service import MANAGED_KEYS
 
     keys = set(MANAGED_KEYS)
     assert "limits.disk_watchdog_enabled" not in keys
     assert "disk_watchdog_enabled" not in keys
+    # The allowlist is EXPLICIT and SINGULAR.
+    assert len(_OWNER_NOTICE_ALLOWLIST) == 1
+    (owner_key,) = _OWNER_NOTICE_ALLOWLIST
+    assert owner_key in keys, "the owner-notice toggle left MANAGED_KEYS"
+    spec = MANAGED_KEYS[owner_key]
+    assert spec.value_type == "bool", "the owner-notice toggle is not a bool"
     for key in keys:
+        if key in _OWNER_NOTICE_ALLOWLIST:
+            continue
         assert "enable" not in key or "watchdog" not in key
+    # NO OTHER key may pair an enable/armed verb with the watchdog — the
+    # service must stay unkilled by a settings write.
+    for key in keys:
+        if key in _OWNER_NOTICE_ALLOWLIST:
+            continue
+        lowered = key.lower()
+        if "watchdog" in lowered:
+            assert not (
+                "enabled" in lowered or "armed" in lowered
+            ), f"a watchdog kill switch appeared: {key}"
 
 
 # ---------------------------------------------------------------------------

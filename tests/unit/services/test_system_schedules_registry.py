@@ -7,8 +7,8 @@ This file pins:
   payload and thresholds;
 * the registry's INVARIANTS (unique keys, a condition on every member,
   a threshold prefix on every member);
-* the default-thresholds TABLE (the six ``limits.disk_watchdog_*`` keys
-  and their defaults, read from the canonical constants);
+* the default-thresholds TABLE (the thirteen ``limits.disk_watchdog_*``
+  keys and their defaults, read from the canonical constants);
 * the documented "HOW MEMBER #2 IS ADDED" procedure — the registry must
   stay the single place a member is declared (a member wired anywhere
   else would be a second truth).
@@ -95,11 +95,13 @@ def test_every_member_is_well_formed_and_unique():
         assert member.autostart_default is True
 
 
-def test_the_default_thresholds_table_is_the_six_managed_keys():
+def test_the_default_thresholds_table_is_the_thirteen_managed_keys():
     """C3 — the default-thresholds table (the report's table).
 
     The DEFAULTS come from ``daemon/constants.py`` (the canonical
-    constant) — the registry never restates a value.
+    constant) — the registry never restates a value. The table carries
+    the THIRTEEN disk-watchdog knobs (the original six plus the seven
+    trigger-matrix knobs of disk-cleanup-v2 R7).
     """
     from daemon import constants
 
@@ -118,13 +120,66 @@ def test_the_default_thresholds_table_is_the_six_managed_keys():
             constants.DISK_WATCHDOG_SAMPLE_INTERVAL_S
         ),
         "limits.disk_watchdog_sustain_s": constants.DISK_WATCHDOG_SUSTAIN_S,
+        "limits.disk_watchdog_critical_sustain_s": (
+            constants.DISK_WATCHDOG_CRITICAL_SUSTAIN_S
+        ),
+        "limits.disk_watchdog_min_spacing_s": (
+            constants.DISK_WATCHDOG_MIN_SPACING_S
+        ),
+        "limits.disk_watchdog_backoff_base_s": (
+            constants.DISK_WATCHDOG_BACKOFF_BASE_S
+        ),
+        "limits.disk_watchdog_backoff_cap_s": (
+            constants.DISK_WATCHDOG_BACKOFF_CAP_S
+        ),
+        "limits.disk_watchdog_noop_threshold_bytes": (
+            constants.DISK_WATCHDOG_NOOP_THRESHOLD_BYTES
+        ),
+        "limits.disk_watchdog_owner_notice_enabled": (
+            constants.DISK_WATCHDOG_OWNER_NOTICE_ENABLED
+        ),
+        "limits.disk_watchdog_owner_size_floor_bytes": (
+            constants.DISK_WATCHDOG_OWNER_SIZE_FLOOR_BYTES
+        ),
     }
+    assert len(table) == 13
     assert table["limits.disk_watchdog_mount"] == "/"
     assert table["limits.disk_watchdog_cap_ratio"] == 0.90
     assert table["limits.disk_watchdog_caution_bytes"] == 12884901888
     assert table["limits.disk_watchdog_relay_ratio"] == 0.95
     assert table["limits.disk_watchdog_sample_interval_s"] == 60
     assert table["limits.disk_watchdog_sustain_s"] == 300
+    assert table["limits.disk_watchdog_critical_sustain_s"] == 120
+    assert table["limits.disk_watchdog_min_spacing_s"] == 900
+    assert table["limits.disk_watchdog_backoff_base_s"] == 3600
+    assert table["limits.disk_watchdog_backoff_cap_s"] == 21600
+    assert table["limits.disk_watchdog_noop_threshold_bytes"] == 1073741824
+    assert table["limits.disk_watchdog_owner_notice_enabled"] is True
+    assert table["limits.disk_watchdog_owner_size_floor_bytes"] == 314572800
+
+
+def test_the_hourly_payload_is_honest_about_the_trigger_matrix():
+    """R5: the hourly wake says what it may actually do.
+
+    It runs the status; it requests a ``timer`` run ONLY when the timer
+    path can actually dispatch; at the critical level it makes NO
+    run-now request (the metric path owns that bypass); and it never
+    reaches the human's chat (the daemon-side critical alert is the
+    human channel).
+    """
+    message = reg.DISK_WATCHDOG_BACKSTOP.payload["message"]
+    assert "disk_watchdog_status" in message
+    assert 'trigger="timer"' in message
+    assert "REPORT ONLY" in message
+    assert "the metric path owns that bypass" in message
+    assert "the human channel" in message
+    assert "not the mechanism" in message
+    # The row's identity/shape is unchanged (the seeder converges it in
+    # place): the payload is the only thing that moved.
+    assert reg.DISK_WATCHDOG_BACKSTOP.key == "disk_watchdog_backstop_v1"
+    assert reg.DISK_WATCHDOG_BACKSTOP.label == "disk-watchdog-backstop"
+    assert reg.DISK_WATCHDOG_BACKSTOP.payload["agent"] == "ari"
+    assert reg.DISK_WATCHDOG_BACKSTOP.payload["schedule"] == "0 * * * *"
 
 
 def test_the_thresholds_are_the_settings_registry_keys():

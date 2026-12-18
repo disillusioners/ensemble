@@ -102,6 +102,7 @@ def _service(
     job_service=None,
     live_rows=None,
     sampler=None,
+    manager=None,
 ) -> DiskWatchdogService:
     cfg = cfg or _cfg()
     ev = Evaluator(cfg)
@@ -120,7 +121,7 @@ def _service(
         agent_exists=lambda _a: True,
     )
     return DiskWatchdogService(
-        manager=FakeManager(job_service=job_service),
+        manager=manager or FakeManager(job_service=job_service),
         engine=engine,
         config=cfg,
         sampler=sampler or DiskSampler(engine=engine, mount=cfg.mount, interval_s=60.0),
@@ -132,11 +133,50 @@ def _service(
     )
 
 
+class _LiveRow:
+    """One live dispatch carrier (the census seam's row)."""
+
+    def __init__(self, message: str, instance_id: str = "inst-live"):
+        self.message = message
+        self.instance_id = instance_id
+
+
+class _FakeInstanceRow:
+    """An instance row carrying a dispatch intent."""
+
+    def __init__(self, metadata: dict):
+        self.instance_metadata = metadata
+
+
+class _FakeInstanceRepository:
+    """The manager's instance repository (the scheduler-spawn seam)."""
+
+    def __init__(self, row=None, *, raises: bool = False):
+        self._row = row
+        self._raises = raises
+
+    def get(self, instance_id: str):
+        if self._raises:
+            raise RuntimeError("instance row unreadable")
+        return self._row
+
+
+class _SchedulerManager(FakeManager):
+    """A manager whose requester instance carries a dispatch intent."""
+
+    def __init__(self, job_service=None, *, metadata=None, raises=False):
+        super().__init__(job_service=job_service)
+        self._instance_repository = _FakeInstanceRepository(
+            _FakeInstanceRow(metadata or {}), raises=raises
+        )
+
+
 class _FencesWithProbe:
     """Fences whose census reads the injected live rows (or is UNKNOWN).
 
-    Only the CENSUS leg is overridden; the rule-6 window leg delegates
-    to the wrapped real fences (the anchor table is real in tests).
+    Only the CENSUS leg is overridden; the rule-6 window leg (and the
+    mode gating) delegates to the wrapped real fences (the anchor table
+    is real in tests).
     """
 
     def __init__(self, fences, live_rows):
@@ -167,32 +207,41 @@ class _FencesWithProbe:
         view = {"census": counts, "same_kind_live": same_kind}
         return (same_kind == 0), view
 
-    def pre_dispatch(self, kind, *, live_probe=None):
-        from daemon.services.disk_watchdog.fences import FenceDecision
+    def pre_dispatch(self, kind, *, mode="auto", live_probe=None):
+        """The MODE-aware fence read (the real fences + the injected census).
 
-        r6_ok, r6_reasons, _view = self._fences._rule6_reason(kind)
-        census_ok, census_view = self.check_census(kind, live_probe=live_probe)
-        if census_ok:
-            r3_reasons: tuple[str, ...] = ()
-        elif census_view.get("census") == "unknown":
-            r3_reasons = (
-                "rule 3 (in-flight census): census UNKNOWN (not "
-                "'none') — refusing to dispatch: "
-                + str(census_view.get("error", "unreadable")),
-            )
+        The REAL ``pre_dispatch`` owns the composition (post-void backoff
+        → anti-runaway spacing → rule 6 → rule 3) AND the mode gating
+        (manual bypasses rule 6 + spacing + backoff; auto-critical
+        bypasses rule 6; the census binds in every mode) — only the
+        census leg is swapped for the injected rows.
+        """
+        from daemon.services.disk_watchdog import storage
+
+        if self._live_rows == "UNREADABLE":
+
+            def _boom():
+                raise RuntimeError("simulated census read failure")
+
+            probe = _boom
         else:
-            r3_reasons = (
-                f"rule 3 (in-flight census): "
-                f"{census_view.get('same_kind_live', 0)} live "
-                f"same-kind ({kind}) lane(s) cross-project — "
-                "same-kind in-flight suppresses",
-            )
-        reasons = tuple(r6_reasons) + tuple(r3_reasons)
-        return FenceDecision(
-            admissible=not reasons,
-            reasons=reasons,
-            census=census_view,
-        )
+            carriers = [
+                storage.CensusCarrier(
+                    carrier_id=f"job:live-{index}",
+                    source_table="job_queue_items",
+                    instance_id=(
+                        getattr(row, "instance_id", "") or "inst-live"
+                    ),
+                    message=getattr(row, "message", "") or "",
+                )
+                for index, row in enumerate(self._live_rows or [])
+            ]
+
+            def _probe():
+                return carriers
+
+            probe = _probe
+        return self._fences.pre_dispatch(kind, mode=mode, live_probe=probe)
 
 
 class _QuietAlerter:
@@ -228,15 +277,20 @@ def _make_service_with_samples(engine, samples):
 
 
 @pytest.mark.asyncio
-async def test_run_now_inside_24h_refused_with_rule6_text(engine, monkeypatch):
-    """A manual run inside the 24h window is REFUSED with the rule-6
-    text (a manual run is bound by the same fence)."""
+async def test_run_now_manual_bypasses_rule6_and_dispatches(
+    engine, monkeypatch
+):
+    """A MANUAL run inside the 24 h window DISPATCHES (leader ruling 2).
+
+    The manual trigger bypasses rule 6 (and the spacing/backoff gates);
+    the one-lane census still binds. The receipt says which mode ran.
+    """
     monkeypatch.setattr(
         "daemon.services.disk_watchdog.sampler.statvfs_sample",
         _stub_statvfs(STUB_BREACH),
     )
     jobs = FakeJobQueueService()
-    svc = _service(engine, job_service=jobs)
+    svc = _service(engine, job_service=jobs, live_rows=[])
     svc.fences.record_anchor("disk-cleanup", "job-earlier")
     # Seed a sustained breach so the run reaches the fences.
     _make_service_with_samples(
@@ -255,9 +309,10 @@ async def test_run_now_inside_24h_refused_with_rule6_text(engine, monkeypatch):
         reason="manual check", requester_instance_id="i-1", requester_agent_id="ari"
     )
     assert result["verdict"]["sustained"] is True
-    assert result["dispatched"] is False
-    assert "rule 6" in result["refused"]
-    assert jobs.calls == []
+    assert result["trigger"] == "manual"
+    assert result["effective_mode"] == "manual"
+    assert result["dispatched"] is True, result.get("refused")
+    assert jobs.calls, "the manual request dispatched through the queue"
 
 
 @pytest.mark.asyncio
@@ -287,18 +342,140 @@ async def test_run_now_unknown_census_refused(engine, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_run_now_no_breach_dispatches_nothing(engine, monkeypatch):
-    """A manual run without a sustained breach dispatches NOTHING."""
+async def test_run_now_no_breach_dispatches_by_operator_override(
+    engine, monkeypatch
+):
+    """A manual run at a NON-breaching level dispatches by OVERRIDE.
+
+    The Emperor's matrix: a manual request dispatches at ANY level.
+    The authorisation is the EVALUATOR's operator-override mint (never
+    a caller-built verdict) and the receipt says so.
+    """
     monkeypatch.setattr(
         "daemon.services.disk_watchdog.sampler.statvfs_sample",
         _stub_statvfs(STUB_QUIET),
     )
     jobs = FakeJobQueueService()
-    svc = _service(engine, job_service=jobs)
+    svc = _service(engine, job_service=jobs, live_rows=[])
+    result = await svc.run_now(reason="routine", requester_agent_id="ari")
+    assert result["dispatched"] is True, result.get("refused")
+    assert result["effective_mode"] == "manual"
+    assert result["authorised_by"] == "operator-override"
+    assert result["verdict"]["level"] == "below-cap"
+    assert jobs.calls, "the override dispatched through the queue"
+
+
+@pytest.mark.asyncio
+async def test_run_now_manual_refused_by_a_live_same_kind_lane(
+    engine, monkeypatch
+):
+    """The one-lane census binds even for a manual request."""
+    monkeypatch.setattr(
+        "daemon.services.disk_watchdog.sampler.statvfs_sample",
+        _stub_statvfs(STUB_QUIET),
+    )
+    jobs = FakeJobQueueService()
+    svc = _service(
+        engine,
+        job_service=jobs,
+        live_rows=[_LiveRow("lane\nkind=disk-cleanup")],
+    )
     result = await svc.run_now(reason="routine", requester_agent_id="ari")
     assert result["dispatched"] is False
-    assert "not authorised" in result["result"]
+    assert "rule 3" in result["refused"]
     assert jobs.calls == []
+
+
+@pytest.mark.asyncio
+async def test_run_now_timer_obeys_rule6_inside_the_window(
+    engine, monkeypatch
+):
+    """The TIMER path obeys EVERY gate — rule 6 bars it (leader ruling 2)."""
+    monkeypatch.setattr(
+        "daemon.services.disk_watchdog.sampler.statvfs_sample",
+        _stub_statvfs(STUB_BREACH),
+    )
+    jobs = FakeJobQueueService()
+    svc = _service(engine, job_service=jobs, live_rows=[])
+    svc.fences.record_anchor("disk-cleanup", "job-earlier")
+    _make_service_with_samples(
+        engine,
+        [
+            make_sample(used_ratio=0.99, offset_s=0.0),
+            make_sample(used_ratio=0.99, offset_s=300.0),
+        ],
+    )
+    svc.sampler.preload(
+        __import__(
+            "daemon.services.disk_watchdog.storage", fromlist=["load_recent_samples"]
+        ).load_recent_samples(engine, "/")
+    )
+    result = await svc.run_now(
+        reason="hourly backstop", requester_agent_id="ari", trigger="timer"
+    )
+    assert result["trigger"] == "timer"
+    assert result["effective_mode"] == "timer"
+    assert result["dispatched"] is False
+    assert "rule 6" in result["refused"]
+    assert jobs.calls == []
+
+
+@pytest.mark.asyncio
+async def test_run_now_unknown_trigger_is_refused_fail_closed(
+    engine, monkeypatch
+):
+    """An unknown trigger NEVER reaches a tick — refused (fail-closed)."""
+    monkeypatch.setattr(
+        "daemon.services.disk_watchdog.sampler.statvfs_sample",
+        _stub_statvfs(STUB_BREACH),
+    )
+    jobs = FakeJobQueueService()
+    svc = _service(engine, job_service=jobs, live_rows=[])
+    result = await svc.run_now(
+        reason="bogus", requester_agent_id="ari", trigger="sneaky"
+    )
+    assert result["armed"] is True
+    assert result["dispatched"] is False
+    assert result["trigger"] == "sneaky"
+    assert result["effective_mode"] == ""
+    assert "unknown trigger" in result["result"]
+    assert "fail-closed" in result["result"]
+    assert jobs.calls == []
+
+
+@pytest.mark.asyncio
+async def test_run_now_scheduler_spawned_requester_is_forced_to_timer(
+    engine, monkeypatch
+):
+    """A scheduler-spawned requester declaring 'manual' is forced to timer.
+
+    Leader ruling 5: the hourly row must never mint a manual bypass.
+    """
+    monkeypatch.setattr(
+        "daemon.services.disk_watchdog.sampler.statvfs_sample",
+        _stub_statvfs(STUB_QUIET),
+    )
+    jobs = FakeJobQueueService()
+    manager = _SchedulerManager(
+        job_service=jobs,
+        metadata={
+            "dispatch_intent": {
+                "kind": "schedule-fire",
+                "reason": "scheduler-new-instance",
+                "key": "scheduler:src-1:slot:exec-1",
+            }
+        },
+    )
+    svc = _service(engine, job_service=jobs, live_rows=[], manager=manager)
+    result = await svc.run_now(
+        reason="hourly backstop",
+        requester_instance_id="inst-sched",
+        requester_agent_id="ari",
+        trigger="manual",
+    )
+    assert result["scheduler_spawned"] is True
+    assert result["trigger"] == "manual"
+    assert result["effective_mode"] == "timer"
 
 
 @pytest.mark.asyncio
@@ -328,3 +505,54 @@ async def test_run_now_clear_fences_dispatches(engine, monkeypatch):
     assert result["lane_ref"] == "job-0001"
     assert jobs.calls[0]["agent_id"] == "maintenancer"
     assert jobs.calls[0]["message"].rstrip().endswith("kind=disk-cleanup")
+
+
+# ── the TOOL layer (W10: the trigger reaches the service) ──────────────────
+
+
+@pytest.mark.asyncio
+async def test_the_tool_forwards_the_timer_trigger(monkeypatch):
+    """W10: ``disk_watchdog_run_now(trigger="timer")`` reaches the service.
+
+    The tool is a thin closure: it injects the caller identity and the
+    DECLARED trigger, and it never touches the disk itself.
+    """
+    from daemon.tools.disk_watchdog import create_disk_watchdog_tools
+
+    class _Recorder:
+        def __init__(self):
+            self.calls: list[dict] = []
+
+        async def run_now(self, **kwargs):
+            self.calls.append(kwargs)
+            return {
+                "armed": True,
+                "dispatched": False,
+                "trigger": kwargs.get("trigger", "manual"),
+                "effective_mode": kwargs.get("trigger", "manual"),
+            }
+
+    recorder = _Recorder()
+    monkeypatch.setattr(
+        "daemon.services.disk_watchdog.get_disk_watchdog", lambda: recorder
+    )
+    tools = {t.name: t for t in create_disk_watchdog_tools(agent_id="ari")}
+    out = await tools["disk_watchdog_run_now"].coroutine(
+        reason="hourly backstop", trigger="timer"
+    )
+    assert recorder.calls, "the tool did not reach the service"
+    assert recorder.calls[0]["trigger"] == "timer"
+    assert recorder.calls[0]["requester_agent_id"] == "ari"
+    assert out["trigger"] == "timer"
+
+
+def test_the_tool_schema_closes_the_trigger_vocabulary():
+    """The tool's schema admits ONLY ``manual`` and ``timer``."""
+    import typing
+
+    from daemon.tools.disk_watchdog import DiskWatchdogRunNowInput
+
+    field = DiskWatchdogRunNowInput.model_fields["trigger"]
+    assert typing.get_origin(field.annotation) is typing.Literal
+    assert set(typing.get_args(field.annotation)) == {"manual", "timer"}
+    assert field.default == "manual"
