@@ -24,7 +24,9 @@ process still holds them open:
 from __future__ import annotations
 
 import asyncio
+import ast
 import os
+import pathlib
 from types import SimpleNamespace
 
 import pytest
@@ -568,10 +570,6 @@ async def test_do10d_an_unavailable_scan_still_writes_its_one_line_alert(
 # ── ITEM 6: static "never deletes / never kills / never closes" pin ──────
 
 
-import ast
-import pathlib
-
-
 def _deleted_open_path() -> pathlib.Path:
     return pathlib.Path(__file__).parents[4] / "daemon/services/disk_watchdog/deleted_open.py"
 
@@ -631,7 +629,12 @@ def test_static_deleted_open_never_deletes_kills_or_closes():
 async def test_behavioural_deleted_open_notice_path_does_not_delete_entry(
     engine, tmp_path,
 ):
-    """The notice path runs (enqueue + ledger) and still does not delete."""
+    """The notice path runs (enqueue + ledger) and still does not delete.
+
+    The scan dict is hand-built here (one attributed holder whose path is
+    the fixture entry); ``scan_deleted_open`` itself never runs in this
+    test — the mounted-proc scanner leg is covered by DO9b.
+    """
     from types import SimpleNamespace
 
     from .conftest import FakeManager, watchdog_config
@@ -706,6 +709,20 @@ async def test_deleted_open_knob_off_skips_notices_keeps_estimate_and_board(
     """Knob OFF: no notices enqueued, no ledger row, estimate+board survive."""
     from .conftest import FakeManager, watchdog_config
 
+    # The production notice call passes (instance_id, message) POSITIONALLY;
+    # the conftest FakeManager is keyword-only (`async def
+    # enqueue_message_job(self, **kwargs)`), which the per-owner
+    # except-swallow would hide. This fake accepts the real call shape so
+    # a REMOVED gate would visibly enqueue (and write the ledger row).
+    class _PositionalManager(FakeManager):
+        async def enqueue_message_job(
+            self, instance_id, message, **kwargs
+        ):
+            self.delivered.append(
+                {"instance_id": instance_id, "message": message, **kwargs}
+            )
+            return {"status": "queued"}
+
     class _FakeBoard:
         def __init__(self):
             self.items = []
@@ -732,8 +749,18 @@ async def test_deleted_open_knob_off_skips_notices_keeps_estimate_and_board(
             self.items.append(item)
             return item
 
-    manager = FakeManager()
+    manager = _PositionalManager()
     manager._board_service = _FakeBoard()
+
+    class _InstanceRepo:
+        def get(self, instance_id):
+            if instance_id == "inst-owner-1":
+                return SimpleNamespace(
+                    instance_id="inst-owner-1", status="running"
+                )
+            return None
+
+    manager._instance_repository = _InstanceRepo()
     # attributed holder (instance resolves) + unattributed holder (no instance)
     scan = {
         "available": True,
@@ -799,6 +826,7 @@ async def test_deleted_open_knob_off_skips_notices_keeps_estimate_and_board(
         _do.scan_deleted_open = orig_scan
     assert result["scan"]["deleted_open_bytes"] == 3 * 1024**3
     assert result["lines"], "threshold/estimate lines still produced"
+    assert result["notices_sent"] == []
 
     # board card lists BOTH holder kinds
     posted = owner_tap.post_deleted_open_board(service, scan)
