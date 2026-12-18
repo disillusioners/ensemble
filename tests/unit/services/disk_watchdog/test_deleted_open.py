@@ -23,6 +23,7 @@ process still holds them open:
 
 from __future__ import annotations
 
+import asyncio
 import os
 from types import SimpleNamespace
 
@@ -431,3 +432,134 @@ def test_do9b_the_real_proc_readlink_and_stat_path_works(tmp_path):
     assert holder["size_exact"] is True
     assert holder["bytes"] == size
     assert holder["pid"] == os.getpid()
+
+
+# ── DO10: the service wiring (the hand-off, the row, the status) ───────
+
+
+def _wiring_service(engine):
+    """The house service helper (a recorder alerter + fake manager)."""
+    from .test_b2_review_rounds import _Repo, _service
+
+    return _service(engine, _Repo(engine))
+
+
+def _stub_scan(**kwargs):
+    return {
+        "available": True,
+        "error": "",
+        "deleted_open_bytes": 3 * 1024**3,
+        "lower_bound": False,
+        "sized_entries": 1,
+        "count_only_entries": 0,
+        "top_holders": [
+            {
+                "pid": 7,
+                "comm": "python",
+                "unit": "ensemble-exec-t.service",
+                "path": "/var/tmp/x",
+                "bytes": 3 * 1024**3,
+                "size_exact": True,
+                "instance_id": None,
+                "evidence": "",
+            }
+        ],
+        "unattributed": [],
+        "scan_ms": 1,
+    }
+
+
+@pytest.mark.asyncio
+async def test_do10_the_handoff_records_the_row_the_payload_and_the_status(
+    engine, monkeypatch,
+):
+    from .conftest import make_sample
+
+    monkeypatch.setattr(deleted_open, "scan_deleted_open", _stub_scan)
+    svc, alerter = _wiring_service(engine)
+    svc.loop = asyncio.get_running_loop()
+    # The CAP band (>= cap 0.91, < relay 0.95): sustained, not critical.
+    verdict = svc.evaluator.evaluate(
+        [
+            make_sample(used_ratio=0.92, offset_s=0.0),
+            make_sample(used_ratio=0.92, offset_s=300.0),
+        ]
+    )
+    assert verdict.sustained is True
+    assert verdict.critical is False
+
+    await svc._emit_deleted_open(verdict)
+
+    rows = [call for call in alerter.calls if "deleted-but-open" in str(
+        call.get("text", ""))]
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["severity"] == "caution"  # the cap level, not critical
+    assert row["payload"]["deleted_open"]["scan"]["deleted_open_bytes"] == (
+        3 * 1024**3
+    )
+    assert svc._last_deleted_open is not None
+    view = await svc.status()
+    assert view["deleted_open"] == svc._last_deleted_open
+
+
+@pytest.mark.asyncio
+async def test_do10b_a_critical_verdict_records_a_critical_row(engine):
+    from .test_c1_async_dispatch import _sustained
+
+    svc, alerter = _wiring_service(engine)
+    svc.loop = asyncio.get_running_loop()
+    verdict = _sustained(svc.evaluator)
+    assert verdict.critical is True
+
+    await svc._emit_deleted_open(verdict)
+
+    row = next(
+        call for call in alerter.calls
+        if "deleted-but-open" in str(call.get("text", ""))
+    )
+    assert row["severity"] == "critical"
+
+
+@pytest.mark.asyncio
+async def test_do10c_a_rate_limit_skip_writes_no_row(engine):
+    svc, alerter = _wiring_service(engine)
+    svc.loop = asyncio.get_running_loop()
+    verdict = SimpleNamespace(
+        sustained=True, critical=False, used_ratio=0.93, avail_bytes=10**9
+    )
+    base = deleted_open.owner_tap._now_epoch()
+    first = await deleted_open.run_deleted_open(
+        svc, verdict, scan=_stub_scan, now_epoch=base
+    )
+    assert first["scanned"] is True
+    svc._last_deleted_open = first["scan"]
+    await svc._emit_deleted_open(verdict)  # gate now closed -> no row
+    assert [c for c in alerter.calls if "deleted-but-open" in str(
+        c.get("text", ""))] == []
+
+
+@pytest.mark.asyncio
+async def test_do10d_an_unavailable_scan_still_writes_its_one_line_alert(
+    engine, tmp_path,
+):
+    from .test_c1_async_dispatch import _sustained
+
+    svc, alerter = _wiring_service(engine)
+    svc.loop = asyncio.get_running_loop()
+    verdict = _sustained(svc.evaluator)
+    missing = tmp_path / "no-proc"
+
+    await svc._emit_deleted_open(verdict)
+    # reset the gate, then run against a missing proc root
+    deleted_open._LAST_SCAN_AT.clear()
+    alerter.calls.clear()
+    result = await deleted_open.run_deleted_open(
+        svc, verdict, proc_root=str(missing)
+    )
+    assert result["scan"]["available"] is False
+    assert result["scan"]["deleted_open_bytes"] is None
+    assert result["lines"][0].startswith(
+        "deleted-but-open estimate UNAVAILABLE:"
+    )
+    assert result["skipped_reason"] == ""

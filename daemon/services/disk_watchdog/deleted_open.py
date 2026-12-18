@@ -341,6 +341,8 @@ async def run_deleted_open(
     proc_root: str = "/proc",
     root_mount: str = "/",
     stat_fn: Callable[[str], Any] | None = None,
+    now_epoch: float | None = None,
+    scan: Callable[..., dict] | None = None,
 ) -> dict:
     """The gated, never-raising deleted-open pass for one verdict.
 
@@ -352,7 +354,8 @@ async def run_deleted_open(
 
     Returns ``{"scanned", "skipped_reason", "scan", "lines",
     "notices_sent"}``. ``skipped_reason`` is ``"scan-interval"`` when
-    the gate closed. NEVER raises.
+    the gate closed. ``now_epoch`` and ``scan`` are test seams (a frozen
+    clock and a stub scanner); production passes neither. NEVER raises.
     """
     result: dict[str, Any] = {
         "scanned": False,
@@ -363,7 +366,11 @@ async def run_deleted_open(
     }
     try:
         population = owner_tap._population(service)
-        now = owner_tap._now_epoch()
+        now = (
+            float(now_epoch)
+            if now_epoch is not None
+            else owner_tap._now_epoch()
+        )
         last = _LAST_SCAN_AT.get(population)
         if last is not None and (now - last) < owner_tap.SCAN_INTERVAL_S:
             result["skipped_reason"] = "scan-interval"
@@ -371,8 +378,9 @@ async def run_deleted_open(
         _LAST_SCAN_AT[population] = now
         engine = getattr(service, "engine", None)
         manager = getattr(service, "manager", None)
-        scan = await asyncio.to_thread(
-            scan_deleted_open,
+        scanner = scan or scan_deleted_open
+        scanned = await asyncio.to_thread(
+            scanner,
             proc_root=proc_root,
             root_mount=root_mount,
             now_epoch=now,
@@ -381,16 +389,16 @@ async def run_deleted_open(
             manager=manager,
         )
         result["scanned"] = True
-        result["scan"] = scan
+        result["scan"] = scanned
         try:
             threshold = int(
                 getattr(service.config, "deleted_open_alert_bytes", 0) or 0
             )
         except (TypeError, ValueError):
             threshold = 0
-        result["lines"] = format_deleted_open_lines(scan, threshold)
+        result["lines"] = format_deleted_open_lines(scanned, threshold)
         result["notices_sent"] = await owner_tap.notify_deleted_open_holders(
-            service, scan
+            service, scanned
         )
         return result
     except Exception as exc:  # noqa: BLE001 — never raise out of the lane
