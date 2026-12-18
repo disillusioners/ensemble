@@ -1202,12 +1202,19 @@ class TestTransientChannelClassification:
         assert exc_info.value.original is original
         assert not isinstance(exc_info.value, TransientLLMError)
 
-    def test_2013_invalid_params_typed_pairing_invalid(self):
+    def test_2013_invalid_params_typed_pairing_invalid(self, monkeypatch):
         """2013 bad-params shape: raises the TYPED ``ToolPairingInvalidError``
         (P3 bare-APIError channel) — the pairing-family match routes it to
         the W2 reactive heal-once retry lane at agent_node, never an
         untyped terminal, never a transient wrap. (Name/wording updated
         after the 2013-body behaviour change; behaviour unchanged.)"""
+        import daemon.config as config_module
+        monkeypatch.setattr(
+            config_module,
+            "get_tool_pairing_signature_family_enabled",
+            lambda: True,
+        )
+
         original = _bare_api_error(
             "invalid params, tool call result does not follow tool call (2013)"
         )
@@ -1640,12 +1647,19 @@ class TestUsageLimitClassification:
 
         assert not isinstance(exc_info.value, TransientLLMError)
 
-    def test_invalid_params_2013_typed_not_usage_limit(self):
+    def test_invalid_params_2013_typed_not_usage_limit(self, monkeypatch):
         """Disjointness regression: the bad-params shape (corpus 2013)
         raises the TYPED ``ToolPairingInvalidError`` (the W2 heal lane) —
         it must never be typed as a usage limit and must never enter the
         6h auto-retry episode. (Name/wording updated after the 2013-body
         behaviour change; behaviour unchanged.)"""
+        import daemon.config as config_module
+        monkeypatch.setattr(
+            config_module,
+            "get_tool_pairing_signature_family_enabled",
+            lambda: True,
+        )
+
         original = _bare_api_error(
             "invalid params, tool call result does not follow tool call (2013)"
         )

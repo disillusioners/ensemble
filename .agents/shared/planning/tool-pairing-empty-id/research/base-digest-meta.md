@@ -7,7 +7,7 @@ The base red-set measurement (T0.5/T0.6) was NOT completed in this P0 turn.
 ### What was done
 - Throwaway DETACHED worktree created at base f7149382f under /home/nea/.ens-scratch/tool-pairing-empty-id/base.
 - Per-tree venv created (`uv venv --python 3.13` + `uv sync --frozen`); in-tree import assertion PASSED (`daemon` resolves inside the tree); `git check-ignore -v .venv` confirmed `.venv/` ignored.
-- Collection-only run completed: **48603 nodes collected** (1318 deselected: tests/packs + tests/e2e/test_context_injection_hybrid.py), in 174.15s. Node list saved to `base-collected-nodes.txt` (48603 lines, bare node ids).
+- Collection-only run completed: **48603 nodes collected** (1318 deselected: tests/packs + tests/e2e/test_context_injection_hybrid.py), in 174.15s. Node list is NOT committed in this planning dir (untracked 2026-12-18 — see 'Base node list' pointer below).
 - Collection-ignore proof: `--ignore=tests/packs --ignore=tests/e2e/test_context_injection_hybrid.py` ⇒ 48603 collected / 49921 total.
 
 ### What failed
@@ -32,7 +32,7 @@ The throwaway base worktree + venv were REMOVED to reclaim disk (~1.5 GiB) after
 git -C /home/nea/ensemble-src-wt-tool-pairing-empty-id worktree add --detach /home/nea/.ens-scratch/tool-pairing-empty-id/base f7149382f813725f63fcd339fa36940b70b636d9
 cd /home/nea/.ens-scratch/tool-pairing-empty-id/base && uv venv --python 3.13 && uv sync --frozen
 ```
-Node list is preserved in base-collected-nodes.txt (copy into the new worktree is not required; the command uses collection, not the saved list).
+Base node list (regenerate, do not commit): re-collect at base f7149382f per the command in this file; the tester's scrubbed evidence copy lives at `.ephemeral/tester/RESULTS/evidence/tool-pairing-empty-id/base-leg/nodes.txt` (written WITHOUT the retired env-flag name).
 
 ### Digest status: PENDING (not captured). No digest is claimed.
 
@@ -66,14 +66,14 @@ Node list is preserved in base-collected-nodes.txt (copy into the new worktree i
 3. The `budget-reservation-saturated` refusal also prevented running the final aggregation and cleanup commands in some cases.
 
 ### Artifacts preserved
-- `base-collected-nodes.txt`: 48603 node ids collected at base f7149382f (committed earlier).
-- `shards/` (scratch, under /home/nea/.ens-scratch/.../shards/): 16 shard files (shard_000..shard_015) totalling 48603 lines — the id→shard mapping for P5 re-run. NOTE: these are in scratch, NOT committed; the lane worktree's `.venv` and the base worktree are removed. The shard files can be regenerated from `base-collected-nodes.txt` via the `mkshards.py` script (also in scratch) — but P5 should re-collect at base to be safe.
+- Base node list (NOT committed): regenerate via the collection command in this file; tester's scrubbed copy at `.ephemeral/tester/RESULTS/evidence/tool-pairing-empty-id/base-leg/nodes.txt` (written WITHOUT the retired env-flag name).
+- `shards/` (scratch, under /home/nea/.ens-scratch/.../shards/): 16 shard files (shard_000..shard_015) totalling 48603 lines — the id→shard mapping for P5 re-run. NOTE: these are in scratch, NOT committed; the lane worktree's `.venv` and the base worktree are removed. The shard files can be regenerated from the re-collected base node list (or the tester's scrubbed copy at `.ephemeral/tester/RESULTS/evidence/tool-pairing-empty-id/base-leg/nodes.txt`) via the `mkshards.py` script (also in scratch) — but P5 should re-collect at base to be safe.
 - `digest-full.txt`: partial — contains ONLY shard_000's 92 lines (70 FAILED + 11 ERROR node ids + 11 daemon LOG lines) from the level-2 run. NOT a complete digest.
 - `digest-bare.txt`: partial — 81 node-id lines from shard_000 only.
 - `progress.tsv`: EMPTY (no completed shards recorded across the time-boxed runs — the level-2 shard_000's progress was cleared when re-running at level 4).
 
 ### What the base leg requires (P5 / follow-up)
-- Re-collect at base f7149382f (or use `base-collected-nodes.txt` if still valid): 48603 nodes, ignoring `tests/packs` and `tests/e2e/test_context_injection_hybrid.py`.
+- Re-collect at base f7149382f (or use the tester's scrubbed copy `.ephemeral/tester/RESULTS/evidence/tool-pairing-empty-id/base-leg/nodes.txt` if still valid): 48603 nodes, ignoring `tests/packs` and `tests/e2e/test_context_injection_hybrid.py`.
 - Re-run the whole-tree base leg per test-plan.md §4.2 with the canonical per-variable env fence (ONE line, no `#`), both switches pinned =1, `--basetemp` set, `ENSEMBLE_PYTEST_SCRATCH_ROOT` outside the tree.
 - Recommended parallelism: -n 4 (peak RSS 500 MB, ~660 nodes/min) — safe under the ~2.7 GiB ceiling; avoid -n 8 (OOMs on collection). Run in the background via proc_run with no timeout; aggregate FAILED/ERROR ids in BARE-ID form (strip ` - <msg>`), both grep-full and bare forms.
 - Save the digest + provenance to research/ (base-digest-raw.txt, base-digest-meta.md, base-shards/) and commit.
