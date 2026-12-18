@@ -17,7 +17,14 @@ bound loop; a fresh ``asyncio.run`` on OUR OWN thread as the fallback
 
 ``run_now`` is the manual path: ONE fresh tick, then the SAME fences
 (a manual run is a REQUEST into the same fence the scheduled fire
-takes — rule 6 binds it; the CLI detector is suppress-only).
+takes — the CLI detector is suppress-only). disk-cleanup-v2 splits the
+request paths by MODE (design §2): ``manual`` bypasses rule 6 and the
+spacing/backoff gates, ``timer`` obeys them, ``auto-critical`` (the
+metric event at >= 95%) bypasses rule 6 only, and the one-lane census
+(rule 3) binds in EVERY mode. A manual request at a non-breaching
+level is authorised by an OPERATOR OVERRIDE — a verdict the evaluator
+mints (the evaluator stays the only authoriser) and the receipt says
+so (``authorised_by``).
 
 Module-global arm state backs ``get_disk_watchdog()`` — ``None`` until
 armed; import-safe; no thread/IO at import.
@@ -27,6 +34,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import json
 import logging
 import os
 import threading
@@ -34,7 +42,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from . import liveness, storage
+from . import lane_state, liveness, storage
 from .actuation import Actuator
 from .alerts import Alerter
 from .config import WatchdogConfig, resolve_watchdog_config
@@ -101,6 +109,12 @@ BACKSTOP_SYSTEM_KEY = _SYSTEM_SCHEDULE_MEMBER.key
 #: refusal (rule 6 / census-UNKNOWN) alerts at most once per window
 #: (rule 5 says REPORT, never silence — not "spam every tick").
 REFUSAL_DEDUPE_S = 1800.0
+
+#: The critical human alert's DURABLE 6 h limit (design §7). The
+#: authoritative constant lives in ``human_alert.ALERT_INTERVAL_S``; this
+#: mirror is the fallback for the status view when that module is not
+#: importable yet (it is read lazily — one truth, no drift).
+CRITICAL_NOTICE_INTERVAL_S = 21600.0
 
 #: The dedupe map bound (per-KEY last-alert timestamps; the oldest
 #: entries drop first — bounded memory, fix-round 1).
@@ -427,13 +441,20 @@ class DiskWatchdogService:
         # W7: a long gap since the PREVIOUS tick means the sampler stalled
         # (thread starvation, DB lock) — the watchdog must SAY so.
         self._maybe_alert_stale_sample()
-        if verdict.sustained or not verdict.config_valid:
+        if verdict.sustained or verdict.critical or not verdict.config_valid:
             # C3: the DEGRADED alert is emitted through the SAME follow-
             # through (its first branch), independent of ``sustained`` —
             # a degraded config is not a breach, but it must still be
             # SAID (rule 5). Before this fix the degraded emitter was
             # unreachable dead code.
-            self._schedule_follow_through(verdict, reason="scheduled tick")
+            # disk-cleanup-v2 §2: the CRITICAL leg (>= relay ratio,
+            # sustained over its own window) is INDEPENDENT of the cap
+            # leg — it dispatches under ``auto-critical`` (rule 6
+            # bypassed; spacing/backoff + census still bind).
+            mode = "auto-critical" if verdict.critical else "auto"
+            self._schedule_follow_through(
+                verdict, reason="scheduled tick", mode=mode
+            )
         self._maybe_prune_samples()
 
     def _on_handed_task_done(self, task: Any) -> None:
@@ -571,6 +592,206 @@ class DiskWatchdogService:
             return f"{base} (dlq reason: {dlq_reason})"
         return base
 
+    def _read_lane_task_result(self, lane_ref: str) -> tuple[str | None, str]:
+        """The lane's ``Task.result`` — the turn's last assistant TEXT.
+
+        Returns ``(content, detail)``: ``content`` is ``None`` when the
+        result cannot be read (UNKNOWN — the settle records
+        ``"unknown"`` and fails closed toward the backoff).
+
+        The manager's own task repository is the FIRST reader; the
+        in-process session read is the FALLBACK (the same shape
+        ``_lane_error_text`` already uses — K4(a): the daemon's own
+        engine, no DSN, no subprocess).
+        """
+        repo = getattr(self.manager, "_task_repo", None)
+        getter = getattr(repo, "get_by_work_id", None)
+        if callable(getter):
+            try:
+                row = getter(lane_ref)
+            except Exception:  # noqa: BLE001 — UNKNOWN, never "fine"
+                logger.warning(
+                    "[disk-watchdog] task repository read FAILED for %s",
+                    lane_ref,
+                    exc_info=True,
+                )
+                return None, "task repository read failed"
+            if row is None:
+                return None, "task row absent"
+            raw = getattr(row, "result", None)
+            if not raw:
+                return None, "task row carries no result"
+            return self._task_result_content(raw), "task repository"
+        try:
+            from sqlmodel import Session, select
+
+            from daemon.repositories.task.models import Task
+
+            with Session(self.engine) as session:
+                row = session.exec(
+                    select(Task).where(Task.work_id == lane_ref)
+                ).first()
+        except Exception:  # noqa: BLE001 — UNKNOWN, never "fine"
+            logger.warning(
+                "[disk-watchdog] task read failed for %s", lane_ref,
+                exc_info=True,
+            )
+            return None, "task read failed"
+        if row is None:
+            return None, "task row absent"
+        raw = getattr(row, "result", None)
+        if not raw:
+            return None, "task row carries no result"
+        return self._task_result_content(raw), "session"
+
+    @staticmethod
+    def _task_result_content(raw: object) -> str:
+        """The agent's final text from a ``Task.result`` payload.
+
+        The stored shape is ``{"success": true, "message_id": ...,
+        "content": "<agent text>"}``; a non-JSON payload is treated as
+        the text itself (the tolerant parser downstream copes with
+        both).
+        """
+        text = raw if isinstance(raw, str) else str(raw or "")
+        try:
+            parsed = json.loads(text)
+        except (TypeError, ValueError):
+            return text
+        if isinstance(parsed, dict):
+            content = parsed.get("content")
+            if isinstance(content, str):
+                return content
+        return text
+
+    def _settle_lane_outcome(
+        self,
+        lane_ref: str,
+        outcome: str,
+        reclaimed_bytes: int,
+        *,
+        detail: str = "",
+        base_s: int | None = None,
+        cap_s: int | None = None,
+    ) -> bool:
+        """Record ONE lane's outcome into the anti-runaway lane state.
+
+        IDEMPOTENT per ``lane_ref`` (the landed ``record_outcome`` is
+        idempotent on ``last_lane_ref``): the state is written ONCE per
+        lane and the settle alert is emitted ONCE per lane (never once
+        per tick). ONLY lanes the watchdog dispatched settle — a
+        front-door lane has no anchor row and never touches the spacing
+        state.
+
+        ``base_s`` / ``cap_s`` override the deadline the outcome arms
+        (``0`` = the streak grows but NO deadline is armed — the failed
+        lane's gate stays the post-void backoff).
+
+        Returns True when the state was written (a FRESH settle).
+        """
+        try:
+            population = self.fences.population()
+            before = lane_state.read_state(self.engine, population)
+            if lane_ref and before.last_lane_ref == lane_ref:
+                return False
+            lane_state.record_outcome(
+                self.engine,
+                population,
+                lane_ref,
+                outcome,
+                reclaimed_bytes,
+                noop_threshold_bytes=self.config.noop_threshold_bytes,
+                base_s=(
+                    int(self.config.backoff_base_s)
+                    if base_s is None
+                    else int(base_s)
+                ),
+                cap_s=(
+                    int(self.config.backoff_cap_s)
+                    if cap_s is None
+                    else int(cap_s)
+                ),
+                min_spacing_s=self.config.min_spacing_s,
+            )
+        except Exception:  # noqa: BLE001 — the tick never dies here
+            logger.warning(
+                "[disk-watchdog] lane-state settle FAILED (lane=%s) — the "
+                "anti-runaway deadline does not advance",
+                lane_ref,
+                exc_info=True,
+            )
+            return False
+        # The settle ALERTS only when the lane's own reclaim result was
+        # READ (productive / no-op). An UNKNOWN outcome (the task row is
+        # absent or unreadable) and a FAILED one stay SILENT here: the
+        # existing lane-outcome path already reports a failure, and a
+        # completed lane with no readable result must not add a second
+        # alert to a silent path.
+        if outcome not in ("productive", "no-op"):
+            return True
+        self._hand_off(
+            self._alert_once(
+                key=("lane_settled", lane_ref, outcome),
+                severity="caution",
+                state="firing",
+                text=(
+                    f"disk watchdog reclaim lane {lane_ref} SETTLED as "
+                    f"{outcome} (reclaimed {int(reclaimed_bytes)} B) — the "
+                    "anti-runaway spacing state advanced (a no-op lane "
+                    "doubles the backoff; a productive lane re-arms the "
+                    "minimum spacing)."
+                ),
+                used_ratio=0.0,
+                avail_bytes=0,
+                payload={
+                    "lane_ref": lane_ref,
+                    "outcome": outcome,
+                    "reclaimed_bytes": int(reclaimed_bytes),
+                    "detail": detail,
+                },
+                cfg=self.config,
+            )
+        )
+        return True
+
+    def _settle_completed_lane(self, lane_ref: str) -> None:
+        """Settle a TERMINAL COMPLETED lane from its own Task.result.
+
+        The reclaimed bytes live in the agent's FINAL TEXT (the PD-4a
+        metrics block) — the tolerant parser reads them, the classifier
+        decides productive vs no-op, and the lane state advances.
+
+        An UNREADABLE result is recorded as ``"unknown"`` (fail-closed
+        toward the backoff) — never as a productive lane.
+        """
+        content, detail = self._read_lane_task_result(lane_ref)
+        if content is None:
+            self._settle_lane_outcome(lane_ref, "unknown", 0, detail=detail)
+            return
+        try:
+            reclaimed, actions = lane_state.parse_reclaimed_bytes(content)
+            outcome = lane_state.classify_outcome(
+                reclaimed,
+                actions,
+                noop_threshold_bytes=self.config.noop_threshold_bytes,
+            )
+        except Exception:  # noqa: BLE001 — never raise out of the tick
+            logger.warning(
+                "[disk-watchdog] lane result parse FAILED for %s",
+                lane_ref,
+                exc_info=True,
+            )
+            self._settle_lane_outcome(
+                lane_ref, "unknown", 0, detail="result parse failed"
+            )
+            return
+        self._settle_lane_outcome(
+            lane_ref,
+            outcome,
+            int(reclaimed or 0),
+            detail=detail,
+        )
+
     def _check_lane_outcome(self) -> None:
         """I2: a DEAD lane must never stay silent behind a 24 h anchor.
 
@@ -624,6 +845,11 @@ class DiskWatchdogService:
                 anchor,
                 detail="job repository unavailable",
             )
+            # R2: an UNKNOWN lane counts as a no-op (fail-closed toward
+            # the anti-runaway backoff) — recorded ONCE per lane.
+            self._settle_lane_outcome(
+                lane_ref, "unknown", 0, detail="job repository unavailable"
+            )
             return
         try:
             job = repo.get(lane_ref)
@@ -635,6 +861,12 @@ class DiskWatchdogService:
             self._alert_lane_unknown(
                 lane_ref,
                 anchor,
+                detail=f"read error: {type(exc).__name__}: {exc}",
+            )
+            self._settle_lane_outcome(
+                lane_ref,
+                "unknown",
+                0,
                 detail=f"read error: {type(exc).__name__}: {exc}",
             )
             return
@@ -671,6 +903,14 @@ class DiskWatchdogService:
         else:
             failed, why = False, ""
         if not failed:
+            # R2 (disk-cleanup-v2): a TERMINAL COMPLETED lane SETTLES —
+            # the reclaimed bytes come from the lane's own Task.result
+            # (the PD-4a block), and the anti-runaway lane state
+            # advances (productive → min spacing; no-op → doubled
+            # backoff). The settle is idempotent per lane_ref.
+            if state == "done":
+                self._settle_completed_lane(lane_ref)
+                return
             # L3: a lane stuck queued/active beyond the bound will NEVER
             # terminalize on its own — a PRE-EXISTING silence. Say it once.
             if state in ("queued", "active") and age_s > LANE_STALL_S:
@@ -753,6 +993,22 @@ class DiskWatchdogService:
                 },
                 cfg=self.config,
             )
+        )
+        # R2: a FAILED lane counts as a no-op in the anti-runaway lane
+        # state (the reclaim did not run) — the streak grows so the NEXT
+        # no-op lane doubles the backoff. The failed lane does NOT arm a
+        # SECOND deadline: the 15-minute POST-VOID backoff (the existing
+        # mechanism, written just above) stays the failed lane's
+        # effective gate — a lane that failed once must be retried after
+        # that window, not after an hour (the K2 contract: "after the
+        # window exactly ONE dispatch runs").
+        self._settle_lane_outcome(
+            lane_ref,
+            "failed",
+            0,
+            detail=f"terminal {state or '?'} ({why or '?'})",
+            base_s=0,
+            cap_s=0,
         )
 
     def _queue_paused(self) -> bool:
@@ -941,11 +1197,17 @@ class DiskWatchdogService:
                     )
 
     def _schedule_follow_through(
-        self, verdict: ReclaimVerdict, *, reason: str
+        self, verdict: ReclaimVerdict, *, reason: str, mode: str = "auto"
     ) -> None:
         """Hand the async follow-through to the daemon loop (or run it
-        on our own thread in a fresh loop)."""
-        self._hand_off(self.follow_through(verdict, reason=reason))
+        on our own thread in a fresh loop).
+
+        ``mode`` (disk-cleanup-v2 §2) selects the fence set the
+        follow-through reads: ``auto`` (the cap-level tick),
+        ``auto-critical`` (the metric event), ``timer`` (the hourly
+        row's request) or ``manual`` (the operator request).
+        """
+        self._hand_off(self.follow_through(verdict, reason=reason, mode=mode))
 
     # ── W7: stall detection ─────────────────────────────────────────────
 
@@ -983,6 +1245,136 @@ class DiskWatchdogService:
             cfg=self.config,
         )
 
+    def _maybe_emit_critical_alert(self) -> None:
+        """Hand the CRITICAL human alert to the loop (design §7).
+
+        The alert fires on every tick whose verdict is CRITICAL; the
+        module owns the durable 6 h limit, so the call is cheap and
+        idempotent. The import is LAZY (the module may not be landed
+        yet — an ImportError is logged at debug and the tick continues)
+        and the hand-off NEVER raises out of the tick.
+        """
+        verdict = self.evaluator.last_verdict
+        if verdict is None or not getattr(verdict, "critical", False):
+            return
+        try:
+            self._hand_off(self._emit_critical_human_alert(verdict))
+        except Exception:  # noqa: BLE001 — the tick never dies here
+            logger.warning(
+                "[disk-watchdog] critical-alert hand-off FAILED", exc_info=True
+            )
+
+    async def _emit_critical_human_alert(self, verdict: ReclaimVerdict) -> None:
+        """Emit the critical human alert and record the receipt.
+
+        The SERVICE records the alert row from the returned dict (the
+        module never writes it) — so the daemon-side ledger carries the
+        channel, the reason and the 6 h window.
+        """
+        try:
+            from .human_alert import emit_critical_alert
+
+            result = await emit_critical_alert(self, verdict, None)
+        except ImportError:
+            logger.debug(
+                "[disk-watchdog] human_alert module not available yet — "
+                "the critical alert is skipped"
+            )
+            return
+        except Exception:  # noqa: BLE001 — the tick never dies here
+            logger.warning(
+                "[disk-watchdog] critical human alert FAILED", exc_info=True
+            )
+            return
+        if not isinstance(result, dict):
+            result = {"sent": False, "reason": "no result"}
+        notified_at = str(result.get("notified_at") or "")
+        await self._alert_once(
+            key=("critical_human_alert", notified_at or "skipped"),
+            severity="critical",
+            state="firing",
+            text=(
+                "disk watchdog CRITICAL breach — the human alert path ran "
+                f"(channel={result.get('channel', 'none')}, "
+                f"sent={bool(result.get('sent'))}, "
+                f"reason={result.get('reason', '')})"
+            ),
+            used_ratio=verdict.used_ratio,
+            avail_bytes=verdict.avail_bytes,
+            payload={"human_alert": result},
+            cfg=self.config,
+        )
+
+    def _maybe_run_owner_tap(self) -> None:
+        """Hand the OWNER TAP to the loop (design §9).
+
+        The tap runs on every verdict at or above the cap (it notifies
+        the owner of a big leftover — it NEVER deletes anything). The
+        module owns the 600 s scan interval and the 6 h per-owner limit.
+        """
+        verdict = self.evaluator.last_verdict
+        if verdict is None:
+            return
+        if not (
+            verdict.sustained or getattr(verdict, "critical", False)
+        ):
+            return
+        if not self.config.owner_notice_enabled:
+            return
+        try:
+            self._hand_off(self._emit_owner_tap(verdict))
+        except Exception:  # noqa: BLE001 — the tick never dies here
+            logger.warning(
+                "[disk-watchdog] owner-tap hand-off FAILED", exc_info=True
+            )
+
+    async def _emit_owner_tap(self, verdict: ReclaimVerdict) -> None:
+        """Run the owner tap and record its receipt (once per scan)."""
+        try:
+            from .owner_tap import run_owner_tap
+
+            result = await run_owner_tap(self, verdict)
+        except ImportError:
+            logger.debug(
+                "[disk-watchdog] owner_tap module not available yet — the "
+                "owner tap is skipped"
+            )
+            return
+        except Exception:  # noqa: BLE001 — the tick never dies here
+            logger.warning("[disk-watchdog] owner tap FAILED", exc_info=True)
+            return
+        if not isinstance(result, dict):
+            result = {"enabled": False, "skipped_reason": "no result"}
+        # The alert is about a SCAN: a tap that skipped its own interval
+        # has nothing new to report.
+        if not result.get("entries") and result.get("skipped_reason"):
+            return
+        scan_minute = str(
+            result.get("scan_at") or result.get("scanned_at") or ""
+        )[:16]
+        if not scan_minute:
+            scan_minute = storage.now_iso()[:16]
+        entries = result.get("entries") or []
+        notices_sent = result.get("notices_sent") or []
+        unattributed = result.get("unattributed") or []
+        await self._alert_once(
+            key=("owner_tap", scan_minute),
+            severity="caution",
+            state="firing",
+            text=(
+                "disk watchdog owner tap ran — leftover /tmp entries were "
+                f"attributed to their owners "
+                f"(entries={len(entries)}, "
+                f"notices_sent={len(notices_sent)}, "
+                f"unattributed={len(unattributed)}) — nothing "
+                "was deleted."
+            ),
+            used_ratio=verdict.used_ratio,
+            avail_bytes=verdict.avail_bytes,
+            payload={"owner_tap": result},
+            cfg=self.config,
+        )
+
     def _on_tick_health(self, sample: Sample | None) -> None:
         """H6(c): the NO-SAMPLES alert, INDEPENDENT of ``_on_sample``.
 
@@ -994,6 +1386,11 @@ class DiskWatchdogService:
         """
         # I2: the lane-outcome check runs on EVERY tick (success or not).
         self._check_lane_outcome()
+        # disk-cleanup-v2 §7/§9: the CRITICAL human alert and the OWNER
+        # TAP are tick-health side paths — neither dispatches a lane and
+        # neither may kill the tick.
+        self._maybe_emit_critical_alert()
+        self._maybe_run_owner_tap()
         if sample is not None:
             return
         age = self.sampler.last_sample_age_seconds()
@@ -1051,12 +1448,26 @@ class DiskWatchdogService:
             )
 
     async def follow_through(
-        self, verdict: ReclaimVerdict, *, reason: str = ""
+        self, verdict: ReclaimVerdict, *, reason: str = "", mode: str = "auto"
     ) -> dict:
         """The async half of a sustained verdict: fences → dispatch →
-        alerts (rule 5: report, never silence)."""
-        outcome: dict = {"sustained": bool(verdict.sustained), "reason": reason}
+        alerts (rule 5: report, never silence).
+
+        ``mode`` (disk-cleanup-v2 §2) selects the fence set — it is
+        handed to BOTH the fence read and the actuator, so the receipt
+        says which gates applied.
+        """
+        outcome: dict = {
+            "sustained": bool(verdict.sustained),
+            "reason": reason,
+            "mode": mode,
+            "level": str(getattr(verdict, "level", "none") or "none"),
+            "authorised_by": str(
+                getattr(verdict, "authorised_by", "evaluator") or "evaluator"
+            ),
+        }
         severity = "critical" if verdict.relay else "caution"
+        trigger_text = self._trigger_text(verdict, mode)
 
         # Config-degraded: the NEUTRAL posture — dispatch fail-closed,
         # alert fail-open.
@@ -1079,10 +1490,10 @@ class DiskWatchdogService:
             return outcome
 
         # The fences (rule 6 + rule 3) — the pre-dispatch read.
-        decision = self.fences.pre_dispatch(verdict.kind)
+        decision = self.fences.pre_dispatch(verdict.kind, mode=mode)
         if not decision.admissible:
             refused_text = (
-                "disk watchdog sustained breach — reclaim lane REFUSED by "
+                f"disk watchdog {trigger_text} — reclaim lane REFUSED by "
                 "fences: " + decision.reason_text
             )
             await self._alert_once(
@@ -1095,6 +1506,7 @@ class DiskWatchdogService:
                 payload={
                     "census": decision.census,
                     "reasons": list(decision.reasons),
+                    "mode": mode,
                 },
                 cfg=self.config,
             )
@@ -1107,7 +1519,7 @@ class DiskWatchdogService:
         # be awaited, or the enqueue never happens and the receipt names
         # a phantom lane.
         result = await self.actuator.dispatch_reclaim_lane(
-            verdict, reason=reason
+            verdict, reason=reason, mode=mode
         )
         outcome["dispatched"] = result.dispatched
         if result.dispatched:
@@ -1119,7 +1531,7 @@ class DiskWatchdogService:
                 severity=severity,
                 state="firing",
                 text=(
-                    f"disk watchdog sustained breach — reclaim lane "
+                    f"disk watchdog {trigger_text} — reclaim lane "
                     f"DISPATCHED: kind={verdict.kind} "
                     f"agent={result.agent_id} lane_ref={result.lane_ref}"
                 ),
@@ -1129,6 +1541,9 @@ class DiskWatchdogService:
                     "lane_ref": result.lane_ref,
                     "agent": result.agent_id,
                     "kind": verdict.kind,
+                    "mode": mode,
+                    "level": outcome["level"],
+                    "authorised_by": outcome["authorised_by"],
                 },
                 cfg=self.config,
             )
@@ -1140,16 +1555,34 @@ class DiskWatchdogService:
                 severity=severity,
                 state="firing",
                 text=(
-                    "disk watchdog sustained breach — dispatch REFUSED: "
+                    f"disk watchdog {trigger_text} — dispatch REFUSED: "
                     + result.refused_reason
                 ),
                 used_ratio=verdict.used_ratio,
                 avail_bytes=verdict.avail_bytes,
-                payload={"reason": result.refused_reason},
+                payload={
+                    "reason": result.refused_reason,
+                    "mode": mode,
+                    "authorised_by": outcome["authorised_by"],
+                },
                 cfg=self.config,
             )
             outcome["refused"] = result.refused_reason
         return outcome
+
+    def _trigger_text(self, verdict: ReclaimVerdict, mode: str) -> str:
+        """The receipt's trigger phrase — HONEST about what opened it.
+
+        An operator override is NOT a sustained breach and never reads
+        as one; the critical leg reads as the critical breach it is.
+        """
+        if str(getattr(verdict, "authorised_by", "") or "") == (
+            "operator-override"
+        ):
+            return f"operator override ({mode})"
+        if getattr(verdict, "critical", False):
+            return f"critical breach ({mode})"
+        return f"sustained breach ({mode})"
 
     # ── the manual path (the tools' contract) ───────────────────────────
 
@@ -1159,18 +1592,69 @@ class DiskWatchdogService:
         reason: str,
         requester_instance_id: str = "",
         requester_agent_id: str = "",
+        trigger: str = "manual",
     ) -> dict:
-        """A manual cycle: ONE fresh tick + the SAME fences.
+        """A request cycle: ONE fresh tick + the SAME fences.
 
-        The evaluator remains the ONLY authoriser — a manual run that
-        does not carry a sustained verdict dispatches NOTHING, and a
-        sustained one is bound by rule 6 / rule 3 identically.
+        ``trigger`` (disk-cleanup-v2 §§2/§8) is the DECLARED request kind
+        — ``"manual"`` (an operator request) or ``"timer"`` (the hourly
+        row's request). It selects the EFFECTIVE MODE, which selects the
+        fence set:
+
+        * ``manual`` bypasses rule 6 + the spacing/backoff gates; the
+          one-lane census (rule 3) still binds;
+        * ``timer`` obeys EVERY gate (rule 6 + spacing + backoff +
+          census).
+
+        A SCHEDULER-SPAWNED requester is forced to ``timer`` even when
+        it declares ``manual`` (leader ruling 5): the hourly row must
+        never mint a manual bypass. The detection is SERVICE-SIDE (the
+        service owns the instance repository) — an unreadable instance
+        row or an absent dispatch intent leaves the DECLARED trigger
+        honoured (and the timer path stays honest either way).
+
+        The evaluator remains the ONLY authoriser: a request that does
+        not carry a sustained/critical verdict is authorised by an
+        OPERATOR OVERRIDE — a verdict the EVALUATOR mints
+        (``mint_operator_override``), never one a caller builds.
         """
+        # ── the closed trigger vocabulary (fail-closed) ────────────────
+        if trigger not in ("manual", "timer"):
+            return {
+                "armed": True,
+                "dispatched": False,
+                "trigger": str(trigger),
+                "effective_mode": "",
+                "scheduler_spawned": False,
+                "authorised_by": "",
+                "reason": reason,
+                "requester": {
+                    "instance_id": requester_instance_id,
+                    "agent_id": requester_agent_id,
+                },
+                "verdict": self._verdict_view(self.evaluator.last_verdict),
+                "sample": self._sample_view(self.sampler.last_sample),
+                "result": (
+                    f"refused: unknown trigger {trigger!r} (fail-closed) — "
+                    "the closed vocabulary is {'manual','timer'}"
+                ),
+            }
+
+        # ── the scheduler-spawn detection (service-side) ──────────────
+        scheduler_spawned, spawn_view = self._scheduler_spawn_view(
+            requester_instance_id
+        )
+        # The effective mode: a declared timer OR a scheduler-spawned
+        # requester is the TIMER path (rule 6 + spacing + backoff bind).
+        effective_mode = (
+            "timer" if (trigger == "timer" or scheduler_spawned) else "manual"
+        )
+
         # M15: NEVER run the tick (statvfs + a synchronous PG commit) on
         # the daemon event loop — offload it. W1: the mute is a CONTEXT
-        # variable set before the offload; contextvars propagate into the
-        # to_thread worker, so exactly THIS tick's consumer is muted — a
-        # scheduled tick's own context is never muted.
+        # variable set before the offload; contextvars propagate into
+        # the to_thread worker, so exactly THIS tick's consumer is muted —
+        # a scheduled tick's own context is never muted.
         token = _MANUAL_TICK.set(True)
         try:
             sample = await asyncio.to_thread(self.sampler.tick)
@@ -1193,17 +1677,28 @@ class DiskWatchdogService:
                 "instance_id": requester_instance_id,
                 "agent_id": requester_agent_id,
             },
+            "trigger": str(trigger),
+            "effective_mode": effective_mode,
+            "scheduler_spawned": bool(scheduler_spawned),
+            "spawn_view": spawn_view,
+            "authorised_by": str(
+                getattr(verdict, "authorised_by", "evaluator") or "evaluator"
+            ),
             "verdict": self._verdict_view(verdict),
             "sample": self._sample_view(sample),
         }
+        request_reason = (
+            f"{trigger} run by {requester_agent_id or 'unknown'}: {reason}"
+        )
         if not verdict.config_valid:
             # C3: a DEGRADED config is not a breach but it MUST be said
-            # (rule 5) — the manual path emits through the same follow-
+            # (rule 5) — the request path emits through the same follow-
             # through, whose first branch is the degraded alert. Nothing
             # is dispatched (fail-closed).
             follow = await self.follow_through(
                 verdict,
-                reason=f"manual run by {requester_agent_id or 'unknown'}: {reason}",
+                reason=request_reason,
+                mode=effective_mode,
             )
             base.update(follow)
             base["dispatched"] = False
@@ -1212,18 +1707,133 @@ class DiskWatchdogService:
                 f"fail-closed; alert fail-open — {verdict.reason}"
             )
             return base
-        if not verdict.sustained:
-            base["dispatched"] = False
-            base["result"] = (
-                "not authorised: no sustained breach (two-sample rule "
-                f"unmet) — {verdict.reason}"
+        if str(getattr(verdict, "level", "none") or "none") == "none":
+            # A non-breaching level: the OVERRIDE mint (the evaluator
+            # stays the only authoriser). It needs HONEST telemetry —
+            # a tick that produced NO sample has none, so it is refused
+            # (fail-closed, never a zero-valued override).
+            if sample is None:
+                base["dispatched"] = False
+                base["result"] = (
+                    "not authorised: no sample — the operator override "
+                    "needs honest telemetry (fail-closed)"
+                )
+                return base
+            verdict = self.evaluator.mint_operator_override(
+                used_ratio=verdict.used_ratio,
+                avail_bytes=verdict.avail_bytes,
             )
-            return base
+            base["verdict"] = self._verdict_view(verdict)
+            base["authorised_by"] = str(verdict.authorised_by)
         follow = await self.follow_through(
-            verdict, reason=f"manual run by {requester_agent_id or 'unknown'}: {reason}"
+            verdict, reason=request_reason, mode=effective_mode
         )
         base.update(follow)
+        base["authorised_by"] = str(
+            getattr(verdict, "authorised_by", "evaluator") or "evaluator"
+        )
         return base
+
+    def _scheduler_spawn_view(
+        self, requester_instance_id: str
+    ) -> tuple[bool, dict]:
+        """Is the requester a SCHEDULER-SPAWNED instance? (design §§2)
+
+        The PRIMARY signal is the instance row's own dispatch intent
+        (``instances.metadata["dispatch_intent"]``, written at spawn
+        time): ``kind == "schedule-fire"`` AND
+        ``reason == "scheduler-new-instance"``.
+
+        The SECONDARY signal is INFORMATIONAL only: the intent's key
+        (``scheduler:<source_id>:slot:<execution_id>``) is resolved
+        against the source row's ``config["system_key"]`` — the row is
+        the disk-watchdog backstop when that key equals
+        ``"disk_watchdog_backstop_v1"``. The secondary signal NEVER
+        changes the decision (applying timer rules to any scheduled wake
+        is never wrong — it only makes the path stricter).
+
+        An UNREADABLE instance row or an absent intent ⇒ NOT
+        scheduler-spawned (the declared trigger is honoured).
+        """
+        view: dict = {
+            "detected": False,
+            "source": "",
+            "system_key": "",
+            "is_backstop_row": False,
+        }
+        if not requester_instance_id:
+            return False, view
+        repo = getattr(self.manager, "_instance_repository", None)
+        if repo is None:
+            return False, view
+        try:
+            row = repo.get(requester_instance_id)
+        except Exception:  # noqa: BLE001 — an unreadable row is UNKNOWN
+            logger.warning(
+                "[disk-watchdog] requester instance read FAILED (%s) — the "
+                "declared trigger is honoured",
+                requester_instance_id,
+                exc_info=True,
+            )
+            return False, view
+        if row is None:
+            return False, view
+        metadata = getattr(row, "instance_metadata", None) or {}
+        try:
+            intent = metadata.get("dispatch_intent") or {}
+        except Exception:  # noqa: BLE001 — a broken metadata read is UNKNOWN
+            return False, view
+        if not isinstance(intent, dict):
+            return False, view
+        view["source"] = str(intent.get("kind") or "")
+        view["system_key"] = str(intent.get("key") or "")
+        detected = bool(
+            intent.get("kind") == "schedule-fire"
+            and intent.get("reason") == "scheduler-new-instance"
+        )
+        view["detected"] = detected
+        if detected:
+            view["is_backstop_row"] = self._is_backstop_intent_key(
+                str(intent.get("key") or "")
+            )
+        return detected, view
+
+    def _is_backstop_intent_key(self, intent_key: str) -> bool:
+        """Is the scheduler intent's key the BACKSTOP row's? (informational)
+
+        The intent key is ``scheduler:<source_id>:slot:<execution_id>``;
+        the source row's ``config["system_key"]`` names the member. An
+        unreadable source row ⇒ False (the caller treats the instance as
+        scheduler-spawned anyway — timer rules are never wrong).
+        """
+        parts = str(intent_key or "").split(":")
+        if len(parts) < 4 or parts[0] != "scheduler":
+            return False
+        source_id = parts[1]
+        repo = getattr(self.manager, "_source_repository", None)
+        if repo is None:
+            return False
+        getter = getattr(repo, "get_source_config", None)
+        if not callable(getter):
+            return False
+        try:
+            row = getter(source_id)
+        except Exception:  # noqa: BLE001 — UNKNOWN ⇒ not confirmed
+            logger.warning(
+                "[disk-watchdog] scheduler source row read FAILED "
+                "(source_id=%s) — the backstop confirmation is unknown",
+                source_id,
+                exc_info=True,
+            )
+            return False
+        if row is None:
+            return False
+        config = getattr(row, "config", None) or {}
+        try:
+            system_key = str(config.get("system_key") or "")
+        except Exception:  # noqa: BLE001 — UNKNOWN ⇒ not confirmed
+            return False
+        return system_key == BACKSTOP_SYSTEM_KEY
 
     async def set_watch(self, instance_id: str, active: bool) -> dict:
         """Subscribe/unsubscribe ONE instance (the watch tool's shape)."""
@@ -1239,9 +1849,16 @@ class DiskWatchdogService:
         return {"armed": True, **view}
 
     async def status(self) -> dict:
-        """The read-only status surface (every agent)."""
+        """The read-only status surface (every agent).
+
+        disk-cleanup-v2 §11: the view also carries the anti-runaway
+        SPACING state, the post-void backoff, the owner-tap switches and
+        the critical-notice ledger — so an operator can see WHY a
+        dispatch is barred without reading the DB.
+        """
         verdict = self.evaluator.last_verdict
         census, census_error = self.fences.census_live_by_kind()
+        population = self.fences.population()
         anchors = []
         for kind in ("disk-cleanup", "worktree-reclaim"):
             ok, next_allowed, view = self.fences.check_lane_window(kind)
@@ -1281,6 +1898,15 @@ class DiskWatchdogService:
                 "error": census_error,
             },
             "anchors": anchors,
+            "spacing": self._spacing_view(population),
+            "post_void_backoff_until": self._post_void_backoff_until(
+                population
+            ),
+            "owner_tap": {
+                "enabled": bool(self.config.owner_notice_enabled),
+                "size_floor_bytes": int(self.config.owner_size_floor_bytes),
+            },
+            "critical_notice": self._critical_notice_view(population),
             "watchers": self._watchers_view(),
             "backstop_schedule_id": self._backstop_source_id,
             "backstop_label": BACKSTOP_LABEL,
@@ -1290,6 +1916,120 @@ class DiskWatchdogService:
                 "reclaim dispatch; the CLI detector is suppress-only"
             ),
         }
+
+    def _spacing_view(self, population: str) -> dict:
+        """The anti-runaway lane-state view (design §4/§11).
+
+        ``in_backoff`` is TRUE when the gate is closed AND the last lane
+        was not productive (a productive lane only re-arms the minimum
+        spacing). A read failure yields the defaults (no deadline) —
+        rule 6 / rule 3 still govern.
+        """
+        try:
+            state = lane_state.read_state(self.engine, population)
+        except Exception:  # noqa: BLE001 — the status view never raises
+            logger.warning(
+                "[disk-watchdog] lane-state read failed — status defaults",
+                exc_info=True,
+            )
+            state = lane_state.LaneState(population=population)
+        try:
+            reason = lane_state.gate_reason(state)
+            backoff_iso, spacing_iso = lane_state.effective_deadline(state)
+        except Exception:  # noqa: BLE001 — the status view never raises
+            logger.warning(
+                "[disk-watchdog] lane-state view failed — status defaults",
+                exc_info=True,
+            )
+            reason, backoff_iso, spacing_iso = None, "", ""
+        return {
+            "consecutive_noop_lanes": int(state.consecutive_noop_lanes or 0),
+            "last_outcome": str(state.last_outcome or "unknown"),
+            "last_reclaimed_bytes": int(state.last_reclaimed_bytes or 0),
+            "next_auto_dispatch_at": str(state.next_auto_dispatch_at or ""),
+            "in_backoff": bool(
+                reason is not None and state.last_outcome != "productive"
+            ),
+            "backoff_remaining_s": self._seconds_left(backoff_iso),
+            "min_spacing_remaining_s": self._seconds_left(spacing_iso),
+            "reason": reason or "",
+        }
+
+    def _post_void_backoff_until(self, population: str) -> str | None:
+        """The post-void backoff's until-stamp (None = no backoff).
+
+        The MANUAL path bypasses the backoff — the status view still
+        SHOWS it (leader ruling 2), so an operator sees why the next
+        automatic dispatch is barred.
+        """
+        try:
+            return storage.backoff_until(self.engine, population)
+        except Exception:  # noqa: BLE001 — the status view never raises
+            logger.warning(
+                "[disk-watchdog] backoff read failed — status default",
+                exc_info=True,
+            )
+            return None
+
+    def _critical_notice_view(self, population: str) -> dict:
+        """The critical human alert's durable ledger view.
+
+        ``last_notified_at`` / ``next_eligible_at`` (the 6 h window's
+        end) — both empty when no notice was ever recorded.
+        """
+        try:
+            notice = storage.latest_notice(
+                self.engine, kind="critical_human", population=population
+            )
+        except Exception:  # noqa: BLE001 — the status view never raises
+            logger.warning(
+                "[disk-watchdog] notice read failed — status default",
+                exc_info=True,
+            )
+            return {"last_notified_at": "", "next_eligible_at": ""}
+        if notice is None:
+            return {"last_notified_at": "", "next_eligible_at": ""}
+        last = str(getattr(notice, "notified_at", "") or "")
+        interval = CRITICAL_NOTICE_INTERVAL_S
+        try:
+            from .human_alert import ALERT_INTERVAL_S as _interval
+
+            interval = float(_interval)
+        except Exception:  # noqa: BLE001 — the mirror constant stands
+            pass
+        next_eligible = ""
+        if last:
+            try:
+                stamp = datetime.fromisoformat(last)
+                if stamp.tzinfo:
+                    stamp = stamp.replace(tzinfo=None)
+                next_eligible = (
+                    stamp + timedelta(seconds=interval)
+                ).isoformat()
+            except (TypeError, ValueError):
+                next_eligible = ""
+        return {
+            "last_notified_at": last,
+            "next_eligible_at": next_eligible,
+        }
+
+    @staticmethod
+    def _seconds_left(iso: str) -> int:
+        """Seconds left until an ISO deadline (0 when empty or past)."""
+        if not iso:
+            return 0
+        try:
+            until = datetime.fromisoformat(str(iso))
+        except (TypeError, ValueError):
+            return 0
+        if until.tzinfo:
+            until = until.replace(tzinfo=None)
+        try:
+            now = datetime.fromisoformat(storage.now_iso())
+        except (TypeError, ValueError):
+            return 0
+        delta = (until - now).total_seconds()
+        return int(delta) if delta > 0 else 0
 
     # ── the backstop schedule (hourly, system-owned, protected) ─────────
 
@@ -1504,6 +2244,14 @@ class DiskWatchdogService:
             "config_valid": verdict.config_valid,
             "authorised": verdict.authorised,
             "issued_at_epoch": verdict.issued_at_epoch,
+            # disk-cleanup-v2 §1/§11: the LEVEL model — "none" | "cap" |
+            # "critical" (or "below-cap" for the operator override) — the
+            # CRITICAL leg's own flag and WHO authorised the verdict.
+            "level": str(getattr(verdict, "level", "none") or "none"),
+            "critical": bool(getattr(verdict, "critical", False)),
+            "authorised_by": str(
+                getattr(verdict, "authorised_by", "evaluator") or "evaluator"
+            ),
         }
 
     def _watchers_view(self) -> dict:
