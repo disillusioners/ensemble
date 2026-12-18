@@ -109,22 +109,26 @@ authority: a name that is not in that dict is NOT runnable, and this
 docstring never advertises a scenario the dict does not hold).
 
 PACK GROUPING (measured, see the report): each group must fit under
-``timeout 300``.  MEASURED per-notify finalization on the DEFAULT
+its cap (``timeout 600`` for scale-*, ``timeout 300`` otherwise).
+MEASURED per-notify finalization on the DEFAULT
 creator model: mid-turn ~30 s, idle ~130 s (SERIALIZED on the creator's
-turn) — with the scale legs now on a FAST model the rate is far lower,
-and the run PRINTS the measured rate + the predicted N_max.  The
-delivery legs are TWO groups.
+turn) — with the scale legs now on a FAST model the rate is ~30 s per
+notify, and the run PRINTS the measured rate + the predicted N_max.
+The delivery legs are TWO groups.
 
 THE PACK BUDGET (the poll windows are DERIVED, never fixed)
 -----------------------------------------------------------
-* The pack's 300 s cap is NON-NEGOTIABLE — the harness NEVER raises it.
-  It DERIVES its poll windows instead: ``poll_window = (pack start +
-  budget) - now - reserve``, where the budget is ``NOTIFY_E2E_PACK_BUDGET_S``
-  (default 280 s) and the reserve (40 s) covers the probe + the
-  children-first teardown + the evidence write.  A fixed 240 s window
-  could not fit inside a wave that already spent ~90 s on the boot +
-  publish, so the scale legs were KILLED by the cap with their evidence
-  unwritten.
+* The outer cap is SCENARIO-AWARE (gate-owner authorization
+  2026-12-18, the review council's MA-10 recommendation): 600 s for
+  ``scale-*`` ONLY, 300 s for every other scenario.  The harness NEVER
+  raises it.  It DERIVES its poll windows instead: ``poll_window =
+  (pack start + budget) - now - reserve``, where the budget is
+  ``NOTIFY_E2E_PACK_BUDGET_S`` when set, else the applied cap minus the
+  reserve (scale: 600 - 40 = 560 s; others: 280 s), and the reserve
+  (40 s) covers the probe + the children-first teardown + the evidence
+  write.  A fixed 240 s window could not fit inside a wave that already
+  spent ~90 s on the boot + publish, so the scale legs were KILLED by
+  the cap with their evidence unwritten.
 * THE PROBE GOES FIRST: the parallel-queue-unblocked probe is sent right
   after the N notifies are enqueued — BEFORE the batch-finalization
   wait — so it is on the wire (and in the evidence stream) even when the
@@ -285,16 +289,28 @@ EVIDENCE_LOG_TAIL_BYTES = 2 * 1024 * 1024
 
 #: THE PACK BUDGET (the wall clock the pack gives this wave).
 #:
-#: The pack's 300 s cap is NON-NEGOTIABLE — the harness NEVER raises it.
-#: What the harness does instead is DERIVE its poll windows from the
-#: budget: ``poll_window = (pack_start + budget) - now - reserve``.  A
-#: fixed 240 s poll window could not fit inside a wave that already
-#: spent 90 s on the boot + publish, so the leg was killed by the cap
-#: with its evidence unwritten.  Override with ``NOTIFY_E2E_PACK_BUDGET_S``
-#: (the pack knows its own number; the default is the 300 s cap minus the
-#: teardown reserve).
+#: The OUTER cap is SCENARIO-AWARE (gate-owner authorization
+#: 2026-12-18): 600 s for scale-* ONLY, 300 s for every other scenario
+#: (the wrapper's ``timeout`` selects it and exports it as
+#: ``NOTIFY_E2E_PACK_CAP_S``).  The harness NEVER raises it.  What the
+#: harness does instead is DERIVE its poll windows from the budget:
+#: ``poll_window = (pack_start + budget) - now - reserve``.  A fixed
+#: 240 s poll window could not fit inside a wave that already spent
+#: 90 s on the boot + publish, so the leg was killed by the cap with its
+#: evidence unwritten.  The budget is ``NOTIFY_E2E_PACK_BUDGET_S`` when
+#: set; otherwise the scale legs get ``cap - reserve`` (560 s) and the
+#: other scenarios keep 280 s.
 PACK_BUDGET_ENV = "NOTIFY_E2E_PACK_BUDGET_S"
 PACK_BUDGET_S_DEFAULT = 280.0
+
+#: THE OUTER CAP (the wrapper's ``timeout``), exported by the wrapper so
+#: the harness derives its budget from the SAME number it is killed by.
+PACK_CAP_ENV = "NOTIFY_E2E_PACK_CAP_S"
+PACK_CAP_S_DEFAULT = 300.0
+PACK_CAP_S_SCALE = 600.0
+#: The scenario-name prefix that carries the 600 s cap (the gate owner's
+#: authorization covers ``scale-*`` ONLY).
+SCALE_SCENARIO_PREFIX = "scale"
 
 #: The reserve the poll window leaves for the PROBE + the teardown
 #: (the children-first kill + the evidence write + the wave-dir removal).
@@ -396,19 +412,56 @@ def sweep_old_evidence(
     }
 
 
-def _pack_budget_s() -> float:
-    """The pack's wall-clock budget for this wave (in seconds).
+def _is_scale_scenario(scenario: str | None) -> bool:
+    """True for the ``scale-*`` scenarios (the 600 s cap's ONLY subjects)."""
+    return str(scenario or "").startswith(SCALE_SCENARIO_PREFIX)
 
-    ``NOTIFY_E2E_PACK_BUDGET_S`` wins (the pack knows its own cap);
-    otherwise the default.  A non-numeric or non-positive value falls
-    back to the default (never a zero/negative budget).
+
+def _pack_cap_s(scenario: str | None) -> tuple[float, str]:
+    """The OUTER cap applied to this run (seconds) and where it came from.
+
+    The wrapper's ``timeout`` is the authority; it exports the applied
+    number as ``NOTIFY_E2E_PACK_CAP_S``.  When the env is absent (a
+    direct harness invocation) the SAME selection rule is re-derived:
+    scale-* -> 600 s (gate-owner authorization 2026-12-18), everything
+    else -> 300 s.
+
+    Returns ``(cap_s, source)`` with source ``env:<VAR>`` /
+    ``scale-override`` / ``default``.
+    """
+    raw = os.environ.get(PACK_CAP_ENV, "")
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        value = 0.0
+    if value > 0:
+        return value, f"env:{PACK_CAP_ENV}"
+    if _is_scale_scenario(scenario):
+        return PACK_CAP_S_SCALE, "scale-override"
+    return PACK_CAP_S_DEFAULT, "default"
+
+
+def _pack_budget_s(cap_s: float, scenario: str | None = None) -> float:
+    """The wave's internal wall-clock budget (in seconds).
+
+    ``NOTIFY_E2E_PACK_BUDGET_S`` wins when set (the operator knows the
+    pack).  Otherwise the budget FOLLOWS the applied outer cap: the
+    scale scenarios get ``cap - POLL_RESERVE_S`` (600 - 40 = 560 s) so
+    the N=10 contract fits at the measured ~30 s per notify; every other
+    scenario keeps the 280 s default.  A non-numeric or non-positive
+    value falls back to the derived default (never a zero/negative
+    budget).
     """
     raw = os.environ.get(PACK_BUDGET_ENV, "")
     try:
         value = float(raw)
     except (TypeError, ValueError):
-        return PACK_BUDGET_S_DEFAULT
-    return value if value > 0 else PACK_BUDGET_S_DEFAULT
+        value = 0.0
+    if value > 0:
+        return value
+    if _is_scale_scenario(scenario):
+        return max(0.0, cap_s - POLL_RESERVE_S)
+    return PACK_BUDGET_S_DEFAULT
 
 
 def probe_model_ids(harness: Harness) -> dict[str, Any]:
@@ -985,9 +1038,16 @@ class Harness:
         self.logs_copied: list[dict[str, Any]] = []
         # THE PACK BUDGET: the wave's wall clock.  The poll windows are
         # DERIVED from it (never a fixed 240 s) so a leg finishes — or
-        # fails WITH its evidence — inside the pack's cap.
+        # fails WITH its evidence — inside the pack's cap.  The cap is
+        # SCENARIO-AWARE (scale-* -> 600 s, others -> 300 s; the wrapper
+        # applies the same rule) and the budget follows it.
         self.started_monotonic = time.monotonic()
-        self.budget_s = _pack_budget_s()
+        self.pack_cap_s, self.pack_cap_source = _pack_cap_s(
+            getattr(args, "scenario", None)
+        )
+        self.budget_s = _pack_budget_s(
+            self.pack_cap_s, getattr(args, "scenario", None)
+        )
         # The incremental evidence streams (appended AS THE EVENTS HAPPEN
         # so a cap-killed wave is still auditable at body level).
         self._streams: dict[str, Any] = {}
@@ -1602,7 +1662,9 @@ class Harness:
         now = time.monotonic()
         return {
             "budget_s": self.budget_s,
-            "budget_source": os.environ.get(PACK_BUDGET_ENV) or "default",
+            "budget_source": os.environ.get(PACK_BUDGET_ENV) or "derived",
+            "cap_s": self.pack_cap_s,
+            "cap_source": self.pack_cap_source,
             "elapsed_s": round(now - self.started_monotonic, 1),
             "remaining_s": round(max(0.0, self.budget_deadline() - now), 1),
             "reserve_s": POLL_RESERVE_S,
@@ -1805,7 +1867,7 @@ class Harness:
     def phase(self, name: str, **fields: Any) -> None:
         """Record a phase marker — written IMMEDIATELY to the evidence dir.
 
-        A run killed by the pack's ``timeout 300`` never reaches the final
+        A run killed by the pack's ``timeout <cap>`` never reaches the final
         evidence write, so the timeline is the only record of where the
         budget went. Every line is flushed at once.
         """
@@ -2952,13 +3014,16 @@ def _scale_n(harness: Harness, *, default: int) -> int:
 async def scenario_scale_midturn(harness: Harness) -> dict[str, Any]:
     """Scale: N notifies while the creator is mid-turn (slow tool).
 
-    THE REAL BUDGET (MA-10): the pack's outer timeout is 300 s and is
-    NEVER raised.  Inside it, the wave's budget is
-    ``NOTIFY_E2E_PACK_BUDGET_S`` (default 280 s) and the poll window is
+    THE REAL BUDGET (MA-10): the outer cap for this leg is 600 s (scale-*
+    ONLY; gate-owner authorization 2026-12-18) and is NEVER raised by the
+    harness.  Inside it, the wave's budget is
+    ``NOTIFY_E2E_PACK_BUDGET_S`` when set, else the cap minus the reserve
+    (560 s), and the poll window is
     ``deadline - now - reserve`` with a reserve of >= 40 s for the probe
     + the children-first teardown + the evidence write.  The boot itself
     is measured against the 120 s boot SLO.  N defaults to the
-    CONTRACT's 10; the fit is decided by the measured per-notify
+    CONTRACT's 10 at the measured ~30 s per notify; the fit is decided by
+    the measured per-notify
     finalization latency (printed at the end) and a wave that cannot
     finalize inside the budget ends with a loud "budget exhausted:
     finalized k/N" FAIL — never a SIGTERM from the cap.
@@ -3224,13 +3289,16 @@ async def scenario_scale_midturn(harness: Harness) -> dict[str, Any]:
 async def scenario_scale_idle(harness: Harness) -> dict[str, Any]:
     """Scale: N notifies while the creator is idle.
 
-    THE REAL BUDGET (MA-10): the pack's outer timeout is 300 s and is
-    NEVER raised.  Inside it, the wave's budget is
-    ``NOTIFY_E2E_PACK_BUDGET_S`` (default 280 s) and the poll window is
+    THE REAL BUDGET (MA-10): the outer cap for this leg is 600 s (scale-*
+    ONLY; gate-owner authorization 2026-12-18) and is NEVER raised by the
+    harness.  Inside it, the wave's budget is
+    ``NOTIFY_E2E_PACK_BUDGET_S`` when set, else the cap minus the reserve
+    (560 s), and the poll window is
     ``deadline - now - reserve`` with a reserve of >= 40 s for the probe
     + the children-first teardown + the evidence write.  The boot itself
     is measured against the 120 s boot SLO.  N defaults to the
-    CONTRACT's 10; the fit is decided by the measured per-notify
+    CONTRACT's 10 at the measured ~30 s per notify; the fit is decided by
+    the measured per-notify
     finalization latency (printed at the end) and a wave that cannot
     finalize inside the budget ends with a loud "budget exhausted:
     finalized k/N" FAIL — never a SIGTERM from the cap.
@@ -4707,7 +4775,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
              "legs). The finalization is SERIALIZED on the creator's "
              "turn, so the fit depends on the creator's model (the scale "
              "legs default to a fast one; see --creator-model) and on the "
-             "pack budget (NOTIFY_E2E_PACK_BUDGET_S, default 280 s): the "
+             "pack budget (NOTIFY_E2E_PACK_BUDGET_S; unset = the applied "
+             "cap minus the 40 s reserve: 560 s for scale-* under the "
+             "600 s cap, 280 s otherwise): the "
              "run prints the MEASURED per-notify finalization latency and "
              "the predicted N_max at the end. A wave that cannot finalize "
              "inside the budget ends with a loud 'budget exhausted: "

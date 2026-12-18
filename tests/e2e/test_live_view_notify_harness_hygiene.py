@@ -344,3 +344,75 @@ def test_the_evidence_scratch_is_gitignored() -> None:
         f"{scratch} is NOT gitignored — the evidence scratch must never "
         f"reach git (git check-ignore said: {ignored.stdout}{ignored.stderr})"
     )
+
+
+# ─────────────────────────────────────────────────────────────────────
+# The scenario-aware pack cap (gate-owner authorization 2026-12-18)
+# ─────────────────────────────────────────────────────────────────────
+
+
+def test_the_pack_cap_is_scenario_aware(monkeypatch: pytest.MonkeyPatch) -> None:
+    """scale-* => 600 s; every other scenario => 300 s (the wrapper rule)."""
+    monkeypatch.delenv(harness_mod.PACK_CAP_ENV, raising=False)
+    for scenario in ("scale-midturn", "scale-idle"):
+        cap, source = harness_mod._pack_cap_s(scenario)
+        assert (cap, source) == (600.0, "scale-override"), scenario
+    for scenario in ("smoke", "delivery-midturn", "delivery-idle",
+                     "custom-agent", "negatives-cap-dedup",
+                     "negatives-creator", None):
+        cap, source = harness_mod._pack_cap_s(scenario)
+        assert (cap, source) == (300.0, "default"), scenario
+
+
+def test_the_pack_cap_env_from_the_wrapper_wins(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The wrapper exports the APPLIED cap; the harness reads that number."""
+    monkeypatch.setenv(harness_mod.PACK_CAP_ENV, "600")
+    cap, source = harness_mod._pack_cap_s("smoke")
+    assert cap == 600.0
+    assert source == f"env:{harness_mod.PACK_CAP_ENV}"
+    # A junk value falls back to the scenario rule (never a zero cap).
+    monkeypatch.setenv(harness_mod.PACK_CAP_ENV, "not-a-number")
+    assert harness_mod._pack_cap_s("smoke") == (300.0, "default")
+    assert harness_mod._pack_cap_s("scale-midturn") == (600.0, "scale-override")
+
+
+def test_the_internal_budget_follows_the_applied_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unset override: budget = cap - 40 s reserve for scale, 280 otherwise."""
+    monkeypatch.delenv(harness_mod.PACK_BUDGET_ENV, raising=False)
+    assert harness_mod.POLL_RESERVE_S >= 40.0
+    assert harness_mod._pack_budget_s(600.0, "scale-midturn") == 560.0
+    assert harness_mod._pack_budget_s(600.0, "scale-idle") == 560.0
+    assert harness_mod._pack_budget_s(300.0, "smoke") == 280.0
+    assert harness_mod._pack_budget_s(300.0, "delivery-idle") == 280.0
+    # An EXPLICIT budget still wins for every scenario.
+    monkeypatch.setenv(harness_mod.PACK_BUDGET_ENV, "123")
+    assert harness_mod._pack_budget_s(600.0, "scale-midturn") == 123.0
+    assert harness_mod._pack_budget_s(300.0, "smoke") == 123.0
+
+
+def test_the_harness_carries_the_cap_into_its_budget_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The report cites the applied cap (the gate report's citation)."""
+    monkeypatch.delenv(harness_mod.PACK_BUDGET_ENV, raising=False)
+    monkeypatch.delenv(harness_mod.PACK_CAP_ENV, raising=False)
+    args = argparse.Namespace(
+        scenario="scale-midturn", main_port=0, sidecar_port=0, keep=False,
+        code_sha=None, code_root=str(WT), scale_n=None, creator_style=None,
+    )
+    harness = harness_mod.Harness(args)
+    harness.make_fence(base=tmp_path)
+    try:
+        assert harness.pack_cap_s == 600.0
+        assert harness.budget_s == 560.0
+        report = harness.budget_report()
+        assert report["cap_s"] == 600.0
+        assert report["cap_source"] == "scale-override"
+        assert report["budget_s"] == 560.0
+        assert report["reserve_s"] >= 40.0
+    finally:
+        harness.cleanup_fence()
