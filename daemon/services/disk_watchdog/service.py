@@ -1378,6 +1378,18 @@ class DiskWatchdogService:
         if result.get("skipped_reason") == "scan-interval":
             # A rate-limit skip writes NO alert row (nothing new).
             return
+        if isinstance(scan, dict) and scan.get("top_holders"):
+            # R10 item 5: the holders reach the human-facing board card
+            # (the SAME deduped disk-owner-tap card, refreshed in place).
+            try:
+                from .owner_tap import post_deleted_open_board
+
+                post_deleted_open_board(self, scan, verdict)
+            except Exception:  # noqa: BLE001 — the card is best-effort
+                logger.warning(
+                    "[disk-watchdog] deleted-open board card FAILED",
+                    exc_info=True,
+                )
         lines = [str(line) for line in result.get("lines") or []]
         text = "; ".join(lines) or (
             "deleted-but-open estimate skipped: "

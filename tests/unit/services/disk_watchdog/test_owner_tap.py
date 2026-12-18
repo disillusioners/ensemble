@@ -78,6 +78,15 @@ class FakeBoard:
         ]
         return {"items": items, "count": len(items)}
 
+    def update_item(self, **kwargs):
+        item_id = kwargs.get("item_id")
+        for item in self.items:
+            if item.get("id") == item_id:
+                if kwargs.get("body_md") is not None:
+                    item["body_md"] = kwargs["body_md"]
+                return dict(item)
+        raise KeyError(item_id)
+
     def create_item(self, **kwargs):
         item = {
             "id": f"board-{len(self.items) + 1}",
@@ -629,3 +638,70 @@ def test_the_scan_interval_constant_is_the_designed_one():
     assert SCAN_INTERVAL_S == 600.0
     assert owner_tap.NOTICE_INTERVAL_S == 21600.0
     assert owner_tap.TMP_ROOT == "/tmp"
+
+
+# ── R10 item 5: the deleted-open holders on the board card ─────────────
+
+
+def _deleted_scan():
+    return {
+        "available": True,
+        "error": "",
+        "deleted_open_bytes": 3 * 1024**3,
+        "lower_bound": True,
+        "sized_entries": 1,
+        "count_only_entries": 1,
+        "top_holders": [
+            {
+                "pid": 11,
+                "comm": "python",
+                "unit": "ensemble-exec-t1.service",
+                "path": "/var/tmp/held.bin",
+                "bytes": 3 * 1024**3,
+                "size_exact": True,
+                "instance_id": "inst-owner-1",
+                "evidence": "holder-cgroup",
+            },
+            {
+                "pid": 22,
+                "comm": "node",
+                "unit": "",
+                "path": "/var/tmp/unknown.bin",
+                "bytes": 0,
+                "size_exact": False,
+                "instance_id": None,
+                "evidence": "",
+            },
+        ],
+        "unattributed": [],
+        "scan_ms": 3,
+    }
+
+
+def test_r10_the_board_card_lists_both_holder_kinds_and_the_estimate():
+    """One attributed + one unattributed holder -> the card names both
+    and the estimate; a second scan refreshes the SAME open card."""
+    manager = FakeManager()
+    service = FakeService(engine=None, manager=manager)
+    scan = _deleted_scan()
+
+    first = owner_tap.post_deleted_open_board(service, scan)
+    assert first is not None and first["created"] is True
+    card = manager.board_service.items[0]
+    assert owner_tap.BOARD_TAG in card["tags"]
+    body = card["body_md"]
+    assert "deleted-but-open holders (unlinked files still open):" in body
+    assert "estimate: at least 3.0 GiB across 2 entries (1 sized / 1 count-only)" in body
+    # attributed: owner, pid, comm, unit, size, path
+    assert "pid 11 (python, ensemble-exec-t1.service) 3.0 GiB /var/tmp/held.bin" in body
+    assert "owner inst-owner-1" in body
+    # unattributed: pid, comm, unit, size (unknown), path
+    assert "pid 22 (node, ) size unknown /var/tmp/unknown.bin" in body
+    assert body.index("attributed:") < body.index("unattributed:")
+
+    # The dedupe holds: a second scan creates NO second card, it
+    # refreshes the open one in place.
+    second = owner_tap.post_deleted_open_board(service, scan)
+    assert second["created"] is False
+    assert second["detail"] == "the open card's body was refreshed in place"
+    assert len(manager.board_service.items) == 1

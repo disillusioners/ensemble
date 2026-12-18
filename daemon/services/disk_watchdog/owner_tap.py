@@ -693,7 +693,72 @@ def _board_body(result: dict, verdict: Any = None) -> str:
                 f"- {item.get('path', '')} "
                 f"({_human_bytes(item.get('size_bytes', 0))})"
             )
-    return "\n".join(lines)
+        lines.append("")
+    deleted = result.get("deleted_open") or {}
+    deleted_lines = _deleted_open_body(deleted)
+    if deleted_lines:
+        lines.extend(deleted_lines)
+    return "\n".join(lines).rstrip()
+
+
+def _deleted_open_body(scan: dict) -> list[str]:
+    """The deleted-but-open section of the board card (R10 item 5).
+
+    The estimate line plus the holders split into attributed (the owner
+    instance is named) and unattributed (listed for the human, never
+    guessed). An unavailable scan says so in the same card. Empty when
+    no scan has run.
+    """
+    if not isinstance(scan, dict) or not scan:
+        return []
+    lines = ["deleted-but-open holders (unlinked files still open):"]
+    if not scan.get("available"):
+        lines.append(
+            f"- estimate UNAVAILABLE: {scan.get('error') or 'unknown error'}"
+        )
+        return lines
+    total = scan.get("deleted_open_bytes")
+    if total is None:
+        lines.append("- estimate UNAVAILABLE: no byte estimate")
+        return lines
+    sized = int(scan.get("sized_entries", 0) or 0)
+    count_only = int(scan.get("count_only_entries", 0) or 0)
+    prefix = "at least " if scan.get("lower_bound") else ""
+    lines.append(
+        f"- estimate: {prefix}{_human_bytes(total)} across "
+        f"{sized + count_only} entries ({sized} sized / "
+        f"{count_only} count-only)"
+    )
+    holders = list(scan.get("top_holders") or [])
+    attributed = [h for h in holders if h.get("instance_id")]
+    unattributed_holders = [h for h in holders if not h.get("instance_id")]
+    if attributed:
+        lines.append("attributed:")
+        for holder in attributed:
+            lines.append(
+                f"- pid {holder.get('pid', '?')} "
+                f"({holder.get('comm', '?')}, "
+                f"{holder.get('unit', '')}) "
+                f"{_holder_size(holder)} {holder.get('path', '')} — "
+                f"owner {holder.get('instance_id', '')}"
+            )
+    if unattributed_holders:
+        lines.append("unattributed:")
+        for holder in unattributed_holders:
+            lines.append(
+                f"- pid {holder.get('pid', '?')} "
+                f"({holder.get('comm', '?')}, "
+                f"{holder.get('unit', '')}) "
+                f"{_holder_size(holder)} {holder.get('path', '')}"
+            )
+    return lines
+
+
+def _holder_size(holder: dict) -> str:
+    """One holder's size (the honest unknown when it was not sizeable)."""
+    if holder.get("size_exact"):
+        return _human_bytes(holder.get("bytes", 0))
+    return "size unknown"
 
 
 def _post_board(service: Any, result: dict, verdict: Any = None) -> dict | None:
@@ -717,9 +782,30 @@ def _post_board(service: Any, result: dict, verdict: Any = None) -> dict | None:
         items = list(existing)
     if items:
         first = items[0]
-        item_id = first.get("id", "") if isinstance(first, dict) else ""
+        item_id = str(first.get("id", "") if isinstance(first, dict) else "")
+        # A new deleted-open scan refreshes the OPEN card's body IN PLACE
+        # (the board API supports body_md updates) so a 600 s scan does
+        # not spam a card per scan. No scan -> no write (the card holds).
+        if (result.get("deleted_open") or {}).get("top_holders"):
+            try:
+                board.update_item(
+                    item_id=item_id,
+                    body_md=_board_body(result, verdict),
+                    author_instance=BOARD_AUTHOR,
+                )
+                return {
+                    "item_id": item_id,
+                    "created": False,
+                    "detail": "the open card's body was refreshed in place",
+                }
+            except Exception as exc:  # noqa: BLE001 — the card is best-effort
+                logger.warning(
+                    "[disk-watchdog] owner tap board refresh failed: %s: %s",
+                    type(exc).__name__,
+                    exc,
+                )
         return {
-            "item_id": str(item_id or ""),
+            "item_id": item_id,
             "created": False,
             "detail": "an open card already carries the tag",
         }
@@ -747,6 +833,31 @@ def _post_board(service: Any, result: dict, verdict: Any = None) -> dict | None:
         "created": True,
         "detail": "card created",
     }
+
+
+def post_deleted_open_board(
+    service: Any, scan: dict, verdict: Any = None
+) -> dict | None:
+    """The board card for one deleted-open scan (R10 item 5).
+
+    Reuses the deduped ``disk-owner-tap`` card: an OPEN card is
+    refreshed in place with the holders; otherwise one is created.
+    Best-effort (a degraded board returns None). NEVER raises.
+    """
+    try:
+        return _post_board(
+            service,
+            {"deleted_open": scan, "entries": [], "notices_sent": [],
+             "owner_dead": [], "unattributed": []},
+            verdict,
+        )
+    except Exception as exc:  # noqa: BLE001 — the card is best-effort
+        logger.warning(
+            "[disk-watchdog] deleted-open board card failed: %s: %s",
+            type(exc).__name__,
+            exc,
+        )
+        return None
 
 
 # ── the public entry point ─────────────────────────────────────────────
