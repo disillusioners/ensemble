@@ -3589,6 +3589,14 @@ async def scenario_smoke(harness: Harness) -> dict[str, Any]:
     # The transcript proof: the notify content reaches the creator.
     transcript = _wait_for_transcript(harness, creator_id, needle="live-view interactive", timeout_s=180)
     out["transcript"] = transcript
+    # MA-2 (test review): the smoke may NOT claim delivery on a
+    # timeout — a missing transcript is a FAIL, not a stored observation
+    # (mirrors the mid-turn leg's assertion).
+    if not transcript.get("found"):
+        raise HarnessError(
+            f"smoke: the notify never reached the creator transcript: "
+            f"{transcript}"
+        )
     return out
 
 
