@@ -26,6 +26,7 @@ Run::
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -193,3 +194,153 @@ def test_wave_lock_refuses_a_second_wave(tmp_path: Path) -> None:
     ok, _ = third.acquire()
     assert ok is True
     third.release()
+
+
+# ─────────────────────────────────────────────────────────────────────
+# MA-7: no token shape may reach the evidence or the printed summary
+# ─────────────────────────────────────────────────────────────────────
+
+
+def test_no_token_shape_reaches_the_evidence_or_the_summary(tmp_path: Path) -> None:
+    """The redaction net: the evidence + the printed summary carry NO token.
+
+    The review's MA-7: the raw response headers (incl. ``Set-Cookie:
+    view_grant=…``) were STORED, and the human summary printed the
+    UNREDACTED dict — a live-shaped token on stdout.
+
+    This drives the REAL path (the same ``write_evidence`` the runner
+    calls) with a payload shaped like the smoke's, then greps both the
+    written evidence AND the returned (printed) dict for the token
+    shapes.  The allow-listed headers must SURVIVE (the evidence keeps
+    its status-relevant parts).
+    """
+    harness = make_harness(tmp_path)
+    evidence_dir = tmp_path / "evidence"
+    evidence_dir.mkdir()
+    harness.evidence_dir = evidence_dir
+
+    live_grant = "live-grant-value-0123456789abcdef"
+    live_token = "live-view-write-token-abcdef0123456789"
+    payload = {
+        "scenario": "smoke",
+        "passcode_post": {
+            "status_code": 302,
+            "set_cookie_present": True,
+            "location": "/views/public/reports/qa/page.html?view_grant="
+                        + live_grant,
+            "body_head": "redirecting: view_grant=" + live_grant,
+            "headers": {
+                "Content-Type": "text/html; charset=utf-8",
+                "Retry-After": "12",
+                "Location": "/views/public/reports/qa/page.html?view_grant="
+                            + live_grant,
+                "Set-Cookie": "view_grant=" + live_grant + "; Path=/; HttpOnly",
+                "Authorization": "Bearer " + live_token,
+                "Cookie": "view_grant=" + live_grant,
+            },
+        },
+        "shell_page": {
+            "status_code": 200,
+            "token_fingerprint": "deadbeef",
+            "headers": {"Set-Cookie": "view_grant=" + live_grant},
+        },
+        "notify": {"status_code": 200, "body": {"answer_set_hash": "abc"}},
+    }
+
+    redacted = harness.write_evidence(payload)
+    written = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in sorted(evidence_dir.iterdir())
+    )
+    printed = json.dumps(redacted, indent=2, default=str)
+
+    for label, blob in (("evidence", written), ("summary", printed)):
+        assert "view_grant=" not in blob or "<redacted:" in blob, (
+            f"{label} carries a raw view_grant value"
+        )
+        assert live_grant not in blob, f"{label} carries the live grant value"
+        assert live_token not in blob, f"{label} carries the live token value"
+        assert "Set-Cookie" not in blob, f"{label} carries a raw Set-Cookie header"
+        assert "Authorization" not in blob, f"{label} carries an Authorization header"
+
+    # The raw header dict never survives the allow-list.
+    headers = payload["passcode_post"]["headers"]
+    kept = harness_mod.allowlisted_headers(headers)
+    assert set(kept) == {"content-type", "retry-after", "location"}, kept
+    assert live_grant not in json.dumps(kept), kept
+
+    # …and the status-relevant headers DO survive.
+    assert kept["content-type"] == "text/html; charset=utf-8"
+    assert kept["retry-after"] == "12"
+    assert "<redacted:" in kept["location"]
+
+    # The value-shape net redacts a token even under an innocent key.
+    netted = harness_mod._redact_text(
+        "grant view_grant=" + live_grant + " end", secrets=[]
+    )
+    assert live_grant not in netted, netted
+    assert "<redacted:" in netted, netted
+
+
+def test_the_printed_summary_is_the_redacted_dict(tmp_path: Path) -> None:
+    """``write_evidence`` RETURNS the redacted dict (the runner prints it)."""
+    harness = make_harness(tmp_path)
+    evidence_dir = tmp_path / "evidence"
+    evidence_dir.mkdir()
+    harness.evidence_dir = evidence_dir
+    secret = "super-secret-value"
+    harness.env_values["OPENAI_API_KEY"] = secret
+    payload = {"nested": {"api_key": secret, "note": f"key={secret}"}}
+    redacted = harness.write_evidence(payload)
+    assert secret not in json.dumps(redacted, default=str), redacted
+    assert "<redacted:" in json.dumps(redacted, default=str), redacted
+
+
+# ─────────────────────────────────────────────────────────────────────
+# G7: the evidence sweep (a MOVE into the gitignored scratch)
+# ─────────────────────────────────────────────────────────────────────
+
+
+def test_the_evidence_sweep_moves_only_the_old_dirs(tmp_path: Path) -> None:
+    """G7: the old evidence dirs MOVE into the scratch; the fresh stay.
+
+    The sweep runs against ITS OWN sandbox (``source``/``dest`` are
+    injectable) so a hygiene test can never move another lane's live
+    evidence.  It is a MOVE, never a delete: the evidence survives.
+    """
+    source = tmp_path / "src"
+    dest = tmp_path / "dest"
+    source.mkdir()
+    old_dir = source / "notify-e2e-evidence-20260101T000000Z-111"
+    old_dir.mkdir()
+    (old_dir / "evidence.json").write_text("{}", encoding="utf-8")
+    fresh_dir = source / "notify-e2e-evidence-20990101T000000Z-222"
+    fresh_dir.mkdir()
+    (fresh_dir / "evidence.json").write_text("{}", encoding="utf-8")
+    stale = time.time() - (48 * 3600)
+    os.utime(old_dir, (stale, stale))
+
+    result = harness_mod.sweep_old_evidence(
+        hours=24, dest=dest, source=source,
+    )
+    assert result["errors"] == [], result
+    moved_names = [m["name"] for m in result["moved"]]
+    assert moved_names == [old_dir.name], result
+    assert not old_dir.exists(), "the old dir must be MOVED, not copied"
+    assert (dest / old_dir.name / "evidence.json").exists(), result
+    assert fresh_dir.exists(), "a fresh evidence dir must be left alone"
+    assert [s["name"] for s in result["skipped"]] == [fresh_dir.name], result
+
+
+def test_the_evidence_scratch_is_gitignored() -> None:
+    """The sweep's destination must be inside the worktree's GITIGNORE."""
+    scratch = harness_mod.WT / harness_mod.EVIDENCE_SCRATCH_REL
+    assert scratch.is_relative_to(harness_mod.WT), scratch
+    ignored = subprocess.run(
+        ["git", "check-ignore", "-q", str(scratch)],
+        cwd=str(harness_mod.WT), capture_output=True, text=True,
+    )
+    assert ignored.returncode == 0, (
+        f"{scratch} is NOT gitignored — the evidence scratch must never "
+        f"reach git (git check-ignore said: {ignored.stdout}{ignored.stderr})"
+    )
