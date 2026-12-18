@@ -5,6 +5,17 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+
+## [v0.32.88] — 2026-12-18
+
+### Durable per-instance todo store — DB is the source of truth, RAM is a cache
+
+- **What changed:** the per-instance todo store (11 todo tools + 11 HTTP todo endpoints + terminate clear) is now backed by a new additive table `instance_todo_graphs` (one row per instance: `instance_id` PK, `graph` JSONB — the frozen 7-key node list, `version` CAS counter, `updated_at`). `PersistentTodoManager` (`daemon/services/todo_store.py`) wraps the pure in-memory `TodoGraphManager`: committed-before-ack, cache-miss rehydration, one per-instance `RLock`, optimistic `version` CAS across processes (retry-once on conflict), no-op calls commit nothing, fail-loud `TodoStoreUnavailableError` / `TodoStoreConflictError` (routes: 503 / 409 `TODO_STORE_CONFLICT`; tools: typed `ERROR:` strings). Todo state now survives daemon restart / OOM.
+- **Contract unchanged:** tool names, args, return strings, HTTP success shapes and the frozen 7-key SSE node schema are untouched; `agents/**` prompts not edited. Every route/tool todo call runs off the event loop via `db_offload` (`asyncio.to_thread` for the terminate clear).
+- **Keying unchanged:** the store is keyed by the owning instance's own row id (verified at the spawn/restore wiring). The POK note claiming tree-root `context_key` keying is a drift, not code (documented in the handoff).
+- **Schema:** additive only — `daemon/migrations/versions/20261218_120000_create_instance_todo_graphs.sql` (unique prefix; DOWN drops only the new table); PG materialization via `SQLModel.metadata.create_all` with the model registered before `create_all` in `daemon/manager.py`; proven on a real PG boot fixture.
+- **Release:** stage-only cut; `rollback_safe=false` explicit (migration delta v0.32.87..v0.32.88 is non-empty). No promote — the ceremony is the user's. `v0.32.87` is not re-cut.
+
 ## [v0.32.87] — 2026-12-18
 
 ### Ari skill `resource-threshold-response` — manifest `auto_load` flipped OFF (DURABILITY GUARD; live behaviour UNCHANGED by this release)
