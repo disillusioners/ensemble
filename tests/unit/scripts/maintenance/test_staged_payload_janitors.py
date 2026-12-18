@@ -23,7 +23,8 @@ via ``ENSEMBLE_JANITOR_SIBLING_FALLBACK_DIR``; every subprocess launched from
 ``_staged_payload`` gets that var pointed at a path that DOES NOT EXIST (or,
 in the one sentinel test, at an explicit scratch dir), so NO probe can resolve
 a sibling from the live install — in any promote state, on any host.
-:func:`_staged_payload.assert_probe_isolated` asserts that on EVERY probe.
+:func:`_staged_payload.assert_probe_isolated` asserts that on EVERY isolation
+probe.
 
 NOTHING here arms a delete path: ``--confirm-tmp-sweep`` (tmp_unattended's
 delete arm) is refused inside ``run_script`` itself, the tmp pass is the

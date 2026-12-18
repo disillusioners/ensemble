@@ -179,6 +179,8 @@ REPO_ROOT = os.path.dirname(_PARENT)
 #: STAGED-LAYOUT probe can neutralize the installed tree — point it at a
 #: nonexistent dir — and never resolve a sibling from the live install.
 #: Unset (or empty) = today's bytes: the live install path.
+#: Test seam for the staged-payload probes; unset/empty = the live install
+#: literal; not an operator knob — setting it redirects sibling loading.
 INSTALLED_SCRIPTS_DIR = (
     os.environ.get("ENSEMBLE_JANITOR_SIBLING_FALLBACK_DIR")
     or "/home/nea/agents-ensemble/current/scripts"

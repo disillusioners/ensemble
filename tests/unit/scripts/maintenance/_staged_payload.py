@@ -216,9 +216,9 @@ def assert_clean_start(proc: subprocess.CompletedProcess, what: str) -> None:
 def assert_probe_isolated(proc: subprocess.CompletedProcess, staged: Path, what: str) -> dict:
     """Clean start + PROBE_JSON + NO foreign module + NO live-install hit.
 
-    EVERY probe in these tests goes through this: a sibling that resolved from
-    anywhere other than the staged layout (or the stdlib) fails the test —
-    including the live install's fallback dirs.
+    EVERY isolation probe in these tests goes through this: a sibling that
+    resolved from anywhere other than the staged layout (or the stdlib) fails
+    the test — including the live install's fallback dirs.
     """
     assert_clean_start(proc, what)
     payload = probe_json(proc)
