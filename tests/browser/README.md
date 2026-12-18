@@ -30,8 +30,11 @@ JSON summary, and exits `0` iff the observed shape matches `QA_EXPECT`.
   There is no other fallback — if neither exists, the harness exits 2
   with the tried paths. Both use the same launch flags
   (`--headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage`).
-* **Python** — the repo's own venv interpreter, used ONLY for the
-  fixture server: `/home/nea/ensemble-src/.venv/bin/python`.
+* **Python** — the WORKTREE's own venv interpreter, used ONLY for the
+  fixture server: `$WT/.venv/bin/python` with `PYTHONPATH=$WT` (the
+  repo's venv carries an EDITABLE install pointing at some OTHER
+  worktree — the fixture asserts the resolved module paths and refuses
+  to serve code from another tree).
 
 No other configuration is required: the URL and the passcode are
 arguments, never hardcoded.
@@ -100,22 +103,29 @@ Two caveats the split lane must honour:
 ### (i) Fixture-served PASS run
 
 ```sh
-cd /home/nea/ensemble-src-wt-iqa-harness && env -u OPENAI_API_KEY -u SYSTEM_ENCRYPTION_KEY -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 PYTHONDONTWRITEBYTECODE=1 /home/nea/ensemble-src/.venv/bin/python tests/browser/serve_qa_fixture.py --port 9899
-# (prints QA_URL=... and QA_PASSCODE=...)
+WT=/home/nea/ensemble-src-wt-sidecar-notify-fix
+cd "$WT" && env -u OPENAI_API_KEY -u SYSTEM_ENCRYPTION_KEY -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT -u POSTGRES_URL -u DATABASE_URL -u ENSEMBLE_DATA_DIR ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 ENSEMBLE_SELF_ENV=dev DAEMON_LOG_DIR=/tmp/iqa-logs PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$WT" "$WT/.venv/bin/python" tests/browser/serve_qa_fixture.py --port 9899 --workdir "$(mktemp -d)"
+```
+
+The fixture prints `QA_URL=...`, `QA_PASSCODE=...`, `db_backend=sqlite` and
+`QA_FIXTURE_SCRUBBED_ENV_VARS=...` to its log. Then:
+
+```sh
 QA_URL="http://127.0.0.1:9899/views/public/reports/qa-fixture.html" QA_PASSCODE="<from above>" QA_EXPECT=pass QA_OUT_DIR=/tmp/iqa-shots node tests/browser/qa_write_path_harness.mjs
 ```
 
 ### (ii) `csp-block` run
 
 ```sh
-cd /home/nea/ensemble-src-wt-iqa-harness && env -u OPENAI_API_KEY -u SYSTEM_ENCRYPTION_KEY -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 PYTHONDONTWRITEBYTECODE=1 /home/nea/ensemble-src/.venv/bin/python tests/browser/serve_qa_fixture.py --port 9899 --omit-connect-self
+WT=/home/nea/ensemble-src-wt-sidecar-notify-fix
+cd "$WT" && env -u OPENAI_API_KEY -u SYSTEM_ENCRYPTION_KEY -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT -u POSTGRES_URL -u DATABASE_URL -u ENSEMBLE_DATA_DIR ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 ENSEMBLE_SELF_ENV=dev DAEMON_LOG_DIR=/tmp/iqa-logs PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$WT" "$WT/.venv/bin/python" tests/browser/serve_qa_fixture.py --port 9899 --workdir "$(mktemp -d)" --omit-connect-self
 QA_URL="http://127.0.0.1:9899/views/public/reports/qa-fixture.html" QA_PASSCODE="<from above>" QA_EXPECT=csp-block QA_OUT_DIR=/tmp/iqa-shots node tests/browser/qa_write_path_harness.mjs
 ```
 
 ### (iii) `no-token` control (armed by default)
 
 ```sh
-cd /home/nea/ensemble-src-wt-iqa-harness && QA_URL="http://127.0.0.1:9899/views/public/reports/qa-fixture.html" QA_PASSCODE="<from above>" QA_EXPECT=pass QA_CONTROL=no-token QA_OUT_DIR=/tmp/iqa-shots node tests/browser/qa_write_path_harness.mjs
+QA_URL="http://127.0.0.1:9899/views/public/reports/qa-fixture.html" QA_PASSCODE="<from above>" QA_EXPECT=pass QA_CONTROL=no-token QA_OUT_DIR=/tmp/iqa-shots node tests/browser/qa_write_path_harness.mjs
 ```
 
 (`QA_CONTROL=off` disarms the browser-level write-token control.)
@@ -163,17 +173,53 @@ The cap object is the production one: the fixture builds
 `LiveViewNotifyCapConfig()` (the production env-prefixed section) and hands
 it to `LiveViewInteractiveService` exactly as the lifespan does.
 
+## MA-9 — the fixture pins SQLite (never Postgres)
+
+The public surface AUTO-DETECTS Postgres from the environment:
+`daemon.ensemble_config.EnsembleConfig.load_or_create` reads
+`POSTGRES_HOST` + `POSTGRES_DB` and persists `database="postgres"`
+(`ensemble_config.py:212`), and
+`daemon.standalone_public_lifespan._build_engine` then builds a Postgres
+engine instead of the SQLite one (`standalone_public_lifespan.py:282-295`,
+`:364-374`). The fixture builds its OWN file-backed SQLite engine, so
+without a fence only the *ordering* of the fixture's own code kept it on
+SQLite — an ambient `POSTGRES_*` would have pointed the lane under test
+at a real database.
+
+The fixture now defends itself in two layers, both **before** the
+app/config is built:
+
+1. **A per-variable env scrub.** `POSTGRES_HOST`, `POSTGRES_PORT`,
+   `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_URL`,
+   `DATABASE_URL`, `DATABASE_URL_SYNC`, `DATABASE_URL_ASYNC`,
+   `DATABASE_URL_ADMIN` and the libpq `PG*` set are popped **one by one**
+   (`_scrub_postgres_env`). NEVER a glob: `env -u POSTGRES_*` is a silent
+   NO-OP in bash (bash does not glob env names), so a scrub that "names a
+   family" removes nothing. The removed NAMES are printed in the banner
+   (`QA_FIXTURE_SCRUBBED_ENV_VARS`); a value is never printed.
+2. **An engine-backend assertion.** `_SqliteEngineGuard` wraps
+   `create_engine` for the whole process, so EVERY engine the fixture
+   provisions is checked with `engine.url.get_backend_name() == "sqlite"`;
+   a non-SQLite backend **aborts the fixture** with a clear error. The
+   fixture's own engine is asserted explicitly at its construction site.
+
+The backend is then readable from the outside: the fixture prints
+`db_backend=sqlite` to its log and exposes `db_backend` on
+`GET /__fixture__/notify-lane`, and the harness's `fixtureDbBackendLeg`
+asserts it is `sqlite`. A fixture that quietly served a real database
+would make every other leg meaningless.
+
 ### Fixture-only control routes (NOT production)
 
 | route | what it does |
 | --- | --- |
-| `GET /__fixture__/notify-lane` | the recording double's calls + count |
+| `GET /__fixture__/notify-lane` | the recording double's calls + count **+ `db_backend`** (the backend the fixture serves on — the harness asserts it is `sqlite`) |
 | `POST /__fixture__/notify-lane/reset` | clear the recording double |
 | `POST /__fixture__/creator-status` | set the creator instance's status (`completed` = terminal, `superseded` = a supersession record, anything else = idle + record removed) |
 | `POST /__fixture__/cap/reset` | delete the view's notify-lane `job_queue_items` rows (reset the cap ledger) |
 | `POST /__fixture__/cap/advance` | back-date the view's notify-lane rows (advance the rolling window) |
 
-### The five notify contract legs
+### The six notify contract legs
 
 | leg | contract |
 | --- | --- |
@@ -182,6 +228,13 @@ it to `LiveViewInteractiveService` exactly as the lifespan does.
 | `notifyCreatorTerminalLeg` | 503 `creator_instance_not_found` + `creator_instance_status: "terminal"`, no enqueue |
 | `notifyCreatorSupersededLeg` | 503 `creator_instance_not_found` + `creator_instance_status: "superseded"`, no enqueue |
 | `notifyCapLeg` | 5 distinct-hash notifies enqueue; the 6th answers 429 + `Retry-After` + `creator_signal: "capped"` and enqueues nothing |
+| `notifyCapRollingWindowLeg` | after `cap/advance` rolls the window past the **shipped** `window_seconds` the 429 body reported, a 6th distinct-hash notify answers 200 `queued` with exactly one new enqueue and the dedup stamp still holding — the window is TRUE ROLLING |
+
+Plus one **fixture-hygiene** leg (not a notify contract):
+
+| leg | contract |
+| --- | --- |
+| `fixtureDbBackendLeg` | `GET /__fixture__/notify-lane` answers 200 with `db_backend: "sqlite"` — the fixture serves the write lane on its OWN file-backed SQLite, never on a Postgres backend an ambient env var could have selected (see MA-9 below) |
 
 The four outcome legs drive the page's **own** endpoints with the page's own
 `BASE` + write token (the negative control's pattern) so the server

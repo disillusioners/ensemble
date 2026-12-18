@@ -2390,6 +2390,38 @@ async function main() {
     observed.notifyHashDisabledLeg = notifyHashDisabledLeg;
     observed.notifyHashDisabledLeg = notifyHashDisabledLeg;
 
+    // ── 11a-bis. fixtureDbBackendLeg (MA-9) ──────────────────────
+    // The fixture MUST serve the write lane on its OWN file-backed
+    // SQLite. An ambient POSTGRES_HOST/POSTGRES_DB would auto-detect
+    // a Postgres backend for the public surface
+    // (``ensemble_config.py:212`` → ``_build_engine``), so the
+    // fixture scrubs those vars PER VARIABLE and exposes the backend
+    // it actually serves on. The harness READS that backend and
+    // asserts it is sqlite — a fixture that quietly ran against a
+    // real database would make every other leg meaningless.
+    let fixtureDbBackendLeg = { ran: false, pass: false, reason: "not run" };
+    try {
+      const backendResp = await evaluate(
+        cdp,
+        sessionId,
+        `(async () => { try { const r = await fetch("/__fixture__/notify-lane", {credentials:"omit"}); return {status: r.status, body: await r.json()}; } catch(e){ return {error:String(e)}; } })()`,
+        true,
+      ).catch((e) => ({ error: String(e) }));
+      const backendBody = (backendResp && backendResp.body) || {};
+      fixtureDbBackendLeg = {
+        ran: true,
+        status: backendResp ? backendResp.status : null,
+        dbBackend: backendBody.db_backend === undefined ? null : backendBody.db_backend,
+        error: backendResp ? (backendResp.error || null) : null,
+      };
+      fixtureDbBackendLeg.pass =
+        fixtureDbBackendLeg.status === 200 &&
+        fixtureDbBackendLeg.dbBackend === "sqlite";
+    } catch (error) {
+      fixtureDbBackendLeg = { ran: true, pass: false, error: String(error.message) };
+    }
+    observed.fixtureDbBackendLeg = fixtureDbBackendLeg;
+
     // ── 11b. notifyCreatorQueuedLeg (contract (a)) ───────────────
     // The shipped door's queued contract: the REAL notify click above
     // returned 200 with creator_signal "queued", a job_id, no
@@ -2637,6 +2669,7 @@ async function main() {
           retryAfter: resp && resp.headers ? (resp.headers["retry-after"] || resp.headers["Retry-After"] || b.retry_after_seconds || null) : null,
           count: b.count === undefined ? null : b.count,
           limit: b.limit === undefined ? null : b.limit,
+          windowSeconds: b.window_seconds === undefined ? null : b.window_seconds,
           enqueued: after.length - before.length,
         });
       }
@@ -2664,6 +2697,64 @@ async function main() {
       notifyCapLeg = { ran: true, pass: false, error: String(error.message) };
     }
     observed.notifyCapLeg = notifyCapLeg;
+
+    // ── 11g. notifyCapRollingWindowLeg (G9) ─────────────────────
+    // The cap's window is TRUE ROLLING (the ledger IS the lane's own
+    // job_queue_items rows, filtered by created_at against the
+    // window). The 6th distinct-hash notify above was CAPPED (429) on
+    // the SAME ledger. Here the window is advanced PAST
+    // ``window_seconds`` (the SHIPPED value the 429 body reported) by
+    // the fixture's existing ``/__fixture__/cap/advance`` control
+    // route — so the 5 counted rows leave the window, the budget rolls
+    // off, and a 6th DISTINCT-hash notify is accepted again (200
+    // queued, one new enqueue) with the dedup stamp still holding.
+    trace("leg start: notifyCapRollingWindowLeg");
+    let notifyCapRollingWindowLeg = { ran: false, pass: false, reason: "not run" };
+    try {
+      if (!textQid) throw new Error("no optional text question to edit");
+      const viewId = basePath.split("/").filter(Boolean).pop();
+      const capSteps = (notifyCapLeg && notifyCapLeg.steps) || [];
+      const cappedStep = capSteps.length ? capSteps[capSteps.length - 1] : {};
+      const shippedWindow = cappedStep.windowSeconds || 3600;
+      const advanceSeconds = shippedWindow + 60;
+      const before = await evaluate(cdp, sessionId, `window.__QA_DOUBLE()`, true).catch(() => []);
+      const advance = await evaluate(
+        cdp,
+        sessionId,
+        `window.__QA_CTRL("/__fixture__/cap/advance", {view_id: ${JSON.stringify(viewId)}, seconds: ${advanceSeconds}})`,
+        true,
+      ).catch((e) => ({ error: String(e) }));
+      // a DISTINCT hash: the 6th (capped) notify never burned the
+      // dedup stamp, but the 5th did — so the answer must change.
+      await evaluate(cdp, sessionId, `window.__QA_EDIT(${JSON.stringify(textQid)})`, true).catch(() => null);
+      const resp = await evaluate(cdp, sessionId, `window.__QA_API("POST", "/notify", {})`, true).catch((e) => ({ error: String(e) }));
+      const after = await evaluate(cdp, sessionId, `window.__QA_DOUBLE()`, true).catch(() => []);
+      const b = (resp && resp.body) || {};
+      notifyCapRollingWindowLeg = {
+        ran: true,
+        shippedWindowSeconds: shippedWindow,
+        advanceSeconds,
+        advanceStatus: advance ? advance.status : null,
+        advanceRows: advance && advance.body ? (advance.body.rows === undefined ? null : advance.body.rows) : null,
+        status: resp ? resp.status : null,
+        signal: b.creator_signal || null,
+        error: b.error || null,
+        notified: b.notified === undefined ? null : b.notified,
+        stampHolds: !!(b.answer_set_hash && b.answer_set_hash === b.last_notified_hash),
+        enqueued: after.length - before.length,
+      };
+      notifyCapRollingWindowLeg.pass =
+        notifyCapRollingWindowLeg.advanceStatus === 200 &&
+        notifyCapRollingWindowLeg.advanceRows >= 1 &&
+        notifyCapRollingWindowLeg.status === 200 &&
+        notifyCapRollingWindowLeg.signal === "queued" &&
+        notifyCapRollingWindowLeg.notified === true &&
+        notifyCapRollingWindowLeg.stampHolds === true &&
+        notifyCapRollingWindowLeg.enqueued === 1;
+    } catch (error) {
+      notifyCapRollingWindowLeg = { ran: true, pass: false, error: String(error.message) };
+    }
+    observed.notifyCapRollingWindowLeg = notifyCapRollingWindowLeg;
 
 
     // ── 14. cspDeltaLeg ──────────────────────────────────────────
@@ -3596,11 +3687,13 @@ async function main() {
       "notifyHashDisabledLeg",
       "notifyFeedbackLeg",
       "saveNotifyWithDetailsAndCustomLeg",
+      "fixtureDbBackendLeg",
       "notifyCreatorQueuedLeg",
       "notifyDedupLeg",
       "notifyCreatorTerminalLeg",
       "notifyCreatorSupersededLeg",
       "notifyCapLeg",
+      "notifyCapRollingWindowLeg",
       "cspDeltaLeg",
       "detailCloseLeg",
       "embedRendersLeg",

@@ -97,6 +97,176 @@ if str(_TREE_ROOT) not in sys.path:
     sys.path.insert(0, str(_TREE_ROOT))
 
 
+# ── MA-9: THE POSTGRES FLIP IS A LIVE-DATA HAZARD ────────────────
+#
+# The public surface AUTO-DETECTS Postgres from the environment:
+# ``daemon.ensemble_config.EnsembleConfig.load_or_create`` reads
+# ``POSTGRES_HOST`` + ``POSTGRES_DB`` and persists
+# ``database="postgres"`` (``ensemble_config.py:212``), and
+# ``daemon.standalone_public_lifespan._build_engine`` then builds a
+# POSTGRES engine instead of the SQLite one
+# (``standalone_public_lifespan.py:282-295`` / ``:364-374``).
+#
+# The fixture builds its OWN file-backed SQLite engine, so today only
+# the ORDER of the fixture's own code keeps it on SQLite — an ambient
+# ``POSTGRES_*`` in the environment is a silent flip towards a REAL
+# database (the lane under test would then write its notify rows into
+# somebody else's rows).
+#
+# THE SCRUB IS PER-VARIABLE, NEVER A GLOB: ``env -u POSTGRES_*`` is a
+# silent NO-OP in bash (bash does not glob env names), so a scrub that
+# "names a family" removes NOTHING. Every variable is named here and
+# popped one by one, BEFORE the app/config is built.
+#
+# The scrub is NECESSARY but not SUFFICIENT: the fixture ALSO asserts
+# the backend of every engine it provisions (see ``_SqliteEngineGuard``)
+# — a non-SQLite backend ABORTS the fixture with a clear error instead
+# of serving a lane backed by a real database.
+
+#: Every env var that can steer a daemon build onto Postgres. Popped
+#: one by one (see the glob warning above). NAMES only — a value is
+#: never read, printed or fingerprinted.
+POSTGRES_ENV_VARS: tuple[str, ...] = (
+    # the postgres surface the daemon auto-detects on
+    "POSTGRES_HOST",
+    "POSTGRES_PORT",
+    "POSTGRES_DB",
+    "POSTGRES_USER",
+    "POSTGRES_PASSWORD",
+    "POSTGRES_URL",
+    # the sqlalchemy-style URL forms
+    "DATABASE_URL",
+    "DATABASE_URL_SYNC",
+    "DATABASE_URL_ASYNC",
+    "DATABASE_URL_ADMIN",
+    # the libpq variables (PG*)
+    "PGHOST",
+    "PGPORT",
+    "PGDATABASE",
+    "PGUSER",
+    "PGPASSWORD",
+    "PGSERVICE",
+    "PGPASSFILE",
+    "PGSSLMODE",
+    "PGOPTIONS",
+    "PGCONNECT_TIMEOUT",
+    "PGAPPNAME",
+)
+
+#: The variables this process actually removed — the fixture's audit
+#: trail (names only; a value is never printed).
+SCRUBBED_ENV_VARS: list[str] = []
+
+
+def _scrub_postgres_env() -> list[str]:
+    """Remove the Postgres-shaped env vars — PER VARIABLE, before boot.
+
+    Returns the names removed (empty when the environment was already
+    clean). Idempotent: a second call removes nothing and returns ``[]``.
+    """
+    removed: list[str] = []
+    for name in POSTGRES_ENV_VARS:
+        if name in os.environ:
+            os.environ.pop(name, None)
+            removed.append(name)
+    for name in removed:
+        if name not in SCRUBBED_ENV_VARS:
+            SCRUBBED_ENV_VARS.append(name)
+    return removed
+
+
+def _assert_sqlite_backend(engine, label: str) -> str:
+    """Assert an engine is SQLite; return its backend name.
+
+    A non-SQLite backend ABORTS the fixture (SystemExit → the fixture
+    never serves): the fixture's whole claim is that it serves the
+    write lane on its OWN file-backed SQLite, never on a real database.
+    """
+    backend = engine.url.get_backend_name()
+    if backend != "sqlite":
+        raise SystemExit(
+            "serve_qa_fixture: refusing to boot on a non-SQLite backend — "
+            f"{label}: backend={backend!r} url={engine.url!r}. The fixture "
+            "MUST run on its own file-backed SQLite; an ambient "
+            "POSTGRES_* / DATABASE_URL / PG* variable would point the "
+            "public surface at a real database."
+        )
+    return backend
+
+
+class _SqliteEngineGuard:
+    """Assert EVERY engine provisioned by the fixture is SQLite.
+
+    The fixture provisions ONE engine explicitly and threads it through
+    every service / repository / door, but a helper that built its own
+    engine would not be covered by a single assertion — so the guard
+    wraps ``create_engine`` and checks EVERY engine it hands out.
+
+    The guard patches ``sqlalchemy.create_engine`` (looked up at call
+    time) plus the ``create_engine`` binding of every ALREADY-IMPORTED
+    ``daemon.*`` module (a module-level ``from sqlalchemy import
+    create_engine`` would otherwise keep the ORIGINAL). The sweep never
+    IMPORTS a daemon module (an import would register extra tables on
+    the shared SQLModel metadata before ``create_all`` runs).
+    """
+
+    def __init__(self) -> None:
+        self.backends: list[str] = []
+        self._originals: list[tuple[object, str, object]] = []
+        self._installed = False
+
+    def _guarded(self, original, label: str):
+        def _create(*args, **kwargs):
+            engine = original(*args, **kwargs)
+            backend = _assert_sqlite_backend(engine, label)
+            self.backends.append(backend)
+            return engine
+
+        return _create
+
+    def _sweep_module_bindings(self) -> None:
+        """Patch the ``create_engine`` binding of imported daemon modules."""
+        for name, module in list(sys.modules.items()):
+            if not name.startswith("daemon."):
+                continue
+            original = getattr(module, "create_engine", None)
+            if original is None or not callable(original):
+                continue
+            if getattr(original, "__sqlite_guard__", False):
+                continue
+            guarded = self._guarded(original, f"{name}.create_engine")
+            guarded.__sqlite_guard__ = True
+            try:
+                module.create_engine = guarded
+            except Exception:  # pragma: no cover — a read-only module
+                continue
+            self._originals.append((module, "create_engine", original))
+
+    def install(self) -> "_SqliteEngineGuard":
+        if self._installed:
+            return self
+        import sqlalchemy
+
+        original = sqlalchemy.create_engine
+        guarded = self._guarded(original, "sqlalchemy.create_engine")
+        guarded.__sqlite_guard__ = True
+        sqlalchemy.create_engine = guarded
+        self._originals.append((sqlalchemy, "create_engine", original))
+        self._sweep_module_bindings()
+        self._installed = True
+        return self
+
+    def sweep_again(self) -> None:
+        """Re-sweep after the daemon modules are imported (late bindings)."""
+        if self._installed:
+            self._sweep_module_bindings()
+
+
+#: The process-wide guard (the fixture serves ONE lane; the guard stays
+#: installed for the process lifetime so a LATE engine is caught too).
+_SQLITE_ENGINE_GUARD = _SqliteEngineGuard()
+
+
 #: The root the fixture page is published under — the daemon-injected
 #: ``reports`` root (the only root the raw lane's sandbox CSP applies
 #: to, which is exactly the surface under test).
@@ -692,6 +862,17 @@ def build_fixture(
     omit_connect_self: bool = False,
 ):
     """Build the fixture app + the seeded page. Returns ``(app, info)``."""
+    # ── MA-9 (1): the Postgres scrub, BEFORE anything is built ────
+    # FIRST — before the daemon imports below, before the config is
+    # read, before any engine is provisioned. Per-variable (never a
+    # glob): an ambient POSTGRES_* would otherwise auto-detect a
+    # Postgres backend for the public surface.
+    _scrub_postgres_env()
+    # ── MA-9 (2): the engine guard — EVERY engine the fixture
+    # provisions must be SQLite. Installed BEFORE the fixture's own
+    # ``create_engine`` import so the fixture's engine is guarded too.
+    _SQLITE_ENGINE_GUARD.install()
+
     from cryptography.fernet import Fernet
     from fastapi import FastAPI
     from fastapi.middleware.cors import CORSMiddleware
@@ -744,6 +925,11 @@ def build_fixture(
     mockup_rels = _stage_mockups(da_dir)
     db_path = workdir / "fixture.db"
     engine = create_engine(f"sqlite:///{db_path}")
+    # MA-9 (3): the fixture's OWN engine — assert the backend. The
+    # guard already checked it (the fixture's ``create_engine`` is the
+    # guarded one), and this explicit assertion is the named proof the
+    # report cites: a non-sqlite backend aborts the fixture.
+    db_backend = _assert_sqlite_backend(engine, "fixture.engine")
     # Importing the model modules above registers the tables on the
     # shared SQLModel metadata; create_all emits them onto the temp
     # database. FILE-BACKED (never ":memory:") — the service opens a
@@ -847,6 +1033,15 @@ def build_fixture(
     fixture_manager = build_fixture_manager(engine=engine)
     app.state.manager = fixture_manager
     app.state.notify_lane_double = FIXTURE_NOTIFY_DOUBLE
+    # MA-9 (4): the backend the fixture actually serves on — exposed
+    # on the app state AND on the fixture-only control route, so the
+    # HARNESS can read it and assert it (a fixture that silently ran on
+    # a real database would be worse than no fixture).
+    app.state.db_backend = db_backend
+    app.state.db_backends_observed = list(_SQLITE_ENGINE_GUARD.backends)
+    # Re-sweep: the daemon modules are imported now, so any module
+    # holding a ``create_engine`` binding is guarded from here on.
+    _SQLITE_ENGINE_GUARD.sweep_again()
 
     # ── fixture-only control routes (NOT part of production) ──────
     # These let the browser harness drive the shipped door's contract
@@ -861,7 +1056,12 @@ def build_fixture(
 
     @app.get("/__fixture__/notify-lane")
     async def _fx_notify_lane():
-        return _JSON({"calls": _double.calls_snapshot(), "count": len(_double.calls_snapshot())})
+        return _JSON({
+            "calls": _double.calls_snapshot(),
+            "count": len(_double.calls_snapshot()),
+            # MA-9: the harness reads the backend the fixture serves on.
+            "db_backend": db_backend,
+        })
 
     @app.post("/__fixture__/notify-lane/reset")
     async def _fx_notify_lane_reset():
@@ -1151,6 +1351,9 @@ def build_fixture(
         "ordinary_url": ordinary_url,
         "reports_dir": str(reports_dir),
         "db_path": str(db_path),
+        # MA-9: the backend the fixture serves on (asserted sqlite).
+        "db_backend": db_backend,
+        "db_backends_observed": list(_SQLITE_ENGINE_GUARD.backends),
         "question_ids": list(question_ids),
         "detail_base": f"/views/public/interactive/{view_id}/detail/",
         "embed_base": f"/views/public/interactive/{view_id}/embed/",
@@ -1196,6 +1399,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    # ── MA-9: the Postgres scrub runs FIRST — before the daemon is
+    # imported (``_assert_tree``), before the config is read, before
+    # any engine is provisioned. Per-variable (never a glob).
+    scrubbed = _scrub_postgres_env()
+
     resolved = _assert_tree()
 
     import uvicorn
@@ -1239,6 +1447,20 @@ def main(argv: list[str] | None = None) -> int:
         flush=True,
     )
     print(f"QA_FIXTURE_OMIT_CONNECT_SELF={1 if omit_connect_self else 0}", flush=True)
+    # MA-9: the backend the fixture serves on, and the scrub's audit
+    # trail (NAMES only — a value is never printed).
+    print(f"db_backend={info['db_backend']}", flush=True)
+    print(f"QA_FIXTURE_DB_BACKEND={info['db_backend']}", flush=True)
+    print(
+        "QA_FIXTURE_SCRUBBED_ENV_VARS="
+        + (",".join(scrubbed) if scrubbed else "none"),
+        flush=True,
+    )
+    print(
+        "QA_FIXTURE_DB_BACKENDS_OBSERVED="
+        + ",".join(sorted(set(info["db_backends_observed"]))),
+        flush=True,
+    )
     for name, path in sorted(resolved.items()):
         print(f"QA_FIXTURE_MODULE {name}={path}", flush=True)
 
