@@ -406,3 +406,44 @@ def test_notice_insert_and_latest(engine):
         storage.latest_notice(engine, kind="owner_tap", subject="inst-2")
         is None
     )
+
+
+import pytest
+
+
+def test_ledger_anchor_read_failure_raises(engine, monkeypatch):
+    """FIX 1: a read failure propagates (no swallow) — re-pinned from
+    the old 'returns None' posture."""
+    import sqlmodel
+
+    def boom(*_a, **_k):
+        raise RuntimeError("ledger unreadable")
+
+    monkeypatch.setattr(sqlmodel, "Session", boom)
+    from daemon.services.disk_watchdog import storage
+
+    with pytest.raises(RuntimeError):
+        storage.latest_reclaim_lane_anchor(
+            engine, "host:/", kind="disk-cleanup", window_s=24 * 3600
+        )
+
+
+def test_fences_barred_on_ledger_read_failure(engine, monkeypatch):
+    """FIX 1b: an engine whose read raises makes check_lane_window fail
+    closed with 'anchor read failed'."""
+    import sqlmodel
+
+    def boom(*_a, **_k):
+        raise RuntimeError("ledger unreadable")
+
+    monkeypatch.setattr(sqlmodel, "Session", boom)
+    from daemon.services.disk_watchdog.fences import Fences
+    from .conftest import watchdog_config
+
+    fences = Fences(engine, watchdog_config())
+    ok, next_allowed, view = fences.check_lane_window("disk-cleanup")
+    assert ok is False
+    assert next_allowed is None
+    assert isinstance(view, dict)
+    assert isinstance(view.get("error"), str)
+    assert view["error"].startswith("anchor read failed")

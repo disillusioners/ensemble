@@ -50,7 +50,7 @@ the never-reclaimable set.
 **Refusals that apply in EVERY mode.** One lane in flight; the census UNKNOWN
 (not "none" — silence is not evidence of absence); a degraded config (the
 destructive trigger fails closed); a paused job queue; the operator dry-run env;
-an unresolvable target agent; an unreadable rule-6 anchor ledger; a forged or
+an unresolvable target agent; an unreadable rule-6 anchor (anchor row OR dispatch ledger — a read failure of EITHER source is BARRED fail-closed with the "anchor read failed" reason); a forged or
 stale capability token; an unknown `trigger`.
 
 ---

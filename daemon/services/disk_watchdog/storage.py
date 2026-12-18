@@ -410,9 +410,11 @@ def latest_reclaim_lane_anchor(
     window compare is naive-UTC, exactly like the rule-6 window: a row
     whose ``created_at`` is older than ``window_s`` seconds is out.
 
-    Failure posture: a read failure LOGS and returns None. The fence
-    layer owns the "ledger unreadable" refusal with its own try/except;
-    this helper stays simple and raises nothing new.
+    Failure posture: a read failure is LOGGED at warning and then
+    RE-RAISED. The fence layer (``Fences.check_lane_window``) owns the
+    fail-closed refusal (``"anchor read failed: ..."``); this helper
+    does NOT swallow the error. Returns ``None`` ONLY when there is
+    genuinely no matching row.
     """
     from datetime import datetime, timedelta
 
@@ -441,14 +443,13 @@ def latest_reclaim_lane_anchor(
             for row in session.exec(stmt):
                 if extract_kind_token(row.message) == kind:
                     return row
-    except Exception as exc:  # noqa: BLE001 — never raise past the caller
+    except Exception as exc:  # noqa: BLE001 — logged, then re-raised
         logger.warning(
-            "[disk-watchdog] dispatch-ledger anchor read failed (%s: %s) "
-            "— no ledger anchor",
+            "[disk-watchdog] dispatch-ledger anchor read failed (%s: %s)",
             type(exc).__name__,
             exc,
         )
-        return None
+        raise
     return None
 
 
