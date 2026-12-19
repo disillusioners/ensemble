@@ -61,6 +61,8 @@ from typing import Any, Optional
 
 from sqlalchemy.exc import IntegrityError
 
+from ..repositories.skill.repository import ActiveSkillConflictError
+
 from .embedded_llm_stream import stream_text
 from .skill_job_dispatcher import (
     EVOLUTION_TYPE_FIX,
@@ -1509,11 +1511,34 @@ class SkillEvolutionService:
                 f"{e!s}. Skill remains BM25-searchable."
             )
 
-        # THEN RESOLVE — the pair closes to the NON-defective member.
+        # THEN RESOLVE — the FIXED COPY becomes the surviving head.
+        # E-6 corrective rule: never crown the verified-defective
+        # member (and never the stale control). The corrected child is
+        # the winner; the defective arm is the loser (deactivated); the
+        # stale control (the other arm) is also deactivated so no
+        # duplicate active row remains.
+        sibling_id = None
+        try:
+            _ab = await asyncio.to_thread(
+                self._ab_test_repo.get_by_group, ab_group
+            )
+            if _ab is not None:
+                for vid in (
+                    getattr(_ab, "skill_id_old", None),
+                    getattr(_ab, "skill_id_new", None),
+                ):
+                    if vid and str(vid) != str(skill.id):
+                        sibling_id = str(vid)
+        except Exception:  # noqa: BLE001
+            sibling_id = None
+
         resolution = await self.resolve_ab_test_sanctioned(
             ab_group,
             basis="defective_arm",
             defective_arm_id=skill.id,
+            winner_id=corrected.id,
+            allow_external_winner=True,
+            extra_deactivate_ids=[sibling_id] if sibling_id else None,
             reason=f"corrective FIX via evolve_skill (corrective=True): {direction}",
             actor="skill_evolve_corrective",
         )
@@ -2779,6 +2804,8 @@ class SkillEvolutionService:
         winner_id: str | None = None,
         reason: str = "",
         actor: str = "api",
+        allow_external_winner: bool = False,
+        extra_deactivate_ids: list[str] | None = None,
     ) -> dict:
         """The ONE sanctioned resolution mechanism (D2/C2/C1).
 
@@ -2924,13 +2951,25 @@ class SkillEvolutionService:
 
         # ── winner decision (E-6 unless overridden) ───────────────
         if winner_id is not None:
-            if winner_id not in variants:
+            if not allow_external_winner and winner_id not in variants:
                 raise ValueError(
                     f"winner_id={winner_id!r} is not a variant of "
                     f"{ab_test_group!r}"
                 )
+            if allow_external_winner and winner_id not in variants:
+                # External (corrected-copy) winner: not a pair arm.
+                # Requires an explicit defective_arm_id naming the
+                # defective member; the loser is the defective arm.
+                if not defective_arm_id or defective_arm_id not in variants:
+                    raise ValueError(
+                        "allow_external_winner requires defective_arm_id "
+                        f"to be a variant of {ab_test_group!r}"
+                    )
             resolved_winner = winner_id
-            outcome_reason = "sanctioned_explicit_winner"
+            if defective_arm_id is not None:
+                outcome_reason = "sanctioned_defective_arm_retired"
+            else:
+                outcome_reason = "sanctioned_explicit_winner"
         elif defective_arm_id is not None:
             if defective_arm_id not in variants:
                 raise ValueError(
@@ -2975,9 +3014,14 @@ class SkillEvolutionService:
                 }
             outcome_reason = "sanctioned_stalled_e6"
 
-        resolved_loser = next(
-            vid for vid in variants if vid != resolved_winner
-        )
+        if resolved_winner in variants:
+            resolved_loser = next(
+                vid for vid in variants if vid != resolved_winner
+            )
+        else:
+            # External (corrected-copy) winner: the loser is the
+            # verified-defective member named by the caller.
+            resolved_loser = defective_arm_id
 
         # ── terminal state EXACTLY per the pinned spec ────────────
         # loser: status='inactive', is_active=False, group RETAINED
@@ -3026,7 +3070,10 @@ class SkillEvolutionService:
                 resolved_winner,
                 resolved_loser,
                 require_zero_comparisons=(basis == "stalled"),
+                extra_deactivate_ids=extra_deactivate_ids,
             )
+        except ActiveSkillConflictError:
+            raise
         except Exception as resolve_exc:  # noqa: BLE001 — fail-soft, no partial state
             logger.error(
                 "[SkillEvolution] Atomic A/B resolve FAILED for %s: "

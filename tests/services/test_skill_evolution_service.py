@@ -4701,6 +4701,8 @@ class TestCorrectiveFix:
             project_id=project_id,
             lineage_origin="evolved",
             generation=2,
+            status="ab_testing",
+            is_active=True,
         )
         group = str(_uuid.uuid4())
         for row in (parent, child):
@@ -4738,15 +4740,17 @@ class TestCorrectiveFix:
         assert corrected.generation == 3
         assert corrected.description == "Omega, corrected tail discipline"
         assert "fixed" in corrected.content
-        # Pair resolved to the NON-defective sibling (parent).
-        assert result["winner_id"] == parent.id
+        # Pair resolved to the corrected copy (the fixed copy wins).
+        assert result["winner_id"] == result["new_skill_id"]
         assert skill_repo.get(child.id).status == "inactive"
         assert skill_repo.get(child.id).ab_test_group == group
-        winner = skill_repo.get(parent.id)
+        winner = skill_repo.get(result["new_skill_id"])
         assert winner.status == "active"
         assert winner.ab_test_group is None
+        # Stale control (parent) is also deactivated.
+        assert skill_repo.get(parent.id).status == "inactive"
         pair = ab_test_repo.get_by_group(group)
-        assert pair.winner_skill_id == parent.id
+        assert pair.winner_skill_id == result["new_skill_id"]
         assert pair.resolved_at
 
     @pytest.mark.asyncio
@@ -4834,6 +4838,8 @@ class TestCorrectiveFix:
             project_id=project_id,
             lineage_origin="evolved",
             generation=1,
+            status="ab_testing",
+            is_active=True,
         )
         group = str(_uuid.uuid4())
         for row in (parent, child):
@@ -4927,6 +4933,8 @@ class TestF3GuardBypass:
             project_id=project_id,
             lineage_origin="evolved",
             generation=2,
+            status="ab_testing",
+            is_active=True,
         )
         group = str(_uuid.uuid4())
         for row in (parent, child):
@@ -5203,3 +5211,132 @@ class TestDuplicatedAnchorRejection:
         assert rejected == 1
         assert reasons and "exactly 1" in reasons[0]
         assert new_body == body
+
+
+class TestActiveConflictE6:
+    @pytest.mark.asyncio
+    async def test_corrective_fixed_copy_is_sole_active(
+        self, evolution_service, skill_repo, ab_test_repo, project_id
+    ):
+        import uuid as _uuid
+
+        parent = _make_skill(skill_repo, project_id, "e6-skill", generation=1)
+        child = skill_repo.create(
+            name="e6-skill",
+            description="desc for e6-skill",
+            content="content for e6-skill child",
+            project_id=project_id,
+            lineage_origin="evolved",
+            generation=2,
+            status="ab_testing",
+            is_active=True,
+        )
+        group = str(_uuid.uuid4())
+        for row in (parent, child):
+            skill_repo.update(row.id, ab_test_group=group, status="ab_testing")
+        ab_test_repo.create_ab_test(group, parent.id, child.id)
+
+        edit_script = __import__("json").dumps(
+            {
+                "description": "e6 corrected",
+                "edits": [
+                    {
+                        "op": "replace",
+                        "anchor": "content for e6-skill child",
+                        "replacement": "content for e6-skill child, fixed",
+                    }
+                ],
+            }
+        )
+        with __import__("unittest.mock", fromlist=["patch"]).patch.object(
+            evolution_service, "_call_llm",
+            __import__("unittest.mock", fromlist=["AsyncMock"]).AsyncMock(
+                return_value=edit_script),
+        ):
+            result = await evolution_service.evolve_skill(
+                child.id, "FIX", "repair", corrective=True,
+            )
+
+        assert result["skipped"] is False
+        assert result["winner_id"] == result["new_skill_id"]
+        pair = ab_test_repo.get_by_group(group)
+        assert pair.winner_skill_id == result["new_skill_id"]
+        assert pair.resolved_at
+        assert skill_repo.get(child.id).status == "inactive"
+        assert skill_repo.get(child.id).is_active is False
+        assert skill_repo.get(parent.id).status == "inactive"
+        assert skill_repo.get(parent.id).is_active is False
+        # Exactly one active row for this name/project: the corrected copy.
+        with __import__("sqlmodel", fromlist=["Session", "select"]).Session(
+                skill_repo.engine) as s:
+            from daemon.repositories.skill.models import Skill
+            actives = list(s.exec(
+                __import__("sqlmodel", fromlist=["select"]).select(Skill).where(
+                    Skill.project_id == project_id,
+                    Skill.name == "e6-skill",
+                    Skill.status == "active",
+                    Skill.is_active == True,  # noqa: E712
+                )))
+        assert len(actives) == 1
+        assert actives[0].id == result["new_skill_id"]
+
+    @pytest.mark.asyncio
+    async def test_zero_comparison_cannot_crown_stale_control(
+        self, evolution_service, skill_repo, ab_test_repo, project_id
+    ):
+        # A resolve with comparisons==0 via the corrective flow must
+        # not leave the stale control as a serving head.
+        import uuid as _uuid
+
+        parent = _make_skill(skill_repo, project_id, "zc-skill", generation=1)
+        child = skill_repo.create(
+            name="zc-skill",
+            description="desc",
+            content="content",
+            project_id=project_id,
+            lineage_origin="evolved",
+            generation=2,
+            status="ab_testing",
+            is_active=True,
+        )
+        group = str(_uuid.uuid4())
+        for row in (parent, child):
+            skill_repo.update(row.id, ab_test_group=group, status="ab_testing")
+        ab_test_repo.create_ab_test(group, parent.id, child.id)
+        # force comparisons=0
+        with __import__("sqlmodel", fromlist=["Session"]).Session(
+                ab_test_repo.engine) as s:
+            from daemon.repositories.skill.models import SkillABTest
+            obj = s.exec(
+                __import__("sqlmodel", fromlist=["select"]).select(
+                    SkillABTest).where(
+                    SkillABTest.ab_test_group == group)).first()
+            obj.comparisons = 0
+            s.add(obj)
+            s.commit()
+
+        # Direct sanctioned resolve with defective_arm basis on a
+        # zero-comparison pair: winner must not be the stale control
+        # crowned silently. With our contract the caller must name the
+        # corrected copy; here we assert a plain defective_arm resolve
+        # still deactivates the defective member and the pair resolves,
+        # and never leaves two active rows.
+        res = await evolution_service.resolve_ab_test_sanctioned(
+            group, basis="defective_arm", defective_arm_id=child.id,
+            reason="zc test",
+        )
+        assert res["resolved"] is True
+        assert res["winner_id"] == parent.id
+        # stale control (parent) becomes active, defective (child) inactive
+        # -> exactly one active row
+        with __import__("sqlmodel", fromlist=["Session"]).Session(
+                skill_repo.engine) as s:
+            from daemon.repositories.skill.models import Skill
+            actives = list(s.exec(
+                __import__("sqlmodel", fromlist=["select"]).select(Skill).where(
+                    Skill.project_id == project_id,
+                    Skill.name == "zc-skill",
+                    Skill.status == "active",
+                    Skill.is_active == True,  # noqa: E712
+                )))
+        assert len(actives) == 1

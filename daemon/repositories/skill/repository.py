@@ -80,6 +80,39 @@ from .models import (
 
 logger = logging.getLogger(__name__)
 
+import re as _re
+
+
+def _skill_version_from_content(content: Any) -> str:
+    """Derive a version string from a skill row's content front-matter.
+
+    Looks for a ``version: X.Y.Z`` line among the first few lines of
+    the content (YAML-ish front-matter style). Returns ``'unknown'``
+    when no such line is present.
+    """
+    text = content if isinstance(content, str) else (str(content) if content is not None else "")
+    for line in text.splitlines()[:20]:
+        m = _re.match(r"^\s*version\s*:\s*(\S+)", line)
+        if m:
+            return m.group(1)
+    return "unknown"
+
+class ActiveSkillConflictError(ValueError):
+    """Raised when an operation would leave more than one serving head
+    (``status='active'`` + ``is_active=True``) for a single
+    ``(name, project_id)`` family.
+
+    Scoped per ``(name, project_id)``: different projects (and global
+    vs. project rows) legitimately carry same-named rows (bank clones),
+    so a conflict is only raised when the SAME project scope would end
+    up with two active rows.
+
+    ``status='ab_testing'`` arms are the bounded transition state and
+    are intentionally tolerated (zero, one or two arms may carry
+    ``is_active=True`` during a test); the invariant only constrains
+    ``status='active'`` rows.
+    """
+
 
 # Module-level ISO-timestamp helper, mirrors infra's
 # ``_now_iso``. Model ``default_factory`` lambdas use the
@@ -292,6 +325,31 @@ class SkillRepository:
             The newly created :class:`Skill` instance.
         """
         now = _now_iso()
+        # Step 2 invariant: at most one (status='active', is_active=True)
+        # row per (name, project_id). Refuse a second active insert.
+        new_status = kwargs.get("status", "active")
+        new_is_active = kwargs.get("is_active", True)
+        if new_status == "active" and bool(new_is_active):
+            with Session(self.engine) as session:
+                stmt = (
+                    select(Skill)
+                    .where(Skill.project_id == project_id)
+                    .where(Skill.name == name)
+                    .where(Skill.status == "active")
+                    .where(Skill.is_active == True)  # noqa: E712
+                )
+                existing = list(session.exec(stmt))
+                if existing:
+                    rows_desc = ", ".join(
+                        f"id={r.id} version={_skill_version_from_content(r.content)} "
+                        f"gen={r.generation}" for r in existing
+                    )
+                    raise ActiveSkillConflictError(
+                        f"Active skill conflict for name={name!r} "
+                        f"project_id={project_id!r}: inserting a new "
+                        f"active row would leave two serving heads. "
+                        f"Conflicting existing rows: {rows_desc}"
+                    )
         skill = Skill(
             name=name,
             description=description,
@@ -579,6 +637,42 @@ class SkillRepository:
                     f"Skill not found for update: id={skill_id}"
                 )
                 return None
+            # Step 2 invariant: becoming the serving head (active) must
+            # not collide with an existing active row in the same family.
+            resulting_status = fields.get("status", skill.status)
+            resulting_is_active = fields.get("is_active", skill.is_active)
+            resulting_name = fields.get("name", skill.name)
+            resulting_project = fields.get("project_id", skill.project_id)
+            already_active = (
+                skill.status == "active" and bool(skill.is_active)
+                and skill.name == resulting_name
+                and skill.project_id == resulting_project
+            )
+            if (
+                resulting_status == "active"
+                and bool(resulting_is_active)
+                and not already_active
+            ):
+                stmt = (
+                    select(Skill)
+                    .where(Skill.project_id == resulting_project)
+                    .where(Skill.name == resulting_name)
+                    .where(Skill.status == "active")
+                    .where(Skill.is_active == True)  # noqa: E712
+                    .where(Skill.id != skill_id)
+                )
+                others = list(session.exec(stmt))
+                if others:
+                    rows_desc = ", ".join(
+                        f"id={r.id} version={_skill_version_from_content(r.content)} "
+                        f"gen={r.generation}" for r in others
+                    )
+                    raise ActiveSkillConflictError(
+                        f"Active skill conflict for name={resulting_name!r} "
+                        f"project_id={resulting_project!r}: updating to "
+                        f"active would leave two serving heads. "
+                        f"Conflicting rows: {rows_desc}"
+                    )
             for key, value in fields.items():
                 if key in protected:
                     logger.warning(
@@ -2632,6 +2726,7 @@ class SkillABTestRepository:
         loser_skill_id: str,
         *,
         require_zero_comparisons: bool = False,
+        extra_deactivate_ids: list[str] | None = None,
     ) -> bool:
         """CAS-guarded, SINGLE-TRANSACTION A/B resolution.
 
@@ -2722,6 +2817,31 @@ class SkillABTestRepository:
                     winner_skill_id,
                 )
             else:
+                # Step 2 invariant: promoting the winner to active must
+                # not leave a second serving head in the same family.
+                stmt = (
+                    select(Skill)
+                    .where(Skill.project_id == winner.project_id)
+                    .where(Skill.name == winner.name)
+                    .where(Skill.status == "active")
+                    .where(Skill.is_active == True)  # noqa: E712
+                    .where(Skill.id != winner.id)
+                )
+                others = [
+                    r for r in session.exec(stmt)
+                    if r.id not in (extra_deactivate_ids or [])
+                ]
+                if others:
+                    rows_desc = ", ".join(
+                        f"id={r.id} version={_skill_version_from_content(r.content)} "
+                        f"gen={r.generation}" for r in others
+                    )
+                    raise ActiveSkillConflictError(
+                        f"Active skill conflict for name={winner.name!r} "
+                        f"project_id={winner.project_id!r}: resolving to "
+                        f"active would leave two serving heads. "
+                        f"Conflicting rows: {rows_desc}"
+                    )
                 winner.ab_test_group = None
                 winner.status = "active"
                 # F2 (2026-11-26): the winner write MUST also restore
@@ -2734,6 +2854,35 @@ class SkillABTestRepository:
                 # state asymmetric. Same transaction, same commit.
                 winner.is_active = True
                 winner.updated_at = now
+
+            # Extra deactivations (e.g. the stale control arm in the
+            # corrective flow) run in the SAME transaction so a failure
+            # rolls everything back instead of leaving a duplicate.
+            for extra_id in (extra_deactivate_ids or []):
+                if not extra_id or extra_id == winner_skill_id:
+                    continue
+                extra_row = session.get(Skill, extra_id)
+                if extra_row is None:
+                    continue
+                # Family scoping: an extra id must belong to the same
+                # (name, project_id) family as the winner. Refuse a
+                # foreign id so a caller cannot deactivate an arbitrary
+                # (possibly other-project) row through this path.
+                if (
+                    extra_row.name != winner.name
+                    or extra_row.project_id != winner.project_id
+                ):
+                    raise ActiveSkillConflictError(
+                        f"Active skill conflict: extra_deactivate id="
+                        f"{extra_id} is not in the same family as winner "
+                        f"(name={winner.name!r}, "
+                        f"project_id={winner.project_id!r}); "
+                        f"foreign row name={extra_row.name!r}, "
+                        f"project_id={extra_row.project_id!r}"
+                    )
+                extra_row.is_active = False
+                extra_row.status = "inactive"
+                extra_row.updated_at = now
 
             session.commit()
             logger.info(

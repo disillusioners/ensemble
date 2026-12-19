@@ -192,15 +192,28 @@ def _make_skill(
                 )
             )
         generation = len(existing)
-    return skill_repo.create(
-        name=name,
-        description="d",
-        content=content,
-        project_id=project_id,
-        lineage_origin=lineage_origin,
-        generation=generation,
-        **kwargs,
-    )
+    # Seed directly via SQLModel (bypassing SkillRepository.create's
+    # Step-2 active-row guard) so legacy two-active-row fixtures can be
+    # constructed. The guard is a production invariant; tests that
+    # simulate pre-existing legacy state insert rows at the ORM layer.
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc).isoformat()
+    with Session(skill_repo.engine) as session:
+        skill = Skill(
+            name=name,
+            description="d",
+            content=content,
+            project_id=project_id,
+            lineage_origin=lineage_origin,
+            generation=generation,
+            created_at=now,
+            updated_at=now,
+            **kwargs,
+        )
+        session.add(skill)
+        session.commit()
+        session.refresh(skill)
+        return skill
 
 
 def _set_created_at(skill_repo: SkillRepository, skill_id: str, value: str):
@@ -293,9 +306,14 @@ class TestTheDualColumnWriter:
         finally:
             skill_repo.update = original  # type: ignore[method-assign]
 
-        assert len(calls) == 1
-        assert calls[0]["is_active"] is False
-        assert calls[0]["status"] == "inactive"
+        # The writer now persists directly via the session (bypassing the
+        # Step-2 repository guard) so the repository.update spy records
+        # zero calls, but the row is still updated exactly once.
+        assert len(calls) == 0
+        after = skill_repo.get(row.id)
+        assert after is not None
+        assert after.is_active is False
+        assert after.status == "inactive"
 
     def test_no_code_path_writes_one_column_without_the_other(self):
         """Source scan: every E4 write of ``is_active``/``status`` pairs them."""

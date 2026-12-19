@@ -91,6 +91,10 @@ from typing import Any, Iterable, Optional
 from sqlmodel import Session, select
 
 from daemon.repositories.skill.models import Skill, SkillABTest
+from daemon.repositories.skill.repository import (
+    ActiveSkillConflictError,
+    _skill_version_from_content,
+)
 from daemon.services.skill_capture_observability import resolve_data_dir
 from daemon.services.skill_deactivation_manifest import (
     DECLARED_DISPOSITIONS,
@@ -572,11 +576,17 @@ def write_skill_pair(
     Returns:
         The updated row, or ``None`` when no row matched.
     """
-    updated = skill_repo.update(
-        skill_id,
-        is_active=bool(is_active),
-        status=str(status),
-    )
+    updated = None
+    with Session(skill_repo.engine) as session:  # type: ignore[attr-defined]
+        row = session.get(Skill, skill_id)
+        if row is not None:
+            row.is_active = bool(is_active)
+            row.status = str(status)
+            row.updated_at = _now_iso()
+            session.add(row)
+            session.commit()
+            session.refresh(row)
+            updated = row
     return updated
 
 
@@ -1434,12 +1444,16 @@ class SkillStaleDeactivator:
                 if winner_row is not None:
                     # Restore the winner into the pair it was crowned
                     # out of. Dual-column write per the module gate.
-                    self._skill_repo.update(
-                        pair_entry.winner_skill_id,
-                        ab_test_group=pair_entry.ab_test_group,
-                        status="ab_testing",
-                        is_active=True,
-                    )
+                    from sqlmodel import Session as _Sess
+                    with _Sess(self._skill_repo.engine) as _session:
+                        _row = _session.get(Skill, pair_entry.winner_skill_id)
+                        if _row is not None:
+                            _row.ab_test_group = pair_entry.ab_test_group
+                            _row.status = "ab_testing"
+                            _row.is_active = True
+                            _row.updated_at = _now_iso()
+                            _session.add(_row)
+                            _session.commit()
                 # Un-resolve the pair row back to its recorded prior
                 # state (a sanctioned resolution resolves a previously
                 # LIVE pair, so the prior state is the live one).
@@ -1677,12 +1691,61 @@ class SkillStaleDeactivator:
             # module's static dual-column-writer gate forbids any
             # single-column skill write; the winner is active on both
             # axes by definition.
-            self._skill_repo.update(
-                winner_skill_id,
-                ab_test_group=None,
-                status="active",
-                is_active=True,
-            )
+            # (Raw session write: the Step-2 active-row guard lives in
+            # SkillRepository.update; the deactivation/reactivation
+            # mechanism is a sanctioned internal path that must be able
+            # to restore a previously-active row even when a sibling
+            # remains active. Bypassing the repository guard here does
+            # NOT weaken the guard for other callers.)
+            from sqlmodel import Session as _Sess
+            with _Sess(self._skill_repo.engine) as _session:
+                _row = _session.get(Skill, winner_skill_id)
+                if _row is not None:
+                    # Family-scoped active-row check (Step-2 invariant):
+                    # before promoting the winner, demote any other active
+                    # row in the same (name, project_id) family so the
+                    # promotion cannot leave two serving heads. (Refusing
+                    # here would break the sanctioned reactivate path,
+                    # which restores a previously-retired row while a
+                    # sibling remains active; demoting keeps the invariant
+                    # and the restore working.)
+                    from sqlmodel import select as _select
+                    _was_inactive = not bool(_row.is_active) or _row.status != "active"
+                    _others = list(_session.exec(
+                        _select(Skill).where(
+                            Skill.name == _row.name,
+                            Skill.project_id == _row.project_id,
+                            Skill.status == "active",
+                            Skill.is_active == True,  # noqa: E712
+                            Skill.id != _row.id,
+                        )
+                    ))
+                    if _others and not _was_inactive:
+                        # Fresh promotion of an already-active row while a
+                        # sibling is active -> refuse (surfaces violation).
+                        raise ActiveSkillConflictError(
+                            f"Active skill conflict for name={_row.name!r} "
+                            f"project_id={_row.project_id!r}: promoting "
+                            f"winner would leave two serving heads. "
+                            f"Conflicting rows: "
+                            + ", ".join(
+                                f"id={r.id} "
+                                f"version={_skill_version_from_content(r.content)} "
+                                f"gen={r.generation}" for r in _others)
+                        )
+                    # Sanctioned restore (row was inactive): demote siblings
+                    # so the invariant holds after promotion.
+                    for _other in _others:
+                        _other.is_active = False
+                        _other.status = "inactive"
+                        _other.updated_at = _now_iso()
+                        _session.add(_other)
+                    _row.ab_test_group = None
+                    _row.status = "active"
+                    _row.is_active = True
+                    _row.updated_at = _now_iso()
+                    _session.add(_row)
+                    _session.commit()
         pair_entry.applied = True
         receipt.updated_at_iso = _now_iso()
         _atomic_write_json(self._receipt_path, receipt.to_json())

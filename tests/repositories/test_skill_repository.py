@@ -410,9 +410,10 @@ class TestABVariants:
     def test_get_active_variant(self, skill_repo, project_id):
         """get_active_variant returns the active row when only one is active."""
         old_skill = _make_skill(skill_repo, project_id, "evolved", generation=0)
-        new_skill = _make_skill(skill_repo, project_id, "evolved", generation=1)
-        # Deactivate the older generation.
+        # Deactivate the older generation before minting the newer one
+        # (Step 2 invariant: only one active row per name/project).
         skill_repo.deactivate(old_skill.id)
+        new_skill = _make_skill(skill_repo, project_id, "evolved", generation=1)
 
         active = skill_repo.get_active_variant(project_id, "evolved")
         assert active is not None
@@ -2033,11 +2034,13 @@ class TestNextGeneration:
         ``project_id``."""
         for generation in (0, 1, 2):
             _make_skill(
-                skill_repo, project_id, "isolated", generation=generation
+                skill_repo, project_id, "isolated", generation=generation,
+                status="inactive", is_active=False,
             )
         for generation in (0, 3, 7):
             _make_skill(
-                skill_repo, other_project_id, "isolated", generation=generation
+                skill_repo, other_project_id, "isolated", generation=generation,
+                status="inactive", is_active=False,
             )
 
         assert skill_repo.next_generation(project_id, "isolated") == 3
@@ -2049,10 +2052,12 @@ class TestNextGeneration:
         """``project_id=None`` allocates above ITS OWN max (NULL family)
         and does not bleed into a named project's family."""
         for generation in (0, 4):
-            _make_skill(skill_repo, None, "global-skill", generation=generation)
+            _make_skill(skill_repo, None, "global-skill", generation=generation,
+                        status="inactive", is_active=False)
         for generation in (0, 1, 2):
             _make_skill(
-                skill_repo, project_id, "global-skill", generation=generation
+                skill_repo, project_id, "global-skill", generation=generation,
+                status="inactive", is_active=False,
             )
 
         assert skill_repo.next_generation(None, "global-skill") == 5
