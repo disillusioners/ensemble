@@ -5629,14 +5629,12 @@ def executor_unit_state_probe(
     evidence of death (RC8: on any read failure the classifier degrades
     to outcome-unobserved — never a death verdict).
     """
-    argv = ["systemctl"]
-    if bus_kind == "user":
-        argv.append("--user")
-    argv += [
+    argv = _st.systemctl_argv(
+        bus_kind,
         "show", unit,
         "-p", "LoadState", "-p", "ActiveState", "-p", "SubState",
         "-p", "Result", "-p", "ExecMainStatus",
-    ]
+    )
     # User-bus discovery (2026-12-19): the daemon inherits no login session,
     # so a bare ``systemctl --user`` from the reaper cannot find the bus.
     # Fill the two non-secret discovery vars when the caller did not supply
@@ -6757,6 +6755,20 @@ SERVICE_BRANCH_SERVICE = "service"
 SERVICE_BRANCH_LEGACY = "legacy"
 SERVICE_BRANCH_UNAVAILABLE = "unavailable"
 
+#: Monotonic probe-unit discriminator (2026-12-19): pid+epoch can collide
+#: for two calls in the same second; a process-local sequence makes the
+#: transient probe name unique per call, no self-collision.  (A plain
+#: module integer — NOT ``itertools.count``, which the ADR-034 AST pin
+#: reads as occurrence-counting.)
+_DETECT_PROBE_SEQ = 0
+
+
+def _next_detect_probe_seq() -> int:
+    """The next probe-unit discriminator (monotonic, per process)."""
+    global _DETECT_PROBE_SEQ
+    _DETECT_PROBE_SEQ += 1
+    return _DETECT_PROBE_SEQ
+
 
 def _service_detect_real(env: dict[str, str] | None = None) -> tuple[str, str, str]:
     """Real detector — returns ``(branch, bus_kind, reason)``.
@@ -6767,12 +6779,14 @@ def _service_detect_real(env: dict[str, str] | None = None) -> tuple[str, str, s
     The ``env`` arg, when supplied, is the EXACT env the spawn inherits
     (executor_env shape). Detection probes with THIS env, not the daemon's
     ambient — on session-env Linux hosts (r-f82e fix cycle 1) the
-    bus-discovery vars (XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS) are
-    ambient in the daemon process but the allowlist strips them from the
-    spawn env, so probing with ambient would falsely report "user bus
-    available" while the spawn would lack the bus address and the unit
-    would never start. ``env=None`` preserves the ambient probe for the
-    never-raises pin that exercises a hostile PATH.
+    bus-discovery vars (XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS) can be
+    ambient in the daemon process while the spawn env differs, so probing
+    with ambient could falsely report "user bus available" while the spawn
+    lacks the bus address and the unit never starts.  (The vars ARE in
+    ``EXECUTOR_ENV_ALLOWLIST`` and ``spawn_executor`` fills them; the
+    point is to probe with EXACTLY what the spawn will inherit.)
+    ``env=None`` preserves the ambient probe for the never-raises pin that
+    exercises a hostile PATH.
 
     Detection must NEVER raise: the catch-all returns ``unavailable``
     (loud-refusal class) — on a unit-managed host a swallowed exception
@@ -6796,28 +6810,42 @@ def _service_detect_real(env: dict[str, str] | None = None) -> tuple[str, str, s
                     "systemd PID1 present but systemd-run binary not on PATH")
         # Probe exactly what we will do — a transient SERVICE start (the
         # old scope probe tested --scope, a different unit class). Probe
-        # name carries pid+epoch: unique per call, no self-collision.
-        # Probes run with ``env=env`` (the spawn env), NOT the daemon's
-        # full ambient (r-f82e fix cycle 1 parity — pin 6a).
-        probe_unit = f"ensemble-upgrade-detect-{os.getpid()}-{int(time.time())}"
+        # name carries pid+epoch+MONOTONIC counter: unique per call, so a
+        # same-second double call can never collide on the unit name
+        # (fail-loud today; the counter makes it impossible).
+        probe_unit = (
+            f"ensemble-upgrade-detect-{os.getpid()}-{int(time.time())}"
+            f"-{_next_detect_probe_seq()}"
+        )
         err_tail = ""
-        # Bus preference (2026-12-19): the USER manager is the default and
-        # the ONLY bus an ``auto``/``user`` preference probes first.  The
-        # LEGACY SYSTEM bus is probed only for an explicit opt-in or as the
-        # loud ``auto`` fallback (``ENSEMBLE_TRANSIENT_BUS``) — never
-        # silently once the polkit grant is revoked.
+        # Bus preference (2026-12-19): the preference → bus POLICY is the
+        # ONE helper (``resolve_spawn_bus``); the legacy-system warning is
+        # emitted by the SPAWN site (spawn_executor), not here — so it
+        # fires from one place.  We ask the resolver for the primary bus
+        # (warn=False) and still PROBE the actual mint below.
         preference = _st.configured_bus_preference()
+        # Single-source the preference → bus POLICY (and keep the legacy
+        # warning at the ONE spawn site): ``resolve_spawn_bus`` decides the
+        # explicit case; auto still PROBES user-first then the legacy bus
+        # (the probe is the authority on actual minting, on hosts where the
+        # socket check and the mint disagree).
+        primary_bus, _pref_reason = _st.resolve_spawn_bus(preference, warn=False)
+        if preference == _st.BUS_AUTO:
+            probe_buses = [_st.BUS_USER, _st.BUS_SYSTEM]
+        else:
+            probe_buses = [primary_bus]
         probe_argv_list: list[list[str]] = []
-        if preference in (_st.BUS_AUTO, _st.BUS_USER):
-            probe_argv_list.append(
-                ["systemd-run", "--user", f"--unit={probe_unit}",
-                 "--quiet", "--collect", "/bin/true"]
-            )
-        if preference in (_st.BUS_AUTO, _st.BUS_SYSTEM):
-            probe_argv_list.append(
-                ["systemd-run", f"--unit={probe_unit}",
-                 "--quiet", "--collect", "/bin/true"]
-            )
+        for bus_name in probe_buses:
+            if bus_name == _st.BUS_USER:
+                probe_argv_list.append(
+                    ["systemd-run", "--user", f"--unit={probe_unit}",
+                     "--quiet", "--collect", "/bin/true"]
+                )
+            else:
+                probe_argv_list.append(
+                    ["systemd-run", f"--unit={probe_unit}",
+                     "--quiet", "--collect", "/bin/true"]
+                )
         for probe_argv in probe_argv_list:
             bus = "user" if "--user" in probe_argv else "system"
             try:

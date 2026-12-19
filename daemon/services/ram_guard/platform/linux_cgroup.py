@@ -312,14 +312,32 @@ def classify_spawn_failure(stderr_text: str, returncode: int) -> str:
     return CAPABILITY_SPAWN_FAILED
 
 
+#: Latch: the explicit-system-bus warning is emitted ONCE per process
+#: (every per-read ``_resolve_bus('system')`` would otherwise log at 1 Hz).
+_EXPLICIT_SYSTEM_BUS_WARNED = False
+
+
 def _resolve_bus(bus: Optional[str]) -> str:
     """The bus to use: an explicit one, else the resolved spawn bus.
 
-    ``None`` → :func:`daemon.systemd_transient.resolve_spawn_bus`
+    ``None`` → :func:`systemd_bus.resolve_spawn_bus`
     (``ENSEMBLE_TRANSIENT_BUS``: auto → the user manager when reachable).
+
+    An EXPLICIT ``BUS_SYSTEM`` is not silent: it logs the revocation
+    consequence ONCE per process (the per-read call sites would otherwise
+    flood the log).  An explicit ``BUS_USER`` needs no warning.
     """
-    if bus in (BUS_USER, BUS_SYSTEM):
-        return bus
+    global _EXPLICIT_SYSTEM_BUS_WARNED
+    if bus == BUS_USER:
+        return BUS_USER
+    if bus == BUS_SYSTEM:
+        if not _EXPLICIT_SYSTEM_BUS_WARNED:
+            logger.warning(
+                "%s (explicit enforcer/read bus=system)",
+                _st.LEGACY_SYSTEM_BUS_WARNING,
+            )
+            _EXPLICIT_SYSTEM_BUS_WARNED = True
+        return BUS_SYSTEM
     return _st.resolve_spawn_bus()[0]
 
 
@@ -1234,14 +1252,23 @@ def boot_sweep(
     **BOTH MANAGERS (2026-12-19 transition safety).**  New units are
     minted on the USER manager, but a unit left by a PRE-migration daemon
     lives on the legacy SYSTEM manager and must still be swept.  The
-    sweep therefore walks ``buses`` — default: the resolved spawn bus plus
-    the legacy ``system`` bus (deduplicated).  A legacy-bus failure (e.g.
-    the polkit grant already revoked) is REPORTED in ``errors``, never
-    silent — the units stay capped, which is a leak, not a safety hole.
+    sweep therefore walks ``buses`` — default: BOTH managers (the resolved
+    spawn bus first, then the other leg), unconditionally, so an explicit
+    ``ENSEMBLE_TRANSIENT_BUS=system`` still sweeps the user leg.  A
+    legacy-bus failure (e.g. the polkit grant already revoked) is REPORTED
+    in ``errors``, never silent — the units stay capped, which is a leak,
+    not a safety hole.
     """
     if buses is None:
-        resolved = _resolve_bus(None)
-        buses = [resolved]
+        # Transition safety (2026-12-19): sweep BOTH managers
+        # UNCONDITIONALLY.  The resolved spawn bus goes first, then the
+        # other leg — even an explicit ``ENSEMBLE_TRANSIENT_BUS=system``
+        # still sweeps the USER leg (units minted before the preference
+        # was pinned live there).  A failed leg is REPORTED (W3), never
+        # silent.
+        buses = [_resolve_bus(None)]
+        if BUS_USER not in buses:
+            buses.insert(0, BUS_USER)
         if BUS_SYSTEM not in buses:
             buses.append(BUS_SYSTEM)
     ordered: List[str] = []

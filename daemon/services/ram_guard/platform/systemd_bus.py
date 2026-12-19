@@ -184,6 +184,7 @@ def resolve_spawn_bus(
     uid: Optional[int] = None,
     environ: Optional[MutableMapping[str, str]] = None,
     bus_path: Optional[str] = None,
+    warn: bool = True,
 ) -> tuple:
     """``(bus, reason)`` — the bus a NEW transient unit goes to.
 
@@ -191,10 +192,16 @@ def resolve_spawn_bus(
     tail the caller can journal/log.  The legacy system bus is NEVER chosen
     silently: an explicit opt-in logs the revocation consequence, and an
     ``auto`` fallback (user manager unreachable) logs it too.
+
+    ``warn=False`` suppresses the legacy-path warning for callers that only
+    want the DECISION (e.g. the upgrade detector, which probes the actual
+    mint and leaves the ONE runtime warning to the spawn site).  The
+    decision policy itself stays single-sourced here.
     """
     pref = preference or configured_bus_preference(environ)
     if pref == BUS_SYSTEM:
-        logger.warning(LEGACY_SYSTEM_BUS_WARNING + " (explicit opt-in)")
+        if warn:
+            logger.warning(LEGACY_SYSTEM_BUS_WARNING + " (explicit opt-in)")
         return BUS_SYSTEM, "explicit opt-in (legacy system bus)"
     if pref == BUS_USER:
         if user_manager_available(uid, bus_path=bus_path):
@@ -205,9 +212,10 @@ def resolve_spawn_bus(
     # auto
     if user_manager_available(uid, bus_path=bus_path):
         return BUS_USER, ""
-    logger.warning(
-        LEGACY_SYSTEM_BUS_WARNING + " (auto fallback: user manager unreachable)"
-    )
+    if warn:
+        logger.warning(
+            LEGACY_SYSTEM_BUS_WARNING + " (auto fallback: user manager unreachable)"
+        )
     return BUS_SYSTEM, "auto fallback: user manager unreachable (legacy system bus)"
 
 

@@ -424,3 +424,21 @@ class TestListUnitsFailure:
         assert stopped == 0
         assert "user: list-units: rc=1" in errors, errors
         assert "system: list-units: rc=1" in errors, errors
+
+
+class TestBootSweepBothLegsUnconditional:
+    def test_explicit_system_preference_still_sweeps_the_user_leg(
+        self, monkeypatch
+    ):
+        """buses=None with a system-resolved spawn bus must STILL sweep the
+        user leg (transition safety): a unit minted before the preference
+        was pinned lives there."""
+        monkeypatch.setattr(
+            lc._st, "resolve_spawn_bus", lambda *a, **k: ("system", "")
+        )
+        runner = RecordingRunner(units=[UNIT])
+        stopped, errors = lc.boot_sweep(runner=runner, max_units=8)
+        assert errors == []
+        assert stopped == 2
+        assert ["systemctl", "--user", "stop", UNIT] in runner.calls
+        assert ["systemctl", "stop", UNIT] in runner.calls

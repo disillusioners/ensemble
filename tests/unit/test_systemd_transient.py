@@ -220,3 +220,32 @@ class TestLeafMatching:
             st.unit_in_cgroup_path(nested, ("ensemble-upgrade-",)) == ""
         )
         assert st.unit_in_cgroup_path("/user.slice/user-1000.slice") == ""
+
+
+class TestLeafPrefixConfusion:
+    """A prefix-sharing unit name must NOT match (leaf matching is exact).
+
+    Logic was already correct; this is the missing pin (review fold-in,
+    2026-12-19): ``ensemble-exec-10.service`` shares the prefix of
+    ``ensemble-exec-1.service`` and must not be attributed to it.
+    """
+
+    def test_a_longer_unit_name_does_not_match_the_shorter(self):
+        assert (
+            st.leaf_matches_unit(
+                "/system.slice/ensemble-exec-10.service",
+                "ensemble-exec-1.service",
+            )
+            is False
+        )
+        assert (
+            st.leaf_matches_unit(
+                "/system.slice/ensemble-exec-1.service",
+                "ensemble-exec-10.service",
+            )
+            is False
+        )
+
+    def test_the_user_leaf_does_not_prefix_match(self):
+        leaf = st.unit_leaf_user("ensemble-exec-10.service", UID)
+        assert st.leaf_matches_unit(leaf, "ensemble-exec-1.service", uid=UID) is False
