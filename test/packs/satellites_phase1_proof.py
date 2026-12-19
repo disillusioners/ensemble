@@ -409,6 +409,7 @@ def unit_show(unit: str) -> Dict[str, str]:
         "show", unit,
         "-p", "LoadState", "-p", "ActiveState", "-p", "MainPID",
         "-p", "ActiveEnterTimestamp", "-p", "ExecMainStatus", "-p", "SubState",
+        "-p", "FragmentPath",
     )
     state: Dict[str, str] = {"_rc": str(rc)}
     for line in out.splitlines():
@@ -561,6 +562,8 @@ class Rig:
         self.product_before: Optional[Dict[str, Any]] = None
         self.product_after: Optional[Dict[str, Any]] = None
         self.product_changed: List[str] = []
+        self.fragment_path: Optional[str] = None
+        self.footprints: List[Dict[str, Any]] = []
         self.env_db: Dict[str, str] = {}
         self.king_root = os.path.join(self.rig_root, "king")
         self.gate_root = os.path.join(self.rig_root, "gate-root")
@@ -932,11 +935,19 @@ class Rig:
                     detail = json.loads(line.split("=", 1)[1].strip())
                 except Exception:
                     detail = line.split("=", 1)[1].strip()
+        # THE ALARM OBSERVABLE (CLI shape): make_default_alarm(None) is log-only
+        # — a WARNING on stderr: "satellite ensure ALARM: <outcome> — {json}".
+        alarm_re = re.compile(r"satellite ensure ALARM:\s*(\S+)")
+        alarm_lines = [ln for ln in (err or "").splitlines()
+                       if "satellite ensure ALARM" in ln]
+        alarm_outcomes = [m.group(1) for ln in alarm_lines for m in [alarm_re.search(ln)] if m]
         result = {
             "via": via, "fenced": fenced, "db": db, "main_port": main_port,
             "rc": rc, "outcome": outcome, "detail": detail, "elapsed_s": elapsed,
             "stdout_tail": (out or "").strip().splitlines()[-8:],
             "stderr_tail": (err or "").strip().splitlines()[-8:],
+            "alarm_lines": [ln[:400] for ln in alarm_lines],
+            "alarm_outcomes": alarm_outcomes,
             "rows": self.audit_rows(db),
         }
         if rc != 0 or not outcome:
@@ -1064,6 +1075,8 @@ class Rig:
             record["environ_raw_sha256"] = hashlib.sha256(
                 read_environ_bytes(pid) or b"").hexdigest()
         self.main_boots[b] = record
+        if pid and pid_alive(pid):
+            self.snapshot_cgroup(f"proof-main-b{b}", pid=pid)
         return record
 
     def _wait_http_url(self, url: str, deadline_s: float) -> Tuple[float, Optional[int]]:
@@ -1209,6 +1222,12 @@ class Rig:
             code, body, _raw = http_get(f"http://127.0.0.1:{SAT_PORT}/views/livez", timeout=2.0)
             last_code, last_body = code, body
             if code is not None and self.PR.is_living_body(code, body or {}):
+                try:
+                    for h in self.find_listener_holders("/proc", port=SAT_PORT,
+                                                        exclude_pid=os.getpid()):
+                        self.snapshot_cgroup("satellite-unit", pid=getattr(h, "pid", None))
+                except Exception:
+                    pass
                 return True, round(time.monotonic() - started, 2), code, body
             time.sleep(0.4)
         return False, round(time.monotonic() - started, 2), last_code, last_body
@@ -1236,6 +1255,109 @@ class Rig:
             "state_before": {k: v for k, v in state_before.items() if not k.startswith("_")},
             "final_state": state or unit_show(WIN_UNIT), "waited_s": round(waited, 2),
         }
+
+    # ── G3-FRAGMENT: the static-fragment shape ──────────────────────────
+    # The ONE file this harness may create under the real HOME: it names the
+    # FENCED unit and nothing else, and cleanup removes it (allow-listed).
+    FRAGMENT_BASENAME = "ensemble-satellite-views@dev-fenced-rig.service"
+    FRAGMENT_BODY = (
+        "[Unit]\n"
+        "Description=satellites proof-gate fragment stub (tester-owned; removed by the harness)\n"
+        "\n"
+        "[Service]\n"
+        "Type=oneshot\n"
+        "ExecStart=/bin/true\n"
+    )
+
+    def user_unit_dir(self) -> Optional[str]:
+        """The user-writable element of the user manager's unit search path."""
+        rc, out, _err = systemctl("show", "-p", "UnitPath")
+        candidates: List[str] = []
+        if rc == 0 and out.strip():
+            value = out.strip()
+            if value.startswith("UnitPath="):
+                value = value.split("=", 1)[1]
+            candidates = [p for p in value.split() if p]
+        home = os.path.expanduser("~")
+        home_cfg = os.path.join(home, ".config", "systemd", "user")
+        for cand in candidates + [home_cfg]:
+            if cand.startswith(home + "/"):
+                return cand
+        for cand in candidates:
+            if cand.startswith("/home/"):
+                return cand
+        return None
+
+    def register_fragment(self, path: str) -> bool:
+        """Allow-list guard: ONLY the fenced-unit basename under the user HOME."""
+        if os.path.basename(path) != self.FRAGMENT_BASENAME:
+            return False
+        parent = os.path.dirname(os.path.abspath(path))
+        if not parent.startswith(os.path.expanduser("~") + "/"):
+            return False
+        self.fragment_path = path
+        return True
+
+    def remove_fragment(self) -> dict:
+        path = self.fragment_path
+        if not path:
+            return {"removed": False, "reason": "no fragment registered"}
+        allowed = (os.path.basename(path) == self.FRAGMENT_BASENAME
+                   and os.path.dirname(os.path.abspath(path)).startswith(
+                       os.path.expanduser("~") + "/"))
+        ok, err = False, ""
+        if allowed and os.path.exists(path):
+            try:
+                os.unlink(path)
+                ok = True
+            except OSError as exc:
+                err = f"{type(exc).__name__}: {exc}"
+        elif not allowed:
+            err = "allow-list guard refused removal"
+        rc, _o, r_err = systemctl("daemon-reload")
+        state = unit_show(WIN_UNIT)
+        return {"removed": ok, "error": err, "daemon_reload_rc": rc,
+                "daemon_reload_err": r_err.strip()[:200],
+                "exists_after": os.path.exists(path),
+                "load_state_after": state.get("LoadState")}
+
+    # ── FOOTPRINT: per-cgroup peak memory (pure sysfs reads) ────────────
+    def snapshot_cgroup(self, label: str, pid: Optional[int] = None,
+                        cgroup_leaf: Optional[str] = None) -> Optional[dict]:
+        leaf = cgroup_leaf or (read_cgroup_leaf(pid) if pid else None)
+        if not leaf:
+            return None
+        entry: Dict[str, Any] = {"label": label, "cgroup": leaf}
+        base = "/sys/fs/cgroup"
+        v2 = os.path.exists(os.path.join(base, "cgroup.controllers"))
+        if v2:
+            root = os.path.join(base, leaf.lstrip("/"))
+            candidates = [os.path.join(root, "memory.peak"),
+                          os.path.join(root, "memory.current")]
+        else:
+            root = os.path.join(base, "memory", leaf.lstrip("/"))
+            candidates = [os.path.join(root, "memory.max_usage_in_bytes"),
+                          os.path.join(root, "memory.usage_in_bytes")]
+        for rel in candidates:
+            text = read_text(rel)
+            if text:
+                try:
+                    value = int(text.strip())
+                    entry.update({"source": os.path.basename(rel), "bytes": value,
+                                  "mib": round(value / 1048576.0, 1)})
+                    break
+                except ValueError:
+                    continue
+        entry.setdefault("source", "unreadable")
+        entry.setdefault("bytes", None)
+        entry.setdefault("mib", None)
+        for i, prior in enumerate(self.footprints):
+            if prior.get("label") == label and prior.get("cgroup") == leaf:
+                if (entry.get("bytes") or 0) >= (prior.get("bytes") or 0):
+                    self.footprints[i] = entry
+                return entry
+        self.footprints.append(entry)
+        return entry
 
     def wait_port_free(self, port: int = SAT_PORT, timeout_s: float = 30.0) -> dict:
         started = time.monotonic()
@@ -1401,6 +1523,8 @@ class Rig:
         # 4. wait 19872 free
         free = self.wait_port_free(SAT_PORT, 30.0)
         details["port_free"] = free
+        # 4b. the ONE real-HOME file (G3-FRAGMENT): exact-filename allow-list
+        details["fragment_cleanup"] = self.remove_fragment()
         # 5. census
         sat_units = unit_list("ensemble-satellite-*")
         proof_units = unit_list("satellites-proof-*")
@@ -2257,6 +2381,8 @@ def group_gate(rig: Rig) -> None:
         except ValueError:
             main_pid_now = 0
         sat_pid = holders[0].get("pid") if holders and holders[0].get("pid") else main_pid_now
+        if sat_pid:
+            rig.snapshot_cgroup("satellite-unit", pid=sat_pid)
         env_subset = rig.env_subset_check(sat_pid) if sat_pid else {"subset": False}
         main_hash_after = (stable_environ(main_pid)[0] if main_pid and pid_alive(main_pid) else None)
         main_names_after = environ_names(main_pid) if main_pid and pid_alive(main_pid) else []
@@ -2264,9 +2390,30 @@ def group_gate(rig: Rig) -> None:
                                  "ENSEMBLE_LIVE_VIEWS_")
         uid_sat = uid_of(sat_pid) if sat_pid else None
         uid_main = uid_of(main_pid) if main_pid and pid_alive(main_pid) else None
+        loser_tag = next((t for t in ("a", "b")
+                          if results.get(t, {}).get("outcome") != "started:ok"), None)
+        loser = results.get(loser_tag, {}) if loser_tag else {}
+        loser_rows = loser.get("rows") or []
+        loser_detail = loser_rows[-1].get("detail") if loser_rows else {}
+        if not isinstance(loser_detail, dict):
+            loser_detail = {}
+        alarm_ev = {
+            "observable": "stderr line 'satellite ensure ALARM: <outcome>' "
+                          "(make_default_alarm(None) is a log-only WARNING on stderr)",
+            "loser_tag": loser_tag,
+            "loser_outcome": loser.get("outcome"),
+            "loser_alarm_lines": loser.get("alarm_lines", []),
+            "loser_alarm_outcomes": loser.get("alarm_outcomes", []),
+            "loser_fragment_path": loser_detail.get("fragment_path", "<no rows>"),
+            "verdict": ("alarm: not raised"
+                        if loser.get("outcome") == "started:lost-race"
+                        and not loser.get("alarm_lines")
+                        else f"alarm observable: {loser.get('alarm_lines') or 'none'}"),
+        }
         checks = {
             "exactly_one_started_ok": ok_count == 1,
-            "other_lost_race_or_exited": (lost + exited) == 1,
+            "loser_is_lost_race": lost == 1,
+            "loser_no_alarm": bool(loser) and not loser.get("alarm_lines"),
             "single_holder_pid": len(holders) == 1,
             "holder_is_unit_mainpid": len(holders) == 1 and (
                 holders[0].get("pid") == main_pid_now if main_pid_now else True),
@@ -2278,6 +2425,7 @@ def group_gate(rig: Rig) -> None:
             "static_daemon_unit_clean": grep_count == 0,
             "uid_sat_eq_main_eq_ensure": uid_sat == uid_main == os.getuid(),
         }
+
         def _brief(tag: str) -> dict:
             r = results.get(tag, {}) or {}
             d = r.get("detail") if isinstance(r.get("detail"), dict) else {}
@@ -2285,30 +2433,128 @@ def group_gate(rig: Rig) -> None:
                 "outcome": r.get("outcome"),
                 "rc": r.get("rc"),
                 "refused_reason": (d or {}).get("refused_reason"),
+                "fragment_path": (d or {}).get("fragment_path"),
                 "stderr": str((d or {}).get("stderr") or "")[:500],
                 "returncode": (d or {}).get("returncode"),
                 "elapsed_s": r.get("elapsed_s"),
                 "rows": [x["outcome"] for x in (r.get("rows") or [])],
+                "alarm_outcomes": r.get("alarm_outcomes", []),
             }
 
         ev = {"concurrent": {tag: _brief(tag) for tag in ("a", "b")},
-              "loser_stderr_mentions_already": any(
-                  "already" in str((results[t].get("detail") or {}).get("stderr") or "").lower()
-                  for t in ("a", "b") if results.get(t, {}).get("outcome") != "started:ok"),
+              "alarm_evidence": alarm_ev,
               "elapsed_s": elapsed, "unit_state": state, "holders": holders,
               "satellite_units": units, "env_subset": env_subset,
               "main_hash_before": main_hash_before, "main_hash_after": main_hash_after,
               "grep_daemon_unit": grep_count, "uids": {"sat": uid_sat, "main": uid_main,
               "ensure": os.getuid()}, "checks": checks}
         return ("PASS" if all(checks.values()) else "FAIL"), ev, \
-            ("two concurrent ensures: exactly one started:ok, one lost-race, one holder/unit"
+            ("two concurrent ensures: exactly one started:ok, loser started:lost-race "
+             "with NO alarm, one holder/unit"
              if all(checks.values()) else
-             "SAFETY HOLDS (one satellite/unit/holder); FINDING: the race loser is audited "
-             "start-refused:other (systemd: 'was already loaded or has a fragment file') — "
-             "classify_start_failure does not match that variant, so it is NOT the documented "
-             "started:lost-race (and it alarms)")
+             "race semantics off: see alarm_evidence + concurrent details")
 
     rig.run("G3", g3_fn)
+
+    def g3_fragment_fn():
+        """Static-fragment shape: a REAL fragment under the FENCED unit name.
+
+        The ONLY file this harness may create under the real HOME (exact
+        basename allow-list; names the FENCED unit only). Expected on the
+        frozen tree: ensure -> start-refused:unit-fragment-exists + ALARM;
+        no unit started; port stays free. Then fragment removed + daemon-reload
+        -> LoadState not-found; cleanup also removes it (atexit/SIGTERM).
+        """
+        frag_evidence: Dict[str, Any] = {}
+        # a leftover transient from G3 must be gone: empty port + unit not running
+        rig.stop_satellite_unit()
+        free = rig.wait_port_free(SAT_PORT, 30.0)
+        pre_state = rig.satellite_unit_state()
+        frag_evidence["pre"] = {"port_free": free,
+                                "unit": {k: v for k, v in pre_state.items()
+                                         if not k.startswith("_")}}
+        if not free["free"]:
+            return "FAIL", frag_evidence, "port not free before the fragment leg"
+        config_dir = rig.user_unit_dir()
+        frag_evidence["config_dir"] = config_dir
+        if not config_dir:
+            return "NV", frag_evidence, "no user-writable user-manager unit config dir"
+        try:
+            os.makedirs(config_dir, exist_ok=True)
+            probe_file = os.path.join(config_dir, ".sat-proof-write-probe")
+            with open(probe_file, "w") as fh:
+                fh.write("x")
+            os.unlink(probe_file)
+            writable = True
+        except OSError as exc:
+            frag_evidence["writable_error"] = f"{type(exc).__name__}: {exc}"
+            writable = False
+        if not writable:
+            return "NV", frag_evidence, "user unit config dir not writable"
+        frag_path = os.path.join(config_dir, rig.FRAGMENT_BASENAME)
+        if not rig.register_fragment(frag_path):
+            return "NV", frag_evidence, "fragment allow-list guard refused the path"
+        with open(frag_path, "w", encoding="utf-8") as fh:
+            fh.write(rig.FRAGMENT_BODY)
+        frag_evidence["fragment"] = {"path": frag_path, "bytes": os.path.getsize(frag_path)}
+        rc_dr, _o, err_dr = systemctl("daemon-reload")
+        frag_evidence["daemon_reload"] = {"rc": rc_dr, "err": err_dr.strip()[:200]}
+        state = rig.satellite_unit_state()
+        loaded = (state.get("LoadState") == "loaded"
+                  and bool(state.get("FragmentPath")))
+        frag_evidence["loaded_state"] = {k: v for k, v in state.items()
+                                         if not k.startswith("_")}
+        if not loaded:
+            ev = dict(frag_evidence)
+            ev["cleanup"] = rig.remove_fragment()
+            return "NV", ev, "user manager did not pick up the fragment (LoadState/FragmentPath)"
+        res = rig.ensure(db=os.path.join(rig.audit_dir, "g3frag.db"), via="source",
+                         main_port=18080)
+        outcomes = rig.ensure_outcomes(res)
+        rows = res["rows"]
+        row_detail = rows[-1].get("detail") if rows else {}
+        if not isinstance(row_detail, dict):
+            row_detail = {}
+        state_after = rig.satellite_unit_state()
+        port_now = rig.PO.listener_inodes_for_port("/proc", SAT_PORT)
+        alarm_ev = {
+            "observable": "stderr line 'satellite ensure ALARM: <outcome>' "
+                          "(make_default_alarm(None) is a log-only WARNING on stderr)",
+            "alarm_lines": res.get("alarm_lines", []),
+            "alarm_outcomes": res.get("alarm_outcomes", []),
+            "verdict": ("alarm: raised"
+                        if res.get("outcome") == "start-refused:unit-fragment-exists"
+                        and "start-refused:unit-fragment-exists" in res.get("alarm_outcomes", [])
+                        else f"alarm observable: {res.get('alarm_lines') or 'none'}"),
+        }
+        checks = {
+            "outcome_fragment_refusal": res["outcome"] == "start-refused:unit-fragment-exists",
+            "alarm_raised": ("start-refused:unit-fragment-exists"
+                             in res.get("alarm_outcomes", [])),
+            "row_names_fragment": row_detail.get("fragment_path") == frag_path,
+            "no_unit_started": (state_after.get("ActiveState") == "inactive"
+                                and state_after.get("MainPID") in ("", "0")),
+            "port_still_free": port_now.state == "ok" and not port_now.inodes,
+        }
+        ev = {**frag_evidence,
+              "ensure": {"rc": res["rc"], "outcome": res["outcome"],
+                         "outcomes": outcomes, "elapsed_s": res["elapsed_s"]},
+              "row_detail": {"fragment_path": row_detail.get("fragment_path"),
+                             "suspected_cause": row_detail.get("suspected_cause")},
+              "alarm_evidence": alarm_ev,
+              "unit_after": {k: v for k, v in state_after.items() if not k.startswith("_")},
+              "port_after": {"state": port_now.state, "inodes": sorted(port_now.inodes)},
+              "checks": checks}
+        ev["fragment_removal"] = rig.remove_fragment()
+        ev["load_state_after_removal"] = ev["fragment_removal"].get("load_state_after")
+        checks["fragment_gone_and_unloaded"] = (
+            not ev["fragment_removal"].get("exists_after")
+            and ev["fragment_removal"].get("load_state_after") == "not-found")
+        return ("PASS" if all(checks.values()) else "FAIL"), ev, \
+            ("static fragment -> start-refused:unit-fragment-exists + ALARM; removed after"
+             if all(checks.values()) else "fragment shape off: see checks")
+
+    rig.run("G3-FRAGMENT", g3_fragment_fn)
 
     def g4_fn():
         hits = {}
@@ -2411,8 +2657,21 @@ def group_e13(rig: Rig) -> None:
         new_release = rig.V.read_exe_release(new_exe) if new_exe else None
         live_after = rig.livez()[2]
         ok_row = next((r for r in rows if r["outcome"] == "started:ok"), None)
-        unverified = bool(isinstance(ok_row, dict) and isinstance(ok_row.get("detail"), dict)
-                          and "replacement-unverified" in (ok_row["detail"] or {}))
+        # FIX (tester round): the old check was `"replacement-unverified" in
+        # detail` — a dict-KEY membership test that can never hold. The REAL
+        # product key (daemon/satellites/ensure.py:_verify_new_release) is
+        # ``replacement_verified`` (bool): started:ok carries True; the failure
+        # shape lands on its OWN outcome row `started:replacement-unverified`
+        # with replacement_verified False.
+        unverified_row = next(
+            (r for r in rows if r.get("outcome") == "started:replacement-unverified"), None)
+        unverified = bool(
+            unverified_row is not None
+            or (isinstance(ok_row, dict) and isinstance(ok_row.get("detail"), dict)
+                and ok_row["detail"].get("replacement_verified") is False)
+        )
+        replacement_verified = (ok_row or {}).get("detail", {}).get(
+            "replacement_verified") if isinstance(ok_row, dict) else None
         checks = {
             "planted_was_living": live_ok,
             "planted_release_expected": planted_release == plant_version,
@@ -2429,6 +2688,10 @@ def group_e13(rig: Rig) -> None:
         ev = {"planted": planted.evidence(), "planted_release": planted_release,
               "livez_before": {"ok": live_ok, "s": live_s, "code": live_code},
               "ensure": {"rc": res["rc"], "outcome": res["outcome"], "outcomes": outcomes},
+              "replacement_key": "replacement_verified",
+              "replacement_verified": replacement_verified,
+              "unverified_row_present": unverified_row is not None,
+              "alarm_lines": res.get("alarm_lines", []),
               "kill_pending": kp, "killed": killed, "planted_gone": planted_gone,
               "new_pid": new_pid, "new_exe": new_exe, "new_release": new_release,
               "new_living": live_after, "checks": checks}
@@ -2528,6 +2791,14 @@ GROUPS = {
 }
 
 
+LEG_HINTS = {
+    "lifecycle": "king-ensure + main-boot/stop + same-pid-adopt",
+    "killpath": "kill-ladder(SIGKILL-leg) + foreign-refusals + preprobe-refusals",
+    "gate": "boot-hook + concurrent-race + fragment-refusal",
+    "e13": "versioning same/replace/unestablishable",
+}
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="satellites_phase1_proof",
@@ -2570,6 +2841,15 @@ def main(argv: Optional[List[str]] = None) -> int:
             rig.cleanup(reason)
         except Exception as exc:  # noqa: BLE001
             print(f"CLEANUP: DIRTY exception={type(exc).__name__}: {exc}", flush=True)
+        # FOOTPRINT: peak memory per cgroup the run touched (pure sysfs reads)
+        try:
+            rig.snapshot_cgroup("harness", pid=os.getpid())
+        except Exception:
+            pass
+        print(f"FOOTPRINT-HINT group={args.group} legs={LEG_HINTS.get(args.group, 'mixed')}",
+              flush=True)
+        print("FOOTPRINT: " + json.dumps({"cgroups": rig.footprints, "loadavg": loadavg()},
+                                         default=str, sort_keys=True)[:2500], flush=True)
         rig.write_evidence()
         rig.copy_evidence()
         print("LOADAVG: " + loadavg(), flush=True)

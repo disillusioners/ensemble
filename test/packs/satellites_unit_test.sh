@@ -4,7 +4,7 @@
 # Pack:    satellites_unit_test
 # Type:    unit
 # Limit:   2 minutes  (script-internal `timeout 110`; caller wraps `timeout 300`)
-# Scope:   SATELLITES Phase-1 pure-unit suites (243 nodes expected):
+# Scope:   SATELLITES Phase-1 pure-unit suites (379 nodes expected):
 #            - tests/unit/satellites/                    (8 test modules)
 #            - tests/unit/test_satellites_env_assembly.py
 #          Pure unit only: no DB, no network, no daemon, no systemctl.
