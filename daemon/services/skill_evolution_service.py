@@ -61,7 +61,10 @@ from typing import Any, Optional
 
 from sqlalchemy.exc import IntegrityError
 
+from ..repositories.skill.repository import ActiveSkillConflictError
+
 from .embedded_llm_stream import stream_text
+from .skill_deactivation import SkillPair, restore_skill_pair
 from .skill_job_dispatcher import (
     EVOLUTION_TYPE_FIX,
     SkillGenerationAllocationExhausted,
@@ -1422,6 +1425,113 @@ class SkillEvolutionService:
         project_id = getattr(skill, "project_id", None)
         name = skill.name
 
+        # C-4 (2026-12-19): on a legacy family a leftover ACTIVE head
+        # (the very stale shadow row the incident created) would make
+        # the corrected copy's mint raise ActiveSkillConflictError (a
+        # ValueError) — unhandled in this path. Demote those leftover
+        # heads first (they are superseded by the corrected copy) so the
+        # corrected copy can become the sole serving head. Rows that are
+        # arms of another LIVE A/B pair are left alone (we cannot
+        # retire another experiment's arm).
+        #
+        # The pre-demote is COMPENSATED: every head we demote is recorded
+        # with its recorded prior pair, and is RESTORED if the mint is
+        # refused or raises — a refused corrective must leave the family
+        # exactly as it found it (no half-apply). The restore goes
+        # through the sanctioned prior-pair door (restore_skill_pair) so
+        # the recorded two-active legacy state can be recreated.
+        demoted_heads: list[tuple[str, tuple[bool, str]]] = []
+
+        async def _restore_demoted() -> list[str]:
+            restored: list[str] = []
+            for rid, prior in demoted_heads:
+                try:
+                    await asyncio.to_thread(
+                        restore_skill_pair,
+                        self._skill_repo,
+                        rid,
+                        SkillPair(
+                            is_active=prior[0], status=prior[1]
+                        ),
+                    )
+                    restored.append(rid)
+                except Exception as e:  # noqa: BLE001
+                    logger.warning(
+                        "[SkillEvolution] corrective FIX failed to restore "
+                        "demoted head id=%s: %s", rid, e
+                    )
+            return restored
+
+        try:
+            leftover_heads = await asyncio.to_thread(
+                lambda: self._skill_repo.list_by_name(project_id, name)
+            )
+            pair_arms = set()
+            if ab_group:
+                try:
+                    _ab = await asyncio.to_thread(
+                        self._ab_test_repo.get_by_group, ab_group
+                    )
+                    if _ab is not None:
+                        pair_arms = {
+                            str(getattr(_ab, "skill_id_old", "") or ""),
+                            str(getattr(_ab, "skill_id_new", "") or ""),
+                        }
+                except Exception:  # noqa: BLE001
+                    pair_arms = set()
+            pair_arms.discard("")
+            for row in leftover_heads or []:
+                if not bool(getattr(row, "is_active", False)):
+                    continue
+                if getattr(row, "status", None) != "active":
+                    continue
+                rid = getattr(row, "id", None)
+                if rid is None or rid == getattr(skill, "id", None):
+                    continue
+                # Skip arms of another LIVE A/B pair.
+                rg = getattr(row, "ab_test_group", None)
+                if rg and rg != ab_group:
+                    try:
+                        _ab2 = await asyncio.to_thread(
+                            self._ab_test_repo.get_by_group, str(rg)
+                        )
+                        if _ab2 is not None and getattr(
+                            _ab2, "resolved_at", None
+                        ) is None:
+                            continue
+                    except Exception:  # noqa: BLE001
+                        continue
+                prior = (
+                    bool(getattr(row, "is_active", False)),
+                    str(getattr(row, "status", "") or ""),
+                )
+                try:
+                    await asyncio.to_thread(
+                        self._skill_repo.update,
+                        rid,
+                        is_active=False,
+                        status="inactive",
+                    )
+                    demoted_heads.append((rid, prior))
+                    logger.warning(
+                        "[SkillEvolution] corrective FIX demoted stale "
+                        "active head id=%s name=%r project_id=%r "
+                        "(superseded by corrected copy)",
+                        rid,
+                        name,
+                        project_id,
+                    )
+                except Exception as e:  # noqa: BLE001
+                    logger.warning(
+                        "[SkillEvolution] corrective FIX failed to demote "
+                        "stale head id=%s: %s", rid, e
+                    )
+        except Exception as e:  # noqa: BLE001
+            logger.warning(
+                "[SkillEvolution] corrective FIX stale-head demotion "
+                "failed: %s", e
+            )
+
         async def _mint_at(slot: int) -> Any:
             """Insert the corrected child at ``slot`` (one call shape)."""
             return await asyncio.to_thread(
@@ -1443,6 +1553,29 @@ class SkillEvolutionService:
         attempts = 1
         try:
             corrected = await _mint_at(generation)
+        except ActiveSkillConflictError as conflict:
+            # C-4 fail-closed fallback (2026-12-19): the stale-head
+            # demotion above is best-effort (it skips rows bound to
+            # another live A/B pair, and its own failures are logged,
+            # not raised). If the mint still collides with an active
+            # head, the corrective FIX is REFUSED with a typed result
+            # instead of letting the ValueError escape the path.
+            logger.warning(
+                "[SkillEvolution] corrective FIX refused: mint collided "
+                "with an active serving head for name=%r project=%r: %s",
+                name,
+                project_id,
+                conflict,
+            )
+            restored = await _restore_demoted()
+            return {
+                "skipped": True,
+                "reason": "active_conflict",
+                "detail": str(conflict),
+                "skill_id": getattr(skill, "id", None),
+                "demoted_head_ids": [str(rid) for rid, _ in demoted_heads],
+                "restored_head_ids": restored,
+            }
         except IntegrityError as exc:
             if not _is_generation_slot_collision(exc):
                 # NOT a generation race (NOT NULL / FK / another
@@ -1451,6 +1584,7 @@ class SkillEvolutionService:
                 # and never a false ``generation_allocation_exhausted``
                 # typed label (which is exactly what Part 3 exists to
                 # prevent).
+                await _restore_demoted()
                 raise
             # Race loser: another corrective claimed this slot between
             # our derivation and our insert. Re-derive ONCE against
@@ -1471,16 +1605,38 @@ class SkillEvolutionService:
             )
             try:
                 corrected = await _mint_at(generation)
+            except ActiveSkillConflictError as conflict:
+                logger.warning(
+                    "[SkillEvolution] corrective FIX refused on retry: "
+                    "mint collided with an active serving head for "
+                    "name=%r project=%r: %s",
+                    name,
+                    project_id,
+                    conflict,
+                )
+                restored = await _restore_demoted()
+                return {
+                    "skipped": True,
+                    "reason": "active_conflict",
+                    "detail": str(conflict),
+                    "skill_id": getattr(skill, "id", None),
+                    "demoted_head_ids": [
+                        str(rid) for rid, _ in demoted_heads
+                    ],
+                    "restored_head_ids": restored,
+                }
             except IntegrityError as retry_exc:
                 if not _is_generation_slot_collision(retry_exc):
                     # Same narrowing as the first attempt: a
                     # non-collision IntegrityError on the retry is a
                     # real bug, not contention — propagate untouched.
+                    await _restore_demoted()
                     raise
                 # Both derivations collided — the family is under
                 # sustained contention. FAIL CLOSED with the typed
                 # refusal (the tool lane renders ``reason`` as DATA);
                 # never loop, never surface a raw driver error.
+                await _restore_demoted()
                 raise SkillGenerationAllocationExhausted(
                     "refused: could not allocate a generation slot for "
                     f"skill name={name!r} project={project_id!r} after "
@@ -1491,6 +1647,18 @@ class SkillEvolutionService:
                     name=name,
                     attempts=attempts,
                 ) from retry_exc
+            except Exception:
+                # Any other failure on the retry path after a pre-demote
+                # must compensate — a half-applied demotion with no
+                # replacement leaves the family worse off.
+                await _restore_demoted()
+                raise
+        except Exception:
+            # Any other failure from the mint after a pre-demote must
+            # compensate — a half-applied demotion with no replacement
+            # leaves the family worse off than before the corrective.
+            await _restore_demoted()
+            raise
 
         await asyncio.to_thread(
             self._lineage_repo.create,
@@ -1509,11 +1677,34 @@ class SkillEvolutionService:
                 f"{e!s}. Skill remains BM25-searchable."
             )
 
-        # THEN RESOLVE — the pair closes to the NON-defective member.
+        # THEN RESOLVE — the FIXED COPY becomes the surviving head.
+        # E-6 corrective rule: never crown the verified-defective
+        # member (and never the stale control). The corrected child is
+        # the winner; the defective arm is the loser (deactivated); the
+        # stale control (the other arm) is also deactivated so no
+        # duplicate active row remains.
+        sibling_id = None
+        try:
+            _ab = await asyncio.to_thread(
+                self._ab_test_repo.get_by_group, ab_group
+            )
+            if _ab is not None:
+                for vid in (
+                    getattr(_ab, "skill_id_old", None),
+                    getattr(_ab, "skill_id_new", None),
+                ):
+                    if vid and str(vid) != str(skill.id):
+                        sibling_id = str(vid)
+        except Exception:  # noqa: BLE001
+            sibling_id = None
+
         resolution = await self.resolve_ab_test_sanctioned(
             ab_group,
             basis="defective_arm",
             defective_arm_id=skill.id,
+            winner_id=corrected.id,
+            allow_external_winner=True,
+            extra_deactivate_ids=[sibling_id] if sibling_id else None,
             reason=f"corrective FIX via evolve_skill (corrective=True): {direction}",
             actor="skill_evolve_corrective",
         )
@@ -2779,6 +2970,8 @@ class SkillEvolutionService:
         winner_id: str | None = None,
         reason: str = "",
         actor: str = "api",
+        allow_external_winner: bool = False,
+        extra_deactivate_ids: list[str] | None = None,
     ) -> dict:
         """The ONE sanctioned resolution mechanism (D2/C2/C1).
 
@@ -2924,13 +3117,54 @@ class SkillEvolutionService:
 
         # ── winner decision (E-6 unless overridden) ───────────────
         if winner_id is not None:
-            if winner_id not in variants:
+            if not allow_external_winner and winner_id not in variants:
                 raise ValueError(
                     f"winner_id={winner_id!r} is not a variant of "
                     f"{ab_test_group!r}"
                 )
+            if allow_external_winner and winner_id not in variants:
+                # External (corrected-copy) winner: not a pair arm.
+                # Requires an explicit defective_arm_id naming the
+                # defective member; the loser is the defective arm.
+                if not defective_arm_id or defective_arm_id not in variants:
+                    raise ValueError(
+                        "allow_external_winner requires defective_arm_id "
+                        f"to be a variant of {ab_test_group!r}"
+                    )
+                # W-2: the external winner must share the loser's
+                # (name, project_id) family — otherwise a foreign-project
+                # winner could be crowned into an unrelated pair.
+                winner_row = await asyncio.to_thread(
+                    self._skill_repo.get, str(winner_id)
+                )
+                loser_row = await asyncio.to_thread(
+                    self._skill_repo.get, str(defective_arm_id)
+                )
+                if winner_row is None or loser_row is None:
+                    raise ValueError(
+                        "allow_external_winner requires both winner and "
+                        f"defective_arm rows to exist: winner={winner_id!r}, "
+                        f"defective_arm_id={defective_arm_id!r}"
+                    )
+                if (
+                    getattr(winner_row, "name", None)
+                    != getattr(loser_row, "name", None)
+                    or getattr(winner_row, "project_id", None)
+                    != getattr(loser_row, "project_id", None)
+                ):
+                    raise ValueError(
+                        f"allow_external_winner: winner {winner_id!r} "
+                        f"(name={getattr(winner_row, 'name', None)!r}, "
+                        f"project_id={getattr(winner_row, 'project_id', None)!r}) "
+                        f"does not share the defective arm's family "
+                        f"(name={getattr(loser_row, 'name', None)!r}, "
+                        f"project_id={getattr(loser_row, 'project_id', None)!r})"
+                    )
             resolved_winner = winner_id
-            outcome_reason = "sanctioned_explicit_winner"
+            if defective_arm_id is not None:
+                outcome_reason = "sanctioned_defective_arm_retired"
+            else:
+                outcome_reason = "sanctioned_explicit_winner"
         elif defective_arm_id is not None:
             if defective_arm_id not in variants:
                 raise ValueError(
@@ -2975,9 +3209,14 @@ class SkillEvolutionService:
                 }
             outcome_reason = "sanctioned_stalled_e6"
 
-        resolved_loser = next(
-            vid for vid in variants if vid != resolved_winner
-        )
+        if resolved_winner in variants:
+            resolved_loser = next(
+                vid for vid in variants if vid != resolved_winner
+            )
+        else:
+            # External (corrected-copy) winner: the loser is the
+            # verified-defective member named by the caller.
+            resolved_loser = defective_arm_id
 
         # ── terminal state EXACTLY per the pinned spec ────────────
         # loser: status='inactive', is_active=False, group RETAINED
@@ -3026,7 +3265,10 @@ class SkillEvolutionService:
                 resolved_winner,
                 resolved_loser,
                 require_zero_comparisons=(basis == "stalled"),
+                extra_deactivate_ids=extra_deactivate_ids,
             )
+        except ActiveSkillConflictError:
+            raise
         except Exception as resolve_exc:  # noqa: BLE001 — fail-soft, no partial state
             logger.error(
                 "[SkillEvolution] Atomic A/B resolve FAILED for %s: "
