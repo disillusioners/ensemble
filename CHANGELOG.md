@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [v0.32.100] — 2026-12-19
+
+### RE-CUT — declare the skill-store consolidation maintenance script in the executor family; supersede the unstaged v0.32.99
+
+- **Executor-family declaration (the stage unblock):** the `v0.32.99` tag's stage aborted at the executor-family census — a foreign lane (skill-store-consolidation) landed `scripts/maintenance/skill_store_consolidate.py` (mode 100644) without declaring it, so `stage.sh` fail-closed refused the tree (and `tests/unit/test_disk_executor_family_declaration.py::test_every_maintenance_file_declared` was RED); this cut declares the path by name in BOTH `executor_family_paths()` (scripts/upgrade/executor_family.sh) and the daemon mirror `EXECUTOR_FAMILY_PATHS` (daemon/tools/upgrade_journal.py) at the same position, NOT in `executor_family_exec_paths()` (non-executable member).
+- **Feature content UNCHANGED from v0.32.99** (the RE-DISPATCH #1 fixes: `room_rejoin` refuses a no-row caller `not-a-member`; corrected reclaim-liveness rationale; zombie idle-seat eviction at the cap; escaped seat-lost `why`; one instance-row read/turn).
+- **`v0.32.99` tag is retained as the immutable audit record and is superseded** by this cut.
+- **Release:** stage-only, no promote; this cut touches the 5 version files + CHANGELOG + PACKS.md + the two declaration lists; migration delta 0.
+
 ## [v0.32.99] — 2026-12-19
 
 ### RE-DISPATCH #1 — room_rejoin refuses a no-row caller, zombie idle-seat eviction at the cap, corrected reclaim-liveness rationale
@@ -16,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **hardening + tests:** the seat-lost `why` text is now escaped via `escape_for_context_block` (as the room id already was); one instance-row read per turn (the builder passes its `caller_row` into the re-assert helper); composed tests drive the `room_rejoin` verb through the REAL `RoomChatService` + SQLite (no-row refusal `not-a-member` with zero writes/events; happy `left`-row rejoin incl. idempotent second call; collision → `member-name-collision`); tests for the zombie eviction (full room of stale idle seats → the live Ari regains a seat; fresh-idle full room still refuses) and the escaped `why`; mutation legs: a no-row insert reachable from the verb REDS; disabling the eviction REDS.
 - **record corrections:** the v0.32.98 entry claimed `tests/unit/tools/test_room_registration.py` was updated — it was NOT modified (count-driven via `ROOM_TOOLS`, stayed green unchanged); the measured node count at v0.32.98 was 67 = 34 + 9 + 24 (`tests/unit/tools/test_room_rejoin.py` 24, not 20). The `room_rejoin` mutation leg (iii) leans on the unchanged registration test (its AST censuses derive from `ROOM_TOOLS`).
 - **Release:** STAGE ONLY — no promote; re-cut to v0.32.99 after the skill-store-consolidation lane landed on origin/latest (`a52485e5b`); migration delta 0 (no schema change). Touches the 5 version files + CHANGELOG + the PACKS.md registration block; the feature fixes are carried by the sibling modules (F1 core / F2 context / F3 tools).
+- **Stage supersession:** the stage of this tagged tree aborted at the executor-family census (`scripts/maintenance/skill_store_consolidate.py` undeclared — foreign skill-store-consolidation lane); the tag is retained as the immutable audit record and v0.32.100 supersedes it (declares the script; same feature content).
 
 ## [v0.32.98] — 2026-12-19
 
