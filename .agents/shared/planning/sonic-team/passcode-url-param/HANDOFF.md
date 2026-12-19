@@ -1,7 +1,7 @@
 # HANDOFF — passcode-as-URL-param on the public live views (sonic commission, Emperor's request 2026-12-18)
 
-- Integration tip: `0a36c1b17742c385099ebbcc54db950cdacdfee2` on `sonic/passcode-url-param`
-- Base: `e8ad743af865df5674327af74207d198bc1d7b62` (`origin/latest` at dispatch; re-fetched at merge — UNMOVED, so no rebase was needed)
+- Integration tip: `c8b5c3c14fbf0ffe402667220f2c6400b37a1a50` on `sonic/passcode-url-param` (the merged tree this HANDOFF documents; this HANDOFF commit rides on top of it)
+- Base: `e8ad743af865df5674327af74207d198bc1d7b62` (`origin/latest` at dispatch). **`origin/latest` MOVED during integration** — the docs-only lane `docs-views-standalone-r2` landed (`0464ea69e`, 4 markdown files, ZERO overlap with this commission's 18 files). Merged per the finalize rule (`git merge --no-ff origin/latest`) and the gates were RE-RUN on the re-synced tip.
 - Release slot: **v0.32.91** (verified FREE on `origin` at cut time; highest existing was v0.32.90)
 - Merge order executed (each `--no-ff`): `passcode-gate` → `passcode-logredact` → `passcode-tools-plain` → `passcode-tools-fixture` → `passcode-release`. All five module file sets were disjoint (18 files total, zero overlap, zero conflicts).
 
@@ -92,7 +92,9 @@ PYTHONPATH=$WT .venv/bin/python -m pytest \
   tests/unit/services/test_live_views_base_url.py \
   tests/unit/test_standalone_public_role.py tests/unit/test_standalone_mode_fence.py \
   -q -p no:randomly --timeout=180
-  -> observed on the merged tip: 1017 passed, 1 failed in 364.24s
+  -> observed on the merged tip 0a36c1b17: 1017 passed, 1 failed in 364.24s
+  -> RE-RUN on the re-synced tip c8b5c3c14 (after merging the moved origin/latest): 1017 passed, 1 failed in 357.22s
+     (identical single node; the probe also re-ran PASS on that tip)
      (the 1 = the order-dependent import-graph node; it passes alone 1/1 and with its file 57/57)
 
 # 2. the committed fenced probe (real routers + real services, temp SQLite, fresh Fernet key, free port)
