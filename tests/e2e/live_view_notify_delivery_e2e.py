@@ -64,13 +64,14 @@ SCENARIOS (parameterised)
                short-circuit predates the cap, costs nothing and writes no
                new row — fix round 2 did NOT turn it into a refusal).
     negatives-creator
-               a TERMINAL creator -> 503 refused:creator_instance_not_found
-               (creator_instance_status terminal; NO notified key, NO hash
-               echo, the dedup stamp NOT burned, zero lane rows, NOT
-               revived); a SUPERSEDED creator -> 503
+               a TERMINAL creator -> 200 queued (notified:true; the door
+               carries NO status gate and the shared lane revives the
+               terminated creator, writing the lane rows and consuming a
+               continuation turn); a SUPERSEDED creator -> 503
                refused:creator_instance_not_found (creator_instance_status
-               superseded; the same guarantees, the supersession row and
-               the instance status unchanged).
+               superseded; NO notified key, NO hash echo, the dedup stamp
+               NOT burned, zero lane rows, the creator NOT revived, the
+               supersession row and the instance status unchanged).
 
 THE NOTIFY CONTRACT (fix round 2 — the shapes these scenarios assert)
 ---------------------------------------------------------------------
@@ -2477,6 +2478,17 @@ def notify_stamp_state(harness: Harness, view_id: str) -> dict[str, Any]:
     }
 
 
+def job_lock_ids(harness: Harness, view_id: str) -> set[str]:
+    """Job ids THIS view's job_locks rows reference. MAIN's pool locks
+    PRE-EXISTING jobs asynchronously: lock COUNTS race across a diff
+    but MEMBERSHIP cannot — a lock names a job the queue already made."""
+    prefix = f"qa-notify:{view_id}:%"
+    rows = db_query(harness, "SELECT jl.job_id AS job_id FROM job_locks "
+        "jl WHERE jl.job_id IN (SELECT job_id FROM job_queue_items WHERE "
+        f"idempotency_key LIKE '{prefix}')")
+    return {r["job_id"] for r in rows}
+
+
 def observe_notify(
     harness: Harness, view_id: str, label: str, notify: dict[str, Any]
 ) -> dict[str, Any]:
@@ -3599,6 +3611,7 @@ async def scenario_negatives_cap_dedup(harness: Harness) -> dict[str, Any]:
     out["queued_hashes"] = [q.get("answer_set_hash") for q in queued]
 
     # 6th -> 429 + Retry-After + capped, nothing written, stamp untouched.
+    out["pre6_job_ids"] = sorted(r["job_id"] for r in job_rows(harness, view["view_id"]))
     before6 = lane_counts(harness, view["view_id"])
     stamp_before6 = notify_stamp_state(harness, view["view_id"])
     flow6 = answer_and_notify(
@@ -3622,8 +3635,13 @@ async def scenario_negatives_cap_dedup(harness: Harness) -> dict[str, Any]:
     after6 = lane_counts(harness, view["view_id"])
     out["lane_before_sixth"] = before6
     out["lane_after_sixth"] = after6
-    if before6 != after6:
+    lane_b6 = {k: v for k, v in before6.items() if k != "job_locks"}
+    lane_a6 = {k: v for k, v in after6.items() if k != "job_locks"}
+    if lane_a6 != lane_b6:
         raise HarnessError(f"negcap 6th wrote rows: before={before6} after={after6}")
+    strays = job_lock_ids(harness, view["view_id"]) - set(out["pre6_job_ids"])
+    if strays:
+        raise HarnessError(f"negcap 6th locked a job it did not create: {sorted(strays)}")
     # The cap writes nothing — the dedup stamp of the 5th notify stands.
     stamp_after6 = notify_stamp_state(harness, view["view_id"])
     out["stamp_before_sixth"] = stamp_before6
@@ -3676,14 +3694,18 @@ async def scenario_negatives_cap_dedup(harness: Harness) -> dict[str, Any]:
 async def scenario_negatives_creator(harness: Harness) -> dict[str, Any]:
     """Negatives: terminal + superseded creator.
 
-    Both arms are the fix-round-2 REFUSAL contract: ``503`` with the
-    closed taxonomy row in ``error``, the human detail in ``reason``, the
-    additive ``creator_instance_status`` (terminal / superseded) and
-    ``creator_signal: refused:creator_instance_not_found`` agreeing with
-    ``error``. Neither arm carries a ``notified`` key nor echoes a hash,
-    neither burns the dedup stamp, neither writes a lane row, and neither
-    revives the creator (the supersession row and the instance status stay
-    unchanged).
+    Two arms, two contracts. The TERMINAL arm is FULL DELEGATION: the
+    door carries NO status gate, so the shared lane revives the
+    terminated creator and the notify answers ``200`` queued
+    (``notified: true``) after writing the lane rows and consuming a
+    continuation turn. The SUPERSEDED arm is the fix-round-2 REFUSAL
+    contract: ``503`` with the closed taxonomy row in ``error``, the
+    human detail in ``reason``, the additive ``creator_instance_status``
+    (superseded) and ``creator_signal:
+    refused:creator_instance_not_found`` agreeing with ``error``. The
+    refusal arm carries no ``notified`` key and echoes no hash, burns no
+    dedup stamp, writes no lane row, and does NOT revive the creator
+    (the supersession row and the instance status stay unchanged).
     """
     out: dict[str, Any] = {}
     api = MainApi(harness)
@@ -3741,33 +3763,68 @@ async def scenario_negatives_creator(harness: Harness) -> dict[str, Any]:
         note="negterm",
     )
     term["notify_status_code"] = flow["notify"]["status_code"]
-    # THE REFUSAL CONTRACT (fix round 2): 503 + error
-    # creator_instance_not_found (the closed row) + creator_signal
-    # refused:creator_instance_not_found + creator_instance_status
-    # terminal — NO notified key, NO hash echo, the dedup stamp NOT
-    # burned. Oracle: the unit legs
-    # ``test_the_door_refuses_a_terminal_creator_without_reviving_it`` and
-    # ``test_the_door_refuses_each_terminal_status``.
-    term["notify_body"] = assert_notify_refusal_shape(
+    # FULL DELEGATION (Emperor's ruling 2026-12-19): the door carries NO
+    # status gate; the shared lane's is_terminal_revival branch revives
+    # the terminated creator (status terminated -> running) and writes the
+    # SAME MessageQueue + Task + JobItem trio the FE path writes. Oracle:
+    # the renamed positives
+    # ``test_the_door_revives_a_terminal_creator_through_the_shared_lane``
+    # and ``test_the_door_revives_each_terminal_status``. Mirror of the
+    # delivery-idle leg: 200 notified:true, queued signal, lane rows
+    # written, creator revived, continuation turn consumed.
+    term["notify_body"] = assert_notify_queued_shape(
         harness, view["view_id"], flow["notify"],
         label="negatives-creator terminal",
-        error_row="creator_instance_not_found",
-        signal="refused:creator_instance_not_found",
-        status_detail="terminal",
     )
     after = lane_counts(harness, view["view_id"])
     term["lane_before"] = before
     term["lane_after"] = after
-    if before != after:
-        raise HarnessError(f"negterm wrote rows: before={before} after={after}")
-    # NOT REVIVED: the door is narrower than MAIN — the shared prelude
-    # would revive a terminal creator; the public surface refuses.
+    if not (after["job_queue_items"] > before["job_queue_items"]):
+        raise HarnessError(
+            f"negterm wrote no rows: before={before} after={after}"
+        )
+    term["lane_delta"] = {
+        k: after.get(k, 0) - before.get(k, 0) for k in before
+    }
+    # REVIVED (best-effort witness): full delegation means the shared
+    # prelude flips the terminated creator to running and MAIN claims +
+    # finalizes its Task. The status-RUNNING witness is BEST-EFFORT: a
+    # short continuation turn can start AND finish between two polls, so
+    # the transcript (poll_delivery below) is the PRIMARY proof — mirror
+    # of the delivery-idle leg's discipline ("a turn that already finished
+    # does not burn the budget"). Fail only if the creator is STILL
+    # terminated (i.e. never revived at all).
     status_after_notify = api.instance_info(creator_id).get("status")
     term["status_after_notify"] = status_after_notify
-    if status_after_notify != term["status_after_terminate"]:
+    if status_after_notify == term["status_after_terminate"]:
         raise HarnessError(
-            f"negterm: the creator was revived ({term['status_after_terminate']!r}"
-            f" -> {status_after_notify!r})"
+            f"negterm: the creator was NOT revived "
+            f"({term['status_after_terminate']!r} -> {status_after_notify!r})"
+        )
+    # Best-effort turn-start witness (returns a dict, does not raise).
+    turn = _wait_for_turn_start(harness, creator_id, timeout_s=5)
+    term["turn_start"] = turn
+    term["final_status"] = api.instance_info(creator_id).get("status")
+    # PRIMARY proof: the notify must reach the transcript AND an assistant
+    # turn must follow it (consumed + assistant_after), exactly as the
+    # delivery-idle leg requires.
+    delivery = poll_delivery(
+        harness,
+        instance_id=creator_id,
+        view_id=view["view_id"],
+        job_id=term["notify_body"].get("job_id"),
+        message_id=term["notify_body"].get("message_id"),
+        notify_needle="live-view interactive",
+        timeout_s=harness.remaining_budget(reserve_s=POLL_RESERVE_S),
+    )
+    term["delivery"] = delivery
+    if not delivery.get("consumed"):
+        raise HarnessError(
+            f"negterm: the notify never reached the transcript: {delivery}"
+        )
+    if not delivery.get("assistant_after"):
+        raise HarnessError(
+            f"negterm: no assistant turn followed the notify: {delivery}"
         )
     out["terminal"] = term
 
