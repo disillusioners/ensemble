@@ -111,7 +111,53 @@ class ActiveSkillConflictError(ValueError):
     are intentionally tolerated (zero, one or two arms may carry
     ``is_active=True`` during a test); the invariant only constrains
     ``status='active'`` rows.
+
+    ``conflicts`` carries the STRUCTURED list of the offending rows
+    (``id`` / ``version`` / ``generation`` / ``status``) so a REST
+    caller can answer 409 with the conflicting row ids instead of a
+    flat string.
     """
+
+    def __init__(
+        self,
+        message: str,
+        conflicts: Optional[list[dict[str, Any]]] = None,
+    ) -> None:
+        super().__init__(message)
+        self.conflicts: list[dict[str, Any]] = list(conflicts or [])
+
+    @property
+    def conflict_ids(self) -> list[str]:
+        """The ids of the conflicting rows (REST 409 payload)."""
+        return [
+            str(row.get("id"))
+            for row in self.conflicts
+            if row.get("id")
+        ]
+
+
+def _conflict_rows(rows: Any) -> list[dict[str, Any]]:
+    """Describe conflicting rows for the refusal payload.
+
+    Each entry carries ``id`` / ``version`` (parsed from the content
+    front-matter) / ``generation`` / ``status`` — the identity triple
+    an operator needs to pick the row to retire.
+    """
+    described: list[dict[str, Any]] = []
+    for row in rows or []:
+        described.append(
+            {
+                "id": getattr(row, "id", None),
+                "version": _skill_version_from_content(
+                    getattr(row, "content", "")
+                ),
+                "generation": getattr(row, "generation", None),
+                "status": getattr(row, "status", None),
+                "name": getattr(row, "name", None),
+                "project_id": getattr(row, "project_id", None),
+            }
+        )
+    return described
 
 
 # Module-level ISO-timestamp helper, mirrors infra's
@@ -348,7 +394,8 @@ class SkillRepository:
                         f"Active skill conflict for name={name!r} "
                         f"project_id={project_id!r}: inserting a new "
                         f"active row would leave two serving heads. "
-                        f"Conflicting existing rows: {rows_desc}"
+                        f"Conflicting existing rows: {rows_desc}",
+                        conflicts=_conflict_rows(existing),
                     )
         skill = Skill(
             name=name,
@@ -371,6 +418,189 @@ class SkillRepository:
                 f"project_id={project_id}, generation={generation}"
             )
             return skill
+
+    # --------------------------------------------------------
+    # SANCTIONED BYPASS + ATOMIC FAMILY HEAD
+    # --------------------------------------------------------
+
+    def write_pair_unchecked(
+        self,
+        skill_id: str,
+        *,
+        is_active: bool,
+        status: str,
+        **extra: Any,
+    ) -> Skill | None:
+        """Write BOTH columns, EXPLICITLY bypassing the one-head guard.
+
+        The ONE sanctioned bypass of the one-active-head invariant
+        (:meth:`update` / :meth:`create` refuse it). It exists for
+        exactly ONE caller shape: the E4 deactivation mechanism's
+        REVERSAL (``--reactivate``), whose whole contract is to
+        restore the RECORDED PRIOR pair of a row — a prior state
+        that, on a legacy family, legitimately carried two active
+        rows. The reversal is receipt-driven (the receipt records
+        the prior pair), so the bypass is auditable, not silent.
+
+        Every other caller goes through :meth:`update` (guarded).
+
+        Args:
+            skill_id: The row to write.
+            is_active: The new ``is_active`` value.
+            status: The new ``status`` value.
+            **extra: Additional column values to write.
+
+        Returns:
+            The updated row, or ``None`` when no row matched.
+        """
+        with Session(self.engine) as session:
+            row = session.get(Skill, skill_id)
+            if row is None:
+                logger.warning(
+                    "Skill A/B unchecked pair write: skill not found: "
+                    "id=%s",
+                    skill_id,
+                )
+                return None
+            row.is_active = bool(is_active)
+            row.status = str(status)
+            for key, value in extra.items():
+                if not hasattr(row, key):
+                    raise AttributeError(
+                        f"Skill has no field {key!r}"
+                    )
+                setattr(row, key, value)
+            row.updated_at = _now_iso()
+            session.add(row)
+            session.commit()
+            session.refresh(row)
+            logger.info(
+                "Wrote skill pair (GUARD BYPASS — E4 reversal only): "
+                "id=%s is_active=%s status=%s",
+                skill_id,
+                row.is_active,
+                row.status,
+            )
+            return row
+
+    def promote_family_head(
+        self,
+        skill_id: str,
+        *,
+        demote_ids: Optional[list[str]] = None,
+        status: str = "active",
+        is_active: bool = True,
+        clear_ab_test_group: bool = True,
+    ) -> Skill | None:
+        """Promote ONE row to the family's serving head, ATOMICALLY.
+
+        ONE session / ONE transaction: the named siblings are
+        demoted (``is_active=False``, ``status='inactive'``) and the
+        head is promoted (``status='active'``, ``is_active=True``)
+        together — a failure rolls EVERYTHING back, so the family
+        can never be observed with zero serving heads.
+
+        Family scoping: every demoted id must belong to the SAME
+        ``(name, project_id)`` family as the promoted row; a foreign
+        id is REFUSED (nothing applied) and the offending id is
+        named.
+
+        Args:
+            skill_id: The row to promote.
+            demote_ids: Sibling ids to demote in the same
+                transaction.
+            status: The promoted row's new ``status``.
+            is_active: The promoted row's new ``is_active``.
+            clear_ab_test_group: Clear the promoted row's
+                ``ab_test_group`` (the A/B resolution contract).
+
+        Returns:
+            The promoted row, or ``None`` when no row matched.
+
+        Raises:
+            ActiveSkillConflictError: a demote id is not in the
+                winner's family, or another active row would survive
+                the promotion. Nothing is applied.
+        """
+        now = _now_iso()
+        with Session(self.engine) as session:
+            winner = session.get(Skill, skill_id)
+            if winner is None:
+                logger.warning(
+                    "Family head promotion: winner skill not found: "
+                    "id=%s",
+                    skill_id,
+                )
+                return None
+
+            demoted: list[Skill] = []
+            for extra_id in demote_ids or []:
+                if not extra_id or extra_id == skill_id:
+                    continue
+                extra_row = session.get(Skill, extra_id)
+                if extra_row is None:
+                    continue
+                if (
+                    extra_row.name != winner.name
+                    or extra_row.project_id != winner.project_id
+                ):
+                    raise ActiveSkillConflictError(
+                        f"Active skill conflict: demote id={extra_id} is "
+                        f"not in the same family as the winner "
+                        f"(name={winner.name!r}, "
+                        f"project_id={winner.project_id!r}); foreign row "
+                        f"name={extra_row.name!r}, "
+                        f"project_id={extra_row.project_id!r}",
+                        conflicts=_conflict_rows([extra_row]),
+                    )
+                extra_row.is_active = False
+                extra_row.status = "inactive"
+                extra_row.updated_at = now
+                session.add(extra_row)
+                demoted.append(extra_row)
+
+            # The two-heads check: after the demotions, no OTHER
+            # active row may remain in the family.
+            stmt = (
+                select(Skill)
+                .where(Skill.project_id == winner.project_id)
+                .where(Skill.name == winner.name)
+                .where(Skill.status == "active")
+                .where(Skill.is_active == True)  # noqa: E712
+                .where(Skill.id != winner.id)
+            )
+            others = list(session.exec(stmt))
+            if others:
+                rows_desc = ", ".join(
+                    f"id={r.id} "
+                    f"version={_skill_version_from_content(r.content)} "
+                    f"gen={r.generation}" for r in others
+                )
+                raise ActiveSkillConflictError(
+                    f"Active skill conflict for name={winner.name!r} "
+                    f"project_id={winner.project_id!r}: promoting the "
+                    f"head would leave two serving heads. "
+                    f"Conflicting rows: {rows_desc}",
+                    conflicts=_conflict_rows(others),
+                )
+
+            if clear_ab_test_group:
+                winner.ab_test_group = None
+            winner.status = status
+            winner.is_active = bool(is_active)
+            winner.updated_at = now
+            session.add(winner)
+            session.commit()
+            session.refresh(winner)
+            logger.info(
+                "Promoted family head (atomic): id=%s name=%r "
+                "project_id=%r demoted=%s",
+                winner.id,
+                winner.name,
+                winner.project_id,
+                [r.id for r in demoted],
+            )
+            return winner
 
     # --------------------------------------------------------
     # READ
@@ -459,7 +689,39 @@ class SkillRepository:
                     col(Skill.id).asc(),
                 )
             )
-            return list(session.exec(stmt))
+            rows = list(session.exec(stmt))
+        # W-9 read-time census (2026-12-19): surface families that
+        # carry MORE THAN ONE SERVING HEAD, or THREE-OR-MORE servable
+        # rows. A family with a single ``status='active'`` head plus
+        # its A/B arms is the NORMAL shape and must stay quiet — the
+        # census fires only on the shape that has no single head (the
+        # two-heads condition the Step-2 guard refuses) or on the
+        # shadow-accumulation shape (3+ servable rows).
+        heads = [
+            r for r in rows
+            if getattr(r, "status", None) == "active"
+            and bool(getattr(r, "is_active", False))
+        ]
+        servable = [
+            r for r in rows
+            if isinstance(getattr(r, "status", ""), str)
+            and getattr(r, "status", "") in SERVING_STATUSES
+            and bool(getattr(r, "is_active", False))
+        ]
+        if len(heads) > 1 or len(servable) >= 3:
+            logger.warning(
+                "Skill family census: %s serving head(s) / %s servable "
+                "row(s) for name=%r project_id=%r: %s",
+                len(heads),
+                len(servable),
+                name,
+                project_id,
+                ", ".join(
+                    f"id={r.id} status={r.status} gen={r.generation}"
+                    for r in servable
+                ),
+            )
+        return rows
 
     def list_by_name_all_scopes(
         self,
@@ -612,15 +874,32 @@ class SkillRepository:
             items = list(session.exec(stmt))
             return items, total
 
-    def update(self, skill_id: str, **fields: Any) -> Skill | None:
+    def update(
+        self,
+        skill_id: str,
+        *,
+        bypass_active_guard: bool = False,
+        **fields: Any,
+    ) -> Skill | None:
         """Update fields on an existing skill.
 
         Protected keys (``id``, ``created_at``) are silently
         dropped. ``updated_at`` is owned by the repository and
         bumped to the current time before commit.
 
+        ``bypass_active_guard`` is the EXPLICIT, AUDITABLE bypass of
+        the one-active-head invariant (see
+        :meth:`write_pair_unchecked`). It is reserved for the
+        E4 sanctioned REVERSAL path (``--reactivate``) which
+        restores a recorded prior pair that, on a legacy family,
+        may legitimately hold two active rows. Every other caller
+        leaves it ``False`` and is guarded.
+
         Args:
             skill_id: The skill to update.
+            bypass_active_guard: When ``True``, skip the one-active-head
+                guard and log a WARNING naming the row. Reserved for
+                the E4 sanctioned reversal path.
             **fields: Column values to overwrite. Any unknown
                 key that isn't a column on :class:`Skill`
                 raises ``AttributeError``.
@@ -639,40 +918,52 @@ class SkillRepository:
                 return None
             # Step 2 invariant: becoming the serving head (active) must
             # not collide with an existing active row in the same family.
-            resulting_status = fields.get("status", skill.status)
-            resulting_is_active = fields.get("is_active", skill.is_active)
-            resulting_name = fields.get("name", skill.name)
-            resulting_project = fields.get("project_id", skill.project_id)
-            already_active = (
-                skill.status == "active" and bool(skill.is_active)
-                and skill.name == resulting_name
-                and skill.project_id == resulting_project
-            )
-            if (
-                resulting_status == "active"
-                and bool(resulting_is_active)
-                and not already_active
-            ):
-                stmt = (
-                    select(Skill)
-                    .where(Skill.project_id == resulting_project)
-                    .where(Skill.name == resulting_name)
-                    .where(Skill.status == "active")
-                    .where(Skill.is_active == True)  # noqa: E712
-                    .where(Skill.id != skill_id)
+            # The bypass is the EXPLICIT, DOCUMENTED, AUDITED path used
+            # only by the E4 sanctioned reversal (which restores the
+            # exact recorded prior pair — a legacy two-active state).
+            if bypass_active_guard:
+                logger.warning(
+                    "SkillRepository.update: active-head guard BYPASSED "
+                    "(sanctioned E4 reversal only) for id=%s",
+                    skill_id,
                 )
-                others = list(session.exec(stmt))
-                if others:
-                    rows_desc = ", ".join(
-                        f"id={r.id} version={_skill_version_from_content(r.content)} "
-                        f"gen={r.generation}" for r in others
+            else:
+                resulting_status = fields.get("status", skill.status)
+                resulting_is_active = fields.get("is_active", skill.is_active)
+                resulting_name = fields.get("name", skill.name)
+                resulting_project = fields.get("project_id", skill.project_id)
+                already_active = (
+                    skill.status == "active" and bool(skill.is_active)
+                    and skill.name == resulting_name
+                    and skill.project_id == resulting_project
+                )
+                if (
+                    resulting_status == "active"
+                    and bool(resulting_is_active)
+                    and not already_active
+                ):
+                    stmt = (
+                        select(Skill)
+                        .where(Skill.project_id == resulting_project)
+                        .where(Skill.name == resulting_name)
+                        .where(Skill.status == "active")
+                        .where(Skill.is_active == True)  # noqa: E712
+                        .where(Skill.id != skill_id)
                     )
-                    raise ActiveSkillConflictError(
-                        f"Active skill conflict for name={resulting_name!r} "
-                        f"project_id={resulting_project!r}: updating to "
-                        f"active would leave two serving heads. "
-                        f"Conflicting rows: {rows_desc}"
-                    )
+                    others = list(session.exec(stmt))
+                    if others:
+                        rows_desc = ", ".join(
+                            f"id={r.id} "
+                            f"version={_skill_version_from_content(r.content)} "
+                            f"gen={r.generation}" for r in others
+                        )
+                        raise ActiveSkillConflictError(
+                            f"Active skill conflict for name={resulting_name!r} "
+                            f"project_id={resulting_project!r}: updating to "
+                            f"active would leave two serving heads. "
+                            f"Conflicting rows: {rows_desc}",
+                            conflicts=_conflict_rows(others),
+                        )
             for key, value in fields.items():
                 if key in protected:
                     logger.warning(
@@ -2858,6 +3149,24 @@ class SkillABTestRepository:
             # Extra deactivations (e.g. the stale control arm in the
             # corrective flow) run in the SAME transaction so a failure
             # rolls everything back instead of leaving a duplicate.
+            #
+            # W-1 (2026-12-19): the extra ids are validated against
+            # the PAIR's own arms — a caller may not deactivate an
+            # arbitrary family row, only an arm of THIS test group.
+            # The corrective flow's stale control IS the pair's other
+            # arm, so the arm rule covers it; the explicitly named
+            # corrective sibling is accepted as well (it is the pair's
+            # remaining arm by construction).
+            pair_row = session.exec(
+                select(SkillABTest).where(
+                    SkillABTest.ab_test_group == ab_test_group
+                )
+            ).first()
+            pair_arms = {
+                str(getattr(pair_row, "skill_id_old", "") or ""),
+                str(getattr(pair_row, "skill_id_new", "") or ""),
+            } if pair_row is not None else set()
+            pair_arms.discard("")
             for extra_id in (extra_deactivate_ids or []):
                 if not extra_id or extra_id == winner_skill_id:
                     continue
@@ -2878,7 +3187,19 @@ class SkillABTestRepository:
                         f"(name={winner.name!r}, "
                         f"project_id={winner.project_id!r}); "
                         f"foreign row name={extra_row.name!r}, "
-                        f"project_id={extra_row.project_id!r}"
+                        f"project_id={extra_row.project_id!r}",
+                        conflicts=_conflict_rows([extra_row]),
+                    )
+                # W-1 arm rule: the id must be one of THIS pair's two
+                # arms (the explicitly named corrective sibling is the
+                # pair's other arm, so it is covered).
+                if pair_arms and extra_id not in pair_arms:
+                    raise ActiveSkillConflictError(
+                        f"Active skill conflict: extra_deactivate id="
+                        f"{extra_id} is not an arm of ab_test_group="
+                        f"{ab_test_group!r} (arms: "
+                        f"{sorted(pair_arms)})",
+                        conflicts=_conflict_rows([extra_row]),
                     )
                 extra_row.is_active = False
                 extra_row.status = "inactive"

@@ -5281,11 +5281,18 @@ class TestActiveConflictE6:
         assert actives[0].id == result["new_skill_id"]
 
     @pytest.mark.asyncio
-    async def test_zero_comparison_cannot_crown_stale_control(
+    async def test_plain_defective_arm_resolve_crowns_the_non_defective_arm(
         self, evolution_service, skill_repo, ab_test_repo, project_id
     ):
-        # A resolve with comparisons==0 via the corrective flow must
-        # not leave the stale control as a serving head.
+        # W-6 (2026-12-19): RENAMED. The old name claimed the stale
+        # control "cannot be crowned", but the test asserts the
+        # opposite for a PLAIN defective_arm resolve: with no external
+        # winner named, the other pair member (the control) IS the
+        # winner by the E-6 defective rule. What this pins is the
+        # terminal invariant: the pair resolves and exactly ONE row
+        # serves the family afterwards. The corrective flow (which
+        # names the corrected copy as winner) is the one that must
+        # never crown the stale control — pinned separately above.
         import uuid as _uuid
 
         parent = _make_skill(skill_repo, project_id, "zc-skill", generation=1)
@@ -5340,3 +5347,236 @@ class TestActiveConflictE6:
                     Skill.is_active == True,  # noqa: E712
                 )))
         assert len(actives) == 1
+
+
+class TestExternalWinnerFamilyGuard:
+    """W-2 (2026-12-19): an EXTERNAL winner (the corrected copy) must
+    share the defective arm's ``(name, project_id)`` family — otherwise a
+    foreign-project row could be crowned into an unrelated pair.
+    """
+
+    @pytest.mark.asyncio
+    async def test_a_foreign_project_winner_is_refused(
+        self, evolution_service, skill_repo, ab_test_repo, project_id
+    ):
+        import uuid as _uuid
+
+        parent = _make_skill(skill_repo, project_id, "fam-skill", generation=1)
+        child = _make_skill(
+            skill_repo, project_id, "fam-skill", generation=2,
+            status="ab_testing", is_active=True,
+        )
+        foreign = _make_skill(
+            skill_repo, "other-project", "other-skill", generation=1,
+        )
+        group = str(_uuid.uuid4())
+        for row in (parent, child):
+            skill_repo.update(row.id, ab_test_group=group, status="ab_testing")
+        ab_test_repo.create_ab_test(group, parent.id, child.id)
+
+        with pytest.raises(ValueError) as exc:
+            await evolution_service.resolve_ab_test_sanctioned(
+                group,
+                basis="defective_arm",
+                defective_arm_id=child.id,
+                winner_id=foreign.id,
+                allow_external_winner=True,
+                reason="foreign winner",
+            )
+        msg = str(exc.value)
+        assert "does not share the defective arm's family" in msg
+        # Nothing was mutated.
+        pair = ab_test_repo.get_by_group(group)
+        assert pair.resolved_at is None
+        assert skill_repo.get(foreign.id).status == "active"
+
+    @pytest.mark.asyncio
+    async def test_the_corrected_copy_winner_is_accepted(
+        self, evolution_service, skill_repo, ab_test_repo, project_id
+    ):
+        """The SAME-family external winner still resolves — the guard
+        refuses foreign rows, not the corrective flow.
+        """
+        import uuid as _uuid
+
+        parent = _make_skill(skill_repo, project_id, "fam2-skill", generation=1)
+        child = _make_skill(
+            skill_repo, project_id, "fam2-skill", generation=2,
+            status="ab_testing", is_active=True,
+        )
+        corrected = _make_skill(
+            skill_repo, project_id, "fam2-skill", generation=3,
+            status="ab_testing", is_active=True,
+        )
+        group = str(_uuid.uuid4())
+        for row in (parent, child):
+            skill_repo.update(row.id, ab_test_group=group, status="ab_testing")
+        ab_test_repo.create_ab_test(group, parent.id, child.id)
+
+        res = await evolution_service.resolve_ab_test_sanctioned(
+            group,
+            basis="defective_arm",
+            defective_arm_id=child.id,
+            winner_id=corrected.id,
+            allow_external_winner=True,
+            extra_deactivate_ids=[parent.id],
+            reason="corrective",
+        )
+        assert res["resolved"] is True
+        assert res["winner_id"] == corrected.id
+        assert skill_repo.get(corrected.id).status == "active"
+        assert skill_repo.get(corrected.id).is_active is True
+        assert skill_repo.get(parent.id).status == "inactive"
+        assert skill_repo.get(child.id).status == "inactive"
+
+
+class TestCorrectiveOnALegacyFamily:
+    """C-4 (2026-12-19): a legacy family that still carries a stale
+    ACTIVE head must not make the corrected copy's mint raise an
+    unhandled ``ActiveSkillConflictError`` — the stale head is demoted
+    first (logged), and the corrected copy becomes the sole head.
+    """
+
+    @pytest.mark.asyncio
+    async def test_the_stale_active_head_is_demoted_then_corrected(
+        self, evolution_service, skill_repo, ab_test_repo, project_id
+    ):
+        import uuid as _uuid
+        from sqlmodel import Session, select
+        from daemon.repositories.skill.models import Skill
+
+        # The legacy shape: a STALE active head plus the pair's two arms.
+        stale_head = _make_skill(
+            skill_repo, project_id, "legacy-skill", generation=0,
+        )
+        parent = _make_skill(
+            skill_repo, project_id, "legacy-skill", generation=1,
+            status="ab_testing", is_active=True,
+        )
+        child = _make_skill(
+            skill_repo, project_id, "legacy-skill", generation=2,
+            status="ab_testing", is_active=True,
+        )
+        group = str(_uuid.uuid4())
+        for row in (parent, child):
+            skill_repo.update(row.id, ab_test_group=group, status="ab_testing")
+        ab_test_repo.create_ab_test(group, parent.id, child.id)
+
+        edit_script = __import__("json").dumps(
+            {
+                "description": "legacy corrected",
+                "edits": [
+                    {
+                        "op": "replace",
+                        "anchor": "content for legacy-skill",
+                        "replacement": "content for legacy-skill, fixed",
+                    }
+                ],
+            }
+        )
+        with __import__("unittest.mock", fromlist=["patch"]).patch.object(
+            evolution_service, "_call_llm",
+            __import__("unittest.mock", fromlist=["AsyncMock"]).AsyncMock(
+                return_value=edit_script),
+        ):
+            result = await evolution_service.evolve_skill(
+                child.id, "FIX", "repair", corrective=True,
+            )
+
+        assert result["skipped"] is False
+        assert result["winner_id"] == result["new_skill_id"]
+        # The stale head was demoted ...
+        assert skill_repo.get(stale_head.id).status == "inactive"
+        assert skill_repo.get(stale_head.id).is_active is False
+        # ... and exactly one row serves the family.
+        with Session(skill_repo.engine) as s:
+            actives = list(s.exec(
+                select(Skill).where(
+                    Skill.project_id == project_id,
+                    Skill.name == "legacy-skill",
+                    Skill.status == "active",
+                    Skill.is_active == True,  # noqa: E712
+                )))
+        assert len(actives) == 1
+        assert actives[0].id == result["new_skill_id"]
+
+
+class TestCorrectiveFailClosed:
+    """C-4 fallback (2026-12-19): if the mint still collides with an
+    active head after the best-effort demotion (here: the head is an arm
+    of ANOTHER live pair, which the demotion must not retire), the
+    corrective FIX returns a TYPED refusal instead of letting
+    ``ActiveSkillConflictError`` escape as an unhandled ValueError.
+    """
+
+    @pytest.mark.asyncio
+    async def test_a_mint_collision_returns_a_typed_refusal(
+        self, evolution_service, skill_repo, ab_test_repo, project_id
+    ):
+        import uuid as _uuid
+
+        # The pair under correction.
+        parent = _make_skill(skill_repo, project_id, "fc-skill", generation=1)
+        child = _make_skill(
+            skill_repo, project_id, "fc-skill", generation=2,
+            status="ab_testing", is_active=True,
+        )
+        group = str(_uuid.uuid4())
+        for row in (parent, child):
+            skill_repo.update(row.id, ab_test_group=group, status="ab_testing")
+        ab_test_repo.create_ab_test(group, parent.id, child.id)
+
+        # An ACTIVE head in the same family bound to ANOTHER live pair:
+        # the corrective demotion must leave it alone.
+        other_group = str(_uuid.uuid4())
+        foreign_head = _make_skill(
+            skill_repo, project_id, "fc-skill", generation=3,
+            status="ab_testing", is_active=True,
+        )
+        other_arm = _make_skill(
+            skill_repo, project_id, "fc-skill", generation=4,
+            status="ab_testing", is_active=True,
+        )
+        for row in (foreign_head, other_arm):
+            skill_repo.update(
+                row.id, ab_test_group=other_group, status="ab_testing"
+            )
+        ab_test_repo.create_ab_test(other_group, foreign_head.id, other_arm.id)
+        # Make it a serving HEAD of the family.
+        with __import__("sqlmodel", fromlist=["Session"]).Session(
+                skill_repo.engine) as s:
+            from daemon.repositories.skill.models import Skill
+            obj = s.get(Skill, foreign_head.id)
+            obj.status = "active"
+            obj.is_active = True
+            s.add(obj)
+            s.commit()
+
+        edit_script = __import__("json").dumps(
+            {
+                "description": "fc corrected",
+                "edits": [
+                    {
+                        "op": "replace",
+                        "anchor": "content for fc-skill",
+                        "replacement": "content for fc-skill, fixed",
+                    }
+                ],
+            }
+        )
+        with __import__("unittest.mock", fromlist=["patch"]).patch.object(
+            evolution_service, "_call_llm",
+            __import__("unittest.mock", fromlist=["AsyncMock"]).AsyncMock(
+                return_value=edit_script),
+        ):
+            result = await evolution_service.evolve_skill(
+                child.id, "FIX", "repair", corrective=True,
+            )
+
+        assert result["skipped"] is True
+        assert result["reason"] == "active_conflict"
+        # The foreign live pair is untouched ...
+        assert skill_repo.get(foreign_head.id).status == "active"
+        assert skill_repo.get(other_arm.id).status == "ab_testing"
+        # ... and the pair under correction is untouched (no half-apply).
+        assert ab_test_repo.get_by_group(group).resolved_at is None

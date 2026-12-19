@@ -98,6 +98,7 @@ from daemon.services.skill_search_service import SkillSearchService
 from daemon.services.skill_metrics_service import SkillMetricsService
 from daemon.services.skill_evolution_service import SkillEvolutionService
 from daemon.repositories.skill import (
+    ActiveSkillConflictError,
     SkillTriggerRepository,
     SkillUsageRepository,
 )
@@ -492,6 +493,26 @@ def _trigger_to_dict(trigger: Any) -> dict[str, Any] | None:
     return vars(trigger)
 
 
+def _to_http_409_conflict(e: ActiveSkillConflictError) -> HTTPException:
+    """Map the Step-2 one-active-head refusal onto HTTP 409.
+
+    The refusal is a CONFLICT, not a bad request: the request itself
+    is well-formed, it simply collides with the row(s) that already
+    hold the serving head for this ``(name, project_id)`` family. The
+    payload NAMES the conflicting rows (id / version / generation) so
+    the caller can pick which one to retire — the same identity triple
+    the repository-side refusal message carries.
+    """
+    return HTTPException(
+        status_code=409,
+        detail={
+            "error": str(e),
+            "conflict_ids": e.conflict_ids,
+            "conflicts": e.conflicts,
+        },
+    )
+
+
 def _to_http_500(e: Exception, op: str) -> HTTPException:
     """Wrap an unexpected exception as a logged HTTP 500.
 
@@ -617,6 +638,8 @@ async def create_skill(
     try:
         skill = await store.create_skill(**body.model_dump(exclude_none=True))
         return _skill_to_dict(skill) or {}
+    except ActiveSkillConflictError as e:
+        raise _to_http_409_conflict(e)
     except ValueError as e:
         raise HTTPException(status_code=400, detail={"error": str(e)})
     except Exception as e:
@@ -940,8 +963,12 @@ async def update_skill(
     # it, so ``store.update_skill`` persists BOTH in ONE repository call
     # (``SkillRepository.update`` writes every field it is given in a single
     # transaction).  The REST ACCEPTANCE SEMANTICS ARE UNCHANGED: the same
-    # ``is_active`` field is accepted, no new refusal can fire, and a caller
-    # that does not send ``is_active`` is untouched.
+    # ``is_active`` field is accepted, a caller that does not send
+    # ``is_active`` is untouched, and no NEW refusal is invented here —
+    # the only refusal this route can now raise is the Step-2
+    # one-active-head guard inherited from the repository, and it is
+    # mapped onto HTTP 409 (naming the conflicting rows) rather than a
+    # flat 400.
     #
     # Deliberately NOT reusing the E4 dual-column writer
     # (`daemon/services/skill_deactivation.py::write_skill_pair`, the
@@ -973,6 +1000,8 @@ async def update_skill(
         return _skill_to_dict(skill) or {}
     except HTTPException:
         raise
+    except ActiveSkillConflictError as e:
+        raise _to_http_409_conflict(e)
     except ValueError as e:
         raise HTTPException(status_code=400, detail={"error": str(e)})
     except Exception as e:
@@ -1734,6 +1763,8 @@ async def resolve_ab_test(
         return result
     except HTTPException:
         raise
+    except ActiveSkillConflictError as e:
+        raise _to_http_409_conflict(e)
     except ValueError as e:
         raise HTTPException(status_code=400, detail={"error": str(e)})
     except Exception as e:
@@ -1888,6 +1919,10 @@ async def _resolve_ab_test_sanctioned(
                 "ab_test_group": ab_group,
             },
         )
+    except ActiveSkillConflictError as e:
+        # The Step-2 one-active-head refusal: a CONFLICT, not a bad
+        # request — 409 with the conflicting row ids.
+        raise _to_http_409_conflict(e)
 
     outcome["skill_id"] = skill_id
     outcome["sanctioned"] = True

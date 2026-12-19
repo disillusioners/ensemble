@@ -156,27 +156,45 @@ def test_resolve_atomic_extra_deactivate_foreign_refused(
 
 def test_resolve_atomic_extra_deactivate_valid_family(
         skill_repo, ab_test_repo, project_id):
-    old = _mk(skill_repo, project_id, "extra2-skill", status="ab_testing",
-              is_active=True, version="1.0.0")
-    new = _mk(skill_repo, project_id, "extra2-skill", status="ab_testing",
-              is_active=True, version="2.0.0")
-    # A same-family row to be extra-deactivated (e.g. stale control).
-    stale = _mk(skill_repo, project_id, "extra2-skill", status="active",
-                is_active=True, version="0.5.0")
+    """The CORRECTIVE shape: the winner is a corrected copy OUTSIDE the
+    pair, the loser is the defective arm, and the extra id is the pair's
+    OTHER arm (the stale control). All three rows share the family.
+    """
+    defective = _mk(skill_repo, project_id, "extra2-skill",
+                    status="ab_testing", is_active=True, version="1.0.0")
+    stale_control = _mk(skill_repo, project_id, "extra2-skill",
+                        status="ab_testing", is_active=True, version="2.0.0")
+    corrected = _mk(skill_repo, project_id, "extra2-skill", status="inactive",
+                    is_active=False, version="3.0.0")
     group = str(uuid.uuid4())
     with Session(skill_repo.engine) as s:
-        for r in (old, new):
+        for r in (defective, stale_control):
             obj = s.get(Skill, r.id)
             obj.ab_test_group = group
             s.add(obj)
         s.commit()
-    ab_test_repo.create_ab_test(group, old.id, new.id)
+    ab_test_repo.create_ab_test(group, defective.id, stale_control.id)
 
     assert ab_test_repo.resolve_atomic(
-        group, new.id, old.id, extra_deactivate_ids=[stale.id]) is True
-    assert skill_repo.get(stale.id).status == "inactive"
-    assert skill_repo.get(stale.id).is_active is False
-    assert skill_repo.get(new.id).status == "active"
+        group, corrected.id, defective.id,
+        extra_deactivate_ids=[stale_control.id]) is True
+    # The stale control (the pair's other arm) is retired ...
+    assert skill_repo.get(stale_control.id).status == "inactive"
+    assert skill_repo.get(stale_control.id).is_active is False
+    # ... the corrected copy is the sole serving head ...
+    winner = skill_repo.get(corrected.id)
+    assert winner.status == "active" and winner.is_active is True
+    assert winner.ab_test_group is None
+    # ... and the defective arm is retired.
+    loser = skill_repo.get(defective.id)
+    assert loser.status == "inactive" and loser.is_active is False
+
+
+def test_resolve_atomic_plain_resolve_promotes_the_winner(
+        skill_repo, ab_test_repo, project_id):
+    """A plain (no extras) resolve promotes the winner and retires the
+    loser — the happy path stays intact under the guard.
+    """
     old = _mk(skill_repo, project_id, "clean-skill", status="ab_testing",
               is_active=True, version="1.0.0")
     new = _mk(skill_repo, project_id, "clean-skill", status="ab_testing",
@@ -195,3 +213,105 @@ def test_resolve_atomic_extra_deactivate_valid_family(
     assert winner.ab_test_group is None
     loser = skill_repo.get(old.id)
     assert loser.status == "inactive" and loser.is_active is False
+
+
+def test_resolve_atomic_extra_deactivate_non_arm_refused(
+        skill_repo, ab_test_repo, project_id):
+    """W-1: an extra id that is neither a pair arm nor the sanctioned
+    corrective sibling is REFUSED (no arbitrary row may be retired
+    through this path).
+    """
+    old = _mk(skill_repo, project_id, "arm-skill", status="ab_testing",
+              is_active=True, version="1.0.0")
+    new = _mk(skill_repo, project_id, "arm-skill", status="ab_testing",
+              is_active=True, version="2.0.0")
+    # Same family, but NOT an arm of the pair.
+    bystander = _mk(skill_repo, project_id, "arm-skill", status="inactive",
+                    is_active=False, version="0.5.0")
+    group = str(uuid.uuid4())
+    with Session(skill_repo.engine) as s:
+        for r in (old, new):
+            obj = s.get(Skill, r.id)
+            obj.ab_test_group = group
+            s.add(obj)
+        s.commit()
+    ab_test_repo.create_ab_test(group, old.id, new.id)
+
+    with pytest.raises(ActiveSkillConflictError) as exc:
+        ab_test_repo.resolve_atomic(
+            group, new.id, old.id, extra_deactivate_ids=[bystander.id])
+    assert bystander.id in str(exc.value)
+    # Rollback: pair unresolved, rows untouched.
+    pair = ab_test_repo.get_by_group(group)
+    assert pair.resolved_at is None
+    assert skill_repo.get(bystander.id).status == "inactive"
+    assert skill_repo.get(new.id).status == "ab_testing"
+
+def test_the_family_census_is_quiet_on_the_normal_ab_shape(
+        skill_repo, project_id, caplog):
+    """W-9: a LIVE A/B pair (two ``ab_testing`` arms, no separate head)
+    is the NORMAL shape — the census must NOT fire on it. It fired on
+    every live pair before, which is noise an operator learns to ignore.
+    """
+    import logging
+
+    arm_a = _mk(skill_repo, project_id, "quiet-skill", status="ab_testing",
+                is_active=True, version="1.0.0")
+    arm_b = _mk(skill_repo, project_id, "quiet-skill", status="ab_testing",
+                is_active=True, version="2.0.0")
+    with caplog.at_level(logging.WARNING,
+                         logger="daemon.repositories.skill.repository"):
+        skill_repo.list_by_name(project_id, "quiet-skill")
+    assert "Skill family census" not in caplog.text
+    assert arm_a.id and arm_b.id
+
+
+def test_the_family_census_fires_on_an_active_head_beside_a_live_pair(
+        skill_repo, project_id, caplog):
+    """W-9: an active serving head BESIDE a live A/B pair (three servable
+    rows) is the shadow-accumulation shape the census exists to surface.
+    """
+    import logging
+
+    _mk(skill_repo, project_id, "shadow-skill", version="1.0.0")
+    _mk(skill_repo, project_id, "shadow-skill", status="ab_testing",
+        is_active=True, version="2.0.0")
+    _mk(skill_repo, project_id, "shadow-skill", status="ab_testing",
+        is_active=True, version="3.0.0")
+    with caplog.at_level(logging.WARNING,
+                         logger="daemon.repositories.skill.repository"):
+        skill_repo.list_by_name(project_id, "shadow-skill")
+    assert "Skill family census" in caplog.text
+    assert "1 serving head(s) / 3 servable" in caplog.text
+
+
+def test_the_family_census_fires_on_two_serving_heads(
+        skill_repo, project_id, caplog):
+    """W-9: two serving heads in one family IS the shape the census
+    exists to surface (the Step-2 guard refuses to CREATE it, but
+    legacy rows carry it).
+    """
+    import logging
+
+    _mk(skill_repo, project_id, "loud-skill", version="1.0.0")
+    # The second head is seeded at the ORM layer (legacy shape).
+    with Session(skill_repo.engine) as s:
+        rows = list(s.exec(
+            select(Skill).where(
+                Skill.project_id == project_id,
+                Skill.name == "loud-skill",
+            )))
+        second = Skill(
+            name="loud-skill", description="d", content="version: 2.0.0\nb",
+            project_id=project_id, lineage_origin="imported",
+            generation=len(rows), status="active", is_active=True,
+            created_at="2026-01-01T00:00:00+00:00",
+            updated_at="2026-01-01T00:00:00+00:00",
+        )
+        s.add(second)
+        s.commit()
+    with caplog.at_level(logging.WARNING,
+                         logger="daemon.repositories.skill.repository"):
+        skill_repo.list_by_name(project_id, "loud-skill")
+    assert "Skill family census" in caplog.text
+    assert "2 serving head(s)" in caplog.text
