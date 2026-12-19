@@ -334,17 +334,26 @@ def _read_proc_cgroup(pid_dir: str) -> str:
 
 
 def _unit_from_cgroup(cgroup: str) -> str:
-    """The RAM-guard unit name inside a cgroup path ("" when absent)."""
+    """The RAM-guard unit name inside a cgroup path ("" when absent).
+
+    Delegates the LEAF parse to the ONE shared helper
+    (``daemon.systemd_transient.unit_in_cgroup_path``): the unit's
+    cgroup leaf basename IS the unit file name on BOTH managers
+    (``…/app.slice/ensemble-exec-<id>.service`` on the user manager,
+    ``/system.slice/ensemble-exec-<id>.service`` on the legacy system
+    manager) — one matcher, no per-bus branch here.
+    """
     if not cgroup:
         return ""
-    index = cgroup.find(UNIT_MARKER)
-    if index < 0:
+    try:
+        from daemon.systemd_transient import unit_in_cgroup_path
+
+        return unit_in_cgroup_path(cgroup, (UNIT_MARKER,))
+    except Exception:  # noqa: BLE001 — the local shape mirrors the helper
+        for segment in cgroup.split("/"):
+            if segment.startswith(UNIT_MARKER) and segment.endswith(UNIT_SUFFIX):
+                return segment
         return ""
-    rest = cgroup[index + len(UNIT_MARKER):]
-    end = rest.find(UNIT_SUFFIX)
-    if end < 0:
-        return ""
-    return cgroup[index:index + len(UNIT_MARKER) + end + len(UNIT_SUFFIX)]
 
 
 def _readlink(path: str) -> str | None:

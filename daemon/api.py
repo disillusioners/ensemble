@@ -5953,6 +5953,12 @@ def _boot_ram_guard(app, manager, config):
     # logs the count.  A failed sweep is an ERROR, never silent — the
     # units remain CAPPED, so the failure is a leak, not a safety hole.
     #
+    # BOTH MANAGERS (user-bus migration, 2026-12-19): new units are minted
+    # on the USER manager, but units left by a PRE-migration daemon live on
+    # the legacy SYSTEM manager — ``boot_sweep`` walks both (the legacy leg
+    # reports a failure loudly once the polkit grant is revoked; the units
+    # stay capped, which is a leak, not a safety hole).
+    #
     # ── fix cluster C2 ──
     # The sweep ran UNCONDITIONALLY and SYNCHRONOUSLY in the lifespan,
     # BEFORE the OFF check — a Boot-SLO exposure after a crash that left

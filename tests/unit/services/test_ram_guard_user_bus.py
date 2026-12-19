@@ -1,0 +1,253 @@
+"""The ram_guard exec lane on the USER bus (2026-12-19 migration).
+
+Pins the security-driven bus migration in
+``daemon/services/ram_guard/platform/linux_cgroup.py``:
+
+* ``build_service_argv`` — ``--user`` by default, NO ``--uid``/``--gid`` on
+  the user bus (the user manager rejects identity switching with 216/GROUP);
+  the LEGACY system-bus shape keeps pinned ids as an explicit opt-in;
+* ``probe_capability`` — the probe follows the resolved bus and the client
+  gets the two bus-discovery env vars explicitly;
+* the lifecycle selectors (``kill`` / ``stop`` / ``reset-failed`` /
+  ``list-units``) carry the manager flag;
+* ``boot_sweep`` walks BOTH managers (transition safety: units left by a
+  pre-migration daemon live on the legacy system manager).
+
+Hermetic: every runner is injected (no host systemd, no live unit touched).
+"""
+from __future__ import annotations
+
+import pytest
+
+from daemon.services.ram_guard.platform import linux_cgroup as lc
+
+UNIT = "ensemble-exec-tracking-1.service"
+
+
+class RecordingRunner:
+    """A runner recording argv + env; answers ``list-units`` with ``units``."""
+
+    def __init__(self, units=(), returncode: int = 0):
+        self.calls: list[list[str]] = []
+        self.envs: list[dict | None] = []
+        self.units = list(units)
+        self.returncode = returncode
+
+    def __call__(self, argv, *, timeout=None, env=None):
+        self.calls.append(list(argv))
+        self.envs.append(env)
+        if "list-units" in argv:
+            stdout = "\n".join(
+                "%s loaded active running test unit" % u for u in self.units
+            )
+        else:
+            stdout = ""
+        return lc.CommandResult(returncode=self.returncode, stdout=stdout, stderr="")
+
+
+# ── build_service_argv ─────────────────────────────────────────────────────
+
+
+class TestServiceArgv:
+    def test_user_bus_default_drops_uid_gid(self):
+        argv = lc.build_service_argv(
+            tracking_id="t-1",
+            argv=["/bin/true"],
+            memory_max_bytes=64 * 1024 * 1024,
+            swap_max_bytes=0,
+        )
+        sep = argv.index("--")
+        head = argv[:sep]
+        assert "--user" in head
+        assert not any(flag.startswith("--uid=") for flag in head)
+        assert not any(flag.startswith("--gid=") for flag in head)
+        # The containment properties are preserved verbatim.
+        assert "--property=MemoryMax=67108864" in head
+        assert "--property=MemorySwapMax=0" in head
+        assert "--property=OOMPolicy=stop" in head
+        assert "--property=KillMode=control-group" in head
+        assert argv[sep + 1:] == ["/bin/true"]
+
+    def test_system_bus_explicit_keeps_pinned_ids(self):
+        argv = lc.build_service_argv(
+            tracking_id="t-1",
+            argv=["/bin/true"],
+            memory_max_bytes=64 * 1024 * 1024,
+            bus="system",
+            uid=1234,
+            gid=2345,
+        )
+        sep = argv.index("--")
+        head = argv[:sep]
+        assert "--user" not in head
+        assert "--uid=1234" in head
+        assert "--gid=2345" in head
+
+    def test_the_deny_fence_still_covers_both_buses(self):
+        argv = lc.build_service_argv(
+            tracking_id="t-1",
+            argv=["/bin/true"],
+            memory_max_bytes=64 * 1024 * 1024,
+            deny_unit_spawn=True,
+            uid=1000,
+        )
+        joined = " ".join(argv)
+        assert "--property=InaccessiblePaths=-/run/dbus" in joined
+        assert "--property=InaccessiblePaths=-/run/user/1000/bus" in joined
+
+
+# ── probe ──────────────────────────────────────────────────────────────────
+
+
+class TestProbe:
+    def test_user_bus_probe_shape_and_env(self):
+        runner = RecordingRunner()
+        cap = lc.probe_capability(bus="user", runner=runner)
+        assert cap.available is True
+        assert cap.bus == "user"
+        first = runner.calls[0]
+        assert "--user" in first
+        assert not any(flag.startswith("--uid=") for flag in first)
+        assert not any(flag.startswith("--gid=") for flag in first)
+        env = runner.envs[0]
+        assert env is not None
+        assert env["XDG_RUNTIME_DIR"].startswith("/run/user/")
+        assert env["DBUS_SESSION_BUS_ADDRESS"].startswith("unix:path=/run/user/")
+
+    def test_system_bus_probe_shape(self):
+        runner = RecordingRunner()
+        cap = lc.probe_capability(bus="system", runner=runner)
+        assert cap.available is True
+        assert cap.bus == "system"
+        first = runner.calls[0]
+        assert "--user" not in first
+        assert any(flag.startswith("--uid=") for flag in first)
+        assert runner.envs[0] is None  # the legacy bus keeps the inherit
+
+    def test_probe_failure_classified(self):
+        runner = RecordingRunner(returncode=1)
+        cap = lc.probe_capability(bus="user", runner=runner)
+        assert cap.available is False
+        assert cap.reason  # a STATED capability reason, never silent
+
+
+# ── the lifecycle selectors carry the manager flag ─────────────────────────
+
+
+class TestSelectors:
+    @pytest.mark.parametrize(
+        "fn, verb",
+        [
+            (lc.kill_unit, "kill"),
+            (lc.stop_unit, "stop"),
+            (lc.cleanup_unit, "stop"),
+        ],
+    )
+    def test_user_bus_flag_on_the_verb(self, fn, verb):
+        runner = RecordingRunner()
+        if fn is lc.kill_unit:
+            fn(UNIT, runner=runner, bus="user")
+        else:
+            fn(UNIT, runner=runner, bus="user")
+        stop_calls = [c for c in runner.calls if verb in c]
+        assert stop_calls, runner.calls
+        assert stop_calls[0][:3] == ["systemctl", "--user", verb], stop_calls[0]
+
+    def test_system_bus_has_no_flag(self):
+        runner = RecordingRunner()
+        lc.cleanup_unit(UNIT, runner=runner, bus="system")
+        assert runner.calls[0][:3] == ["systemctl", "stop", UNIT]
+
+    def test_list_exec_units_filters_by_prefix_per_bus(self):
+        runner = RecordingRunner(units=[UNIT, "other.service"])
+        user_units = lc.list_exec_units(runner=runner, bus="user")
+        assert user_units == [UNIT]
+        assert runner.calls[0][:2] == ["systemctl", "--user"]
+
+
+# ── boot sweep walks BOTH managers ─────────────────────────────────────────
+
+
+class TestBootSweep:
+    def test_both_buses_swept_with_their_own_flag(self):
+        runner = RecordingRunner(units=[UNIT])
+        stopped, errors = lc.boot_sweep(
+            runner=runner, buses=["user", "system"], max_units=8
+        )
+        assert errors == []
+        assert stopped == 2  # the one unit per manager
+        user_stop = ["systemctl", "--user", "stop", UNIT]
+        system_stop = ["systemctl", "stop", UNIT]
+        assert user_stop in runner.calls
+        assert system_stop in runner.calls
+
+    def test_cap_is_shared_across_buses_and_reported(self):
+        runner = RecordingRunner(units=[UNIT, "ensemble-exec-b.service"])
+        stopped, errors = lc.boot_sweep(
+            runner=runner, buses=["user", "system"], max_units=1
+        )
+        assert stopped == 1
+        assert any("cap reached" in e for e in errors), errors
+
+    def test_a_bus_failure_is_reported_never_silent(self):
+        class _Boom(RecordingRunner):
+            def __call__(self, argv, *, timeout=None, env=None):
+                if "--user" in argv:
+                    raise RuntimeError("user bus down")
+                return super().__call__(argv, timeout=timeout, env=env)
+
+        runner = _Boom(units=["ensemble-exec-b.service"])
+        stopped, errors = lc.boot_sweep(
+            runner=runner, buses=["user", "system"], max_units=8
+        )
+        # The system-bus leg still swept; the user-bus leg is REPORTED.
+        assert stopped == 1
+        assert any("user:" in e for e in errors), errors
+
+
+# ── the user manager's not-found-with-Result shape ────────────────────────
+
+
+class _ScriptedRunner(RecordingRunner):
+    def __init__(self, stdout: str):
+        super().__init__()
+        self._stdout = stdout
+
+    def __call__(self, argv, *, timeout=None, env=None):
+        self.calls.append(list(argv))
+        self.envs.append(env)
+        return lc.CommandResult(returncode=0, stdout=self._stdout, stderr="")
+
+
+class TestUserManagerOutcome:
+    def test_not_found_with_result_is_still_the_terminal_state(self, tmp_path):
+        """The user manager reports not-found AFTER exit while still serving
+        Result/ExecMainStatus (measured 2026-12-19).  That is OBSERVABLE, not
+        'vanished' — a clean run must not classify as unattributed."""
+        runner = _ScriptedRunner(
+            "LoadState=not-found\nActiveState=inactive\n"
+            "Result=success\nExecMainStatus=0\n"
+        )
+        outcome = lc.read_unit_outcome(
+            UNIT, cgroup_root=tmp_path, runner=runner, bus="user"
+        )
+        assert outcome.vanished is False
+        assert outcome.exec_main_status == 0
+        assert outcome.result == "success"
+
+    def test_not_found_without_result_is_vanished(self, tmp_path):
+        runner = _ScriptedRunner("LoadState=not-found\n")
+        outcome = lc.read_unit_outcome(
+            UNIT, cgroup_root=tmp_path, runner=runner, bus="user"
+        )
+        assert outcome.vanished is True
+
+    def test_oom_result_is_read_from_the_user_manager(self, tmp_path):
+        runner = _ScriptedRunner(
+            "LoadState=not-found\nResult=oom-kill\nExecMainStatus=9\n"
+        )
+        outcome = lc.read_unit_outcome(
+            UNIT, cgroup_root=tmp_path, runner=runner, bus="user"
+        )
+        assert outcome.vanished is False
+        assert outcome.oom_killed is True

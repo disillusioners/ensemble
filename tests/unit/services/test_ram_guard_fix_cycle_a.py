@@ -197,7 +197,11 @@ async def test_terminate_armed_really_kills_the_unit(monkeypatch):
 
     assert terminate_armed(armed, force=True) is True
 
-    assert seen == [("ensemble-exec-t-1.service", {"signal": "KILL"})], seen
+    # The bus rides the call too (user-bus migration, 2026-12-19): the unit
+    # is killed on the manager that minted it.
+    assert seen == [
+        ("ensemble-exec-t-1.service", {"signal": "KILL", "bus": "user"})
+    ], seen
 
 
 @pytest.mark.asyncio

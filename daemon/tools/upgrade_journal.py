@@ -141,6 +141,13 @@ from typing import Any, Callable, NamedTuple, NoReturn, Literal
 
 from daemon.constants import is_reserved_source
 
+#: The ONE bus + cgroup-leaf helper (user-bus migration, 2026-12-19).  The
+#: executor unit is minted on the USER manager by default; the legacy
+#: SYSTEM bus survives only as an explicit opt-in / loud auto-fallback
+#: (the over-broad polkit grant that made system-bus minting possible is
+#: being revoked — see ``daemon/systemd_transient.py``).
+from daemon import systemd_transient as _st
+
 logger = logging.getLogger(__name__)
 
 # ── Constants (mirror scripts/upgrade/lib.sh — single source is lib.sh; a
@@ -5627,13 +5634,20 @@ def executor_unit_state_probe(
         "-p", "LoadState", "-p", "ActiveState", "-p", "SubState",
         "-p", "Result", "-p", "ExecMainStatus",
     ]
+    # User-bus discovery (2026-12-19): the daemon inherits no login session,
+    # so a bare ``systemctl --user`` from the reaper cannot find the bus.
+    # Fill the two non-secret discovery vars when the caller did not supply
+    # an env (the system bus keeps the historical ``os.environ`` inherit).
+    probe_env = env
+    if probe_env is None:
+        probe_env = _st.client_env(bus_kind) or os.environ
     try:
         r = subprocess.run(
             argv,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             timeout=timeout_s,
-            env=(os.environ if env is None else env),
+            env=probe_env,
             check=False,
         )
     except subprocess.TimeoutExpired:
@@ -5781,10 +5795,15 @@ def classify_executor_exit(
         f"SubState={sub} Result={props.get('Result', '')} "
         f"ExecMainStatus={props.get('ExecMainStatus', '')}"
     )
-    if load == "not-found":
+    if load == "not-found" and not str(props.get("Result", "") or "").strip():
         # ``--collect`` GC'd the terminated transient (or it never loaded):
-        # the unit's terminal status is LOST — fall back to the JOURNAL's
-        # own truth (heartbeat freshness + terminal ceremony row).
+        # with NO ``Result`` the unit's terminal status is LOST.  NOTE the
+        # user manager (2026-12-19 migration) reports ``LoadState=not-found``
+        # for an EXITED transient while STILL serving Result/ExecMainStatus —
+        # a NON-empty Result means the terminal state IS observable, so it
+        # falls through to the ActiveState table below instead of the
+        # journal-truth fallback (heartbeat freshness + terminal ceremony
+        # row).
         try:
             if journal_owner_heartbeat_fresh(install_dir):
                 return ExecutorExitClassification(
@@ -6777,10 +6796,24 @@ def _service_detect_real(env: dict[str, str] | None = None) -> tuple[str, str, s
         # full ambient (r-f82e fix cycle 1 parity — pin 6a).
         probe_unit = f"ensemble-upgrade-detect-{os.getpid()}-{int(time.time())}"
         err_tail = ""
-        for probe_argv in (
-            ["systemd-run", "--user", f"--unit={probe_unit}", "/bin/true"],
-            ["systemd-run", f"--unit={probe_unit}", "/bin/true"],
-        ):
+        # Bus preference (2026-12-19): the USER manager is the default and
+        # the ONLY bus an ``auto``/``user`` preference probes first.  The
+        # LEGACY SYSTEM bus is probed only for an explicit opt-in or as the
+        # loud ``auto`` fallback (``ENSEMBLE_TRANSIENT_BUS``) — never
+        # silently once the polkit grant is revoked.
+        preference = _st.configured_bus_preference()
+        probe_argv_list: list[list[str]] = []
+        if preference in (_st.BUS_AUTO, _st.BUS_USER):
+            probe_argv_list.append(
+                ["systemd-run", "--user", f"--unit={probe_unit}",
+                 "--quiet", "--collect", "/bin/true"]
+            )
+        if preference in (_st.BUS_AUTO, _st.BUS_SYSTEM):
+            probe_argv_list.append(
+                ["systemd-run", f"--unit={probe_unit}",
+                 "--quiet", "--collect", "/bin/true"]
+            )
+        for probe_argv in probe_argv_list:
             bus = "user" if "--user" in probe_argv else "system"
             try:
                 r = subprocess.run(
@@ -7170,10 +7203,26 @@ def spawn_executor(
     # r-f82e fix cycle 1 parity: build the env dict FIRST — detection must
     # probe with exactly the env the spawn inherits (executor_env shape).
     env = executor_env(extra_env)
+    # User-bus migration (2026-12-19): the daemon runs under
+    # ``ensemble-main.service`` and inherits NO login session, so the two
+    # bus-discovery variables are absent even though the allowlist permits
+    # them.  Fill them (only when missing — an operator override wins) so
+    # BOTH the detection probe and the spawn reach the user manager.  An
+    # explicit system-bus opt-in is left untouched.
+    if _st.configured_bus_preference() != _st.BUS_SYSTEM:
+        env = _st.ensure_user_bus_env(env)
     branch, bus_kind, reason = _service_detect_fn(env)
 
     if branch == SERVICE_BRANCH_UNAVAILABLE:
         _refuse_systemd_unavailable(install_dir, reason)
+
+    if branch == SERVICE_BRANCH_SERVICE and bus_kind == _st.BUS_SYSTEM:
+        # The legacy path is NOT silent: it works only while the over-broad
+        # polkit grant exists, and fails closed the moment it is revoked.
+        logger.warning(
+            "upgrade_journal: executor spawned on the %s",
+            _st.LEGACY_SYSTEM_BUS_WARNING,
+        )
 
     if branch == SERVICE_BRANCH_SERVICE:
         run_id = _resolve_run_id(argv, run_id)

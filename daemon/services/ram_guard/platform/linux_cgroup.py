@@ -66,6 +66,7 @@ service with ``MemoryMax=64M`` running a 400 MiB allocation produced
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import os
 import re
@@ -94,6 +95,14 @@ from .base import (
 )
 from .ladder import OWNERSHIP_ENV_VAR_BY_LANE
 
+#: The ONE bus + cgroup-leaf helper (user-bus migration, 2026-12-19).
+#: A transient unit is minted on the USER manager by default; the legacy
+#: SYSTEM bus survives only as an explicit opt-in / loud auto-fallback
+#: (the over-broad polkit grant that made system-bus minting possible is
+#: being revoked — see ``daemon/systemd_transient.py``).  Imported as a
+#: module so the bus knobs stay patchable in tests.
+from daemon import systemd_transient as _st
+
 logger = logging.getLogger(__name__)
 
 # ── Modes and constants ─────────────────────────────────────────────────────
@@ -114,6 +123,13 @@ UNIT_PREFIX = "ensemble-exec-"
 
 #: The unit name is what the boot sweep selects on.
 UNIT_SUFFIX = ".service"
+
+#: The bus a transient unit is minted on.  ``BUS_USER`` is the default
+#: (the user manager needs no polkit grant); ``BUS_SYSTEM`` is the legacy
+#: system-bus path, reachable only via an explicit operator opt-in or the
+#: loud auto-fallback in :func:`resolve_spawn_bus`.
+BUS_USER = _st.BUS_USER
+BUS_SYSTEM = _st.BUS_SYSTEM
 
 #: The capability-failure classifications (addendum 3 item 1: the refusal
 #: must NAME the failure mode).  Each one names WHAT is missing, never a
@@ -233,6 +249,9 @@ class ContainmentCapability:
     #: the system bus runs a payload as ROOT unless the uid is pinned.
     uid: int = -1
     gid: int = -1
+    #: The bus the probe/unit was minted on (``user`` default, ``system``
+    #: the reported legacy path).
+    bus: str = BUS_USER
 
     def as_dict(self) -> Dict[str, object]:
         return {
@@ -241,6 +260,7 @@ class ContainmentCapability:
             "systemd_run_path": self.systemd_run_path,
             "uid": int(self.uid),
             "gid": int(self.gid),
+            "bus": str(self.bus),
         }
 
     def describe(self, platform_name: str = "") -> str:
@@ -289,10 +309,42 @@ def classify_spawn_failure(stderr_text: str, returncode: int) -> str:
     return CAPABILITY_SPAWN_FAILED
 
 
+def _resolve_bus(bus: Optional[str]) -> str:
+    """The bus to use: an explicit one, else the resolved spawn bus.
+
+    ``None`` → :func:`daemon.systemd_transient.resolve_spawn_bus`
+    (``ENSEMBLE_TRANSIENT_BUS``: auto → the user manager when reachable).
+    """
+    if bus in (BUS_USER, BUS_SYSTEM):
+        return bus
+    return _st.resolve_spawn_bus()[0]
+
+
+def _invoke_runner(runner, argv: Sequence[str], timeout: float, env):
+    """Run ``argv`` through ``runner`` — passing ``env`` only when accepted.
+
+    An injected runner (tests, overlays) usually has the historical
+    ``(argv, timeout=…)`` signature and must keep working unchanged; the
+    explicit bus env is only needed by the real systemd CLIENT.  The
+    callable's own signature decides (a monkeypatched module-global ``run``
+    is indistinguishable from an injected one by identity).
+    """
+    accepts_env = False
+    try:
+        accepts_env = "env" in inspect.signature(runner).parameters
+    except (TypeError, ValueError):  # pragma: no cover — exotic callables
+        accepts_env = False
+    if accepts_env:
+        return runner(argv, timeout=timeout, env=env)
+    return runner(argv, timeout=timeout)
+
+
 def probe_capability(
     *,
     proc_root: Path = Path("/proc"),
     runner=None,
+    bus: Optional[str] = None,
+    env: Optional[Dict[str, str]] = None,
 ) -> ContainmentCapability:
     """Probe the transient-service capability ONCE at boot.
 
@@ -300,9 +352,19 @@ def probe_capability(
     daemon MUST know whether the primary containment is available before
     it claims one.  A probe failure is a STATED capability reason, never
     a silent downgrade.
+
+    **Which bus (2026-12-19).**  ``bus=None`` resolves through
+    :func:`daemon.systemd_transient.resolve_spawn_bus`
+    (``ENSEMBLE_TRANSIENT_BUS``: auto → user manager first).  On the USER
+    bus the probe carries ``--user`` and NO ``--uid``/``--gid`` (the user
+    manager already runs as this uid; ``--uid`` there fails 216/GROUP) and
+    the client is given the two bus-discovery env vars explicitly (the
+    daemon inherits no login session).
     """
     uid = os.geteuid()
     gid = os.getegid()
+    resolved_bus = bus or _st.resolve_spawn_bus(uid=uid)[0]
+    client_env = env if env is not None else _st.client_env(resolved_bus, uid)
     path = shutil.which("systemd-run")
     if path is None:
         return ContainmentCapability(
@@ -311,6 +373,7 @@ def probe_capability(
             systemd_run_path=None,
             uid=uid,
             gid=gid,
+            bus=resolved_bus,
         )
     if not os.access(path, os.X_OK):
         return ContainmentCapability(
@@ -319,35 +382,40 @@ def probe_capability(
             systemd_run_path=path,
             uid=uid,
             gid=gid,
+            bus=resolved_bus,
         )
     probe_unit = f"{UNIT_PREFIX}probe-{os.getpid()}"
-    argv = [
-        path,
+    argv = [path] + _st.bus_flag(resolved_bus) + [
         "--unit=" + probe_unit,
         "--wait",
         "--collect",
         "--quiet",
-        f"--uid={uid}",
-        f"--gid={gid}",
-        "--",
-        "/bin/true",
     ]
+    if resolved_bus == BUS_SYSTEM:
+        # The system bus runs a transient payload as ROOT unless pinned.
+        # The USER manager rejects these flags (216/GROUP) — user units
+        # already run as the invoking user.
+        argv += [f"--uid={uid}", f"--gid={gid}"]
+    argv += ["--", "/bin/true"]
     try:
         runner = runner or run
-        completed = runner(argv, timeout=15.0)
-    except Exception as exc:  # noqa: BLE001 — the probe never raises out
+        completed = _invoke_runner(runner, argv, 15.0, client_env)
+    except Exception:  # noqa: BLE001 — the probe never raises out
+        completed = None
+    if completed is None:
         return ContainmentCapability(
             available=False,
             reason=CAPABILITY_SPAWN_FAILED,
             systemd_run_path=path,
             uid=uid,
             gid=gid,
+            bus=resolved_bus,
         )
     if completed.returncode == 0:
         # The probe is NON-DESTRUCTIVE (a ``true`` payload) and leaves NO
         # unit behind: the probe unit is stopped + reset-failed here.
         try:
-            cleanup_unit(probe_unit, runner=runner)
+            cleanup_unit(probe_unit, runner=runner, bus=resolved_bus)
         except Exception:  # noqa: BLE001 — the cleanup never breaks the probe
             pass
         return ContainmentCapability(
@@ -356,13 +424,14 @@ def probe_capability(
             systemd_run_path=path,
             uid=uid,
             gid=gid,
+            bus=resolved_bus,
         )
     classification = classify_spawn_failure(
         completed.stderr or "", completed.returncode
     )
     # The failed probe must not leak a unit either.
     try:
-        cleanup_unit(probe_unit, runner=runner)
+        cleanup_unit(probe_unit, runner=runner, bus=resolved_bus)
     except Exception:  # noqa: BLE001 — the cleanup never breaks the probe
         pass
     return ContainmentCapability(
@@ -371,6 +440,7 @@ def probe_capability(
         systemd_run_path=path,
         uid=uid,
         gid=gid,
+        bus=resolved_bus,
     )
 
 
@@ -399,12 +469,22 @@ def build_service_argv(
     uid: Optional[int] = None,
     gid: Optional[int] = None,
     deny_unit_spawn: bool = False,
+    bus: str = BUS_USER,
 ) -> List[str]:
     """The ``systemd-run`` argv — the transient service that CONTAINS the execution.
 
     The shape is the daemon's proven upgrade-lane shape
     (``daemon/tools/upgrade_journal.py``'s ``build_service_argv``) with
     the containment properties added.
+
+    **Bus (2026-12-19).**  ``bus=BUS_USER`` (the default) emits
+    ``systemd-run --user`` and NO ``--uid``/``--gid``: the user manager
+    already runs as this uid, and ``--uid``/``--gid`` on the user bus fail
+    ``216/GROUP`` (the user manager refuses to switch identity).  The
+    LEGACY system-bus shape keeps the pinned ``--uid``/``--gid`` (a system
+    transient runs as ROOT otherwise) and is reachable only by passing
+    ``bus=BUS_SYSTEM`` explicitly — the enforcer resolves it through
+    ``ENSEMBLE_TRANSIENT_BUS`` and reports it loudly.
     """
     if uid is not None and int(uid) < 0:
         raise ValueError(
@@ -416,12 +496,14 @@ def build_service_argv(
         )
     unit = build_unit_name(tracking_id)
     head: List[str] = [systemd_run_path]
+    head.extend(_st.bus_flag(bus))
     head.append("--unit=" + unit)
     head.append("--wait")
     head.append("--pipe")
     head.append("--quiet")
-    head.append(f"--uid={os.geteuid() if uid is None else uid}")
-    head.append(f"--gid={os.getegid() if gid is None else gid}")
+    if bus == BUS_SYSTEM:
+        head.append(f"--uid={os.geteuid() if uid is None else uid}")
+        head.append(f"--gid={os.getegid() if gid is None else gid}")
     head.append("--property=MemoryMax=" + str(int(memory_max_bytes)))
     head.append("--property=MemorySwapMax=" + str(int(swap_max_bytes)))
     head.append("--property=OOMPolicy=stop")
@@ -652,7 +734,13 @@ UNIT_STATE_PROPERTIES = (
 
 
 def _read_unit_state(
-    unit: str, cgroup_root: Path, runner=None, cache=None
+    unit: str,
+    cgroup_root: Path,
+    runner=None,
+    cache=None,
+    *,
+    bus: Optional[str] = None,
+    env: Optional[Dict[str, str]] = None,
 ) -> UnitState:
     """ONE ``systemctl show`` — the unit's own state, cached by the caller.
 
@@ -674,10 +762,12 @@ def _read_unit_state(
     every call site.
     """
     runner = runner or run
-    argv = ["systemctl", "show", str(unit)]
+    resolved_bus = _resolve_bus(bus)
+    client_env = env if env is not None else _st.client_env(resolved_bus)
+    argv = _st.systemctl_argv(resolved_bus, "show", str(unit))
     for prop in UNIT_STATE_PROPERTIES:
         argv.extend(["-p", prop])
-    completed = runner(argv, timeout=10.0)
+    completed = _invoke_runner(runner, argv, 10.0, client_env)
     if completed.returncode != 0:
         return UnitState(
             unit=str(unit), read_failed=True, returncode=int(completed.returncode)
@@ -704,7 +794,13 @@ def _read_unit_state(
 
 
 def _cgroup_dir_for(
-    unit: str, cgroup_root: Path, runner=None, cache=None
+    unit: str,
+    cgroup_root: Path,
+    runner=None,
+    cache=None,
+    *,
+    bus: Optional[str] = None,
+    env: Optional[Dict[str, str]] = None,
 ) -> Optional[Path]:
     """The unit's cgroup directory — **READ** from the unit, never derived.
 
@@ -736,7 +832,9 @@ def _cgroup_dir_for(
                 f"({type(cached).__name__}) — refusing to answer 'no path'"
             )
         cache.reads += 1
-    state = _read_unit_state(unit, cgroup_root, runner=runner)
+    state = _read_unit_state(
+        unit, cgroup_root, runner=runner, bus=bus, env=env
+    )
     if state.read_failed:
         # A MISS is a WARNING, not an ERROR (fix cluster G, M2): a unit
         # that was garbage collected is a FACT, not a fault — and at ERROR
@@ -802,6 +900,8 @@ def read_unit_outcome(
     *,
     cgroup_root: Path = Path("/sys/fs/cgroup"),
     runner=None,
+    bus: Optional[str] = None,
+    env: Optional[Dict[str, str]] = None,
 ) -> UnitOutcome:
     """Read the unit's terminal state BEFORE it is garbage-collected.
 
@@ -813,11 +913,11 @@ def read_unit_outcome(
     publish the unattributed-kill envelope.
     """
     runner = runner or run
-    completed = runner(
-        [
-            "systemctl",
-            "show",
-            unit,
+    resolved_bus = _resolve_bus(bus)
+    client_env = env if env is not None else _st.client_env(resolved_bus)
+    completed = _invoke_runner(
+        runner,
+        _st.systemctl_argv(resolved_bus, "show", unit) + [
             "-p",
             "Result",
             "-p",
@@ -833,7 +933,8 @@ def read_unit_outcome(
             "-p",
             "LoadState",
         ],
-        timeout=10.0,
+        10.0,
+        client_env,
     )
     if completed.returncode != 0:
         return UnitOutcome(
@@ -848,16 +949,25 @@ def read_unit_outcome(
             fields[key.strip()] = value.strip()
     # A unit that no longer exists (garbage-collected, or never created)
     # is VANISHED — the cause is unprovable, never a phantom success.
-    if fields.get("LoadState", "").strip() == "not-found":
-        return UnitOutcome(unit=unit, vanished=True, error="unit-not-found")
+    #
+    # **USER-MANAGER CAVEAT (measured 2026-12-19).**  The user manager
+    # reports ``LoadState=not-found`` for a transient unit as soon as it
+    # EXITS, while STILL serving its terminal ``Result``/``ExecMainStatus``
+    # (``Result=success ExecMainStatus=0`` observed at t+1..t+3 after
+    # exit).  Treating that as "vanished" would map every clean user-bus
+    # execution to ``killed:sigkill-unattributed``.  A non-empty ``Result``
+    # IS the observable terminal state — only not-found with NO ``Result``
+    # is genuinely gone.
     result = fields.get("Result", "")
+    if fields.get("LoadState", "").strip() == "not-found" and not result:
+        return UnitOutcome(unit=unit, vanished=True, error="unit-not-found")
     status: Optional[int] = None
     if fields.get("ExecMainStatus", "").lstrip("-").isdigit():
         status = int(fields["ExecMainStatus"])
 
     oom_killed = result == "oom-kill"
     peak: Optional[int] = None
-    cgroup = _cgroup_dir_for(unit, cgroup_root)
+    cgroup = _cgroup_dir_for(unit, cgroup_root, bus=resolved_bus, env=client_env)
     if cgroup is not None:
         try:
             events = (cgroup / "memory.events").read_text()
@@ -893,24 +1003,59 @@ def read_unit_outcome(
     )
 
 
-def kill_unit(unit: str, *, signal: str = "KILL", runner=None) -> bool:
-    """``systemctl kill`` the UNIT — the payload, not just the client."""
+def kill_unit(
+    unit: str,
+    *,
+    signal: str = "KILL",
+    runner=None,
+    bus: Optional[str] = None,
+    env: Optional[Dict[str, str]] = None,
+) -> bool:
+    """``systemctl [--user] kill`` the UNIT — the payload, not the client.
+
+    The unit lives on the manager that minted it: the USER manager by
+    default (``bus=None`` resolves through ``ENSEMBLE_TRANSIENT_BUS``),
+    the legacy SYSTEM manager only when explicitly selected.
+    """
     runner = runner or run
-    completed = runner(
-        ["systemctl", "kill", "--signal=" + signal, unit],
-        timeout=15.0,
+    resolved_bus = _resolve_bus(bus)
+    client_env = env if env is not None else _st.client_env(resolved_bus)
+    completed = _invoke_runner(
+        runner,
+        _st.systemctl_argv(resolved_bus, "kill", "--signal=" + signal, unit),
+        15.0,
+        client_env,
     )
     return completed.returncode == 0
 
 
-def stop_unit(unit: str, *, runner=None) -> bool:
-    """``systemctl stop`` the unit — the graceful sibling of the kill."""
+def stop_unit(
+    unit: str,
+    *,
+    runner=None,
+    bus: Optional[str] = None,
+    env: Optional[Dict[str, str]] = None,
+) -> bool:
+    """``systemctl [--user] stop`` the unit — the graceful sibling of the kill."""
     runner = runner or run
-    completed = runner(["systemctl", "stop", unit], timeout=20.0)
+    resolved_bus = _resolve_bus(bus)
+    client_env = env if env is not None else _st.client_env(resolved_bus)
+    completed = _invoke_runner(
+        runner,
+        _st.systemctl_argv(resolved_bus, "stop", unit),
+        20.0,
+        client_env,
+    )
     return completed.returncode == 0
 
 
-def cleanup_unit(unit: str, *, runner=None) -> bool:
+def cleanup_unit(
+    unit: str,
+    *,
+    runner=None,
+    bus: Optional[str] = None,
+    env: Optional[Dict[str, str]] = None,
+) -> bool:
     """Clean the unit up so no unit rows leak: stop + ``reset-failed``.
 
     **Returns the STOP CONFIRMATION (C1):** ``True`` iff
@@ -924,21 +1069,52 @@ def cleanup_unit(unit: str, *, runner=None) -> bool:
     ignore it and always shell out to the module-global ``run``): the
     production path is unchanged (``runner`` is ``run`` there), and the
     test path stops hitting the host's real ``systemctl``.
+
+    ``bus`` selects the manager (default: the resolved spawn bus — the
+    user manager).  The ``--user`` flag is prepended on the user bus.
     """
     runner = runner or run
-    stopped = stop_unit(unit, runner=runner)
-    completed = runner(["systemctl", "reset-failed", unit], timeout=10.0)
+    resolved_bus = _resolve_bus(bus)
+    client_env = env if env is not None else _st.client_env(resolved_bus)
+    stopped = stop_unit(unit, runner=runner, bus=resolved_bus, env=client_env)
+    completed = _invoke_runner(
+        runner,
+        _st.systemctl_argv(resolved_bus, "reset-failed", unit),
+        10.0,
+        client_env,
+    )
     return bool(stopped)
 
 
 def list_exec_units(
-    *, prefix: str = UNIT_PREFIX, runner=None
+    *,
+    prefix: str = UNIT_PREFIX,
+    runner=None,
+    bus: Optional[str] = None,
+    env: Optional[Dict[str, str]] = None,
 ) -> List[str]:
-    """The lingering ``ensemble-exec-*.service`` units — the boot sweep's selector."""
+    """The lingering ``ensemble-exec-*.service`` units — the boot sweep's selector.
+
+    ``bus`` selects the manager this list comes from (default: the
+    resolved spawn bus — the user manager).  The boot sweep walks BOTH
+    managers (see :func:`boot_sweep`): units minted by a pre-migration
+    daemon live on the legacy SYSTEM manager.
+    """
     runner = runner or run
-    completed = runner(
-        ["systemctl", "list-units", "--type=service", "--all", "--plain", "--no-legend"],
-        timeout=20.0,
+    resolved_bus = _resolve_bus(bus)
+    client_env = env if env is not None else _st.client_env(resolved_bus)
+    completed = _invoke_runner(
+        runner,
+        _st.systemctl_argv(
+            resolved_bus,
+            "list-units",
+            "--type=service",
+            "--all",
+            "--plain",
+            "--no-legend",
+        ),
+        20.0,
+        client_env,
     )
     if completed.returncode != 0:
         return []
@@ -958,7 +1134,11 @@ BOOT_SWEEP_MAX_UNITS = 32
 
 
 def boot_sweep(
-    *, prefix: str = UNIT_PREFIX, runner=None, max_units: int = BOOT_SWEEP_MAX_UNITS
+    *,
+    prefix: str = UNIT_PREFIX,
+    runner=None,
+    max_units: int = BOOT_SWEEP_MAX_UNITS,
+    buses: Optional[Sequence[str]] = None,
 ) -> Tuple[int, List[str]]:
     """Stop + clean every lingering exec unit from a previous daemon life.
 
@@ -968,26 +1148,58 @@ def boot_sweep(
     list is an ERROR the caller must surface (never silent).
 
     **BOUNDED (fix cluster C2):** at most ``max_units`` units are stopped
-    per boot; the units beyond the cap are reported as an ERROR (they
-    remain CAPPED — a leak, not a safety hole) instead of extending the
-    boot by 20 s each.
+    per boot (across ALL swept buses); the units beyond the cap are
+    reported as an ERROR (they remain CAPPED — a leak, not a safety hole)
+    instead of extending the boot by 20 s each.
+
+    **BOTH MANAGERS (2026-12-19 transition safety).**  New units are
+    minted on the USER manager, but a unit left by a PRE-migration daemon
+    lives on the legacy SYSTEM manager and must still be swept.  The
+    sweep therefore walks ``buses`` — default: the resolved spawn bus plus
+    the legacy ``system`` bus (deduplicated).  A legacy-bus failure (e.g.
+    the polkit grant already revoked) is REPORTED in ``errors``, never
+    silent — the units stay capped, which is a leak, not a safety hole.
     """
+    if buses is None:
+        resolved = _resolve_bus(None)
+        buses = [resolved]
+        if BUS_SYSTEM not in buses:
+            buses.append(BUS_SYSTEM)
+    ordered: List[str] = []
+    for bus in buses:
+        if bus not in ordered:
+            ordered.append(bus)
+
     stopped = 0
     errors: List[str] = []
-    units = list_exec_units(prefix=prefix, runner=None)
-    if max_units is not None and len(units) > int(max_units):
-        errors.append(
-            "boot sweep cap reached: %d lingering unit(s) beyond the "
-            "cap of %d were NOT stopped this boot"
-            % (len(units) - int(max_units), int(max_units))
-        )
-        units = units[: int(max_units)]
-    for unit in units:
+    remaining = int(max_units) if max_units is not None else None
+    for bus in ordered:
         try:
-            cleanup_unit(unit, runner=None)
-            stopped += 1
+            units = list_exec_units(prefix=prefix, runner=runner, bus=bus)
         except Exception as exc:  # noqa: BLE001 — the sweep never raises
-            errors.append(f"{unit}: {type(exc).__name__}")
+            errors.append(f"{bus}: list-units: {type(exc).__name__}")
+            continue
+        if units:
+            logger.info(
+                "ram-guard: boot sweep found %d lingering exec unit(s) on bus=%s",
+                len(units),
+                bus,
+            )
+        if remaining is not None and len(units) > remaining:
+            errors.append(
+                "boot sweep cap reached on bus=%s: %d lingering unit(s) "
+                "beyond the remaining cap of %d were NOT stopped this boot"
+                % (bus, len(units) - remaining, remaining)
+            )
+            units = units[:remaining]
+        for unit in units:
+            try:
+                cleanup_unit(unit, runner=runner, bus=bus)
+                stopped += 1
+            except Exception as exc:  # noqa: BLE001 — the sweep never raises
+                errors.append(f"{bus}:{unit}: {type(exc).__name__}")
+        if remaining is not None:
+            remaining -= len(units)
     return stopped, errors
 
 
@@ -1003,8 +1215,20 @@ class CommandResult:
     stderr: str = ""
 
 
-def run(argv: Sequence[str], *, timeout: float = 15.0) -> CommandResult:
-    """A bounded subprocess run — no shell, no environment inheritance."""
+def run(
+    argv: Sequence[str],
+    *,
+    timeout: float = 15.0,
+    env: Optional[Dict[str, str]] = None,
+) -> CommandResult:
+    """A bounded subprocess run — no shell, no accidental env inheritance.
+
+    ``env=None`` inherits the daemon's own environment (the historical
+    shape, used for the legacy system bus).  The USER-bus path passes an
+    EXPLICIT env carrying ``XDG_RUNTIME_DIR`` + ``DBUS_SESSION_BUS_ADDRESS``
+    — without them ``systemd-run --user``/``systemctl --user`` cannot find
+    the user bus from a daemon that has no login session.
+    """
     try:
         completed = subprocess.run(  # noqa: S603 — a fixed argv, no shell
             list(argv),
@@ -1012,6 +1236,7 @@ def run(argv: Sequence[str], *, timeout: float = 15.0) -> CommandResult:
             stderr=subprocess.PIPE,
             timeout=timeout,
             check=False,
+            env=env,
         )
     except subprocess.TimeoutExpired:
         return CommandResult(returncode=124, stderr="timeout")
@@ -1056,10 +1281,16 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
         deny_unit_spawn: bool = False,
         cgroup_root: Path = Path("/sys/fs/cgroup"),
         cgroup_cache_ttl_seconds: float = 1.0,
+        bus: Optional[str] = None,
     ) -> None:
         self._swap_max_bytes = int(swap_max_bytes or 0)
         self._deny_unit_spawn = bool(deny_unit_spawn)
         self._cgroup_root = Path(cgroup_root)
+        #: The manager this enforcer mints on / reads from.  ``None``
+        #: resolves lazily through ``ENSEMBLE_TRANSIENT_BUS`` (auto → the
+        #: user manager) — resolved ONCE at first use, then frozen, so the
+        #: spawn and the liveness reads can never disagree about the bus.
+        self._bus = bus
         self._capability: Optional[ContainmentCapability] = None
         # The unit → cgroup-path cache (fix cluster G, M2).  One tick
         # interval: the steady state is ONE forked `systemctl show` per
@@ -1068,12 +1299,18 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
             ttl_seconds=float(cgroup_cache_ttl_seconds)
         )
 
+    def _bus_value(self) -> str:
+        """The frozen bus for this enforcer (user by default)."""
+        if self._bus is None:
+            self._bus = _resolve_bus(None)
+        return self._bus
+
     # ── The capability ─────────────────────────────────────────────────────
 
     def probe(self) -> Capability:
         """Probe the transient-service capability ONCE."""
         if self._capability is None:
-            self._capability = probe_capability()
+            self._capability = probe_capability(bus=self._bus_value())
         reason = self._capability.reason
         if self._capability.available:
             return Capability(available=True, reason=reason)
@@ -1118,17 +1355,22 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
             uid=self._resolved_uid(),
             gid=self._resolved_gid(),
             deny_unit_spawn=self._deny_unit_spawn,
+            bus=self._bus_value(),
         )
         kwargs: dict = {}
         if sys.platform != "win32":
             kwargs["start_new_session"] = True
+        # The CLIENT's environment: on the user bus the two discovery vars
+        # must be explicit (the daemon inherits no login session); the
+        # legacy system bus keeps the historical inherit (env=None).
+        spawn_env = _st.client_env(self._bus_value(), self._resolved_uid())
         proc = await asyncio.create_subprocess_exec(
             *argv,
             stdin=request.stdin if request.stdin is not None else asyncio.subprocess.DEVNULL,
             stdout=request.stdout if request.stdout is not None else asyncio.subprocess.PIPE,
             stderr=request.stderr if request.stderr is not None else asyncio.subprocess.STDOUT,
             cwd=request.cwd,
-            env=None,
+            env=spawn_env,
             **kwargs,
         )
         unit = build_unit_name(request.tracking_id)
@@ -1176,13 +1418,20 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
             return os.getegid()
         return int(raw)
 
+    def _cgroup_path(self, unit: str) -> Optional[Path]:
+        """The unit's cgroup dir on THIS enforcer's bus (the ONE writer)."""
+        return _cgroup_dir_for(
+            unit,
+            self._cgroup_root,
+            cache=self._cgroup_cache,
+            bus=self._bus_value(),
+        )
+
     def usage(self, handle: ArmedExecution) -> UsageBytes:
         """The cgroup's own accounting — no sampling needed."""
         if not handle.unit:
             return UsageBytes()
-        cgroup = _cgroup_dir_for(
-            handle.unit, self._cgroup_root, cache=self._cgroup_cache
-        )
+        cgroup = self._cgroup_path(handle.unit)
         if cgroup is None:
             return UsageBytes(complete=False, metric="cgroup")
         current = _read_int_file(cgroup / "memory.current")
@@ -1210,12 +1459,7 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
         """
         if not handle.unit:
             return None
-        return (
-            _cgroup_dir_for(
-                handle.unit, self._cgroup_root, cache=self._cgroup_cache
-            )
-            is not None
-        )
+        return self._cgroup_path(handle.unit) is not None
 
     def unit_cgroup_empty(self, handle: ArmedExecution) -> Optional[bool]:
         """Is the unit's cgroup EMPTY (no process lives in it)?
@@ -1234,9 +1478,7 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
         """
         if not handle.unit:
             return None
-        directory = _cgroup_dir_for(
-            handle.unit, self._cgroup_root, cache=self._cgroup_cache
-        )
+        directory = self._cgroup_path(handle.unit)
         if directory is None:
             return None
         return _cgroup_procs_empty(directory)
@@ -1258,7 +1500,7 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
             return None
         # ONE fork, ONE writer: the path reader performs the read and
         # caches the state AND the path ⇒ the entry is never partial.
-        _cgroup_dir_for(handle.unit, self._cgroup_root, cache=self._cgroup_cache)
+        self._cgroup_path(handle.unit)
         key = (str(handle.unit), str(self._cgroup_root))
         cached = self._cgroup_cache.get(key)
         if cached is _CACHE_ABSENT or not isinstance(cached, _CachedRead):
@@ -1284,7 +1526,11 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
         """Kill the UNIT — the whole cgroup, not the ``--wait`` client."""
         if not handle.unit:
             return False
-        return kill_unit(handle.unit, signal="KILL" if force else "TERM")
+        return kill_unit(
+            handle.unit,
+            signal="KILL" if force else "TERM",
+            bus=self._bus_value(),
+        )
 
     # ── The verdict ────────────────────────────────────────────────────────
 
@@ -1296,7 +1542,9 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
             return ExitClass(
                 kind=EXIT_UNATTRIBUTED, reason="no unit to classify"
             )
-        outcome = read_unit_outcome(handle.unit, cgroup_root=self._cgroup_root)
+        outcome = read_unit_outcome(
+            handle.unit, cgroup_root=self._cgroup_root, bus=self._bus_value()
+        )
         if outcome.vanished:
             # The unit was gone before its state could be read — the
             # cause is UNPROVABLE (never mapped to success).
@@ -1342,7 +1590,7 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
         if not handle.unit:
             return False
         try:
-            return bool(cleanup_unit(handle.unit))
+            return bool(cleanup_unit(handle.unit, bus=self._bus_value()))
         except Exception:  # noqa: BLE001 — the cleanup never raises
             logger.warning(
                 "ram-guard: unit cleanup failed (unit=%s)", handle.unit
@@ -1388,6 +1636,8 @@ __all__ = [
     "TRACKING_ENV_BASH",
     "TRACKING_ENV_PROC",
     "TRIPWIRE_TOKEN",
+    "BUS_SYSTEM",
+    "BUS_USER",
     "UNIT_PREFIX",
     "UNIT_SUFFIX",
     "CommandResult",
