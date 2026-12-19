@@ -22,6 +22,10 @@ Coverage (mission matrix items 8, 9 + the python side of 12):
      suite tests/test_supervision_twins.sh).
   +  _supervision_classify_leaf pure table + _supervision_read_cgroup_leaf
      against the REAL own-pid /proc read (never-raises contract included).
+  +  _supervision_classify_satellite — the C4 satellite carve-out twin
+     (promote-supervised-satellites 2026-12-19): verdict + reason
+     vocabulary pinned; agree-cells live in tests/test_supervision_twins.sh
+     §B2. No guard rows (the ExecStart / .wants anchors are CUT).
 """
 from __future__ import annotations
 
@@ -361,6 +365,70 @@ def main() -> None:
             "9g the sweep injects INSTALL_DIR=<self._install_dir> into the "
             "detect env (PC-2: the classification never depends on os.environ)",
         )
+
+    # ── sat. C4 satellite carve-out twin — _supervision_classify_satellite ──
+    # (promote-supervised-satellites 2026-12-19. The carve predicate's python
+    # mirror; AGREE-cells vs the shell twin live in tests/test_supervision_
+    # twins.sh §B2 — these are the python-side unit pins.)
+    with tempfile.TemporaryDirectory(prefix="sup-py-sat.") as td4:
+        root = Path(td4)
+        unit_dir = root / "units"
+        unit_dir.mkdir()
+        views = unit_dir / "ensemble-views.service"
+        views.write_text(
+            "[Unit]\nDescription=v\nPartOf=ensemble-main.service\n"
+            "[Service]\nType=simple\n"
+        )
+        senv = {"ENSEMBLE_SUPERVISION_UNIT_DIRS": str(unit_dir)}
+        v, r = uj._supervision_classify_satellite(
+            "ensemble-views.service", core_leaves=["ensemble-main.service"], env=senv)
+        expect((v, r) == ("satellite", "qualified"),
+               f"sat AUTO core-leaf target → qualified (got {(v, r)})")
+        v, r = uj._supervision_classify_satellite(
+            "ensemble-views.service",
+            env=dict(senv, SUPERVISION_UNIT="ensemble-main.service"))
+        expect((v, r) == ("satellite", "qualified"),
+               "sat SUPERVISION_UNIT env target → qualified")
+        v, r = uj._supervision_classify_satellite(
+            "ensemble-views.service",
+            env=dict(senv, ENSEMBLE_RESTART_UNIT="ensemble-main.service"))
+        expect((v, r) == ("satellite", "qualified"),
+               "sat ENSEMBLE_RESTART_UNIT env target → qualified")
+        v, r = uj._supervision_classify_satellite(
+            "ensemble-views.service",
+            env=dict(senv, SUPERVISION_UNIT="ensemble-other.service"))
+        expect((v, r) == ("unknown", "partof-target-mismatch"),
+               "sat wrong explicit target → partof-target-mismatch")
+        v, r = uj._supervision_classify_satellite("ensemble-views.service", env=senv)
+        expect((v, r) == ("unknown", "no-core-leaves"),
+               "sat AUTO with no core leaves short-circuits (fail closed)")
+        (unit_dir / "ensemble-views.service.d").mkdir()
+        (unit_dir / "ensemble-views.service.d" / "10-a.conf").write_text(
+            "[Unit]\nAfter=x.service\n")
+        v, r = uj._supervision_classify_satellite(
+            "ensemble-views.service", core_leaves=["ensemble-main.service"], env=senv)
+        expect((v, r) == ("unknown", "dropin-relationship-key"),
+               "sat drop-in relationship key refuses (dropin-relationship-key)")
+        (unit_dir / "ensemble-views.service.d" / "10-a.conf").unlink()
+        v, r = uj._supervision_classify_satellite(
+            "ensemble-views.service", core_leaves=["ensemble-main.service"],
+            env=dict(senv,
+                     ENSEMBLE_SUPERVISION_SATELLITE_LEAVES="ensemble-other-*.service"))
+        expect((v, r) == ("unknown", "leaf-not-satellite"),
+               "sat leaf outside the leaf set is never carved")
+        v, r = uj._supervision_classify_satellite(
+            "ensemble-views.service", core_leaves=["ensemble-main.service"],
+            env=senv, is_linux=False)
+        expect((v, r) == ("unknown", "non-linux"),
+               "sat non-Linux no-op (never carved)")
+        views.unlink()
+        v, r = uj._supervision_classify_satellite(
+            "ensemble-views.service", core_leaves=["ensemble-main.service"], env=senv)
+        expect((v, r) == ("unknown", "unit-missing"),
+               "sat missing unit → unknown (never carved)")
+        expect(uj.SUPERVISION_SATELLITE_VERDICT == "satellite"
+               and uj.SUPERVISION_SATELLITE_UNKNOWN == "unknown",
+               "sat verdict vocabulary pinned (satellite | unknown)")
 
     print(f"\n=== ALL PYTHON SUPERVISION PINS PASSED ({PASSED}) ===")
 

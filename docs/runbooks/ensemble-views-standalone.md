@@ -489,6 +489,50 @@ applied. The `www` route stays `ensemble/ensemble-ensem-dev-route` gen 2: single
 
 ---
 
+## (j) Promote, restart, rollback — the C4 carve-out (2026-12-19)
+
+**What a promote does with this unit now: account for it, and nothing else.**
+The **C4 carve-out — by cgroup leaf, never path-based** — removes a supervised
+satellite pid from the owned-pid set at BOTH carve points
+(`_supervision_owned_pids` in `scripts/upgrade/lib.sh` — the census — and the
+Tier-1b `_classify` in `scripts/stop-ensemble.sh`; `restart.sh` has no stop
+shape of its own, it delegates to `stop_via_stop_script`). Default leaf set =
+`ensemble-views.service` only (`ENSEMBLE_SUPERVISION_SATELLITE_LEAVES`
+overrides); the unit's BASE file must declare `PartOf=<our unit>` — strict,
+fail-closed (a drop-in relationship key, masked, unreadable, unparsable or
+missing unit ⇒ the pid stays owned). With a live satellite
+`supervision_preflight` is `conforming`: the promote neither halts on it
+(census / DUAL_FIGHT) nor signals it (the pid-scoped stop shapes skip it —
+no TERM on its pid). Dated pointer: commission job `444af3e6`, board
+`wi-a6590db9`; satellites merge `150db2d00`, 2026-12-19.
+
+**What is systemd, not the pipeline.** On a UNIT-MANAGED main stop/restart
+the unit's own `PartOf=ensemble-main.service` propagates the operation (stop
+unconditionally; restart as TRY-RESTART) and the `.wants` symlink
+(`ensemble-main.service.wants/ensemble-views.service`) pulls the sidecar back
+in on the main's start; the wrapper (`scripts/systemd/ensemble-views`)
+resolves `<INSTALL_DIR>/current/ensemble-prod` at its OWN start. In the
+PID-scope stop branch (no unit) the satellite is left untouched on the old
+release — E10: left alone, the `stale-version` 503 answers.
+
+**Pre-cutover caveat.** While `PartOf=ensemble-main.service` is still
+declared, stop propagation is unconditional — NC1/NC2 literally hold
+POST-cutover; that is why the plan's cutover is sequenced disable-first →
+promote → verify.
+
+**The fix does not apply to its own promote.** The live `.env` pins
+`ENSEMBLE_UPGRADE_SCRIPTS_DIR` to the scripts-pin worktree and the pin ALWAYS
+wins; `stage.sh` advances the pin at STAGE time. The already-staged
+v0.32.92 / v0.32.93 run the pre-fix pin and still halt at 78 — for THAT
+promote the operator stops the satellite first
+(`systemctl stop ensemble-views.service`: dark window on `view.ensem.dev`
+until the main's start pulls it back through the wants-link — do NOT
+`disable` the unit). Full semantics, ceremony order, the merge→stage window
+rule and the stale-satellite/retention HAZARD: `docs/runbooks/systemd-adoption.md`
+§9.
+
+---
+
 ## EVIDENCE / STATUS table
 
 Transcribed from the APPLY STATUS blocks (first `2026-12-18T22:42Z`, second
