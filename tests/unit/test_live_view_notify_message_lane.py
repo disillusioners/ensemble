@@ -661,20 +661,22 @@ class TestTheDoor:
         is NOT revived. The fence's RELEASE semantics are untouched —
         the door only inherits the gate (it never calls a releaser).
 
-        WHY THE TERMINAL LEGS (``completed`` / ``terminated``) EXIST —
-        FENCE-BEFORE-FLIP ORDER DETECTION: the G1 fence is the single
-        load-bearing refusal on this PUBLIC surface, and it must fire
-        BEFORE the prelude's ``is_terminal_revival`` status flip. An
-        ``idle`` creator CANNOT witness that order — with ``idle`` the
-        flip never fires at all, so a future REORDER of the fence BELOW
-        the flip would leave this control GREEN and blind. A production
-        superseded predecessor is TERMINATED (the teardown writes
+        WHY THE TERMINAL LEGS (``completed`` / ``terminated``) EXIST:
+        they pin the BEHAVIOURAL guarantee — a superseded terminal
+        creator is refused, its status unchanged, zero rows written —
+        and they would catch a G1 reorder that CROSSES the commit
+        boundary. They do NOT pin fence-before-flip ordering INSIDE the
+        transaction: the fence and the ``is_terminal_revival`` flip run
+        in ONE ``WriteGuardSession`` with a single commit, so an
+        intra-transaction reorder raises and rolls back, and every
+        assertion here would still pass. An ``idle`` creator cannot
+        witness the flip at all, and a production superseded
+        predecessor is TERMINATED (the teardown writes
         ``InstanceStatus.TERMINATED`` directly —
         ``daemon/services/supersession_teardown.py:396``), so the
         terminal legs are the PRODUCTION shape: they assert the creator
         STAYS ``completed`` / ``terminated`` (NOT revived to
-        ``running``) — exactly what a fence-below-the-flip reorder would
-        break.
+        ``running``).
         """
         app = public_surface
         creator = _seed_creator_with_status(app, status)
