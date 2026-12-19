@@ -1,131 +1,100 @@
 HANDOFF_PATH = .agents/shared/planning/sonic-team/ari-room-seat-recovery/HANDOFF.md
-# ABSOLUTE (inside the task worktree before the Close Gate): /home/nea/ensemble-src-wt-ari-room-seat/.agents/shared/planning/sonic-team/ari-room-seat-recovery/HANDOFF.md
+# RE-DISPATCH #1 (amended HANDOFF-v2). ABSOLUTE while the task worktree lives:
+# /home/nea/ensemble-src-wt-ari-room-seat-r1/.agents/shared/planning/sonic-team/ari-room-seat-recovery/HANDOFF.md
 
-Commission: board item `wi-e7a904a6` — "Ari Room seat lost for a LIVE Ari instance (room tools refuse not-a-member after the context compaction; no rejoin path)". Emperor ask (Discord 2026-12-19): "ask the team to fix this, ari instances still need inside the room even restart or upgrade". STAGE ONLY — no live promote.
-
-Base: origin/latest `912fb4c5c6ad7404b4103d82e097caf6f811442d` (v0.32.96).
-`origin/latest` MOVED mid-lane to `15666aa71245924d5d36fac8f15ac99ea27929e7` (pok-store-tooling lane landed and TOOK v0.32.97 — tag `be6b91f5f` pushed/immutable). The moved latest was merged in M4's branch (`ea6f6253b`) and the slot re-cut to **v0.32.98** (`d89da232d`).
-Integration branch: `sonic/ari-room-stale-seat` · integration tip: `dff569807` · release tag: `v0.32.98` (annotated; pushed at land).
-Module branches (all merged `--no-ff`, merge-order slots 1→4):
-- M1 `sonic/ari-room-seat-m1-membership` @ `7267c30c3` → merge `bebe9cbb1` (slot 1)
-- M2 `sonic/ari-room-seat-m2-context` @ `8de59bcad` → merge `62c7ca619` (slot 2)
-- M3 `sonic/ari-room-seat-m3-tools` @ `50b548fe4` → merge `745a2e6d5` (slot 3)
-- M4 `sonic/ari-room-seat-m4-release` @ `d89da232d` (original `969edbaf8`; conflict bounce → `ea6f6253b` origin/latest merge + `d89da232d` v0.32.98 re-cut) → merge `dff569807` (slot 4)
-Conflict bounce (1): merging the moved `origin/latest` hit ONE conflict — `CHANGELOG.md` (version files auto-merged to the duplicate 0.32.97; `_tool_registry.py` auto-merged clean with both `pok_reslug` and `room_rejoin`). Bounced to M4; resolved in its own branch (pok `## [v0.32.97]` kept verbatim, our entry re-titled `## [v0.32.98]`, 5 version files re-cut to 0.32.98, stale `KNOWN_TOOL_NAMES` pin 282→283). I never hand-resolved a source conflict.
-Foreign content disclosed: the moved `origin/latest` brings 41 pok-store-tooling (and prior) files into the branch history — not this lane's authorship. This lane's diff vs origin/latest is 21 files (listed below).
+Commission: board item `wi-e7a904a6` — Ari Room seat lost for a LIVE Ari instance. STAGE ONLY — no live promote.
+One fix attempt (RE-DISPATCH #1, max-1) on the v0.32.98 tip `e52046513`: `REVIEW: NEEDS-REVISION` (reviewer 9481ecee, 3 blocking items + non-blocking) and `TEST: PASS` (tester d2e3dd58, 67 nodes = 34+9+24).
+Base for this fix round: origin/latest `a52485e5b83d48cc610845a1901fc899805ed773` (skill-store-consolidation landed on top of `e52046513`; v0.32.98 kept, NO v0.32.99 tag existed — verified free at plan-open and at cut).
+Integration branch: `sonic/ari-room-seat-r1` · integration tip: `1ef185c59` · release tag: `v0.32.99` (annotated; pushed at land before the stage).
+Module branches (all merged `--no-ff`, slots 1→4):
+- F1 `sonic/ari-seat-r1-core` @ `88a1e39c0` → merge `478867f60` (slot 1)
+- F2 `sonic/ari-seat-r1-context` @ `4f93ffef4` → merge `c0ee347a5` (slot 2)
+- F3 `sonic/ari-seat-r1-tools` @ `ce674a11e` → merge `2376132d7` (slot 3)
+- F4 `sonic/ari-seat-r1-release` @ `fde02c753` → merge `1ef185c59` (slot 4)
+No conflict; no handover; no override. v0.32.98's tag is pushed/immutable (never re-cut) and its stage tree is superseded-staged (G3 protected, ceremony-lane owned — reported `wt-refuse: guard=G3`, untouched).
 
 ## Files touched across modules
 
-**M1 `ari-seat-m1-membership`** (branch `7267c30c3`, merge `bebe9cbb1`) — 1,147 insertions / 5 files
-- `daemon/repositories/room/models.py`
-- `daemon/repositories/room/membership.py`
-- `daemon/repositories/room/repository.py`
-- `daemon/repositories/room/service.py`
-- `tests/unit/repositories/test_room_rejoin_membership.py` (NEW, 34 nodes)
+**F1 `ari-seat-r1-core`** (`88a1e39c0`, merge `478867f60`)
+- `daemon/repositories/room/models.py` (rationale comment/docstring ONLY — no value/behaviour change)
+- `daemon/repositories/room/membership.py` (`RoomJoinNotAMemberError`, `rejoin_room_member_in_session(..., allow_insert=False)`, `ROOM_IDLE_SEAT_STALE_SECONDS=6*3600`, `select_stalest_idle_seat_id`)
+- `daemon/repositories/room/repository.py` (`rejoin_room(..., allow_insert=False)` + no-row refusal order; `evict_stale_idle_seat`)
+- `daemon/repositories/room/service.py` (`rejoin_room(..., allow_insert)`; `evict_stale_idle_seat` under per-room lock)
+- `tests/unit/repositories/test_room_rejoin_membership.py` (34 → **50** nodes; adapted 4 admission tests to LEFT-row callers; `TestZombieIdleSeatEviction`; no-row refusal tests)
 
-**M2 `ari-seat-m2-context`** (branch `8de59bcad`, merge `62c7ca619`)
-- `daemon/services/joined_room_context.py`
-- `tests/unit/services/test_ari_room_seat_recovery.py` (NEW, 9 nodes)
-- `tests/unit/tools/test_instance_auto_join.py` (one fixture line only: `dead-1` seeded `completed` → `terminated`; node count unchanged)
+**F2 `ari-seat-r1-context`** (`4f93ffef4`, merge `c0ee347a5`)
+- `daemon/services/joined_room_context.py` (`_reassert_ari_system_room_seat(..., caller_row=None)` → `allow_insert=True`, cap chain reclaim→retry→evict→retry; `_ari_seat_lost_section` escapes the whole `why`; builder passes its `caller_row` — ONE instance-row read/turn)
+- `tests/unit/services/test_ari_room_seat_recovery.py` (9 → **11** nodes; corrected liveness rationale; new `test_full_room_of_stale_idle_seats_lets_the_live_ari_regain_a_seat` + `test_seat_lost_why_is_escaped`; the fresh-idle full-room refusal test kept)
 
-**M3 `ari-seat-m3-tools`** (branch `50b548fe4`, merge `745a2e6d5`)
-- `daemon/tools/room.py`
-- `daemon/tools/_tool_registry.py`
-- `tests/unit/tools/test_room_rejoin.py` (NEW, 20 nodes)
-- `tests/unit/tools/test_module_level_inputs_c.py` (HOISTED classes += `RoomRejoinInput`; `TOOL_COUNTS["daemon.tools.room"] = 7`)
-- `tests/unit/tools/fixtures/module_level_inputs_c_base.json` (ONLY the `room` entry regenerated; +27 / −0 lines)
-- `docs/guidelines/guideline-ari-room.md` (`room_rejoin` row + refusal-token note)
+**F3 `ari-seat-r1-tools`** (`ce674a11e`, merge `2376132d7`)
+- `daemon/tools/room.py` (`MemberNameCollisionError` arm BEFORE `RoomJoinError` → new token `member-name-collision`; accurate base arm (`RoomJoinNotAMemberError` via the base family) + cap text; module docstring + `_full_doc_` aligned)
+- `docs/guidelines/guideline-ari-room.md` (`room_rejoin` bullet + §6 token inventory aligned)
+- `tests/unit/tools/test_room_rejoin.py` (24 → **28** nodes; collision token; `TestComposedRealService`: no-row refusal through the REAL `RoomChatService` + SQLite, happy LEFT-row rejoin + idempotent second call, collision token leg)
 
-**M4 `ari-seat-m4-release`** (branch `d89da232d`, merge `dff569807`)
-- `daemon/__init__.py`, `pyproject.toml`, `uv.lock` (one version line), `tests/test_api.py` (version assert) — 0.32.96 → 0.32.98
-- `CHANGELOG.md` — `## [v0.32.98] — 2026-12-19` entry (above pok's verbatim `## [v0.32.97]`)
-- `.agents/tester/PACKS.md` — appended `ari_room_seat_recovery_unit_test` registration block (row-leading-text anchor)
-- `tests/unit/tools/test_pok_gate_tool_unit.py` — `KNOWN_TOOL_NAMES` count pin 282 → 283 (merged truth: base 281 + `pok_reslug` + `room_rejoin`)
+**F4 `ari-seat-r1-release`** (`fde02c753`, merge `1ef185c59`)
+- `daemon/__init__.py`, `pyproject.toml`, `uv.lock` (root `ensemble` editable entry only), `tests/test_api.py` — 0.32.98 → **0.32.99**
+- `CHANGELOG.md` — `## [v0.32.99] — 2026-12-19` (RE-DISPATCH #1) + in-place corrections to the `## [v0.32.98]` entry
+- `.agents/tester/PACKS.md` — `ari-room-seat-recovery-20261219` block: tag v0.32.99; test_room_registration.py marked unchanged/count-driven; 67-node v0.32.98 baseline + pending fresh-tester re-measure
 
 ## What changed
 
-**A. Cause fix — reclaim liveness predicate.** `RECLAIMABLE_INSTANCE_STATUSES_FOR_ROOMS = frozenset({"terminated", "error", "failed"})` + `is_reclaimable_instance_status(status)` (True for those or a missing instance row, `status is None`). A revivable `completed` instance (the between-turns state of a live Ari root — `instance_messaging.py` terminal-revival carve-out) is LIVE and is NOT reclaimed. `TERMINAL_INSTANCE_STATUSES_FOR_ROOMS` / `NON_TERMINAL_INSTANCE_STATUSES_FOR_ROOMS` are untouched (enum-partition pins). New `list_reclaimable_member_instance_ids` (membership → repository → service; ACTIVE non-owner rows only, one batched Instance query). `_reclaim_dead_members` now delegates the death decision to it, keeping its per-member try/except + warning.
-
-**B. Rejoin / re-assert path.**
-- `rejoin_room_member_in_session(session, *, room_id, instance_id, base_name=None, role="child", agent_id=None) -> (ChatRoomMember, bool)`: three-state upsert — existing ACTIVE row → `(row, False)`, no write, no event; existing LEFT row → `state=active`, `member_name` KEPT (the registry's UNIQUE spans LEFT rows so keeping it cannot collide), cursors KEPT, `agent_id` filled only if it was None, `joined_at` refreshed, ONE content-free `room_join` Event + registry observation in the caller's txn → `(row, True)`; no row → insert via the existing tier-4 name registry (local 8/12/16 short-id fallback when `base_name` is None) + same event → `(row, True)`. Never creates a room.
-- `RoomRepository.rejoin_room(...)`: already-ACTIVE member short-circuits WITHOUT admission (a full room never refuses a member it already holds); otherwise validates through the SAME pinned `validate_room_join` (5 conjuncts — room exists/active, tree scope with the sentinel `ari` waiver, 16-active-member cap, room budget) and then runs the upsert in one transaction (IntegrityError → existing typed classifier).
-- `RoomChatService.rejoin_room(...)`: takes the per-room lock, runs the repo call off-loop (`asyncio.to_thread`), broadcasts the content-free `room_joined` lifecycle notification ONLY when `rejoined is True`. Docstring records the fixed lock order (`SYSTEM_ROOM_LOCK_KEY` if the caller holds it, BEFORE the per-room lock; never re-acquire the non-reentrant lock).
-- **D5 pin preserved:** `restore_eligibility` is unchanged (LEFT → `eligible False, reason "member_left"`). Explicit rejoin is a DISTINCT, deliberate decision gated by `validate_room_join`; the reasoning is recorded in the module and function docstrings (tests pin both: `test_left_member_is_not_restore_eligible`, `test_rejoin_is_the_distinct_path_back`).
-- **Turn-start re-assert:** `_reassert_ari_system_room_seat` called at the start of `build_joined_room_context_message` after the room-service guard, ONLY when the instance row's `agent_id` is in `ARI_ROOM_JOIN_AGENT_IDS` and `resolve_auto_join_enabled()`. Reads the instance row via `SQLModelInstanceRepository(engine=room_service._repo._engine)` (off-loop), resolves the ONE global system room via `find_active_system_room_by_kind` (never creates a room; None → skip), gets the tree root (None → skip), calls `room_service.rejoin_room(...)`; on `RoomJoinMemberCapError` → `_reclaim_dead_members` then retry ONCE; any other `RoomJoinError`/`Exception` is logged, NEVER raised. The per-turn block rebuild covers restart/upgrade AND compaction boundaries.
-- **`room_rejoin` verb (7th room tool):** `room_rejoin(room_id: str | None = None)` with module-level `RoomRejoinInput`; `_gate("room_rejoin", ...)` FIRST logic; service guard; `_resolve_default_room_id` (omitted `room_id` resolves the Ari system room for Ari callers only, otherwise refused `default-room-not-available`); `_tree_root_id` via `asyncio.to_thread`; `room_service.rejoin_room(...)`; JSON envelope `{room_id, member_name, state: "active", rejoined: bool}`. Typed refusals: `room-not-found`, `room-closed`, NEW `cross-tree`, NEW `member-cap`, `room-cap`, `not-a-member`; exactly ONE `_internal_error_refusal("room_rejoin")`. `ROOM_TOOLS`/`CATEGORY_DOC`/module docstring/`_full_doc_`/`DYNAMIC_TOOL_NAMES` + `KNOWN_TOOL_NAMES` updated; `module_level_inputs_c_base.json` room payload regenerated.
-
-**C. Prompt-side seat-lost signal.** For an Ari instance that is NOT an active member of an existing global system room (LEFT row OR no row at all), the builder emits a `[TEAM ROOM]`-family seat-lost section under the SAME stable id `joined_room:{instance_id}` (same `context_kind=joined_room`, source `joined_room` — `add_messages` supersedes the stale roster in place). It states the seat is LOST / NOT an active member (distinguishing membership `left` from no-row), says the roster in earlier turns is STALE, and names the recovery verb `room_rejoin` ("omit room_id to target the Ari room"). Appended to other room sections or emitted alone; the roster still renders `active_only=True` so it never presents a left row as active. `None` still returned when neither applies. `ROOM_GUIDELINES_TEXT` untouched (pinned).
-
-**D. Tests / release.** 63 new test nodes in three NEW files (+ the reclaim fixture line + 3 pin-file updates); mutation-meaningful legs listed in How to verify. CHANGELOG `## [v0.32.98] — 2026-12-19`; PACKS.md registration `ari_room_seat_recovery_unit_test`; v0.32.98 slot cut (stage-only, no promote, NO schema migration, migration delta 0).
+1. **`room_rejoin` no longer mints a membership for a no-row caller (blocking #1).** New typed `RoomJoinNotAMemberError(RoomJoinError)`; `RoomRepository.rejoin_room` reads room + member row FIRST: absent/closed room → the existing typed errors; ACTIVE row → unchanged idempotent `rejoined: False` (no validate/write); **no row and `allow_insert=False` (the verb path) → `RoomJoinNotAMemberError` BEFORE admission** (not-a-member regardless of cap/tree); LEFT row or allowed insert → the SAME `validate_room_join` (5 conjuncts) then the three-state upsert. The no-row INSERT now exists ONLY behind the internal `allow_insert=True` opt-in used by `_reassert_ari_system_room_seat` (missing-row live-Ari backstop; spawn auto-join insertion unchanged). The verb catches `MemberNameCollisionError` BEFORE `RoomJoinError` → new token `member-name-collision` (never mis-reported `not-a-member`); the base `RoomJoinError` arm covers the real service's `RoomJoinNotAMemberError` + remaining base family → `not-a-member`. Docs aligned: `room.py` module docstring + `_full_doc_`, `guideline-ari-room.md`, `CHANGELOG`, `PACKS.md`.
+2. **Reclaim liveness rationale corrected (blocking #2).** The false "terminated/error/failed are not revivable" claim is gone from `models.py` comments/docstrings, the test docstring, CHANGELOG and this handoff: `instance_messaging.py` revives ALL FOUR terminal statuses (`is_terminal_revival` = completed/terminated/error/failed → RUNNING). The true ground: `completed` is the between-turns resting state of a live Ari root and stays LIVE for seats; `RECLAIMABLE_INSTANCE_STATUSES_FOR_ROOMS = {terminated, error, failed}` (+ missing instance row) is a seat-economics choice for the non-completed terminal exit states, backstopped by the turn-start re-assert. **BEHAVIOUR UNCHANGED** (`RECLAIMABLE` set, `is_reclaimable_instance_status`, enum partitions, D5 `restore_eligibility` all untouched/pinned).
+3. **Zombie `idle` seats: explicit remedy at the cap (blocking #3).** Live-DB fact 2026-12-19: the global Ari room `70212319-32b5-4562-9ce4-de16f96805d7` held 4 long-`idle` child seats. `_reassert_ari_system_room_seat` cap chain (bounded): `RoomJoinMemberCapError` → `_reclaim_dead_members` → retry → still cap → `evict_stale_idle_seat(room_id, exclude_instance_id=caller)` → retry once ONLY when a seat was evicted → log + swallow if still refused. Rule: the SINGLE stalest ACTIVE non-owner seat whose instance EXISTS with status `idle` and a parseable staleness timestamp (`updated_at` else `created_at`) older than **6 h** (`ROOM_IDLE_SEAT_STALE_SECONDS = 6*3600`) is evicted via `leave_room` (ONE content-free `room_leave` event). NEVER eligible: freshly spawned/updated instances (recent timestamp), `running`/`waiting`/`queued`/`paused`/non-idle, the owner, the caller (`exclude_instance_id`), missing/malformed timestamps (fail-closed). SAFE + RECOVERABLE: the evicted Ari's own next turn-start re-assert re-seats it.
+4. **Hardening (non-blocking).** `_ari_seat_lost_section` escapes the whole `why` membership-state string via `escape_for_context_block` (as the room id was); ONE instance-row read per turn (builder's `caller_row` passed into the re-assert helper); composed tool→real-`RoomChatService`→SQLite tests cover the no-row refusal and the happy LEFT-row rejoin; record corrections applied (CHANGELOG v0.32.98 amended: `tests/unit/tools/test_room_registration.py` was NOT modified — count-driven via `ROOM_TOOLS`, stayed green unchanged; mutation (iii) leans on it accurately; PACKS tag corrected to v0.32.99; node record 67 = 34+9+24 at v0.32.98).
+5. **Release.** Slot cut 0.32.98 → **0.32.99** (5 version files + CHANGELOG); stage-only, no promote; migration delta 0 (no schema change).
 
 ## What is UNTESTED
 
-- **Postgres driver path:** all new room-membership/rejoin tests ran on file-backed SQLite only (the room harness); the batched `Instance` id/status read, the PK lookup, and the IntegrityError classifier were NOT executed on PG (SQLModel standard SELECTs, no dialect-specific SQL introduced).
-- **No live daemon / boot / E2E:** the staged v0.32.98 binary is NOT booted by this lane; no livez/readyz leg; no real Ari-turn check that `room_post` succeeds after the re-assert; the `room_joined` SSE/lifecycle broadcast is asserted at the service seam only (not observed on a live SSE channel); no process-level restart/promote/compaction simulation (the restart boundary is a seeded LEFT row + builder call).
-- **Integration seam NOT covered by a single test:** `room_rejoin` (tool verb) → REAL `RoomChatService.rejoin_room` → DB is NOT driven in one test — the tool tests stub the service, and the repo/service tests exercise the real service directly. The two sides agree on the frozen signature by contract, but the composed path is a stated seam gap.
-- **Release-lane collision state:** the `test_pok_gate_tool_unit.py` count pin (283) is verified at the merged tip (`87 passed`), not on the release branch alone (a branch carrying only one of `pok_reslug`/`room_rejoin` reads 282 — expected).
-- **Cap-refusal leg** (`RoomJoinMemberCapError` → reclaim → retry once) is unit-tested with 16 live seeded rows; not exercised against a genuinely full live room.
-- **PACKS.md registered pack not RUN as a pack:** `ari_room_seat_recovery_unit_test` node counts are unmeasured and the pack has not been run by the tester — its three files passed inside the merged-tip runs below but the pack row says "pending tester node-count measure and run at gate".
-- **Inherited base reds NOT fixed** (reproduced on the untouched base `912fb4c5c`, outside scope): see Known risks.
+- **Postgres driver path** — all room/rejoin/eviction tests ran on file-backed SQLite (room harness); the batched Instance reads (`select_stalest_idle_seat_id`), PK lookups and IntegrityError classifier were NOT executed on PG.
+- **No live daemon / boot / restart / promote / compaction E2E** — the staged v0.32.99 binary is NOT booted; a real Ari turn's `room_post` success after re-assert, the `room_joined` / `room_leave` SSE broadcasts, and the compaction supersede path rely on unit/seam tests only.
+- **The full cap chain is not driven end-to-end in one test** — F2 unit-tests it against real SQLite with a full stale-idle room (`test_full_room_of_stale_idle_seats_lets_the_live_ari_regain_a_seat` at 15 stale + owner; the real live room has 6 active rows, not 16). No live-room eviction was performed.
+- **No live database contact** — the 4 live zombie `idle` seats remain as-is; this lane never writes live data (the remedy opens seats room for the live Ari re-assert when the cap blocks).
+- **The 89-node pack has no post-v0.32.99 tester run yet** — measured locally at the merged tip (89 collected, 89 passed), but the fresh tester re-measures/runs at the new tag (`PACKS.md` records pending re-measure).
+- **The composed no-row refusal + collision legs** were verified locally at the merged tip (`143 passed` tools batch incl. the composed node) but not on the deployed service.
+- **PG `updated_at` parsing edge**: timestamps written by other subsystems (e.g. legacy rows without `updated_at`) use the `created_at` fallback — pinned in unit tests; live data distribution unverified.
 
 ## Known risks
 
-- **Inherited pre-existing reds (confirmed at untouched base 912fb4c5c; none caused by this lane; anomalies logged by the coders — `080c832d`, `05d0cc42`, `fe841ecf`):**
-  1. `tests/unit/tools/test_instance_auto_join.py::test_spawn_site_enumeration` — stale `daemon/manager.py` line pin (expects 12620/12701/12861; actual 12639/12720/12880; drift pre-dates the lane). This makes the `group_chat_room_a1b_router_service_tool_pins_unit_test` pack's pytest leg FAIL on the merged tree until the pin is re-derived by its owner.
-  2. `tests/unit/services/test_context_module_split.py::test_context_messages_is_under_3000_lines` — `context_messages.py` is 3370 lines at base.
-  3. `tests/unit/tools/test_module_level_inputs_b.py::test_second_build_payloads_match_base_fixture` — cohort-b fixture drift at base.
-- **Legacy per-tree reconcile carry still treats `completed` as terminal** (`_reconcile_legacy_per_tree_ari_rooms` skip reason `terminal-instance` — pinned by `tests/unit/repositories/test_room_system_room_global.py`, deliberately NOT changed). Backstopped for the global room by the turn-start re-assert (a live Ari not active in the global room is re-joined), but a legacy-room `completed` Ari is not carried by the reconcile itself.
-- **`rejoin_room` already-active fast path skips admission validation by design** (idempotency; a full room never refuses a member it holds; an ACTIVE member from a foreign tree gets an idempotent success). Flagged by M1 for the reviewer.
-- **`room_rejoin` is admit-or-reactivate:** when the caller has no row it inserts a new one through the registry under the SAME `validate_room_join` (cap/tree-scope/room-active) gate — not reactivate-only.
-- **Per-turn cost:** every Ari turn start adds 1 indexed instance PK read + up to 2 `find_active_system_room_by_kind` lookups + 1 `get_member` (all off-loop); an active seat short-circuits with no write. `resolve_auto_join_enabled()` OFF disables the re-assert (the seat-lost block still renders).
-- **Prompt artifacts not updated:** `agents/ari/tools_note.md` / `workflow.md` are DB-versioned, prompt-sealed artifacts (human-approval lane) and do NOT name `room_rejoin`; the verb is discovered via the tool list / `tool_help` and the seat-lost block. A prompt lane may add it.
-- **New refusal tokens** `cross-tree` and `member-cap` are new room-surface vocabulary (documented in the guideline row; no prior consumer pinned them).
-- **origin/latest moved mid-lane** (v0.32.97 taken by pok-store-tooling): resolved by M4's merge + slot re-cut to v0.32.98; another concurrent lane could still take v0.32.98 before the tag is pushed — the tag is cut/pushed at land time and never re-cut. `uv.lock` hand-edited one version line (no `uv sync`) per precedent.
-- **Module-level fixture rewrite:** `module_level_inputs_c_base.json` was re-serialized whole (json.dumps indent=2 reproduces base byte-for-byte; diff is +27/−0, room entry only).
-- **New names are imported from their defining modules** (`daemon.repositories.room.models` / `membership` / `repository` / `service`); `daemon/repositories/room/__init__.py` was NOT edited (outside the module fence) and does not re-export them.
+- **Inherited pre-existing reds (NOT caused here):** `tests/unit/tools/test_instance_auto_join.py::test_spawn_site_enumeration` (stale manager.py line pin, fails at base `a52485e5b`), `tests/unit/services/test_context_module_split.py::test_context_messages_is_under_3000_lines` (3370 at base), `tests/unit/tools/test_module_level_inputs_b.py::test_second_build_payloads_match_base_fixture` — reproduced on the untouched base; the lane never fixes them.
+- **`room_rejoin` no-row refusal precedes admission** by design: a no-row caller gets `not-a-member` even in a full room or cross-tree (no cap/tree leak); the cap/cross-tree arms therefore only fire for a caller WITH a LEFT row (F1 adapted 4 admission tests to seed LEFT rows).
+- **`evict_stale_idle_seat` evicts exactly ONE seat per call** (the stalest); under sustained cap pressure a caller retries next turn. A just-spawned-not-yet-run instance is safe (`created_at`/`updated_at` recent), and a zombie is only eligible after 6 h of no updates; the 6 h threshold is a judgement call (configurable constant, not an env knob).
+- **`RoomJoinNotAMemberError` is not re-exported from `daemon/repositories/room/__init__.py`** (outside the module fence); siblings import from `membership`/`repository`.
+- **Legacy per-tree reconcile carry still treats `completed` as terminal** (`terminal-instance` skip, pinned in `test_room_system_room_global.py`; unchanged) — backstopped for the global room by the turn-start re-assert (which now also inserts a missing row via the internal `allow_insert=True`).
+- **Prompt artifacts** (`agents/ari/*` sealed files) still do not name `room_rejoin` (prompt-approval lane; out of scope) — the verb is discovered via tools / `tool_help` / the seat-lost block.
+- **`uv.lock` hand-edited** (one version line, no `uv sync`) per precedent; version-slot perishable — v0.32.99 verified free at cut time; another lane could not re-cut it once pushed (tag cut at land).
+- **`ROOM_GUIDELINES_TEXT` untouched** (pinned); `origin/latest` had moved (skill-store-consolidation) and is merged in the base — foreign files are not this lane's authorship.
+- **Baseline test counts:** `tests/unit/repositories/test_room_rejoin_membership.py` 50, `tests/unit/services/test_ari_room_seat_recovery.py` 11, `tests/unit/tools/test_room_rejoin.py` 28 = **89** (was 67 at v0.32.98). PACKS.md records the 67 baseline and marks the new count pending fresh-tester re-measure.
 
 ## How to verify
 
-On the merged tip (`dff569807` / tag `v0.32.98`), from a clean worktree at the tag (e.g. the stage tree `/home/nea/ensemble-src-wt-stage-v0.32.98`):
+On the merged tip `1ef185c59` / tag `v0.32.99` (or the stage tree `/home/nea/ensemble-src-wt-stage-v0.32.99`):
 
 ```
-cd /home/nea/ensemble-src-wt-stage-v0.32.98
-git rev-parse HEAD                                    # == v0.32.98^{commit}
-grep -n '^version' pyproject.toml                     # 0.32.98
-grep -n '__version__' daemon/__init__.py              # 0.32.98
-git ls-remote --tags origin 'refs/tags/v0.32.98*'     # annotated object + ^{} peeled (both)
-ls /home/nea/agents-ensemble/releases/v0.32.98/manifest.json   # version/binary_version == 0.32.98
-
+cd /home/nea/ensemble-src-wt-ari-room-seat-r1   # or the stage tree
+git ls-remote --tags origin 'refs/tags/v0.32.99*'   # annotated object + ^{} peeled (both)
+grep -n '0\.32\.99' daemon/__init__.py pyproject.toml tests/test_api.py
 env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT ENSEMBLE_SELF_ENV=dev PYTHONPATH=$PWD \
   /home/nea/ensemble-src/.venv/bin/python -m pytest -p no:randomly -q --tb=short \
-  tests/unit/repositories/test_room_rejoin_membership.py tests/unit/repositories/test_room_membership.py \
-  tests/unit/repositories/test_room_models_and_migration.py tests/unit/repositories/test_room_system_room_global.py \
-  tests/unit/services/test_ari_room_seat_recovery.py tests/unit/services/test_joined_room_context.py
-# observed at merged tip dff569807: 185 passed
-
-env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT ENSEMBLE_SELF_ENV=dev PYTHONPATH=$PWD \
-  /home/nea/ensemble-src/.venv/bin/python -m pytest -p no:randomly -q --tb=short \
-  tests/unit/tools/test_room_rejoin.py tests/unit/tools/test_room_registration.py tests/unit/tools/test_module_level_inputs_c.py \
-  tests/unit/tools/test_room_tools.py tests/unit/tools/test_room_default_system_room.py tests/unit/tools/test_room_working_tags.py \
-  tests/unit/tools/test_room_close.py tests/unit/tools/test_frozen_tool_name_discovery.py tests/unit/tools/test_pok_gate_tool_unit.py \
-  tests/test_api.py::test_health_check tests/unit/tools/test_instance_auto_join.py
-# observed at merged tip dff569807: 253 passed, 1 failed — the sole failure is the inherited base red
-# test_spawn_site_enumeration (see Known risks); re-run `-k "not test_spawn_site_enumeration"` to see 253 green.
+  tests/unit/repositories/test_room_rejoin_membership.py tests/unit/services/test_ari_room_seat_recovery.py tests/unit/tools/test_room_rejoin.py
+# observed at 1ef185c59: 89 passed (50+11+28)
+# plus: tests/unit/repositories/test_room_membership.py, test_room_models_and_migration.py, test_room_system_room_global.py (invariant pins);
+#       tests/unit/services/test_joined_room_context.py; tests/unit/tools/test_room_registration.py, test_module_level_inputs_c.py, test_room_tools.py (all green)
 ```
 
-What to look for (the deliverables):
-- **(A) reclaim liveness** — `tests/unit/services/test_ari_room_seat_recovery.py::test_reclaim_keeps_a_live_completed_ari_and_drops_the_dead`, `::test_auto_join_reclaim_no_longer_sweeps_a_live_completed_ari`; `test_room_rejoin_membership.py::TestReclaimableStatusPredicate` (`completed` is live; `terminated/error/failed`/missing-row reclaimable; enum partitions unchanged); `TestListReclaimableMemberInstanceIds` (owner excluded, left rows excluded).
-- **(B) rejoin / re-assert** — `test_restart_boundary_reasserts_the_lost_seat_idempotently`, `test_full_room_refuses_the_reassert_without_crashing`, `test_reassert_fault_never_breaks_the_turn`; `test_room_rejoin_membership.py` (`TestRejoinIdempotentWhenActive`, `TestRejoinLeftReactivation`, `TestRejoinInsertIfAbsent`, `TestRejoinAdmissionRefusals`, `TestRejoinCapBoundary`), `TestRestoreEligibilityPinUnchanged`; `test_room_rejoin.py` (verb + registry + schema + refusals + envelope).
-- **(C) seat-lost signal** — `test_seat_lost_block_for_a_left_row`, `test_seat_lost_block_for_a_missing_row`, `test_an_active_member_gets_the_normal_block_not_the_seat_lost_signal`, `test_a_left_ari_row_never_yields_no_block`.
-- **(D) mutation meaning** — (i) revert the reclaim predicate to include `completed` ⇒ the reclaim legs RED; (ii) make the builder return `None` for a left Ari row (the old stale-roster behavior) ⇒ `test_seat_lost_block_for_a_left_row` / `test_a_left_ari_row_never_yields_no_block` RED; (iii) drop `room_rejoin` from `ROOM_TOOLS` or either registry list ⇒ `test_room_registration.py` / `test_room_rejoin.py` registry legs RED; (iv) drop `room_rejoin` from `KNOWN_TOOL_NAMES` ⇒ `test_pok_gate_tool_unit.py` count pin (283) and the frozen-discovery drift pin RED; (v) drop a `validate_room_join` conjunct in `rejoin_room` ⇒ `TestRejoinAdmissionRefusals` / `TestRejoinCapBoundary` RED.
-- **Grep checks:** `grep -n "room_rejoin" daemon/tools/_tool_registry.py` (both lists), `grep -n "RECLAIMABLE_INSTANCE_STATUSES_FOR_ROOMS\|is_reclaimable_instance_status" daemon/repositories/room/models.py`, `grep -n "room_rejoin" daemon/services/joined_room_context.py` (seat-lost text), `grep -n "rejoin_room" daemon/repositories/room/service.py`.
+Mutation legs (must go RED):
+- **No-row insert reachable from the verb:** drop the `if not allow_insert: raise RoomJoinNotAMemberError` guard in `membership.rejoin_room_member_in_session` (or pass `allow_insert=True` from the tool) ⇒ `TestRejoinAdmissionRefusals::test_no_row_caller_is_refused_not_a_member` + `TestComposedRealService::test_composed_no_row_caller_is_refused_not_a_member_through_the_real_service` RED (the composed test now runs post-F1 via the real service).
+- **Zombie eviction disabled:** make `_reassert_ari_system_room_seat`'s `evict_stale_idle_seat` step / `RoomRepository.evict_stale_idle_seat` a no-op ⇒ `test_full_room_of_stale_idle_seats_lets_the_live_ari_regain_a_seat` RED (the Ari stays `left` in a 16-seat stale-idle room); `TestZombieIdleSeatEviction` selection legs RED.
+- **Collision mis-report:** move the `except MemberNameCollisionError` arm AFTER `except RoomJoinError` ⇒ `test_room_rejoin.py::test_every_typed_refusal_maps_to_its_token[..member-name-collision]` and `test_composed_member_name_collision_maps_to_its_token` RED.
+- **Reclaims the wide terminal set again:** add `completed` to `RECLAIMABLE_INSTANCE_STATUSES_FOR_ROOMS` ⇒ `TestReclaimableStatusPredicate` + `test_reclaim_keeps_a_live_completed_ari_and_drops_the_dead` RED.
+- **Stale-idle guard loosened:** treat missing/malformed timestamps or a fresh/fresh-updated instance as eligible ⇒ `TestZombieIdleSeatEviction::test_fresh_idle_is_not_eligible` / `test_malformed_timestamp_is_not_eligible` RED; remove `exclude_instance_id` filtering ⇒ `test_exclude_instance_id_is_skipped` RED.
 
-Stage receipts / tag refs / sidecar provenance fields (git_head, git_dirty, artifact_sha256, build_at, build_tool, FE manifest sha, rollback_safe source) were recorded in the final report to sonic-leader AFTER the push/tag/stage (this handoff was committed before the push).
+Stage receipts / sidecar provenance (git_head, git_dirty, artifact_sha256, build_at, build_tool, rollback_safe source) are reported to sonic-leader after the push/tag/stage (this handoff is committed before the push).
 
 ## Bash-raises used
 
-none — every command stayed under the default 600 s cap (longest: 189.8 s pytest batch). No `ENSEMBLE_UPGRADE_LIVE=1` promote raise consumed; the stage used the documented stage-only live-target guard flag, never promote. No background `proc` needed for the test gates; the stage build runs as background `proc` under the same cap.
+none — every command under the default 600 s cap (longest test batch 184 s); FE build + stage ran as background `proc`; one git-guard refusal for an unexpanded `git -C $var` form, worked around with literal paths (no time raise).
 
 ## Complexity self-assessment
 
-**medium** — the plan-open verdict. Four bounded modules with disjoint files and a frozen API contract: (1) membership/repository/service rejoin + dead predicate; (2) the joined-room context seam (reclaim rewire, turn-start re-assert, seat-lost block); (3) the 7th room verb + registry + input-schema fixture regeneration + pins; (4) version slot cut + CHANGELOG + PACKS registration. No schema migration, no new subsystem, no new table. The one shared-file collision (the moved origin/latest taking v0.32.97) bounced once to the owning coder and settled in one turn; zero source-conflict hand-resolutions by the developer. No handover was raised and no override applies.
+**medium** — the RE-DISPATCH #1 fix round: 4 bounded modules (membership core; context seam; tool surface/docs; release records) with disjoint files and a frozen API contract; behaviour-preserving rationale correction + one new typed refusal + one new 6 h eviction rule; no schema migration; no handover raised; no override; zero merge conflicts; all sibling-dependent nodes verified at the merged tip (89/89 pack nodes).
