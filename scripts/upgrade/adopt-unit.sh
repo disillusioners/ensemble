@@ -95,66 +95,28 @@ DRY_RUN="${DRY_RUN:-0}"
 SYSTEMCTL_BIN="${SYSTEMCTL_BIN:-systemctl}"
 
 # ── _adopt_manage (2026-12-19) — the narrow system-unit manage route ───────
-# Twin of lib.sh's ``sc_manage`` (adopt-unit is standalone / BSD-compatible
-# and does NOT source lib.sh).  The adoption lane controls the SYSTEM unit
-# it just installed.  Allowlist: ``daemon-reload`` + ``enable``; units:
-# the ensemble-*.service family.  ``sudo -n`` ONLY (never interactive),
-# and only when non-root AND the client that RESOLVED from SYSTEMCTL_BIN is
-# the HOST's own systemctl (C2-W3) — anything else (a test/operator stub)
-# runs DIRECT so the seam is preserved.  ``_warn`` comes from lib.sh, which
-# this script sources BEFORE any of these functions is CALLED.
-
-# _adopt_physical <path> — the PHYSICAL path (directory symlinks resolved;
-# on usrmerge hosts /bin IS /usr/bin).  Prints the input when unresolvable.
-_adopt_physical() {
-    local d b
-    [ -n "${1:-}" ] || return 0
-    d="$(cd "$(dirname "$1")" 2>/dev/null && pwd -P)" || { printf '%s' "$1"; return 0; }
-    b="$(basename "$1")"
-    printf '%s/%s' "$d" "$b"
-}
-
-# _adopt_is_host_systemctl <resolved-path> — C2-W3: escalate ONLY the host
-# client.  sudo's secure_path resolves a bare ``systemctl`` to the real
-# binary, so escalating a stub would bypass the stub and run the REAL root
-# systemctl.  Proof = the path resolves physically to the same file the
-# SYSTEM PATH resolves for ``systemctl``.
-_adopt_is_host_systemctl() {
-    local resolved pristine
-    resolved="$(_adopt_physical "${1:-}")"
-    [ -n "$resolved" ] || return 1
-    # C3-W1 (review cycle 3) — twin of lib.sh's _sc_is_host_systemctl: prove
-    # identity on ABSOLUTE REGULAR FILES on BOTH sides, the pristine one found
-    # with `type -P` (PATH only).  A shell FUNCTION named `systemctl` answers
-    # `command -v` with its own (relative) name; physicalized it becomes
-    # "$PWD/systemctl", which a bogus equality could "prove" host — then a
-    # BARE `sudo -n systemctl` would run the REAL host binary via secure_path.
-    case "$resolved" in
-        /*) ;;
-        *) return 1 ;;
-    esac
-    [ -f "$resolved" ] || return 1
-    pristine="$(PATH=/usr/bin:/bin type -P systemctl 2>/dev/null)" || pristine=""
-    case "$pristine" in
-        /*) ;;
-        *) return 1 ;;
-    esac
-    [ -f "$pristine" ] || return 1
-    [ "$resolved" = "$(_adopt_physical "$pristine")" ]
-}
+# Companion of lib.sh's ``sc_manage`` with its OWN allowlist (adopt manages
+# only the system unit it just installed: ``daemon-reload`` + ``enable``, on
+# the ensemble-*.service family).  This script SOURCES lib.sh (below, before
+# any of these functions is CALLED), so the shared authorization helpers
+# ``_sc_physical`` / ``_sc_is_host_systemctl`` are used DIRECTLY here rather
+# than duplicated.  ``sudo -n`` ONLY (never interactive), and only when
+# non-root AND the client that RESOLVED from SYSTEMCTL_BIN is the HOST's own
+# systemctl (C2-W3) — anything else (a test/operator stub) runs DIRECT so the
+# seam is preserved.
 
 _adopt_manage() {
     local verb="${1:-}" tok unit="" units=0
     local -a argv=()
-    [ -n "$verb" ] || { _warn "adopt_manage: REFUSED — no verb"; return 64; }
+    [ -n "$verb" ] || { _warn "adopt-unit: REFUSED — no verb"; return 64; }
     case "$verb" in
-        -*) _warn "adopt_manage: REFUSED — option '$verb' is not accepted in the verb slot"; return 64 ;;
+        -*) _warn "adopt-unit: REFUSED — option '$verb' is not accepted in the verb slot"; return 64 ;;
         daemon-reload|enable) ;;
-        *) _warn "adopt_manage: REFUSED — verb '$verb' is not allowlisted (daemon-reload|enable)"; return 64 ;;
+        *) _warn "adopt-unit: REFUSED — verb '$verb' is not allowlisted (daemon-reload|enable)"; return 64 ;;
     esac
     shift
     if [ "$verb" = "daemon-reload" ]; then
-        [ "$#" -eq 0 ] || { _warn "adopt_manage: REFUSED — daemon-reload takes no unit"; return 64; }
+        [ "$#" -eq 0 ] || { _warn "adopt-unit: REFUSED — daemon-reload takes no unit"; return 64; }
         argv=("$SYSTEMCTL_BIN" daemon-reload)
     else
         # C2-W1 discipline, twin of lib.sh's _sc_manage_argv: no option
@@ -162,25 +124,25 @@ _adopt_manage() {
         # (``enable --now "$UNIT_NAME"``); every non-option token must be the
         # ONE unit, family-checked, bare (no '/' and no whitespace; a bare '..'
         # is inert — see the charset pin below).
-        [ "$#" -ge 1 ] || { _warn "adopt_manage: REFUSED — enable needs a unit"; return 64; }
+        [ "$#" -ge 1 ] || { _warn "adopt-unit: REFUSED — enable needs a unit"; return 64; }
         for tok in "$@"; do
             case "$tok" in
                 --now) continue ;;
-                -*) _warn "adopt_manage: REFUSED — option '$tok' is not accepted (--now is the only option, and only for enable)"; return 64 ;;
+                -*) _warn "adopt-unit: REFUSED — option '$tok' is not accepted (--now is the only option, and only for enable)"; return 64 ;;
             esac
             units=$(( units + 1 ))
             unit="$tok"
         done
-        [ "$units" -eq 1 ] || { _warn "adopt_manage: REFUSED — '$verb' takes exactly ONE unit (got $units: $*)"; return 64; }
+        [ "$units" -eq 1 ] || { _warn "adopt-unit: REFUSED — '$verb' takes exactly ONE unit (got $units: $*)"; return 64; }
         case "$unit" in
-            */*) _warn "adopt_manage: REFUSED — unit '$unit' must be a bare unit name (no path)"; return 64 ;;
+            */*) _warn "adopt-unit: REFUSED — unit '$unit' must be a bare unit name (no path)"; return 64 ;;
         esac
         case "$unit" in
-            *[[:space:]]*) _warn "adopt_manage: REFUSED — unit '$unit' must not contain whitespace"; return 64 ;;
+            *[[:space:]]*) _warn "adopt-unit: REFUSED — unit '$unit' must not contain whitespace"; return 64 ;;
         esac
         case "$unit" in
             ensemble-*.service) ;;
-            *) _warn "adopt_manage: REFUSED — unit '$unit' is outside the ensemble-*.service family"; return 64 ;;
+            *) _warn "adopt-unit: REFUSED — unit '$unit' is outside the ensemble-*.service family"; return 64 ;;
         esac
         # C3-W2 twin of lib.sh's charset pin: the family glob does not pin the
         # CHARSET (the unit is the case SUBJECT — a VALUE like
@@ -191,7 +153,7 @@ _adopt_manage() {
         # refused above first and the charset excludes '/', so no path
         # component can be '..' — but the base DID refuse it.
         case "$unit" in
-            *[!0-9A-Za-z@._-]*) _warn "adopt_manage: REFUSED — unit '$unit' contains a character outside the allowed charset [0-9A-Za-z@._-] (systemctl would glob-expand it across loaded units)"; return 64 ;;
+            *[!0-9A-Za-z@._-]*) _warn "adopt-unit: REFUSED — unit '$unit' contains a character outside the allowed charset [0-9A-Za-z@._-] (systemctl would glob-expand it across loaded units)"; return 64 ;;
         esac
         argv=("$SYSTEMCTL_BIN" "$verb" "$@")
     fi
@@ -200,11 +162,11 @@ _adopt_manage() {
     # only (`type -P` ignores functions/aliases and answers with a real file).
     resolved="$(type -P "$SYSTEMCTL_BIN" 2>/dev/null)" || resolved=""
     if [ -z "$resolved" ]; then
-        _warn "adopt_manage: REFUSED — '$SYSTEMCTL_BIN' does not resolve to an executable (nothing was run)"
+        _warn "adopt-unit: REFUSED — '$SYSTEMCTL_BIN' does not resolve to an executable (nothing was run)"
         return 65
     fi
     if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1 \
-       && _adopt_is_host_systemctl "$resolved"; then
+       && _sc_is_host_systemctl "$resolved"; then
         # cheap fold (review cycle 3) twin: escalate the PROVEN path, not the
         # bare name `sudo` would re-resolve through its own secure_path.
         argv[0]="$resolved"
@@ -255,6 +217,14 @@ LOG_TAG="${LOG_TAG:-adopt-unit}"
 UP_TARGET="adopt"
 # shellcheck disable=SC1091
 . "$SELF_DIR/lib.sh" || exit 1
+# The helper block above is defined BEFORE this line and CALLED only after it;
+# assert the lib.sh contract explicitly so a lib.sh change that drops _warn /
+# the shared authorization helpers fails here, not mid-adoption.
+for _need in _warn _log _sc_physical _sc_is_host_systemctl; do
+    command -v "$_need" >/dev/null 2>&1 \
+        || { echo "adopt-unit: lib.sh did not provide $_need" >&2; exit 1; }
+done
+unset _need
 
 # ── Partial-state ledger (failure reporting — "no partial SILENT state") ────
 LEDGER_UNIT_FILE="not installed"

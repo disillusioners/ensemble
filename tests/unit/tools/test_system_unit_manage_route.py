@@ -106,7 +106,7 @@ def test_stop_script_routes_the_unit_stop_and_kill_through_sc_manage():
     assert '"$SYSTEMCTL_BIN" kill "$SU_UNIT"' not in s
 
 
-def test_adopt_unit_has_its_standalone_twin_and_routes_through_it():
+def test_adopt_unit_routes_its_manage_calls_through_the_adopt_twin():
     s = _text(ADOPT)
     assert re.search(r"^_adopt_manage\(\)\s*\{", s, re.M)
     assert "_adopt_manage daemon-reload" in s
@@ -125,8 +125,12 @@ def test_adopt_twin_keeps_only_its_called_verbs_and_the_one_option():
     s = _text(ADOPT)
     assert "daemon-reload|enable) ;;" in s
     assert "--now) continue ;;" in s
-    # C2-W3's guard lives in the twin too (standalone file, own helper).
-    assert "_adopt_is_host_systemctl" in s
+    # C2-W3's guard is the SHARED lib.sh helper (adopt sources lib.sh) —
+    # the twin must call it, never re-implement a private copy.
+    assert "_sc_is_host_systemctl" in s
+    assert "_adopt_is_host_systemctl" not in s, (
+        "the authorization proof is duplicated again"
+    )
     assert '[ "$SYSTEMCTL_BIN" = "systemctl" ]' not in s, (
         "the bare-name trust is back — sudo must key off the RESOLVED path"
     )
