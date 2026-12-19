@@ -3481,6 +3481,241 @@ async function main() {
     }
     observed.absentDetailLeg = absentDetailLeg;
 
+    // ── SPA page detection ───────────────────────────────────────
+    const isSpaPage = await evaluate(
+      cdp,
+      sessionId,
+      `(() => !!document.querySelector('[data-testid="question-card"]'))()`,
+    ).catch(() => false) === true;
+
+    const captureShotNamed = async (name) => {
+      try {
+        mkdirSync(QA_OUT_DIR, { recursive: true });
+        const shot = await cdp.send("Page.captureScreenshot", { format: "png" }, sessionId);
+        const file = join(QA_OUT_DIR, name);
+        writeFileSync(file, Buffer.from(shot.data, "base64"));
+        return file;
+      } catch (e) {
+        return null;
+      }
+    };
+
+    // ── SPA detail UX legs (only on the SPA page) ───────────────
+    let spaRowPlacementLeg = { ran: false, pass: false, reason: "not run" };
+    let spaCollapsedLeg = { ran: false, pass: false, reason: "not run" };
+    let spaExpandedLeg = { ran: false, pass: false, reason: "not run" };
+    let spaPopupLeg = { ran: false, pass: false, reason: "not run" };
+    let spaPublisherExpandedLeg = { ran: false, pass: false, reason: "not run" };
+    let spaNoDetailLeg = { ran: false, pass: false, reason: "not run" };
+    let spaCustomLeg = { ran: false, pass: false, reason: "not run" };
+    let spaDetailShortLeg = { ran: false, pass: false, reason: "not run" };
+
+    if (isSpaPage) {
+      // ROW PLACEMENT + COLLAPSED DEFAULT (long-detail question)
+      try {
+        const card = await evaluate(cdp, sessionId, `(() => {
+          const cards = Array.prototype.slice.call(document.querySelectorAll('[data-testid="question-card"]'));
+          const c = cards.find((x) => (x.textContent || '').includes('spa:long-detail'));
+          if (!c) return null;
+          const row = c.querySelector('[data-testid="detail-row"]');
+          const title = c.querySelector('h2.question-text');
+          const body = c.querySelector('.card-body');
+          const toggle = c.querySelector('[data-testid="detail-toggle"]');
+          const shortEl = c.querySelector('[data-testid="detail-short"]');
+          const rowTop = row ? row.getBoundingClientRect().top : null;
+          const titleTop = title ? title.getBoundingClientRect().top : null;
+          const bodyTop = body ? body.getBoundingClientRect().top : null;
+          let clamp = null;
+          if (shortEl) {
+            const cs = getComputedStyle(shortEl);
+            clamp = cs.webkitLineClamp || cs.getPropertyValue('-webkit-line-clamp');
+          }
+          return {
+            hasRow: !!row,
+            rowAfterTitle: rowTop !== null && titleTop !== null && rowTop > titleTop,
+            rowBeforeBody: rowTop !== null && bodyTop !== null && rowTop < bodyTop,
+            toggleAria: toggle ? toggle.getAttribute('aria-expanded') : null,
+            shortPresent: !!shortEl,
+            shortText: shortEl ? shortEl.textContent.trim() : null,
+            clamp,
+            clientHeight: shortEl ? shortEl.clientHeight : null,
+          };
+        })()`);
+        spaRowPlacementLeg = { ran: true, hasRow: !!(card && card.hasRow), rowAfterTitle: !!(card && card.rowAfterTitle), rowBeforeBody: !!(card && card.rowBeforeBody), pass: false };
+        spaRowPlacementLeg.pass = spaRowPlacementLeg.hasRow && spaRowPlacementLeg.rowAfterTitle && spaRowPlacementLeg.rowBeforeBody;
+        spaCollapsedLeg = { ran: true, toggleAria: card ? card.toggleAria : null, shortPresent: !!(card && card.shortPresent), shortText: card ? card.shortText : null, clamp: card ? card.clamp : null, clientHeight: card ? card.clientHeight : null, pass: false };
+        spaCollapsedLeg.pass = spaCollapsedLeg.toggleAria === "false" && spaCollapsedLeg.shortPresent;
+        observed.spaRowPlacementLeg = spaRowPlacementLeg;
+        observed.spaCollapsedLeg = spaCollapsedLeg;
+        await captureShotNamed("qa-detail-ux-collapsed.png");
+      } catch (error) {
+        spaCollapsedLeg = { ran: true, pass: false, error: String(error.message) };
+        observed.spaCollapsedLeg = spaCollapsedLeg;
+      }
+
+      // EXPAND
+      try {
+        await evaluate(cdp, sessionId, `(() => {
+          const cards = Array.prototype.slice.call(document.querySelectorAll('[data-testid="question-card"]'));
+          const c = cards.find((x) => (x.textContent || '').includes('spa:long-detail'));
+          const t = c && c.querySelector('[data-testid="detail-toggle"]');
+          if (t) t.click();
+          return true;
+        })()`);
+        await sleep(500);
+        const exp = await evaluate(cdp, sessionId, `(() => {
+          const cards = Array.prototype.slice.call(document.querySelectorAll('[data-testid="question-card"]'));
+          const c = cards.find((x) => (x.textContent || '').includes('spa:long-detail'));
+          if (!c) return null;
+          const toggle = c.querySelector('[data-testid="detail-toggle"]');
+          const shortEl = c.querySelector('[data-testid="detail-short"]');
+          const inline = c.querySelector('[data-testid="detail-inline"]');
+          const iframe = c.querySelector('[data-testid="detail-inline-iframe"]');
+          let cs = null;
+          if (inline) cs = getComputedStyle(inline);
+          return {
+            aria: toggle ? toggle.getAttribute('aria-expanded') : null,
+            shortGone: !shortEl,
+            inlinePresent: !!inline,
+            maxHeight: cs ? cs.maxHeight : null,
+            overflowY: cs ? cs.overflowY : null,
+            iframeSrc: iframe ? iframe.getAttribute('src') : null,
+          };
+        })()`);
+        spaExpandedLeg = {
+          ran: true,
+          aria: exp ? exp.aria : null,
+          shortGone: !!(exp && exp.shortGone),
+          inlinePresent: !!(exp && exp.inlinePresent),
+          maxHeight: exp ? exp.maxHeight : null,
+          overflowY: exp ? exp.overflowY : null,
+          iframeSrcHasDetail: !!(exp && exp.iframeSrc && /\/detail\//.test(exp.iframeSrc)),
+          iframeSrcHasEmbedInline: !!(exp && exp.iframeSrc && /embed=inline/.test(exp.iframeSrc)),
+          pass: false,
+        };
+        let mh = spaExpandedLeg.maxHeight ? parseFloat(spaExpandedLeg.maxHeight) : 0;
+        spaExpandedLeg.pass = spaExpandedLeg.aria === "true" && spaExpandedLeg.shortGone && spaExpandedLeg.inlinePresent && spaExpandedLeg.iframeSrcHasDetail && spaExpandedLeg.iframeSrcHasEmbedInline && (mh <= 480 || spaExpandedLeg.maxHeight === "none") && spaExpandedLeg.overflowY === "auto";
+        observed.spaExpandedLeg = spaExpandedLeg;
+        await captureShotNamed("qa-detail-ux-expanded.png");
+        // collapse back
+        await evaluate(cdp, sessionId, `(() => {
+          const cards = Array.prototype.slice.call(document.querySelectorAll('[data-testid="question-card"]'));
+          const c = cards.find((x) => (x.textContent || '').includes('spa:long-detail'));
+          const t = c && c.querySelector('[data-testid="detail-toggle"]');
+          if (t) t.click();
+          return true;
+        })()`);
+        await sleep(300);
+      } catch (error) {
+        spaExpandedLeg = { ran: true, pass: false, error: String(error.message) };
+        observed.spaExpandedLeg = spaExpandedLeg;
+      }
+
+      // POPUP
+      try {
+        await evaluate(cdp, sessionId, `(() => {
+          const cards = Array.prototype.slice.call(document.querySelectorAll('[data-testid="question-card"]'));
+          const c = cards.find((x) => (x.textContent || '').includes('spa:long-detail'));
+          const btn = c && c.querySelector('[data-testid="detail-popup-btn"]');
+          if (btn) btn.click();
+          return true;
+        })()`);
+        await sleep(800);
+        const dialog = await evaluate(cdp, sessionId, `(() => {
+          const f = document.querySelector('[data-testid="detail-iframe"]');
+          return f ? { src: f.getAttribute('src') } : null;
+        })()`);
+        spaPopupLeg = { ran: true, dialogPresent: !!dialog, srcHasEmbedOverlay: !!(dialog && dialog.src && /embed=overlay/.test(dialog.src)), srcHasDetail: !!(dialog && dialog.src && /\/detail\//.test(dialog.src)), pass: false };
+        spaPopupLeg.pass = spaPopupLeg.dialogPresent && spaPopupLeg.srcHasEmbedOverlay && spaPopupLeg.srcHasDetail;
+        observed.spaPopupLeg = spaPopupLeg;
+        await captureShotNamed("qa-detail-ux-popup.png");
+        await evaluate(cdp, sessionId, `(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return true; })()`);
+        await sleep(300);
+      } catch (error) {
+        spaPopupLeg = { ran: true, pass: false, error: String(error.message) };
+        observed.spaPopupLeg = spaPopupLeg;
+      }
+
+      // PUBLISHER-EXPANDED
+      try {
+        const pe = await evaluate(cdp, sessionId, `(() => {
+          const cards = Array.prototype.slice.call(document.querySelectorAll('[data-testid="question-card"]'));
+          const c = cards.find((x) => (x.textContent || '').includes('spa:expanded'));
+          if (!c) return null;
+          const toggle = c.querySelector('[data-testid="detail-toggle"]');
+          const inline = c.querySelector('[data-testid="detail-inline"]');
+          const shortEl = c.querySelector('[data-testid="detail-short"]');
+          return { aria: toggle ? toggle.getAttribute('aria-expanded') : null, inlinePresent: !!inline, shortAbsent: !shortEl };
+        })()`);
+        spaPublisherExpandedLeg = { ran: true, aria: pe ? pe.aria : null, inlinePresent: !!(pe && pe.inlinePresent), shortAbsent: !!(pe && pe.shortAbsent), pass: false };
+        spaPublisherExpandedLeg.pass = spaPublisherExpandedLeg.aria === "true" && spaPublisherExpandedLeg.inlinePresent && spaPublisherExpandedLeg.shortAbsent;
+      } catch (error) {
+        spaPublisherExpandedLeg = { ran: true, pass: false, error: String(error.message) };
+      }
+      observed.spaPublisherExpandedLeg = spaPublisherExpandedLeg;
+
+      // NO-DETAIL
+      try {
+        const nd = await evaluate(cdp, sessionId, `(() => {
+          const cards = Array.prototype.slice.call(document.querySelectorAll('[data-testid="question-card"]'));
+          const c = cards.find((x) => (x.textContent || '').includes('spa:no-detail'));
+          if (!c) return null;
+          return { hasDetailRow: !!c.querySelector('[data-testid="detail-row"]'), hasDetailBtnOld: !!document.querySelector('[data-testid="detail-btn"]') };
+        })()`);
+        spaNoDetailLeg = { ran: true, hasDetailRow: !!(nd && nd.hasDetailRow), hasOldDetailBtn: !!(nd && nd.hasDetailBtnOld), pass: false };
+        spaNoDetailLeg.pass = spaNoDetailLeg.hasDetailRow === false && spaNoDetailLeg.hasOldDetailBtn === false;
+      } catch (error) {
+        spaNoDetailLeg = { ran: true, pass: false, error: String(error.message) };
+      }
+      observed.spaNoDetailLeg = spaNoDetailLeg;
+
+      // CUSTOM ANSWERS
+      try {
+        await evaluate(cdp, sessionId, `(() => {
+          const cards = Array.prototype.slice.call(document.querySelectorAll('[data-testid="question-card"]'));
+          const c = cards.find((x) => (x.textContent || '').includes('spa:custom'));
+          if (!c) return null;
+          const toggle = c.querySelector('[data-testid="custom-toggle"]');
+          if (toggle) toggle.click();
+          return true;
+        })()`);
+        await sleep(300);
+        await evaluate(cdp, sessionId, `(() => {
+          const cards = Array.prototype.slice.call(document.querySelectorAll('[data-testid="question-card"]'));
+          const c = cards.find((x) => (x.textContent || '').includes('spa:custom'));
+          const input = c && c.querySelector('[data-testid="custom-input"]');
+          if (input) { input.value = 'spa custom answer'; input.dispatchEvent(new Event('input', {bubbles:true})); }
+          return true;
+        })()`);
+        await sleep(200);
+        const saved = await evaluate(cdp, sessionId, `(() => {
+          const cards = Array.prototype.slice.call(document.querySelectorAll('[data-testid="question-card"]'));
+          const c = cards.find((x) => (x.textContent || '').includes('spa:custom'));
+          const chip = c && c.querySelector('[data-testid="save-chip"]');
+          return chip ? chip.textContent : null;
+        })()`);
+        spaCustomLeg = { ran: true, savedChip: saved, pass: typeof saved === "string" && /saved/i.test(saved) };
+      } catch (error) {
+        spaCustomLeg = { ran: true, pass: false, error: String(error.message) };
+      }
+      observed.spaCustomLeg = spaCustomLeg;
+
+      // detail_short publisher text
+      try {
+        const ds = await evaluate(cdp, sessionId, `(() => {
+          const cards = Array.prototype.slice.call(document.querySelectorAll('[data-testid="question-card"]'));
+          const c = cards.find((x) => (x.textContent || '').includes('spa:detail-short'));
+          if (!c) return null;
+          const shortEl = c.querySelector('[data-testid="detail-short"]');
+          return shortEl ? shortEl.textContent.trim() : null;
+        })()`);
+        spaDetailShortLeg = { ran: true, text: ds, pass: ds === "Publisher-provided short summary (<=280)." };
+      } catch (error) {
+        spaDetailShortLeg = { ran: true, pass: false, error: String(error.message) };
+      }
+      observed.spaDetailShortLeg = spaDetailShortLeg;
+    }
+
     // END P6 browser legs.
 
     // ── write credential (browser network evidence) ───────────────
@@ -3707,6 +3942,28 @@ async function main() {
       const leg = observed[key] || {};
       passConditions[key] = leg.ran === true && leg.pass === true;
     }
+    const SPA_LEG_KEYS = [
+      "spaRowPlacementLeg",
+      "spaCollapsedLeg",
+      "spaExpandedLeg",
+      "spaPopupLeg",
+      "spaPublisherExpandedLeg",
+      "spaNoDetailLeg",
+      "spaCustomLeg",
+      "spaDetailShortLeg",
+    ];
+    for (const key of SPA_LEG_KEYS) {
+      const leg = observed[key] || {};
+      passConditions[key] = leg.ran === true && leg.pass === true;
+    }
+    // On the SPA page, the template-only legs do not apply; on the
+    // template page, the SPA legs do not apply. Drop the inapplicable
+    // set so the overall shape reflects the page under test.
+    if (typeof isSpaPage !== "undefined" && isSpaPage) {
+      for (const key of LEG_KEYS) delete passConditions[key];
+    } else {
+      for (const key of SPA_LEG_KEYS) delete passConditions[key];
+    }
     // CSP shape (live reality): connect-src 'self' present, no
     // unsafe-inline, no sandbox.
     const cspText = csp || "";
@@ -3809,11 +4066,20 @@ async function main() {
     // The 17 P6 legs — full per-leg observations in the report, so
     // every leg's pass/fail is auditable from the single JSON summary.
     const legs = {};
-    for (const key of LEG_KEYS) {
+    for (const key of LEG_KEYS.concat([
+      "spaRowPlacementLeg",
+      "spaCollapsedLeg",
+      "spaExpandedLeg",
+      "spaPopupLeg",
+      "spaPublisherExpandedLeg",
+      "spaNoDetailLeg",
+      "spaCustomLeg",
+      "spaDetailShortLeg",
+    ])) {
       legs[key] = observed[key] || { ran: false, pass: false, reason: "not recorded" };
     }
     const legVerdicts = {};
-    for (const key of LEG_KEYS) {
+    for (const key of LEG_KEYS.concat(SPA_LEG_KEYS)) {
       legVerdicts[key] = passConditions[key] === true;
     }
 
