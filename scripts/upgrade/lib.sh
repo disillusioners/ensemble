@@ -7863,6 +7863,93 @@ pointer_alias_assert_commit() {
 # sequences, MainPID changes (P5 will script all of these).
 SYSTEMCTL_BIN="${SYSTEMCTL_BIN:-systemctl}"
 
+# ── sc_manage (2026-12-19) — the SINGLE system-unit manage route ───────────
+#
+# The promote/restart ceremony now runs as the DAEMON's uid (1000) in a
+# USER-bus transient unit (the over-broad system-bus polkit grant is being
+# revoked).  Controlling the SYSTEM daemon unit (ensemble-main.service) and
+# the watchdog timers from uid 1000 needs an authz path.  Measured on this
+# host: ``sudo -n -l`` → ``(ALL) NOPASSWD: ALL`` — the EXISTING passwordless
+# sudo is the path; NO new polkit rule, NO sudoers edit.
+#
+# Allowlist (deliberately NARROW — no broad pass-through, no shell):
+#   verbs: stop start restart kill reset-failed enable disable daemon-reload
+#   units: the ensemble-*.service / ensemble-*.timer / ensemble-*.scope family
+#          (the pipeline controls only its OWN units).
+# Read-only probes (show / is-active) do NOT route here — they need no authz.
+# ``sudo -n`` ONLY (never interactive); a refusal FAILS LOUD (rc propagated
+# + the raw sudo text surfaced).  Root / sudo-less hosts run direct.
+SC_MANAGE_VERBS=" stop start restart kill reset-failed enable disable daemon-reload "
+sc_manage() {
+    local verb="${1:-}"
+    [ -n "$verb" ] || { _warn "sc_manage: REFUSED — no verb"; return 64; }
+    case " $SC_MANAGE_VERBS " in
+        *" $verb "*) ;;
+        *) _warn "sc_manage: REFUSED — verb '$verb' is not allowlisted (${SC_MANAGE_VERBS})"; return 64 ;;
+    esac
+    shift
+    local -a argv
+    if [ "$verb" = "daemon-reload" ]; then
+        [ "$#" -eq 0 ] || { _warn "sc_manage: REFUSED — daemon-reload takes no unit"; return 64; }
+        argv=("$SYSTEMCTL_BIN" daemon-reload)
+    else
+        [ "$#" -ge 1 ] || { _warn "sc_manage: REFUSED — '$verb' needs a unit"; return 64; }
+        # The unit is the LAST argument in every pipeline form
+        # (``stop <unit>`` / ``enable --now <unit>``).
+        local unit="${!#}"
+        case "$unit" in
+            ensemble-*.service|ensemble-*.timer|ensemble-*.scope) ;;
+            *) _warn "sc_manage: REFUSED — unit '$unit' is outside the ensemble-* family"; return 64 ;;
+        esac
+        argv=("$SYSTEMCTL_BIN" "$verb" "$@")
+    fi
+    # The authz path: `sudo -n` is used ONLY when the de-privileged executor
+    # lane marks itself (the promote/restart payload and the keepdog restore
+    # transient set ENSEMBLE_SYSTEM_MANAGE_VIA_SUDO=1).  Direct invocations
+    # (root, an operator script, the script test packs' PATH stubs) keep
+    # historical semantics — no surprise escalation, no stub bypass.
+    local use_sudo=0
+    if [ "${ENSEMBLE_SYSTEM_MANAGE_VIA_SUDO:-0}" = "1" ] \
+       && [ "$(id -u)" -ne 0 ] \
+       && command -v sudo >/dev/null 2>&1; then
+        use_sudo=1
+    fi
+    if [ "$use_sudo" -eq 0 ]; then
+        "${argv[@]}"
+        return $?
+    fi
+    local errfile rc first
+    errfile="$(mktemp /tmp/.ensemble-scmanage.XXXXXX 2>/dev/null)" || errfile=""
+    if [ -z "$errfile" ]; then
+        sudo -n "${argv[@]}"
+        return $?
+    fi
+    sudo -n "${argv[@]}" 2>"$errfile"
+    rc=$?
+    if [ "$rc" -ne 0 ]; then
+        first="$(head -n1 "$errfile" 2>/dev/null)"
+        _warn "sc_manage: 'sudo -n $verb ${*:-<none>}' FAILED (rc=$rc): ${first:-no stderr} — system-unit control needs passwordless sudo (or root); the polkit grant is being revoked"
+    fi
+    rm -f "$errfile" 2>/dev/null || true
+    return "$rc"
+}
+
+# The USER-bus client env: the daemon/transient inherits no login session,
+# so the two discovery vars must be explicit for `systemctl --user` /
+# `systemd-run --user` to reach the user manager.
+sc_user_systemctl() {
+    local rt="/run/user/$(id -u)"
+    env XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$rt}" \
+        DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$rt/bus}" \
+        "$SYSTEMCTL_BIN" --user "$@"
+}
+sc_user_systemd_run() {
+    local rt="/run/user/$(id -u)"
+    env XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$rt}" \
+        DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$rt/bus}" \
+        "$SYSTEMD_RUN_BIN" --user "$@"
+}
+
 # SUPERVISION_UNIT_DIR — directory scanned for unit FILES by the
 # nohup-survivor heal inside supervision_classify (supervisor war r3,
 # 2026-09-30). Default /etc/systemd/system = the adopt-unit.sh DEST
@@ -8952,12 +9039,12 @@ _handback_wrong_version_repair() {
     fi
     _handback_verify_reason_write "version-repair: the daemon on :${PORT:-?} serves the WRONG release (a watchdog that slipped in started it inside the ceremony window) — the bounded repair re-starts the unit (dual-fight re-check clean; the re-verify rides the existing budget)"
     _hb_verify_diag "hand-back verify: wrong-version daemon detected — the bounded repair re-starts the unit (dual-fight re-check clean; the re-verify rides the existing budget)"
-    if ! _run_bounded "$HANDBACK_START_BUDGET_S" -- "$SYSTEMCTL_BIN" stop "$unit" >/dev/null 2>&1; then
+    if ! _run_bounded "$HANDBACK_START_BUDGET_S" -- sc_manage stop "$unit" >/dev/null 2>&1; then
         _handback_verify_reason_write "version-repair-failed: the unit stop failed — the wrong-version verdict stands"
         _hb_verify_diag "hand-back verify: the bounded repair could NOT stop the unit — the wrong-version verdict stands; NOT success"
         return 1
     fi
-    if ! _run_bounded "$HANDBACK_START_BUDGET_S" -- "$SYSTEMCTL_BIN" start "$unit" >/dev/null 2>&1; then
+    if ! _run_bounded "$HANDBACK_START_BUDGET_S" -- sc_manage start "$unit" >/dev/null 2>&1; then
         _handback_verify_reason_write "version-repair-failed: the unit start failed — the wrong-version verdict stands"
         _hb_verify_diag "hand-back verify: the bounded repair could NOT start the unit — the wrong-version verdict stands; NOT success"
         return 1
@@ -9291,7 +9378,7 @@ _supervision_handback_unit() {
     # SYSTEMCTL_PROBE_BUDGET_S (default 5s); on timeout journal the
     # canonical event + loud stderr + CONTINUE (reset-failed is
     # best-effort by its own comment).
-    if _run_bounded "$SYSTEMCTL_PROBE_BUDGET_S" -- "$SYSTEMCTL_BIN" reset-failed "$unit" >/dev/null 2>&1; then
+    if _run_bounded "$SYSTEMCTL_PROBE_BUDGET_S" -- sc_manage reset-failed "$unit" >/dev/null 2>&1; then
         :
     else
         local sbrc=$?
@@ -9446,7 +9533,7 @@ _supervision_handback_unit() {
     # (§2.1: "start rc ≠ 0 ∧ ≠ 124").
     errfile="$(mktemp /tmp/.ensemble-hb-sc.XXXXXX)"
     local start_hung=0
-    if _run_bounded "$HANDBACK_START_BUDGET_S" -- "$SYSTEMCTL_BIN" start "$unit" 2>"$errfile"; then
+    if _run_bounded "$HANDBACK_START_BUDGET_S" -- sc_manage start "$unit" 2>"$errfile"; then
         :
     else
         local sbrc=$?
@@ -9856,7 +9943,7 @@ restart_via_launcher() {
             # — `local _sbs=$?` after `fi` would silently capture 0).
             local _sc_errfile="/tmp/.ensemble-scerr.$$"
             local _sc_rc=0
-            _run_bounded "$SCOPE_START_BUDGET_S" -- "$SYSTEMCTL_BIN" start "$ENSEMBLE_RESTART_UNIT" 2>"$_sc_errfile"
+            _run_bounded "$SCOPE_START_BUDGET_S" -- sc_manage start "$ENSEMBLE_RESTART_UNIT" 2>"$_sc_errfile"
             _sc_rc=$?
             if [ "$_sc_rc" = "0" ]; then
                 rm -f "$_sc_errfile"
@@ -13690,12 +13777,13 @@ _watchdog_rt_arm() {
     libpath="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)/$(basename "${BASH_SOURCE[0]:-$0}")"
     [ -f "$libpath" ] || libpath="${BASH_SOURCE[0]:-$0}"
     ttl="$WATCHDOG_HOLD_RT_TTL_S"
-    out="$(_run_bounded "$WATCHDOG_PROBE_READ_BUDGET_S" -- "$SYSTEMD_RUN_BIN" \
+    out="$(_run_bounded "$WATCHDOG_PROBE_READ_BUDGET_S" -- sc_user_systemd_run \
         --on-active="$ttl" \
         --unit="$unit" \
         --description="ensemble watchdog restore transient (run $run_id)" \
         --setenv=_LIB_WATCHDOG_RT_ENTRY=1 \
         --setenv=INSTALL_DIR="${INSTALL_DIR:-}" \
+        --setenv=ENSEMBLE_SYSTEM_MANAGE_VIA_SUDO=1 \
         --setenv=UP_TARGET="${UP_TARGET:-demo}" \
         --setenv=WATCHDOG_RT_RUN_ID="$run_id" \
         --setenv=WATCHDOG_RT_ITERATION=1 \
@@ -13738,7 +13826,7 @@ _watchdog_hold_apply() {
         prior_enabled="$(_watchdog_probe_read "$WATCHDOG_PROBE_READ_BUDGET_S" -- show "$timer" -p UnitFileState --value 2>/dev/null || printf 'unknown')"
         [ -n "$prior_active" ] || prior_active="unknown"
         [ -n "$prior_enabled" ] || prior_enabled="unknown"
-        if _run_bounded "$WATCHDOG_PROBE_READ_BUDGET_S" -- "$SYSTEMCTL_BIN" stop "$timer" >/dev/null 2>&1; then
+        if _run_bounded "$WATCHDOG_PROBE_READ_BUDGET_S" -- sc_manage stop "$timer" >/dev/null 2>&1; then
             held="${held}${held:+ }$timer"
             pa_list="${pa_list}${pa_list:+ }$prior_active"
             pe_list="${pe_list}${pe_list:+ }$prior_enabled"
@@ -13778,7 +13866,7 @@ _watchdog_hold_restore() {
     timers="$(_watchdog_marker_field "$marker" timers)" || timers=""
     rt_unit="$(_watchdog_marker_field "$marker" rt_unit)" || rt_unit=""
     for timer in $timers; do
-        if _run_bounded "$WATCHDOG_PROBE_READ_BUDGET_S" -- "$SYSTEMCTL_BIN" start "$timer" >/dev/null 2>&1; then
+        if _run_bounded "$WATCHDOG_PROBE_READ_BUDGET_S" -- sc_manage start "$timer" >/dev/null 2>&1; then
             restored="${restored}${restored:+ }$timer"
         else
             rc=1
@@ -13787,7 +13875,7 @@ _watchdog_hold_restore() {
     done
     # cancel the restore transient (it has nothing left to restore)
     if [ -n "$rt_unit" ]; then
-        _run_bounded "$WATCHDOG_PROBE_READ_BUDGET_S" -- "$SYSTEMCTL_BIN" stop "$rt_unit.timer" >/dev/null 2>&1 || true
+        _run_bounded "$WATCHDOG_PROBE_READ_BUDGET_S" -- sc_user_systemctl stop "$rt_unit.timer" >/dev/null 2>&1 || true
     fi
     rm -f "$marker" 2>/dev/null || true
     WATCHDOG_HOLD_ARMED=0
@@ -13820,12 +13908,13 @@ _watchdog_rt_rearm() {
     if ! command -v "$SYSTEMD_RUN_BIN" >/dev/null 2>&1; then
         return 1
     fi
-    _run_bounded "$WATCHDOG_PROBE_READ_BUDGET_S" -- "$SYSTEMD_RUN_BIN" \
+    _run_bounded "$WATCHDOG_PROBE_READ_BUDGET_S" -- sc_user_systemd_run \
         --on-active="$ttl" \
         --unit="$unit" \
         --description="ensemble watchdog restore transient (run $run_id, iteration $next)" \
         --setenv=_LIB_WATCHDOG_RT_ENTRY=1 \
         --setenv=INSTALL_DIR="${INSTALL_DIR:-}" \
+        --setenv=ENSEMBLE_SYSTEM_MANAGE_VIA_SUDO=1 \
         --setenv=UP_TARGET="${UP_TARGET:-demo}" \
         --setenv=WATCHDOG_RT_RUN_ID="$run_id" \
         --setenv=WATCHDOG_RT_ITERATION="$next" \

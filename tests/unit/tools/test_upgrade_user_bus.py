@@ -329,3 +329,92 @@ class TestClassifierUserBusOutcome:
             inst, "r-x", "ensemble-upgrade-r-x", "user", probe_fn=_probe
         )
         assert cls.kind in ("ambiguous", "observed_client_exit", "dead_terminal_row")
+
+
+# ── B3 — the executor's effective uid per bus + the Python manage twin ─────
+
+
+class TestExecutorUidContract:
+    def test_user_bus_payload_has_no_uid_override_and_logs_the_uid(
+        self, install, monkeypatch, recorder, caplog
+    ):
+        """A USER-bus transient runs as the DAEMON's uid (no --uid/--gid);
+        spawn logs the effective uid and the authz consequence."""
+        import logging
+        import os
+
+        monkeypatch.setattr(
+            uj, "_service_detect_fn",
+            lambda env=None: (uj.SERVICE_BRANCH_SERVICE, "user", ""),
+        )
+        with caplog.at_level(logging.INFO, logger=uj.__name__):
+            uj.spawn_executor(
+                ["bash", "promote.sh", "live"], install, {}, run_id="r-uid-1"
+            )
+        argv = recorder.popen_calls[0]["argv"]
+        head = argv[: argv.index("--")]
+        assert not any(a.startswith("--uid=") for a in head), head
+        assert not any(a.startswith("--gid=") for a in head), head
+        assert any(
+            "runs as uid=" in rec.getMessage()
+            and "USER bus" in rec.getMessage()
+            for rec in caplog.records
+        ), caplog.text
+        assert f"uid={os.geteuid()}" in caplog.text
+
+    def test_legacy_system_bus_keeps_legacy_uid_semantics(
+        self, install, monkeypatch, recorder
+    ):
+        """The legacy system branch is unchanged: no user-bus discovery fill
+        / no uid contract applies (root-daemon semantics preserved)."""
+        monkeypatch.setattr(
+            uj, "_service_detect_fn",
+            lambda env=None: (uj.SERVICE_BRANCH_SERVICE, "system", ""),
+        )
+        uj.spawn_executor(
+            ["bash", "promote.sh", "live"], install, {}, run_id="r-uid-2"
+        )
+        argv = recorder.popen_calls[0]["argv"]
+        assert "--user" not in argv[: argv.index("--")]
+
+
+class TestPythonManageTwin:
+    def test_user_bus_manage_has_no_sudo(self):
+        argv = uj._python_system_manage_argv(
+            "user", "reset-failed", "ensemble-upgrade-r-x.service",
+            {"ENSEMBLE_SYSTEM_MANAGE_VIA_SUDO": "1"},
+        )
+        assert argv == [
+            "systemctl", "--user", "reset-failed",
+            "ensemble-upgrade-r-x.service",
+        ]
+
+    def test_system_bus_manage_uses_sudo_n_for_the_marked_lane(self):
+        import os
+
+        if os.geteuid() == 0:
+            pytest.skip("root: the sudo -n branch is non-root only")
+        argv = uj._python_system_manage_argv(
+            "system", "reset-failed", "ensemble-restart-r-x.service",
+            {"ENSEMBLE_SYSTEM_MANAGE_VIA_SUDO": "1"},
+        )
+        assert argv[:3] == ["sudo", "-n", "systemctl"], argv
+        assert argv[3:] == ["reset-failed", "ensemble-restart-r-x.service"]
+
+    def test_system_bus_without_the_marker_is_direct(self):
+        argv = uj._python_system_manage_argv(
+            "system", "reset-failed", "ensemble-upgrade-r-x.service", {}
+        )
+        assert argv[0] == "systemctl"
+
+    @pytest.mark.parametrize(
+        "verb,unit",
+        [
+            ("start", "ensemble-upgrade-r-x.service"),   # verb not allowlisted
+            ("reset-failed", "other.service"),           # unit outside family
+            ("reset-failed", "ensemble-upgrade-r-x.timer"),  # wrong suffix
+        ],
+    )
+    def test_allowlist_refuses(self, verb, unit):
+        with pytest.raises(ValueError):
+            uj._python_system_manage_argv("user", verb, unit, {})

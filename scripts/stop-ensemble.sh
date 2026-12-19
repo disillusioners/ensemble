@@ -791,7 +791,7 @@ if [ -n "$SU_UNIT" ]; then
     # handles a still-running unit. The daemon must never sit stopped
     # forever: if everything fails, the existing exit 1 at :606-607
     # beats an infinite stall. DRY_RUN (:571-574) stays untouched.
-    if _run_bounded "$STOP_SCRIPT_BUDGET_S" -- "$SYSTEMCTL_BIN" stop "$SU_UNIT" 2>"$SC_ERR"; then
+    if _run_bounded "$STOP_SCRIPT_BUDGET_S" -- sc_manage stop "$SU_UNIT" 2>"$SC_ERR"; then
         :  # success — fall through to the bounded re-verify loop below
     else
         ssbrc=$?
@@ -817,7 +817,7 @@ if [ -n "$SU_UNIT" ]; then
         WAITED=$((WAITED + 1))
     done
     _log "unit $SU_UNIT not confirmed stopped after ${WAIT_S}s — escalating: systemctl kill (SIGKILL to the unit's cgroup)"
-    "$SYSTEMCTL_BIN" kill "$SU_UNIT" 2>/dev/null || true
+    sc_manage kill "$SU_UNIT" 2>/dev/null || true
     # re-verify after escalation: short bounded grace (cgroup teardown
     # post-SIGKILL is fast) — deliberately NOT another WAIT_S, so the
     # total window stays ~WAIT_S + UNIT_KILL_GRACE_S.

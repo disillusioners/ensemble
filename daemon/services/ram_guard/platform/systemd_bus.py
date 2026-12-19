@@ -49,6 +49,22 @@ unless the operator explicitly opts in (:func:`resolve_spawn_bus`).
 * ``system``   — an EXPLICIT opt-in to the legacy path; every use logs the
                  revocation consequence.
 
+**Executor effective uid per bus (B3 contract, 2026-12-19).**
+
+* USER bus — a transient unit runs as the DAEMON's own uid (no
+  ``--uid``/``--gid``; the user manager refuses identity switching with
+  ``216/GROUP``).  The promote/restart payload therefore runs as uid 1000;
+  controlling a SYSTEM unit (``ensemble-main.service``) or a system timer
+  requires the allowlisted ``sudo -n`` authz path — ``sc_manage`` in
+  ``scripts/upgrade/lib.sh`` and ``_python_system_manage_argv`` in
+  ``daemon/tools/upgrade_journal.py`` — once the over-broad polkit grant is
+  revoked.  This is the CONTRACT the code pins; it is not "silently"
+  de-privileged.
+* LEGACY system bus — UNCHANGED legacy semantics: a root-daemon pre-flip
+  executor runs as root and mints/controls system units directly; the
+  ``--uid``/``--gid`` pin for the post-Layer-1 service-user shape is
+  byte-preserved (``upgrade_journal.build_service_argv``).
+
 Nothing here raises, nothing here writes.  Pure decisions + argv assembly.
 """
 

@@ -93,6 +93,41 @@ set -u
 
 DRY_RUN="${DRY_RUN:-0}"
 SYSTEMCTL_BIN="${SYSTEMCTL_BIN:-systemctl}"
+
+# ── _adopt_manage (2026-12-19) — the narrow system-unit manage route ───────
+# Twin of lib.sh's ``sc_manage`` (adopt-unit is standalone / BSD-compatible
+# and does NOT source lib.sh).  The adoption lane controls the SYSTEM unit
+# it just installed.  Allowlist: ``daemon-reload`` + ``enable``; units:
+# the ensemble-*.service family.  ``sudo -n`` ONLY (never interactive),
+# and only when non-root with the DEFAULT systemctl binary — a test/operator
+# SYSTEMCTL_BIN stub (an absolute path) runs DIRECT so the seam is preserved.
+_adopt_manage() {
+    local verb="${1:-}"
+    local -a args=("$@")
+    case "$verb" in
+        daemon-reload)
+            [ "${#args[@]}" -eq 1 ] || { _warn "adopt_manage: REFUSED — daemon-reload takes no unit"; return 64; }
+            ;;
+        enable)
+            [ "${#args[@]}" -ge 2 ] || { _warn "adopt_manage: REFUSED — enable needs a unit"; return 64; }
+            local unit="${args[${#args[@]}-1]}"
+            case "$unit" in
+                ensemble-*.service) ;;
+                *) _warn "adopt_manage: REFUSED — unit '$unit' is outside the ensemble-*.service family"; return 64 ;;
+            esac
+            ;;
+        *)
+            _warn "adopt_manage: REFUSED — verb '$verb' is not allowlisted (daemon-reload|enable)"
+            return 64
+            ;;
+    esac
+    if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1 \
+       && [ "$SYSTEMCTL_BIN" = "systemctl" ]; then
+        sudo -n "$SYSTEMCTL_BIN" "${args[@]}"
+    else
+        "$SYSTEMCTL_BIN" "${args[@]}"
+    fi
+}
 UNIT_DIR="${UNIT_DIR:-/etc/systemd/system}"
 POLKIT_RULES_DIR="${POLKIT_RULES_DIR:-/etc/polkit-1/rules.d}"
 ADOPT_SYSTEMD_RUN_DIR="${ADOPT_SYSTEMD_RUN_DIR:-/run/systemd/system}"
@@ -565,7 +600,7 @@ rm -f "$UNIT_TMP"
 LEDGER_UNIT_FILE="installed at $DEST (0600 — hygiene; carries no secrets)"
 _log "step (d).1: unit installed → $DEST (0600 — hygiene; unit carries no secrets)"
 
-"$SYSTEMCTL_BIN" daemon-reload \
+_adopt_manage daemon-reload \
     || _report_partial_and_fail "daemon-reload"
 LEDGER_RELOAD="done"
 _log "step (d).2: daemon-reload — OK"
@@ -575,7 +610,7 @@ _stage_restart_unit_env \
 LEDGER_ENV_STAGED="ENSEMBLE_RESTART_UNIT=$UNIT_NAME"
 _log "step (d).3: .env staged (additive; verified re-read) — OK"
 
-"$SYSTEMCTL_BIN" enable --now "$UNIT_NAME" \
+_adopt_manage enable --now "$UNIT_NAME" \
     || _report_partial_and_fail "enable-now" "$SYSTEMCTL_BIN enable --now $UNIT_NAME failed (polkit denial? see §Polkit prerequisite in the runbook)"
 LEDGER_ENABLED="yes"
 _log "step (d).4: enable --now $UNIT_NAME — issued"

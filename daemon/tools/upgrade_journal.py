@@ -7037,6 +7037,46 @@ def _resolve_run_id(argv: list[str], run_id: str | None) -> str:
     return f"spawn-{os.getpid()}-{int(time.time())}"
 
 
+#: The Python-side twin of scripts/upgrade/lib.sh ``sc_manage`` (2026-12-19,
+#: B3): the SINGLE route for a Python-issued SYSTEM-unit ``systemctl`` manage
+#: call from the de-privileged executor.  Allowlist: the ``reset-failed`` verb
+#: on the executor's OWN transient-unit family.  ``sudo -n`` is prepended ONLY
+#: when the manager is the SYSTEM bus, we are not root, and the spawn marked
+#: the lane (``ENSEMBLE_SYSTEM_MANAGE_VIA_SUDO=1``) — never interactive, never
+#: a broad pass-through.
+_PY_MANAGE_VERBS: frozenset[str] = frozenset({"reset-failed"})
+_PY_MANAGE_UNIT_FAMILIES: tuple[str, ...] = (
+    UNIT_NAME_PREFIX,
+    UNIT_NAME_PREFIX_RESTART,
+)
+
+
+def _python_system_manage_argv(
+    bus_kind: str, verb: str, unit: str, env: dict[str, str]
+) -> list[str]:
+    """Build the allowlisted systemctl manage argv (with ``sudo -n`` when the
+    de-privileged executor must control a SYSTEM unit)."""
+    if verb not in _PY_MANAGE_VERBS:
+        raise ValueError(f"python manage: verb {verb!r} is not allowlisted")
+    if not (
+        any(unit.startswith(p) for p in _PY_MANAGE_UNIT_FAMILIES)
+        and unit
+        and "/" not in unit
+        and not unit.endswith((".timer", ".scope"))
+    ):
+        raise ValueError(
+            f"python manage: unit {unit!r} is outside the executor-unit family"
+        )
+    argv = _st.systemctl_argv(bus_kind, verb, unit)
+    if (
+        bus_kind == _st.BUS_SYSTEM
+        and os.geteuid() != 0
+        and str((env or {}).get("ENSEMBLE_SYSTEM_MANAGE_VIA_SUDO", "")) == "1"
+    ):
+        argv = ["sudo", "-n"] + argv
+    return argv
+
+
 def _reset_failed_unit(
     run_id: str,
     bus_kind: str,
@@ -7048,12 +7088,13 @@ def _reset_failed_unit(
     crash without --collect, or a prior daemon generation) cannot wedge
     the new transient start. Best-effort: any failure logs a warning and
     continues — the systemd-run start itself is the loud authority on
-    bus/authorization problems."""
+    bus/authorization problems.
+
+    B3: the argv is built by the allowlisted :func:`_python_system_manage_argv`
+    (``sudo -n`` on the SYSTEM bus from the de-privileged executor).
+    """
     unit = f"{unit_prefix}{run_id}"
-    argv = ["systemctl"]
-    if bus_kind == "user":
-        argv.append("--user")
-    argv += ["reset-failed", unit]
+    argv = _python_system_manage_argv(bus_kind, "reset-failed", unit, env)
     try:
         r = subprocess.run(
             argv,
@@ -7244,6 +7285,13 @@ def spawn_executor(
     # explicit system-bus opt-in is left untouched.
     if _st.configured_bus_preference() != _st.BUS_SYSTEM:
         env = _st.ensure_user_bus_env(env)
+    # B3 (2026-12-19): mark this payload as the DE-PRIVILEGED executor lane.
+    # It controls the SYSTEM daemon unit / watchdog timers from the daemon's
+    # uid, so the in-pipeline ``sc_manage`` helper routes those manage calls
+    # through ``sudo -n`` (the existing passwordless sudo; the over-broad
+    # polkit grant is being revoked).  Direct/root invocations keep the
+    # historical direct semantics.
+    env["ENSEMBLE_SYSTEM_MANAGE_VIA_SUDO"] = "1"
     branch, bus_kind, reason = _service_detect_fn(env)
 
     if branch == SERVICE_BRANCH_UNAVAILABLE:
@@ -7255,6 +7303,18 @@ def spawn_executor(
         logger.warning(
             "upgrade_journal: executor spawned on the %s",
             _st.LEGACY_SYSTEM_BUS_WARNING,
+        )
+
+    if branch == SERVICE_BRANCH_SERVICE and bus_kind == _st.BUS_USER:
+        # B3 (2026-12-19): the de-privileged lane's effective uid and its
+        # consequence, stated at spawn for BOTH lanes (promote + restart).
+        logger.info(
+            "upgrade_journal: executor payload runs as uid=%d on the USER "
+            "bus (a user transient runs as the daemon uid, no --uid/--gid); "
+            "controlling SYSTEM units (e.g. ensemble-main.service) or system "
+            "timers requires the allowlisted `sudo -n` authz (sc_manage) "
+            "once the polkit grant is revoked",
+            os.geteuid(),
         )
 
     if branch == SERVICE_BRANCH_SERVICE:
