@@ -7,8 +7,8 @@ Test scope (post-fix, 2026-09-10):
 - The three observed hijack shapes (token-overlap on generic vocabulary
   in same category) do not merge — distinct notes survive with their
   references intact.
-- Cap behavior: at _MAX_ENTRIES, the tool REJECTS with eviction
-  candidates named. No silent eviction.
+- Cap behavior: at _MAX_ENTRIES, the tool REJECTS stating the
+  sanctioned cure ladder and naming no stored row. No silent eviction.
 - entry_id updates a specific row exactly (no fuzzy).
 """
 
@@ -23,7 +23,6 @@ from daemon.tools.critical_notes import (
     _find_near_duplicate_entry,
     _normalize_summary,
     _MAX_ENTRIES,
-    _MAX_EVICTION_CANDIDATES_NAMED,
     _MAX_SUMMARY_LEN,
 )
 from daemon.repositories.project.models import (
@@ -1175,8 +1174,13 @@ class TestCapBehavior:
             "First-added entry was silently evicted; cap behavior regressed"
         )
 
-    def test_add_at_cap_is_rejected_with_eviction_candidates(self, mock_repo):
-        """_MAX_ENTRIES entries -> add 51st distinct summary -> REJECTED with eviction candidates."""
+    def test_add_at_cap_is_rejected_with_cure_ladder(self, mock_repo):
+        """_MAX_ENTRIES entries -> next distinct add REJECTED with the cure ladder.
+
+        The refusal states the four sanctioned ladder points, names
+        ``project_cn_supersede``, and discloses NO stored row (no id, no
+        summary of ANY row). No silent eviction.
+        """
         tools = create_critical_notes_tools(mock_repo, agent_id="test_agent")
         add_tool = next(t for t in tools if t.name == "project_cn_add")
         list_tool = next(t for t in tools if t.name == "project_cn_list")
@@ -1195,7 +1199,7 @@ class TestCapBehavior:
         list_result = list_tool.invoke({"project_id": "test_project"})
         assert list_result["count"] == _MAX_ENTRIES
 
-        # The +1 add must be REJECTED with cap error naming eviction candidates
+        # The +1 add must be REJECTED with the cure ladder.
         reject_result = add_tool.invoke({
             "project_id": "test_project",
             "category": "convention",
@@ -1204,18 +1208,28 @@ class TestCapBehavior:
         })
 
         assert "error" in reject_result
-        assert f"cap of {_MAX_ENTRIES}" in reject_result["error"]
-        # Error must name eviction candidates so the caller can act
-        assert "eviction candidates" in reject_result["error"]
-        assert "summary=" in reject_result["error"]
-        # Every named candidate must be an ACTIVE row — it holds a cap slot
-        # (a superseded tombstone must never be named here).
+        error = reject_result["error"]
+        # Count facts are kept (the existing f-string wording).
+        assert f"cap of {_MAX_ENTRIES}" in error
+        assert f"(currently {_MAX_ENTRIES} ACTIVE of {_MAX_ENTRIES} total rows)" in error
+
+        # All four ladder points render.
+        assert "(a)" in error and "project_cn_supersede" in error
+        assert "FIXED row" in error and "SUPERSEDED row" in error
+        assert "(b)" in error
+        assert "NEVER evict or close an OPEN or UNKNOWN defect" in error
+        assert "(c)" in error and "curator pass" in error
+        assert "(d)" in error and "pins have their own cap" in error
+
+        # NO stored row is disclosed: no id= line, no summary= line, and
+        # no stored id / summary text appears anywhere in the refusal.
+        assert "id=" not in error
+        assert "summary=" not in error
         rows = mock_repo.list_critical_notes.side_effect("test_project")
-        active_ids = {r.id for r in rows if r.superseded_by_id is None}
-        named = re.findall(r"id=(\S+)", reject_result["error"])
-        assert named, reject_result["error"]
-        assert len(named) == _MAX_EVICTION_CANDIDATES_NAMED
-        assert set(named) <= active_ids
+        for row in rows:
+            assert row.id not in error, f"refusal leaked row id {row.id}"
+            assert row.summary not in error, f"refusal leaked row summary {row.summary!r}"
+
         # No silent eviction: count must NOT have decreased
         list_result = list_tool.invoke({"project_id": "test_project"})
         assert list_result["count"] == _MAX_ENTRIES, (
@@ -1246,11 +1260,12 @@ class TestCapBehavior:
         assert "error" not in result, result
         assert list_tool.invoke({"project_id": "test_project"})["count"] == _MAX_ENTRIES + 1
 
-    def test_eviction_candidates_exclude_superseded_rows(self):
-        """200 ACTIVE + 1 tombstone → the refusal names ACTIVE rows only.
+    def test_cap_refusal_names_no_rows_including_tombstones(self):
+        """200 ACTIVE + 1 tombstone → the refusal names NO row at all.
 
-        The refusal must never send the caller to remove a row that
-        occupies no slot.
+        Neither the tombstone (which occupies no slot) nor any ACTIVE row
+        is disclosed; the refusal carries the count facts + the cure
+        ladder instead.
         """
         repo = make_mock_repo(seed_rows(_MAX_ENTRIES + 1, tombstone=True))
         tools = create_critical_notes_tools(repo, agent_id="test_agent")
@@ -1269,14 +1284,22 @@ class TestCapBehavior:
             "summary": "brand new distinct summary text for the active-only cap",
         })
         assert "error" in reject
-        assert f"cap of {_MAX_ENTRIES}" in reject["error"]
-        named = re.findall(r"id=(\S+)", reject["error"])
-        assert named, reject["error"]
-        assert len(named) == _MAX_EVICTION_CANDIDATES_NAMED
-        assert tombstone_id not in named, (
-            "a superseded tombstone must never be named as an eviction candidate"
+        error = reject["error"]
+        # Count facts: ACTIVE count is capped, TOTAL includes the tombstone.
+        assert f"cap of {_MAX_ENTRIES}" in error
+        assert (
+            f"(currently {_MAX_ENTRIES} ACTIVE of {_MAX_ENTRIES + 1} total rows)"
+        ) in error
+        # Ladder present; NO row disclosed.
+        assert "project_cn_supersede" in error
+        assert "id=" not in error
+        named = re.findall(r"id=(\S+)", error)
+        assert named == [], f"refusal named rows: {named}"
+        assert tombstone_id not in error, (
+            "a superseded tombstone must never be named by the cap refusal"
         )
-        assert set(named) <= active_ids
+        for row in rows:
+            assert row.summary not in error
 
     def test_add_above_old_30_threshold_still_succeeds(self, mock_repo):
         """Live-store behavior: with the current cap=200, entry #31 (which
@@ -1309,20 +1332,18 @@ class TestCapBehavior:
         list_result = list_tool.invoke({"project_id": "test_project"})
         assert list_result["count"] == 31, "Live-store behavior must allow >30 entries"
 
-    def test_cap_priority_order_in_eviction_candidates(self, mock_repo):
-        """When at cap, the lowest-priority oldest entries are named first in
-        the eviction-candidate list (so the caller can pick sensibly)."""
-        import re
+    def test_cap_refusal_with_mixed_priority_store_names_no_rows(self, mock_repo):
+        """At cap over a mixed-priority store the refusal names NO row.
 
+        The dropped eviction-candidate list used to be priority-ordered
+        (lowest priority, oldest first). No ordering can now be observed
+        because no row is disclosed at all: the refusal carries the count
+        facts + the cure ladder, whatever the rows' priorities.
+        """
         tools = create_critical_notes_tools(mock_repo, agent_id="test_agent")
         add_tool = next(t for t in tools if t.name == "project_cn_add")
         list_tool = next(t for t in tools if t.name == "project_cn_list")
 
-        # Capture the FIRST-ADDED medium entry's id — under the new sort
-        # key `(-priority_value, created_at)` it must be the FIRST candidate
-        # (oldest medium). Under the OLD inverted sort (priority_value asc)
-        # the critical entry would lead instead, so this assertion fails
-        # under the old behavior.
         first_added = add_tool.invoke({
             "project_id": "test_project",
             "category": "convention",
@@ -1351,7 +1372,6 @@ class TestCapBehavior:
 
         assert list_tool.invoke({"project_id": "test_project"})["count"] == _MAX_ENTRIES
 
-        # Next add must be rejected; eviction candidates should NOT lead with the critical
         reject = add_tool.invoke({
             "project_id": "test_project",
             "category": "convention",
@@ -1360,31 +1380,14 @@ class TestCapBehavior:
         })
 
         assert "error" in reject
-        # The critical entry should NOT be among the first eviction candidates
-        # (lowest priority, oldest first)
-        # Stronger assertion: the FIRST eviction candidate line should be a medium
-        # priority entry, not critical.
-        error_after_candidates = reject["error"].split("eviction candidates")[1]
-        first_candidate_line = next(
-            (line for line in error_after_candidates.splitlines() if line.strip().startswith("- id=")),
-            None,
-        )
-        assert first_candidate_line is not None, "Error must list at least one eviction candidate"
-        assert "priority=medium" in first_candidate_line, (
-            f"First eviction candidate should be lowest priority (medium), got: {first_candidate_line}"
-        )
-        # Pin: among ties at the same (lowest) priority, the OLDEST medium
-        # surfaces first. Under the OLD sort (priority_value asc, then
-        # created_at asc) the critical entry led instead, so this assertion
-        # fails under the old behavior.
-        match = re.search(r"id=([^\s]+)", first_candidate_line)
-        assert match is not None, f"Could not parse id from candidate line: {first_candidate_line}"
-        first_candidate_id = match.group(1)
-        assert first_candidate_id == first_added_id, (
-            f"First eviction candidate should be the OLDEST medium entry "
-            f"(id={first_added_id}); got {first_candidate_id}. "
-            f"Critical id was {critical_id}."
-        )
+        error = reject["error"]
+        assert f"cap of {_MAX_ENTRIES}" in error
+        assert "project_cn_supersede" in error
+        # Neither the oldest medium row nor the critical row is disclosed.
+        assert first_added_id not in error
+        assert critical_id not in error
+        assert "id=" not in error
+        assert "priority=" not in error
 
     def test_explicit_update_by_id_at_cap_still_works(self, mock_repo):
         """At cap, adding new is rejected but explicit update by entry_id still works."""
@@ -1434,8 +1437,8 @@ class TestCapBehavior:
         assert list_tool.invoke({"project_id": "test_project"})["count"] == _MAX_ENTRIES
 
     def test_cap_boundary_at_exact_cap_rejected(self, mock_repo):
-        """Exactly _MAX_ENTRIES rows -> next distinct add REJECTED with cap error
-        naming at least one eviction-candidate id line."""
+        """Exactly _MAX_ENTRIES rows -> next distinct add REJECTED with the
+        cap error stating the cure ladder and naming no row."""
         tools = create_critical_notes_tools(mock_repo, agent_id="test_agent")
         add_tool = next(t for t in tools if t.name == "project_cn_add")
         list_tool = next(t for t in tools if t.name == "project_cn_list")
@@ -1459,8 +1462,8 @@ class TestCapBehavior:
         })
         assert "error" in reject
         assert f"cap of {_MAX_ENTRIES}" in reject["error"]
-        assert "eviction candidates" in reject["error"]
-        assert "- id=" in reject["error"]
+        assert "project_cn_supersede" in reject["error"]
+        assert "- id=" not in reject["error"]
 
     def test_cap_boundary_one_below_accepted(self, mock_repo):
         """_MAX_ENTRIES - 1 rows -> next add ACCEPTED (off-by-one guard)."""
