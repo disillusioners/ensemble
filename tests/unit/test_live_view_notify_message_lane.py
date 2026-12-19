@@ -258,7 +258,17 @@ async def _seed_creators(app, count: int = 6) -> list[str]:
 
 
 def _counts(app, tag: str) -> dict[str, int]:
-    """The measuring stick: ``(job_queue_items, job_locks, message_queue, task)``."""
+    """The measuring stick: ``(job_queue_items, job_locks, message_queue,
+    task, instance_ops_audit)``.
+
+    ``instance_ops_audit`` is the AUDITED zero-row witness (2026-12-19
+    reviewer ride-along): the door's refusals must write NOTHING — not
+    even an audit row (a refusal is not an instance operation). The
+    table is provisioned by ``_provision_scratch_schema`` (it walks
+    every ``daemon.repositories.*models`` module, which includes
+    ``instance_ops.models``), so a MISSING table raises here instead of
+    silently counting as zero.
+    """
     engine = app.state.engine
     with engine.connect() as conn:
         return {
@@ -272,6 +282,7 @@ def _counts(app, tag: str) -> dict[str, int]:
                 "job_locks",
                 "message_queue",
                 "task",
+                "instance_ops_audit",
             )
         }
 
@@ -604,6 +615,7 @@ class TestTheDoor:
             "job_locks": 0,
             "message_queue": 0,
             "task": 0,
+            "instance_ops_audit": 0,
         }, counts
 
     async def test_the_door_refuses_a_missing_creator_with_zero_rows(self, public_surface):
@@ -624,6 +636,8 @@ class TestTheDoor:
         counts = _counts(app, "door")
         assert counts["job_queue_items"] == 0, counts
         assert counts["task"] == 0, counts
+        # the audited zero-row witness: a refusal writes NO audit row either
+        assert counts["instance_ops_audit"] == 0, counts
 
     async def test_the_door_revives_a_terminal_creator_through_the_shared_lane(self, public_surface):
         """FULL DELEGATION (Emperor's ruling, 2026-12-19) — a ``completed`` creator IS revived.
@@ -724,6 +738,7 @@ class TestTheDoor:
             "job_locks": 0,
             "message_queue": 0,
             "task": 0,
+            "instance_ops_audit": 0,
         }, after
         assert _creator_status(app, creator) == status, (
             f"a superseded {status} creator must NOT be revived — the G1 "
@@ -982,7 +997,8 @@ class TestTheGreenLeg:
         print(
             "[GREEN LEG status={status} mid_turn={mid_turn}] "
             "job_queue_items={job_queue_items} job_locks={job_locks} "
-            "message_queue={message_queue} task={task}".format(
+            "message_queue={message_queue} task={task} "
+            "instance_ops_audit={instance_ops_audit}".format(
                 status=creator_status, mid_turn=mid_turn, **counts
             )
         )
@@ -1335,6 +1351,7 @@ class TestTheDoorErrorBranches:
             "job_locks": 0,
             "message_queue": 0,
             "task": 0,
+            "instance_ops_audit": 0,
         }, counts
 
     async def test_the_door_reports_queued_on_a_post_commit_failure(
@@ -1421,6 +1438,7 @@ class TestTheDoorErrorBranches:
             "job_locks": 0,
             "message_queue": 1,
             "task": 1,
+            "instance_ops_audit": 0,
         }, counts
         tasks = _task_rows(app)
         assert len(tasks) == 1, tasks
@@ -1880,6 +1898,7 @@ class TestTheTerminalStatuses:
             "job_locks": 0,
             "message_queue": 0,
             "task": 0,
+            "instance_ops_audit": 0,
         }, after
         assert _creator_status(app, creator) == "terminated", (
             "a terminated creator must NOT be revived by the public door"

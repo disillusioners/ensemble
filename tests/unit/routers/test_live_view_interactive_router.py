@@ -72,6 +72,9 @@ from daemon.routers.live_view_interactive import (
     build_router,
     JOB_RATE_LIMIT_CAPACITY,
     JOB_RATE_LIMIT_REFILL_PER_MINUTE,
+    _NOTIFY_ERROR_ROWS,
+    _notify_failure_fields,
+    _refusal_signal,
 )
 from daemon.services.view_passcode_service import VerifyRateLimiter
 
@@ -1095,6 +1098,44 @@ def test_notify_enqueue_runtime_error_answers_503_enqueue_failed(
     assert body["creator_signal"] == "refused:enqueue_failed"
     # the failure path writes NO last-notified state
     assert service.notified == []
+
+
+def test_the_notify_error_vocabulary_is_closed_and_every_row_round_trips():
+    """PIN — ``_NOTIFY_ERROR_ROWS`` is a CLOSED five-row vocabulary.
+
+    The 503 envelope's ``error`` row and its ``creator_signal``
+    (``refused:<row>``) are the FE's ONLY disable authority (C1), so
+    the vocabulary must be exact and closed: a silent RENAME or a
+    silent ROW ADDITION both trip this pin. The membership pin in
+    ``test_notify_without_a_job_service_answers_503`` only covers a
+    3-element SUBSET (the rows reachable in that scenario); this pin
+    holds the WHOLE taxonomy.
+
+    Every row is a FIXED POINT of ``_notify_failure_fields`` (a row
+    name maps back onto ITSELF), so ``_refusal_signal(row)`` is
+    ``refused:<row>`` for all five — the ``error`` field and the
+    ``creator_signal`` field can never disagree.
+    """
+    assert len(_NOTIFY_ERROR_ROWS) == 5
+    # The EXACT five — sorted so the pin does not depend on tuple order
+    # (a rename OR an addition trips it).
+    assert tuple(sorted(_NOTIFY_ERROR_ROWS)) == (
+        "creator_instance_not_found",
+        "creator_instance_terminated",
+        "enqueue_failed",
+        "messaging_service_not_wired",
+        "public_surface_delivery_unavailable",
+    )
+    # The 2026-12-19 front-door ruling's row is a member (never folded
+    # onto ``creator_instance_not_found``).
+    assert "creator_instance_terminated" in _NOTIFY_ERROR_ROWS
+    # A closed vocabulary has no duplicate rows.
+    assert len(set(_NOTIFY_ERROR_ROWS)) == len(_NOTIFY_ERROR_ROWS)
+    for row in _NOTIFY_ERROR_ROWS:
+        # Round-trip: the row name is a fixed point of the mapping ...
+        assert _notify_failure_fields(row)[0] == row, row
+        # ... so the 503's error row and its creator_signal agree.
+        assert _refusal_signal(row) == f"refused:{row}", row
 
 
 # ─────────────────────────────────────────────────────────────────
