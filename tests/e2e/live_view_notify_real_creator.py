@@ -2018,7 +2018,7 @@ def phase_up(harness: RealCreatorHarness, state: dict[str, Any]) -> dict[str, An
     # 1. the mock LLM (a child process so the phases can share it)
     mock_log = harness.root / "llm.log"
     notify_markers = [
-        f"{NOTIFY_NOTE_PREFIX} {label}" for label in ("A", "B", "C", "unknown")
+        f"{NOTIFY_NOTE_PREFIX} {label}" for label in ("A", "B", "C", "unknown", "T", "ST")
     ]
     if bool(harness.args.extra_terminal_leg):
         notify_markers.append(f"{NOTIFY_NOTE_PREFIX} E")
@@ -2126,6 +2126,50 @@ def phase_up(harness: RealCreatorHarness, state: dict[str, Any]) -> dict[str, An
         harness, creator_c["instance_id"], state["tag"]
     )
 
+    # T — TERMINATED creator: drive one turn to completed, then terminate via API
+    creator_t = make_creator("T", kind)
+    state["creator_t"] = creator_t
+    sent_t = api.send_message(creator_t["instance_id"], "Answer in one short sentence.")
+    state["creator_t_send"] = sent_t
+    t_done = wait_for_status(harness, creator_t["instance_id"], ("completed", "error", "failed"), 90.0)
+    state["creator_t_after_turn"] = {
+        "wait": t_done,
+        "measure": measure_instance(harness, creator_t["instance_id"], "T_after_turn"),
+    }
+    harness.phase(
+        "creator_t_after_turn",
+        status=t_done.get("status"),
+        seconds=t_done.get("elapsed_s"),
+    )
+    tr_t = api.terminate(creator_t["instance_id"])
+    state["creator_t_terminate"] = tr_t
+    t_info_after_term = api.instance_info(creator_t["instance_id"])
+    state["creator_t_status_after_terminate"] = t_info_after_term.get("status")
+    harness.phase(
+        "creator_t_terminated",
+        status=t_info_after_term.get("status"),
+        terminate_status=tr_t.get("status_code"),
+    )
+
+    # ST — superseded AND terminated
+    creator_st = make_creator("ST", kind)
+    state["creator_st"] = creator_st
+    state["creator_st_supersession"] = insert_supersession(
+        harness, creator_st["instance_id"], state["tag"]
+    )
+    tr_st = api.terminate(creator_st["instance_id"])
+    state["creator_st_terminate"] = tr_st
+    st_info_after_term = api.instance_info(creator_st["instance_id"])
+    state["creator_st_status_after_terminate"] = st_info_after_term.get("status")
+    st_measure = measure_instance(harness, creator_st["instance_id"], "ST_measure")
+    state["creator_st_superseded_by"] = (st_measure.get("row") or {}).get("superseded_by")
+    harness.phase(
+        "creator_st_terminated",
+        status=st_info_after_term.get("status"),
+        terminate_status=tr_st.get("status_code"),
+        superseded_by=state["creator_st_superseded_by"],
+    )
+
     # D — the OTHER kind, driven through a turn (the completed transition
     #     is measured for BOTH kinds)
     other_kind = "plain" if kind == "chat" else "chat"
@@ -2171,6 +2215,8 @@ def phase_up(harness: RealCreatorHarness, state: dict[str, Any]) -> dict[str, An
         ("B", creator_b),
         ("C", creator_c),
         ("D", creator_d),
+        ("T", creator_t),
+        ("ST", creator_st),
     ]
     if bool(harness.args.extra_terminal_leg):
         view_creators.append(("E", state["creator_e"]))
@@ -2344,6 +2390,10 @@ def collect_created_instance_ids(state: dict[str, Any]) -> list[str]:
         state["creator_c"]["instance_id"],
         state["creator_d"]["instance_id"],
     ]
+    for _k in ("creator_t", "creator_st"):
+        _c = state.get(_k) or {}
+        if _c.get("instance_id"):
+            ids.append(str(_c["instance_id"]))
     creator_e = state.get("creator_e") or {}
     if creator_e.get("instance_id"):
         ids.append(str(creator_e["instance_id"]))
@@ -2367,7 +2417,7 @@ def phase_red(
     for the browser worker's release file.
     """
     views = state["views"]
-    sequence = ["B", "A", "C", "unknown"]
+    sequence = ["B", "A", "C", "T", "ST", "unknown"]
     if bool(harness.args.extra_terminal_leg):
         sequence.append("E")
     results: dict[str, Any] = {}
@@ -2378,6 +2428,9 @@ def phase_red(
         creator_id = view["creator_instance_id"]
         before = notify_lane_rows(harness, view["view_id"], creator_id)
         harness.stream_write("lane-counts", {"label": label, "phase": "before", "counts": before})
+        row_before = None
+        if label == "T":
+            row_before = measure_instance(harness, creator_id, "T_before_notify")
         if park:
             # THE PARK VARIATION: the state is prepared, the lane counts
             # are recorded, but NO answer/notify is issued — the browser
@@ -2436,6 +2489,7 @@ def phase_red(
             "lane_before": before,
             "lane_after": after,
             "measure": measure,
+            "row_before": row_before,
             "sidecar_log_lines": log_lines,
             "notify_stamp_state": stamp,
             "auth_lane": view["lane"],
@@ -2464,7 +2518,7 @@ def phase_red(
         # sequence continues while the wake is observed, and the join
         # happens after the sequence (the queue-admission latency in a
         # shared dev DB can be MINUTES).
-        if label in ("A", "E") and notify["status_code"] == 200:
+        if label in ("A", "T", "E") and notify["status_code"] == 200:
             results[label]["wake_started"] = instrument_creator_wake(
                 harness,
                 label=label,
@@ -2475,6 +2529,17 @@ def phase_red(
                 notify=notify,
                 response_at_iso=notify_response_at,
             )
+
+    # T never-woke poll (required verdict): if T was refused (not 200),
+    # poll briefly for running to confirm it never woke.
+    t_payload = results.get("T") or {}
+    t_notify = t_payload.get("notify") or {}
+    if (t_payload and not t_payload.get("parked")
+            and t_notify.get("status_code") != 200):
+        t_creator_id = t_payload.get("creator_instance_id")
+        if t_creator_id:
+            woke = wait_for_status(harness, str(t_creator_id), ("running",), 15.0)
+            results["T"]["woke_poll"] = woke
 
     # release B (the mid-turn creator) and let its turn finish. PARK
     # SKIPS THIS: B must stay held mid-turn for the browser worker (the
@@ -2517,7 +2582,7 @@ def phase_red(
     # THE WAKE JOIN — the background pollers are collected here (after
     # the whole notify sequence + B's release), so a long queue
     # admission latency does not eat the wave's wall clock.
-    for label in ("A", "E"):
+    for label in ("A", "T", "E"):
         started = (results.get(label) or {}).get("wake_started")
         if started:
             results[label]["wake_timeline"] = finalize_creator_wake(harness, started)
@@ -2577,6 +2642,32 @@ def phase_red(
         final=a_final.get("status"),
     )
 
+    # T — after_notify (only when woken/instrumented)
+    t_id = state["creator_t"]["instance_id"]
+    t_timeline = (results.get("T") or {}).get("wake_timeline") or {}
+    t_facts = wake_verdict_facts(t_timeline) if t_timeline else {}
+    t_running = {
+        "status": "running" if t_facts.get("woken") else None,
+        "reached": bool(t_facts.get("woken")),
+        "witness": (
+            "wake_timeline (status poll OR claimed Task row on this instance)"
+            if t_timeline
+            else "not instrumented"
+        ),
+    }
+    t_measure = measure_instance(harness, t_id, "T_after_notify")
+    t_final = {
+        "status": t_facts.get("final") or t_measure.get("row", {}).get("status"),
+        "reached": bool(t_facts.get("final_terminal")),
+    }
+    if results.get("T"):
+        results["T"]["after_notify"] = {
+            "running": t_running,
+            "final": t_final,
+            "measure": t_measure,
+            "wake_facts": t_facts,
+        }
+
     # the never-spawn fence's census
     state["instances_at_end"] = count_run_instances(harness, state)
     results["instances_at_start"] = state.get("instances_at_start")
@@ -2587,6 +2678,8 @@ def phase_red(
         state["creator_a"]["instance_id"],
         state["creator_b"]["instance_id"],
         state["creator_c"]["instance_id"],
+        state["creator_t"]["instance_id"],
+        state["creator_st"]["instance_id"],
     ]
     creator_e = state.get("creator_e") or {}
     if creator_e.get("instance_id"):
@@ -2746,6 +2839,8 @@ def compute_verdicts(
     c_body = body("C")
     u_body = body("unknown")
     e_body = body("E")
+    t_body = body("T")
+    st_body = body("ST")
 
     def status_of(payload: dict[str, Any]) -> Any:
         notify = (payload or {}).get("notify") or {}
@@ -2770,30 +2865,43 @@ def compute_verdicts(
     a_lane = lane(results.get("A", {}))
     b_lane = lane(results.get("B", {}))
     e_lane = lane(results.get("E", {}))
+    t_lane = lane(results.get("T", {}))
+    st_lane = lane(results.get("ST", {}))
     a_running = reached(results.get("A", {}), "running")
     a_final = final_status(results.get("A", {}))
     a_facts = wake_facts("A")
+    t_facts = wake_facts("T")
     instances_unchanged = (
         results.get("instances_at_start") is not None
         and results.get("instances_at_end") == results.get("instances_at_start")
     )
 
     today_checks = {
-        "A_between_turns_503_terminal": (
-            status_of(results.get("A", {})) == 503
-            and a_body.get("creator_instance_status") == "terminal"
+        "T_200_queued": (
+            status_of(results.get("T", {})) == 200
+            and t_body.get("creator_signal") == "queued"
         ),
-        "A_zero_notify_lane_rows": (a_lane == 0),
-        "B_midturn_200_queued": (
-            status_of(results.get("B", {})) == 200
-            and b_body.get("creator_signal") == "queued"
+        "T_rows_plus_one": isinstance(t_lane, int) and t_lane >= 1,
+        "T_revived_running": (
+            status_of(results.get("T", {})) == 200
         ),
-        "B_at_least_one_row": isinstance(b_lane, int) and b_lane >= 1,
+        "T_continuation_turn": bool(t_facts.get("consumed_row"))
+        and bool(t_facts.get("assistant_after_notify")),
+        "ST_refused_superseded": (
+            status_of(results.get("ST", {})) == 503
+            and st_body.get("creator_instance_status") == "superseded"
+        ),
+        "ST_zero_rows": (st_lane == 0),
+        "A_200_queued": (
+            status_of(results.get("A", {})) == 200
+            and a_body.get("creator_signal") == "queued"
+        ),
         "C_refused": status_of(results.get("C", {})) == 503,
         "unknown_refused_not_found": (
             status_of(results.get("unknown", {})) == 503
             and u_body.get("creator_instance_status") == "not_found"
         ),
+        "never_spawn_instance_count_unchanged": instances_unchanged,
     }
     required_checks = {
         "A_between_turns_200_committed": (
@@ -2808,6 +2916,33 @@ def compute_verdicts(
         "A_assistant_after": bool(a_facts.get("assistant_after_notify")),
         "A_notify_text_in_turn": bool(a_facts.get("notify_text_in_transcript")),
         "never_spawn_instance_count_unchanged": instances_unchanged,
+        "T_503": status_of(results.get("T", {})) == 503,
+        "T_error_creator_instance_terminated": (
+            t_body.get("error") == "creator_instance_terminated"
+        ),
+        "T_signal_refused_creator_instance_terminated": (
+            t_body.get("creator_signal") == "refused:creator_instance_terminated"
+        ),
+        "T_status_terminated": (
+            t_body.get("creator_instance_status") == "terminated"
+        ),
+        "T_zero_rows": (
+            t_lane == 0
+            and (results.get("T", {}).get("lane_before")
+                 == results.get("T", {}).get("lane_after"))
+        ),
+        "T_row_byte_identical": (
+            ((results.get("T", {}).get("row_before") or {}).get("row"))
+            == ((results.get("T", {}).get("measure") or {}).get("row"))
+        ),
+        "T_never_woke": not bool(
+            ((results.get("T", {}).get("woke_poll") or {}).get("reached"))
+        ),
+        "ST_refused_superseded": (
+            status_of(results.get("ST", {})) == 503
+            and st_body.get("creator_instance_status") == "superseded"
+        ),
+        "ST_zero_rows": (st_lane == 0),
         "B_midturn_200_queued": (
             status_of(results.get("B", {})) == 200
             and b_body.get("creator_signal") == "queued"
@@ -2874,6 +3009,12 @@ def compute_verdicts(
             "E_status_code": status_of(results.get("E", {})),
             "E_body": e_body,
             "E_notify_lane_rows": e_lane,
+            "T_status_code": status_of(results.get("T", {})),
+            "T_body": t_body,
+            "T_notify_lane_rows": t_lane,
+            "ST_status_code": status_of(results.get("ST", {})),
+            "ST_body": st_body,
+            "ST_notify_lane_rows": st_lane,
             "E_status_after_fail_turn": (
                 ((state.get("creator_e_after_fail_turn") or {}).get("wait") or {}).get(
                     "status"
@@ -3302,7 +3443,7 @@ def print_summary(
     print(f"creator paths     : {json.dumps(evidence.get('creator_paths'))}", flush=True)
     print(f"auth lane         : {evidence.get('auth_lane')}", flush=True)
     print(f"harness runtime   : {evidence.get('harness_runtime_s')}s", flush=True)
-    for label in ("A", "B", "C", "unknown", "E"):
+    for label in ("A", "B", "C", "T", "ST", "unknown", "E"):
         payload = results.get(label, {})
         notify = payload.get("notify", {})
         body = notify.get("body")
@@ -3406,8 +3547,8 @@ def print_summary(
     print("", flush=True)
     print("sidecar session: " + json.dumps(results.get("sidecar_session"), indent=2, default=str), flush=True)
     print(
-        "verdict today   (PRE-FIX CHARACTERIZATION — expected to FAIL on A "
-        "post-fix): " + json.dumps(verdicts.get("today"), indent=2, default=str),
+        "verdict today   (latest-today characterization): "
+        + json.dumps(verdicts.get("today"), indent=2, default=str),
         flush=True,
     )
     print("verdict required: " + json.dumps(verdicts.get("required"), indent=2, default=str), flush=True)
