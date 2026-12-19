@@ -7416,14 +7416,19 @@ def _wildcard_any_origin_entries(
 
     Wildcard predicate (EXACT): an origin entry that, treating ``*`` as a
     glob, matches EVERY origin. After case/whitespace normalization the
-    entry is a wildcard-every-origin pattern when its HOST component (the
-    part after ``://`` when present, else the whole entry) consists ONLY of
-    ``*`` and ``.`` characters and contains at least one ``*``. At minimum
-    this covers ``*``, ``http://*``, ``https://*``, ``*.*``; the obvious
-    variants ``*://*``, ``https://*.*`` and ``http*://*`` are covered too.
-    Scoped patterns such as ``https://*.example.com`` (host anchored to a
-    domain suffix) do NOT match every origin → NOT returned. Explicit
-    origins such as ``https://ensemble.example.com`` → NOT returned.
+    entry is a wildcard-every-origin pattern when its HOSTNAME — extracted
+    by stripping the scheme (everything up to and including ``://`` when
+    present), userinfo (everything up to and including the last ``@`` before
+    the host), port (a trailing ``:digits`` or ``:`` suffix), path, query
+    and fragment — consists ONLY of ``*`` and ``.`` characters and contains
+    at least one ``*``. At minimum this covers ``*``, ``http://*``,
+    ``https://*``, ``*.*``; the obvious variants ``*://*``,
+    ``https://*.*`` and ``http*://*`` are covered too, as well as shapes
+    that carry a port/path/userinfo such as ``https://*:443``,
+    ``*:8080``, ``https://*/path`` and ``https://*@*``. Scoped patterns
+    such as ``https://*.example.com`` (host anchored to a domain suffix)
+    do NOT match every origin → NOT returned. Explicit origins such as
+    ``https://ensemble.example.com`` → NOT returned.
 
     The scheme component never narrows the refusal: an attacker controls
     the scheme of their own page, so any scheme over a fully-unconstrained
@@ -7436,10 +7441,24 @@ def _wildcard_any_origin_entries(
     for entry in origins:
         # Normalize case + whitespace (strip outer + collapse internal).
         normalized = re.sub(r"\s+", "", str(entry)).lower()
+        # Strip scheme.
         if "://" in normalized:
-            _scheme, _sep, host = normalized.partition("://")
+            _scheme, _sep, rest = normalized.partition("://")
         else:
-            host = normalized
+            rest = normalized
+        # Strip path / query / fragment.
+        for sep in ("/", "?", "#"):
+            if sep in rest:
+                rest = rest.split(sep, 1)[0]
+        # Strip userinfo (last '@' before the host).
+        if "@" in rest:
+            rest = rest.rsplit("@", 1)[-1]
+        # Strip port (trailing ':digits' or ':').
+        if ":" in rest:
+            host_part, _sep, port = rest.rpartition(":")
+            if port == "" or port.isdigit():
+                rest = host_part
+        host = rest
         # host must be non-empty, consist only of '*' and '.', and contain
         # at least one '*'.
         if host and set(host) <= set("*.") and "*" in host:
