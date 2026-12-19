@@ -1193,7 +1193,10 @@ async def _reclaim_dead_members(room_service: Any, room_id: str) -> list[str]:
     reclaimable — it is the between-turns state of a LIVE Ari root
     (``send_message`` revives it), so sweeping it would strip a live Ari
     of its seat on every new Ari auto-join (the seat-loss defect this
-    module fixes).
+    module fixes). This is a SEAT policy, not a revival verdict:
+    ``instance_messaging`` revives ALL FOUR terminal statuses
+    (``is_terminal_revival``) — the turn-start re-assert backstops a live
+    Ari whose seat was reclaimed anyway.
 
     Per-member leave faults are logged and never abort the sweep (a dead
     member left in place still counts against the cap, so the fault has
@@ -1262,6 +1265,8 @@ async def _reassert_ari_system_room_seat(
     manager: Any,
     room_service: Any,
     agent_id: str,
+    *,
+    caller_row: Any = None,
 ) -> None:
     """IDEMPOTENT turn-start re-assert of an Ari's seat (NEVER raises).
 
@@ -1274,16 +1279,24 @@ async def _reassert_ari_system_room_seat(
 
     Flow (all DB touches off-loop):
 
-    1. read the instance row (must EXIST; the ``agent_id`` is taken from
-       the ROW, never from the caller's claim);
+    1. take the caller's instance row (passed in by the builder, which
+       already read it this turn; a standalone call reads it here). It
+       must EXIST; the ``agent_id`` is taken from the ROW, never from
+       the caller's claim;
     2. resolve the ONE global Ari room — if it does not exist, RETURN
        (this helper NEVER creates a room, never materialises a second
        one);
     3. resolve the tree root — unresolvable ⇒ RETURN;
-    4. ``rejoin_room`` (idempotent: an already-ACTIVE seat is a no-op);
-    5. on ``RoomJoinMemberCapError`` reclaim the DEAD seats once, then
-       retry the rejoin ONCE; any other ``RoomJoinError`` (and any other
-       exception) is logged and swallowed.
+    4. ``rejoin_room(..., allow_insert=True)`` (idempotent: an
+       already-ACTIVE seat is a no-op; the insert opt-in is the
+       INTERNAL re-assert lane — the public auto-join/spawn insertion
+       stays where it is);
+    5. the bounded cap chain on ``RoomJoinMemberCapError``:
+       a. reclaim the DEAD seats once, retry;
+       b. still capped ⇒ ``evict_stale_idle_seat`` (the zombie
+          idle-seat remedy), retry once ONLY when a seat was evicted;
+       c. any ``RoomJoinError`` (or other exception) after that is
+          logged and swallowed.
 
     Args:
         instance_id: The caller instance.
@@ -1291,6 +1304,8 @@ async def _reassert_ari_system_room_seat(
             deliberately NOT trusted for repository access).
         room_service: The async room service facade.
         agent_id: The caller's agent id (already gated by the caller).
+        caller_row: The instance row the caller ALREADY read this turn
+            (ONE instance-row read per turn). ``None`` ⇒ read it here.
     """
     import asyncio as _asyncio
 
@@ -1300,7 +1315,9 @@ async def _reassert_ari_system_room_seat(
     )
 
     try:
-        row = await _read_caller_instance_row(room_service, instance_id)
+        row = caller_row
+        if row is None:
+            row = await _read_caller_instance_row(room_service, instance_id)
         if row is None:
             return
         row_agent_id = str(getattr(row, "agent_id", None) or agent_id or "")
@@ -1334,13 +1351,20 @@ async def _reassert_ari_system_room_seat(
             "instance_id": instance_id,
             "joiner_tree_root": tree_root,
             "agent_id": row_agent_id,
+            # INTERNAL re-assert opt-in: this lane re-seats the caller that
+            # is provably alive THIS turn (the builder only runs inside its
+            # own turn), so an ABSENT membership row is inserted here. The
+            # public auto-join / spawn insertion is a separate lane.
+            "allow_insert": True,
         }
         try:
             await room_service.rejoin_room(**kwargs)
         except RoomJoinMemberCapError as exc:
-            # A full room refuses a LEFT/absent seat. Reclaim the
-            # PROVABLY DEAD seats (never a revivable ``completed`` Ari)
-            # and retry exactly ONCE.
+            # A full room refuses a LEFT/absent seat. Bounded remedy chain:
+            # (1) reclaim the PROVABLY DEAD seats (never a revivable
+            # ``completed`` Ari) and retry ONCE; (2) still capped ⇒ evict
+            # the stalest IDLE seat (the zombie-seat remedy) and retry once
+            # more, ONLY when a seat was actually evicted.
             logger.warning(
                 "ari-room seat re-assert cap hit room=%s instance=%s "
                 "reason=%s — reclaiming dead seats, retrying once",
@@ -1351,6 +1375,48 @@ async def _reassert_ari_system_room_seat(
             await _reclaim_dead_members(room_service, room_id)
             try:
                 await room_service.rejoin_room(**kwargs)
+            except RoomJoinMemberCapError:
+                evicted: str | None = None
+                try:
+                    evicted = await room_service.evict_stale_idle_seat(
+                        room_id=room_id, exclude_instance_id=instance_id
+                    )
+                except Exception as evict_exc:  # noqa: BLE001
+                    logger.warning(
+                        "ari-room seat re-assert idle-seat evict failed "
+                        "room=%s instance=%s reason=%s",
+                        room_id,
+                        instance_id,
+                        type(evict_exc).__name__,
+                    )
+                if evicted:
+                    logger.warning(
+                        "ari-room seat re-assert cap persists room=%s "
+                        "instance=%s — evicted stale idle seat %s, "
+                        "retrying once",
+                        room_id,
+                        instance_id,
+                        evicted,
+                    )
+                    try:
+                        await room_service.rejoin_room(**kwargs)
+                    except Exception as final_exc:  # noqa: BLE001
+                        logger.warning(
+                            "ari-room seat re-assert retry after evict "
+                            "refused room=%s instance=%s evicted=%s "
+                            "reason=%s",
+                            room_id,
+                            instance_id,
+                            evicted,
+                            type(final_exc).__name__,
+                        )
+                else:
+                    logger.warning(
+                        "ari-room seat re-assert cap persists room=%s "
+                        "instance=%s and no stale idle seat is evictable",
+                        room_id,
+                        instance_id,
+                    )
             except RoomJoinError as retry_exc:
                 logger.warning(
                     "ari-room seat re-assert retry refused room=%s "
@@ -1425,11 +1491,14 @@ async def _ari_seat_lost_section(room_service: Any, instance_id: str) -> str | N
                 "not a seat"
             )
         safe_room_id = escape_for_context_block(str(room_id).replace("\n", " "))
+        # The WHOLE why string (the state value is data too) rides the
+        # same narrow escape as the room id: & < > can close a fence.
+        safe_why = escape_for_context_block(why.replace("\n", " "))
         return (
             "[TEAM ROOM] — SEAT LOST: you are NOT an active member of the "
             "Ari room.\n"
             f"room id: {safe_room_id}\n"
-            f"why: {why}.\n"
+            f"why: {safe_why}.\n"
             "The roster you saw in earlier turns is STALE — do not rely on "
             "it, and do not assume a post or @tag will reach anyone.\n"
             "Recovery: call room_rejoin — omit room_id to target the Ari "
@@ -1728,7 +1797,11 @@ async def build_joined_room_context_message(
     # re-assert" (the roster read below then decides the block).
     if caller_is_ari and resolve_auto_join_enabled():
         await _reassert_ari_system_room_seat(
-            instance_id, manager, room_service, caller_agent_id
+            instance_id,
+            manager,
+            room_service,
+            caller_agent_id,
+            caller_row=caller_row,
         )
 
     # ── the SEAT-LOST signal (Ari callers only) ───────────────────────
