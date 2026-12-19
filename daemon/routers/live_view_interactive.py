@@ -981,8 +981,7 @@ async def _authorize(
 #:                                  written.
 #:     creator_instance_not_found  — the creator instance is gone
 #:                                  (absent on the view) or the door
-#:                                  refused a terminal / superseded
-#:                                  creator.
+#:                                  refused a superseded creator.
 #:     messaging_service_not_wired — no manager on ``app.state``
 #:     enqueue_failed              — any other enqueue exception
 _NOTIFY_ERROR_ROWS: tuple[str, ...] = (
@@ -1040,19 +1039,6 @@ def _notify_failure_fields(reason: str | None) -> tuple[str, str, str]:
             "creator agent not found on this surface — no signal was "
             "enqueued",
             "agent_not_found",
-        )
-    if detail == "creator_instance_terminal":
-        # The door is NARROWER THAN MAIN: the shared prelude would revive
-        # a terminal creator, so the public surface refuses instead. The
-        # row stays the CLOSED ``creator_instance_not_found`` row (no
-        # vocabulary growth) and the additive status says WHICH condition
-        # failed.
-        return (
-            "creator_instance_not_found",
-            "creator instance is terminal — this surface never revives a "
-            "finished creator (no signal was enqueued and no row was "
-            "written)",
-            "terminal",
         )
     if detail == "creator_instance_superseded":
         # The supersession fence (G1) fired inside the shared lane's
@@ -1180,11 +1166,11 @@ async def _enqueue_creator_job(
             None,
         )
     except ValueError as exc:  # the caller maps this
-        # The door's typed refusals (a missing / terminal / superseded
-        # creator) carry their reason token on the exception — the
-        # shared lane's own missing-instance guard carries none, so the
-        # fallback stays the LEGACY ``creator_instance_not_found`` row
-        # (the MAIN's mapping is unchanged — no pin churn).
+        # The door's typed refusals (a missing / superseded creator)
+        # carry their reason token on the exception — the shared lane's
+        # own missing-instance guard carries none, so the fallback stays
+        # the LEGACY ``creator_instance_not_found`` row (the MAIN's
+        # mapping is unchanged — no pin churn).
         reason = getattr(exc, "reason", None)
         if not isinstance(reason, str) or not reason:
             reason = "creator_instance_not_found"

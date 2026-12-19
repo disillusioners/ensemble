@@ -613,33 +613,33 @@ class TestTheDoor:
         assert counts["job_queue_items"] == 0, counts
         assert counts["task"] == 0, counts
 
-    async def test_the_door_refuses_a_terminal_creator_without_reviving_it(self, public_surface):
-        """THE NEVER-REVIVE GUARD — a terminal creator is NOT revived.
+    async def test_the_door_revives_a_terminal_creator_through_the_shared_lane(self, public_surface):
+        """FULL DELEGATION (Emperor's ruling, 2026-12-19) — a terminal creator IS revived.
 
-        The SHARED prelude would revive it (the ``is_terminal_revival``
-        branch); the door is deliberately NARROWER THAN MAIN, so the
-        refusal is the door's own gate — BEFORE the shared call.
+        The shared prelude's ``is_terminal_revival`` branch is the SOLE
+        wake/refuse authority, exactly as for the FE router path; the
+        door carries NO status taxonomy of its own. ``completed`` is a
+        chat-bound creator's BETWEEN-TURNS status, so refusing it refused
+        a LIVE creator (the measured RED).
         """
         app = public_surface
         creator = _seed_creator_with_status(app, "completed")
         door = _build_door(app)
 
-        from daemon.services.sidecar_message_lane import CreatorSignalRefused
-
-        with pytest.raises(CreatorSignalRefused) as excinfo:
-            await door.enqueue_creator_signal(
-                instance_id=creator,
-                message="[live-view interactive] terminal creator",
-                source="live-view-interactive",
-                idempotency_key="qa-notify:doorprobe:terminal",
-            )
-        assert excinfo.value.reason == "creator_instance_terminal", excinfo.value
+        result = await door.enqueue_creator_signal(
+            instance_id=creator,
+            message="[live-view interactive] terminal creator",
+            source="live-view-interactive",
+            idempotency_key="qa-notify:doorprobe:terminal",
+        )
+        assert result.job_id, result
+        assert result.creator_signal == "queued", result
         counts = _counts(app, "door")
-        assert counts["job_queue_items"] == 0, counts
-        assert counts["task"] == 0, counts
-        assert counts["message_queue"] == 0, counts
-        assert _creator_status(app, creator) == "completed", (
-            "the terminal creator must NOT be revived"
+        assert counts["job_queue_items"] == 1, counts
+        assert counts["task"] == 1, counts
+        assert counts["message_queue"] == 1, counts
+        assert _creator_status(app, creator) == "running", (
+            "the terminal creator must be revived by the shared prelude"
         )
 
     async def test_the_door_refuses_a_superseded_creator_without_reviving_it(self, public_surface):
@@ -1722,28 +1722,32 @@ class TestTheCapReadFailureFailsOpen:
 
 
 class TestTheTerminalStatuses:
-    """THE FOUR TERMINAL STATUSES — each refused, zero rows, not revived."""
+    """THE FOUR TERMINAL STATUSES — each REVIVED (full delegation).
+
+    Emperor's ruling 2026-12-19: the door carries no status gate; the
+    shared prelude's ``is_terminal_revival`` branch revives every
+    terminal status, at FE-router parity. Each leg: enqueue succeeds,
+    the lane rows are written, and the creator flips to ``running``.
+    """
 
     @pytest.mark.parametrize("status", ["completed", "error", "terminated", "failed"])
-    async def test_the_door_refuses_each_terminal_status(self, public_surface, status):
+    async def test_the_door_revives_each_terminal_status(self, public_surface, status):
         app = public_surface
         creator = _seed_creator_with_status(app, status)
         door = _build_door(app)
 
-        from daemon.services.sidecar_message_lane import CreatorSignalRefused
-
-        with pytest.raises(CreatorSignalRefused) as excinfo:
-            await door.enqueue_creator_signal(
-                instance_id=creator,
-                message="[live-view interactive] terminal probe",
-                source="live-view-interactive",
-                idempotency_key=f"qa-notify:doorprobe:terminal-{status}",
-            )
-        assert excinfo.value.reason == "creator_instance_terminal", excinfo.value
-        assert excinfo.value.status == "terminal", excinfo.value
-        counts = _counts(app, "door")
-        assert counts["job_queue_items"] == 0, counts
-        assert counts["task"] == 0, counts
-        assert _creator_status(app, creator) == status, (
-            "a terminal creator must NOT be revived"
+        result = await door.enqueue_creator_signal(
+            instance_id=creator,
+            message="[live-view interactive] terminal probe",
+            source="live-view-interactive",
+            idempotency_key=f"qa-notify:doorprobe:terminal-{status}",
+        )
+        assert result.job_id, result
+        assert result.creator_signal == "queued", result
+        counts = _counts(app, f"terminal-{status}")
+        assert counts["job_queue_items"] == 1, counts
+        assert counts["task"] == 1, counts
+        assert counts["message_queue"] == 1, counts
+        assert _creator_status(app, creator) == "running", (
+            f"a {status} creator must be revived to running"
         )

@@ -685,6 +685,8 @@ this ruling. Disclosed as a known race. **Ordering:** the **dedup short-circuit 
 
 **The three deliberate divergences from MAIN (disclosed).** (1) A **terminal** creator is **refused**, not revived — the shared prelude *would* revive it (`daemon/services/instance_messaging.py:3390-3399`); the public surface never revives a finished creator. (2) **No title generation** — it is a MAIN-side LLM effect and the sidecar has no LLM client (the door's facade stubs `_generate_and_broadcast_title`). (3) **No SSE emit** — the sidecar has no live hub (the facade stubs `_live_hub.stream_status_change`); the status flip still lands in the DB, which MAIN reads.
 
+AMENDMENT 2026-12-19 (Emperor's ruling → full delegation): divergence (1) is SUPERSEDED. The door no longer carries a status gate: `TERMINAL_CREATOR_STATUSES` and the `creator_instance_terminal` branch were removed, and the shared prelude's `is_terminal_revival` branch (`daemon/services/instance_messaging.py:3278-3400`) is now the sole wake/refuse authority, at FE-router parity — a `completed`/`error`/`terminated`/`failed` creator IS revived (status → `running`, MessageQueue + Task + JobItem written, MAIN claims + finalizes). Rationale: a chat-bound Ari creator's between-turns status is `completed`, so refusing it refused a LIVE creator (measured RED, `creator_instance_not_found` / `terminal`). Divergences (2) no title generation and (3) no SSE emit STAND unchanged. See commit `c1ffe9c79` (+ follow-up) on branch `fix/sidecar-notify-live-creator-refused`.
+
 **The `creator_signal` field (Q1).** The ruled vocabulary is
 ``queued`` | ``consumed_mid_turn`` | ``refused:<reason>`` | ``capped``.
 The surface emits ``queued`` on success; ``consumed_mid_turn`` is

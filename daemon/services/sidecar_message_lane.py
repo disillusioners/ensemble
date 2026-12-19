@@ -23,12 +23,12 @@ creator, in the notify lane". It is:
 * **origin-tagged** — the only accepted source is
   ``live-view-interactive``; any other source is a typed refusal with
   ZERO rows written.
-* **narrower than MAIN** — the shared prelude REVIVES a terminal
-  instance (``daemon/services/instance_messaging.py`` — the
-  ``is_terminal_revival`` branch). This door refuses a terminal creator
-  instead: the public surface never revives a finished creator, and the
-  refusal leaves the creator's status untouched. (Documented divergence
-  from MAIN — see the decisions.md amendment.)
+* **FE-equivalent** — the shared lane is the SOLE wake/refuse
+  authority, exactly as for the frontend router path: a terminal
+  creator (``completed`` / ``error`` / ``terminated`` / ``failed``) is
+  REVIVED by the shared prelude (``daemon/services/instance_messaging.py``
+  — the ``is_terminal_revival`` branch), never refused by a door-local
+  status gate. The door adds NO status taxonomy of its own.
 * **fence-inheriting** — the supersession fence (G1) lives INSIDE the
   shared prelude (``refuse_if_superseded``), so the door inherits it for
   free: a superseded creator is refused with ZERO rows and is NOT
@@ -82,14 +82,6 @@ logger = logging.getLogger(__name__)
 #: is origin-tagged: any other origin is a typed refusal.
 NOTIFY_SOURCE = "live-view-interactive"
 
-#: The creator statuses the door REFUSES. The shared prelude would
-#: REVIVE them (the ``is_terminal_revival`` branch) — the public surface
-#: never revives a finished creator, so the door is deliberately
-#: narrower than MAIN.
-TERMINAL_CREATOR_STATUSES: frozenset[str] = frozenset(
-    {"completed", "error", "terminated", "failed"}
-)
-
 
 class CreatorSignalRefused(ValueError):
     """The door refused a creator signal — NO row was written.
@@ -100,10 +92,10 @@ class CreatorSignalRefused(ValueError):
     land on the same row (with an additive ``creator_instance_status``).
 
     ``reason`` — the reason token (``creator_instance_not_found`` /
-    ``creator_instance_terminal`` / ``creator_instance_superseded`` /
-    ``wrong_origin``).
+    ``creator_agent_not_found`` / ``creator_instance_superseded`` /
+    ``wrong_origin`` / ``enqueue_failed`` / ``signal_state_unknown``).
     ``status`` — the additive status detail the body carries
-    (``not_found`` / ``terminal`` / ``superseded`` / ``unknown``).
+    (``not_found`` / ``agent_not_found`` / ``superseded`` / ``unknown``).
     """
 
     def __init__(self, reason: str, *, status: str = "not_found") -> None:
@@ -296,8 +288,10 @@ class PublicSurfaceMessageLane:
         """Deliver a creator signal through the SHARED message lane.
 
         Raises :class:`CreatorSignalRefused` (ZERO rows written) when the
-        origin is not the notify origin, the creator is missing, the
-        creator is terminal, or the supersession fence refuses.
+        origin is not the notify origin, the creator is missing, or the
+        supersession fence refuses. A terminal creator is NOT refused
+        here: the shared lane revives it (the ``is_terminal_revival``
+        branch) exactly as it does for the frontend router path.
 
         MAJOR-1 (a) — the creator's ``agent_id`` is PRE-VALIDATED here,
         before the shared call: a non-resolving agent would make the
@@ -324,13 +318,6 @@ class PublicSurfaceMessageLane:
         if instance is None:
             raise CreatorSignalRefused(
                 "creator_instance_not_found", status="not_found"
-            )
-        status = getattr(instance, "status", None)
-        if isinstance(status, str) and status in TERMINAL_CREATOR_STATUSES:
-            # NARROWER THAN MAIN: the shared prelude would REVIVE a
-            # terminal creator. The public surface refuses instead.
-            raise CreatorSignalRefused(
-                "creator_instance_terminal", status="terminal"
             )
 
         # PRE-VALIDATE the creator's agent_id (MAJOR-1(a)): a
@@ -495,5 +482,4 @@ __all__ = [
     "DoorEnqueueResult",
     "NOTIFY_SOURCE",
     "PublicSurfaceMessageLane",
-    "TERMINAL_CREATOR_STATUSES",
 ]

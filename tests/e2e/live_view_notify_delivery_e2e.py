@@ -3741,33 +3741,68 @@ async def scenario_negatives_creator(harness: Harness) -> dict[str, Any]:
         note="negterm",
     )
     term["notify_status_code"] = flow["notify"]["status_code"]
-    # THE REFUSAL CONTRACT (fix round 2): 503 + error
-    # creator_instance_not_found (the closed row) + creator_signal
-    # refused:creator_instance_not_found + creator_instance_status
-    # terminal — NO notified key, NO hash echo, the dedup stamp NOT
-    # burned. Oracle: the unit legs
-    # ``test_the_door_refuses_a_terminal_creator_without_reviving_it`` and
-    # ``test_the_door_refuses_each_terminal_status``.
-    term["notify_body"] = assert_notify_refusal_shape(
+    # FULL DELEGATION (Emperor's ruling 2026-12-19): the door carries NO
+    # status gate; the shared lane's is_terminal_revival branch revives
+    # the terminated creator (status terminated -> running) and writes the
+    # SAME MessageQueue + Task + JobItem trio the FE path writes. Oracle:
+    # the renamed positives ``test_the_door_revives_a_terminal_creator_
+    # through_the_shared_lane`` and ``test_the_door_revives_each_terminal_
+    # status``. Mirror of the delivery-idle leg: 200 notified:true, queued
+    # signal, lane rows written, creator revived, continuation turn
+    # consumed.
+    term["notify_body"] = assert_notify_queued_shape(
         harness, view["view_id"], flow["notify"],
         label="negatives-creator terminal",
-        error_row="creator_instance_not_found",
-        signal="refused:creator_instance_not_found",
-        status_detail="terminal",
     )
     after = lane_counts(harness, view["view_id"])
     term["lane_before"] = before
     term["lane_after"] = after
-    if before != after:
-        raise HarnessError(f"negterm wrote rows: before={before} after={after}")
-    # NOT REVIVED: the door is narrower than MAIN — the shared prelude
-    # would revive a terminal creator; the public surface refuses.
+    if not (after["job_queue_items"] > before["job_queue_items"]):
+        raise HarnessError(
+            f"negterm wrote no rows: before={before} after={after}"
+        )
+    term["lane_delta"] = {
+        k: after.get(k, 0) - before.get(k, 0) for k in before
+    }
+    # REVIVED (best-effort witness): full delegation means the shared
+    # prelude flips the terminated creator to running and MAIN claims +
+    # finalizes its Task. The status-RUNNING witness is BEST-EFFORT: a
+    # short continuation turn can start AND finish between two polls, so
+    # the transcript (poll_delivery below) is the PRIMARY proof — mirror
+    # of the delivery-idle leg's discipline ("a turn that already finished
+    # does not burn the budget"). Fail only if the creator is STILL
+    # terminated (i.e. never revived at all).
     status_after_notify = api.instance_info(creator_id).get("status")
     term["status_after_notify"] = status_after_notify
-    if status_after_notify != term["status_after_terminate"]:
+    if status_after_notify == term["status_after_terminate"]:
         raise HarnessError(
-            f"negterm: the creator was revived ({term['status_after_terminate']!r}"
-            f" -> {status_after_notify!r})"
+            f"negterm: the creator was NOT revived "
+            f"({term['status_after_terminate']!r} -> {status_after_notify!r})"
+        )
+    # Best-effort turn-start witness (returns a dict, does not raise).
+    turn = _wait_for_turn_start(harness, creator_id, timeout_s=5)
+    term["turn_start"] = turn
+    term["final_status"] = api.instance_info(creator_id).get("status")
+    # PRIMARY proof: the notify must reach the transcript AND an assistant
+    # turn must follow it (consumed + assistant_after), exactly as the
+    # delivery-idle leg requires.
+    delivery = poll_delivery(
+        harness,
+        instance_id=creator_id,
+        view_id=view["view_id"],
+        job_id=term["notify_body"].get("job_id"),
+        message_id=term["notify_body"].get("message_id"),
+        notify_needle="live-view interactive",
+        timeout_s=harness.remaining_budget(reserve_s=POLL_RESERVE_S),
+    )
+    term["delivery"] = delivery
+    if not delivery.get("consumed"):
+        raise HarnessError(
+            f"negterm: the notify never reached the transcript: {delivery}"
+        )
+    if not delivery.get("assistant_after"):
+        raise HarnessError(
+            f"negterm: no assistant turn followed the notify: {delivery}"
         )
     out["terminal"] = term
 
