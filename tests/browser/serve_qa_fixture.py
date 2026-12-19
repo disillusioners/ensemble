@@ -523,6 +523,60 @@ ALL_QUESTIONS: list[dict] = [
 ] + DETAIL_QUESTIONS
 
 
+#: SPA (shell renderer) seeded questions — cover the five cases the
+#: qa-browser lane must prove on the Angular Q&A SPA.
+SPA_LONG_DETAIL_TEXT = """Paragraph 1: Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. \n\nParagraph 2: Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. \n\nParagraph 3: Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. \n\nParagraph 4: Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. \n\nParagraph 5: Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. \n\nParagraph 6: Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. \n\nParagraph 7: Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. \n\nParagraph 8: Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. \n\nParagraph 9: Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. \n\nParagraph 10: Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. \n\nParagraph 11: Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. """
+
+SPA_LONG_DETAIL_QUESTION: dict = {
+    "type": "single",
+    "text": "spa:long-detail — Which option for the long detail?",
+    "required": True,
+    "options": ["Alpha", "Beta"],
+    "recommended": "Alpha",
+    "detail": SPA_LONG_DETAIL_TEXT,
+}
+SPA_DETAIL_SHORT_QUESTION: dict = {
+    "type": "single",
+    "text": "spa:detail-short — Publisher short wins",
+    "required": False,
+    "options": ["Yes", "No"],
+    "recommended": None,
+    "detail": "# Full detail\n\nThis is the full detail body that should NOT appear in the collapsed short text.",
+    "detail_short": "Publisher-provided short summary (<=280).",
+}
+SPA_EXPANDED_QUESTION: dict = {
+    "type": "text",
+    "text": "spa:expanded — Already expanded at first paint",
+    "required": False,
+    "options": None,
+    "recommended": None,
+    "detail": "# Expanded detail\n\nThis detail renders inline from the start.",
+    "detail_visibility": "expanded",
+}
+SPA_NO_DETAIL_QUESTION: dict = {
+    "type": "text",
+    "text": "spa:no-detail — No detail at all",
+    "required": False,
+    "options": None,
+    "recommended": None,
+}
+SPA_CUSTOM_QUESTION: dict = {
+    "type": "single",
+    "text": "spa:custom — Which option (custom allowed)?",
+    "required": True,
+    "options": ["a", "b"],
+    "recommended": "a",
+}
+
+SPA_QUESTIONS: list[dict] = [
+    SPA_LONG_DETAIL_QUESTION,
+    SPA_DETAIL_SHORT_QUESTION,
+    SPA_EXPANDED_QUESTION,
+    SPA_NO_DETAIL_QUESTION,
+    SPA_CUSTOM_QUESTION,
+]
+
+
 def _mockup_self_contained() -> str:
     """A STRUCTURALLY SELF-CONTAINED mockup (materializable).
 
@@ -982,6 +1036,13 @@ def build_fixture(
             ),
         },
     )
+    # Register the read-only qa-app asset root (shell bundle) so the
+    # SPA shell can serve its JS/CSS from /views/public/qa-app/...
+    from types import SimpleNamespace
+    _cfg_wrapper = SimpleNamespace(live_views=live_views_config)
+    from daemon.services.live_views import inject_qa_app_asset_root
+    inject_qa_app_asset_root(_cfg_wrapper)
+
     live_views_service = LiveViewsService(
         config=live_views_config,
         bind_host=host,
@@ -1009,6 +1070,7 @@ def build_fixture(
     )
     app.state.live_view_interactive_service = interactive_service
     app.state.omit_connect_self = bool(omit_connect_self)
+    app.state.public_surface_role = True
 
     # The MESSAGE LANE (contract C): /notify enqueues via the shipped
     # door. The fixture wires the REAL BoardServiceShim (the exact class
@@ -1329,6 +1391,73 @@ def build_fixture(
         ordinary_staged.unlink(missing_ok=True)
         raise
 
+    # ── a SECOND page: the Angular SPA shell renderer ─────────────
+    SPA_REL_PATH = "qa-spa.html"
+    from daemon.tools.live_view_qa import _load_shell_template
+    shell_template = _load_shell_template()
+    if shell_template is None:
+        raise SystemExit(
+            "fixture: the qa-app shell bundle is not built "
+            "(index.html missing under qa_app_asset_root_dir())"
+        )
+
+    spa_view_id, spa_write_token = interactive_service.create_view(
+        root_name=ROOT_NAME,
+        rel_path=SPA_REL_PATH,
+        title="QA SPA fixture questions",
+        creator_agent_id="qa-fixture",
+        creator_instance_id="qa-fixture",
+    )
+    spa_question_ids = interactive_service.define_questions(
+        spa_view_id, SPA_QUESTIONS
+    )
+    spa_specs = []
+    for qid, question in zip(spa_question_ids, SPA_QUESTIONS):
+        spa_specs.append(
+            {
+                "id": qid,
+                "text": question["text"],
+                "type": question["type"],
+                "required": bool(question["required"]),
+                "options": question["options"],
+                "recommended": question["recommended"],
+                "detail": question.get("detail"),
+                "detail_visibility": question.get("detail_visibility", "collapsed"),
+                "detail_short": question.get("detail_short"),
+            }
+        )
+    # materialize (no iframe details in SPA seeds, but replay the step
+    # for parity with the publish lane).
+    materialize_spa = getattr(interactive_service, "materialize_question_embeds", None)
+    if callable(materialize_spa):
+        materialize_spa(
+            spa_view_id,
+            live_views_service=live_views_service,
+            passcode_service=passcode_service,
+            project_shortnames=[PROJECT_SHORTNAME],
+        )
+
+    from daemon.services.live_view_qa_render import render_qa_shell_page
+    spa_html_doc = render_qa_shell_page(
+        shell_template, view_id=spa_view_id, write_token=spa_write_token
+    )
+
+    spa_target = reports_dir / SPA_REL_PATH
+    spa_staged = _stage_page(spa_target, spa_html_doc.encode("utf-8"))
+    try:
+        os.replace(spa_staged, spa_target)
+    except OSError:
+        spa_staged.unlink(missing_ok=True)
+        raise
+
+    spa_mint = passcode_service.mint(ROOT_NAME, SPA_REL_PATH, None)
+
+    spa_public_url = live_views_service.build_public_url(ROOT_NAME, SPA_REL_PATH)
+    if not spa_public_url:
+        raise SystemExit("fixture: could not build a public url for the SPA view")
+    if spa_public_url.startswith("/"):
+        spa_public_url = f"http://{host}:{port}{spa_public_url}"
+
     mint = passcode_service.mint(ROOT_NAME, REL_PATH, None)
 
     public_url = live_views_service.build_public_url(ROOT_NAME, REL_PATH)
@@ -1360,6 +1489,12 @@ def build_fixture(
         "materialize_summary": dict(materialize_summary),
         "mockup_rels": dict(mockup_rels),
         "question_texts": [q["text"] for q in ALL_QUESTIONS],
+        "spa_url": spa_public_url,
+        "spa_passcode": spa_mint.passcode,
+        "spa_view_id": spa_view_id,
+        "spa_write_token": spa_write_token,
+        "spa_rel_path": SPA_REL_PATH,
+        "spa_question_texts": [q["text"] for q in SPA_QUESTIONS],
     }
     return app, info
 
@@ -1432,6 +1567,8 @@ def main(argv: list[str] | None = None) -> int:
 
     print(f"QA_URL={info['url']}", flush=True)
     print(f"QA_PASSCODE={info['passcode']}", flush=True)
+    print(f"QA_SPA_URL={info['spa_url']}", flush=True)
+    print(f"QA_SPA_PASSCODE={info['spa_passcode']}", flush=True)
     print(f"QA_VIEW_ID={info['view_id']}", flush=True)
     print(f"QA_DETAIL_BASE={info['detail_base']}", flush=True)
     print(f"QA_EMBED_BASE={info['embed_base']}", flush=True)
