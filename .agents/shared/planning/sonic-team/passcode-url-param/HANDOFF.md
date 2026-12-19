@@ -1,151 +1,95 @@
-# HANDOFF — passcode-as-URL-param on the public live views (sonic commission, Emperor's request 2026-12-18)
+# HANDOFF — passcode-as-URL-param on the public live views (sonic commission, Emperor's request 2026-12-18) — REFRESHED for re-dispatch #1 / v0.32.92
 
-- Integration tip: `c8b5c3c14fbf0ffe402667220f2c6400b37a1a50` on `sonic/passcode-url-param` (the merged tree this HANDOFF documents; this HANDOFF commit rides on top of it)
-- Base: `e8ad743af865df5674327af74207d198bc1d7b62` (`origin/latest` at dispatch). **`origin/latest` MOVED during integration** — the docs-only lane `docs-views-standalone-r2` landed (`0464ea69e`, 4 markdown files, ZERO overlap with this commission's 18 files). Merged per the finalize rule (`git merge --no-ff origin/latest`) and the gates were RE-RUN on the re-synced tip.
-- Release slot: **v0.32.91** (verified FREE on `origin` at cut time; highest existing was v0.32.90)
-- Merge order executed (each `--no-ff`): `passcode-gate` → `passcode-logredact` → `passcode-tools-plain` → `passcode-tools-fixture` → `passcode-release`. All five module file sets were disjoint (18 files total, zero overlap, zero conflicts).
+- Integration tip: `8b7a66c7470597c748e90585f620c919feea7f32` on `sonic/passcode-url-param` (the merged tree this HANDOFF documents; this HANDOFF commit rides on top of it)
+- Base: `f77f3bec8816a50b232e784646785d8ee6c1f1c1` (`origin/latest` at re-dispatch #1; UNMOVED through the fix — no re-sync needed). Original dispatch base `e8ad743af865df5674327af74207d198bc1d7b62`; `origin/latest` moved once during the first integration (docs-only lane `docs-views-standalone-r2`, `0464ea69e`) and was merged then (`c8b5c3c14`).
+- **Release vehicle: v0.32.92** (supersedes the staged-not-promoted v0.32.91 — see `## Supersede / disposal`). NO PROMOTE — stage only; the ceremony lane owns the flip.
+- Re-dispatch #1 fix branches (merged `--no-ff`): `sonic/passcode-tools-plain` @ `ec874c5dfa6fac7070f8825551694de071e6b52b` (merge `2ed88c72b`), `sonic/passcode-tools-fixture` @ `a5a075b23a21392db0d13f56bab52008f630910c` (merge `f5b2c03f4`), `sonic/passcode-release` @ `470c72536` (merge `8b7a66c74`).
+- First-cycle module branches (all already in `f77f3bec8`): `sonic/passcode-gate` @ `4c9b3d636` → `b69647bd4`; `sonic/passcode-logredact` @ `5f58891bb` → `2e3056a88`; `sonic/passcode-tools-plain` @ `1874ce612` → `b19f7dd08`; `sonic/passcode-tools-fixture` @ `e21b6cadd` → `d76233fec`; `sonic/passcode-release` @ `66955124c` → `0a36c1b17` (first tip); HANDOFF `3a59ee264`; re-sync merge `c8b5c3c14`; refreshed HANDOFF `f77f3bec8` (v0.32.91 stage + tag).
+
+## Supersede / disposal
+
+v0.32.91 was STAGED-NOT-PROMOTED (`releases/v0.32.91`; `current` stayed `releases/v0.32.90`). Re-dispatch #1 (REVIEW: NEEDS-REVISION — one blocking defect in `view_link` plus two record/claim items) produced fix commits post-dating the v0.32.91 stage, so the release is re-cut as **v0.32.92** to keep provenance honest (stage sidecar head == actual HEAD; `git describe --exact-match` holds). House precedent (v0.29.0 / disposed v0.28.17; the v0.30.8 → v0.30.9 record, commit `bf4bfde6e`, `.agents/shared/planning/sonic-team/ari-instance-stop-grant/HANDOFF.md`):
+- v0.32.91 staged release dir: **DISPOSED** — sidecars preserved out-of-tree under `/tmp/v03291-sidecars-preserved-<ts>/` (manifest with its embedded `stage_provenance` + the two build sidecars from the stage tree), then the dir removed from `releases/`.
+- v0.32.91 LOCAL tag: **DISPOSED**. REMOTE tag `v0.32.91` (annotated `90a6b72c7…`, peeled `f77f3bec8…`): **RETAINED as the immutable audit trail** (never moved).
+- v0.32.91 stage tree `/home/nea/ensemble-src-wt-stage-passcode`: G3-protected release-stage tree — NOT closed by this lane; reported as `wt-refuse: path=/home/nea/ensemble-src-wt-stage-passcode guard=G3 reason=release-stage-tree` (its claim row kept, state marked superseded). The ceremony lane / reclaim path owns the close.
+- Disposal does not alter the v0.32.92 tagged tree; it is executed in this ceremony AFTER the v0.32.92 stage succeeds. The staged v0.32.92 facts (tag, binary/provenance sidecars) ride the sonic-developer's leader report.
 
 ## Files touched across modules
 
-**module `passcode-gate` (merge slot 1, foundational)**
-- `daemon/routers/live_views.py` — EDIT. The SHARED public gate router. It is mounted by BOTH the main app and the standalone public surface, so the param handling landed ONCE and both processes inherit it — `daemon/api.py` and `daemon/standalone_public_app.py` needed **zero lines** (inside the "at most one line each" budget, and no overlap with bug lane 95c35f56's files).
-- `tests/unit/routers/test_live_views_passcode_param.py` — NEW, 44 nodes.
-- `tests/e2e/passcode_url_param_probe.py` — NEW, fenced real-app probe (6 legs).
-
-**module `passcode-logredact` (merge slot 2)**
-- `daemon/services/passcode_log_redaction.py` — NEW. stdlib-only `logging.Filter` scrubbing `passcode=<value>` and the percent-encoded `passcode%3D<value>` form (case-insensitive; `&`/`?`/`%3F` prefixes); value → `[REDACTED]`, name kept; never raises; bytes/args/exc_info safe.
-- `daemon/logging_setup.py` — EDIT. ONE wiring point: the filter is attached to the HANDLERS `install_root_logging()` installs (stderr + rotating file), never to a logger (a logger-level filter does not see records propagated from child loggers). Both processes pass through `_serve_with_bind_retry` → `install_root_logging()`, so this single point covers main + sidecar.
-- `tests/unit/test_passcode_log_redaction.py` — NEW, 35 nodes.
-
-**module `passcode-tools-plain` (merge slot 3)**
-- `daemon/tools/live_views.py` — EDIT (`view_link` envelope + description).
-- `daemon/tools/live_view_qa.py` — EDIT (`view_qa_publish` envelope + description).
-
-**module `passcode-tools-fixture` (merge slot 4)**
-- `daemon/tools/view_write.py` — EDIT (envelope + description, docstring AND `_full_doc_` channel).
-- `daemon/tools/board_link.py` — EDIT (envelope + description, both channels).
-- `tests/unit/tools/test_view_write_tool.py` — EDIT (new param pins).
-- `tests/unit/tools/test_board_link_tool.py` — EDIT (the exact-equality line assertion now expects the param).
-- `tests/unit/tools/fixtures/module_level_inputs_a_base.json` — EDIT. Deliberate, documented re-baseline: new `meta.rebaseline_2026_12_19` block, exactly the two `function.description` leaves regenerated from a warm (second) build; `meta.base_commit` and the tool roster untouched; every other factory asserted byte-identical.
-
-**module `passcode-release` (merge slot 5, last so the bump sits at the tip)**
-- `daemon/__init__.py`, `pyproject.toml`, `uv.lock`, `tests/test_api.py`, `CHANGELOG.md` — version `0.32.90` → `0.32.91` in exactly the five places the mirror commit `e8ad743af` touched; CHANGELOG entry added at the top in the file's own style.
+**module `passcode-gate` (first cycle, slot 1)** — `daemon/routers/live_views.py` (EDIT, the SHARED router: 0 lines in `daemon/api.py` / `daemon/standalone_public_app.py`); `tests/unit/routers/test_live_views_passcode_param.py` (NEW, 44 nodes); `tests/e2e/passcode_url_param_probe.py` (NEW, 6-leg fenced probe).
+**module `passcode-logredact` (first cycle, slot 2)** — `daemon/services/passcode_log_redaction.py` (NEW); `daemon/logging_setup.py` (EDIT, handler-level wiring on both processes); `tests/unit/test_passcode_log_redaction.py` (NEW, 35 nodes).
+**module `passcode-tools-plain` (first cycle slot 3 + re-dispatch fix)** — `daemon/tools/live_views.py` (EDIT), `daemon/tools/live_view_qa.py` (EDIT), `tests/unit/tools/test_live_views_tool.py` (EDIT, +1 unlocked-mint test).
+**module `passcode-tools-fixture` (first cycle slot 4 + re-dispatch fix)** — `daemon/tools/view_write.py` (EDIT), `daemon/tools/board_link.py` (EDIT), `tests/unit/tools/test_view_write_tool.py` (EDIT), `tests/unit/tools/test_board_link_tool.py` (EDIT), `tests/unit/tools/fixtures/module_level_inputs_a_base.json` (EDIT, documented re-baseline).
+**module `passcode-release` (first cycle slot 5 + re-dispatch re-cut)** — `daemon/__init__.py`, `pyproject.toml`, `uv.lock`, `tests/test_api.py`, `CHANGELOG.md` (0.32.92 + the new section).
 
 ## What changed
 
-A passcode-gated public live view can now be unlocked by a `?passcode=XXXX` query parameter instead of the gate form, on every passcode-gated public view: `view_write` reports, `view_qa_publish` Q&A pages, `view_link` roots, and the public board (`/views/public/board/index.html`).
+The feature (unchanged from the first staging): a `?passcode=XXXX` query param on any passcode-gated public view (view_write reports, view_qa_publish Q&A pages, view_link roots, the public board) is verified by the SAME gate verify as the form POST (same row, generation and lockout counters — per-IP bucket → locked short-circuit → constant-time compare → grant mint / atomic strike) and, on success, sets the grant cookie (`view_grant`; `Path` = the exact queryless view path; `HttpOnly; Secure; SameSite=Lax; Max-Age=86400`) and 303-redirects to the SAME URL WITHOUT ANY QUERY STRING. Wrong param → gate form + the same wrong-attempt counter (10-strike lockout; locked row stays locked). Missing/empty param → the gate form as today, no strike. `_request_public_url_path` always strips `passcode` (percent-decoded, case-insensitive) from any echo path; other params stay verbatim. A stdlib `logging.Filter` on the installed handlers of both processes scrubs `passcode=<value>` and `passcode%3D<value>`. `view_write` / `view_qa_publish` / `view_link` / `board_link` return their `Public URL:` line WITH `?passcode=<code>` appended (first separator `?`); `Passcode:` line and the always-passcode contract unchanged; `Authenticated URL:` without the param; all four descriptions updated.
 
-- **Same gate verify, not a second one.** The param lane runs in `_public_resolve` AND `_board_gate` (the shared router), placed AFTER the passcode-row lookup and BEFORE the grant-cookie check and the R1 session bypass, so the one-time link is always consumed and the address bar always cleaned. It reuses the POST lane's exact primitives: per-IP `VerifyRateLimiter` bucket → locked short-circuit → `ViewPasscodeService.verify(row, presented)` → `_grant_success_response` / `record_failure`.
-- **Success** = the EXISTING single-homed `_grant_success_response` mints the grant cookie (`view_grant`; `Path` = the exact queryless view path; `HttpOnly; Secure; SameSite=Lax; Max-Age=86400`) and 303-redirects to the SAME URL WITHOUT ANY QUERY STRING. `_grant_success_response` gained a keyword-only `location: str | None = None` (default None ⇒ the POST lane and the session-bypass lane stay byte-identical).
-- **Wrong param** = the gate form as today (failure page) AND the wrong-attempt counter increments EXACTLY as a wrong POST does (same `record_failure`, 10-strike ceiling, same `deny` audit row, same counter-snapshot-only log line). **Missing/empty param** = unchanged flow, NO strike. **Locked row** = locked page, NO compare, NO increment (a locked row stays locked; `refresh=True` remains the only recovery).
-- **Never echo the passcode.** `_request_public_url_path` now ALWAYS drops the `passcode` param (percent-decoded, case-insensitive name match) from the query it feeds to the interstitial/failure form action AND the POST 303 Location; every other param (`raw=1`, utm, …) stays verbatim. The param-lane redirect target is fully queryless.
-- **Never log the passcode.** New redaction filter on the installed handlers of BOTH processes. Measured beforehand: both uvicorn boot configs pass `access_log=False`, `uvicorn.access` is pinned to WARNING, the main's only custom access logger (`SelectiveAccessLogMiddleware`) logs `scope["path"]` (query-excluded), and the standalone registers no access-log middleware — so nothing logged a query string today. The one real vector was the auth middleware's `[AuthAudit] request_denied_302 … return_to=%s` line (URL-quoted, hence the `%3D` form the filter also scrubs).
-- **Tools share a ready link.** `view_write`, `view_qa_publish`, `view_link`, `board_link` append `?passcode=<6-char code>` to the `Public URL:` line (first separator `?`; defensive `&` if a URL ever already carried a query — none does today). The separate `Passcode:` line and the always-passcode contract are unchanged; `Authenticated URL:` still carries no param. All four descriptions now say the URL is shared AS RETURNED (a link without the param still shows the gate).
+**Re-dispatch #1 fixes:**
+1. **`view_link` return block (BLOCKING, fixed).** In `daemon/tools/live_views.py` the `_sep` / `public_url_with_passcode` / `return (...)` block was indented INTO `if result.locked_status:` — on a normal mint (`locked_status=False`) the closure fell off the end and returned `None`; the `Public URL: …?passcode=` line existed only in the locked state. Now dedented to function-body level: the return is UNCONDITIONAL and only `hint` stays behind the `if`. `view_qa_publish` was correctly placed and is untouched. New test `TestUnlockedMintPasscodeParam` in `tests/unit/tools/test_live_views_tool.py` stubs a REAL `locked_status=False` result (the fixture's `MagicMock()` had made `locked_status` truthy, hiding the bug) and asserts a string return, `Public URL: <url>?passcode=<code>`, `Passcode:` present, `Authenticated URL:` without the param (proven to fail against the buggy indentation).
+2. **Fixture re-baseline record (BLOCKING, fixed).** `tests/unit/tools/fixtures/module_level_inputs_a_base.json` `meta.rebaseline_2026_12_19.changed_leaves` listed 2 leaves but the base→tip fixture diff changes **3** payload leaves: the third is `factories.create_view_write_tools[0][1].function.parameters.properties.path.description` (the "…The path must be CANONICAL…" clause) — STALE at base (`e8ad743af`: `daemon/tools/view_write.py` already carried the CANONICAL clause; the base fixture did not), caught up by the warm regeneration. Now listed in `changed_leaves` with a `stale_catch_up` block; `meta.base_commit` ("670b4e6ba"), the roster and every other payload untouched; own leaf-diff re-check equals the recorded set exactly (3).
+3. **Record-claim correction (non-blocking).** The auth middleware's `[AuthAudit] event=request_denied_302 … return_to=%s` line (`daemon/middleware/auth.py`) logs the SANITIZED `return_to` **RAW** (truncated via `_audit_truncate`), NOT URL-quoted — `_quote` feeds only the `Location` header. So the logged form is `?passcode=…` (`=`), not `passcode%3D`. The redaction still holds: the filter scrubs the `=` form and, as defense-in-depth, the `%3D` form.
 
 ## What is UNTESTED
 
-- **No real-browser run.** `Secure`-cookie storage on a loopback origin is emulated by re-seeding the cookie jar (curl `-H "Cookie: …"` in the probes; `client.cookies.set(...)` in the unit suite) — the same posture as the existing live-views suites. Browser storage/`SameSite` behaviour is not exercised by a real browser.
-- **The qa-app ASSET-EXEMPTION path with a `passcode` param is unpinned.** An exempt asset root returns BEFORE gate #3, so a param on an exempt asset URL is neither consumed nor counted. That follows the brief's placement rule but has no test.
-- **`view_link` / `view_qa_publish` param append has no NEW pin.** The `passcode-tools-plain` module made no test edits; the existing suites assert only the substring prefix, which stays green whether or not the param is appended. (`view_write` / `board_link` DO have new pins.)
-- **The main-process real boot ran on a PRE-SEEDED migration ledger.** A fresh SQLite main boot cannot bootstrap: the migration corpus is Postgres-flavored (`ALTER TABLE … DROP CONSTRAINT IF EXISTS` fails on SQLite), and the sidecar never creates tables by design (`create_tables=False`, "the MAIN owns the schema"). Both fenced boots therefore ran against a schema created by `SQLModel.metadata.create_all` plus a ledger pre-marked applied (162 rows). The gate behaviour under test does not depend on the schema provenance, but the boots are not "fresh install" boots.
-- **The `[AuthAudit] return_to` redaction is covered shape-level only** (the exact format string through the filter), not end-to-end through a live auth bounce — the fence forbids importing `daemon.api` in-process.
-- **Filter ordering alongside the KMS filter** on the same handler is not stress-tested (both attach; semantics independent).
-- **The full repo suite was not run** — only the live-views surface, the log cluster, the tool suites and the release pins (~1017 nodes in the merged-tree run).
-- **Order-dependent red, pre-existing:** `tests/unit/test_standalone_public_role.py::test_import_graph_does_not_reach_daemon_api_or_daemon_manager` fails in a large combined session (its final asserts are ABSOLUTE `sys.modules` checks) and passes alone (1 node) and with its whole file (57 nodes). Not caused by this commission; documented so the tester attributes it correctly.
+- **No real-browser run.** `Secure`-cookie storage on a loopback origin is emulated by header-level assertions + re-seeding the jar (probe curl `-H "Cookie: …"`, unit `client.cookies.set(...)`); browser storage/`SameSite` behaviour is not exercised by a real browser.
+- **The qa-app ASSET-EXEMPTION path with a `passcode` param is unpinned** (an exempt asset root returns BEFORE gate #3, so the param is neither consumed nor counted — follows the brief's placement rule; no test).
+- **`view_qa_publish` param append has no NEW pin** (`view_link` gained one this cycle; `view_write`/`board_link` already had pins; `view_qa_publish` relies on existing substring assertions).
+- **The v0.32.92 stage/provenance facts are recorded in the leader report**, not here — this HANDOFF commits before the push/tag/stage (same posture as the v0.30.9 precedent). The real-boot evidence below is from the fixed merged tree before tagging.
+- **The main-process real boot ran on a PRE-SEEDED migration ledger** (162 rows; schema from `SQLModel.metadata.create_all`) because the migration corpus is Postgres-flavored and cannot bootstrap SQLite; the sidecar never creates tables by design (`create_tables=False`). Gate behaviour does not depend on schema provenance.
+- **The `[AuthAudit] return_to` redaction is covered shape-level only** (the exact format string through the filter), not end-to-end through a live auth bounce (fence: never import `daemon.api` in-process).
+- **Filter ordering alongside the KMS filter** on the same handler is not stress-tested.
+- **Full repo suite not run.** The 19-file gate on the fixed tip was run in FOUR CHUNKS (fleet RAM budget was saturated at the time: two admission refusals + one tiny-ceiling kill observed before chunks fit): 25 + 447 + 326 + 221 = **1019 passed, 0 failed**. In the one-session runs before the fix the same 19 files gave 1018 total with the single order-dependent red `test_import_graph_does_not_reach_daemon_api_or_daemon_manager` (absolute `sys.modules` asserts; passes alone 1/1 and with its file 57/57, and passed in the chunked order).
+- **Fix-turn scope checks**: the re-dispatch coders ran only their own suites (+ `test_live_views_base_url.py` for tools-plain, `test_module_level_inputs_a.py` for tools-fixture, `test_health_check` for release); the merged-tree chunk runs above re-covered all 19 files together.
 
 ## Known risks
 
-- **DELIBERATE DEVIATION — no CSRF same-host Origin/Referer check on the param lane.** The POST lane's `_same_host_origin_check` would refuse every legitimately externally-followed one-time link (a chat link opens from a foreign origin). The secret IS the authorization; the durable 10-strike lock is the brute-force control. Documented in code. **The reviewer should rule on this explicitly.**
-- **The param lane consumes a rate-limiter token on EVERY entry attempt** (mirrors the POST entry lane). A single link clicked more than ~5×/min from one IP gets the 429 page; the 429 consumes neither a strike nor a row-strike.
-- **The param-lane 303 drops ALL query params** (including `raw=1`), per the commission's explicit "SAME URL WITHOUT the query string". The POST lane still round-trips its query verbatim (the `?raw=1` pin stays green).
-- **Case asymmetry:** the param is READ case-sensitively (exact `passcode`) but DROPPED case-insensitively — `?PASSCODE=` is neither consumed nor counted, but IS stripped from echoes. Defense in depth, slightly surprising.
-- **POST-lane Location change:** if a POST URL itself carries `?passcode=`, the 303 Location now strips it (the mandated redaction). `?raw=1`/utm behaviour is unchanged.
-- **Import-chain cost:** `import daemon.logging_setup` now initializes `daemon.services`' package chain (~3.5 s cold). Non-additive on real boot paths (both entry points load it anyway); not a cycle, and a subprocess pin trips loudly if the chain ever grows that edge.
-- **Over-redaction in rare shapes** (e.g. `x-passcode=`, or a `[TRUNCATED]` marker riding directly after a passcode value) — fails safe, never leaks.
-- **Pre-existing reds to attribute, not fix:** 66 in `tests/unit/routers/` (baseline-proven identical at base by the gate module), 11 in `tests/test_api.py` (proven by reverting the version string), 2 doc-gate tests (`test_phase8_docs_gate.py`, `test_persona_neutrality.py`), plus the 1 order-dependent import-graph node above.
+- **Accepted reviewer rulings (re-dispatch #1) — NOT to be re-litigated:** no CSRF same-host Origin/Referer on the param lane (GET navigation; the secret is the authorization; per-IP bucket + 10-strike lock are the same controls); the param 303 drops ALL query params incl. `raw=1` (commission-mandated "WITHOUT the query string"); the `?PASSCODE=` case asymmetry (not consumed/counted, still stripped from echoes); the POST lane's Location strips `?passcode=` (mandated redaction; `raw=1` round-trip pinned); the rate-limiter token per param entry (mirrors POST; 429 touches no strike).
+- **Deliberate deviation documented in code** — the CSRF absence above; reviewer ruled ACCEPTABLE.
+- **Import-chain cost:** `import daemon.logging_setup` now initializes `daemon.services`' package chain (~3.5 s cold); non-additive on real boot paths; not a cycle (subprocess pin).
+- **Over-redaction in rare shapes** (e.g. `x-passcode=`, a `[TRUNCATED]` marker riding after a value) — fails safe, never leaks.
+- **Pre-existing reds (base-state, not net-new):** 66 in `tests/unit/routers/`, 11 in `tests/test_api.py`, 2 doc-gate tests, 1 persona-neutrality test (lore-token counts unchanged by the CHANGELOG edits).
+- **`uv.lock` one-line version edit only** (no `uv sync` in the shared venv — the editable `.pth` points at another worktree); `uv lock --check --offline` rc=0.
+- **Order-dependent `test_import_graph_does_not_reach_daemon_api_or_daemon_manager`** fails in large combined sessions (absolute `sys.modules` asserts) — pre-existing, documented so the tester attributes it correctly.
+- **Slot:** v0.32.92 verified FREE on origin at cut time; a concurrent cut would force the next slot.
 
 ## How to verify
 
-All commands from the merged task worktree (`PYTHONPATH` pinned because the shared `.venv`'s `_editable_impl_ensemble.pth` points at ANOTHER worktree):
+From the fixed tree (`WT=/home/nea/ensemble-src-wt-passcode-url-param`; `PYTHONPATH` pinned because the shared `.venv`'s editable `.pth` points at another worktree):
 
 ```
-WT=/home/nea/ensemble-src-wt-passcode-url-param
 cd $WT
-PYTHONPATH=$WT .venv/bin/python -c "import daemon; print(daemon.__file__)"
-  -> /home/nea/ensemble-src-wt-passcode-url-param/daemon/__init__.py   (assert BEFORE trusting any run)
+PYTHONPATH=$WT .venv/bin/python -c "import daemon; print(daemon.__file__); print(daemon.__version__)"
+  -> /home/nea/ensemble-src-wt-passcode-url-param/daemon/__init__.py ; 0.32.92
 
-# 1. the new gate suite + the existing live-views surface (the commission's unit tests)
-PYTHONPATH=$WT .venv/bin/python -m pytest \
-  tests/unit/routers/test_live_views_passcode_param.py \
-  tests/unit/routers/test_live_views_public_lane.py \
-  tests/unit/routers/test_live_views_board.py \
-  tests/unit/routers/test_live_views_session_bypass.py \
-  tests/unit/routers/test_live_views_router.py \
-  tests/unit/routers/test_live_views_loopback_https_exempt.py \
-  tests/unit/routers/test_live_views_spa_shell.py \
-  tests/unit/test_passcode_log_redaction.py tests/unit/test_log_hygiene.py \
-  tests/unit/tools/test_live_views_tool.py tests/unit/tools/test_live_view_qa_tool.py \
-  tests/unit/tools/test_view_write_tool.py tests/unit/tools/test_board_link_tool.py \
-  tests/unit/tools/test_view_write_interactive_fence.py \
-  tests/unit/tools/test_module_level_inputs_a.py \
-  tests/unit/services/test_view_passcode_service.py \
-  tests/unit/services/test_live_views_base_url.py \
-  tests/unit/test_standalone_public_role.py tests/unit/test_standalone_mode_fence.py \
-  -q -p no:randomly --timeout=180
-  -> observed on the merged tip 0a36c1b17: 1017 passed, 1 failed in 364.24s
-  -> RE-RUN on the re-synced tip c8b5c3c14 (after merging the moved origin/latest): 1017 passed, 1 failed in 357.22s
-     (identical single node; the probe also re-ran PASS on that tip)
-     (the 1 = the order-dependent import-graph node; it passes alone 1/1 and with its file 57/57)
+# 19-file gate, four chunks (observed on tip 8b7a66c74):
+#   chunk 0: tests/unit/tools/test_live_views_tool.py                              -> 25 passed
+#   chunk A: 7 router files (passcode_param, public_lane, board, session_bypass,
+#            router, loopback_https_exempt, spa_shell)                             -> 447 passed (68.5 s)
+#   chunk B: test_passcode_log_redaction, test_log_hygiene, test_view_passcode_service,
+#            test_live_views_base_url, test_standalone_public_role, test_standalone_mode_fence
+#                                                                                    -> 326 passed (60.7 s)
+#   chunk C: test_live_view_qa_tool, test_view_write_tool, test_board_link_tool,
+#            test_view_write_interactive_fence, test_module_level_inputs_a          -> 221 passed (194.8 s)
+#   TOTAL 1019 passed, 0 failed;  RC=0 each chunk
 
-# 2. the committed fenced probe (real routers + real services, temp SQLite, fresh Fernet key, free port)
+# committed fenced probe (real routers + services, temp SQLite, fresh Fernet key, free port):
 PYTHONPATH=$WT .venv/bin/python tests/e2e/passcode_url_param_probe.py
-  -> observed: PROBE RESULT: PASS — all 6 legs:
-     leg1 GET ?passcode=<good>  -> 303 + Set-Cookie view_grant + Location '/views/public/reports/probe.html'
-     leg2 GET clean URL + cookie -> 200 with the content
-     leg3 GET ?passcode=<wrong> -> 200 gate form, failed_attempts=1
-     leg4 GET without param     -> 200 gate form, no strike
-     leg5 GET locked row        -> 200 locked page, no increment
-     leg6 passcode absent from the captured log output
-     non-vacuity: disabling the param-lane call reds 18/44; disabling the redaction reds 4/44
+  -> PROBE RESULT: PASS (all 6 legs: 303+Set-Cookie+queryless Location; 200 content; wrong -> 200 gate form + strike=1;
+     missing -> 200 gate form no strike; locked -> 200 locked page no increment; passcode absent from captured logs)
 
-# 3. fenced REAL BOOT of the SIDECAR (python -m daemon, public-surface role, free port; the :9797 substitution)
-#    env: ENSEMBLE_LIVE_VIEWS_STANDALONE_ROLE=public-surface _BIND_HOST=127.0.0.1 _BIND_PORT=<free>
-#         ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL=http://127.0.0.1:<free> ENSEMBLE_DATA_DIR=<tmp>/data
-#         DAEMON_LOG_DIR=<tmp>/logs SYSTEM_ENCRYPTION_KEY=<fresh Fernet key>
-#         ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 ENSEMBLE_RAM_GUARD=0 ENSEMBLE_SELF_ENV=dev
-#         per-variable POSTGRES_*/DATABASE_URL/PG* unset (never the `env -u POSTGRES_*` glob)
-#    observed on the merged tip: [STARTUP-MANIFEST] role=public-surface … version=0.32.91; Uvicorn running
-curl -sS -o /dev/null -D h1.txt -w "%{http_code}\n" -G --data-urlencode "passcode@$TMP/passcode.txt" \
-  http://127.0.0.1:<port>/views/public/reports/probe.html
-  -> observed: 303 | location: /views/public/reports/probe.html
-     set-cookie: view_grant=…; Path=/views/public/reports/probe.html; HttpOnly; Secure; SameSite=Lax; Max-Age=86400
-curl -sS -o body2.html -w "%{http_code}\n" -H "Cookie: view_grant=<token>" http://127.0.0.1:<port>/views/public/reports/probe.html
-  -> observed: 200, content marker present
-curl -sS -o body3.html -w "%{http_code}\n" "http://127.0.0.1:<port>/views/public/reports/probe.html?passcode=ZZZZZZ"
-  -> observed: 200, one <form> (gate form)
-curl -sS -o body4.html -w "%{http_code}\n" "http://127.0.0.1:<port>/views/public/reports/probe.html"
-  -> observed: 200, one <form> (gate form)
-curl -sS -w "%{http_code}\n" http://127.0.0.1:<port>/views/livez
-  -> observed: 200 {"status":"ok","role":"public-surface","enabled":true,"stale":false,"serving":true,"main_reachable":false}
-grep -c -F "$(cat $TMP/passcode.txt)" $TMP/logs/*.log
-  -> observed: 0   (the passcode never reaches the log)
-
-# 4. fenced REAL BOOT of the MAIN process (python -m daemon, free port; the :9797 substitution)
-#    same fences; plus a pre-seeded schema (SQLModel create_all) and a ledger pre-marked applied
-#    (162 rows) because the migration corpus is Postgres-flavored and cannot run on SQLite.
-#    observed on the merged tip: /livez 200, /views/livez 200, GET /views/livez 200 in the access log
-#    chain observed: 303 (queryless Location + Set-Cookie) -> 200 content -> 200 gate form (wrong) -> 200 gate form (missing)
-#    passcode occurrences in $TMP/logs/*.log: 0
-
-# 5. the release pins
-PYTHONPATH=$WT .venv/bin/python -m pytest tests/test_api.py::test_health_check -q
-  -> observed: 1 passed (the endpoint serves version 0.32.91)
+# release pins:
+PYTHONPATH=$WT .venv/bin/python -m pytest tests/test_api.py::test_health_check -q -p no:randomly
+  -> 1 passed (version 0.32.92)
 ```
+
+Fenced real-boot evidence (recorded on the first staging tree `f77f3bec8`, before the fix; `daemon/routers/live_views.py` is byte-identical between `f77f3bec8` and the fixed tip — re-dispatch #1 touched only `daemon/tools/live_views.py`, the fixture JSON and the version files): sidecar real `python -m daemon` (role=public-surface) 303→200 content→200 gate form (wrong)→200 gate form (missing), `/views/livez` 200, passcode in logs 0; main real `python -m daemon` same chain + `/livez` 200, passcode in logs 0 (pre-seeded ledger). Fences: free ports, temp data dir, fresh Fernet key, per-variable PG env scrub, boot pins; the live soak port was never touched.
 
 ## Bash-raises used
 
-none — every bash call ran under the default 600 s cap (longest blocking call ~365 s: the merged-tree pytest run). All long work (the pytest run, the two fenced daemon boots) ran under `proc`, never as a blocking wait.
+none — every bash call ran under the default 600 s cap (longest blocking call 194.8 s, chunk C). The fleet RAM budget refused two admissions and killed one tiny-ceiling run during this cycle (observed; retried in chunks). The v0.32.92 builds (PyInstaller + frontend) run under the same 600 s cap; their facts ride the leader report.
 
 ## Complexity self-assessment
 
-**medium.** The change is surgical and additive inside a security-critical but well-understood gate, with no schema change, no new subsystem and no auth-design change beyond the param. The weight came from three places: (a) the gate itself — the param lane must reuse the POST lane's exact primitives (rate bucket, locked short-circuit, constant-time compare, atomic strike) rather than invent a second verify; (b) the hygiene fence — stripping `passcode` from every echo path (form action + both 303 Locations) and from both processes' logs; (c) one deliberate byte-identity fixture re-baseline (`module_level_inputs_a_base.json`) forced by the mandated tool-description updates. No handover was raised.
+**medium.** The fix cycle was three surgical changes (a 12-line dedent + one test; one fixture record field; one HANDOFF claim) plus the release re-cut and the supersede/disposal. No schema change, no new subsystem, no auth-design change. Same three weight drivers as the first cycle: (a) the gate's exact-primitive reuse; (b) the echo/log hygiene fence; (c) the mandatory fixture record. No handover was raised.
