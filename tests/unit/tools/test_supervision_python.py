@@ -491,6 +491,64 @@ def main() -> None:
                and uj._supervision_self_env({}) is None,
                "satB _supervision_self_env: explicit dev / opt-out None / no-signal None")
 
+        # ── W3 (review 2026-12-19): the EFFECTIVE drop-in dir set — type-level
+        # `service.d` and the dash-truncated `ensemble-.service.d` — is parsed
+        # under the same strict rule (never a silent fleet-wide refuse) ──────
+        with tempfile.TemporaryDirectory(prefix="sup-py-w3.") as td7:
+            u7 = Path(td7) / "units"
+            u7.mkdir()
+            (u7 / "ensemble-views.service").write_text(
+                "[Unit]\nPartOf=ensemble-main.service\n[Service]\nType=simple\n")
+            e7 = {"ENSEMBLE_SUPERVISION_UNIT_DIRS": str(u7),
+                  "SUPERVISION_UNIT": "ensemble-main.service"}
+            (u7 / "service.d").mkdir()
+            (u7 / "service.d" / "10-svc.conf").write_text(
+                "[Service]\nEnvironment=X=1\n")
+            v, r = uj._supervision_classify_satellite("ensemble-views.service", env=e7)
+            expect((v, r) == ("satellite", "qualified"),
+                   f"W3 service.d [Service]-only keeps shape A qualified (got {(v, r)})")
+            (u7 / "service.d" / "10-svc.conf").write_text(
+                "[Unit]\nPartOf=ensemble-main.service\n")
+            v, r = uj._supervision_classify_satellite("ensemble-views.service", env=e7)
+            expect((v, r) == ("unknown", "partof-in-dropin"),
+                   "W3 service.d PartOf ⇒ partof-in-dropin")
+            (u7 / "service.d" / "10-svc.conf").unlink()
+            (u7 / "service.d").rmdir()
+            (u7 / "ensemble-.service.d").mkdir()
+            (u7 / "ensemble-.service.d" / "10-svc.conf").write_text(
+                "[Service]\nEnvironment=X=1\n")
+            v, r = uj._supervision_classify_satellite("ensemble-views.service", env=e7)
+            expect((v, r) == ("satellite", "qualified"),
+                   "W3 ensemble-.service.d [Service]-only keeps shape A qualified")
+            (u7 / "ensemble-.service.d" / "10-svc.conf").write_text(
+                "[Unit]\nPartOf=ensemble-main.service\n")
+            v, r = uj._supervision_classify_satellite("ensemble-views.service", env=e7)
+            expect((v, r) == ("unknown", "partof-in-dropin"),
+                   "W3 ensemble-.service.d PartOf ⇒ partof-in-dropin")
+            (u7 / "ensemble-.service.d" / "10-svc.conf").unlink()
+            (u7 / "ensemble-.service.d").rmdir()
+            (u7 / "ensemble-views.service.d").write_text("not a directory\n")
+            v, r = uj._supervision_classify_satellite("ensemble-views.service", env=e7)
+            expect((v, r) == ("unknown", "exotic-dropin-dir"),
+                   "W3 a drop-in path that is a FILE ⇒ exotic-dropin-dir")
+        # ── S2: .env quote forms — both ends required; malformed fails closed ──
+        with tempfile.TemporaryDirectory(prefix="sup-py-s2.") as td8:
+            i8 = Path(td8)
+            (i8 / ".env").write_text('ENSEMBLE_SELF_ENV="live\n')   # MALFORMED
+            v, r = uj._supervision_classify_satellite(
+                "ensemble-satellite-views@live.service", env={"INSTALL_DIR": str(i8)})
+            expect((v, r) == ("unknown", "leaf-not-satellite"),
+                   "S2 malformed .env quote ⇒ unresolved ⇒ not carved (fail closed)")
+            (i8 / ".env").write_text('ENSEMBLE_SELF_ENV="live"\n')
+            v, r = uj._supervision_classify_satellite(
+                "ensemble-satellite-views@live.service", env={"INSTALL_DIR": str(i8)})
+            expect((v, r) == ("satellite", "qualified-user-bus"),
+                   "S2 balanced .env quotes ⇒ live carved")
+            (i8 / ".env").write_text("export ENSEMBLE_SELF_ENV = 'dev'\n")
+            v, r = uj._supervision_classify_satellite(
+                "ensemble-satellite-views@dev.service", env={"INSTALL_DIR": str(i8)})
+            expect((v, r) == ("satellite", "qualified-user-bus"),
+                   "S2 .env export form ⇒ dev carved")
         expect(uj.SUPERVISION_SATELLITE_VERDICT == "satellite"
                and uj.SUPERVISION_SATELLITE_UNKNOWN == "unknown",
                "sat verdict vocabulary pinned (satellite | unknown)")

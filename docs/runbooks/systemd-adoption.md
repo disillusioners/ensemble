@@ -738,8 +738,10 @@ on `origin/latest` as `150db2d00` (`.agents/shared/planning/satellites/` —
 `plan.md` / `decisions.md` / `architecture-recommendation.md` citations below are
 read at `origin/latest`). **Code:** `scripts/upgrade/lib.sh`
 `_supervision_satellite_carve` + `_supervision_owned_pids` (census);
-`scripts/stop-ensemble.sh` `_classify` (pid-scoped stop); python advisory twin
-`daemon/tools/upgrade_journal.py` `_supervision_classify_satellite`; tests
+`scripts/stop-ensemble.sh` `_classify` (pid-scoped stop); python TEST / ADVISORY
+twin `daemon/tools/upgrade_journal.py` `_supervision_classify_satellite` (NO
+production caller — it exists so the twins-agree corpus proves the python
+mirror matches the shell gate; do not wire it into a production path); tests
 `tests/test_satellite_carve.sh` (§G = shape B) and
 `tests/test_supervision_twins.sh` §B2. **Extension 2026-12-19 — the user-bus
 satellite shape (shape B): devops report `992dc578`, build lane `c339af7d`.**
@@ -807,6 +809,28 @@ TERM on its pid). No broad `user.slice` rule exists anywhere.
   `ensemble-views.service`; overridable via
   `ENSEMBLE_SUPERVISION_SATELLITE_LEAVES` (space-separated names/globs).
   Shape B is not governed by that list.
+- **Effective drop-in dir set (W3)** — shape A parses the unit's own
+  `<unit>.d/*.conf`, EVERY dash-truncation (`ensemble-.service.d/*.conf`) and
+  the type-level `service.d/*.conf` — all part of the effective config per
+  systemd.unit(5) — under the same strict rule (a relationship key ⇒ refuse;
+  `[Service]`-only keys ⇒ fine; unreadable / non-regular ⇒ refuse). A
+  host-wide `service.d/` override therefore neither disables shape A nor
+  smuggles a relationship in. Same-basename collisions: unit-dir precedence
+  (`/etc` > `/run` > `/usr`) is the outer key, dir specificity the inner key.
+- **Refusal diagnostic (W2)** — when a satellite-LOOKING leaf (shape A list
+  or the shape-B name shape) is refused, ONE stderr line names the reason:
+  `supervision: satellite carve-out REFUSED pid <pid> (leaf <leaf>): <reason>
+  — pid stays owned`. stderr only (the census stdout stays a clean pid list),
+  once per refused pid per process, never a journal emitter; the refusal path
+  itself is unchanged (token `owned-pids-outside-unit-cgroup`, bare exit 78).
+- **Test seam — `ENSEMBLE_SUPERVISION_PROC_ROOT` (default `/proc`)** — lets
+  the carve-out's suites inject a synthetic cgroup for REAL fixture processes
+  (the house "injected proc_root" rule). It is read ONLY by the carve
+  predicate (the census leaf read, `_supervision_satellite_carve`, the stop
+  pre-pass); every other cgroup reader (the classify ladder, the containment
+  ladders, the DUAL_FIGHT port-holder reads) keeps the real `/proc`.
+  **Operators should NOT set it** — a wrong value makes the carve classify
+  against the wrong cgroup rows.
 - **<our unit>** — `$SUPERVISION_UNIT`, else `$ENSEMBLE_RESTART_UNIT`; else
   AUTO = the cgroup leaf of at least one OTHER owned candidate (no core
   candidate ⇒ nothing is carved: fail closed).
@@ -902,6 +926,15 @@ states the hazard and leaves it open:
 > **plan.md:215** — | Retention hold-file (`<install>/data/satellites/holds/<release>`) | Matters once version roll / long-lived pinning exists. |
 
 > **architecture-recommendation.md:131** — | O-1 | **Pre-existing: the next promote halts at supervision preflight** (census matches today's satellite) — independent of this feature | 🔴 | stated plainly; the cutover's `disable --now` clears the census for the promote that follows | until the Phase-1 carve-out ships, every promote needs the old views unit stopped first (downtime) |
+
+**Line-anchor note (S5).** The `lib.sh` line numbers inside the quotes are the
+PLAN's, read against base `1ffdb75c2` — navigate by FUNCTION NAME, never by
+line: at base `_retention_liveness_holder` is `scripts/upgrade/lib.sh:12439-12479`
+(the C4 carve-out inserted lines above it, so at HEAD it sits lower); the
+`retention_evict` liveness call is `holder="$(_retention_liveness_holder
+"$PROC_ROOT" "$p")` at base `:12709` inside the `:12704-12729` block (the rc-2
+fail-closed arm follows at `:12711-12719`); `RETENTION_KEEP=3` is `:425`
+(unchanged — it sits above the carve block).
 
 **The gap, plainly:** an ordinary promote run AFTER the carve-out is staged
 but BEFORE the disable-first cutover, in the PID-scope branch, leaves a STALE

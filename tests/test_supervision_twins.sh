@@ -291,6 +291,13 @@ section "B2 — C4 satellite carve-out twins (shared fixture corpus)"
 # SHAPE B (extension 2026-12-19, devops 992dc578): the user-bus transient
 # satellite `ensemble-satellite-views@<self-env>.service` — anchored full
 # leaf equality against the resolved self-env; no unit file, no PartOf=.
+# selfenv may also be DOTENV:<fixture-dir> — INSTALL_DIR points at that
+# fixture (its .env carries the marker; S2 quote rows).
+#
+# W3 (2026-12-19 review): the EFFECTIVE drop-in dir set is parsed under the
+# same strict rule — `<unit>.d`, every dash-truncation (`a-b-.service.d`,
+# `a-.service.d`) and the type-level `service.d`; same-basename collisions:
+# unit-dir precedence OUTER, dir specificity INNER (first wins).
 
 SATROOT="$WORK/sat"
 mkdir -p "$SATROOT"
@@ -395,6 +402,49 @@ _sat_unit "$SATROOT/d_mo_noconf" ensemble-views.service "ensemble-main.service"
 mkdir -p "$SATROOT/d_mo_noconf/ensemble-views.service.d"
 printf 'not a drop-in\n' > "$SATROOT/d_mo_noconf/ensemble-views.service.d/README"
 
+# W3: type-level / dash-truncated drop-in dirs ARE part of the effective config
+_sat_unit "$SATROOT/d_svc_ok" ensemble-views.service "ensemble-main.service"
+mkdir -p "$SATROOT/d_svc_ok/service.d"
+printf '[Service]\nEnvironment=X=1\n' > "$SATROOT/d_svc_ok/service.d/10-svc.conf"
+_sat_unit "$SATROOT/d_svc_partof" ensemble-views.service "ensemble-main.service"
+mkdir -p "$SATROOT/d_svc_partof/service.d"
+printf '[Unit]\nPartOf=ensemble-main.service\n' > "$SATROOT/d_svc_partof/service.d/10-p.conf"
+_sat_unit "$SATROOT/d_svc_after" ensemble-views.service "ensemble-main.service"
+mkdir -p "$SATROOT/d_svc_after/service.d"
+printf '[Unit]\nAfter=x.service\n' > "$SATROOT/d_svc_after/service.d/10-a.conf"
+_sat_unit "$SATROOT/d_trunc_partof" ensemble-views.service "ensemble-main.service"
+mkdir -p "$SATROOT/d_trunc_partof/ensemble-.service.d"
+printf '[Unit]\nPartOf=ensemble-main.service\n' > "$SATROOT/d_trunc_partof/ensemble-.service.d/10-p.conf"
+_sat_unit "$SATROOT/d_spec_beats_type" ensemble-views.service "ensemble-main.service"
+mkdir -p "$SATROOT/d_spec_beats_type/ensemble-views.service.d" "$SATROOT/d_spec_beats_type/service.d"
+printf '[Service]\nEnvironment=X=1\n' > "$SATROOT/d_spec_beats_type/ensemble-views.service.d/10-x.conf"
+printf '[Unit]\nAfter=x.service\n' > "$SATROOT/d_spec_beats_type/service.d/10-x.conf"
+_sat_unit "$SATROOT/d_type_loses_rev" ensemble-views.service "ensemble-main.service"
+mkdir -p "$SATROOT/d_type_loses_rev/ensemble-views.service.d" "$SATROOT/d_type_loses_rev/service.d"
+printf '[Unit]\nAfter=x.service\n' > "$SATROOT/d_type_loses_rev/ensemble-views.service.d/10-x.conf"
+printf '[Service]\nEnvironment=X=1\n' > "$SATROOT/d_type_loses_rev/service.d/10-x.conf"
+_sat_unit "$SATROOT/d_etc_type_a" ensemble-views.service "ensemble-main.service"
+mkdir -p "$SATROOT/d_etc_type_a/service.d"
+printf '[Unit]\nAfter=x.service\n' > "$SATROOT/d_etc_type_a/service.d/10-x.conf"
+_sat_unit "$SATROOT/d_run_spec_b" ensemble-views.service "ensemble-main.service"
+mkdir -p "$SATROOT/d_run_spec_b/ensemble-views.service.d"
+printf '[Service]\nEnvironment=X=1\n' > "$SATROOT/d_run_spec_b/ensemble-views.service.d/10-x.conf"
+_sat_unit "$SATROOT/d_dropin_file" ensemble-views.service "ensemble-main.service"
+printf 'not a directory\n' > "$SATROOT/d_dropin_file/ensemble-views.service.d"
+_sat_unit "$SATROOT/d_dash3_partof" ens-a-b.service "ensemble-main.service"
+mkdir -p "$SATROOT/d_dash3_partof/ens-a-.service.d" "$SATROOT/d_dash3_partof/ens-.service.d"
+printf '[Service]\nEnvironment=X=1\n' > "$SATROOT/d_dash3_partof/ens-.service.d/10-svc.conf"
+printf '[Unit]\nPartOf=ensemble-main.service\n' > "$SATROOT/d_dash3_partof/ens-a-.service.d/10-p.conf"
+_sat_unit "$SATROOT/d_dash3_ok" ens-a-b.service "ensemble-main.service"
+mkdir -p "$SATROOT/d_dash3_ok/ens-a-.service.d" "$SATROOT/d_dash3_ok/ens-.service.d" "$SATROOT/d_dash3_ok/service.d"
+printf '[Service]\nEnvironment=X=1\n' > "$SATROOT/d_dash3_ok/ens-a-.service.d/10-svc.conf"
+printf '[Service]\nEnvironment=Y=1\n' > "$SATROOT/d_dash3_ok/ens-.service.d/10-svc2.conf"
+printf '[Service]\nEnvironment=Z=1\n' > "$SATROOT/d_dash3_ok/service.d/10-svc3.conf"
+# S2: .env marker fixtures (quote forms)
+mkdir -p "$SATROOT/d_env_bal" "$SATROOT/d_env_mal" "$SATROOT/d_env_exp"
+printf 'ENSEMBLE_SELF_ENV="live"\n' > "$SATROOT/d_env_bal/.env"
+printf 'ENSEMBLE_SELF_ENV="live\n' > "$SATROOT/d_env_mal/.env"
+printf "export ENSEMBLE_SELF_ENV = 'dev'\n" > "$SATROOT/d_env_exp/.env"
 _sat_unit "$SATROOT/d_peer" ensemble-peer.service "ensemble-main.service"
 _sat_unit "$SATROOT/d_sat" 'ensemble-satellite-views@live.service' "ensemble-main.service"
 _sat_unit "$SATROOT/d_sat_nopartof" 'ensemble-satellite-views@live.service' ""
@@ -426,6 +476,8 @@ loader = importlib.machinery.SourceFileLoader(
 spec = importlib.util.spec_from_loader("uj_twins_sat", loader)
 uj = importlib.util.module_from_spec(spec); sys.modules["uj_twins_sat"] = uj
 loader.exec_module(uj)
+import os as _os
+_SATROOT = _os.environ.get("SATROOT", "")
 for raw in sys.stdin:
     raw = raw.rstrip("\n")
     if not raw:
@@ -434,7 +486,10 @@ for raw in sys.stdin:
     case, leaf, target, core, dirs, leaves, nonlinux, selfenv = parts
     env = {}
     if selfenv and selfenv != "-":
-        env["ENSEMBLE_SELF_ENV"] = selfenv
+        if selfenv.startswith("DOTENV:"):
+            env["INSTALL_DIR"] = _os.path.join(_SATROOT, selfenv[len("DOTENV:"):])
+        else:
+            env["ENSEMBLE_SELF_ENV"] = selfenv
     if dirs and dirs != "-":
         dl = dirs.split(",")
         env["ENSEMBLE_SUPERVISION_UNIT_DIRS"] = " ".join(dl)
@@ -456,16 +511,19 @@ PYEOF
 # unknown, reason = _SAT_REASON.
 sh_sat() { # <leaf> <target> <core-sh> <dirs_csv> <leaves> <nonlinux> <selfenv>
     SAT_LEAF="$1" SAT_TARGET="$2" SAT_CORE="$3" SAT_DIRS="$4" SAT_LEAVES="$5" \
-    SAT_NONLINUX="$6" SAT_SELFENV="$7" SAT_NOINSTALL="$SATROOT/no-install" \
+    SAT_NONLINUX="$6" SAT_SELFENV="$7" SAT_NOINSTALL="$SATROOT/no-install" SATROOT="$SATROOT" \
     SAT_UNAME_BIN="$SAT_UNAME_BIN" \
     bash -c '
         unset SUPERVISION_UNIT ENSEMBLE_RESTART_UNIT ENSEMBLE_SUPERVISION_SATELLITE_LEAVES \
               ENSEMBLE_SUPERVISION_UNIT_DIRS SUPERVISION_UNIT_DIR \
               ENSEMBLE_SELF_ENV POSTGRES_DB
         export INSTALL_DIR="$SAT_NOINSTALL"
+        case "$SAT_SELFENV" in
+            DOTENV:*) export INSTALL_DIR="$SATROOT/${SAT_SELFENV#DOTENV:}" ;;
+        esac
         . "$1" >/dev/null 2>&1
         _supervision_pid_cgroup_leaf() { printf "%s\n" "$SAT_LEAF"; return 0; }
-        case "$SAT_SELFENV" in ""|-) : ;; *) export ENSEMBLE_SELF_ENV="$SAT_SELFENV" ;; esac
+        case "$SAT_SELFENV" in ""|-|DOTENV:*) : ;; *) export ENSEMBLE_SELF_ENV="$SAT_SELFENV" ;; esac
         case "$SAT_DIRS" in ""|-) : ;; *) export ENSEMBLE_SUPERVISION_UNIT_DIRS="${SAT_DIRS//,/ }" ;; esac
         case "$SAT_LEAVES" in
             ""|-) : ;;
@@ -485,7 +543,7 @@ sh_sat() { # <leaf> <target> <core-sh> <dirs_csv> <leaves> <nonlinux> <selfenv>
         rc=$?
         if [ "$rc" = 0 ]; then v=satellite; else v=unknown; fi
         printf "%s|%s\n" "$v" "${_SAT_REASON:-}"
-    ' _ "$UPGRADE_DIR/lib.sh"
+    ' _ "$UPGRADE_DIR/lib.sh" 2>/dev/null
 }
 
 SAT_ROWS="
@@ -514,7 +572,7 @@ dropin-same-name-higher-precedence-bad|ensemble-views.service|u:ensemble-main.se
 dropin-same-name-higher-precedence-good|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_mo_good_a,$SATROOT/d_mo_good_b|-|0|-
 dropin-lex-order-both-read|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_mo_lex|-|0|-
 dropin-across-dirs-merged|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_mo_across_a,$SATROOT/d_mo_across_b|-|0|-
-dropin-exotic-alt-dir|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_mo_altdir|-|0|-
+trunc-d-service-only-qualified|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_mo_altdir|-|0|-
 dropin-non-conf-ignored|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_mo_noconf|-|0|-
 userbus-unresolved-env|ensemble-satellite-views@live.service|u:ensemble-main.service|-|$SATROOT/d_sat|-|0|-
 shapeA-override-of-usernamed-leaf|ensemble-satellite-views@live.service|u:ensemble-main.service|-|$SATROOT/d_sat|ensemble-views.service ensemble-satellite-*@*.service|0|-
@@ -533,6 +591,19 @@ userbus-prefix-variant|xensemble-satellite-views@dev.service|-|-|-|-|0|dev
 userbus-suffix-variant|ensemble-satellite-views@dev.service.bak|-|-|-|-|0|dev
 userbus-empty-env-name|ensemble-satellite-views@.service|-|-|-|-|0|dev
 userbus-other-env-shapeA-override|ensemble-satellite-views@live.service|u:ensemble-main.service|-|$SATROOT/d_sat|ensemble-views.service ensemble-satellite-*@*.service|0|dev
+service-d-service-only-qualified|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_svc_ok|-|0|-
+service-d-partof-refused|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_svc_partof|-|0|-
+service-d-relationship-key-refused|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_svc_after|-|0|-
+trunc-d-partof-refused|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_trunc_partof|-|0|-
+name-specific-beats-type-same-dir|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_spec_beats_type|-|0|-
+type-loses-to-specific-reverse|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_type_loses_rev|-|0|-
+etc-type-beats-run-specific|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_etc_type_a,$SATROOT/d_run_spec_b|-|0|-
+dropin-path-is-file-exotic|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_dropin_file|-|0|-
+dash3-deepest-truncation-partof|ens-a-b.service|u:ensemble-main.service|-|$SATROOT/d_dash3_partof|ens-a-b.service|0|-
+dash3-service-only-truncations|ens-a-b.service|u:ensemble-main.service|-|$SATROOT/d_dash3_ok|ens-a-b.service|0|-
+dotenv-balanced-quote-live|ensemble-satellite-views@live.service|-|-|-|-|0|DOTENV:d_env_bal
+dotenv-malformed-quote-unresolved|ensemble-satellite-views@live.service|-|-|-|-|0|DOTENV:d_env_mal
+dotenv-export-form-dev|ensemble-satellite-views@dev.service|-|-|-|-|0|DOTENV:d_env_exp
 "
 # the unreadable-file row only exists where chmod 000 actually denies the read
 if [ "$(id -u)" != "0" ]; then
@@ -540,7 +611,7 @@ if [ "$(id -u)" != "0" ]; then
 unreadable-unit-file|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_unreadable|-|0|-"
 fi
 
-PY_SAT_LINES="$(printf '%s\n' "$SAT_ROWS" | grep -v '^$' | python3 "$WORK/sat_runner.py" "$REPO_ROOT")"
+PY_SAT_LINES="$(printf '%s\n' "$SAT_ROWS" | grep -v '^$' | SATROOT="$SATROOT" python3 "$WORK/sat_runner.py" "$REPO_ROOT")"
 
 SAT_N=0
 SAT_CARVED=0
@@ -565,7 +636,11 @@ done <<EOF
 $SAT_ROWS
 EOF
 
-[ "$SAT_N" -ge 45 ] && _pass "B2 corpus size ($SAT_N rows)" || _fail "B2 corpus too small" ">=45" "$SAT_N"
+# S4: root-aware — the chmod-000 row is appended only when the read is
+# actually denied; assert the loop consumed EXACTLY the rows present.
+SAT_EXPECT="$(printf '%s\n' "$SAT_ROWS" | grep -c '|')"
+[ "$SAT_N" = "$SAT_EXPECT" ] && _pass "B2 corpus size ($SAT_N rows = rows present)" || _fail "B2 corpus size mismatch" "$SAT_EXPECT" "$SAT_N"
+[ "$SAT_N" -ge 55 ] && _pass "B2 corpus floor ($SAT_N rows)" || _fail "B2 corpus too small" ">=55" "$SAT_N"
 [ "$SAT_CARVED" -gt 0 ] && _pass "B2 corpus exercises the carved verdict ($SAT_CARVED rows)" \
     || _fail "B2 corpus has NO carved row (vacuous)"
 [ "$SAT_CARVED" -lt "$SAT_N" ] && _pass "B2 corpus exercises refusals ($((SAT_N - SAT_CARVED)) rows)" \
@@ -622,6 +697,36 @@ assert_eq "B2 expected unresolved self-env fails closed (shape B not matched)" \
     "userbus-unresolved-env|unknown|leaf-not-satellite" "$(_sat_line userbus-unresolved-env)"
 assert_eq "B2 expected shape-A override of a userbus-named leaf (no selfenv)" \
     "shapeA-override-of-usernamed-leaf|satellite|qualified" "$(_sat_line shapeA-override-of-usernamed-leaf)"
+# W3 — the effective drop-in dir set is HANDLED (type.d / dash truncations)
+assert_eq "B2 expected service.d [Service]-only keeps shape A qualified" \
+    "service-d-service-only-qualified|satellite|qualified" "$(_sat_line service-d-service-only-qualified)"
+assert_eq "B2 expected service.d PartOf refused" \
+    "service-d-partof-refused|unknown|partof-in-dropin" "$(_sat_line service-d-partof-refused)"
+assert_eq "B2 expected service.d relationship key refused" \
+    "service-d-relationship-key-refused|unknown|dropin-relationship-key" "$(_sat_line service-d-relationship-key-refused)"
+assert_eq "B2 expected dash-truncated dir [Service]-only qualified" \
+    "trunc-d-service-only-qualified|satellite|qualified" "$(_sat_line trunc-d-service-only-qualified)"
+assert_eq "B2 expected dash-truncated dir PartOf refused" \
+    "trunc-d-partof-refused|unknown|partof-in-dropin" "$(_sat_line trunc-d-partof-refused)"
+assert_eq "B2 expected name-specific beats type.d (same basename, same dir)" \
+    "name-specific-beats-type-same-dir|satellite|qualified" "$(_sat_line name-specific-beats-type-same-dir)"
+assert_eq "B2 expected type.d loses to name-specific (reverse)" \
+    "type-loses-to-specific-reverse|unknown|dropin-relationship-key" "$(_sat_line type-loses-to-specific-reverse)"
+assert_eq "B2 expected /etc type.d beats /run name-specific (outer unit-dir key, fail closed)" \
+    "etc-type-beats-run-specific|unknown|dropin-relationship-key" "$(_sat_line etc-type-beats-run-specific)"
+assert_eq "B2 expected drop-in path that is a FILE ⇒ exotic-dropin-dir" \
+    "dropin-path-is-file-exotic|unknown|exotic-dropin-dir" "$(_sat_line dropin-path-is-file-exotic)"
+assert_eq "B2 expected deepest dash-truncation PartOf refused (a-b-c → a-.d)" \
+    "dash3-deepest-truncation-partof|unknown|partof-in-dropin" "$(_sat_line dash3-deepest-truncation-partof)"
+assert_eq "B2 expected all truncations [Service]-only qualified" \
+    "dash3-service-only-truncations|satellite|qualified" "$(_sat_line dash3-service-only-truncations)"
+# S2 — .env quote forms (both ends required; malformed fails closed)
+assert_eq "B2 expected .env balanced quotes ⇒ live carved" \
+    "dotenv-balanced-quote-live|satellite|qualified-user-bus" "$(_sat_line dotenv-balanced-quote-live)"
+assert_eq "B2 expected .env MALFORMED quote ⇒ unresolved ⇒ not carved" \
+    "dotenv-malformed-quote-unresolved|unknown|leaf-not-satellite" "$(_sat_line dotenv-malformed-quote-unresolved)"
+assert_eq "B2 expected .env export form ⇒ dev carved" \
+    "dotenv-export-form-dev|satellite|qualified-user-bus" "$(_sat_line dotenv-export-form-dev)"
 assert_eq "B2 expected no-core-leaves short-circuit" \
     "no-core-leaves|unknown|no-core-leaves" "$(_sat_line no-core-leaves)"
 assert_eq "B2 expected no-satellite-leaves" \

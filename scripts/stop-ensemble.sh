@@ -514,43 +514,16 @@ _alive() { kill -0 "$1" 2>/dev/null; }
 
 owned_pids=""
 _classify() {
-    local pid="$1" args="" comm="" cwd=""
+    local pid="$1" args="" comm="" cwd="" kind=""
     args="$(ps -o args= -p "$pid" 2>/dev/null)" || return 1
     comm="$(ps -o comm= -p "$pid" 2>/dev/null)"
     [ -n "$args" ] || return 1
 
-    # ── C4 satellite carve-out by cgroup leaf (satellites plan; NC12) ──────
-    # THE SECOND CARVE POINT (plan.md:181 "Single carve point (G)"): the
-    # census (lib.sh _supervision_owned_pids) and this Tier-1b comm tier
-    # are two independent realisations of the same ownership predicate —
-    # carving only one would be a split brain. A pid recognised by the
-    # carve predicate is NOT ours for the pid-scoped stop shapes: it is
-    # never signalled (no TERM on its pid — E2, NC12). TWO-GATE: `_classify`
-    # is itself the census's entry filter (gate 1 — argv/cwd ownership
-    # tiers); the carve predicate is gate 2 — the cgroup LEAF decides, two
-    # shapes: shape A (leaf ∈ the satellite leaf set + base-file
-    # PartOf=<our unit>) and shape B (user-bus transient: anchored leaf ==
-    # `ensemble-satellite-views@<self-env>.service`). The predicate is
-    # lib.sh's _supervision_satellite_carve (sourced above): by cgroup
-    # leaf, never path-based; strict and fail-closed — any refusal leaves
-    # the pid owned, so a genuinely stray `current/ensemble-prod` pid is
-    # still TERMed. _SAT_CORE_LEAVES (the AUTO rule's target set) is
-    # prepared by the pre-pass in the main flow; _SAT_CARVE_SKIP=1 disables
-    # the carve for that pre-pass's own ownership probes. Nothing is read
-    # off Linux.
-    if [ -z "${_SAT_CARVE_SKIP:-}" ] && _supervision_satellite_carve "$pid" "${_SAT_CORE_LEAVES:-}"; then
-        _sat_leaf="$(_supervision_pid_cgroup_leaf "$pid" 2>/dev/null)" || _sat_leaf="?"
-        printf 'stop-ensemble: satellite carve-out (C4): pid %s sits in satellite cgroup leaf %s — NOT ours for the pid-scoped stop; no TERM on its pid (NC12)\n' "$pid" "$_sat_leaf" >&2
-        return 1
-    fi
     # Tier 1a: anchored executable path token in the command line.
     if printf '%s\n' "$args" | grep -Eq "${ESC_DIR}/launcher\.sh( |$)"; then
-        echo "launcher-path"
-        return 0
-    fi
-    if printf '%s\n' "$args" | grep -Eq "(${ESC_DIR}|${ESC_PHYS})/(current/)?ensemble-prod( |$)"; then
-        echo "binary-path"
-        return 0
+        kind="launcher-path"
+    elif printf '%s\n' "$args" | grep -Eq "(${ESC_DIR}|${ESC_PHYS})/(current/)?ensemble-prod( |$)"; then
+        kind="binary-path"
     fi
 
     # Tier 1b: ensemble-shaped + cwd is the install dir (logical OR
@@ -559,20 +532,51 @@ _classify() {
     # `./launcher.sh` (relative argv — Tier 1a's absolute anchor cannot
     # match it), and the launcher must still stop LAUNCHER-FIRST so the
     # daemon gets its single TERM via the trap forward (review M2).
-    if printf '%s\n' "$args" | grep -Eq '(ensemble-prod)( |$)' \
-        || printf '%s\n' "$comm" | grep -Eq 'ensemble-prod' \
-        || printf '%s\n' "$args" | grep -Eq '(^| )([^ ]*/)?launcher\.sh( |$)'; then
+    if [ -z "$kind" ] \
+        && { printf '%s\n' "$args" | grep -Eq '(ensemble-prod)( |$)' \
+             || printf '%s\n' "$comm" | grep -Eq 'ensemble-prod' \
+             || printf '%s\n' "$args" | grep -Eq '(^| )([^ ]*/)?launcher\.sh( |$)'; }; then
         cwd="$(_cwd_of "$pid")"
         if [ "$cwd" = "$INSTALL_DIR" ] || [ "$cwd" = "$PHYS_DIR" ]; then
             if printf '%s\n' "$args" | grep -Eq '(^| )([^ ]*/)?launcher\.sh( |$)'; then
-                echo "cwd-launcher"
+                kind="cwd-launcher"
             else
-                echo "cwd"
+                kind="cwd"
             fi
-            return 0
         fi
     fi
-    return 1
+    [ -n "$kind" ] || return 1
+
+    # ── C4 satellite carve-out by cgroup leaf (satellites plan; NC12) ──────
+    # THE SECOND CARVE POINT (plan.md:181 "Single carve point (G)"): the
+    # census (lib.sh _supervision_owned_pids) and this Tier-1b comm tier
+    # are two independent realisations of the same ownership predicate —
+    # carving only one would be a split brain. A pid recognised by the
+    # carve predicate is NOT ours for the pid-scoped stop shapes: it is
+    # never signalled (no TERM on its pid — E2, NC12). TWO-GATE (S3/W2 —
+    # order stated exactly): GATE 1 is the tier filter above (tier-1a
+    # anchored argv, tier-1b ensemble-shaped + cwd == the install dir) —
+    # the pid must already be OURS for the carve to be consulted, exactly as
+    # in the census (`_supervision_owned_pids` applies the same predicate
+    # AFTER its tiers + cwd gate). GATE 2 is the cgroup LEAF: shape A (leaf ∈
+    # the satellite leaf set + base-file PartOf=<our unit>) and shape B
+    # (user-bus transient: anchored leaf ==
+    # `ensemble-satellite-views@<self-env>.service`). The predicate is
+    # lib.sh's _supervision_satellite_carve (sourced above): by cgroup leaf,
+    # never path-based; strict and fail-closed — any refusal leaves the pid
+    # owned, so a genuinely stray `current/ensemble-prod` pid is still TERMed.
+    # A FOREIGN pid (tier/cwd rejected) never reaches the carve ⇒ no
+    # diagnostic noise about pids that were never ours. _SAT_CORE_LEAVES (the
+    # AUTO rule's target set) is prepared by the pre-pass in the main flow;
+    # _SAT_CARVE_SKIP=1 disables the carve for that pre-pass's own ownership
+    # probes. Nothing is read off Linux.
+    if [ -z "${_SAT_CARVE_SKIP:-}" ] && _supervision_satellite_carve "$pid" "${_SAT_CORE_LEAVES:-}"; then
+        _sat_leaf="$(_supervision_pid_cgroup_leaf "$pid" "${ENSEMBLE_SUPERVISION_PROC_ROOT:-/proc}" 2>/dev/null)" || _sat_leaf="?"
+        printf 'stop-ensemble: satellite carve-out (C4): pid %s sits in satellite cgroup leaf %s — NOT ours for the pid-scoped stop; no TERM on its pid (NC12)\n' "$pid" "$_sat_leaf" >&2
+        return 1
+    fi
+    echo "$kind"
+    return 0
 }
 
 # ── Port reporting (NEVER a kill selector) ──────────────────────────────────
@@ -886,7 +890,7 @@ _SAT_CARVE_PRESENT=0
 if [ "$(uname -s)" = "Linux" ]; then
     _sat_leaves="$(_supervision_satellite_leaves)"
     for pid in $raw; do
-        _sat_leaf="$(_supervision_pid_cgroup_leaf "$pid" 2>/dev/null)" || _sat_leaf=""
+        _sat_leaf="$(_supervision_pid_cgroup_leaf "$pid" "${ENSEMBLE_SUPERVISION_PROC_ROOT:-/proc}" 2>/dev/null)" || _sat_leaf=""
         if [ -n "$_sat_leaf" ] && _supervision_satellite_leaf_candidate "$_sat_leaf" "$_sat_leaves"; then
             _SAT_CARVE_PRESENT=1
             break
@@ -895,7 +899,7 @@ if [ "$(uname -s)" = "Linux" ]; then
     if [ "$_SAT_CARVE_PRESENT" = 1 ]; then
         _SAT_CACHE=""
         for pid in $raw; do
-            _sat_leaf="$(_supervision_pid_cgroup_leaf "$pid" 2>/dev/null)" || _sat_leaf=""
+            _sat_leaf="$(_supervision_pid_cgroup_leaf "$pid" "${ENSEMBLE_SUPERVISION_PROC_ROOT:-/proc}" 2>/dev/null)" || _sat_leaf=""
             [ -n "$_sat_leaf" ] || continue
             _supervision_satellite_leaf_candidate "$_sat_leaf" "$_sat_leaves" && continue
             _SAT_CARVE_SKIP=1 _classify "$pid" >/dev/null 2>&1 || continue

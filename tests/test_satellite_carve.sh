@@ -39,6 +39,14 @@
 #      never matched; unresolved/opt-out ⇒ stays owned; DUAL_FIGHT preflight
 #      `conforming` with a live user-bus satellite and exit 78 when the env
 #      is mismatched (stray path unchanged). No `user.slice` rule.
+#   H  review punch-list (2026-12-19): W2 — the carve REFUSAL diagnostic is
+#      stderr-only, exact shape, once per refused pid, never for ordinary
+#      leaves, never on stdout; W3 — the EFFECTIVE drop-in dir set (type-level
+#      `service.d`, dash-truncated `ensemble-.service.d`) is parsed under the
+#      same strict rule ([Service]-only ⇒ still qualified; PartOf ⇒ refused);
+#      hard pins (fault token line, bare exit 78, emitters, Check A untouched);
+#      W1 — the proc-root knob reaches ONLY the carve; S7 — the glob-shaped
+#      leaf list never pathname-expands.
 #
 # FENCES (all load-bearing):
 #   * FAKE_HOME under /tmp + POSTGRES_* scrubbed per-variable (never the
@@ -151,6 +159,17 @@ census() {
 # stop_dry — runs the REAL stop-ensemble.sh in DRY_RUN against the fixture.
 stop_dry() {
     DRY_RUN=1 WAIT_S=3 bash "$STOP" "$INSTALL" "$PORT" 2>&1
+}
+
+# census_err <errfile> — the census with stdout as the pid list and stderr
+# captured to <errfile> (the W2 diagnostic is stderr-only).
+census_err() {
+    bash -c 'export INSTALL_DIR="$1"; . "$2" >/dev/null 2>&1; _supervision_owned_pids' _ "$INSTALL" "$LIB" 2>"$1"
+}
+
+# carve_verdict <pid> <core> — the carve predicate directly → "rc|reason".
+carve_verdict() {
+    bash -c '. "$1" >/dev/null 2>&1; export INSTALL_DIR="$4"; _SAT_CACHE=""; _supervision_satellite_carve "$2" "$3" >/dev/null 2>/dev/null; rc=$?; printf "%s|%s\n" "$rc" "${_SAT_REASON:-}"' _ "$LIB" "$1" "${2:-}" "$INSTALL"
 }
 
 in_list() { # in_list <needle> <newline-list>
@@ -501,6 +520,87 @@ printf '%s\n' "$UB_BODY" | grep -q 'user\.slice' \
     && _f "G6 a user.slice test appears in _supervision_satellite_userbus_leaf (forbidden — leaf-only match)" || _p
 printf '%s\n' "$UB_BODY" | grep -qF 'ensemble-satellite-views@' && _p || _f "G6 anchored full-leaf equality missing (unit-name prefix)"
 printf '%s\n' "$UB_BODY" | grep -qF '{senv}.service" ]' && _p || _f "G6 anchored full-leaf equality missing (resolved-env suffix)"
+
+# ── H. review punch-list (2026-12-19) ───────────────────────────────────────
+echo "== H: refusal diagnostic (W2) + effective drop-in dirs (W3) + hard pins =="
+
+# W3 — the EFFECTIVE drop-in dir set: type-level `service.d` and the
+# dash-truncated `ensemble-.service.d` are parsed under the SAME strict rule
+mkunit ensemble-views.service "ensemble-main.service"
+mkdir -p "$UNITS/service.d"
+printf '[Service]\nEnvironment=X=1\n' > "$UNITS/service.d/10-svc.conf"
+V="$(SUPERVISION_UNIT=ensemble-main.service carve_verdict "$VIEWS" "")"
+[ "$V" = "0|qualified" ] && _p || _f "H1 service.d [Service]-only must keep shape A qualified (got $V)"
+printf '[Unit]\nPartOf=ensemble-main.service\n' > "$UNITS/service.d/10-svc.conf"
+V="$(SUPERVISION_UNIT=ensemble-main.service carve_verdict "$VIEWS" "")"
+[ "$V" = "1|partof-in-dropin" ] && _p || _f "H1 service.d PartOf must refuse with partof-in-dropin (got $V)"
+rm -rf "$UNITS/service.d"
+mkdir -p "$UNITS/ensemble-.service.d"
+printf '[Service]\nEnvironment=X=1\n' > "$UNITS/ensemble-.service.d/10-svc.conf"
+V="$(SUPERVISION_UNIT=ensemble-main.service carve_verdict "$VIEWS" "")"
+[ "$V" = "0|qualified" ] && _p || _f "H1 ensemble-.service.d [Service]-only must keep shape A qualified (got $V)"
+printf '[Unit]\nPartOf=ensemble-main.service\n' > "$UNITS/ensemble-.service.d/10-svc.conf"
+V="$(SUPERVISION_UNIT=ensemble-main.service carve_verdict "$VIEWS" "")"
+[ "$V" = "1|partof-in-dropin" ] && _p || _f "H1 ensemble-.service.d PartOf must refuse (got $V)"
+rm -rf "$UNITS/ensemble-.service.d"
+# end-to-end: with a benign host-wide service.d the census still carves
+mkdir -p "$UNITS/service.d"
+printf '[Service]\nEnvironment=X=1\n' > "$UNITS/service.d/10-svc.conf"
+OUT="$(census)"
+in_list "$VIEWS" "$OUT" && _f "H1 census: benign service.d defeated shape A (pid owned)" || _p
+rm -rf "$UNITS/service.d"
+
+# W2 — the refusal diagnostic: stderr ONLY, exact shape, ONCE per refused pid
+mkunit ensemble-views.service ""
+mkdir -p "$UNITS/ensemble-views.service.d"
+printf '[Unit]\nPartOf=ensemble-main.service\n' > "$UNITS/ensemble-views.service.d/10-p.conf"
+OUT="$(census_err "$TMP/err_h2")"
+in_list "$VIEWS" "$OUT" && _p || _f "H2 partof-in-dropin: pid must stay owned"
+N="$(grep -c "supervision: satellite carve-out REFUSED pid $VIEWS (leaf ensemble-views.service): partof-in-dropin — pid stays owned" "$TMP/err_h2")"
+[ "$N" = "1" ] && _p || _f "H2 diagnostic exact line not emitted exactly once (count=$N)"
+printf '%s\n' "$OUT" | grep -q 'REFUSED' && _f "H2 diagnostic leaked into STDOUT (census output must stay a clean pid list)" || _p
+grep -q "REFUSED pid $STRAY " "$TMP/err_h2" && _f "H2 diagnostic emitted for an ordinary (non-satellite-looking) leaf — spam" || _p
+grep -q "REFUSED pid $MAIN " "$TMP/err_h2" && _f "H2 diagnostic emitted for the main pid" || _p
+# a user-bus-SHAPED leaf with a mismatched / opted-out env is still handed to
+# the predicate and its refusal is diagnosable
+rm -rf "$UNITS/ensemble-views.service.d"
+mkunit ensemble-views.service "ensemble-main.service"
+OUT="$(ENSEMBLE_SELF_ENV=dev census_err "$TMP/err_h2b")"
+in_list "$UBL" "$OUT" && _p || _f "H2 @live under self-env=dev must stay owned"
+grep -q "REFUSED pid $UBL (leaf ensemble-satellite-views@live.service): leaf-not-satellite — pid stays owned" "$TMP/err_h2b" && _p || _f "H2 user-bus env-mismatch refusal not diagnosed"
+grep -q "REFUSED pid $UBD " "$TMP/err_h2b" && _f "H2 a CARVED pid wrongly diagnosed as refused" || _p
+OUT="$(ENSEMBLE_SELF_ENV=off census_err "$TMP/err_h2c")"
+in_list "$UBD" "$OUT" && _p || _f "H2 opt-out self-env: @dev must stay owned"
+grep -q "REFUSED pid $UBD (leaf ensemble-satellite-views@dev.service): leaf-not-satellite — pid stays owned" "$TMP/err_h2c" && _p || _f "H2 opt-out refusal not diagnosed"
+# ONCE per refused pid per PROCESS: two predicate calls in one shell → one line
+rm -f "$TMP/err_h2d"
+ENSEMBLE_SELF_ENV=off bash -c '. "$1" >/dev/null 2>&1; export INSTALL_DIR="$2"; _SAT_CACHE=""; _supervision_satellite_carve "$3" "" >/dev/null 2>>"$4"; _supervision_satellite_carve "$3" "" >/dev/null 2>>"$4"; true' _ "$LIB" "$INSTALL" "$UBD" "$TMP/err_h2d"
+N="$(grep -c "REFUSED pid $UBD " "$TMP/err_h2d")"
+[ "$N" = "1" ] && _p || _f "H2 diagnostic not once-per-pid-per-process (count=$N)"
+
+# hard pins — the refusal path is byte-identical: token line, bare exit 78,
+# emitters, Check A untouched by the diagnostic
+[ "$(grep -c 'fault="owned-pids-outside-unit-cgroup"' "$LIB")" = "1" ] && _p || _f "H3 fault token assignment count != 1"
+DF_BODY="$(sed -n '/^supervision_dualfight_check() {/,/^}/p' "$LIB")"
+[ "$(printf '%s\n' "$DF_BODY" | grep -c '^ *exit 78$')" = "1" ] && _p || _f "H3 bare exit 78 count in supervision_dualfight_check != 1"
+[ "$(printf '%s\n' "$DF_BODY" | grep -c 'journal_history_append halt "supervision DUAL_FIGHT (')" = "1" ] && _p || _f "H3 DUAL_FIGHT emitter count in supervision_dualfight_check != 1"
+[ "$(grep -c 'journal_history_append halt "supervision DUAL_FIGHT (' "$LIB")" = "3" ] && _p || _f "H3 DUAL_FIGHT emitter total != 3"
+printf '%s\n' "$DF_BODY" | grep -q '_sat_refuse' && _f "H3 the W2 diagnostic is wired into Check A (must stay byte-identical)" || _p
+SATREF_BODY="$(sed -n '/^_sat_refuse() {/,/^}/p' "$LIB")"
+printf '%s\n' "$SATREF_BODY" | grep -q 'journal_history_append' && _f "H3 _sat_refuse must NOT be a journal emitter" || _p
+printf '%s\n' "$SATREF_BODY" | grep -q '>&2' && _p || _f "H3 _sat_refuse does not write to stderr"
+# W1 — the proc-root seam reaches ONLY the carve: the shared parser defaults
+# to /proc and the other consumers pass no root
+grep -q 'root="${2:-/proc}"' "$LIB" && _p || _f "H4 shared cgroup parser lost its /proc default"
+PATH_BODY="$(sed -n '/^_supervision_pid_cgroup_path() {/,/^}/p' "$LIB")"
+LEAF_BODY="$(sed -n '/^_supervision_pid_cgroup_leaf() {/,/^}/p' "$LIB")"
+printf '%s\n' "$PATH_BODY" | grep -q 'ENSEMBLE_SUPERVISION_PROC_ROOT' && _f "H4 the shared cgroup parser still reads the proc-root knob (radius not scoped)" || _p
+printf '%s\n' "$LEAF_BODY" | grep -q 'ENSEMBLE_SUPERVISION_PROC_ROOT' && _f "H4 the shared leaf wrapper still reads the proc-root knob (radius not scoped)" || _p
+[ "$(sed -n '/^_supervision_satellite_carve() {/,/^}/p' "$LIB" | grep -c 'ENSEMBLE_SUPERVISION_PROC_ROOT')" = "1" ] && _p || _f "H4 the carve predicate must pass the knob exactly once"
+# S7 — the glob-shaped leaf list never pathname-expands
+mkdir -p "$TMP/globcwd" && printf 'x\n' > "$TMP/globcwd/ensemble-satellite-zzz@live.service"
+( cd "$TMP/globcwd" && ENSEMBLE_SUPERVISION_SATELLITE_LEAVES='ensemble-satellite-*@*.service' bash -c '. "$1" >/dev/null 2>&1; _supervision_satellite_leaves' _ "$LIB" ) | grep -qFx 'ensemble-satellite-*@*.service' \
+    && _p || _f "S7 leaf list expanded against the cwd (pattern replaced by a filename)"
 
 # ── summary ─────────────────────────────────────────────────────────────────
 echo

@@ -7532,11 +7532,12 @@ def _supervision_classify_leaf(leaf: str) -> tuple[str, str]:
 # TWINS MIRROR of the shell carve predicate (scripts/upgrade/lib.sh
 # `_supervision_satellite_carve` — the leaf-level part:
 # `_supervision_satellite_leaf_match` + `_supervision_satellite_qualifies` +
-# `_supervision_unit_effective` + `_su_parse_file`). ADVISORY ONLY: the gate
-# lives in the shell preflight / stop; this twin classifies for the
-# daemon-side record and carries the SAME verdict + reason vocabulary so the
-# shared fixture corpus (tests/test_supervision_twins.sh §B2) proves the two
-# agree cell-for-cell.
+# `_supervision_unit_effective` + `_su_parse_file`). TEST / ADVISORY TWIN
+# ONLY — it has NO production caller (nothing in the daemon invokes it; the
+# gate lives in the shell preflight / stop). It exists so the shared fixture
+# corpus (tests/test_supervision_twins.sh §B2) can prove the python mirror
+# carries the SAME verdict + reason vocabulary as the shell gate,
+# cell-for-cell. Do not wire it into a production path from here.
 #   verdict "satellite" + reason "qualified" ⇒ the pid owning `leaf` is a
 #       SUPERVISED SATELLITE — its cgroup leaf is in the satellite leaf set
 #       (default only `ensemble-views.service`; ENSEMBLE_SUPERVISION_SATELLITE_
@@ -7705,8 +7706,14 @@ def _supervision_effective_unit(
     HIGHEST-precedence dir (first wins); different basenames apply in
     lexicographic order regardless of dir — the order decides WHICH drop-ins
     are read, and any read drop-in carrying a relationship key refuses the
-    unit. ``<prefix>-.service.d`` / ``.service.d`` ("exotic" drop-in dirs)
-    and a non-regular drop-in entry ⇒ ``exotic-dropin-dir``."""
+    unit. DROP-IN DIR SET (W3 — HANDLE, never a silent fleet-wide refuse):
+    the unit's own ``<unit>.d``, EVERY dash-truncation (``a-b-c.service`` →
+    ``a-b-.service.d``, ``a-.service.d``) and the type-level ``<type>.d``
+    (e.g. ``service.d``) are all part of the effective config (systemd.unit(5))
+    and all parsed under the same strict rule. Same-basename collisions: unit
+    dir precedence (/etc > /run > /usr) is the OUTER key, dir specificity the
+    INNER key (unit > truncated > type) — first wins. A non-dir drop-in path
+    or a non-regular ``*.conf`` entry ⇒ ``exotic-dropin-dir``."""
     if not unit:
         return [], "unit-missing"
     base = ""
@@ -7730,13 +7737,21 @@ def _supervision_effective_unit(
     partof, reason = _supervision_read_unit_file(real, False)
     if reason:
         return [], reason
-    prefix = unit.split("-", 1)[0]
     suffix = unit.rsplit(".", 1)[-1]
+    ddirs = [unit + ".d"]
+    t_name = unit
+    while "-" in t_name:
+        t_name = t_name.rsplit("-", 1)[0]
+        ddirs.append(t_name + "-." + suffix + ".d")
+    if suffix != unit:
+        ddirs.append(suffix + ".d")
     seen: set[str] = set()
     entries: list[tuple[str, str]] = []
-    for d in dirs:
-        dd = os.path.join(d, unit + ".d")
-        if os.path.exists(dd) or os.path.islink(dd):
+    for d in dirs:                      # OUTER: unit-dir precedence
+        for ddn in ddirs:               # INNER: unit > truncated > type
+            dd = os.path.join(d, ddn)
+            if not (os.path.exists(dd) or os.path.islink(dd)):
+                continue
             if os.path.islink(dd) or not os.path.isdir(dd):
                 return [], "exotic-dropin-dir"
             try:
@@ -7752,23 +7767,9 @@ def _supervision_effective_unit(
                 if not os.path.isfile(full):
                     return [], "exotic-dropin-dir"
                 if nm in seen:
-                    continue  # same basename in a lower-precedence dir: first wins
+                    continue  # same basename elsewhere: first wins
                 seen.add(nm)
                 entries.append((nm, full))
-        for alt in (
-            os.path.join(d, prefix + "-." + suffix + ".d"),
-            os.path.join(d, suffix + ".d"),
-        ):
-            if os.path.isdir(alt):
-                try:
-                    alt_listing = os.listdir(alt)
-                except OSError:
-                    alt_listing = []
-                for nm in alt_listing:
-                    if nm.endswith(".conf") and os.path.exists(
-                        os.path.join(alt, nm)
-                    ):
-                        return [], "exotic-dropin-dir"
     for _nm, epath in sorted(entries):
         _p, reason = _supervision_read_unit_file(epath, True)
         if reason:
@@ -7802,8 +7803,11 @@ def _supervision_dotenv_value(key: str, env: dict[str, str]) -> str | None:
     """Read one ``KEY=value`` from ``$INSTALL_DIR/.env`` — twins mirror of
     lib.sh ``_supervision_dotenv_value`` (the pipeline .env rung: deploy /
     Makefile invocations do not export the staged env). First matching line
-    only; strips an optional ``export `` prefix and one layer of matching
-    quotes. Returns None when absent/unreadable/empty — never raises."""
+    only; strips an optional ``export `` prefix and ONE layer of quotes ONLY
+    when BOTH ends carry the same quote char (S2, twins-pinned with lib.sh
+    ``_supervision_dotenv_value``): a MALFORMED (unbalanced) quote is left
+    verbatim so the value can never equal a valid enum / expected DB — fail
+    closed. Returns None when absent/unreadable/empty — never raises."""
     install = (env.get("INSTALL_DIR") or "").strip()
     if not install:
         return None
@@ -7822,14 +7826,8 @@ def _supervision_dotenv_value(key: str, env: dict[str, str]) -> str | None:
         if not m:
             continue
         v = m.group(1)
-        if v.startswith('"'):
-            v = v[1:]
-            if v.endswith('"'):
-                v = v[:-1]
-        elif v.startswith("'"):
-            v = v[1:]
-            if v.endswith("'"):
-                v = v[:-1]
+        if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
+            v = v[1:-1]
         return v or None
     return None
 
@@ -7926,9 +7924,11 @@ def _supervision_classify_satellite(
     is_linux: bool | None = None,
 ) -> tuple[str, str]:
     """C4 carve-out verdict for the pid whose cgroup leaf is ``leaf`` — the
-    python twin of the shell ``_supervision_satellite_carve`` (leaf-level,
-    GATE 2: the caller has already admitted the pid through the census
-    ownership tiers — GATE 1).
+    python TEST / ADVISORY twin of the shell ``_supervision_satellite_carve``
+    (leaf-level, GATE 2: the caller has already admitted the pid through the
+    census ownership tiers — GATE 1). NO production caller: the gate is the
+    shell predicate; this mirror exists for the twins-agree corpus
+    (tests/test_supervision_twins.sh §B2).
 
     Returns ``(verdict, reason)``: ``("satellite", "qualified")`` (shape A)
     or ``("satellite", "qualified-user-bus")`` (shape B) when the pid IS a
