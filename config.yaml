@@ -142,7 +142,7 @@ auth:
 #     scopes: ["openid", "profile", "email"]
 #     session_ttl_seconds: 28800                      # 8h
 #     allowed_origins:                                # REQUIRED while auth is ON
-#       - "https://ensemble.example.com"              # (replaces wildcard+credentials CORS)
+#       - "https://ensemble.example.com"              # (replaces wildcard+credentials CORS; wildcard-every-origin entries like '*' refused w/ credentials)
 #     # redirect_uri: "https://ensemble.example.com/api/auth/callback"  # EXACT-URI override
 #     # external_redirect_base: "https://ensemble.example.com"          # tier-1 base override (proxy deployments)
 #     cookie_samesite: "Lax"
