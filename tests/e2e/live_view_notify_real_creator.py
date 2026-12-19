@@ -224,7 +224,7 @@ WAKE_DEADLINE_S = 120.0
 PARK_RELEASE_TIMEOUT_S = 180.0
 
 #: The creator states a wake proof may end in.
-WAKE_FINAL_STATES = ("completed", "error", "failed", "terminated")
+WAKE_FINAL_STATES = ("completed", "error", "failed")
 
 
 def now_iso() -> str:
@@ -1351,17 +1351,20 @@ def sidecar_session_lookups(
     payload = json.loads(proc.stdout.strip().splitlines()[-1])
     # POST-FIX PREDICTION (the door gate is deleted — the shared lane is
     # the sole wake/refuse authority, FE parity): refused = not_found +
-    # superseded ONLY; every other status (completed / error / terminated
-    # / failed / running / idle) is ENQUEUED (the is_terminal_revival
-    # branch revives it). The old pre-fix prediction ("terminal-refusal")
-    # is gone — this harness measures the FIX, it does not re-assert the
-    # deleted gate.
+    # superseded + terminated (creator_instance_terminated); every other
+    # status (completed / error / failed / running / idle) is ENQUEUED
+    # (the is_terminal_revival branch revives it). The old pre-fix
+    # prediction ("terminal-refusal") is gone — this harness measures
+    # the FIX, it does not re-assert the deleted gate.
     superseded_ids = set(payload.get("superseded_ids") or [])
+    status_read = payload.get("status_read") or {}
     payload["predicted_branch"] = {
         iid: (
             "superseded-refusal"
             if iid in superseded_ids
-            else ("not_found" if not payload.get("sees_row", {}).get(iid) else "enqueue")
+            else ("not_found" if not payload.get("sees_row", {}).get(iid)
+                  else ("creator_instance_terminated"
+                        if status_read.get(iid) == "terminated" else "enqueue"))
         )
         for iid in instance_ids
     }
@@ -1520,8 +1523,7 @@ def wake_timeline_poller(
         "        if st == 'running' and status_running_at is None:\n"
         "            status_running_at = now\n"
         "            status_running_at_db = row[1] if row else None\n"
-        "        if last_status == 'running' and st in ('completed', 'error', 'failed', "
-        "'terminated') and turn_end_at is None:\n"
+        "        if last_status == 'running' and st in ('completed', 'error', 'failed') and turn_end_at is None:\n"
         "            turn_end_at = now\n"
         "            final_status = st\n"
         "        last_status = st\n"
