@@ -22,13 +22,20 @@ Coverage map (the module brief's test list):
   the caller's tree root, and never consults the default resolver;
 * the success envelope's shape, for ``rejoined`` True and False;
 * EVERY typed refusal of the join-admission family maps to its own
-  token;
+  token — including the naming-registry collision (``member-name-
+  collision``), a DUAL-FAMILY subclass caught BEFORE the base arm;
 * an UNEXPECTED exception answers the house internal-error envelope
   and never leaks the raw exception text (the PB-F1 leak class).
 
-The service is STUBBED throughout: the real ``rejoin_room`` is another
-module's method (slot 1). This suite pins the TOOL contract — the
-arguments the verb passes and the envelope it answers.
+The service is STUBBED through section 6: those legs pin the TOOL
+contract — the arguments the verb passes and the envelope it answers.
+Section 7 (``TestComposedRealService``) drives the verb through the
+REAL ``RoomChatService`` + repository over file-backed SQLite (the P1
+room-matrix harness) and asserts the DB side effects: the no-row
+caller is refused ``not-a-member`` (slot-1's default-refusal
+``rejoin_room``; SKIPPED until slot 1 lands), the happy LEFT-row
+rejoin reactivates the caller's OWN row, and a collision maps to its
+own token — never to ``not-a-member``.
 """
 
 from __future__ import annotations
@@ -38,8 +45,12 @@ import json
 from typing import Any
 
 import pytest
+from sqlalchemy import text
 from unittest.mock import AsyncMock, MagicMock
 
+from daemon.repositories.event.models import Event
+from daemon.repositories.room import RoomChatService, RoomRepository
+from daemon.repositories.room.models import ChatRoomMember
 from daemon.repositories.room.membership import (
     RoomJoinCrossTreeError,
     RoomJoinError,
@@ -48,6 +59,7 @@ from daemon.repositories.room.membership import (
     RoomJoinRoomStateError,
     RoomJoinUnknownRoomError,
 )
+from daemon.repositories.room.repository import MemberNameCollisionError
 from daemon.tools._tool_registry import (
     DYNAMIC_TOOL_NAMES,
     KNOWN_TOOL_NAMES,
@@ -60,6 +72,7 @@ from daemon.tools.room import (
     TOKEN_DEFAULT_ROOM_NOT_AVAILABLE,
     TOKEN_INTERNAL_ERROR,
     TOKEN_MEMBER_CAP,
+    TOKEN_MEMBER_NAME_COLLISION,
     TOKEN_NOT_A_MEMBER,
     TOKEN_NOT_AUTHORIZED,
     TOKEN_NO_ROOM_SERVICE,
@@ -69,6 +82,13 @@ from daemon.tools.room import (
     TOKEN_UNKNOWN_AGENT,
     RoomRejoinInput,
     create_room_tools,
+)
+from tests.helpers.room_harness import (
+    count_rows,
+    join_member,
+    make_room,
+    make_room_engine,
+    seed_instance,
 )
 
 TREE_ROOT = "tree-1"
@@ -294,7 +314,11 @@ def test_a_missing_rejoined_flag_answers_false() -> None:
         (RoomJoinCrossTreeError, TOKEN_CROSS_TREE),
         (RoomJoinMemberCapError, TOKEN_MEMBER_CAP),
         (RoomJoinRoomCapError, TOKEN_ROOM_CAP),
+        # post-F1 the real service raises RoomJoinNotAMemberError (a
+        # RoomJoinError subclass) — caught by the same base arm; the
+        # stub uses the plain base to pin exactly that catch site.
         (RoomJoinError, TOKEN_NOT_A_MEMBER),
+        (MemberNameCollisionError, TOKEN_MEMBER_NAME_COLLISION),
     ],
 )
 def test_every_typed_refusal_maps_to_its_token(exc: type, token: str) -> None:
@@ -306,9 +330,14 @@ def test_every_typed_refusal_maps_to_its_token(exc: type, token: str) -> None:
 
 
 def test_the_subclass_refusals_are_not_collapsed_into_the_base() -> None:
-    """Distinctness pin: the two NEW tokens never collapse into the
+    """Distinctness pin: the three NEW tokens never collapse into the
     family base's ``not-a-member`` (a subclass caught by the wrong
-    branch would answer a WRONG policy statement)."""
+    branch would answer a WRONG policy statement).
+
+    ``MemberNameCollisionError`` is the sharpest case: it subclasses
+    BOTH ``RoomError`` and ``RoomJoinError``, so a base arm placed
+    before it would swallow the collision and mis-report it as
+    ``not-a-member`` — the collision must land on its OWN token."""
     tokens = set()
     for exc in (
         RoomJoinCrossTreeError,
@@ -316,6 +345,7 @@ def test_the_subclass_refusals_are_not_collapsed_into_the_base() -> None:
         RoomJoinRoomCapError,
         RoomJoinRoomStateError,
         RoomJoinUnknownRoomError,
+        MemberNameCollisionError,
         RoomJoinError,
     ):
         manager, _service, _repo = _make_manager(rejoin=exc("refused"))
@@ -327,8 +357,17 @@ def test_the_subclass_refusals_are_not_collapsed_into_the_base() -> None:
         TOKEN_ROOM_CAP,
         TOKEN_ROOM_CLOSED,
         TOKEN_ROOM_NOT_FOUND,
+        TOKEN_MEMBER_NAME_COLLISION,
         TOKEN_NOT_A_MEMBER,
     }, tokens
+    # The collision class is caught DISTINCTLY — never collapsed into
+    # the base arm's not-a-member answer.
+    manager, _service, _repo = _make_manager(
+        rejoin=MemberNameCollisionError("dup")
+    )
+    raw = _call(_tools(manager), {"room_id": "r-1"})
+    assert f"reason={TOKEN_MEMBER_NAME_COLLISION}" in raw, raw
+    assert f"reason={TOKEN_NOT_A_MEMBER}" not in raw, raw
 
 
 # ---------------------------------------------------------------------------
@@ -355,3 +394,182 @@ def test_a_faulting_tree_root_lookup_is_also_answered_generically() -> None:
     raw = _call(_tools(manager), {"room_id": "r-1"})
     assert f"reason={TOKEN_INTERNAL_ERROR}" in raw, raw
     assert boom not in raw, raw
+
+
+# ---------------------------------------------------------------------------
+# 7. composed — the verb through the REAL RoomChatService + SQLite
+# ---------------------------------------------------------------------------
+#
+# Slot-1 marker: the F1 re-land makes the repository's rejoin_room
+# REFUSE a no-row caller by default (RoomJoinNotAMemberError, a
+# RoomJoinError subclass) and carries ``evict_stale_idle_seat`` on the
+# service. The no-row legs SKIP (with a reason) until slot 1 merges —
+# never red, never shimmed.
+
+_F1_SUBSTRATE = hasattr(RoomChatService, "evict_stale_idle_seat")
+
+requires_f1 = pytest.mark.skipif(
+    not _F1_SUBSTRATE,
+    reason=(
+        "requires slot-1's default-refusal rejoin_room (a no-row "
+        "caller raises RoomJoinNotAMemberError, a RoomJoinError "
+        "subclass; marker: RoomChatService.evict_stale_idle_seat) — "
+        "merge slot 1"
+    ),
+)
+
+OWNER_ID = "owner-1"
+
+
+class TestComposedRealService:
+    """The stubbed legs (1-6) pin the TOOL contract; these legs drive
+    ``room_rejoin`` against the REAL ``RoomChatService`` + repository
+    over a file-backed SQLite engine (the P1 room-matrix harness) and
+    assert the DB side effects."""
+
+    @pytest.fixture
+    def engine(self, tmp_path):
+        eng = make_room_engine(tmp_path, "room_rejoin_composed.db")
+        yield eng
+        eng.dispose()
+
+    @pytest.fixture
+    def repo(self, engine) -> RoomRepository:
+        return RoomRepository(engine)
+
+    @pytest.fixture
+    def svc(self, engine) -> RoomChatService:
+        return RoomChatService(engine)
+
+    @pytest.fixture
+    def room_id(self, repo: RoomRepository, engine) -> str:
+        seed_instance(engine, OWNER_ID, None)
+        return make_room(
+            repo,
+            tree_root=OWNER_ID,
+            owner=OWNER_ID,
+            owner_member_name="owner",
+        )
+
+    def _manager(self, svc: RoomChatService) -> MagicMock:
+        manager = MagicMock(name="InstanceManager")
+        manager._room_chat_service = svc
+        # The verb resolves the caller's tree root off this seam; the
+        # mock seats the caller INSIDE the owner's tree (the room's
+        # tree scope) so the cross-tree conjunct passes and the leg
+        # isolates the membership-row behavior.
+        manager._instance_repository = MagicMock()
+        manager._instance_repository.get_tree_root_id = MagicMock(
+            return_value=OWNER_ID
+        )
+        manager._room_delivery_service = MagicMock()
+        return manager
+
+    def _tools_for(self, svc: RoomChatService, caller: str) -> dict:
+        return {
+            t.name: t
+            for t in create_room_tools(
+                self._manager(svc),
+                current_instance_id=caller,
+                agent_id="ari",
+            )
+        }
+
+    def _set_left(self, engine, room_id: str, instance_id: str) -> None:
+        """Flip the membership row to LEFT via Core SQL (the seeding
+        shortcut — ``svc.leave_room`` would do, but it emits a
+        ``room_leave`` event this leg does not need)."""
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE chatroom_members SET state='left' "
+                    "WHERE room_id=:r AND instance_id=:i"
+                ),
+                {"r": room_id, "i": instance_id},
+            )
+
+    @requires_f1
+    def test_composed_no_row_caller_is_refused_not_a_member_through_the_real_service(
+        self, engine, repo, svc, room_id
+    ):
+        """A caller with NO membership row is refused ``not-a-member``
+        by the real service — and NOTHING is written: no row, no
+        room_join/room_leave event, no change in the active count."""
+        seed_instance(engine, "outsider-1", OWNER_ID)
+        join_events_before = count_rows(engine, Event, kind="room_join")
+        leave_events_before = count_rows(engine, Event, kind="room_leave")
+        active_before = count_rows(
+            engine, ChatRoomMember, room_id=room_id, state="active"
+        )
+        raw = asyncio.run(
+            self._tools_for(svc, "outsider-1")["room_rejoin"].ainvoke(
+                {"room_id": room_id}
+            )
+        )
+        assert raw.startswith("Error:"), raw
+        assert "room_rejoin REFUSED" in raw, raw
+        assert f"reason={TOKEN_NOT_A_MEMBER}" in raw, raw
+        assert f"reason={TOKEN_MEMBER_NAME_COLLISION}" not in raw, raw
+        assert repo.get_member(room_id, "outsider-1") is None
+        assert count_rows(engine, Event, kind="room_join") == (
+            join_events_before
+        )
+        assert count_rows(engine, Event, kind="room_leave") == (
+            leave_events_before
+        )
+        assert count_rows(
+            engine, ChatRoomMember, room_id=room_id, state="active"
+        ) == active_before
+
+    def test_composed_happy_rejoin_reactivates_the_left_row(
+        self, engine, repo, svc, room_id
+    ):
+        """The caller's OWN LEFT row is reactivated in place: the same
+        row goes active, ``rejoined`` is True, and a second (idempotent)
+        call answers False without growing the row count."""
+        seed_instance(engine, "ari-1", OWNER_ID)
+        join_member(engine, room_id, "ari-1", "ari-1")
+        self._set_left(engine, room_id, "ari-1")
+        assert count_rows(
+            engine, ChatRoomMember, room_id=room_id, instance_id="ari-1"
+        ) == 1
+
+        tools = self._tools_for(svc, "ari-1")
+        raw = asyncio.run(tools["room_rejoin"].ainvoke({"room_id": room_id}))
+        assert not raw.startswith("Error:"), raw
+        payload = json.loads(raw)
+        assert payload == {
+            "room_id": room_id,
+            "member_name": "ari-1",
+            "state": "active",
+            "rejoined": True,
+        }, payload
+        row = repo.get_member(room_id, "ari-1")
+        assert row is not None and row["state"] == "active"
+
+        raw2 = asyncio.run(tools["room_rejoin"].ainvoke({"room_id": room_id}))
+        assert not raw2.startswith("Error:"), raw2
+        payload2 = json.loads(raw2)
+        assert payload2["rejoined"] is False, payload2
+        assert count_rows(
+            engine, ChatRoomMember, room_id=room_id, instance_id="ari-1"
+        ) == 1
+
+    def test_composed_member_name_collision_maps_to_its_token(
+        self, svc, room_id
+    ):
+        """The naming-registry collision is a DISTINCT refusal: its own
+        token, never the base arm's ``not-a-member`` (the collision
+        class subclasses ``RoomJoinError`` too, so the arm ORDER is
+        what this leg pins)."""
+        svc.rejoin_room = AsyncMock(
+            side_effect=MemberNameCollisionError("dup")
+        )
+        raw = asyncio.run(
+            self._tools_for(svc, OWNER_ID)["room_rejoin"].ainvoke(
+                {"room_id": room_id}
+            )
+        )
+        assert raw.startswith("Error:"), raw
+        assert f"reason={TOKEN_MEMBER_NAME_COLLISION}" in raw, raw
+        assert f"reason={TOKEN_NOT_A_MEMBER}" not in raw, raw
