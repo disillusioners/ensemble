@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [v0.32.92] — 2026-12-19
+
+### Q&A detail UX rework (stage-only, no promote) — detail row under the question, expandable inline + always-on popup icon; daemon `detail_short` field + additive `/state` keys
+
+- **SPA (Q&A Angular):** the rectangle-with-`i` control at the right of the question is gone. A detail row now sits UNDER the question and ABOVE the options: an expandable text link (`data-testid="detail-toggle"`) plus a small, ALWAYS-visible popup icon button (`data-testid="detail-popup-btn"`) that opens the existing in-page dialog. Collapsed shows a plain-text short detail clamped to 3 lines (`detail_short`); expanded renders the FULL detail inline via the existing detail document iframe (`?embed=inline`, D2=K) in a bounded block that scrolls internally. Publisher `detail_visibility: "expanded"` now starts ALREADY expanded (the reported regression). A question with no detail renders no row.
+- **Daemon:** NEW optional publisher field `detail_short` (plain text, <=280 chars, refused without a non-blank detail; cap single-sourced as `QA_DETAIL_SHORT_MAX_CHARS`; tool + service gates parity) persisted on a NEW additive nullable column `live_view_interactive_question_details.detail_short` with migration `20261219_000001_add_live_view_interactive_question_detail_short.sql`. `/state` now carries three ADDITIVE per-question keys `has_detail`, `detail_short` (effective: publisher value else the server excerpt fallback `_flatten_detail_excerpt`), `detail_visibility` — the raw detail markdown never enters `/state`. The `view_qa_publish` tool description/schema and the `qa-live-view-publishing` skill doc document the new field.
+- **Legacy template page:** FROZEN — ignores `detail_short` (no renderer change).
+- **Tests:** new unit coverage for the tool/service/router/migration contract; browser harness extended with SPA legs + screenshots at `/home/nea/qa-detail-ux-evidence/qa-detail-ux-{collapsed,expanded,popup,template}.png`.
+- **Migration delta vs v0.32.91:** exactly ONE additive migration (`ALTER TABLE ... ADD COLUMN detail_short TEXT`; DOWN drops only that column).
+
 ## [v0.32.91] — 2026-12-19
 
 ### Public live views accept the passcode as a query parameter — `?passcode=XXXX` on any passcode-gated public view; the share-URL tools return the public URL with the parameter appended
