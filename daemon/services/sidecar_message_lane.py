@@ -23,17 +23,27 @@ creator, in the notify lane". It is:
 * **origin-tagged** — the only accepted source is
   ``live-view-interactive``; any other source is a typed refusal with
   ZERO rows written.
-* **FE-equivalent** — the shared lane is the SOLE wake/refuse
-  authority, exactly as for the frontend router path: a terminal
-  creator (``completed`` / ``error`` / ``terminated`` / ``failed``) is
-  REVIVED by the shared prelude (``daemon/services/instance_messaging.py``
-  — the ``is_terminal_revival`` branch), never refused by a door-local
-  status gate. The door adds NO status taxonomy of its own.
+* **FE-equivalent, with ONE deliberate exception** — the shared lane
+  is the SOLE wake/refuse authority, exactly as for the frontend router
+  path: a ``completed`` / ``error`` / ``failed`` creator is REVIVED by
+  the shared prelude (``daemon/services/instance_messaging.py`` — the
+  ``is_terminal_revival`` branch), never refused by a door-local status
+  gate. The ONE exception is a ``terminated`` creator: termination is
+  a DELIBERATE act (an audited fleet-surgery lane or an operator), so
+  an anonymous viewer's button must not undo it — the door REFUSES it
+  (its OWN slug ``creator_instance_terminated``, ZERO rows) and its
+  revival requires a HUMAN (an FE message or ``instance_reclaim``).
 * **fence-inheriting** — the supersession fence (G1) lives INSIDE the
   shared prelude (``refuse_if_superseded``), so the door inherits it for
   free: a superseded creator is refused with ZERO rows and is NOT
   revived. The fence's RELEASE semantics are untouched — the door never
-  calls a releaser; it only inherits the gate.
+  calls a releaser; it only inherits the gate. (2026-12-19: the door
+  ALSO evaluates the SAME fence AT THE DOOR — before delegation and
+  BEFORE the terminated check — so the superseded answer is decided
+  FIRST: a production superseded predecessor is TERMINATED
+  (``daemon/services/supersession_teardown.py:396``), so a blunt
+  terminated check would shadow the superseded refusal. The shared
+  prelude's G1 stays the IDEMPOTENT BACKSTOP.)
 
 THE FACADE
 ----------
@@ -97,11 +107,21 @@ class CreatorSignalRefused(ValueError):
     token maps onto the ``enqueue_failed`` catch-all row (each with an
     additive ``creator_instance_status``).
 
+    THE THREE-WAY MAPPING (2026-12-19 front-door ruling): a not_found
+    or a superseded refusal lands on the SHARED
+    ``creator_instance_not_found`` row (with its additive status); a
+    TERMINATED refusal lands on its OWN row
+    (``creator_instance_terminated`` — a deliberate act, never folded
+    onto the not_found row); every other reason token lands on the
+    ``enqueue_failed`` catch-all.
+
     ``reason`` — the reason token (``creator_instance_not_found`` /
     ``creator_agent_not_found`` / ``creator_instance_superseded`` /
-    ``wrong_origin`` / ``enqueue_failed`` / ``signal_state_unknown``).
+    ``creator_instance_terminated`` / ``wrong_origin`` /
+    ``enqueue_failed`` / ``signal_state_unknown``).
     ``status`` — the additive status detail the body carries
-    (``not_found`` / ``agent_not_found`` / ``superseded`` / ``unknown``).
+    (``not_found`` / ``agent_not_found`` / ``superseded`` /
+    ``terminated`` / ``unknown``).
     """
 
     def __init__(self, reason: str, *, status: str = "not_found") -> None:
@@ -294,10 +314,21 @@ class PublicSurfaceMessageLane:
         """Deliver a creator signal through the SHARED message lane.
 
         Raises :class:`CreatorSignalRefused` (ZERO rows written) when the
-        origin is not the notify origin, the creator is missing, or the
-        supersession fence refuses. A terminal creator is NOT refused
+        origin is not the notify origin, the creator is missing, the
+        supersession fence refuses, or the creator is ``terminated``.
+        A ``completed`` / ``error`` / ``failed`` creator is NOT refused
         here: the shared lane revives it (the ``is_terminal_revival``
         branch) exactly as it does for the frontend router path.
+
+        THE CHECK ORDER (2026-12-19 front-door ruling, BINDING):
+        ``origin`` → ``lookup`` (not_found) → ``supersession``
+        (superseded) → ``terminated`` (creator_instance_terminated) →
+        agent pre-validation → delegate. The supersession answer comes
+        BEFORE the terminated check because a production superseded
+        predecessor is TERMINATED
+        (``daemon/services/supersession_teardown.py:396``) — a blunt
+        terminated check would shadow the superseded refusal and break
+        the terminated-seeded superseded leg.
 
         MAJOR-1 (a) — the creator's ``agent_id`` is PRE-VALIDATED here,
         before the shared call: a non-resolving agent would make the
@@ -326,6 +357,68 @@ class PublicSurfaceMessageLane:
                 "creator_instance_not_found", status="not_found"
             )
 
+        # ── (a) THE SUPERSESSION ANSWER — BEFORE the terminated check ──
+        # The door evaluates the SAME fence (G1) the shared prelude
+        # evaluates, but AT THE DOOR: the answer must be decided before
+        # the terminated check, because a production superseded
+        # predecessor is TERMINATED
+        # (``daemon/services/supersession_teardown.py:396``) — a blunt
+        # terminated check would shadow the superseded refusal and break
+        # the terminated-seeded superseded leg. The shared prelude's own
+        # G1 stays the IDEMPOTENT BACKSTOP (it is the same predicate, so
+        # the second evaluation is a no-op for an already-answered
+        # creator).
+        #
+        # LAZY imports — the module-scope closure of this file stays
+        # clean (the AC13 static import ban + the public surface's boot
+        # import graph are unaffected).
+        from daemon.services.supersession import (
+            SupersededTargetRefused,
+            arefuse_if_superseded,
+        )
+
+        try:
+            await arefuse_if_superseded(
+                instance_id=instance_id,
+                site="door:enqueue_creator_signal",
+                surface="G1",
+                engine=self._engine,
+                source=source,
+                # NO settings service — the sidecar's fence is
+                # FAIL-OPEN-ONLY by design (the facade carries none; the
+                # recorded follow-up is project future ``c25a7077``).
+                settings_service=None,
+                label="message enqueue",
+            )
+        except SupersededTargetRefused as exc:
+            # The fence answered SUPERSEDED: zero rows, the creator is
+            # NOT revived, the fence's RELEASE semantics untouched.
+            raise CreatorSignalRefused(
+                "creator_instance_superseded", status="superseded"
+            ) from exc
+
+        # ── (b) THE TERMINATED REFUSAL — a DELIBERATE act ──
+        # Termination is deliberate (an audited fleet-surgery lane or an
+        # operator), so an anonymous viewer's button must not undo it:
+        # the PUBLIC door refuses it with its OWN slug
+        # (``creator_instance_terminated``) and ZERO rows. Its revival
+        # requires a HUMAN — an FE message or ``instance_reclaim``
+        # (authorized-agent-only, with a reason + an audit row).
+        # ``completed`` / ``error`` / ``failed`` are NOT refused here:
+        # the shared lane revives them (the ``is_terminal_revival``
+        # branch), exactly as it does for the frontend router path.
+        #
+        # The status is read off the ALREADY-FETCHED row — NO extra query.
+        from daemon.repositories.instance.models import InstanceStatus
+
+        if (
+            getattr(instance, "status", None)
+            == InstanceStatus.TERMINATED.value
+        ):
+            raise CreatorSignalRefused(
+                "creator_instance_terminated", status="terminated"
+            )
+
         # PRE-VALIDATE the creator's agent_id (MAJOR-1(a)): a
         # non-resolving agent would make the shared lane's enqueue raise
         # POST-COMMIT (the prelude has already written MessageQueue +
@@ -343,10 +436,10 @@ class PublicSurfaceMessageLane:
 
         # LAZY imports — the module-scope closure of this file stays
         # clean (the AC13 static import ban + the public surface's boot
-        # import graph are unaffected).
+        # import graph are unaffected). ``SupersededTargetRefused`` is
+        # already bound above (the door's own fence evaluation).
         from daemon.services.cancellation import CancellationService
         from daemon.services.instance_messaging import InstanceMessagingService
-        from daemon.services.supersession import SupersededTargetRefused
 
         facade = _SidecarManagerFacade(
             engine=self._engine,

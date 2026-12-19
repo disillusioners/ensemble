@@ -3692,13 +3692,18 @@ async def scenario_negatives_cap_dedup(harness: Harness) -> dict[str, Any]:
     return out
 
 async def scenario_negatives_creator(harness: Harness) -> dict[str, Any]:
-    """Negatives: terminal + superseded creator.
+    """Negatives: terminated + superseded creator.
 
-    Two arms, two contracts. The TERMINAL arm is FULL DELEGATION: the
-    door carries NO status gate, so the shared lane revives the
-    terminated creator and the notify answers ``200`` queued
-    (``notified: true``) after writing the lane rows and consuming a
-    continuation turn. The SUPERSEDED arm is the fix-round-2 REFUSAL
+    Two arms, TWO REFUSAL contracts. The TERMINATED arm is the
+    2026-12-19 front-door ruling: a DELIBERATELY terminated creator is
+    REFUSED at the public door — ``503`` with its OWN taxonomy row
+    (``creator_instance_terminated``) in ``error``, the human detail in
+    ``reason``, the additive ``creator_instance_status`` (``terminated``)
+    and ``creator_signal: refused:creator_instance_terminated``
+    agreeing with ``error``. ZERO lane rows are written and the creator
+    NEVER wakes: its status stays ``terminated`` and no continuation
+    turn is consumed (a termination is a deliberate act — its revival
+    requires a human). The SUPERSEDED arm is the fix-round-2 REFUSAL
     contract: ``503`` with the closed taxonomy row in ``error``, the
     human detail in ``reason``, the additive ``creator_instance_status``
     (superseded) and ``creator_signal:
@@ -3763,68 +3768,45 @@ async def scenario_negatives_creator(harness: Harness) -> dict[str, Any]:
         note="negterm",
     )
     term["notify_status_code"] = flow["notify"]["status_code"]
-    # FULL DELEGATION (Emperor's ruling 2026-12-19): the door carries NO
-    # status gate; the shared lane's is_terminal_revival branch revives
-    # the terminated creator (status terminated -> running) and writes the
-    # SAME MessageQueue + Task + JobItem trio the FE path writes. Oracle:
-    # the renamed positives
-    # ``test_the_door_revives_a_terminal_creator_through_the_shared_lane``
-    # and ``test_the_door_revives_each_terminal_status``. Mirror of the
-    # delivery-idle leg: 200 notified:true, queued signal, lane rows
-    # written, creator revived, continuation turn consumed.
-    term["notify_body"] = assert_notify_queued_shape(
+    # THE TERMINATED REFUSAL (the 2026-12-19 front-door ruling): a
+    # DELIBERATELY terminated creator is refused AT THE PUBLIC DOOR with
+    # its OWN taxonomy row — the signal refused:creator_instance_terminated
+    # agrees with the error row, the additive creator_instance_status is
+    # "terminated", ZERO rows are written and the creator NEVER wakes.
+    # Oracle: the unit leg
+    # ``test_the_door_refuses_a_terminated_creator_with_zero_rows``.
+    term["notify_body"] = assert_notify_refusal_shape(
         harness, view["view_id"], flow["notify"],
         label="negatives-creator terminal",
+        error_row="creator_instance_terminated",
+        signal="refused:creator_instance_terminated",
+        status_detail="terminated",
     )
+
     after = lane_counts(harness, view["view_id"])
     term["lane_before"] = before
     term["lane_after"] = after
-    if not (after["job_queue_items"] > before["job_queue_items"]):
+    if before != after:
         raise HarnessError(
-            f"negterm wrote no rows: before={before} after={after}"
+            f"negterm wrote rows: before={before} after={after}"
         )
-    term["lane_delta"] = {
-        k: after.get(k, 0) - before.get(k, 0) for k in before
-    }
-    # REVIVED (best-effort witness): full delegation means the shared
-    # prelude flips the terminated creator to running and MAIN claims +
-    # finalizes its Task. The status-RUNNING witness is BEST-EFFORT: a
-    # short continuation turn can start AND finish between two polls, so
-    # the transcript (poll_delivery below) is the PRIMARY proof — mirror
-    # of the delivery-idle leg's discipline ("a turn that already finished
-    # does not burn the budget"). Fail only if the creator is STILL
-    # terminated (i.e. never revived at all).
+
+    # NEVER WOKE: the creator stays ``terminated`` — the door refused
+    # BEFORE delegation, so no continuation turn was consumed and the
+    # status never changed.
     status_after_notify = api.instance_info(creator_id).get("status")
     term["status_after_notify"] = status_after_notify
-    if status_after_notify == term["status_after_terminate"]:
+    if term["status_after_terminate"] != "terminated":
         raise HarnessError(
-            f"negterm: the creator was NOT revived "
-            f"({term['status_after_terminate']!r} -> {status_after_notify!r})"
+            f"negterm: the creator was not terminated "
+            f"(status={term['status_after_terminate']!r}) — the arm needs a "
+            f"truly terminated creator"
         )
-    # Best-effort turn-start witness (returns a dict, does not raise).
-    turn = _wait_for_turn_start(harness, creator_id, timeout_s=5)
-    term["turn_start"] = turn
-    term["final_status"] = api.instance_info(creator_id).get("status")
-    # PRIMARY proof: the notify must reach the transcript AND an assistant
-    # turn must follow it (consumed + assistant_after), exactly as the
-    # delivery-idle leg requires.
-    delivery = poll_delivery(
-        harness,
-        instance_id=creator_id,
-        view_id=view["view_id"],
-        job_id=term["notify_body"].get("job_id"),
-        message_id=term["notify_body"].get("message_id"),
-        notify_needle="live-view interactive",
-        timeout_s=harness.remaining_budget(reserve_s=POLL_RESERVE_S),
-    )
-    term["delivery"] = delivery
-    if not delivery.get("consumed"):
+    if status_after_notify != "terminated":
         raise HarnessError(
-            f"negterm: the notify never reached the transcript: {delivery}"
-        )
-    if not delivery.get("assistant_after"):
-        raise HarnessError(
-            f"negterm: no assistant turn followed the notify: {delivery}"
+            f"negterm: the creator's status changed "
+            f"({term['status_after_terminate']!r} -> {status_after_notify!r}) "
+            f"— a refused notify must NOT revive a terminated creator"
         )
     out["terminal"] = term
 
