@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## [v0.32.99] — 2026-12-19
+## [v0.32.102] — 2026-12-19
 
 ### Q&A detail UX rework (stage-only, no promote) — detail row under the question, expandable inline + always-on popup icon; daemon `detail_short` field + additive `/state` keys
 
@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Daemon:** NEW optional publisher field `detail_short` (plain text, <=280 chars, refused without a non-blank detail; cap single-sourced as `QA_DETAIL_SHORT_MAX_CHARS`; tool + service gates parity) persisted on a NEW additive nullable column `live_view_interactive_question_details.detail_short` with migration `20261219_000001_add_live_view_interactive_question_detail_short.sql`. `/state` now carries three ADDITIVE per-question keys `has_detail`, `detail_short` (effective: publisher value else the server excerpt fallback `_flatten_detail_excerpt`), `detail_visibility` — the raw detail markdown never enters `/state`. The `view_qa_publish` tool description/schema and the `qa-live-view-publishing` skill doc document the new field.
 - **Legacy template page:** FROZEN — ignores `detail_short` (no renderer change).
 - **Tests:** new unit coverage for the tool/service/router/migration contract; browser harness extended with SPA legs + screenshots at `/home/nea/qa-detail-ux-evidence/qa-detail-ux-{collapsed,expanded,popup,template}.png`.
-- **Migration delta vs v0.32.92:** exactly ONE additive migration (`ALTER TABLE ... ADD COLUMN detail_short TEXT`; DOWN drops only that column).
+- **Migration delta vs v0.32.98:** exactly ONE additive migration (`ALTER TABLE ... ADD COLUMN detail_short TEXT`; DOWN drops only that column).
 
 ## [v0.32.98] — 2026-12-19
 
