@@ -145,3 +145,27 @@ UI signal `#notify-state` = "Notified 06:07:12". Wake: `running` at 06:07:12.664
 - `negatives-cap-dedup` dedup-repeat sibling leg shares the theoretical `job_locks` race exposure (0/4 historical failures) — same option-(b) pattern applies if it ever fires; out of the authorized scope.
 - Wake latency depends on the shared `ensemble_dev` queue backlog (0.2–35 s to claim) — environmental, not the door; a dedicated queue/DB would show the pre-existing poll-interval gap alone.
 - `today` verdict is a pre-fix characterization and is expected to FAIL post-fix (labelled as such in the pack output).
+
+---
+
+# FINAL HEAD PROOF — `56c34aedabe96fbdbfc4875371805a617718e974` (before the merge to latest)
+
+Lineage: `56c34aeda` (tests/docs cleanup: dead `port_is_listening` removed, pack banner reworded "real-creator GREEN gate (RED pre-fix)", PACKS wording) ← `9bd2bee99` (tidier docstring) ← `81ce201f3` (tidier docs) ← `4ca9b6cfa` (review follow-up: superseded control parametrized idle|completed|terminated + decisions.md records) ← `22bce8202` (tester docs) ← `61bfb4ccd` (product fix). Everything after `61bfb4ccd` is tests/docs/docstrings; product logic unchanged since the GREEN — proven, not assumed, on this HEAD.
+
+## Unit (one scoped invocation via `run_tests_scrubbed.sh`, outer `timeout 300` + `--timeout=280`)
+**PASS — 108/108 in 105.79 s**: `tests/unit/test_live_view_notify_message_lane.py` **32** (30 + net +2 from the superseded control parametrization) + `tests/unit/routers/test_live_view_interactive_router.py` **76**. 0 failed / 0 errors / 0 skipped.
+- Lock-exhaustion contract `TestTheGreenLeg` (`:872`): idle → `job_queue_items=10 job_locks=0 message_queue=10 task=10`; mid-turn → `… task=11` (10 signal tasks + the live-turn Task); all rows `admission_state == done`, `task_work_id == job_id`.
+- `TestTheTerminalStatuses::test_the_door_revives_each_terminal_status[completed|error|terminated|failed]` ×4 PASS (enqueue succeeds, 1/1/1 rows, creator → `running`).
+- Three superseded control legs `TestTheDoor::test_the_door_refuses_a_superseded_creator_without_reviving_it[idle|completed|terminated]` (`:654`, from `4ca9b6cfa`) PASS — refused with `reason == "creator_instance_superseded"`, status `superseded`, not revived, zero rows.
+- Missing-creator negative, dedup (phantom-task cancel, dedup-does-not-burn-cap), cap (sixth → nothing written, kill switch, capped-commit skips auto-signal, read-failure fails open), router `test_notify_regression_live_session_delivery[COMPLETED]` — all PASS.
+- No-write fence: tree clean after the run; the only mtime hit in the window is the pre-existing gitignored `data/logs/ensemble.log`.
+
+## Real-boot GREEN pack (once, on this HEAD)
+`timeout 300 bash test/packs/live_view_notify_real_creator_red_test.sh --expect required --sidecar-port 19851` → **`RESULT: PASS`** (rc 0) in **123.0 s** (margin 177 s), **11/11 `required`** (no `--extra-terminal-leg` on this pass; E's three checks are the only ones absent vs the 14-check GREEN).
+- **A (`completed`, creator `331576cf…`)**: `POST http://127.0.0.1:19851/views/public/interactive/4d4e9c12…/notify`, token sha8 369ab588, body `{"message":"notify-real-creator A"}` → **200** `{"notified":true,"committed":true,"answer_set_hash":"b00d3712…","job_id":"2384a1d7-eb7b-44df-ad94-9b831c53bc47","message_id":"aad448e7-cef3-44d1-acc1-5c402bfef8d9","creator_signal":"queued","creator_instance_status":"ok","committed_at":"2026-12-19T07:59:42.746634+00:00"}`. Rows `job_queue_items 0→1 · message_queue 0→1 · task 0→1 · job_locks 0→0 · notify_lane 0→1`. Timeline: notify `07:59:42.645` → response +0.267 s → **`running` +2.027 s** → **claim +10.774 s** → turn_start +11.262 s → turn_end +11.504 s → `completed`; `consumed_row` ✓, `assistant_after_notify` ✓ (notify_index 6 → assistant 7, "Mock answer."), `notify_text_in_transcript` ✓. MAIN: `Observer (message branch): woke worker pool for pre-existing Task on job 2384a1d7… / instance 331576cf… (no spawn; instance already exists for this message job)`; sidecar: `Reactivating terminal instance 331576cf… (was completed) for new message`.
+- **B (`running` mid-turn)** → 200 `queued` (`job_id 62d1df46…`), rows 0→1, post-release `completed` in 4.89 s (job `done`, task/message `completed`).
+- **C superseded** → 503 `creator_instance_not_found` / `superseded` (superseded_by `f589e66e…`, pending), rows 0→0; **unknown** → 503 `not_found`, rows 0→0, no row.
+- **Census 4 → 4** (never-spawn intact). Ports 8077/19851/11500 free before and after; daemons 0; own rows deleted (instances 4, mappings 3, message_queue 5, job_queue_items 5, task 5, supersessions 1, live-view rows, project 1). Evidence: `/tmp/notify-real-creator-evidence-1797667077-$` (copied to `.ephemeral/tester/EVIDENCE/2026-12-19-sidecar-notify-real-creator-green/final-head-56c34aeda/`).
+
+## Verdict for the merge gate
+The tested HEAD is **`56c34aedabe96fbdbfc4875371805a617718e974`**: unit 108/108, real-boot GREEN 11/11, lock-exhaustion contract green, superseded control green in all three production shapes (idle/completed/terminated), never-spawn intact, no product defect observed. (A docs-only commit recording this section lands on top of `56c34aeda`; it touches `.agents/tester/` only.)
