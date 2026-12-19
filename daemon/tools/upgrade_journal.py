@@ -7636,6 +7636,10 @@ def _supervision_parse_unit_text(
         ``PartOf=`` line (the one value this reader consumes) ⇒ unparsable;
       * a non-comment, non-section line without ``=`` ⇒ unparsable;
       * a section header must be ``[A-Za-z0-9]+``; a key ``[A-Za-z0-9_]+``;
+      * an EMPTY ``PartOf=`` RESETS the list (systemd semantics): the PartOf
+        accumulator is CLEARED; a later non-empty assignment re-adds from
+        empty (Obs-1 — a set-then-reset base file has an effective EMPTY
+        PartOf);
       * in a DROP-IN, ``PartOf`` ⇒ ``partof-in-dropin`` and
         Wants/Requires/BindsTo/Before/After/ExecStart ⇒
         ``dropin-relationship-key`` (site state must never create or reset a
@@ -7670,7 +7674,16 @@ def _supervision_parse_unit_text(
         if sec == "Unit" and key == "PartOf":
             if any(ch in val for ch in "\"'#;"):
                 return [], "unit-unparsable"
-            partof.extend(val.split())
+            # Obs-1 (2026-12-19): an EMPTY assignment RESETS a list setting
+            # under systemd — ``PartOf=`` clears everything accumulated so far
+            # (a later non-empty assignment re-adds from empty). Honour it: a
+            # set-then-RESET base file has an effective EMPTY PartOf ⇒ never a
+            # supervised satellite (fail closed). Mirrors lib.sh
+            # ``_su_parse_file``.
+            if not val:
+                partof.clear()
+            else:
+                partof.extend(val.split())
     return partof, ""
 
 

@@ -47,6 +47,16 @@
 #      hard pins (fault token line, bare exit 78, emitters, Check A untouched);
 #      W1 — the proc-root knob reaches ONLY the carve; S7 — the glob-shaped
 #      leaf list never pathname-expands.
+#   I  third pass (2026-12-19): Obs-1 — an EMPTY `PartOf=` RESET is honoured
+#      (set-then-reset ⇒ NOT a satellite ⇒ pid stays owned ⇒ DUAL_FIGHT exit
+#      78 with the unchanged token; empty-then-set / set-reset-set re-add ⇒
+#      qualified); RECENCY INDEPENDENCE — unit/drop-in mtime 2019 and 2031 ×
+#      a fake "last promote" journal mark newer AND older ⇒ still qualified
+#      and preflight conforming, plus the ABSENCE assertion (zero code-line
+#      recency comparisons across the carve family) with a planted-mutation
+#      leg; shape-A preflight e2e (rc 0 + conforming); auto-derive → census
+#      (sandbox / dev; complement leaf stays owned); plain-stray DUAL_FIGHT
+#      e2e (exit 78 + token, 3 emitters).
 #
 # FENCES (all load-bearing):
 #   * FAKE_HOME under /tmp + POSTGRES_* scrubbed per-variable (never the
@@ -171,6 +181,43 @@ census_err() {
 carve_verdict() {
     bash -c '. "$1" >/dev/null 2>&1; export INSTALL_DIR="$4"; _SAT_CACHE=""; _supervision_satellite_carve "$2" "$3" >/dev/null 2>/dev/null; rc=$?; printf "%s|%s\n" "$rc" "${_SAT_REASON:-}"' _ "$LIB" "$1" "${2:-}" "$INSTALL"
 }
+
+# census_in <install_dir> — the census anchored at another fixture install
+# (env prefix assignments reach the child: POSTGRES_DB etc.).
+census_in() {
+    bash -c 'export INSTALL_DIR="$1"; . "$2" >/dev/null 2>&1; _supervision_owned_pids' _ "$1" "$LIB" 2>/dev/null
+}
+
+# spawn_sat_a <install_dir> <proc_root> <leaf> — a SHAPE-A satellite decoy:
+# tier-1a argv <install>/current/ensemble-prod, cwd = <install>, synthetic
+# leaf in <proc_root>.
+spawn_sat_a() {
+    local inst="$1" pdir="$2" leaf="$3" p
+    mkdir -p "$inst/current"
+    ( cd "$inst" && exec -a "$inst/current/ensemble-prod" sleep 900 ) >/dev/null 2>&1 &
+    p=$!
+    DECOYS="$DECOYS $p"
+    mkdir -p "$pdir/$p"
+    printf '0::/system.slice/%s\n' "$leaf" > "$pdir/$p/cgroup"
+    sleep 0.3
+    printf '%s\n' "$p"
+}
+
+# preflight_in <install_dir> <proc_root> <unit_dirs|-> <selfenv|-> — the REAL
+# supervision_preflight (systemctl stub from §G5 on PATH; fresh journal row
+# lands in <install_dir>/releases/state.json).
+preflight_in() {
+    ENSEMBLE_SUPERVISION=unit ENSEMBLE_RESTART_UNIT=ensemble-main.service ENSEMBLE_SUPERVISION_PROC_ROOT="$2" PATH="$TMP/bin:$PATH" bash -c '
+        export INSTALL_DIR="$1" ENSEMBLE_SUPERVISION_PROC_ROOT="$2" PORT="$3"
+        if [ "$4" != "-" ]; then export ENSEMBLE_SUPERVISION_UNIT_DIRS="$4"; else unset ENSEMBLE_SUPERVISION_UNIT_DIRS; fi
+        unset SUPERVISION_UNIT_DIR
+        if [ "$5" != "-" ]; then export ENSEMBLE_SELF_ENV="$5"; else unset ENSEMBLE_SELF_ENV; fi
+        . "$6" >/dev/null 2>&1
+        supervision_preflight
+    ' _ "$1" "$2" "$PORT" "$3" "$4" "$LIB" 2>&1
+}
+
+fresh_journal() { printf '{"current":"v0.99.0","previous":null,"in_flight":null,"history":[]}\n' > "$1/releases/state.json"; }
 
 in_list() { # in_list <needle> <newline-list>
     printf '%s\n' "$2" | grep -qx "$1"
@@ -601,6 +648,121 @@ printf '%s\n' "$LEAF_BODY" | grep -q 'ENSEMBLE_SUPERVISION_PROC_ROOT' && _f "H4 
 mkdir -p "$TMP/globcwd" && printf 'x\n' > "$TMP/globcwd/ensemble-satellite-zzz@live.service"
 ( cd "$TMP/globcwd" && ENSEMBLE_SUPERVISION_SATELLITE_LEAVES='ensemble-satellite-*@*.service' bash -c '. "$1" >/dev/null 2>&1; _supervision_satellite_leaves' _ "$LIB" ) | grep -qFx 'ensemble-satellite-*@*.service' \
     && _p || _f "S7 leaf list expanded against the cwd (pattern replaced by a filename)"
+
+# ── I. third pass (2026-12-19) ──────────────────────────────────────────────
+echo "== I: PartOf reset / recency / shape-A preflight / auto-derive / stray =="
+kill -9 "$UB2" 2>/dev/null || true           # the §G5 user-bus decoy would
+rm -rf "$TMP/proc2/$UB2" 2>/dev/null || true # pollute the shape-A cells below
+
+# I1 — Obs-1: `PartOf=` EMPTY RESET ⇒ never a satellite (both twins, both orders)
+printf '[Unit]\nDescription=reset\nPartOf=ensemble-main.service\nPartOf=\n[Service]\nType=simple\nExecStart=/bin/true\n' > "$UNITS/ensemble-views.service"
+V="$(SUPERVISION_UNIT=ensemble-main.service carve_verdict "$VIEWS" "")"
+[ "$V" = "1|partof-target-mismatch" ] && _p || _f "I1 set-then-RESET must refuse with the empty-PartOf reason (got $V)"
+V="$(carve_verdict "$VIEWS" " ensemble-main.service")"
+[ "$V" = "1|no-core-partof" ] && _p || _f "I1 set-then-RESET under AUTO must refuse no-core-partof (got $V)"
+OUT="$(census)"
+in_list "$VIEWS" "$OUT" && _p || _f "I1 set-then-RESET: pid must stay OWNED"
+printf '[Unit]\nDescription=readd\nPartOf=\nPartOf=ensemble-main.service\n[Service]\nType=simple\nExecStart=/bin/true\n' > "$UNITS/ensemble-views.service"
+V="$(SUPERVISION_UNIT=ensemble-main.service carve_verdict "$VIEWS" "")"
+[ "$V" = "0|qualified" ] && _p || _f "I1 empty-then-SET re-adds ⇒ qualified (reset over-applied?) (got $V)"
+printf '[Unit]\nDescription=srs\nPartOf=ensemble-main.service\nPartOf=\nPartOf=ensemble-main.service\n[Service]\nType=simple\nExecStart=/bin/true\n' > "$UNITS/ensemble-views.service"
+V="$(SUPERVISION_UNIT=ensemble-main.service carve_verdict "$VIEWS" "")"
+[ "$V" = "0|qualified" ] && _p || _f "I1 set-reset-SET re-adds ⇒ qualified (got $V)"
+printf '[Unit]\nDescription=ssr\nPartOf=ensemble-main.service\nPartOf=ensemble-other.service\nPartOf=\n[Service]\nType=simple\nExecStart=/bin/true\n' > "$UNITS/ensemble-views.service"
+V="$(SUPERVISION_UNIT=ensemble-main.service carve_verdict "$VIEWS" "")"
+[ "$V" = "1|partof-target-mismatch" ] && _p || _f "I1 two-sets-then-RESET must refuse (got $V)"
+# e2e: set-then-RESET shape-A satellite through the REAL preflight ⇒ exit 78
+printf '[Unit]\nDescription=reset\nPartOf=ensemble-main.service\nPartOf=\n[Service]\nType=simple\nExecStart=/bin/true\n' > "$UNITS/ensemble-views.service"
+SA="$(spawn_sat_a "$TMP/install2" "$TMP/proc2" ensemble-views.service)"
+fresh_journal "$TMP/install2"
+OUT="$(preflight_in "$TMP/install2" "$TMP/proc2" "$UNITS" -)"; PRC=$?
+[ "$PRC" = "78" ] && _p || _f "I1 set-then-RESET through supervision_preflight rc=$PRC (want 78)"
+grep -q 'supervision DUAL_FIGHT (owned-pids-outside-unit-cgroup)' "$TMP/install2/releases/state.json" && _p || _f "I1 halt row with the unchanged token missing"
+printf '%s\n' "$OUT" | grep -q "REFUSED pid $SA (leaf ensemble-views.service): partof-target-mismatch" && _p || _f "I1 refusal diagnostic for the reset unit missing"
+
+# I2 — shape-A preflight e2e: base PartOf + [Service]-only drop-in ⇒ conforming
+printf '[Unit]\nDescription=a\nPartOf=ensemble-main.service\n[Service]\nType=simple\nExecStart=/bin/true\n' > "$UNITS/ensemble-views.service"
+mkdir -p "$UNITS/ensemble-views.service.d"
+printf '[Service]\nEnvironment=X=1\n' > "$UNITS/ensemble-views.service.d/10-svc.conf"
+fresh_journal "$TMP/install2"
+OUT="$(preflight_in "$TMP/install2" "$TMP/proc2" "$UNITS" -)"; PRC=$?
+[ "$PRC" = "0" ] && _p || _f "I2 shape-A preflight rc=$PRC (want 0)"
+printf '%s\n' "$OUT" | grep -q 'ENSEMBLE_SUPERVISION_OUTCOME=conforming' && _p || _f "I2 shape-A preflight outcome not conforming: $(printf '%s' "$OUT" | tail -2 | tr '\n' ' ')"
+printf '%s\n' "$OUT" | grep -q 'REFUSED' && _f "I2 a healthy shape-A satellite produced a refusal diagnostic" || _p
+
+# I2b — RECENCY INDEPENDENCE: mtime ±years × fake "last promote" mark newer
+# AND older ⇒ still qualified / conforming in every combination
+for mt in '2019-01-01 00:00:00' '2031-01-01 00:00:00'; do
+    touch -d "$mt" "$UNITS/ensemble-views.service" "$UNITS/ensemble-views.service.d/10-svc.conf"
+    for mark in '2025-06-01T00:00:00Z' '2020-01-01T00:00:00Z'; do
+        printf '{"current":"v0.99.0","previous":null,"in_flight":null,"history":[{"event":"commit","detail":"promote v0.99.0 committed","ts":"%s"}]}\n' "$mark" > "$INSTALL/releases/state.json"
+        V="$(SUPERVISION_UNIT=ensemble-main.service carve_verdict "$VIEWS" "")"
+        [ "$V" = "0|qualified" ] && _p || _f "I2b recency: mtime $mt / last-promote $mark ⇒ carve refused ($V)"
+        OUT="$(census)"
+        in_list "$VIEWS" "$OUT" && _f "I2b recency: mtime $mt / last-promote $mark ⇒ census owned the satellite" || _p
+        printf '{"current":"v0.99.0","previous":null,"in_flight":null,"history":[{"event":"commit","detail":"promote v0.99.0 committed","ts":"%s"}]}\n' "$mark" > "$TMP/install2/releases/state.json"
+        OUT="$(preflight_in "$TMP/install2" "$TMP/proc2" "$UNITS" -)"; PRC=$?
+        [ "$PRC" = "0" ] && _p || _f "I2b recency: preflight rc=$PRC for mtime $mt / last-promote $mark"
+        printf '%s\n' "$OUT" | grep -q 'ENSEMBLE_SUPERVISION_OUTCOME=conforming' && _p || _f "I2b recency: outcome not conforming for mtime $mt / last-promote $mark"
+        printf '%s\n' "$OUT" | grep -q 'owned-pids-outside-unit-cgroup' && _f "I2b recency: fault token fired for mtime $mt / last-promote $mark" || _p
+    done
+done
+# I2c — ABSENCE assertion: zero recency comparisons in the carve-family CODE.
+# The family is the commission's definition, by glob: `_supervision_satellite_*`,
+# `_supervision_self_env*`, `_supervision_unit_*` (incl. _serving/_from_dotenv),
+# `_su_parse_file`, `_sat_refuse`, plus the GATE-2 leaf reader and the two
+# .env / realpath helpers the predicate calls.
+CARVE_FNS="_supervision_satellite_leaves _supervision_satellite_leaf_match _supervision_satellite_userbus_leaf _supervision_satellite_leaf_candidate _supervision_satellite_qualifies _supervision_satellite_carve _supervision_self_env_raw _supervision_self_env_auto _supervision_self_env _supervision_unit_serving _supervision_unit_dirs _supervision_unit_effective _supervision_unit_from_dotenv _su_parse_file _sat_refuse _supervision_pid_cgroup_leaf _supervision_dotenv_value _supervision_realpath"
+PYMOD="$REPO_ROOT/daemon/tools/upgrade_journal.py"
+carve_code() { # <lib.sh> → carve-family CODE (comment lines dropped)
+    local fn
+    for fn in $CARVE_FNS; do
+        sed -n "/^${fn}() {/,/^}/p" "$1"
+    done | grep -v '^[[:space:]]*#'
+    sed -n '/C4 satellite carve-out by cgroup leaf (satellites plan; NC12)/,/^    fi$/p' "$STOP" | grep -v '^[[:space:]]*#'
+    sed -n '/^# ── C4 satellite carve-out — PYTHON TWIN/,/^def _supervision_launchd_detect(/p' "$PYMOD" | grep -v '^[[:space:]]*#'
+}
+RECENCY_PAT='stat .*mtime|mtime|-newer|%Y|\bdate\b|last.?promote|ActiveEnter'
+HITS="$(carve_code "$LIB" | grep -nE "$RECENCY_PAT" || true)"
+[ -z "$HITS" ] && _p || _f "I2c recency comparison present in carve code: $HITS"
+[ -n "$(carve_code "$LIB")" ] && _p || _f "I2c carve-family extraction is EMPTY (assertion vacuous)"
+# per-function non-vacuity: a typo'd fn name would silently drop that function
+# out of the grep while the aggregate above stayed non-empty
+EMPTY_FNS=""
+for fn in $CARVE_FNS; do
+    [ -n "$(sed -n "/^${fn}() {/,/^}/p" "$LIB")" ] || EMPTY_FNS="$EMPTY_FNS $fn"
+done
+[ -z "$EMPTY_FNS" ] && _p || _f "I2c carve-family extraction EMPTY for:$EMPTY_FNS (assertion vacuous for those fns)"
+MUT="$TMP/lib_mut.sh"; cp "$LIB" "$MUT"
+sed -i '/^_supervision_satellite_leaves() {/a\    _="$(_stat_mtime "$leaf" 2>/dev/null)"' "$MUT"
+MHITS="$(carve_code "$MUT" | grep -cE "$RECENCY_PAT" || true)"
+[ "${MHITS:-0}" -ge 1 ] && _p || _f "I2c mutation leg: a planted mtime comparison was NOT detected (assertion vacuous)"
+kill -9 "$SA" 2>/dev/null || true
+rm -rf "$TMP/proc2/$SA" 2>/dev/null || true
+
+# I3 — auto-derive → census (NO ENSEMBLE_SELF_ENV, no .env marker)
+UBS="$(spawn_userbus 'ensemble-satellite-views@sandbox.service')"
+OUT="$(census)"   # INSTALL has releases/ + a non-canonical basename ⇒ sandbox
+in_list "$UBS" "$OUT" && _f "I3 auto-derive sandbox: @sandbox NOT carved" || _p
+in_list "$UBL" "$OUT" && _p || _f "I3 auto-derive sandbox: complement @live not owned"
+mkdir -p "$TMP/install_dev"
+UBD2="$(spawn_userbus 'ensemble-satellite-views@dev.service' "$TMP/install_dev" "$PROC")"
+UBL2="$(spawn_userbus 'ensemble-satellite-views@live.service' "$TMP/install_dev" "$PROC")"
+OUT="$(POSTGRES_DB=ensemble_dev census_in "$TMP/install_dev")"   # no releases/ ⇒ dev via POSTGRES_DB
+in_list "$UBD2" "$OUT" && _f "I3 auto-derive dev: @dev NOT carved" || _p
+in_list "$UBL2" "$OUT" && _p || _f "I3 auto-derive dev: complement @live not owned"
+OUT="$(census_in "$TMP/install_dev")"                              # no signal ⇒ unresolved
+in_list "$UBD2" "$OUT" && _p || _f "I3 unresolved self-env: @dev must stay owned"
+
+# I4 — plain-stray DUAL_FIGHT e2e: <INSTALL>/current/ensemble-prod in a
+# non-satellite cgroup, no backing unit ⇒ exit 78 + unchanged token
+STRAY2="$(spawn_sat_a "$TMP/install2" "$TMP/proc2" unrelated.service)"
+fresh_journal "$TMP/install2"
+OUT="$(preflight_in "$TMP/install2" "$TMP/proc2" "$UNITS" -)"; PRC=$?
+[ "$PRC" = "78" ] && _p || _f "I4 plain stray through supervision_preflight rc=$PRC (want 78)"
+grep -q 'supervision DUAL_FIGHT (owned-pids-outside-unit-cgroup)' "$TMP/install2/releases/state.json" && _p || _f "I4 plain stray: halt row token missing"
+[ "$(grep -c 'journal_history_append halt "supervision DUAL_FIGHT (' "$LIB")" = "3" ] && _p || _f "I4 DUAL_FIGHT emitter total != 3"
+printf '%s\n' "$OUT" | grep -q "REFUSED pid $STRAY2 " && _f "I4 plain stray: refusal diagnostic emitted for a non-satellite leaf (spam)" || _p
 
 # ── summary ─────────────────────────────────────────────────────────────────
 echo

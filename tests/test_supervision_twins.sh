@@ -440,6 +440,13 @@ mkdir -p "$SATROOT/d_dash3_ok/ens-a-.service.d" "$SATROOT/d_dash3_ok/ens-.servic
 printf '[Service]\nEnvironment=X=1\n' > "$SATROOT/d_dash3_ok/ens-a-.service.d/10-svc.conf"
 printf '[Service]\nEnvironment=Y=1\n' > "$SATROOT/d_dash3_ok/ens-.service.d/10-svc2.conf"
 printf '[Service]\nEnvironment=Z=1\n' > "$SATROOT/d_dash3_ok/service.d/10-svc3.conf"
+# Obs-1: `PartOf=` EMPTY RESET fixtures (systemd: an empty assignment resets
+# a list setting — a set-then-reset base file has an effective EMPTY PartOf)
+mkdir -p "$SATROOT/d_po_reset" "$SATROOT/d_po_emptyset" "$SATROOT/d_po_srs" "$SATROOT/d_po_sset_reset"
+printf '[Unit]\nDescription=po\nPartOf=ensemble-main.service\nPartOf=\n[Service]\nType=simple\nExecStart=/bin/true\n' > "$SATROOT/d_po_reset/ensemble-views.service"
+printf '[Unit]\nDescription=po\nPartOf=\nPartOf=ensemble-main.service\n[Service]\nType=simple\nExecStart=/bin/true\n' > "$SATROOT/d_po_emptyset/ensemble-views.service"
+printf '[Unit]\nDescription=po\nPartOf=ensemble-main.service\nPartOf=\nPartOf=ensemble-main.service\n[Service]\nType=simple\nExecStart=/bin/true\n' > "$SATROOT/d_po_srs/ensemble-views.service"
+printf '[Unit]\nDescription=po\nPartOf=ensemble-main.service\nPartOf=ensemble-other.service\nPartOf=\n[Service]\nType=simple\nExecStart=/bin/true\n' > "$SATROOT/d_po_sset_reset/ensemble-views.service"
 # S2: .env marker fixtures (quote forms)
 mkdir -p "$SATROOT/d_env_bal" "$SATROOT/d_env_mal" "$SATROOT/d_env_exp"
 printf 'ENSEMBLE_SELF_ENV="live"\n' > "$SATROOT/d_env_bal/.env"
@@ -604,6 +611,11 @@ dash3-service-only-truncations|ens-a-b.service|u:ensemble-main.service|-|$SATROO
 dotenv-balanced-quote-live|ensemble-satellite-views@live.service|-|-|-|-|0|DOTENV:d_env_bal
 dotenv-malformed-quote-unresolved|ensemble-satellite-views@live.service|-|-|-|-|0|DOTENV:d_env_mal
 dotenv-export-form-dev|ensemble-satellite-views@dev.service|-|-|-|-|0|DOTENV:d_env_exp
+partof-set-then-reset|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_po_reset|-|0|-
+partof-set-then-reset-auto|ensemble-views.service|-|ensemble-main.service|$SATROOT/d_po_reset|-|0|-
+partof-empty-then-set|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_po_emptyset|-|0|-
+partof-set-reset-set|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_po_srs|-|0|-
+partof-two-sets-then-reset|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_po_sset_reset|-|0|-
 "
 # the unreadable-file row only exists where chmod 000 actually denies the read
 if [ "$(id -u)" != "0" ]; then
@@ -640,7 +652,7 @@ EOF
 # actually denied; assert the loop consumed EXACTLY the rows present.
 SAT_EXPECT="$(printf '%s\n' "$SAT_ROWS" | grep -c '|')"
 [ "$SAT_N" = "$SAT_EXPECT" ] && _pass "B2 corpus size ($SAT_N rows = rows present)" || _fail "B2 corpus size mismatch" "$SAT_EXPECT" "$SAT_N"
-[ "$SAT_N" -ge 55 ] && _pass "B2 corpus floor ($SAT_N rows)" || _fail "B2 corpus too small" ">=55" "$SAT_N"
+[ "$SAT_N" -ge 60 ] && _pass "B2 corpus floor ($SAT_N rows)" || _fail "B2 corpus too small" ">=60" "$SAT_N"
 [ "$SAT_CARVED" -gt 0 ] && _pass "B2 corpus exercises the carved verdict ($SAT_CARVED rows)" \
     || _fail "B2 corpus has NO carved row (vacuous)"
 [ "$SAT_CARVED" -lt "$SAT_N" ] && _pass "B2 corpus exercises refusals ($((SAT_N - SAT_CARVED)) rows)" \
@@ -727,6 +739,17 @@ assert_eq "B2 expected .env MALFORMED quote ⇒ unresolved ⇒ not carved" \
     "dotenv-malformed-quote-unresolved|unknown|leaf-not-satellite" "$(_sat_line dotenv-malformed-quote-unresolved)"
 assert_eq "B2 expected .env export form ⇒ dev carved" \
     "dotenv-export-form-dev|satellite|qualified-user-bus" "$(_sat_line dotenv-export-form-dev)"
+# Obs-1 — `PartOf=` EMPTY RESET is honoured (never admit a reset token)
+assert_eq "B2 expected PartOf set-then-RESET ⇒ not a satellite (explicit target)" \
+    "partof-set-then-reset|unknown|partof-target-mismatch" "$(_sat_line partof-set-then-reset)"
+assert_eq "B2 expected PartOf set-then-RESET ⇒ not a satellite (AUTO)" \
+    "partof-set-then-reset-auto|unknown|no-core-partof" "$(_sat_line partof-set-then-reset-auto)"
+assert_eq "B2 expected PartOf empty-then-set re-adds ⇒ qualified" \
+    "partof-empty-then-set|satellite|qualified" "$(_sat_line partof-empty-then-set)"
+assert_eq "B2 expected PartOf set-reset-set re-adds ⇒ qualified" \
+    "partof-set-reset-set|satellite|qualified" "$(_sat_line partof-set-reset-set)"
+assert_eq "B2 expected two sets then RESET ⇒ not a satellite" \
+    "partof-two-sets-then-reset|unknown|partof-target-mismatch" "$(_sat_line partof-two-sets-then-reset)"
 assert_eq "B2 expected no-core-leaves short-circuit" \
     "no-core-leaves|unknown|no-core-leaves" "$(_sat_line no-core-leaves)"
 assert_eq "B2 expected no-satellite-leaves" \

@@ -549,6 +549,28 @@ def main() -> None:
                 "ensemble-satellite-views@dev.service", env={"INSTALL_DIR": str(i8)})
             expect((v, r) == ("satellite", "qualified-user-bus"),
                    "S2 .env export form ⇒ dev carved")
+        # ── Obs-1: `PartOf=` EMPTY RESET is honoured (both orders) ────────────
+        with tempfile.TemporaryDirectory(prefix="sup-py-po.") as td9:
+            u9 = Path(td9) / "units"
+            u9.mkdir()
+            e9 = {"ENSEMBLE_SUPERVISION_UNIT_DIRS": str(u9),
+                  "SUPERVISION_UNIT": "ensemble-main.service"}
+            (u9 / "ensemble-views.service").write_text(
+                "[Unit]\nPartOf=ensemble-main.service\nPartOf=\n[Service]\nType=simple\n")
+            v, r = uj._supervision_classify_satellite("ensemble-views.service", env=e9)
+            expect((v, r) == ("unknown", "partof-target-mismatch"),
+                   f"Obs-1 PartOf set-then-RESET ⇒ NOT a satellite (got {(v, r)})")
+            (u9 / "ensemble-views.service").write_text(
+                "[Unit]\nPartOf=\nPartOf=ensemble-main.service\n[Service]\nType=simple\n")
+            v, r = uj._supervision_classify_satellite("ensemble-views.service", env=e9)
+            expect((v, r) == ("satellite", "qualified"),
+                   "Obs-1 PartOf empty-then-set re-adds ⇒ qualified (reset not over-applied)")
+            (u9 / "ensemble-views.service").write_text(
+                "[Unit]\nPartOf=ensemble-main.service\nPartOf=\nPartOf=ensemble-main.service\n"
+                "[Service]\nType=simple\n")
+            v, r = uj._supervision_classify_satellite("ensemble-views.service", env=e9)
+            expect((v, r) == ("satellite", "qualified"),
+                   "Obs-1 PartOf set-reset-set re-adds ⇒ qualified")
         expect(uj.SUPERVISION_SATELLITE_VERDICT == "satellite"
                and uj.SUPERVISION_SATELLITE_UNKNOWN == "unknown",
                "sat verdict vocabulary pinned (satellite | unknown)")

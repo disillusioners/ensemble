@@ -10381,6 +10381,9 @@ _supervision_unit_dirs() {
 #     (the one value this reader consumes) ⇒ unparsable;
 #   * a non-comment, non-section line without `=` ⇒ unparsable;
 #   * a section header must be `[A-Za-z0-9]+`;
+#   * an EMPTY `PartOf=` RESETS the list (systemd semantics): the PartOf
+#     accumulator is CLEARED; a later non-empty assignment re-adds from empty
+#     (Obs-1 — a set-then-reset base file has an effective EMPTY PartOf);
 #   * in a DROP-IN, PartOf/Wants/Requires/BindsTo/Before/After/ExecStart
 #     disqualify the unit outright (site state must never CREATE or RESET a
 #     satellite's supervision relationship).
@@ -10453,7 +10456,18 @@ _su_parse_file() {
             case "$val" in
                 *[\"\'\#\;]*) _SU_REASON="unit-unparsable"; return 1 ;;
             esac
-            _SU_PARTOF="$_SU_PARTOF $val"
+            # Obs-1 (2026-12-19): an EMPTY assignment RESETS a list setting
+            # under systemd — `PartOf=` clears everything accumulated so far
+            # (a later non-empty assignment re-adds from empty). Honour it:
+            # a set-then-RESET base file has an effective EMPTY PartOf ⇒ never
+            # a supervised satellite (fail closed — admitting the earlier
+            # token was the dangerous direction). Twins-pinned with the python
+            # `_supervision_parse_unit_text`.
+            if [ -z "$val" ]; then
+                _SU_PARTOF=""
+            else
+                _SU_PARTOF="$_SU_PARTOF $val"
+            fi
         fi
     done < "$file"
     return 0
