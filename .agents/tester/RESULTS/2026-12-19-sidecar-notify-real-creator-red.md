@@ -3,7 +3,7 @@
 Date: 2026-12-19 · Tester dispatch (test-only; NO product-code edits)
 Worktree: `/home/nea/ensemble-src-wt-sidecar-notify-live-creator` · base `e8ad743af865df5674327af74207d198bc1d7b62` (= origin/latest, v0.32.90 bump; the sidecar runs the same product)
 Commits (tests-only, on the lane branch): `b47cf0bc3` harness (3 files, 2385 lines) · `137f943f2` rig robustness fix (12 lines, harness env)
-Pack: `test/packs/live_view_notify_real_creator_red_test.sh` · evidence: `EVIDENCE/2026-12-19-sidecar-notify-real-creator-red/`
+Pack: `test/packs/live_view_notify_real_creator_red_test.sh` · evidence: `.ephemeral/tester/EVIDENCE/2026-12-19-sidecar-notify-real-creator-red/` (gitignored mirror, on disk — committed docs carry the data; raw run-logs stayed in `/tmp/tmp.yYw8Aka8Bs/`)
 
 ## Verdict (one line)
 **RED reproduced on a real daemon-created chat-bound Ari root**: a between-turns creator (`status = completed`, measured 2.44 s after its turn) is refused by the sidecar door as `terminal` with ZERO rows written; a mid-turn creator (`running`) is queued and consumed. Emperor's leading hypothesis **CONFIRMED by measurement**; alternatives (a) scope/filter and (c) stale cache **REFUTED** (the sidecar's own DB session sees the row); (d) version skew not discriminable in a same-version fence and refuted as the sole cause (the same-version rig reproduces the live body shape).
