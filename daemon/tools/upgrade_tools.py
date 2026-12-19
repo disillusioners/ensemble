@@ -4929,7 +4929,7 @@ go/rollback).
 # (a21c6e2b00e2e72d661a4bf1648ef6fba26ad338); the RELEASE BUMP re-pins FLOOR
 # + REV to the merge commit per D6-8 (the two travel together — the scripts
 # stamp in scripts/upgrade/lib.sh carries the SAME sha).
-PIPELINE_SCRIPTS_FLOOR_COMMIT = "dd511b252ee2cda5f71fc144b11fe26ec0c77cf9"
+PIPELINE_SCRIPTS_FLOOR_COMMIT = "229a0eb7d0e5b9d56723b443d61e0d90134a9d14"
 """The Q1 floor (D6-10, leader ruling FINAL): the commit that introduced
 the preflight-hang fix, compared against a pinned scripts dir's HEAD by
 git ancestry at arm time.
