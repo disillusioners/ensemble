@@ -526,6 +526,33 @@
           }
         }
       }
+    ],
+    [
+      "room_rejoin",
+      {
+        "type": "function",
+        "function": {
+          "name": "room_rejoin",
+          "description": "Rejoin a room you belong to and re-acquire a lost seat. Use tool_help(\"room_rejoin\") for details.",
+          "parameters": {
+            "properties": {
+              "room_id": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "The chatroom UUID. Omit to use your system Ari room (Ari agents only)."
+              }
+            },
+            "type": "object"
+          }
+        }
+      }
     ]
   ],
   "metrics": [

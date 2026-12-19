@@ -41,7 +41,7 @@ import inspect
 
 import pytest
 from sqlalchemy.pool import StaticPool
-from sqlmodel import SQLModel, create_engine
+from sqlmodel import SQLModel, Session, create_engine
 
 from daemon.repositories.skill.models import (  # noqa: F401 — create_all needs them
     Skill,
@@ -77,14 +77,32 @@ def _skill(
     generation: int = 0,
     is_active: bool = True,
 ) -> None:
-    repo.create(
-        name=name,
-        description=f"desc {name}",
-        content=content,
-        project_id=project_id,
-        generation=generation,
-        is_active=is_active,
-    )
+    """Seed a row at the ORM layer, BYPASSING the create guard.
+
+    The gauge measures PRE-EXISTING divergence: its fixtures are
+    exactly the legacy shape (two same-name ACTIVE rows in one
+    project) that the Step-2 one-active-head guard refuses to CREATE.
+    The guard is a PRODUCTION invariant and is never weakened for a
+    test — the fixture seeds the rows directly, which is what the
+    production census reads anyway.
+    """
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc).isoformat()
+    with Session(repo.engine) as session:
+        session.add(
+            Skill(
+                name=name,
+                description=f"desc {name}",
+                content=content,
+                project_id=project_id,
+                generation=generation,
+                is_active=is_active,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        session.commit()
 
 
 class TestTheGaugeMeasuresWithinIdentityKey:

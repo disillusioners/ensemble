@@ -85,6 +85,8 @@ __all__ = [
     "ROOM_READ_MAX_LIMIT",
     "TERMINAL_INSTANCE_STATUSES_FOR_ROOMS",
     "NON_TERMINAL_INSTANCE_STATUSES_FOR_ROOMS",
+    "RECLAIMABLE_INSTANCE_STATUSES_FOR_ROOMS",
+    "is_reclaimable_instance_status",
     "SYSTEM_ROOM_TREE_SCOPE_ID",
     "SYSTEM_ROOM_KIND_ARI",
     "is_global_system_room",
@@ -228,6 +230,55 @@ NON_TERMINAL_INSTANCE_STATUSES_FOR_ROOMS: frozenset[str] = frozenset(
     for s in InstanceStatus
     if s.value not in TERMINAL_INSTANCE_STATUSES_FOR_ROOMS
 )
+
+# ── Dead-reclaim liveness (room seat ownership) ───────────────────────────
+#
+# A room member's SEAT may be reclaimed (and handed to a live participant)
+# only when its instance is provably DEAD — a deliberate SUBSET of
+# ``TERMINAL_INSTANCE_STATUSES_FOR_ROOMS``, NOT a re-partition of the enum:
+#
+#   * ``completed`` is TERMINAL for rooms (it fails every "is this lane
+#     live right now" predicate) yet REVIVABLE: ``send_message`` to a
+#     ``completed`` instance revives it (auto-transition to ``running``,
+#     checkpoint reused) — so the instance is still a *live* participant
+#     for seat purposes. Reclaiming its seat would strand a revive path
+#     that the substrate explicitly supports. Hence NOT reclaimable.
+#   * ``terminated`` / ``error`` / ``failed`` are the explicit death
+#     states: revive is not offered by the messaging substrate, so the
+#     seat is free.
+#   * a MISSING instance row (``status is None``) is also reclaimable —
+#     nothing can ever come back for it (fail-closed on evidence:
+#     absence of a row is stronger than any status value).
+#
+# The two frozensets above are LEFT UNCHANGED (their enum-totality pin
+# and every consumer stand); this is an ADDITIONAL, narrower predicate.
+RECLAIMABLE_INSTANCE_STATUSES_FOR_ROOMS: frozenset[str] = frozenset({
+    "terminated",
+    "error",
+    "failed",
+})
+
+
+def is_reclaimable_instance_status(status: str | None) -> bool:
+    """True iff a member's seat may be reclaimed — the DEATH predicate.
+
+    Args:
+        status: The member's ``instances.status`` value, or ``None``
+            when the instance row is ABSENT.
+
+    Returns:
+        ``True`` for ``None`` (row gone — nothing can revive it) and for
+        the explicit death states ``{terminated, error, failed}``;
+        ``False`` for every other status — ``completed`` INCLUDED (a
+        revivable ``completed`` instance is LIVE for seat purposes), and
+        ``idle`` / ``running`` / ``queued`` / ``paused`` / ``waiting``.
+
+    Deliberately NOT a negation of
+    ``NON_TERMINAL_INSTANCE_STATUSES_FOR_ROOMS``: the two predicates
+    differ by exactly ``completed``, which is why this one exists.
+    """
+    return status is None or status in RECLAIMABLE_INSTANCE_STATUSES_FOR_ROOMS
+
 
 # Room states whose rows are read/targetable. Purged rooms are NOT in
 # any set — they have no rows at all.

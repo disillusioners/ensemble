@@ -64,6 +64,7 @@ HOISTED: dict[str, dict[str, list[str]]] = {
             "RoomTaskDecisionInput",
             "RoomCloseInput",
             "RoomSetWorkingTagsInput",
+            "RoomRejoinInput",
         ],
     },
     "daemon.tools.metrics_read": {
@@ -95,7 +96,7 @@ FIXTURE_KEYS = {
 #: not have dropped or duplicated a tool.
 TOOL_COUNTS = {
     "daemon.tools.memoir": 8,
-    "daemon.tools.room": 6,
+    "daemon.tools.room": 7,
     "daemon.tools.metrics_read": 3,
     "daemon.tools.nest_report_read": 2,
 }

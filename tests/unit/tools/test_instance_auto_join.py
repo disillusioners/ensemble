@@ -313,7 +313,7 @@ async def test_reclaim_terminal_member(tmp_path):
 
     eng = make_room_engine(tmp_path, "reclaim.db")
     seed_instance(eng, "root-1", None)
-    seed_instance(eng, "dead-1", "root-1", status="completed")
+    seed_instance(eng, "dead-1", "root-1", status="terminated")
     seed_instance(eng, "live-1", "root-1", status="idle")
     repo = RoomRepository(eng)
     svc = RoomChatService(eng)
