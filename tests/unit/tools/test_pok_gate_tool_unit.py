@@ -1766,7 +1766,10 @@ class TestToolRegistration:
         # 270 → 271 (the T8.5 pin's 270 + the census tool). The Ari Room
         # working-tags verb then took it to 272.
         assert "pok_census" in KNOWN_TOOL_NAMES
-        assert len(KNOWN_TOOL_NAMES) == 272
+        # pok-store-tooling (2026-12-19): the base count was already 281 —
+        # this pin's 272 was stale at base; +1 for the new `pok_reslug`
+        # curator re-slug verb => 282.
+        assert len(KNOWN_TOOL_NAMES) == 282
 
     def test_the_registry_has_no_drift(self) -> None:
         from daemon.tools._tool_registry import (

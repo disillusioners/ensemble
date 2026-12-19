@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [v0.32.97] — 2026-12-19
+
+### POK store tooling — managed family bound, curator `pok_reslug`, answer-classifier fix, durability-bar measurement (stage-only)
+
+- **Family bound is now a managed setting:** the POK family admission cap is `limits.pok_family_max` — a registry `ManagedKeySpec` + `LimitsConfig.pok_family_max` field + the `POK_FAMILY_MAX` constructor fallback, all moved in lockstep at **DEFAULT 6** (`ge=1`, `requires_restart=True`, env `LIMITS_POK_FAMILY_MAX`; precedence DB override > env > `config.yaml` > default). The value is read ONCE at construction and carried per-service (tools factory, Ari seam, context injection). The `pok_family_full` refusal now names the family, its active members and the ENFORCED bound; the episode route now names the release machinery and the board / shared-KV cure.
+- **New curator-only `pok_reslug(old_slug, new_slug, reason)` verb** (leader / project-manager only): renames an ACTIVE row's slug IN PLACE — the whole lineage moves with the head, same id / body / lineage — and appends an append-only EXECUTION audit note (`RESLUG` marker, `gate_id` NULL, so no schema change). Typed refusals: collision (naming the slug), non-curator, non-active, slug grammar/oversize, no-op, and the family bound on the TARGET family. A typed old-slug pointer `pok_slug_renamed` names the new slug; the old slug is free for reuse only after the row has left it.
+- **`pok_gate_answer` answer classifier:** now leading-verb + first-token-only, which fixes the 2026-12-19 mis-declines where a CONFIRMATION that merely quoted a negated clause was declined. The accepted vocabulary is listed in the tool help text; the never-default-to-accept rule is unchanged.
+- **Write-gate durability-bar prompt tightening (v1; semantic enforcement stays OFF / shadow only):** measured against 120 recently accepted rows (agents-ensemble project, newest-first) with the committed read-only harness `scripts/pok/pok_gate_rolling_state_replay.py` — false-refusal rate **0.83 % (1/120, pass 1)** and **0.00 % (0/120, repeat pass)**, both inside the 2 % bar, so no further tuning was made. Evidence: `.agents/shared/planning/sonic-team/pok-store-tooling/evidence/`.
+- **Release:** stage-only, NOT promoted; the semantic enforcement switch remains OFF and the `limits.pok_family_max` default tier is 6 (managed key documented above). This cut touches the 4 version files, `CHANGELOG.md`, and one stale tool-count test pin (`272 -> 282` — the pin was already stale at base; +1 for the new `pok_reslug` tool); no migration delta from this module.
+
 ## [v0.32.96] — 2026-12-19
 
 ### Slot cut 0.32.93 -> 0.32.96 — critical-notes cap cure, CORS wildcard guard, slot hygiene
