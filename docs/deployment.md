@@ -1400,6 +1400,8 @@ non-keep tree — the pre-D2 fail-closed behaviour, exactly.
 
 ### 14.6 Stability-contract facts (as MEASURED read-only on 2026-12-08 — nothing was changed)
 
+The standalone public listener (`ensemble-views.service`, `:9850`, `view.ensem.dev`) has its own deployment runbook: `docs/runbooks/ensemble-views-standalone.md`.
+
 **The live daemon unit — `ensemble-main.service` (actual values):**
 
 | Property | Value | Note |
