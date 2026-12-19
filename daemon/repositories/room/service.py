@@ -425,6 +425,80 @@ class RoomChatService:
             instance_id=instance_id,
         )
 
+    async def rejoin_room(
+        self,
+        *,
+        room_id: str,
+        instance_id: str,
+        joiner_tree_root: str | None,
+        agent_id: str | None = None,
+        base_name: str | None = None,
+    ) -> dict[str, Any]:
+        """Re-seat a participant under the per-room lock (off-loop).
+
+        Three-state upsert behind
+        :meth:`RoomRepository.rejoin_room`: an already-ACTIVE member is
+        a NO-OP (``rejoined: False``, no event), a LEFT row is
+        reactivated in place, and an absent row is inserted through the
+        naming registry. Admission (tree scope, room state, caps) is the
+        SAME typed predicate a join uses.
+
+        LIFECYCLE BROADCAST: fired ONLY when ``rejoined`` is ``True`` —
+        an idempotent no-op does NOT re-broadcast ``room_joined`` (the
+        SSE channel would otherwise repeat a join the room already
+        knows). Best-effort, content-free (ids + role only), after the
+        durable commit.
+
+        LOCK ORDER (load-bearing): ``SYSTEM_ROOM_LOCK_KEY`` (the
+        tree/global-room reconcile lock), IF THE CALLER HOLDS IT, is
+        taken BEFORE this per-room lock — never the reverse. Callers
+        that reconcile the global room while re-seating members must
+        acquire the system lock first, then call this method; taking the
+        system lock from inside this method would invert the order and
+        deadlock against the other lane. Do NOT re-acquire the per-room
+        lock around a call to this method: it is a plain
+        ``asyncio.Lock`` (non-reentrant) and a second acquisition from
+        the same task would block forever.
+        """
+        lock = await self.get_room_lock(room_id)
+        async with lock:
+            result = await asyncio.to_thread(
+                self._repo.rejoin_room,
+                room_id=room_id,
+                instance_id=instance_id,
+                joiner_tree_root=joiner_tree_root,
+                agent_id=agent_id,
+                base_name=base_name,
+            )
+        if result.get("rejoined") is True:
+            # F-3 lifecycle broadcast — content-free, the SAME payload
+            # shape join_room / notify_spawn_join emit.
+            await self._notify_lifecycle(
+                room_id=room_id,
+                kind="room_joined",
+                data={
+                    "room_id": room_id,
+                    "instance_id": instance_id,
+                    "role": result.get("role") or ROLE_CHILD,
+                },
+            )
+        return result
+
+    async def list_reclaimable_member_instance_ids(
+        self, *, room_id: str
+    ) -> list[str]:
+        """ACTIVE non-owner seats whose instance is provably DEAD
+        (off-loop).
+
+        ``{terminated, error, failed}`` or a missing instance row;
+        ``completed`` is NOT reclaimable (revivable ⇒ LIVE). Owner and
+        LEFT rows are never listed.
+        """
+        return await asyncio.to_thread(
+            self._repo.list_reclaimable_member_instance_ids,
+            room_id=room_id,
+        )
+
     # ── cursors ────────────────────────────────────────────────────────
 
     async def advance_read_cursor(

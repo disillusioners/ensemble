@@ -58,6 +58,7 @@ from typing import Any
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, select
 
+from daemon.repositories.instance.models import Instance
 from daemon.repositories.room.models import (
     ChatRoom,
     ChatRoomMember,
@@ -67,6 +68,7 @@ from daemon.repositories.room.models import (
     SYSTEM_ROOM_KIND_ARI,
     SYSTEM_ROOM_TREE_SCOPE_ID,
     is_global_system_room,
+    is_reclaimable_instance_status,
 )
 from daemon.services.event_registry import record as _event_registry_record
 
@@ -88,6 +90,8 @@ __all__ = [
     "resolve_member_name",
     "validate_room_join",
     "join_room_in_session",
+    "rejoin_room_member_in_session",
+    "list_reclaimable_member_instance_ids",
     "restore_eligibility",
     "leave_room",
 ]
@@ -438,6 +442,226 @@ def join_room_in_session(
                            instance_id=instance_id,
                            room_id=room_id)
     return row
+
+
+# ── Dead-seat reclaim + explicit REJOIN (the three-state upsert) ──────────
+#
+# Seat-loss fix, module 1 of the Ari-room arc. Two primitives:
+#
+# 1. ``list_reclaimable_member_instance_ids`` — WHICH active seats are
+#    provably dead (their instance row is gone or is in an explicit death
+#    state). The seat-level predicate is
+#    :func:`~daemon.repositories.room.models.is_reclaimable_instance_status`
+#    — ``completed`` is deliberately NOT reclaimable (a revivable
+#    ``completed`` instance is LIVE for seat purposes).
+# 2. ``rejoin_room_member_in_session`` — the explicit reactivation of a
+#    LEFT membership row (or an insert when no row exists at all).
+#
+# WHY REJOIN IS NOT ``restore_eligibility``: D5's two-conjunct rule pins
+# "a LEFT member's restore grants NOTHING" (``eligible=False``,
+# ``reason="member_left"``). That pin is INTENTIONALLY UNCHANGED. A LEFT
+# row means the participant DELIBERATELY left; re-seating it is a NEW,
+# DELIBERATE decision taken by the caller (the rejoin lane), not a
+# "restore the seat I never gave up" grant. Keeping the two paths apart
+# is what stops a stale restore call from silently undoing an explicit
+# leave: ``restore_eligibility`` answers "may I re-grant this seat as if
+# it were never released?" (no, for LEFT), while ``rejoin`` answers "is
+# the caller now asking, explicitly, to come back?" (a write). The write
+# is therefore a distinct primitive with its own audit event, never a
+# widening of the restore predicate.
+
+
+def _short_id_member_name(instance_id: str, registered: set[str]) -> str:
+    """Tier-4 fallback base name — the instance's hex-id prefix.
+
+    Local implementation ON PURPOSE: ``joined_room_context``'s
+    ``short_id_member_name`` is the same cascade, but this module must not
+    import that service (layer direction: the service imports the
+    repository, never the other way round). Kept byte-identical in shape:
+    8 → 12 → 16 hex chars, first prefix not already registered; the
+    16-char prefix is returned unverified as the last resort (the
+    ``UNIQUE(room_id, member_name)`` backstop still stands).
+    """
+    hexid = str(instance_id).replace("-", "").lower()
+    for length in (8, 12, 16):
+        prefix = hexid[:length]
+        if prefix not in registered:
+            return prefix
+    return hexid[:16]
+
+
+def list_reclaimable_member_instance_ids(
+    session: Session, room_id: str
+) -> list[str]:
+    """ACTIVE non-owner member instance ids whose seat is PROVABLY dead.
+
+    "Dead" = the instance row is ABSENT, or its status is an explicit
+    death state (``terminated | error | failed``). ``completed`` is NOT
+    dead (it is revivable — see
+    :func:`~daemon.repositories.room.models.is_reclaimable_instance_status`),
+    and neither is ``idle`` / ``running`` / ``queued`` / ``paused`` /
+    ``waiting``.
+
+    The OWNER row is never reclaimable (the owner's seat is retired only
+    WITH the room — D2), and neither is a LEFT row (no seat to reclaim).
+
+    ONE batched instance query for the whole roster — no per-member round
+    trip (the roster is bounded by ``ROOM_MAX_MEMBERS``, but the count of
+    rooms a caller sweeps is not).
+    """
+    member_ids = list(
+        session.exec(
+            select(ChatRoomMember.instance_id).where(
+                ChatRoomMember.room_id == room_id,
+                ChatRoomMember.state == RoomMemberState.ACTIVE.value,
+                ChatRoomMember.role != RoomMemberRole.OWNER.value,
+            )
+        ).all()
+    )
+    if not member_ids:
+        return []
+    status_by_id: dict[str, str | None] = {
+        row[0]: row[1]
+        for row in session.exec(
+            select(Instance.instance_id, Instance.status).where(
+                Instance.instance_id.in_(member_ids)
+            )
+        ).all()
+    }
+    return [
+        iid
+        for iid in member_ids
+        # A missing instance row reads as ``None`` → reclaimable.
+        if is_reclaimable_instance_status(status_by_id.get(iid))
+    ]
+
+
+def rejoin_room_member_in_session(
+    session: Session,
+    *,
+    room_id: str,
+    instance_id: str,
+    base_name: str | None = None,
+    role: str = RoomMemberRole.CHILD.value,
+    agent_id: str | None = None,
+) -> tuple[ChatRoomMember, bool]:
+    """Re-seat a participant INSIDE the caller's transaction — three states.
+
+    The membership history used to be INSERT-ONLY
+    (:func:`join_room_in_session` always builds a fresh ACTIVE row), so a
+    re-join of a LEFT participant collided on the composite PK
+    ``(room_id, instance_id)`` and surfaced as a base ``RoomError``. This
+    primitive is the three-state upsert instead:
+
+    * **no row** — INSERT through the tier-4 naming registry (the SAME
+      mechanics as a join): the registered name set spans ALL rows (LEFT
+      included — their names stay registered under the ``UNIQUE``
+      backstop). ``base_name=None`` falls back to the short-id registry
+      (8 → 12 → 16 hex chars of ``instance_id``).
+    * **row ``state=active``** — a NO-OP: the same row is returned with
+      ``False``; no write, no event. An idempotent rejoin MUST NOT
+      re-broadcast a join the world already knows about.
+    * **row ``state=left``** — REACTIVATE in place: ``state=active``, the
+      ``member_name`` is KEPT (the per-room name is the participant's
+      durable identity — @tags and message history point at it), both
+      cursors are KEPT (read history survives the leave), ``agent_id`` is
+      filled only when the row had none, and ``joined_at`` is refreshed to
+      now (the CURRENT seat, not the historical one). The row's ``role``
+      is kept too — a returning member does not re-acquire a different
+      role by rejoining.
+
+    Room resolution is fail-closed and typed: absent/purged room →
+    :class:`RoomJoinUnknownRoomError`; ``state != active`` →
+    :class:`RoomJoinRoomStateError`. This function NEVER creates a room —
+    a rejoin without a room is a refusal, not a birth.
+
+    Both writing branches stage ONE content-free ``room_join`` Event on
+    the room OWNER's stream (ids + per-room name only — the same shape the
+    admission path emits, so the two producers cannot drift) plus the
+    Phase-5 event-registry observation, in the SAME transaction: the
+    durable Event is rolled back WITH the caller's transaction (no phantom
+    audit row). The registry observation carries the SAME accepted
+    over-count caveat the join path documents (a CALLER rollback can
+    observe one row that never committed). The COMMIT is the caller's
+    (the repository's ``rejoin_room``).
+
+    Returns:
+        ``(member_row, changed)`` — ``changed`` is ``True`` exactly when a
+        row was inserted or a LEFT row was reactivated.
+    """
+    from daemon.repositories.event.models import Event, EventKind
+
+    room = session.get(ChatRoom, room_id)
+    if room is None:
+        raise RoomJoinUnknownRoomError(
+            f"room rejoin refused: room={room_id} not found (absent or "
+            f"purged — R2: purged rooms are nonexistent)"
+        )
+    if room.state != RoomState.ACTIVE.value:
+        raise RoomJoinRoomStateError(
+            f"room rejoin refused: room={room_id} state={room.state!r} "
+            f"(only active rooms admit members)"
+        )
+
+    member = session.get(ChatRoomMember, (room_id, instance_id))
+    if member is not None and member.state == RoomMemberState.ACTIVE.value:
+        # Idempotent: already seated. NO write, NO event.
+        return member, False
+
+    if member is not None:
+        # LEFT → ACTIVE, in place. Name + cursors + role kept; joined_at
+        # refreshed; agent_id only filled when absent.
+        now = datetime.now(timezone.utc)
+        member.state = RoomMemberState.ACTIVE.value
+        member.joined_at = now.isoformat()
+        if member.agent_id is None and agent_id is not None:
+            member.agent_id = agent_id
+        session.add(member)
+        session.add(
+            Event(
+                instance_id=room.owner_instance_id,
+                kind=EventKind.ROOM_JOIN.value,
+                data=json.dumps(
+                    {
+                        "room_id": room_id,
+                        "instance_id": instance_id,
+                        "member_name": member.member_name,
+                    }
+                ),
+                created_at=now,
+            )
+        )
+        _event_registry_record(
+            "event_bus:room_join",
+            instance_id=instance_id,
+            room_id=room_id,
+        )
+        return member, True
+
+    # No row at all — insert through the naming registry (a fresh seat).
+    registered: set[str] = set(
+        session.exec(
+            select(ChatRoomMember.member_name).where(
+                ChatRoomMember.room_id == room_id
+            )
+        ).all()
+    )
+    resolved_base = base_name
+    if resolved_base is None:
+        resolved_base = _short_id_member_name(instance_id, registered)
+    # Delegation ON PURPOSE: the insertion (suffix registry + row + the
+    # SAME room_join event/observation, in THIS session) is exactly the
+    # join mechanics — one implementation, so a rejoin-insert and a
+    # join cannot drift.
+    row = join_room_in_session(
+        session,
+        room_id=room_id,
+        instance_id=instance_id,
+        base_name=resolved_base,
+        role=role,
+        agent_id=agent_id,
+    )
+    return row, True
 
 
 # ── D5 restore predicate (pure read) ──────────────────────────────────────
