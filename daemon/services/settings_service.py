@@ -430,6 +430,35 @@ MANAGED_KEYS: dict[str, ManagedKeySpec] = {
             "default."
         ),
     ),
+    # ── pok-store-tooling (2026-12-19) — the POK family admission bound ──
+    # Per-project FAMILY admission cap for the POK store (the (N+1)th
+    # member of one family refuses rather than evicts). Mirrors
+    # LimitsConfig.pok_family_max Field(default=6, ge=1) (daemon/config.py),
+    # which in turn mirrors pok_service.POK_FAMILY_MAX (the constructor
+    # fallback). The three defaults MUST move together; the lockstep pin
+    # lives in tests/test_settings_resolution.py. Raised 4 → 6 on
+    # 2026-12-19 (front-door ruling, ADJ 1) — one lockstep act, no
+    # precedence/type/restart change. Consumers read the value
+    # ONCE at construction (create_pok_tools / pok_context / pok_ari_seam),
+    # so a change requires a daemon restart.
+    "limits.pok_family_max": ManagedKeySpec(
+        key="limits.pok_family_max",
+        config_path="limits.pok_family_max",
+        env_var="LIMITS_POK_FAMILY_MAX",
+        value_type="int",
+        default=6,
+        ge=1,
+        requires_restart=True,
+        sensitive=False,
+        description=(
+            "Per-project FAMILY admission cap for the POK store (the "
+            "Nth active member of one slug family refuses with "
+            "pok_family_full rather than evicting). Boot-applied onto "
+            "limits.pok_family_max; read once at construction, changes "
+            "require a daemon restart. Precedence: DB override > env var "
+            "LIMITS_POK_FAMILY_MAX > config.yaml literal > default."
+        ),
+    ),
     # ── checkpoint saver pool sizing (soak-gate-mcp-warmup, A4) ───────────
     # psycopg checkpoint-saver pool max connections. Mirrors
     # LimitsConfig.checkpoint_pool_max_size

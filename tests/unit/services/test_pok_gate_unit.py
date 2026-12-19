@@ -1754,6 +1754,94 @@ class TestPromptClauses:
         assert pok_mod._project_name(_InstRepo(), "p1") is None
 
 
+class TestDurabilityBarPromptPins:
+    """FIX 2 (Wave-2) — the judge's DURABILITY BAR tightening, v1
+    UNTUNED (a separate measurement module tunes the wording; these
+    pins are SHAPE-level)."""
+
+    def _prompt(self, **overrides):
+        kwargs = {
+            "project_name": "proj",
+            "slug": "s",
+            "body": "b",
+            "reason": "the claim",
+            "digest": "DIGEST",
+        }
+        kwargs.update(overrides)
+        return build_judge_prompt(**kwargs)
+
+    def test_the_durability_bar_test_1_is_in_the_system_half(self) -> None:
+        prompt = self._prompt()
+        assert "TEST 1 — DURABILITY BAR" in prompt.system
+        assert "BEFORE any ACCEPT" in prompt.system
+        assert "rolling state" in prompt.system
+
+    def test_the_durability_bar_names_the_rolling_triggers(self) -> None:
+        prompt = self._prompt()
+        for trigger in (
+            "version number",
+            "a date",
+            "a count",
+            "a directory listing",
+            "currently / live / staged",
+        ):
+            assert trigger in prompt.system, trigger
+
+    def test_the_durability_bar_routes_to_the_durability_family(self) -> None:
+        prompt = self._prompt()
+        assert 'verdict REJECT, family "durability"' in prompt.system
+
+    def test_the_durability_bar_confidence_rule_is_a_clear_reject(self) -> None:
+        prompt = self._prompt()
+        assert "confidence >= 0.7" in prompt.system
+        assert "never ACCEPT" in prompt.system
+        assert "ASK is for genuine uncertainty only" in prompt.system
+
+    def test_r_prov_stays_verbatim_in_the_prompt(self) -> None:
+        prompt = self._prompt()
+        assert pok_gate.R_PROV_CLAUSE in prompt.system
+        assert "EVIDENCE FOR an operational claim" in prompt.system
+        assert "beats a rolling rejection" in prompt.system
+
+    def test_the_durability_bar_sits_in_rules_after_r_prov(self) -> None:
+        prompt = self._prompt()
+        bar = prompt.system.index("TEST 1 — DURABILITY BAR")
+        assert prompt.system.index("RULES:") < bar
+        assert prompt.system.index("R-PROV (provenance-vs-precedence)") < bar
+        assert bar < prompt.system.index("JUDGE QUESTION")
+
+    def test_the_durability_rejection_example_names_snapshot_shapes(
+        self,
+    ) -> None:
+        prompt = self._prompt()
+        for shape in (
+            "staged/live version inventory",
+            "a dated count",
+            "a directory listing",
+        ):
+            assert shape in prompt.system, shape
+
+    def test_the_durability_rejection_example_names_the_cure(self) -> None:
+        prompt = self._prompt()
+        assert "the release machinery" in prompt.system
+        assert "releases/state.json" in prompt.system
+        assert "the board or the shared KV" in prompt.system
+        assert "Keep only the invariant" in prompt.system
+
+    def test_the_durability_family_home_detail_names_the_cure_and_keeps_home(
+        self,
+    ) -> None:
+        detail = FAMILY_TEMPLATES["durability"]["home_detail"]
+        assert family_home("durability") == "release_tree"
+        assert "release tree" in detail
+        assert "releases/state.json" in detail
+        assert "the board or the shared KV" in detail
+        assert "keep only the invariant" in detail
+        template = family_template("durability")
+        assert "release tree" in template
+        assert pok_gate.EMPEROR_TRACE_PHRASE in template
+
+
 
 class TestRealDigestHeader:
     """B4: pin over the REAL build_active_digest output (not a hand-built

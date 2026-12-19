@@ -815,6 +815,27 @@ class LimitsConfig(BaseSettings):
             "boot via managed keys)"
         ),
     )
+    # pok-store-tooling (2026-12-19): the POK per-FAMILY admission bound is
+    # an ordinary limits.* config knob resolved by the SAME 4-tier ladder as
+    # llm_concurrency (DB > os.environ > yaml literal > default), applied
+    # onto this field at boot by the generic apply_db_settings_overrides
+    # machinery. The default mirrors pok_service.POK_FAMILY_MAX (the
+    # constructor fallback) as a LITERAL 6 — deliberately NOT an import
+    # (daemon.config must not depend on the service layer) — the two MUST
+    # stay in lockstep; tests/test_settings_resolution.py pins it.
+    # Raised 4 → 6 on 2026-12-19 (front-door ruling, ADJ 1): the trio
+    # (registry spec / this field / the service constant) moved together.
+    # Env name falls out of ``env_prefix="LIMITS_"``: ``LIMITS_POK_FAMILY_MAX``.
+    # Read once at factory/construction time (create_pok_tools /
+    # pok_context / pok_ari_seam), so a change requires a daemon restart.
+    pok_family_max: int = Field(
+        default=6,
+        ge=1,
+        description=(
+            "POK per-project FAMILY admission bound (boot-applied; "
+            "DB/env/yaml resolve at boot via managed keys)"
+        ),
+    )
     # ── Checkpoint saver pool sizing (soak-gate-mcp-warmup, A4) ─────────
     # Two ordinary limits.* config knobs resolved by the SAME 4-tier ladder
     # as llm_concurrency (DB > os.environ > yaml literal > default). The
