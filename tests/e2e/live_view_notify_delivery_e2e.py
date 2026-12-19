@@ -2477,6 +2477,17 @@ def notify_stamp_state(harness: Harness, view_id: str) -> dict[str, Any]:
     }
 
 
+def job_lock_ids(harness: Harness, view_id: str) -> set[str]:
+    """Job ids THIS view's job_locks rows reference. MAIN's pool locks
+    PRE-EXISTING jobs asynchronously: lock COUNTS race across a diff
+    but MEMBERSHIP cannot — a lock names a job the queue already made."""
+    prefix = f"qa-notify:{view_id}:%"
+    rows = db_query(harness, "SELECT jl.job_id AS job_id FROM job_locks "
+        "jl WHERE jl.job_id IN (SELECT job_id FROM job_queue_items WHERE "
+        f"idempotency_key LIKE '{prefix}')")
+    return {r["job_id"] for r in rows}
+
+
 def observe_notify(
     harness: Harness, view_id: str, label: str, notify: dict[str, Any]
 ) -> dict[str, Any]:
@@ -3599,6 +3610,7 @@ async def scenario_negatives_cap_dedup(harness: Harness) -> dict[str, Any]:
     out["queued_hashes"] = [q.get("answer_set_hash") for q in queued]
 
     # 6th -> 429 + Retry-After + capped, nothing written, stamp untouched.
+    out["pre6_job_ids"] = sorted(r["job_id"] for r in job_rows(harness, view["view_id"]))
     before6 = lane_counts(harness, view["view_id"])
     stamp_before6 = notify_stamp_state(harness, view["view_id"])
     flow6 = answer_and_notify(
@@ -3622,8 +3634,13 @@ async def scenario_negatives_cap_dedup(harness: Harness) -> dict[str, Any]:
     after6 = lane_counts(harness, view["view_id"])
     out["lane_before_sixth"] = before6
     out["lane_after_sixth"] = after6
-    if before6 != after6:
+    lane_b6 = {k: v for k, v in before6.items() if k != "job_locks"}
+    lane_a6 = {k: v for k, v in after6.items() if k != "job_locks"}
+    if lane_a6 != lane_b6:
         raise HarnessError(f"negcap 6th wrote rows: before={before6} after={after6}")
+    strays = job_lock_ids(harness, view["view_id"]) - set(out["pre6_job_ids"])
+    if strays:
+        raise HarnessError(f"negcap 6th locked a job it did not create: {sorted(strays)}")
     # The cap writes nothing — the dedup stamp of the 5th notify stands.
     stamp_after6 = notify_stamp_state(harness, view["view_id"])
     out["stamp_before_sixth"] = stamp_before6
