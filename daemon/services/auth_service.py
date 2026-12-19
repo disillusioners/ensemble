@@ -509,6 +509,40 @@ class AuthService:
             expires_at=row_expires_at,
         )
 
+    async def refresh_session(
+        self,
+        session_id: str,
+        *,
+        client_ip: str | None = None,
+    ) -> AuthContext | None:
+        """Auth session auto-refresh (daemon half).
+
+        Fail-closed validation via ``validate_session(..., touch=False)``
+        (expiry / ip-fingerprint / existence), then an UNCONDITIONAL
+        DB expiry extension (``expires_at = now + ttl``) — never the
+        min-interval-gated ``renew_sessions`` seam, so an active user's
+        refresh actually extends the row. Returns an
+        :class:`AuthContext` carrying the NEW expiry, or ``None`` when
+        validation fails (caller maps to 401).
+        """
+        ctx = await self.validate_session(session_id, client_ip=client_ip, touch=False)
+        if ctx is None:
+            return None
+        now_iso = self._now_iso_fn()
+        await asyncio.to_thread(
+            self._repository.extend_session,
+            session_id,
+            now_iso=now_iso,
+            ttl_seconds=int(self._config.session_ttl_seconds),
+        )
+        new_expiry = _iso_plus_seconds(now_iso, int(self._config.session_ttl_seconds))
+        return AuthContext(
+            subject=ctx.subject,
+            scopes=ctx.scopes,
+            auth_method=ctx.auth_method,
+            expires_at=new_expiry,
+        )
+
     async def invalidate_session(self, session_id: str) -> bool:
         """Logout: DELETE the session row (single-CAS delete, P2 repo)."""
         deleted = await asyncio.to_thread(

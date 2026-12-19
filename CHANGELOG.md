@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## [v0.32.93] — 2026-12-19
+## [v0.32.94] — 2026-12-19
 
 ### Q&A detail UX rework (stage-only, no promote) — detail row under the question, expandable inline + always-on popup icon; daemon `detail_short` field + additive `/state` keys
 
@@ -15,6 +15,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Legacy template page:** FROZEN — ignores `detail_short` (no renderer change).
 - **Tests:** new unit coverage for the tool/service/router/migration contract; browser harness extended with SPA legs + screenshots at `/home/nea/qa-detail-ux-evidence/qa-detail-ux-{collapsed,expanded,popup,template}.png`.
 - **Migration delta vs v0.32.92:** exactly ONE additive migration (`ALTER TABLE ... ADD COLUMN detail_short TEXT`; DOWN drops only that column).
+
+## [v0.32.93] — 2026-12-19
+
+### Auth session auto-refresh — daemon `POST /api/auth/refresh` + SPA proactive timer & single-flight 401 refresh-retry
+
+- **Daemon:** new `POST /api/auth/refresh` (auth-self router; public-probe tagged by EXACT template `/api/auth/refresh`). Fail-closed session validation (`401 AUTH_REQUIRED` on missing/expired/invalid cookie); the EXISTING C1 CSRF predicate when it applies (Origin/Referer present): origin comparator -> `403 CSRF_ORIGIN_MISMATCH`, then REQUIRED `x-csrf-token` echo vs the readable `ensemble_csrf` cookie -> `403 CSRF_TOKEN_MISMATCH` (machine lane with no Origin/Referer stays exempt per the existing predicate). Success: UNCONDITIONAL DB expiry extension (`AuthSessionRepository.extend_session` — never the min-interval-gated `renew_sessions`), fresh `ensemble_sid` + `ensemble_csrf` cookies with `Max-Age=auth.session_ttl_seconds`, `/me`-shaped `{subject, scopes, auth_method, expires_at}` body carrying the NEW expiry, and ONE `[AuthAudit] event=session_refreshed subject=<subject>` line (subject only, no cookie values). The CSRF origin-policy derivation was extracted to module-level `build_csrf_origin_policy` (middleware delegates — behavior-identical); every OTHER route's CSRF semantics (only-when-present `x-csrf-token`, OD-15) are unchanged.
+- **Frontend:** `AuthRefreshService` — single-flight `POST /api/auth/refresh` (one shared in-flight promise; `x-csrf-token` read from the `ensemble_csrf` cookie at CALL time). `SessionService` — proactive refresh timer at `expires_at - 60s` skew (5 s floor; re-armed per refresh; hidden-tab pause via `visibilitychange`, past-due visible resume refreshes immediately). `authRedirectInterceptor` — 401 on `/api/**` (non-auth-surface) -> single-flight refresh -> retry ONCE; replay-401 or refresh failure -> the existing one-shot login redirect with return URL; `/api/auth/**` stays loop-guarded.
+- **Unchanged by design:** `auth.session_ttl_seconds` (8h live) and `auth.sliding_renewal` (OFF) are NOT touched; no auth-default changes; no new npm deps; no schema migration (migration delta v0.32.92..v0.32.93 = 0 files).
+- **Release:** version-slot cut only — this entry plus the 5 version files (`daemon/__init__.py`, `pyproject.toml`, `uv.lock`, `tests/test_api.py`, `CHANGELOG.md`). Stage-only; no promote. Promote inherits the release-line queue condition (halt-for-human, per commission fence) — not this feature's own gate.
 
 ## [v0.32.92] — 2026-12-19
 

@@ -162,6 +162,45 @@ class _ClassifiedTemplate:
         self.prefix_match = prefix_match
 
 
+def build_csrf_origin_policy(
+    scope: dict[str, Any],
+    headers: dict[str, str],
+    *,
+    auth_config: Any,
+    audience_hosts: Any,
+    audience_origins: Any,
+) -> "CSRFOriginPolicy":
+    """Module-level builder for the per-request CSRF comparator policy
+    (C-2a/b/c). Extracted from ``AuthMiddleware._csrf_origin_policy``
+    so public-probe self-service routes (e.g. ``/api/auth/refresh``)
+    can reuse the IDENTICAL policy derivation. Behavior-identical
+    refactor: the middleware method delegates to this function.
+    """
+    from daemon.auth.cookie import _host_is_localhost
+
+    cfg = auth_config
+    host_header = (headers.get("host") or "").strip().lower()
+    dev = bool(cfg is not None and cfg.allow_insecure_cookie)
+    peer_loopback = peer_is_loopback(scope.get("client"))
+    external_base = (
+        getattr(cfg, "live_view_external_base_url_fallback", None)
+        if cfg is not None
+        else None
+    )
+    scheme = _effective_request_scheme(scope, headers, external_base)
+    host_name = _split_host_header(host_header)
+    host_trusted = host_name in audience_hosts or (
+        dev and peer_loopback and _host_is_localhost(host_name)
+    )
+    return CSRFOriginPolicy(
+        request_host=host_header,
+        request_scheme=scheme,
+        host_is_trusted=host_trusted,
+        localhost_carve_allowed=dev and peer_loopback,
+        allowlisted_origins=audience_origins,
+    )
+
+
 class AuthMiddleware:
     """The OAuth2 gate (see module docstring for the full contract)."""
 
@@ -514,33 +553,20 @@ class AuthMiddleware:
     ) -> "CSRFOriginPolicy":
         """Build the per-request comparator policy (C-2a/b/c)."""
         cfg = self._auth_config
-        host_header = (headers.get("host") or "").strip().lower()
-        dev = bool(cfg is not None and cfg.allow_insecure_cookie)
-        peer_loopback = peer_is_loopback(scope.get("client"))
-        # (c) Trust switch — ALIGNED WITH live-views: the configured
-        # ``live_views.external_base_url`` (its one-shot AuthConfig
-        # copy) is the operator declaring a proxy front. NO parallel
-        # flag; unset ⇒ scope scheme only (fail-closed behind proxies
-        # that do not declare).
         external_base = (
             getattr(cfg, "live_view_external_base_url_fallback", None)
             if cfg is not None
             else None
         )
-        scheme = _effective_request_scheme(scope, headers, external_base)
         audience_hosts, audience_origins = self._operator_audience(
             external_base
         )
-        host_name = _split_host_header(host_header)
-        host_trusted = host_name in audience_hosts or (
-            dev and peer_loopback and _host_is_localhost(host_name)
-        )
-        return CSRFOriginPolicy(
-            request_host=host_header,
-            request_scheme=scheme,
-            host_is_trusted=host_trusted,
-            localhost_carve_allowed=dev and peer_loopback,
-            allowlisted_origins=audience_origins,
+        return build_csrf_origin_policy(
+            scope,
+            headers,
+            auth_config=cfg,
+            audience_hosts=audience_hosts,
+            audience_origins=audience_origins,
         )
 
     # ── responses ──────────────────────────────────────────────────
