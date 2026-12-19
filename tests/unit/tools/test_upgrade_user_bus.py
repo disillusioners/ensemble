@@ -223,14 +223,16 @@ class TestUnitStateProbeEnv:
         assert "DBUS_SESSION_BUS_ADDRESS" not in env
 
 
-# ── the user manager's not-found-with-Result shape ────────────────────────
+# ── B2 — a GC'd unit's fabricated success must not win ─────────────────────
 
 
 class TestClassifierUserBusOutcome:
-    def test_not_found_with_result_classifies_as_unit_terminal(self, tmp_path):
-        """A user-bus transient reports ``LoadState=not-found`` after exit but
-        STILL serves Result/ExecMainStatus (measured 2026-12-19) — the unit's
-        terminal state must win over the journal-truth fallback."""
+    def test_gcd_failed_unit_preserves_the_observed_rc(self, tmp_path):
+        """Measured 2026-12-19: a ``--collect`` unit whose payload exited **7**
+        reads back ``LoadState=not-found Result=success ExecMainStatus=0``.
+        Terminal classification is gated on ``LoadState == "loaded"``, so this
+        fabricated success MUST NOT produce a ``unit_terminal`` row — the
+        observed client rc (7) is the terminal evidence."""
         inst = tmp_path / "install"
         (inst / "releases").mkdir(parents=True)
         uj.journal_init(inst)
@@ -248,10 +250,63 @@ class TestClassifierUserBusOutcome:
             )
 
         cls = uj.classify_executor_exit(
+            inst, "r-x", "ensemble-upgrade-r-x", "user",
+            probe_fn=_probe, client_exit_code=7,
+        )
+        assert cls.kind != "unit_terminal", cls
+        assert cls.kind == "observed_client_exit", cls
+        assert cls.exit_code == 7
+
+    def test_gcd_success_uses_the_observed_client_code(self, tmp_path):
+        """The same fabricated shape with an observed rc=0 is a client-observed
+        EXIT (0), never a ``unit_terminal`` success row."""
+        inst = tmp_path / "install"
+        (inst / "releases").mkdir(parents=True)
+        uj.journal_init(inst)
+
+        def _probe(unit, bus, **kwargs):
+            return (
+                {
+                    "LoadState": "not-found",
+                    "ActiveState": "inactive",
+                    "SubState": "dead",
+                    "Result": "success",
+                    "ExecMainStatus": "0",
+                },
+                "",
+            )
+
+        cls = uj.classify_executor_exit(
+            inst, "r-x", "ensemble-upgrade-r-x", "user",
+            probe_fn=_probe, client_exit_code=0,
+        )
+        assert cls.kind == "observed_client_exit"
+        assert cls.exit_code == 0
+
+    def test_a_loaded_inactive_unit_is_the_terminal_state(self, tmp_path):
+        """A LOADED unit's ``Result``/ExecMainStatus IS trustworthy — the
+        discriminating half of the gate."""
+        inst = tmp_path / "install"
+        (inst / "releases").mkdir(parents=True)
+        uj.journal_init(inst)
+
+        def _probe(unit, bus, **kwargs):
+            return (
+                {
+                    "LoadState": "loaded",
+                    "ActiveState": "failed",
+                    "SubState": "failed",
+                    "Result": "exit-code",
+                    "ExecMainStatus": "7",
+                },
+                "",
+            )
+
+        cls = uj.classify_executor_exit(
             inst, "r-x", "ensemble-upgrade-r-x", "user", probe_fn=_probe
         )
         assert cls.kind == "unit_terminal"
-        assert cls.exit_code == 0
+        assert cls.exit_code == 7
 
     def test_not_found_without_result_falls_back_to_journal(self, tmp_path):
         inst = tmp_path / "install"

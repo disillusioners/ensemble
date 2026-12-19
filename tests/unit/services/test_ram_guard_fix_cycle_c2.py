@@ -47,13 +47,18 @@ class _Completed:
         self.returncode = returncode
 
 
-def test_a_not_found_unit_reads_as_vanished():
-    """THE PIN — ``LoadState=not-found`` ⇒ vanished (the cause unprovable).
+def test_a_not_found_unit_is_not_a_trusted_terminal_read():
+    """THE PIN — a GC'd/not-found unit is never a phantom SUCCESS (B2).
 
-    RED against the pre-fix tree: ``LoadState`` was not requested, so a
-    garbage-collected unit read as a phantom SUCCESS (``Result=""``) and
-    ``classify()`` published ``killed:sigkill-unattributed`` for a proven-0
-    run.
+    RED against the C2-era tree: ``LoadState`` was not requested, so a
+    garbage-collected unit read as a phantom SUCCESS (``Result=""``).
+    The C2-era fix marked every not-found unit ``vanished``.  B2 (review
+    cycle 1) refined it: the manager FABRICATES ``Result=success
+    ExecMainStatus=0`` for a not-found transient even when the payload
+    exited non-zero (measured 2026-12-19), so terminal classification is
+    gated on ``LoadState == "loaded"``.  A not-found unit therefore carries
+    NO trusted terminal fields; the observed CLIENT exit code is the
+    authority (``classify`` reads it).
     """
     calls: list[list[str]] = []
 
@@ -70,7 +75,10 @@ def test_a_not_found_unit_reads_as_vanished():
 
     outcome = linux_cgroup.read_unit_outcome("ensemble-exec-t-1.service", runner=runner)
 
-    assert outcome.vanished is True
+    assert outcome.terminal_proven is False
+    assert outcome.result == ""
+    assert outcome.exec_main_status is None
+    assert outcome.vanished is False  # the read itself succeeded
     assert "-p" in calls[0] and "LoadState" in calls[0]
 
 

@@ -555,15 +555,29 @@ class UnitOutcome:
     exec_main_status: Optional[int] = None
     oom_killed: bool = False
     peak_bytes: Optional[int] = None
+    #: The unit's reported ``LoadState`` (``loaded`` ⇒ its terminal fields
+    #: are trustworthy; a transient reports ``not-found`` the moment it
+    #: exits).
+    load_state: str = ""
     #: The unit vanished before its state could be read (it was garbage
     #: collected) — the cause is then UNPROVABLE.
     vanished: bool = False
     error: str = ""
 
     @property
+    def terminal_proven(self) -> bool:
+        """Are the unit's OWN terminal fields (``Result`` / ExecMainStatus)
+        trustworthy?  Only while the unit is LOADED — a not-found transient
+        fabricates ``Result=success ExecMainStatus=0`` even for a non-zero
+        payload (measured 2026-12-19)."""
+        return self.load_state == "loaded"
+
+    @property
     def proven_oom(self) -> bool:
         """Is the OOM cause PROVEN (not inferred from an exit code)?"""
-        return bool(self.oom_killed) or self.result == "oom-kill"
+        return bool(self.oom_killed) or (
+            self.terminal_proven and self.result == "oom-kill"
+        )
 
 
 #: The sentinel for "nothing cached" — a cached MISS (``None``) is a
@@ -950,27 +964,34 @@ def read_unit_outcome(
         if "=" in line:
             key, _, value = line.partition("=")
             fields[key.strip()] = value.strip()
-    # A unit that no longer exists (garbage-collected, or never created)
-    # is VANISHED — the cause is unprovable, never a phantom success.
+    # ── Terminal classification is gated on ``LoadState == "loaded"`` ──
+    # (B2, review cycle 1; probe re-run 2026-12-19).
     #
-    # **USER-MANAGER CAVEAT (measured 2026-12-19).**  The user manager
-    # reports ``LoadState=not-found`` for a transient unit as soon as it
-    # EXITS, while STILL serving its terminal ``Result``/``ExecMainStatus``
-    # (``Result=success ExecMainStatus=0`` observed at t+1..t+3 after
-    # exit).  Treating that as "vanished" would map every clean user-bus
-    # execution to ``killed:sigkill-unattributed``.  A non-empty ``Result``
-    # IS the observable terminal state — only not-found with NO ``Result``
-    # is genuinely gone.
-    result = fields.get("Result", "")
-    if fields.get("LoadState", "").strip() == "not-found" and not result:
-        return UnitOutcome(unit=unit, vanished=True, error="unit-not-found")
+    # A transient unit on the user manager reports ``LoadState=not-found``
+    # as soon as it EXITS, and that shape FABRICATES a terminal result: a
+    # ``--collect`` unit whose payload exited **7** read back
+    # ``LoadState=not-found Result=success ExecMainStatus=0`` (the exact
+    # shape was reproduced on this host; see the review brief).  ``Result``
+    # is therefore NOT a discriminator for "the terminal state is
+    # observable": it is trustworthy ONLY while the unit is LOADED.  For
+    # EVERY not-found / unloaded shape the unit's own terminal fields are
+    # discarded (never a phantom success), and the caller's observed
+    # CLIENT exit code is the authority — ``classify`` reads it.
+    load_state = fields.get("LoadState", "").strip()
+    terminal_proven = load_state == "loaded"
+    result = fields.get("Result", "").strip() if terminal_proven else ""
     status: Optional[int] = None
-    if fields.get("ExecMainStatus", "").lstrip("-").isdigit():
+    if terminal_proven and fields.get("ExecMainStatus", "").lstrip("-").isdigit():
         status = int(fields["ExecMainStatus"])
 
     oom_killed = result == "oom-kill"
     peak: Optional[int] = None
-    cgroup = _cgroup_dir_for(unit, cgroup_root, bus=resolved_bus, env=client_env)
+    # W1 (review cycle 1): thread the injected ``runner`` so the nested
+    # cgroup-path read never falls back to the module-global ``run``.  The
+    # tests inject a runner and assert BOTH calls reach it.
+    cgroup = _cgroup_dir_for(
+        unit, cgroup_root, runner=runner, bus=resolved_bus, env=client_env
+    )
     if cgroup is not None:
         try:
             events = (cgroup / "memory.events").read_text()
@@ -1002,6 +1023,7 @@ def read_unit_outcome(
         exec_main_status=status,
         oom_killed=oom_killed,
         peak_bytes=peak,
+        load_state=load_state,
         vanished=False,
     )
 

@@ -5798,15 +5798,17 @@ def classify_executor_exit(
         f"SubState={sub} Result={props.get('Result', '')} "
         f"ExecMainStatus={props.get('ExecMainStatus', '')}"
     )
-    if load == "not-found" and not str(props.get("Result", "") or "").strip():
-        # ``--collect`` GC'd the terminated transient (or it never loaded):
-        # with NO ``Result`` the unit's terminal status is LOST.  NOTE the
-        # user manager (2026-12-19 migration) reports ``LoadState=not-found``
-        # for an EXITED transient while STILL serving Result/ExecMainStatus —
-        # a NON-empty Result means the terminal state IS observable, so it
-        # falls through to the ActiveState table below instead of the
-        # journal-truth fallback (heartbeat freshness + terminal ceremony
-        # row).
+    if load != "loaded":
+        # ── B2 (review cycle 1): NOT a trusted terminal read ──
+        # Terminal classification is gated on ``LoadState == "loaded"``,
+        # INDEPENDENT of ``Result``.  Measured on this host (2026-12-19):
+        # a ``--collect`` unit whose payload exited **7** reads back
+        # ``LoadState=not-found Result=success ExecMainStatus=0`` — the
+        # manager FABRICATES a success for a GC'd unit.  Any shape that is
+        # not LOADED therefore routes to JOURNAL-TRUTH (heartbeat freshness,
+        # the terminal ceremony row, the OBSERVED client exit code) for
+        # every shape and every bus — never a phantom ``unit_terminal``
+        # success row for a failed executor.
         try:
             if journal_owner_heartbeat_fresh(install_dir):
                 return ExecutorExitClassification(

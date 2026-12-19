@@ -229,7 +229,7 @@ class TestBootSweep:
         assert errors == [f"system:{UNIT}: stop returned failure"], errors
 
 
-# ── the user manager's not-found-with-Result shape ────────────────────────
+# ── B2 — the GC'd transient's fabricated success is not trusted ────────────
 
 
 class _ScriptedRunner(RecordingRunner):
@@ -244,34 +244,91 @@ class _ScriptedRunner(RecordingRunner):
 
 
 class TestUserManagerOutcome:
-    def test_not_found_with_result_is_still_the_terminal_state(self, tmp_path):
-        """The user manager reports not-found AFTER exit while still serving
-        Result/ExecMainStatus (measured 2026-12-19).  That is OBSERVABLE, not
-        'vanished' — a clean run must not classify as unattributed."""
-        runner = _ScriptedRunner(
-            "LoadState=not-found\nActiveState=inactive\n"
-            "Result=success\nExecMainStatus=0\n"
-        )
-        outcome = lc.read_unit_outcome(
-            UNIT, cgroup_root=tmp_path, runner=runner, bus="user"
-        )
-        assert outcome.vanished is False
-        assert outcome.exec_main_status == 0
-        assert outcome.result == "success"
+    #: The EXACT shape measured on this host (2026-12-19) for a ``--collect``
+    #: unit whose payload exited 7: the manager FABRICATES success.
+    GCD_FAILED_SHAPE = (
+        "LoadState=not-found\nActiveState=inactive\nSubState=dead\n"
+        "Result=success\nExecMainStatus=0\n"
+    )
 
-    def test_not_found_without_result_is_vanished(self, tmp_path):
-        runner = _ScriptedRunner("LoadState=not-found\n")
+    def test_gcd_failed_shape_is_never_a_phantom_success(self, tmp_path):
+        """A not-found transient fabricates ``Result=success ExecMainStatus=0``
+        even for a non-zero payload.  The unit's terminal fields are therefore
+        NOT trusted (``terminal_proven`` False, result/status discarded) — the
+        observed client exit code is the authority."""
+        runner = _ScriptedRunner(self.GCD_FAILED_SHAPE)
         outcome = lc.read_unit_outcome(
             UNIT, cgroup_root=tmp_path, runner=runner, bus="user"
         )
-        assert outcome.vanished is True
+        assert outcome.terminal_proven is False
+        assert outcome.result == ""
+        assert outcome.exec_main_status is None
+        assert outcome.vanished is False  # the read itself succeeded
 
-    def test_oom_result_is_read_from_the_user_manager(self, tmp_path):
+    def test_a_gcd_failed_run_is_classified_by_the_client_rc_not_success(
+        self, tmp_path
+    ):
+        """The failed execution must never classify as EXIT_OK off the
+        fabricated unit success — the observed rc=7 wins."""
+        runner = _ScriptedRunner(self.GCD_FAILED_SHAPE)
+        # Build a minimal handle; classify reads the unit via read_unit_outcome.
+        from daemon.services.ram_guard.platform.base import (
+            EXIT_OK,
+            ArmedExecution,
+        )
+
+        handle = ArmedExecution(
+            kind=lc.LinuxCgroupEnforcer.name,
+            pid=1,
+            pgid=1,
+            unit=UNIT,
+            tracking_id="t-1",
+        )
+        enforcer = lc.LinuxCgroupEnforcer(bus="user")
+        # Inject the runner by patching the module-global it resolves at call
+        # time (read_unit_outcome's runner defaults to ``run``).
+        prev = lc.run
+        lc.run = runner
+        try:
+            exit_class = enforcer.classify(handle, exit_code=7)
+        finally:
+            lc.run = prev
+        assert exit_class.kind != EXIT_OK
+        assert exit_class.reason == "exit:7"
+
+    def test_a_loaded_unit_is_the_terminal_state(self, tmp_path):
         runner = _ScriptedRunner(
-            "LoadState=not-found\nResult=oom-kill\nExecMainStatus=9\n"
+            "LoadState=loaded\nActiveState=failed\nResult=exit-code\n"
+            "ExecMainStatus=7\n"
         )
         outcome = lc.read_unit_outcome(
             UNIT, cgroup_root=tmp_path, runner=runner, bus="user"
         )
-        assert outcome.vanished is False
+        assert outcome.terminal_proven is True
+        assert outcome.result == "exit-code"
+        assert outcome.exec_main_status == 7
+
+    def test_oom_result_is_read_from_a_loaded_unit(self, tmp_path):
+        runner = _ScriptedRunner(
+            "LoadState=loaded\nResult=oom-kill\nExecMainStatus=9\n"
+        )
+        outcome = lc.read_unit_outcome(
+            UNIT, cgroup_root=tmp_path, runner=runner, bus="user"
+        )
+        assert outcome.terminal_proven is True
         assert outcome.oom_killed is True
+
+    def test_w1_the_injected_runner_receives_both_reads(self, tmp_path, monkeypatch):
+        """W1: ``read_unit_outcome`` must thread the injected runner into the
+        nested cgroup-path read — the module-global ``run`` is NEVER reached."""
+        runner = _ScriptedRunner(self.GCD_FAILED_SHAPE)
+
+        def _module_global_boom(*a, **k):  # pragma: no cover — must not run
+            raise AssertionError("the module-global run() was reached")
+
+        monkeypatch.setattr(lc, "run", _module_global_boom)
+        lc.read_unit_outcome(
+            UNIT, cgroup_root=tmp_path, runner=runner, bus="user"
+        )
+        show_calls = [c for c in runner.calls if "show" in c]
+        assert len(show_calls) == 2, runner.calls  # state read + cgroup-path read
