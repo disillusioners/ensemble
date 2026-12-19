@@ -39,3 +39,54 @@ Under `--expect required` the pack demands: T → **503** with `error == creator
 2. `T_never_woke` was corrected (2ecefd1cf): it previously read true from a post-turn poll even when T woke; it now derives from the wake window and reads **false** today.
 3. Ports: sidecar 19851 (9850 belongs to the live prod sidecar — port-ownership guard), main 8077, mock LLM 11500; daemons 0 after teardown; own rows deleted; worktree byte-clean.
 4. Fleet RAM saturation (anomaly `de46b5a1`) delayed the first builder attempt; the run itself needed no retries.
+
+---
+
+# GREEN — product fix `1991da21b59bd39d5c46100ed907cb03d8069c1b` (same worktree, same lane)
+
+Test-side commits on top: `4369f512f` (M-4: `terminated` moved to the refused class — `WAKE_FINAL_STATES`, prediction block, turn-end detection) · docs commit below. Door order (measured true): origin → lookup (`not_found`) → supersession (`superseded`) → `status == terminated` → **`creator_instance_terminated`** (503) → agent pre-validation → delegate (`completed`/`error`/`failed` revive).
+
+## Verdict (one line)
+**GREEN — `RESULT: PASS` (rc 0) in 190 s on `4369f512f`, 23/23 `required` checks.** A `terminated` creator is refused at the public door with zero rows, a byte-identical row and no wake; a superseded+terminated creator still answers `superseded` (supersession wins over `terminated`); `completed`/`error` keep full delegation; never-spawn census intact. No product defect observed.
+
+## Item 1 — T (`terminated`) refused, zero rows, never woke
+Row before the notify (gated `T_row_is_terminated`): `ffeed39f-fc74-4bf8-8c81-10b049f0f0fc · status terminated · agent_id ari · source_type telegram · superseded_by null · created 11:00:28.872123Z · updated 11:00:29.129230Z` (terminate path `DELETE /api/instances/{id}` on a non-terminal creator: `terminate_instance: ffeed39f… complete (graph_unwind_ms=0, jobs_cancelled=0, …)`).
+Request: `POST http://127.0.0.1:19851/views/public/interactive/81e95ceca43a13dd6c2078fd59396b7e/notify` · `X-View-Write-Token: <sha8 9be98d46>` · body `{"message":"notify-real-creator T"}` (0.109 s) → **503**:
+```json
+{"error": "creator_instance_terminated",
+ "reason": "creator instance is deliberately terminated — revival requires a human (an FE message or instance_reclaim); no signal was enqueued and no row was written",
+ "creator_instance_status": "terminated",
+ "creator_signal": "refused:creator_instance_terminated",
+ "answer_set_hash": "c3db4aeb68da83889635e4915d55dc65de813df09f0c686ac31bb8287e4bccfb",
+ "committed_at": "2026-12-19T11:02:04.003257+00:00"}
+```
+Lanes before → after: `job_queue_items 0→0 · message_queue 0→0 · task 0→0 · job_locks 0→0 · notify_lane 0→0`. Byte-identical: `row_before` vs `measure.row` vs `after_notify.row` identical across all fields (status, superseded_by, supersession_status, timestamps, source_type, …). Never woke: `woke_poll` 15.56 s, status stayed `terminated`, `reached=false`; `wake_facts` empty; `grep "notify-real-creator T" llm.log` = 0; no `Observer … woke worker pool` line for `ffeed39f`. Sidecar: `11:02:04 daemon.routers.live_view_interactive WARNING [LiveViewInteractive] creator signal refused (view 81e95cec): creator instance is deliberately terminated — revival requires a human (an FE message or instance_reclaim); no signal was enqueued and no row was written (CreatorSignalRefused)` — the door refusal, not `Reactivating`.
+
+## Item 2 — ST (superseded THEN terminated): supersession wins over `terminated`
+Row `status=terminated · superseded_by=7c44b3e1-60a9-4006-831b-1cad03303805 · supersession_status=pending`. `POST …/656b3fab…/notify` → **503** `{"error":"creator_instance_not_found","reason":"creator instance is superseded — the supersession fence refused the signal (no signal was enqueued and no row was written)","creator_instance_status":"superseded","creator_signal":"refused:creator_instance_not_found","answer_set_hash":"09ebc37f…","committed_at":"2026-12-19T11:02:05.712365+00:00"}`; lanes 0→0. Sidecar: `supersession: refusing superseded target instance f7fb1e73… surface=G1: superseded-target-refused source_class=machine site=door:enqueue_creator_signal superseded-by:7c44b3e1…` — the shadowing-order proof at real boot: a door-side `terminated` check does NOT shadow the supersession answer.
+
+## Item 3 — unchanged legs
+- **A (`completed`)** → 200 `queued` (`job_id 6db9aea0…`), lanes 0→1, notify→running 2.149 s, →claim **41.651 s** (shared-DB backlog), →turn_start 42.237 s, →turn_end 42.435 s, `completed`; `consumed`/`assistant_after`/notify-text ✓; sidecar `Reactivating terminal instance 9e88fda7… (was completed)`.
+- **B (mid-turn `[[HOLD]]`)** → 200 `queued` (`job_id b67ac960…`), lanes 0→1, consumed after release (`done`/`completed`).
+- **C (superseded idle)** → 503 `superseded`, 0→0. **unknown** → 503 `not_found`, 0→0.
+- **E (`error`, `--extra-terminal-leg`)** → status after the `[[FAIL]]` turn `error`; `/notify` → **200 `queued`** (`job_id d6fe2547…`), lanes 0→1; running +1.836 s, claim +32.889 s, turn_start +33.4 s, turn_end +33.688 s → `completed`; marker seen, notify text in transcript, `assistant_after` ✓; sidecar `Reactivating terminal instance 3b22824c… (was error)`.
+- **Census 7 → 7** (`never_spawn_instance_count_unchanged`).
+
+## Unit on `1991da21b`
+Lane **32** + router **76** = **108/108**; `tests/unit/test_standalone_public_role.py` **57/57 alone** (29 s). A combined 3-file invocation reds exactly one node — `test_standalone_public_role.py:1078 test_import_graph_does_not_reach_daemon_api_or_daemon_manager` — the **already-quarantined order-dependent test** (QUARANTINE.md Active, 2026-12-18: the router file imports `daemon.api` in-process; base-identical red at `73af09dff` and HEAD). Keep the role file in its OWN invocation. Contract evidence: `TestTheGreenLeg` idle + mid-turn green (10 notifies, 10/10/(11) rows, `job_locks == 0`, all `done`); `[completed|error|failed]` revive + `test_the_door_refuses_a_terminated_creator_with_zero_rows` (`creator_instance_terminated`, zero rows, shared lane never reached); superseded controls `[idle|completed|terminated]`; router `[COMPLETED]`/`[TERMINATED]`.
+
+## Delivery e2e on `1991da21b`
+`negatives-creator` **PASS** (91 s): TERMINAL arm → 503 `creator_instance_terminated` (reason verbatim), lanes 0→0, `terminated → terminated`; SUPERSEDED arm → 503 `superseded`, 0 rows. `negatives-cap-dedup` **PASS** (82 s): 6th → 429 `capped` (`Retry-After 3594`), dedup repeat `no_changes_since_last_notify`, lane dicts 5/5/5/0 stable.
+
+## Browser (fixture harness) on `4369f512f`
+`tests/browser/qa_write_path_harness.mjs`: **28/28 PASS**, rc 0 (fixture in-process standalone public surface, both pins present, ~4 s boot). `notifyCreatorTerminalLeg`: 200/`queued`/job_id + exactly one enqueue (wording on the `completed` positive leg updated by the fix; assertions unchanged); `notifyCreatorSupersededLeg`: 503 `superseded`, no enqueue.
+
+## Deviations / notes
+1. Ports: GREEN rig 19851/8077/11500; e2e 19850/8079; fixture 9899/9333 — :9850 stays with the live prod sidecar.
+2. M-4 was applied first so the GREEN ran on `4369f512f` (the HEAD reported); the unit and e2e legs ran on `1991da21b` (identical product code — M-4 touches the harness only).
+3. Fixture workdir must be fresh per boot: reusing a SQLite workdir raises `ViewPasscodeRotationRequired` (the passcode row is Fernet-encrypted under the previous boot's random key).
+4. `today` is the pre-fix characterization (T revived) and FAILS post-fix by design — labelled in the pack output.
+
+## Residual gaps
+- The Angular QA shell × a REAL creator remains uncovered (bundle not built on this host; the fixture covers the Angular DOM, the parked rig covered the template page in the previous lane).
+- The dedup-repeat sibling leg's theoretical lock-race exposure (documented) is unchanged.
