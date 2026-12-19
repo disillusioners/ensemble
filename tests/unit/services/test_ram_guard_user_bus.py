@@ -384,3 +384,25 @@ class TestPerSpawnBus:
             1024,
         )
         assert handle.metadata["bus"] == "user"
+
+
+# ── W3 — a non-zero list rc is REPORTED, never a silent empty list ─────────
+
+
+class TestListUnitsFailure:
+    def test_list_exec_units_raises_a_typed_error_on_rc(self):
+        runner = RecordingRunner(returncode=1)
+        with pytest.raises(lc.UnitListError) as excinfo:
+            lc.list_exec_units(runner=runner, bus="user")
+        assert str(excinfo.value) == "user: list-units: rc=1"
+
+    def test_boot_sweep_reports_the_rc_for_a_returning_runner(self):
+        """A runner that RETURNS rc=1 (production never raises there) must
+        still yield a REPORTED error, not zero units and zero errors."""
+        runner = RecordingRunner(returncode=1)
+        stopped, errors = lc.boot_sweep(
+            runner=runner, buses=["user", "system"], max_units=8
+        )
+        assert stopped == 0
+        assert "user: list-units: rc=1" in errors, errors
+        assert "system: list-units: rc=1" in errors, errors

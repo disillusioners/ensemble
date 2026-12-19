@@ -1114,6 +1114,23 @@ def cleanup_unit(
     return bool(stopped)
 
 
+class UnitListError(RuntimeError):
+    """The manager's ``list-units`` FAILED (rc != 0) — the list is UNKNOWN.
+
+    W3 (review cycle 1): ``list_exec_units`` used to return ``[]`` on a
+    non-zero rc (and ``run()`` never raises), so an unreachable manager
+    produced zero units AND zero errors — the exact silent shape the boot
+    sweep's "a legacy-bus failure is REPORTED, never silent" promise
+    forbids.  The typed error carries the bus + rc so the sweep records
+    ``"{bus}: list-units: rc={rc}"``.
+    """
+
+    def __init__(self, bus: str, returncode: int) -> None:
+        self.bus = bus
+        self.returncode = int(returncode)
+        super().__init__(f"{bus}: list-units: rc={self.returncode}")
+
+
 def list_exec_units(
     *,
     prefix: str = UNIT_PREFIX,
@@ -1127,6 +1144,10 @@ def list_exec_units(
     resolved spawn bus — the user manager).  The boot sweep walks BOTH
     managers (see :func:`boot_sweep`): units minted by a pre-migration
     daemon live on the legacy SYSTEM manager.
+
+    Raises :class:`UnitListError` when the manager answers with a non-zero
+    rc — a failed list is an ERROR the caller must surface, never a silent
+    empty list (W3).
     """
     runner = runner or run
     resolved_bus = _resolve_bus(bus)
@@ -1145,7 +1166,16 @@ def list_exec_units(
         client_env,
     )
     if completed.returncode != 0:
-        return []
+        # W3 — a failure is REPORTED (typed), never an empty list.  The
+        # caller (the boot sweep) records "{bus}: list-units: rc={rc}" and
+        # keeps the units CAPPED (a leak, not a safety hole).
+        logger.warning(
+            "ram-guard: list-units on bus=%s FAILED (rc=%d) — the unit list "
+            "is UNKNOWN, not empty",
+            resolved_bus,
+            int(completed.returncode),
+        )
+        raise UnitListError(resolved_bus, int(completed.returncode))
     units: List[str] = []
     for line in (completed.stdout or "").splitlines():
         name = line.split()[0] if line.split() else ""
@@ -1204,6 +1234,11 @@ def boot_sweep(
     for bus in ordered:
         try:
             units = list_exec_units(prefix=prefix, runner=runner, bus=bus)
+        except UnitListError as exc:
+            # W3 — a non-zero list rc is REPORTED with its rc (an
+            # unreachable manager is not "zero units").
+            errors.append(str(exc))
+            continue
         except Exception as exc:  # noqa: BLE001 — the sweep never raises
             errors.append(f"{bus}: list-units: {type(exc).__name__}")
             continue
