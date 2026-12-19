@@ -104,7 +104,7 @@ Two caveats the split lane must honour:
 
 ```sh
 WT=/home/nea/ensemble-src-wt-sidecar-notify-fix
-cd "$WT" && env -u OPENAI_API_KEY -u SYSTEM_ENCRYPTION_KEY -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT -u POSTGRES_URL -u DATABASE_URL -u ENSEMBLE_DATA_DIR ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 ENSEMBLE_SELF_ENV=dev DAEMON_LOG_DIR=/tmp/iqa-logs PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$WT" "$WT/.venv/bin/python" tests/browser/serve_qa_fixture.py --port 9899 --workdir "$(mktemp -d)"
+cd "$WT" && env -u OPENAI_API_KEY -u SYSTEM_ENCRYPTION_KEY -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT -u POSTGRES_URL -u DATABASE_URL -u ENSEMBLE_DATA_DIR ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 ENSEMBLE_RAM_GUARD=0 ENSEMBLE_SELF_ENV=dev DAEMON_LOG_DIR=/tmp/iqa-logs PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$WT" "$WT/.venv/bin/python" tests/browser/serve_qa_fixture.py --port 9899 --workdir "$(mktemp -d)"
 ```
 
 The fixture prints `QA_URL=...`, `QA_PASSCODE=...`, `db_backend=sqlite` and
