@@ -3,6 +3,7 @@
 **Commission:** ENSEMBLE-53 — *the public live-views surface moves off the main daemon's port into its own process*, so the main (`www.ensem.dev`) can become private-access only.
 **Plan of record:** `.agents/shared/planning/live-views-standalone-public-surface/` — `plan.md` (the master), `phase-a-standalone-role.md` (the standalone process), `phase-b-main-fence.md` (the main-side fence), `proofs-and-release.md` (the D7 proof matrix + the release mechanics).
 **Guideline of record:** `docs/guidelines/guideline-live-views-standalone.md` (the standing doctrine; this runbook is the procedure it points at).
+**Executed-deployment record:** `docs/runbooks/ensemble-views-standalone.md` — where the two differ (the base URL is UNIT-OWNED via the unit drop-in; the main is untouched), the executed record governs.
 
 **The one-line contract this runbook exists to protect:**
 
@@ -251,6 +252,7 @@ WantedBy=ensemble-main.service
 
 - `docs/guidelines/guideline-live-views-standalone.md` — the doctrine, the states, the rules that bite, the evidence discipline.
 - `docs/runbooks/live-view-passcode-deployment.md` — the passcode lane's deployment runbook; its header and §0 now carry the standalone placement alongside State A / State B.
+- `docs/runbooks/ensemble-views-standalone.md` — the executed-deployment record for this surface (unit + drop-in + wrapper install + ufw + edge + probes); where it and this runbook differ (the base URL is UNIT-OWNED via the unit drop-in; the main is untouched), the executed record governs.
 - `docs/runbooks/live-views.md` — the live-views subsystem; its §0 and §9.1 carry the standalone placement alongside the single-port default.
 - `docs/guidelines/guideline-live-views-passcode.md` — the passcode lane's guideline (**§2 still names only State A / State B and the `ensemble-live:9797` backend — STALE for the standalone placement; not corrected by this pass**).
 - `.agents/shared/planning/live-views-standalone-public-surface/` — the plan set.
