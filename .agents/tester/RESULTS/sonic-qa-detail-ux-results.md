@@ -98,3 +98,68 @@ The 11 event-loop errors cannot be introduced by this diff (no executable change
 
 - A **stale fixture from the earlier lane** (pid 2822053, started 16:41, `--workdir /tmp/qadux-fix-keep`) still held port 17473; the first SPA-drive attempt drove that stale listener with the new process's passcodes and hung (recovered: stale process killed, fixture restarted). Process-hygiene issue in a prior lane only.
 - Fleet RAM was repeatedly saturated (bash refused `budget-exhausted`, foreign 3.7 GB bash holder); one mutant attempt at QA_TIMEOUT_MS=8000 hit a 450 s cap with no summary and was re-run at 5000 ms to completion.
+
+---
+
+# T2 FRESH GATE — tester re-dispatch #1 (fresh tester, 2026-12-19)
+
+Surface: worktree `/home/nea/ensemble-src-wt-qa-detail-ux`, branch `sonic/qa-detail-ux-integration`,
+tip **`87403579c`** (T2). Fix delta `f18d8a512..87403579c`. Interpreter:
+`/home/nea/ensemble-src/.venv/bin/python` (pytest 9.0.2, Python 3.13.15); env pins
+`ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 ENSEMBLE_RAM_GUARD=0`, POSTGRES_* scrubbed per-variable.
+
+## LEG A — fix suites at T2 (PASS)
+`pytest -q tests/unit/services/test_live_view_interactive_pg_ensure_pin.py
+tests/migration/test_migration_comment_semicolon.py tests/test_api.py -k "health_check or semicolon or ensure_pin"`
+→ **7 passed, 46 deselected, rc 0** (8.31 s / 8.87 s on the two runs).
+Per file: pg_ensure_pin **2**, migration_comment_semicolon **4**, test_api::test_health_check **1**.
+
+## LEG B — sensitivity (PASS — the pin is sensitive)
+Scratch copy `/tmp/qa-sens-*` (never the gated worktree), only `daemon/manager.py` + the migration
++ the pin test copied with their directory shape.
+- Positive control (unmutated scratch): **2 passed**, rc 0.
+- MUTANT 1 — removed the manager entry
+  `"ALTER TABLE live_view_interactive_question_details ADD COLUMN IF NOT EXISTS detail_short TEXT",`
+  → **TRUE_RC=1**, `FAILED tests/unit/services/test_live_view_interactive_pg_ensure_pin.py::test_manager_boot_ensure_carries_the_column`
+  (`assert 'ALTER TABLE ... detail_short TEXT' in mgr`).
+- MUTANT 2 — renamed the token in the migration file (`detail_short` → `zz_other_col` everywhere,
+  so the UP section loses it) → **1 failed, 1 passed**,
+  `FAILED …::test_migration_file_exists_and_mentions_the_column_in_up`
+  (`assert 'detail_short' in 'ALTER TABLE live_view_interactive_question_details ADD COLUMN zz_other_col TEXT;\n\n'`).
+- Scratch cleaned; gated worktree verified clean at `87403579cef1a38e8fdbeaa24a3e78d43fac08dc`.
+
+## LEG C — content sanity at T2 (PASS)
+`pytest -q tests/unit/services/test_live_view_interactive_detail_short.py tests/unit/tools/test_live_view_qa_tool.py tests/unit/services/test_live_view_interactive_service.py`
+→ **134 passed, rc 0** (368.18 s). Node census (collect-only): detail_short **11**, qa_tool **64**,
+service **59** = 134. No red in this subset (the known base-attributed `test_real_lane_end_to_end`
+lives in `test_live_view_qa_render.py`, outside this subset).
+
+## LEG D — delta discipline (PASS)
+- `git diff --stat f18d8a512..87403579c` = **exactly 10 files** (HANDOFF, tester RESULTS, CHANGELOG,
+  daemon/__init__.py, daemon/manager.py +16, the 20261219_000001 migration +11, pyproject.toml,
+  tests/test_api.py, the NEW pg_ensure pin test 53 lines, uv.lock).
+- `git diff --name-only f18d8a512..87403579c -- frontend/ tests/browser/ daemon/services/ daemon/routers/ daemon/tools/`
+  = **EMPTY** → no SPA / harness / renderer / router / tool code changed.
+- manager.py delta = the docstring bullet + the one idempotent `ALTER … ADD COLUMN IF NOT EXISTS
+  detail_short TEXT` entry. Migration delta = header comment only (UP/DOWN statements unchanged).
+- Pins all read **0.32.102**: `pyproject.toml:3`, `daemon/__init__.py:3`, `tests/test_api.py:227`,
+  `uv.lock:482`; `CHANGELOG.md:9` heading `## [v0.32.102] — 2026-12-19`.
+
+## Inherited evidence (T1, unchanged code — stands, NOT re-run by T2)
+Because LEG D proves `frontend/` and `tests/browser/` are byte-identical between T1 and T2, the T1
+browser drives remain valid for T2: **SPA drive 8/8 legs, 13/13 passConditions, rc 0**; **template
+drive 28/28 legs, 40/40 passConditions, rc 0**; `build:qa-app` + postbuild gate **PASS** (T1 tester
+`6c58fcd5` on `f18d8a512`).
+
+## Not-verifiable (volunteered)
+- Browser drives (SPA + template) — not re-run (unchanged code; inherited above).
+- `build:qa-app` — not re-run (unchanged frontend).
+- Jest / qa-app specs — not run (known host-wide `jest-canvas-mock` gap, anomaly `b91448a3`).
+- Full 6-file sweep — not run (T1 measured 282P/1F; the 1F is the base-attributed
+  `test_real_lane_end_to_end`; this leg ran the deltas instead).
+- PostgreSQL migration/boot-ensure execution — NOT run: the assertion is a source-level pin (the
+  manager entry exists and is idempotent); no PG instance was booted or altered.
+- PNG screenshots — not re-inspected by an image reader.
+
+## Defects
+None found in the T2 delta.
