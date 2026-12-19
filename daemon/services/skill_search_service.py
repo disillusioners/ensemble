@@ -121,6 +121,27 @@ _TAG_KEY_ADDRESS = "address"
 _TAG_KEY_SHADOWS = "shadows"
 
 
+def _own_name_key(value: Any) -> str:
+    """Normalize a query or skill name for the own-name exact match.
+
+    The ONE normalization shared by the ownership-filter exemption
+    (:meth:`SkillSearchService._filter_owner_private`) and the
+    exact-name pin (:meth:`SkillSearchService._exact_name_matches` /
+    stage 1 / stage 2 / stage 3): ``str(value or "").strip().lower()``.
+    Keeping a single helper means the three call sites cannot drift
+    (a query the filter deems "own name" but the pin does not would
+    silently re-open the cut this pin closes).
+
+    Args:
+        value: Raw query or skill name. ``None`` / non-strings are
+            tolerated (rendered through ``str``).
+
+    Returns:
+        The normalized key; empty string when nothing usable remains.
+    """
+    return str(value or "").strip().lower()
+
+
 def _is_project_file_skill(skill: Any) -> bool:
     """True iff *skill* came from the file-backed project source.
 
@@ -534,6 +555,13 @@ class SkillSearchService:
         dict so the resolver can decide how much context to
         inject.
 
+        Exact-name pin (2026-12-19): when the normalized query IS a
+        candidate's normalized name (``_own_name_key``), that row is
+        guaranteed into ``injected`` regardless of the stage-2 rerank
+        slice, a 0.0 no-embedding score, or the selector's free-form
+        choice (see :meth:`_pin_reranked` / :meth:`_pin_injected`).
+        Descriptive queries are unaffected.
+
         Args:
             user_message: The incoming user message to match
                 against the skill corpus.
@@ -601,6 +629,13 @@ class SkillSearchService:
         if not candidates:
             return {"injected": [], "low_match": []}
 
+        # Exact-name pin (2026-12-19): a query that IS a skill's name is
+        # an explicit by-name ask. Stage 1 already keeps such rows past
+        # its top_k slice; stages 2 and 3 must not drop them either
+        # (all-zero embedding score, rerank slice, LLM not selecting
+        # them). Computed once and threaded through the remainder.
+        pinned = self._exact_name_matches(candidates, user_message)
+
         # Stage 2 — Embedding re-rank (best-effort). B1 None-tolerance
         # delta (i), Phase 4: SKIPPED explicitly when no embedding
         # service is wired (the None-safe M10 construction) — neutral
@@ -628,6 +663,12 @@ class SkillSearchService:
                 )
                 reranked = [(s, 0.0) for s in candidates[:5]]
 
+        # Exact-name pin, stage 2: re-insert any pinned row the rerank
+        # slice (or a 0.0 no-embedding score) pushed out. Runs on ALL
+        # branches above so the guarantee does not depend on which
+        # fallback fired.
+        reranked = self._pin_reranked(reranked, pinned)
+
         if not reranked:
             return {"injected": [], "low_match": []}
 
@@ -652,6 +693,11 @@ class SkillSearchService:
                     f"to embedding/BM25: {e}"
                 )
                 result = self._degraded_select(reranked, max_results)
+        # Exact-name pin, stage 3: the selector is free-form and may not
+        # pick the requested row even when it is in the prompt. Force it
+        # into ``injected`` (front, rerank score or 0.0) and keep the
+        # list within ``max_results`` by trimming from the end.
+        result = self._pin_injected(result, reranked, pinned, max_results)
         return self._tag_result_sources(result, candidates)
 
     # --------------------------------------------------------
@@ -760,7 +806,7 @@ class SkillSearchService:
         # the skill's name is an explicit by-name ask, not incidental
         # surfacing. Normalized exact match only (strip + lowercase) —
         # descriptive queries still go through the ownership filter.
-        query_key = (query or "").strip().lower()
+        query_key = _own_name_key(query)
         for skill in items:
             source_id = getattr(skill, "source_skill_bank_id", None)
             if not source_id:
@@ -773,7 +819,7 @@ class SkillSearchService:
             if owner is None or owner == agent_id:
                 visible.append(skill)
                 continue
-            name_key = str(getattr(skill, "name", "") or "").strip().lower()
+            name_key = _own_name_key(getattr(skill, "name", ""))
             if query_key and name_key and query_key == name_key:
                 # Explicit by-name handoff for this skill.
                 logger.info(
@@ -796,6 +842,117 @@ class SkillSearchService:
                 ", ".join(sorted(str(n) for n in dropped)),
             )
         return visible
+
+    @staticmethod
+    def _exact_name_matches(items: list[Any], query: str) -> list[Any]:
+        """Rows whose normalized name IS the normalized query.
+
+        The exact-name pin's single matcher, shared by all three
+        stages (stage 1 keeps these rows through the ``top_k`` slice,
+        stage 2 pins them through the rerank slice, stage 3 forces them
+        into ``injected``). Normalization is :func:`_own_name_key` —
+        the same key the ownership-filter exemption uses.
+
+        Args:
+            items: Candidate rows (anything with a ``name`` attr).
+            query: The raw search query.
+
+        Returns:
+            Matching rows in input order. Empty when the query has no
+            usable key (empty / whitespace) or nothing matches.
+        """
+        query_key = _own_name_key(query)
+        if not query_key:
+            return []
+        return [
+            item
+            for item in items
+            if _own_name_key(getattr(item, "name", "")) == query_key
+        ]
+
+    @staticmethod
+    def _pin_reranked(
+        reranked: list[tuple[Any, float]],
+        pinned: list[Any],
+    ) -> list[tuple[Any, float]]:
+        """Re-insert pinned rows dropped by the stage-2 rerank slice.
+
+        Runs on every stage-2 branch (real rerank, no-embedding-service
+        skip, exception fallback) so the exact-name guarantee does not
+        depend on which path fired. Pinned rows that already survived
+        are left untouched (including their similarity score).
+
+        ORDERING: a pinned row that was dropped is PREPENDED to the
+        list (in ``pinned`` order) with score ``0.0`` — the score a
+        no-embedding row would carry. Prepending (rather than
+        re-sorting by 0.0) keeps the surviving similarity order intact
+        and puts the explicitly-requested row first for the stage-3
+        prompt, which only ever sees a truncated head of this list.
+        Duplicates are removed by object identity.
+
+        Args:
+            reranked: ``(skill, score)`` pairs from stage 2.
+            pinned: Exact-name matches from :meth:`_exact_name_matches`.
+
+        Returns:
+            ``reranked`` unchanged when nothing is pinned or every
+            pinned row survived; otherwise the pinned misses prepended.
+        """
+        if not pinned:
+            return reranked
+        present = {id(skill) for skill, _ in reranked}
+        missing = [skill for skill in pinned if id(skill) not in present]
+        if not missing:
+            return reranked
+        return [(skill, 0.0) for skill in missing] + list(reranked)
+
+    @staticmethod
+    def _pin_injected(
+        result: dict[str, list[dict[str, Any]]],
+        reranked: list[tuple[Any, float]],
+        pinned: list[Any],
+        max_results: int,
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Force pinned rows into ``injected``, trimming to ``max_results``.
+
+        Stage 3 (the LLM selector or the degraded select) may omit the
+        exact-name row even when it was in the prompt. This closes the
+        last cut point: every pinned row missing from ``injected`` is
+        INSERTED AT THE FRONT (order among pins preserved), carrying its
+        stage-2 score when it has one and ``0.0`` otherwise; the list is
+        then trimmed from the END back to ``max_results``.
+
+        Args:
+            result: Stage-3 output dict.
+            reranked: Stage-2 pairs (score source for the inserted rows).
+            pinned: Exact-name matches from :meth:`_exact_name_matches`.
+            max_results: Cap on ``injected`` length.
+
+        Returns:
+            A new dict with the pinned rows guaranteed in ``injected``.
+        """
+        if not pinned:
+            return result
+        injected = list(result.get("injected") or [])
+        present = {
+            id(entry.get("skill"))
+            for entry in injected
+            if isinstance(entry, dict)
+        }
+        missing = [skill for skill in pinned if id(skill) not in present]
+        if not missing:
+            return result
+        score_by_id = {id(skill): float(score) for skill, score in reranked}
+        front = [
+            {"skill": skill, "score": score_by_id.get(id(skill), 0.0)}
+            for skill in missing
+        ]
+        merged = front + injected
+        if max_results is not None and max_results >= 0:
+            merged = merged[:max_results]
+        out = dict(result)
+        out["injected"] = merged
+        return out
 
     # --------------------------------------------------------
     # Phase 2 — project-file corpus fusion
@@ -1170,6 +1327,13 @@ class SkillSearchService:
         content``. Pure Python — no numpy, no external BM25
         library.
 
+        Exact-name pin (2026-12-19): rows whose normalized name
+        equals the normalized query are never cut by the ``top_k``
+        slice (the ranking is computed unbounded and the pinned rows
+        re-inserted at their score position). The result may exceed
+        ``top_k`` by at most the number of such rows; non-exact-name
+        rows and their order are unchanged.
+
         Args:
             query: User message to match against.
             project_id: Project to scope the corpus to. ``None``
@@ -1328,7 +1492,33 @@ class SkillSearchService:
         # scoring loop shared with ``_file_only_bm25_search``. This
         # method owns only the corpus-assembly semantics around it
         # (project + global overlay, ownership filter, file fusion).
-        return [skill for _, skill in _bm25_rank(items, query, top_k)]
+        #
+        # Exact-name pin (2026-12-19, stage-2 cut risk): a query that
+        # IS a skill's name is an explicit by-name ask, so that row
+        # must never be cut by the ``top_k`` slice even when more than
+        # ``top_k`` competitors outscore it. Rank once with no limit,
+        # keep the top_k prefix, then re-insert any exact-name match
+        # that fell outside it (score-descending order preserved;
+        # non-exact-name rows and their order are unchanged).
+        ranked = _bm25_rank(items, query, None)
+        pinned = self._exact_name_matches(items, query)
+        if not pinned:
+            return [skill for _, skill in ranked[:top_k]]
+
+        order = {id(skill): pos for pos, (_, skill) in enumerate(ranked)}
+        head = [skill for _, skill in ranked[:top_k]]
+        head_ids = {id(skill) for skill in head}
+        extra = [skill for skill in pinned if id(skill) not in head_ids]
+        if not extra:
+            return head
+        # Merge by the original ranking position so the pinned rows
+        # land where their score says they belong (a pin is a
+        # guarantee of presence, not a promotion to #1). A pinned row
+        # with zero BM25 score is unranked and sorts last. The result
+        # may exceed ``top_k`` by at most the number of pinned rows.
+        merged = head + extra
+        merged.sort(key=lambda skill: order.get(id(skill), len(ranked)))
+        return merged
 
     # --------------------------------------------------------
     # Stage 2 — Embedding re-rank
