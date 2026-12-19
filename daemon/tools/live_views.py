@@ -222,7 +222,10 @@ def create_live_view_tools(manager: "InstanceManager", current_instance_id: str)
           ``/views/public/<root>/<path>`` (FROZEN prefix;
           architecture-recommendation.md D11:128). Fully
           qualified when ``live_views.external_base_url`` is
-          configured.
+          configured. Shared AS RETURNED: the URL carries the
+          passcode as a ``?passcode=...`` query param, so the
+          reader is not prompted for the code; a link without the
+          param still shows the gate form.
         * ``Passcode`` — the 6-character code from the FROZEN
           D4 alphabet (architecture-recommendation.md D4).
           ALWAYS returned on every call (first-mint /
@@ -484,13 +487,22 @@ def create_live_view_tools(manager: "InstanceManager", current_instance_id: str)
                 f"view_link(root_name=..., path=..., "
                 f"refresh=True) to regenerate."
             )
-        return (
-            f"Public URL: {public_url}\n"
-            f"Passcode: {result.passcode}\n"
-            f"Authenticated URL: {authenticated_url}\n"
-            f"Generation: {result.generation}\n"
-            f"Locked: {locked_yes}"
-            f"{hint}"
-        )
+            # Append the passcode as a URL param so the link is
+            # shared ready-to-open: the reader is not prompted for
+            # the code. build_public_url never emits a query today,
+            # so the first separator is '?'; fall back to '&' only
+            # if a URL ever already carried one.
+            _sep = "&" if "?" in public_url else "?"
+            public_url_with_passcode = (
+                f"{public_url}{_sep}passcode={result.passcode}"
+            )
+            return (
+                f"Public URL: {public_url_with_passcode}\n"
+                f"Passcode: {result.passcode}\n"
+                f"Authenticated URL: {authenticated_url}\n"
+                f"Generation: {result.generation}\n"
+                f"Locked: {locked_yes}"
+                f"{hint}"
+            )
 
     return [view_link]
