@@ -240,6 +240,10 @@ class LiveViewInteractiveQuestionDetail(SQLModel, table=True):
         default="collapsed",
         sa_column=Column("detail_visibility", Text, nullable=False, server_default="collapsed"),
     )
+    detail_short: Optional[str] = Field(
+        default=None,
+        sa_column=Column("detail_short", Text, nullable=True),
+    )
 
 
 # =============================================================================
