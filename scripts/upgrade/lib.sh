@@ -13658,10 +13658,12 @@ _watchdog_hold_dir() {
     printf '%s/data/upgrade/%s\n' "${INSTALL_DIR:-}" "${UP_TARGET:-demo}"
 }
 
-# _watchdog_hold_marker_path — the marker FILE. Root-written by the executor
-# (it runs on the system bus as root) and daemon-readable (mode 0644 — the
-# RC8 privilege boundary: the daemon side reads the hold state; the RT
-# re-arms BY TIMER NAME and never rewrites the marker).
+# _watchdog_hold_marker_path — the marker FILE.  Written by the executor, which
+# since the user-bus migration (2026-12-19) runs as the daemon's uid (1000) in a
+# USER-bus transient unit — NOT as root on the system bus; the 0644 stays because
+# the marker is the daemon-readable record (the RC8 privilege boundary: the daemon
+# side reads the hold state; the RT re-arms BY TIMER NAME and never rewrites the
+# marker).
 _watchdog_hold_marker_path() {
     printf '%s/watchdog.hold.json\n' "$(_watchdog_hold_dir)"
 }
@@ -13866,7 +13868,8 @@ _watchdog_marker_field() {
 }
 
 # _watchdog_marker_write <run_id> <rt-unit> <timers> <prior-active> <prior-enabled> <daemon-unit>
-# — write the marker (root-written; mode 0644 so the daemon can READ it).
+# — write the marker (written by the executor as the daemon uid on the USER bus
+# since the 2026-12-19 migration; mode 0644 so the daemon can READ it).
 # The record is flat on purpose (the RT re-arms BY TIMER NAME and never
 # rewrites the marker — the RC8 privilege boundary).
 _watchdog_marker_write() {
