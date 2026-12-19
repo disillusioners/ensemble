@@ -1,0 +1,343 @@
+"""``ram_guard.platform.systemd_bus`` — the ONE bus + cgroup-leaf helper.
+
+**Import-freeze placement (2026-12-19).**  This is a STDLIB-ONLY leaf
+module inside the ``ram_guard`` platform seam.  The bus/leaf decisions are
+shared by three callers: the RAM-guard exec lane (this package), the
+upgrade lanes (``daemon/tools/upgrade_journal.py``) and the disk watchdog
+(``daemon/services/disk_watchdog/owner_tap.py``).  The ``ram_guard``
+package imports NOTHING from ``daemon/`` (arch §7 / §15 B7), so the shared
+helper lives HERE and the permitted direction ``tools/* → ram_guard``
+carries it outward.  ``daemon/systemd_transient.py`` is a thin re-export
+shim over this module, kept so the existing test/import names resolve.
+
+**Why this module exists.**  The daemon's transient systemd units (the
+RAM-guard exec lane's ``ensemble-exec-*`` services and the upgrade lanes'
+``ensemble-upgrade-*`` / ``ensemble-restart-*`` services) were minted on the
+**SYSTEM bus**, which needs a polkit grant.  That grant
+(``/etc/polkit-1/rules.d/46-ensemble-transient-scope.rules``) carries a
+``unit == null → YES`` branch; on systemd 255 polkit passes NULL details for
+EVERY ``manage-units`` check, so the rule authorises ``nea`` for ALL unit
+ops and cannot be narrowed (v257+ passes ``unit``).  It is being REVOKED.
+
+The USER manager already runs as the daemon's own user (``user@<uid>.service``,
+``Linger=yes``) and consults NO polkit for unit minting — bus ownership is the
+authorisation.  This module is the single place that decides WHICH bus a
+transient unit goes to, how the user-bus client is reached (the two
+bus-discovery env vars), and how a unit's cgroup leaf is recognised on EITHER
+bus.
+
+**The two leaf shapes** (measured on this host, 2026-12-19)::
+
+    user manager:  user.slice/user-<uid>.slice/user@<uid>.service/app.slice/<unit>
+    system manager: /system.slice/<unit>
+
+**Transition safety.**  Units minted by a PRE-migration daemon live on the
+system manager and must still be swept after the promote restart.  The
+matcher therefore accepts BOTH shapes — that is a deliberate choice, stated
+here: the legacy system leaf is accepted by
+:func:`leaf_matches_unit` forever, but nothing MINTS on the system bus
+unless the operator explicitly opts in (:func:`resolve_spawn_bus`).
+
+**Bus selection.**  ``ENSEMBLE_TRANSIENT_BUS`` = ``auto`` (default) /
+``user`` / ``system``:
+
+* ``auto``     — user manager when reachable, else the LEGACY system bus with
+                 a loud warning (a root-daemon host has no ``/run/user/0``;
+                 refusing outright there would break promotes entirely);
+* ``user``     — user manager ONLY; no silent system-bus fallback (a missing
+                 user manager fails the spawn loudly);
+* ``system``   — an EXPLICIT opt-in to the legacy path; every use logs the
+                 revocation consequence.
+
+Nothing here raises, nothing here writes.  Pure decisions + argv assembly.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import stat
+from typing import Dict, MutableMapping, Optional
+
+logger = logging.getLogger(__name__)
+
+#: The two buses a transient unit can be minted on.
+BUS_USER = "user"
+BUS_SYSTEM = "system"
+#: The default preference — user manager first, loud legacy fallback.
+BUS_AUTO = "auto"
+
+#: The operator knob (read at use time; never cached here).
+TRANSIENT_BUS_ENV = "ENSEMBLE_TRANSIENT_BUS"
+
+#: The legacy-path warning, shared by every reporter so the wording is ONE
+#: string (tests pin it).
+LEGACY_SYSTEM_BUS_WARNING = (
+    "LEGACY system-bus transient path: the over-broad polkit grant "
+    "(46-ensemble-transient-scope.rules) is being revoked and this path will "
+    "FAIL CLOSED once it is — migrate to the user bus (ENSEMBLE_TRANSIENT_BUS=user)"
+)
+
+
+def configured_bus_preference(environ: Optional[MutableMapping[str, str]] = None) -> str:
+    """The operator's bus preference: ``auto`` (default) | ``user`` | ``system``.
+
+    Any other value (unset, empty, junk) is treated as ``auto`` — the knob
+    never makes the daemon refuse to spawn because of a typo.
+    """
+    raw = (environ if environ is not None else os.environ).get(TRANSIENT_BUS_ENV, "")
+    value = str(raw or "").strip().lower()
+    if value in (BUS_USER, BUS_SYSTEM):
+        return value
+    return BUS_AUTO
+
+
+def user_runtime_dir(uid: Optional[int] = None) -> str:
+    """``/run/user/<uid>`` — the user manager's runtime dir."""
+    return "/run/user/%d" % int(os.geteuid() if uid is None else uid)
+
+
+def user_bus_path(uid: Optional[int] = None) -> str:
+    """``/run/user/<uid>/bus`` — the user bus socket."""
+    return user_runtime_dir(uid) + "/bus"
+
+
+def user_manager_available(uid: Optional[int] = None, *, bus_path: Optional[str] = None) -> bool:
+    """Is a user manager (hence a user bus) reachable for ``uid``?
+
+    The evidence is the BUS SOCKET itself: ``/run/user/<uid>/bus`` exists and
+    is a socket.  A user manager without a bus cannot mint a transient unit,
+    and ``Linger=yes`` keeps the bus present with no login session — which is
+    the live host's shape.  Never raises.
+    """
+    path = bus_path if bus_path is not None else user_bus_path(uid)
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    return stat.S_ISSOCK(st.st_mode)
+
+
+def user_bus_env(uid: Optional[int] = None) -> Dict[str, str]:
+    """The two bus-discovery variables the user-bus CLIENT needs.
+
+    Non-secret (socket addresses only).  ``systemd-run --user`` and
+    ``systemctl --user`` refuse to locate the user bus without them when the
+    caller does not inherit a login session's environment — which is exactly
+    the daemon's shape under ``ensemble-main.service``.
+    """
+    return {
+        "XDG_RUNTIME_DIR": user_runtime_dir(uid),
+        "DBUS_SESSION_BUS_ADDRESS": "unix:path=" + user_bus_path(uid),
+    }
+
+
+def ensure_user_bus_env(
+    env: Optional[MutableMapping[str, str]], uid: Optional[int] = None
+) -> Dict[str, str]:
+    """A COPY of ``env`` guaranteed to carry both user-bus discovery vars.
+
+    An already-set value is PRESERVED (an operator with a non-default socket
+    path keeps it); only a missing name is filled.  Never mutates the input.
+    """
+    out: Dict[str, str] = dict(env or {})
+    for name, value in user_bus_env(uid).items():
+        if not out.get(name):
+            out[name] = value
+    return out
+
+
+def client_env(
+    bus: str, uid: Optional[int] = None, environ: Optional[MutableMapping[str, str]] = None
+) -> Optional[Dict[str, str]]:
+    """The env the systemd CLIENT is spawned with.
+
+    ``None`` means "inherit the daemon's environment" — the historical
+    shape, kept for the system bus (a root daemon already reaches the system
+    bus without help).  The USER bus gets an explicit copy carrying the two
+    discovery vars, because the daemon does not inherit a login session.
+    """
+    if bus != BUS_USER:
+        return None
+    base = environ if environ is not None else os.environ
+    return ensure_user_bus_env(dict(base), uid)
+
+
+def bus_flag(bus: str) -> list:
+    """``["--user"]`` for the user bus, ``[]`` for the system bus."""
+    return ["--user"] if bus == BUS_USER else []
+
+
+def systemctl_argv(bus: str, *args: str, systemctl: str = "systemctl") -> list:
+    """``systemctl [--user] <args…>`` for ``bus``."""
+    return [systemctl] + bus_flag(bus) + [str(a) for a in args]
+
+
+def systemd_run_argv(bus: str, *args: str, systemd_run: str = "systemd-run") -> list:
+    """``systemd-run [--user] <args…>`` for ``bus``."""
+    return [systemd_run] + bus_flag(bus) + [str(a) for a in args]
+
+
+def resolve_spawn_bus(
+    preference: Optional[str] = None,
+    *,
+    uid: Optional[int] = None,
+    environ: Optional[MutableMapping[str, str]] = None,
+    bus_path: Optional[str] = None,
+) -> tuple:
+    """``(bus, reason)`` — the bus a NEW transient unit goes to.
+
+    ``reason`` is "" on a clean user-bus selection, else a short evidence
+    tail the caller can journal/log.  The legacy system bus is NEVER chosen
+    silently: an explicit opt-in logs the revocation consequence, and an
+    ``auto`` fallback (user manager unreachable) logs it too.
+    """
+    pref = preference or configured_bus_preference(environ)
+    if pref == BUS_SYSTEM:
+        logger.warning(LEGACY_SYSTEM_BUS_WARNING + " (explicit opt-in)")
+        return BUS_SYSTEM, "explicit opt-in (legacy system bus)"
+    if pref == BUS_USER:
+        if user_manager_available(uid, bus_path=bus_path):
+            return BUS_USER, ""
+        return BUS_USER, "user manager unavailable (no bus at %s)" % (
+            bus_path if bus_path is not None else user_bus_path(uid)
+        )
+    # auto
+    if user_manager_available(uid, bus_path=bus_path):
+        return BUS_USER, ""
+    logger.warning(
+        LEGACY_SYSTEM_BUS_WARNING + " (auto fallback: user manager unreachable)"
+    )
+    return BUS_SYSTEM, "auto fallback: user manager unreachable (legacy system bus)"
+
+
+def unit_leaf_user(unit: str, uid: Optional[int] = None) -> str:
+    """The user manager's app.slice leaf for ``unit`` (absolute, no leading slash duplication)."""
+    u = int(os.geteuid() if uid is None else uid)
+    return "user.slice/user-%d.slice/user@%d.service/app.slice/%s" % (u, u, unit)
+
+
+def unit_leaf_system(unit: str) -> str:
+    """The legacy system manager's leaf for ``unit``."""
+    return "/system.slice/%s" % unit
+
+
+def unit_leaf(unit: str, bus: str, uid: Optional[int] = None) -> str:
+    """The leaf for ``unit`` on ``bus``."""
+    return unit_leaf_user(unit, uid) if bus == BUS_USER else unit_leaf_system(unit)
+
+
+def unit_name_from_leaf(cgroup_path: str) -> str:
+    """The unit basename inside a cgroup path ("" when the leaf is not a unit).
+
+    A cgroup path's last segment IS the unit's escaped name on both managers
+    (``app.slice/<unit>.service`` / ``system.slice/<unit>.service``).  Only
+    ``.service`` / ``.scope`` leaves are unit names — a ``.slice`` or a bare
+    directory name is not.
+    """
+    if not cgroup_path:
+        return ""
+    leaf = str(cgroup_path).rstrip("/").rsplit("/", 1)[-1]
+    if leaf.endswith(".service") or leaf.endswith(".scope"):
+        return leaf
+    return ""
+
+
+def unit_in_cgroup_path(
+    cgroup_path: str, prefixes: Optional[tuple] = None
+) -> str:
+    """The first unit-name segment inside a cgroup path ("" when none).
+
+    A process's ``/proc/<pid>/cgroup`` path names its unit as ONE path
+    segment (``…/app.slice/<unit>.service`` on the user manager,
+    ``/system.slice/<unit>.service`` on the system manager).  A nested
+    cgroup a payload created inside the unit is still UNDER that segment, so
+    scanning segments (not just the leaf) keeps the attribution working
+    after a unit creates child cgroups.  ``prefixes`` optionally restricts
+    the match to given unit-name prefixes.
+    """
+    if not cgroup_path:
+        return ""
+    segments = [seg for seg in str(cgroup_path).split("/") if seg]
+    # DEEPEST first: a user-manager path carries ``user@<uid>.service``
+    # ABOVE the transient unit, and a nested child cgroup sits BELOW it —
+    # the innermost matching segment is the unit the process belongs to.
+    for segment in reversed(segments):
+        if not (segment.endswith(".service") or segment.endswith(".scope")):
+            continue
+        if prefixes and not any(segment.startswith(p) for p in prefixes):
+            continue
+        return segment
+    return ""
+
+
+def _norm(path: str) -> str:
+    return "/" + str(path or "").strip("/")
+
+
+def leaf_matches_unit(
+    cgroup_path: str,
+    unit: str,
+    *,
+    bus: Optional[str] = None,
+    uid: Optional[int] = None,
+) -> bool:
+    """Does ``cgroup_path`` denote ``unit``'s cgroup leaf?
+
+    **Transition safety (deliberate):** with ``bus=None`` BOTH leaf shapes
+    match — the user manager's ``…/app.slice/<unit>`` and the legacy
+    ``/system.slice/<unit>`` — so a stale system-bus unit from the
+    pre-migration daemon is still recognised.  This is a LEAF MATCHER
+    helper (exercised by the tests; available to callers that must resolve
+    a cgroup path to a unit); the boot sweep's transition safety rides on
+    its own per-bus enumeration (``list_exec_units`` walks BOTH managers),
+    not on this matcher.  Pass an explicit ``bus`` to pin the check to one
+    manager.
+
+    A path whose leaf merely EQUALS the unit name but lives under no known
+    manager slice still matches via the basename arm — cgroup hierarchies
+    differ across distros and the basename is the unit on both managers.
+    """
+    if not cgroup_path or not unit:
+        return False
+    target = _norm(cgroup_path)
+    candidates = []
+    if bus in (None, BUS_USER):
+        candidates.append(unit_leaf_user(unit, uid))
+    if bus in (None, BUS_SYSTEM):
+        candidates.append(unit_leaf_system(unit))
+    for candidate in candidates:
+        if target == _norm(candidate):
+            return True
+    if bus is not None:
+        # An explicit bus is STRICT: only that manager's exact leaf.
+        return False
+    # Transition-tolerant (bus=None): the unit naming ANY path segment
+    # matches — covers a nested child cgroup created inside the unit.
+    return unit in [seg for seg in target.split("/") if seg]
+
+
+__all__ = [
+    "BUS_AUTO",
+    "BUS_SYSTEM",
+    "BUS_USER",
+    "LEGACY_SYSTEM_BUS_WARNING",
+    "TRANSIENT_BUS_ENV",
+    "bus_flag",
+    "client_env",
+    "configured_bus_preference",
+    "ensure_user_bus_env",
+    "leaf_matches_unit",
+    "resolve_spawn_bus",
+    "systemctl_argv",
+    "systemd_run_argv",
+    "unit_leaf",
+    "unit_leaf_system",
+    "unit_in_cgroup_path",
+    "unit_leaf_user",
+    "unit_name_from_leaf",
+    "user_bus_env",
+    "user_bus_path",
+    "user_manager_available",
+    "user_runtime_dir",
+]

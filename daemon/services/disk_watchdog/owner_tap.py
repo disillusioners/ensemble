@@ -337,7 +337,7 @@ def _unit_from_cgroup(cgroup: str) -> str:
     """The RAM-guard unit name inside a cgroup path ("" when absent).
 
     Delegates the LEAF parse to the ONE shared helper
-    (``daemon.systemd_transient.unit_in_cgroup_path``): the unit's
+    (``ram_guard.platform.systemd_bus.unit_in_cgroup_path``): the unit's
     cgroup leaf basename IS the unit file name on BOTH managers
     (``…/app.slice/ensemble-exec-<id>.service`` on the user manager,
     ``/system.slice/ensemble-exec-<id>.service`` on the legacy system
@@ -346,7 +346,9 @@ def _unit_from_cgroup(cgroup: str) -> str:
     if not cgroup:
         return ""
     try:
-        from daemon.systemd_transient import unit_in_cgroup_path
+        from daemon.services.ram_guard.platform.systemd_bus import (
+            unit_in_cgroup_path,
+        )
 
         return unit_in_cgroup_path(cgroup, (UNIT_MARKER,))
     except Exception:  # noqa: BLE001 — the local shape mirrors the helper

@@ -145,8 +145,11 @@ from daemon.constants import is_reserved_source
 #: executor unit is minted on the USER manager by default; the legacy
 #: SYSTEM bus survives only as an explicit opt-in / loud auto-fallback
 #: (the over-broad polkit grant that made system-bus minting possible is
-#: being revoked — see ``daemon/systemd_transient.py``).
-from daemon import systemd_transient as _st
+#: being revoked).  The helper is the STDLIB-ONLY leaf inside the
+#: ``ram_guard`` platform seam (the import freeze forbids
+#: ``ram_guard → daemon``); the permitted direction ``tools/* → ram_guard``
+#: carries it here.  ``daemon/systemd_transient.py`` is a re-export shim.
+from daemon.services.ram_guard.platform import systemd_bus as _st
 
 logger = logging.getLogger(__name__)
 

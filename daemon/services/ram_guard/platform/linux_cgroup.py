@@ -99,9 +99,12 @@ from .ladder import OWNERSHIP_ENV_VAR_BY_LANE
 #: A transient unit is minted on the USER manager by default; the legacy
 #: SYSTEM bus survives only as an explicit opt-in / loud auto-fallback
 #: (the over-broad polkit grant that made system-bus minting possible is
-#: being revoked — see ``daemon/systemd_transient.py``).  Imported as a
-#: module so the bus knobs stay patchable in tests.
-from daemon import systemd_transient as _st
+#: being revoked).  The helper is a STDLIB-ONLY leaf inside this package's
+#: platform seam (``systemd_bus``) — the import freeze forbids
+#: ``ram_guard → daemon``, so it cannot live in ``daemon/systemd_transient``
+#: (which is now a thin re-export shim over it).  Imported as a module so
+#: the bus knobs stay patchable in tests.
+from . import systemd_bus as _st
 
 logger = logging.getLogger(__name__)
 
