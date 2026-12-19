@@ -40,14 +40,14 @@ Design highlights
   stored as plain JSON arrays of floats (NOT BYTEA, NOT pickle,
   NOT numpy) — the project standard for JSON-shaped columns.
 
-Size rationale (2648 lines after the S1 servability lane, 2536
-before it): six
-repositories share one table module, and the raw-SQL hot paths (atomic
-counters, BM25 full-text search,
-bulk embedding lookup) live alongside the CRUD, so the file sits in
-the 1000-3000 band honestly. Splitting per repository would scatter
-the shared engine/JSONB conventions and the whitelisted-column
-counter helpers; keep together unless a seventh repository arrives.
+Size rationale (3224 lines): six repositories share one table module,
+and the raw-SQL hot paths (atomic counters, BM25 full-text search,
+bulk embedding lookup) live alongside the CRUD. The file has crossed
+3,000 lines and is flagged for refactor under the file-size policy.
+The separable seams are :class:`SkillABTestRepository` and the
+raw-SQL counter helpers — both named refactor candidates. Splitting
+per repository would scatter the shared engine/JSONB conventions;
+keep together until those seams are extracted.
 
 The S1 lane added the module-level SERVABLE predicate
 (:func:`is_servable_skill` + :data:`SERVING_STATUSES`) and the
