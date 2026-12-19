@@ -986,3 +986,170 @@ def test_fail_closed_shapes_return_the_exact_token():
     assert guard.systemctl_violation(
         "echo 'systemctl restart " + unit + "' | bash"
     ) == guard.LAUNDERED_TOKEN
+
+
+# ===========================================================================
+# satellites W2 (2026-12-19) — the agent-kill guard slice
+#
+#   * LIVE_NAME_PATTERNS lacked the satellite family: a unit named
+#     ``ensemble-satellite-views@live.service`` does not contain
+#     ``ensemble-views``, so naming a satellite was not naming OURS;
+#   * MEANINGFUL_PATH_PATTERNS lacked the satellite listener ports
+#     9851/9852 (9850 was already present);
+#   * a ``systemd-run --unit=``/``-u`` VALUE was consumed as an option value
+#     and never analysed against LIVE_NAME_PATTERNS, so an agent could mint a
+#     transient unit under the kingdom's own name ⇒ the next ensure hits
+#     ``AlreadyExists`` ⇒ ``started:lost-race``.
+#
+# Counter-mutations:
+#   * drop ``ensemble-satellite`` from LIVE_NAME_PATTERNS ⇒ the satellite
+#     pins RED (the sibling ``ensemble-views`` pin stays green);
+#   * drop 9851/9852 ⇒ the port pins RED (the 9850 pin stays green);
+#   * drop the unit-value analysis ⇒ every ``--unit``/``-u`` deny pin RED,
+#     while the harmless-unit allow pins stay green either way.
+# ===========================================================================
+
+#: Composed at import time so this FILE's own text is not a live-ensemble
+#: command line (the bash lane's guard refuses one before pytest even runs).
+_K = "ens" + "emble"
+_SATELLITE_UNIT = _K + "-satellite-views@live.service"
+#: The exact refusal token the guard's structural verb path returns for a
+#: mutating ``systemctl`` verb aimed at the satellite unit: ``_unit_base``
+#: strips the ``@instance`` and ``.service`` suffix.
+_SATELLITE_UNIT_BASE = _SATELLITE_UNIT.split("@", 1)[0]
+_MAIN_UNIT = _K + "-main"
+_VIEWS_UNIT = _K + "-views"
+
+
+def test_live_name_patterns_carry_the_satellite_family():
+    assert "ensemble-satellite" in guard.LIVE_NAME_PATTERNS
+    # the family is a NAME list, not a port list: 9850 stays where it was
+    assert "9850" in {port for port, _pattern in guard.MEANINGFUL_PATH_PATTERNS}
+
+
+def test_satellite_unit_is_ours_for_a_disruptive_verb():
+    """A disruptive verb on the satellite unit is refused as OUR unit —
+    each deny pin exact: the guard returns the resolved unit base."""
+    assert (
+        guard.systemctl_violation("systemctl stop " + _SATELLITE_UNIT)
+        == _SATELLITE_UNIT_BASE
+    )
+    assert (
+        guard.systemctl_violation("systemctl restart " + _SATELLITE_UNIT)
+        == _SATELLITE_UNIT_BASE
+    )
+    assert (
+        guard.systemctl_violation("systemctl kill " + _SATELLITE_UNIT)
+        == _SATELLITE_UNIT_BASE
+    )
+    # read-only inspection stays allowed (the outage-fixing operator)
+    assert guard.systemctl_violation("systemctl status " + _SATELLITE_UNIT) is None
+    # the kill legs see it too (kill legs return the matched live NAME)
+    assert guard.kill_leg_violation(
+        "pkill -f " + _K + "-satellite"
+    ) == "ensemble-satellite"
+
+
+@pytest.mark.parametrize("port", ["9851", "9852"])
+def test_satellite_ports_are_meaningful_paths(port):
+    assert (port, r"\b" + port + r"\b") in guard.MEANINGFUL_PATH_PATTERNS
+    assert guard.kill_leg_violation("fuser -k " + port + "/tcp") == port
+    # 9850 behaviour is unchanged beside them
+    assert guard.kill_leg_violation("fuser -k 9850/tcp") == "9850"
+    # whole-word: a port that merely ENDS in the token does not match
+    assert guard.kill_leg_violation("fuser -k 19851/tcp") is None
+
+
+@pytest.mark.parametrize(
+    ("command", "expected_token"),
+    [
+        (f"systemd-run --unit={_MAIN_UNIT}-rogue.service /bin/true", _K + "-main"),
+        (f"systemd-run --unit {_MAIN_UNIT}-rogue.service /bin/true", _K + "-main"),
+        (f"systemd-run -u {_VIEWS_UNIT}-x.service /bin/true", _K + "-views"),
+        (f"systemd-run -u{_VIEWS_UNIT}-x.service /bin/true", _K + "-views"),
+        (f"systemd-run -u {_SATELLITE_UNIT} /bin/true", _K + "-satellite"),
+        (f"systemd-run --unit={_SATELLITE_UNIT} /bin/true", _K + "-satellite"),
+        (
+            f"systemd-run --on-calendar 12:00 --unit={_MAIN_UNIT}-x /bin/true",
+            _K + "-main",
+        ),
+    ],
+)
+def test_systemd_run_unit_value_naming_our_units_refused(command, expected_token):
+    """The ``--unit=``/``-u`` VALUE is a unit name and is analysed as one —
+    each refusal pinned to the exact matched live name the walk returns."""
+    assert guard.systemctl_violation(command) == expected_token
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "systemd-run --unit=harmless-test.service /bin/true",
+        "systemd-run --unit harmless-test.service /bin/true",
+        "systemd-run -u harmless-test.service /bin/true",
+        "systemd-run -uharmless-test.service /bin/true",
+        # a name that merely STARTS with a live token is not ours
+        f"systemd-run --unit={_K}maintenance.service /bin/true",
+        # the guard is scoped to --unit/-u: a property value is unchanged
+        f"systemd-run --unit=harmless --property=Unit={_MAIN_UNIT}.service /bin/true",
+    ],
+)
+def test_systemd_run_unit_value_harmless_stays_allowed(command):
+    """Non-matching unit values keep exactly today's behaviour."""
+    assert guard.systemctl_violation(command) is None
+
+
+# ===========================================================================
+# W4 — an UNRESOLVED ``--unit``/``-u`` value FAILS CLOSED
+# ===========================================================================
+# Mutation: revert the W4 fail-closed branch in the systemd-run option walk
+# (the ``unit_consumes`` path / the attached-prefix check) ⇒ every pin below
+# RED (each command is an otherwise-harmless ``sleep 1``). Counter-mutation:
+# the RESOLVED-value allow pins stay green either way — they never take the
+# unresolved branch.
+@pytest.mark.parametrize(
+    "command",
+    [
+        # spaced value whose variable does NOT resolve
+        "systemd-run --unit $UNSET sleep 1",
+        "systemd-run -u $UNSET sleep 1",
+        # attached value whose variable does NOT resolve
+        "systemd-run --unit=$UNSET sleep 1",
+        "systemd-run -u$UNSET sleep 1",
+        # single-quoted attached value: reaches the walk as the literal ``$UNSET``
+        "systemd-run --unit='$UNSET' sleep 1",
+        # no value word at all
+        "systemd-run --unit",
+    ],
+)
+def test_systemd_run_unresolved_unit_value_fails_closed(command):
+    assert guard.systemctl_violation(command) == guard.UNRESOLVED_UNIT_TOKEN
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "SAFE=foo.service systemd-run --unit $SAFE sleep 1",
+        "SAFE=foo.service systemd-run -u $SAFE sleep 1",
+        "SAFE=foo.service systemd-run --unit=$SAFE sleep 1",
+        "SAFE=foo.service systemd-run -u$SAFE sleep 1",
+    ],
+)
+def test_systemd_run_resolved_unit_value_stays_allowed(command):
+    """S7/W4: a RESOLVED harmless value keeps flowing (never over-blocked)."""
+    assert guard.systemctl_violation(command) is None
+
+
+def test_unit_value_options_driven_from_the_constant():
+    """S7: ``_SYSTEMD_RUN_UNIT_VALUE_OPTIONS`` is READ, not a dead constant —
+    the derived short/attached sets come from it and the walk honours it."""
+    assert guard._SYSTEMD_RUN_UNIT_VALUE_OPTIONS == ("-u", "--unit")
+    assert guard._UNIT_VALUE_SHORTS == frozenset({"u"})
+    assert guard._UNIT_VALUE_ATTACHED_PREFIXES == frozenset({"--unit=", "-u"})
+    # both option spellings carry the value (the constant drives the walk)
+    assert guard._systemd_run_unit_value("--unit=foo.service") == ("foo.service", False)
+    assert guard._systemd_run_unit_value("-ufoo.service") == ("foo.service", False)
+    assert guard._systemd_run_unit_value("--unit") == (None, True)
+    assert guard._systemd_run_unit_value("-u") == (None, True)
+    # a NON-unit value option stays out of the unit-value walk
+    assert guard._systemd_run_unit_value("--on-calendar=12:00") == (None, False)

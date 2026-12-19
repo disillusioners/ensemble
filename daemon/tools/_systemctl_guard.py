@@ -205,15 +205,21 @@ LIVE_NAME_PATTERNS: tuple[str, ...] = (
     "ensemble-main",
     "ensemble-demo",
     "ensemble-views",
+    "ensemble-satellite",
     "agents-ensemble",
 )
 
 #: Port tokens stay whole-word (``19797`` must not match).
+#: 9850 = the live public-views port; 9851/9852 = the demo/dev satellite
+#: deployment ports — the refusal-table data in the satellites manifest's
+#: ``deployments:`` map (``daemon/satellites/manifest.py``, E11).
 MEANINGFUL_PATH_PATTERNS: tuple[tuple[str, str], ...] = (
     ("9797", r"\b9797\b"),
     ("9798", r"\b9798\b"),
     ("7979", r"\b7979\b"),
     ("9850", r"\b9850\b"),
+    ("9851", r"\b9851\b"),
+    ("9852", r"\b9852\b"),
 )
 
 #: Read-only ``systemctl`` verbs — ALLOWED against any unit, including the
@@ -655,6 +661,106 @@ def _argv_runner_option_consumes_value(text: str, base: str) -> bool:
     return _option_token(
         text, value, flag, long_prefixes=prefixes, long_prefix_flags=prefix_flags
     )[1]
+
+
+#: ``systemd-run`` options whose VALUE is a transient unit NAME.
+_SYSTEMD_RUN_UNIT_VALUE_OPTIONS: tuple[str, ...] = ("-u", "--unit")
+
+#: The SHORT letters of the unit-value options (derived — do not hand-edit).
+_UNIT_VALUE_SHORTS = frozenset(
+    opt[1:]
+    for opt in _SYSTEMD_RUN_UNIT_VALUE_OPTIONS
+    if opt.startswith("-") and not opt.startswith("--")
+)
+
+#: The ATTACHED prefixes of the unit-value options (``--unit=`` / ``-u``),
+#: used to recognise an UNRESOLVABLE attached-value token (``--unit=$X``).
+_UNIT_VALUE_ATTACHED_PREFIXES = frozenset(
+    opt + "=" for opt in _SYSTEMD_RUN_UNIT_VALUE_OPTIONS if opt.startswith("--")
+) | frozenset(
+    opt
+    for opt in _SYSTEMD_RUN_UNIT_VALUE_OPTIONS
+    if opt.startswith("-") and not opt.startswith("--")
+)
+
+
+def _systemd_run_unit_value(text: str) -> tuple[str | None, bool]:
+    """The ``--unit``/``-u`` value carried by ONE ``systemd-run`` option token.
+
+    Returns ``(value, consumes_next)``: ``--unit=X`` / ``-uX`` carry the value
+    INSIDE the token; ``--unit X`` / ``-u X`` (and a bundle ending in ``u``,
+    ``-tu X``) consume the NEXT word. Any other option is ``(None, False)``
+    for this purpose. The short-bundle walk mirrors ``_option_token``: a
+    value-taking letter takes the rest of the token as ITS value, so ``-Hu``
+    is host ``u``, not the unit option.
+    """
+    if text.startswith("--"):
+        name = text.split("=", 1)[0]
+        if name in _SYSTEMD_RUN_UNIT_VALUE_OPTIONS:
+            if "=" in text:
+                return text.split("=", 1)[1], False
+            return None, True
+        return None, False
+    if not text.startswith("-"):
+        return None, False
+    value_opts, flag_opts, _prefixes, _prefix_flags = _argv_runner_option_grammar(
+        "systemd-run"
+    )
+    value_shorts = _short_letters(value_opts)
+    flag_shorts = _short_letters(flag_opts)
+    body = text[1:]
+    for i, ch in enumerate(body):
+        rest = body[i + 1:]
+        if ch in value_shorts:
+            if ch not in _UNIT_VALUE_SHORTS:
+                return None, False
+            return (rest, False) if rest else (None, True)
+        if ch in flag_shorts:
+            if rest:
+                continue
+            return None, False
+        return None, False
+    return None, False
+
+
+def _systemd_run_unit_value_word_unresolved(word: _Word) -> bool:
+    """Is this UNRESOLVABLE token an ATTACHED ``--unit=``/``-u`` value?
+
+    ``_resolve_word`` fails on the WHOLE token when an embedded ``$VAR`` does
+    not resolve, so ``--unit=$X`` / ``-u$X`` never reach the option walk as
+    text. The literal prefix (variables/substitutions dropped) still names the
+    shape: ``--unit=`` for the ``=``-form, ``-u`` for the attached short form.
+    An unresolvable token with that prefix carries a unit name that cannot be
+    known statically ⇒ the caller FAILS CLOSED (``UNRESOLVED_UNIT_TOKEN``).
+    """
+    if len(word) <= 1:
+        return False
+    return _word_literal_prefix(word) in _UNIT_VALUE_ATTACHED_PREFIXES
+
+
+def _systemd_run_unit_value_violation(value: str | None) -> str | None:
+    """Refuse a ``systemd-run`` ``--unit=``/``-u`` value naming OUR units.
+
+    ``_SYSTEMD_RUN_VALUE_OPTIONS`` consumes the ``-u``/``--unit`` value as an
+    OPTION VALUE and the tail analysis never sees it, so an agent could mint
+    a transient unit under the kingdom's own name
+    (``systemd-run --unit=ensemble-main-rogue.service …``): the next ensure
+    then hits ``AlreadyExists`` and audits ``started:lost-race``. Naming OUR
+    unit is refused exactly like any other live-name violation
+    (``kill_leg_violation`` returns the matched name; the unit-operand scan
+    returns the unit base) ⇒ return the matched live name, else None.
+
+    The match is a word-boundary SUBSTRING on the value (the tokens carry
+    their own boundaries: ``ensemble-main`` must not match
+    ``ensemble-maintenance``), the same semantics the kill legs use.
+    """
+    if not value:
+        return None
+    lower = value.lower()
+    for name in LIVE_NAME_PATTERNS:
+        if re.search(re.escape(name) + r"(?![a-z0-9])", lower):
+            return name
+    return None
 
 
 #: DERIVED from ``_SYSTEMCTL_TAIL_MUTATING`` — do not hand-edit. The
@@ -2152,6 +2258,13 @@ def _segment_violation(
         while j < n:
             text, ok = _resolve_word(words[j], env, 0)
             if not ok:
+                if base == "systemd-run" and _systemd_run_unit_value_word_unresolved(
+                    words[j]
+                ):
+                    # An ATTACHED ``--unit=$X``/``-u$X`` whose value does not
+                    # resolve: the unit name is statically UNKNOWN ⇒ FAIL
+                    # CLOSED (the same convention as an unresolvable operand).
+                    return UNRESOLVED_UNIT_TOKEN
                 break
             if text.startswith("-"):
                 if not _argv_runner_option_is_known(text, base):
@@ -2161,6 +2274,28 @@ def _segment_violation(
                     # it ⇒ FAIL CLOSED (the same convention as an
                     # unresolvable operand).
                     return UNRESOLVED_UNIT_TOKEN
+                if base == "systemd-run":
+                    unit_value, unit_consumes = _systemd_run_unit_value(text)
+                    if unit_consumes:
+                        # A spaced ``--unit X``/``-u X`` CONSUMES the next word
+                        # as the transient unit name. No word at all, or a word
+                        # that does not resolve, leaves the name UNKNOWN: the
+                        # live-name check would pass vacuously and ``j += 2``
+                        # would skip the value ⇒ FAIL CLOSED.
+                        if j + 1 >= n:
+                            return UNRESOLVED_UNIT_TOKEN
+                        unit_value, next_ok = _resolve_word(words[j + 1], env, 0)
+                        if not next_ok:
+                            return UNRESOLVED_UNIT_TOKEN
+                    elif unit_value is not None and "$" in unit_value:
+                        # An ATTACHED value still carrying an unexpanded ``$``
+                        # (a single-quoted ``--unit='$X'`` arrives as the
+                        # literal string) is not a statically known unit name ⇒
+                        # FAIL CLOSED. Fully resolved values keep flowing.
+                        return UNRESOLVED_UNIT_TOKEN
+                    unit_hit = _systemd_run_unit_value_violation(unit_value)
+                    if unit_hit is not None:
+                        return unit_hit
                 j += (
                     2 if _argv_runner_option_consumes_value(text, base) else 1
                 )

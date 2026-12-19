@@ -13,7 +13,25 @@ if getattr(sys, 'frozen', False):
     # Add app directory to Python path so 'daemon' package can be imported
     if app_dir not in sys.path:
         sys.path.insert(0, app_dir)
-    
+
+# SATELLITES Phase 1 (D11, plan §4/§15b) — the release-internal
+# `satellite-exec` dispatch. The satellite manifest's ExecStart is
+# `{release}/ensemble-prod satellite-exec`; the frozen entry MUST NOT boot
+# the full main stack for it. This dispatch sits AFTER the frozen sys.path
+# insertion (so `daemon` is importable from the release dir) and BEFORE the
+# frozen `.env` loader below: the satellite builds its child environment
+# itself (`daemon.satellites.env_assembly` — allow-list + unit-owned values)
+# and `satellite_exec`'s own `.env`-beside-the-binary refusal (exit 78) is
+# only meaningful if THIS entry never pumps `.env` into `os.environ` first.
+# It also precedes `import daemon.__main__` so the satellite path never
+# initialises the main entry module. `--version`/`-V` below keeps its own
+# early exit unchanged.
+if len(sys.argv) > 1 and sys.argv[1] == "satellite-exec":
+    from daemon.satellites.satellite_exec import main as _satellite_exec_main
+
+    sys.exit(_satellite_exec_main(sys.argv[2:]))
+
+if getattr(sys, 'frozen', False):
     # Load .env file from app directory if it exists
     env_file = os.path.join(app_dir, '.env')
     if os.path.isfile(env_file):

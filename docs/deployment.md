@@ -1426,7 +1426,7 @@ non-keep tree — the pre-D2 fail-closed behaviour, exactly.
 
 ### 14.6 Stability-contract facts (as MEASURED read-only on 2026-12-08 — nothing was changed)
 
-The standalone public listener (`ensemble-views.service`, `:9850`, `view.ensem.dev`) has its own deployment runbook: `docs/runbooks/ensemble-views-standalone.md`.
+The standalone public listener (`ensemble-views.service`, `:9850`, `view.ensem.dev`) has its own deployment runbook: `docs/runbooks/ensemble-views-standalone.md`. Its target model is kingdom-node start-time satellite ensure: a USER-bus transient unit `ensemble-satellite-views@<self-env>.service` (live 9850; demo 9851 / dev 9852 as refusal-table data; v1 arms LIVE only). The promote's own restart of the main triggers the satellite roll at the NEW main's start (E13); the cutover from `ensemble-views.service` is a separate operator act whose date is the Emperor's — procedure: `docs/runbooks/satellites-cutover.md`.
 
 **The live daemon unit — `ensemble-main.service` (actual values):**
 
