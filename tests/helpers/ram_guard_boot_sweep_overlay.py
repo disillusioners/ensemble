@@ -85,12 +85,14 @@ SHAPE (identical to the canonical instrument):
   lanes' lingering units; 0, 3, 4, 5, 7 and 11 have all been observed), never a measurement
   constant.
 
-**No assertion is disabled.**  ``cleanup_unit`` discards ``stop_unit``'s boolean; ``boot_sweep``
-counts ``stopped += 1`` per unit regardless of the stop's return code (it appends to ``errors``
-only on an exception) ⇒ the overlay does not change ``boot_sweep``'s returned
-``(stopped_count, errors)``.
+**No assertion is disabled.**  ``cleanup_unit`` returns the STOP CONFIRMATION (``True`` iff
+``systemctl stop`` succeeded); ``boot_sweep`` increments ``stopped`` only when that return is
+truthy, and records a ``bus:unit`` error entry when the stop returns failure (rc≠0 or an
+exception).  The overlay fabricates ``CommandResult(returncode=0)`` for EVERY intercepted
+``ensemble-exec-*`` stop ⇒ ``cleanup_unit`` returns truthy ⇒ the overlay does not change
+``boot_sweep``'s returned ``(stopped_count, errors)``.
 
-IN-TREE-HASH: the sha256 of THIS file with this one line removed is `9e846011527f789bdfabcb6b517641dfd098e87f10c7ba0d1f6a3599a5e99860` (verifiable: delete this line, then sha256sum).
+IN-TREE-HASH: the sha256 of THIS file with this one line removed is `4692dcabad53c4df1c794407f0550efbccd123c9d51cae7e7d19b789d2e665bf` (verifiable: delete this line, then sha256sum).
 """
 
 from __future__ import annotations
