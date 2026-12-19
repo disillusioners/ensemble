@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [v0.32.101] — 2026-12-19
+
+### RE-CUT #2 — re-pin the pipeline scripts floor/REV stamp to the merge commit carrying the declared executor family; supersede the unstaged v0.32.100
+
+- **Stage refusal (what forced this cut):** the `v0.32.100` stage passed the executor-family census and was refused at the stamp-coverage gate (exit 78): `PIPELINE_SCRIPTS_REV`/`PIPELINE_SCRIPTS_FLOOR_COMMIT` = `873d088e96b5…` predates the newly declared `scripts/maintenance/skill_store_consolidate.py`, so the stamp did not cover the shipped executor family.
+- **Re-pin (D6-8, one pair):** this cut re-pins BOTH constants together to `dd511b252ee2cda5f71fc144b11fe26ec0c77cf9` (the merge commit carrying the declaration + the whole shipped family; ancestor of the tagged tree) via the house single-writer bumper `scripts/bump-pipeline-floor.sh` (one sha ⇒ BOTH constants rewritten ⇒ ONE commit; whole-family stamp coverage at the sha verified empty pre- and post-commit).
+- **Feature content UNCHANGED from v0.32.99/v0.32.100** (the RE-DISPATCH #1 fixes: `room_rejoin` no-row refusal, corrected reclaim-liveness rationale, zombie idle-seat eviction at the cap, escaped seat-lost `why`, one instance-row read/turn).
+- **`v0.32.99` and `v0.32.100` tags are retained as immutable audit records and superseded** by this cut.
+- **Release:** stage-only, no promote; migration delta 0; touches the 5 version files + CHANGELOG + PACKS.md + the two stamp files.
+
 ## [v0.32.100] — 2026-12-19
 
 ### RE-CUT — declare the skill-store consolidation maintenance script in the executor family; supersede the unstaged v0.32.99
@@ -14,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Feature content UNCHANGED from v0.32.99** (the RE-DISPATCH #1 fixes: `room_rejoin` refuses a no-row caller `not-a-member`; corrected reclaim-liveness rationale; zombie idle-seat eviction at the cap; escaped seat-lost `why`; one instance-row read/turn).
 - **`v0.32.99` tag is retained as the immutable audit record and is superseded** by this cut.
 - **Release:** stage-only, no promote; this cut touches the 5 version files + CHANGELOG + PACKS.md + the two declaration lists; migration delta 0.
+- **Stage supersession:** the stage of this tagged tree passed the executor-family census and was refused at the stamp-coverage gate (exit 78 — `PIPELINE_SCRIPTS_REV`/`PIPELINE_SCRIPTS_FLOOR_COMMIT` `873d088e96b5aafe1a62bd4984b003b751e150c4` predates the newly declared `scripts/maintenance/skill_store_consolidate.py`); the tag is retained as the immutable audit record and v0.32.101 supersedes it (re-pins the stamp pair to the F5 merge commit `dd511b252ee2cda5f71fc144b11fe26ec0c77cf9`).
 
 ## [v0.32.99] — 2026-12-19
 
