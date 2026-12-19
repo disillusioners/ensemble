@@ -306,3 +306,21 @@ must be built first:
 Evidence screenshots are written to `/home/nea/qa-detail-ux-evidence/`
 (`qa-detail-ux-collapsed.png`, `qa-detail-ux-expanded.png`,
 `qa-detail-ux-popup.png`, `qa-detail-ux-template.png`).
+
+## SPA drive verdict (qa_write_path_harness.mjs)
+
+The SAME harness drives both pages; the verdict adapts to the page it
+loaded (detected via `[data-testid="question-card"]`):
+
+- Template page (`QA_URL`): unchanged — shape `pass` with 28 template
+  legs / 40 pass conditions, `.question` rendering, `__LOAD_PROMISE`,
+  the csp-block sub-leg and the `#notify-btn` rule all gated.
+- SPA page (`QA_SPA_URL`): the template-shaped gates do not apply and
+  are re-derived or dropped — `questionsRendered` counts
+  `[data-testid="question-card"]`; `answerSaved` is the SPA custom-answer
+  save chip (the card debounces its save and flushes on blur, so the
+  harness blurs then polls the chip); `loadPromiseSettled`,
+  `notifyEnabled` and `cspBlockLegPassed` are dropped (the csp-block
+  sub-leg is skipped on the SPA page, recorded with a reason); SPA legs
+  (8) replace the 28 template legs; `cspShape` / `foreignOriginBlocked`
+  stay gated on both pages. Exit 0 iff shape `pass`.
