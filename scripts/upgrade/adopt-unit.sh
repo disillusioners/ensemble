@@ -172,7 +172,7 @@ _adopt_manage() {
         done
         [ "$units" -eq 1 ] || { _warn "adopt_manage: REFUSED — '$verb' takes exactly ONE unit (got $units: $*)"; return 64; }
         case "$unit" in
-            */*|*..*) _warn "adopt_manage: REFUSED — unit '$unit' must be a bare unit name (no path, no '..')"; return 64 ;;
+            */*) _warn "adopt_manage: REFUSED — unit '$unit' must be a bare unit name (no path)"; return 64 ;;
         esac
         case "$unit" in
             *[[:space:]]*) _warn "adopt_manage: REFUSED — unit '$unit' must not contain whitespace"; return 64 ;;
@@ -180,6 +180,14 @@ _adopt_manage() {
         case "$unit" in
             ensemble-*.service) ;;
             *) _warn "adopt_manage: REFUSED — unit '$unit' is outside the ensemble-*.service family"; return 64 ;;
+        esac
+        # C3-W2 twin of lib.sh's charset pin: the family glob does not pin the
+        # CHARSET (the unit is the case SUBJECT — a VALUE like
+        # "ensemble-*.service" passes and systemctl glob-expands it across
+        # loaded units).  Pin adopt-unit.sh:36-38's [0-9A-Za-z@._-]; '/' was
+        # refused above, so the old separate '..' test is subsumed and dropped.
+        case "$unit" in
+            *[!0-9A-Za-z@._-]*) _warn "adopt_manage: REFUSED — unit '$unit' contains a character outside the allowed charset [0-9A-Za-z@._-] (systemctl would glob-expand it across loaded units)"; return 64 ;;
         esac
         argv=("$SYSTEMCTL_BIN" "$verb" "$@")
     fi

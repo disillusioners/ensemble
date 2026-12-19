@@ -7979,7 +7979,7 @@ _sc_manage_argv() {
     done
     [ "$units" -eq 1 ] || { _warn "sc_manage: REFUSED — '$verb' takes exactly ONE unit (got $units: $*)"; return 64; }
     case "$unit" in
-        */*|*..*) _warn "sc_manage: REFUSED — unit '$unit' must be a bare unit name (no path, no '..')"; return 64 ;;
+        */*) _warn "sc_manage: REFUSED — unit '$unit' must be a bare unit name (no path)"; return 64 ;;
     esac
     case "$unit" in
         *[[:space:]]*) _warn "sc_manage: REFUSED — unit '$unit' must not contain whitespace"; return 64 ;;
@@ -7987,6 +7987,18 @@ _sc_manage_argv() {
     case "$unit" in
         ensemble-*.service|ensemble-*.timer) ;;
         *) _warn "sc_manage: REFUSED — unit '$unit' is outside the ensemble-*.service|ensemble-*.timer family (no in-tree call site controls anything else)"; return 64 ;;
+    esac
+    # C3-W2 (review cycle 3).  The family glob checks the SHAPE, not the
+    # CHARSET — the unit is the case SUBJECT, so a VALUE carrying glob
+    # metacharacters ("ensemble-*.service", "ensemble-[a-z].service") passes,
+    # and systemctl then GLOB-EXPANDS it against every loaded unit: one argv
+    # token, MANY units, under the marked sudo.  Pin the documented
+    # adopt-unit.sh:36-38 charset [0-9A-Za-z@._-] (covers main/views,
+    # ensemble-upgrade-run-YYYYmmdd-HHMMSS-pid.service, restart + watchdog
+    # timers).  '/' is already refused above, so the old separate '..' test is
+    # subsumed and dropped.
+    case "$unit" in
+        *[!0-9A-Za-z@._-]*) _warn "sc_manage: REFUSED — unit '$unit' contains a character outside the allowed charset [0-9A-Za-z@._-] (systemctl would glob-expand it across loaded units)"; return 64 ;;
     esac
     SC_MANAGE_ARGV=("$SYSTEMCTL_BIN" "$verb" "$unit")
     return 0

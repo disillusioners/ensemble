@@ -34,7 +34,8 @@
 #   B2  marker present + non-root + host systemctl ⇒ `sudo -n systemctl <verb>
 #       <unit>` EXACTLY (C2-W3)
 #   B3  refusal classes (extra unit, leading option, non-family unit, '/' in
-#       the unit, empty verb) ⇒ rc 64 + message, NOTHING executed
+#       the unit, empty verb, glob/non-ASCII unit charset) ⇒ rc 64 + message,
+#       NOTHING executed
 #   B4  binary guard: a non-host SYSTEMCTL_BIN never escalates even with the
 #       marker present (C2-W3)
 #   B5  `sc_manage_exec` under `_run_bounded` DIES with the budget (C2-W4):
@@ -246,6 +247,18 @@ _refusal_leg "B3f no unit at all" \
 _refusal_leg "B3g non-allowlisted verb (restart — C2-W2 trimmed it)" \
     'sc_manage restart ensemble-smbfixture.service; echo "rc=$?"' \
     "verb 'restart' is not allowlisted"
+# C3-W2 — the unit is the case SUBJECT, so a VALUE carrying glob metacharacters
+# passes the family glob and systemctl would expand it across loaded units.
+# Pin the charset: every one of these is rc 64 with ZERO execution.
+_refusal_leg "B3h glob star in the unit (stop ensemble-*.service)" \
+    'sc_manage stop "ensemble-*.service"; echo "rc=$?"' \
+    "outside the allowed charset"
+_refusal_leg "B3i glob bracket in the unit (stop ensemble-[a-z].service)" \
+    'sc_manage stop "ensemble-[a-z].service"; echo "rc=$?"' \
+    "outside the allowed charset"
+_refusal_leg "B3j non-ASCII in the unit (stop ensemble-café.service)" \
+    'sc_manage stop "ensemble-café.service"; echo "rc=$?"' \
+    "outside the allowed charset"
 
 # ── B4 — the binary guard: a non-host client NEVER escalates ───────────────
 section "B4 — non-host SYSTEMCTL_BIN never escalates (C2-W3)"
