@@ -473,7 +473,7 @@ These three files are **NOT owned by this phase** (the brief's list names only t
 
 ---
 
-## 7. The unit artifact (ARTIFACT ONLY — never applied)
+## 7. The unit artifact (ARTIFACT ONLY — never applied) — **CORRECTED 2026-12-19: applied on the live host 2026-12-18 (installed + enabled + running)**
 
 ### 7.1 `scripts/systemd/ensemble-views.service` — the full content this plan specifies
 
@@ -1238,7 +1238,7 @@ With a real origin the document can read its own origin's cookies/storage ⇒ th
 1. **The standalone's RSS** under the slim lifespan — the `MemoryHigh`/`MemoryMax` are sized from the full-lifespan estimate.
 2. **The XFF topology at the edge** (does the Envoy append the Cloudflare edge IP, or replace the chain with the CF-asserted client IP?) ⇒ decides whether the client-IP mitigation is an edge act or a code change. The repo's own pointer is the ceremony drill in `docs/runbooks/live-view-passcode-deployment.md` §3.4-X — *"pin at ceremony, don't assume"*.
 3. **The `argv[0]`/path rename under the PyInstaller bootloader** — and it is **not used** (the stop-path mitigation chosen in §7.5 is the pipeline-level unit stop, which needs no binary rename).
-4. **The exact `PartOf`/`Wants` propagation behaviour** on the host's systemd version (documented systemd semantics; not exercised here).
+4. **The exact `PartOf`/`Wants` propagation behaviour** on the host's systemd version (documented systemd semantics; not exercised here) (CORRECTED 2026-12-19, promote-supervised-satellites §7.8; job `444af3e6`, board `wi-a6590db9`: the unit **IS installed, enabled and running** on the live host since 2026-12-18 — unit file sha256 `91bc7669…`, `.wants` link present, live pids in `…/ensemble-views.service`; a restart/propagation EVENT is still unexercised).
 5. **Whether a hand-named unit is acceptable to the promote pipeline** — `scripts/upgrade/adopt-unit.sh:36-47` derives the main's name from the install-dir basename; the views unit is hand-installed and rides `PartOf` + the `.wants` link.
 6. **The main's effective `Environment=` list** — the brief's measurement (a drop-in `10-zero-env-reset.conf` with a lone `Environment=`) is an OPERATOR-side fact about the live host, not a repo fact; the unit artifact mirrors the house SHAPE (`scripts/systemd/ensemble-daemon.service`) regardless.
 7. **The `MemoryCurrent` of the live main** (806–830 MiB) is a point measurement from the brief, not re-measured here.
