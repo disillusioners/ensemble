@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The entry point for the fenced real-boot RED harness (the sidecar /notify
+# The entry point for the fenced real-boot GREEN harness (the sidecar /notify
 # door against a REAL daemon-created creator).
 #
 # WHAT THIS WRAPPER DOES
@@ -9,9 +9,11 @@
 #   * it runs the harness with the worktree's OWN venv python (the mock
 #     LLM, MAIN and the sidecar all boot from it);
 #   * it maps the harness rc: 0 -> RESULT: PASS, 1 -> RESULT: FAIL,
-#     124 -> RESULT: TIMEOUT;
-#   * the phase flags (--phase up|red|down, --expect, --creator-kind, the
-#     ports, --evidence-dir, --keep) pass straight through.
+#     124 -> RESULT: TIMEOUT (the park phase's own expiry exit 2 surfaces
+#     as RESULT: FAIL with the park's EXPIRED line on the transcript);
+#   * the phase flags (--phase up|red|down|park, --expect, --creator-kind,
+#     --extra-terminal-leg, the ports, --evidence-dir, --keep) pass
+#     straight through to the harness (one physical line, "$@").
 #
 # THE FENCES (each one is a past incident)
 #   * ONE physical line per command — a "#" comment inside a

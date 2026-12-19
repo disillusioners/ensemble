@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""FENCED REAL-BOOT RED HARNESS — the sidecar ``/notify`` door against a
+"""FENCED REAL-BOOT GREEN HARNESS — the sidecar ``/notify`` door against a
 REAL, daemon-created creator.
 
 WHAT THIS PROVES (the Emperor's required behaviour, 2026-12-18)
@@ -11,16 +11,23 @@ be woken through the SAME enqueue path the ensemble FE uses — MAIN's
 ``POST /views/public/interactive/{view_id}/notify`` door must do the same
 for a chat-bound creator.
 
-TODAY the door refuses it: ``daemon/services/sidecar_message_lane.py``
-refuses a creator whose status is in ``TERMINAL_CREATOR_STATUSES``
-(``{completed, error, terminated, failed}``) — the door is deliberately
-NARROWER THAN MAIN. A REAL chat-bound Ari root that finished its turn is
-therefore refused with ``creator_signal:"refused:creator_instance_not_found"``
-and ``creator_instance_status:"terminal"``.
+POST-FIX (commit ``61bfb4ccd``, the product fix this harness MEASURES):
+the door gate is DELETED — ``daemon/services/sidecar_message_lane.py``
+no longer carries ``TERMINAL_CREATOR_STATUSES`` and the router's
+``creator_instance_terminal`` mapping is gone. The SHARED lane is the
+SOLE wake/refuse authority (FE parity): refused = not-found + superseded
+ONLY. The revive prelude is DB-only — the SIDECAR flips ``status →
+running`` and writes the PENDING Task + MessageQueue + JobItem trio;
+MAIN claims it via its DB-poll claim path (``claim_pending_task`` +
+``EligiblePendingSweepService`` backstop) and the sidecar's
+``safe_notify_all_pools`` is a NO-OP (pre-existing wake gap) ⇒ EXPECT a
+poll-interval latency between the PENDING write and MAIN's claim.
+THIS HARNESS MEASURES THAT LATENCY (it does not assume it).
 
-THIS HARNESS MEASURES BOTH VERDICTS (both are printed, both are honest):
+THE HARNESS MEASURES BOTH VERDICTS (both are printed, both are honest):
 
-``today``      (characterization of the CURRENT behaviour) — PASS iff
+``today``      (PRE-FIX CHARACTERIZATION — EXPECTED TO FAIL ON A
+               post-fix; kept so nobody misreads the green) — PASS iff
                A(between-turns) → 503 ``creator_instance_status:"terminal"``
                AND zero notify-lane ``message_queue`` rows for A; B(mid-turn)
                → 200 ``creator_signal:"queued"`` with ≥1 notify-lane row;
@@ -30,8 +37,26 @@ THIS HARNESS MEASURES BOTH VERDICTS (both are printed, both are honest):
                200 ``committed:true`` AND ≥1 notify-lane ``message_queue``
                row for A AND A is woken on the SAME instance (status →
                running → completed) AND the instance count for the run is
-               unchanged (the never-spawn fence intact); the rest as in
-               ``today``.
+               unchanged (the never-spawn fence intact) AND the
+               consumed/``assistant_after``/``notify_text_in_turn`` proof
+               holds for A; the rest as in ``today``. With
+               ``--extra-terminal-leg`` the E-leg checks (an ``error``/
+               ``failed`` creator, driven through the daemon, woken by
+               the same door) join ``required``.
+
+WAKE-LATENCY INSTRUMENTATION (for A, and E when enabled)
+--------------------------------------------------------
+For each woken creator the harness records UTC timestamps (ms precision
+at the 0.25 s poll cadence) for ``notify_sent_at`` (just before the
+POST), ``response_at``, ``status_running_at`` (first ``running`` — the
+DB row is polled every 0.25 s by ONE dedicated poller subprocess),
+``task_claimed_at`` (the PENDING Task — ``work_id == job_id`` — leaves
+``pending``; ``task.started_at`` is the claim stamp), ``turn_start_at``
+(the mock LLM receives a request whose prompt carries the notify
+marker), ``turn_end_at`` (the creator back to a terminal status). The
+four deltas (notify→running, notify→claim, notify→turn_start,
+notify→turn_end) are reported, and MAIN's log is grepped for the
+claim/sweep line carrying the task/work id.
 
 Exit code: ``--expect both|required`` → the ``required`` verdict (RED
 today ⇒ rc 1); ``--expect today`` → the ``today`` verdict.
@@ -94,7 +119,20 @@ PHASES
 ``all`` (default) = ``up`` → ``red`` → ``down``.  The split phases share
 one wave root through ``<wave>/state.json`` + the pointer file
 ``/tmp/notify-real-creator-current.json``, so a phase can be run without
-relaxing the 5-minute cap.
+relaxing the 5-minute cap.  ``park`` = everything ``red`` does EXCEPT the
+notifies: it boots the rig, writes ``<wave>/park.json`` (the coordinates
+a browser worker needs), prints ``PARKED <path>``, waits for
+``<wave>/release`` (poll 1 s, max 180 s), then runs the normal teardown
+(exit 0 on release, exit 2 on expiry).  ``--extra-terminal-leg`` adds the
+E creator.
+
+THE SPLIT-PHASE CAVEAT (measured 2026-12-19): the split phases only work
+where the harness's PARENT process group survives the phase exit — the
+daemons are spawned with ``start_new_session=True``, but a systemd unit
+with ``KillMode=control-group`` (the sandboxed execution environment)
+takes the whole cgroup down with the phase → the next phase cannot reach
+the daemons.  The single-process ``all`` flow has no such exposure, and
+``park`` is SELF-CONTAINED (it boots its own rig) for the same reason.
 """
 
 from __future__ import annotations
@@ -162,6 +200,31 @@ HOLD_MARKER = "[[HOLD]]"
 #: The hold's safety net (the mock never holds forever).
 HOLD_TIMEOUT_S = 120.0
 
+#: The marker that makes the mock return HTTP 500 (the leg-E failed
+#: turn: the creator is driven into ``error``/``failed`` THROUGH the
+#: daemon — never by a row edit).
+FAIL_MARKER = "[[FAIL]]"
+
+#: The notify note prefix — the per-creator marker the mock watches for
+#: (``notify-real-creator A`` lands verbatim inside the §7 fence's
+#: ``Viewer note:`` line of the lane message).
+NOTIFY_NOTE_PREFIX = "notify-real-creator"
+
+#: The wake-timeline poll cadence (the ≤0.5 s contract; 0.25 s).
+WAKE_POLL_S = 0.25
+
+#: The wake-timeline deadline (the queue-admission poll interval plus
+#: the shared dev DB's admission backlog plus one full turn). The
+#: poller runs in the BACKGROUND (the harness joins it at the end), so
+#: a long admission latency does not eat the wave's wall clock.
+WAKE_DEADLINE_S = 120.0
+
+#: The park release-wait cap (must fit the 290 s watchdog with the boot).
+PARK_RELEASE_TIMEOUT_S = 180.0
+
+#: The creator states a wake proof may end in.
+WAKE_FINAL_STATES = ("completed", "error", "failed", "terminated")
+
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -179,12 +242,17 @@ def sha8(value: str) -> str:
 class _MockState:
     """The mock server's process-wide state."""
 
-    def __init__(self, log_path: Path) -> None:
+    def __init__(self, log_path: Path, markers: list[str] | None = None) -> None:
         self.log_path = log_path
         self.release = threading.Event()
         self.lock = threading.Lock()
         self.calls: list[dict[str, Any]] = []
         self.held = 0
+        #: The needles the mock watches each request for (the per-creator
+        #: notify notes + the markers). Recorded per call as
+        #: ``markers_seen`` — the wake instrumentation reads them back
+        #: through ``GET /control/state``.
+        self.markers: list[str] = list(markers or [])
 
 
 class _MockHandler(BaseHTTPRequestHandler):
@@ -263,12 +331,29 @@ class _MockHandler(BaseHTTPRequestHandler):
         if not path.endswith("/chat/completions"):
             self._json(404, {"error": {"message": f"no route {path}"}})
             return
+        raw_text = raw.decode("utf-8", "replace")
         try:
-            payload = json.loads(raw.decode("utf-8", "replace") or "{}")
+            payload = json.loads(raw_text or "{}")
         except Exception:  # noqa: BLE001
             payload = {}
         messages = payload.get("messages") or []
         tools = payload.get("tools") or []
+        # THE CURRENT TURN'S USER MESSAGE — the marker scope. The
+        # markers are honored only when they ride the turn's OWN user
+        # message (the LAST user/human message), NEVER when they only
+        # survive in the HISTORY: the [[FAIL]] marker must fail the turn
+        # it was sent with and NOT the continuation turn that follows it
+        # (the marker would otherwise live in the transcript forever and
+        # every later turn would fail too). The provider client's OWN
+        # internal retries re-send the SAME payload → the marker is
+        # still the last user message → the retry fails too (the failure
+        # is a real 500, not a one-shot).
+        last_user_content = ""
+        for message in reversed(messages):
+            role = str(message.get("role") or message.get("type") or "").lower()
+            if role in ("user", "human"):
+                last_user_content = str(message.get("content") or "")
+                break
         record = {
             "at": now_iso(),
             "path": path,
@@ -282,12 +367,39 @@ class _MockHandler(BaseHTTPRequestHandler):
             "message_roles": [m.get("role") for m in messages],
             "request_keys": sorted(payload.keys()),
             "held": False,
+            # THE WAKE-INSTRUMENTATION FIELDS: which watched needles the
+            # prompt carried, the last user message head (evidence, NOT
+            # the full prompt — never log a whole prompt), and whether
+            # this call was forced-failed.
+            "markers_seen": [m for m in self.state.markers if m in raw_text],
+            "last_message_head": last_user_content[:300],
+            "forced_fail": False,
         }
         with self.state.lock:
             self.state.calls.append(record)
-        # The HOLD: a prompt carrying the marker blocks this call until
-        # the harness releases it (the mid-turn creator).
-        if HOLD_MARKER in raw.decode("utf-8", "replace"):
+        # THE FAIL: the turn's own user message carries ``[[FAIL]]`` → the
+        # mock answers HTTP 500 and the leg-E creator is driven into
+        # ``error``/``failed`` THROUGH the daemon (the real task-failure
+        # lane), never by a row edit.
+        if FAIL_MARKER in last_user_content:
+            with self.state.lock:
+                record["forced_fail"] = True
+            self._json(
+                500,
+                {
+                    "error": {
+                        "message": "mock forced failure ([FAIL] marker)",
+                        "type": "mock_forced_failure",
+                        "param": None,
+                        "code": 500,
+                    }
+                },
+            )
+            return
+        # The HOLD: the turn's own user message carries the marker → this
+        # call blocks until the harness releases it (the mid-turn
+        # creator).
+        if HOLD_MARKER in last_user_content:
             with self.state.lock:
                 record["held"] = True
                 self.state.held += 1
@@ -331,9 +443,11 @@ class _MockHandler(BaseHTTPRequestHandler):
         )
 
 
-def serve_mock(port: int, log_path: Path) -> int:
+def serve_mock(
+    port: int, log_path: Path, markers: list[str] | None = None
+) -> int:
     """Run the mock LLM until SIGTERM (the ``--serve-mock`` mode)."""
-    state = _MockState(log_path)
+    state = _MockState(log_path, markers=markers)
     handler = type("_BoundMockHandler", (_MockHandler,), {"state": state})
     server = ThreadingHTTPServer(("127.0.0.1", port), handler)
     server.daemon_threads = True
@@ -451,6 +565,7 @@ class RealCreatorHarness:
         self.env_values["OPENAI_API_KEY"] = "mock"
         self.env_values["OPENAI_MODEL"] = "mock-model"
         self.env_values["OPENAI_MODEL_TITLE"] = "mock-model"
+        self.env_values["ENSEMBLE_CONFIG"] = str(self.wave_config_path())
         self.evidence["env_fingerprints"] = {
             key: sha8(value)
             for key, value in sorted(self.env_values.items())
@@ -460,6 +575,48 @@ class RealCreatorHarness:
             key: ("WT/.env" if key in fence_env else "per-run")
             for key in sorted(self.env_values)
         }
+
+    def wave_config_path(self) -> Path:
+        """The wave-local ``config.yaml`` the rig boots against.
+
+        WHY A COPY: the E leg drives a creator into ``error``/``failed``
+        through a REAL HTTP 500 from the mock. The daemon classifies a
+        500 as TRANSIENT and retries it against the operator budget
+        (``queue.llm_retry_transient_attempts: 10`` ≈ 17 min of
+        exponential-jitter backoff) — that does not fit a 290 s rig.
+        The E leg therefore boots against a wave-local COPY of the
+        worktree's ``config.yaml`` whose transient budget is 1 (the
+        failed turn then ends on the FIRST 500 — the real failure lane,
+        not a shortened one).
+
+        THE PRODUCT TREE IS NEVER TOUCHED: the copy lives inside the
+        wave root (removed by the teardown) and the worktree's
+        ``config.yaml`` is read-only input. WITHOUT the E leg the copy
+        is byte-identical to the original (the default rig is
+        unchanged).
+        """
+        assert self.root is not None
+        target = self.root / "config.yaml"
+        try:
+            original = (WT / "config.yaml").read_text(encoding="utf-8")
+        except OSError as exc:
+            raise E.HarnessError(f"the worktree config.yaml is unreadable: {exc}")
+        text = original
+        if bool(self.args.extra_terminal_leg):
+            text, count = re.subn(
+                r"^(\s*)llm_retry_transient_attempts:\s*\d+\s*$",
+                r"\1llm_retry_transient_attempts: 1",
+                original,
+                count=1,
+                flags=re.MULTILINE,
+            )
+            if count != 1:
+                raise E.HarnessError(
+                    "the E leg needs exactly one llm_retry_transient_attempts "
+                    f"line in config.yaml (found {count}) — refusing to boot"
+                )
+        target.write_text(text, encoding="utf-8")
+        return target
 
     def base_env(self, *, data_dir: Path, log_dir: Path) -> dict[str, str]:
         """The common fenced environment for BOTH processes.
@@ -482,6 +639,12 @@ class RealCreatorHarness:
             "UV_CACHE_DIR": str(shared["uv"]),
             "PYTHONDONTWRITEBYTECODE": "1",
             "ENSEMBLE_SELF_ENV": "dev",
+            # THE WAVE-LOCAL CONFIG (the E leg's transient-retry fence —
+            # see ``wave_config_path``). The worktree's config.yaml is
+            # NEVER edited; the copy lives in the wave root.
+            "ENSEMBLE_CONFIG": self.env_values.get(
+                "ENSEMBLE_CONFIG", str(WT / "config.yaml")
+            ),
             # THE TWO SWEEPS — either one at its default kills live tool
             # execs (a daemon-child shell MUST pin both).
             "ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES": "0",
@@ -1165,13 +1328,21 @@ def sidecar_session_lookups(
         "ec = EnsembleConfig.load_or_create(data_dir)\n"
         "engine = create_postgres_engine(ec, manager_pool_size=2)\n"
         "repo = create_instance_repository(engine=engine, create_tables=False)\n"
-        "out = {'sees_row': {}, 'status_read': {}, 'database': None}\n"
+        "out = {'sees_row': {}, 'status_read': {}, 'superseded_ids': [], 'database': None}\n"
         "with engine.connect() as conn:\n"
         "    out['database'] = conn.exec_driver_sql('SELECT current_database()').scalar()\n"
         "for iid in json.loads(os.environ['LOOKUP_IDS']):\n"
         "    row = repo.get(iid)\n"
         "    out['sees_row'][iid] = row is not None\n"
         "    out['status_read'][iid] = getattr(row, 'status', None) if row is not None else None\n"
+        "    with engine.connect() as conn2:\n"
+        "        fenced = conn2.exec_driver_sql(\n"
+        "            'SELECT COUNT(*) FROM instance_supersessions '\n"
+        "            'WHERE predecessor_instance_id = %s AND status = %s',\n"
+        "            (iid, 'pending'),\n"
+        "        ).scalar()\n"
+        "    if fenced:\n"
+        "        out['superseded_ids'].append(iid)\n"
         "print(json.dumps(out, default=str))\n"
     )
     proc = subprocess.run(
@@ -1187,16 +1358,599 @@ def sidecar_session_lookups(
             "the sidecar-session lookup failed: " + proc.stderr.strip()[-1500:]
         )
     payload = json.loads(proc.stdout.strip().splitlines()[-1])
-    terminal = {"completed", "error", "terminated", "failed"}
+    # POST-FIX PREDICTION (the door gate is deleted — the shared lane is
+    # the sole wake/refuse authority, FE parity): refused = not_found +
+    # superseded ONLY; every other status (completed / error / terminated
+    # / failed / running / idle) is ENQUEUED (the is_terminal_revival
+    # branch revives it). The old pre-fix prediction ("terminal-refusal")
+    # is gone — this harness measures the FIX, it does not re-assert the
+    # deleted gate.
+    superseded_ids = set(payload.get("superseded_ids") or [])
     payload["predicted_branch"] = {
         iid: (
-            "terminal-refusal"
-            if str(payload.get("status_read", {}).get(iid) or "") in terminal
+            "superseded-refusal"
+            if iid in superseded_ids
             else ("not_found" if not payload.get("sees_row", {}).get(iid) else "enqueue")
         )
         for iid in instance_ids
     }
     return payload
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Wake-latency instrumentation (GREEN legs)
+# ─────────────────────────────────────────────────────────────────────
+
+
+def _iso_epoch(value: Any) -> float | None:
+    """Parse an ISO timestamp (aware, or naive-UTC digits) to epoch s.
+
+    The daemon's naive-UTC columns (``task.started_at`` /
+    ``task.completed_at``) are assume-UTC per the house policy; the
+    mock's and this harness's stamps carry ``+00:00``.
+    """
+    if not value:
+        return None
+    text = str(value)
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.timestamp()
+
+
+def mock_control_get(harness: RealCreatorHarness, path: str) -> Any:
+    """One GET against the mock's control surface (state / released)."""
+    url = f"http://127.0.0.1:{harness.llm_port}{path}"
+    code, _h, body = E.http_call("GET", url, timeout=10.0)
+    if code != 200:
+        raise E.HarnessError(f"mock control {path} -> {code}")
+    return json.loads(body)
+
+
+def mock_calls(harness: RealCreatorHarness) -> list[dict[str, Any]]:
+    """The mock's request log (the per-call ``markers_seen`` evidence)."""
+    return mock_control_get(harness, "/control/state").get("calls") or []
+
+
+def wake_timeline_poller(
+    harness: RealCreatorHarness,
+    *,
+    instance_id: str,
+    work_id: str,
+    marker: str,
+    notify_sent_iso: str,
+    deadline_s: float,
+    poll_s: float = WAKE_POLL_S,
+) -> dict[str, Any]:
+    """START the wake poller (a BACKGROUND subprocess) — returns a handle.
+
+    A per-iteration ``db_query`` would pay a fresh interpreter + psycopg
+    connect per poll — far too slow for the ≤0.5 s contract. This poller
+    connects ONCE and loops in-process: the instance row (the status
+    transitions), the Task row (``work_id == job_id`` — the claim stamp
+    ``started_at`` + ``completed_at``), the JobItem row (the queue
+    admission state) and the mock's request log (the first call whose
+    prompt carries the notify marker). It prints ONE JSON timeline at
+    the end. Read-only: it never writes a row.
+
+    IT RUNS IN THE BACKGROUND so the notify sequence continues while the
+    wake is observed — the shared dev DB's queue-admission latency (the
+    job processor's poll interval plus the admission backlog) can be
+    MINUTES, and the wave's wall clock is capped at 290 s. The harness
+    joins the poller (``join_wake_poller``) before it reads the
+    consumed/transcript evidence.
+    """
+    assert harness.root is not None
+    env = {
+        k: harness.env_values[k]
+        for k in (
+            "POSTGRES_HOST",
+            "POSTGRES_PORT",
+            "POSTGRES_DB",
+            "POSTGRES_USER",
+            "POSTGRES_PASSWORD",
+        )
+    }
+    env.update(
+        {
+            "PATH": os.environ.get("PATH", ""),
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "POLL_INSTANCE_ID": instance_id,
+            "POLL_WORK_ID": work_id,
+            "POLL_MARKER": marker,
+            "POLL_NOTIFY_SENT": notify_sent_iso,
+            "POLL_DEADLINE_S": str(deadline_s),
+            "POLL_S": str(poll_s),
+            "MOCK_STATE_URL": f"http://127.0.0.1:{harness.llm_port}/control/state",
+        }
+    )
+    snippet = (
+        "import json, os, time, urllib.request, psycopg\n"
+        "from datetime import datetime, timezone\n"
+        "\n"
+        "def iso():\n"
+        "    return datetime.now(timezone.utc).isoformat()\n"
+        "\n"
+        "def iso_epoch(v):\n"
+        "    if not v:\n"
+        "        return None\n"
+        "    try:\n"
+        "        p = datetime.fromisoformat(str(v))\n"
+        "    except ValueError:\n"
+        "        return None\n"
+        "    if p.tzinfo is None:\n"
+        "        p = p.replace(tzinfo=timezone.utc)\n"
+        "    return p.timestamp()\n"
+        "\n"
+        "iid = os.environ['POLL_INSTANCE_ID']\n"
+        "work_id = os.environ['POLL_WORK_ID']\n"
+        "marker = os.environ['POLL_MARKER']\n"
+        "notify_sent = os.environ['POLL_NOTIFY_SENT']\n"
+        "deadline = float(os.environ['POLL_DEADLINE_S'])\n"
+        "poll_s = float(os.environ.get('POLL_S', '0.25'))\n"
+        "sent_epoch = iso_epoch(notify_sent)\n"
+        "conn = psycopg.connect(host=os.environ['POSTGRES_HOST'], "
+        "port=os.environ['POSTGRES_PORT'], dbname=os.environ['POSTGRES_DB'], "
+        "user=os.environ['POSTGRES_USER'], password=os.environ['POSTGRES_PASSWORD'])\n"
+        "events = []\n"
+        "last_status = None\n"
+        "status_running_at = None\n"
+        "status_running_at_db = None\n"
+        "turn_end_at = None\n"
+        "final_status = None\n"
+        "task_claimed_at = None\n"
+        "task_started_at_db = None\n"
+        "task_completed_at_db = None\n"
+        "task_final_status_db = None\n"
+        "task_status_trace = []\n"
+        "job_admission_state = None\n"
+        "job_queue_id = None\n"
+        "job_created_at = None\n"
+        "job_state_trace = []\n"
+        "mock_turn_start_at = None\n"
+        "mock_call_markers = None\n"
+        "start = time.time()\n"
+        "polls = 0\n"
+        "while time.time() - start < deadline:\n"
+        "    polls += 1\n"
+        "    now = iso()\n"
+        "    now_epoch = time.time()\n"
+        "    try:\n"
+        "        cur = conn.execute('SELECT status, updated_at FROM instances "
+        "WHERE instance_id = %s', (iid,))\n"
+        "        row = cur.fetchone()\n"
+        "        st = row[0] if row else None\n"
+        "        if st != last_status:\n"
+        "            events.append({'at': now, 'rel_s': round(now_epoch - sent_epoch, 3), "
+        "'event': 'instance_status=' + str(st)})\n"
+        "        if st == 'running' and status_running_at is None:\n"
+        "            status_running_at = now\n"
+        "            status_running_at_db = row[1] if row else None\n"
+        "        if last_status == 'running' and st in ('completed', 'error', 'failed', "
+        "'terminated') and turn_end_at is None:\n"
+        "            turn_end_at = now\n"
+        "            final_status = st\n"
+        "        last_status = st\n"
+        "    except Exception as exc:\n"
+        "        events.append({'at': now, 'event': 'instance_read_error=' "
+        "+ type(exc).__name__})\n"
+        "    try:\n"
+        "        cur = conn.execute('SELECT status, started_at, completed_at FROM task "
+        "WHERE work_id = %s', (work_id,))\n"
+        "        trow = cur.fetchone()\n"
+        "        if trow:\n"
+        "            tstatus, tstart, tdone = trow\n"
+        "            if not task_status_trace or task_status_trace[-1][1] != tstatus:\n"
+        "                task_status_trace.append([now, str(tstatus)])\n"
+        "                events.append({'at': now, 'rel_s': round(now_epoch - sent_epoch, 3), "
+        "'event': 'task_status=' + str(tstatus)})\n"
+        "            if tstatus != 'pending' and task_claimed_at is None:\n"
+        "                task_claimed_at = now\n"
+        "                task_started_at_db = tstart\n"
+        "                events.append({'at': now, 'rel_s': round(now_epoch - sent_epoch, 3), "
+        "'event': 'task_claimed status=' + str(tstatus)})\n"
+        "            if tdone and task_completed_at_db is None:\n"
+        "                task_completed_at_db = tdone\n"
+        "            task_final_status_db = tstatus\n"
+        "    except Exception as exc:\n"
+        "        events.append({'at': now, 'event': 'task_read_error=' + type(exc).__name__})\n"
+        "    try:\n"
+        "        cur = conn.execute('SELECT admission_state, queue_id, created_at "
+        "FROM job_queue_items WHERE job_id = %s AND deleted_at IS NULL', (work_id,))\n"
+        "        jrow = cur.fetchone()\n"
+        "        if jrow:\n"
+        "            jstate, jqueue, jcreated = jrow\n"
+        "            job_queue_id = str(jqueue)\n"
+        "            job_created_at = str(jcreated)\n"
+        "            if not job_state_trace or job_state_trace[-1][1] != str(jstate):\n"
+        "                job_state_trace.append([now, str(jstate)])\n"
+        "                events.append({'at': now, 'rel_s': round(now_epoch - sent_epoch, 3), "
+        "'event': 'job_admission_state=' + str(jstate)})\n"
+        "            job_admission_state = str(jstate)\n"
+        "    except Exception as exc:\n"
+        "        events.append({'at': now, 'event': 'job_read_error=' + type(exc).__name__})\n"
+        "    try:\n"
+        "        with urllib.request.urlopen(os.environ['MOCK_STATE_URL'], timeout=3) as resp:\n"
+        "            calls = json.loads(resp.read().decode()).get('calls') or []\n"
+        "        for call in calls:\n"
+        "            seen = call.get('markers_seen') or []\n"
+        "            if marker in seen and mock_turn_start_at is None:\n"
+        "                c_epoch = iso_epoch(call.get('at'))\n"
+        "                if c_epoch is None or sent_epoch is None or c_epoch >= sent_epoch:\n"
+        "                    mock_turn_start_at = call.get('at')\n"
+        "                    mock_call_markers = seen\n"
+        "                    events.append({'at': now, 'rel_s': round(now_epoch - sent_epoch, 3), "
+        "'event': 'mock_request_with_marker'})\n"
+        "    except Exception as exc:\n"
+        "        events.append({'at': now, 'event': 'mock_read_error=' + type(exc).__name__})\n"
+        "    if turn_end_at and task_completed_at_db:\n"
+        "        break\n"
+        "    time.sleep(poll_s)\n"
+        "conn.close()\n"
+        "print(json.dumps({'polls': polls, 'events': events, "
+        "'status_running_at': status_running_at, 'status_running_at_db': "
+        "str(status_running_at_db), 'turn_end_at': turn_end_at, "
+        "'final_status': final_status, 'task_claimed_at': task_claimed_at, "
+        "'task_started_at_db': str(task_started_at_db), "
+        "'task_completed_at_db': str(task_completed_at_db), "
+        "'task_final_status_db': task_final_status_db, "
+        "'task_status_trace': task_status_trace, "
+        "'job_admission_state': job_admission_state, "
+        "'job_queue_id': job_queue_id, 'job_created_at': job_created_at, "
+        "'job_state_trace': job_state_trace, "
+        "'mock_turn_start_at': mock_turn_start_at, "
+        "'mock_call_markers': mock_call_markers, 'deadline_reached': "
+        "(time.time() - start) >= deadline}, default=str))\n"
+    )
+    proc = subprocess.Popen(
+        [str(harness.venv_python()), "-c", snippet],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    return {
+        "proc": proc,
+        "instance_id": instance_id,
+        "work_id": work_id,
+        "marker": marker,
+        "deadline_s": deadline_s,
+    }
+
+
+def join_wake_poller(handle: dict[str, Any], timeout_s: float = 240.0) -> dict[str, Any]:
+    """JOIN the background poller → its JSON timeline (or an error row)."""
+    proc = handle.get("proc")
+    if proc is None:
+        return {"error": "no poller handle"}
+    try:
+        out, err = proc.communicate(timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        out, err = proc.communicate()
+        return {"error": "the wake poller timed out", "stderr": err[-800:]}
+    if proc.returncode != 0:
+        return {"error": "the wake poller failed: " + (err or "").strip()[-1500:]}
+    try:
+        return json.loads(out.strip().splitlines()[-1])
+    except Exception as exc:  # noqa: BLE001
+        return {"error": f"the wake poller output is unreadable: {exc}",
+                "stdout_head": (out or "")[-400:]}
+
+
+def grep_main_claim_log(
+    harness: RealCreatorHarness,
+    *,
+    instance_id: str,
+    work_id: str,
+    job_id: str,
+    since_iso: str,
+) -> list[str]:
+    """MAIN's claim/sweep lines around the wake (the log evidence).
+
+    Grepped (never assumed): the worker's claim line carries the task id
+    + the instance prefix, the JobItem activation carries the work_id
+    prefix, and the ``EligiblePendingSweepService`` line names the
+    healed row count. Only OUR instance/work needles match — a shared
+    dev DB's other traffic never lands here.
+    """
+    assert harness.root is not None
+    needles = (
+        f"instance={instance_id[:8]}",
+        f"work_id={work_id[:8]}",
+        job_id[:8],
+        "claimed task",
+        "EligiblePendingSweepService",
+        "claim_pending_task",
+        # The ADMISSION lane: the job processor's own lines for OUR job
+        # (the "start_job:" attempt + its DEFERRED reason) and the
+        # per-cycle admission trace.
+        "start_job",
+        "DEFERRED",
+        "_process_next_job",
+    )
+    floor = _iso_epoch(since_iso)
+    out: list[str] = []
+    for name in ("ensemble.log", "main.log"):
+        path = harness.root / "logs" / name
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for line in text.splitlines():
+            if not any(n in line for n in needles):
+                continue
+            stamp = line.split(" - ", 1)[0].strip()
+            epoch = None
+            try:
+                epoch = datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S").replace(
+                    tzinfo=timezone.utc
+                ).timestamp()
+            except ValueError:
+                epoch = None
+            if floor is not None and epoch is not None and epoch + 2.0 < floor:
+                continue
+            out.append(f"[{name}] {line.strip()[-400:]}")
+    return out[-40:]
+
+
+def transcript_notify_proof(
+    harness: RealCreatorHarness,
+    *,
+    instance_id: str,
+    needle: str,
+    notify_sent_iso: str,
+) -> dict[str, Any]:
+    """The transcript proof — the notify reached the creator AND an
+    assistant turn FOLLOWS it.
+
+    Borrowed from the flipped ``negatives-creator`` arm of the reference
+    harness (``tests/e2e/live_view_notify_delivery_e2e.py`` — its
+    ``poll_delivery`` consumed/``assistant_after`` discipline at
+    :4129 ``_notify_index`` / :4136 ``_next_assistant_index`` /
+    :2101 ``MainApi.messages``): the transcript ORDER is the proof — a
+    short continuation turn can start AND finish between two polls, so
+    the assistant-after ORDER (an assistant message after the notify
+    text) is the primary witness. Replicated here with a citing comment
+    (the reference file is read-only for this harness — another worker
+    is editing it).
+    """
+    code, _h, body = E.http_call(
+        "GET",
+        f"{harness.main_base}/api/instances/{instance_id}/messages",
+        timeout=30.0,
+    )
+    if code != 200:
+        return {"error": f"GET messages -> {code}", "notify_text_in_transcript": False}
+    messages = json.loads(body)
+
+    def _role(message: dict[str, Any]) -> str:
+        return str(message.get("role") or message.get("type") or "?")
+
+    notify_index = next(
+        (
+            i
+            for i, m in enumerate(messages)
+            if needle in str(m.get("content") or "")
+        ),
+        None,
+    )
+    assistant_after = None
+    if notify_index is not None:
+        assistant_after = next(
+            (
+                i
+                for i in range(notify_index + 1, len(messages))
+                if _role(messages[i]) in ("assistant", "ai")
+            ),
+            None,
+        )
+    return {
+        "notify_text_in_transcript": notify_index is not None,
+        "notify_index": notify_index,
+        "assistant_after_notify": assistant_after is not None,
+        "assistant_index": assistant_after,
+        "assistant_head": (
+            str((messages[assistant_after] or {}).get("content") or "")[:160]
+            if assistant_after is not None
+            else None
+        ),
+        "roles_tail": [_role(m) for m in messages[-8:]],
+        "notify_sent_iso": notify_sent_iso,
+    }
+
+
+def message_row_state(
+    harness: RealCreatorHarness, message_id: str
+) -> dict[str, Any]:
+    """The notify lane's MessageQueue row (the ``consumed`` witness)."""
+    rows = E.db_query(
+        harness,
+        "SELECT message_id, status, instance_id, enqueued_at, completed_at, "
+        "source FROM message_queue WHERE message_id = '" + str(message_id) + "'",
+    )
+    return rows[0] if rows else {}
+
+
+def instrument_creator_wake(
+    harness: RealCreatorHarness,
+    *,
+    label: str,
+    view_id: str,
+    creator_id: str,
+    notify_sent_epoch: float,
+    notify_sent_iso: str,
+    notify: dict[str, Any],
+    response_at_iso: str | None = None,
+) -> dict[str, Any]:
+    """START the wake measurement for one woken creator (A, or E).
+
+    Runs RIGHT AFTER the notify POST returns (the pre-fix rig polled
+    only after the B-release section and always missed the fast
+    continuation turn). The poller runs in the BACKGROUND — the notify
+    sequence continues while the wake is observed — and
+    ``finalize_creator_wake`` joins it and reads the consumed row, the
+    transcript proof and MAIN's claim/admission log lines.
+    """
+    body = notify.get("body") if isinstance(notify.get("body"), dict) else {}
+    job_id = str(body.get("job_id") or "")
+    message_id = str(body.get("message_id") or "")
+    marker = f"{NOTIFY_NOTE_PREFIX} {label}"
+    handle: dict[str, Any] = {}
+    if job_id:
+        handle = wake_timeline_poller(
+            harness,
+            instance_id=creator_id,
+            work_id=job_id,
+            marker=marker,
+            notify_sent_iso=notify_sent_iso,
+            deadline_s=WAKE_DEADLINE_S,
+        )
+    else:
+        handle = {"error": "the notify body carried no job_id — nothing to watch"}
+    return {
+        "label": label,
+        "job_id": job_id,
+        "message_id": message_id,
+        "marker": marker,
+        "creator_id": creator_id,
+        "view_id": view_id,
+        "notify_sent_at": notify_sent_iso,
+        "notify_sent_at_epoch": notify_sent_epoch,
+        "response_at": response_at_iso or now_iso(),
+        "handle": handle,
+    }
+
+
+def finalize_creator_wake(
+    harness: RealCreatorHarness, started: dict[str, Any]
+) -> dict[str, Any]:
+    """JOIN the poller + read the consumed/transcript/log evidence."""
+    label = started.get("label") or "?"
+    job_id = started.get("job_id") or ""
+    message_id = started.get("message_id") or ""
+    marker = started.get("marker") or ""
+    notify_sent_epoch = float(started.get("notify_sent_at_epoch") or 0.0)
+    notify_sent_iso = started.get("notify_sent_at") or ""
+    response_at_iso = started.get("response_at") or now_iso()
+    poller = join_wake_poller(started.get("handle") or {})
+    mrow = message_row_state(harness, message_id) if message_id else {}
+    transcript = transcript_notify_proof(
+        harness,
+        instance_id=str(started.get("creator_id") or ""),
+        needle=marker,
+        notify_sent_iso=notify_sent_iso,
+    )
+    mock_seen = False
+    for call in mock_calls(harness):
+        if marker in (call.get("markers_seen") or []):
+            c_epoch = _iso_epoch(call.get("at"))
+            if c_epoch is None or c_epoch >= notify_sent_epoch:
+                mock_seen = True
+                break
+    claim_lines = (
+        grep_main_claim_log(
+            harness,
+            instance_id=str(started.get("creator_id") or ""),
+            work_id=job_id,
+            job_id=job_id,
+            since_iso=notify_sent_iso,
+        )
+        if job_id
+        else []
+    )
+
+    def delta(to_iso: Any) -> float | None:
+        epoch = _iso_epoch(to_iso)
+        if epoch is None:
+            return None
+        return round(epoch - notify_sent_epoch, 3)
+
+    # The claim stamp: the DB's own ``task.started_at`` when present,
+    # else the poller's first non-pending observation.
+    claim_iso = poller.get("task_started_at_db") or poller.get("task_claimed_at")
+    running_iso = poller.get("status_running_at") or poller.get("status_running_at_db")
+    turn_end_iso = poller.get("turn_end_at") or poller.get("task_completed_at_db")
+    timeline = {
+        "label": label,
+        "job_id": job_id,
+        "message_id": message_id,
+        "notify_sent_at": notify_sent_iso,
+        "notify_sent_at_epoch": notify_sent_epoch,
+        "response_at": response_at_iso,
+        "status_running_at": running_iso,
+        "task_claimed_at": claim_iso,
+        "task_claimed_source": (
+            "task.started_at" if poller.get("task_started_at_db") else "poller"
+        ),
+        "turn_start_at": poller.get("mock_turn_start_at"),
+        "turn_end_at": turn_end_iso,
+        "final_status": poller.get("final_status"),
+        "deltas_s": {
+            "notify_to_response": round(
+                (_iso_epoch(response_at_iso) or notify_sent_epoch)
+                - notify_sent_epoch,
+                3,
+            ),
+            "notify_to_running": delta(running_iso),
+            "notify_to_claim": delta(claim_iso),
+            "notify_to_turn_start": delta(poller.get("mock_turn_start_at")),
+            "notify_to_turn_end": delta(turn_end_iso),
+        },
+        "poller": poller,
+        "events": poller.get("events") or [],
+        "mock_marker_seen": mock_seen,
+        "mock_call_markers": poller.get("mock_call_markers"),
+        "message_row": mrow,
+        "transcript": transcript,
+        "main_claim_log_lines": claim_lines,
+    }
+    harness.stream_write("wake-timeline", timeline)
+    harness.phase(
+        f"wake_timeline_{label}",
+        notify_to_running=timeline["deltas_s"]["notify_to_running"],
+        notify_to_claim=timeline["deltas_s"]["notify_to_claim"],
+        notify_to_turn_start=timeline["deltas_s"]["notify_to_turn_start"],
+        notify_to_turn_end=timeline["deltas_s"]["notify_to_turn_end"],
+        final_status=timeline["final_status"],
+        mock_marker_seen=mock_seen,
+    )
+    return timeline
+
+
+def wake_verdict_facts(timeline: dict[str, Any]) -> dict[str, Any]:
+    """The boolean wake facts one timeline proves (A, or E).
+
+    ``woken_same_instance``: the status poll observed ``running`` OR the
+    Task row left ``pending`` (``task.started_at`` stamped) — a fast
+    continuation turn can cross a poll boundary, so the claimed Task row
+    on THIS instance is the equal-rank witness. ``final`` must be a
+    terminal state again (the same instance finished its continuation).
+    """
+    poller = timeline.get("poller") or {}
+    claimed = bool(poller.get("task_started_at_db")) or (
+        poller.get("task_final_status_db") not in (None, "pending")
+    )
+    woken = bool(poller.get("status_running_at")) or claimed
+    final = poller.get("final_status") or poller.get("task_final_status_db")
+    return {
+        "woken": woken,
+        "final_terminal": final in WAKE_FINAL_STATES,
+        "final": final,
+        "consumed_row": str((timeline.get("message_row") or {}).get("status") or "")
+        == "completed",
+        "mock_marker_seen": bool(timeline.get("mock_marker_seen")),
+        "notify_text_in_transcript": bool(
+            (timeline.get("transcript") or {}).get("notify_text_in_transcript")
+        ),
+        "assistant_after_notify": bool(
+            (timeline.get("transcript") or {}).get("assistant_after_notify")
+        ),
+    }
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -1272,6 +2026,12 @@ def phase_up(harness: RealCreatorHarness, state: dict[str, Any]) -> dict[str, An
 
     # 1. the mock LLM (a child process so the phases can share it)
     mock_log = harness.root / "llm.log"
+    notify_markers = [
+        f"{NOTIFY_NOTE_PREFIX} {label}" for label in ("A", "B", "C", "unknown")
+    ]
+    if bool(harness.args.extra_terminal_leg):
+        notify_markers.append(f"{NOTIFY_NOTE_PREFIX} E")
+    state["notify_markers"] = notify_markers
     mock_proc = harness.spawn(
         "mock",
         [
@@ -1282,6 +2042,8 @@ def phase_up(harness: RealCreatorHarness, state: dict[str, Any]) -> dict[str, An
             str(harness.llm_port),
             "--mock-log",
             str(mock_log),
+            "--notify-markers",
+            json.dumps(notify_markers),
         ],
         harness.base_env(data_dir=harness.root / "data", log_dir=harness.root / "logs"),
     )
@@ -1312,6 +2074,7 @@ def phase_up(harness: RealCreatorHarness, state: dict[str, Any]) -> dict[str, An
     api = E.MainApi(harness)
     agent_id = pick_creator_agent(harness)
     state["creator_agent"] = agent_id
+    state["extra_terminal_leg"] = bool(harness.args.extra_terminal_leg)
     harness.phase("creator_agent", agent_id=agent_id)
 
     project = api.create_project(f"{state['tag']}-real-creator")
@@ -1384,14 +2147,43 @@ def phase_up(harness: RealCreatorHarness, state: dict[str, Any]) -> dict[str, An
     state["creator_d_after_turn"] = d_done
     harness.phase("creator_d_after_turn", kind=other_kind, status=d_done.get("status"))
 
+    # E — OPTIONAL ERROR/FAILED leg (--extra-terminal-leg): driven into
+    # error/failed THROUGH the daemon — the turn's prompt carries the
+    # mock's ``[[FAIL]]`` marker, the mock answers HTTP 500, the real
+    # task-failure lane runs (fail_task → the observer finalizes). The
+    # status the daemon ACTUALLY writes is recorded (error vs failed vs
+    # other); the notify still runs either way.
+    if bool(harness.args.extra_terminal_leg):
+        creator_e = make_creator("E", kind)
+        state["creator_e"] = creator_e
+        state["creator_e_send"] = api.send_message(
+            creator_e["instance_id"],
+            f"Answer in one short sentence. {FAIL_MARKER}",
+        )
+        e_failed = wait_for_status(
+            harness, creator_e["instance_id"], ("error", "failed"), 60.0
+        )
+        state["creator_e_after_fail_turn"] = {
+            "wait": e_failed,
+            "measure": measure_instance(harness, creator_e["instance_id"], "E_after_fail_turn"),
+        }
+        harness.phase(
+            "creator_e_after_fail_turn",
+            status=e_failed.get("status"),
+            seconds=e_failed.get("elapsed_s"),
+        )
+
     # the views (one per creator + the unknown-creator view)
     views: dict[str, Any] = {}
-    for label, creator in (
+    view_creators: list[tuple[str, dict[str, Any]]] = [
         ("A", creator_a),
         ("B", creator_b),
         ("C", creator_c),
         ("D", creator_d),
-    ):
+    ]
+    if bool(harness.args.extra_terminal_leg):
+        view_creators.append(("E", state["creator_e"]))
+    for label, creator in view_creators:
         rel = f"qa/{state['tag']}-{label}.html"
         view = publish_view(
             harness,
@@ -1406,6 +2198,10 @@ def phase_up(harness: RealCreatorHarness, state: dict[str, Any]) -> dict[str, An
             "view_id": view["view_id"],
             "rel_path": rel,
             "write_token": token,
+            # THE PASSCODE IS STORED FOR THE PARK PHASE (the browser
+            # worker re-authenticates through the real public lane — the
+            # write token itself is never exported, only its sha8).
+            "passcode": view["passcode"],
             "question_ids": view["question_ids"],
             "creator_instance_id": creator["instance_id"],
             "creator_kind": creator["kind"],
@@ -1433,6 +2229,7 @@ def phase_up(harness: RealCreatorHarness, state: dict[str, Any]) -> dict[str, An
         "view_id": view["view_id"],
         "rel_path": rel,
         "write_token": token,
+        "passcode": view["passcode"],
         "question_ids": view["question_ids"],
         "creator_instance_id": unknown_id,
         "creator_kind": "unknown",
@@ -1548,22 +2345,69 @@ def count_run_instances(harness: RealCreatorHarness, state: dict[str, Any]) -> i
     return int(rows[0]["c"]) if rows else 0
 
 
+def collect_created_instance_ids(state: dict[str, Any]) -> list[str]:
+    """A/B/C/D (+ E when the extra-terminal leg ran) — the run's OWN rows."""
+    ids = [
+        state["creator_a"]["instance_id"],
+        state["creator_b"]["instance_id"],
+        state["creator_c"]["instance_id"],
+        state["creator_d"]["instance_id"],
+    ]
+    creator_e = state.get("creator_e") or {}
+    if creator_e.get("instance_id"):
+        ids.append(str(creator_e["instance_id"]))
+    return ids
+
+
 # ─────────────────────────────────────────────────────────────────────
 # Phase: red — the notify sequence
 # ─────────────────────────────────────────────────────────────────────
 
 
-def phase_red(harness: RealCreatorHarness, state: dict[str, Any]) -> dict[str, Any]:
-    """The notify sequence: B (mid-turn) → A (between-turns) → C → unknown."""
+def phase_red(
+    harness: RealCreatorHarness, state: dict[str, Any], *, park: bool = False
+) -> dict[str, Any]:
+    """The notify sequence: B (mid-turn) → A (between-turns) → C → unknown
+    (+ E when ``--extra-terminal-leg``).
+
+    ``park=True`` runs everything EXCEPT the notifies: the rig state is
+    prepared, the census + the discriminator are recorded as evidence,
+    and the caller (``phase_park``) then writes ``park.json`` and waits
+    for the browser worker's release file.
+    """
     views = state["views"]
     sequence = ["B", "A", "C", "unknown"]
+    if bool(harness.args.extra_terminal_leg):
+        sequence.append("E")
     results: dict[str, Any] = {}
 
-    for label in sequence:
-        view = views[label]
+    for label, view in (
+        list(views.items()) if park else [(l, views[l]) for l in sequence]
+    ):
         creator_id = view["creator_instance_id"]
         before = notify_lane_rows(harness, view["view_id"], creator_id)
         harness.stream_write("lane-counts", {"label": label, "phase": "before", "counts": before})
+        if park:
+            # THE PARK VARIATION: the state is prepared, the lane counts
+            # are recorded, but NO answer/notify is issued — the browser
+            # worker drives the interactive surface while parked.
+            measure = measure_instance(harness, creator_id, f"{label}_parked")
+            results[label] = {
+                "label": label,
+                "creator_instance_id": creator_id,
+                "creator_kind": view["creator_kind"],
+                "view_id": view["view_id"],
+                "lane_before": before,
+                "measure": measure,
+                "auth_lane": view["lane"],
+                "parked": True,
+            }
+            harness.phase(
+                f"park_{label}",
+                creator_status=measure.get("row", {}).get("status"),
+                notify_lane_rows=before.get("creator_message_queue_notify_lane"),
+            )
+            continue
         answer = api_post(
             f"{harness.sidecar_base}/views/public/interactive/{view['view_id']}/answer",
             {"X-View-Write-Token": view["write_token"]},
@@ -1572,17 +2416,22 @@ def phase_red(harness: RealCreatorHarness, state: dict[str, Any]) -> dict[str, A
                 "value": f"harness answer for {label}",
             },
         )
-        t0 = time.time()
+        notify_sent_epoch = time.time()
+        notify_sent_iso = now_iso()
         notify = api_post(
             f"{harness.sidecar_base}/views/public/interactive/{view['view_id']}/notify",
             {"X-View-Write-Token": view["write_token"]},
-            {"message": f"notify-real-creator {label}"},
+            {"message": f"{NOTIFY_NOTE_PREFIX} {label}"},
         )
+        # THE RESPONSE STAMP — taken right after the POST returns (never
+        # after the wake poller: the poller's runtime is the MEASUREMENT,
+        # not the response).
+        notify_response_at = now_iso()
         after = notify_lane_rows(harness, view["view_id"], creator_id)
         harness.stream_write("lane-counts", {"label": label, "phase": "after", "counts": after})
         measure = measure_instance(harness, creator_id, label)
         log_lines = sidecar_log_lines(
-            harness, creator_id, since=t0 - 2.0, until=time.time() + 2.0
+            harness, creator_id, since=notify_sent_epoch - 2.0, until=time.time() + 2.0
         )
         stamp = E.notify_stamp_state(harness, view["view_id"])
         results[label] = {
@@ -1592,6 +2441,7 @@ def phase_red(harness: RealCreatorHarness, state: dict[str, Any]) -> dict[str, A
             "view_id": view["view_id"],
             "answer": answer,
             "notify": notify,
+            "notify_sent_at": notify_sent_iso,
             "lane_before": before,
             "lane_after": after,
             "measure": measure,
@@ -1614,49 +2464,121 @@ def phase_red(harness: RealCreatorHarness, state: dict[str, Any]) -> dict[str, A
             ),
             notify_lane_rows=after.get("creator_message_queue_notify_lane"),
         )
+        # THE WAKE INSTRUMENTATION — immediately, for the creators whose
+        # wake this harness MEASURES (A between-turns; E error/failed).
+        # The pre-fix rig polled only AFTER the B-release section and a
+        # fast continuation turn always crossed that gap — the rig
+        # defect the GREEN grade fixes. Only a 200-queued notify has a
+        # job_id to watch. The poller runs in the BACKGROUND: the
+        # sequence continues while the wake is observed, and the join
+        # happens after the sequence (the queue-admission latency in a
+        # shared dev DB can be MINUTES).
+        if label in ("A", "E") and notify["status_code"] == 200:
+            results[label]["wake_started"] = instrument_creator_wake(
+                harness,
+                label=label,
+                view_id=view["view_id"],
+                creator_id=creator_id,
+                notify_sent_epoch=notify_sent_epoch,
+                notify_sent_iso=notify_sent_iso,
+                notify=notify,
+                response_at_iso=notify_response_at,
+            )
 
-    # release B (the mid-turn creator) and let its turn finish
+    # release B (the mid-turn creator) and let its turn finish. PARK
+    # SKIPS THIS: B must stay held mid-turn for the browser worker (the
+    # worker can POST /control/release itself — park.json says where).
     release = {}
-    try:
-        code, _h, body = E.http_call(
-            "POST",
-            f"http://127.0.0.1:{harness.llm_port}/control/release",
-            json_body={},
-            timeout=10.0,
-        )
-        release = {"status_code": code}
-    except Exception as exc:  # noqa: BLE001
-        release = {"error": f"{type(exc).__name__}: {exc}"}
-    b_id = state["creator_b"]["instance_id"]
-    b_view = views["B"]["view_id"]
-    b_done = wait_for_status(harness, b_id, ("completed", "error", "failed"), 90.0)
-    b_measure = measure_instance(harness, b_id, "B_after_turn")
-    b_rows = E.job_rows(harness, b_view)
-    b_messages = E.message_queue_rows(harness, b_view)
-    results["B"]["release"] = release
-    results["B"]["after_turn"] = {
-        "wait": b_done,
-        "measure": b_measure,
-        "job_rows": b_rows,
-        "message_queue_rows": b_messages,
-    }
-    harness.phase("creator_b_after_turn", status=b_done.get("status"))
+    if park:
+        results["B"]["parked_mid_turn"] = True
+        harness.phase("park_b_held_mid_turn")
+    else:
+        try:
+            code, _h, body = E.http_call(
+                "POST",
+                f"http://127.0.0.1:{harness.llm_port}/control/release",
+                json_body={},
+                timeout=10.0,
+            )
+            release = {"status_code": code}
+        except Exception as exc:  # noqa: BLE001
+            release = {"error": f"{type(exc).__name__}: {exc}"}
+        b_id = state["creator_b"]["instance_id"]
+        b_view = views["B"]["view_id"]
+        b_done = wait_for_status(harness, b_id, ("completed", "error", "failed"), 90.0)
+        b_measure = measure_instance(harness, b_id, "B_after_turn")
+        b_rows = E.job_rows(harness, b_view)
+        b_messages = E.message_queue_rows(harness, b_view)
+        results["B"]["release"] = release
+        results["B"]["after_turn"] = {
+            "wait": b_done,
+            "measure": b_measure,
+            "job_rows": b_rows,
+            "message_queue_rows": b_messages,
+        }
+        harness.phase("creator_b_after_turn", status=b_done.get("status"))
+
+    if park:
+        # The park variation ends here — phase_park takes over (the
+        # wake/timeline sections below are notify-side evidence).
+        return results
+
+    # THE WAKE JOIN — the background pollers are collected here (after
+    # the whole notify sequence + B's release), so a long queue
+    # admission latency does not eat the wave's wall clock.
+    for label in ("A", "E"):
+        started = (results.get(label) or {}).get("wake_started")
+        if started:
+            results[label]["wake_timeline"] = finalize_creator_wake(harness, started)
+            if label == "E":
+                # E's verdict facts — the same shape as A's.
+                e_facts = wake_verdict_facts(results[label]["wake_timeline"])
+                e_measure = measure_instance(
+                    harness, str(started.get("creator_id") or ""), "E_after_notify"
+                )
+                results[label]["after_notify"] = {
+                    "running": {
+                        "status": "running" if e_facts.get("woken") else None,
+                        "reached": bool(e_facts.get("woken")),
+                        "witness": "wake_timeline",
+                    },
+                    "final": {
+                        "status": e_facts.get("final")
+                        or e_measure.get("row", {}).get("status"),
+                        "reached": bool(e_facts.get("final_terminal")),
+                    },
+                    "measure": e_measure,
+                    "wake_facts": e_facts,
+                }
 
     # A — is the between-turns creator woken on the SAME instance?
+    # The PRIMARY witness is the wake timeline captured IMMEDIATELY
+    # after A's notify (above); the status re-reads here are the
+    # best-effort witnesses (a fast continuation turn can already be
+    # finished by the time this section runs — the pre-fix rig treated
+    # that as "never woke", which was a RIG defect, not a product one).
     a_id = state["creator_a"]["instance_id"]
-    a_running = wait_for_status(harness, a_id, ("running",), 15.0)
-    # Only a WOKEN creator can finish; polling a still-completed one
-    # would just burn 60 s of the wave budget.
-    a_final = (
-        wait_for_status(harness, a_id, ("completed", "error", "failed"), 60.0)
-        if a_running.get("reached")
-        else {"status": a_running.get("status"), "reached": False, "skipped": "never woke"}
-    )
+    a_timeline = (results.get("A") or {}).get("wake_timeline") or {}
+    a_facts = wake_verdict_facts(a_timeline) if a_timeline else {}
+    a_running = {
+        "status": "running" if a_facts.get("woken") else None,
+        "reached": bool(a_facts.get("woken")),
+        "witness": (
+            "wake_timeline (status poll OR claimed Task row on this instance)"
+            if a_timeline
+            else "not instrumented"
+        ),
+    }
     a_measure = measure_instance(harness, a_id, "A_after_notify")
+    a_final = {
+        "status": a_facts.get("final") or a_measure.get("row", {}).get("status"),
+        "reached": bool(a_facts.get("final_terminal")),
+    }
     results["A"]["after_notify"] = {
         "running": a_running,
         "final": a_final,
         "measure": a_measure,
+        "wake_facts": a_facts,
     }
     harness.phase(
         "creator_a_after_notify",
@@ -1670,14 +2592,15 @@ def phase_red(harness: RealCreatorHarness, state: dict[str, Any]) -> dict[str, A
     results["instances_at_end"] = state.get("instances_at_end")
 
     # THE DISCRIMINATOR — the sidecar's own session
-    lookups = sidecar_session_lookups(
-        harness,
-        [
-            state["creator_a"]["instance_id"],
-            state["creator_b"]["instance_id"],
-            state["creator_c"]["instance_id"],
-        ],
-    )
+    lookup_ids = [
+        state["creator_a"]["instance_id"],
+        state["creator_b"]["instance_id"],
+        state["creator_c"]["instance_id"],
+    ]
+    creator_e = state.get("creator_e") or {}
+    if creator_e.get("instance_id"):
+        lookup_ids.append(str(creator_e["instance_id"]))
+    lookups = sidecar_session_lookups(harness, lookup_ids)
     results["sidecar_session"] = lookups
     harness.phase(
         "sidecar_session",
@@ -1687,6 +2610,110 @@ def phase_red(harness: RealCreatorHarness, state: dict[str, Any]) -> dict[str, A
         database=lookups.get("database"),
     )
     return results
+
+
+def phase_park(harness: RealCreatorHarness, state: dict[str, Any]) -> int:
+    """The PARK phase — the rig held for a browser worker.
+
+    Everything ``red`` does EXCEPT the notifies (``phase_red(park=True)``),
+    then: ``<wave>/park.json`` (the coordinates the worker needs — NEVER
+    the raw write token, only its sha8), ``PARKED <path>``, a wait for
+    ``<wave>/release`` (poll 1 s, max 180 s), then the normal teardown.
+    Exit 0 on release, exit 2 on expiry. B stays HELD mid-turn while
+    parked — the worker can POST ``/control/release`` on the mock itself.
+    """
+    assert harness.root is not None
+    results = phase_red(harness, state, park=True)
+    state["results"] = results
+
+    views = state.get("views") or {}
+    parked_views: list[dict[str, Any]] = []
+    for label, view in views.items():
+        measure = (results.get(label) or {}).get("measure") or {}
+        parked_views.append(
+            {
+                "label": label,
+                "view_id": view["view_id"],
+                "url": f"{harness.sidecar_base}/views/public/reports/{view['rel_path']}",
+                "passcode": view.get("passcode"),
+                "creator_id": view["creator_instance_id"],
+                "state": (measure.get("row") or {}).get("status"),
+                "write_token_sha8": sha8(str(view.get("write_token") or "")),
+                "question_ids": view.get("question_ids") or [],
+                "notify_url": (
+                    f"{harness.sidecar_base}/views/public/interactive/"
+                    f"{view['view_id']}/notify"
+                ),
+                "answer_url": (
+                    f"{harness.sidecar_base}/views/public/interactive/"
+                    f"{view['view_id']}/answer"
+                ),
+            }
+        )
+    park_doc = {
+        "main_base": harness.main_base,
+        "sidecar_base": harness.sidecar_base,
+        "wave_root": str(harness.root),
+        "pids": dict(state.get("pids") or {}),
+        "views": parked_views,
+        "mock_llm_port": harness.llm_port,
+        "mock_control": {
+            "state": f"http://127.0.0.1:{harness.llm_port}/control/state",
+            "release": f"http://127.0.0.1:{harness.llm_port}/control/release",
+            "note": (
+                "POST /control/release frees B's held mid-turn call; "
+                "GET /control/state reads the request log (markers_seen "
+                "carries the per-notify markers)"
+            ),
+        },
+        "notify_note_prefix": NOTIFY_NOTE_PREFIX,
+        "hold_marker": HOLD_MARKER,
+        "fail_marker": FAIL_MARKER,
+        "extra_terminal_leg": bool(state.get("extra_terminal_leg")),
+        "release_file": str(harness.root / "release"),
+        "created_instance_ids": list(state.get("created_instance_ids") or []),
+        "census": {
+            "instances_at_start": state.get("instances_at_start"),
+        },
+        "sidecar_session": results.get("sidecar_session"),
+        "parked_at": now_iso(),
+    }
+    park_path = harness.root / "park.json"
+    park_path.write_text(
+        json.dumps(park_doc, indent=2, default=str), encoding="utf-8"
+    )
+    save_state(harness, state)
+    print(f"PARKED {park_path}", flush=True)
+
+    release_path = harness.root / "release"
+    waited = 0.0
+    released = release_path.exists()
+    while not released and waited < PARK_RELEASE_TIMEOUT_S:
+        time.sleep(1.0)
+        waited += 1.0
+        released = release_path.exists()
+    harness.phase(
+        "park_release",
+        released=released,
+        waited_s=round(waited, 1),
+        release_file=str(release_path),
+    )
+    rc = 0 if released else 2
+    # THE NORMAL TEARDOWN in both cases — a parked rig never leaks (the
+    # fence: the recorded PIDs after a cmdline check; our own rows only).
+    teardown = phase_down(harness, state, keep=bool(harness.args.keep))
+    harness.phase("down_done", deleted=teardown.get("deleted_counts"))
+    print(json.dumps(teardown, indent=2, default=str), flush=True)
+    try:
+        POINTER_PATH.unlink()
+    except OSError:
+        pass
+    print(
+        f"[park] {'released' if released else 'EXPIRED'} after "
+        f"{round(waited, 1)}s — teardown done, rc={rc}",
+        flush=True,
+    )
+    return rc
 
 
 def sidecar_log_lines(
@@ -1727,6 +2754,7 @@ def compute_verdicts(
     b_body = body("B")
     c_body = body("C")
     u_body = body("unknown")
+    e_body = body("E")
 
     def status_of(payload: dict[str, Any]) -> Any:
         notify = (payload or {}).get("notify") or {}
@@ -1743,10 +2771,17 @@ def compute_verdicts(
     def lane(payload: dict[str, Any]) -> Any:
         return (payload.get("lane_after") or {}).get("creator_message_queue_notify_lane")
 
+    def wake_facts(label: str) -> dict[str, Any]:
+        return ((results.get(label) or {}).get("after_notify") or {}).get(
+            "wake_facts"
+        ) or {}
+
     a_lane = lane(results.get("A", {}))
     b_lane = lane(results.get("B", {}))
+    e_lane = lane(results.get("E", {}))
     a_running = reached(results.get("A", {}), "running")
     a_final = final_status(results.get("A", {}))
+    a_facts = wake_facts("A")
     instances_unchanged = (
         results.get("instances_at_start") is not None
         and results.get("instances_at_end") == results.get("instances_at_start")
@@ -1775,7 +2810,12 @@ def compute_verdicts(
             and a_body.get("committed") is True
         ),
         "A_at_least_one_row": isinstance(a_lane, int) and a_lane >= 1,
-        "A_woken_same_instance": a_running and (a_final in {"completed", "error", "failed"}),
+        "A_woken_same_instance": a_running
+        and (a_final in {"completed", "error", "failed"}),
+        "A_consumed": bool(a_facts.get("consumed_row"))
+        and bool(a_facts.get("mock_marker_seen")),
+        "A_assistant_after": bool(a_facts.get("assistant_after_notify")),
+        "A_notify_text_in_turn": bool(a_facts.get("notify_text_in_transcript")),
         "never_spawn_instance_count_unchanged": instances_unchanged,
         "B_midturn_200_queued": (
             status_of(results.get("B", {})) == 200
@@ -1788,18 +2828,42 @@ def compute_verdicts(
             and u_body.get("creator_instance_status") == "not_found"
         ),
     }
+    # THE OPTIONAL E LEG: its checks join ``required`` ONLY when the leg
+    # ran (--extra-terminal-leg). An E notify that was REFUSED is still
+    # a measured outcome — but the required verdict then fails honestly.
+    if bool(state.get("extra_terminal_leg")):
+        e_facts = wake_facts("E")
+        required_checks.update(
+            {
+                "E_notify_200_queued": (
+                    status_of(results.get("E", {})) == 200
+                    and e_body.get("creator_signal") == "queued"
+                ),
+                "E_at_least_one_row": isinstance(e_lane, int) and e_lane >= 1,
+                "E_woken_same_instance": reached(results.get("E", {}), "running")
+                and (final_status(results.get("E", {})) in {"completed", "error", "failed"}),
+            }
+        )
     today_pass = all(today_checks.values())
     required_pass = all(required_checks.values())
+    a_timeline = (results.get("A") or {}).get("wake_timeline") or {}
+    e_timeline = (results.get("E") or {}).get("wake_timeline") or {}
     return {
         "today": {
             "pass": today_pass,
             "checks": today_checks,
-            "note": "characterization of the CURRENT door behaviour",
+            "note": (
+                "PRE-FIX CHARACTERIZATION (the deleted door gate) — "
+                "expected to FAIL on A post-fix; not a defect"
+            ),
         },
         "required": {
             "pass": required_pass,
             "checks": required_checks,
-            "note": "the Emperor's required behaviour (a completed creator is woken)",
+            "note": (
+                "the Emperor's required behaviour (a completed creator is "
+                "woken; consumed + assistant_after proven)"
+            ),
         },
         "observed": {
             "A_status_code": status_of(results.get("A", {})),
@@ -1807,6 +2871,7 @@ def compute_verdicts(
             "A_notify_lane_rows": a_lane,
             "A_woke_status_running": a_running,
             "A_final_status": a_final,
+            "A_wake_timeline_deltas_s": (a_timeline.get("deltas_s") or {}),
             "B_status_code": status_of(results.get("B", {})),
             "B_body": b_body,
             "B_notify_lane_rows": b_lane,
@@ -1815,6 +2880,15 @@ def compute_verdicts(
             "C_creator_instance_status": c_body.get("creator_instance_status"),
             "unknown_status_code": status_of(results.get("unknown", {})),
             "unknown_body": u_body,
+            "E_status_code": status_of(results.get("E", {})),
+            "E_body": e_body,
+            "E_notify_lane_rows": e_lane,
+            "E_status_after_fail_turn": (
+                ((state.get("creator_e_after_fail_turn") or {}).get("wait") or {}).get(
+                    "status"
+                )
+            ),
+            "E_wake_timeline_deltas_s": (e_timeline.get("deltas_s") or {}),
             "instances_at_start": results.get("instances_at_start"),
             "instances_at_end": results.get("instances_at_end"),
         },
@@ -1993,12 +3067,7 @@ def run(args: argparse.Namespace) -> int:
             }
             try:
                 state = phase_up(harness, state)
-                harness.created["instance_ids"] = [
-                    state["creator_a"]["instance_id"],
-                    state["creator_b"]["instance_id"],
-                    state["creator_c"]["instance_id"],
-                    state["creator_d"]["instance_id"],
-                ]
+                harness.created["instance_ids"] = collect_created_instance_ids(state)
                 state["created_instance_ids"] = list(harness.created["instance_ids"])
                 state["created_view_ids"] = list(harness.created["view_ids"])
                 state["created_project_ids"] = list(harness.created["project_ids"])
@@ -2021,6 +3090,65 @@ def run(args: argparse.Namespace) -> int:
                     phase_down(harness, state, keep=bool(args.keep))
                 except Exception as exc:  # noqa: BLE001
                     print(f"[up] teardown after failure: {exc}", file=sys.stderr)
+                raise
+
+    if phase == "park":
+        # THE PARK PHASE — SELF-CONTAINED: it boots the rig (the same
+        # "up" phase), parks it for a browser worker, waits for the
+        # release file, then runs the normal teardown. The boot is part
+        # of the park phase's wall clock (the boot ~55 s + the 180 s
+        # wait fits the 290 s watchdog).
+        with wave_lock():
+            preflight = preflight_ports(
+                {"main": harness.main_port, "sidecar": harness.sidecar_port, "llm": harness.llm_port}
+            )
+            if preflight["refused"]:
+                raise E.HarnessError(
+                    "a required address is already LISTEN: "
+                    + json.dumps(preflight["conflicts"])
+                )
+            ok, why = E.check_disk_backstop()
+            if not ok:
+                raise E.HarnessError(why)
+            harness.make_fence()
+            harness.evidence_dir = (
+                Path(args.evidence_dir) if args.evidence_dir else harness.root / "evidence"
+            )
+            harness.evidence_dir.mkdir(parents=True, exist_ok=True)
+            harness.load_env()
+            state = {
+                "wave_root": str(harness.root),
+                "pids": {},
+                "created_instance_ids": [],
+                "created_view_ids": [],
+            }
+            try:
+                state = phase_up(harness, state)
+                harness.created["instance_ids"] = collect_created_instance_ids(state)
+                state["created_instance_ids"] = list(harness.created["instance_ids"])
+                state["created_view_ids"] = list(harness.created["view_ids"])
+                state["created_project_ids"] = list(harness.created["project_ids"])
+                state["created_source_ids"] = list(harness.created["source_ids"])
+                state["created_supersession_ids"] = list(
+                    harness.created["supersession_ids"]
+                )
+                save_state(harness, state)
+                # The park phase does its OWN teardown (it owns the rig
+                # for the whole wait).
+                return phase_park(harness, state)
+            except BaseException:
+                try:
+                    state.setdefault("pids", {})
+                    state["created_instance_ids"] = list(harness.created["instance_ids"])
+                    state["created_view_ids"] = list(harness.created["view_ids"])
+                    state["created_project_ids"] = list(harness.created["project_ids"])
+                    state["created_source_ids"] = list(harness.created["source_ids"])
+                    state["created_supersession_ids"] = list(
+                        harness.created["supersession_ids"]
+                    )
+                    phase_down(harness, state, keep=bool(args.keep))
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[park] teardown after failure: {exc}", file=sys.stderr)
                 raise
 
     if phase in {"red", "down"}:
@@ -2049,7 +3177,9 @@ def run(args: argparse.Namespace) -> int:
                     "B": (state.get("creator_b") or {}).get("path"),
                     "C": (state.get("creator_c") or {}).get("path"),
                     "D": (state.get("creator_d") or {}).get("path"),
+                    "E": (state.get("creator_e") or {}).get("path"),
                 },
+                "extra_terminal_leg": bool(state.get("extra_terminal_leg")),
                 "auth_lane": "public-passcode (per-run Fernet key)",
                 "ports": {
                     "main": harness.main_port,
@@ -2111,12 +3241,7 @@ def run(args: argparse.Namespace) -> int:
         rc = 1
         try:
             state = phase_up(harness, state)
-            harness.created["instance_ids"] = [
-                state["creator_a"]["instance_id"],
-                state["creator_b"]["instance_id"],
-                state["creator_c"]["instance_id"],
-                state["creator_d"]["instance_id"],
-            ]
+            harness.created["instance_ids"] = collect_created_instance_ids(state)
             state["created_instance_ids"] = list(harness.created["instance_ids"])
             state["created_view_ids"] = list(harness.created["view_ids"])
             state["created_project_ids"] = list(harness.created["project_ids"])
@@ -2135,7 +3260,9 @@ def run(args: argparse.Namespace) -> int:
                     "B": (state.get("creator_b") or {}).get("path"),
                     "C": (state.get("creator_c") or {}).get("path"),
                     "D": (state.get("creator_d") or {}).get("path"),
+                    "E": (state.get("creator_e") or {}).get("path"),
                 },
+                "extra_terminal_leg": bool(state.get("extra_terminal_leg")),
                 "auth_lane": "public-passcode (per-run Fernet key)",
                 "ports": {
                     "main": harness.main_port,
@@ -2178,18 +3305,28 @@ def print_summary(
     """The human summary — A's and B's request/response VERBATIM."""
     results = evidence.get("results", {})
     print("", flush=True)
-    print("=== notify-real-creator RED harness — summary ===", flush=True)
+    print("=== notify-real-creator GREEN harness — summary ===", flush=True)
     print(f"creator kind      : {evidence.get('creator_kind')}", flush=True)
     print(f"creator agent     : {evidence.get('creator_agent')}", flush=True)
     print(f"creator paths     : {json.dumps(evidence.get('creator_paths'))}", flush=True)
     print(f"auth lane         : {evidence.get('auth_lane')}", flush=True)
     print(f"harness runtime   : {evidence.get('harness_runtime_s')}s", flush=True)
-    for label in ("A", "B", "C", "unknown"):
+    for label in ("A", "B", "C", "unknown", "E"):
         payload = results.get(label, {})
         notify = payload.get("notify", {})
         body = notify.get("body")
+        if not payload:
+            continue
         print("", flush=True)
         print(f"--- {label} ({payload.get('creator_kind')}) creator={payload.get('creator_instance_id')}", flush=True)
+        if payload.get("parked"):
+            print("parked: no notify issued (the park phase)", flush=True)
+            print(
+                "measured row: "
+                + json.dumps((payload.get("measure") or {}).get("row"), default=str),
+                flush=True,
+            )
+            continue
         print(
             "request: "
             + json.dumps(
@@ -2222,6 +3359,31 @@ def print_summary(
             + json.dumps(measure.get("row"), default=str),
             flush=True,
         )
+        timeline = payload.get("wake_timeline")
+        if timeline:
+            print(
+                "wake timeline: "
+                + json.dumps(
+                    {
+                        "notify_sent_at": timeline.get("notify_sent_at"),
+                        "response_at": timeline.get("response_at"),
+                        "status_running_at": timeline.get("status_running_at"),
+                        "task_claimed_at": timeline.get("task_claimed_at"),
+                        "turn_start_at": timeline.get("turn_start_at"),
+                        "turn_end_at": timeline.get("turn_end_at"),
+                        "deltas_s": timeline.get("deltas_s"),
+                        "final_status": timeline.get("final_status"),
+                        "mock_marker_seen": timeline.get("mock_marker_seen"),
+                        "message_row": timeline.get("message_row"),
+                        "transcript": timeline.get("transcript"),
+                    },
+                    default=str,
+                ),
+                flush=True,
+            )
+            print("MAIN claim/sweep log lines:", flush=True)
+            for line in timeline.get("main_claim_log_lines") or []:
+                print(f"    {line}", flush=True)
         after_turn = payload.get("after_turn")
         if after_turn:
             print(
@@ -2244,6 +3406,7 @@ def print_summary(
                     {
                         "running": after_notify.get("running"),
                         "final": after_notify.get("final"),
+                        "wake_facts": after_notify.get("wake_facts"),
                     },
                     default=str,
                 ),
@@ -2251,7 +3414,11 @@ def print_summary(
             )
     print("", flush=True)
     print("sidecar session: " + json.dumps(results.get("sidecar_session"), indent=2, default=str), flush=True)
-    print("verdict today   : " + json.dumps(verdicts.get("today"), indent=2, default=str), flush=True)
+    print(
+        "verdict today   (PRE-FIX CHARACTERIZATION — expected to FAIL on A "
+        "post-fix): " + json.dumps(verdicts.get("today"), indent=2, default=str),
+        flush=True,
+    )
     print("verdict required: " + json.dumps(verdicts.get("required"), indent=2, default=str), flush=True)
 
 
@@ -2269,12 +3436,19 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
-        "--phase", choices=["all", "up", "red", "down"], default="all",
-        help="all (default) = up → red → down",
+        "--phase", choices=["all", "up", "red", "down", "park"], default="all",
+        help="all (default) = up → red → down; park = the browser-worker "
+             "hold (up → park writes park.json and waits for <wave>/release)",
     )
     parser.add_argument(
         "--creator-kind", choices=["chat", "plain"], default="chat",
         help="the creator kind for A/B/C (default chat); D is always the other kind",
+    )
+    parser.add_argument(
+        "--extra-terminal-leg", action="store_true",
+        help="add the E creator (driven into error/failed THROUGH the "
+             "daemon via the mock's [FAIL] marker) and join its checks "
+             "into the required verdict",
     )
     parser.add_argument(
         "--expect", choices=["both", "required", "today"], default="both",
@@ -2289,6 +3463,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--serve-mock", action="store_true", help="internal: run the mock LLM and exit"
     )
     parser.add_argument("--mock-log", default="", help="internal: the mock's call log")
+    parser.add_argument(
+        "--notify-markers", default="",
+        help="internal: JSON list of needles the mock records per request",
+    )
     return parser.parse_args(argv)
 
 
@@ -2296,7 +3474,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(list(argv if argv is not None else sys.argv[1:]))
     if args.serve_mock:
         log_path = Path(args.mock_log) if args.mock_log else Path("/tmp/notifyrc-mock.log")
-        return serve_mock(int(args.llm_port), log_path)
+        markers: list[str] = []
+        if args.notify_markers:
+            try:
+                markers = list(json.loads(args.notify_markers))
+            except Exception:  # noqa: BLE001 — a bad marker list degrades to none
+                markers = []
+        return serve_mock(int(args.llm_port), log_path, markers=markers)
     try:
         return run(args)
     except E.HarnessError as exc:
