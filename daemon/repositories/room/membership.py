@@ -52,7 +52,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy.engine import Engine
@@ -78,12 +78,14 @@ __all__ = [
     "ROOM_MAX_MEMBERS",
     "ROOM_MAX_ACTIVE_ROOMS_PER_TREE",
     "MEMBER_NAME_MAX_LEN",
+    "ROOM_IDLE_SEAT_STALE_SECONDS",
     "RoomJoinError",
     "RoomJoinUnknownRoomError",
     "RoomJoinRoomStateError",
     "RoomJoinCrossTreeError",
     "RoomJoinMemberCapError",
     "RoomJoinRoomCapError",
+    "RoomJoinNotAMemberError",
     "RoomLeaveOwnerError",
     "RoomJoinSpec",
     "sanitize_member_name",
@@ -91,6 +93,7 @@ __all__ = [
     "validate_room_join",
     "join_room_in_session",
     "rejoin_room_member_in_session",
+    "select_stalest_idle_seat_id",
     "list_reclaimable_member_instance_ids",
     "restore_eligibility",
     "leave_room",
@@ -132,6 +135,12 @@ class RoomJoinSpec:
 # Architecture §9 caps — typed fail-closed at join admission.
 ROOM_MAX_MEMBERS = 16
 ROOM_MAX_ACTIVE_ROOMS_PER_TREE = 8
+
+# Zombie-seat remedy: an ACTIVE member whose instance sits ``idle`` with
+# no update for this long is evictable (the 16-cap remedy for a
+# cap-blocked live-Ari re-assert). Six hours: far beyond any plausible
+# in-flight pause of a live seat, far below "forever".
+ROOM_IDLE_SEAT_STALE_SECONDS = 6 * 3600
 
 # Member names are kebab-case purpose names (the @tag/address surface,
 # P3): bounded, lowercase, single-dash. The sanitize ladder never
@@ -182,6 +191,16 @@ class RoomJoinRoomCapError(RoomJoinError):
     """Conjunct 5 — the tree's active-room budget is exhausted
     (anomaly guard: the join itself adds no room; see the counting
     base note in the module docstring / decisions appendix A-P2-1)."""
+
+
+class RoomJoinNotAMemberError(RoomJoinError):
+    """The explicit rejoin found NO membership row for the caller.
+
+    An explicit rejoin only restores an existing LEFT seat; a caller
+    with no membership row is refused here — it never mints a
+    membership. The internal ``allow_insert=True`` path is for the
+    turn-start re-assert's missing-row backstop, not the explicit verb.
+    """
 
 
 class RoomLeaveOwnerError(Exception):
@@ -446,16 +465,20 @@ def join_room_in_session(
 
 # ── Dead-seat reclaim + explicit REJOIN (the three-state upsert) ──────────
 #
-# Seat-loss fix, module 1 of the Ari-room arc. Two primitives:
+# Seat-loss fix, module 1 of the Ari-room arc. Three primitives:
 #
 # 1. ``list_reclaimable_member_instance_ids`` — WHICH active seats are
-#    provably dead (their instance row is gone or is in an explicit death
-#    state). The seat-level predicate is
+#    provably dead (their instance row is gone or is in an explicit
+#    terminal EXIT state). The seat-level predicate is
 #    :func:`~daemon.repositories.room.models.is_reclaimable_instance_status`
-#    — ``completed`` is deliberately NOT reclaimable (a revivable
-#    ``completed`` instance is LIVE for seat purposes).
+#    — ``completed`` is deliberately NOT reclaimable (it is the
+#    between-turns resting state of a live Ari root).
 # 2. ``rejoin_room_member_in_session`` — the explicit reactivation of a
-#    LEFT membership row (or an insert when no row exists at all).
+#    LEFT membership row (a no-row caller is refused unless the internal
+#    ``allow_insert`` opt-in is set).
+# 3. ``select_stalest_idle_seat_id`` — the ZOMBIE-idle eviction selector:
+#    the 16-cap remedy when a live Ari's re-assert is cap-blocked by
+#    idle seats nobody will ever use again.
 #
 # WHY REJOIN IS NOT ``restore_eligibility``: D5's two-conjunct rule pins
 # "a LEFT member's restore grants NOTHING" (``eligible=False``,
@@ -536,6 +559,105 @@ def list_reclaimable_member_instance_ids(
     ]
 
 
+def _parse_iso_timestamp(value: Any) -> datetime | None:
+    """Tolerant ISO-8601 parse → aware UTC datetime, or ``None``.
+
+    Accepts ``Z`` and ``+00:00`` offsets and naive strings (assumed
+    UTC — the daemon writes ``datetime.now(timezone.utc).isoformat()``).
+    Anything missing/unparseable returns ``None`` (callers fail closed).
+    """
+    if not isinstance(value, str) or not value.strip():
+        return None
+    raw = value.strip()
+    if raw.endswith("Z"):
+        raw = raw[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def select_stalest_idle_seat_id(
+    engine: Engine,
+    *,
+    room_id: str,
+    exclude_instance_id: str | None = None,
+    stale_seconds: int = ROOM_IDLE_SEAT_STALE_SECONDS,
+    now: datetime | None = None,
+) -> str | None:
+    """The SINGLE stalest zombie ``idle`` seat of a room, or ``None``.
+
+    ONLY the cap-blocked live-Ari re-assert remedy: when a live Ari cannot
+    get its seat back because the room is at ``ROOM_MAX_MEMBERS``, one
+    seat held by an instance that is ``idle`` and untouched for
+    ``stale_seconds`` is evicted (the repository's
+    ``evict_stale_idle_seat`` calls ``leave_room`` on it).
+
+    Eligibility (fail-closed): an ACTIVE non-owner member row, not
+    ``exclude_instance_id``, whose instance row EXISTS, whose status is
+    exactly ``idle``, and whose evidence timestamp is PARSEABLE and older
+    than ``now - stale_seconds``. Evidence = ``updated_at`` when
+    parseable, else ``created_at``; a missing/unparseable/FUTURE
+    timestamp is NOT eligible. Every other status (running / waiting /
+    queued / paused / completed / terminated / error / failed) is NOT
+    eligible. A freshly spawned or just-updated instance is therefore
+    never eligible.
+
+    Selection: the OLDEST evidence wins; ties break on ``instance_id``
+    (deterministic). The evicted Ari is recoverable — its own next
+    turn-start re-assert re-seats it.
+    """
+    ref_now = now if now is not None else datetime.now(timezone.utc)
+    if ref_now.tzinfo is None:
+        ref_now = ref_now.replace(tzinfo=timezone.utc)
+    ref_now = ref_now.astimezone(timezone.utc)
+    threshold = ref_now - timedelta(seconds=stale_seconds)
+
+    with Session(engine) as session:
+        member_ids = list(
+            session.exec(
+                select(ChatRoomMember.instance_id).where(
+                    ChatRoomMember.room_id == room_id,
+                    ChatRoomMember.state == RoomMemberState.ACTIVE.value,
+                    ChatRoomMember.role != RoomMemberRole.OWNER.value,
+                )
+            ).all()
+        )
+        if exclude_instance_id is not None:
+            member_ids = [
+                iid for iid in member_ids if iid != exclude_instance_id
+            ]
+        if not member_ids:
+            return None
+        instance_rows = session.exec(
+            select(
+                Instance.instance_id,
+                Instance.status,
+                Instance.created_at,
+                Instance.updated_at,
+            ).where(Instance.instance_id.in_(member_ids))
+        ).all()
+
+    stalest: tuple[datetime, str] | None = None
+    for iid, status, created_at, updated_at in instance_rows:
+        if status != "idle":
+            continue
+        evidence = _parse_iso_timestamp(updated_at)
+        if evidence is None:
+            evidence = _parse_iso_timestamp(created_at)
+        if evidence is None:
+            continue
+        # Future (clock skew) or not yet stale → NOT eligible.
+        if evidence > ref_now or evidence >= threshold:
+            continue
+        if stalest is None or (evidence, iid) < (stalest[0], stalest[1]):
+            stalest = (evidence, iid)
+    return stalest[1] if stalest is not None else None
+
+
 def rejoin_room_member_in_session(
     session: Session,
     *,
@@ -544,6 +666,7 @@ def rejoin_room_member_in_session(
     base_name: str | None = None,
     role: str = RoomMemberRole.CHILD.value,
     agent_id: str | None = None,
+    allow_insert: bool = False,
 ) -> tuple[ChatRoomMember, bool]:
     """Re-seat a participant INSIDE the caller's transaction — three states.
 
@@ -553,11 +676,6 @@ def rejoin_room_member_in_session(
     ``(room_id, instance_id)`` and surfaced as a base ``RoomError``. This
     primitive is the three-state upsert instead:
 
-    * **no row** — INSERT through the tier-4 naming registry (the SAME
-      mechanics as a join): the registered name set spans ALL rows (LEFT
-      included — their names stay registered under the ``UNIQUE``
-      backstop). ``base_name=None`` falls back to the short-id registry
-      (8 → 12 → 16 hex chars of ``instance_id``).
     * **row ``state=active``** — a NO-OP: the same row is returned with
       ``False``; no write, no event. An idempotent rejoin MUST NOT
       re-broadcast a join the world already knows about.
@@ -569,6 +687,15 @@ def rejoin_room_member_in_session(
       now (the CURRENT seat, not the historical one). The row's ``role``
       is kept too — a returning member does not re-acquire a different
       role by rejoining.
+    * **no row** — REFUSED with :class:`RoomJoinNotAMemberError` unless
+      ``allow_insert=True``. An explicit rejoin restores an EXISTING
+      seat; it never mints a membership. With ``allow_insert=True`` (the
+      INTERNAL opt-in the turn-start re-assert uses as its missing-row
+      backstop) the row is INSERTED through the tier-4 naming registry
+      (the SAME mechanics as a join): the registered name set spans ALL
+      rows (LEFT included — their names stay registered under the
+      ``UNIQUE`` backstop). ``base_name=None`` falls back to the short-id
+      registry (8 → 12 → 16 hex chars of ``instance_id``).
 
     Room resolution is fail-closed and typed: absent/purged room →
     :class:`RoomJoinUnknownRoomError`; ``state != active`` →
@@ -638,7 +765,15 @@ def rejoin_room_member_in_session(
         )
         return member, True
 
-    # No row at all — insert through the naming registry (a fresh seat).
+    # No row at all. An EXPLICIT rejoin restores an existing seat, never
+    # grants one: refuse unless the INTERNAL insert opt-in is set (the
+    # turn-start re-assert's missing-row backstop).
+    if not allow_insert:
+        raise RoomJoinNotAMemberError(
+            f"room rejoin refused: instance={instance_id} holds no "
+            f"membership row in room={room_id} (an explicit rejoin "
+            f"restores an existing seat, never grants one)"
+        )
     registered: set[str] = set(
         session.exec(
             select(ChatRoomMember.member_name).where(
