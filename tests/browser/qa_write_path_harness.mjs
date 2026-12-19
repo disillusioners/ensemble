@@ -787,15 +787,36 @@ async function main() {
       observed.passcodeSubmitted = submitted;
     }
 
-    const questionCount = await poll(
+    // The template page renders `.question`; the Angular SPA renders
+    // `[data-testid="question-card"]`. Poll for EITHER so the SPA page
+    // settles immediately instead of burning the whole QA_TIMEOUT_MS
+    // on a template-only selector. `observed.questionCount` keeps its
+    // meaning: the TEMPLATE `.question` count (the template drive's
+    // shape depends on it).
+    const questionsPoll = await poll(
       cdp,
       sessionId,
-      `document.querySelectorAll('.question').length`,
-      (value) => typeof value === "number" && value >= 1,
+      `(() => {
+         const templateCount = document.querySelectorAll('.question').length;
+         const spaCount = document.querySelectorAll('[data-testid="question-card"]').length;
+         return { templateCount, spaCount };
+       })()`,
+      (value) =>
+        !!value &&
+        typeof value === "object" &&
+        ((typeof value.templateCount === "number" && value.templateCount >= 1) ||
+          (typeof value.spaCount === "number" && value.spaCount >= 1)),
       QA_TIMEOUT_MS,
       "questions",
     );
-    observed.questionCount = typeof questionCount === "number" ? questionCount : 0;
+    observed.questionCount =
+      questionsPoll && typeof questionsPoll.templateCount === "number"
+        ? questionsPoll.templateCount
+        : 0;
+    observed.spaCardCount =
+      questionsPoll && typeof questionsPoll.spaCount === "number"
+        ? questionsPoll.spaCount
+        : 0;
     observed.finalUrl = await evaluate(
       cdp,
       sessionId,
@@ -1262,6 +1283,13 @@ async function main() {
     foreignServer.close();
     observed.foreignOrigin = foreignOriginObs;
 
+    // ── SPA page detection ───────────────────────────────────────
+    const isSpaPage = await evaluate(
+      cdp,
+      sessionId,
+      `(() => !!document.querySelector('[data-testid="question-card"]'))()`,
+    ).catch(() => false) === true;
+
     // ── CSP-block leg (connect-src 'none') ───────────────────────
     // The same page served with connect-src 'none' (fixture knob). The
     // browser MUST block the save: a console CSP violation naming the
@@ -1269,75 +1297,82 @@ async function main() {
     // URL, and the answer NOT landing (save-state stays failed).
     const cspBlockUrl = QA_URL + (QA_URL.includes("?") ? "&" : "?") + "omit_connect_self=1";
     let cspBlockLeg = { ran: false, reason: "not run", url: cspBlockUrl };
-    try {
-      const bTarget = await cdp.send("Target.createTarget", { url: "about:blank" });
-      const bAttached = await cdp.send("Target.attachToTarget", { targetId: bTarget.targetId, flatten: true });
-      const bSid = bAttached.sessionId;
-      const bEvents = newEvents();
-      const offB = cdp.on((msg) => {
-        if (msg.sessionId !== bSid) return;
-        const params = msg.params || {};
-        if (msg.method === "Runtime.consoleAPICalled") {
-          bEvents.console.push({ type: params.type || "log", source: "console", text: formatArgs(params.args), url: params.url || null });
-        } else if (msg.method === "Log.entryAdded") {
-          const entry = params.entry || {};
-          bEvents.console.push({ type: entry.level || "info", source: entry.source || "log", text: entry.text || "", url: entry.url || null });
-        } else if (msg.method === "Network.loadingFailed") {
-          bEvents.failed.push({ url: bEvents.requestUrlById.get(params.requestId) || null, errorText: params.errorText || "", text: `${params.errorText || ""}` });
-        } else if (msg.method === "Network.requestWillBeSent") {
-          const r = params.request || {};
-          bEvents.requests.push({ url: r.url });
-          bEvents.requestUrlById.set(params.requestId, r.url);
-        } else if (msg.method === "Network.responseReceived") {
-          const r = params.response || {};
-          bEvents.responses.push({ url: r.url, status: r.status, headers: r.headers || {} });
+    if (isSpaPage) {
+      // The csp-block sub-leg drives the TEMPLATE page's markup; on the
+      // SPA page it does not apply. Recorded as skipped (with a reason),
+      // never left as a silent false.
+      cspBlockLeg = { ran: false, skipped: true, reason: "not applicable on the SPA page", url: cspBlockUrl };
+    } else {
+      try {
+        const bTarget = await cdp.send("Target.createTarget", { url: "about:blank" });
+        const bAttached = await cdp.send("Target.attachToTarget", { targetId: bTarget.targetId, flatten: true });
+        const bSid = bAttached.sessionId;
+        const bEvents = newEvents();
+        const offB = cdp.on((msg) => {
+          if (msg.sessionId !== bSid) return;
+          const params = msg.params || {};
+          if (msg.method === "Runtime.consoleAPICalled") {
+            bEvents.console.push({ type: params.type || "log", source: "console", text: formatArgs(params.args), url: params.url || null });
+          } else if (msg.method === "Log.entryAdded") {
+            const entry = params.entry || {};
+            bEvents.console.push({ type: entry.level || "info", source: entry.source || "log", text: entry.text || "", url: entry.url || null });
+          } else if (msg.method === "Network.loadingFailed") {
+            bEvents.failed.push({ url: bEvents.requestUrlById.get(params.requestId) || null, errorText: params.errorText || "", text: `${params.errorText || ""}` });
+          } else if (msg.method === "Network.requestWillBeSent") {
+            const r = params.request || {};
+            bEvents.requests.push({ url: r.url });
+            bEvents.requestUrlById.set(params.requestId, r.url);
+          } else if (msg.method === "Network.responseReceived") {
+            const r = params.response || {};
+            bEvents.responses.push({ url: r.url, status: r.status, headers: r.headers || {} });
+          }
+        });
+        await cdp.send("Page.enable", {}, bSid);
+        await cdp.send("Runtime.enable", {}, bSid);
+        await cdp.send("Log.enable", {}, bSid);
+        await cdp.send("Network.enable", {}, bSid);
+        await cdp.send("Page.navigate", { url: cspBlockUrl }, bSid);
+
+        // interstitial drive
+        const hasI = await poll(cdp, bSid, `(() => !!document.querySelector('#code'))()`, (v) => v === true, Math.min(QA_TIMEOUT_MS, 15000), "interstitial");
+        if (hasI === true) {
+          await evaluate(cdp, bSid, `(() => { const el = document.querySelector('#code'); if (!el) return; el.focus(); el.value = ${JSON.stringify(QA_PASSCODE)}; el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); })()`);
+          await evaluate(cdp, bSid, `(() => { const el = document.querySelector('#code'); const form = el && el.form; if (!form) return; const b = form.querySelector('button[type=submit]') || form.querySelector('button'); if (b) b.click(); })()`);
         }
-      });
-      await cdp.send("Page.enable", {}, bSid);
-      await cdp.send("Runtime.enable", {}, bSid);
-      await cdp.send("Log.enable", {}, bSid);
-      await cdp.send("Network.enable", {}, bSid);
-      await cdp.send("Page.navigate", { url: cspBlockUrl }, bSid);
+        const qCount = await poll(cdp, bSid, `document.querySelectorAll('.question').length`, (v) => typeof v === "number" && v >= 1, QA_TIMEOUT_MS, "questions");
+        // trigger the save attempt
+        await evaluate(cdp, bSid, `(() => { const q = document.querySelector('.question[data-required="true"][data-answer-type="single"]'); if (!q) return; const radios = Array.prototype.slice.call(q.querySelectorAll('input[type="radio"]')); const rec = q.querySelector('input[data-recommended="true"]'); const t = radios.find((r) => r !== rec) || radios[0]; if (t) t.click(); })()`).catch(() => {});
+        const saveAfter = await poll(cdp, bSid, `(() => { const q = document.querySelector('.question[data-required="true"][data-answer-type="single"]'); if (!q) return null; const m = q.querySelector('[data-save-state]'); return m ? {state: m.getAttribute('data-save-state'), text: m.textContent} : null; })()`, (v) => !!v && (v.state === "saved" || v.state === "error"), QA_TIMEOUT_MS, "save-state");
 
-      // interstitial drive
-      const hasI = await poll(cdp, bSid, `(() => !!document.querySelector('#code'))()`, (v) => v === true, Math.min(QA_TIMEOUT_MS, 15000), "interstitial");
-      if (hasI === true) {
-        await evaluate(cdp, bSid, `(() => { const el = document.querySelector('#code'); if (!el) return; el.focus(); el.value = ${JSON.stringify(QA_PASSCODE)}; el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); })()`);
-        await evaluate(cdp, bSid, `(() => { const el = document.querySelector('#code'); const form = el && el.form; if (!form) return; const b = form.querySelector('button[type=submit]') || form.querySelector('button'); if (b) b.click(); })()`);
-      }
-      const qCount = await poll(cdp, bSid, `document.querySelectorAll('.question').length`, (v) => typeof v === "number" && v >= 1, QA_TIMEOUT_MS, "questions");
-      // trigger the save attempt
-      await evaluate(cdp, bSid, `(() => { const q = document.querySelector('.question[data-required="true"][data-answer-type="single"]'); if (!q) return; const radios = Array.prototype.slice.call(q.querySelectorAll('input[type="radio"]')); const rec = q.querySelector('input[data-recommended="true"]'); const t = radios.find((r) => r !== rec) || radios[0]; if (t) t.click(); })()`).catch(() => {});
-      const saveAfter = await poll(cdp, bSid, `(() => { const q = document.querySelector('.question[data-required="true"][data-answer-type="single"]'); if (!q) return null; const m = q.querySelector('[data-save-state]'); return m ? {state: m.getAttribute('data-save-state'), text: m.textContent} : null; })()`, (v) => !!v && (v.state === "saved" || v.state === "error"), QA_TIMEOUT_MS, "save-state");
-
-      const bHits = bEvents.console.filter((e) =>
-        /Content Security Policy/i.test(e.text || "") && (e.text || "").includes("/views/public/interactive/"),
-      );
-      // also loadingFailed
-      for (const f of bEvents.failed) {
-        if ((f.url || "").includes("/views/public/interactive/")) {
-          bHits.push({ kind: "loadingFailed", type: "network", source: "loadingFailed", text: `${f.errorText} ${f.url}` });
+        const bHits = bEvents.console.filter((e) =>
+          /Content Security Policy/i.test(e.text || "") && (e.text || "").includes("/views/public/interactive/"),
+        );
+        // also loadingFailed
+        for (const f of bEvents.failed) {
+          if ((f.url || "").includes("/views/public/interactive/")) {
+            bHits.push({ kind: "loadingFailed", type: "network", source: "loadingFailed", text: `${f.errorText} ${f.url}` });
+          }
         }
-      }
-      const bNotifyDisabled = await evaluate(cdp, bSid, `(() => { const b = document.getElementById('notify-btn'); return b ? !!b.disabled : null; })()`).catch(() => null);
+        const bNotifyDisabled = await evaluate(cdp, bSid, `(() => { const b = document.getElementById('notify-btn'); return b ? !!b.disabled : null; })()`).catch(() => null);
 
-      cspBlockLeg = {
-        ran: true,
-        url: cspBlockUrl,
-        cspOverride: "omit-connect-self",
-        questionCount: typeof qCount === "number" ? qCount : 0,
-        cspViolation: bHits.length > 0,
-        cspViolationEvidence: bHits.length ? bHits[0].text : null,
-        blockedHits: bHits,
-        saveState: saveAfter && saveAfter.state ? saveAfter.state : null,
-        answerLanded: !!(saveAfter && saveAfter.state === "saved"),
-        notifyDisabled: bNotifyDisabled,
-        shape: (bHits.length > 0 && !(saveAfter && saveAfter.state === "saved")) ? "csp-block" : "unknown",
-      };
-      offB();
-      await cdp.send("Target.closeTarget", { targetId: bTarget.targetId }).catch(() => {});
-    } catch (error) {
-      cspBlockLeg = { ran: true, url: cspBlockUrl, error: String(error.message), shape: "unknown" };
+        cspBlockLeg = {
+          ran: true,
+          url: cspBlockUrl,
+          cspOverride: "omit-connect-self",
+          questionCount: typeof qCount === "number" ? qCount : 0,
+          cspViolation: bHits.length > 0,
+          cspViolationEvidence: bHits.length ? bHits[0].text : null,
+          blockedHits: bHits,
+          saveState: saveAfter && saveAfter.state ? saveAfter.state : null,
+          answerLanded: !!(saveAfter && saveAfter.state === "saved"),
+          notifyDisabled: bNotifyDisabled,
+          shape: (bHits.length > 0 && !(saveAfter && saveAfter.state === "saved")) ? "csp-block" : "unknown",
+        };
+        offB();
+        await cdp.send("Target.closeTarget", { targetId: bTarget.targetId }).catch(() => {});
+      } catch (error) {
+        cspBlockLeg = { ran: true, url: cspBlockUrl, error: String(error.message), shape: "unknown" };
+      }
     }
     observed.cspBlockLeg = cspBlockLeg;
 
@@ -3481,13 +3516,6 @@ async function main() {
     }
     observed.absentDetailLeg = absentDetailLeg;
 
-    // ── SPA page detection ───────────────────────────────────────
-    const isSpaPage = await evaluate(
-      cdp,
-      sessionId,
-      `(() => !!document.querySelector('[data-testid="question-card"]'))()`,
-    ).catch(() => false) === true;
-
     const captureShotNamed = async (name) => {
       try {
         mkdirSync(QA_OUT_DIR, { recursive: true });
@@ -3684,17 +3712,33 @@ async function main() {
           const cards = Array.prototype.slice.call(document.querySelectorAll('[data-testid="question-card"]'));
           const c = cards.find((x) => (x.textContent || '').includes('spa:custom'));
           const input = c && c.querySelector('[data-testid="custom-input"]');
-          if (input) { input.value = 'spa custom answer'; input.dispatchEvent(new Event('input', {bubbles:true})); }
+          if (input) {
+            input.value = 'spa custom answer';
+            input.dispatchEvent(new Event('input', {bubbles:true}));
+            // The card debounces the save (TEXT_DEBOUNCE_MS) and flushes
+            // on blur — blur so the save is emitted now, not after the
+            // debounce window.
+            input.dispatchEvent(new Event('blur', {bubbles:true}));
+            input.blur();
+          }
           return true;
         })()`);
-        await sleep(200);
-        const saved = await evaluate(cdp, sessionId, `(() => {
-          const cards = Array.prototype.slice.call(document.querySelectorAll('[data-testid="question-card"]'));
-          const c = cards.find((x) => (x.textContent || '').includes('spa:custom'));
-          const chip = c && c.querySelector('[data-testid="save-chip"]');
-          return chip ? chip.textContent : null;
-        })()`);
-        spaCustomLeg = { ran: true, savedChip: saved, pass: typeof saved === "string" && /saved/i.test(saved) };
+        // Poll for the save chip instead of a fixed sleep: the save is a
+        // round-trip and its chip appears only once it settles.
+        const saved = await poll(
+          cdp,
+          sessionId,
+          `(() => {
+             const cards = Array.prototype.slice.call(document.querySelectorAll('[data-testid="question-card"]'));
+             const c = cards.find((x) => (x.textContent || '').includes('spa:custom'));
+             const chip = c && c.querySelector('[data-testid="save-chip"]');
+             return chip ? chip.textContent : null;
+           })()`,
+          (value) => typeof value === "string" && /saved|retry|error/i.test(value),
+          QA_TIMEOUT_MS,
+          "spa-custom-save-chip",
+        );
+        spaCustomLeg = { ran: true, savedChip: saved, pass: typeof saved === "string" && /saved/i.test(saved) && !/retry|not saved/i.test(saved) };
       } catch (error) {
         spaCustomLeg = { ran: true, pass: false, error: String(error.message) };
       }
@@ -3989,6 +4033,24 @@ async function main() {
     } else if (cspBlockLeg.ran) {
       passConditions.cspBlockLegPassed = false;
     }
+    // On the SPA page the template-shaped gates do not apply: re-derive
+    // the ones with an SPA meaning, drop the rest (same discipline as
+    // the LEG_KEYS drop above). cspShape / foreignOriginBlocked are kept
+    // as-is (both hold on the SPA page).
+    if (isSpaPage) {
+      passConditions.questionsRendered =
+        typeof observed.spaCardCount === "number" && observed.spaCardCount >= 1;
+      // The SPA saves through its own card controls; the custom answer's
+      // save chip is the SPA save evidence.
+      passConditions.answerSaved = !!(
+        observed.spaCustomLeg &&
+        observed.spaCustomLeg.ran === true &&
+        observed.spaCustomLeg.pass === true
+      );
+      delete passConditions.loadPromiseSettled;
+      delete passConditions.notifyEnabled;
+      delete passConditions.cspBlockLegPassed;
+    }
     const passShape = Object.values(passConditions).every(Boolean);
     const failShape = errorText.includes("Failed to load state") || hits.length > 0;
     let shape = passShape ? "pass" : failShape ? "fail" : "unknown";
@@ -4090,6 +4152,7 @@ async function main() {
         shape,
         passConditions,
         questionCount: observed.questionCount,
+        spaCardCount: observed.spaCardCount,
         loadPromise: observed.loadPromise,
         errorText: observed.errorText,
         blockedHits: hits,
