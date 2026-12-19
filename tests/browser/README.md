@@ -294,3 +294,15 @@ start with a fresh `--workdir`.
   frame-ancestors 'none'` (no `unsafe-inline`, no `sandbox`). The
   harness asserts `connect-src 'self'` present, no `unsafe-inline`,
   no `sandbox`.
+## SPA shell page (qa-detail-ux-browser)
+
+The fixture now also publishes a second page rendered with the Angular
+Q&A SPA shell at `QA_SPA_URL` (passcode `QA_SPA_PASSCODE`), in addition
+to the legacy template page (`QA_URL` / `QA_PASSCODE`). The SPA bundle
+must be built first:
+
+    cd frontend && npm run build:qa-app
+
+Evidence screenshots are written to `/home/nea/qa-detail-ux-evidence/`
+(`qa-detail-ux-collapsed.png`, `qa-detail-ux-expanded.png`,
+`qa-detail-ux-popup.png`, `qa-detail-ux-template.png`).
