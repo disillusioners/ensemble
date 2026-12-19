@@ -1,0 +1,56 @@
+{
+  "counts": {
+    "ACCEPT": 90,
+    "ASK": 1,
+    "MERGE": 25,
+    "REJECT": 4
+  },
+  "include_self_in_digest": false,
+  "judged": 120,
+  "latency_ms_p50": 14607,
+  "latency_ms_p90": 55176,
+  "model_alias": "quick",
+  "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+  "raised_utc": "2026-12-19T13:37:53.236719+00:00",
+  "reasons_missing": 0,
+  "refusals": 4,
+  "reject_families": {
+    "durability": 4
+  },
+  "rejects": [
+    {
+      "confidence": "0.860",
+      "explanation": "this records a snapshot or an episode rather than a durable rule \u2014 the release tree / KV / board \u2014 a snapshot, an inventory or an episode does not belong in a durable operating rule (snapshot / releas",
+      "family": "durability",
+      "rule_applied": "",
+      "slug": "env-scrub-01-census-rc2-verbosity-blindspot"
+    },
+    {
+      "confidence": "0.740",
+      "explanation": "this records a snapshot or an episode rather than a durable rule \u2014 the release tree / KV / board \u2014 a snapshot, an inventory or an episode does not belong in a durable operating rule (snapshot / releas",
+      "family": "durability",
+      "rule_applied": "",
+      "slug": "envscrub-01-exit-code-contract"
+    },
+    {
+      "confidence": "0.880",
+      "explanation": "this records a snapshot or an episode rather than a durable rule \u2014 the release tree / KV / board \u2014 a snapshot, an inventory or an episode does not belong in a durable operating rule (snapshot / releas",
+      "family": "durability",
+      "rule_applied": "",
+      "slug": "staged-dirs-v0309-inventory"
+    },
+    {
+      "confidence": "0.760",
+      "explanation": "this records a snapshot or an episode rather than a durable rule \u2014 the release tree / KV / board \u2014 a snapshot, an inventory or an episode does not belong in a durable operating rule (snapshot / releas",
+      "family": "durability",
+      "rule_applied": "",
+      "slug": "tmpclean-02-janitor-import-defect"
+    }
+  ],
+  "sample_size": 120,
+  "tag": "before",
+  "unavailable": 0,
+  "unavailable_reasons": {},
+  "unavailable_share": 0.0,
+  "wall_s": 422.8
+}

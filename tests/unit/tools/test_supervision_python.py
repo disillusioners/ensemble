@@ -22,6 +22,13 @@ Coverage (mission matrix items 8, 9 + the python side of 12):
      suite tests/test_supervision_twins.sh).
   +  _supervision_classify_leaf pure table + _supervision_read_cgroup_leaf
      against the REAL own-pid /proc read (never-raises contract included).
+  +  _supervision_classify_satellite — the C4 satellite carve-out twin
+     (promote-supervised-satellites 2026-12-19): verdict + reason
+     vocabulary pinned; agree-cells live in tests/test_supervision_twins.sh
+     §B2. No guard rows (the ExecStart / .wants anchors are CUT).
+  +  satB — shape B (user-bus transient `ensemble-satellite-views@<self-env>
+     .service`, extension 2026-12-19): anchored leaf match + self-env
+     resolution (explicit / opt-out / garbage→auto / .env rung / sandbox).
 """
 from __future__ import annotations
 
@@ -361,6 +368,212 @@ def main() -> None:
             "9g the sweep injects INSTALL_DIR=<self._install_dir> into the "
             "detect env (PC-2: the classification never depends on os.environ)",
         )
+
+    # ── sat. C4 satellite carve-out twin — _supervision_classify_satellite ──
+    # (promote-supervised-satellites 2026-12-19. The carve predicate's python
+    # mirror; AGREE-cells vs the shell twin live in tests/test_supervision_
+    # twins.sh §B2 — these are the python-side unit pins.)
+    with tempfile.TemporaryDirectory(prefix="sup-py-sat.") as td4:
+        root = Path(td4)
+        unit_dir = root / "units"
+        unit_dir.mkdir()
+        views = unit_dir / "ensemble-views.service"
+        views.write_text(
+            "[Unit]\nDescription=v\nPartOf=ensemble-main.service\n"
+            "[Service]\nType=simple\n"
+        )
+        senv = {"ENSEMBLE_SUPERVISION_UNIT_DIRS": str(unit_dir)}
+        v, r = uj._supervision_classify_satellite(
+            "ensemble-views.service", core_leaves=["ensemble-main.service"], env=senv)
+        expect((v, r) == ("satellite", "qualified"),
+               f"sat AUTO core-leaf target → qualified (got {(v, r)})")
+        v, r = uj._supervision_classify_satellite(
+            "ensemble-views.service",
+            env=dict(senv, SUPERVISION_UNIT="ensemble-main.service"))
+        expect((v, r) == ("satellite", "qualified"),
+               "sat SUPERVISION_UNIT env target → qualified")
+        v, r = uj._supervision_classify_satellite(
+            "ensemble-views.service",
+            env=dict(senv, ENSEMBLE_RESTART_UNIT="ensemble-main.service"))
+        expect((v, r) == ("satellite", "qualified"),
+               "sat ENSEMBLE_RESTART_UNIT env target → qualified")
+        v, r = uj._supervision_classify_satellite(
+            "ensemble-views.service",
+            env=dict(senv, SUPERVISION_UNIT="ensemble-other.service"))
+        expect((v, r) == ("unknown", "partof-target-mismatch"),
+               "sat wrong explicit target → partof-target-mismatch")
+        v, r = uj._supervision_classify_satellite("ensemble-views.service", env=senv)
+        expect((v, r) == ("unknown", "no-core-leaves"),
+               "sat AUTO with no core leaves short-circuits (fail closed)")
+        (unit_dir / "ensemble-views.service.d").mkdir()
+        (unit_dir / "ensemble-views.service.d" / "10-a.conf").write_text(
+            "[Unit]\nAfter=x.service\n")
+        v, r = uj._supervision_classify_satellite(
+            "ensemble-views.service", core_leaves=["ensemble-main.service"], env=senv)
+        expect((v, r) == ("unknown", "dropin-relationship-key"),
+               "sat drop-in relationship key refuses (dropin-relationship-key)")
+        (unit_dir / "ensemble-views.service.d" / "10-a.conf").unlink()
+        v, r = uj._supervision_classify_satellite(
+            "ensemble-views.service", core_leaves=["ensemble-main.service"],
+            env=dict(senv,
+                     ENSEMBLE_SUPERVISION_SATELLITE_LEAVES="ensemble-other-*.service"))
+        expect((v, r) == ("unknown", "leaf-not-satellite"),
+               "sat leaf outside the leaf set is never carved")
+        v, r = uj._supervision_classify_satellite(
+            "ensemble-views.service", core_leaves=["ensemble-main.service"],
+            env=senv, is_linux=False)
+        expect((v, r) == ("unknown", "non-linux"),
+               "sat non-Linux no-op (never carved)")
+        views.unlink()
+        v, r = uj._supervision_classify_satellite(
+            "ensemble-views.service", core_leaves=["ensemble-main.service"], env=senv)
+        expect((v, r) == ("unknown", "unit-missing"),
+               "sat missing unit → unknown (never carved)")
+        # ── satB. shape B: user-bus transient leaf (extension 2026-12-19;
+        # devops 992dc578, build lane c339af7d) ─────────────────────────────
+        v, r = uj._supervision_classify_satellite(
+            "ensemble-satellite-views@dev.service",
+            env={"ENSEMBLE_SELF_ENV": "dev"})
+        expect((v, r) == ("satellite", "qualified-user-bus"),
+               "satB resolved self-env userbus leaf → qualified-user-bus "
+               "(no unit file, no PartOf, no core leaves needed)")
+        v, r = uj._supervision_classify_satellite(
+            "ensemble-satellite-views@live.service",
+            env={"ENSEMBLE_SELF_ENV": "dev"})
+        expect((v, r) == ("unknown", "leaf-not-satellite"),
+               "satB other-env (@live under self-env=dev) → not matched")
+        for leaf in ("user@1000.service", "xdg-desktop-portal.service",
+                     "xensemble-satellite-views@dev.service",
+                     "ensemble-satellite-views@dev.service.bak",
+                     "ensemble-satellite-views@.service"):
+            v, r = uj._supervision_classify_satellite(
+                leaf, env={"ENSEMBLE_SELF_ENV": "dev"})
+            expect((v, r) == ("unknown", "leaf-not-satellite"),
+                   f"satB non-match leaf {leaf} → leaf-not-satellite (got {(v, r)})")
+        v, r = uj._supervision_classify_satellite(
+            "ensemble-satellite-views@dev.service",
+            env={"ENSEMBLE_SELF_ENV": "off"})
+        expect((v, r) == ("unknown", "leaf-not-satellite"),
+               "satB explicit opt-out self-env fails closed (not carved)")
+        v, r = uj._supervision_classify_satellite(
+            "ensemble-satellite-views@sandbox.service",
+            env={"ENSEMBLE_SELF_ENV": "bogus", "POSTGRES_DB": "ensemble_dev"})
+        expect((v, r) == ("unknown", "leaf-not-satellite"),
+               "satB garbage marker + dev db → auto-derived dev; @sandbox not matched")
+        v, r = uj._supervision_classify_satellite(
+            "ensemble-satellite-views@dev.service",
+            env={"ENSEMBLE_SELF_ENV": "bogus", "POSTGRES_DB": "ensemble_dev"})
+        expect((v, r) == ("satellite", "qualified-user-bus"),
+               "satB garbage marker → auto-derive POSTGRES_DB=ensemble_dev → dev")
+        with tempfile.TemporaryDirectory(prefix="sup-py-satB.") as td5:
+            inst5 = Path(td5)
+            (inst5 / ".env").write_text("ENSEMBLE_SELF_ENV=live\n")
+            env5 = {"INSTALL_DIR": str(inst5)}
+            v, r = uj._supervision_classify_satellite(
+                "ensemble-satellite-views@live.service", env=env5)
+            expect((v, r) == ("satellite", "qualified-user-bus"),
+                   "satB .env rung: ENSEMBLE_SELF_ENV=live in INSTALL_DIR/.env → @live carved")
+            v, r = uj._supervision_classify_satellite(
+                "ensemble-satellite-views@live.service",
+                env=dict(env5, ENSEMBLE_SELF_ENV="dev"))
+            expect((v, r) == ("unknown", "leaf-not-satellite"),
+                   "satB env var wins over .env")
+            with tempfile.TemporaryDirectory(prefix="sup-py-satB-sbx.") as td6:
+                inst6 = Path(td6)
+                (inst6 / "releases").mkdir()   # no .env: no marker signal
+                v, r = uj._supervision_classify_satellite(
+                    "ensemble-satellite-views@sandbox.service",
+                    env={"INSTALL_DIR": str(inst6)})
+                expect((v, r) == ("satellite", "qualified-user-bus"),
+                       "satB auto-derive sandbox (INSTALL_DIR with releases/, non-canonical basename)")
+        expect(uj._supervision_self_env({"ENSEMBLE_SELF_ENV": "dev"}) == "dev"
+               and uj._supervision_self_env({"ENSEMBLE_SELF_ENV": "off"}) is None
+               and uj._supervision_self_env({}) is None,
+               "satB _supervision_self_env: explicit dev / opt-out None / no-signal None")
+
+        # ── W3 (review 2026-12-19): the EFFECTIVE drop-in dir set — type-level
+        # `service.d` and the dash-truncated `ensemble-.service.d` — is parsed
+        # under the same strict rule (never a silent fleet-wide refuse) ──────
+        with tempfile.TemporaryDirectory(prefix="sup-py-w3.") as td7:
+            u7 = Path(td7) / "units"
+            u7.mkdir()
+            (u7 / "ensemble-views.service").write_text(
+                "[Unit]\nPartOf=ensemble-main.service\n[Service]\nType=simple\n")
+            e7 = {"ENSEMBLE_SUPERVISION_UNIT_DIRS": str(u7),
+                  "SUPERVISION_UNIT": "ensemble-main.service"}
+            (u7 / "service.d").mkdir()
+            (u7 / "service.d" / "10-svc.conf").write_text(
+                "[Service]\nEnvironment=X=1\n")
+            v, r = uj._supervision_classify_satellite("ensemble-views.service", env=e7)
+            expect((v, r) == ("satellite", "qualified"),
+                   f"W3 service.d [Service]-only keeps shape A qualified (got {(v, r)})")
+            (u7 / "service.d" / "10-svc.conf").write_text(
+                "[Unit]\nPartOf=ensemble-main.service\n")
+            v, r = uj._supervision_classify_satellite("ensemble-views.service", env=e7)
+            expect((v, r) == ("unknown", "partof-in-dropin"),
+                   "W3 service.d PartOf ⇒ partof-in-dropin")
+            (u7 / "service.d" / "10-svc.conf").unlink()
+            (u7 / "service.d").rmdir()
+            (u7 / "ensemble-.service.d").mkdir()
+            (u7 / "ensemble-.service.d" / "10-svc.conf").write_text(
+                "[Service]\nEnvironment=X=1\n")
+            v, r = uj._supervision_classify_satellite("ensemble-views.service", env=e7)
+            expect((v, r) == ("satellite", "qualified"),
+                   "W3 ensemble-.service.d [Service]-only keeps shape A qualified")
+            (u7 / "ensemble-.service.d" / "10-svc.conf").write_text(
+                "[Unit]\nPartOf=ensemble-main.service\n")
+            v, r = uj._supervision_classify_satellite("ensemble-views.service", env=e7)
+            expect((v, r) == ("unknown", "partof-in-dropin"),
+                   "W3 ensemble-.service.d PartOf ⇒ partof-in-dropin")
+            (u7 / "ensemble-.service.d" / "10-svc.conf").unlink()
+            (u7 / "ensemble-.service.d").rmdir()
+            (u7 / "ensemble-views.service.d").write_text("not a directory\n")
+            v, r = uj._supervision_classify_satellite("ensemble-views.service", env=e7)
+            expect((v, r) == ("unknown", "exotic-dropin-dir"),
+                   "W3 a drop-in path that is a FILE ⇒ exotic-dropin-dir")
+        # ── S2: .env quote forms — both ends required; malformed fails closed ──
+        with tempfile.TemporaryDirectory(prefix="sup-py-s2.") as td8:
+            i8 = Path(td8)
+            (i8 / ".env").write_text('ENSEMBLE_SELF_ENV="live\n')   # MALFORMED
+            v, r = uj._supervision_classify_satellite(
+                "ensemble-satellite-views@live.service", env={"INSTALL_DIR": str(i8)})
+            expect((v, r) == ("unknown", "leaf-not-satellite"),
+                   "S2 malformed .env quote ⇒ unresolved ⇒ not carved (fail closed)")
+            (i8 / ".env").write_text('ENSEMBLE_SELF_ENV="live"\n')
+            v, r = uj._supervision_classify_satellite(
+                "ensemble-satellite-views@live.service", env={"INSTALL_DIR": str(i8)})
+            expect((v, r) == ("satellite", "qualified-user-bus"),
+                   "S2 balanced .env quotes ⇒ live carved")
+            (i8 / ".env").write_text("export ENSEMBLE_SELF_ENV = 'dev'\n")
+            v, r = uj._supervision_classify_satellite(
+                "ensemble-satellite-views@dev.service", env={"INSTALL_DIR": str(i8)})
+            expect((v, r) == ("satellite", "qualified-user-bus"),
+                   "S2 .env export form ⇒ dev carved")
+        # ── Obs-1: `PartOf=` EMPTY RESET is honoured (both orders) ────────────
+        with tempfile.TemporaryDirectory(prefix="sup-py-po.") as td9:
+            u9 = Path(td9) / "units"
+            u9.mkdir()
+            e9 = {"ENSEMBLE_SUPERVISION_UNIT_DIRS": str(u9),
+                  "SUPERVISION_UNIT": "ensemble-main.service"}
+            (u9 / "ensemble-views.service").write_text(
+                "[Unit]\nPartOf=ensemble-main.service\nPartOf=\n[Service]\nType=simple\n")
+            v, r = uj._supervision_classify_satellite("ensemble-views.service", env=e9)
+            expect((v, r) == ("unknown", "partof-target-mismatch"),
+                   f"Obs-1 PartOf set-then-RESET ⇒ NOT a satellite (got {(v, r)})")
+            (u9 / "ensemble-views.service").write_text(
+                "[Unit]\nPartOf=\nPartOf=ensemble-main.service\n[Service]\nType=simple\n")
+            v, r = uj._supervision_classify_satellite("ensemble-views.service", env=e9)
+            expect((v, r) == ("satellite", "qualified"),
+                   "Obs-1 PartOf empty-then-set re-adds ⇒ qualified (reset not over-applied)")
+            (u9 / "ensemble-views.service").write_text(
+                "[Unit]\nPartOf=ensemble-main.service\nPartOf=\nPartOf=ensemble-main.service\n"
+                "[Service]\nType=simple\n")
+            v, r = uj._supervision_classify_satellite("ensemble-views.service", env=e9)
+            expect((v, r) == ("satellite", "qualified"),
+                   "Obs-1 PartOf set-reset-set re-adds ⇒ qualified")
+        expect(uj.SUPERVISION_SATELLITE_VERDICT == "satellite"
+               and uj.SUPERVISION_SATELLITE_UNKNOWN == "unknown",
+               "sat verdict vocabulary pinned (satellite | unknown)")
 
     print(f"\n=== ALL PYTHON SUPERVISION PINS PASSED ({PASSED}) ===")
 

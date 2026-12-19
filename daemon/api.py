@@ -1281,6 +1281,56 @@ async def lifespan(app: FastAPI):
     )
     await manager.initialize()
 
+    # ── SATELLITES (D10): the kingdom-node start-time satellite ensure ────
+    # ONE placement (plan §7): immediately AFTER manager.initialize() and
+    # BEFORE capture_boot_epoch. The audit table is created BEFORE the task
+    # is scheduled (plan §8 / C) so the first audit write on a fresh boot
+    # can never be audit-less. Bounded fire-and-forget: the task does NOT
+    # gate readyz (a satellite is not a boot dependency) and it is cancelled
+    # in the shutdown sequence below (the readiness-refresher pattern).
+    # Role/duty gating lives INSIDE the ensure (the arming gate's five legs,
+    # incl. the C1 physical-identity leg) — this hook is the main app only.
+    try:
+        from daemon.repositories.satellites.models import SatelliteAuditEvent
+        from daemon.repositories.satellites.repository import (
+            SatelliteAuditRepository,
+        )
+        from daemon.satellites.ensure import satellite_ensure
+        from daemon.satellites.manifest import load_manifest
+
+        # M25: create ONLY the satellites table (``__table__.create``, as the
+        # CLI does) — ``metadata.create_all`` would walk the ENTIRE model
+        # catalog on every boot, and boot wall clock sits under the 120 s
+        # boot SLO. ``checkfirst=True`` keeps re-boots idempotent.
+        SatelliteAuditEvent.__table__.create(manager.engine, checkfirst=True)
+        _satellite_audit_repo = SatelliteAuditRepository(manager.engine)
+        app.state.satellite_audit_repository = _satellite_audit_repo
+        app.state.satellite_ensure_task = asyncio.create_task(
+            satellite_ensure(
+                repo=_satellite_audit_repo,
+                manifest=load_manifest(),
+                env_name=None,  # the arming gate resolves (and memoises) it
+                main_port=getattr(getattr(config, "daemon", None), "port", None),
+                metrics_env_value=os.environ.get("LIMITS_METRICS_LISTENER_PORT"),
+                # M23: main_port_raw mirrors the RAW env tier config.yaml consumes
+                # (`port: ${PORT:-8088}`, Phase-0 finding F3) — the resolved int
+                # cannot surface an unstable/unresolved template value, the raw can.
+                # PORT is the ONLY raw source: the YAML default (`:-8088`) already
+                # beats any ambient DAEMON_PORT, so reading DAEMON_PORT here could
+                # only manufacture a spurious fail-closed refusal.
+                main_port_raw=os.environ.get("PORT"),
+                anomaly_service=getattr(manager, "anomaly_service", None),
+            ),
+            name="satellite-ensure",
+        )
+        daemon_logger.info(
+            "[Satellites] ensure scheduled (post-initialize, pre-boot-epoch)"
+        )
+    except Exception as _sat_err:  # noqa: BLE001 — never wedges boot
+        daemon_logger.warning(
+            "[Satellites] ensure scheduling failed (boot continues): %s", _sat_err
+        )
+
     # Stop-frozen heartbeat amnesty (incident r-20260929-170301-0cb2):
     # capture THIS process's boot epoch, in DB time, as the anchor for
     # heartbeat-staleness evidence (readiness queue_freshness excludes
@@ -5315,6 +5365,25 @@ async def lifespan(app: FastAPI):
     # Shutdown NotificationBroadcaster
     if notification_broadcaster is not None:
         await notification_broadcaster.shutdown()
+
+    # Stop the satellite ensure (SATELLITES D10) — the same shape as the
+    # readiness refresher below. A cancellation between kill and start is
+    # audited by the ensure itself (a terminal `ensure:interrupted` row), so
+    # no run ends on a bare `kill-pending`; the bounded cancel-await keeps
+    # shutdown snappy (the ensure's own I/O is bounded).
+    if hasattr(app.state, "satellite_ensure_task"):
+        satellite_task = app.state.satellite_ensure_task
+        if satellite_task is not None and not satellite_task.done():
+            satellite_task.cancel()
+            # S8: bound the post-cancel await — a wedged ensure must not hang
+            # shutdown (the ensure's own terminal-row commit is bounded too).
+            try:
+                await asyncio.wait_for(satellite_task, timeout=10.0)
+            except (asyncio.CancelledError, asyncio.TimeoutError):
+                pass
+            except Exception as e:
+                logger.warning(f"[Satellites] ensure shutdown error: {e}")
+        app.state.satellite_ensure_task = None
 
     # Stop the readiness composite refresher (Auto-Restart Phase 1).
     # Cheap to stop and first in line: once shutdown begins the

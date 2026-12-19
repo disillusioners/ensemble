@@ -727,3 +727,220 @@ Reason-token taxonomy (two tiers; every refusal carries exactly one
   family in the token itself, so a journal/history grep reads without
   this runbook open. New tokens SHOULD be descriptive unless they extend
   an existing legacy family.
+
+
+---
+
+## 9. Supervised satellite units (systemd) — the promote's C4 carve-out (2026-12-19)
+
+**Commission:** job `444af3e6`, board `wi-a6590db9`; the satellites plan is merged
+on `origin/latest` as `150db2d00` (`.agents/shared/planning/satellites/` —
+`plan.md` / `decisions.md` / `architecture-recommendation.md` citations below are
+read at `origin/latest`). **Code:** `scripts/upgrade/lib.sh`
+`_supervision_satellite_carve` + `_supervision_owned_pids` (census);
+`scripts/stop-ensemble.sh` `_classify` (pid-scoped stop); python TEST / ADVISORY
+twin `daemon/tools/upgrade_journal.py` `_supervision_classify_satellite` (NO
+production caller — it exists so the twins-agree corpus proves the python
+mirror matches the shell gate; do not wire it into a production path); tests
+`tests/test_satellite_carve.sh` (§G = shape B) and
+`tests/test_supervision_twins.sh` §B2. **Extension 2026-12-19 — the user-bus
+satellite shape (shape B): devops report `992dc578`, build lane `c339af7d`.**
+
+### 9.1 What the carve-out does (and what it does NOT do)
+
+A **satellite-node** (today `ensemble-views.service`, the pre-cutover public
+live-views unit — `PartOf=ensemble-main.service`,
+`WantedBy=ensemble-main.service`, wants-link
+`/etc/systemd/system/ensemble-main.service.wants/ensemble-views.service`; the
+deployment record is `docs/runbooks/ensemble-views-standalone.md`) runs the SAME
+frozen `ensemble-prod` binary as the **kingdom-node** (the main daemon). The
+ownership census therefore admits its pids: `_supervision_owned_pids` Tier-1a
+matches `<INSTALL>/current/ensemble-prod`, Tier-1b any `comm=ensemble-prod`
+whose cwd is the install dir. Before the carve-out a live satellite tripped
+`supervision_dualfight_check` Check A (`owned-pids-outside-unit-cgroup` ⇒ halt
++ exit 78 PRE-TXN), mis-resolved the AUTO unit resolver (`head -1`), and the
+pid-scoped stop shapes would have TERMed it (NC2).
+
+**C4 — the carve-out — is BY CGROUP LEAF, never path-based** (plan.md:181
+"Single carve point (G)"; decisions.md:114 "Supervision census (C4)"; NC12).
+It removes a supervised satellite pid from the owned set at BOTH carve points —
+the census (`_supervision_owned_pids`, `scripts/upgrade/lib.sh`) and the
+pid-scoped stop tier (`_classify`, `scripts/stop-ensemble.sh`; `restart.sh`
+has no stop shape of its own — it delegates to `stop_via_stop_script`) —
+through ONE predicate, `_supervision_satellite_carve`:
+
+    pid → /proc/<pid>/cgroup → leaf ∈ the satellite leaf set → unit on disk
+    → the BASE unit file declares PartOf=<our unit>.
+
+**TWO recognised shapes** (shape B = extension 2026-12-19, devops report
+`992dc578`, build lane `c339af7d`): the satellite's start unit moved to the
+**USER bus** — a transient `ensemble-satellite-views@<self-env>.service`
+whose cgroup leaf is
+`user.slice/user-1000.slice/user@1000.service/app.slice/ensemble-satellite-views@<self-env>.service`
+— NOT a `PartOf=ensemble-main.service` unit in `/system.slice`, and it has NO
+unit file and NO `PartOf=` by design (plan.md:99). Both shapes are recognised:
+
+- **shape A** (pre-cutover, system bus) — `ensemble-views.service`: leaf ∈
+  the satellite leaf set → unit on disk → the BASE file declares
+  `PartOf=<our unit>` (the strict rule below).
+- **shape B** (user-bus transient) — the cgroup **leaf** must equal, anchored
+  in full, `ensemble-satellite-views@<self-env>.service`, where `<self-env>`
+  is the resolved `ENSEMBLE_SELF_ENV` (`dev|demo|live|sandbox`). Leaf segment
+  ONLY — no path / prefix / substring / `user.slice` test: the user manager
+  (`user@1000.service`, a path component), portals
+  (`xdg-desktop-portal*.service`) and every other user unit stay excluded;
+  `@<other-env>`, prefix/suffix variants and `@.service` never match;
+  unresolved or explicit opt-out (`0|false|no|off`) ⇒ no match ⇒ the pid
+  STAYS owned (fail closed). `<self-env>` resolution: `ENSEMBLE_SELF_ENV` env
+  → `INSTALL_DIR/.env` → auto-derive (install dir with `releases/` and a
+  non-canonical basename → `sandbox`; canonical `agents-ensemble` /
+  `agents-ensemble-demo` + `POSTGRES_DB` cross-check → `live`/`demo`;
+  `POSTGRES_DB=ensemble_dev` → `dev`).
+
+**TWO-GATE structure.** A pid is classified at all only if the census
+ownership tiers admit it (gate 1; the user-bus satellite is admitted by TIER
+1b — argv `{release}/ensemble-prod satellite-exec`, i.e.
+`releases/<ver>/ensemble-prod` not `current/ensemble-prod`, + cwd = the
+install dir); the leaf/name match is gate 2. Both carve points call the same
+predicate, so the pid-scoped stop shapes skip the user-bus satellite too (no
+TERM on its pid). No broad `user.slice` rule exists anywhere.
+
+- **Satellite leaf set (shape A only)** — default ONLY
+  `ensemble-views.service`; overridable via
+  `ENSEMBLE_SUPERVISION_SATELLITE_LEAVES` (space-separated names/globs).
+  Shape B is not governed by that list.
+- **Effective drop-in dir set (W3)** — shape A parses the unit's own
+  `<unit>.d/*.conf`, EVERY dash-truncation (`ensemble-.service.d/*.conf`) and
+  the type-level `service.d/*.conf` — all part of the effective config per
+  systemd.unit(5) — under the same strict rule (a relationship key ⇒ refuse;
+  `[Service]`-only keys ⇒ fine; unreadable / non-regular ⇒ refuse). A
+  host-wide `service.d/` override therefore neither disables shape A nor
+  smuggles a relationship in. Same-basename collisions: unit-dir precedence
+  (`/etc` > `/run` > `/usr`) is the outer key, dir specificity the inner key.
+- **Refusal diagnostic (W2)** — when a satellite-LOOKING leaf (shape A list
+  or the shape-B name shape) is refused, ONE stderr line names the reason:
+  `supervision: satellite carve-out REFUSED pid <pid> (leaf <leaf>): <reason>
+  — pid stays owned`. stderr only (the census stdout stays a clean pid list),
+  once per refused pid per process, never a journal emitter; the refusal path
+  itself is unchanged (token `owned-pids-outside-unit-cgroup`, bare exit 78).
+- **Test seam — `ENSEMBLE_SUPERVISION_PROC_ROOT` (default `/proc`)** — lets
+  the carve-out's suites inject a synthetic cgroup for REAL fixture processes
+  (the house "injected proc_root" rule). It is read ONLY by the carve
+  predicate (the census leaf read, `_supervision_satellite_carve`, the stop
+  pre-pass); every other cgroup reader (the classify ladder, the containment
+  ladders, the DUAL_FIGHT port-holder reads) keeps the real `/proc`.
+  **Operators should NOT set it** — a wrong value makes the carve classify
+  against the wrong cgroup rows.
+- **<our unit>** — `$SUPERVISION_UNIT`, else `$ENSEMBLE_RESTART_UNIT`; else
+  AUTO = the cgroup leaf of at least one OTHER owned candidate (no core
+  candidate ⇒ nothing is carved: fail closed).
+- **Strict, fail-closed** — `PartOf=` from the BASE unit file only; any
+  drop-in assigning a relationship key (`PartOf/Wants/Requires/BindsTo/Before/
+  After/ExecStart`), a masked unit, an unreadable / unparsable file or a
+  missing unit ⇒ refused and the pid STAYS owned (the existing stray path —
+  token `owned-pids-outside-unit-cgroup` unchanged). Off Linux: zero /proc and
+  zero disk reads.
+- **Effect with a live satellite** — `supervision_preflight` (promote,
+  rollback, `restart.sh`) is `conforming`; the promote neither halts on the
+  satellite (census / DUAL_FIGHT) nor signals it (the pid-scoped stop shapes
+  skip it — no TERM on its pid).
+
+**What the carve-out does NOT do — systemd does.** On a UNIT-MANAGED main
+stop/restart, the unit's own `PartOf=ensemble-main.service` propagates the
+operation (stop unconditionally; restart as TRY-RESTART) and the `.wants`
+symlink is what pulls the satellite back in on the main's start — that is
+**systemd**, not the pipeline scripts; the wrapper
+(`scripts/systemd/ensemble-views`) resolves `<INSTALL_DIR>/current/ensemble-prod`
+at its own start. In the PID-scope stop branch (no unit) the satellite is left
+untouched on the old release — **E10: left alone; the `stale-version` 503
+answers** (plan.md:201).
+
+Pre-cutover the old unit declares `PartOf=` — stop propagation is unconditional
+(systemd.unit(5), host v255), so NC1/NC2 literally hold POST-cutover; that is
+why the plan's cutover is sequenced disable-first → promote → verify. Recorded
+residual (one sentence, no guard): a second instance of our own install's
+daemon placed under a satellite-named unit is ours by construction (it fails
+the honest-process test) yet the leaf-name carve exempts it — adjudication memo
+§6.5.
+
+### 9.2 The fix does not apply to its own promote — the operator bridge
+
+`daemon/tools/upgrade_tools.py` resolves `ENSEMBLE_UPGRADE_SCRIPTS_DIR` first,
+and the live `.env` pins it to the scripts-pin worktree, so the pin ALWAYS
+wins over the release-local bundle; `stage.sh` advances the pin at STAGE time
+to the staged release's `SOURCE_COMMIT`. **A carve-out merged now takes effect
+only for a promote of a release STAGED after the merge.** The already-staged
+v0.32.92 / v0.32.93 run the pre-fix pin and still halt at exit 78 — for THAT
+promote the operator bridge applies:
+
+    systemctl stop ensemble-views.service      # before the ceremony
+
+Dark window: `view.ensem.dev` is down from the stop until the main's next
+start pulls the satellite back in. The **`.wants` symlink is the return path**
+(`PartOf=` alone does not start it; the main's start does) — do NOT `disable`
+the unit: the wants-link must stay; the stop is enough to clear the census.
+
+### 9.3 Ceremony order + window rule
+
+1. **Merge** the carve-out.
+2. **Cut** the release: integration tip → bump commit → annotated tag AT the
+   bump → push explicit refspecs (never `--tags`) → stage detached at the tag.
+3. **STAGE it** — this is the step that makes the fix effective (`stage.sh`
+   advances the scripts pin to the release's `SOURCE_COMMIT`).
+4. **Cutover**: disable-first → promote → verify (plan.md:179-182 §9).
+
+**Window rule.** Between merge and stage the pin is the OLD one: no promote,
+`restart.sh` or `rollback.sh` may run in that window unless the satellite is
+already disabled (the old pin's pid-scoped stop TERMs it — NC2 fails). After
+stage, the pin carries the carve-out.
+
+### 9.4 Shape B, kingdom-node hand-off, recorded correction
+
+- **Shape B is recognised** (extension 2026-12-19 — supersedes the earlier
+  "transient leaf deferred" wording): the user-bus transient
+  `ensemble-satellite-views@<self-env>.service` is carved by its anchored
+  leaf match against the resolved self-env (§9.1) even though plan.md:99
+  gives it NO `PartOf=`/`Wants=` — it needs neither. The `--unit=` guard
+  (plan W2: option values bypass the guard) remains the satellites Phase-1
+  lane's; a process that can already mint a unit under the exact attested
+  `@<self-env>` name is inside that recorded residual, not solved here.
+- **Kingdom-node hand-off:** when the kingdom-node starts managing the
+  satellite, the unit retires and this preflight arm narrows to the
+  kingdom-node's own satellite record.
+- **Correction recorded for the satellites lane** (their docs live on
+  `latest` — not edited from this base): `decisions.md:114`/`:184` and
+  `plan.md:196` frame the halt by "unit mtime after the last promote". No
+  mtime-vs-last-promote comparison exists in `scripts/upgrade/*.sh` — the halt
+  is caused SOLELY by the cgroup-leaf mismatch in Check A (adjudication memo
+  §4.3).
+
+### 9.5 HAZARD — stale satellite + retention window (uncovered; reported, not solved)
+
+The carve-out has NO lifecycle legs by design (E2: no main signals). The plan
+states the hazard and leaves it open:
+
+> **plan.md:199** — **Hazard c — old-release dir vs retention.** Retention's liveness probe (`_retention_liveness_holder`, `scripts/upgrade/lib.sh:12439-12479`) HOLDs a live release dir (`:12704-12728`; fail-closed on unreadable /proc `:12711-12719`); after ~2 promotes it becomes a candidate when total > `RETENTION_KEEP=3` (`:425`); residuals (different uid, unreadable /proc) could break lazy `__file__` reads. Hold-file deferred.
+
+> **plan.md:201** — **`E10` — promote leaves the old-release satellite alive.** It answers (`stale-version` 503 = answering, §2) → left alone; the public surface keeps the PREVIOUS release, including security fixes, until it dies or an operator stops it and restarts the king; version roll deferred.
+
+> **plan.md:215** — | Retention hold-file (`<install>/data/satellites/holds/<release>`) | Matters once version roll / long-lived pinning exists. |
+
+> **architecture-recommendation.md:131** — | O-1 | **Pre-existing: the next promote halts at supervision preflight** (census matches today's satellite) — independent of this feature | 🔴 | stated plainly; the cutover's `disable --now` clears the census for the promote that follows | until the Phase-1 carve-out ships, every promote needs the old views unit stopped first (downtime) |
+
+**Line-anchor note (S5).** The `lib.sh` line numbers inside the quotes are the
+PLAN's, read against base `1ffdb75c2` — navigate by FUNCTION NAME, never by
+line: at base `_retention_liveness_holder` is `scripts/upgrade/lib.sh:12439-12479`
+(the C4 carve-out inserted lines above it, so at HEAD it sits lower); the
+`retention_evict` liveness call is `holder="$(_retention_liveness_holder
+"$PROC_ROOT" "$p")` at base `:12709` inside the `:12704-12729` block (the rc-2
+fail-closed arm follows at `:12711-12719`); `RETENTION_KEEP=3` is `:425`
+(unchanged — it sits above the carve block).
+
+**The gap, plainly:** an ordinary promote run AFTER the carve-out is staged
+but BEFORE the disable-first cutover, in the PID-scope branch, leaves a STALE
+satellite — still serving the pre-promote release — whose release directory
+is protected ONLY by the retention liveness probe (`_retention_liveness_holder`
+holds a release dir when a live pid's `cwd`/`exe`/`root` links into it;
+residuals: unreadable `/proc`, a different uid, a holder that never opens the
+dir through one of those links). The hold-file that would pin that directory
+is deferred. Not solved in this change.

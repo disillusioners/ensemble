@@ -54,6 +54,41 @@ no passcodes, no LAN addresses beyond the set the receipts already carry
 
 ---
 
+## Satellite model addendum (2026-12-19) — supersedes the static-unit lifecycle below
+
+The deployment record below (the executed `ensemble-views.service` install of 2026-12-18/19)
+remains the historical record. The target model from the SATELLITES build replaces the static
+system unit with a **kingdom-node start-time ensure**; the operator procedure is
+`docs/runbooks/satellites-cutover.md`. The cutover date is the Emperor's decision and is
+**NOT scheduled** — this addendum records the model only.
+
+- **Unit:** a **USER-bus transient unit** `ensemble-satellite-views@<self-env>.service`
+  (`systemd-run --user`), started from code at every kingdom-node start. `--collect`;
+  `Restart=no`; **NO `User=` / `--uid` / `--gid`** — on the user bus they break the unit
+  (`216/GROUP`); the unit runs as the caller. The daemon env lacks the bus variables, so the
+  call sets `XDG_RUNTIME_DIR=/run/user/<uid>` and
+  `DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/<uid>/bus` explicitly.
+- **Port map (E11):** live **9850** · demo **9851** · dev **9852**. **v1 arms LIVE only**
+  (`armed_deployments == ("live",)`) — the demo/dev rows are refusal-table data only; a
+  non-live kingdom-node can never start or kill on 9851/9852.
+- **Versioning (E13, Emperor ruling 2026-12-19):** at kingdom-node start the ensure probes
+  `/views/livez`: not living ⇒ the approved kill-by-port + start path; living on a DIFFERENT
+  release ⇒ graceful shutdown, start, bounded health wait, verify the NEW release answers;
+  living on the SAME release ⇒ leave alone (same pid). The release is learned **locally**
+  (`readlink /proc/<pid>/exe` → `releases/<ver>/…`, corroborated by start time), never over
+  HTTP (`/views/livez` carries no version); unestablishable ⇒ refuse + report, kill nothing.
+  Any mismatch is replaced, including the rollback shape.
+- **Sandbox disclosure:** user transient units skip the mount-namespace sandbox. Of the 24
+  designed directives, **4 are dropped at the call** (exec-refused 218/CAPABILITIES) —
+  `PrivateDevices`, `ProtectKernelModules`, `ProtectKernelLogs`, `CapabilityBoundingSet` —
+  and **6 are passed but NOT enforced** — `ProtectSystem`, `ProtectHome`, `PrivateTmp`,
+  `ProtectKernelTunables`, `ProtectControlGroups`, `ReadWritePaths`. Both sets are disclosed
+  in the `satellite_audit_events` audit row.
+- **Audit:** `satellite_audit_events`; a `kill-pending` row is committed before any signal
+  (a failed audit write ⇒ no signal and no start).
+
+---
+
 ## (a) Preconditions
 
 All must hold before §(b). STOP and report if any fails.
@@ -227,6 +262,11 @@ it with `enable --now`.)
 - `PartOf=ensemble-main.service` ⇒ the sidecar restarts with main on a promote ⇒ both
   processes stay on ONE release.
 - No `Requires=`, no `BindsTo=` ⇒ the public surface is NOT killed by the main failing.
+
+**Dated note (2026-12-19):** these `PartOf=`/`WantedBy=` semantics are superseded by the
+satellite model (addendum above). With the ensure path, the promote's own restart of the main
+triggers the satellite roll at the NEW main's start (E13); the unit carries no `PartOf=` toward
+the main and is never enabled at boot. See `docs/runbooks/satellites-cutover.md`.
 
 **Wants-link path (VERIFIED):** `/etc/systemd/system/ensemble-main.service.wants/ensemble-views.service -> /etc/systemd/system/ensemble-views.service`.
 
@@ -489,6 +529,62 @@ applied. The `www` route stays `ensemble/ensemble-ensem-dev-route` gen 2: single
 
 ---
 
+## (j) Promote, restart, rollback — the C4 carve-out (2026-12-19)
+
+**What a promote does with this unit now: account for it, and nothing else.**
+The **C4 carve-out — by cgroup leaf, never path-based** — removes a supervised
+satellite pid from the owned-pid set at BOTH carve points
+(`_supervision_owned_pids` in `scripts/upgrade/lib.sh` — the census — and the
+Tier-1b `_classify` in `scripts/stop-ensemble.sh`; `restart.sh` has no stop
+shape of its own, it delegates to `stop_via_stop_script`). Default leaf set =
+`ensemble-views.service` only (`ENSEMBLE_SUPERVISION_SATELLITE_LEAVES`
+overrides); the unit's BASE file must declare `PartOf=<our unit>` — strict,
+fail-closed (a drop-in relationship key, masked, unreadable, unparsable or
+missing unit ⇒ the pid stays owned). With a live satellite
+`supervision_preflight` is `conforming`: the promote neither halts on it
+(census / DUAL_FIGHT) nor signals it (the pid-scoped stop shapes skip it —
+no TERM on its pid). Dated pointer: commission job `444af3e6`, board
+`wi-a6590db9`; satellites merge `150db2d00`, 2026-12-19.
+
+**Shape B — the user-bus satellite (extension 2026-12-19; devops `992dc578`,
+build lane `c339af7d`).** The satellite's start unit moved to the USER bus: a
+transient `ensemble-satellite-views@<self-env>.service` (cgroup leaf under
+`user.slice/user-1000.slice/user@1000.service/app.slice/`, no unit file, no
+`PartOf=`). The carve-out recognises it as a SECOND shape: anchored full-leaf
+equality against `ensemble-satellite-views@<self-env>.service` with the
+resolved `ENSEMBLE_SELF_ENV` (env → `INSTALL_DIR/.env` → auto-derive; leaf
+segment only — `user@1000.service` / portals / other user units are never
+matched, and unresolved/opt-out fails closed). It is admitted by census tier
+1b (`releases/<ver>/ensemble-prod satellite-exec`, cwd = install) and carved
+at both carve points like shape A.
+
+**What is systemd, not the pipeline.** On a UNIT-MANAGED main stop/restart
+the unit's own `PartOf=ensemble-main.service` propagates the operation (stop
+unconditionally; restart as TRY-RESTART) and the `.wants` symlink
+(`ensemble-main.service.wants/ensemble-views.service`) pulls the sidecar back
+in on the main's start; the wrapper (`scripts/systemd/ensemble-views`)
+resolves `<INSTALL_DIR>/current/ensemble-prod` at its OWN start. In the
+PID-scope stop branch (no unit) the satellite is left untouched on the old
+release — E10: left alone, the `stale-version` 503 answers.
+
+**Pre-cutover caveat.** While `PartOf=ensemble-main.service` is still
+declared, stop propagation is unconditional — NC1/NC2 literally hold
+POST-cutover; that is why the plan's cutover is sequenced disable-first →
+promote → verify.
+
+**The fix does not apply to its own promote.** The live `.env` pins
+`ENSEMBLE_UPGRADE_SCRIPTS_DIR` to the scripts-pin worktree and the pin ALWAYS
+wins; `stage.sh` advances the pin at STAGE time. The already-staged
+v0.32.92 / v0.32.93 run the pre-fix pin and still halt at 78 — for THAT
+promote the operator stops the satellite first
+(`systemctl stop ensemble-views.service`: dark window on `view.ensem.dev`
+until the main's start pulls it back through the wants-link — do NOT
+`disable` the unit). Full semantics, ceremony order, the merge→stage window
+rule and the stale-satellite/retention HAZARD: `docs/runbooks/systemd-adoption.md`
+§9.
+
+---
+
 ## EVIDENCE / STATUS table
 
 Transcribed from the APPLY STATUS blocks (first `2026-12-18T22:42Z`, second
@@ -549,5 +645,7 @@ release state, or `.env`.
 - Passcode lane deployment: `docs/runbooks/live-view-passcode-deployment.md`.
 - Linux/VM systemd adoption: `docs/runbooks/systemd-adoption.md`.
 - Deployment topology: `docs/deployment.md`.
+- Satellite cutover (target model — USER-bus transient unit, start-time ensure):
+  `docs/runbooks/satellites-cutover.md`.
 - Plan set: `.agents/shared/planning/live-views-standalone-public-surface/`.
 - DevOps receipts: `/home/nea/Code/data-center-scripts/.agents/shared/planning/view-ensem-dev-public-lane/`.

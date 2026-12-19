@@ -580,6 +580,32 @@ Until now the install dir's `scripts/` trees were **out-of-band copies**: NO pac
 
 **Release obligation (the operator step — NOT an agent step).** `PIPELINE_SCRIPTS_REV` lives in `scripts/upgrade/lib.sh` and `PIPELINE_SCRIPTS_FLOOR_COMMIT` in `daemon/tools/upgrade_tools.py`; the stamp is the commit the shipped scripts claim to contain, so **the first release that ships this family must RE-PIN both constants to a commit that contains the whole family** (D6-8: the two travel together). Until that re-pin, `stage.sh` **refuses** with `PIPELINE_SCRIPTS_REV=… does not COVER the shipped executor family` and names the paths that were absent at the stamped commit — fail-closed on purpose: on a non-git pinned scripts dir the stamp IS the whole provenance (Q2/D6-11), so a stamp that does not cover what ships is a lie. Remedy: re-pin the two constants to the merge commit that introduced the family, then re-stage. **ANCESTOR SEMANTICS (F7/A4, review round 1): the named commit need NOT be the literal last commit to touch `scripts/upgrade/`** — commits may legitimately follow the re-pin (the stamp is not invalidated by later work). The gates are RELATIONAL, not recency-based: the floor gate requires the named commit to be an **ancestor** of the executing tree (`git merge-base --is-ancestor`), the arm-time verdict requires ancestry + parses the stamp VALUE (the lib.sh digest it records is an audit artefact, never a gate input — a checkout carrying local edits still ARMS), and stamp/floor parity is a byte-equality of the two constants. A re-pin is therefore owed only when a *family member ships that the named commit lacks* (the coverage gate), not merely because the tree advanced. Details + the exact edit sites: `docs/runbooks/upgrade-drills.md` §A.8.
 
+### 6.8b Supervised satellite units (systemd) — the promote's C4 carve-out (2026-12-19)
+
+`ensemble-views.service` (the pre-cutover public live-views unit —
+`docs/runbooks/ensemble-views-standalone.md`) runs the same frozen
+`ensemble-prod` binary as the main daemon, so the supervision ownership census
+admits its pids. The **C4 carve-out — by cgroup leaf, never path-based**
+(satellites merge `150db2d00`; job `444af3e6`, board `wi-a6590db9`) removes a
+supervised satellite pid from the owned set at both carve points
+(`_supervision_owned_pids` in `scripts/upgrade/lib.sh` and the pid-scoped
+stop's `_classify` in `scripts/stop-ensemble.sh`): cgroup leaf ∈ the satellite
+leaf set (default only `ensemble-views.service`) AND the BASE unit file
+declares `PartOf=<our unit>` — strict, fail-closed. A SECOND shape (extension
+2026-12-19; devops `992dc578`, build lane `c339af7d`) is the user-bus
+transient `ensemble-satellite-views@<self-env>.service` (leaf under
+`user.slice/user-1000.slice/user@1000.service/app.slice/`, no unit file, no
+`PartOf=`): anchored full-leaf equality against the resolved
+`ENSEMBLE_SELF_ENV`; leaf only, never a `user.slice` rule. With a live
+satellite the supervision preflight is `conforming` and no pid-scoped stop
+shape signals it.
+On a UNIT-MANAGED main stop/restart, systemd's own `PartOf=` propagation and
+the `.wants` symlink move the unit; the PID-scope branch leaves the satellite
+on its old release (E10). The fix does not apply to its own promote (the
+scripts pin advances at STAGE); the operator bridge for an already-staged
+release is `systemctl stop ensemble-views.service` before the ceremony.
+Runbook: `docs/runbooks/systemd-adoption.md` §9.
+
 ### 6.9 D2a — deterministic supervised flip (launchd), fail-safe aborts
 
 The promote lane is now **launchd-aware** (D2a, 2026-11-11). On a launchd-managed Mac the flip is deterministic: **bootout (the barrier) → stop drains with NO second TERM → `launcher_swap($VERSION)` → atomic flip → `launchctl bootstrap` (the JOB starts exactly once via `RunAtLoad`; the bootstrap *command* itself may be re-issued by its 2× retry or answer "already loaded") → post-bootstrap verify (provenance → pid≠pre-stop) → health gate in the CODE order `livez → readyz → version → soak`** (F6: the previous text inverted the verify order — the probes run livez first, then readyz, then the version match, then the soak window). The promote NEVER starts a competing nohup launcher on the supervised path (that race is the 2026-11-11 incident).
@@ -1400,7 +1426,7 @@ non-keep tree — the pre-D2 fail-closed behaviour, exactly.
 
 ### 14.6 Stability-contract facts (as MEASURED read-only on 2026-12-08 — nothing was changed)
 
-The standalone public listener (`ensemble-views.service`, `:9850`, `view.ensem.dev`) has its own deployment runbook: `docs/runbooks/ensemble-views-standalone.md`.
+The standalone public listener (`ensemble-views.service`, `:9850`, `view.ensem.dev`) has its own deployment runbook: `docs/runbooks/ensemble-views-standalone.md`. Its target model is kingdom-node start-time satellite ensure: a USER-bus transient unit `ensemble-satellite-views@<self-env>.service` (live 9850; demo 9851 / dev 9852 as refusal-table data; v1 arms LIVE only). The promote's own restart of the main triggers the satellite roll at the NEW main's start (E13); the cutover from `ensemble-views.service` is a separate operator act whose date is the Emperor's — procedure: `docs/runbooks/satellites-cutover.md`.
 
 **The live daemon unit — `ensemble-main.service` (actual values):**
 

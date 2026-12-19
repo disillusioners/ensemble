@@ -216,6 +216,30 @@ def _validate_questions(questions: Any) -> str | None:
                     return (
                         f"question {i} detail too long (max {QA_DETAIL_MAX_CHARS})"
                     )
+        # detail_short (optional plain-text summary, <= 280 chars)
+        if "detail_short" in q:
+            # The cap is single-sourced in the SERVICE module; read it at
+            # the point of use so the tool module keeps its lazy-import
+            # contract and the two gates cannot drift apart.
+            from daemon.services.live_view_interactive_service import (
+                QA_DETAIL_SHORT_MAX_CHARS,
+            )
+
+            detail_short = q.get("detail_short")
+            if detail_short is not None:
+                if not isinstance(detail_short, str):
+                    return f"question {i} detail_short must be str"
+                if len(detail_short) > QA_DETAIL_SHORT_MAX_CHARS:
+                    return (
+                        f"question {i} detail_short too long "
+                        f"(max {QA_DETAIL_SHORT_MAX_CHARS})"
+                    )
+                # inert without a non-blank detail
+                detail_val = q.get("detail", None)
+                if not (isinstance(detail_val, str) and detail_val.strip() != ""):
+                    return (
+                        f"question {i} detail_short requires a non-blank detail"
+                    )
         # detail_visibility (optional, collapsed|expanded, default collapsed)
         if "detail_visibility" in q:
             dv = q.get("detail_visibility")
@@ -579,7 +603,10 @@ class ViewQaPublishInput(BaseModel):
                 "List of question dicts. Each question may include optional "
                 "'detail' (str, <=20000 chars) and 'detail_visibility' "
                 "('collapsed' (default) or 'expanded'). 'allow_custom' is "
-                "accepted only when true."
+                "accepted only when true. Optional 'detail_short' (str, "
+                "PLAIN TEXT, <=280 chars): a 1-3 line PLAIN-TEXT summary "
+                "of the detail, no markdown; optional — when omitted the "
+                "server derives a short excerpt from the detail."
             )
         ),
     ]
@@ -660,6 +687,9 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
         creator in ONE request; the write token carried by the page gates
         those writes. Read the answers back with ``view_qa_answers``. The
         shipped skill qa-live-view-publishing carries the full flow.
+        Optional ``detail_short`` (str, PLAIN TEXT, <=280 chars): a 1-3
+        line plain-text summary of the detail with no markdown; when
+        omitted the server derives a short excerpt from the detail.
         """
         if not _is_views_authorized(caller_agent_id, VIEW_QA_AGENTS):
             return _error(

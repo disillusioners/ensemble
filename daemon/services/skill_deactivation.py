@@ -11,8 +11,37 @@ MUST set BOTH columns; setting one leaves a half-dead row.
 The house writer is :meth:`SkillRepository.deactivate`
 (``daemon/repositories/skill/repository.py``) — it sets both columns in one
 call. This module never writes one column without the other: every write
-goes through :func:`write_skill_pair` (ONE repository call, BOTH columns) or
-through the sanctioned ``deactivate()`` wrapper.
+goes through :func:`write_skill_pair` (one repository call, BOTH columns)
+or through the sanctioned ``deactivate()`` wrapper. The ONLY sanctioned
+bypass of the Step-2 one-active-head guard is
+:meth:`SkillRepository.write_pair_unchecked`, reached through the
+single reversal door (:func:`restore_skill_pair`) — explicit, documented,
+audited (it logs a WARNING naming the row) and never silent.
+
+The full inventory of SERVABLE-ROW (``skills`` table) WRITE doors in this
+module (each logged + inventoried here):
+
+* :func:`write_skill_pair` — the GUARDED forward writer (both columns via
+  :meth:`SkillRepository.update`; a promotion that would leave two serving
+  heads is refused). No bypass flag: the only way to bypass the guard is
+  below.
+* :func:`deactivate_skill` — delegates to :meth:`SkillRepository.deactivate`
+  (both columns, ``is_active=False`` / ``status='inactive'``).
+* :func:`restore_skill_pair` — the ONLY reversal door: calls
+  :meth:`SkillRepository.write_pair_unchecked` (the single sanctioned
+  bypass) to restore a RECORDED prior pair — which on a legacy family may
+  legitimately hold two active rows. Used by the E4 receipt reversal
+  (``--reactivate``) and by the corrective-FIX compensation in
+  ``skill_evolution_service`` (restoring a demoted head's recorded prior
+  pair).
+* :meth:`SkillRepository.promote_family_head` — atomic family-head swap
+  (demote named siblings + promote winner in ONE transaction), used by
+  :meth:`resolve_pair`'s apply arm.
+
+The ONE raw ``Session`` write in this module (reactivate's pair-row
+un-resolve) touches the ``skill_ab_tests`` PAIR row (``resolved_at`` /
+``winner_skill_id``) — NOT a servable skills row — and is the bookkeeping
+counterpart of the pair resolution above.
 
 THE RULES (DS-11 — RULE-BASED, NEVER AN ID LIST)
 
@@ -82,6 +111,7 @@ import json
 import logging
 import os
 import tempfile
+import types
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -91,6 +121,10 @@ from typing import Any, Iterable, Optional
 from sqlmodel import Session, select
 
 from daemon.repositories.skill.models import Skill, SkillABTest
+from daemon.repositories.skill.repository import (
+    ActiveSkillConflictError,
+    _skill_version_from_content,
+)
 from daemon.services.skill_capture_observability import resolve_data_dir
 from daemon.services.skill_deactivation_manifest import (
     DECLARED_DISPOSITIONS,
@@ -105,6 +139,18 @@ from daemon.services.skill_job_dispatcher import (
 from daemon.services.skill_lane_refusal import SkillLaneRefused
 
 logger = logging.getLogger(__name__)
+
+
+class _UnresolvedABTest:
+    """Sentinel for an A/B test row whose liveness could NOT be read.
+
+    Used by the R-3 fail-closed path: when ``get_by_group`` raises, we
+    treat the bound row as foreign-live (refuse) rather than retirable.
+    ``resolved_at`` is ``None`` (unresolved) so the row is treated as
+    bound to a live pair.
+    """
+
+    resolved_at = None
 
 
 # ============================================================
@@ -388,6 +434,15 @@ class DeactivationReceipt:
     pair_resolutions: list[PairResolutionEntry] = field(
         default_factory=list
     )
+    # C-3 (2026-12-19): a sanctioned pair resolution may retire
+    # stale serving-head rows that share the winner's family. Each
+    # retired row is recorded HERE (per-row before/after pair) so
+    # ``reactivate()`` can reverse it, and the list is the auditable
+    # index of those retirements. ``entries`` may ALSO carry some
+    # of them, but this field is the explicit, reviewable ledger.
+    demoted_siblings: list[DeactivationEntry] = field(
+        default_factory=list
+    )
 
     # ── suppression ──────────────────────────────────────────
     def suppression_keys(self) -> set[tuple[str, str]]:
@@ -424,6 +479,9 @@ class DeactivationReceipt:
             "pair_resolutions": [
                 pair.to_json() for pair in self.pair_resolutions
             ],
+            "demoted_siblings": [
+                entry.to_json() for entry in self.demoted_siblings
+            ],
         }
 
     @classmethod
@@ -447,6 +505,10 @@ class DeactivationReceipt:
             pair_resolutions=[
                 PairResolutionEntry.from_json(item)
                 for item in (payload.get("pair_resolutions") or [])
+            ],
+            demoted_siblings=[
+                DeactivationEntry.from_json(item)
+                for item in (payload.get("demoted_siblings") or [])
             ],
         )
 
@@ -560,8 +622,17 @@ def write_skill_pair(
 ) -> Any:
     """Write BOTH columns of a skill row in ONE repository call.
 
-    This is the ONLY writer in the E4 mechanism. It never writes one column
-    without the other (DS-39 / R3.2: "Two ad-hoc UPDATEs are forbidden").
+    The sanctioned FORWARD writer for the E4 mechanism: it never writes
+    one column without the other (DS-39 / R3.2) and it ALWAYS goes
+    through the GUARDED :meth:`SkillRepository.update` — a promotion
+    that would leave two serving heads is refused rather than silently
+    committed.
+
+    The pair has exactly ONE sanctioned bypass of the one-active-head
+    guard — the REVERSAL door (:func:`restore_skill_pair`) — and it is
+    a separate, named, audited function. This forward writer never
+    reaches it (R-5(i): ``write_pair_unchecked`` has exactly one
+    production caller in the daemon tree).
 
     Args:
         skill_repo: The ``SkillRepository``.
@@ -572,12 +643,9 @@ def write_skill_pair(
     Returns:
         The updated row, or ``None`` when no row matched.
     """
-    updated = skill_repo.update(
-        skill_id,
-        is_active=bool(is_active),
-        status=str(status),
+    return skill_repo.update(
+        skill_id, is_active=is_active, status=status
     )
-    return updated
 
 
 def deactivate_skill(skill_repo: Any, skill_id: str) -> Any:
@@ -601,22 +669,39 @@ def restore_skill_pair(
     skill_repo: Any,
     skill_id: str,
     pair: SkillPair,
+    **extra: Any,
 ) -> Any:
     """Restore a PRIOR pair (the reversal) in ONE repository call.
+
+    The reversal restores the EXACT recorded prior pair, which on a
+    legacy family may legitimately hold two active rows — the very
+    state the Step-2 invariant forbids for the FORWARD path. The
+    guard therefore refuses it (it is not a serving-head promotion,
+    it is a restoration of history), so this is the ONE sanctioned
+    bypass door of the whole E4 mechanism: it routes directly through
+    :meth:`SkillRepository.write_pair_unchecked`, which logs a
+    WARNING naming the row.
+
+    Callers: the E4 receipt reversal (``--reactivate`` — the receipt
+    carries the prior pair and stamps ``reactivated_at``) and the
+    corrective-FIX compensation in ``skill_evolution_service`` (the
+    recorded ``(id, prior_pair)`` of a head its failed mint demoted).
+    Both record the restoration, so the bypass is never silent.
 
     Args:
         skill_repo: The ``SkillRepository``.
         skill_id: The row to restore.
         pair: The prior ``(is_active, status)`` pair.
+        **extra: Additional column values (e.g. ``ab_test_group``).
 
     Returns:
         The updated row, or ``None`` when no row matched.
     """
-    return write_skill_pair(
-        skill_repo,
+    return skill_repo.write_pair_unchecked(
         skill_id,
         is_active=pair.is_active,
         status=pair.status,
+        **extra,
     )
 
 
@@ -1409,6 +1494,31 @@ class SkillStaleDeactivator:
                     "outcome": "reactivated" if apply else "would_reactivate",
                 }
             )
+        # C-3 (2026-12-19): reverse the demoted siblings of a sanctioned
+        # pair resolution — restoring the exact prior state of each stale
+        # head that was retired as part of the resolution. The bypass
+        # (restoring a legacy two-active state) is the sanctioned
+        # reversal contract, documented + receipted via reactivated_at.
+        for demoted in receipt.demoted_siblings:
+            if demoted.reactivated_at:
+                continue
+            if apply:
+                logger.warning(
+                    "SkillDeactivation: re-activating demoted serving head "
+                    "id=%s (reversal of sanctioned pair resolution)",
+                    demoted.skill_id,
+                )
+                restore_skill_pair(self._skill_repo, demoted.skill_id, demoted.before)
+                demoted.reactivated_at = now
+            results.append(
+                {
+                    "skill_id": demoted.skill_id,
+                    "name": demoted.name,
+                    "rule_id": demoted.rule_id,
+                    "before": demoted.before.to_json(),
+                    "outcome": "reactivated" if apply else "would_reactivate",
+                }
+            )
         # ── W3 (review fix round, 2026-11-17): the pair-resolution
         # reversal half. The skill-row (is_active, status) pairs were
         # restored by the generic entry loop above; the
@@ -1433,12 +1543,15 @@ class SkillStaleDeactivator:
                 )
                 if winner_row is not None:
                     # Restore the winner into the pair it was crowned
-                    # out of. Dual-column write per the module gate.
-                    self._skill_repo.update(
+                    # out of. R-1(a) (2026-12-19): route through the
+                    # named, logged, inventoried bypass door — never a
+                    # raw Session write. The bypass is auditable
+                    # (WARNING log naming the row) and documented.
+                    restore_skill_pair(
+                        self._skill_repo,
                         pair_entry.winner_skill_id,
+                        SkillPair(is_active=True, status="ab_testing"),
                         ab_test_group=pair_entry.ab_test_group,
-                        status="ab_testing",
-                        is_active=True,
                     )
                 # Un-resolve the pair row back to its recorded prior
                 # state (a sanctioned resolution resolves a previously
@@ -1580,18 +1693,116 @@ class SkillStaleDeactivator:
                 "ab_test_group": getattr(winner_row, "ab_test_group", None),
                 "status": getattr(winner_row, "status", None),
             }
-        # ── W3 (review fix round, 2026-11-17): RECEIPT BEFORE THE
-        # FIRST FLIP. The reversibility the sanctioned REST mode
-        # promises is IMPLEMENTED here, not worded: the loser + the
-        # winner are claimed as ordinary receipt entries (their prior
-        # (is_active, status) pairs reverse via ``--reactivate``'s
-        # generic loop), and the pair-specific reversal data (the
-        # winner's cleared ``ab_test_group``, the ``skill_ab_tests``
-        # row's resolved state) rides a ``PairResolutionEntry`` on the
-        # SAME receipt. Planned state (applied=False) is rotated +
-        # atomically written BEFORE any mutation, then re-written per
-        # flip — the same write pattern as ``reconcile``'s apply arm
-        # (H3: a flipped row must never lack a recorded prior pair).
+
+        # R-2 (2026-12-19): if the winner row is GONE we must NOT
+        # write the receipt or retire the losers — that would leave the
+        # family with ZERO serving heads and an unresolvable pair, and
+        # it would put claimed-but-unapplied entries on the receipt
+        # (suppressing future remediation of those rows). Refuse BEFORE
+        # the receipt write / any mutation.
+        if winner_row is None:
+            raise PairResolutionRefused(
+                "skipped_winner_row_missing",
+                (
+                    f"resolve_pair: winner row {winner_skill_id!r} not "
+                    "found — refusing before any mutation to avoid "
+                    "zero serving heads"
+                ),
+            )
+
+        # ── PREFLIGHT: family check BEFORE any mutation (2026-12-19,
+        # C-2/C-3). Compute the family conflict set up front so we can
+        # refuse with zero writes instead of half-applying, and so the
+        # demoted siblings can be recorded in the receipt before the
+        # first flip.
+        winner_row = _skill_by_id(self._skill_repo, winner_skill_id)
+        loser_id_set = {str(vid) for vid in loser_ids if vid}
+        conflicting_actives: list[Skill] = []
+        if winner_row is not None:
+            for other in self._skill_repo.list_by_name(
+                getattr(winner_row, "project_id", None),
+                getattr(winner_row, "name", ""),
+            ):
+                if str(getattr(other, "id", "") or "") == str(winner_skill_id):
+                    continue
+                if str(getattr(other, "id", "") or "") in loser_id_set:
+                    continue
+                if not bool(getattr(other, "is_active", False)):
+                    continue
+                if getattr(other, "status", None) != "active":
+                    continue
+                conflicting_actives.append(other)
+
+        # Family validation: rows bound to a DIFFERENT live A/B group
+        # must never be retired by this resolution — refusing here
+        # (before any mutation) leaves zero writes and no half-applied
+        # state (typed refusal -> the router maps it to 400).
+        foreign_live = []
+        for row in conflicting_actives:
+            grp = getattr(row, "ab_test_group", None)
+            if grp and grp != ab_test_group:
+                try:
+                    ab = self._ab_test_repo.get_by_group(str(grp))
+                except Exception:  # noqa: BLE001
+                    # R-3 (2026-12-19): fail-CLOSED — a lookup error makes
+                    # the row UNVERIFIABLE, so treat it as foreign-live
+                    # (refuse) rather than retirable.  Use a proper
+                    # sentinel object: a bare ``object()`` has no
+                    # ``__dict__`` so ``setattr`` would itself raise.
+                    ab = _UnresolvedABTest()
+                if ab is not None and getattr(ab, "resolved_at", None) is None:
+                    foreign_live.append(row)
+        if foreign_live:
+            raise PairResolutionRefused(
+                "skipped_conflicting_active_sibling",
+                (
+                    "resolve_pair: promoting %s conflicts with active rows "
+                    "bound to a different live A/B group: %s"
+                    % (
+                        winner_skill_id,
+                        [getattr(r, "id", None) for r in foreign_live],
+                    )
+                ),
+            )
+
+        # Retirable conflicting rows (stale heads, not bound to another
+        # live A/B group) become the demoted siblings — recorded in the
+        # receipt before the first flip so reactivate() reverses them.
+        demoted_sibling_ids: list[str] = []
+        demoted_sibling_entries: list[DeactivationEntry] = []
+        now_preflight = _now_iso()
+        for row in conflicting_actives:
+            grp = getattr(row, "ab_test_group", None)
+            if grp and grp != ab_test_group:
+                continue
+            rid = str(getattr(row, "id", "") or "")
+            if not rid:
+                continue
+            demoted_sibling_ids.append(rid)
+            demoted_sibling_entries.append(
+                DeactivationEntry(
+                    skill_id=rid,
+                    name=str(getattr(row, "name", "") or ""),
+                    rule_id="sanctioned_pair_resolution_demoted_sibling",
+                    before=SkillPair.from_row(row),
+                    after=SkillPair(*CANONICAL_INACTIVE),
+                    touched_at_iso=now_preflight,
+                    run_id="",  # backfilled below
+                    project_id=getattr(row, "project_id", None),
+                    reason=f"ab_test_group={ab_test_group} demoted_sibling",
+                )
+            )
+            logger.warning(
+                "SkillDeactivation: retiring serving head id=%s "
+                "name=%r project_id=%r as part of sanctioned pair "
+                "resolution %s (reason=stale shadow head)",
+                getattr(row, "id", None),
+                getattr(row, "name", None),
+                getattr(row, "project_id", None),
+                ab_test_group,
+            )
+
+        # ── W3: RECEIPT BEFORE THE FIRST FLIP. ──
         run_id = uuid.uuid4().hex[:12]
         now = _now_iso()
         receipt = load_receipt(self._receipt_path)
@@ -1647,15 +1858,50 @@ class SkillStaleDeactivator:
             before_resolved_at=before_test.get("resolved_at"),
             before_winner_skill_id=before_test.get("winner_skill_id"),
         )
+        # Backfill run_id on the demoted-sibling entries.
+        for _entry in demoted_sibling_entries:
+            _entry.run_id = run_id
+            _entry.touched_at_iso = now
         receipt.entries.extend(planned_entries)
         receipt.pair_resolutions.append(pair_entry)
+        # C-3: record the demoted siblings on the receipt schema so
+        # reactivate() reverses them.
+        receipt.demoted_siblings.extend(demoted_sibling_entries)
         receipt.run_id = run_id
         receipt.updated_at_iso = now
         rotate_receipt(self._receipt_path, run_id)
         _atomic_write_json(self._receipt_path, receipt.to_json())
 
-        self._ab_test_repo.resolve(ab_test_group, winner_skill_id)
+        # Apply in an order that never leaves zero serving heads:
+        #   1. promote winner + demote conflicting siblings atomically
+        #      (ONE transaction: family either keeps its old head or
+        #      gets the winner as the new head, never zero).
+        #   2. flip the losers to inactive.
+        #   3. resolve the pair row LAST, so a failure before this
+        #      point leaves the pair unresolved (retryable) rather
+        #      than resolved-but-headless.
+        try:
+            self._skill_repo.promote_family_head(
+                winner_skill_id,
+                demote_ids=demoted_sibling_ids,
+                status="active",
+                is_active=True,
+                clear_ab_test_group=True,
+            )
+        except ActiveSkillConflictError as exc:
+            raise PairResolutionRefused(
+                "skipped_active_head_conflict",
+                (
+                    f"resolve_pair: promoting {winner_skill_id} "
+                    f"conflicts with an active row in the same family "
+                    f"({exc})"
+                ),
+            ) from exc
         for entry in planned_entries:
+            if entry.skill_id == winner_skill_id:
+                entry.applied = True
+                _atomic_write_json(self._receipt_path, receipt.to_json())
+                continue
             if entry.after == SkillPair(*CANONICAL_INACTIVE) and (
                 entry.before.is_active
             ):
@@ -1668,23 +1914,11 @@ class SkillStaleDeactivator:
                     status=entry.after.status,
                 )
             entry.applied = True
-            # Per-flip incremental persistence (same contract as the
-            # reconcile apply arm): a failure between two flips still
-            # leaves a receipt carrying every prior pair.
             _atomic_write_json(self._receipt_path, receipt.to_json())
-        if winner_row is not None:
-            # Dual-column write (is_active + status TOGETHER) — the
-            # module's static dual-column-writer gate forbids any
-            # single-column skill write; the winner is active on both
-            # axes by definition.
-            self._skill_repo.update(
-                winner_skill_id,
-                ab_test_group=None,
-                status="active",
-                is_active=True,
-            )
+        self._ab_test_repo.resolve(ab_test_group, winner_skill_id)
+
         pair_entry.applied = True
-        receipt.updated_at_iso = _now_iso()
+        receipt.updated_at_iso = now
         _atomic_write_json(self._receipt_path, receipt.to_json())
         result["applied"] = True
         result["before_test"] = before_test

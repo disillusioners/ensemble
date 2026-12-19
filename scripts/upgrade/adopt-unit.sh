@@ -277,6 +277,10 @@ EOF
 }
 
 # ── Step (a): refuse if any owned pid is alive (DUAL_FIGHT mint-prevention) ─
+# C4 carve-out (2026-12-19): _supervision_owned_pids EXCLUDES a supervised
+# satellite (cgroup-leaf carve, both shapes) — a live satellite does NOT
+# refuse step (a); only genuinely-owned pids do (approved model; E2: no main
+# signals). A stray same-binary pid still refuses, token unchanged.
 _step_a_owned_pids() {
     local pids first
     pids="$(_supervision_owned_pids)"

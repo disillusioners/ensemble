@@ -1326,6 +1326,19 @@ class InstanceManager:
         # SQLite path is 20261218_120000_create_instance_todo_graphs.sql.
         from .repositories.todo_graph.models import InstanceTodoGraph  # noqa: F401  # todo-store-core: register before create_all
 
+        # satellites Phase-1 (kingdom-node start-time ensure, ops/audit
+        # slice): register the satellite audit ledger BEFORE create_all so
+        # the PG boot path lands the table on existing PG databases (the
+        # app_settings / resource_monitor / board / memoir / notify_audit
+        # precedent — SQLModel.metadata.create_all is the PG source of
+        # truth). Brand-new table ⇒ NO ``_ensure_postgres_columns`` mirror;
+        # the SQLite path is 20261219_120000_create_satellite_audit_events.sql.
+        # The ensure task is scheduled AFTER this registration, so the FIRST
+        # audit write on a fresh boot can never be audit-less (NC14).
+        from .repositories.satellites.models import (  # noqa: F401  # satellites P1: register before create_all
+            SatelliteAuditEvent,
+        )
+
         # L3: the backoff table is boot-critical (a missing row re-admits
         # the dispatch storm) — fail the boot loudly if it is not regged.
         assert "disk_watchdog_backoff" in SQLModel.metadata.tables
@@ -9834,6 +9847,14 @@ class InstanceManager:
           rows only for unresolvable targets after restart, never
           for healthy ones).
 
+        - live_view_interactive_question_details.detail_short (qa-detail-ux
+          Q&A detail field, 2026-12-19): the optional publisher-supplied
+          plain-text collapsed summary. Fresh PG databases get the column
+          from the LiveViewInteractiveQuestionDetail model via create_all;
+          existing PG databases get the idempotent ALTER below (the .sql
+          runner is SQLite-only). SQLite counterpart:
+          daemon/migrations/versions/20261219_000001_add_live_view_interactive_question_detail_short.sql.
+
         When a new column needs this treatment: add the IF NOT EXISTS
         ALTER + (optional) CREATE INDEX here. Do NOT add raw
         "ALTER TABLE" without IF NOT EXISTS — that breaks re-runs
@@ -9887,6 +9908,14 @@ class InstanceManager:
             # SQLite counterpart: the guarded ALTER in
             # daemon/migrations/versions/20261213_171500_add_source_configs_system_owned.sql.
             "ALTER TABLE source_configs ADD COLUMN IF NOT EXISTS system_owned BOOLEAN NOT NULL DEFAULT FALSE",
+            # live_view_interactive_question_details.detail_short (qa-detail-ux
+            # Q&A detail field): the optional publisher-supplied plain-text
+            # collapsed summary. Fresh PG databases get the column from the
+            # LiveViewInteractiveQuestionDetail model via create_all; EXISTING
+            # PG databases need this idempotent boot-ensure (the .sql runner is
+            # SQLite-only). SQLite counterpart:
+            # daemon/migrations/versions/20261219_000001_add_live_view_interactive_question_detail_short.sql.
+            "ALTER TABLE live_view_interactive_question_details ADD COLUMN IF NOT EXISTS detail_short TEXT",
             # schedule_executions receipt handles (fix/post-outage-recovery
             # SCOPE b3, Addendum A): durable Task/JobItem linkage + terminal
             # outcome + supervisor CAS bookkeeping. SQLite counterpart:

@@ -102,6 +102,37 @@ def make_skill_repo(*, skills: list) -> MagicMock:
     return repo
 
 
+def make_scoping_skill_repo(*, skills: list) -> MagicMock:
+    """Project-scoping stub mirroring ``SkillRepository.list`` semantics.
+
+    ``project_id=None``  -> rows where ``skill.project_id IS NULL``.
+    ``project_id=X``     -> rows where ``skill.project_id == X``.
+    ``active_only=True`` filters to active rows. Returns ``(items, total)``
+    like the real repo so the service's fetch path works unchanged.
+    """
+    repo = MagicMock()
+
+    def _list(project_id=None, active_only=True, limit=200, *args, **kwargs):
+        out = []
+        for sk in skills:
+            if active_only and not getattr(sk, "is_active", True):
+                continue
+            spid = getattr(sk, "project_id", None)
+            if project_id is None:
+                if spid is not None:
+                    continue
+            else:
+                if spid != project_id:
+                    continue
+            out.append(sk)
+        if limit is not None:
+            out = out[:limit]
+        return (list(out), len(out))
+
+    repo.list = MagicMock(side_effect=_list)
+    return repo
+
+
 def make_embedding_repo(
     *, embeddings_by_skill: dict[str, list] | None = None
 ) -> MagicMock:
@@ -689,6 +720,425 @@ class TestOwnerPrivateFilter:
         await service.search("query", project_id="proj", agent_id="worker")
 
         assert service._bm25_prefilter.await_args.kwargs["agent_id"] == "worker"
+
+    # --------------------------------------------------------
+    # Own-name handoff exemption (2026-12-19)
+    # --------------------------------------------------------
+
+    @pytest.mark.asyncio
+    async def test_own_name_query_returns_bank_clone_for_non_owner(self):
+        # worktree-reclaim shape: a general bank-clone skill owned by
+        # giter, queried BY NAME by a non-owner agent inside the
+        # owning project. The ownership filter must not drop it.
+        s = make_skill(
+            skill_id="s-reclaim",
+            name="worktree-reclaim",
+            description="Reclaim stale worktrees left by finished lanes.",
+            content="Inspect, fence, and remove stale git worktrees.",
+            source_skill_bank_id="bank-giter",
+        )
+        bank = make_bank_repo(owners={"bank-giter": "giter"})
+        service = make_service(
+            skill_repo=make_skill_repo(skills=[s]),
+            skill_bank_repo=bank,
+        )
+
+        result = await service._bm25_prefilter(
+            "worktree-reclaim", project_id="proj", top_k=10,
+            agent_id="worker",
+        )
+
+        assert [x.id for x in result] == ["s-reclaim"]
+        # Same single batch lookup as before the exemption.
+        bank.get_agent_owners.assert_called_once_with(["bank-giter"])
+
+    @pytest.mark.asyncio
+    async def test_own_name_query_normalized_case_and_whitespace(self):
+        # strip + lowercase normalization: " Worktree-Reclaim " is
+        # still the own-name handoff.
+        s = make_skill(
+            skill_id="s-reclaim",
+            name="worktree-reclaim",
+            description="Reclaim stale worktrees.",
+            content="Worktree cleanup.",
+            source_skill_bank_id="bank-giter",
+        )
+        service = make_service(
+            skill_repo=make_skill_repo(skills=[s]),
+            skill_bank_repo=make_bank_repo(owners={"bank-giter": "giter"}),
+        )
+
+        result = await service._bm25_prefilter(
+            "  Worktree-Reclaim  ", project_id="proj", top_k=10,
+            agent_id="worker",
+        )
+
+        assert [x.id for x in result] == ["s-reclaim"]
+
+    @pytest.mark.asyncio
+    async def test_descriptive_query_still_excludes_owner_private(self):
+        # The 2026-10-21 leak stays closed: a tidier-owned planner is
+        # still invisible to a non-owner on a descriptive query, even
+        # though the query shares tokens with its name.
+        s = make_skill(
+            skill_id="s-tidier",
+            name="tidier-strategy",
+            description="Plan a craftsmanship review and dispatch workers.",
+            content="Strategy for planning a Tidier review.",
+            source_skill_bank_id="bank-tidier",
+        )
+        service = make_service(
+            skill_repo=make_skill_repo(skills=[s]),
+            skill_bank_repo=make_bank_repo(owners={"bank-tidier": "tidier"}),
+        )
+
+        result = await service._bm25_prefilter(
+            "tidier strategy review dispatch", project_id="proj", top_k=10,
+            agent_id="worker",
+        )
+
+        assert result == []
+
+    @pytest.mark.asyncio
+    async def test_own_name_exemption_does_not_leak_neighbours(self):
+        # A mixed corpus: queried by ONE skill's name, only that row
+        # is exempted; the other owner-private row is still dropped.
+        target = make_skill(
+            skill_id="s-reclaim",
+            name="worktree-reclaim",
+            description="Reclaim stale worktrees.",
+            content="Worktree cleanup.",
+            source_skill_bank_id="bank-giter",
+        )
+        neighbour = make_skill(
+            skill_id="s-tidier",
+            name="tidier-strategy",
+            description="Plan a worktree review and dispatch workers.",
+            content="Tidier worktree strategy.",
+            source_skill_bank_id="bank-tidier",
+        )
+        service = make_service(
+            skill_repo=make_skill_repo(skills=[target, neighbour]),
+            skill_bank_repo=make_bank_repo(
+                owners={"bank-giter": "giter", "bank-tidier": "tidier"}
+            ),
+        )
+
+        result = await service._bm25_prefilter(
+            "worktree-reclaim", project_id="proj", top_k=10,
+            agent_id="worker",
+        )
+
+        assert [x.id for x in result] == ["s-reclaim"]
+
+    @pytest.mark.asyncio
+    async def test_own_name_query_surfaces_through_search(self):
+        # End-to-end shape: the exonerated row survives the pipeline
+        # and can be injected. Stage 3 is patched at the stream seam.
+        from unittest.mock import patch as _patch
+
+        s = make_skill(
+            skill_id="s-reclaim",
+            name="worktree-reclaim",
+            description="Reclaim stale worktrees.",
+            content="Worktree cleanup.",
+            source_skill_bank_id="bank-giter",
+        )
+        service = make_service(
+            skill_repo=make_skill_repo(skills=[s]),
+            skill_bank_repo=make_bank_repo(owners={"bank-giter": "giter"}),
+        )
+        llm_text = (
+            '{"selected": [{"name": "worktree-reclaim", "score": 0.9}],'
+            ' "low_match": []}'
+        )
+        with _patch(
+            "daemon.services.skill_search_service.stream_text",
+            return_value=llm_text,
+        ):
+            result = await service.search(
+                "worktree-reclaim", project_id="proj", max_results=2,
+                agent_id="worker",
+            )
+
+        assert [e["skill"].id for e in result["injected"]] == ["s-reclaim"]
+
+
+class TestExactNamePin:
+    """Exact-name pin across all three stages (2026-12-19).
+
+    The ownership exemption (``_filter_owner_private``) only stops the
+    filter from DROPPING a bank-clone row on its own-name query. The
+    remaining cut points are the stage-1 ``top_k`` slice, the stage-2
+    rerank slice (no-embedding rows score 0.0 and lose to every
+    embedded competitor), and the free-form stage-3 selector. These
+    tests pin the guarantee that an exact normalized own-name query
+    ends up in ``injected`` regardless.
+    """
+
+    @pytest.mark.asyncio
+    async def test_stage2_cut_recovered_with_higher_scoring_competitors(self):
+        # 5 competitors with cached embeddings outscore the target,
+        # which has NONE (0.0) and would be sliced out at top_k=5.
+        # The LLM selector deliberately does NOT pick the target.
+        from unittest.mock import patch as _patch
+
+        target = make_skill(
+            skill_id="s-target",
+            name="worktree-reclaim",
+            description="Reclaim stale worktrees.",
+            content="Worktree cleanup.",
+        )
+        competitors = [
+            make_skill(
+                skill_id=f"s-comp-{i}",
+                name=f"competitor-{i}",
+                description="worktree reclaim helper",
+                content="worktree worktree reclaim",
+            )
+            for i in range(6)
+        ]
+        embeddings = {
+            f"s-comp-{i}": [
+                make_embedding_row(skill_id=f"s-comp-{i}", embedding=[1.0, 0.0, 0.0])
+            ]
+            for i in range(6)
+        }
+        embedding_service = make_embedding_service(
+            embed_return=[1.0, 0.0, 0.0],
+            similarities={
+                ((1.0, 0.0, 0.0), (1.0, 0.0, 0.0)): 0.9,
+            },
+        )
+        service = make_service(
+            skill_repo=make_skill_repo(skills=[target] + competitors),
+            embedding_repo=make_embedding_repo(embeddings_by_skill=embeddings),
+            embedding_service=embedding_service,
+        )
+        # Selector returns only competitors — never the target.
+        llm_text = (
+            '{"selected": [{"name": "competitor-0", "score": 0.9}],'
+            ' "low_match": []}'
+        )
+        with _patch(
+            "daemon.services.skill_search_service.stream_text",
+            return_value=llm_text,
+        ):
+            result = await service.search(
+                "worktree-reclaim", project_id="proj", max_results=2,
+                agent_id="worker",
+            )
+
+        injected_ids = [e["skill"].id for e in result["injected"]]
+        assert "s-target" in injected_ids
+        # Front-inserted pin, list still capped at max_results.
+        assert injected_ids[0] == "s-target"
+        assert len(injected_ids) <= 2
+
+    @pytest.mark.asyncio
+    async def test_stage1_cut_regression(self):
+        # 12 competitors outscore the target on BM25; with top_k=3 the
+        # target falls outside the slice and must still be returned.
+        target = make_skill(
+            skill_id="s-target",
+            name="worktree-reclaim",
+            description="Cleanup.",
+            content="Cleanup.",
+        )
+        competitors = [
+            make_skill(
+                skill_id=f"s-comp-{i}",
+                name=f"worktree reclaim helper {i}",
+                description="worktree reclaim worktree reclaim",
+                content="worktree reclaim worktree reclaim worktree reclaim",
+            )
+            for i in range(12)
+        ]
+        service = make_service(
+            skill_repo=make_skill_repo(skills=[target] + competitors)
+        )
+
+        result = await service._bm25_prefilter(
+            "worktree-reclaim", project_id="proj", top_k=3,
+        )
+
+        ids = [s.id for s in result]
+        assert "s-target" in ids
+        # Non-exact rows are still cut to top_k.
+        non_exact = [i for i in ids if i != "s-target"]
+        assert len(non_exact) == 3
+
+    @pytest.mark.asyncio
+    async def test_stage1_non_exact_rows_still_cut(self):
+        # No exact-name row in the corpus → plain top_k behavior.
+        skills = [
+            make_skill(skill_id=f"s{i}", name=f"python-{i}",
+                       description="python helper", content="python code")
+            for i in range(8)
+        ]
+        service = make_service(skill_repo=make_skill_repo(skills=skills))
+
+        result = await service._bm25_prefilter(
+            "worktree-reclaim python", project_id="proj", top_k=3,
+        )
+
+        assert len(result) == 3
+
+    @pytest.mark.asyncio
+    async def test_descriptive_query_not_pinned(self):
+        # A descriptive query that merely shares tokens with a name
+        # keeps today's ranking: the selector's choice is final.
+        from unittest.mock import patch as _patch
+
+        named = make_skill(
+            skill_id="s-target",
+            name="worktree-reclaim",
+            description="Reclaim stale worktrees.",
+            content="worktree cleanup",
+        )
+        other = make_skill(
+            skill_id="s-other",
+            name="lane-disk-sweep",
+            description="worktree disk sweep",
+            content="worktree disk",
+        )
+        service = make_service(
+            skill_repo=make_skill_repo(skills=[named, other])
+        )
+        llm_text = (
+            '{"selected": [{"name": "lane-disk-sweep", "score": 0.8}],'
+            ' "low_match": []}'
+        )
+        with _patch(
+            "daemon.services.skill_search_service.stream_text",
+            return_value=llm_text,
+        ):
+            result = await service.search(
+                "reclaim stale worktree disk space", project_id="proj",
+                max_results=1,
+            )
+
+        assert [e["skill"].id for e in result["injected"]] == ["s-other"]
+
+    @pytest.mark.asyncio
+    async def test_pin_applies_on_embedding_failure_fallback(self):
+        # The exception-fallback branch (embedding API down) also pins.
+        from unittest.mock import patch as _patch
+
+        target = make_skill(
+            skill_id="s-target",
+            name="worktree-reclaim",
+            description="Reclaim worktrees.",
+            content="worktree cleanup",
+        )
+        competitors = [
+            make_skill(
+                skill_id=f"s-comp-{i}",
+                name=f"competitor-{i}",
+                description="worktree reclaim",
+                content="worktree reclaim",
+            )
+            for i in range(8)
+        ]
+        service = make_service(
+            skill_repo=make_skill_repo(skills=[target] + competitors),
+            embedding_service=make_embedding_service(
+                embed_side_effect=RuntimeError("API down")
+            ),
+        )
+        llm_text = (
+            '{"selected": [{"name": "competitor-0", "score": 0.9}],'
+            ' "low_match": []}'
+        )
+        with _patch(
+            "daemon.services.skill_search_service.stream_text",
+            return_value=llm_text,
+        ):
+            result = await service.search(
+                "worktree-reclaim", project_id="proj", max_results=2,
+            )
+
+        assert result["injected"][0]["skill"].id == "s-target"
+
+    @pytest.mark.asyncio
+    async def test_pin_normalized_case_and_whitespace(self):
+        # " Worktree-Reclaim " is the same exact-name key.
+        from unittest.mock import patch as _patch
+
+        target = make_skill(
+            skill_id="s-target",
+            name="worktree-reclaim",
+            description="Reclaim worktrees.",
+            content="worktree cleanup",
+        )
+        service = make_service(skill_repo=make_skill_repo(skills=[target]))
+        with _patch(
+            "daemon.services.skill_search_service.stream_text",
+            return_value='{"selected": [], "low_match": []}',
+        ):
+            result = await service.search(
+                "  Worktree-Reclaim  ", project_id="proj", max_results=2,
+            )
+
+        assert [e["skill"].id for e in result["injected"]] == ["s-target"]
+
+
+    @pytest.mark.asyncio
+    async def test_cross_project_own_name_not_returned(self):
+        # A row living in a DIFFERENT project must NOT surface for an
+        # own-name query in the caller's project. The scoping stub is
+        # non-vacuous: it filters by project_id, so a naive all-rows
+        # stub would have let this pass.
+        row = make_skill(
+            skill_id="s-other",
+            name="foo-skill",
+            description="Foo.",
+            content="foo",
+            project_id="other-proj",
+        )
+        repo = make_scoping_skill_repo(skills=[row])
+        service = make_service(skill_repo=repo)
+
+        # Caller's project: row absent.
+        result = await service._bm25_prefilter(
+            "foo-skill", project_id="proj", top_k=10,
+        )
+        assert "s-other" not in [x.id for x in result]
+
+        # Control: the row DOES return when searching its own project.
+        result2 = await service._bm25_prefilter(
+            "foo-skill", project_id="other-proj", top_k=10,
+        )
+        assert "s-other" in [x.id for x in result2]
+
+    @pytest.mark.asyncio
+    async def test_global_scope_own_name_bank_clone_non_owner(self):
+        # A global (project_id=None) bank clone owned by a different
+        # agent returns on its own-name query via both the direct
+        # global search and the project overlay.
+        s = make_skill(
+            skill_id="s-clone",
+            name="foo-skill",
+            description="Foo clone.",
+            content="foo clone",
+            project_id=None,
+            source_skill_bank_id="bank-giter",
+        )
+        bank = make_bank_repo(owners={"bank-giter": "giter"})
+        repo = make_scoping_skill_repo(skills=[s])
+        service = make_service(skill_repo=repo, skill_bank_repo=bank)
+
+        # Direct global search.
+        result = await service._bm25_prefilter(
+            "foo-skill", project_id=None, top_k=10, agent_id="worker",
+        )
+        assert [x.id for x in result] == ["s-clone"]
+
+        # Project overlay (global row overlays into a project search).
+        result2 = await service._bm25_prefilter(
+            "foo-skill", project_id="proj", top_k=10, agent_id="worker",
+        )
+        assert "s-clone" in [x.id for x in result2]
 
 
 # ============================================================

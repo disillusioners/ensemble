@@ -112,6 +112,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import fnmatch
 import hashlib
 import json
 import logging
@@ -137,7 +138,7 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, NamedTuple, NoReturn, Literal
+from typing import Any, Callable, Iterable, NamedTuple, NoReturn, Literal
 
 from daemon.constants import is_reserved_source
 
@@ -6171,6 +6172,7 @@ EXECUTOR_FAMILY_PATHS: tuple[str, ...] = (
     "scripts/maintenance/run_disk_inflight_detector.sh",
     "scripts/maintenance/retire_stage_trees.sh",
     "scripts/maintenance/worktree_retire.py",
+    "scripts/maintenance/skill_store_consolidate.py",
     "scripts/pytest_scratch.py",
     "daemon/plugin_subsystem/promote_staleness.py",
     "daemon/plugin_subsystem/config_compat_check.py",
@@ -7676,6 +7678,498 @@ def _supervision_classify_leaf(leaf: str) -> tuple[str, str]:
     # Unknown leaf shape (raw system.slice child, cgroupns oddity) —
     # fail toward script, no unit name.
     return SUPERVISION_STATE_SCRIPT, ""
+
+
+# ── C4 satellite carve-out — PYTHON TWIN (promote-supervised-satellites,
+#    2026-12-19; satellites plan decisions.md:114 "Supervision census (C4)",
+#    plan.md:181 "Single carve point (G)"; NC12) ────────────────────────────
+# TWINS MIRROR of the shell carve predicate (scripts/upgrade/lib.sh
+# `_supervision_satellite_carve` — the leaf-level part:
+# `_supervision_satellite_leaf_match` + `_supervision_satellite_qualifies` +
+# `_supervision_unit_effective` + `_su_parse_file`). TEST / ADVISORY TWIN
+# ONLY — it has NO production caller (nothing in the daemon invokes it; the
+# gate lives in the shell preflight / stop). It exists so the shared fixture
+# corpus (tests/test_supervision_twins.sh §B2) can prove the python mirror
+# carries the SAME verdict + reason vocabulary as the shell gate,
+# cell-for-cell. Do not wire it into a production path from here.
+#   verdict "satellite" + reason "qualified" ⇒ the pid owning `leaf` is a
+#       SUPERVISED SATELLITE — its cgroup leaf is in the satellite leaf set
+#       (default only `ensemble-views.service`; ENSEMBLE_SUPERVISION_SATELLITE_
+#       LEAVES overrides) AND its BASE unit file declares PartOf=<our unit>:
+#       the shell carves it OUT of the owned set.
+#   verdict "unknown" + <reason> ⇒ NOT carved (it stays owned): every
+#       refusal — unit missing / masked / unreadable / unparsable / drop-in
+#       relationship key / wrong target / leaf not in the set / non-Linux /
+#       no core candidate — fails closed.
+# <our unit> = $SUPERVISION_UNIT, else $ENSEMBLE_RESTART_UNIT, else AUTO =
+# any of `core_leaves` (the cgroup leaves of OTHER owned candidates).
+# NO guard rows (the ExecStart / .wants anchors are CUT — adjudication §6.4).
+SUPERVISION_SATELLITE_VERDICT = "satellite"
+SUPERVISION_SATELLITE_UNKNOWN = "unknown"
+_SUPERVISION_SATELLITE_LEAVES_DEFAULT = "ensemble-views.service"
+_SUPERVISION_UNIT_DIR_DEFAULT = "/etc/systemd/system"
+_SUPERVISION_SYSTEM_UNIT_DIRS = (
+    "/run/systemd/system",
+    "/usr/local/lib/systemd/system",
+    "/usr/lib/systemd/system",
+)
+# Drop-in keys that disqualify the unit outright: any one of them means site
+# state would create or reset a relationship (or the launch line) — fail closed.
+_SUPERVISION_DROPIN_REL_KEYS = frozenset(
+    {"Wants", "Requires", "BindsTo", "Before", "After", "ExecStart"}
+)
+
+
+def _supervision_satellite_leaf_patterns(
+    env: dict[str, str] | None = None,
+) -> list[str]:
+    """The satellite leaf set (exact names or globs) — the twins-pinned seam
+    ``ENSEMBLE_SUPERVISION_SATELLITE_LEAVES``. Default: only the pre-cutover
+    ``ensemble-views.service``. The post-cutover transient leaf
+    ``ensemble-satellite-*@*.service`` is DEFERRED to the satellites Phase-1
+    lane together with its ``--unit=`` guard (R6): it has no ``PartOf=`` by
+    design (plan.md:99), so the ``PartOf=<unit>`` primary cannot apply and a
+    pattern-only carve would be a self-grantable whitelist."""
+    e = os.environ if env is None else env
+    raw = e.get("ENSEMBLE_SUPERVISION_SATELLITE_LEAVES")
+    if not raw:
+        raw = _SUPERVISION_SATELLITE_LEAVES_DEFAULT
+    return raw.split()
+
+
+def _supervision_satellite_leaf_match(leaf: str, patterns: list[str]) -> bool:
+    """Glob match of one cgroup leaf against the satellite leaf set (mirrors
+    the shell ``case "$leaf" in $l)``; case-sensitive)."""
+    if not leaf:
+        return False
+    for pat in patterns:
+        if fnmatch.fnmatchcase(leaf, pat):
+            return True
+    return False
+
+
+def _supervision_effective_unit_dirs(
+    env: dict[str, str] | None = None,
+) -> list[str]:
+    """The satellite unit-file search dirs, canonical and deduped, in
+    systemd's SYSTEM-unit precedence order — mirrors lib.sh
+    ``_supervision_unit_dirs``: ENSEMBLE_SUPERVISION_UNIT_DIRS replaces the
+    list; an explicitly set SUPERVISION_UNIT_DIR is the whole list (the Q1
+    hermetic-override ruling); else the default dirs. /run/systemd/transient
+    and the exotic drop-in dirs are absent — a transient unit can never
+    resolve here."""
+    e = os.environ if env is None else env
+    raw = e.get("ENSEMBLE_SUPERVISION_UNIT_DIRS") or ""
+    if raw:
+        parts = raw.split()
+    elif "SUPERVISION_UNIT_DIR" in e:
+        parts = (e.get("SUPERVISION_UNIT_DIR") or "").split()
+    else:
+        parts = [_SUPERVISION_UNIT_DIR_DEFAULT, *_SUPERVISION_SYSTEM_UNIT_DIRS]
+    out: list[str] = []
+    seen: set[str] = set()
+    for d in parts:
+        real = os.path.realpath(d)
+        if real in seen:
+            continue
+        seen.add(real)
+        out.append(real)
+    return out
+
+
+def _supervision_parse_unit_text(
+    text: str, is_dropin: bool
+) -> tuple[list[str], str]:
+    """Strict sub-grammar reader for ONE unit file — mirrors lib.sh
+    ``_su_parse_file``. Returns ``(partof_tokens, reason)``; reason ``""`` is
+    success. It never guesses systemd's quoting:
+
+      * whole-line ``#`` / ``;`` comments are stripped; blank lines skipped;
+      * a trailing ``\\`` continuation on ANY non-comment line ⇒ unparsable;
+      * a quote character (``"`` / ``'``) or an inline ``#`` / ``;`` on a
+        ``PartOf=`` line (the one value this reader consumes) ⇒ unparsable;
+      * a non-comment, non-section line without ``=`` ⇒ unparsable;
+      * a section header must be ``[A-Za-z0-9]+``; a key ``[A-Za-z0-9_]+``;
+      * an EMPTY ``PartOf=`` RESETS the list (systemd semantics): the PartOf
+        accumulator is CLEARED; a later non-empty assignment re-adds from
+        empty (Obs-1 — a set-then-reset base file has an effective EMPTY
+        PartOf);
+      * in a DROP-IN, ``PartOf`` ⇒ ``partof-in-dropin`` and
+        Wants/Requires/BindsTo/Before/After/ExecStart ⇒
+        ``dropin-relationship-key`` (site state must never create or reset a
+        satellite's supervision relationship).
+    """
+    partof: list[str] = []
+    sec = ""
+    for raw in text.split("\n"):
+        line = raw[:-1] if raw.endswith("\r") else raw
+        lt = line.lstrip()
+        if not lt or lt[0] in "#;":
+            continue
+        if lt.endswith("\\"):
+            return [], "unit-unparsable"
+        if lt.startswith("[") and lt.endswith("]"):
+            sec = lt[1:].split("]", 1)[0]
+            if not re.fullmatch(r"[A-Za-z0-9]+", sec):
+                return [], "unit-unparsable"
+            continue
+        if "=" not in lt:
+            return [], "unit-unparsable"
+        key, _, val = lt.partition("=")
+        key = key.rstrip()
+        if not re.fullmatch(r"[A-Za-z0-9_]+", key):
+            return [], "unit-unparsable"
+        val = val.lstrip()
+        if is_dropin:
+            if key == "PartOf":
+                return [], "partof-in-dropin"
+            if key in _SUPERVISION_DROPIN_REL_KEYS:
+                return [], "dropin-relationship-key"
+        if sec == "Unit" and key == "PartOf":
+            if any(ch in val for ch in "\"'#;"):
+                return [], "unit-unparsable"
+            # Obs-1 (2026-12-19): an EMPTY assignment RESETS a list setting
+            # under systemd — ``PartOf=`` clears everything accumulated so far
+            # (a later non-empty assignment re-adds from empty). Honour it: a
+            # set-then-RESET base file has an effective EMPTY PartOf ⇒ never a
+            # supervised satellite (fail closed). Mirrors lib.sh
+            # ``_su_parse_file``.
+            if not val:
+                partof.clear()
+            else:
+                partof.extend(val.split())
+    return partof, ""
+
+
+def _supervision_read_unit_file(
+    path: str, is_dropin: bool
+) -> tuple[list[str], str]:
+    """Read + parse ONE unit file; a non-regular or unreadable file ⇒
+    ``dropin-unreadable`` (drop-in) / ``unit-unreadable`` (base) — mirrors
+    lib.sh ``_su_parse_file``'s preamble."""
+    reason = "dropin-unreadable" if is_dropin else "unit-unreadable"
+    try:
+        if not os.path.isfile(path):
+            return [], reason
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        return [], reason
+    return _supervision_parse_unit_text(text, is_dropin)
+
+
+def _supervision_effective_unit(
+    unit: str, dirs: list[str]
+) -> tuple[list[str], str]:
+    """Effective config of ``unit`` from DISK — mirrors lib.sh
+    ``_supervision_unit_effective``. Returns ``(partof_tokens, reason)``:
+    the BASE file's PartOf tokens on success, ``reason`` on any refusal.
+
+    Base rules: first dir (precedence order) holding the unit wins; a symlink
+    to /dev/null ⇒ ``unit-masked``; a canonical basename other than
+    ``unit`` ⇒ ``exotic-alias``; not a regular readable file ⇒
+    ``unit-unreadable``; absent ⇒ ``unit-missing``. Drop-in rules
+    (systemd.unit(5), v255): a basename found in two dirs resolves to the
+    HIGHEST-precedence dir (first wins); different basenames apply in
+    lexicographic order regardless of dir — the order decides WHICH drop-ins
+    are read, and any read drop-in carrying a relationship key refuses the
+    unit. DROP-IN DIR SET (W3 — HANDLE, never a silent fleet-wide refuse):
+    the unit's own ``<unit>.d``, EVERY dash-truncation (``a-b-c.service`` →
+    ``a-b-.service.d``, ``a-.service.d``) and the type-level ``<type>.d``
+    (e.g. ``service.d``) are all part of the effective config (systemd.unit(5))
+    and all parsed under the same strict rule. Same-basename collisions: unit
+    dir precedence (/etc > /run > /usr) is the OUTER key, dir specificity the
+    INNER key (unit > truncated > type) — first wins. A non-dir drop-in path
+    or a non-regular ``*.conf`` entry ⇒ ``exotic-dropin-dir``."""
+    if not unit:
+        return [], "unit-missing"
+    base = ""
+    for d in dirs:
+        cand = os.path.join(d, unit)
+        if os.path.islink(cand) or os.path.exists(cand):
+            base = cand
+            break
+    if not base:
+        return [], "unit-missing"
+    if os.path.islink(base):
+        try:
+            tgt = os.readlink(base)
+        except OSError:
+            tgt = ""
+        if tgt == "/dev/null" or tgt.endswith("/dev/null"):
+            return [], "unit-masked"
+    real = os.path.realpath(base)
+    if os.path.basename(real) != unit:
+        return [], "exotic-alias"
+    partof, reason = _supervision_read_unit_file(real, False)
+    if reason:
+        return [], reason
+    suffix = unit.rsplit(".", 1)[-1]
+    ddirs = [unit + ".d"]
+    t_name = unit
+    while "-" in t_name:
+        t_name = t_name.rsplit("-", 1)[0]
+        ddirs.append(t_name + "-." + suffix + ".d")
+    if suffix != unit:
+        ddirs.append(suffix + ".d")
+    seen: set[str] = set()
+    entries: list[tuple[str, str]] = []
+    for d in dirs:                      # OUTER: unit-dir precedence
+        for ddn in ddirs:               # INNER: unit > truncated > type
+            dd = os.path.join(d, ddn)
+            if not (os.path.exists(dd) or os.path.islink(dd)):
+                continue
+            if os.path.islink(dd) or not os.path.isdir(dd):
+                return [], "exotic-dropin-dir"
+            try:
+                listing = sorted(os.listdir(dd))
+            except OSError:
+                listing = []
+            for nm in listing:
+                if not nm.endswith(".conf"):
+                    continue
+                full = os.path.join(dd, nm)
+                if not os.path.exists(full):
+                    continue  # dangling symlink: `[ -e ]` false in the shell too
+                if not os.path.isfile(full):
+                    return [], "exotic-dropin-dir"
+                if nm in seen:
+                    continue  # same basename elsewhere: first wins
+                seen.add(nm)
+                entries.append((nm, full))
+    for _nm, epath in sorted(entries):
+        _p, reason = _supervision_read_unit_file(epath, True)
+        if reason:
+            return [], reason
+    return partof, ""
+
+
+# ── shape B: the user-bus transient satellite leaf (extension 2026-12-19) ──
+# devops report 992dc578; build lane c339af7d. The satellite's start unit
+# moves to the USER bus: a transient `ensemble-satellite-views@<self-env>
+# .service` whose cgroup leaf is
+#   user.slice/user-1000.slice/user@1000.service/app.slice/
+#     ensemble-satellite-views@<self-env>.service
+# — NOT a PartOf=ensemble-main.service unit in /system.slice. It has NO unit
+# file and NO PartOf= by design (plan.md:99), so shape A's PartOf primary
+# cannot apply: shape B is an ANCHORED leaf-name match against the RESOLVED
+# self-env (env-scoped: `@<other-env>` never matches). Leaf segment only —
+# never a path / prefix / substring / user.slice test (`user@1000.service`
+# is a path COMPONENT, never the leaf; portals and other user units stay
+# excluded).
+_SUPERVISION_USERBUS_LEAF_FMT = "ensemble-satellite-views@{env}.service"
+_SUPERVISION_SELF_ENV_VALID = ("dev", "demo", "live", "sandbox")
+_SUPERVISION_SELF_ENV_OPT_OUT = frozenset({"0", "false", "no", "off"})
+_SUPERVISION_CANONICAL_INSTALL_DBS = {
+    "agents-ensemble": "ensemble_prod",
+    "agents-ensemble-demo": "ensemble_demo",
+}
+
+
+def _supervision_dotenv_value(key: str, env: dict[str, str]) -> str | None:
+    """Read one ``KEY=value`` from ``$INSTALL_DIR/.env`` — twins mirror of
+    lib.sh ``_supervision_dotenv_value`` (the pipeline .env rung: deploy /
+    Makefile invocations do not export the staged env). First matching line
+    only; strips an optional ``export `` prefix and ONE layer of quotes ONLY
+    when BOTH ends carry the same quote char (S2, twins-pinned with lib.sh
+    ``_supervision_dotenv_value``): a MALFORMED (unbalanced) quote is left
+    verbatim so the value can never equal a valid enum / expected DB — fail
+    closed. Returns None when absent/unreadable/empty — never raises."""
+    install = (env.get("INSTALL_DIR") or "").strip()
+    if not install:
+        return None
+    try:
+        with open(
+            os.path.join(install, ".env"), "r", encoding="utf-8", errors="replace"
+        ) as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return None
+    pat = re.compile(
+        r"^[ \t]*(?:export[ \t]+)?" + re.escape(key) + r"[ \t]*=[ \t]*(.*)$"
+    )
+    for line in lines:
+        m = pat.match(line.rstrip("\r"))
+        if not m:
+            continue
+        v = m.group(1)
+        if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
+            v = v[1:-1]
+        return v or None
+    return None
+
+
+def _supervision_self_env_raw(env: dict[str, str]) -> str | None:
+    """The raw ENSEMBLE_SELF_ENV marker: env var first, then
+    ``$INSTALL_DIR/.env`` (env var wins); whitespace-trimmed; None when
+    absent/empty — mirrors lib.sh ``_supervision_self_env_raw``."""
+    raw = env.get("ENSEMBLE_SELF_ENV")
+    raw = raw.strip() if raw is not None else ""
+    if not raw:
+        raw = (_supervision_dotenv_value("ENSEMBLE_SELF_ENV", env) or "").strip()
+    return raw or None
+
+
+def _supervision_self_env_auto(env: dict[str, str]) -> str | None:
+    """Auto-derive mirror for the pipeline (multi-signal, never a
+    single-signal guess) — same ladder as lib.sh ``_supervision_self_env_auto``:
+      1. sandbox  — ``INSTALL_DIR`` carries ``releases/`` and its basename
+         is NOT a canonical install name (agents-ensemble /
+         agents-ensemble-demo);
+      2. live/demo — canonical basename + POSTGRES_DB cross-check (the env
+         ``$POSTGRES_DB`` OR ``.env`` POSTGRES_DB equals the env's expected
+         DB: ensemble_prod → live, ensemble_demo → demo);
+      3. dev — ``$POSTGRES_DB == ensemble_dev``.
+      else None (fail-closed)."""
+    install = (env.get("INSTALL_DIR") or "").strip()
+    base = os.path.basename(install) if install else ""
+    if (
+        install
+        and os.path.isdir(os.path.join(install, "releases"))
+        and base not in _SUPERVISION_CANONICAL_INSTALL_DBS
+    ):
+        return "sandbox"
+    db_hint = "".join((env.get("POSTGRES_DB") or "").split()).lower()
+    if base in _SUPERVISION_CANONICAL_INSTALL_DBS:
+        want = _SUPERVISION_CANONICAL_INSTALL_DBS[base]
+        env_db = "".join(
+            (_supervision_dotenv_value("POSTGRES_DB", env) or "").split()
+        ).lower()
+        if env_db == want or db_hint == want:
+            return "live" if want == "ensemble_prod" else "demo"
+    if db_hint == "ensemble_dev":
+        return "dev"
+    return None
+
+
+def _supervision_self_env(env: dict[str, str] | None = None) -> str | None:
+    """Resolve ``<self-env>`` (dev|demo|live|sandbox) for the shape-B leaf
+    name — mirror of lib.sh ``_supervision_self_env`` (which mirrors
+    upgrade_tools ``_self_env_marker``: explicit valid marker WINS →
+    opt-out 0|false|no|off ⇒ None (fail-closed) → garbage/absent ⇒
+    auto-derive → None). Returns None when unresolved (shape B then does
+    NOT match — fail closed)."""
+    e = os.environ if env is None else env
+    raw = _supervision_self_env_raw(e)
+    if raw is None:
+        return _supervision_self_env_auto(e)
+    if raw in _SUPERVISION_SELF_ENV_VALID:
+        return raw
+    if raw.lower() in _SUPERVISION_SELF_ENV_OPT_OUT:
+        return None
+    return _supervision_self_env_auto(e)
+
+
+def _supervision_satellite_userbus_leaf(
+    leaf: str, env: dict[str, str] | None = None
+) -> bool:
+    """Shape B: the user-bus transient satellite leaf. ANCHORED full-leaf
+    equality against ``ensemble-satellite-views@<resolved-self-env>.service``
+    — leaf segment only; prefix/suffix variants, ``@<other-env>`` and
+    ``@.service`` never match; no env resolution unless the leaf has the
+    literal prefix+suffix shape (mirrors lib.sh
+    ``_supervision_satellite_userbus_leaf``)."""
+    if (
+        not leaf
+        or not leaf.startswith("ensemble-satellite-views@")
+        or not leaf.endswith(".service")
+    ):
+        return False
+    senv = _supervision_self_env(env)
+    if not senv:
+        return False
+    return leaf == _SUPERVISION_USERBUS_LEAF_FMT.format(env=senv)
+
+
+def _supervision_classify_satellite(
+    leaf: str | None,
+    *,
+    core_leaves: Iterable[str] | str = (),
+    target: str | None = None,
+    env: dict[str, str] | None = None,
+    unit_dirs: list[str] | None = None,
+    is_linux: bool | None = None,
+) -> tuple[str, str]:
+    """C4 carve-out verdict for the pid whose cgroup leaf is ``leaf`` — the
+    python TEST / ADVISORY twin of the shell ``_supervision_satellite_carve``
+    (leaf-level, GATE 2: the caller has already admitted the pid through the
+    census ownership tiers — GATE 1). NO production caller: the gate is the
+    shell predicate; this mirror exists for the twins-agree corpus
+    (tests/test_supervision_twins.sh §B2).
+
+    Returns ``(verdict, reason)``: ``("satellite", "qualified")`` (shape A)
+    or ``("satellite", "qualified-user-bus")`` (shape B) when the pid IS a
+    supervised satellite (the shell carves it out of the owned set), else
+    ``("unknown", <reason>)``. Never raises; every refusal fails closed to
+    ``unknown``. TWO shapes, cgroup-leaf based, never path-based:
+
+      shape B — user-bus transient: ``leaf == "ensemble-satellite-views@
+        <resolved-self-env>.service"`` (anchored, env-scoped; no unit file,
+        no PartOf=) → ("satellite", "qualified-user-bus").
+      shape A — pre-cutover system-bus unit: leaf ∈ satellite leaf set +
+        base-file PartOf=<our unit> → ("satellite", "qualified").
+
+    The decision order mirrors the shell exactly:
+
+      1. non-Linux                              → "non-linux" (no-op)
+      2. falsy leaf                             → "cgroup-unreadable"
+      3. shape B anchored user-bus leaf match   → "qualified-user-bus"
+      4. empty shape-A satellite leaf set       → "no-satellite-leaves"
+      5. leaf not in the shape-A leaf set       → "leaf-not-satellite"
+      6. no explicit target AND no core leaves  → "no-core-leaves"
+      7. unit-file refusals (unit-missing / unit-masked / exotic-alias /
+         unit-unreadable / unit-unparsable / partof-in-dropin /
+         dropin-relationship-key / dropin-unreadable / exotic-dropin-dir)
+      8. explicit target: base PartOf must name it → else
+         "partof-target-mismatch"
+      9. AUTO: any base PartOf token must be a core leaf → else
+         "no-core-partof"
+
+    ``target`` (optional): explicit override; ``None`` resolves
+    $SUPERVISION_UNIT then $ENSEMBLE_RESTART_UNIT from ``env`` (``os.environ``
+    default). ``unit_dirs`` (optional): explicit dir list; else resolved from
+    ``env`` via ``_supervision_effective_unit_dirs``. ``is_linux`` (optional):
+    test seam; default ``sys.platform`` starts with "linux".
+    """
+    e = os.environ if env is None else env
+    linux = sys.platform.startswith("linux") if is_linux is None else bool(is_linux)
+    if not linux:
+        return SUPERVISION_SATELLITE_UNKNOWN, "non-linux"
+    if not leaf:
+        return SUPERVISION_SATELLITE_UNKNOWN, "cgroup-unreadable"
+    # shape B (user-bus transient) first: anchored name == name@<self-env>
+    # .service — no unit file, no PartOf=, no core leaves needed.
+    if _supervision_satellite_userbus_leaf(leaf, e):
+        return SUPERVISION_SATELLITE_VERDICT, "qualified-user-bus"
+    patterns = _supervision_satellite_leaf_patterns(e)
+    if not patterns:
+        return SUPERVISION_SATELLITE_UNKNOWN, "no-satellite-leaves"
+    if not _supervision_satellite_leaf_match(leaf, patterns):
+        return SUPERVISION_SATELLITE_UNKNOWN, "leaf-not-satellite"
+    if target is None:
+        target = e.get("SUPERVISION_UNIT") or e.get("ENSEMBLE_RESTART_UNIT") or ""
+    if isinstance(core_leaves, str):
+        core = core_leaves.split()
+    else:
+        core = [c for c in core_leaves if c]
+    if not target and not core:
+        return SUPERVISION_SATELLITE_UNKNOWN, "no-core-leaves"
+    dirs = (
+        list(unit_dirs)
+        if unit_dirs is not None
+        else _supervision_effective_unit_dirs(e)
+    )
+    partof, reason = _supervision_effective_unit(leaf, dirs)
+    if reason:
+        return SUPERVISION_SATELLITE_UNKNOWN, reason
+    if target:
+        if target in partof:
+            return SUPERVISION_SATELLITE_VERDICT, "qualified"
+        return SUPERVISION_SATELLITE_UNKNOWN, "partof-target-mismatch"
+    for t in partof:
+        if t in core:
+            return SUPERVISION_SATELLITE_VERDICT, "qualified"
+    return SUPERVISION_SATELLITE_UNKNOWN, "no-core-partof"
 
 
 def _supervision_launchd_detect(

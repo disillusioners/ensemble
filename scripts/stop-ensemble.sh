@@ -21,6 +21,12 @@
 #             (launchd/manual starts rewrite the cmdline relative; the real
 #             prod today runs exactly as `./ensemble-prod` with cwd =
 #             ~/agents-ensemble — pgrep -f alone cannot identify it).
+#   Satellite carve-out (C4, satellites plan; NC12) — a pid whose cgroup
+#             leaf is a satellite unit declaring PartOf= our unit is NOT
+#             ours for these pid-scoped shapes: never signalled (no TERM
+#             on its pid — it survives the stop/swap). Carved by cgroup
+#             leaf, never path-based; the census (lib.sh
+#             _supervision_owned_pids) carves the SAME predicate.
 #
 # Port lookup is REPORTING ONLY (echo which pids hold the port). The old
 # behavior remains available behind an explicit opt-in:
@@ -508,19 +514,16 @@ _alive() { kill -0 "$1" 2>/dev/null; }
 
 owned_pids=""
 _classify() {
-    local pid="$1" args="" comm="" cwd=""
+    local pid="$1" args="" comm="" cwd="" kind=""
     args="$(ps -o args= -p "$pid" 2>/dev/null)" || return 1
     comm="$(ps -o comm= -p "$pid" 2>/dev/null)"
     [ -n "$args" ] || return 1
 
     # Tier 1a: anchored executable path token in the command line.
     if printf '%s\n' "$args" | grep -Eq "${ESC_DIR}/launcher\.sh( |$)"; then
-        echo "launcher-path"
-        return 0
-    fi
-    if printf '%s\n' "$args" | grep -Eq "(${ESC_DIR}|${ESC_PHYS})/(current/)?ensemble-prod( |$)"; then
-        echo "binary-path"
-        return 0
+        kind="launcher-path"
+    elif printf '%s\n' "$args" | grep -Eq "(${ESC_DIR}|${ESC_PHYS})/(current/)?ensemble-prod( |$)"; then
+        kind="binary-path"
     fi
 
     # Tier 1b: ensemble-shaped + cwd is the install dir (logical OR
@@ -529,20 +532,51 @@ _classify() {
     # `./launcher.sh` (relative argv — Tier 1a's absolute anchor cannot
     # match it), and the launcher must still stop LAUNCHER-FIRST so the
     # daemon gets its single TERM via the trap forward (review M2).
-    if printf '%s\n' "$args" | grep -Eq '(ensemble-prod)( |$)' \
-        || printf '%s\n' "$comm" | grep -Eq 'ensemble-prod' \
-        || printf '%s\n' "$args" | grep -Eq '(^| )([^ ]*/)?launcher\.sh( |$)'; then
+    if [ -z "$kind" ] \
+        && { printf '%s\n' "$args" | grep -Eq '(ensemble-prod)( |$)' \
+             || printf '%s\n' "$comm" | grep -Eq 'ensemble-prod' \
+             || printf '%s\n' "$args" | grep -Eq '(^| )([^ ]*/)?launcher\.sh( |$)'; }; then
         cwd="$(_cwd_of "$pid")"
         if [ "$cwd" = "$INSTALL_DIR" ] || [ "$cwd" = "$PHYS_DIR" ]; then
             if printf '%s\n' "$args" | grep -Eq '(^| )([^ ]*/)?launcher\.sh( |$)'; then
-                echo "cwd-launcher"
+                kind="cwd-launcher"
             else
-                echo "cwd"
+                kind="cwd"
             fi
-            return 0
         fi
     fi
-    return 1
+    [ -n "$kind" ] || return 1
+
+    # ── C4 satellite carve-out by cgroup leaf (satellites plan; NC12) ──────
+    # THE SECOND CARVE POINT (plan.md:181 "Single carve point (G)"): the
+    # census (lib.sh _supervision_owned_pids) and this Tier-1b comm tier
+    # are two independent realisations of the same ownership predicate —
+    # carving only one would be a split brain. A pid recognised by the
+    # carve predicate is NOT ours for the pid-scoped stop shapes: it is
+    # never signalled (no TERM on its pid — E2, NC12). TWO-GATE (S3/W2 —
+    # order stated exactly): GATE 1 is the tier filter above (tier-1a
+    # anchored argv, tier-1b ensemble-shaped + cwd == the install dir) —
+    # the pid must already be OURS for the carve to be consulted, exactly as
+    # in the census (`_supervision_owned_pids` applies the same predicate
+    # AFTER its tiers + cwd gate). GATE 2 is the cgroup LEAF: shape A (leaf ∈
+    # the satellite leaf set + base-file PartOf=<our unit>) and shape B
+    # (user-bus transient: anchored leaf ==
+    # `ensemble-satellite-views@<self-env>.service`). The predicate is
+    # lib.sh's _supervision_satellite_carve (sourced above): by cgroup leaf,
+    # never path-based; strict and fail-closed — any refusal leaves the pid
+    # owned, so a genuinely stray `current/ensemble-prod` pid is still TERMed.
+    # A FOREIGN pid (tier/cwd rejected) never reaches the carve ⇒ no
+    # diagnostic noise about pids that were never ours. _SAT_CORE_LEAVES (the
+    # AUTO rule's target set) is prepared by the pre-pass in the main flow;
+    # _SAT_CARVE_SKIP=1 disables the carve for that pre-pass's own ownership
+    # probes. Nothing is read off Linux.
+    if [ -z "${_SAT_CARVE_SKIP:-}" ] && _supervision_satellite_carve "$pid" "${_SAT_CORE_LEAVES:-}"; then
+        _sat_leaf="$(_supervision_pid_cgroup_leaf "$pid" "${ENSEMBLE_SUPERVISION_PROC_ROOT:-/proc}" 2>/dev/null)" || _sat_leaf="?"
+        printf 'stop-ensemble: satellite carve-out (C4): pid %s sits in satellite cgroup leaf %s — NOT ours for the pid-scoped stop; no TERM on its pid (NC12)\n' "$pid" "$_sat_leaf" >&2
+        return 1
+    fi
+    echo "$kind"
+    return 0
 }
 
 # ── Port reporting (NEVER a kill selector) ──────────────────────────────────
@@ -849,6 +883,49 @@ fi
 
 # Collect + classify.
 raw="$(_list_candidates)"
+# ── C4 satellite carve-out — the AUTO rule's core leaves (plan.md:181; NC12).
+# Under the pid-scoped shapes the supervision unit is not handed over, so
+# lib.sh's carve predicate resolves the satellite's PartOf target the AUTO
+# way: the cgroup leaf of at least one OTHER candidate that is itself owned
+# (the unit we actually own pids in). This pre-pass runs ONLY when some raw
+# candidate already sits in a satellite leaf — shape A (leaf list) OR shape
+# B (the user-bus transient `ensemble-satellite-views@<self-env>.service`,
+# `_supervision_satellite_leaf_candidate`; a shape-B pid qualifies by name
+# alone and never needs the core leaves). The detection loop does one
+# -r-guarded /proc/<pid>/cgroup read per raw candidate on Linux and ZERO
+# unit-file reads when no candidate sits in a satellite leaf; the other
+# candidates' ownership is probed with the carve disabled (_SAT_CARVE_SKIP=1
+# — no recursion), and the unit-file verdict is cached per unit by lib.sh.
+# Off Linux nothing is read at all.
+_SAT_CORE_LEAVES=""
+_SAT_CARVE_PRESENT=0
+if [ "$(uname -s)" = "Linux" ]; then
+    _sat_leaves="$(_supervision_satellite_leaves)"
+    for pid in $raw; do
+        _sat_leaf="$(_supervision_pid_cgroup_leaf "$pid" "${ENSEMBLE_SUPERVISION_PROC_ROOT:-/proc}" 2>/dev/null)" || _sat_leaf=""
+        if [ -n "$_sat_leaf" ] && _supervision_satellite_leaf_candidate "$_sat_leaf" "$_sat_leaves"; then
+            _SAT_CARVE_PRESENT=1
+            break
+        fi
+    done
+    if [ "$_SAT_CARVE_PRESENT" = 1 ]; then
+        _SAT_CACHE=""
+        for pid in $raw; do
+            _sat_leaf="$(_supervision_pid_cgroup_leaf "$pid" "${ENSEMBLE_SUPERVISION_PROC_ROOT:-/proc}" 2>/dev/null)" || _sat_leaf=""
+            [ -n "$_sat_leaf" ] || continue
+            _supervision_satellite_leaf_candidate "$_sat_leaf" "$_sat_leaves" && continue
+            _SAT_CARVE_SKIP=1 _classify "$pid" >/dev/null 2>&1 || continue
+            case " $_SAT_CORE_LEAVES " in
+                *" $_sat_leaf "*) ;;
+                *) _SAT_CORE_LEAVES="$_SAT_CORE_LEAVES $_sat_leaf" ;;
+            esac
+        done
+        # No log line on purpose: the operator-visible note is the per-pid
+        # stderr line emitted by _classify when a pid is actually carved (or
+        # refused); the pre-pass itself stays silent so an unrelated stop on
+        # a host with a live satellite keeps its stdout byte-identical.
+    fi
+fi
 owned_launchers=""
 owned_rest=""
 seen=""

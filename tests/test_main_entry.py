@@ -591,6 +591,81 @@ def test_run_app_success_boots_uvicorn_with_single_probe(uvicorn_serve_patch, tm
     uvicorn_serve_patch.assert_called_once()
 
 
+def test_run_app_satellite_exec_dispatches_before_dotenv_and_preflight(
+    uvicorn_serve_patch, tmp_path, monkeypatch
+):
+    """SATELLITES Phase 1 (D11): `ensemble-prod satellite-exec ...` is
+    dispatched to ``daemon.satellites.satellite_exec.main`` BEFORE the frozen
+    ``.env`` loader, the version early-exit, ``_boot_db_preflight`` and
+    ``main()`` — the release-internal satellite entry must never boot the
+    full main stack, and the frozen entry must never pre-load ``.env`` on
+    that path (``satellite_exec`` owns the env assembly and its own
+    ``.env``-beside-the-binary refusal)."""
+    import builtins
+    import sys
+
+    import daemon.__main__ as entry
+    import daemon.satellites.satellite_exec as sat
+
+    # A fake frozen layout: app dir carries a sentinel .env beside the exe.
+    fake_app_dir = tmp_path / "app"
+    fake_app_dir.mkdir()
+    sentinel_env = fake_app_dir / ".env"
+    sentinel_env.write_text("ENSEMBLE_SENTINEL_FROM_DOTENV=1\n", encoding="utf-8")
+    fake_exe = fake_app_dir / "ensemble-prod"
+    fake_exe.write_text("", encoding="utf-8")
+
+    sentinel_calls: list[list[str]] = []
+    opens: list[str] = []
+    real_open = builtins.open
+
+    def _tracking_open(file, *args, **kwargs):
+        opens.append(str(file))
+        return real_open(file, *args, **kwargs)
+
+    # Fence the baseline: run_app.py's frozen `.env` loader writes
+    # ``os.environ[key] = value`` for keys not already present, so any
+    # ambient/leaked sentinel value is scrubbed here — monkeypatch both
+    # guarantees the clean baseline and RESTORES the ambient state at
+    # teardown (this test must never leak env into its neighbours).
+    monkeypatch.delenv("ENSEMBLE_SENTINEL_FROM_DOTENV", raising=False)
+    assert "ENSEMBLE_SENTINEL_FROM_DOTENV" not in os.environ
+    with (
+        patch.object(sys, "frozen", True, create=True),
+        patch.object(sys, "executable", str(fake_exe)),
+        # A COPY of sys.path: the module's frozen-path insert must not leak.
+        patch.object(sys, "path", list(sys.path)),
+        patch.object(
+            sys,
+            "argv",
+            ["ensemble-prod", "satellite-exec", "--install-dir", "/nonexistent"],
+        ),
+        patch.object(
+            sat,
+            "main",
+            side_effect=lambda argv: sentinel_calls.append(list(argv)) or 78,
+        ) as sat_main,
+        patch.object(entry, "_boot_db_preflight") as preflight_mock,
+        patch.object(entry, "main") as main_mock,
+        patch("builtins.open", side_effect=_tracking_open),
+    ):
+        with pytest.raises(SystemExit) as excinfo:
+            _run_run_app()
+
+    # (c) the sentinel's return is the process exit code
+    assert excinfo.value.code == 78
+    # (a) dispatched with the argv TAIL only (the subcommand is consumed)
+    sat_main.assert_called_once()
+    assert sentinel_calls == [["--install-dir", "/nonexistent"]]
+    # (b) no preflight, no main
+    preflight_mock.assert_not_called()
+    main_mock.assert_not_called()
+    uvicorn_serve_patch.assert_not_called()
+    # (d) the frozen `.env` loader never ran on this path
+    assert str(sentinel_env) not in opens
+    assert "ENSEMBLE_SENTINEL_FROM_DOTENV" not in os.environ
+
+
 def test_main_default_runs_preflight_once(uvicorn_serve_patch, tmp_path):
     """Dev entry (`python -m daemon`) unchanged: main() still probes
     exactly once, in its original position."""

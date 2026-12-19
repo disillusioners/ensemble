@@ -13,19 +13,58 @@
         }
       </p>
     </div>
-    <button
-      type="button"
-      class="ghost detail-btn"
-      data-testid="detail-btn"
-      [attr.aria-label]="'More detail for question ' + question().ordinal"
-      (click)="detail.emit()"
-    >
-      <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-        <path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13Zm0 3a1 1 0 1 1 0 2 1 1 0 0 1 0-2Zm.9 7.1H7.1V7.2h1.8v4.4Z" />
-      </svg>
-      <span>More detail</span>
-    </button>
   </header>
+
+  <!--
+    Detail ROW (Emperor ruling): under the question, above the options. The
+    expandable text link toggles the inline full detail; the small icon button
+    opens the dialog popup (AppComponent's path, unchanged). Both are present
+    whenever the question has a detail. The collapsed short text and the
+    expanded inline block render UNDER this row.
+  -->
+  @if (question().has_detail) {
+    <div class="detail">
+      <div class="detail-row" data-testid="detail-row">
+        <button
+          type="button"
+          class="detail-toggle"
+          data-testid="detail-toggle"
+          [attr.aria-expanded]="detailExpanded()"
+          [attr.aria-controls]="detailInlineId()"
+          (click)="toggleDetail()"
+        >
+          {{ detailExpanded() ? 'Hide detail' : 'Show detail' }}
+        </button>
+        <button
+          type="button"
+          class="detail-popup"
+          data-testid="detail-popup-btn"
+          [attr.aria-label]="'More detail for question ' + question().ordinal + ' (dialog)'"
+          (click)="detail.emit()"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13Zm0 3a1 1 0 1 1 0 2 1 1 0 0 1 0-2Zm.9 7.1H7.1V7.2h1.8v4.4Z" />
+          </svg>
+        </button>
+      </div>
+      @if (!detailExpanded() && question().detail_short !== null) {
+        <p class="detail-short" data-testid="detail-short">{{ question().detail_short }}</p>
+      }
+      @if (detailExpanded()) {
+        <div class="detail-inline" data-testid="detail-inline" [id]="detailInlineId()">
+          <iframe
+            class="detail-inline-frame"
+            data-testid="detail-inline-iframe"
+            [src]="detailInlineUrl()"
+            [title]="'Detail for question ' + question().ordinal"
+            sandbox="allow-scripts"
+            referrerpolicy="no-referrer"
+            loading="lazy"
+          ></iframe>
+        </div>
+      }
+    </div>
+  }
 
   <div class="card-body">
     @if (isText()) {

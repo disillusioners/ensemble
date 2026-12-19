@@ -225,7 +225,7 @@ would make every other leg meaningless.
 | --- | --- |
 | `notifyCreatorQueuedLeg` | 200, `creator_signal: "queued"`, `job_id` present, `creator_instance_id` **absent**, and the double shows exactly one enqueue carrying the view id + creator id + `answer_set_hash` |
 | `notifyDedupLeg` | an identical repeat answers 200 `notified: false` / `no_changes_since_last_notify` and enqueues **nothing** |
-| `notifyCreatorTerminalLeg` | 200 `creator_signal: "queued"` + `job_id`, one NEW enqueue on the double (a terminal creator is revived by the shared prelude, at FE parity — the fixture double does not run the prelude, so the status itself does not flip here) |
+| `notifyCreatorTerminalLeg` | 200 `creator_signal: "queued"` + `job_id`, one NEW enqueue on the double (the `completed` revival leg — a `completed` creator is revived by the shared prelude, at FE parity; the door refuses only a deliberately `terminated` one; the fixture double does not run the prelude, so the status itself does not flip here) |
 | `notifyCreatorSupersededLeg` | 503 `creator_instance_not_found` + `creator_instance_status: "superseded"`, no enqueue |
 | `notifyCapLeg` | 5 distinct-hash notifies enqueue; the 6th answers 429 + `Retry-After` + `creator_signal: "capped"` and enqueues nothing |
 | `notifyCapRollingWindowLeg` | after `cap/advance` rolls the window past the **shipped** `window_seconds` the 429 body reported, a 6th distinct-hash notify answers 200 `queued` with exactly one new enqueue and the dedup stamp still holding — the window is TRUE ROLLING |
@@ -294,3 +294,33 @@ start with a fresh `--workdir`.
   frame-ancestors 'none'` (no `unsafe-inline`, no `sandbox`). The
   harness asserts `connect-src 'self'` present, no `unsafe-inline`,
   no `sandbox`.
+## SPA shell page (qa-detail-ux-browser)
+
+The fixture now also publishes a second page rendered with the Angular
+Q&A SPA shell at `QA_SPA_URL` (passcode `QA_SPA_PASSCODE`), in addition
+to the legacy template page (`QA_URL` / `QA_PASSCODE`). The SPA bundle
+must be built first:
+
+    cd frontend && npm run build:qa-app
+
+Evidence screenshots are written to `/home/nea/qa-detail-ux-evidence/`
+(`qa-detail-ux-collapsed.png`, `qa-detail-ux-expanded.png`,
+`qa-detail-ux-popup.png`, `qa-detail-ux-template.png`).
+
+## SPA drive verdict (qa_write_path_harness.mjs)
+
+The SAME harness drives both pages; the verdict adapts to the page it
+loaded (detected via `[data-testid="question-card"]`):
+
+- Template page (`QA_URL`): unchanged — shape `pass` with 28 template
+  legs / 40 pass conditions, `.question` rendering, `__LOAD_PROMISE`,
+  the csp-block sub-leg and the `#notify-btn` rule all gated.
+- SPA page (`QA_SPA_URL`): the template-shaped gates do not apply and
+  are re-derived or dropped — `questionsRendered` counts
+  `[data-testid="question-card"]`; `answerSaved` is the SPA custom-answer
+  save chip (the card debounces its save and flushes on blur, so the
+  harness blurs then polls the chip); `loadPromiseSettled`,
+  `notifyEnabled` and `cspBlockLegPassed` are dropped (the csp-block
+  sub-leg is skipped on the SPA page, recorded with a reason); SPA legs
+  (8) replace the 28 template legs; `cspShape` / `foreignOriginBlocked`
+  stay gated on both pages. Exit 0 iff shape `pass`.

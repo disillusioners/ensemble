@@ -787,15 +787,36 @@ async function main() {
       observed.passcodeSubmitted = submitted;
     }
 
-    const questionCount = await poll(
+    // The template page renders `.question`; the Angular SPA renders
+    // `[data-testid="question-card"]`. Poll for EITHER so the SPA page
+    // settles immediately instead of burning the whole QA_TIMEOUT_MS
+    // on a template-only selector. `observed.questionCount` keeps its
+    // meaning: the TEMPLATE `.question` count (the template drive's
+    // shape depends on it).
+    const questionsPoll = await poll(
       cdp,
       sessionId,
-      `document.querySelectorAll('.question').length`,
-      (value) => typeof value === "number" && value >= 1,
+      `(() => {
+         const templateCount = document.querySelectorAll('.question').length;
+         const spaCount = document.querySelectorAll('[data-testid="question-card"]').length;
+         return { templateCount, spaCount };
+       })()`,
+      (value) =>
+        !!value &&
+        typeof value === "object" &&
+        ((typeof value.templateCount === "number" && value.templateCount >= 1) ||
+          (typeof value.spaCount === "number" && value.spaCount >= 1)),
       QA_TIMEOUT_MS,
       "questions",
     );
-    observed.questionCount = typeof questionCount === "number" ? questionCount : 0;
+    observed.questionCount =
+      questionsPoll && typeof questionsPoll.templateCount === "number"
+        ? questionsPoll.templateCount
+        : 0;
+    observed.spaCardCount =
+      questionsPoll && typeof questionsPoll.spaCount === "number"
+        ? questionsPoll.spaCount
+        : 0;
     observed.finalUrl = await evaluate(
       cdp,
       sessionId,
@@ -1262,6 +1283,13 @@ async function main() {
     foreignServer.close();
     observed.foreignOrigin = foreignOriginObs;
 
+    // ── SPA page detection ───────────────────────────────────────
+    const isSpaPage = await evaluate(
+      cdp,
+      sessionId,
+      `(() => !!document.querySelector('[data-testid="question-card"]'))()`,
+    ).catch(() => false) === true;
+
     // ── CSP-block leg (connect-src 'none') ───────────────────────
     // The same page served with connect-src 'none' (fixture knob). The
     // browser MUST block the save: a console CSP violation naming the
@@ -1269,75 +1297,82 @@ async function main() {
     // URL, and the answer NOT landing (save-state stays failed).
     const cspBlockUrl = QA_URL + (QA_URL.includes("?") ? "&" : "?") + "omit_connect_self=1";
     let cspBlockLeg = { ran: false, reason: "not run", url: cspBlockUrl };
-    try {
-      const bTarget = await cdp.send("Target.createTarget", { url: "about:blank" });
-      const bAttached = await cdp.send("Target.attachToTarget", { targetId: bTarget.targetId, flatten: true });
-      const bSid = bAttached.sessionId;
-      const bEvents = newEvents();
-      const offB = cdp.on((msg) => {
-        if (msg.sessionId !== bSid) return;
-        const params = msg.params || {};
-        if (msg.method === "Runtime.consoleAPICalled") {
-          bEvents.console.push({ type: params.type || "log", source: "console", text: formatArgs(params.args), url: params.url || null });
-        } else if (msg.method === "Log.entryAdded") {
-          const entry = params.entry || {};
-          bEvents.console.push({ type: entry.level || "info", source: entry.source || "log", text: entry.text || "", url: entry.url || null });
-        } else if (msg.method === "Network.loadingFailed") {
-          bEvents.failed.push({ url: bEvents.requestUrlById.get(params.requestId) || null, errorText: params.errorText || "", text: `${params.errorText || ""}` });
-        } else if (msg.method === "Network.requestWillBeSent") {
-          const r = params.request || {};
-          bEvents.requests.push({ url: r.url });
-          bEvents.requestUrlById.set(params.requestId, r.url);
-        } else if (msg.method === "Network.responseReceived") {
-          const r = params.response || {};
-          bEvents.responses.push({ url: r.url, status: r.status, headers: r.headers || {} });
+    if (isSpaPage) {
+      // The csp-block sub-leg drives the TEMPLATE page's markup; on the
+      // SPA page it does not apply. Recorded as skipped (with a reason),
+      // never left as a silent false.
+      cspBlockLeg = { ran: false, skipped: true, reason: "not applicable on the SPA page", url: cspBlockUrl };
+    } else {
+      try {
+        const bTarget = await cdp.send("Target.createTarget", { url: "about:blank" });
+        const bAttached = await cdp.send("Target.attachToTarget", { targetId: bTarget.targetId, flatten: true });
+        const bSid = bAttached.sessionId;
+        const bEvents = newEvents();
+        const offB = cdp.on((msg) => {
+          if (msg.sessionId !== bSid) return;
+          const params = msg.params || {};
+          if (msg.method === "Runtime.consoleAPICalled") {
+            bEvents.console.push({ type: params.type || "log", source: "console", text: formatArgs(params.args), url: params.url || null });
+          } else if (msg.method === "Log.entryAdded") {
+            const entry = params.entry || {};
+            bEvents.console.push({ type: entry.level || "info", source: entry.source || "log", text: entry.text || "", url: entry.url || null });
+          } else if (msg.method === "Network.loadingFailed") {
+            bEvents.failed.push({ url: bEvents.requestUrlById.get(params.requestId) || null, errorText: params.errorText || "", text: `${params.errorText || ""}` });
+          } else if (msg.method === "Network.requestWillBeSent") {
+            const r = params.request || {};
+            bEvents.requests.push({ url: r.url });
+            bEvents.requestUrlById.set(params.requestId, r.url);
+          } else if (msg.method === "Network.responseReceived") {
+            const r = params.response || {};
+            bEvents.responses.push({ url: r.url, status: r.status, headers: r.headers || {} });
+          }
+        });
+        await cdp.send("Page.enable", {}, bSid);
+        await cdp.send("Runtime.enable", {}, bSid);
+        await cdp.send("Log.enable", {}, bSid);
+        await cdp.send("Network.enable", {}, bSid);
+        await cdp.send("Page.navigate", { url: cspBlockUrl }, bSid);
+
+        // interstitial drive
+        const hasI = await poll(cdp, bSid, `(() => !!document.querySelector('#code'))()`, (v) => v === true, Math.min(QA_TIMEOUT_MS, 15000), "interstitial");
+        if (hasI === true) {
+          await evaluate(cdp, bSid, `(() => { const el = document.querySelector('#code'); if (!el) return; el.focus(); el.value = ${JSON.stringify(QA_PASSCODE)}; el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); })()`);
+          await evaluate(cdp, bSid, `(() => { const el = document.querySelector('#code'); const form = el && el.form; if (!form) return; const b = form.querySelector('button[type=submit]') || form.querySelector('button'); if (b) b.click(); })()`);
         }
-      });
-      await cdp.send("Page.enable", {}, bSid);
-      await cdp.send("Runtime.enable", {}, bSid);
-      await cdp.send("Log.enable", {}, bSid);
-      await cdp.send("Network.enable", {}, bSid);
-      await cdp.send("Page.navigate", { url: cspBlockUrl }, bSid);
+        const qCount = await poll(cdp, bSid, `document.querySelectorAll('.question').length`, (v) => typeof v === "number" && v >= 1, QA_TIMEOUT_MS, "questions");
+        // trigger the save attempt
+        await evaluate(cdp, bSid, `(() => { const q = document.querySelector('.question[data-required="true"][data-answer-type="single"]'); if (!q) return; const radios = Array.prototype.slice.call(q.querySelectorAll('input[type="radio"]')); const rec = q.querySelector('input[data-recommended="true"]'); const t = radios.find((r) => r !== rec) || radios[0]; if (t) t.click(); })()`).catch(() => {});
+        const saveAfter = await poll(cdp, bSid, `(() => { const q = document.querySelector('.question[data-required="true"][data-answer-type="single"]'); if (!q) return null; const m = q.querySelector('[data-save-state]'); return m ? {state: m.getAttribute('data-save-state'), text: m.textContent} : null; })()`, (v) => !!v && (v.state === "saved" || v.state === "error"), QA_TIMEOUT_MS, "save-state");
 
-      // interstitial drive
-      const hasI = await poll(cdp, bSid, `(() => !!document.querySelector('#code'))()`, (v) => v === true, Math.min(QA_TIMEOUT_MS, 15000), "interstitial");
-      if (hasI === true) {
-        await evaluate(cdp, bSid, `(() => { const el = document.querySelector('#code'); if (!el) return; el.focus(); el.value = ${JSON.stringify(QA_PASSCODE)}; el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); })()`);
-        await evaluate(cdp, bSid, `(() => { const el = document.querySelector('#code'); const form = el && el.form; if (!form) return; const b = form.querySelector('button[type=submit]') || form.querySelector('button'); if (b) b.click(); })()`);
-      }
-      const qCount = await poll(cdp, bSid, `document.querySelectorAll('.question').length`, (v) => typeof v === "number" && v >= 1, QA_TIMEOUT_MS, "questions");
-      // trigger the save attempt
-      await evaluate(cdp, bSid, `(() => { const q = document.querySelector('.question[data-required="true"][data-answer-type="single"]'); if (!q) return; const radios = Array.prototype.slice.call(q.querySelectorAll('input[type="radio"]')); const rec = q.querySelector('input[data-recommended="true"]'); const t = radios.find((r) => r !== rec) || radios[0]; if (t) t.click(); })()`).catch(() => {});
-      const saveAfter = await poll(cdp, bSid, `(() => { const q = document.querySelector('.question[data-required="true"][data-answer-type="single"]'); if (!q) return null; const m = q.querySelector('[data-save-state]'); return m ? {state: m.getAttribute('data-save-state'), text: m.textContent} : null; })()`, (v) => !!v && (v.state === "saved" || v.state === "error"), QA_TIMEOUT_MS, "save-state");
-
-      const bHits = bEvents.console.filter((e) =>
-        /Content Security Policy/i.test(e.text || "") && (e.text || "").includes("/views/public/interactive/"),
-      );
-      // also loadingFailed
-      for (const f of bEvents.failed) {
-        if ((f.url || "").includes("/views/public/interactive/")) {
-          bHits.push({ kind: "loadingFailed", type: "network", source: "loadingFailed", text: `${f.errorText} ${f.url}` });
+        const bHits = bEvents.console.filter((e) =>
+          /Content Security Policy/i.test(e.text || "") && (e.text || "").includes("/views/public/interactive/"),
+        );
+        // also loadingFailed
+        for (const f of bEvents.failed) {
+          if ((f.url || "").includes("/views/public/interactive/")) {
+            bHits.push({ kind: "loadingFailed", type: "network", source: "loadingFailed", text: `${f.errorText} ${f.url}` });
+          }
         }
-      }
-      const bNotifyDisabled = await evaluate(cdp, bSid, `(() => { const b = document.getElementById('notify-btn'); return b ? !!b.disabled : null; })()`).catch(() => null);
+        const bNotifyDisabled = await evaluate(cdp, bSid, `(() => { const b = document.getElementById('notify-btn'); return b ? !!b.disabled : null; })()`).catch(() => null);
 
-      cspBlockLeg = {
-        ran: true,
-        url: cspBlockUrl,
-        cspOverride: "omit-connect-self",
-        questionCount: typeof qCount === "number" ? qCount : 0,
-        cspViolation: bHits.length > 0,
-        cspViolationEvidence: bHits.length ? bHits[0].text : null,
-        blockedHits: bHits,
-        saveState: saveAfter && saveAfter.state ? saveAfter.state : null,
-        answerLanded: !!(saveAfter && saveAfter.state === "saved"),
-        notifyDisabled: bNotifyDisabled,
-        shape: (bHits.length > 0 && !(saveAfter && saveAfter.state === "saved")) ? "csp-block" : "unknown",
-      };
-      offB();
-      await cdp.send("Target.closeTarget", { targetId: bTarget.targetId }).catch(() => {});
-    } catch (error) {
-      cspBlockLeg = { ran: true, url: cspBlockUrl, error: String(error.message), shape: "unknown" };
+        cspBlockLeg = {
+          ran: true,
+          url: cspBlockUrl,
+          cspOverride: "omit-connect-self",
+          questionCount: typeof qCount === "number" ? qCount : 0,
+          cspViolation: bHits.length > 0,
+          cspViolationEvidence: bHits.length ? bHits[0].text : null,
+          blockedHits: bHits,
+          saveState: saveAfter && saveAfter.state ? saveAfter.state : null,
+          answerLanded: !!(saveAfter && saveAfter.state === "saved"),
+          notifyDisabled: bNotifyDisabled,
+          shape: (bHits.length > 0 && !(saveAfter && saveAfter.state === "saved")) ? "csp-block" : "unknown",
+        };
+        offB();
+        await cdp.send("Target.closeTarget", { targetId: bTarget.targetId }).catch(() => {});
+      } catch (error) {
+        cspBlockLeg = { ran: true, url: cspBlockUrl, error: String(error.message), shape: "unknown" };
+      }
     }
     observed.cspBlockLeg = cspBlockLeg;
 
@@ -2571,9 +2606,13 @@ async function main() {
     observed.notifyDedupLeg = notifyDedupLeg;
 
     // ── 11d. notifyCreatorTerminalLeg ──────────────────────────────
-    // FULL DELEGATION (Emperor's ruling 2026-12-19): a terminal creator
-    // is NOT refused by the door any more — the shared prelude revives
-    // it, at FE-router parity. The fixture's OUTERMOST double does not
+    // The COMPLETED revival POSITIVE (a ``completed`` creator is a
+    // chat-bound creator's BETWEEN-TURNS status, so the shared prelude
+    // revives it — at FE-router parity). The 2026-12-19 front-door
+    // ruling narrows the door's own gate to ONE case: a DELIBERATELY
+    // ``terminated`` creator is REFUSED at the public door (its own slug
+    // ``creator_instance_terminated``), so this leg covers the
+    // completed revival. The fixture's OUTERMOST double does not
     // run the real prelude, so the creator's status does not flip HERE;
     // what this leg asserts is the shipped door's outcome: 200 queued
     // with a job_id, and exactly one NEW enqueue on the recording double.
@@ -3482,6 +3521,250 @@ async function main() {
     }
     observed.absentDetailLeg = absentDetailLeg;
 
+    const captureShotNamed = async (name) => {
+      try {
+        mkdirSync(QA_OUT_DIR, { recursive: true });
+        const shot = await cdp.send("Page.captureScreenshot", { format: "png" }, sessionId);
+        const file = join(QA_OUT_DIR, name);
+        writeFileSync(file, Buffer.from(shot.data, "base64"));
+        return file;
+      } catch (e) {
+        return null;
+      }
+    };
+
+    // ── SPA detail UX legs (only on the SPA page) ───────────────
+    let spaRowPlacementLeg = { ran: false, pass: false, reason: "not run" };
+    let spaCollapsedLeg = { ran: false, pass: false, reason: "not run" };
+    let spaExpandedLeg = { ran: false, pass: false, reason: "not run" };
+    let spaPopupLeg = { ran: false, pass: false, reason: "not run" };
+    let spaPublisherExpandedLeg = { ran: false, pass: false, reason: "not run" };
+    let spaNoDetailLeg = { ran: false, pass: false, reason: "not run" };
+    let spaCustomLeg = { ran: false, pass: false, reason: "not run" };
+    let spaDetailShortLeg = { ran: false, pass: false, reason: "not run" };
+
+    if (isSpaPage) {
+      // ROW PLACEMENT + COLLAPSED DEFAULT (long-detail question)
+      try {
+        const card = await evaluate(cdp, sessionId, `(() => {
+          const cards = Array.prototype.slice.call(document.querySelectorAll('[data-testid="question-card"]'));
+          const c = cards.find((x) => (x.textContent || '').includes('spa:long-detail'));
+          if (!c) return null;
+          const row = c.querySelector('[data-testid="detail-row"]');
+          const title = c.querySelector('h2.question-text');
+          const body = c.querySelector('.card-body');
+          const toggle = c.querySelector('[data-testid="detail-toggle"]');
+          const shortEl = c.querySelector('[data-testid="detail-short"]');
+          const rowTop = row ? row.getBoundingClientRect().top : null;
+          const titleTop = title ? title.getBoundingClientRect().top : null;
+          const bodyTop = body ? body.getBoundingClientRect().top : null;
+          let clamp = null;
+          if (shortEl) {
+            const cs = getComputedStyle(shortEl);
+            clamp = cs.webkitLineClamp || cs.getPropertyValue('-webkit-line-clamp');
+          }
+          return {
+            hasRow: !!row,
+            rowAfterTitle: rowTop !== null && titleTop !== null && rowTop > titleTop,
+            rowBeforeBody: rowTop !== null && bodyTop !== null && rowTop < bodyTop,
+            toggleAria: toggle ? toggle.getAttribute('aria-expanded') : null,
+            shortPresent: !!shortEl,
+            shortText: shortEl ? shortEl.textContent.trim() : null,
+            clamp,
+            clientHeight: shortEl ? shortEl.clientHeight : null,
+          };
+        })()`);
+        spaRowPlacementLeg = { ran: true, hasRow: !!(card && card.hasRow), rowAfterTitle: !!(card && card.rowAfterTitle), rowBeforeBody: !!(card && card.rowBeforeBody), pass: false };
+        spaRowPlacementLeg.pass = spaRowPlacementLeg.hasRow && spaRowPlacementLeg.rowAfterTitle && spaRowPlacementLeg.rowBeforeBody;
+        spaCollapsedLeg = { ran: true, toggleAria: card ? card.toggleAria : null, shortPresent: !!(card && card.shortPresent), shortText: card ? card.shortText : null, clamp: card ? card.clamp : null, clientHeight: card ? card.clientHeight : null, pass: false };
+        spaCollapsedLeg.pass = spaCollapsedLeg.toggleAria === "false" && spaCollapsedLeg.shortPresent;
+        observed.spaRowPlacementLeg = spaRowPlacementLeg;
+        observed.spaCollapsedLeg = spaCollapsedLeg;
+        await captureShotNamed("qa-detail-ux-collapsed.png");
+      } catch (error) {
+        spaCollapsedLeg = { ran: true, pass: false, error: String(error.message) };
+        observed.spaCollapsedLeg = spaCollapsedLeg;
+      }
+
+      // EXPAND
+      try {
+        await evaluate(cdp, sessionId, `(() => {
+          const cards = Array.prototype.slice.call(document.querySelectorAll('[data-testid="question-card"]'));
+          const c = cards.find((x) => (x.textContent || '').includes('spa:long-detail'));
+          const t = c && c.querySelector('[data-testid="detail-toggle"]');
+          if (t) t.click();
+          return true;
+        })()`);
+        await sleep(500);
+        const exp = await evaluate(cdp, sessionId, `(() => {
+          const cards = Array.prototype.slice.call(document.querySelectorAll('[data-testid="question-card"]'));
+          const c = cards.find((x) => (x.textContent || '').includes('spa:long-detail'));
+          if (!c) return null;
+          const toggle = c.querySelector('[data-testid="detail-toggle"]');
+          const shortEl = c.querySelector('[data-testid="detail-short"]');
+          const inline = c.querySelector('[data-testid="detail-inline"]');
+          const iframe = c.querySelector('[data-testid="detail-inline-iframe"]');
+          let cs = null;
+          if (inline) cs = getComputedStyle(inline);
+          return {
+            aria: toggle ? toggle.getAttribute('aria-expanded') : null,
+            shortGone: !shortEl,
+            inlinePresent: !!inline,
+            maxHeight: cs ? cs.maxHeight : null,
+            overflowY: cs ? cs.overflowY : null,
+            iframeSrc: iframe ? iframe.getAttribute('src') : null,
+          };
+        })()`);
+        spaExpandedLeg = {
+          ran: true,
+          aria: exp ? exp.aria : null,
+          shortGone: !!(exp && exp.shortGone),
+          inlinePresent: !!(exp && exp.inlinePresent),
+          maxHeight: exp ? exp.maxHeight : null,
+          overflowY: exp ? exp.overflowY : null,
+          iframeSrcHasDetail: !!(exp && exp.iframeSrc && /\/detail\//.test(exp.iframeSrc)),
+          iframeSrcHasEmbedInline: !!(exp && exp.iframeSrc && /embed=inline/.test(exp.iframeSrc)),
+          pass: false,
+        };
+        let mh = spaExpandedLeg.maxHeight ? parseFloat(spaExpandedLeg.maxHeight) : 0;
+        spaExpandedLeg.pass = spaExpandedLeg.aria === "true" && spaExpandedLeg.shortGone && spaExpandedLeg.inlinePresent && spaExpandedLeg.iframeSrcHasDetail && spaExpandedLeg.iframeSrcHasEmbedInline && (mh <= 480 || spaExpandedLeg.maxHeight === "none") && spaExpandedLeg.overflowY === "auto";
+        observed.spaExpandedLeg = spaExpandedLeg;
+        await captureShotNamed("qa-detail-ux-expanded.png");
+        // collapse back
+        await evaluate(cdp, sessionId, `(() => {
+          const cards = Array.prototype.slice.call(document.querySelectorAll('[data-testid="question-card"]'));
+          const c = cards.find((x) => (x.textContent || '').includes('spa:long-detail'));
+          const t = c && c.querySelector('[data-testid="detail-toggle"]');
+          if (t) t.click();
+          return true;
+        })()`);
+        await sleep(300);
+      } catch (error) {
+        spaExpandedLeg = { ran: true, pass: false, error: String(error.message) };
+        observed.spaExpandedLeg = spaExpandedLeg;
+      }
+
+      // POPUP
+      try {
+        await evaluate(cdp, sessionId, `(() => {
+          const cards = Array.prototype.slice.call(document.querySelectorAll('[data-testid="question-card"]'));
+          const c = cards.find((x) => (x.textContent || '').includes('spa:long-detail'));
+          const btn = c && c.querySelector('[data-testid="detail-popup-btn"]');
+          if (btn) btn.click();
+          return true;
+        })()`);
+        await sleep(800);
+        const dialog = await evaluate(cdp, sessionId, `(() => {
+          const f = document.querySelector('[data-testid="detail-iframe"]');
+          return f ? { src: f.getAttribute('src') } : null;
+        })()`);
+        spaPopupLeg = { ran: true, dialogPresent: !!dialog, srcHasEmbedOverlay: !!(dialog && dialog.src && /embed=overlay/.test(dialog.src)), srcHasDetail: !!(dialog && dialog.src && /\/detail\//.test(dialog.src)), pass: false };
+        spaPopupLeg.pass = spaPopupLeg.dialogPresent && spaPopupLeg.srcHasEmbedOverlay && spaPopupLeg.srcHasDetail;
+        observed.spaPopupLeg = spaPopupLeg;
+        await captureShotNamed("qa-detail-ux-popup.png");
+        await evaluate(cdp, sessionId, `(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return true; })()`);
+        await sleep(300);
+      } catch (error) {
+        spaPopupLeg = { ran: true, pass: false, error: String(error.message) };
+        observed.spaPopupLeg = spaPopupLeg;
+      }
+
+      // PUBLISHER-EXPANDED
+      try {
+        const pe = await evaluate(cdp, sessionId, `(() => {
+          const cards = Array.prototype.slice.call(document.querySelectorAll('[data-testid="question-card"]'));
+          const c = cards.find((x) => (x.textContent || '').includes('spa:expanded'));
+          if (!c) return null;
+          const toggle = c.querySelector('[data-testid="detail-toggle"]');
+          const inline = c.querySelector('[data-testid="detail-inline"]');
+          const shortEl = c.querySelector('[data-testid="detail-short"]');
+          return { aria: toggle ? toggle.getAttribute('aria-expanded') : null, inlinePresent: !!inline, shortAbsent: !shortEl };
+        })()`);
+        spaPublisherExpandedLeg = { ran: true, aria: pe ? pe.aria : null, inlinePresent: !!(pe && pe.inlinePresent), shortAbsent: !!(pe && pe.shortAbsent), pass: false };
+        spaPublisherExpandedLeg.pass = spaPublisherExpandedLeg.aria === "true" && spaPublisherExpandedLeg.inlinePresent && spaPublisherExpandedLeg.shortAbsent;
+      } catch (error) {
+        spaPublisherExpandedLeg = { ran: true, pass: false, error: String(error.message) };
+      }
+      observed.spaPublisherExpandedLeg = spaPublisherExpandedLeg;
+
+      // NO-DETAIL
+      try {
+        const nd = await evaluate(cdp, sessionId, `(() => {
+          const cards = Array.prototype.slice.call(document.querySelectorAll('[data-testid="question-card"]'));
+          const c = cards.find((x) => (x.textContent || '').includes('spa:no-detail'));
+          if (!c) return null;
+          return { hasDetailRow: !!c.querySelector('[data-testid="detail-row"]'), hasDetailBtnOld: !!document.querySelector('[data-testid="detail-btn"]') };
+        })()`);
+        spaNoDetailLeg = { ran: true, hasDetailRow: !!(nd && nd.hasDetailRow), hasOldDetailBtn: !!(nd && nd.hasDetailBtnOld), pass: false };
+        spaNoDetailLeg.pass = spaNoDetailLeg.hasDetailRow === false && spaNoDetailLeg.hasOldDetailBtn === false;
+      } catch (error) {
+        spaNoDetailLeg = { ran: true, pass: false, error: String(error.message) };
+      }
+      observed.spaNoDetailLeg = spaNoDetailLeg;
+
+      // CUSTOM ANSWERS
+      try {
+        await evaluate(cdp, sessionId, `(() => {
+          const cards = Array.prototype.slice.call(document.querySelectorAll('[data-testid="question-card"]'));
+          const c = cards.find((x) => (x.textContent || '').includes('spa:custom'));
+          if (!c) return null;
+          const toggle = c.querySelector('[data-testid="custom-toggle"]');
+          if (toggle) toggle.click();
+          return true;
+        })()`);
+        await sleep(300);
+        await evaluate(cdp, sessionId, `(() => {
+          const cards = Array.prototype.slice.call(document.querySelectorAll('[data-testid="question-card"]'));
+          const c = cards.find((x) => (x.textContent || '').includes('spa:custom'));
+          const input = c && c.querySelector('[data-testid="custom-input"]');
+          if (input) {
+            input.value = 'spa custom answer';
+            input.dispatchEvent(new Event('input', {bubbles:true}));
+            // The card debounces the save (TEXT_DEBOUNCE_MS) and flushes
+            // on blur — blur so the save is emitted now, not after the
+            // debounce window.
+            input.dispatchEvent(new Event('blur', {bubbles:true}));
+            input.blur();
+          }
+          return true;
+        })()`);
+        // Poll for the save chip instead of a fixed sleep: the save is a
+        // round-trip and its chip appears only once it settles.
+        const saved = await poll(
+          cdp,
+          sessionId,
+          `(() => {
+             const cards = Array.prototype.slice.call(document.querySelectorAll('[data-testid="question-card"]'));
+             const c = cards.find((x) => (x.textContent || '').includes('spa:custom'));
+             const chip = c && c.querySelector('[data-testid="save-chip"]');
+             return chip ? chip.textContent : null;
+           })()`,
+          (value) => typeof value === "string" && /saved|retry|error/i.test(value),
+          QA_TIMEOUT_MS,
+          "spa-custom-save-chip",
+        );
+        spaCustomLeg = { ran: true, savedChip: saved, pass: typeof saved === "string" && /saved/i.test(saved) && !/retry|not saved/i.test(saved) };
+      } catch (error) {
+        spaCustomLeg = { ran: true, pass: false, error: String(error.message) };
+      }
+      observed.spaCustomLeg = spaCustomLeg;
+
+      // detail_short publisher text
+      try {
+        const ds = await evaluate(cdp, sessionId, `(() => {
+          const cards = Array.prototype.slice.call(document.querySelectorAll('[data-testid="question-card"]'));
+          const c = cards.find((x) => (x.textContent || '').includes('spa:detail-short'));
+          if (!c) return null;
+          const shortEl = c.querySelector('[data-testid="detail-short"]');
+          return shortEl ? shortEl.textContent.trim() : null;
+        })()`);
+        spaDetailShortLeg = { ran: true, text: ds, pass: ds === "Publisher-provided short summary (<=280)." };
+      } catch (error) {
+        spaDetailShortLeg = { ran: true, pass: false, error: String(error.message) };
+      }
+      observed.spaDetailShortLeg = spaDetailShortLeg;
+    }
+
     // END P6 browser legs.
 
     // ── write credential (browser network evidence) ───────────────
@@ -3708,6 +3991,28 @@ async function main() {
       const leg = observed[key] || {};
       passConditions[key] = leg.ran === true && leg.pass === true;
     }
+    const SPA_LEG_KEYS = [
+      "spaRowPlacementLeg",
+      "spaCollapsedLeg",
+      "spaExpandedLeg",
+      "spaPopupLeg",
+      "spaPublisherExpandedLeg",
+      "spaNoDetailLeg",
+      "spaCustomLeg",
+      "spaDetailShortLeg",
+    ];
+    for (const key of SPA_LEG_KEYS) {
+      const leg = observed[key] || {};
+      passConditions[key] = leg.ran === true && leg.pass === true;
+    }
+    // On the SPA page, the template-only legs do not apply; on the
+    // template page, the SPA legs do not apply. Drop the inapplicable
+    // set so the overall shape reflects the page under test.
+    if (typeof isSpaPage !== "undefined" && isSpaPage) {
+      for (const key of LEG_KEYS) delete passConditions[key];
+    } else {
+      for (const key of SPA_LEG_KEYS) delete passConditions[key];
+    }
     // CSP shape (live reality): connect-src 'self' present, no
     // unsafe-inline, no sandbox.
     const cspText = csp || "";
@@ -3732,6 +4037,24 @@ async function main() {
       passConditions.cspBlockLegPassed = true;
     } else if (cspBlockLeg.ran) {
       passConditions.cspBlockLegPassed = false;
+    }
+    // On the SPA page the template-shaped gates do not apply: re-derive
+    // the ones with an SPA meaning, drop the rest (same discipline as
+    // the LEG_KEYS drop above). cspShape / foreignOriginBlocked are kept
+    // as-is (both hold on the SPA page).
+    if (isSpaPage) {
+      passConditions.questionsRendered =
+        typeof observed.spaCardCount === "number" && observed.spaCardCount >= 1;
+      // The SPA saves through its own card controls; the custom answer's
+      // save chip is the SPA save evidence.
+      passConditions.answerSaved = !!(
+        observed.spaCustomLeg &&
+        observed.spaCustomLeg.ran === true &&
+        observed.spaCustomLeg.pass === true
+      );
+      delete passConditions.loadPromiseSettled;
+      delete passConditions.notifyEnabled;
+      delete passConditions.cspBlockLegPassed;
     }
     const passShape = Object.values(passConditions).every(Boolean);
     const failShape = errorText.includes("Failed to load state") || hits.length > 0;
@@ -3810,11 +4133,20 @@ async function main() {
     // The 17 P6 legs — full per-leg observations in the report, so
     // every leg's pass/fail is auditable from the single JSON summary.
     const legs = {};
-    for (const key of LEG_KEYS) {
+    for (const key of LEG_KEYS.concat([
+      "spaRowPlacementLeg",
+      "spaCollapsedLeg",
+      "spaExpandedLeg",
+      "spaPopupLeg",
+      "spaPublisherExpandedLeg",
+      "spaNoDetailLeg",
+      "spaCustomLeg",
+      "spaDetailShortLeg",
+    ])) {
       legs[key] = observed[key] || { ran: false, pass: false, reason: "not recorded" };
     }
     const legVerdicts = {};
-    for (const key of LEG_KEYS) {
+    for (const key of LEG_KEYS.concat(SPA_LEG_KEYS)) {
       legVerdicts[key] = passConditions[key] === true;
     }
 
@@ -3825,6 +4157,7 @@ async function main() {
         shape,
         passConditions,
         questionCount: observed.questionCount,
+        spaCardCount: observed.spaCardCount,
         loadPromise: observed.loadPromise,
         errorText: observed.errorText,
         blockedHits: hits,

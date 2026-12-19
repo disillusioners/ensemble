@@ -9,6 +9,13 @@ export interface CustomAnswer {
 
 export type AnswerValue = string | readonly string[] | CustomAnswer;
 
+/**
+ * Publisher-set initial visibility for a question's detail block
+ * (``GET .../state`` → ``detail_visibility``). ``null`` = key absent
+ * or wrong-typed — the collapsed default applies.
+ */
+export type QaDetailVisibility = 'collapsed' | 'expanded';
+
 export interface QaQuestion {
   readonly id: string;
   readonly ordinal: number;
@@ -19,6 +26,17 @@ export interface QaQuestion {
   readonly options: readonly string[];
   readonly answer: AnswerValue | null;
   readonly saved_at: string | null;
+  /** True iff the question carries a non-blank detail (daemon-derived, additive). */
+  readonly has_detail: boolean;
+  /**
+   * Effective SHORT detail text (publisher short text, else a server-derived
+   * plain-text excerpt). May be null even when ``has_detail`` — the row then
+   * renders without a short line. NEVER the raw markdown: the full detail is
+   * only reachable through the detail document (iframe lanes).
+   */
+  readonly detail_short: string | null;
+  /** Publisher-set initial visibility; ``null``/missing ⇒ collapsed default. */
+  readonly detail_visibility: QaDetailVisibility | null;
 }
 
 export interface QaCommitState {
@@ -148,6 +166,15 @@ export function normalizeQuestion(raw: unknown, index: number): QaQuestion {
     options,
     answer: answer === undefined || answer === null ? null : (answer as AnswerValue),
     saved_at: asOptionalString(record['saved_at']),
+    // Detail keys are ADDITIVE and may be absent on an older daemon: missing or
+    // wrong-typed ⇒ false / null / null (never throw, never a blank short box —
+    // an empty-string short normalizes to null like any other blank).
+    has_detail: record['has_detail'] === true,
+    detail_short: asOptionalString(record['detail_short']),
+    detail_visibility:
+      record['detail_visibility'] === 'collapsed' || record['detail_visibility'] === 'expanded'
+        ? record['detail_visibility']
+        : null,
   };
 }
 

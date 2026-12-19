@@ -171,7 +171,22 @@ def _make_skill(
     lineage_origin: str = "imported",
     content: str = "body",
     generation: int | None = None,
+    legacy_state: bool = False,
 ) -> Any:
+    """Create a skill row for a fixture.
+
+    By DEFAULT this goes through ``SkillRepository.create`` — the
+    GUARDED production path — so the fixtures exercise the same
+    one-active-head invariant the production code does.
+
+    ``legacy_state=True`` is the EXPLICIT opt-in for the pre-fix shape
+    this suite exists to test: a family that carries TWO serving heads
+    (or a same-name row that the guard would refuse). It seeds at the
+    ORM layer, bypassing ``SkillRepository.create``'s guard — the guard
+    is a PRODUCTION invariant and must never be weakened for a test,
+    so the bypass lives HERE, in the fixture, and only when the test
+    asks for it by name.
+    """
     kwargs: dict[str, Any] = {
         "status": status,
         "is_active": is_active,
@@ -192,15 +207,38 @@ def _make_skill(
                 )
             )
         generation = len(existing)
-    return skill_repo.create(
-        name=name,
-        description="d",
-        content=content,
-        project_id=project_id,
-        lineage_origin=lineage_origin,
-        generation=generation,
-        **kwargs,
-    )
+    if not legacy_state:
+        return skill_repo.create(
+            name=name,
+            description="d",
+            content=content,
+            project_id=project_id,
+            lineage_origin=lineage_origin,
+            generation=generation,
+            **kwargs,
+        )
+    # Seed directly via SQLModel (bypassing SkillRepository.create's
+    # Step-2 active-row guard) so legacy two-active-row fixtures can be
+    # constructed. The guard is a production invariant; tests that
+    # simulate pre-existing legacy state insert rows at the ORM layer.
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc).isoformat()
+    with Session(skill_repo.engine) as session:
+        skill = Skill(
+            name=name,
+            description="d",
+            content=content,
+            project_id=project_id,
+            lineage_origin=lineage_origin,
+            generation=generation,
+            created_at=now,
+            updated_at=now,
+            **kwargs,
+        )
+        session.add(skill)
+        session.commit()
+        session.refresh(skill)
+        return skill
 
 
 def _set_created_at(skill_repo: SkillRepository, skill_id: str, value: str):
@@ -293,9 +331,17 @@ class TestTheDualColumnWriter:
         finally:
             skill_repo.update = original  # type: ignore[method-assign]
 
+        # W-7 (2026-12-19): the writer routes through
+        # ``SkillRepository.update`` — ONE repository call carrying BOTH
+        # columns, so the Step-2 one-active-head guard APPLIES (the
+        # bypass is only the explicit, receipted reversal path).
         assert len(calls) == 1
         assert calls[0]["is_active"] is False
         assert calls[0]["status"] == "inactive"
+        after = skill_repo.get(row.id)
+        assert after is not None
+        assert after.is_active is False
+        assert after.status == "inactive"
 
     def test_no_code_path_writes_one_column_without_the_other(self):
         """Source scan: every E4 write of ``is_active``/``status`` pairs them."""
@@ -416,6 +462,7 @@ class TestReversibility:
             name="failed-digest-equality-gate",
             content="a legacy gate-runner copy",
             status="active",
+        legacy_state=True,
         )
         _set_created_at(skill_repo, row.id, "2026-01-01T00:00:00.000Z")
         _set_created_at(skill_repo, newer.id, "2026-02-01T00:00:00.000Z")
@@ -472,6 +519,7 @@ class TestReversibility:
             name="failed-digest-equality-gate",
             content="a legacy gate-runner copy",
             status="active",
+        legacy_state=True,
         )
         _set_created_at(skill_repo, row.id, "2026-01-01T00:00:00.000Z")
         _set_created_at(skill_repo, newer.id, "2026-02-01T00:00:00.000Z")
@@ -506,6 +554,7 @@ class TestReversibility:
             name="failed-digest-equality-gate",
             content="a legacy gate-runner copy",
             status="active",
+        legacy_state=True,
         )
         _set_created_at(skill_repo, row.id, "2026-01-01T00:00:00.000Z")
         _set_created_at(skill_repo, newer.id, "2026-02-01T00:00:00.000Z")
@@ -575,6 +624,7 @@ class TestTheRules:
             name="regression-ab-partition-run",
             content="the legacy gate-runner copy",
             status="active",
+        legacy_state=True,
         )
         _set_created_at(skill_repo, older.id, "2026-01-01T00:00:00.000Z")
         _set_created_at(skill_repo, newer.id, "2026-02-01T00:00:00.000Z")
@@ -646,6 +696,7 @@ class TestTheReceipt:
             name="failed-digest-equality-gate",
             content="a legacy gate-runner copy",
             status="active",
+        legacy_state=True,
         )
         _set_created_at(skill_repo, row.id, "2026-01-01T00:00:00.000Z")
         _set_created_at(skill_repo, newer.id, "2026-02-01T00:00:00.000Z")
@@ -676,6 +727,7 @@ class TestTheReceipt:
                 project_id=project,
                 content="a legacy gate-runner copy",
                 status="active",
+            legacy_state=True,
             )
             _set_created_at(
                 skill_repo, row.id, f"2026-01-0{index + 1}T00:00:00.000Z"
@@ -704,6 +756,7 @@ class TestTheReceipt:
             name="failed-digest-equality-gate",
             content="a legacy gate-runner copy",
             status="active",
+        legacy_state=True,
         )
         _set_created_at(skill_repo, row.id, "2026-01-01T00:00:00.000Z")
         _set_created_at(skill_repo, newer.id, "2026-02-01T00:00:00.000Z")
@@ -1122,6 +1175,207 @@ class TestThePairResolver:
         pair = ab_test_repo.get_by_group(R1_GROUP)
         assert pair.resolved_at is None
         assert pair.winner_skill_id is None
+
+    def test_a_stale_active_sibling_is_demoted_and_receipted(
+        self, repos, data_dir, caplog
+    ):
+        """C-3 (2026-12-19): the family-scoped preflight retires the
+        stale ACTIVE sibling as part of the sanctioned resolution,
+        LOGS each retired id (WARNING), and RECORDS it on the receipt
+        (``demoted_siblings``) so the reversal can restore it.
+        """
+        import logging
+
+        skill_repo, ab_test_repo = repos
+        older, newer, _test = _seed_r1_pair(skill_repo, ab_test_repo)
+        # A stale ACTIVE head in the SAME family (the legacy shadow shape).
+        stale_head = _make_skill(
+            skill_repo,
+            name="regression-ab-partition-run",
+            status="active",
+            is_active=True,
+            generation=0,
+        )
+
+        deactivator = _deactivator(repos, data_dir)
+        with caplog.at_level(
+            logging.WARNING, logger="daemon.services.skill_deactivation"
+        ):
+            result = deactivator.resolve_pair(
+                ab_test_group=R1_GROUP,
+                winner_skill_id=newer.id,
+                apply=True,
+            )
+        assert result["applied"] is True
+        # The retirement is LOUD: a WARNING names the retired id.
+        assert any(
+            "retiring serving head" in rec.message
+            and stale_head.id in rec.message
+            for rec in caplog.records
+        ), caplog.text
+
+        # The stale head was retired ...
+        assert skill_repo.get(stale_head.id).status == "inactive"
+        assert skill_repo.get(stale_head.id).is_active is False
+        # ... and the receipt carries it as a DEMOTED SIBLING (the
+        # reviewable ledger of retired serving heads).
+        payload = json.loads(
+            Path(result["receipt_path"]).read_text(encoding="utf-8")
+        )
+        demoted = payload.get("demoted_siblings") or []
+        assert [item["skill_id"] for item in demoted] == [stale_head.id]
+
+        # The reversal restores it exactly.
+        deactivator.reactivate(apply=True)
+        restored = skill_repo.get(stale_head.id)
+        assert restored.status == "active"
+        assert restored.is_active is True
+
+    def test_a_sibling_bound_to_another_live_group_is_refused(
+        self, repos, data_dir
+    ):
+        """C-2 (2026-12-19): the family check runs BEFORE any mutation —
+        a sibling bound to a DIFFERENT live A/B group makes the whole
+        resolution REFUSE with zero writes.
+        """
+        skill_repo, ab_test_repo = repos
+        older, newer, _test = _seed_r1_pair(skill_repo, ab_test_repo)
+        foreign = _make_skill(
+            skill_repo,
+            name="regression-ab-partition-run",
+            status="active",
+            is_active=True,
+            generation=0,
+        )
+        # Bind the stale head to ANOTHER (live) A/B group (its own
+        # pair, disjoint from the R1 pair under test).
+        other_group = "2600329e-0000-4000-8000-000000000009"
+        other_arm = _make_skill(
+            skill_repo,
+            name="regression-ab-partition-run",
+            status="ab_testing",
+            is_active=True,
+            generation=3,
+        )
+        skill_repo.update(foreign.id, ab_test_group=other_group)
+        skill_repo.update(other_arm.id, ab_test_group=other_group)
+        ab_test_repo.create_ab_test(other_group, foreign.id, other_arm.id)
+
+        deactivator = _deactivator(repos, data_dir)
+        with pytest.raises(PairResolutionRefused) as excinfo:
+            deactivator.resolve_pair(
+                ab_test_group=R1_GROUP,
+                winner_skill_id=newer.id,
+                apply=True,
+            )
+        assert excinfo.value.reason == "skipped_conflicting_active_sibling"
+        # Zero writes: the pair is unresolved and the rows are untouched.
+        assert ab_test_repo.get_by_group(R1_GROUP).resolved_at is None
+        assert skill_repo.get(newer.id).status == "ab_testing"
+        assert skill_repo.get(foreign.id).status == "active"
+
+    def test_resolve_pair_refuses_with_zero_writes_when_winner_row_missing(
+        self, repos, data_dir
+    ):
+        """R-2 (2026-12-19): deleting the winner variant row makes
+        ``winner_row is None``; resolve_pair refuses with
+        ``skipped_winner_row_missing`` BEFORE any mutation — the pair row
+        stays unresolved, the loser untouched, the winner absent, and no
+        receipt file is written.
+        """
+        skill_repo, ab_test_repo = repos
+        older, newer, _test = _seed_r1_pair(skill_repo, ab_test_repo)
+
+        # Delete the winner variant row so winner_row is None.
+        skill_repo.delete(newer.id)
+        assert skill_repo.get(newer.id) is None
+
+        receipt = data_dir / "skill_stale_deactivation_receipt.json"
+        assert not receipt.exists()
+
+        deactivator = _deactivator(repos, data_dir)
+        with pytest.raises(PairResolutionRefused) as excinfo:
+            deactivator.resolve_pair(
+                ab_test_group=R1_GROUP,
+                winner_skill_id=newer.id,
+                apply=True,
+            )
+        assert excinfo.value.reason == "skipped_winner_row_missing"
+
+        # Zero writes: pair row still unresolved.
+        pair = ab_test_repo.get_by_group(R1_GROUP)
+        assert pair is not None
+        assert pair.resolved_at is None
+        # Loser untouched.
+        loser = skill_repo.get(older.id)
+        assert loser is not None
+        assert loser.status == "ab_testing"
+        assert loser.is_active is True
+        # Winner still absent.
+        assert skill_repo.get(newer.id) is None
+        # No receipt file written/changed.
+        assert not receipt.exists()
+
+    def test_resolve_pair_refuses_when_ab_test_lookup_raises(
+        self, repos, data_dir, monkeypatch
+    ):
+        """R-3 (2026-12-19): a lookup exception on the sibling's group
+        is fail-closed — treated as foreign-live, refusing with
+        ``skipped_conflicting_active_sibling`` and zero writes; the
+        conflicting sibling is NOT retired/demoted.
+        """
+        skill_repo, ab_test_repo = repos
+        older, newer, _test = _seed_r1_pair(skill_repo, ab_test_repo)
+        # Legacy two-active setup for the conflicting sibling family.
+        foreign = _make_skill(
+            skill_repo,
+            name="regression-ab-partition-run",
+            status="active",
+            is_active=True,
+            generation=0,
+            legacy_state=True,
+        )
+        other_group = "2600329e-0000-4000-8000-000000000009"
+        other_arm = _make_skill(
+            skill_repo,
+            name="regression-ab-partition-run",
+            status="ab_testing",
+            is_active=True,
+            generation=3,
+            legacy_state=True,
+        )
+        skill_repo.update(foreign.id, ab_test_group=other_group)
+        skill_repo.update(other_arm.id, ab_test_group=other_group)
+        ab_test_repo.create_ab_test(other_group, foreign.id, other_arm.id)
+
+        original_get = ab_test_repo.get_by_group
+
+        def raising_get(group):
+            if str(group) == other_group:
+                raise RuntimeError("boom")
+            return original_get(group)
+
+        monkeypatch.setattr(ab_test_repo, "get_by_group", raising_get)
+
+        receipt = data_dir / "skill_stale_deactivation_receipt.json"
+        assert not receipt.exists()
+
+        deactivator = _deactivator(repos, data_dir)
+        with pytest.raises(PairResolutionRefused) as excinfo:
+            deactivator.resolve_pair(
+                ab_test_group=R1_GROUP,
+                winner_skill_id=newer.id,
+                apply=True,
+            )
+        assert excinfo.value.reason == "skipped_conflicting_active_sibling"
+
+        # Zero writes.
+        assert ab_test_repo.get_by_group(R1_GROUP).resolved_at is None
+        assert skill_repo.get(newer.id).status == "ab_testing"
+        # Conflicting sibling NOT retired/demoted.
+        assert skill_repo.get(foreign.id).status == "active"
+        assert skill_repo.get(foreign.id).is_active is True
+        assert not receipt.exists()
 
     def test_no_winner_is_declared_by_the_shipped_code(self):
         """No shipped call site supplies a winner (Phase 1 declares none).

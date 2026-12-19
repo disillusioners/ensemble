@@ -3,11 +3,13 @@ import {
   Component,
   computed,
   effect,
+  inject,
   input,
   output,
   signal,
   untracked,
 } from '@angular/core';
+import { DomSanitizer, type SafeResourceUrl } from '@angular/platform-browser';
 
 import {
   QA_MAX_ANSWER_TEXT_CHARS,
@@ -16,13 +18,16 @@ import {
   type AnswerValue,
   type QaQuestion,
 } from '../../models/qa.models';
+import { QaApiService } from '../../services/qa-api.service';
 
 const TEXT_DEBOUNCE_MS = 700;
 
 /**
  * One question: choice inputs (single/multi), a custom-answer control for
- * single/multi, a text area for text questions, a recommended hint, and the
- * "More detail" action that opens the detail dialog.
+ * single/multi, a text area for text questions, a recommended hint, and — when
+ * the question has a detail — a detail ROW between the question head and the
+ * answer body: an expandable text link (inline full detail) plus a small icon
+ * button that opens the detail dialog (the popup path lives in AppComponent).
  *
  * Draft/edit discipline: the card owns the in-progress control values and emits a
  * save only when the draft differs from the last server-confirmed answer. A draft
@@ -43,13 +48,19 @@ export class QuestionCardComponent {
   readonly hasError = input(false);
 
   readonly save = output<AnswerValue>();
+  /** Popup lane — opens the detail dialog in AppComponent (kept exactly as it is). */
   readonly detail = output<void>();
+
+  private readonly api = inject(QaApiService);
+  private readonly sanitizer = inject(DomSanitizer);
 
   protected readonly customMode = signal(false);
   protected readonly customText = signal('');
   protected readonly singleDraft = signal<string | null>(null);
   protected readonly multiDraft = signal<ReadonlySet<string>>(new Set<string>());
   protected readonly textDraft = signal('');
+  /** Inline detail block open? Collapsed by default unless the publisher said otherwise. */
+  protected readonly detailExpanded = signal(false);
 
   protected readonly isText = computed(() => this.question().answer_type === 'text');
   protected readonly isMulti = computed(() => this.question().answer_type === 'multi');
@@ -81,10 +92,40 @@ export class QuestionCardComponent {
   protected readonly textOverLimit = computed(() => this.textDraft().length > this.maxChars);
   protected readonly customOverLimit = computed(() => this.customText().length > this.maxChars);
 
+  // ── Inline detail (Emperor ruling: detail row under the question) ────────────
+  /** a11y wiring for the toggle's aria-controls → the inline block's id. */
+  protected readonly detailInlineId = computed(() => `qa-detail-inline-${this.question().id}`);
+  /**
+   * Trusted URL for the inline iframe. Angular rejects a plain string for
+   * ``iframe src``; the value is trusted because it is derived ONLY from the
+   * baked view id + the numeric ordinal — no viewer-controlled input ever
+   * reaches it (same shape as ``AppComponent.openDetail``), and it is always
+   * same-origin (``frame-src 'self'``).
+   */
+  protected readonly detailInlineUrl = computed<SafeResourceUrl>(() =>
+    this.sanitizer.bypassSecurityTrustResourceUrl(this.api.inlineDetailUrl(this.question().ordinal)),
+  );
+
+  private detailSeeded = false;
   private dirty = false;
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
+    // Publisher-set ``detail_visibility: "expanded"`` seeds the INITIAL expansion
+    // state exactly once (the reported regression: a publisher-set expanded detail
+    // must NOT start collapsed). Deliberately NOT re-seeded on later question
+    // replaces: every save triggers a state refresh that rebuilds all question
+    // objects, and a re-seed would slam a manually expanded block shut mid-answer.
+    effect(() => {
+      const question = this.question();
+      untracked(() => {
+        if (this.detailSeeded) {
+          return;
+        }
+        this.detailSeeded = true;
+        this.detailExpanded.set(question.detail_visibility === 'expanded');
+      });
+    });
     // Re-seed the controls from the server answer ONLY when the server value (or the
     // in-flight marker) changes — drafts are read untracked so seeding never
     // re-triggers this effect (an effect that reads what it writes would loop).
@@ -159,6 +200,11 @@ export class QuestionCardComponent {
       // Back to the listed options: re-emit the option draft if one is selected.
       this.emitCurrent();
     }
+  }
+
+  /** Toggle the inline detail block (collapsed ⇄ expanded). */
+  protected toggleDetail(): void {
+    this.detailExpanded.update((current) => !current);
   }
 
   protected flush(): void {
