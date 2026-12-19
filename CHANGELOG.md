@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [v0.32.103] — 2026-12-19
+
+### C4 satellite carve-out by cgroup leaf — a supervised satellite no longer trips the promote/rollback/restart stray halt (stage-only, no promote)
+
+- **Carve-out at BOTH carve points, by cgroup leaf (never path-based):** `_supervision_owned_pids` (the census, `scripts/upgrade/lib.sh`) and `_classify` (the Tier-1b comm stop tier, `scripts/stop-ensemble.sh`) now drop a SUPERVISED SATELLITE from the owned set — a unit whose cgroup leaf is in the satellite leaf set AND whose BASE unit file declares `PartOf=<our unit>`. Consequence: `supervision_dualfight_check` no longer halts exit 78 / `owned-pids-outside-unit-cgroup` on a satellite sitting in a satellite cgroup, and the pid-scoped stop shapes leave it untouched (no TERM on its pid) — NC12.
+- **Two leaf shapes, anchored on the leaf segment only:** shape A — the pre-cutover system-bus `ensemble-views.service`; shape B — the user-bus transient `ensemble-satellite-views@<self-env>.service` (self-env resolved from the install `.env`; unresolved or mismatched self-env FAILS CLOSED — the pid stays owned). NO broad `user.slice` rule (it would admit `user@1000.service`, portals, etc.).
+- **Every refusal keeps the pid OWNED (the existing stray path is unchanged):** missing / masked / unreadable unit file, `PartOf=` only in a drop-in, a drop-in assigning a relationship key, malformed quote/continuation grammar, `PartOf=` to a non-core unit, unknown leaf, user-named leaf under an unresolved or mismatched self-env. `PartOf=` set-then-RESET ⇒ NOT a satellite (Obs-1; the reset is never over-applied).
+- **Python twin:** `_supervision_classify_satellite` in `daemon/tools/upgrade_journal.py` mirrors the shell predicate (verdict + reason vocabulary pinned; the agree-cells live in the twins suite). Removing satellite pids at the source also dissolves the auto-resolver mis-resolution hazard — an owned set that contains no satellite can only resolve the main unit.
+- **Tests:** `tests/test_satellite_carve.sh` **155/0** (census carve, refusals, leaf-list extension, stop-side carve, cache/short-circuit, structural pins, shape B, W2/W3 diagnostics, Obs-1 reset/recency/auto-derive/stray); `tests/test_supervision_twins.sh` **275/0** (twins-agree drift guard incl. the B2 shared-fixture carve corpus); `tests/unit/tools/test_supervision_python.py` **136 pins**. All three re-verified green on the merged tree.
+- **Docs / planning:** carve-out model runbook + deployment / systemd-adoption docs; commission record under `.agents/shared/planning/promote-supervised-satellites/` — the adjudication memo SUPERSEDES the prior stop-before-sweep / start-if-down lifecycle design (E2: a satellite is an INDEPENDENT process, not a subprocess — it survives main stop/restart and takes no main signals).
+- **Release pins:** feature branch merged onto `origin/latest` v0.32.102 (`ed2f757e0`); `PIPELINE_SCRIPTS_REV` + `PIPELINE_SCRIPTS_FLOOR_COMMIT` re-pinned as ONE pair to the merge commit that actually carries the carve (`229a0eb7d`) via `scripts/bump-pipeline-floor.sh`. Stage-only, NO promote; migration delta 0.
+
 ## [v0.32.102] — 2026-12-19
 
 ### Q&A detail UX rework (stage-only, no promote) — detail row under the question, expandable inline + always-on popup icon; daemon `detail_short` field + additive `/state` keys
