@@ -58,8 +58,9 @@ four deltas (notify→running, notify→claim, notify→turn_start,
 notify→turn_end) are reported, and MAIN's log is grepped for the
 claim/sweep line carrying the task/work id.
 
-Exit code: ``--expect both|required`` → the ``required`` verdict (RED
-today ⇒ rc 1); ``--expect today`` → the ``today`` verdict.
+Exit code: ``--expect both|required`` → the ``required`` verdict (the
+GREEN gate; on a PRE-FIX tree it is RED ⇒ rc 1); ``--expect today`` →
+the pre-fix characterization verdict.
 
 THE RIG
 -------
@@ -3431,8 +3432,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="live_view_notify_real_creator",
         description=(
-            "Fenced real-boot RED harness for the sidecar /notify door against a "
-            "REAL daemon-created creator (completed vs running)."
+            "Fenced real-boot GREEN harness for the sidecar /notify door against "
+            "a REAL daemon-created creator (completed vs running); --expect today "
+            "runs the pre-fix characterization verdict."
         ),
     )
     parser.add_argument(

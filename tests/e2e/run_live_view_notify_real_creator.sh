@@ -56,7 +56,7 @@ if [ ! -f "$HARNESS" ]; then
     exit 1
 fi
 
-echo "[run] the real-boot RED harness (watchdog ${WATCHDOG_S}s) — $*"
+echo "[run] the real-boot GREEN harness (watchdog ${WATCHDOG_S}s) — $*"
 
 timeout --kill-after=10 "$WATCHDOG_S" "$PYTHON" "$HARNESS" "$@" 2>&1 | tee "$LOG_FILE"
 RC=${PIPESTATUS[0]}

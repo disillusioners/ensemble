@@ -64,13 +64,14 @@ SCENARIOS (parameterised)
                short-circuit predates the cap, costs nothing and writes no
                new row — fix round 2 did NOT turn it into a refusal).
     negatives-creator
-               a TERMINAL creator -> 503 refused:creator_instance_not_found
-               (creator_instance_status terminal; NO notified key, NO hash
-               echo, the dedup stamp NOT burned, zero lane rows, NOT
-               revived); a SUPERSEDED creator -> 503
+               a TERMINAL creator -> 200 queued (notified:true; the door
+               carries NO status gate and the shared lane revives the
+               terminated creator, writing the lane rows and consuming a
+               continuation turn); a SUPERSEDED creator -> 503
                refused:creator_instance_not_found (creator_instance_status
-               superseded; the same guarantees, the supersession row and
-               the instance status unchanged).
+               superseded; NO notified key, NO hash echo, the dedup stamp
+               NOT burned, zero lane rows, the creator NOT revived, the
+               supersession row and the instance status unchanged).
 
 THE NOTIFY CONTRACT (fix round 2 — the shapes these scenarios assert)
 ---------------------------------------------------------------------
@@ -3693,14 +3694,18 @@ async def scenario_negatives_cap_dedup(harness: Harness) -> dict[str, Any]:
 async def scenario_negatives_creator(harness: Harness) -> dict[str, Any]:
     """Negatives: terminal + superseded creator.
 
-    Both arms are the fix-round-2 REFUSAL contract: ``503`` with the
-    closed taxonomy row in ``error``, the human detail in ``reason``, the
-    additive ``creator_instance_status`` (terminal / superseded) and
-    ``creator_signal: refused:creator_instance_not_found`` agreeing with
-    ``error``. Neither arm carries a ``notified`` key nor echoes a hash,
-    neither burns the dedup stamp, neither writes a lane row, and neither
-    revives the creator (the supersession row and the instance status stay
-    unchanged).
+    Two arms, two contracts. The TERMINAL arm is FULL DELEGATION: the
+    door carries NO status gate, so the shared lane revives the
+    terminated creator and the notify answers ``200`` queued
+    (``notified: true``) after writing the lane rows and consuming a
+    continuation turn. The SUPERSEDED arm is the fix-round-2 REFUSAL
+    contract: ``503`` with the closed taxonomy row in ``error``, the
+    human detail in ``reason``, the additive ``creator_instance_status``
+    (superseded) and ``creator_signal:
+    refused:creator_instance_not_found`` agreeing with ``error``. The
+    refusal arm carries no ``notified`` key and echoes no hash, burns no
+    dedup stamp, writes no lane row, and does NOT revive the creator
+    (the supersession row and the instance status stay unchanged).
     """
     out: dict[str, Any] = {}
     api = MainApi(harness)
@@ -3762,11 +3767,11 @@ async def scenario_negatives_creator(harness: Harness) -> dict[str, Any]:
     # status gate; the shared lane's is_terminal_revival branch revives
     # the terminated creator (status terminated -> running) and writes the
     # SAME MessageQueue + Task + JobItem trio the FE path writes. Oracle:
-    # the renamed positives ``test_the_door_revives_a_terminal_creator_
-    # through_the_shared_lane`` and ``test_the_door_revives_each_terminal_
-    # status``. Mirror of the delivery-idle leg: 200 notified:true, queued
-    # signal, lane rows written, creator revived, continuation turn
-    # consumed.
+    # the renamed positives
+    # ``test_the_door_revives_a_terminal_creator_through_the_shared_lane``
+    # and ``test_the_door_revives_each_terminal_status``. Mirror of the
+    # delivery-idle leg: 200 notified:true, queued signal, lane rows
+    # written, creator revived, continuation turn consumed.
     term["notify_body"] = assert_notify_queued_shape(
         harness, view["view_id"], flow["notify"],
         label="negatives-creator terminal",

@@ -92,8 +92,10 @@ class CreatorSignalRefused(ValueError):
 
     A ``ValueError`` SUBCLASS on purpose: the interactive router's
     existing ``except ValueError`` arm maps a missing creator onto the
-    closed ``creator_instance_not_found`` row, and the door's refusals
-    land on the same row (with an additive ``creator_instance_status``).
+    closed ``creator_instance_not_found`` row; the door's not_found and
+    superseded refusals map onto that same row, while every other reason
+    token maps onto the ``enqueue_failed`` catch-all row (each with an
+    additive ``creator_instance_status``).
 
     ``reason`` — the reason token (``creator_instance_not_found`` /
     ``creator_agent_not_found`` / ``creator_instance_superseded`` /

@@ -2570,7 +2570,7 @@ async function main() {
     }
     observed.notifyDedupLeg = notifyDedupLeg;
 
-    // ── 11d. notifyCreatorTerminalLeg (contract (c)) ──────────────
+    // ── 11d. notifyCreatorTerminalLeg ──────────────────────────────
     // FULL DELEGATION (Emperor's ruling 2026-12-19): a terminal creator
     // is NOT refused by the door any more — the shared prelude revives
     // it, at FE-router parity. The fixture's OUTERMOST double does not
