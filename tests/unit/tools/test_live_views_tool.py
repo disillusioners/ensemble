@@ -352,6 +352,18 @@ class TestVisibilityMatrix:
             "tools.allow: [view-views] opt-in"
         )
 
+
+
+
+# ---------------------------------------------------------------------------
+# Unlocked-mint regression (re-dispatch #1): the return must be
+# UNCONDITIONAL — not gated on ``locked_status``. With a real unlocked
+# result (locked_status=False) the tool must still return a string whose
+# Public URL carries the passcode param.
+# ---------------------------------------------------------------------------
+
+
+
     @pytest.mark.parametrize("agent_id", ["worker", "jober", "watcher"])
     def test_non_commissioned_agents_dont_get_view_link(
         self, tools_by_agent, agent_id: str
@@ -363,3 +375,47 @@ class TestVisibilityMatrix:
             f"{agent_id} must NOT see view_link — no allow entry; "
             f"privileged-category default-deny"
         )
+
+
+class _UnlockedPasscodeResult:
+    passcode = "abc123"
+    locked_status = False
+    generation = 1
+
+
+class _UnlockedPasscodeService:
+    def mint(self, root_name, path, actor=None):
+        return _UnlockedPasscodeResult()
+
+    def refresh(self, root_name, path, actor=None):
+        return _UnlockedPasscodeResult()
+
+
+class TestUnlockedMintPasscodeParam:
+    def test_unlocked_returns_string_with_passcode_param(self, service):
+        mgr = MagicMock()
+        mgr.live_views_service = service
+        fake_ps = _UnlockedPasscodeService()
+        mgr._view_passcode_service = fake_ps
+        mgr.view_passcode_service = fake_ps
+        tools = create_live_view_tools(mgr, "instance-id")
+        view_link = tools[0]
+        result = view_link.invoke(
+            {"root_name": "designer-artifact", "path": "foo/bar.html"}
+        )
+        assert isinstance(result, str), result
+        lines = result.splitlines()
+        public_line = next(
+            ln for ln in lines if ln.startswith("Public URL:")
+        )
+        assert (
+            public_line
+            == "Public URL: /views/public/designer-artifact/foo/bar.html?passcode=abc123"
+        ), public_line
+        assert "Passcode: abc123" in result
+        auth_line = next(
+            ln for ln in lines if ln.startswith("Authenticated URL:")
+        )
+        assert (
+            auth_line == "Authenticated URL: /views/designer-artifact/foo/bar.html"
+        ), auth_line

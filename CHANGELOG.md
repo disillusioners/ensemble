@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## [v0.32.92] — 2026-12-19
+## [v0.32.93] — 2026-12-19
 
 ### Q&A detail UX rework (stage-only, no promote) — detail row under the question, expandable inline + always-on popup icon; daemon `detail_short` field + additive `/state` keys
 
@@ -14,7 +14,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Daemon:** NEW optional publisher field `detail_short` (plain text, <=280 chars, refused without a non-blank detail; cap single-sourced as `QA_DETAIL_SHORT_MAX_CHARS`; tool + service gates parity) persisted on a NEW additive nullable column `live_view_interactive_question_details.detail_short` with migration `20261219_000001_add_live_view_interactive_question_detail_short.sql`. `/state` now carries three ADDITIVE per-question keys `has_detail`, `detail_short` (effective: publisher value else the server excerpt fallback `_flatten_detail_excerpt`), `detail_visibility` — the raw detail markdown never enters `/state`. The `view_qa_publish` tool description/schema and the `qa-live-view-publishing` skill doc document the new field.
 - **Legacy template page:** FROZEN — ignores `detail_short` (no renderer change).
 - **Tests:** new unit coverage for the tool/service/router/migration contract; browser harness extended with SPA legs + screenshots at `/home/nea/qa-detail-ux-evidence/qa-detail-ux-{collapsed,expanded,popup,template}.png`.
-- **Migration delta vs v0.32.91:** exactly ONE additive migration (`ALTER TABLE ... ADD COLUMN detail_short TEXT`; DOWN drops only that column).
+- **Migration delta vs v0.32.92:** exactly ONE additive migration (`ALTER TABLE ... ADD COLUMN detail_short TEXT`; DOWN drops only that column).
+
+## [v0.32.92] — 2026-12-19
+
+### RE-DISPATCH #1 re-cut — supersede the staged, non-promoted v0.32.91; the v0.32.91 tag is retained as the immutable audit record
+
+- **Why this cut exists:** v0.32.91 was STAGED but not promoted, and the RE-DISPATCH #1 fix commits post-date that stage. A pushed tag is immutable — v0.32.91 is never re-cut — so the fixes land as a fresh slot, v0.32.92. The v0.32.91 tagged tree is NOT altered.
+- **Feature statement (unchanged, still holds):** public live views accept `?passcode=XXXX` on any passcode-gated public view, and `view_write` / `view_qa_publish` / `view_link` / `board_link` return their `Public URL:` line with `?passcode=XXXX` appended — verified by the SAME gate verify as the form POST (same row, generation and lockout counters), grant cookie + 303 to the same URL without the query string on success, wrong param -> gate form + same wrong-attempt counter (10-strike lockout), missing param -> gate form, passcode never logged or echoed.
+- **SUPERSEDE / DISPOSAL of v0.32.91 (house precedent):** v0.32.91 was staged-not-promoted and is superseded by this cut. The staged `releases/v0.32.91` dir is DISPOSED (its sidecars preserved out-of-tree under `/tmp/v03291-sidecars-preserved-<ts>/`); the LOCAL `v0.32.91` tag is DISPOSED; the REMOTE `v0.32.91` tag (90a6b72c...) is RETAINED as the immutable audit record; the v0.32.91 stage tree is owned by the ceremony lane. The v0.32.91 tagged tree is not altered.
+- **RE-DISPATCH #1 fix (a) — `view_link` return shape:** `view_link`'s return block was mis-indented into the locked branch so a normal mint returned `None`. Dedented so the labeled shape (`Public URL: ...?passcode=<code>`) returns unconditionally, with a new unlocked-result test pinning it.
+- **RE-DISPATCH #1 fix (b) — re-baseline record:** the `module_level_inputs_a_base.json` re-baseline record now lists the third changed leaf (`create_view_write_tools` `path.description` — stale catch-up at base) and notes it.
+- **RE-DISPATCH #1 fix (c) — record-claim corrections (HANDOFF only):** the auth `[AuthAudit]` log emits the sanitized `return_to` RAW (`?passcode=...`, not URL-quoted — `_quote` feeds only the `Location`). Redaction still holds via the `=` form. No code change; documentation only.
+- **Release:** version-slot cut only — this entry and the 5 version files (`daemon/__init__.py`, `pyproject.toml`, `uv.lock`, `tests/test_api.py`, `CHANGELOG.md`). No tag is cut by this lane — the integration lane cuts and pushes the tag. The remote `v0.32.91` tag is retained as the immutable audit record and is not touched.
+
+
 
 ## [v0.32.91] — 2026-12-19
 
