@@ -119,3 +119,77 @@ class TestTheConflictCarriesNoIdsWhenTheRowsAreUnknown:
 
 if __name__ == "__main__":  # pragma: no cover
     pytest.main([__file__])
+
+
+class _CreateRaisingStore:
+    """A store double whose create_skill raises the REAL repository refusal."""
+
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+
+    async def create_skill(self, **fields):
+        raise self.error
+
+    async def get_skill(self, skill_id: str):
+        return None
+
+    async def update_skill(self, skill_id: str, **fields):
+        return None
+
+
+class TestCreateRouteAnswers409:
+    def test_the_create_route_answers_409_with_the_conflict_ids(self) -> None:
+        from daemon.routers import skills as skills_module
+
+        error = _conflict()
+        store = _CreateRaisingStore(error)
+        app = FastAPI()
+        app.state.manager = MagicMock(is_write_paused=False)
+        app.include_router(skills_module.router, prefix="/api")
+        app.dependency_overrides[skills_module.get_store] = lambda: store
+        client = TestClient(app, raise_server_exceptions=False)
+        response = client.post(
+            "/api/skills", json={"name": "s", "description": "d", "content": "c"}
+        )
+        assert response.status_code == 409, response.text
+        detail = response.json()["detail"]
+        assert detail["conflict_ids"] == ["head-1"]
+
+
+class _ResolveRaisingEvolution:
+    """An evolution double whose check_ab_test_resolution raises the REAL refusal."""
+
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+
+    async def get_skill_metrics(self, skill_id: str):
+        return {
+            "found": True,
+            "ab_test": {"ab_test_group": "group-1"},
+        }
+
+    async def check_ab_test_resolution(self, group, winner_id=None):
+        raise self.error
+
+
+def _app_with_resolve(evolution) -> TestClient:
+    from daemon.routers import skills as skills_module
+
+    app = FastAPI()
+    app.state.manager = MagicMock(is_write_paused=False)
+    app.include_router(skills_module.router, prefix="/api")
+    app.dependency_overrides[skills_module.get_evolution] = lambda: evolution
+    # metrics_service is also a dependency; provide a dummy.
+    app.dependency_overrides[skills_module.get_metrics] = lambda: MagicMock()
+    return TestClient(app, raise_server_exceptions=False)
+
+
+class TestResolveRouteAnswers409:
+    def test_the_resolve_route_answers_409_with_the_conflict_ids(self) -> None:
+        error = _conflict()
+        evolution = _ResolveRaisingEvolution(error)
+        client = _app_with_resolve(evolution)
+        response = client.post("/api/skills/skill-abc/ab-test/resolve")
+        assert response.status_code == 409, response.text
+        detail = response.json()["detail"]
+        assert detail["conflict_ids"] == ["head-1"]

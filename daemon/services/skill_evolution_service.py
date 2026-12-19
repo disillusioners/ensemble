@@ -64,6 +64,7 @@ from sqlalchemy.exc import IntegrityError
 from ..repositories.skill.repository import ActiveSkillConflictError
 
 from .embedded_llm_stream import stream_text
+from .skill_deactivation import SkillPair, restore_skill_pair
 from .skill_job_dispatcher import (
     EVOLUTION_TYPE_FIX,
     SkillGenerationAllocationExhausted,
@@ -1432,6 +1433,35 @@ class SkillEvolutionService:
         # corrected copy can become the sole serving head. Rows that are
         # arms of another LIVE A/B pair are left alone (we cannot
         # retire another experiment's arm).
+        #
+        # The pre-demote is COMPENSATED: every head we demote is recorded
+        # with its recorded prior pair, and is RESTORED if the mint is
+        # refused or raises — a refused corrective must leave the family
+        # exactly as it found it (no half-apply). The restore goes
+        # through the sanctioned prior-pair door (restore_skill_pair) so
+        # the recorded two-active legacy state can be recreated.
+        demoted_heads: list[tuple[str, tuple[bool, str]]] = []
+
+        async def _restore_demoted() -> list[str]:
+            restored: list[str] = []
+            for rid, prior in demoted_heads:
+                try:
+                    await asyncio.to_thread(
+                        restore_skill_pair,
+                        self._skill_repo,
+                        rid,
+                        SkillPair(
+                            is_active=prior[0], status=prior[1]
+                        ),
+                    )
+                    restored.append(rid)
+                except Exception as e:  # noqa: BLE001
+                    logger.warning(
+                        "[SkillEvolution] corrective FIX failed to restore "
+                        "demoted head id=%s: %s", rid, e
+                    )
+            return restored
+
         try:
             leftover_heads = await asyncio.to_thread(
                 lambda: self._skill_repo.list_by_name(project_id, name)
@@ -1471,6 +1501,10 @@ class SkillEvolutionService:
                             continue
                     except Exception:  # noqa: BLE001
                         continue
+                prior = (
+                    bool(getattr(row, "is_active", False)),
+                    str(getattr(row, "status", "") or ""),
+                )
                 try:
                     await asyncio.to_thread(
                         self._skill_repo.update,
@@ -1478,6 +1512,7 @@ class SkillEvolutionService:
                         is_active=False,
                         status="inactive",
                     )
+                    demoted_heads.append((rid, prior))
                     logger.warning(
                         "[SkillEvolution] corrective FIX demoted stale "
                         "active head id=%s name=%r project_id=%r "
@@ -1532,11 +1567,14 @@ class SkillEvolutionService:
                 project_id,
                 conflict,
             )
+            restored = await _restore_demoted()
             return {
                 "skipped": True,
                 "reason": "active_conflict",
                 "detail": str(conflict),
                 "skill_id": getattr(skill, "id", None),
+                "demoted_head_ids": [str(rid) for rid, _ in demoted_heads],
+                "restored_head_ids": restored,
             }
         except IntegrityError as exc:
             if not _is_generation_slot_collision(exc):
@@ -1546,6 +1584,7 @@ class SkillEvolutionService:
                 # and never a false ``generation_allocation_exhausted``
                 # typed label (which is exactly what Part 3 exists to
                 # prevent).
+                await _restore_demoted()
                 raise
             # Race loser: another corrective claimed this slot between
             # our derivation and our insert. Re-derive ONCE against
@@ -1575,22 +1614,29 @@ class SkillEvolutionService:
                     project_id,
                     conflict,
                 )
+                restored = await _restore_demoted()
                 return {
                     "skipped": True,
                     "reason": "active_conflict",
                     "detail": str(conflict),
                     "skill_id": getattr(skill, "id", None),
+                    "demoted_head_ids": [
+                        str(rid) for rid, _ in demoted_heads
+                    ],
+                    "restored_head_ids": restored,
                 }
             except IntegrityError as retry_exc:
                 if not _is_generation_slot_collision(retry_exc):
                     # Same narrowing as the first attempt: a
                     # non-collision IntegrityError on the retry is a
                     # real bug, not contention — propagate untouched.
+                    await _restore_demoted()
                     raise
                 # Both derivations collided — the family is under
                 # sustained contention. FAIL CLOSED with the typed
                 # refusal (the tool lane renders ``reason`` as DATA);
                 # never loop, never surface a raw driver error.
+                await _restore_demoted()
                 raise SkillGenerationAllocationExhausted(
                     "refused: could not allocate a generation slot for "
                     f"skill name={name!r} project={project_id!r} after "
@@ -1601,6 +1647,18 @@ class SkillEvolutionService:
                     name=name,
                     attempts=attempts,
                 ) from retry_exc
+            except Exception:
+                # Any other failure on the retry path after a pre-demote
+                # must compensate — a half-applied demotion with no
+                # replacement leaves the family worse off.
+                await _restore_demoted()
+                raise
+        except Exception:
+            # Any other failure from the mint after a pre-demote must
+            # compensate — a half-applied demotion with no replacement
+            # leaves the family worse off than before the corrective.
+            await _restore_demoted()
+            raise
 
         await asyncio.to_thread(
             self._lineage_repo.create,

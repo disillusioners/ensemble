@@ -474,9 +474,10 @@ class SkillRepository:
             session.add(row)
             session.commit()
             session.refresh(row)
-            logger.info(
+            logger.warning(
                 "Wrote skill pair (GUARD BYPASS — E4 reversal only): "
-                "id=%s is_active=%s status=%s",
+                "id=%s is_active=%s status=%s — sanctioned E4 reversal, "
+                "receipted via reactivated_at",
                 skill_id,
                 row.is_active,
                 row.status,
@@ -877,8 +878,6 @@ class SkillRepository:
     def update(
         self,
         skill_id: str,
-        *,
-        bypass_active_guard: bool = False,
         **fields: Any,
     ) -> Skill | None:
         """Update fields on an existing skill.
@@ -887,19 +886,8 @@ class SkillRepository:
         dropped. ``updated_at`` is owned by the repository and
         bumped to the current time before commit.
 
-        ``bypass_active_guard`` is the EXPLICIT, AUDITABLE bypass of
-        the one-active-head invariant (see
-        :meth:`write_pair_unchecked`). It is reserved for the
-        E4 sanctioned REVERSAL path (``--reactivate``) which
-        restores a recorded prior pair that, on a legacy family,
-        may legitimately hold two active rows. Every other caller
-        leaves it ``False`` and is guarded.
-
         Args:
             skill_id: The skill to update.
-            bypass_active_guard: When ``True``, skip the one-active-head
-                guard and log a WARNING naming the row. Reserved for
-                the E4 sanctioned reversal path.
             **fields: Column values to overwrite. Any unknown
                 key that isn't a column on :class:`Skill`
                 raises ``AttributeError``.
@@ -918,52 +906,45 @@ class SkillRepository:
                 return None
             # Step 2 invariant: becoming the serving head (active) must
             # not collide with an existing active row in the same family.
-            # The bypass is the EXPLICIT, DOCUMENTED, AUDITED path used
-            # only by the E4 sanctioned reversal (which restores the
-            # exact recorded prior pair — a legacy two-active state).
-            if bypass_active_guard:
-                logger.warning(
-                    "SkillRepository.update: active-head guard BYPASSED "
-                    "(sanctioned E4 reversal only) for id=%s",
-                    skill_id,
+            # The ONLY bypass is :meth:`write_pair_unchecked` — a named,
+            # documented, audited, single-door bypass for the sanctioned
+            # E4 reversal. The public update() is ALWAYS guarded.
+            resulting_status = fields.get("status", skill.status)
+            resulting_is_active = fields.get("is_active", skill.is_active)
+            resulting_name = fields.get("name", skill.name)
+            resulting_project = fields.get("project_id", skill.project_id)
+            already_active = (
+                skill.status == "active" and bool(skill.is_active)
+                and skill.name == resulting_name
+                and skill.project_id == resulting_project
+            )
+            if (
+                resulting_status == "active"
+                and bool(resulting_is_active)
+                and not already_active
+            ):
+                stmt = (
+                    select(Skill)
+                    .where(Skill.project_id == resulting_project)
+                    .where(Skill.name == resulting_name)
+                    .where(Skill.status == "active")
+                    .where(Skill.is_active == True)  # noqa: E712
+                    .where(Skill.id != skill_id)
                 )
-            else:
-                resulting_status = fields.get("status", skill.status)
-                resulting_is_active = fields.get("is_active", skill.is_active)
-                resulting_name = fields.get("name", skill.name)
-                resulting_project = fields.get("project_id", skill.project_id)
-                already_active = (
-                    skill.status == "active" and bool(skill.is_active)
-                    and skill.name == resulting_name
-                    and skill.project_id == resulting_project
-                )
-                if (
-                    resulting_status == "active"
-                    and bool(resulting_is_active)
-                    and not already_active
-                ):
-                    stmt = (
-                        select(Skill)
-                        .where(Skill.project_id == resulting_project)
-                        .where(Skill.name == resulting_name)
-                        .where(Skill.status == "active")
-                        .where(Skill.is_active == True)  # noqa: E712
-                        .where(Skill.id != skill_id)
+                others = list(session.exec(stmt))
+                if others:
+                    rows_desc = ", ".join(
+                        f"id={r.id} "
+                        f"version={_skill_version_from_content(r.content)} "
+                        f"gen={r.generation}" for r in others
                     )
-                    others = list(session.exec(stmt))
-                    if others:
-                        rows_desc = ", ".join(
-                            f"id={r.id} "
-                            f"version={_skill_version_from_content(r.content)} "
-                            f"gen={r.generation}" for r in others
-                        )
-                        raise ActiveSkillConflictError(
-                            f"Active skill conflict for name={resulting_name!r} "
-                            f"project_id={resulting_project!r}: updating to "
-                            f"active would leave two serving heads. "
-                            f"Conflicting rows: {rows_desc}",
-                            conflicts=_conflict_rows(others),
-                        )
+                    raise ActiveSkillConflictError(
+                        f"Active skill conflict for name={resulting_name!r} "
+                        f"project_id={resulting_project!r}: updating to "
+                        f"active would leave two serving heads. "
+                        f"Conflicting rows: {rows_desc}",
+                        conflicts=_conflict_rows(others),
+                    )
             for key, value in fields.items():
                 if key in protected:
                     logger.warning(

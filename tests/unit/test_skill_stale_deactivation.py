@@ -1274,6 +1274,109 @@ class TestThePairResolver:
         assert skill_repo.get(newer.id).status == "ab_testing"
         assert skill_repo.get(foreign.id).status == "active"
 
+    def test_resolve_pair_refuses_with_zero_writes_when_winner_row_missing(
+        self, repos, data_dir
+    ):
+        """R-2 (2026-12-19): deleting the winner variant row makes
+        ``winner_row is None``; resolve_pair refuses with
+        ``skipped_winner_row_missing`` BEFORE any mutation — the pair row
+        stays unresolved, the loser untouched, the winner absent, and no
+        receipt file is written.
+        """
+        skill_repo, ab_test_repo = repos
+        older, newer, _test = _seed_r1_pair(skill_repo, ab_test_repo)
+
+        # Delete the winner variant row so winner_row is None.
+        skill_repo.delete(newer.id)
+        assert skill_repo.get(newer.id) is None
+
+        receipt = data_dir / "skill_stale_deactivation_receipt.json"
+        assert not receipt.exists()
+
+        deactivator = _deactivator(repos, data_dir)
+        with pytest.raises(PairResolutionRefused) as excinfo:
+            deactivator.resolve_pair(
+                ab_test_group=R1_GROUP,
+                winner_skill_id=newer.id,
+                apply=True,
+            )
+        assert excinfo.value.reason == "skipped_winner_row_missing"
+
+        # Zero writes: pair row still unresolved.
+        pair = ab_test_repo.get_by_group(R1_GROUP)
+        assert pair is not None
+        assert pair.resolved_at is None
+        # Loser untouched.
+        loser = skill_repo.get(older.id)
+        assert loser is not None
+        assert loser.status == "ab_testing"
+        assert loser.is_active is True
+        # Winner still absent.
+        assert skill_repo.get(newer.id) is None
+        # No receipt file written/changed.
+        assert not receipt.exists()
+
+    def test_resolve_pair_refuses_when_ab_test_lookup_raises(
+        self, repos, data_dir, monkeypatch
+    ):
+        """R-3 (2026-12-19): a lookup exception on the sibling's group
+        is fail-closed — treated as foreign-live, refusing with
+        ``skipped_conflicting_active_sibling`` and zero writes; the
+        conflicting sibling is NOT retired/demoted.
+        """
+        skill_repo, ab_test_repo = repos
+        older, newer, _test = _seed_r1_pair(skill_repo, ab_test_repo)
+        # Legacy two-active setup for the conflicting sibling family.
+        foreign = _make_skill(
+            skill_repo,
+            name="regression-ab-partition-run",
+            status="active",
+            is_active=True,
+            generation=0,
+            legacy_state=True,
+        )
+        other_group = "2600329e-0000-4000-8000-000000000009"
+        other_arm = _make_skill(
+            skill_repo,
+            name="regression-ab-partition-run",
+            status="ab_testing",
+            is_active=True,
+            generation=3,
+            legacy_state=True,
+        )
+        skill_repo.update(foreign.id, ab_test_group=other_group)
+        skill_repo.update(other_arm.id, ab_test_group=other_group)
+        ab_test_repo.create_ab_test(other_group, foreign.id, other_arm.id)
+
+        original_get = ab_test_repo.get_by_group
+
+        def raising_get(group):
+            if str(group) == other_group:
+                raise RuntimeError("boom")
+            return original_get(group)
+
+        monkeypatch.setattr(ab_test_repo, "get_by_group", raising_get)
+
+        receipt = data_dir / "skill_stale_deactivation_receipt.json"
+        assert not receipt.exists()
+
+        deactivator = _deactivator(repos, data_dir)
+        with pytest.raises(PairResolutionRefused) as excinfo:
+            deactivator.resolve_pair(
+                ab_test_group=R1_GROUP,
+                winner_skill_id=newer.id,
+                apply=True,
+            )
+        assert excinfo.value.reason == "skipped_conflicting_active_sibling"
+
+        # Zero writes.
+        assert ab_test_repo.get_by_group(R1_GROUP).resolved_at is None
+        assert skill_repo.get(newer.id).status == "ab_testing"
+        # Conflicting sibling NOT retired/demoted.
+        assert skill_repo.get(foreign.id).status == "active"
+        assert skill_repo.get(foreign.id).is_active is True
+        assert not receipt.exists()
+
     def test_no_winner_is_declared_by_the_shipped_code(self):
         """No shipped call site supplies a winner (Phase 1 declares none).
 

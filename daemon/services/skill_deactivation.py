@@ -14,10 +14,34 @@ call. This module never writes one column without the other: every write
 goes through :func:`write_skill_pair` (one repository call, BOTH columns)
 or through the sanctioned ``deactivate()`` wrapper. The ONLY sanctioned
 bypass of the Step-2 one-active-head guard is
-:meth:`SkillRepository.write_pair_unchecked`, used by the reversal path
-(:func:`restore_skill_pair`) to restore a recorded prior pair — it is
-explicit, documented, audited (it logs a WARNING naming the row) and
-receipted (the receipt carries the prior pair), so it is never silent.
+:meth:`SkillRepository.write_pair_unchecked`, reached through the
+single reversal door (:func:`restore_skill_pair`) — explicit, documented,
+audited (it logs a WARNING naming the row) and never silent.
+
+The full inventory of SERVABLE-ROW (``skills`` table) WRITE doors in this
+module (each logged + inventoried here):
+
+* :func:`write_skill_pair` — the GUARDED forward writer (both columns via
+  :meth:`SkillRepository.update`; a promotion that would leave two serving
+  heads is refused). No bypass flag: the only way to bypass the guard is
+  below.
+* :func:`deactivate_skill` — delegates to :meth:`SkillRepository.deactivate`
+  (both columns, ``is_active=False`` / ``status='inactive'``).
+* :func:`restore_skill_pair` — the ONLY reversal door: calls
+  :meth:`SkillRepository.write_pair_unchecked` (the single sanctioned
+  bypass) to restore a RECORDED prior pair — which on a legacy family may
+  legitimately hold two active rows. Used by the E4 receipt reversal
+  (``--reactivate``) and by the corrective-FIX compensation in
+  ``skill_evolution_service`` (restoring a demoted head's recorded prior
+  pair).
+* :meth:`SkillRepository.promote_family_head` — atomic family-head swap
+  (demote named siblings + promote winner in ONE transaction), used by
+  :meth:`resolve_pair`'s apply arm.
+
+The ONE raw ``Session`` write in this module (reactivate's pair-row
+un-resolve) touches the ``skill_ab_tests`` PAIR row (``resolved_at`` /
+``winner_skill_id``) — NOT a servable skills row — and is the bookkeeping
+counterpart of the pair resolution above.
 
 THE RULES (DS-11 — RULE-BASED, NEVER AN ID LIST)
 
@@ -87,6 +111,7 @@ import json
 import logging
 import os
 import tempfile
+import types
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -114,6 +139,18 @@ from daemon.services.skill_job_dispatcher import (
 from daemon.services.skill_lane_refusal import SkillLaneRefused
 
 logger = logging.getLogger(__name__)
+
+
+class _UnresolvedABTest:
+    """Sentinel for an A/B test row whose liveness could NOT be read.
+
+    Used by the R-3 fail-closed path: when ``get_by_group`` raises, we
+    treat the bound row as foreign-live (refuse) rather than retirable.
+    ``resolved_at`` is ``None`` (unresolved) so the row is treated as
+    bound to a live pair.
+    """
+
+    resolved_at = None
 
 
 # ============================================================
@@ -582,41 +619,30 @@ def write_skill_pair(
     *,
     is_active: bool,
     status: str,
-    bypass_active_guard: bool = False,
 ) -> Any:
     """Write BOTH columns of a skill row in ONE repository call.
 
-    The sanctioned writer for the E4 mechanism: it never writes one
-    column without the other (DS-39 / R3.2). By default it goes
-    through :meth:`SkillRepository.update` so the one-active-head
-    guard applies (a promotion that would leave two serving heads is
-    refused rather than silently committed).
+    The sanctioned FORWARD writer for the E4 mechanism: it never writes
+    one column without the other (DS-39 / R3.2) and it ALWAYS goes
+    through the GUARDED :meth:`SkillRepository.update` — a promotion
+    that would leave two serving heads is refused rather than silently
+    committed.
 
-    ``bypass_active_guard`` is the EXPLICIT, DOCUMENTED, RECEIPTED
-    bypass for the E4 sanctioned REVERSAL path
-    (:func:`restore_skill_pair`), which restores a recorded prior
-    pair that, on a legacy family, may legitimately hold two active
-    rows. The bypass is auditable: it routes through
-    :meth:`SkillRepository.write_pair_unchecked`, which logs a
-    WARNING naming the row. The receipt (``reactivated_at``) records
-    the reversal, so the bypass is never silent.
+    The pair has exactly ONE sanctioned bypass of the one-active-head
+    guard — the REVERSAL door (:func:`restore_skill_pair`) — and it is
+    a separate, named, audited function. This forward writer never
+    reaches it (R-5(i): ``write_pair_unchecked`` has exactly one
+    production caller in the daemon tree).
 
     Args:
         skill_repo: The ``SkillRepository``.
         skill_id: The row to write.
         is_active: The new ``is_active`` value.
         status: The new ``status`` value.
-        bypass_active_guard: When ``True``, use the explicit named
-            repository bypass (sanctioned E4 reversal only). Defaults
-            to ``False`` (guarded).
 
     Returns:
         The updated row, or ``None`` when no row matched.
     """
-    if bypass_active_guard:
-        return skill_repo.write_pair_unchecked(
-            skill_id, is_active=is_active, status=status
-        )
     return skill_repo.update(
         skill_id, is_active=is_active, status=status
     )
@@ -643,6 +669,7 @@ def restore_skill_pair(
     skill_repo: Any,
     skill_id: str,
     pair: SkillPair,
+    **extra: Any,
 ) -> Any:
     """Restore a PRIOR pair (the reversal) in ONE repository call.
 
@@ -650,27 +677,31 @@ def restore_skill_pair(
     legacy family may legitimately hold two active rows — the very
     state the Step-2 invariant forbids for the FORWARD path. The
     guard therefore refuses it (it is not a serving-head promotion,
-    it is a restoration of history), so this path uses the
-    EXPLICIT, DOCUMENTED, RECEIPTED bypass
-    (:meth:`SkillRepository.write_pair_unchecked`). The bypass is
-    auditable (it logs a WARNING naming the row) and the reversal is
-    recorded in the receipt (``reactivated_at``), so it is never
-    silent.
+    it is a restoration of history), so this is the ONE sanctioned
+    bypass door of the whole E4 mechanism: it routes directly through
+    :meth:`SkillRepository.write_pair_unchecked`, which logs a
+    WARNING naming the row.
+
+    Callers: the E4 receipt reversal (``--reactivate`` — the receipt
+    carries the prior pair and stamps ``reactivated_at``) and the
+    corrective-FIX compensation in ``skill_evolution_service`` (the
+    recorded ``(id, prior_pair)`` of a head its failed mint demoted).
+    Both record the restoration, so the bypass is never silent.
 
     Args:
         skill_repo: The ``SkillRepository``.
         skill_id: The row to restore.
         pair: The prior ``(is_active, status)`` pair.
+        **extra: Additional column values (e.g. ``ab_test_group``).
 
     Returns:
         The updated row, or ``None`` when no row matched.
     """
-    return write_skill_pair(
-        skill_repo,
+    return skill_repo.write_pair_unchecked(
         skill_id,
         is_active=pair.is_active,
         status=pair.status,
-        bypass_active_guard=True,
+        **extra,
     )
 
 
@@ -1512,17 +1543,16 @@ class SkillStaleDeactivator:
                 )
                 if winner_row is not None:
                     # Restore the winner into the pair it was crowned
-                    # out of. Dual-column write per the module gate.
-                    from sqlmodel import Session as _Sess
-                    with _Sess(self._skill_repo.engine) as _session:
-                        _row = _session.get(Skill, pair_entry.winner_skill_id)
-                        if _row is not None:
-                            _row.ab_test_group = pair_entry.ab_test_group
-                            _row.status = "ab_testing"
-                            _row.is_active = True
-                            _row.updated_at = _now_iso()
-                            _session.add(_row)
-                            _session.commit()
+                    # out of. R-1(a) (2026-12-19): route through the
+                    # named, logged, inventoried bypass door — never a
+                    # raw Session write. The bypass is auditable
+                    # (WARNING log naming the row) and documented.
+                    restore_skill_pair(
+                        self._skill_repo,
+                        pair_entry.winner_skill_id,
+                        SkillPair(is_active=True, status="ab_testing"),
+                        ab_test_group=pair_entry.ab_test_group,
+                    )
                 # Un-resolve the pair row back to its recorded prior
                 # state (a sanctioned resolution resolves a previously
                 # LIVE pair, so the prior state is the live one).
@@ -1663,6 +1693,23 @@ class SkillStaleDeactivator:
                 "ab_test_group": getattr(winner_row, "ab_test_group", None),
                 "status": getattr(winner_row, "status", None),
             }
+
+        # R-2 (2026-12-19): if the winner row is GONE we must NOT
+        # write the receipt or retire the losers — that would leave the
+        # family with ZERO serving heads and an unresolvable pair, and
+        # it would put claimed-but-unapplied entries on the receipt
+        # (suppressing future remediation of those rows). Refuse BEFORE
+        # the receipt write / any mutation.
+        if winner_row is None:
+            raise PairResolutionRefused(
+                "skipped_winner_row_missing",
+                (
+                    f"resolve_pair: winner row {winner_skill_id!r} not "
+                    "found — refusing before any mutation to avoid "
+                    "zero serving heads"
+                ),
+            )
+
         # ── PREFLIGHT: family check BEFORE any mutation (2026-12-19,
         # C-2/C-3). Compute the family conflict set up front so we can
         # refuse with zero writes instead of half-applying, and so the
@@ -1697,7 +1744,12 @@ class SkillStaleDeactivator:
                 try:
                     ab = self._ab_test_repo.get_by_group(str(grp))
                 except Exception:  # noqa: BLE001
-                    ab = None
+                    # R-3 (2026-12-19): fail-CLOSED — a lookup error makes
+                    # the row UNVERIFIABLE, so treat it as foreign-live
+                    # (refuse) rather than retirable.  Use a proper
+                    # sentinel object: a bare ``object()`` has no
+                    # ``__dict__`` so ``setattr`` would itself raise.
+                    ab = _UnresolvedABTest()
                 if ab is not None and getattr(ab, "resolved_at", None) is None:
                     foreign_live.append(row)
         if foreign_live:
@@ -1828,24 +1880,23 @@ class SkillStaleDeactivator:
         #   3. resolve the pair row LAST, so a failure before this
         #      point leaves the pair unresolved (retryable) rather
         #      than resolved-but-headless.
-        if winner_row is not None:
-            try:
-                self._skill_repo.promote_family_head(
-                    winner_skill_id,
-                    demote_ids=demoted_sibling_ids,
-                    status="active",
-                    is_active=True,
-                    clear_ab_test_group=True,
-                )
-            except ActiveSkillConflictError as exc:
-                raise PairResolutionRefused(
-                    "skipped_active_head_conflict",
-                    (
-                        f"resolve_pair: promoting {winner_skill_id} "
-                        f"conflicts with an active row in the same family "
-                        f"({exc})"
-                    ),
-                ) from exc
+        try:
+            self._skill_repo.promote_family_head(
+                winner_skill_id,
+                demote_ids=demoted_sibling_ids,
+                status="active",
+                is_active=True,
+                clear_ab_test_group=True,
+            )
+        except ActiveSkillConflictError as exc:
+            raise PairResolutionRefused(
+                "skipped_active_head_conflict",
+                (
+                    f"resolve_pair: promoting {winner_skill_id} "
+                    f"conflicts with an active row in the same family "
+                    f"({exc})"
+                ),
+            ) from exc
         for entry in planned_entries:
             if entry.skill_id == winner_skill_id:
                 entry.applied = True
@@ -1868,15 +1919,6 @@ class SkillStaleDeactivator:
 
         pair_entry.applied = True
         receipt.updated_at_iso = now
-        _atomic_write_json(self._receipt_path, receipt.to_json())
-        result["applied"] = True
-        result["before_test"] = before_test
-        result["receipt_run_id"] = run_id
-        result["receipt_path"] = str(self._receipt_path)
-        if before_winner is not None:
-            result["before_winner"] = before_winner
-        return result
-        receipt.updated_at_iso = _now_iso()
         _atomic_write_json(self._receipt_path, receipt.to_json())
         result["applied"] = True
         result["before_test"] = before_test

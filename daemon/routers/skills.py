@@ -972,14 +972,18 @@ async def update_skill(
     #
     # Deliberately NOT reusing the E4 dual-column writer
     # (`daemon/services/skill_deactivation.py::write_skill_pair`, the
-    # mechanism's sanctioned writer): that writer REFUSES on an OPEN A/B
-    # test, so wiring it here would introduce NEW refusals to an existing
-    # public REST path — a semantic change, not a desync fix.  The inlined
-    # both-columns translation fixes the desync without altering what the
-    # endpoint accepts OR refuses.  (The lane's earlier
+    # mechanism's guarded forward writer): that writer is now the guarded
+    # forward writer; wiring it here would put the active-head conflict
+    # refusal on this public REST path, which the inlined translation avoids.
+    # The inlined both-columns translation fixes the desync without
+    # altering what the endpoint accepts OR refuses, and it still goes
+    # through ``SkillRepository.update`` (guarded — no bypass of the
+    # one-active-head guard).  The lane's earlier
     # ``SkillRepository.deactivate_with_receipt`` was an ORPHANED second
-    # writer with no production caller; it was DELETED — tidier M1 — so
-    # there is exactly ONE writer of the pair in the codebase.)
+    # writer with no production caller and was DELETED (tidier M1); the
+    # pair-writers that remain are the repository primitives, the two E4
+    # doors (``write_skill_pair`` forward / ``restore_skill_pair``
+    # reversal), and this documented inline translation.
     if "is_active" in fields:
         is_active_value = bool(fields["is_active"])
         # Keep the flag (the repository persists it) and derive the paired

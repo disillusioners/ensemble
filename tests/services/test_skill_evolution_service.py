@@ -5575,8 +5575,106 @@ class TestCorrectiveFailClosed:
 
         assert result["skipped"] is True
         assert result["reason"] == "active_conflict"
-        # The foreign live pair is untouched ...
+        # R-4 (corrected): a head bound to another LIVE pair is NOT
+        # demoted (that is the contract — we never retire another
+        # experiment's arm), so ``demoted_head_ids`` is EMPTY. The
+        # mint still collides with it, so the refusal is the TYPED
+        # ``skipped/active_conflict`` — no half-apply, no unhandled
+        # ValueError. The foreign live pair is untouched.
+        assert result.get("demoted_head_ids") == []
         assert skill_repo.get(foreign_head.id).status == "active"
+        assert skill_repo.get(foreign_head.id).is_active is True
         assert skill_repo.get(other_arm.id).status == "ab_testing"
         # ... and the pair under correction is untouched (no half-apply).
+        assert ab_test_repo.get_by_group(group).resolved_at is None
+
+
+class TestCorrectiveCompensationRestore:
+    """R-4 compensation (2026-12-19): a stale head that WAS demoted must be
+    restored (prior pair recreated) when the mint is refused or raises.
+    """
+
+    @pytest.mark.asyncio
+    async def test_a_demoted_stale_head_is_restored_on_refusal(
+        self, evolution_service, skill_repo, ab_test_repo, project_id
+    ):
+        import uuid as _uuid
+
+        # The pair under correction.
+        parent = _make_skill(skill_repo, project_id, "cc-skill", generation=1)
+        child = _make_skill(
+            skill_repo, project_id, "cc-skill", generation=2,
+            status="ab_testing", is_active=True,
+        )
+        group = str(_uuid.uuid4())
+        for row in (parent, child):
+            skill_repo.update(row.id, ab_test_group=group, status="ab_testing")
+        ab_test_repo.create_ab_test(group, parent.id, child.id)
+
+        # A STALE active head in the same family, NOT bound to another
+        # live pair: the corrective demotion WILL retire it (and record it).
+        stale_head = _make_skill(
+            skill_repo, project_id, "cc-skill", generation=0,
+            status="active", is_active=True,
+        )
+
+        # A foreign active HEAD bound to ANOTHER live pair: the mint
+        # collides with it, so the refusal fires and the stale head must
+        # be RESTORED (compensation).
+        other_group = str(_uuid.uuid4())
+        foreign_head = _make_skill(
+            skill_repo, project_id, "cc-skill", generation=3,
+            status="ab_testing", is_active=True,
+        )
+        other_arm = _make_skill(
+            skill_repo, project_id, "cc-skill", generation=4,
+            status="ab_testing", is_active=True,
+        )
+        for row in (foreign_head, other_arm):
+            skill_repo.update(
+                row.id, ab_test_group=other_group, status="ab_testing"
+            )
+        ab_test_repo.create_ab_test(other_group, foreign_head.id, other_arm.id)
+        with __import__("sqlmodel", fromlist=["Session"]).Session(
+                skill_repo.engine) as s:
+            from daemon.repositories.skill.models import Skill
+            obj = s.get(Skill, foreign_head.id)
+            obj.status = "active"
+            obj.is_active = True
+            s.add(obj)
+            s.commit()
+
+        edit_script = __import__("json").dumps(
+            {
+                "description": "cc corrected",
+                "edits": [
+                    {
+                        "op": "replace",
+                        "anchor": "content for cc-skill",
+                        "replacement": "content for cc-skill, fixed",
+                    }
+                ],
+            }
+        )
+        with __import__("unittest.mock", fromlist=["patch"]).patch.object(
+            evolution_service, "_call_llm",
+            __import__("unittest.mock", fromlist=["AsyncMock"]).AsyncMock(
+                return_value=edit_script),
+        ):
+            result = await evolution_service.evolve_skill(
+                child.id, "FIX", "repair", corrective=True,
+            )
+
+        assert result["skipped"] is True
+        assert result["reason"] == "active_conflict"
+        # The stale head WAS demoted (recorded), then restored.
+        assert stale_head.id in result.get("demoted_head_ids", [])
+        assert stale_head.id in result.get("restored_head_ids", [])
+        # Compensation restored it to its prior serving state.
+        assert skill_repo.get(stale_head.id).status == "active"
+        assert skill_repo.get(stale_head.id).is_active is True
+        # The foreign live pair is untouched.
+        assert skill_repo.get(foreign_head.id).status == "active"
+        assert skill_repo.get(foreign_head.id).is_active is True
+        assert skill_repo.get(other_arm.id).status == "ab_testing"
         assert ab_test_repo.get_by_group(group).resolved_at is None
