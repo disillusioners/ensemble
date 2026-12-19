@@ -3173,3 +3173,63 @@ def test_rate_limiter_warning_logs_type_only(caplog, service, job_service):
     messages = [r.getMessage() for r in caplog.records]
     assert not any(_HEX32_RE.search(m) for m in messages)
     assert not any(_BOOM_TEXT in m for m in messages)
+
+# ─────────────────────────────────────────────────────────────────
+# detail_short router _normalize_state coverage (qa-daemon-tests)
+# ─────────────────────────────────────────────────────────────────
+
+
+def test_normalize_state_setdefaults_detail_keys():
+    from daemon.routers.live_view_interactive import _normalize_state
+
+    state = {
+        "view_id": "v",
+        "questions": [{"id": "q1", "text": "Q"}],
+    }
+    out = _normalize_state(state, "v")
+    q = out["questions"][0]
+    assert q["has_detail"] is False
+    assert q["detail_short"] is None
+    assert q["detail_visibility"] is None
+
+
+def test_normalize_state_preserves_detail_keys():
+    from daemon.routers.live_view_interactive import _normalize_state
+
+    state = {
+        "view_id": "v",
+        "questions": [
+            {
+                "id": "q1",
+                "text": "Q",
+                "has_detail": True,
+                "detail_short": "short",
+                "detail_visibility": "expanded",
+            }
+        ],
+    }
+    out = _normalize_state(state, "v")
+    q = out["questions"][0]
+    assert q["has_detail"] is True
+    assert q["detail_short"] == "short"
+    assert q["detail_visibility"] == "expanded"
+
+
+def test_question_keys_unchanged_no_detail_keys():
+    from daemon.routers.live_view_interactive import _QUESTION_KEYS
+
+    assert "has_detail" not in _QUESTION_KEYS
+    assert "detail_short" not in _QUESTION_KEYS
+    assert "detail_visibility" not in _QUESTION_KEYS
+    assert len(_QUESTION_KEYS) == 9
+
+
+def test_normalize_state_question_shape_has_detail_keys():
+    from daemon.routers.live_view_interactive import _normalize_state
+
+    state = {"view_id": "v", "questions": [{"id": "q1"}]}
+    out = _normalize_state(state, "v")
+    q = out["questions"][0]
+    assert "has_detail" in q
+    assert "detail_short" in q
+    assert "detail_visibility" in q

@@ -337,6 +337,7 @@ def test_read_state_shape(svc):
     assert set(q.keys()) == {
         "id", "ordinal", "text", "answer_type", "required",
         "recommended_option", "options", "answer", "saved_at",
+        "has_detail", "detail_short", "detail_visibility",
     }
     assert q["options"] is None
     assert q["answer"] is None
