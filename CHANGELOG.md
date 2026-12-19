@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [v0.32.97] — 2026-12-19
+
+### Ari room seat recovery — a revivable `completed` Ari root keeps its seat, the seat is re-asserted idempotently at turn start, and a seat-lost `[TEAM ROOM]` block names the new `room_rejoin` verb
+
+- **Reclaim predicate fix (a):** the room membership/GC reclaim test now uses a NEW narrower set, `RECLAIMABLE_INSTANCE_STATUSES_FOR_ROOMS = {terminated, error, failed}` — it is NOT `TERMINAL_INSTANCE_STATUSES_FOR_ROOMS` (`{completed, error, terminated, failed}`, unchanged). A `completed` instance is REVIVABLE by `send_message`, so a `completed` Ari root is LIVE and its seat in the ONE global `ari_room` is no longer reclaimed out from under it. The root cause was the reuse of the terminal set as a reclaim predicate: "terminal for delivery" and "safe to evict from a room" are different questions.
+- **Turn-start idempotent re-assert (b):** inside the joined-room context build, an Ari instance's seat in the one global `ari_room` is re-asserted on every turn start — reactivating its `chatroom_members` row when it is `left`, or inserting one when it is absent — under a per-room lock and within the existing member cap. It NEVER creates a room and never widens its scope: the room must already exist, and the re-assert is a no-op when the seat is already `active`.
+- **`room_rejoin` verb (c):** a SEVENTH room tool alongside `room_create` / `room_post` / `room_read` / `room_set_working_tags` / `room_task_decision` / `room_close`. Registered in the tool registry (DYNAMIC + KNOWN) and the room category doc; its input model is a module-level `RoomRejoinInput` so the module-level-inputs C fixture (`tests/unit/tools/fixtures/module_level_inputs_c_base.json`) is regenerated rather than silently drifting.
+- **Seat-lost `[TEAM ROOM]` block (d):** when an Ari instance has lost its seat, the joined-room context now renders a `[TEAM ROOM]` block under the SAME stable message id `joined_room:{instance_id}` (so `add_messages` replaces the block instead of stacking a second one), naming `room_rejoin` as the remedy — in both the `left`-row and the no-row cases.
+- **Tests (e):** three new suites — `tests/unit/repositories/test_room_rejoin_membership.py`, `tests/unit/services/test_ari_room_seat_recovery.py`, `tests/unit/tools/test_room_rejoin.py` — plus updates to `tests/unit/tools/test_module_level_inputs_c.py`, its C fixture, and `tests/unit/tools/test_room_registration.py`. The checks are mutation-meaningful: the reclaim leg discriminates `completed` (kept) from `terminated`/`error`/`failed` (reclaimed), so a regression to the wide terminal set reds instead of passing quietly.
+- **Release (f):** stage-only, no promote (the integration lane cuts and pushes the tag). NO schema migration from this lane — migration delta is 0; `chatroom_members` is reused as-is (`state` flips `left` → `active`). This version-slot cut touches the 5 version files (`daemon/__init__.py`, `pyproject.toml`, `uv.lock`, `tests/test_api.py`, `CHANGELOG.md`); the feature itself is carried by this lane's membership / context / tools modules.
+
 ## [v0.32.96] — 2026-12-19
 
 ### Slot cut 0.32.93 -> 0.32.96 — critical-notes cap cure, CORS wildcard guard, slot hygiene
