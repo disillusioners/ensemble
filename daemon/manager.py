@@ -1326,6 +1326,19 @@ class InstanceManager:
         # SQLite path is 20261218_120000_create_instance_todo_graphs.sql.
         from .repositories.todo_graph.models import InstanceTodoGraph  # noqa: F401  # todo-store-core: register before create_all
 
+        # satellites Phase-1 (kingdom-node start-time ensure, ops/audit
+        # slice): register the satellite audit ledger BEFORE create_all so
+        # the PG boot path lands the table on existing PG databases (the
+        # app_settings / resource_monitor / board / memoir / notify_audit
+        # precedent — SQLModel.metadata.create_all is the PG source of
+        # truth). Brand-new table ⇒ NO ``_ensure_postgres_columns`` mirror;
+        # the SQLite path is 20261219_120000_create_satellite_audit_events.sql.
+        # The ensure task is scheduled AFTER this registration, so the FIRST
+        # audit write on a fresh boot can never be audit-less (NC14).
+        from .repositories.satellites.models import (  # noqa: F401  # satellites P1: register before create_all
+            SatelliteAuditEvent,
+        )
+
         # L3: the backoff table is boot-critical (a missing row re-admits
         # the dispatch storm) — fail the boot loudly if it is not regged.
         assert "disk_watchdog_backoff" in SQLModel.metadata.tables

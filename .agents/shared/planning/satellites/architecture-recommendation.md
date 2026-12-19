@@ -78,7 +78,7 @@ Ordered path — every step fail-closed; a raising check ⇒ refuse + audit, nev
 **Gate (all legs; any failure ⇒ ensure DISABLED + WARN + audit `skipped-gate`):**
 1. **Role:** full main, env-only channel (`daemon/config.py:6589-6599`; `daemon/services/standalone_mode.py:58-77`).
 2. **Identity:** `_self_env_marker()` (`upgrade_tools.py:567-609`: explicit > `false` opt-out > auto-derive). **Auto-derived `live` is ACCEPTED** — refuse-on-None would turn a derive-regression into a live-down at promote (`daemon/ensemble_config.py:676-680`, ratified 2026-11-14); explicit/derived is recorded in the audit. The live boot carries no explicit marker (`upgrade_tools.py:571-575`); `stage.sh:1542-1569` stages the marker, so post-staging installs likely DO carry it — UNVERIFIED.
-3. **Install layout:** `resolve_self_install_dir()` has `current/` + `releases/` (`port_ownership.py:217-253`); it resolves the root BY ENV NAME, so a source-tree/dev root ⇒ disabled. Boot-smoke hardening: refuse an ephemeral main port (0) and assert `current` ≠ the release dir of `sys.executable`.
+3. **Install layout:** `resolve_self_install_dir()` has `current/` + `releases/` (`port_ownership.py:217-253`); it resolves the root BY ENV NAME, so a source-tree/dev root ⇒ disabled. Boot-smoke hardening: refuse an ephemeral main port (0) and require the running exe to be the CURRENT release (`current` resolved == the release dir of `sys.executable`; a staged non-current release is refused — `exe-not-current-release`; DATED CORRECTION 2026-12-19, fix round: the earlier "assert `current` ≠ …" wording was inverted).
 4. **Physical identity (C1) — LOAD-BEARING:** `sys.frozen` AND `Path(sys.executable).resolve()` under `<self_root>/releases/<ver>/ensemble-prod` (both sides `.resolve()`d; the shape `_auto_derive_env` already uses, `upgrade_tools.py:501-513`). Non-frozen / pytest / source-mode ⇒ `skipped-gate`: no probe, no signal, no unit; **explicit default-off under pytest.** Why: identity is HOST-scoped, not process-scoped (`ensemble_config.py:694-699`), and `dev.sh:79-117` fences LINKED WORKTREES only ⇒ without this leg a main checkout, `uv run python -m daemon.main`, or in-process pytest under HOME=/home/nea passes every other leg and can kill 9850's occupant when the live satellite is slow (> ~6 s) or hung.
 5. **Armed row:** the manifest row for the identity exists AND the identity ∈ `armed_deployments` (v1: `[live]` — C3, recommended default pending the Emperor) → E12 asserts. A strict-parse refusal fires otherwise; non-armed kings have no satellite to manage (no demo views unit exists on this host).
 
@@ -179,7 +179,12 @@ Mechanics (VERIFIED): `PartOf=ensemble-main.service` (`ensemble-views.service:14
 | NC12 *(id proposed)* | with a live satellite, `supervision_preflight` for promote / rollback / `restart.sh` is `conforming`; pid-scoped stop shapes and the `restart.sh` stop tiers leave it untouched (no TERM on its pid) (C4) |
 | NC13 *(id proposed)* | boot_epoch→readyz with the ensure armed ≈ the unarmed baseline (±N s); a blackhole listener on MY port does not delay readyz (W5) |
 | NC14 | the first audit write on a fresh boot succeeds (table created before the ensure task is scheduled) |
-**Explicitly NOT proven by this change (deferred):** stale-version roll, crash-restart while running, descriptor/control verbs, concurrent-start double-spawn beyond probe + port-claim + `AlreadyExists`/`EADDRINUSE`, per-deployment arming beyond live.
+| V1 *(E13)* | living satellite at an OLDER release → replaced at kingdom-node start; the new satellite answers with the NEW release; old pid gone |
+| V2 *(E13)* | living satellite on the SAME release → same pid, untouched (left-alone; no signal) |
+| V3 *(E13)* | satellite at a NEWER release (rollback shape: main rolled back, satellite newer) → replaced to match the kingdom-node's release |
+| V4 *(E13)* | version unestablishable (unreadable `/proc`, non-standard exe path) → REFUSE + report, nothing killed; the audit row says so |
+| V5 *(E13)* | `/views/livez` still carries NO version (§15a intact) |
+**Explicitly NOT proven by this change (deferred):** crash-restart while running, descriptor/control verbs, concurrent-start double-spawn beyond probe + port-claim + `AlreadyExists`/`EADDRINUSE`, per-deployment arming beyond live. *(E13, 2026-12-19: stale-version roll at kingdom-node start is now IN SCOPE — V1–V5 above.)*
 
 ## §7 Decisions pending — Emperor (exactly five) vs lane
 **Emperor only:**
