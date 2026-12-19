@@ -106,7 +106,10 @@ def _tools(tool_env, agent_id="developer"):
 
 
 def _census(tool_env):
-    return _tools(tool_env, agent_id="leader")[-1]
+    # NAME LOOKUP, not ``[-1]``: the surface grew a curator re-slug verb
+    # (pok-store-tooling, 2026-12-19 front-door ruling ADJ 2) APPENDED
+    # AFTER the census, so the last element is no longer pok_census.
+    return next(t for t in _tools(tool_env, agent_id="leader") if t.name == "pok_census")
 
 
 def _install_judge(monkeypatch, verdict: GateVerdict):
@@ -132,7 +135,8 @@ def _ledger(tool_env):
 class TestCensusSurface:
     def test_the_census_is_curator_only(self, tool_env):
         tools = _tools(tool_env, agent_id="developer")
-        out = tools[-1].invoke({})
+        census = next(t for t in tools if t.name == "pok_census")
+        out = census.invoke({})
         assert out["code"] == "pok_curator_required"
 
     def test_a_curator_gets_the_census(self, tool_env):
@@ -155,7 +159,8 @@ class TestCensusSurface:
             current_instance_id="inst-1",
             agent_id="leader",
         )
-        out = tools[-1].invoke({})
+        census = next(t for t in tools if t.name == "pok_census")
+        out = census.invoke({})
         assert out["code"] == "pok_default_project"
 
     def test_the_census_is_registered_under_the_pok_category(self):
@@ -199,6 +204,8 @@ class TestTransitionMap:
         assert CONTENT_CLASS_ROUTES["operational"]["categories"] == ("pok",)
         assert "board" in CONTENT_CLASS_ROUTES["episode"]["categories"]
         assert "shared_meta_kv" in CONTENT_CLASS_ROUTES["episode"]["categories"]
+        # the episode destination names BOTH homes (FIX 2 route cure)
+        assert "release machinery" in CONTENT_CLASS_ROUTES["episode"]["destination"]
 
     def test_every_gate_family_routes_to_a_class(self):
         for family in ("boundary", "reason", "durability", "redundancy", "scope"):
@@ -233,6 +240,27 @@ class TestTransitionMap:
         route = route_for_family("not-a-family")
         assert route["content_class"] == "operational"
         assert route["destination"]
+
+    def test_the_durability_route_names_both_routed_homes(self):
+        """FIX 2 route cure (pok-store-tooling): a durability refusal
+        names BOTH routed homes per the guideline §4 table — the RELEASE
+        MACHINERY for snapshot / release-inventory state, and the board
+        (or the shared KV) for episode / lane state."""
+        route = route_for_family("durability")
+        assert route["content_class"] == "episode"
+        assert route["route"] == "board_or_kv"
+        destination = route["destination"]
+        instruction = route["instruction"]
+        # the release machinery, with its concrete anchors
+        for text in (destination, instruction):
+            assert "release machinery" in text
+            assert "releases/state.json" in text
+        # the board / the shared KV for episode state
+        assert "board" in destination
+        assert "shared KV" in destination
+        assert "board" in instruction
+        # the grant categories are unchanged
+        assert route["categories"] == ("board", "shared_meta_kv")
 
 
 # ═══════════════════════════════════════════════════════════════════════════

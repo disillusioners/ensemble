@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## [v0.32.94] — 2026-12-19
+## [v0.32.98] — 2026-12-19
 
 ### Q&A detail UX rework (stage-only, no promote) — detail row under the question, expandable inline + always-on popup icon; daemon `detail_short` field + additive `/state` keys
 
@@ -15,6 +15,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Legacy template page:** FROZEN — ignores `detail_short` (no renderer change).
 - **Tests:** new unit coverage for the tool/service/router/migration contract; browser harness extended with SPA legs + screenshots at `/home/nea/qa-detail-ux-evidence/qa-detail-ux-{collapsed,expanded,popup,template}.png`.
 - **Migration delta vs v0.32.92:** exactly ONE additive migration (`ALTER TABLE ... ADD COLUMN detail_short TEXT`; DOWN drops only that column).
+## [v0.32.97] — 2026-12-19
+
+### POK store tooling — managed family bound, curator `pok_reslug`, answer-classifier fix, durability-bar measurement (stage-only)
+
+- **Family bound is now a managed setting:** the POK family admission cap is `limits.pok_family_max` — a registry `ManagedKeySpec` + `LimitsConfig.pok_family_max` field + the `POK_FAMILY_MAX` constructor fallback, all moved in lockstep at **DEFAULT 6** (`ge=1`, `requires_restart=True`, env `LIMITS_POK_FAMILY_MAX`; precedence DB override > env > `config.yaml` > default). The value is read ONCE at construction and carried per-service (tools factory, Ari seam, context injection). The `pok_family_full` refusal now names the family, its active members and the ENFORCED bound; the episode route now names the release machinery and the board / shared-KV cure.
+- **New curator-only `pok_reslug(old_slug, new_slug, reason)` verb** (leader / project-manager only): renames an ACTIVE row's slug IN PLACE — the whole lineage moves with the head, same id / body / lineage — and appends an append-only EXECUTION audit note (`RESLUG` marker, `gate_id` NULL, so no schema change). Typed refusals: collision (naming the slug), non-curator, non-active, slug grammar/oversize, no-op, and the family bound on the TARGET family. A typed old-slug pointer `pok_slug_renamed` names the new slug; the old slug is free for reuse only after the row has left it.
+- **`pok_gate_answer` answer classifier:** now leading-verb + first-token-only, which fixes the 2026-12-19 mis-declines where a CONFIRMATION that merely quoted a negated clause was declined. The accepted vocabulary is listed in the tool help text; the never-default-to-accept rule is unchanged.
+- **Write-gate durability-bar prompt tightening (v1; semantic enforcement stays OFF / shadow only):** measured against 120 recently accepted rows (agents-ensemble project, newest-first) with the committed read-only harness `scripts/pok/pok_gate_rolling_state_replay.py` — false-refusal rate **0.83 % (1/120, pass 1)** and **0.00 % (0/120, repeat pass)**, both inside the 2 % bar, so no further tuning was made. Evidence: `.agents/shared/planning/sonic-team/pok-store-tooling/evidence/`.
+- **Release:** stage-only, NOT promoted; the semantic enforcement switch remains OFF and the `limits.pok_family_max` default tier is 6 (managed key documented above). This cut touches the 4 version files, `CHANGELOG.md`, and one stale tool-count test pin (`272 -> 282` — the pin was already stale at base; +1 for the new `pok_reslug` tool); no migration delta from this module.
+
+## [v0.32.96] — 2026-12-19
+
+### Slot cut 0.32.93 -> 0.32.96 — critical-notes cap cure, CORS wildcard guard, slot hygiene
+
+- **critical-notes fix:** `project_cn_add` at the 200-ACTIVE cap now refuses with the sanctioned cure ladder — (a) supersede a FIXED row (fixing sha + test/measurement) or a SUPERSEDED row (carrier id) via `project_cn_supersede` (append-only, frees a slot); (b) NEVER evict or close an OPEN or UNKNOWN defect to make room; (c) otherwise request a curator pass; (d) pins have their own cap — and names NO stored row. The eviction-candidate list is dropped; `_eviction_candidates()` removed; module docstring, `project_cn_add` docstring + `_full_doc_`, and the docs/usage.md Cap line synced.
+- **CORS fix:** `AuthConfig` now refuses wildcard-every-origin entries in `auth.allowed_origins` while auth is ON, because the daemon CORS mount keeps `allow_credentials=true` (CWE-942 config guard). Pure helper `_wildcard_any_origin_entries` in daemon/config.py, called with allow_credentials=true immediately after the Row-5 empty-list refusal and inside the enabled-gated section (auth OFF stays byte-identical); `daemon/api.py` untouched.
+- **slot hygiene:** v0.32.94 and v0.32.95 are superseded slots whose tags are pushed and immutable — v0.32.94 was never staged (stage refused reason=non-tip-tree); v0.32.95 was staged WITHOUT a version-slot cut (its binary self-reports 0.32.93) and must NEVER be promoted. The release vehicle is v0.32.96.
+- **release:** stage-only, no promote; this cut touches only the 5 version files; no migration delta from this module.
 
 ## [v0.32.93] — 2026-12-19
 
@@ -36,8 +54,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **RE-DISPATCH #1 fix (b) — re-baseline record:** the `module_level_inputs_a_base.json` re-baseline record now lists the third changed leaf (`create_view_write_tools` `path.description` — stale catch-up at base) and notes it.
 - **RE-DISPATCH #1 fix (c) — record-claim corrections (HANDOFF only):** the auth `[AuthAudit]` log emits the sanitized `return_to` RAW (`?passcode=...`, not URL-quoted — `_quote` feeds only the `Location`). Redaction still holds via the `=` form. No code change; documentation only.
 - **Release:** version-slot cut only — this entry and the 5 version files (`daemon/__init__.py`, `pyproject.toml`, `uv.lock`, `tests/test_api.py`, `CHANGELOG.md`). No tag is cut by this lane — the integration lane cuts and pushes the tag. The remote `v0.32.91` tag is retained as the immutable audit record and is not touched.
-
-
 
 ## [v0.32.91] — 2026-12-19
 

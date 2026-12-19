@@ -2570,10 +2570,17 @@ async function main() {
     }
     observed.notifyDedupLeg = notifyDedupLeg;
 
-    // ── 11d. notifyCreatorTerminalLeg (contract (c)) ──────────────
-    // A terminal creator is REFUSED through the shipped door: 503
-    // creator_instance_not_found + creator_instance_status "terminal",
-    // and NO enqueue lands on the recording double.
+    // ── 11d. notifyCreatorTerminalLeg ──────────────────────────────
+    // The COMPLETED revival POSITIVE (a ``completed`` creator is a
+    // chat-bound creator's BETWEEN-TURNS status, so the shared prelude
+    // revives it — at FE-router parity). The 2026-12-19 front-door
+    // ruling narrows the door's own gate to ONE case: a DELIBERATELY
+    // ``terminated`` creator is REFUSED at the public door (its own slug
+    // ``creator_instance_terminated``), so this leg covers the
+    // completed revival. The fixture's OUTERMOST double does not
+    // run the real prelude, so the creator's status does not flip HERE;
+    // what this leg asserts is the shipped door's outcome: 200 queued
+    // with a job_id, and exactly one NEW enqueue on the recording double.
     trace("leg start: notifyCreatorTerminalLeg");
     let notifyCreatorTerminalLeg = { ran: false, pass: false, reason: "not run" };
     try {
@@ -2587,19 +2594,17 @@ async function main() {
       notifyCreatorTerminalLeg = {
         ran: true,
         status: resp ? resp.status : null,
-        error: b.error || null,
-        creatorInstanceStatus: b.creator_instance_status || null,
         creatorSignal: b.creator_signal || null,
+        jobIdPresent: !!b.job_id,
         doubleBefore: before.length,
         doubleAfter: after.length,
-        noNewEnqueue: after.length === before.length,
+        oneNewEnqueue: after.length === before.length + 1,
       };
       notifyCreatorTerminalLeg.pass =
-        notifyCreatorTerminalLeg.status === 503 &&
-        notifyCreatorTerminalLeg.error === "creator_instance_not_found" &&
-        notifyCreatorTerminalLeg.creatorInstanceStatus === "terminal" &&
-        notifyCreatorTerminalLeg.creatorSignal === "refused:creator_instance_not_found" &&
-        notifyCreatorTerminalLeg.noNewEnqueue;
+        notifyCreatorTerminalLeg.status === 200 &&
+        notifyCreatorTerminalLeg.creatorSignal === "queued" &&
+        notifyCreatorTerminalLeg.jobIdPresent &&
+        notifyCreatorTerminalLeg.oneNewEnqueue;
     } catch (error) {
       notifyCreatorTerminalLeg = { ran: true, pass: false, error: String(error.message) };
     }

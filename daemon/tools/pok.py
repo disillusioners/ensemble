@@ -1,6 +1,6 @@
 """POK tools — project operating knowledge write/read/curate (Phase 1 T4).
 
-Four tools (arch v3.4 §4.2 / §4.3 / §4.6; category ``pok``,
+Six tools (arch v3.4 §4.2 / §4.3 / §4.6; category ``pok``,
 NON-privileged — grants flow through the per-agent ``tools.allow``
 entries landed by the B4 sweep; authorization differences are
 IN-BODY role gates from the FACTORY-CAPTURED ``agent_id``
@@ -13,10 +13,10 @@ IN-BODY role gates from the FACTORY-CAPTURED ``agent_id``
   ``agent``; ``curated`` is leader/PM-only). Write-time fence +
   escape-aware budget + exact-dup echo + dispute-laundering guard +
   supersede transaction + admission caps (active-entry
-  refuse-never-evict; family >3). Supersede-of-PINNED or
-  -of-CURATED is leader/PM-only (the guard predicate widened in
-  Phase 2, addendum T-3; an omitted tier on supersede INHERITS the
-  target's tier).
+  refuse-never-evict; family bound = ``limits.pok_family_max``).
+  Supersede-of-PINNED or -of-CURATED is leader/PM-only (the guard
+  predicate widened in Phase 2, addendum T-3; an omitted tier on
+  supersede INHERITS the target's tier).
 * :func:`pok_query` — ONE step, project-scoped, selector-reuse.
   UNIVERSAL READ INVARIANT (ER-1.4, generalized by addendum T-4):
   NO audience filter and NO tier filter — every agent on the
@@ -44,6 +44,14 @@ IN-BODY role gates from the FACTORY-CAPTURED ``agent_id``
   shape, the families, the authors, the tiers, the retrieval legs the
   librarian TRUSTS, the never-retrieved / never-verified
   populations) plus the derived soft max and its drift. Read-only.
+* :func:`pok_reslug` — the curator RE-SLUG verb (pok-store-tooling,
+  2026-12-19 front-door ruling ADJ 2): leader / project-manager only.
+  Renames ONE ACTIVE entry's slug IN PLACE — identity, body, digest,
+  status and lineage counters untouched — in one transaction with an
+  append-only ``EXECUTION`` ledger note (old → new + the reason). The
+  whole supersede lineage moves with the head, so the old slug is
+  released COMPLETELY: it resolves to no row, and a later curator
+  lookup on it is answered by the typed ``pok_slug_renamed`` pointer.
 
 WRITE GATE (pok-write-gate Wave 2, Phase 7/8): the tool layer is the
 EXECUTOR — the gate NEVER writes (design-amendments-v2 §8, authority
@@ -99,6 +107,7 @@ from ..services.boot_subprocess_sweep import is_prod_lane
 from ..services.pok_service import (
     POKError,
     POK_ACTIVE_CAP_PER_PROJECT,
+    POK_FAMILY_MAX,
     POK_SLUG_MAX_CHARS,
     POK_SLUG_PATTERN,
     POKService,
@@ -686,12 +695,22 @@ CONTENT_CLASS_ROUTES: dict[str, dict[str, Any]] = {
     },
     "episode": {
         "route": "board_or_kv",
-        "destination": "the board (a human-facing ledger) or the shared KV",
+        # BOTH routed homes per the guideline §4 (pok-store-tooling FIX 2):
+        # snapshot / release-inventory state → the RELEASE MACHINERY (the
+        # tree cannot lie about itself); episode / lane state → the board
+        # (a human-facing ledger) or the shared KV.
+        "destination": (
+            "the release machinery (release dirs, tags, releases/state.json) "
+            "for snapshot/release-inventory state, or the board (a "
+            "human-facing ledger) / the shared KV for episode/lane state"
+        ),
         "categories": ("board", "shared_meta_kv"),
         "instruction": (
-            "a snapshot or an episode does not belong in a durable store — "
-            "put it on the board (or the shared KV) and keep only the "
-            "invariant here"
+            "a snapshot, an inventory or an episode does not belong in a "
+            "durable store — release/staging inventory and 'current "
+            "version' claims go to the release machinery (release dirs, "
+            "tags, releases/state.json), episode/lane state goes to the "
+            "board (or the shared KV), and only the invariant stays here"
         ),
     },
 }
@@ -1335,6 +1354,15 @@ def create_pok_tools(
     if active_cap is None:
         active_cap = POK_ACTIVE_CAP_PER_PROJECT
     active_cap = int(active_cap)
+    # The FAMILY bound rides the same rule (pok-store-tooling): resolved
+    # ONCE here from ``limits.pok_family_max`` and carried into every
+    # POKService this factory builds; a missing config falls back to the
+    # module constant read INSIDE this factory body (never a def-time
+    # default, so it still follows a monkeypatched module global).
+    family_max = getattr(_limits_cfg, "pok_family_max", None)
+    if family_max is None:
+        family_max = POK_FAMILY_MAX
+    family_max = int(family_max)
     # Captured agent id (factory param first — the proven in-body
     # pattern; the instance row's agent_id is the fallback so a
     # test/spawn path that omitted the param still attributes
@@ -1350,7 +1378,7 @@ def create_pok_tools(
     def _service() -> POKService | None:
         if engine is None:
             return None
-        return POKService(engine, active_cap=active_cap)
+        return POKService(engine, active_cap=active_cap, family_max=family_max)
 
     def _scope(
         explicit_project_id: str | None = None,
@@ -1458,7 +1486,8 @@ def create_pok_tools(
         caller_name = tool_name or "unknown"
         level = (
             logging.INFO
-            if caller_name in {"pok_upsert", "pok_curate", "pok_gate_answer"}
+            if caller_name
+            in {"pok_upsert", "pok_curate", "pok_gate_answer", "pok_reslug"}
             else logging.DEBUG
         )
         logger.log(
@@ -2123,7 +2152,7 @@ def create_pok_tools(
         policy = merge_policy_override(engine)
         if policy == "AUTO":
             merged_body = proposal or candidate_body
-            svc = POKService(engine, active_cap=active_cap)
+            svc = POKService(engine, active_cap=active_cap, family_max=family_max)
             try:
                 merged = svc.upsert(
                     project_id=project_id,
@@ -2286,8 +2315,9 @@ def create_pok_tools(
           with no family, or an unmapped family, is refused with a
           typed code and nothing is written.
         - Admission is refuse-never-evict: at <active_cap> active
-          entries the call refuses naming the archive cure; a family's
-          4th active member refuses (pok_family_full).
+          entries the call refuses naming the archive cure; a family
+          member beyond ``limits.pok_family_max`` active entries
+          refuses (pok_family_full).
         - ``project_id`` (optional): the TARGET project for a
           NON-SCOPED caller (the front door) — an existing,
           non-default project id. Omit it when your instance is
@@ -2659,6 +2689,25 @@ def create_pok_tools(
           — the pending entry already stores the adjudicated body and
           every write input, and the write is re-checked at answer
           time: scope, fence, budget, no-op and the admission caps).
+          The accepted vocabulary is FROZEN (case-insensitive, shared
+          with the gate's classifier):
+
+          * the LEADING VERB decides, and everything AFTER it is
+            IGNORED (one optional leading "I " is skipped first) — a
+            quoted negation later in the sentence never flips it.
+            CONFIRM verbs: confirm / confirms / confirmed / confirming,
+            approve / approves / approved, accept / accepts / accepted,
+            agree / agrees / agreed, proceed, merge / merged.
+            DECLINE verbs: decline / declines / declined / declining,
+            reject / rejects / rejected, cancel / cancels / cancelled /
+            canceled, abort / aborts / aborted, stop / stops / stopped,
+            refuse / refuses / refused, disagree / disagrees /
+            disagreed.
+          * VERBLESS forms match the FIRST TOKEN ONLY: yes / y / ok /
+            okay / approve / approved → CONFIRM; no / n → DECLINE.
+          * anything else is UNRECOGNIZED
+            (``pok_gate_answer_unrecognized``) — it NEVER defaults to
+            accept.
         - A CONFIRMING answer executes the pending write; a DECLINING
           answer writes nothing.
         - MISSING or UNCLASSIFIABLE answers NEVER default to accept:
@@ -3170,10 +3219,128 @@ def create_pok_tools(
         )
         return census
 
+    @register_tool_category(CATEGORY_NAME)
+    @tool
+    def pok_reslug(
+        old_slug: str,
+        new_slug: str,
+        reason: str,
+        project_id: str | None = None,
+    ) -> dict:
+        """Rename one ACTIVE POK entry's slug IN PLACE (leader /
+        project-manager ONLY).
+
+        Use tool_help() for details. The row keeps its identity — id,
+        body, content digest, status, trust tier, pin and every lineage
+        counter are untouched; only its address changes, in ONE
+        transaction that also appends an append-only audit note
+        (``EXECUTION`` ledger row: old slug → new slug + your reason,
+        attributed to you, carrying the unchanged body digest as proof).
+
+        Behavior:
+        - ``old_slug``: the slug to rename. It must resolve to an ACTIVE
+          row; an archived row (forward-only) or a superseded ancestor
+          (curated through its successor) is refused with
+          ``pok_reslug_not_active`` naming the status.
+        - ``new_slug``: kebab-case ``[a-z0-9-]+``, <=44 chars
+          (``pok_slug_invalid`` / ``pok_slug_oversize``). Identical to
+          ``old_slug`` → ``pok_reslug_noop``. Carried by ANY other row
+          (active, archived or superseded) → ``pok_slug_collision``
+          naming the slug: two lineages under one slug would make the
+          owner ambiguous.
+        - ``reason``: REQUIRED (``pok_reason_required``) — the
+          operational claim that justifies the rename; it is stored in
+          the audit note.
+        - The rename must not breach admission: if ``new_slug`` belongs
+          to a DIFFERENT family and that family is at/over
+          ``limits.pok_family_max`` active entries, the call refuses with
+          ``pok_family_full`` naming the bound and the family's members.
+        - OLD SLUG AFTER THE RENAME: the entry is findable by the NEW
+          slug and NEVER by the old one. A curator lookup (pok_curate /
+          pok_reslug) on the old slug raises ``pok_slug_renamed`` naming
+          the new slug (chained renames are followed; a bare
+          ``pok_not_found`` is the fallback when no rename note exists).
+          The old slug is FREE: a pok_upsert under it creates a FRESH
+          row, it does not revive the renamed one.
+        - ``project_id`` (optional): the TARGET project for a
+          NON-SCOPED caller (the front door) — an existing, non-default
+          project id. Omit it when your instance is project-linked (the
+          scope is then your own project; naming a DIFFERENT project
+          refuses with ``pok_scope_conflict``). The system-default
+          project refuses either way (``pok_default_project``).
+
+        Success payload: {"action": "reslugged", "old_slug", "new_slug",
+        "id", "slug", "status": "active"}.
+        """
+        svc = _service()
+        if svc is None:
+            return _err(
+                "pok_store_unavailable",
+                "the POK store is unavailable on this boot — the tool "
+                "refuses rather than renaming blind",
+            )
+        project_id, project_name, refusal = _scope(
+            project_id, tool_name="pok_reslug"
+        )
+        if refusal is not None:
+            return refusal
+        # The in-body role gate is ALSO stated here (the service
+        # enforces it from the same captured id; the explicit check
+        # gives the tool surface its own typed echo).
+        if not is_curator(captured_agent_id):
+            return _err(
+                "pok_curator_required",
+                "pok_reslug is leader / project-manager only — "
+                f"attribution {captured_agent_id!r} is not a curator "
+                "(attribution ≠ authorization)",
+            )
+        # Reason precedence mirrors pok_upsert: store → scope → role →
+        # REASON → (slug grammar / collision / family / write).
+        if not reason or not reason.strip():
+            return _err(
+                "pok_reason_required",
+                "a reason (the operational claim) is required — state "
+                "why this slug is being renamed",
+            )
+        try:
+            row = svc.reslug(
+                project_id,
+                old_slug,
+                new_slug,
+                reason,
+                agent_id=captured_agent_id,
+                project_name=project_name,
+            )
+        except POKError as exc:
+            return _err(exc.code, exc.message, **exc.details)
+        except Exception as exc:  # noqa: BLE001 — M13
+            logger.exception("pok_reslug store error")
+            return _err("pok_store_error", f"POK store error: {type(exc).__name__}")
+        logger.info(
+            "[POK] reslug old=%s new=%s project=%s by=%s id=%s",
+            old_slug,
+            new_slug,
+            project_id,
+            captured_agent_id,
+            getattr(row, "id", None),
+        )
+        return {
+            "action": "reslugged",
+            "old_slug": old_slug,
+            "new_slug": new_slug,
+            "id": row.id,
+            "slug": row.slug,
+            "status": row.status,
+        }
+
     return [
         pok_upsert,
         pok_query,
         pok_curate,
         pok_gate_answer,
         pok_census,
+        # LAST: the curator re-slug verb (2026-12-19 front-door ruling,
+        # ADJ 2) — appended so every pre-existing positional index
+        # (tools[0..4]) is unchanged.
+        pok_reslug,
     ]

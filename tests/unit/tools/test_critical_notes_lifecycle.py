@@ -53,7 +53,6 @@ from daemon.tools.critical_notes import (
     install_critical_notes_config,
     _find_near_duplicate_entry,
     _MAX_ENTRIES,
-    _MAX_EVICTION_CANDIDATES_NAMED,
 )
 from tests.helpers.critical_notes_fixtures import (
     make_note,
@@ -991,10 +990,10 @@ class TestEntryCapCountsActiveRowsOnly:
         )
         assert "error" not in added, added
 
-    def test_refusal_at_cap_names_only_active_rows(self, tools, repo, project_id):
-        """At the cap the add is REFUSED and every named candidate is ACTIVE."""
+    def test_refusal_at_cap_names_no_rows(self, tools, repo, project_id):
+        """At the cap the add is REFUSED, the refusal names NO stored row,
+        and the store is untouched (count never decreases)."""
         rows = self._fill(repo, project_id, _MAX_ENTRIES)
-        active_ids = set(rows)
 
         refused = make_note(
             tools,
@@ -1002,23 +1001,34 @@ class TestEntryCapCountsActiveRowsOnly:
             summary="A fresh note that must be refused at the cap",
         )
         assert "error" in refused
-        assert f"cap of {_MAX_ENTRIES}" in refused["error"]
-        named = re.findall(r"id=(\S+)", refused["error"])
-        assert named, refused["error"]
-        assert len(named) == _MAX_EVICTION_CANDIDATES_NAMED
-        assert set(named) <= active_ids
+        error = refused["error"]
+        assert f"cap of {_MAX_ENTRIES}" in error
+        assert f"(currently {_MAX_ENTRIES} ACTIVE of {_MAX_ENTRIES} total rows)" in error
+        # The cure ladder replaces the eviction-candidate list.
+        assert "project_cn_supersede" in error
+        assert "NEVER evict or close an OPEN or UNKNOWN defect" in error
+        assert "curator pass" in error
+        assert "pins have their own cap" in error
+        # No row is disclosed.
+        assert re.findall(r"id=(\S+)", error) == []
+        for row_id in rows:
+            assert row_id not in error
+        # Refuse-never-evict: the store is unchanged.
+        assert len(repo.list_critical_notes(project_id)) == _MAX_ENTRIES
+        assert self._active_ids(repo, project_id) == set(rows)
 
-    def test_tombstone_is_never_named_as_eviction_candidate(
+    def test_tombstone_is_never_named_by_the_cap_refusal(
         self, tools, repo, project_id
     ):
         """``_MAX_ENTRIES`` filled + the retired note + its successor ⇒
         ``_MAX_ENTRIES + 1`` ACTIVE rows + 1 tombstone (``_MAX_ENTRIES +
-        2`` total rows) → the refusal names ACTIVE rows only.
+        2`` total rows) → the refusal names NO row at all (the tombstone
+        included).
 
-        The refusal must never send the caller to remove a row that
-        occupies no slot. The tombstone is backdated so that it WOULD
-        lead an oldest-first eviction ordering — the test discriminates:
-        a total-row pool names it, an ACTIVE-only pool never does.
+        The tombstone is backdated so that it WOULD lead an oldest-first
+        eviction ordering — irrelevant now that the refusal discloses no
+        row, but it keeps the test discriminating if a candidate list
+        ever returns.
         """
         from sqlmodel import Session
 
@@ -1057,12 +1067,13 @@ class TestEntryCapCountsActiveRowsOnly:
         assert (
             f"{len(active_ids)} ACTIVE of {total_rows} total rows"
         ) in refused["error"]
-        named = re.findall(r"id=(\S+)", refused["error"])
-        assert named, refused["error"]
-        assert retired_id not in named, (
-            "a superseded tombstone must never be named as an eviction candidate"
+        # No row is disclosed by the refusal.
+        assert re.findall(r"id=(\S+)", refused["error"]) == []
+        assert retired_id not in refused["error"], (
+            "a superseded tombstone must never be named by the cap refusal"
         )
-        assert set(named) <= self._active_ids(repo, project_id)
+        for row_id in self._active_ids(repo, project_id):
+            assert row_id not in refused["error"]
 
     def test_superseded_row_frees_a_cap_slot_and_still_renders_struck_through(
         self, tools, repo, project_id
