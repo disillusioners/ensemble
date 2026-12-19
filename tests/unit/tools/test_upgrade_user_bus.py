@@ -413,8 +413,25 @@ class TestPythonManageTwin:
             ("start", "ensemble-upgrade-r-x.service"),   # verb not allowlisted
             ("reset-failed", "other.service"),           # unit outside family
             ("reset-failed", "ensemble-upgrade-r-x.timer"),  # wrong suffix
+            ("reset-failed", "ensemble-upgrade-r-x.scope"),  # wrong suffix
+            ("reset-failed", "ensemble-upgrade-/x.service"),  # path separator
+            ("reset-failed", "ensemble-upgrade-../x.service"),  # traversal
+            ("reset-failed", "ensemble-upgrade-r..x.service"),  # dot-dot token
+            ("reset-failed", "ensemble-upgrade-r x.service"),  # whitespace
+            ("reset-failed", ""),                        # empty unit
         ],
     )
     def test_allowlist_refuses(self, verb, unit):
+        """C2-W1/W2 parity — the Python twin refuses every non-conforming
+        shape the shell twins refuse (verb set, exact suffix, bare unit)."""
         with pytest.raises(ValueError):
             uj._python_system_manage_argv("user", verb, unit, {})
+
+    def test_the_python_verb_set_is_exactly_what_the_python_side_calls(self):
+        """C2-W2 parity: EXACT set — the Python twin only ever issues
+        ``reset-failed`` (the executor's own unit hygiene)."""
+        assert uj._PY_MANAGE_VERBS == frozenset({"reset-failed"})
+        assert uj._PY_MANAGE_UNIT_FAMILIES == (
+            uj.UNIT_NAME_PREFIX,
+            uj.UNIT_NAME_PREFIX_RESTART,
+        )

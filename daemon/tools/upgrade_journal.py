@@ -7058,11 +7058,17 @@ def _python_system_manage_argv(
     de-privileged executor must control a SYSTEM unit)."""
     if verb not in _PY_MANAGE_VERBS:
         raise ValueError(f"python manage: verb {verb!r} is not allowlisted")
+    # C2-W1 parity with the shell twins: ONE bare unit, family-checked.  No
+    # path, no '..', no whitespace, and the EXACT executor-unit suffix —
+    # never a timer/scope, never a composite argument.
     if not (
-        any(unit.startswith(p) for p in _PY_MANAGE_UNIT_FAMILIES)
+        isinstance(unit, str)
         and unit
+        and any(unit.startswith(p) for p in _PY_MANAGE_UNIT_FAMILIES)
+        and unit.endswith(".service")
         and "/" not in unit
-        and not unit.endswith((".timer", ".scope"))
+        and ".." not in unit
+        and not any(ch.isspace() for ch in unit)
     ):
         raise ValueError(
             f"python manage: unit {unit!r} is outside the executor-unit family"
@@ -7093,7 +7099,12 @@ def _reset_failed_unit(
     B3: the argv is built by the allowlisted :func:`_python_system_manage_argv`
     (``sudo -n`` on the SYSTEM bus from the de-privileged executor).
     """
-    unit = f"{unit_prefix}{run_id}"
+    # The transient's REAL unit name carries the ``.service`` suffix (systemd
+    # appends it to ``--unit=ensemble-upgrade-<run_id>``).  Passing the full
+    # name keeps the manage route's allowlist EXACT — the same discipline the
+    # shell twins enforce (C2-W1/W2 parity: one bare, suffixed, family-checked
+    # unit).
+    unit = f"{unit_prefix}{run_id}.service"
     argv = _python_system_manage_argv(bus_kind, "reset-failed", unit, env)
     try:
         r = subprocess.run(
