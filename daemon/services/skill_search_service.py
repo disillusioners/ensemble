@@ -662,6 +662,7 @@ class SkillSearchService:
         self,
         items: list[Any],
         agent_id: str | None,
+        query: str | None = None,
     ) -> list[Any]:
         """Exclude bank-cloned skills owned by a different agent.
 
@@ -684,6 +685,18 @@ class SkillSearchService:
         * Generic / shared templates — ``skill_bank.agent_id IS
           NULL`` (e.g. cross-agent foundational skills) and
           orphans whose bank row no longer exists.
+        * Own-name handoff (2026-12-19): an owner-private row is
+          KEPT when the normalized query is exactly the
+          normalized skill name (``query.strip().lower() ==
+          skill.name.strip().lower()``). The ownership filter
+          still governs ranked/incidental surfacing — the
+          2026-10-21 planner leak stays closed for descriptive
+          queries — but an own-name query is an explicit
+          by-name handoff, consistent with the already-unfiltered
+          ``load_skill`` path: a general bank-clone skill (e.g.
+          ``worktree-reclaim`` owned by another agent) must be
+          reachable by name for a non-owner agent inside the
+          owning project.
 
         The explicit ``load_skill`` dispatch path
         (:meth:`~daemon.services.skill_injection_service.SkillInjectionService.inject_explicit_skill`
@@ -705,6 +718,10 @@ class SkillSearchService:
             items: Merged project + global candidate rows (see
                 :meth:`_bm25_prefilter`).
             agent_id: Requesting agent, or ``None`` to disable.
+            query: The raw search query. Used ONLY for the
+                own-name handoff exemption (normalized exact
+                match against ``skill.name``); ``None`` applies
+                the ownership filter without the exemption.
 
         Returns:
             The visible subset of ``items``, original order
@@ -739,6 +756,11 @@ class SkillSearchService:
 
         visible: list[Any] = []
         dropped: list[str] = []
+        # Own-name handoff exemption (2026-12-19): a query that IS
+        # the skill's name is an explicit by-name ask, not incidental
+        # surfacing. Normalized exact match only (strip + lowercase) —
+        # descriptive queries still go through the ownership filter.
+        query_key = (query or "").strip().lower()
         for skill in items:
             source_id = getattr(skill, "source_skill_bank_id", None)
             if not source_id:
@@ -749,6 +771,18 @@ class SkillSearchService:
             # owner None → generic/shared (agent_id IS NULL) or
             # orphaned bank row; both stay visible.
             if owner is None or owner == agent_id:
+                visible.append(skill)
+                continue
+            name_key = str(getattr(skill, "name", "") or "").strip().lower()
+            if query_key and name_key and query_key == name_key:
+                # Explicit by-name handoff for this skill.
+                logger.info(
+                    "[SkillSearch] ownership filter kept %r for "
+                    "agent=%r: own-name query (bank owner=%r)",
+                    name_key,
+                    agent_id,
+                    owner,
+                )
                 visible.append(skill)
                 continue
             dropped.append(getattr(skill, "name", "?"))
@@ -1246,7 +1280,9 @@ class SkillSearchService:
         # ``auto_load=True`` owner-agent template (e.g.
         # ``tidier-strategy``) materialized into project scope must
         # never be injectable into a non-owner worker's context.
-        items = await self._filter_owner_private(items, agent_id)
+        # ``query`` rides along for the own-name handoff exemption
+        # (2026-12-19) — see :meth:`_filter_owner_private`.
+        items = await self._filter_owner_private(items, agent_id, query)
 
         # ------------------------------------------------------------
         # Project-file corpus fusion (Phase 2 — project-skill-loader).
