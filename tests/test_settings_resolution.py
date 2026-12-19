@@ -1082,15 +1082,19 @@ class TestPokFamilyCapManagedSetting:
     (POKService carrying the resolved bound) is covered by
     ``tests/unit/services/test_pok_family_cap_setting_unit.py``."""
 
-    def test_lockstep_default_is_4(self):
-        """The three default-tier truths agree on 4: the registry spec,
+    def test_lockstep_default_is_6(self):
+        """The three default-tier truths agree on 6: the registry spec,
         the live Config model, and the module constant
-        (``pok_service.POK_FAMILY_MAX``, the constructor fallback)."""
+        (``pok_service.POK_FAMILY_MAX``, the constructor fallback).
+
+        The default was raised 4 → 6 by the 2026-12-19 front-door
+        ruling (ADJ 1) — the trio moves in LOCKSTEP, so this pin
+        catches any one-sided move."""
         from daemon.services.pok_service import POK_FAMILY_MAX
 
-        assert POK_FAMILY_SPEC.default == 4
-        assert Config().limits.pok_family_max == 4
-        assert POK_FAMILY_MAX == 4
+        assert POK_FAMILY_SPEC.default == 6
+        assert Config().limits.pok_family_max == 6
+        assert POK_FAMILY_MAX == 6
 
     def test_registry_spec_shape_mirrors_the_active_cap_key(self):
         """The key is config-backed, int, ge=1, restart-required,
@@ -1103,46 +1107,48 @@ class TestPokFamilyCapManagedSetting:
         assert POK_FAMILY_SPEC.sensitive is False
         assert POK_FAMILY_SPEC.description
 
-    def test_db_override_resolves_to_6(self, monkeypatch):
-        """A DB override of 6 wins the ladder (db > env > yaml > default)."""
+    def test_db_override_resolves_to_9(self, monkeypatch):
+        """A DB override of 9 wins the ladder (db > env > yaml >
+        default). 9 is deliberately NOT the default — an override that
+        merely equals the default would not prove the db tier."""
         monkeypatch.delenv(POK_FAMILY_SPEC.env_var, raising=False)
         snap = {
             POK_FAMILY_KEY: {
-                "default": 4,
+                "default": 6,
                 "env_value": None,
                 "yaml_value": None,
             }
         }
-        result = resolve(POK_FAMILY_KEY, snap, {POK_FAMILY_KEY: 6})
-        assert result["value"] == 6
+        result = resolve(POK_FAMILY_KEY, snap, {POK_FAMILY_KEY: 9})
+        assert result["value"] == 9
         assert result["source"] == "db"
 
     def test_env_override_resolves_when_no_db_row(self, monkeypatch):
         """The ENV tier (2nd of 4) wins when no DB row exists."""
-        monkeypatch.setenv(POK_FAMILY_SPEC.env_var, "5")
+        monkeypatch.setenv(POK_FAMILY_SPEC.env_var, "7")
         snap = {
             POK_FAMILY_KEY: {
-                "default": 4,
-                "env_value": 5,
+                "default": 6,
+                "env_value": 7,
                 "yaml_value": None,
             }
         }
         result = resolve(POK_FAMILY_KEY, snap)
-        assert result["value"] == 5
+        assert result["value"] == 7
         assert result["source"] == "env"
 
-    def test_default_tier_resolves_to_4(self, monkeypatch):
+    def test_default_tier_resolves_to_6(self, monkeypatch):
         """The DEFAULT tier (4th and last): no DB row, no env, no yaml."""
         monkeypatch.delenv(POK_FAMILY_SPEC.env_var, raising=False)
         snap = {
             POK_FAMILY_KEY: {
-                "default": 4,
+                "default": 6,
                 "env_value": None,
                 "yaml_value": None,
             }
         }
         result = resolve(POK_FAMILY_KEY, snap)
-        assert result["value"] == 4
+        assert result["value"] == 6
         assert result["source"] == "default"
 
     @pytest.mark.parametrize("bad", [0, -1, "not-an-int", 1.5, True, None])

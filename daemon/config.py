@@ -820,14 +820,16 @@ class LimitsConfig(BaseSettings):
     # llm_concurrency (DB > os.environ > yaml literal > default), applied
     # onto this field at boot by the generic apply_db_settings_overrides
     # machinery. The default mirrors pok_service.POK_FAMILY_MAX (the
-    # constructor fallback) as a LITERAL 4 — deliberately NOT an import
+    # constructor fallback) as a LITERAL 6 — deliberately NOT an import
     # (daemon.config must not depend on the service layer) — the two MUST
     # stay in lockstep; tests/test_settings_resolution.py pins it.
+    # Raised 4 → 6 on 2026-12-19 (front-door ruling, ADJ 1): the trio
+    # (registry spec / this field / the service constant) moved together.
     # Env name falls out of ``env_prefix="LIMITS_"``: ``LIMITS_POK_FAMILY_MAX``.
     # Read once at factory/construction time (create_pok_tools /
     # pok_context / pok_ari_seam), so a change requires a daemon restart.
     pok_family_max: int = Field(
-        default=4,
+        default=6,
         ge=1,
         description=(
             "POK per-project FAMILY admission bound (boot-applied; "

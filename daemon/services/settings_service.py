@@ -431,12 +431,14 @@ MANAGED_KEYS: dict[str, ManagedKeySpec] = {
         ),
     ),
     # ── pok-store-tooling (2026-12-19) — the POK family admission bound ──
-    # Per-project FAMILY admission cap for the POK store (the 3rd/4th/…
+    # Per-project FAMILY admission cap for the POK store (the (N+1)th
     # member of one family refuses rather than evicts). Mirrors
-    # LimitsConfig.pok_family_max Field(default=4, ge=1) (daemon/config.py),
+    # LimitsConfig.pok_family_max Field(default=6, ge=1) (daemon/config.py),
     # which in turn mirrors pok_service.POK_FAMILY_MAX (the constructor
     # fallback). The three defaults MUST move together; the lockstep pin
-    # lives in tests/test_settings_resolution.py. Consumers read the value
+    # lives in tests/test_settings_resolution.py. Raised 4 → 6 on
+    # 2026-12-19 (front-door ruling, ADJ 1) — one lockstep act, no
+    # precedence/type/restart change. Consumers read the value
     # ONCE at construction (create_pok_tools / pok_context / pok_ari_seam),
     # so a change requires a daemon restart.
     "limits.pok_family_max": ManagedKeySpec(
@@ -444,7 +446,7 @@ MANAGED_KEYS: dict[str, ManagedKeySpec] = {
         config_path="limits.pok_family_max",
         env_var="LIMITS_POK_FAMILY_MAX",
         value_type="int",
-        default=4,
+        default=6,
         ge=1,
         requires_restart=True,
         sensitive=False,

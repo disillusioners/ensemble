@@ -9,9 +9,9 @@ fallback), carried PER SERVICE at construction via
 
 Legs:
 
-* the DEFAULT bound (4) refuses the 5th member of one family and the
-  refusal names the family, its TRUE active members and the ENFORCED
-  value;
+* the DEFAULT bound (6) ADMITS the 5th and the 6th member of one family
+  and refuses the 7th, naming the family, its TRUE active members and
+  the ENFORCED value;
 * an EXPLICIT ``family_max=2`` refuses the 3rd member, naming 2 (the
   constructor-carried value, never the module constant);
 * constructor validation mirrors the active-cap guard: bool / non-int /
@@ -85,10 +85,24 @@ def _seed(svc: POKService, family: str, n: int, project_id: str = "p1") -> list[
 
 
 class TestDefaultFamilyBound:
-    def test_the_module_default_is_four(self) -> None:
-        assert POK_FAMILY_MAX == 4
+    def test_the_module_default_is_six(self) -> None:
+        """The default tier is 6 (raised 4 → 6 by the 2026-12-19
+        front-door ruling, ADJ 1)."""
+        assert POK_FAMILY_MAX == 6
 
-    def test_default_refuses_the_fifth_member_naming_family_members_and_bound(
+    def test_the_fifth_and_sixth_members_are_allowed(
+        self, svc: POKService
+    ) -> None:
+        """6 IS the bound now — the 5th and the 6th member are ordinary
+        writes, admitted with no refusal at all."""
+        assert POK_FAMILY_MAX >= 6
+        members = _seed(svc, "famcap", POK_FAMILY_MAX)
+        assert svc._repo.count_active_in_family("p1", "famcap") == POK_FAMILY_MAX
+        for slug in members[4:6]:
+            assert slug  # the 5th and 6th members exist as ACTIVE rows
+        assert len(members) == POK_FAMILY_MAX
+
+    def test_default_refuses_the_seventh_member_naming_family_members_and_bound(
         self, svc: POKService
     ) -> None:
         members = _seed(svc, "famcap", POK_FAMILY_MAX)
@@ -109,6 +123,8 @@ class TestDefaultFamilyBound:
         assert "'famcap'" in msg
         assert f"holds {POK_FAMILY_MAX} active entries" in msg
         assert f"the bound is {POK_FAMILY_MAX}" in msg
+        # the ENFORCED value is the new default — never the retired 4
+        assert f"the bound is 6" in msg
         for slug in members:
             assert slug in msg
 
