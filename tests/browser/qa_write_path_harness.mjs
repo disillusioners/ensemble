@@ -2571,9 +2571,13 @@ async function main() {
     observed.notifyDedupLeg = notifyDedupLeg;
 
     // ── 11d. notifyCreatorTerminalLeg ──────────────────────────────
-    // FULL DELEGATION (Emperor's ruling 2026-12-19): a terminal creator
-    // is NOT refused by the door any more — the shared prelude revives
-    // it, at FE-router parity. The fixture's OUTERMOST double does not
+    // The COMPLETED revival POSITIVE (a ``completed`` creator is a
+    // chat-bound creator's BETWEEN-TURNS status, so the shared prelude
+    // revives it — at FE-router parity). The 2026-12-19 front-door
+    // ruling narrows the door's own gate to ONE case: a DELIBERATELY
+    // ``terminated`` creator is REFUSED at the public door (its own slug
+    // ``creator_instance_terminated``), so this leg covers the
+    // completed revival. The fixture's OUTERMOST double does not
     // run the real prelude, so the creator's status does not flip HERE;
     // what this leg asserts is the shipped door's outcome: 200 queued
     // with a job_id, and exactly one NEW enqueue on the recording double.
