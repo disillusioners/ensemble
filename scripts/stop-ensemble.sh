@@ -791,7 +791,7 @@ if [ -n "$SU_UNIT" ]; then
     # handles a still-running unit. The daemon must never sit stopped
     # forever: if everything fails, the existing exit 1 at :606-607
     # beats an infinite stall. DRY_RUN (:571-574) stays untouched.
-    if _run_bounded "$STOP_SCRIPT_BUDGET_S" -- sc_manage stop "$SU_UNIT" 2>"$SC_ERR"; then
+    if _run_bounded "$STOP_SCRIPT_BUDGET_S" -- sc_manage_exec stop "$SU_UNIT" 2>"$SC_ERR"; then
         :  # success — fall through to the bounded re-verify loop below
     else
         ssbrc=$?
@@ -817,7 +817,19 @@ if [ -n "$SU_UNIT" ]; then
         WAITED=$((WAITED + 1))
     done
     _log "unit $SU_UNIT not confirmed stopped after ${WAIT_S}s — escalating: systemctl kill (SIGKILL to the unit's cgroup)"
-    sc_manage kill "$SU_UNIT" 2>/dev/null || true
+    # The escalation's refusal must be VISIBLE (review cycle-2 fold-in): the
+    # old shape discarded stderr (`2>/dev/null || true`), so a `sudo -n`
+    # refusal ("a password is required", "interactive authentication
+    # required") vanished and the operator saw only the downstream "STILL not
+    # confirmed" line.  The rc is still NOT fatal here — the bounded re-verify
+    # loop below owns the verdict (its exit 1 stays).
+    SC_K_ERR="$(mktemp /tmp/.ensemble-stop-kill.XXXXXX 2>/dev/null)" || SC_K_ERR=""
+    if ! sc_manage kill "$SU_UNIT" 2>"${SC_K_ERR:-/dev/null}"; then
+        printf 'stop-ensemble: WARN: systemctl kill %s FAILED (%s) — the escalation did not reach systemd; the bounded re-verify below still decides\n' \
+            "$SU_UNIT" "$(head -n1 "${SC_K_ERR:-/dev/null}" 2>/dev/null)" >&2
+    fi
+    [ -n "$SC_K_ERR" ] && rm -f "$SC_K_ERR" 2>/dev/null
+    SC_K_ERR=""
     # re-verify after escalation: short bounded grace (cgroup teardown
     # post-SIGKILL is fast) — deliberately NOT another WAIT_S, so the
     # total window stays ~WAIT_S + UNIT_KILL_GRACE_S.
