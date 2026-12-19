@@ -1295,11 +1295,16 @@ class TestHeuristicFallback:
             return
 
         if case == "family_full":
-            # The family bound refuses BEFORE the gate.
+            # The family bound refuses BEFORE the gate. BOUND-GENERIC:
+            # seed exactly POK_FAMILY_MAX members and prove the NEXT
+            # one is refused — independent of the managed default
+            # (3 today, 4 after the family-cap change).
+            from daemon.services.pok_service import POK_FAMILY_MAX
+
             _enforce(monkeypatch, on=True)
             _install_unavailable_judge(monkeypatch, "timeout")
             tools = _tools(tool_env)
-            for i in (1, 2, 3):
+            for i in range(1, POK_FAMILY_MAX + 1):
                 ok = tools[0].invoke(
                     {
                         "slug": f"reason-{i:02d}-fam-{i}",
@@ -1309,10 +1314,11 @@ class TestHeuristicFallback:
                 )
                 assert ok["action"] == "created"
             before = dict(fallback_counter)
+            nxt = POK_FAMILY_MAX + 1
             out = tools[0].invoke(
                 {
-                    "slug": "reason-04-fam-4",
-                    "body": "the 4th",
+                    "slug": f"reason-{nxt:02d}-fam-{nxt}",
+                    "body": f"the {nxt}th",
                     "reason": "the invariant",
                 }
             )
