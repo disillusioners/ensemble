@@ -51,6 +51,29 @@
         "create_mission_watch_tools",
         "create_view_write_tools"
       ]
+    },
+    "rebaseline_2026_12_19": {
+      "timestamp_utc": "2026-12-19T00:00:00+00:00",
+      "reason": "passcode-url-param: the Public URL line now carries ?passcode=<code> (shared AS RETURNED, reader never prompted; a link without the param still shows the gate form). The Passcode line is kept and the Authenticated URL carries NO param. Both tool descriptions say so.",
+      "factory": [
+        "create_board_link_tools",
+        "create_view_write_tools"
+      ],
+      "changed_tools": [
+        "board_link",
+        "view_write"
+      ],
+      "changed_leaves": [
+        "factories.create_board_link_tools[0][1].function.description",
+        "factories.create_view_write_tools[0][1].function.description"
+      ],
+      "unchanged_factories": [
+        "create_board_tools",
+        "create_job_tools",
+        "create_mission_watch_tools",
+        "create_scheduling_tools"
+      ],
+      "branch_context": "sonic/passcode-tools-fixture (task passcode-url-param, integration branch sonic/passcode-url-param)"
     }
   },
   "factories": {
@@ -1163,7 +1186,7 @@
           "type": "function",
           "function": {
             "name": "board_link",
-            "description": "Mint (or regenerate) the passcode-gated public link for the board.\n\nThe board at ``/views/public/board/index.html`` is rendered FRESH\nFROM THE DATABASE on every request \u2014 it always shows the current\nrows, never a stale snapshot. This tool mints the ONE passcode\nrow that authorises reading it.\n\nArgs:\n    refresh: Issue a NEW passcode. The generation is bumped, every\n        outstanding grant cookie is revoked, and a lockout is\n        cleared. This is the only recovery path after 10 wrong\n        attempts. The default (``False``) is IDEMPOTENT \u2014 the same\n        passcode and generation come back.\n\nReturns:\n    The five-line labeled shape::\n\n        Public URL: /views/public/board/index.html\n        Passcode: 7KQ2ZM\n        Authenticated URL: /views/board/index.html\n        Generation: 1\n        Locked: no\n\n    The ``Authenticated URL`` line is INFORMATIONAL \u2014 the direct\n    lane 404s by design (the board is a DB-rendered public\n    surface). On any rejection, a typed ``\"Error: ...\"`` string.",
+            "description": "Mint (or regenerate) the passcode-gated public link for the board.\n\nThe board at ``/views/public/board/index.html`` is rendered FRESH\nFROM THE DATABASE on every request \u2014 it always shows the current\nrows, never a stale snapshot. This tool mints the ONE passcode\nrow that authorises reading it.\n\nArgs:\n    refresh: Issue a NEW passcode. The generation is bumped, every\n        outstanding grant cookie is revoked, and a lockout is\n        cleared. This is the only recovery path after 10 wrong\n        attempts. The default (``False``) is IDEMPOTENT \u2014 the same\n        passcode and generation come back.\n\nReturns:\n    The five-line labeled shape::\n\n        Public URL: /views/public/board/index.html?passcode=7KQ2ZM\n        Passcode: 7KQ2ZM\n        Authenticated URL: /views/board/index.html\n        Generation: 1\n        Locked: no\n\n    The ``Public URL`` is shared AS RETURNED: it carries the\n    passcode as a ``?passcode=`` URL param, so the reader is not\n    prompted for the code. A link WITHOUT the param still shows\n    the gate form. The ``Passcode`` line is kept separately, and\n    the ``Authenticated URL`` line carries NO param. The\n    ``Authenticated URL`` line is INFORMATIONAL \u2014 the direct\n    lane 404s by design (the board is a DB-rendered public\n    surface). On any rejection, a typed ``\"Error: ...\"`` string.",
             "parameters": {
               "properties": {
                 "refresh": {
@@ -1534,11 +1557,11 @@
           "type": "function",
           "function": {
             "name": "view_write",
-            "description": "Publish an HTML page as a passcode-gated public link.\n\nWrites ONE HTML document under the daemon-global ``reports``\nroot and returns the PUBLIC URL + the 6-char passcode in a\nsingle call. The customer opens the public URL, enters the\npasscode, and sees the page.\n\nArgs:\n    path: Relative path under the ``reports`` root. ``.html`` is\n        appended when the path carries no extension; any other\n        extension is refused.\n    html: The full HTML document. Served byte-for-byte \u2014 the\n        tool never wraps, mutates or sanitises it.\n    title: Human label (1-200 chars). Echoed only.\n    overwrite: Replace an existing page. Without it, an\n        existing path is an error and the original bytes stay.\n    refresh: Bump the passcode generation \u2014 new code, outstanding\n        grants revoked. The lockout-recovery path.\n\nReturns:\n    A stable labeled-line string: ``Public URL`` / ``Passcode``\n    / ``Authenticated URL`` / ``Generation`` / ``Locked`` (the\n    five ``view_link``-compatible lines) followed by ``Title`` /\n    ``Bytes`` / ``Overwrote``. On any rejection, a typed\n    ``\"Error: ...\"`` string \u2014 never a partial URL, never a\n    crash.",
+            "description": "Publish an HTML page as a passcode-gated public link.\n\nWrites ONE HTML document under the daemon-global ``reports``\nroot and returns the PUBLIC URL + the 6-char passcode in a\nsingle call. The public URL is shared AS RETURNED: it carries\nthe passcode as a ``?passcode=`` URL param, so the reader is\nnot prompted for the code. A link WITHOUT the param still shows\nthe gate form. The ``Passcode`` line is kept separately, and\nthe ``Authenticated URL`` line carries NO param.\n\nArgs:\n    path: Relative path under the ``reports`` root. ``.html`` is\n        appended when the path carries no extension; any other\n        extension is refused.\n    html: The full HTML document. Served byte-for-byte \u2014 the\n        tool never wraps, mutates or sanitises it.\n    title: Human label (1-200 chars). Echoed only.\n    overwrite: Replace an existing page. Without it, an\n        existing path is an error and the original bytes stay.\n    refresh: Bump the passcode generation \u2014 new code, outstanding\n        grants revoked. The lockout-recovery path.\n\nReturns:\n    A stable labeled-line string: ``Public URL`` / ``Passcode``\n    / ``Authenticated URL`` / ``Generation`` / ``Locked`` (the\n    five ``view_link``-compatible lines) followed by ``Title`` /\n    ``Bytes`` / ``Overwrote``. On any rejection, a typed\n    ``\"Error: ...\"`` string \u2014 never a partial URL, never a\n    crash.",
             "parameters": {
               "properties": {
                 "path": {
-                  "description": "Relative path under the reports root, e.g. '2026-10-19/board.html'. '.html' is appended when the path carries no extension. No leading '/', no '..' segments, no backslashes, no control characters.",
+                  "description": "Relative path under the reports root, e.g. '2026-10-19/board.html'. '.html' is appended when the path carries no extension. No leading '/', no '..' segments, no backslashes, no control characters. The path must be CANONICAL: no '//' separators, no '.' segments, no trailing slashes \u2014 non-canonical forms are REFUSED.",
                   "type": "string"
                 },
                 "html": {

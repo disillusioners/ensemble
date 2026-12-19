@@ -548,8 +548,11 @@ def create_view_write_tools(
 
         Writes ONE HTML document under the daemon-global ``reports``
         root and returns the PUBLIC URL + the 6-char passcode in a
-        single call. The customer opens the public URL, enters the
-        passcode, and sees the page.
+        single call. The public URL is shared AS RETURNED: it carries
+        the passcode as a ``?passcode=`` URL param, so the reader is
+        not prompted for the code. A link WITHOUT the param still shows
+        the gate form. The ``Passcode`` line is kept separately, and
+        the ``Authenticated URL`` line carries NO param.
 
         Args:
             path: Relative path under the ``reports`` root. ``.html`` is
@@ -943,6 +946,14 @@ def create_view_write_tools(
         authenticated_url = service.build_url(REPORTS_ROOT_NAME, rel)
         if authenticated_url is None:
             authenticated_url = f"/views/{REPORTS_ROOT_NAME}/{rel}"
+        # The link is shared AS RETURNED: the passcode rides as a URL
+        # param so the reader is not prompted. build_public_url never
+        # emits a query today ⇒ the first separator is ``?``; if a URL
+        # ever already carried one, the param is appended with ``&``.
+        public_url = (
+            f"{public_url}{'&' if '?' in public_url else '?'}"
+            f"passcode={result.passcode}"
+        )
 
         # ── the return shape ─────────────────────────────────────
         # The first five lines are byte-compatible with ``view_link``'s
@@ -1014,7 +1025,7 @@ Args:
 Returns:
     A stable labeled-line string::
 
-        Public URL: /views/public/reports/2026-10-19/board.html
+        Public URL: /views/public/reports/2026-10-19/board.html?passcode=7KQ2ZM
         Passcode: 7KQ2ZM
         Authenticated URL: /views/reports/2026-10-19/board.html
         Generation: 1
@@ -1022,6 +1033,12 @@ Returns:
         Title: Q3 status board
         Bytes: 18422
         Overwrote: no
+
+    The ``Public URL`` is shared AS RETURNED: it carries the passcode as
+    a ``?passcode=`` URL param, so the reader is not prompted for the
+    code; a link WITHOUT the param still shows the gate form. The
+    ``Passcode`` line is kept separately, and the ``Authenticated URL``
+    line carries NO param.
 
     The first five lines are byte-compatible with ``view_link``'s shape.
     A ``Hint:`` line is appended when the passcode is locked; a

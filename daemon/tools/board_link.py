@@ -202,13 +202,18 @@ def create_board_link_tools(
         Returns:
             The five-line labeled shape::
 
-                Public URL: /views/public/board/index.html
+                Public URL: /views/public/board/index.html?passcode=7KQ2ZM
                 Passcode: 7KQ2ZM
                 Authenticated URL: /views/board/index.html
                 Generation: 1
                 Locked: no
 
-            The ``Authenticated URL`` line is INFORMATIONAL — the direct
+            The ``Public URL`` is shared AS RETURNED: it carries the
+            passcode as a ``?passcode=`` URL param, so the reader is not
+            prompted for the code. A link WITHOUT the param still shows
+            the gate form. The ``Passcode`` line is kept separately, and
+            the ``Authenticated URL`` line carries NO param. The
+            ``Authenticated URL`` line is INFORMATIONAL — the direct
             lane 404s by design (the board is a DB-rendered public
             surface). On any rejection, a typed ``"Error: ..."`` string.
         """
@@ -303,6 +308,14 @@ def create_board_link_tools(
         base = service.public_base()
         public_url = f"{base}{PUBLIC_NAMESPACE}/{BOARD_ROOT_NAME}/{BOARD_REL_PATH}"
         authenticated_url = f"{base}/views/{BOARD_ROOT_NAME}/{BOARD_REL_PATH}"
+        # The link is shared AS RETURNED: the passcode rides as a URL
+        # param so the reader is not prompted. The composed URL carries
+        # no query today ⇒ the first separator is ``?``; a future query
+        # would switch it to ``&``.
+        public_url = (
+            f"{public_url}{'&' if '?' in public_url else '?'}"
+            f"passcode={result.passcode}"
+        )
 
         locked_yes = "yes" if result.locked_status else "no"
         out = (
@@ -336,11 +349,17 @@ Args:
 Returns:
     The five-line labeled shape::
 
-        Public URL: /views/public/board/index.html
+        Public URL: /views/public/board/index.html?passcode=7KQ2ZM
         Passcode: 7KQ2ZM
         Authenticated URL: /views/board/index.html
         Generation: 1
         Locked: no
+
+    The ``Public URL`` is shared AS RETURNED: it carries the passcode as
+    a ``?passcode=`` URL param, so the reader is not prompted for the
+    code; a link WITHOUT the param still shows the gate form. The
+    ``Passcode`` line is kept separately, and the ``Authenticated URL``
+    line carries NO param.
 
     The ``Authenticated URL`` line is INFORMATIONAL: the board's root name
     (``board``) is RESERVED, so the direct lane ``/views/board/index.html``
