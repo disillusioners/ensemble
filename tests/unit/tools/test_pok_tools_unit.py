@@ -87,11 +87,15 @@ def _manager(tool_env, project_id, agent_id):
 
 
 class TestRegistrationSurface:
-    def test_four_tools_created(self, tool_env) -> None:
+    def test_six_tools_created(self, tool_env) -> None:
         # The G1 answer tool joined the surface in Wave 2 Phase 8
-        # (T8.5) and the census tool in Wave 2 Phase 9 (T9.1) — the
-        # five names are the KNOWN_TOOL_NAMES pin (269 → 270 → 271,
-        # design-amendments-v2 §13.2a).
+        # (T8.5), the census tool in Wave 2 Phase 9 (T9.1) and the
+        # curator re-slug verb with pok-store-tooling (2026-12-19
+        # front-door ruling, ADJ 2) — the six names are the
+        # KNOWN_TOOL_NAMES pin (269 → 270 → 271 → +1 re-slug,
+        # design-amendments-v2 §13.2a). ORDER IS LOAD-BEARING:
+        # pok_reslug is APPENDED LAST so every pre-existing positional
+        # index (tools[0..4]) still names the same tool.
         tools = create_pok_tools(
             _manager(tool_env, "p1", "developer"),
             current_instance_id="inst-1",
@@ -103,6 +107,7 @@ class TestRegistrationSurface:
             "pok_curate",
             "pok_gate_answer",
             "pok_census",
+            "pok_reslug",
         ]
 
     def test_category_registered_in_modules(self) -> None:
@@ -222,6 +227,10 @@ class TestServerSideScoping:
                 )
             elif tool.name == "pok_gate_answer":
                 out = tool.invoke({"gate_id": "g-1", "answer": "yes"})
+            elif tool.name == "pok_reslug":
+                out = tool.invoke(
+                    {"old_slug": "x", "new_slug": "y", "reason": "unit fixture reason"}
+                )
             else:
                 out = tool.invoke({"slug": "x"})
             assert out.get("code") == "pok_no_project", (
@@ -230,7 +239,7 @@ class TestServerSideScoping:
 
 
 class TestAc10DefaultProjectToolLevel:
-    @pytest.mark.parametrize("tool_idx", [0, 1, 2, 3])
+    @pytest.mark.parametrize("tool_idx", [0, 1, 2, 3, 5])
     def test_default_project_typed_refusals(self, tool_env, tool_idx) -> None:
         constants.SYSTEM_DEFAULT_PROJECT_ID = "default-x"
         tools = create_pok_tools(
@@ -245,6 +254,10 @@ class TestAc10DefaultProjectToolLevel:
             out = tool.invoke({})
         elif tool.name == "pok_gate_answer":
             out = tool.invoke({"gate_id": "g-1", "answer": "yes"})
+        elif tool.name == "pok_reslug":
+            out = tool.invoke(
+                {"old_slug": "x", "new_slug": "y", "reason": "unit fixture reason"}
+            )
         else:
             out = tool.invoke({"slug": "x"})
         assert out.get("code") == "pok_default_project"
@@ -356,11 +369,27 @@ class TestTypedEchoTaxonomy:
             current_instance_id="inst-1",
             agent_id="developer",
         )
-        for i in (1, 2, 3):
+        # Bound-generic (pok-store-tooling): the family bound is the
+        # managed setting limits.pok_family_max (default 6 since the
+        # 2026-12-19 front-door ruling, ADJ 1) carried by the factory,
+        # so seed exactly the bound and refuse the next.
+        from daemon.services.pok_service import POK_FAMILY_MAX
+
+        for i in range(POK_FAMILY_MAX):
             tools[0].invoke(
-                {"slug": f"fam-{i:02d}-m", "body": f"member {i}", "reason": "unit fixture reason"}
+                {
+                    "slug": f"fam-{i + 1:02d}-m",
+                    "body": f"member {i}",
+                    "reason": "unit fixture reason",
+                }
             )
-        out = tools[0].invoke({"slug": "fam-04-m", "body": "the 4th", "reason": "unit fixture reason"})
+        out = tools[0].invoke(
+            {
+                "slug": f"fam-{POK_FAMILY_MAX + 1:02d}-m",
+                "body": "one too many",
+                "reason": "unit fixture reason",
+            }
+        )
         assert out.get("code") == "pok_family_full"
         for slug in ("pa", "pb"):
             tools[0].invoke({"slug": slug, "body": f"pin {slug}", "reason": "unit fixture reason"})

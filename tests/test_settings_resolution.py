@@ -738,7 +738,10 @@ class TestManagedKeysConsistency:
         # backoff_base_s, backoff_cap_s, noop_threshold_bytes,
         # owner_notice_enabled, owner_size_floor_bytes) and R10's
         # deleted_open_alert_bytes. Plain registry-tracker update.
-        assert len(MANAGED_KEYS) == 43
+        # RE-PINNED 43 -> 44 (commission pok-store-tooling): the POK family
+        # admission bound is now a managed key (limits.pok_family_max).
+        # Plain registry-tracker update.
+        assert len(MANAGED_KEYS) == 44
         EXPECTED_MANAGED_KEYS = frozenset({
             "decision_global_enabled",
             "decision_seam_snapshot_l3_selection_enabled",
@@ -776,6 +779,7 @@ class TestManagedKeysConsistency:
             "limits.metrics_textfile_dir",
             "limits.metrics_tool_usage_enabled",
             "limits.pok_active_cap_per_project",
+            "limits.pok_family_max",
             "limits.tool_usage_collection_enabled",
             "limits.tool_usage_digest_seeding_enabled",
             "limits.worker_pool_size",
@@ -1057,6 +1061,103 @@ class TestFailSoftBootApply:
         assert res["wedge_notice_emission_enabled"]["source"] == "default"
         assert res["wedge_notice_emission_enabled"]["value"] is True
         assert not any("cannot parse" in r.getMessage() for r in caplog.records)
+
+
+# ────────────────────────────────────────────────────────────────────────────
+# pok-store-tooling (2026-12-19) — the POK family cap as a managed setting
+# ────────────────────────────────────────────────────────────────────────────
+
+
+POK_FAMILY_KEY = "limits.pok_family_max"
+POK_FAMILY_SPEC = MANAGED_KEYS[POK_FAMILY_KEY]
+
+
+class TestPokFamilyCapManagedSetting:
+    """``limits.pok_family_max`` — the pok-store-tooling managed key:
+    registry default, model default and the module constant stay in
+    LOCKSTEP; the ladder resolves an override; range/type validation
+    refuses junk.
+
+    This leg exercises ``resolve()`` ONLY. End-to-end admission wiring
+    (POKService carrying the resolved bound) is covered by
+    ``tests/unit/services/test_pok_family_cap_setting_unit.py``."""
+
+    def test_lockstep_default_is_6(self):
+        """The three default-tier truths agree on 6: the registry spec,
+        the live Config model, and the module constant
+        (``pok_service.POK_FAMILY_MAX``, the constructor fallback).
+
+        The default was raised 4 → 6 by the 2026-12-19 front-door
+        ruling (ADJ 1) — the trio moves in LOCKSTEP, so this pin
+        catches any one-sided move."""
+        from daemon.services.pok_service import POK_FAMILY_MAX
+
+        assert POK_FAMILY_SPEC.default == 6
+        assert Config().limits.pok_family_max == 6
+        assert POK_FAMILY_MAX == 6
+
+    def test_registry_spec_shape_mirrors_the_active_cap_key(self):
+        """The key is config-backed, int, ge=1, restart-required,
+        non-sensitive — the pok_active_cap_per_project pattern."""
+        assert POK_FAMILY_SPEC.config_path == POK_FAMILY_KEY
+        assert POK_FAMILY_SPEC.env_var == "LIMITS_POK_FAMILY_MAX"
+        assert POK_FAMILY_SPEC.value_type == "int"
+        assert POK_FAMILY_SPEC.ge == 1
+        assert POK_FAMILY_SPEC.requires_restart is True
+        assert POK_FAMILY_SPEC.sensitive is False
+        assert POK_FAMILY_SPEC.description
+
+    def test_db_override_resolves_to_9(self, monkeypatch):
+        """A DB override of 9 wins the ladder (db > env > yaml >
+        default). 9 is deliberately NOT the default — an override that
+        merely equals the default would not prove the db tier."""
+        monkeypatch.delenv(POK_FAMILY_SPEC.env_var, raising=False)
+        snap = {
+            POK_FAMILY_KEY: {
+                "default": 6,
+                "env_value": None,
+                "yaml_value": None,
+            }
+        }
+        result = resolve(POK_FAMILY_KEY, snap, {POK_FAMILY_KEY: 9})
+        assert result["value"] == 9
+        assert result["source"] == "db"
+
+    def test_env_override_resolves_when_no_db_row(self, monkeypatch):
+        """The ENV tier (2nd of 4) wins when no DB row exists."""
+        monkeypatch.setenv(POK_FAMILY_SPEC.env_var, "7")
+        snap = {
+            POK_FAMILY_KEY: {
+                "default": 6,
+                "env_value": 7,
+                "yaml_value": None,
+            }
+        }
+        result = resolve(POK_FAMILY_KEY, snap)
+        assert result["value"] == 7
+        assert result["source"] == "env"
+
+    def test_default_tier_resolves_to_6(self, monkeypatch):
+        """The DEFAULT tier (4th and last): no DB row, no env, no yaml."""
+        monkeypatch.delenv(POK_FAMILY_SPEC.env_var, raising=False)
+        snap = {
+            POK_FAMILY_KEY: {
+                "default": 6,
+                "env_value": None,
+                "yaml_value": None,
+            }
+        }
+        result = resolve(POK_FAMILY_KEY, snap)
+        assert result["value"] == 6
+        assert result["source"] == "default"
+
+    @pytest.mark.parametrize("bad", [0, -1, "not-an-int", 1.5, True, None])
+    def test_out_of_range_and_type_junk_refused(self, bad):
+        """ge=1 + int type validation refuse 0, negatives and non-ints
+        (bool included); None is refused at parse time."""
+        ok, _value, failure_class, _detail = parse_and_validate(POK_FAMILY_SPEC, bad)
+        assert ok is False
+        assert failure_class in ("parse", "validation")
 
 
 # ────────────────────────────────────────────────────────────────────────────

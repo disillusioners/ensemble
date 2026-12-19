@@ -2098,6 +2098,12 @@ KNOWN_TOOL_NAMES: frozenset[str] = frozenset({
     # the curator-only census tool the librarian maintains the store
     # from. The plan pins 270 → 271 (the T8.5 row's 270 + this one).
     "pok_census",
+    # pok-store-tooling (2026-12-19 front-door ruling, ADJ 2): the
+    # curator-only RE-SLUG verb (rename an ACTIVE row's slug in place,
+    # audited via an EXECUTION ledger note). Registry-tracker update —
+    # the no-drift test compares this set against the source @tool
+    # discovery.
+    "pok_reslug",
     "project_update",
     "queue_create",
     "queue_list",
