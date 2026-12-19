@@ -1405,10 +1405,12 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
         self._swap_max_bytes = int(swap_max_bytes or 0)
         self._deny_unit_spawn = bool(deny_unit_spawn)
         self._cgroup_root = Path(cgroup_root)
-        #: The manager this enforcer mints on / reads from.  ``None``
-        #: resolves lazily through ``ENSEMBLE_TRANSIENT_BUS`` (auto → the
-        #: user manager) — resolved ONCE at first use, then frozen, so the
-        #: spawn and the liveness reads can never disagree about the bus.
+        #: The manager this enforcer mints on / reads from.  An explicit
+        #: ``bus=`` (operator pin) is honoured verbatim; ``None`` resolves
+        #: PER SPAWN through ``ENSEMBLE_TRANSIENT_BUS`` (auto → the user
+        #: manager) — never frozen at first use, so the enforcer can follow
+        #: the host.  The bus resolved at spawn rides the handle
+        #: (``metadata["bus"]``): each execution is single-bus.
         self._bus = bus
         self._capability: Optional[ContainmentCapability] = None
         # The unit → cgroup-path cache (fix cluster G, M2).  One tick
