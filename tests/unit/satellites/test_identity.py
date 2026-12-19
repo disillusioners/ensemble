@@ -273,3 +273,77 @@ def test_leg5_resolver_exception_fails_closed(tmp_path):
     assert res.armed is False
     assert ID.REASON_MANIFEST_ROW_MISSING in res.reasons
     assert ID.REASON_DEPLOYMENT_NOT_ARMED not in res.reasons
+
+
+# ── leg 0: the operator kill switch (ENSEMBLE_SATELLITES_ENSURE) ─────────
+@pytest.mark.parametrize("switch", ["0", "false", "NO", " off ", "Off"])
+def test_kill_switch_false_tokens_short_circuit(tmp_path, switch):
+    """A FALSE token short-circuits the gate: armed=False with EXACTLY the
+    ``disabled-by-operator`` reason — no other leg reported, even though the
+    baseline below would otherwise arm."""
+    res = ID.evaluate_arming_gate(**_valid(tmp_path, ensure_switch=switch))
+    assert res.armed is False
+    assert res.reasons == (ID.REASON_DISABLED_BY_OPERATOR,)
+    assert ID.REASON_DISABLED_BY_OPERATOR == "disabled-by-operator"
+    assert res.detail == "skipped-gate: disabled-by-operator"
+
+
+def test_kill_switch_short_circuits_before_every_other_leg(tmp_path):
+    """Even with EVERY other leg failing, the switch alone is reported —
+    proof the short-circuit returns before any other leg runs."""
+    res = ID.evaluate_arming_gate(
+        **_valid(
+            tmp_path,
+            frozen=False,
+            env_marker=None,
+            env_source=None,
+            main_port=0,
+            platform="macos",
+            ensure_switch="0",
+        )
+    )
+    assert res.reasons == (ID.REASON_DISABLED_BY_OPERATOR,)
+    assert res.armed is False
+
+
+@pytest.mark.parametrize("switch", ["1", "true", "yes", "on", "", "   ", None])
+def test_kill_switch_non_false_values_leave_gate_unchanged(tmp_path, switch):
+    """Any other value (incl. ``1``, empty, whitespace, absent) ⇒ unchanged."""
+    res = ID.evaluate_arming_gate(**_valid(tmp_path, ensure_switch=switch))
+    assert res.armed is True
+    assert res.reasons == ()
+
+
+def test_kill_switch_false_tokens_mirror_config():
+    """The local frozen set mirrors ``daemon.config._PROACTIVE_FALSE_BOOLS``
+    (imported HERE, never at gate time — the gate stays dependency-light)."""
+    from daemon.config import _PROACTIVE_FALSE_BOOLS
+
+    assert ID.FALSE_SWITCH_TOKENS == set(_PROACTIVE_FALSE_BOOLS)
+
+
+def test_resolve_arming_gate_passes_the_switch_env(monkeypatch):
+    """``resolve_arming_gate`` reads ``ENSEMBLE_SATELLITES_ENSURE`` and hands
+    it to ``evaluate_arming_gate`` as ``ensure_switch``."""
+    captured: dict = {}
+
+    def fake_eval(**kwargs):
+        captured.update(kwargs)
+        return ID.GateResult(
+            armed=False,
+            reasons=(ID.REASON_DISABLED_BY_OPERATOR,),
+            env_name=None,
+            env_source=None,
+            install_root=None,
+            release_dir=None,
+            release_version=None,
+            detail="",
+        )
+
+    monkeypatch.setattr(ID, "_pytest_active", lambda: False)
+    monkeypatch.setattr(ID, "evaluate_arming_gate", fake_eval)
+    monkeypatch.setenv(ID.ENSURE_SWITCH_ENV, "off")
+    res = ID.resolve_arming_gate(M.fenced_rig_manifest(), main_port=9797)
+    assert ID.ENSURE_SWITCH_ENV == "ENSEMBLE_SATELLITES_ENSURE"
+    assert captured["ensure_switch"] == "off"
+    assert res.reasons == (ID.REASON_DISABLED_BY_OPERATOR,)

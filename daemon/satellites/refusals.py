@@ -5,9 +5,21 @@ MY declared port cannot possibly be the satellite's: unset, malformed,
 privileged, deny-listed, or equal to one of the kingdom-node's OWN
 listeners or to a port another deployment on this host is known to use.
 
-This module is PURE (no I/O, no /proc, no HTTP): it answers "may the
+This module is PURE (no /proc, no HTTP, no processes): it answers "may the
 ensure even probe this port?" from the manifest row + the daemon's own
 port facts. The caller audits ``refused-predicate:<code>`` and ENDS.
+
+The ONE file-presence read in this module — :func:`check_legacy_views_unit`
+— goes through an injectable ``exists_fn`` (default ``os.path.exists``), so
+the check stays deterministic and unit-testable without the real filesystem.
+
+PRE-CUTOVER SIBLING (not a port leg — evaluated by the caller BEFORE this
+port predicate; see :func:`check_legacy_views_unit`):
+``refused-predicate:legacy-views-unit-present`` — the LIVE kingdom-node must
+not arm while the LEGACY static ``ensemble-views.service`` unit is present
+(on disk or wired to ``WantedBy=``/``PartOf=ensemble-main.service``): the
+next main start would restart it via Wants and race the transient satellite
+on the shared port.
 
 Evaluation order (pinned — the codes below are evaluated in this order so
 the reported code is deterministic):
@@ -37,10 +49,52 @@ a manifest typo can never direct a kill at another deployment's satellite.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
-from typing import Any, Mapping, Optional
+from pathlib import Path
+from typing import Any, Callable, Mapping, Optional, Sequence
 
 from daemon.services.metrics_listener import derive_metrics_port
+
+from .manifest import LIVE_DEPLOYMENT_NAME
+
+#: The LEGACY static unit that must be gone BEFORE the pre-cutover arming
+#: (it is ``WantedBy=``/``PartOf=ensemble-main.service`` + ``Restart=on-failure``
+#: + ``RestartSec=10``: the next main start restarts it via Wants and races the
+#: transient satellite on the shared port).
+LEGACY_VIEWS_UNIT_NAME: str = "ensemble-views.service"
+
+
+def _default_legacy_views_unit_paths() -> tuple[str, ...]:
+    """The presence/enablement surfaces scanned for the legacy views unit.
+
+    Standard system unit dirs, user unit dirs (``~/.config/systemd/user``
+    expanded), and the two enablement ``.wants/`` marker dirs. File PRESENCE
+    is the trigger (not ``active``): an enabled-but-dead unit still races the
+    next main start via Wants — the check must be read-only and subprocess-free
+    (it runs on the boot path and must be unit-testable).
+    """
+    paths = [
+        f"/etc/systemd/system/{LEGACY_VIEWS_UNIT_NAME}",
+        f"/run/systemd/system/{LEGACY_VIEWS_UNIT_NAME}",
+        f"/usr/lib/systemd/system/{LEGACY_VIEWS_UNIT_NAME}",
+        f"/lib/systemd/system/{LEGACY_VIEWS_UNIT_NAME}",
+        f"/etc/systemd/user/{LEGACY_VIEWS_UNIT_NAME}",
+        f"/run/systemd/user/{LEGACY_VIEWS_UNIT_NAME}",
+        f"/etc/systemd/system/ensemble-main.service.wants/{LEGACY_VIEWS_UNIT_NAME}",
+        f"/etc/systemd/system/multi-user.target.wants/{LEGACY_VIEWS_UNIT_NAME}",
+    ]
+    try:
+        user_unit = Path.home() / ".config" / "systemd" / "user" / LEGACY_VIEWS_UNIT_NAME
+        paths.insert(6, str(user_unit))
+    except Exception:  # noqa: BLE001 — no resolvable home ⇒ the user-unit dir is simply unscanned
+        pass
+    return tuple(paths)
+
+
+#: The default presence surfaces (module-level so the signature default is a
+#: stable tuple; tests inject ``paths=`` and never depend on the real FS).
+LEGACY_VIEWS_UNIT_PATHS: tuple[str, ...] = _default_legacy_views_unit_paths()
 
 #: Ports the ensure may NEVER target, even on a typo. Documented membership:
 #: 22 (ssh), 5432/5433 (PostgreSQL — live + the rancher listener), 3306
@@ -85,6 +139,64 @@ class Refusal:
 
 def _refuse(tail: str, detail: str) -> Refusal:
     return Refusal(refused=True, code=f"refused-predicate:{tail}", detail=detail)
+
+
+def check_legacy_views_unit(
+    *,
+    self_env: Optional[str],
+    exists_fn: Callable[[str], bool] = os.path.exists,
+    paths: Sequence[str] = LEGACY_VIEWS_UNIT_PATHS,
+) -> Refusal:
+    """Refuse the LIVE ensure while the LEGACY ``ensemble-views.service`` exists.
+
+    The pre-cutover guard: on the LIVE kingdom-node, a present/enabled legacy
+    views unit (``WantedBy=``/``PartOf=ensemble-main.service``) is restarted by
+    the next main start via Wants and races the transient satellite on the
+    shared port. The check refuses BEFORE any probe, signal or start (audit +
+    loud alarm by the caller).
+
+    SCOPING (⚠️ deliberate): refuses ONLY when ``self_env`` is the LIVE
+    deployment (:data:`daemon.satellites.manifest.LIVE_DEPLOYMENT_NAME`) AND
+    at least one path exists. Any other self-env (e.g. ``dev-fenced-rig``) is
+    NOT refused — this host is also the live host, and the fenced rig must
+    keep producing ``started:ok``.
+
+    DETERMINISTIC + READ-ONLY: file PRESENCE via the injected ``exists_fn``
+    (default ``os.path.exists``) over ``paths`` — no subprocess, no D-Bus, no
+    ``systemctl`` (works on the boot path, never mutates unit state, and is
+    unit-testable with ``tmp_path`` surfaces).
+
+    Returns:
+        :class:`Refusal` — ``refused=True`` with the literal code
+        ``refused-predicate:legacy-views-unit-present`` when live + present;
+        otherwise ``refused=False``.
+    """
+    if self_env != LIVE_DEPLOYMENT_NAME:
+        return Refusal(
+            refused=False,
+            code=None,
+            detail=(
+                f"self_env={self_env!r} is not {LIVE_DEPLOYMENT_NAME!r} — "
+                "legacy views-unit check skipped"
+            ),
+        )
+    present: list[str] = []
+    for path in paths:
+        try:
+            if exists_fn(path):
+                present.append(str(path))
+        except OSError:  # pragma: no cover - defensive; exists() rarely raises
+            continue
+    if not present:
+        return Refusal(
+            refused=False,
+            code=None,
+            detail=f"legacy {LEGACY_VIEWS_UNIT_NAME} absent from all known unit surfaces",
+        )
+    return _refuse(
+        "legacy-views-unit-present",
+        f"legacy {LEGACY_VIEWS_UNIT_NAME} present at: " + ", ".join(present),
+    )
 
 
 def _as_int(value: Any) -> Optional[int]:
@@ -197,6 +309,12 @@ def check_preprobe_refusals(
 
     Returns:
         :class:`Refusal` — ``refused=False`` means "probe may proceed".
+
+    SIBLING (evaluated by the caller BEFORE this port predicate):
+        :func:`check_legacy_views_unit` — the pre-cutover
+        ``refused-predicate:legacy-views-unit-present`` guard. Same
+        :class:`Refusal` shape; no signature change here (the legacy check is
+        a separate call so its live-only scoping stays explicit).
     """
     port = _row_port(deployment)
     if port is None:
@@ -254,9 +372,12 @@ __all__ = [
     "DENY_LIST_PORTS",
     "EPHEMERAL_PORT_MAX",
     "EPHEMERAL_PORT_MIN",
+    "LEGACY_VIEWS_UNIT_NAME",
+    "LEGACY_VIEWS_UNIT_PATHS",
     "MAX_PORT",
     "MIN_PORT",
     "PORT_FLOOR",
     "Refusal",
+    "check_legacy_views_unit",
     "check_preprobe_refusals",
 ]

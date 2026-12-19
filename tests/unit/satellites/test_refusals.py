@@ -202,3 +202,88 @@ def test_main_port_unresolved_template_raw():
 def test_manifest_absent_skips_other_deployment_leg():
     result = _check(manifest=None)
     assert result.refused is False
+
+
+# ── PRE-CUTOVER: the legacy ensemble-views.service guard ────────────────
+from daemon.satellites.refusals import (  # noqa: E402  (section-local by design)
+    LEGACY_VIEWS_UNIT_NAME,
+    LEGACY_VIEWS_UNIT_PATHS,
+    check_legacy_views_unit,
+)
+
+LEGACY_CODE = "refused-predicate:legacy-views-unit-present"
+_WANTED_MARKER = (
+    "/etc/systemd/system/ensemble-main.service.wants/ensemble-views.service"
+)
+
+
+def test_legacy_guard_live_present_refuses_with_code_and_paths():
+    result = check_legacy_views_unit(
+        self_env="live",
+        exists_fn=lambda p: p == _WANTED_MARKER,
+        paths=("/etc/systemd/system/ensemble-views.service", _WANTED_MARKER),
+    )
+    assert result.refused is True
+    assert result.code == LEGACY_CODE
+    assert LEGACY_VIEWS_UNIT_NAME in result.detail
+    assert _WANTED_MARKER in result.detail
+
+
+def test_legacy_guard_live_absent_not_refused():
+    result = check_legacy_views_unit(
+        self_env="live", exists_fn=lambda p: False, paths=("/a", "/b")
+    )
+    assert result.refused is False
+    assert result.code is None
+
+
+def test_legacy_guard_fenced_rig_present_is_not_refused():
+    """THE scoping pin: this host is ALSO the live host — the fenced rig must
+    never be refused by the legacy guard (it must keep producing started:ok)."""
+    result = check_legacy_views_unit(
+        self_env="dev-fenced-rig", exists_fn=lambda p: True, paths=("/legacy",)
+    )
+    assert result.refused is False
+    assert result.code is None
+
+
+def test_legacy_guard_non_live_envs_never_refuse():
+    for env in ("demo", "dev", None, "DEV-FENCED-RIG"):
+        result = check_legacy_views_unit(self_env=env, exists_fn=lambda p: True)
+        assert result.refused is False, env
+
+
+def test_legacy_guard_uses_injected_paths_and_exists_fn(tmp_path):
+    """No dependence on the real filesystem beyond ``tmp_path``: presence is
+    honoured by an injected ``exists_fn`` and by the real default one over
+    INJECTED paths."""
+    present = tmp_path / "ensemble-views.service"
+    present.write_text("")
+    assert (
+        check_legacy_views_unit(self_env="live", paths=(str(present),)).code
+        == LEGACY_CODE
+    )
+    assert (
+        check_legacy_views_unit(
+            self_env="live", paths=(str(tmp_path / "nope"),)
+        ).refused
+        is False
+    )
+
+
+def test_legacy_guard_default_paths_cover_unit_dirs_and_markers():
+    assert "/etc/systemd/system/ensemble-views.service" in LEGACY_VIEWS_UNIT_PATHS
+    assert "/run/systemd/system/ensemble-views.service" in LEGACY_VIEWS_UNIT_PATHS
+    assert "/usr/lib/systemd/system/ensemble-views.service" in LEGACY_VIEWS_UNIT_PATHS
+    assert "/lib/systemd/system/ensemble-views.service" in LEGACY_VIEWS_UNIT_PATHS
+    assert '/etc/systemd/user/ensemble-views.service' in LEGACY_VIEWS_UNIT_PATHS
+    assert "/run/systemd/user/ensemble-views.service" in LEGACY_VIEWS_UNIT_PATHS
+    assert any(
+        ".config/systemd/user/ensemble-views.service" in p
+        for p in LEGACY_VIEWS_UNIT_PATHS
+    )
+    assert _WANTED_MARKER in LEGACY_VIEWS_UNIT_PATHS
+    assert (
+        "/etc/systemd/system/multi-user.target.wants/ensemble-views.service"
+        in LEGACY_VIEWS_UNIT_PATHS
+    )

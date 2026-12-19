@@ -6,7 +6,7 @@
 
 **Audience:** operator (human). Agents are refused the systemd window verbs (`_systemctl_guard.py`) — the cutover window is operator-only (decision D7).
 
-**Sources:** `.agents/shared/planning/satellites/plan.md` §15a/§15b/§1–§8, `.agents/shared/planning/satellites/decisions.md` E13, D1, D7, D8; `daemon/satellites/{ensure,start_unit,version,manifest,refusals}.py`; `daemon/repositories/satellites/models.py`; `daemon/migrations/versions/20261219_120000_create_satellite_audit_events.sql`; `docs/runbooks/ensemble-views-standalone.md`.
+**Sources:** `.agents/shared/planning/satellites/plan.md` §15a/§15b/§1–§8, `.agents/shared/planning/satellites/decisions.md` E13, D1, D7, D8, §0a (pre-cutover pin, 2026-12-19); `daemon/satellites/{ensure,start_unit,version,manifest,refusals,identity}.py`; `daemon/repositories/satellites/models.py`; `daemon/migrations/versions/20261219_120000_create_satellite_audit_events.sql`; `docs/runbooks/ensemble-views-standalone.md`.
 
 ---
 
@@ -116,6 +116,26 @@ User transient units **skip the mount-namespace sandbox** (Ubuntu `apparmor_rest
 
 **Both sets are disclosed in the audit row** (`detail` carries `disclosure.dropped_exec_refused` with reason `user-bus EXEC-REFUSED 218/CAPABILITIES`, and the not-enforced set).
 
+### 2.7 Pre-cutover guard and operator kill switch (2026-12-19 — decisions §0a)
+
+Two controls added by the pre-cutover pin; both sit in the ensure path BEFORE any probe, signal, or unit start (`daemon/satellites/refusals.py::check_legacy_views_unit`; arming-gate leg 0 in `daemon/satellites/identity.py`).
+
+**Pre-cutover refusal predicate — `refused-predicate:legacy-views-unit-present`.** On the ARMED deployment (`live`) ONLY, while the legacy `ensemble-views.service` is present or enabled — the unit file in a standard system/user unit dir (`/etc`, `/run`, `/usr/lib`, `/lib` systemd dirs; `/etc/systemd/user/`; `~/.config/systemd/user/`), or an enablement `.wants/` marker (`ensemble-main.service.wants/`, `multi-user.target.wants/`) — the ensure REFUSES before any probe/signal/start: ONE audit row (`detail.refusal_detail` names the present path(s)) + a LOUD alarm (`legacy ensemble-views.service present — pre-cutover refusal`). The check is a deterministic file-presence read (`os.path.exists` over a fixed surface list) — no subprocess, no D-Bus, no `systemctl`. File PRESENCE triggers, not active state: an enabled-but-dead unit is still restarted by the next main start via `Wants=`.
+
+> **`refused-predicate:legacy-views-unit-present` is the EXPECTED outcome before cutover — not a fault.** It is the guard doing its job: the legacy unit keeps serving 9850 and the ensure touches nothing. The alarm is expected the FIRST time a manager-carrying release starts pre-cutover (and on each such start until the unit is removed).
+
+**Operator kill switch — `ENSEMBLE_SATELLITES_ENSURE=0`.** Append the line to `<INSTALL_DIR>/.env` and restart the main (house restart form):
+
+```bash
+ENSEMBLE_SATELLITES_ENSURE=0
+```
+
+House false tokens accepted (`0` / `false` / `no` / `off` — case-insensitive, whitespace-trimmed). The false token short-circuits the arming gate (leg 0) to at most ONE `skipped-gate` audit row per start with reason `disabled-by-operator` in `detail` — no probe, no signal, no unit — and, because the gate never arms, the legacy-unit guard above is silenced too. Absent / empty / any non-false value (incl. `1`) ⇒ unchanged behaviour.
+
+**Do NOT reach for `ENSEMBLE_SELF_ENV=false` as a satellite off-switch** — that is the identity marker's opt-out (it flips identity detection with live side effects), not a satellite control.
+
+**The kill switch MUST be removed after cutover** (delete the line from `<INSTALL_DIR>/.env`): while it is set the ensure never arms — no liveness check, no E13 version roll, no restart of a dead satellite — so hazard b ("a dead satellite stays down until the next kingdom-node start") becomes permanent and silent.
+
 ---
 
 ## 3. Preflight checks
@@ -140,10 +160,13 @@ Run as the operator, **before** the window:
    ```
    Linger is **not** a hard gate: with `Linger != yes` the manager records a loud WARN (an audit-row `linger_warning` field + a log line) and still starts the satellite — but the satellite then dies with the user's last session. Enable it with `loginctl enable-linger <user>` (operator action) before the window.
 7. **Promote preflight may halt FIRST (exit 78, pre-TXN).** Until the sibling-lane supervision carve-out lands (§8), a surviving satellite is treated as supervision-owned outside the main's cgroup and the promote/cutover **halts with exit 78 BEFORE any transaction** (no auto-retry). Nothing has been promoted or changed at that point: fix/resume the preflight (or execute the §6 rollback explicitly if the cutover already began) and re-run. Do not treat the halt as a cutover failure to debug in this lane.
+8. **Promote-order rule (decisions §0a ruling 3 / D7 / plan §15b).** The legacy unit file AND the `ensemble-main.service.wants/ensemble-views.service` enablement marker must be **gone BEFORE the manager release is promoted**: cutover (§4 step 1) first, the promote (§4 step 2) second — the manager's first live start must come AFTER the legacy unit is removed. If a manager-carrying release must be promoted while the legacy unit still exists, set the kill switch `ENSEMBLE_SATELLITES_ENSURE=0` in `<INSTALL_DIR>/.env` for the window (§2.7) and remove it after cutover. If the order was inverted anyway, the ensure refuses (`refused-predicate:legacy-views-unit-present`, §2.7 — expected, the guard working) instead of racing 9850; the fix is to complete §4 step 1 and re-run.
 
 ---
 
 ## 4. Cutover procedure (in order)
+
+> **ORDER IS HARD (decisions §0a ruling 3 / D7 / plan §15b): cutover FIRST (step 1 — `disable --now` + remove the unit file + `daemon-reload`), THEN the promote (step 2). The manager's first live start MUST come AFTER the legacy unit is removed.** A manager-carrying release started while the legacy unit still exists refuses the ensure (`refused-predicate:legacy-views-unit-present`, §2.7 — the expected pre-cutover outcome, not a fault); without the guard that same start would restart the legacy unit via `Wants=` and race the transient satellite on 9850.
 
 ### Step 1 — Remove the static unit (system bus; operator only)
 
@@ -225,7 +248,11 @@ What a successful cutover looks like, in order:
 - possibly the preceding `kill-pending` → `killed` pair if a stale occupant was cleared;
 - `left-alone` if the satellite was already living on the same release.
 
-A `skipped-gate` row means the arming gate refused (check `detail` reasons — e.g. pytest, source-mode, non-frozen binary); nothing was probed or signalled.
+A `skipped-gate` row means the arming gate refused (check `detail` reasons — e.g. pytest, source-mode, non-frozen binary); nothing was probed or signalled. Reason `disabled-by-operator` is the operator kill switch (`ENSEMBLE_SATELLITES_ENSURE=0`, §2.7): at most ONE row per start, no probe/signal/unit — and the legacy-unit guard is silenced with it (the gate never arms).
+
+**Expected BEFORE cutover** (a manager-carrying release started while the legacy unit still exists):
+- `refused-predicate:legacy-views-unit-present` — ONE row per start (`detail.refusal_detail` names the present path(s)) plus the loud alarm. **This is the EXPECTED pre-cutover outcome — the guard doing its job, not a fault** (§2.7); the legacy unit keeps serving 9850 and the ensure touches nothing.
+- `skipped-gate` with reason `disabled-by-operator` — the kill switch was set for the window; **remove it after cutover** (§2.7).
 
 ### 5.4 Listener identity
 
@@ -273,7 +300,7 @@ The restored unit brings the static system-bus path back; the ensure task will t
 | `killed` | Port freed by the ladder (SIGTERM → grace → SIGKILL → verify) |
 | `kill-pending-write-failed` | The write-ahead row could not be committed → **no signal**; run ends |
 | `port-still-occupied` | Port still held after SIGKILL + verify window; caller must NOT start |
-| `refused-predicate:<code>` | Pre-probe refusal (`refusals.py` codes) |
+| `refused-predicate:<code>` | Pre-probe refusal (`refusals.py` codes); `legacy-views-unit-present` = the pre-cutover guard — the EXPECTED outcome before cutover (§2.7) |
 | `refused-foreign-deployment` | Occupant attributes to ANOTHER root; no signal |
 | `refused-version-unestablished` | E13: occupant's release could not be learned locally; fail safe, kill nothing |
 | `unattributable` | Resolvable pid, attribution None — killed under E8(d); row names it |
@@ -284,7 +311,7 @@ The restored unit brings the static system-bus path back; the ensure task will t
 | `started:replacement-unverified` | **ALARM-ONLY** — never a row outcome: the row stays `started:ok` with `replacement_verified: false` in detail; this string only names the alarm |
 | `start-refused:<reason>` | The start itself failed (polkit / bus / binary / unit creation) — the deadliest outcome (occupant killed, replacement NOT started); always alarms |
 | `ensure:interrupted` | Task cancelled between kill and start — terminal row; no run ends on a bare `kill-pending` |
-| `skipped-gate` | An arming gate leg failed; nothing ran |
+| `skipped-gate` | An arming gate leg failed; nothing ran. Reason `disabled-by-operator` = the operator kill switch `ENSEMBLE_SATELLITES_ENSURE=0` (§2.7) |
 
 **Audit-before-signal:** the `kill-pending` row is committed before any signal; a failed audit write means **no signal and no start**.
 

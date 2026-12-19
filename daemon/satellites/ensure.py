@@ -10,7 +10,13 @@ Sequence (design §1 + §15a + §15b), every step audited (D8):
 1. **platform seam** — ``arm_supported(platform)`` False ⇒ ``skipped-gate``.
 2. **arming gate** (memoised identity, five legs incl. C1 physical identity)
    — not armed ⇒ ONE ``skipped-gate`` row (reasons in ``detail``); no probe,
-   no signal, no unit (NC10).
+   no signal, no unit (NC10). The operator kill switch (env
+   ``ENSEMBLE_SATELLITES_ENSURE`` = a false token) lands here with reason
+   ``disabled-by-operator``.
+2b. **pre-cutover guard** (``check_legacy_views_unit``) — the LIVE host with a
+   present/enabled LEGACY ``ensemble-views.service`` ⇒
+   ``refused-predicate:legacy-views-unit-present`` (ONE audit row + loud
+   alarm), before any probe/signal/start. Other self-envs are unaffected.
 3. **refuse before probing** (``check_preprobe_refusals``) ⇒
    ``refused-predicate:<code>``.
 4. **probe** MY port (``probe_liveness``, the six health shapes).
@@ -71,6 +77,7 @@ from daemon.repositories.satellites.models import (
     OUTCOME_LEFT_ALONE,
     OUTCOME_PORT_STILL_OCCUPIED,
     OUTCOME_REFUSED_FOREIGN,
+    OUTCOME_REFUSED_LEGACY_VIEWS_UNIT,
     OUTCOME_REFUSED_VERSION_UNESTABLISHED,
     OUTCOME_SKIPPED_GATE,
     OUTCOME_STARTED_LOST_RACE,
@@ -201,6 +208,11 @@ class SatelliteEnsureDeps:
     classify_fn: Callable[[Any, Any], str] = PO.classify_occupant
     #: Sync pre-probe refusal predicate (``refusals.check_preprobe_refusals``).
     refusal_fn: Callable[..., Any] = RF.check_preprobe_refusals
+    #: PRE-CUTOVER guard (``refusals.check_legacy_views_unit``): the LIVE ensure
+    #: refuses while the LEGACY static ``ensemble-views.service`` is present
+    #: (``refused-predicate:legacy-views-unit-present``) — evaluated BEFORE the
+    #: port refusal predicate and before any probe/signal/start.
+    legacy_check_fn: Callable[..., Any] = RF.check_legacy_views_unit
     #: Sync argv builder (``start_unit.build_systemd_run_argv``).
     execstart_builder: Callable[..., Any] = SU.build_systemd_run_argv
     #: N8: sync linger probe (``loginctl show-user <uid> -p Linger``) — threaded,
@@ -276,6 +288,7 @@ def default_deps(
         terminate_fn=PO.terminate_by_port,
         classify_fn=PO.classify_occupant,
         refusal_fn=RF.check_preprobe_refusals,
+        legacy_check_fn=RF.check_legacy_views_unit,
         execstart_builder=SU.build_systemd_run_argv,
         linger_fn=_default_linger_probe,
         alarm_fn=make_default_alarm(anomaly_service),
@@ -644,6 +657,27 @@ async def satellite_ensure(
         else:
             execstart = tuple(execstart)
         unit_name = SU.UNIT_TEMPLATE.format(env_token=token)
+
+        # ── 2b. PRE-CUTOVER GUARD — legacy views unit ────────────────────
+        # A present/enabled LEGACY ``ensemble-views.service`` on the LIVE host
+        # is restarted by the next main start via Wants and races the transient
+        # satellite on the shared port. Refuse BEFORE any probe, signal or
+        # start: ONE audit row + a LOUD alarm. Live-only scoping lives inside
+        # the predicate (the fenced rig must keep producing ``started:ok``).
+        phase = "legacy-views-unit"
+        legacy = await _maybe_await(deps.legacy_check_fn(self_env=resolved_env))
+        if bool(_get(legacy, "refused", False)):
+            code = _get(legacy, "code") or OUTCOME_REFUSED_LEGACY_VIEWS_UNIT
+            detail = {"refusal_detail": _get(legacy, "detail", "")}
+            await auditor.commit_async(
+                code, to_thread=deps.to_thread, deployment=deployment, detail=detail
+            )
+            await alarm(
+                code,
+                summary="legacy ensemble-views.service present — pre-cutover refusal",
+                **detail,
+            )
+            return EnsureResult(code, detail=detail)
 
         # ── 3. refuse BEFORE probing (E12) ───────────────────────────────
         phase = "refusals"

@@ -25,6 +25,7 @@ from daemon.repositories.satellites.models import (
     OUTCOME_LEFT_ALONE,
     OUTCOME_PORT_STILL_OCCUPIED,
     OUTCOME_REFUSED_FOREIGN,
+    OUTCOME_REFUSED_LEGACY_VIEWS_UNIT,
     OUTCOME_REFUSED_VERSION_UNESTABLISHED,
     OUTCOME_SKIPPED_GATE,
     OUTCOME_STARTED_LOST_RACE,
@@ -258,6 +259,16 @@ def make_deps(
     def arm_supported_fn(platform_name):
         return str(platform_name).startswith("linux")
 
+    def legacy_check_fn(*, self_env=None, **kwargs):
+        # PRE-CUTOVER guard seam: the DEFAULT unit-test answer is "absent /
+        # not refused" (the fenced rig keeps producing started:ok); tests that
+        # exercise the guard override this with a refusing fake. Recorded so a
+        # test can prove the predicate was consulted (and with which env).
+        from daemon.satellites.refusals import Refusal
+
+        rec.add("legacy-check", self_env)
+        return Refusal(refused=False, code=None, detail="fake legacy absent")
+
     def execstart_builder(**kwargs):
         return SU.ArgvPlan(argv=["systemd-run", "--user", "--", "ensemble-prod"], disclosure={"unit_name": UNIT})
 
@@ -281,6 +292,7 @@ def make_deps(
         refusal_fn=lambda **kwargs: __import__(
             "daemon.satellites.refusals", fromlist=["x"]
         ).Refusal(refused=False, code=None, detail="fake ok"),
+        legacy_check_fn=legacy_check_fn,
         execstart_builder=execstart_builder,
         linger_fn=linger_fn,
         uid_fn=(lambda pinned=uid: pinned) if uid is not None else os.getuid,
@@ -1341,3 +1353,94 @@ def test_cli_fenced_rig_refuses_releases_path_db():
     i = argv.index("--db")
     argv[i + 1] = "/tmp/rig/releases/audit.db"
     assert EN.main(argv) == 2
+
+
+# ── PRE-CUTOVER GUARD: legacy ensemble-views.service ────────────────────
+LEGACY_CODE = OUTCOME_REFUSED_LEGACY_VIEWS_UNIT
+LEGACY_MARKER = (
+    "/etc/systemd/system/ensemble-main.service.wants/ensemble-views.service"
+)
+
+
+def _legacy_refusal():
+    from daemon.satellites.refusals import Refusal
+
+    return Refusal(
+        refused=True,
+        code=LEGACY_CODE,
+        detail=f"legacy ensemble-views.service present at: {LEGACY_MARKER}",
+    )
+
+
+async def test_legacy_views_unit_present_live_refuses_before_probe():
+    """(i) live-shaped guarded boot: armed gate + env ``live`` + legacy unit
+    PRESENT ⇒ refused-predicate:legacy-views-unit-present — NO probe, NO
+    signal, NO start, exactly ONE audit row, ONE loud alarm."""
+    repo, rec = RecordingRepo(), Recorder()
+
+    def refusing(*, self_env=None, **_):
+        rec.add("legacy-check", self_env)
+        return _legacy_refusal()
+
+    deps = make_deps(rec, gate=lambda: _gate(armed=True, env_name="live"))
+    deps.legacy_check_fn = refusing
+    result = await run_ensure(
+        repo, rec, deps=deps, env_name="live", manifest=M.load_manifest()
+    )
+    assert result.outcome == LEGACY_CODE
+    assert repo.outcomes() == [LEGACY_CODE]  # exactly ONE audit row
+    row = repo.only(LEGACY_CODE)
+    assert LEGACY_MARKER in json.loads(row.detail)["refusal_detail"]
+    # The predicate was consulted with the GATE-RESOLVED env.
+    assert ("legacy-check", "live") in rec.events
+    # NO probe, NO signal, NO start; exactly ONE alarm.
+    assert "probe" not in rec.names()
+    assert "terminate" not in rec.names()
+    assert "start" not in rec.names()
+    assert rec.names().count("alarm") == 1
+    alarm_outcome, alarm_detail = [p for n, p in rec.events if n == "alarm"][0]
+    assert alarm_outcome == LEGACY_CODE
+    assert alarm_detail["summary"].startswith("legacy ensemble-views.service")
+
+
+async def test_kill_switch_skips_gate_with_single_row():
+    """(ii) The operator kill switch (real gate code, env-shaped input) ⇒
+    ONE ``skipped-gate`` row with reason ``disabled-by-operator`` — no probe,
+    no signal, no start, no alarm (the existing not-armed path)."""
+    repo, rec = RecordingRepo(), Recorder()
+    deps = make_deps(rec, gate=lambda: ID.evaluate_arming_gate(ensure_switch="0"))
+    result = await run_ensure(repo, rec, deps=deps, env_name=None)
+    assert result.outcome == OUTCOME_SKIPPED_GATE
+    assert repo.outcomes() == [OUTCOME_SKIPPED_GATE]  # no second row
+    detail = json.loads(repo.only(OUTCOME_SKIPPED_GATE).detail)
+    assert detail["reasons"] == ["disabled-by-operator"]
+    assert rec.names() == []  # no probe / signal / start / alarm
+    assert "legacy-check" not in rec.names()
+
+
+async def test_legacy_present_fenced_rig_still_starts_ok():
+    """(iii) The fenced rig is NEVER refused by the legacy guard, even on the
+    live host: the predicate is consulted with ``dev-fenced-rig`` and answers
+    not-refused ⇒ the run proceeds to ``started:ok``."""
+    repo, rec = RecordingRepo(), Recorder()
+    deps = make_deps(rec, living_flags=(False, True))  # default benign fake
+    result = await run_ensure(repo, rec, deps=deps)
+    assert result.outcome == OUTCOME_STARTED_OK
+    assert ("legacy-check", TOKEN) in rec.events  # consulted, not refused
+    assert not any(o.startswith("refused") for o in repo.outcomes())
+
+
+async def test_legacy_absent_live_arms_normally_to_started_ok():
+    """(iv) legacy ABSENT + env ``live`` ⇒ arms normally (reaches the probe
+    and the start) with NO refusal row."""
+    repo, rec = RecordingRepo(), Recorder()
+    deps = make_deps(
+        rec, gate=lambda: _gate(armed=True, env_name="live"), living_flags=(False, True)
+    )
+    result = await run_ensure(
+        repo, rec, deps=deps, env_name="live", manifest=M.load_manifest()
+    )
+    assert result.outcome == OUTCOME_STARTED_OK
+    assert ("legacy-check", "live") in rec.events
+    assert not any(o.startswith("refused") for o in repo.outcomes())
+    assert len(repo.rows) == 1 and repo.rows[0][1].outcome == OUTCOME_STARTED_OK
