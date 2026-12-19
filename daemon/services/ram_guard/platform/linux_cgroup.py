@@ -574,10 +574,13 @@ class UnitOutcome:
 
     @property
     def proven_oom(self) -> bool:
-        """Is the OOM cause PROVEN (not inferred from an exit code)?"""
-        return bool(self.oom_killed) or (
-            self.terminal_proven and self.result == "oom-kill"
-        )
+        """Is the OOM cause PROVEN (not inferred from an exit code)?
+
+        ``result`` is only ever populated by ``read_unit_outcome`` for a
+        LOADED unit (a not-found unit's fabricated ``Result`` is discarded),
+        so ``result == "oom-kill"`` already implies a trusted read.
+        """
+        return bool(self.oom_killed) or self.result == "oom-kill"
 
 
 #: The sentinel for "nothing cached" — a cached MISS (``None``) is a
@@ -1333,10 +1336,34 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
         )
 
     def _bus_value(self) -> str:
-        """The frozen bus for this enforcer (user by default)."""
-        if self._bus is None:
-            self._bus = _resolve_bus(None)
-        return self._bus
+        """The bus for a NEW spawn: the explicit enforcer bus, else resolved.
+
+        **W2 (review cycle 1).**  A daemon that boots BEFORE
+        ``/run/user/<uid>/bus`` exists would otherwise freeze this
+        generation onto the legacy system bus (auto → system, one warning)
+        for its whole lifetime.  The resolution is therefore PER SPAWN: an
+        explicit ``bus=`` (operator pin) is honoured; otherwise the bus is
+        re-resolved on every call.  Each EXECUTION stays single-bus — the
+        resolved bus is carried on the handle (``metadata["bus"]``) and all
+        of that execution's reads/kills use it.
+        """
+        if self._bus is not None:
+            return self._bus
+        return _resolve_bus(None)
+
+    def _handle_bus(self, handle: ArmedExecution) -> str:
+        """The bus the EXECUTION behind ``handle`` was minted on.
+
+        The handle carries it (``metadata["bus"]``) so a per-spawn bus
+        resolution can never make a read disagree with the minting bus.
+        Legacy handles with no recorded bus fall back to the enforcer's
+        current/spawn bus.
+        """
+        metadata = getattr(handle, "metadata", None) or {}
+        bus = metadata.get("bus")
+        if bus in (BUS_USER, BUS_SYSTEM):
+            return bus
+        return self._bus_value()
 
     # ── The capability ─────────────────────────────────────────────────────
 
@@ -1371,6 +1398,11 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
         the unit is the boundary, so nothing the tool spawns can live
         outside the accounting.
         """
+        # W2 — resolve the spawn bus ONCE per spawn (a boot before the user
+        # bus exists must not pin the whole daemon generation to the legacy
+        # bus).  The resolved bus rides on the handle so every later read /
+        # kill for THIS execution uses the same manager.
+        spawn_bus = self._bus_value()
         argv = build_service_argv(
             tracking_id=request.tracking_id,
             argv=list(request.argv),
@@ -1388,7 +1420,7 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
             uid=self._resolved_uid(),
             gid=self._resolved_gid(),
             deny_unit_spawn=self._deny_unit_spawn,
-            bus=self._bus_value(),
+            bus=spawn_bus,
         )
         kwargs: dict = {}
         if sys.platform != "win32":
@@ -1396,7 +1428,7 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
         # The CLIENT's environment: on the user bus the two discovery vars
         # must be explicit (the daemon inherits no login session); the
         # legacy system bus keeps the historical inherit (env=None).
-        spawn_env = _st.client_env(self._bus_value(), self._resolved_uid())
+        spawn_env = _st.client_env(spawn_bus, self._resolved_uid())
         proc = await asyncio.create_subprocess_exec(
             *argv,
             stdin=request.stdin if request.stdin is not None else asyncio.subprocess.DEVNULL,
@@ -1418,6 +1450,9 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
                 "lane": request.lane,
                 "instance_id": request.instance_id,
                 "budget_bytes": int(budget_bytes),
+                # W2: the bus THIS execution was minted on — every later
+                # read/kill for this handle uses it (single-bus execution).
+                "bus": spawn_bus,
             },
             # C1 (fix cycle): the handle's way back to the mechanism.
             # Without this the three tool-side helpers
@@ -1451,20 +1486,20 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
             return os.getegid()
         return int(raw)
 
-    def _cgroup_path(self, unit: str) -> Optional[Path]:
-        """The unit's cgroup dir on THIS enforcer's bus (the ONE writer)."""
+    def _cgroup_path(self, unit: str, bus: str) -> Optional[Path]:
+        """The unit's cgroup dir on ``bus`` (the ONE writer)."""
         return _cgroup_dir_for(
             unit,
             self._cgroup_root,
             cache=self._cgroup_cache,
-            bus=self._bus_value(),
+            bus=bus,
         )
 
     def usage(self, handle: ArmedExecution) -> UsageBytes:
         """The cgroup's own accounting — no sampling needed."""
         if not handle.unit:
             return UsageBytes()
-        cgroup = self._cgroup_path(handle.unit)
+        cgroup = self._cgroup_path(handle.unit, self._handle_bus(handle))
         if cgroup is None:
             return UsageBytes(complete=False, metric="cgroup")
         current = _read_int_file(cgroup / "memory.current")
@@ -1492,7 +1527,7 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
         """
         if not handle.unit:
             return None
-        return self._cgroup_path(handle.unit) is not None
+        return self._cgroup_path(handle.unit, self._handle_bus(handle)) is not None
 
     def unit_cgroup_empty(self, handle: ArmedExecution) -> Optional[bool]:
         """Is the unit's cgroup EMPTY (no process lives in it)?
@@ -1511,7 +1546,7 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
         """
         if not handle.unit:
             return None
-        directory = self._cgroup_path(handle.unit)
+        directory = self._cgroup_path(handle.unit, self._handle_bus(handle))
         if directory is None:
             return None
         return _cgroup_procs_empty(directory)
@@ -1533,7 +1568,7 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
             return None
         # ONE fork, ONE writer: the path reader performs the read and
         # caches the state AND the path ⇒ the entry is never partial.
-        self._cgroup_path(handle.unit)
+        self._cgroup_path(handle.unit, self._handle_bus(handle))
         key = (str(handle.unit), str(self._cgroup_root))
         cached = self._cgroup_cache.get(key)
         if cached is _CACHE_ABSENT or not isinstance(cached, _CachedRead):
@@ -1562,7 +1597,7 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
         return kill_unit(
             handle.unit,
             signal="KILL" if force else "TERM",
-            bus=self._bus_value(),
+            bus=self._handle_bus(handle),
         )
 
     # ── The verdict ────────────────────────────────────────────────────────
@@ -1576,7 +1611,9 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
                 kind=EXIT_UNATTRIBUTED, reason="no unit to classify"
             )
         outcome = read_unit_outcome(
-            handle.unit, cgroup_root=self._cgroup_root, bus=self._bus_value()
+            handle.unit,
+            cgroup_root=self._cgroup_root,
+            bus=self._handle_bus(handle),
         )
         if outcome.vanished:
             # The unit was gone before its state could be read — the
@@ -1623,7 +1660,7 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
         if not handle.unit:
             return False
         try:
-            return bool(cleanup_unit(handle.unit, bus=self._bus_value()))
+            return bool(cleanup_unit(handle.unit, bus=self._handle_bus(handle)))
         except Exception:  # noqa: BLE001 — the cleanup never raises
             logger.warning(
                 "ram-guard: unit cleanup failed (unit=%s)", handle.unit

@@ -332,3 +332,55 @@ class TestUserManagerOutcome:
         )
         show_calls = [c for c in runner.calls if "show" in c]
         assert len(show_calls) == 2, runner.calls  # state read + cgroup-path read
+
+
+# ── W2 — per-spawn bus resolution, carried on the handle ───────────────────
+
+
+class TestPerSpawnBus:
+    def test_the_bus_is_resolved_per_spawn_not_frozen(self, monkeypatch):
+        """W2: a boot before the user bus exists must not pin the whole daemon
+        generation to the legacy bus — ``_bus_value`` re-resolves each call."""
+        seq = iter(["system", "user"])
+        monkeypatch.setattr(lc, "_resolve_bus", lambda _bus: next(seq))
+        enforcer = lc.LinuxCgroupEnforcer(bus=None)
+        assert enforcer._bus_value() == "system"
+        assert enforcer._bus_value() == "user"  # not frozen
+
+    def test_an_explicit_enforcer_bus_stays_pinned(self, monkeypatch):
+        def _boom(_bus):  # pragma: no cover — must not be called
+            raise AssertionError("explicit bus must not re-resolve")
+
+        monkeypatch.setattr(lc, "_resolve_bus", _boom)
+        enforcer = lc.LinuxCgroupEnforcer(bus="system")
+        assert enforcer._bus_value() == "system"
+
+    def test_the_handle_carries_the_minting_bus(self, monkeypatch):
+        from daemon.services.ram_guard.platform.base import ArmedExecution
+
+        enforcer = lc.LinuxCgroupEnforcer(bus=None)
+        monkeypatch.setattr(lc, "_resolve_bus", lambda _bus: "system")
+        handle = ArmedExecution(
+            unit=UNIT, tracking_id="t-w2", metadata={"bus": "user"}
+        )
+        # The carried bus wins over the (now-system) resolution.
+        assert enforcer._handle_bus(handle) == "user"
+
+    async def test_arm_records_the_resolved_bus_on_the_handle(self, monkeypatch):
+        from daemon.services.ram_guard.platform.base import MemoryRequest
+
+        monkeypatch.setattr(lc, "_resolve_bus", lambda _bus: "user")
+
+        class _Proc:
+            pid = 4242
+
+        async def _fake_exec(*a, **k):
+            return _Proc()
+
+        monkeypatch.setattr(lc.asyncio, "create_subprocess_exec", _fake_exec)
+        enforcer = lc.LinuxCgroupEnforcer(bus=None)
+        handle = await enforcer.arm(
+            MemoryRequest(argv=["/bin/true"], tracking_id="t-w2", lane="bash"),
+            1024,
+        )
+        assert handle.metadata["bus"] == "user"
