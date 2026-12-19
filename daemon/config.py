@@ -815,6 +815,27 @@ class LimitsConfig(BaseSettings):
             "boot via managed keys)"
         ),
     )
+    # pok-store-tooling (2026-12-19): the POK per-FAMILY admission bound is
+    # an ordinary limits.* config knob resolved by the SAME 4-tier ladder as
+    # llm_concurrency (DB > os.environ > yaml literal > default), applied
+    # onto this field at boot by the generic apply_db_settings_overrides
+    # machinery. The default mirrors pok_service.POK_FAMILY_MAX (the
+    # constructor fallback) as a LITERAL 6 — deliberately NOT an import
+    # (daemon.config must not depend on the service layer) — the two MUST
+    # stay in lockstep; tests/test_settings_resolution.py pins it.
+    # Raised 4 → 6 on 2026-12-19 (front-door ruling, ADJ 1): the trio
+    # (registry spec / this field / the service constant) moved together.
+    # Env name falls out of ``env_prefix="LIMITS_"``: ``LIMITS_POK_FAMILY_MAX``.
+    # Read once at factory/construction time (create_pok_tools /
+    # pok_context / pok_ari_seam), so a change requires a daemon restart.
+    pok_family_max: int = Field(
+        default=6,
+        ge=1,
+        description=(
+            "POK per-project FAMILY admission bound (boot-applied; "
+            "DB/env/yaml resolve at boot via managed keys)"
+        ),
+    )
     # ── Checkpoint saver pool sizing (soak-gate-mcp-warmup, A4) ─────────
     # Two ordinary limits.* config knobs resolved by the SAME 4-tier ladder
     # as llm_concurrency (DB > os.environ > yaml literal > default). The
@@ -7066,7 +7087,10 @@ class AuthConfig(BaseSettings):
     allowed_origins: Annotated[list[str], NoDecode] = Field(
         default=[],
         description="Explicit CORS origins replacing the wildcard+credentials "
-        "posture while auth is ON (D15/FR-27, §6.3 row 5). CSV or JSON list.",
+        "posture while auth is ON (D15/FR-27, §6.3 row 5). CSV or JSON list. "
+        "Wildcard-every-origin entries ('*', 'https://*', '*.*' and the like) "
+        "are refused while auth is ON because the daemon CORS mount keeps "
+        "allow_credentials=true.",
     )
     bootstrap_token: SecretStr | None = Field(
         default=None,
@@ -7252,6 +7276,26 @@ class AuthConfig(BaseSettings):
                 "canonical XSRF recipe — set ENSEMBLE_AUTH_ALLOWED_ORIGINS)"
             )
 
+        # Row 5b (CWE-942 follow-up): a wildcard-every-origin entry in
+        # allowed_origins is as dangerous as the wildcard it replaces while
+        # the daemon CORS mount keeps allow_credentials=true. The daemon
+        # mounts CORSMiddleware with allow_credentials=True by construction
+        # and copies auth_config.allowed_origins into allow_origins at
+        # daemon/api.py:7848-7855 (api.py is OUT OF SCOPE here — do not
+        # edit it); the refusal is the config-load fast-fail.
+        _wildcard_offenders = _wildcard_any_origin_entries(
+            self.allowed_origins, allow_credentials=True
+        )
+        if _wildcard_offenders:
+            raise ValueError(
+                "auth.allowed_origins contains wildcard-every-origin entries "
+                f"{_wildcard_offenders!r} which are refused because the "
+                "daemon CORS mount uses allow_credentials=true "
+                "(wildcard CORS + credentials is the canonical XSRF "
+                "recipe — set ENSEMBLE_AUTH_ALLOWED_ORIGINS to explicit "
+                "origins)"
+            )
+
         # Row 13: 'openid' is mandatory for OIDC (empty list included).
         if "openid" not in self.scopes:
             raise ValueError(
@@ -7380,6 +7424,67 @@ def _validate_redirect_base_shape(value: str) -> None:
             f"auth.external_redirect_base must be scheme+host[:port] only "
             f"— no path/query/fragment (got {value!r})"
         )
+
+
+# §6.3 row 5b (CWE-942 follow-up): wildcard-every-origin entries are as
+# dangerous as the wildcard they replace while the daemon CORS mount keeps
+# allow_credentials=true. The helper is pure (no pydantic/IO) so it can be
+# unit-tested directly; the validator calls it with allow_credentials=True.
+def _wildcard_any_origin_entries(
+    origins: list[str], allow_credentials: bool
+) -> list[str]:
+    """Return the entries that are wildcard-every-origin patterns.
+
+    Wildcard predicate (EXACT): an origin entry that, treating ``*`` as a
+    glob, matches EVERY origin. After case/whitespace normalization the
+    entry is a wildcard-every-origin pattern when its HOSTNAME — extracted
+    by stripping the scheme (everything up to and including ``://`` when
+    present), userinfo (everything up to and including the last ``@`` before
+    the host), port (a trailing ``:digits`` or ``:`` suffix), path, query
+    and fragment — consists ONLY of ``*`` and ``.`` characters and contains
+    at least one ``*``. At minimum this covers ``*``, ``http://*``,
+    ``https://*``, ``*.*``; the obvious variants ``*://*``,
+    ``https://*.*`` and ``http*://*`` are covered too, as well as shapes
+    that carry a port/path/userinfo such as ``https://*:443``,
+    ``*:8080``, ``https://*/path`` and ``https://*@*``. Scoped patterns
+    such as ``https://*.example.com`` (host anchored to a domain suffix)
+    do NOT match every origin → NOT returned. Explicit origins such as
+    ``https://ensemble.example.com`` → NOT returned.
+
+    The scheme component never narrows the refusal: an attacker controls
+    the scheme of their own page, so any scheme over a fully-unconstrained
+    host (``ftp://*`` included) is returned. Returns ``[]`` when
+    ``allow_credentials`` is false.
+    """
+    if not allow_credentials:
+        return []
+    refused: list[str] = []
+    for entry in origins:
+        # Normalize case + whitespace (strip outer + collapse internal).
+        normalized = re.sub(r"\s+", "", str(entry)).lower()
+        # Strip scheme.
+        if "://" in normalized:
+            _scheme, _sep, rest = normalized.partition("://")
+        else:
+            rest = normalized
+        # Strip path / query / fragment.
+        for sep in ("/", "?", "#"):
+            if sep in rest:
+                rest = rest.split(sep, 1)[0]
+        # Strip userinfo (last '@' before the host).
+        if "@" in rest:
+            rest = rest.rsplit("@", 1)[-1]
+        # Strip port (trailing ':digits' or ':').
+        if ":" in rest:
+            host_part, _sep, port = rest.rpartition(":")
+            if port == "" or port.isdigit():
+                rest = host_part
+        host = rest
+        # host must be non-empty, consist only of '*' and '.', and contain
+        # at least one '*'.
+        if host and set(host) <= set("*.") and "*" in host:
+            refused.append(str(entry))
+    return refused
 
 
 # §6.3 row 12 — the bootstrap-token refusal is NOT a boot refusal (the

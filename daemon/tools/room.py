@@ -1,4 +1,4 @@
-"""Agent-facing room tools — the ``room`` category (6 tools).
+"""Agent-facing room tools — the ``room`` category (7 tools).
 
 Agent group chat, Phase 2 / P5 (user-ratified design, 2026-11-15 —
 ``.agents/shared/planning/group-chat/architecture-recommendation.md``,
@@ -7,8 +7,8 @@ the spec of record). The tool surface the user's requirement named:
 milestone reports, changes to the chatroom via toolcall, ...) are
 injected into the instance's SYSTEM MESSAGE."*
 
-The six verbs
---------------
+The seven verbs
+---------------
 
 * ``room_create`` — open a room (room row + the creator's OWNER
   membership row, ONE transaction — D2). The design of record names
@@ -34,6 +34,16 @@ The six verbs
   per instance, visible in every room you belong to; replace-set
   semantics, ``tags=[]`` clears). The write is audit-coupled and
   fails closed on a no-op.
+* ``room_rejoin`` — SELF-SERVICE seat recovery: re-acquire YOUR OWN
+  seat in a room you already belong to (the seat rows of a member
+  whose instance went terminal are reclaimed lazily by the room
+  machinery, so an instance that comes back can find itself holding
+  ``not-a-member`` on every write verb). Rejoin restores the caller's
+  OWN existing (LEFT) seat; it never mints a membership — a caller
+  with NO membership row in that room is refused ``not-a-member``
+  (membership is granted at spawn only; the turn-start re-assert is
+  the internal path that may insert a missing row for a live Ari).
+  It can never add a different instance and never cross a tree.
 
 Access posture — TWO layers, BOTH required
 ------------------------------------------
@@ -68,7 +78,10 @@ Construction-time grant only
 Membership is granted AT SPAWN (the ``join_room`` spawn parameter),
 so a member's membership row exists before its tools are built — the
 in-body gate is satisfiable from the first turn. No mid-life tool
-mutation is needed or supported.
+mutation is needed or supported. ``room_rejoin`` does NOT break this
+rule: it restores the caller's OWN already-granted seat (a LEFT row
+of an instance that belongs to the room), never a new grant, and it
+adds no tool to a live instance.
 
 House rules honored here:
 
@@ -80,7 +93,7 @@ House rules honored here:
   the room service — the v0.27.14 event-loop discipline).
 
 **Why this file is large (~1,421 lines).** The 1,000–3,000-line band
-requires a why-large note: the six room verbs share ONE
+requires a why-large note: the seven room verbs share ONE
 authorization gate + refusal envelope — splitting them puts the gate
 ordering across a module boundary where the compiler cannot hold it.
 """
@@ -122,6 +135,7 @@ Tools in this category:
 - ``room_task_decision`` — the parent's recorded answer to a task proposal
 - ``room_close`` — the OWNER closes the room (a closed room is read-only; it is purged 14 days later)
 - ``room_set_working_tags`` — set/replace your working tags (replace-set; ``tags=[]`` clears)
+- ``room_rejoin`` — re-acquire your own seat in a room you belong to (e.g. the Ari room after a seat is lost)
 
 Working rules (the guidelines text, mirrored in the joined-room system-message block):
 - Report MILESTONES, not a stream of consciousness. One post per milestone; the digest carries the recent ones.
@@ -134,10 +148,11 @@ Working rules (the guidelines text, mirrored in the joined-room system-message b
 #: word; never a variant like ``rooms`` / ``chat`` / ``group-chat``).
 ROOM_CATEGORY_KEY = "room"
 
-#: The SIX tool names this module constructs — the canonical list the
+#: The SEVEN tool names this module constructs — the canonical list the
 #: registry's ``KNOWN_TOOL_NAMES`` / ``DYNAMIC_TOOL_NAMES`` and the
-#: registration pin pack agree with (``room_set_working_tags`` is the
-#: deliverable-C addition).
+#: registration pin pack agree with (``room_set_working_tags`` was the
+#: deliverable-C addition; ``room_rejoin`` is the seat-recovery
+#: addition).
 ROOM_TOOLS: tuple[str, ...] = (
     "room_create",
     "room_post",
@@ -145,6 +160,7 @@ ROOM_TOOLS: tuple[str, ...] = (
     "room_task_decision",
     "room_close",
     "room_set_working_tags",
+    "room_rejoin",
 )
 
 #: The refusal tokens (the in-process mirror of the door's status
@@ -166,6 +182,26 @@ TOKEN_NOT_OWNER = "not-the-owner"
 TOKEN_NO_PROPOSAL = "no-such-proposal"
 TOKEN_DUPLICATE_DECISION = "duplicate-decision"
 TOKEN_ROOM_CAP = "room-cap"
+#: The seat-recovery refusals (``room_rejoin``): the join admission
+#: family, re-used for the REJOIN path so one vocabulary describes
+#: both. ``cross-tree`` is the tree-scope refusal (a room is
+#: tree-scoped — a joiner from another tree can never take a seat)
+#: and ``member-cap`` is the room's 16-member cap (the owner's seat
+#: included; LEFT rows are free). Both are DISTINCT, NAMED conditions:
+#: the agent can act on ``member-cap`` (wait for a reclaim) in a way it
+#: never can on ``cross-tree`` (its tree is not the choice it makes
+#: here).
+TOKEN_CROSS_TREE = "cross-tree"
+TOKEN_MEMBER_CAP = "member-cap"
+#: The seat-recovery NAMING-REGISTRY refusal — DISTINCT from
+#: ``member-cap`` and from ``not-a-member``: the per-room
+#: ``UNIQUE(room_id, member_name)`` registry refused the name, so the
+#: rejoin did NOT seat the caller (retry the rejoin; the registry owns
+#: the suffix). The class (``MemberNameCollisionError``) subclasses
+#: BOTH ``RoomError`` and ``RoomJoinError`` — caught BEFORE the base
+#: ``RoomJoinError`` arm, which now answers the no-row refusal and
+#: would otherwise mis-report a collision as ``not-a-member``.
+TOKEN_MEMBER_NAME_COLLISION = "member-name-collision"
 #: The §9 PER-TURN POST BUDGET refusal (A-P6-1) — its OWN token: a
 #: budget exhaustion is a NAMED, actionable condition (post again next
 #: turn), distinct from the room-count cap above.
@@ -252,7 +288,7 @@ def _gate(
 ) -> str | None:
     """The layer-2 gate — the FIRST logic of EVERY room tool body.
 
-    ONE implementation for the six verbs (the H1 extraction; the
+    ONE implementation for the seven verbs (the H1 extraction; the
     fifth verb, ``room_close``, joined in P6): the
     gate is the SECOND, independent authorization layer (a literal
     tool name in an allow list bypasses the category gate), so it must
@@ -332,7 +368,7 @@ async def _resolve_default_room_id(
 def _internal_error_refusal(label: str) -> str:
     """The house internal-error envelope (the never-raise backstop).
 
-    ONE implementation for the six verbs (the H1 extraction; the
+    ONE implementation for the seven verbs (the H1 extraction; the
     fifth verb, ``room_close``, joined in P6): an
     unexpected exception is logged SERVER-SIDE and answered with this
     generic envelope. The raw exception text NEVER reaches the payload
@@ -661,6 +697,21 @@ class RoomCloseInput(BaseModel):
     ]
 
 
+class RoomRejoinInput(BaseModel):
+    """Input schema for room_rejoin."""
+
+    room_id: Annotated[
+        str | None,
+        Field(
+            default=None,
+            description=(
+                "The chatroom UUID. Omit to use your system Ari room "
+                "(Ari agents only)."
+            ),
+        ),
+    ]
+
+
 def create_room_tools(
     manager,
     *,
@@ -668,7 +719,7 @@ def create_room_tools(
     agent_id: str = "",
     agent_tag: str | None = None,
 ) -> list:
-    """Create the six agent group-chat room tools for one instance/agent.
+    """Create the seven agent group-chat room tools for one instance/agent.
 
     Args:
         manager: The instance manager — supplies the room service
@@ -690,7 +741,7 @@ def create_room_tools(
     async def room_create(name: str, member_name: str = "") -> str:
         """Open a chat-room for your team. Use tool_help("room_create") for details."""
         # ── the layer-2 gate: FIRST logic in the body (the ONE
-        # shared helper — the six verbs delegate here, H1).
+        # shared helper — the seven verbs delegate here, H1).
         gate_refusal = _gate("room_create", caller_agent_id, caller_instance_id)
         if gate_refusal is not None:
             return gate_refusal
@@ -804,7 +855,7 @@ def create_room_tools(
     ) -> str:
         """Post a milestone message to a chat-room. Use tool_help("room_post") for details."""
         # ── the layer-2 gate: FIRST logic in the body (the ONE
-        # shared helper — the six verbs delegate here, H1).
+        # shared helper — the seven verbs delegate here, H1).
         gate_refusal = _gate("room_post", caller_agent_id, caller_instance_id)
         if gate_refusal is not None:
             return gate_refusal
@@ -1110,7 +1161,7 @@ def create_room_tools(
     ) -> str:
         """Read a chat-room's messages. Use tool_help("room_read") for details."""
         # ── the layer-2 gate: FIRST logic in the body (the ONE
-        # shared helper — the six verbs delegate here, H1).
+        # shared helper — the seven verbs delegate here, H1).
         gate_refusal = _gate("room_read", caller_agent_id, caller_instance_id)
         if gate_refusal is not None:
             return gate_refusal
@@ -1360,7 +1411,7 @@ def create_room_tools(
     ) -> str:
         """Record your decision on a task proposal in a chat-room. Use tool_help("room_task_decision") for details."""
         # ── the layer-2 gate: FIRST logic in the body (the ONE
-        # shared helper — the six verbs delegate here, H1).
+        # shared helper — the seven verbs delegate here, H1).
         gate_refusal = _gate("room_task_decision", caller_agent_id, caller_instance_id)
         if gate_refusal is not None:
             return gate_refusal
@@ -1621,12 +1672,151 @@ def create_room_tools(
             logger.exception("room_close failed")
             return _internal_error_refusal("room_close")
 
+    @register_tool_category(ROOM_CATEGORY_KEY)
+    @tool(args_schema=RoomRejoinInput)
+    async def room_rejoin(room_id: str | None = None) -> str:
+        """Rejoin a room you belong to and re-acquire a lost seat. Use tool_help("room_rejoin") for details."""
+        # ── the layer-2 gate: FIRST logic in the body (the ONE
+        # shared helper — the seven verbs delegate here, H1).
+        gate_refusal = _gate("room_rejoin", caller_agent_id, caller_instance_id)
+        if gate_refusal is not None:
+            return gate_refusal
+        room_service = _room_service(manager)
+        if room_service is None:
+            return _refusal(
+                "room_rejoin",
+                TOKEN_NO_ROOM_SERVICE,
+                "the chat-room service is not available in this daemon",
+            )
+        # ── the OPTIONAL room_id (SYSTEM-LEVEL COMMISSION #2 — D-XR-9):
+        # after the gate, after the service guard, BEFORE the rejoin
+        # admission. An explicit id is returned byte-for-byte; an
+        # omitted one resolves to the caller's system Ari room — a
+        # CONVENIENCE, never a grant (the resolved id still faces the
+        # unchanged rejoin admission, which refuses a non-member).
+        resolved_room_id, default_refusal = await _resolve_default_room_id(
+            room_id, caller_agent_id, room_service
+        )
+        if default_refusal is not None:
+            return _refusal(
+                "room_rejoin",
+                TOKEN_DEFAULT_ROOM_NOT_AVAILABLE,
+                default_refusal,
+            )
+        try:
+            from daemon.repositories.room.membership import (
+                RoomJoinCrossTreeError,
+                RoomJoinError,
+                RoomJoinMemberCapError,
+                RoomJoinRoomCapError,
+                RoomJoinRoomStateError,
+                RoomJoinUnknownRoomError,
+            )
+            from daemon.repositories.room.repository import (
+                MemberNameCollisionError,
+            )
+
+            # The room's scope anchor — the caller's OWN tree root
+            # (resolved OFF-LOOP; the same seam the other verbs use).
+            tree_root = await asyncio.to_thread(
+                _tree_root_id, manager, caller_instance_id
+            )
+            try:
+                result = await room_service.rejoin_room(
+                    room_id=resolved_room_id,
+                    instance_id=caller_instance_id,
+                    joiner_tree_root=tree_root,
+                    agent_id=caller_agent_id,
+                )
+            except RoomJoinUnknownRoomError:
+                return _refusal(
+                    "room_rejoin",
+                    TOKEN_ROOM_NOT_FOUND,
+                    f"room {resolved_room_id} does not exist (absent or "
+                    "purged) — a purged room is nonexistent",
+                )
+            except RoomJoinRoomStateError:
+                return _refusal(
+                    "room_rejoin",
+                    TOKEN_ROOM_CLOSED,
+                    f"room {resolved_room_id} is closed — a closed room "
+                    "is read-only, so no seat can be re-acquired on it",
+                )
+            except RoomJoinCrossTreeError:
+                return _refusal(
+                    "room_rejoin",
+                    TOKEN_CROSS_TREE,
+                    f"room {resolved_room_id} is scoped to another tree — "
+                    "a room is tree-scoped, so a joiner from a different "
+                    "tree can never take a seat",
+                )
+            except RoomJoinMemberCapError:
+                return _refusal(
+                    "room_rejoin",
+                    TOKEN_MEMBER_CAP,
+                    f"room {resolved_room_id} is at the member cap (16, "
+                    "owner included) — the cap frees when dead seats "
+                    "are reclaimed or the stalest long-idle seat is "
+                    "evicted for a live Ari re-assert; retry later",
+                )
+            except RoomJoinRoomCapError:
+                return _refusal(
+                    "room_rejoin",
+                    TOKEN_ROOM_CAP,
+                    "this tree is at or near the active-room cap — close "
+                    "a room before re-acquiring a seat",
+                )
+            except MemberNameCollisionError:
+                # The per-room naming-registry backstop — a DISTINCT
+                # fault, and a DUAL-FAMILY subclass (RoomError AND
+                # RoomJoinError): it MUST precede the base arm below or
+                # the base arm would swallow it and mis-report a
+                # collision as ``not-a-member``.
+                return _refusal(
+                    "room_rejoin",
+                    TOKEN_MEMBER_NAME_COLLISION,
+                    f"the room's per-room naming registry refused the "
+                    f"name in room {resolved_room_id} (a member-name "
+                    "collision) — retry the rejoin",
+                )
+            except RoomJoinError:
+                # The no-row refusal (RoomJoinNotAMemberError, raised
+                # by the real service — a RoomJoinError SUBCLASS, so
+                # the base arm is the catch site; no import of that
+                # class is needed) and any remaining base-family
+                # refusal: the caller has NO membership row in this
+                # room. Rejoin restores the caller's OWN already-
+                # granted (LEFT) seat; it never grants one (membership
+                # is granted at spawn) — so a non-member is refused,
+                # not admitted.
+                return _refusal(
+                    "room_rejoin",
+                    TOKEN_NOT_A_MEMBER,
+                    f"you have no membership row in room "
+                    f"{resolved_room_id} — rejoin restores your own "
+                    "lost (LEFT) seat, it never grants one (membership "
+                    "is granted at spawn)",
+                )
+            return json.dumps(
+                {
+                    "room_id": resolved_room_id,
+                    "member_name": result.get("member_name"),
+                    "state": "active",
+                    "rejoined": bool(result.get("rejoined")),
+                },
+                indent=2,
+            )
+        except Exception:  # noqa: BLE001 — house pattern: error string, never raise
+            logger.exception("room_rejoin failed")
+            return _internal_error_refusal("room_rejoin")
+
     room_create._full_doc_ = _build_full_doc("room_create")
     room_post._full_doc_ = _build_full_doc("room_post")
     room_read._full_doc_ = _build_full_doc("room_read")
     room_task_decision._full_doc_ = _build_full_doc("room_task_decision")
     room_close._full_doc_ = _build_full_doc("room_close")
     room_set_working_tags._full_doc_ = _build_full_doc("room_set_working_tags")
+    room_rejoin._full_doc_ = _build_full_doc("room_rejoin")
 
     return [
         room_create,
@@ -1635,6 +1825,7 @@ def create_room_tools(
         room_task_decision,
         room_close,
         room_set_working_tags,
+        room_rejoin,
     ]
 
 
@@ -1663,6 +1854,9 @@ def _build_full_doc(label: str) -> str:
         "The category is PRIVILEGED (entry #23) — opt-in via an explicit "
         "tools.allow entry — AND every call is gated on ROOM MEMBERSHIP: "
         "a non-member is refused BEFORE any write (fail-closed).\n"
+        "room_rejoin restores YOUR OWN existing seat only — a caller "
+        "with no membership row is refused not-a-member (membership is "
+        "granted at spawn only).\n"
         "room_close is OWNER-only (close = parent tool only): a closed "
         "room is read-only and is purged 14 days after the close.\n"
     )

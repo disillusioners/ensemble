@@ -167,6 +167,49 @@ class TestRow5CorsReplacement:
         section = AuthConfig(**_valid_kwargs())
         assert section.allowed_origins == ["https://ensemble.example.com"]
 
+    def test_wildcard_star_refused(self):
+        text = _refusal_for(allowed_origins=["*"])
+        assert "auth.allowed_origins" in text
+        assert "allow_credentials=true" in text
+        assert "ENSEMBLE_AUTH_ALLOWED_ORIGINS" in text
+        assert repr(["*"]) in text
+
+    def test_wildcard_pattern_forms_refused(self):
+        for origin in (
+            "https://*",
+            "*.*",
+            "*://*",
+            "https://*.*",
+            "http*://*",
+            "https://*:443",
+            "*:8080",
+            "https://*/path",
+            "https://*@*",
+        ):
+            text = _refusal_for(allowed_origins=[origin])
+            assert "auth.allowed_origins" in text
+            assert "allow_credentials=true" in text
+            assert origin in text
+            assert repr([origin]) in text
+
+    def test_scoped_wildcard_not_refused(self):
+        kwargs = _valid_kwargs()
+        kwargs["allowed_origins"] = ["https://*.example.com"]
+        section = AuthConfig(**kwargs)
+        assert section.allowed_origins == ["https://*.example.com"]
+
+    def test_wildcard_mixed_list_names_offending_entry(self):
+        text = _refusal_for(
+            allowed_origins=["https://ensemble.example.com", "*.*"]
+        )
+        assert "*.*" in text
+        assert "allow_credentials=true" in text
+
+    def test_wildcard_entry_allowed_when_auth_off(self):
+        section = AuthConfig(enabled=False, allowed_origins=["*"])
+        assert section.enabled is False
+        assert section.allowed_origins == ["*"]
+
 
 # ── row 6: RETRACTED (D17) — asserted ABSENT ─────────────────────────────────
 

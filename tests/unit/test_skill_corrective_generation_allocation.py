@@ -227,6 +227,44 @@ def _make_skill(skill_repo, project_id, name, **kwargs):
     return skill_repo.create(**defaults)
 
 
+def _seed_legacy_skill(skill_repo, project_id, name, **kwargs):
+    """Seed a row at the ORM layer, BYPASSING the create guard.
+
+    A/B pairs are LEGITIMATELY two same-name rows — but the Step-2
+    one-active-head guard refuses to CREATE a second same-name row
+    while the first is still ``status='active'``. A pair's arms are
+    ``ab_testing`` (a serving status, tolerated by the guard), so the
+    pair fixture seeds its arms in that state; this helper exists for
+    the fixtures that need the pre-pair shape (an ``active`` row that
+    the pair then arms).
+
+    The guard is a PRODUCTION invariant — it is never weakened for a
+    test. The bypass lives HERE, in the fixture, and only for the
+    shapes the suite is about.
+    """
+    from daemon.repositories.skill.models import Skill
+    from datetime import datetime, timezone
+
+    defaults = {
+        "name": name,
+        "description": f"desc for {name}",
+        "content": f"content for {name}",
+        "project_id": project_id,
+    }
+    defaults.update(kwargs)
+    now = datetime.now(timezone.utc).isoformat()
+    with Session(skill_repo.engine) as session:
+        row = Skill(
+            created_at=now,
+            updated_at=now,
+            **defaults,
+        )
+        session.add(row)
+        session.commit()
+        session.refresh(row)
+        return row
+
+
 def _build_pair(skill_repo, ab_test_repo, project_id, name, generations):
     """Create ``len(generations)`` rows of ``name`` and pair the first two.
 
@@ -235,7 +273,15 @@ def _build_pair(skill_repo, ab_test_repo, project_id, name, generations):
     Returns ``(lower, upper, group)``.
     """
     rows = [
-        _make_skill(skill_repo, project_id, name, generation=g)
+        # Seeded at the ORM layer: a pair's arms are TWO same-name
+        # rows, and the Step-2 create guard refuses a second same-name
+        # row while the first still holds ``status='active'``. The arms
+        # are ``ab_testing`` (the serving status the guard tolerates),
+        # which IS the pair's real shape.
+        _seed_legacy_skill(
+            skill_repo, project_id, name, generation=g,
+            status="ab_testing", is_active=True,
+        )
         for g in generations
     ]
     lower, upper = rows[0], rows[1]
@@ -356,9 +402,13 @@ class TestLowerArmCorrective:
         assert child.status == "active"
         assert child.ab_test_group is None
         assert child.is_active is True
-        # The pair resolved to the NON-defective sibling.
-        assert result["winner_id"] == upper.id
+        # E-6 (corrective contract, 2026-12-19): the pair resolves to
+        # the CORRECTED COPY — never to the stale control (the
+        # surviving sibling). The stale control AND the defective arm
+        # are both retired, so the family carries exactly one head.
+        assert result["winner_id"] == result["new_skill_id"]
         assert skill_repo.get(lower.id).status == "inactive"
+        assert skill_repo.get(upper.id).status == "inactive"
 
 
 # =============================================================================
@@ -488,7 +538,16 @@ class TestGenerationSlotCollisionPredicate:
             _is_generation_slot_collision,
         )
 
-        _make_skill(skill_repo, "p", "pred", generation=0)
+        # The first row is seeded at the ORM layer in a NON-active
+        # status: the Step-2 guard refuses a second same-name ACTIVE
+        # row, and this pin is about the UNIQUE-constraint driver
+        # error, not about the guard. An ``ab_testing`` row is a
+        # serving ARM (tolerated by the guard), so the second insert
+        # really reaches ``uq_skills_project_name_gen``.
+        _seed_legacy_skill(
+            skill_repo, "p", "pred", generation=0,
+            status="ab_testing", is_active=True,
+        )
         with pytest.raises(IntegrityError) as excinfo:
             _make_skill(skill_repo, "p", "pred", generation=0)
         assert (
@@ -1135,8 +1194,14 @@ class TestOutOfScopePins:
         ``skill_ab_tests`` row (count before == count after)."""
         from daemon.repositories.skill.models import SkillABTest
 
-        lower = _make_skill(skill_repo, project_id, "no-pairlink", generation=1)
-        upper = _make_skill(skill_repo, project_id, "no-pairlink", generation=2)
+        lower = _seed_legacy_skill(
+            skill_repo, project_id, "no-pairlink", generation=1,
+            status="ab_testing", is_active=True,
+        )
+        upper = _seed_legacy_skill(
+            skill_repo, project_id, "no-pairlink", generation=2,
+            status="ab_testing", is_active=True,
+        )
         group = str(uuid.uuid4())
         for row in (lower, upper):
             skill_repo.update(
@@ -1180,10 +1245,14 @@ class TestOutOfScopePins:
         """PIN #4: ``auto_load`` was NOT touched. The corrected child
         keeps the model default (False) while the gen-0 ancestor keeps
         True — the KNOWN RESIDUAL (report it, do not fix it here)."""
-        ancestor = _make_skill(
-            skill_repo, project_id, "autoload", generation=0, auto_load=True
+        ancestor = _seed_legacy_skill(
+            skill_repo, project_id, "autoload", generation=0,
+            auto_load=True, status="ab_testing", is_active=True,
         )
-        upper = _make_skill(skill_repo, project_id, "autoload", generation=1)
+        upper = _seed_legacy_skill(
+            skill_repo, project_id, "autoload", generation=1,
+            status="ab_testing", is_active=True,
+        )
         group = str(uuid.uuid4())
         for row in (ancestor, upper):
             skill_repo.update(

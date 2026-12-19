@@ -174,7 +174,7 @@ async def _maybe_pok_context_message(
             admit_view,
             make_retrieval_recorder,
         )
-        from .pok_service import POKService  # noqa: PLC0415
+        from .pok_service import POKService, POK_FAMILY_MAX  # noqa: PLC0415
 
         def _build_sync() -> HumanMessage | None:
             # records-capacity: carry the EFFECTIVE cap (boot-applied
@@ -186,7 +186,14 @@ async def _maybe_pok_context_message(
             _active_cap = getattr(
                 _limits_cfg, "pok_active_cap_per_project", None
             )
-            service = POKService(engine, active_cap=_active_cap)
+            # Same rule for the FAMILY bound (pok-store-tooling): resolved
+            # once, module-constant fallback read INSIDE this closure.
+            _family_max = getattr(_limits_cfg, "pok_family_max", None)
+            if _family_max is None:
+                _family_max = POK_FAMILY_MAX
+            service = POKService(
+                engine, active_cap=_active_cap, family_max=_family_max
+            )
             rows = service._repo.list_entries(project_id, statuses=("active",))
             if not rows:
                 return None

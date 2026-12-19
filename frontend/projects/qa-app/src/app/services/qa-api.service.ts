@@ -85,6 +85,20 @@ export class QaApiService {
     return `${this.basePath}/detail/${encodeURIComponent(String(ordinal))}?embed=overlay`;
   }
 
+  /**
+   * Anonymous inline detail document URL — the ``?embed=inline`` sibling of
+   * ``detailUrl``, consumed by the question card's INLINE detail block.
+   *
+   * Same embed CSP family as the overlay variant (``frame-ancestors 'self'`` is
+   * checked against the ANCESTOR origin, so the sandboxed (opaque-origin) child
+   * frame still loads). The inline document posts ``qa-detail-height`` to the
+   * parent; the card must IGNORE it — the ruling is a bounded block with internal
+   * scroll, never auto-size.
+   */
+  inlineDetailUrl(ordinal: number): string {
+    return `${this.basePath}/detail/${encodeURIComponent(String(ordinal))}?embed=inline`;
+  }
+
   /** Anonymous embed document URL (consumed by the detail document itself). */
   embedUrl(ordinal: number, embedIndex: number): string {
     return `${this.basePath}/embed/${encodeURIComponent(String(ordinal))}/${encodeURIComponent(String(embedIndex))}`;

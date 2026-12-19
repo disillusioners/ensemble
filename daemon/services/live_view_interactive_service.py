@@ -57,6 +57,11 @@ VALID_ANSWER_TYPES = {"single", "multi", "text"}
 #: cannot drift apart.
 QA_DETAIL_MAX_CHARS = 20_000
 
+#: The per-question SHORT detail cap (chars) — the publisher-supplied
+#: plain-text collapsed summary. Single-sourced here; the tool lane
+#: imports it lazily (mirror of QA_DETAIL_MAX_CHARS).
+QA_DETAIL_SHORT_MAX_CHARS = 280
+
 #: The per-answer TEXT cap (chars) — the bound for a free-form custom
 #: answer text and for a plain ``text`` answer alike.
 QA_MAX_ANSWER_TEXT_CHARS = 4_000
@@ -772,6 +777,35 @@ class LiveViewInteractiveService:
                                 )
                             },
                         )
+                # detail_short handling (optional plain-text summary, <=280)
+                detail_short = q.get("detail_short", None)
+                has_detail_short_key = "detail_short" in q
+                if has_detail_short_key and detail_short is not None:
+                    if not isinstance(detail_short, str):
+                        raise LiveViewInteractiveError(
+                            "invalid_question",
+                            {"reason": "detail_short must be str"},
+                        )
+                    if len(detail_short) > QA_DETAIL_SHORT_MAX_CHARS:
+                        raise LiveViewInteractiveError(
+                            "invalid_question",
+                            {
+                                "reason": (
+                                    f"detail_short too long "
+                                    f"(max {QA_DETAIL_SHORT_MAX_CHARS})"
+                                )
+                            },
+                        )
+                    # detail_short is inert without a non-blank detail
+                    if not (isinstance(detail, str) and detail.strip() != ""):
+                        raise LiveViewInteractiveError(
+                            "invalid_question",
+                            {
+                                "reason": (
+                                    "detail_short requires a non-blank detail"
+                                )
+                            },
+                        )
                 # visibility
                 if "detail_visibility" in q:
                     detail_visibility = q.get("detail_visibility")
@@ -803,6 +837,11 @@ class LiveViewInteractiveService:
                         view_id=view_id,
                         question_id=qid,
                         detail=detail,
+                        detail_short=(
+                            detail_short
+                            if (has_detail_short_key and isinstance(detail_short, str))
+                            else None
+                        ),
                         detail_visibility=detail_visibility,
                     )
                     session.add(sd)
@@ -1500,9 +1539,45 @@ class LiveViewInteractiveService:
             for row in session.exec(stmt).all():
                 answers_map[row.question_id] = (row.answer_json, row.saved_at)
                 session.expunge(row)
+        # detail sidecar rows — ONE query for the whole view (P4/P6).
+        detail_map: dict[str, Any] = {}
+        with Session(self._engine) as session:
+            stmt = select(LiveViewInteractiveQuestionDetail).where(
+                LiveViewInteractiveQuestionDetail.view_id == view_id
+            )
+            for row in session.exec(stmt).all():
+                detail_map[row.question_id] = row
+                session.expunge(row)
         q_list = []
         for q in questions:
             val, saved = answers_map.get(q.id, (None, None))
+            sd = detail_map.get(q.id)
+            detail_text = sd.detail if sd is not None else None
+            # Mirror the template rule: absent OR blank detail => no detail.
+            has_detail = bool(
+                sd is not None
+                and isinstance(detail_text, str)
+                and detail_text.strip() != ""
+            )
+            if has_detail:
+                # Effective collapsed text: the publisher's value
+                # (trimmed) when non-empty, else the server-derived
+                # excerpt. The frozen renderer owns the excerpt
+                # algorithm; import it LAZILY here (never at module top
+                # — this module must not depend on the renderer).
+                stored_short = sd.detail_short
+                if isinstance(stored_short, str) and stored_short.strip():
+                    effective_short: Optional[str] = stored_short.strip()
+                else:
+                    from daemon.services.live_view_qa_render import (
+                        _flatten_detail_excerpt,
+                    )
+
+                    effective_short = _flatten_detail_excerpt(detail_text)
+                detail_visibility = sd.detail_visibility
+            else:
+                effective_short = None
+                detail_visibility = None
             q_list.append(
                 {
                     "id": q.id,
@@ -1514,8 +1589,11 @@ class LiveViewInteractiveService:
                     "options": q.options_json,
                     "answer": val,
                     "saved_at": saved,
+                    "has_detail": has_detail,
+                    "detail_short": effective_short,
+                    "detail_visibility": detail_visibility,
                 }
-            )
+                )
         # commit state: latest commit row
         commit_state = "none"
         committed_at = None

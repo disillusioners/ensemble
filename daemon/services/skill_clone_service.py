@@ -62,6 +62,8 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from sqlalchemy.exc import IntegrityError
 
+from ..repositories.skill.repository import ActiveSkillConflictError
+
 from ..repositories.skill.repository import is_servable_skill
 from .skill_injection_metrics import record_deactivated_refused
 
@@ -653,12 +655,12 @@ class SkillCloneService:
                 f"project={project_id[:8]}..., auto_load={template.auto_load}, "
                 f"source_skill_bank_id={template.id}"
             )
-        except IntegrityError:
-            # Race loser — another instance already created this skill.
-            # Re-query for the winning row and return it; this is expected
-            # behavior under concurrent spawns, not a DB outage.
+        except (IntegrityError, ActiveSkillConflictError):
+            # Race loser or pre-existing active row of the same name
+            # (Step 2 invariant) — re-query for the winning row and
+            # return it; expected under concurrent spawns / evolution.
             logger.debug(
-                f"Clone race lost for {template.name}, re-querying existing skill"
+                f"Clone race/conflict lost for {template.name}, re-querying existing skill"
             )
             existing = self._skill_repo.get_by_name(
                 project_id=project_id,

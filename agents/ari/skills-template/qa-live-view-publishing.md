@@ -35,6 +35,16 @@ Every question is one dict:
 | `required` | bool — a required question must be answered before the set can be committed |
 | `options` | a non-empty list of strings for `single`/`multi`; null for `text` |
 | `recommended` | one of the options (the suggested pick), or null |
+| `detail` | optional raw markdown detail (<=20000 chars) |
+| `detail_visibility` | `collapsed` (default) or `expanded` |
+| `detail_short` | optional plain-text summary (<=280 chars) of the detail |
+
+`detail_short` is an optional 1-3 line PLAIN-TEXT summary of the `detail`,
+with no markdown. It must be <=280 characters and plain text only. It is
+refused unless a non-blank `detail` is also supplied (it would otherwise be
+silently inert). An absent key or an explicit null means "no value". When
+omitted, the server derives a short excerpt from the detail. The page
+renders it as the collapsed 3-line short detail.
 
 `single` renders radio buttons, `multi` renders checkboxes, `text` renders a
 free-text box. A `recommended` value outside the option set is refused.

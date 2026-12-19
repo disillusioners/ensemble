@@ -112,6 +112,7 @@ __all__ = [
     "RoomJoinCrossTreeError",
     "RoomJoinMemberCapError",
     "RoomJoinRoomCapError",
+    "RoomJoinNotAMemberError",
     "RoomLeaveOwnerError",
     "RoomRepository",
 ]
@@ -127,6 +128,7 @@ RoomJoinRoomStateError = _membership.RoomJoinRoomStateError
 RoomJoinCrossTreeError = _membership.RoomJoinCrossTreeError
 RoomJoinMemberCapError = _membership.RoomJoinMemberCapError
 RoomJoinRoomCapError = _membership.RoomJoinRoomCapError
+RoomJoinNotAMemberError = _membership.RoomJoinNotAMemberError
 RoomLeaveOwnerError = _membership.RoomLeaveOwnerError
 ROOM_MAX_ACTIVE_ROOMS_PER_TREE = _membership.ROOM_MAX_ACTIVE_ROOMS_PER_TREE
 
@@ -1165,6 +1167,149 @@ class RoomRepository:
         return _membership.leave_room(
             self, room_id=room_id, instance_id=instance_id
         )
+
+    def rejoin_room(
+        self,
+        *,
+        room_id: str,
+        instance_id: str,
+        joiner_tree_root: str | None,
+        agent_id: str | None = None,
+        base_name: str | None = None,
+        allow_insert: bool = False,
+    ) -> dict[str, Any]:
+        """Re-seat a participant — the three-state upsert (idempotent).
+
+        The public rejoin surface (async callers go through
+        :meth:`RoomChatService.rejoin_room`, which holds the per-room
+        lock across this call).
+
+        State machine:
+
+        * **room absent/purged** → :class:`RoomJoinUnknownRoomError`;
+          **``state != active``** → :class:`RoomJoinRoomStateError`
+          (the room resolution is typed and fail-closed).
+        * **already ACTIVE** — returned as-is with ``rejoined: False``
+          and NO admission validation, NO write, NO event. A full room
+          must never refuse a member it already holds: the seating
+          predicate would otherwise be self-defeating (the member is
+          inside the cap already, so re-checking the cap is not just
+          redundant — it makes an idempotent call flaky as the room
+          fills).
+        * **no membership row, ``allow_insert=False``** (the default) →
+          :class:`RoomJoinNotAMemberError` raised BEFORE admission: a
+          no-row caller is refused not-a-member regardless of caps or
+          tree scope. An explicit rejoin restores an existing seat; it
+          never grants one. ``allow_insert=True`` is the INTERNAL
+          opt-in for the turn-start re-assert's missing-row backstop.
+        * **LEFT row** or **no row with ``allow_insert=True``** — the
+          admission predicate runs FIRST (:meth:`validate_room_join`:
+          5 conjuncts, typed :class:`RoomJoinError` subclasses —
+          unknown room, room state, cross-tree, member cap, room cap),
+          THEN the membership transaction stages the
+          reactivation/insert and commits. ``rejoined: True``.
+
+        Tree scoping, the system-room Ari waiver, and every cap are
+        therefore the SAME predicate as a join — a rejoin can never
+        bypass an admission rule. This method NEVER creates a room.
+
+        ``RoomJoin*Error`` instances propagate UNWRAPPED (the caller's
+        typed refusal handling is identical to the join path); an
+        ``IntegrityError`` at commit is classified by the same
+        fingerprint-only helper as the create/join paths.
+        """
+        # FIRST read (before any admission check): the room resolves (or
+        # refuses) typed, an already-ACTIVE member short-circuits without
+        # validation, and a no-row caller is refused before caps/tree.
+        with Session(self._engine) as session:
+            room = session.get(ChatRoom, room_id)
+            if room is None:
+                raise RoomJoinUnknownRoomError(
+                    f"room rejoin refused: room={room_id} not found "
+                    f"(absent or purged — R2: purged rooms are nonexistent)"
+                )
+            if room.state != RoomState.ACTIVE.value:
+                raise RoomJoinRoomStateError(
+                    f"room rejoin refused: room={room_id} "
+                    f"state={room.state!r} (only active rooms admit members)"
+                )
+            existing = session.get(ChatRoomMember, (room_id, instance_id))
+            if (
+                existing is not None
+                and existing.state == RoomMemberState.ACTIVE.value
+            ):
+                return {**member_payload(existing), "rejoined": False}
+            if existing is None and not allow_insert:
+                raise RoomJoinNotAMemberError(
+                    f"room rejoin refused: instance={instance_id} holds no "
+                    f"membership row in room={room_id} (an explicit rejoin "
+                    f"restores an existing seat, never grants one)"
+                )
+
+        self.validate_room_join(
+            room_id=room_id,
+            joiner_tree_root=joiner_tree_root,
+            agent_id=agent_id,
+        )
+        try:
+            with Session(self._engine) as session:
+                row, changed = _membership.rejoin_room_member_in_session(
+                    session,
+                    room_id=room_id,
+                    instance_id=instance_id,
+                    base_name=base_name,
+                    agent_id=agent_id,
+                    allow_insert=allow_insert,
+                )
+                payload = member_payload(row)
+                session.commit()
+        except IntegrityError as exc:
+            self._raise_typed_integrity(
+                exc, room_id, base_name or instance_id
+            )
+        payload["rejoined"] = changed
+        return payload
+
+    def list_reclaimable_member_instance_ids(
+        self, *, room_id: str
+    ) -> list[str]:
+        """ACTIVE non-owner seats whose instance is provably DEAD.
+
+        Thin delegation to
+        :func:`membership.list_reclaimable_member_instance_ids` — the
+        instance row is absent or its status is an explicit death state
+        (``terminated | error | failed``). ``completed`` is NOT
+        reclaimable: it is revivable, hence LIVE for seat purposes.
+        ONE batched instance query; the owner row and LEFT rows are
+        never listed.
+        """
+        with Session(self._engine) as session:
+            return _membership.list_reclaimable_member_instance_ids(
+                session, room_id
+            )
+
+    def evict_stale_idle_seat(
+        self, *, room_id: str, exclude_instance_id: str | None = None
+    ) -> str | None:
+        """Evict ONE zombie ``idle`` seat (the 16-cap remedy).
+
+        Selects the SINGLE stalest idle seat via
+        :func:`membership.select_stalest_idle_seat_id` (owner never
+        selected; ``exclude_instance_id`` skips the caller), then leaves
+        it with :meth:`leave_room` (ONE content-free ``room_leave``
+        event). Returns the evicted instance id, or ``None`` when no
+        seat is eligible. Caller holds the per-room lock (the service
+        wrapper does).
+        """
+        iid = _membership.select_stalest_idle_seat_id(
+            self._engine,
+            room_id=room_id,
+            exclude_instance_id=exclude_instance_id,
+        )
+        if iid is None:
+            return None
+        self.leave_room(room_id=room_id, instance_id=iid)
+        return iid
 
     def restore_eligibility(
         self, *, room_id: str, instance_id: str

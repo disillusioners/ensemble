@@ -113,11 +113,14 @@ __all__ = [
     "JSON_ONLY_ESCALATION_CLAUSE",
     "JudgePrompt",
     "cache_key",
+    "classify_answer",
     "judge_pok_write",
     "normalize_reason",
     "parse_verdict_payload",
     "resolve_gate_model",
     "resolve_gate_mode",
+    "DURABILITY_BAR_CLAUSE",
+    "R_PROV_CLAUSE",
 ]
 
 
@@ -467,8 +470,12 @@ FAMILY_TEMPLATES: dict[str, dict[str, str]] = {
         "label": "durability (a snapshot/episode, not a durable rule)",
         "home": "release_tree",
         "home_detail": (
-            "the release tree / KV / board — a snapshot or an episode "
-            "does not belong in a durable operating rule"
+            "the release tree / KV / board — a snapshot, an inventory "
+            "or an episode does not belong in a durable operating rule "
+            "(snapshot / release inventory → the release machinery: "
+            "release directories, tags, releases/state.json; episode / "
+            "lane state → the board or the shared KV; keep only the "
+            "invariant)"
         ),
         "template": (
             "this records a snapshot or an episode rather than a durable "
@@ -746,6 +753,24 @@ R_PROV_CLAUSE: str = (
     "rejection the way R1 beats R4."
 )
 
+#: THE DURABILITY BAR (Wave-2 FIX 2) — the explicit TEST 1 the judge
+#: applies to the CANDIDATE BODY BEFORE any ACCEPT. v1 UNTUNED: a
+#: separate measurement module follows and tunes the wording; only the
+#: shape is pinned here. R-PROV stays verbatim in force (a date/SHA
+#: that is evidence FOR an operational claim is NOT rolling).
+DURABILITY_BAR_CLAUSE: str = (
+    "TEST 1 — DURABILITY BAR (apply it to the CANDIDATE BODY BEFORE "
+    "any ACCEPT): if the body's truth depends on TODAY's version "
+    "number, a date, a count, a directory listing, or 'currently / "
+    "live / staged' state, and the lesson would NOT survive those "
+    "specifics changing, it is rolling state — verdict REJECT, family "
+    "\"durability\". R-PROV stays in force: a date or SHA that is "
+    "EVIDENCE FOR an operational claim, where the lesson survives the "
+    "date, is NOT rolling and beats this test. A CLEAR snapshot takes "
+    "REJECT (family \"durability\") with confidence >= 0.7 — never "
+    "ACCEPT; ASK is for genuine uncertainty only."
+)
+
 #: R-RET — the retrievability question (VERBATIM,
 #: gate-rules-r6-r7-amendment §3.2) + its ADVISORY caveat.
 R_RET_QUESTION: str = (
@@ -855,6 +880,7 @@ def build_judge_prompt(
         R1_BEATS_R4_CLAUSE,
         R5_CLAUSE,
         R_PROV_CLAUSE,
+        DURABILITY_BAR_CLAUSE,
         R_RET_QUESTION,
         R_RET_ADVISORY_CLAUSE,
         "",
@@ -901,10 +927,16 @@ def build_judge_prompt(
             + "the information does not belong to Project Operating Knowledge (POK); use the general knowledge base instead"
         ),
         (
-            "durability (a snapshot/episode, not a durable rule): this "
-            "records a snapshot or an episode rather than a durable rule "
-            "— the release tree / KV / board — a snapshot or an episode "
-            "does not belong in a durable operating rule. "
+            "durability (a snapshot, an inventory or an episode — not a "
+            "durable rule): this records TODAY'S state rather than an "
+            "invariant — e.g. a staged/live version inventory ('staged "
+            "v0.32.96, live v0.32.86'), a dated count ('200 active rows "
+            "as of <date>'), a directory listing, or a lane's current "
+            "status. The cure: a snapshot / release inventory → the "
+            "release machinery (release directories, tags, "
+            "releases/state.json); episode / lane state → the board or "
+            "the shared KV. Keep only the invariant that survives those "
+            "specifics changing. "
             + "the information does not belong to Project Operating Knowledge (POK); use the general knowledge base instead"
         ),
         (
@@ -2255,52 +2287,85 @@ class AskOutcomeClass:
     DECLINE = "decline"
 
 
-#: The affirmative / negative vocabularies. The classification is
-#: CONSERVATIVE: anything that matches neither is UNCLASSIFIABLE
-#: (``pok_gate_answer_unrecognized``) and NEVER defaults to accept.
-_ANSWER_CONFIRM_TOKENS: frozenset[str] = frozenset(
+#: THE ANSWER CLASSIFIER (Wave-2 FIX 3) — a LEADING-VERB + FIRST-TOKEN
+#: classifier, never a bag of tokens.
+#:
+#: The old bag-of-tokens classifier was decline-FIRST and matched ANY
+#: decline token ANYWHERE in the answer, so a LONG confirmation that
+#: merely MENTIONED a decline word was mis-declined (the two real
+#: 2026-12-19 mis-declined shapes: "... drops the false 'No autonomous
+#: resolver' clause ..." and "... git clone --no-local remedy ..." each
+#: carried a bare "no" token). The contract now:
+#:
+#: * a leading VERB (after ONE optional leading "i") decides, and the
+#:   text AFTER the verb is IGNORED — a quoted or negated clause later
+#:   in the answer never flips a confirmation;
+#: * without a leading verb, ONLY the FIRST token may decide, and only
+#:   the bare synonyms ("yes" / "ok" … , "no" / "n");
+#: * anything else is UNCLASSIFIABLE and NEVER defaults to accept.
+_ANSWER_CONFIRM_VERBS: frozenset[str] = frozenset(
     {
-        "yes",
-        "y",
         "confirm",
+        "confirms",
         "confirmed",
+        "confirming",
         "approve",
+        "approves",
         "approved",
         "accept",
+        "accepts",
         "accepted",
-        "ok",
-        "okay",
+        "agree",
+        "agrees",
+        "agreed",
         "proceed",
-        "doit",
         "merge",
         "merged",
-        "agreed",
-        "correct",
     }
 )
 
-_ANSWER_DECLINE_TOKENS: frozenset[str] = frozenset(
+_ANSWER_DECLINE_VERBS: frozenset[str] = frozenset(
     {
-        "no",
-        "n",
         "decline",
+        "declines",
         "declined",
+        "declining",
         "reject",
+        "rejects",
         "rejected",
         "cancel",
+        "cancels",
         "cancelled",
         "canceled",
         "abort",
+        "aborts",
+        "aborted",
         "stop",
+        "stops",
+        "stopped",
+        "refuse",
+        "refuses",
+        "refused",
         "disagree",
-        "wrong",
-        "incorrect",
+        "disagrees",
+        "disagreed",
     }
 )
 
+#: The VERBLESS first-token synonyms — matched on the FIRST token ONLY
+#: (never anywhere else). "approve" / "approved" are ALSO leading
+#: verbs; the overlap is harmless (the verb leg runs first).
+_ANSWER_FIRST_TOKEN_CONFIRM: frozenset[str] = frozenset(
+    {"yes", "y", "ok", "okay", "approve", "approved"}
+)
+_ANSWER_FIRST_TOKEN_DECLINE: frozenset[str] = frozenset({"no", "n"})
+
+#: ONE optional leading pronoun is skipped before the verb check.
+_ANSWER_LEADING_SKIP: frozenset[str] = frozenset({"i"})
+
 
 def classify_answer(answer: str | None) -> str | None:
-    """Classify a free-text answer (T8.7).
+    """Classify a free-text answer (T8.7; Wave-2 FIX 3 contract).
 
     Returns ``"confirm"``, ``"decline"`` or ``None`` (UNCLASSIFIABLE).
     An unclassifiable answer NEVER defaults to accept — it is the
@@ -2310,11 +2375,23 @@ def classify_answer(answer: str | None) -> str | None:
     text = " ".join((answer or "").lower().split())
     if not text:
         return None
-    tokens = set(_TOKEN_RE.findall(text))
-    if tokens & _ANSWER_DECLINE_TOKENS:
-        return AskOutcomeClass.DECLINE
-    if tokens & _ANSWER_CONFIRM_TOKENS:
+    tokens = _TOKEN_RE.findall(text)
+    if not tokens:
+        return None
+    # The leading-VERB leg: skip ONE optional leading "i", then let the
+    # FIRST verb decide and ignore everything after it.
+    verb_index = 1 if (tokens[0] in _ANSWER_LEADING_SKIP and len(tokens) > 1) else 0
+    verb = tokens[verb_index]
+    if verb in _ANSWER_CONFIRM_VERBS:
         return AskOutcomeClass.CONFIRM
+    if verb in _ANSWER_DECLINE_VERBS:
+        return AskOutcomeClass.DECLINE
+    # The VERBLESS leg: the FIRST token ONLY (never a later token).
+    first = tokens[0]
+    if first in _ANSWER_FIRST_TOKEN_CONFIRM:
+        return AskOutcomeClass.CONFIRM
+    if first in _ANSWER_FIRST_TOKEN_DECLINE:
+        return AskOutcomeClass.DECLINE
     return None
 
 

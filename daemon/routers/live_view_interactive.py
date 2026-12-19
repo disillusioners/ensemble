@@ -567,6 +567,10 @@ def _normalize_state(state: Any, view_id: str) -> dict[str, Any]:
         if isinstance(questions, (list, tuple))
         else []
     )
+    for q in data["questions"]:
+        q.setdefault("has_detail", False)
+        q.setdefault("detail_short", None)
+        q.setdefault("detail_visibility", None)
     commit = data.get("commit")
     commit_data = dict(commit) if isinstance(commit, dict) else {}
     for key in _COMMIT_STATE_KEYS:
@@ -969,10 +973,11 @@ async def _authorize(
 
 #: The notify lane's 503 taxonomy — SETTLED (see security-design.md
 #: §8.5 and the dated "settled envelope" note); EXTENDED by the
-#: 2026-12-17 door. The ``error`` field carries the taxonomy ROW and
-#: the human detail rides in ``reason``;
+#: 2026-12-17 door and by the 2026-12-19 front-door ruling. The
+#: ``error`` field carries the taxonomy ROW and the human detail rides
+#: in ``reason``;
 #: ``creator_instance_status`` says WHICH instance condition failed.
-#: The four rows are exhaustive — every enqueue failure lands on one
+#: The five rows are exhaustive — every enqueue failure lands on one
 #: of them:
 #:
 #:     public_surface_delivery_unavailable — no door is injected (the
@@ -981,15 +986,21 @@ async def _authorize(
 #:                                  written.
 #:     creator_instance_not_found  — the creator instance is gone
 #:                                  (absent on the view) or the door
-#:                                  refused a terminal / superseded
-#:                                  creator.
+#:                                  refused a superseded creator.
 #:     messaging_service_not_wired — no manager on ``app.state``
 #:     enqueue_failed              — any other enqueue exception
+#:     creator_instance_terminated — the creator was DELIBERATELY
+#:                                  terminated (an audited act): the
+#:                                  public door refuses it with ZERO
+#:                                  rows and its revival requires a
+#:                                  human (an FE message or
+#:                                  instance_reclaim).
 _NOTIFY_ERROR_ROWS: tuple[str, ...] = (
     "public_surface_delivery_unavailable",
     "creator_instance_not_found",
     "messaging_service_not_wired",
     "enqueue_failed",
+    "creator_instance_terminated",
 )
 
 
@@ -1041,19 +1052,6 @@ def _notify_failure_fields(reason: str | None) -> tuple[str, str, str]:
             "enqueued",
             "agent_not_found",
         )
-    if detail == "creator_instance_terminal":
-        # The door is NARROWER THAN MAIN: the shared prelude would revive
-        # a terminal creator, so the public surface refuses instead. The
-        # row stays the CLOSED ``creator_instance_not_found`` row (no
-        # vocabulary growth) and the additive status says WHICH condition
-        # failed.
-        return (
-            "creator_instance_not_found",
-            "creator instance is terminal — this surface never revives a "
-            "finished creator (no signal was enqueued and no row was "
-            "written)",
-            "terminal",
-        )
     if detail == "creator_instance_superseded":
         # The supersession fence (G1) fired inside the shared lane's
         # prelude: zero rows, the creator NOT revived. The fence's
@@ -1065,6 +1063,20 @@ def _notify_failure_fields(reason: str | None) -> tuple[str, str, str]:
             "refused the signal (no signal was enqueued and no row was "
             "written)",
             "superseded",
+        )
+    if detail == "creator_instance_terminated":
+        # The door refused a DELIBERATELY terminated creator (2026-12-19
+        # front-door ruling): termination is an audited act, so an
+        # anonymous viewer's button must not undo it. Its OWN row — never
+        # folded onto the shared not_found row — zero rows written, the
+        # creator NOT revived; its revival requires a human (an FE
+        # message or instance_reclaim).
+        return (
+            "creator_instance_terminated",
+            "creator instance is deliberately terminated — revival requires "
+            "a human (an FE message or instance_reclaim); no signal was "
+            "enqueued and no row was written",
+            "terminated",
         )
     if detail == "wrong_origin":
         # The door is origin-tagged: only the notify origin is accepted.
@@ -1180,11 +1192,11 @@ async def _enqueue_creator_job(
             None,
         )
     except ValueError as exc:  # the caller maps this
-        # The door's typed refusals (a missing / terminal / superseded
-        # creator) carry their reason token on the exception — the
-        # shared lane's own missing-instance guard carries none, so the
-        # fallback stays the LEGACY ``creator_instance_not_found`` row
-        # (the MAIN's mapping is unchanged — no pin churn).
+        # The door's typed refusals (a missing / superseded creator)
+        # carry their reason token on the exception — the shared lane's
+        # own missing-instance guard carries none, so the fallback stays
+        # the LEGACY ``creator_instance_not_found`` row (the MAIN's
+        # mapping is unchanged — no pin churn).
         reason = getattr(exc, "reason", None)
         if not isinstance(reason, str) or not reason:
             reason = "creator_instance_not_found"

@@ -85,6 +85,8 @@ __all__ = [
     "ROOM_READ_MAX_LIMIT",
     "TERMINAL_INSTANCE_STATUSES_FOR_ROOMS",
     "NON_TERMINAL_INSTANCE_STATUSES_FOR_ROOMS",
+    "RECLAIMABLE_INSTANCE_STATUSES_FOR_ROOMS",
+    "is_reclaimable_instance_status",
     "SYSTEM_ROOM_TREE_SCOPE_ID",
     "SYSTEM_ROOM_KIND_ARI",
     "is_global_system_room",
@@ -228,6 +230,59 @@ NON_TERMINAL_INSTANCE_STATUSES_FOR_ROOMS: frozenset[str] = frozenset(
     for s in InstanceStatus
     if s.value not in TERMINAL_INSTANCE_STATUSES_FOR_ROOMS
 )
+
+# ── Dead-reclaim liveness (room seat ownership) ───────────────────────────
+#
+# A room member's SEAT may be reclaimed (and handed to a live participant)
+# only when its instance is provably DEAD — a deliberate SUBSET of
+# ``TERMINAL_INSTANCE_STATUSES_FOR_ROOMS``, NOT a re-partition of the enum:
+#
+#   * ``completed`` is TERMINAL for rooms (it fails every "is this lane
+#     live right now" predicate) yet it is the BETWEEN-TURNS RESTING STATE
+#     of a live Ari root: the instance finishes a turn ``completed`` and is
+#     woken by the next message. It stays LIVE for seat purposes.
+#   * ``terminated`` / ``error`` / ``failed`` are the explicit terminal
+#     EXIT states. Reclaiming their seat is a SEAT-ECONOMICS choice, NOT
+#     an "unrevivable" claim: ``instance_messaging`` revives ANY terminal
+#     status (completed/terminated/error/failed all ride
+#     ``is_terminal_revival`` → RUNNING), so a reclaimed live Ari is
+#     recoverable — the turn-start re-assert in
+#     ``joined_room_context._reassert_ari_system_room_seat`` re-seats it on
+#     its next turn.
+#   * a MISSING instance row (``status is None``) is also reclaimable —
+#     nothing can ever come back for it (fail-closed on evidence:
+#     absence of a row is stronger than any status value).
+#
+# The two frozensets above are LEFT UNCHANGED (their enum-totality pin
+# and every consumer stand); this is an ADDITIONAL, narrower predicate.
+RECLAIMABLE_INSTANCE_STATUSES_FOR_ROOMS: frozenset[str] = frozenset({
+    "terminated",
+    "error",
+    "failed",
+})
+
+
+def is_reclaimable_instance_status(status: str | None) -> bool:
+    """True iff a member's seat may be reclaimed — the DEATH predicate.
+
+    Args:
+        status: The member's ``instances.status`` value, or ``None``
+            when the instance row is ABSENT.
+
+    Returns:
+        ``True`` for ``None`` (row gone) and for the explicit terminal
+        EXIT states ``{terminated, error, failed}``; ``False`` for every
+        other status — ``completed`` INCLUDED (the between-turns resting
+        state of a live Ari root; ``instance_messaging`` revives any
+        terminal status), and ``idle`` / ``running`` / ``queued`` /
+        ``paused`` / ``waiting``.
+
+    Deliberately NOT a negation of
+    ``NON_TERMINAL_INSTANCE_STATUSES_FOR_ROOMS``: the two predicates
+    differ by exactly ``completed``, which is why this one exists.
+    """
+    return status is None or status in RECLAIMABLE_INSTANCE_STATUSES_FOR_ROOMS
+
 
 # Room states whose rows are read/targetable. Purged rooms are NOT in
 # any set — they have no rows at all.

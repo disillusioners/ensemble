@@ -1,0 +1,88 @@
+# refusals — tag=before-r2 project_id=83da04de-a410-4fb5-9e92-251a99d28a52 raised_utc=2026-12-19T13:46:40.157864+00:00
+
+=== MERGE | bash-01-brace-var-is-mangled-by-harness | family=- | confidence=0.850 | latency_ms=16738 | unavailable=-
+An ACTIVE row already carries this fact: bash-transport-01-braced-tokens-eaten states that every braced token arrives empty in transported bash commands; the candidate only adds the array-expansion specifics (${VAR[@]}, ${#ARR[@]}) and the write_file cure. Merge into that row instead of adding a second one.
+
+=== MERGE | bash-01-braced-home-resolves-to-harness | family=- | confidence=0.850 | latency_ms=36876 | unavailable=-
+The fact is operational and durable (no date/version dependence in the body), but an ACTIVE row already carries it: bash-01-brace-var-is-mangled-by-harness records that the harness rewrites braced tokens before any shell sees them (${VAR[@]} etc.), and bash-transport-01-braced-tokens-eaten plus gate-fence-01-fake-home-runner-trap cover the fake-HOME consequence. Fold the HOME example into the exis
+
+=== MERGE | blueprint-01-explore-anchor-origin-latest | family=- | confidence=0.740 | latency_ms=17107 | unavailable=-
+Operational how-to for blueprint lanes in this repo (R1 holds: the venv .pth / daemon.__file__ write-side trap and the prod-vs-dev creds split break any release-tree anchoring workflow, ensemble or not). It is not rolling state: origin/latest, the detached worktree and the prod .env are project topology, not today's version or a dated inventory (R-PROV / TEST 1 satisfied). But it is the write-side
+
+=== MERGE | boot-smoke-02-frozen-bytecode-interpreter | family=- | confidence=0.700 | latency_ms=14666 | unavailable=-
+The operational lesson (frozen artifacts are tied to the CPython that built them; use the matching interpreter, not the MAIN repo venv) is already carried by the ACTIVE row pyinst-03-release-binary-interpreter-version (release binaries frozen with CPython 3.14.7 vs MAIN .venv 3.13.15). The candidate only adds the failure mechanism (marshal.loads on frozen-module bytecode) and a 'currently 3.14' as
+
+=== MERGE | changelog-01-version-slot-check-perishable | family=- | confidence=0.720 | latency_ms=11367 | unavailable=-
+The candidate is the perishability half of the existing slot-check rule: slotguard-01 already teaches that a version-slot check must read ALL slot sources (pushed tags, staged release dirs, ...). What is new is the TOCTOU lesson - the 'version N is FREE' answer decays, so re-verify at the moment of writing the CHANGELOG header. That belongs folded into slotguard-01 rather than as a second slot-che
+
+=== MERGE | digestglue-01-canonicalize-vs-collected | family=- | confidence=0.790 | latency_ms=6470 | unavailable=-
+The active row gate-pin-count-02-failedset-digest-compare already carries this exact operational trap — a grep-based FAILED-set digest picking up daemon log lines — and the candidate only adds the cure (canonicalize/prefix-map entries against the collected node-id set before comm). The '9 of 832 entries' figure is evidence for the rule, not the rule itself (R-PROV), so the lesson survives the coun
+
+=== MERGE | engine-pilot-02-ownership-conjunct | family=- | confidence=0.750 | latency_ms=30586 | unavailable=-
+The fact is already carried intra-store: engine-flag-on-shadow-on-not-dead-lane names the conjunct failing on shadow, engine-shadow-mode-real-exec-flags records that the shipped default shadow_mode=true yields SKIPPED_SHADOW, and engine-killswitch-env-only-runtime/engine-kill-switch-truth-table cover the engine-wide lever and the flag+shadow=0 truth table. Merging the explicit 3-way conjunct wordi
+
+=== MERGE | env-scrub-01-census-rc2-verbosity-blindspot | family=- | confidence=0.720 | latency_ms=21550 | unavailable=-
+The operational substance (census anchored ^[0-9]+ grep parses 0 on =-padded default-verbosity lines, so CENSUS exit 2 is unreachable without -q) is already carried by the ACTIVE verbosity-blindspot row, and the unlanded provenance (490f721e4, absent origin/latest and live) is already carried by the exit-code-contract row. Adding a third row would duplicate the same lesson; the line-494 detail bel
+
+=== MERGE | env-scrub-02-pin-suite-verbosity-blindspot | family=- | confidence=0.720 | latency_ms=37360 | unavailable=-
+The fact is the same env_scrub verbosity blindspot already recorded under env-scrub-01-census-rc2-verbosity-blindspot: both rows stem from the same UNLANDED patch 490f721e4 (absent from origin/latest and live) and both describe the suite being blind to default-verbosity defects because the pins force '-q' so only the CENSUS path with a successful anchored count parse runs. Supersede/extend that AC
+
+=== REJECT | envscrub-01-exit-code-contract | family=durability | confidence=0.800 | latency_ms=15966 | unavailable=-
+this records a snapshot or an episode rather than a durable rule — the release tree / KV / board — a snapshot, an inventory or an episode does not belong in a durable operating rule (snapshot / release inventory → the release machinery: release directories, tags, releases/state.json; episode / lane state → the board or the shared KV; keep only the invariant) — The candidate body is a snapshot of unlanded branch state, not a durable operational rule: its core assertion is 'rc map ... exists only on the branch tip; absent origin/latest+live' dated 2026-12-19 at 490f721e4/tip. R-PROV does NOT rescue it because the SHA/date are not evidence FOR an operational claim — the branch-vs-live state IS the claim. Once the fix/test-harness-env-continuation-leak chai — the information not belong to POK, please use rag tool if it exist for you
+
+=== REJECT | executor-family-01-size-and-pin-advance | family=durability | confidence=0.720 | latency_ms=17191 | unavailable=-
+this records a snapshot or an episode rather than a durable rule — the release tree / KV / board — a snapshot, an inventory or an episode does not belong in a durable operating rule (snapshot / release inventory → the release machinery: release directories, tags, releases/state.json; episode / lane state → the board or the shared KV; keep only the invariant) — The body is a version-scoped census rather than an invariant: 'Executor family = 17 paths at v0.31.42+ (14 in v0.30.9)' and 'v0.31.42 added ...' are a path-count inventory and an episode, and their truth changes with the next path added or the next version cut — the count clause has no survivable lesson. R-PROV does not rescue it: v0.31.42 here is not evidence for a standing operational claim, it — the information not belong to POK, please use rag tool if it exist for you
+
+=== MERGE | git-checkout-revert-01-unstaged-sibling-loss | family=- | confidence=0.880 | latency_ms=19035 | unavailable=-
+The active row git-01-shared-worktree-no-mutations already carries the core rule: in a shared worktree, never run mutating git commands such as checkout or restore. The candidate adds the concrete failure mode and staging guard, so merge that nuance into the existing row rather than creating a duplicate.
+
+=== MERGE | hang-notice-01-check-descendant-tail | family=- | confidence=0.720 | latency_ms=11464 | unavailable=-
+The durable operational core — never intervene on heartbeat/last_activity_at staleness alone; read that instance's message-tail timestamps first, because a hang notice is a prompt rather than a diagnosis — is already carried by the ACTIVE row 'hung-child-check-transcript-first' (inspect subtree_messages before declaring a child hung), with supporting coverage in 'live-check-01-idle-counter-not-evi
+
+=== MERGE | leader-01-revive-completed-wedges | family=- | confidence=0.720 | latency_ms=9120 | unavailable=-
+The candidate is a durable operational invariant (revive success text is not delivery proof; check the child's report/obligation state before trusting a revive) and passes the durability bar — no date, SHA, count or 'currently' state carries the lesson. It is however already carried INTRA-STORE: 'liveness-truth-02-revive-wake-report-loss' states a revived child can wake, finish work, write artifac
+
+=== MERGE | manifest-map-key-resolution-anchors | family=- | confidence=0.900 | latency_ms=9003 | unavailable=-
+The ACTIVE row manifest-map-key-resolution-convention already covers manifest map key bases; merge the daemon_slice_manifest payload-relative exception and the wrong-base symptom into that row rather than adding a second row.
+
+=== MERGE | none-vs-zeropulse-signal-shape | family=- | confidence=0.760 | latency_ms=13362 | unavailable=-
+The lesson — a tri-state (None = unwired, 0 = pulsed-none, nonzero = pulsed) is only real if no helper (bool(x)) collapses its states before the branch — is exactly what the ACTIVE row tri-01-no-helper-may-collapse-the-states already carries as a durable invariant; the candidate only supplies the pulse/notify instance, so supersede/merge rather than add a second row.
+
+=== MERGE | planning-01-canonical-sequence-one-wording | family=- | confidence=0.740 | latency_ms=7161 | unavailable=-
+The lesson — an approver rejects string-level/cross-document drift rather than design quality — is already carried by the ACTIVE row plan-predicate-ledger-01-attestation ('Approver rejects string-level drift, not design'), and the single-source-of-normative-text cure is adjacent to plansnip-02-fix-list-single-source. Rather than add a second row restating drift-rejection, fold the candidate's conc
+
+=== MERGE | polkit-null-details-02-user-bus-path | family=- | confidence=0.850 | latency_ms=159433 | unavailable=-
+The durable core here (user-bus transient units are polkit-free because the caller owns the bus; no User=/--uid/--gid on the user bus → 216/GROUP; set XDG_RUNTIME_DIR+DBUS_SESSION_BUS_ADDRESS) is already carried by the ACTIVE row satellites-03-starttransientunit-argv0 ('system-bus path retired; user-bus transient: no User=/--uid/--gid (216/GROUP); X…'). The remaining specifics (user@1000 active, /
+
+=== MERGE | rogue-fence-ambient-allow-var | family=- | confidence=0.700 | latency_ms=8330 | unavailable=-
+The exit-78 / ENSEMBLE_DB_AMBIENT_ALLOW=1 first-boot ambient fact is already carried by the ACTIVE row staging-01-scratch-boot-db-ambient-allow; the candidate adds one durable nuance worth folding in rather than duplicating: the flag is scoped to the first-boot ambient tier only and assert_prod_dsn_sanctioned never consults it, so the prod-DSN fence stays armed. Merging keeps the store from holdin
+
+=== MERGE | skillab-01-zero-traffic-ab-stall | family=- | confidence=0.720 | latency_ms=44672 | unavailable=-
+The candidate's distinctive residual — a corrective FIX leaving the ancestor canonical ACTIVE so two same-name rows serve one name — is already carried by the ACTIVE row skill-keeper-01-e6-corrective-dual-active. The only genuinely new part is the 0-comparison exit invariant (stalled basis or corrective FIX terminates the group), so I fold it into that row instead of minting a near-duplicate secon
+
+=== MERGE | skills-01-named-skill-must-exist | family=- | confidence=0.720 | latency_ms=12084 | unavailable=-
+The durable lesson — a skill_search miss is not evidence of absence, and existence must be confirmed by another read path — is already carried by the ACTIVE row skill-bank-02-search-miss-not-absence (owner filter hides rows from skill_search while load_skill still resolves them). The candidate adds two genuinely operational bits worth folding in rather than duplicating: verify a named skill BEFORE
+
+=== MERGE | stage-01-l1-tip-ahead-of-tag | family=- | confidence=0.720 | latency_ms=20457 | unavailable=-
+The corrected lesson is durable (an ordering invariant plus a re-tag remedy boundary, not a snapshot), but its substance is already held in-store: release-03-never-recut-pushed-tag carries 'a pushed tag is never re-cut (next slot)', release-01-bump-tag-then-stage-order carries 'bump+commit+tag BEFORE staging', and landing-02-non-tip-tag-stage-gate carries the non-tip-tag exit-78 gate. Fold the L1
+
+=== MERGE | stage-tree-01-ceremony-close-trigger | family=- | confidence=0.750 | latency_ms=8182 | unavailable=-
+The lesson — ceremony close is gated by the journal's current pointer, while the retire sweep's keep-set (role-based: current-release, rollback-target) is a separate mechanism that does not bar closing the just-promoted tree — is already carried by the active row tree-role-01-live-role-is-keep ('Ceremony close vs retire sweep: keep-set by ROLE'). The candidate only sharpens it with the close-gate
+
+=== MERGE | staged-dirs-v0309-inventory | family=- | confidence=0.760 | latency_ms=6971 | unavailable=-
+The body's lesson is the same invariant already carried by the ACTIVE row pok-scope-01-rolling-state-out: POK holds durable rules only, and release/staging inventory (releases/, the `current` symlink, state.json current/previous/quarantined) is rolling state to be re-read from the install rather than persisted as a dated snapshot. The candidate slug 'staged-dirs-v0309-inventory' even encodes the d
+
+=== MERGE | tag-read-01-lsremote-yields-tagobj | family=- | confidence=0.820 | latency_ms=27655 | unavailable=-
+An ACTIVE row already carries the core fact (an annotated tag ref resolves to the tag OBJECT, not the commit); the candidate adds only the ls-remote/peel mechanics, so fold them into that row instead of adding a second row. Durable git mechanics used in release identity checks, so it does belong in POK.
+
+=== MERGE | tree-role-01-live-role-is-keep | family=- | confidence=0.740 | latency_ms=14200 | unavailable=-
+Every clause of the candidate is already carried by ACTIVE rows, so a second row would duplicate: tree-role-02-role-overrides-supersession already states the core lesson (live-role current/rollback/staged trees stay KEEP even when proven-superseded); promote-04-rollback-target-symlink already states rollback target = the flip-prep filesystem capture of the install's current symlink (i.e. OLD_CUR a
+
+=== MERGE | tree-role-02-role-overrides-supersession | family=- | confidence=0.720 | latency_ms=12146 | unavailable=-
+The lesson (role-based KEEP governs the retire sweep, so role trees survive even when provably superseded) is the same invariant already carried by the ACTIVE row tree-role-01-live-role-is-keep; the candidate only adds the ordering nuance that the role KEEP short-circuits before the successor proof. Rather than opening a parallel row, fold that ordering clause into the existing row.
+
+=== MERGE | verify-mutation-01-scratch-worktree | family=- | confidence=0.720 | latency_ms=13544 | unavailable=-
+The candidate teaches the same invariant already carried by gatesafe-01-inplace-plants-contaminate: in-place mutation packs contaminate the lane worktree and race sibling actors, so mutation legs belong in a scratch worktree. That row is the higher-value target rather than a new near-duplicate; the staging-integrity clause ('assert the production blob's sha256 equals the committed one') extends it
+
+=== MERGE | version-01-post-merge-tip-assert | family=- | confidence=0.740 | latency_ms=6693 | unavailable=-
+The digest's ACTIVE row cutguard-02-post-merge-version-assertion already carries the core lesson (post-merge, re-read the five version files, fail the landing), and the candidate adds only the specifics of the assertion point (AT THE MERGE TIP) plus the referent for 'correct' version (highest slot ever cut = max of pushed tags + staged dirs) and the anti-deferral clause. That is a merge into the e

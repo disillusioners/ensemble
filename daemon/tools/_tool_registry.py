@@ -360,9 +360,10 @@ DYNAMIC_TOOL_NAMES: frozenset[str] = frozenset({
     "guideline_read",
     # agent group chat P5 (2026-11-16): the room tool category — the
     # sibling-collaboration surface (room_create / room_post /
-    # room_read / room_task_decision / room_close). Created by the
+    # room_read / room_task_decision / room_close / room_set_working_tags
+    # / room_rejoin). Created by the
     # create_room_tools() factory (daemon/tools/room.py).
-    # Factory-built (not import-time registered), so all five names
+    # Factory-built (not import-time registered), so all seven names
     # belong in DYNAMIC_TOOL_NAMES and KNOWN_TOOL_NAMES. The category
     # is PRIVILEGED (entry #23) — opt-in only, never default-granted;
     # the runtime MEMBERSHIP gate lives in the tool bodies (fail-closed,
@@ -373,6 +374,7 @@ DYNAMIC_TOOL_NAMES: frozenset[str] = frozenset({
     "room_task_decision",
     "room_close",
     "room_set_working_tags",
+    "room_rejoin",
     # chat-bound instance lifecycle D13 (2026-12-13): the ONE census
     # retire act — created by the create_instance_retire_tools() factory
     # (daemon/tools/instance_ops.py). Factory-built (not import-time
@@ -2096,6 +2098,12 @@ KNOWN_TOOL_NAMES: frozenset[str] = frozenset({
     # the curator-only census tool the librarian maintains the store
     # from. The plan pins 270 → 271 (the T8.5 row's 270 + this one).
     "pok_census",
+    # pok-store-tooling (2026-12-19 front-door ruling, ADJ 2): the
+    # curator-only RE-SLUG verb (rename an ACTIVE row's slug in place,
+    # audited via an EXECUTION ledger note). Registry-tracker update —
+    # the no-drift test compares this set against the source @tool
+    # discovery.
+    "pok_reslug",
     "project_update",
     "queue_create",
     "queue_list",
@@ -2286,6 +2294,7 @@ KNOWN_TOOL_NAMES: frozenset[str] = frozenset({
     "room_task_decision",
     "room_close",
     "room_set_working_tags",
+    "room_rejoin",
 })
 
 

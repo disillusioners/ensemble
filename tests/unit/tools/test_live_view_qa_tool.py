@@ -2202,3 +2202,99 @@ def test_publish_refuses_an_unknown_renderer(manager):
     )
     assert out.startswith("Error")
     assert "unknown renderer" in out
+
+# ─────────────────────────────────────────────────────────────────
+# detail_short tool-layer validation (qa-daemon-tests module)
+# ─────────────────────────────────────────────────────────────────
+
+
+def _vq(detail_short=None, detail="## hi", **extra):
+    from daemon.tools.live_view_qa import _validate_questions
+
+    q = {
+        "text": "Q",
+        "type": "text",
+        "required": False,
+        "options": None,
+        "recommended": None,
+    }
+    if detail is not _UNSET:
+        q["detail"] = detail
+    if detail_short is not _UNSET:
+        q["detail_short"] = detail_short
+    q.update(extra)
+    return _validate_questions([q])
+
+
+# sentinel for "key absent"
+_UNSET = object()
+
+
+def test_detail_short_valid_with_nonblank_detail_accepted():
+    assert _vq(detail_short="a short summary") is None
+
+
+def test_detail_short_absent_accepted():
+    assert _vq() is None
+
+
+def test_detail_short_explicit_null_accepted():
+    assert _vq(detail_short=None) is None
+
+
+def test_detail_short_non_str_refused():
+    refusal = _vq(detail_short=42)
+    assert refusal is not None
+    assert "detail_short must be str" in refusal
+
+
+def test_detail_short_too_long_refused():
+    from daemon.services.live_view_interactive_service import QA_DETAIL_SHORT_MAX_CHARS
+
+    refusal = _vq(detail_short="a" * (QA_DETAIL_SHORT_MAX_CHARS + 1))
+    assert refusal is not None
+    assert "detail_short too long (max 280)" in refusal
+
+
+def test_detail_short_requires_nonblank_detail_absent():
+    refusal = _vq(detail_short="short", detail=_UNSET)
+    assert refusal is not None
+    assert "detail_short requires a non-blank detail" in refusal
+
+
+def test_detail_short_requires_nonblank_detail_none():
+    refusal = _vq(detail_short="short", detail=None)
+    assert refusal is not None
+    assert "detail_short requires a non-blank detail" in refusal
+
+
+def test_detail_short_requires_nonblank_detail_blank():
+    refusal = _vq(detail_short="short", detail="   ")
+    assert refusal is not None
+    assert "detail_short requires a non-blank detail" in refusal
+
+
+def test_detail_short_cap_single_sourced_constant():
+    """The tool reads the cap from the service module (no own literal)."""
+    import inspect
+
+    from daemon.tools import live_view_qa as m
+
+    src = inspect.getsource(m._validate_questions)
+    assert "QA_DETAIL_SHORT_MAX_CHARS" in src
+
+
+def test_publish_input_schema_mentions_detail_short():
+    from daemon.tools.live_view_qa import ViewQaPublishInput
+
+    schema = ViewQaPublishInput.model_json_schema()
+    text = str(schema)
+    assert "detail_short" in text
+
+
+def test_publish_docstring_mentions_detail_short():
+    from pathlib import Path
+
+    here = Path(__file__).resolve()
+    src = (here.parents[3] / "daemon" / "tools" / "live_view_qa.py").read_text()
+    assert "detail_short" in src
