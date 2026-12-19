@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [v0.32.96] — 2026-12-19
+
+### Slot cut 0.32.93 -> 0.32.96 — critical-notes cap cure, CORS wildcard guard, slot hygiene
+
+- **critical-notes fix:** `project_cn_add` at the 200-ACTIVE cap now refuses with the sanctioned cure ladder — (a) supersede a FIXED row (fixing sha + test/measurement) or a SUPERSEDED row (carrier id) via `project_cn_supersede` (append-only, frees a slot); (b) NEVER evict or close an OPEN or UNKNOWN defect to make room; (c) otherwise request a curator pass; (d) pins have their own cap — and names NO stored row. The eviction-candidate list is dropped; `_eviction_candidates()` removed; module docstring, `project_cn_add` docstring + `_full_doc_`, and the docs/usage.md Cap line synced.
+- **CORS fix:** `AuthConfig` now refuses wildcard-every-origin entries in `auth.allowed_origins` while auth is ON, because the daemon CORS mount keeps `allow_credentials=true` (CWE-942 config guard). Pure helper `_wildcard_any_origin_entries` in daemon/config.py, called with allow_credentials=true immediately after the Row-5 empty-list refusal and inside the enabled-gated section (auth OFF stays byte-identical); `daemon/api.py` untouched.
+- **slot hygiene:** v0.32.94 and v0.32.95 are superseded slots whose tags are pushed and immutable — v0.32.94 was never staged (stage refused reason=non-tip-tree); v0.32.95 was staged WITHOUT a version-slot cut (its binary self-reports 0.32.93) and must NEVER be promoted. The release vehicle is v0.32.96.
+- **release:** stage-only, no promote; this cut touches only the 5 version files; no migration delta from this module.
+
 ## [v0.32.93] — 2026-12-19
 
 ### Auth session auto-refresh — daemon `POST /api/auth/refresh` + SPA proactive timer & single-flight 401 refresh-retry
