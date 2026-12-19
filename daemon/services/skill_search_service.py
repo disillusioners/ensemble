@@ -142,6 +142,22 @@ def _own_name_key(value: Any) -> str:
     return str(value or "").strip().lower()
 
 
+def _pin_key(skill: Any) -> tuple[str, Any]:
+    """Stable identity key for pin bookkeeping.
+
+    Uses ``skill.id`` when present (so a re-fetched or equal row
+    collapses onto the same key instead of being treated as a new
+    pinned entry), falling back to ``id(skill)`` (object identity)
+    when no id is available. The leading discriminator tag makes the
+    key collision-safe across the two fallback classes (an id value
+    can never collide with an object-identity integer).
+    """
+    skill_id = getattr(skill, "id", None)
+    if skill_id is not None:
+        return ("id", skill_id)
+    return ("obj", id(skill))
+
+
 def _is_project_file_skill(skill: Any) -> bool:
     """True iff *skill* came from the file-backed project source.
 
@@ -864,11 +880,17 @@ class SkillSearchService:
         query_key = _own_name_key(query)
         if not query_key:
             return []
-        return [
-            item
-            for item in items
-            if _own_name_key(getattr(item, "name", "")) == query_key
-        ]
+        seen: set[tuple[str, Any]] = set()
+        result: list[Any] = []
+        for item in items:
+            if _own_name_key(getattr(item, "name", "")) != query_key:
+                continue
+            key = _pin_key(item)
+            if key in seen:
+                continue
+            seen.add(key)
+            result.append(item)
+        return result
 
     @staticmethod
     def _pin_reranked(
@@ -900,8 +922,8 @@ class SkillSearchService:
         """
         if not pinned:
             return reranked
-        present = {id(skill) for skill, _ in reranked}
-        missing = [skill for skill in pinned if id(skill) not in present]
+        present = {_pin_key(skill) for skill, _ in reranked}
+        missing = [skill for skill in pinned if _pin_key(skill) not in present]
         if not missing:
             return reranked
         return [(skill, 0.0) for skill in missing] + list(reranked)
@@ -935,23 +957,35 @@ class SkillSearchService:
             return result
         injected = list(result.get("injected") or [])
         present = {
-            id(entry.get("skill"))
+            _pin_key(entry.get("skill"))
             for entry in injected
-            if isinstance(entry, dict)
+            if isinstance(entry, dict) and entry.get("skill") is not None
         }
-        missing = [skill for skill in pinned if id(skill) not in present]
-        if not missing:
-            return result
-        score_by_id = {id(skill): float(score) for skill, score in reranked}
+        missing = [skill for skill in pinned if _pin_key(skill) not in present]
+        score_by_id = {_pin_key(skill): float(score) for skill, score in reranked}
         front = [
-            {"skill": skill, "score": score_by_id.get(id(skill), 0.0)}
+            {"skill": skill, "score": score_by_id.get(_pin_key(skill), 0.0)}
             for skill in missing
         ]
         merged = front + injected
         if max_results is not None and max_results >= 0:
             merged = merged[:max_results]
+        # B2: keep injected and low_match disjoint — drop any low_match
+        # entry whose normalized name equals a pinned skill's normalized
+        # name (order preserved, cap honored for the rest).
+        pinned_name_keys = {
+            _own_name_key(getattr(skill, "name", "")) for skill in pinned
+        }
+        low_match = list(result.get("low_match") or [])
+        filtered_low: list[Any] = []
+        for entry in low_match:
+            name = entry.get("name") if isinstance(entry, dict) else getattr(entry, "name", "")
+            if _own_name_key(name) in pinned_name_keys:
+                continue
+            filtered_low.append(entry)
         out = dict(result)
         out["injected"] = merged
+        out["low_match"] = filtered_low
         return out
 
     # --------------------------------------------------------
@@ -1505,10 +1539,10 @@ class SkillSearchService:
         if not pinned:
             return [skill for _, skill in ranked[:top_k]]
 
-        order = {id(skill): pos for pos, (_, skill) in enumerate(ranked)}
+        order = {_pin_key(skill): pos for pos, (_, skill) in enumerate(ranked)}
         head = [skill for _, skill in ranked[:top_k]]
-        head_ids = {id(skill) for skill in head}
-        extra = [skill for skill in pinned if id(skill) not in head_ids]
+        head_ids = {_pin_key(skill) for skill in head}
+        extra = [skill for skill in pinned if _pin_key(skill) not in head_ids]
         if not extra:
             return head
         # Merge by the original ranking position so the pinned rows
@@ -1517,7 +1551,7 @@ class SkillSearchService:
         # with zero BM25 score is unranked and sorts last. The result
         # may exceed ``top_k`` by at most the number of pinned rows.
         merged = head + extra
-        merged.sort(key=lambda skill: order.get(id(skill), len(ranked)))
+        merged.sort(key=lambda skill: order.get(_pin_key(skill), len(ranked)))
         return merged
 
     # --------------------------------------------------------

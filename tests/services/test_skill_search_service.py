@@ -102,6 +102,37 @@ def make_skill_repo(*, skills: list) -> MagicMock:
     return repo
 
 
+def make_scoping_skill_repo(*, skills: list) -> MagicMock:
+    """Project-scoping stub mirroring ``SkillRepository.list`` semantics.
+
+    ``project_id=None``  -> rows where ``skill.project_id IS NULL``.
+    ``project_id=X``     -> rows where ``skill.project_id == X``.
+    ``active_only=True`` filters to active rows. Returns ``(items, total)``
+    like the real repo so the service's fetch path works unchanged.
+    """
+    repo = MagicMock()
+
+    def _list(project_id=None, active_only=True, limit=200, *args, **kwargs):
+        out = []
+        for sk in skills:
+            if active_only and not getattr(sk, "is_active", True):
+                continue
+            spid = getattr(sk, "project_id", None)
+            if project_id is None:
+                if spid is not None:
+                    continue
+            else:
+                if spid != project_id:
+                    continue
+            out.append(sk)
+        if limit is not None:
+            out = out[:limit]
+        return (list(out), len(out))
+
+    repo.list = MagicMock(side_effect=_list)
+    return repo
+
+
 def make_embedding_repo(
     *, embeddings_by_skill: dict[str, list] | None = None
 ) -> MagicMock:
@@ -1050,6 +1081,64 @@ class TestExactNamePin:
             )
 
         assert [e["skill"].id for e in result["injected"]] == ["s-target"]
+
+
+    @pytest.mark.asyncio
+    async def test_cross_project_own_name_not_returned(self):
+        # A row living in a DIFFERENT project must NOT surface for an
+        # own-name query in the caller's project. The scoping stub is
+        # non-vacuous: it filters by project_id, so a naive all-rows
+        # stub would have let this pass.
+        row = make_skill(
+            skill_id="s-other",
+            name="foo-skill",
+            description="Foo.",
+            content="foo",
+            project_id="other-proj",
+        )
+        repo = make_scoping_skill_repo(skills=[row])
+        service = make_service(skill_repo=repo)
+
+        # Caller's project: row absent.
+        result = await service._bm25_prefilter(
+            "foo-skill", project_id="proj", top_k=10,
+        )
+        assert "s-other" not in [x.id for x in result]
+
+        # Control: the row DOES return when searching its own project.
+        result2 = await service._bm25_prefilter(
+            "foo-skill", project_id="other-proj", top_k=10,
+        )
+        assert "s-other" in [x.id for x in result2]
+
+    @pytest.mark.asyncio
+    async def test_global_scope_own_name_bank_clone_non_owner(self):
+        # A global (project_id=None) bank clone owned by a different
+        # agent returns on its own-name query via both the direct
+        # global search and the project overlay.
+        s = make_skill(
+            skill_id="s-clone",
+            name="foo-skill",
+            description="Foo clone.",
+            content="foo clone",
+            project_id=None,
+            source_skill_bank_id="bank-giter",
+        )
+        bank = make_bank_repo(owners={"bank-giter": "giter"})
+        repo = make_scoping_skill_repo(skills=[s])
+        service = make_service(skill_repo=repo, skill_bank_repo=bank)
+
+        # Direct global search.
+        result = await service._bm25_prefilter(
+            "foo-skill", project_id=None, top_k=10, agent_id="worker",
+        )
+        assert [x.id for x in result] == ["s-clone"]
+
+        # Project overlay (global row overlays into a project search).
+        result2 = await service._bm25_prefilter(
+            "foo-skill", project_id="proj", top_k=10, agent_id="worker",
+        )
+        assert "s-clone" in [x.id for x in result2]
 
 
 # ============================================================
