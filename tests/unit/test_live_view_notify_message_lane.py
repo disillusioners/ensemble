@@ -258,7 +258,17 @@ async def _seed_creators(app, count: int = 6) -> list[str]:
 
 
 def _counts(app, tag: str) -> dict[str, int]:
-    """The measuring stick: ``(job_queue_items, job_locks, message_queue, task)``."""
+    """The measuring stick: ``(job_queue_items, job_locks, message_queue,
+    task, instance_ops_audit)``.
+
+    ``instance_ops_audit`` is the AUDITED zero-row witness (2026-12-19
+    reviewer ride-along): the door's refusals must write NOTHING — not
+    even an audit row (a refusal is not an instance operation). The
+    table is provisioned by ``_provision_scratch_schema`` (it walks
+    every ``daemon.repositories.*models`` module, which includes
+    ``instance_ops.models``), so a MISSING table raises here instead of
+    silently counting as zero.
+    """
     engine = app.state.engine
     with engine.connect() as conn:
         return {
@@ -272,6 +282,7 @@ def _counts(app, tag: str) -> dict[str, int]:
                 "job_locks",
                 "message_queue",
                 "task",
+                "instance_ops_audit",
             )
         }
 
@@ -532,14 +543,18 @@ class TestTheDoor:
     TWO invariants — one per kind of leg:
 
     * the REFUSAL legs (wrong origin / missing creator / superseded
-      creator) assert the SAME invariant: a refusal writes NOTHING
-      (no MessageQueue row, no Task row, no JobItem row) and never
-      revives the creator;
-    * the REVIVAL legs (a terminal creator — ``completed`` / ``error`` /
-      ``terminated`` / ``failed``) assert the OPPOSITE of a refusal: the
-      shared lane writes the lane rows (MessageQueue + Task + JobItem)
-      and DOES revive the terminal creator (status → ``running``)
-      through the shared prelude.
+      creator / TERMINATED creator) assert the SAME invariant: a
+      refusal writes NOTHING (no MessageQueue row, no Task row, no
+      JobItem row) and never revives the creator;
+    * the REVIVAL legs (a ``completed`` / ``error`` / ``failed`` creator)
+      assert the OPPOSITE of a refusal: the shared lane writes the lane
+      rows (MessageQueue + Task + JobItem) and DOES revive the terminal
+      creator (status → ``running``) through the shared prelude.
+
+    A ``terminated`` creator is NOT one of the revival legs: termination
+    is a DELIBERATE act (the 2026-12-19 front-door ruling) and the
+    public door REFUSES it with its own slug
+    ``creator_instance_terminated``.
     """
 
     async def test_the_door_writes_the_shared_message_lane_rows(self, public_surface):
@@ -600,6 +615,7 @@ class TestTheDoor:
             "job_locks": 0,
             "message_queue": 0,
             "task": 0,
+            "instance_ops_audit": 0,
         }, counts
 
     async def test_the_door_refuses_a_missing_creator_with_zero_rows(self, public_surface):
@@ -620,15 +636,22 @@ class TestTheDoor:
         counts = _counts(app, "door")
         assert counts["job_queue_items"] == 0, counts
         assert counts["task"] == 0, counts
+        # the audited zero-row witness: a refusal writes NO audit row either
+        assert counts["instance_ops_audit"] == 0, counts
 
     async def test_the_door_revives_a_terminal_creator_through_the_shared_lane(self, public_surface):
-        """FULL DELEGATION (Emperor's ruling, 2026-12-19) — a terminal creator IS revived.
+        """FULL DELEGATION (Emperor's ruling, 2026-12-19) — a ``completed`` creator IS revived.
 
         The shared prelude's ``is_terminal_revival`` branch is the SOLE
         wake/refuse authority, exactly as for the FE router path; the
         door carries NO status taxonomy of its own. ``completed`` is a
         chat-bound creator's BETWEEN-TURNS status, so refusing it refused
         a LIVE creator (the measured RED).
+
+        THE ONE EXCEPTION (the 2026-12-19 front-door ruling): a
+        ``terminated`` creator is REFUSED at the door (a deliberate act
+        — its own slug ``creator_instance_terminated``); see
+        ``TestTheTerminalStatuses::test_the_door_refuses_a_terminated_creator_with_zero_rows``.
         """
         app = public_surface
         creator = _seed_creator_with_status(app, "completed")
@@ -677,6 +700,16 @@ class TestTheDoor:
         terminal legs are the PRODUCTION shape: they assert the creator
         STAYS ``completed`` / ``terminated`` (NOT revived to
         ``running``).
+
+        THE ``terminated`` SEED IS ALSO THE SHADOWING-ORDER PIN (the
+        2026-12-19 front-door ruling): the public door now refuses a
+        ``terminated`` creator — so if the door's TERMINATED check ran
+        BEFORE the supersession answer, this leg would answer
+        ``creator_instance_terminated`` instead of
+        ``creator_instance_superseded``. The binding order is
+        supersession FIRST (it wins), then terminated — the production
+        shape (a superseded predecessor IS terminated) must still be
+        refused as superseded.
         """
         app = public_surface
         creator = _seed_creator_with_status(app, status)
@@ -705,6 +738,7 @@ class TestTheDoor:
             "job_locks": 0,
             "message_queue": 0,
             "task": 0,
+            "instance_ops_audit": 0,
         }, after
         assert _creator_status(app, creator) == status, (
             f"a superseded {status} creator must NOT be revived — the G1 "
@@ -963,7 +997,8 @@ class TestTheGreenLeg:
         print(
             "[GREEN LEG status={status} mid_turn={mid_turn}] "
             "job_queue_items={job_queue_items} job_locks={job_locks} "
-            "message_queue={message_queue} task={task}".format(
+            "message_queue={message_queue} task={task} "
+            "instance_ops_audit={instance_ops_audit}".format(
                 status=creator_status, mid_turn=mid_turn, **counts
             )
         )
@@ -1316,6 +1351,7 @@ class TestTheDoorErrorBranches:
             "job_locks": 0,
             "message_queue": 0,
             "task": 0,
+            "instance_ops_audit": 0,
         }, counts
 
     async def test_the_door_reports_queued_on_a_post_commit_failure(
@@ -1402,6 +1438,7 @@ class TestTheDoorErrorBranches:
             "job_locks": 0,
             "message_queue": 1,
             "task": 1,
+            "instance_ops_audit": 0,
         }, counts
         tasks = _task_rows(app)
         assert len(tasks) == 1, tasks
@@ -1759,15 +1796,22 @@ class TestTheCapReadFailureFailsOpen:
 
 
 class TestTheTerminalStatuses:
-    """THE FOUR TERMINAL STATUSES — each REVIVED (full delegation).
+    """THE THREE REVIVED TERMINAL STATUSES — each REVIVED (full delegation).
 
-    Emperor's ruling 2026-12-19: the door carries no status gate; the
-    shared prelude's ``is_terminal_revival`` branch revives every
-    terminal status, at FE-router parity. Each leg: enqueue succeeds,
-    the lane rows are written, and the creator flips to ``running``.
+    The shared prelude's ``is_terminal_revival`` branch revives
+    ``completed`` / ``error`` / ``failed``, at FE-router parity. Each
+    leg: enqueue succeeds, the lane rows are written, and the creator
+    flips to ``running``.
+
+    ``terminated`` is NOT in that set: the 2026-12-19 front-door ruling
+    refuses it at the public door (a DELIBERATE act — its own slug
+    ``creator_instance_terminated``), because an anonymous viewer's
+    button must not undo a termination; its revival requires a human
+    (an FE message or ``instance_reclaim``). The dedicated refusal leg
+    below pins that.
     """
 
-    @pytest.mark.parametrize("status", ["completed", "error", "terminated", "failed"])
+    @pytest.mark.parametrize("status", ["completed", "error", "failed"])
     async def test_the_door_revives_each_terminal_status(self, public_surface, status):
         app = public_surface
         creator = _seed_creator_with_status(app, status)
@@ -1787,4 +1831,78 @@ class TestTheTerminalStatuses:
         assert counts["message_queue"] == 1, counts
         assert _creator_status(app, creator) == "running", (
             f"a {status} creator must be revived to running"
+        )
+
+    async def test_the_door_refuses_a_terminated_creator_with_zero_rows(
+        self, public_surface, monkeypatch
+    ):
+        """THE TERMINATED REFUSAL (the 2026-12-19 front-door ruling).
+
+        Termination is a DELIBERATE act (an audited fleet-surgery lane
+        or an operator) — an anonymous viewer's button must not undo it.
+        The public door therefore REFUSES a ``terminated`` creator with
+        its OWN slug (``creator_instance_terminated``, status
+        ``terminated``) and ZERO rows; the creator stays ``terminated``
+        (never revived) and the shared lane is NEVER reached.
+
+        The ORDERING is what keeps the superseded leg honest: the
+        supersession answer is decided FIRST, so a superseded
+        predecessor (which production writes TERMINATED) is still
+        refused as superseded — see
+        ``test_the_door_refuses_a_superseded_creator_without_reviving_it``.
+        """
+        app = public_surface
+        creator = _seed_creator_with_status(app, "terminated")
+        door = _build_door(app)
+
+        from daemon.services.sidecar_message_lane import CreatorSignalRefused
+
+        # The shared lane must NEVER be reached: the door refuses BEFORE
+        # delegation. The door imports the service LAZILY inside the
+        # method, so patching the CLASS method catches the call.
+        from daemon.services import instance_messaging as _im
+
+        shared_calls: list[dict] = []
+
+        async def _never_called(self, **kwargs):
+            shared_calls.append(kwargs)
+            raise AssertionError(
+                "the shared lane MUST NOT be reached for a terminated "
+                "creator — the door refuses BEFORE delegation"
+            )
+
+        monkeypatch.setattr(
+            _im.InstanceMessagingService,
+            "enqueue_message_job",
+            _never_called,
+        )
+
+        before = _counts(app, "terminated-refusal")
+
+        with pytest.raises(CreatorSignalRefused) as excinfo:
+            await door.enqueue_creator_signal(
+                instance_id=creator,
+                message="[live-view interactive] terminated creator",
+                source="live-view-interactive",
+                idempotency_key="qa-notify:doorprobe:terminated",
+            )
+        assert excinfo.value.reason == "creator_instance_terminated", excinfo.value
+        assert excinfo.value.status == "terminated", excinfo.value
+
+        after = _counts(app, "terminated-refusal")
+        assert after == before, (
+            f"a refusal MUST write NOTHING: before={before} after={after}"
+        )
+        assert after == {
+            "job_queue_items": 0,
+            "job_locks": 0,
+            "message_queue": 0,
+            "task": 0,
+            "instance_ops_audit": 0,
+        }, after
+        assert _creator_status(app, creator) == "terminated", (
+            "a terminated creator must NOT be revived by the public door"
+        )
+        assert not shared_calls, (
+            f"the shared lane must not be reached at all: {shared_calls}"
         )
