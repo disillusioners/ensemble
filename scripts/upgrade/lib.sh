@@ -7911,29 +7911,69 @@ _sc_is_host_systemctl() {
     [ -n "$pristine" ] || return 1
     [ "$resolved" = "$(_sc_physical "$pristine")" ]
 }
-sc_manage() {
-    local verb="${1:-}"
+# _sc_manage_argv <verb> [<unit>] — the VALIDATION half of the manage route.
+# Sets SC_MANAGE_ARGV to the exact argv to run; executes NOTHING.
+#
+# C2-W1 (review cycle 2).  The old shape family-checked only the LAST argv
+# token, so ANY token between the verb and the unit passed unchecked:
+#     sc_manage stop other.service ensemble-main.service
+#         -> sudo -n systemctl stop other.service ensemble-main.service
+#     sc_manage stop --host=root@h ensemble-x.service
+#         -> a leading OPTION reached systemctl AS ROOT.
+# No in-tree call site does either — but "no broad pass-through" has to be
+# TRUE, not merely true of today's callers.  The discipline enforced here:
+#   * the verb must be allowlisted;
+#   * NO token may begin with '-' (there is no option passthrough at all; the
+#     one legitimate option in the tree, adopt's ``enable --now``, lives in
+#     the ADOPT twin's own allowlist);
+#   * every remaining token must be the ONE unit, family-checked;
+#   * the unit may contain no '/', no '..' and no whitespace (a path or a
+#     composite argument is never a unit name).
+# Non-conforming input is a LOUD refusal (rc 64 + message), never a
+# passthrough.
+_sc_manage_argv() {
+    local verb="${1:-}" tok unit="" units=0
+    SC_MANAGE_ARGV=()
     [ -n "$verb" ] || { _warn "sc_manage: REFUSED — no verb"; return 64; }
+    case "$verb" in
+        -*) _warn "sc_manage: REFUSED — option '$verb' is not accepted in the verb slot"; return 64 ;;
+    esac
     case " $SC_MANAGE_VERBS " in
         *" $verb "*) ;;
         *) _warn "sc_manage: REFUSED — verb '$verb' is not allowlisted (${SC_MANAGE_VERBS})"; return 64 ;;
     esac
     shift
-    local -a argv
     if [ "$verb" = "daemon-reload" ]; then
         [ "$#" -eq 0 ] || { _warn "sc_manage: REFUSED — daemon-reload takes no unit"; return 64; }
-        argv=("$SYSTEMCTL_BIN" daemon-reload)
-    else
-        [ "$#" -ge 1 ] || { _warn "sc_manage: REFUSED — '$verb' needs a unit"; return 64; }
-        # The unit is the LAST argument in every pipeline form
-        # (``stop <unit>`` / ``enable --now <unit>``).
-        local unit="${!#}"
-        case "$unit" in
-            ensemble-*.service|ensemble-*.timer|ensemble-*.scope) ;;
-            *) _warn "sc_manage: REFUSED — unit '$unit' is outside the ensemble-* family"; return 64 ;;
-        esac
-        argv=("$SYSTEMCTL_BIN" "$verb" "$@")
+        SC_MANAGE_ARGV=("$SYSTEMCTL_BIN" daemon-reload)
+        return 0
     fi
+    [ "$#" -ge 1 ] || { _warn "sc_manage: REFUSED — '$verb' needs exactly one unit"; return 64; }
+    for tok in "$@"; do
+        case "$tok" in
+            -*) _warn "sc_manage: REFUSED — option '$tok' is not accepted (the manage route takes a verb + ONE unit; there is no option passthrough)"; return 64 ;;
+        esac
+        units=$(( units + 1 ))
+        unit="$tok"
+    done
+    [ "$units" -eq 1 ] || { _warn "sc_manage: REFUSED — '$verb' takes exactly ONE unit (got $units: $*)"; return 64; }
+    case "$unit" in
+        */*|*..*) _warn "sc_manage: REFUSED — unit '$unit' must be a bare unit name (no path, no '..')"; return 64 ;;
+    esac
+    case "$unit" in
+        *[[:space:]]*) _warn "sc_manage: REFUSED — unit '$unit' must not contain whitespace"; return 64 ;;
+    esac
+    case "$unit" in
+        ensemble-*.service|ensemble-*.timer|ensemble-*.scope) ;;
+        *) _warn "sc_manage: REFUSED — unit '$unit' is outside the ensemble-* family"; return 64 ;;
+    esac
+    SC_MANAGE_ARGV=("$SYSTEMCTL_BIN" "$verb" "$unit")
+    return 0
+}
+
+sc_manage() {
+    local verb="${1:-}"
+    _sc_manage_argv "$@" || return $?
     # The authz path: `sudo -n` is used ONLY when ALL of these hold:
     #   (a) the de-privileged executor lane marks itself
     #       (ENSEMBLE_SYSTEM_MANAGE_VIA_SUDO=1 — the promote/restart payload
@@ -7958,16 +7998,16 @@ sc_manage() {
         use_sudo=1
     fi
     if [ "$use_sudo" -eq 0 ]; then
-        "${argv[@]}"
+        "${SC_MANAGE_ARGV[@]}"
         return $?
     fi
     local errfile rc first
     errfile="$(mktemp /tmp/.ensemble-scmanage.XXXXXX 2>/dev/null)" || errfile=""
     if [ -z "$errfile" ]; then
-        sudo -n "${argv[@]}"
+        sudo -n "${SC_MANAGE_ARGV[@]}"
         return $?
     fi
-    sudo -n "${argv[@]}" 2>"$errfile"
+    sudo -n "${SC_MANAGE_ARGV[@]}" 2>"$errfile"
     rc=$?
     if [ "$rc" -ne 0 ]; then
         first="$(head -n1 "$errfile" 2>/dev/null)"

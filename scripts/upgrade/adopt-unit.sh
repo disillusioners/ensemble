@@ -129,25 +129,45 @@ _adopt_is_host_systemctl() {
 }
 
 _adopt_manage() {
-    local verb="${1:-}"
-    local -a args=("$@")
+    local verb="${1:-}" tok unit="" units=0
+    local -a argv=()
+    [ -n "$verb" ] || { _warn "adopt_manage: REFUSED — no verb"; return 64; }
     case "$verb" in
-        daemon-reload)
-            [ "${#args[@]}" -eq 1 ] || { _warn "adopt_manage: REFUSED — daemon-reload takes no unit"; return 64; }
-            ;;
-        enable)
-            [ "${#args[@]}" -ge 2 ] || { _warn "adopt_manage: REFUSED — enable needs a unit"; return 64; }
-            local unit="${args[${#args[@]}-1]}"
-            case "$unit" in
-                ensemble-*.service) ;;
-                *) _warn "adopt_manage: REFUSED — unit '$unit' is outside the ensemble-*.service family"; return 64 ;;
-            esac
-            ;;
-        *)
-            _warn "adopt_manage: REFUSED — verb '$verb' is not allowlisted (daemon-reload|enable)"
-            return 64
-            ;;
+        -*) _warn "adopt_manage: REFUSED — option '$verb' is not accepted in the verb slot"; return 64 ;;
+        daemon-reload|enable) ;;
+        *) _warn "adopt_manage: REFUSED — verb '$verb' is not allowlisted (daemon-reload|enable)"; return 64 ;;
     esac
+    shift
+    if [ "$verb" = "daemon-reload" ]; then
+        [ "$#" -eq 0 ] || { _warn "adopt_manage: REFUSED — daemon-reload takes no unit"; return 64; }
+        argv=("$SYSTEMCTL_BIN" daemon-reload)
+    else
+        # C2-W1 discipline, twin of lib.sh's _sc_manage_argv: no option
+        # passthrough EXCEPT the one option an in-tree call site needs
+        # (``enable --now "$UNIT_NAME"``); every non-option token must be the
+        # ONE unit, family-checked, bare (no '/', no '..', no whitespace).
+        [ "$#" -ge 1 ] || { _warn "adopt_manage: REFUSED — enable needs a unit"; return 64; }
+        for tok in "$@"; do
+            case "$tok" in
+                --now) continue ;;
+                -*) _warn "adopt_manage: REFUSED — option '$tok' is not accepted (--now is the only option, and only for enable)"; return 64 ;;
+            esac
+            units=$(( units + 1 ))
+            unit="$tok"
+        done
+        [ "$units" -eq 1 ] || { _warn "adopt_manage: REFUSED — '$verb' takes exactly ONE unit (got $units: $*)"; return 64; }
+        case "$unit" in
+            */*|*..*) _warn "adopt_manage: REFUSED — unit '$unit' must be a bare unit name (no path, no '..')"; return 64 ;;
+        esac
+        case "$unit" in
+            *[[:space:]]*) _warn "adopt_manage: REFUSED — unit '$unit' must not contain whitespace"; return 64 ;;
+        esac
+        case "$unit" in
+            ensemble-*.service) ;;
+            *) _warn "adopt_manage: REFUSED — unit '$unit' is outside the ensemble-*.service family"; return 64 ;;
+        esac
+        argv=("$SYSTEMCTL_BIN" "$verb" "$@")
+    fi
     local resolved=""
     resolved="$(command -v "$SYSTEMCTL_BIN" 2>/dev/null)" || resolved=""
     if [ -z "$resolved" ]; then
@@ -156,9 +176,9 @@ _adopt_manage() {
     fi
     if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1 \
        && _adopt_is_host_systemctl "$resolved"; then
-        sudo -n "$SYSTEMCTL_BIN" "${args[@]}"
+        sudo -n "${argv[@]}"
     else
-        "$SYSTEMCTL_BIN" "${args[@]}"
+        "${argv[@]}"
     fi
 }
 UNIT_DIR="${UNIT_DIR:-/etc/systemd/system}"
