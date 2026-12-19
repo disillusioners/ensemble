@@ -106,7 +106,10 @@ def _tools(tool_env, agent_id="developer"):
 
 
 def _census(tool_env):
-    return _tools(tool_env, agent_id="leader")[-1]
+    # NAME LOOKUP, not ``[-1]``: the surface grew a curator re-slug verb
+    # (pok-store-tooling, 2026-12-19 front-door ruling ADJ 2) APPENDED
+    # AFTER the census, so the last element is no longer pok_census.
+    return next(t for t in _tools(tool_env, agent_id="leader") if t.name == "pok_census")
 
 
 def _install_judge(monkeypatch, verdict: GateVerdict):
@@ -132,7 +135,8 @@ def _ledger(tool_env):
 class TestCensusSurface:
     def test_the_census_is_curator_only(self, tool_env):
         tools = _tools(tool_env, agent_id="developer")
-        out = tools[-1].invoke({})
+        census = next(t for t in tools if t.name == "pok_census")
+        out = census.invoke({})
         assert out["code"] == "pok_curator_required"
 
     def test_a_curator_gets_the_census(self, tool_env):
@@ -155,7 +159,8 @@ class TestCensusSurface:
             current_instance_id="inst-1",
             agent_id="leader",
         )
-        out = tools[-1].invoke({})
+        census = next(t for t in tools if t.name == "pok_census")
+        out = census.invoke({})
         assert out["code"] == "pok_default_project"
 
     def test_the_census_is_registered_under_the_pok_category(self):

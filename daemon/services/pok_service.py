@@ -107,6 +107,7 @@ __all__ = [
     "POK_VERIFY_WINDOW_DAYS",
     "QueryOutcome",
     "R0_FENCE_LABEL",
+    "RESLUG_REASON_PREFIX",
     "AskUpsertOutcome",
     "UpsertOutcome",
     "content_hash",
@@ -154,8 +155,11 @@ POK_CURATED_CAP_PER_VIEW = 2
 #: it; DB > env ``LIMITS_POK_FAMILY_MAX`` > yaml > this default). The
 #: live admission value is carried per-service via ``POKService(
 #: family_max=...)`` — this module global is the constructor fallback,
-#: never a live re-read.
-POK_FAMILY_MAX = 4
+#: never a live re-read. Raised 4 → 6 on 2026-12-19 (front-door ruling,
+#: ADJ 1 — the family cap default moves in LOCKSTEP with
+#: ``LimitsConfig.pok_family_max`` and the ``limits.pok_family_max``
+#: ManagedKeySpec; tests/test_settings_resolution.py pins the trio).
+POK_FAMILY_MAX = 6
 #: FULL rendered block incl. wrapper — PER-VIEW (audience filter
 #: precedes admission, so the project-wide worst case bounds every view).
 POK_BLOCK_MAX_CHARS = 2_900
@@ -168,6 +172,17 @@ POK_VERIFY_WINDOW_DAYS = 30
 #: the models module).
 POK_SLUG_PATTERN = re.compile(r"^[a-z0-9-]+$")
 POK_FAMILY_RE = re.compile(POK_FAMILY_SLUG_PATTERN)
+
+#: The RESLUG audit-note marker (pok_reslug, 2026-12-19 front-door
+#: ruling ADJ 2). The rename is recorded as an APPEND-ONLY
+#: ``POKWriteGateLedger`` row whose ``phase`` is an EXISTING vocabulary
+#: member (``EXECUTION`` — the ledger CHECK forbids new phase names, and
+#: no migration is allowed) and whose ``reason`` STARTS with this
+#: marker. The pair (``target_slug``, ``candidate_slug``) is the
+#: authoritative old→new wire; the marker identifies the note KIND, so
+#: the old-slug POINTER lookup can never mistake a gate verdict row for
+#: a rename note.
+RESLUG_REASON_PREFIX = "RESLUG "
 
 
 # ── typed error taxonomy ──────────────────────────────────────────────────
@@ -689,69 +704,14 @@ class POKService:
             )
         # 8. family admission (§4.5; the bound is the construction-time
         # ``self._family_max`` — the boot-applied managed setting
-        # ``limits.pok_family_max``, default 4).
+        # ``limits.pok_family_max``, default 6). The refusal itself is
+        # built by ``_family_admission_error`` — the SINGLE source shared
+        # with ``pok_reslug``'s target-family check.
         family = _slug_family(slug)
         if family is not None:
-            family_active = self._repo.count_active_in_family(project_id, family)
-            if family_active >= self._family_max:
-                # STRICT MEMBERSHIP (was a prefix superset): the rows
-                # listed below are the family's OWN members — each row's
-                # canonical family key must EQUAL ``family``. A LONGER
-                # family (e.g. ``skill-e6-*``) never counts toward
-                # ``skill``; an UNNUMBERED slug has no family at all.
-                members = sorted(
-                    r.slug
-                    for r in self._repo.list_entries(project_id, statuses=("active",))
-                    if _slug_family(r.slug) == family
-                )
-                # COUNT-AWARE CURE (fix iteration 2, CRITICAL 1): the
-                # archive count is DERIVED from the LIVE count, never
-                # echoed from the bound. Archiving ONE member frees a
-                # slot ONLY when the family is exactly AT the bound —
-                # when the family is OVER the bound, archiving one
-                # still leaves it at/over the bound and the retry is
-                # STILL refused, so the cure must name the real count.
-                archive_needed = family_active - self._family_max + 1
-                over_by = family_active - self._family_max
-                if over_by > 0:
-                    head = (
-                        f"family {family!r} is over the bound by {over_by} "
-                        f"— it holds {family_active} active entries "
-                        f"against the bound of {self._family_max} "
-                        "(limits.pok_family_max)"
-                    )
-                    cure = (
-                        f"cure: archive (at least) {archive_needed} "
-                        "members via pok_curate to free slots (archiving "
-                        f"one alone would still leave {family_active - 1} "
-                        f"active entries — still at the bound of "
-                        f"{self._family_max}, so the retry would still be "
-                        "refused), or supersede one via same-slug upsert "
-                        "to fold the new fact into it (family size "
-                        "UNCHANGED — it does NOT free a slot)"
-                    )
-                else:
-                    head = (
-                        f"family {family!r} already holds {family_active} "
-                        f"active entries — the bound is {self._family_max} "
-                        "(limits.pok_family_max)"
-                    )
-                    cure = (
-                        "cure: archive one via pok_curate to free a slot "
-                        f"for a new row (archive count: {archive_needed}), "
-                        "or supersede one via same-slug upsert to fold the "
-                        "new fact into it (family size UNCHANGED — it does "
-                        "NOT free a slot)"
-                    )
-                raise POKError(
-                    "pok_family_full",
-                    f"{head}; active family members: "
-                    f"{', '.join(members)}; {cure}",
-                    family=family,
-                    active_count=family_active,
-                    members=members,
-                    archive_needed=archive_needed,
-                )
+            family_error = self._family_admission_error(project_id, family)
+            if family_error is not None:
+                raise family_error
         # ── THE GATE SLOT (T8.9) — the NEW-write leg.
         #
         # Same slot, same contract: the gate NEVER writes; it returns a
@@ -823,6 +783,100 @@ class POKService:
                 slug=slug,
             ) from exc
         return UpsertOutcome(action="created", entry=entry)
+
+    # ── family admission (§4.5) — the SINGLE refusal source ───────────────
+
+    def _family_admission_error(
+        self,
+        project_id: str,
+        family: str,
+        *,
+        renamed_from: str | None = None,
+    ) -> POKError | None:
+        """The ``pok_family_full`` refusal for ``family``, or ``None``
+        when the family has room.
+
+        SINGLE SOURCE for the family refusal: the write path's
+        NEW-write leg AND ``pok_reslug``'s target-family check call
+        this, so the prose an operator reads can never diverge between
+        the two admission sites. The bound named is the
+        CONSTRUCTION-CARRIED ``self._family_max`` (the boot-applied
+        managed setting ``limits.pok_family_max``), never the module
+        constant.
+
+        ``renamed_from`` (the reslug caller) appends the operation
+        context: the refusal is not about a NEW row but about a RENAME
+        that would land in an already-full family.
+        """
+        family_active = self._repo.count_active_in_family(project_id, family)
+        if family_active < self._family_max:
+            return None
+        # STRICT MEMBERSHIP (was a prefix superset): the rows listed
+        # below are the family's OWN members — each row's canonical
+        # family key must EQUAL ``family``. A LONGER family (e.g.
+        # ``skill-e6-*``) never counts toward ``skill``; an UNNUMBERED
+        # slug has no family at all.
+        members = sorted(
+            r.slug
+            for r in self._repo.list_entries(project_id, statuses=("active",))
+            if _slug_family(r.slug) == family
+        )
+        # COUNT-AWARE CURE (fix iteration 2, CRITICAL 1): the archive
+        # count is DERIVED from the LIVE count, never echoed from the
+        # bound. Archiving ONE member frees a slot ONLY when the family
+        # is exactly AT the bound — when the family is OVER the bound,
+        # archiving one still leaves it at/over the bound and the retry
+        # is STILL refused, so the cure must name the real count.
+        archive_needed = family_active - self._family_max + 1
+        over_by = family_active - self._family_max
+        if over_by > 0:
+            head = (
+                f"family {family!r} is over the bound by {over_by} "
+                f"— it holds {family_active} active entries "
+                f"against the bound of {self._family_max} "
+                "(limits.pok_family_max)"
+            )
+            cure = (
+                f"cure: archive (at least) {archive_needed} "
+                "members via pok_curate to free slots (archiving "
+                f"one alone would still leave {family_active - 1} "
+                f"active entries — still at the bound of "
+                f"{self._family_max}, so the retry would still be "
+                "refused), or supersede one via same-slug upsert "
+                "to fold the new fact into it (family size "
+                "UNCHANGED — it does NOT free a slot)"
+            )
+        else:
+            head = (
+                f"family {family!r} already holds {family_active} "
+                f"active entries — the bound is {self._family_max} "
+                "(limits.pok_family_max)"
+            )
+            cure = (
+                "cure: archive one via pok_curate to free a slot "
+                f"for a new row (archive count: {archive_needed}), "
+                "or supersede one via same-slug upsert to fold the "
+                "new fact into it (family size UNCHANGED — it does "
+                "NOT free a slot)"
+            )
+        message = (
+            f"{head}; active family members: {', '.join(members)}; {cure}"
+        )
+        details: dict[str, Any] = {
+            "family": family,
+            "active_count": family_active,
+            "members": members,
+            "archive_needed": archive_needed,
+        }
+        if renamed_from is not None:
+            details["operation"] = "reslug"
+            details["renamed_from"] = renamed_from
+            message += (
+                " — the reslug would land the renamed row in this full "
+                "family, so it is refused (a rename must not breach "
+                "admission)"
+            )
+        return POKError("pok_family_full", message, **details)
 
     # ── the gate slot (T8.9) ──────────────────────────────────────────────
 
@@ -1463,6 +1517,14 @@ class POKService:
         # status precedence (active > archived > superseded).
         row = self._repo.resolve_slug_row(project_id, slug, scope="owner")
         if row is None:
+            # TYPED OLD-SLUG POINTER (pok_reslug, ADJ 2): a slug that a
+            # curator RENAMED carries no row — refuse with
+            # ``pok_slug_renamed`` naming the new slug instead of a bare
+            # ``pok_not_found`` (fallback kept when no rename note
+            # exists).
+            pointer = self._renamed_slug_error(project_id, slug)
+            if pointer is not None:
+                raise pointer
             raise POKError(
                 "pok_not_found",
                 f"no entry {slug!r} on this project",
@@ -1513,6 +1575,291 @@ class POKService:
                 audience_agents if audience_agents is not None else UNSET
             ),
             source_tier=source_tier if source_tier is not None else UNSET,
+        )
+
+    # ── pok_reslug (§4.3 extension — curator rename IN PLACE) ────────────
+
+    def reslug(
+        self,
+        project_id: str,
+        old_slug: str,
+        new_slug: str,
+        reason: str,
+        agent_id: str,
+        project_name: str | None = None,
+    ) -> ProjectOperatingKnowledge:
+        """Curator rename of an ACTIVE row's slug — IN PLACE, ONE
+        transaction, audited.
+
+        WHAT MOVES AND WHAT DOES NOT: the rename rewrites ``slug`` (and
+        ``updated_at``) and NOTHING else — ``id``, ``body``,
+        ``content_sha256``, ``status``, ``source_tier``, ``pinned``,
+        ``superseded_by_id`` and the lineage counters
+        (``verify_count`` / ``access_count`` / ``last_verified``) are
+        untouched. The row keeps its identity; only its address changes.
+        Every OTHER row of the same lineage (the supersede ancestors,
+        which share the pre-rename slug) moves with it: ``lineage()``
+        resolves the chain by slug equality, so a head-only rename would
+        both orphan the ancestors under the OLD slug and break the
+        lineage walk. Moving the whole chain keeps the one-slug-per-
+        lineage invariant intact.
+
+        AUTHORITY: leader / project-manager only
+        (``pok_curator_required`` — attribution ≠ authorization, the
+        same in-body gate ``pok_curate`` uses), enforced from the
+        FACTORY-CAPTURED ``agent_id``. A ``reason`` is REQUIRED
+        (``pok_reason_required``): the rename carries the operational
+        claim that justifies it into the audit note.
+
+        REFUSALS (typed, in evaluation order):
+        * ``pok_default_project`` — the default project holds no POK rows;
+        * ``pok_curator_required`` — not a curator;
+        * ``pok_reason_required`` — empty/whitespace reason;
+        * ``pok_slug_invalid`` / ``pok_slug_oversize`` — new_slug grammar
+          (``[a-z0-9-]+``) / length (``POK_SLUG_MAX_CHARS``);
+        * ``pok_reslug_noop`` — new_slug == old_slug;
+        * ``pok_slug_renamed`` — no row carries old_slug but a RESLUG
+          audit note says it was renamed (the TYPED POINTER, see below);
+        * ``pok_not_found`` — no row and no rename note;
+        * ``pok_reslug_not_active`` — the owner row is archived /
+          superseded (archived is forward-only and a superseded row is a
+          dead ancestor: neither address may be rewritten);
+        * ``pok_slug_collision`` — new_slug is carried by ANOTHER row,
+          ACTIVE or not (see the collision policy below);
+        * ``pok_family_full`` — new_slug's family differs from old_slug's
+          and that family is at/over ``limits.pok_family_max``.
+
+        COLLISION POLICY (decided + documented): the rename refuses when
+        ANY row of the project — active, archived or superseded —
+        already carries ``new_slug``. Rationale: ``resolve_slug_row``
+        picks ONE owner per slug by status precedence, so two lineages
+        sharing a slug would make the owner (and therefore every
+        curation/supersede target) ambiguous. The old slug, by contrast,
+        becomes FREE for reuse: once no row carries it, a later
+        ``pok_upsert`` on it creates a FRESH active row (a new lineage,
+        not a continuation of the renamed one).
+
+        OLD-SLUG BEHAVIOR (implemented): after a successful rename the
+        row is findable by ``new_slug`` and NEVER by ``old_slug``
+        (``resolve_slug_row`` returns ``None`` for both the active and
+        the owner scope, because the whole lineage moved). A curator
+        lookup (``pok_curate`` / ``pok_reslug``) on a slug with NO row
+        consults the ledger's latest RESLUG note whose ``target_slug``
+        is that slug and raises ``pok_slug_renamed`` naming the new slug
+        (following a rename CHAIN up to 10 hops when the target was
+        itself renamed later) instead of a bare ``pok_not_found``;
+        ``pok_not_found`` remains the fallback when no rename note
+        exists.
+
+        AUDIT: ONE append-only ``POKWriteGateLedger`` row, written in
+        the SAME transaction as the rename (the §13.10 same-transaction
+        rule the EXECUTION rows follow): ``phase="EXECUTION"`` (the
+        ledger's closed phase vocabulary has no RESLUG member and no
+        migration is permitted), ``gate_id=None`` (an unjudged curator
+        act belongs to no gate chain — and the
+        ``uq_pok_ledger_gate_chain`` partial index constrains only
+        non-NULL gate ids), ``entry_id`` = the renamed row,
+        ``candidate_slug`` = new, ``target_slug`` = old, ``reason`` =
+        ``"RESLUG old=<old> -> new=<new> :: <reason>"`` truncated to the
+        200-char column, ``judge_explanation`` = the full reason,
+        ``executed=True``, ``executed_by``/``agent_id`` = the curator,
+        ``executed_body_sha256`` = the row's content hash (the body did
+        not change — the digest PROVES it).
+        """
+        if is_default_project(project_id, project_name):
+            raise POKError(
+                "pok_default_project",
+                "project_operating_knowledge is scoped to non-default "
+                "projects (AC10)",
+            )
+        if not is_curator(agent_id):
+            raise POKError(
+                "pok_curator_required",
+                "pok_reslug is leader / project-manager only — "
+                f"attribution {agent_id!r} is not a curator "
+                "(attribution ≠ authorization)",
+            )
+        reason_text = (reason or "").strip()
+        if not reason_text:
+            raise POKError(
+                "pok_reason_required",
+                "a reason (the operational claim) is required — state "
+                "why this slug is being renamed",
+            )
+        old_slug = (old_slug or "").strip()
+        new_slug = (new_slug or "").strip()
+        if not new_slug or not POK_SLUG_PATTERN.match(new_slug):
+            raise POKError(
+                "pok_slug_invalid",
+                "new_slug must match [a-z0-9-]+ (kebab-case, lowercase)",
+                slug=new_slug,
+            )
+        if len(new_slug) > POK_SLUG_MAX_CHARS:
+            raise POKError(
+                "pok_slug_oversize",
+                f"new_slug is {len(new_slug)} chars — bound is "
+                f"{POK_SLUG_MAX_CHARS} (POK_SLUG_MAX_CHARS)",
+                slug=new_slug,
+            )
+        if old_slug == new_slug:
+            raise POKError(
+                "pok_reslug_noop",
+                f"old_slug and new_slug are the same ({old_slug!r}) — "
+                "there is nothing to rename",
+                slug=old_slug,
+            )
+        row = self._repo.resolve_slug_row(project_id, old_slug, scope="owner")
+        if row is None:
+            pointer = self._renamed_slug_error(project_id, old_slug)
+            if pointer is not None:
+                raise pointer
+            raise POKError(
+                "pok_not_found",
+                f"no entry {old_slug!r} on this project",
+                slug=old_slug,
+            )
+        if row.status != "active":
+            raise POKError(
+                "pok_reslug_not_active",
+                f"entry {old_slug!r} is {row.status} — only an ACTIVE row "
+                "may be re-slugged (archived is forward-only, and a "
+                "superseded row is a dead ancestor curated through its "
+                "successor)",
+                slug=old_slug,
+                status=row.status,
+            )
+        colliding = self._repo.resolve_slug_row(project_id, new_slug, scope="owner")
+        if colliding is not None:
+            raise POKError(
+                "pok_slug_collision",
+                f"slug {new_slug!r} is already held by a "
+                f"{colliding.status} row — the rename would put two "
+                "lineages under one slug and make the owner ambiguous; "
+                "pick a free slug (the old slug, once released, is free "
+                "for reuse)",
+                new_slug=new_slug,
+                colliding_slug=new_slug,
+                colliding_status=colliding.status,
+                colliding_id=colliding.id,
+            )
+        # FAMILY ADMISSION: a rename INTO a different family must not
+        # breach that family's bound (the rename is not a new row, but
+        # it does add a member to the target family). Same-family
+        # renames move nothing — the count is unchanged by construction.
+        family = _slug_family(new_slug)
+        if family is not None and family != _slug_family(old_slug):
+            family_error = self._family_admission_error(
+                project_id, family, renamed_from=old_slug
+            )
+            if family_error is not None:
+                raise family_error
+        ledger_row = POKWriteGateLedger(
+            project_id=project_id,
+            # The ledger phase vocabulary is CLOSED (no RESLUG member)
+            # and no migration is allowed — the note rides EXECUTION
+            # with a NULL gate id (unjudged curator act, no chain).
+            phase="EXECUTION",
+            gate_id=None,
+            entry_id=row.id,
+            candidate_slug=new_slug,
+            target_slug=old_slug,
+            reason=(
+                f"{RESLUG_REASON_PREFIX}old={old_slug} -> "
+                f"new={new_slug} :: {reason_text}"
+            )[:200],
+            judge_explanation=reason_text,
+            executed=True,
+            executed_by=agent_id or "unknown",
+            agent_id=agent_id or "unknown",
+            executed_body_sha256=content_hash(row.body),
+        )
+        try:
+            renamed = self._repo.reslug(row.id, new_slug, ledger_row=ledger_row)
+        except Exception as exc:  # noqa: BLE001 — integrity race → typed
+            if not _is_slug_unique_violation(exc):
+                raise  # re-raise: NOT a slug conflict (D-1/H2)
+            raise POKError(
+                "pok_slug_collision",
+                "a concurrent write landed the same active slug — "
+                "re-read and retry the rename with a free slug",
+                new_slug=new_slug,
+                colliding_slug=new_slug,
+            ) from exc
+        if renamed is None:
+            raise POKError(
+                "pok_not_found",
+                f"entry {old_slug!r} vanished during the reslug",
+                slug=old_slug,
+            )
+        return renamed
+
+    def _latest_reslug_note(
+        self, project_id: str, slug: str
+    ) -> POKWriteGateLedger | None:
+        """The LATEST rename note whose ``target_slug`` is ``slug``.
+
+        Only RESLUG-marker rows count (the marker is what distinguishes
+        a rename note from a gate verdict / execution row that happens
+        to carry a ``target_slug``): the ledger's ``phase`` vocabulary
+        is shared, so the discriminator lives in ``reason``.
+        ``query_ledger`` returns oldest-first, so the walk is reversed.
+
+        NEVER-RAISE: the lookup is a READ on a refusal path — a store
+        failure degrades to "no note" (the caller keeps its own
+        ``pok_not_found``) instead of raising into the tool surface.
+        """
+        try:
+            rows = self._repo.query_ledger(project_id, phase="EXECUTION", limit=None)
+        except Exception as exc:  # noqa: BLE001 — degrade, never raise
+            logger.info("[POK:Degraded] reslug pointer lookup failed: %s", exc)
+            return None
+        for note in reversed(rows):
+            if (note.target_slug or "") != slug:
+                continue
+            if not (note.reason or "").startswith(RESLUG_REASON_PREFIX):
+                continue
+            return note
+        return None
+
+    def _renamed_slug_error(
+        self, project_id: str, slug: str
+    ) -> POKError | None:
+        """The TYPED OLD-SLUG POINTER: ``pok_slug_renamed`` or ``None``.
+
+        A curator lookup on a slug that carries NO row consults the
+        ledger's rename notes. When the latest note for the slug names a
+        new slug that RESOLVES to a row, the refusal is
+        ``pok_slug_renamed`` (naming old → new) instead of a bare
+        ``pok_not_found``. A CHAIN (a → b → c) is followed up to 10
+        hops, so the pointer always names a slug that exists today.
+        ``None`` means "no rename note" — the caller keeps its own
+        ``pok_not_found`` refusal.
+        """
+        current = slug
+        seen: set[str] = set()
+        last_target: str | None = None
+        while current not in seen and len(seen) < 10:
+            seen.add(current)
+            note = self._latest_reslug_note(project_id, current)
+            if note is None:
+                break
+            nxt = (note.candidate_slug or "").strip()
+            if not nxt:
+                break
+            last_target = nxt
+            if self._repo.resolve_slug_row(project_id, nxt, scope="owner") is not None:
+                break
+            current = nxt
+        if last_target is None:
+            return None
+        return POKError(
+            "pok_slug_renamed",
+            f"slug {slug!r} was renamed to {last_target!r} — the old slug "
+            "carries no row (a curator re-slugged it); use the new slug. "
+            "The old slug is FREE for reuse: a write under it would "
+            "create a FRESH row, not revive the renamed one",
+            old_slug=slug,
+            new_slug=last_target,
         )
 
     def _count_pinned(self, project_id: str) -> int:

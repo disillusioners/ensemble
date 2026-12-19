@@ -95,7 +95,8 @@ class TestStrictFamilyCount:
 
 #: The HISTORICAL admission bound the 2026-11-23 census was taken under.
 #: The live default moved to 4 with the pok-store-tooling managed key
-#: (``limits.pok_family_max``) on 2026-12-19, so the census STRUCTURE pins
+#: (``limits.pok_family_max``) on 2026-12-19 and to 6 with the front-door
+#: ruling (ADJ 1) the same day, so the census STRUCTURE pins
 #: below read against this explicit bound instead of the moving module
 #: constant: the census is a dated measurement, and re-reading it under a
 #: new bound would silently change what the pin measures. The dynamic
@@ -185,15 +186,20 @@ class TestCensusStructureStrictMembership:
         assert len(CENSUS_STRICT) == 21
 
     def test_the_same_census_has_no_breach_at_the_new_default_bound(self) -> None:
-        """Re-derived at the CURRENT default (4): the two historical
-        breaches (guard-inv, prompt-assent at 4 each) are exactly AT the
-        new bound, so no family is OVER it. Same census, new bound —
-        the structure pin above stays a dated measurement."""
-        assert POK_FAMILY_MAX == 4
+        """Re-derived at the CURRENT default (6 since the 2026-12-19
+        front-door ruling, ADJ 1): no family in the dated census is OVER
+        it, and none is exactly AT it (the historical breaches —
+        guard-inv and prompt-assent at 4 each — are now strictly UNDER).
+        Same census, new bound — the structure pin above stays a dated
+        measurement."""
+        assert POK_FAMILY_MAX == 6
         over = [f for f, n in CENSUS_STRICT.items() if n > POK_FAMILY_MAX]
         at = sorted(f for f, n in CENSUS_STRICT.items() if n == POK_FAMILY_MAX)
         assert over == []
-        assert at == ["guard-inv", "prompt-assent"]
+        assert at == []
+        # the two historical breaches sit UNDER the new bound now
+        assert CENSUS_STRICT["guard-inv"] < POK_FAMILY_MAX
+        assert CENSUS_STRICT["prompt-assent"] < POK_FAMILY_MAX
 
     @pytest.mark.parametrize(
         "family", [f for f, n in CENSUS_STRICT.items() if n < CENSUS_BOUND]
@@ -232,7 +238,8 @@ class TestCensusStructureStrictMembership:
 class TestStrictRefusalBehaviour:
     """The refusal legs are BOUND-GENERIC: they seed ``POK_FAMILY_MAX``
     members and assert the next write refuses, so they stay green at any
-    managed bound (3 before pok-store-tooling, 4 as the default now)."""
+    managed bound (3 before pok-store-tooling, 4 at the managed key's
+    landing, 6 as the default now)."""
 
     def test_next_member_into_a_full_family_refuses(self, svc: POKService) -> None:
         for i in range(POK_FAMILY_MAX):
