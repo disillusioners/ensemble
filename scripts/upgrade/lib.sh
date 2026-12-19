@@ -7870,6 +7870,12 @@ SYSTEMCTL_BIN="${SYSTEMCTL_BIN:-systemctl}"
 # runbook's hand-provisioned ensemble-*.service units live there —
 # lib.sh:1990 context). Test seam, SYSTEMCTL_BIN style: point it at a
 # fixture dir so heal cells never depend on the host's real /etc/systemd.
+# Q1 ruling (promote-supervised-satellites, 2026-12-19): record whether
+# SUPERVISION_UNIT_DIR arrived EXPLICITLY (before the default below assigns
+# it). The C4 satellite carve-out's unit-dir list then resolves to exactly
+# that one dir (unless ENSEMBLE_SUPERVISION_UNIT_DIRS is set), so a fixture
+# never reads a live-shaped path even when a test forgets the second knob.
+SUPERVISION_UNIT_DIR_EXPLICIT="${SUPERVISION_UNIT_DIR+set}"
 SUPERVISION_UNIT_DIR="${SUPERVISION_UNIT_DIR:-/etc/systemd/system}"
 
 # _supervision_host_allows_unit — the shared host guard for every unit
@@ -10043,6 +10049,385 @@ _supervision_ere_escape() {
     printf '%s' "$1" | sed -e 's/[][\.*^$()+?{}|\\]/\\&/g'
 }
 
+# ── C4 SATELLITE CARVE-OUT BY CGROUP LEAF (satellites plan, merge 150db2d00;
+#    decisions.md:114 "Supervision census (C4)"; plan.md:181 "Single carve
+#    point (G)"; NC12) ───────────────────────────────────────────────────────
+# A satellite-node (today `ensemble-views.service`, the pre-cutover public
+# live-views unit) runs the SAME frozen binary as the kingdom-node (the main
+# daemon), so the ownership tiers admit its pids — and the census then
+# (a) faults Check A (`owned-pids-outside-unit-cgroup` ⇒ exit 78), (b) lets the
+# AUTO resolver mis-resolve $SUPERVISION_UNIT to the satellite unit (`head -1`),
+# and (c) the pid-scoped stop shapes would TERM it (NC2 fails). E2: "A
+# SATELLITE IS AN INDEPENDENT PROCESS … survives main stop/restart … no main
+# signals." The carve-out REMOVES a supervised satellite pid from the owned set
+# at the single carve point — `_supervision_owned_pids` (the census, below)
+# and the Tier-1b comm tier `_classify` of scripts/stop-ensemble.sh (it
+# sources lib.sh and calls the same predicate) — by cgroup leaf, never
+# path-based:
+#     pid → /proc/<pid>/cgroup → leaf ∈ the SATELLITE LEAF SET → unit on disk
+#     → the BASE file declares PartOf=<our unit>.
+# <our unit> is exactly $SUPERVISION_UNIT (or $ENSEMBLE_RESTART_UNIT) when one
+# is explicitly set; under the AUTO resolver — the live condition — it is the
+# cgroup leaf of at least one OTHER owned candidate (the unit we actually own
+# pids in); with no such core candidate nothing is carved (fail closed).
+# STRICT, FAIL-CLOSED: PartOf declared in the BASE file; any drop-in assigning
+# a relationship key (PartOf/Wants/Requires/BindsTo/Before/After/ExecStart) ⇒
+# refuse; strict INI sub-grammar (a trailing `\` continuation or a quote on a
+# consumed line, or a line without `=` ⇒ unit-unparsable); masked ⇒ refuse;
+# unreadable ⇒ refuse (the main unit is 0600 root — it is never parsed and no
+# `.wants` directory is read); unit missing ⇒ refuse. Every refusal simply
+# LEAVES the pid in the owned set ⇒ the existing stray path ⇒ exit 78 with the
+# unchanged token. Off Linux: zero /proc and zero disk reads. Zero disk reads
+# while no candidate sits in a satellite leaf. The pipeline sends NO signal to
+# a satellite and never halts on one. Two honest caveats:
+#  * POST-CUTOVER is where NC1/NC2 bite: pre-cutover the old views unit
+#    declares PartOf=ensemble-main.service and PartOf= propagates STOP
+#    unconditionally (systemd.unit(5), host v255) — the carve-out cannot and
+#    does not prevent systemd's OWN propagation (the plan sequences the
+#    cutover disable-first → promote → verify for exactly that reason). What
+#    the carve-out prevents is the PID-SCOPED shapes TERMing a satellite
+#    (NC12), the AUTO resolver mis-resolving the unit, and the stray halt.
+#  * the legacy STOP_BY_PORT=1 escape hatch kills port holders directly by
+#    design (its own loud "can terminate unrelated listeners" opt-in) and is
+#    NOT a classified stop shape — out of scope for the carve.
+# On a unit-managed stop/restart post-cutover the unit has no PartOf=; there
+# the carve-out is what keeps the pid-scoped shapes from TERMing it, and the
+# satellite simply survives the swap untouched (plan E10 — left alone on its
+# release).
+
+# _supervision_satellite_leaves — THE ONE overridable satellite leaf list
+# (invariant I11: tests never read live-shaped paths). Entries may be exact
+# names or shell globs. Default: the pre-cutover unit ONLY.
+#   NOT in this commission (R6 / adjudication 3.3): the post-cutover transient
+#   leaf `ensemble-satellite-*@*.service` — it declares NO PartOf= by design
+#   (plan.md:99) so the PartOf=<unit> primary cannot apply to it, and an agent
+#   can mint a transient unit under that name today (plan W2: `--unit=` values
+#   bypass the guard) ⇒ a pattern-only carve would be a self-grantable
+#   whitelist. The satellites Phase-1 lane adds that leaf HERE, in ONE line,
+#   TOGETHER with its own `--unit=` guard.
+_supervision_satellite_leaves() {
+    local l
+    for l in ${ENSEMBLE_SUPERVISION_SATELLITE_LEAVES:-ensemble-views.service}; do
+        [ -n "$l" ] || continue
+        printf '%s\n' "$l"
+    done
+}
+
+# _supervision_satellite_leaf_match <leaf> <leaves-space-list> — pure
+# membership test (no fork): rc 0 when <leaf> matches a satellite leaf.
+_supervision_satellite_leaf_match() {
+    local leaf="${1:-}" leaves="${2:-}" l
+    [ -n "$leaf" ] || return 1
+    for l in $leaves; do
+        # shellcheck disable=SC2254  # the leaf list is glob-shaped by design
+        case "$leaf" in $l) return 0 ;; esac
+    done
+    return 1
+}
+
+# _supervision_realpath <path> — bounded, fork-light canonicaliser (dirs via
+# `cd -P && pwd -P`, the final component via a bounded readlink chase).
+# Portable to bash 3.2 / BSD: `readlink -f` is deliberately NOT used.
+# Prints the canonical path; rc 1 when a parent directory cannot be resolved.
+_supervision_realpath() {
+    local cur="${1:-}" dir base tgt n=0
+    [ -n "$cur" ] || return 1
+    case "$cur" in
+        /*) ;;
+        *) cur="$PWD/$cur" ;;
+    esac
+    dir="$(cd -P "$(dirname "$cur")" 2>/dev/null && pwd -P)" || return 1
+    base="$(basename "$cur")"
+    cur="$dir/$base"
+    while [ -L "$cur" ] && [ "$n" -lt 16 ]; do
+        tgt="$(readlink "$cur" 2>/dev/null)" || return 1
+        case "$tgt" in
+            /*) cur="$tgt" ;;
+            *) cur="$dir/$tgt" ;;
+        esac
+        dir="$(cd -P "$(dirname "$cur")" 2>/dev/null && pwd -P)" || return 1
+        base="$(basename "$cur")"
+        cur="$dir/$base"
+        n=$(( n + 1 ))
+    done
+    printf '%s\n' "$cur"
+}
+
+# _supervision_unit_dirs — the satellite unit-file search dirs, canonical and
+# realpath-deduped, in systemd's SYSTEM-unit precedence order (the admin dir
+# first; /run/systemd/transient, *.control, *.attached and the generator dirs
+# are deliberately absent — a transient unit can never resolve here).
+#   * ENSEMBLE_SUPERVISION_UNIT_DIRS (space-separated) REPLACES the list;
+#   * else, when SUPERVISION_UNIT_DIR was set explicitly (the test seam /
+#     adopt-unit DEST convention — Q1 ruling) it IS the whole list;
+#   * else the default: SUPERVISION_UNIT_DIR (=/etc/systemd/system),
+#     /run/systemd/system, /usr/local/lib/systemd/system, /usr/lib/systemd/system.
+_supervision_unit_dirs() {
+    local d real seen="" list
+    if [ -n "${ENSEMBLE_SUPERVISION_UNIT_DIRS:-}" ]; then
+        list="$ENSEMBLE_SUPERVISION_UNIT_DIRS"
+    elif [ "${SUPERVISION_UNIT_DIR_EXPLICIT:-}" = "set" ]; then
+        list="$SUPERVISION_UNIT_DIR"
+    else
+        list="$SUPERVISION_UNIT_DIR /run/systemd/system /usr/local/lib/systemd/system /usr/lib/systemd/system"
+    fi
+    for d in $list; do
+        [ -n "$d" ] || continue
+        real="$(_supervision_realpath "$d" 2>/dev/null)" || real="$d"
+        case " $seen " in
+            *" $real "*) continue ;;
+        esac
+        seen="$seen $real"
+        printf '%s\n' "$real"
+    done
+}
+
+# _su_parse_file <file> <is_dropin 0|1> — the STRICT sub-grammar reader for
+# one unit file. Accumulates PartOf= tokens (from [Unit]) into _SU_PARTOF.
+# rc 1 + _SU_REASON on any refusal. It never guesses systemd's quoting:
+#   * whole-line `#` / `;` comments are stripped; blank lines are skipped;
+#   * a trailing `\` continuation on ANY non-comment line ⇒ unparsable;
+#   * a quote character (`"` / `'`) or an inline `#` / `;` on a PartOf= line
+#     (the one value this reader consumes) ⇒ unparsable;
+#   * a non-comment, non-section line without `=` ⇒ unparsable;
+#   * a section header must be `[A-Za-z0-9]+`;
+#   * in a DROP-IN, PartOf/Wants/Requires/BindsTo/Before/After/ExecStart
+#     disqualify the unit outright (site state must never CREATE or RESET a
+#     satellite's supervision relationship).
+# The file is read line-by-line from the file itself — its content is NEVER
+# expanded by the shell.
+_su_parse_file() {
+    local file="${1:-}" is_dropin="${2:-0}" line lt sec="" key val
+    if [ ! -f "$file" ] || [ ! -r "$file" ] || ! cat -- "$file" >/dev/null 2>&1; then
+        if [ "$is_dropin" = 1 ]; then _SU_REASON="dropin-unreadable"; else _SU_REASON="unit-unreadable"; fi
+        return 1
+    fi
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%$'\r'}"
+        # leading-whitespace trim via a case loop (bash 3.2-safe: no
+        # nested-quote ${var#"${...}"} form, which older bash treats
+        # literally)
+        lt="$line"
+        while :; do
+            case "$lt" in
+                [[:space:]]*) lt="${lt#?}" ;;
+                *) break ;;
+            esac
+        done
+        case "$lt" in
+            ''|'#'*|';'*) continue ;;
+        esac
+        case "$lt" in
+            *\\) _SU_REASON="unit-unparsable"; return 1 ;;
+        esac
+        case "$lt" in
+            '['*']')
+                sec="${lt#\[}"
+                sec="${sec%%\]*}"
+                case "$sec" in
+                    ''|*[!A-Za-z0-9]*) _SU_REASON="unit-unparsable"; return 1 ;;
+                esac
+                continue
+                ;;
+        esac
+        case "$lt" in
+            *=*)
+                key="${lt%%=*}"
+                val="${lt#*=}"
+                ;;
+            *) _SU_REASON="unit-unparsable"; return 1 ;;
+        esac
+        # right-trim the key / left-trim the value via case loops
+        while :; do
+            case "$key" in
+                *[[:space:]]) key="${key%?}" ;;
+                *) break ;;
+            esac
+        done
+        case "$key" in
+            ''|*[!A-Za-z0-9_]*) _SU_REASON="unit-unparsable"; return 1 ;;
+        esac
+        while :; do
+            case "$val" in
+                [[:space:]]*) val="${val#?}" ;;
+                *) break ;;
+            esac
+        done
+        if [ "$is_dropin" = 1 ]; then
+            case "$key" in
+                PartOf) _SU_REASON="partof-in-dropin"; return 1 ;;
+                Wants|Requires|BindsTo|Before|After|ExecStart) _SU_REASON="dropin-relationship-key"; return 1 ;;
+            esac
+        fi
+        if [ "$sec" = "Unit" ] && [ "$key" = "PartOf" ]; then
+            case "$val" in
+                *[\"\'\#\;]*) _SU_REASON="unit-unparsable"; return 1 ;;
+            esac
+            _SU_PARTOF="$_SU_PARTOF $val"
+        fi
+    done < "$file"
+    return 0
+}
+
+# _supervision_unit_effective <unit> — the effective config of <unit> from
+# DISK (base file + `<unit>.d/*.conf` drop-ins). rc 0 + _SU_PARTOF (the
+# whitespace-joined PartOf= tokens of the BASE file) on success; rc 1 +
+# _SU_REASON on any refusal. Base rules: a symlink to /dev/null ⇒ masked; a
+# canonical basename other than <unit> ⇒ alias; not a regular readable file ⇒
+# unit-unreadable. Drop-in rules (systemd.unit(5), v255): a basename found in
+# two dirs resolves to the HIGHEST-precedence dir (first wins); files with
+# DIFFERENT names apply in lexicographic order of their basename regardless of
+# dir — the order decides WHICH drop-ins are read, and any read drop-in
+# carrying a relationship key refuses the unit.
+_supervision_unit_effective() {
+    local U="${1:-}" d base="" real name dd f t lc_saved="" lc_set=0 files=""
+    local seen_names="" raw_entries="" sorted_names="" nm ename epath prefix suffix
+    _SU_PARTOF=""; _SU_REASON=""
+    [ -n "$U" ] || { _SU_REASON="unit-missing"; return 1; }
+    for d in $(_supervision_unit_dirs); do
+        if [ -L "$d/$U" ] || [ -e "$d/$U" ]; then
+            base="$d/$U"
+            break
+        fi
+    done
+    [ -n "$base" ] || { _SU_REASON="unit-missing"; return 1; }
+    if [ -L "$base" ]; then
+        t="$(readlink "$base" 2>/dev/null)"
+        case "$t" in
+            /dev/null|*/dev/null) _SU_REASON="unit-masked"; return 1 ;;
+        esac
+    fi
+    real="$(_supervision_realpath "$base" 2>/dev/null)" || { _SU_REASON="unit-missing"; return 1; }
+    name="${real##*/}"
+    [ "$name" = "$U" ] || { _SU_REASON="exotic-alias"; return 1; }
+    _su_parse_file "$real" 0 || return 1
+    prefix="${U%%-*}"
+    suffix="${U##*.}"
+    for d in $(_supervision_unit_dirs); do
+        dd="$d/$U.d"
+        if [ -e "$dd" ] || [ -L "$dd" ]; then
+            if [ ! -d "$dd" ] || [ -L "$dd" ]; then
+                _SU_REASON="exotic-dropin-dir"; return 1
+            fi
+            if [ -n "${LC_ALL:-}" ]; then lc_saved="$LC_ALL"; lc_set=1; else lc_set=0; fi
+            LC_ALL=C
+            for f in "$dd"/*.conf; do
+                [ -e "$f" ] || continue
+                if [ ! -f "$f" ]; then
+                    if [ "$lc_set" = 1 ]; then LC_ALL="$lc_saved"; else unset LC_ALL; fi
+                    _SU_REASON="exotic-dropin-dir"; return 1
+                fi
+                nm="${f##*/}"
+                case " $seen_names " in
+                    *" $nm "*) continue ;;
+                esac
+                seen_names="$seen_names $nm"
+                raw_entries="${raw_entries}${nm}|${f}
+"
+            done
+            if [ "$lc_set" = 1 ]; then LC_ALL="$lc_saved"; else unset LC_ALL; fi
+        fi
+        for f in "$d/${prefix}-.${suffix}.d"/*.conf "$d/${suffix}.d"/*.conf; do
+            [ -e "$f" ] || continue
+            _SU_REASON="exotic-dropin-dir"; return 1
+        done
+    done
+    if [ -n "$seen_names" ]; then
+        sorted_names="$(printf '%s\n' $seen_names | LC_ALL=C sort)"
+        while IFS= read -r nm; do
+            [ -n "$nm" ] || continue
+            while IFS='|' read -r ename epath; do
+                if [ "$ename" = "$nm" ]; then
+                    files="$files $epath"
+                    break
+                fi
+            done <<EOF
+$raw_entries
+EOF
+        done <<EOF
+$sorted_names
+EOF
+    fi
+    for f in $files; do
+        _su_parse_file "$f" 1 || return 1
+    done
+    return 0
+}
+
+# _supervision_satellite_qualifies <leaf> <explicit-target or ''> <core-leaves>
+# — the PartOf=$unit rule. With an explicit target the BASE file must declare
+# exactly it; under AUTO any declared PartOf token must be a core leaf.
+# rc 0 = supervised satellite (_SAT_REASON=qualified); rc 1 = refused.
+_supervision_satellite_qualifies() {
+    local leaf="${1:-}" target="${2:-}" core="${3:-}" t
+    _supervision_unit_effective "$leaf" || { _SAT_REASON="$_SU_REASON"; return 1; }
+    if [ -n "$target" ]; then
+        case " $_SU_PARTOF " in
+            *" $target "*) _SAT_REASON="qualified"; return 0 ;;
+        esac
+        _SAT_REASON="partof-target-mismatch"
+        return 1
+    fi
+    for t in $_SU_PARTOF; do
+        case " $core " in
+            *" $t "*) _SAT_REASON="qualified"; return 0 ;;
+        esac
+    done
+    _SAT_REASON="no-core-partof"
+    return 1
+}
+
+# _supervision_satellite_carve <pid> <core-leaves> — THE carve predicate.
+# rc 0 = the pid is a SUPERVISED SATELLITE ⇒ carve it out of the owned set;
+# rc 1 = not carved (every refusal — the pid stays owned). _SAT_REASON carries
+# the reason for the operator-visible note; _SAT_CACHE caches the unit-file
+# verdict per `leaf|target` within a process (per-unit discovery once).
+# The target: $SUPERVISION_UNIT, else $ENSEMBLE_RESTART_UNIT, else AUTO
+# (relationship to the core leaves). uname FIRST — zero reads off Linux.
+_supervision_satellite_carve() {
+    local pid="${1:-}" core="${2:-}" leaf target key line rest t leaves
+    _SAT_REASON=""
+    [ -n "$pid" ] || { _SAT_REASON="no-pid"; return 1; }
+    [ "$(uname -s)" = "Linux" ] || { _SAT_REASON="non-linux"; return 1; }
+    leaves="$(_supervision_satellite_leaves)"
+    [ -n "$leaves" ] || { _SAT_REASON="no-satellite-leaves"; return 1; }
+    # AUTO with no core candidate (no OTHER owned pid to anchor the PartOf
+    # target on) => nothing can qualify: short-circuit BEFORE any cgroup or
+    # unit-file read (fail closed; keeps disk out of the empty-set path).
+    if [ -z "${SUPERVISION_UNIT:-${ENSEMBLE_RESTART_UNIT:-}}" ] && [ -z "$core" ]; then
+        _SAT_REASON="no-core-leaves"
+        return 1
+    fi
+    leaf="$(_supervision_pid_cgroup_leaf "$pid" 2>/dev/null)" || leaf=""
+    [ -n "$leaf" ] || { _SAT_REASON="cgroup-unreadable"; return 1; }
+    _supervision_satellite_leaf_match "$leaf" "$leaves" || { _SAT_REASON="leaf-not-satellite"; return 1; }
+    target="${SUPERVISION_UNIT:-${ENSEMBLE_RESTART_UNIT:-}}"
+    if [ -n "$target" ]; then
+        key="$leaf|$target|"
+    else
+        key="$leaf|auto|$core"
+    fi
+    if [ -n "${_SAT_CACHE:-}" ]; then
+        while IFS= read -r line; do
+            [ -n "$line" ] || continue
+            t="${line%%|*}"
+            rest="${line#*|}"
+            case "$rest" in
+                *"|$key") _SAT_REASON="${rest%%|*}"; return "$t" ;;
+            esac
+        done <<EOF
+$_SAT_CACHE
+EOF
+    fi
+    _supervision_satellite_qualifies "$leaf" "$target" "$core"
+    t=$?
+    # cache line: rc|reason|key (reason has no `|`; parsed without any
+    # nested-quote ${var#"$x"} form — bash 3.2-safe)
+    _SAT_CACHE="${_SAT_CACHE:-}
+$t|$_SAT_REASON|$key"
+    return "$t"
+}
+
 # _supervision_owned_pids — pid discovery MIRRORING the anchored ownership
 # tiers of scripts/stop-ensemble.sh (_list_candidates + _classify, :157-226
 # — the design cites the tier contract at :11-25). Pinned mirror, not a
@@ -10057,6 +10442,40 @@ _supervision_owned_pids() {
     esc="$(_supervision_ere_escape "$INSTALL_DIR")"
     phys="$(cd -P "$INSTALL_DIR" 2>/dev/null && pwd || printf '%s' "$INSTALL_DIR")"
     esc_phys="$(_supervision_ere_escape "$phys")"
+    # C4 carve-out state (additive — see the block above this function). The
+    # `linux` gate keeps every /proc and disk read of the carve OFF non-Linux
+    # hosts; the tiers below and the inline cwd gate are byte-identical to the
+    # pre-carve function — the carve is a step AFTER them (pass 1 collects the
+    # admitted candidates + leaves, pass 2 decides the satellite-leaf ones).
+    local cands="" cpid cleaf sat_present=0 core_leaves="" leaves="" linux=0 cwd
+    if [ "$(uname -s)" = "Linux" ]; then
+        linux=1
+        leaves="$(_supervision_satellite_leaves)"
+    fi
+    while read -r pid; do
+            [ -n "$pid" ] || continue
+            # Tier-1b candidates without an anchored path need the cwd
+            # ownership check (foreign installs / dev daemons / editors
+            # must never be probed). Anchored-path pids (tier 1a) pass.
+            if ! ps -o args= -p "$pid" 2>/dev/null | grep -Eq \
+                "(${esc}|${esc_phys})/(current/)?ensemble-prod( |$)|${esc}/launcher\.sh( |$)"; then
+                cwd="$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)"
+                [ "$cwd" = "$INSTALL_DIR" ] || [ "$cwd" = "$phys" ] || continue
+            fi
+            # ── C4 carve-out by cgroup leaf — pass 1 (collect; NO disk read):
+            # a candidate sitting in a satellite leaf is decided AFTER the
+            # loop, because under the AUTO resolver its PartOf target must be
+            # the leaf of at least one OTHER owned candidate. Nothing is read
+            # off Linux (the carve is a no-op there).
+            cleaf=""
+            if [ "$linux" = 1 ] && [ -n "$leaves" ]; then
+                cleaf="$(_supervision_pid_cgroup_leaf "$pid" 2>/dev/null)" || cleaf=""
+                if [ -n "$cleaf" ] && _supervision_satellite_leaf_match "$cleaf" "$leaves"; then
+                    sat_present=1
+                fi
+            fi
+            cands="$cands $pid|$cleaf"
+    done < <(
     {
         pgrep -f "${esc}/launcher\.sh( |$)" 2>/dev/null
         pgrep -f "${esc}/ensemble-prod( |$)" 2>/dev/null
@@ -10068,19 +10487,34 @@ _supervision_owned_pids() {
                 if (args ~ /(ensemble-prod)( |$)/ || comm ~ /ensemble-prod/ || \
                     args ~ /(^|\/)launcher\.sh( |$)/)
                     print pid}'
-    } 2>/dev/null | sort -n | awk '!seen[$0]++' \
-      | while read -r pid; do
-            [ -n "$pid" ] || continue
-            # Tier-1b candidates without an anchored path need the cwd
-            # ownership check (foreign installs / dev daemons / editors
-            # must never be probed). Anchored-path pids (tier 1a) pass.
-            if ! ps -o args= -p "$pid" 2>/dev/null | grep -Eq \
-                "(${esc}|${esc_phys})/(current/)?ensemble-prod( |$)|${esc}/launcher\.sh( |$)"; then
-                cwd="$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)"
-                [ "$cwd" = "$INSTALL_DIR" ] || [ "$cwd" = "$phys" ] || continue
-            fi
-            printf '%s\n' "$pid"
+    } 2>/dev/null | sort -n | awk '!seen[$0]++'
+    )
+    # ── C4 carve-out, pass 2 — zero disk reads while no candidate sits in a
+    # satellite leaf. Core leaves = the cgroup leaves of the OTHER owned
+    # candidates (the unit we actually own pids in); a satellite-leaf
+    # candidate is carved only when its unit's BASE file declares PartOf that
+    # unit (or the explicitly set one). Any refusal leaves it owned.
+    if [ "$sat_present" = 1 ]; then
+        _SAT_CACHE=""
+        for c in $cands; do
+            cleaf="${c#*|}"
+            [ -n "$cleaf" ] || continue
+            _supervision_satellite_leaf_match "$cleaf" "$leaves" && continue
+            case " $core_leaves " in
+                *" $cleaf "*) ;;
+                *) core_leaves="$core_leaves $cleaf" ;;
+            esac
         done
+    fi
+    for c in $cands; do
+        cpid="${c%%|*}"
+        cleaf="${c#*|}"
+        if [ "$sat_present" = 1 ] && [ -n "$cleaf" ] && _supervision_satellite_leaf_match "$cleaf" "$leaves"; then
+            _supervision_satellite_carve "$cpid" "$core_leaves" && continue
+        fi
+        printf '%s\n' "$cpid"
+    done
+    return 0
 }
 
 # _supervision_port_holders — the LISTENING pids on $PORT (Fix #2,
@@ -10246,11 +10680,16 @@ _supervision_pid_in_launchd_lineage() {
 # rung (full path). A third copy of this parse must never be minted
 # (promote-handback-halt Phase 1 §5.3, A32). EVERY /proc read is behind
 # [ -r ... ] per the P1 contract.
+# TEST SEAM (C4 satellite carve-out, 2026-12-19): ENSEMBLE_SUPERVISION_PROC_ROOT
+# (default /proc) lets the carve-out's suites inject a synthetic cgroup for
+# REAL fixture processes without touching a live cgroup — the house
+# "injected proc_root" rule (satellites plan W9; precedent
+# ENSEMBLE_RETENTION_PROC_ROOT). Unset ⇒ byte-identical to the historical read.
 _supervision_pid_cgroup_path() {
     local pid="${1:-}" line path
     [ -n "$pid" ] || return 1
-    [ -r "/proc/$pid/cgroup" ] || return 1
-    line="$(tail -n 1 "/proc/$pid/cgroup" 2>/dev/null)" || return 1
+    [ -r "${ENSEMBLE_SUPERVISION_PROC_ROOT:-/proc}/$pid/cgroup" ] || return 1
+    line="$(tail -n 1 "${ENSEMBLE_SUPERVISION_PROC_ROOT:-/proc}/$pid/cgroup" 2>/dev/null)" || return 1
     [ -n "$line" ] || return 1
     path="${line##*:}"
     printf '%s\n' "$path"

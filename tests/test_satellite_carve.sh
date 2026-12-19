@@ -1,0 +1,370 @@
+#!/bin/bash
+# ============================================================================
+# tests/test_satellite_carve.sh — commission promote-supervised-satellites
+# (2026-12-19; binding redesign: satellites plan C4 "carve-out by cgroup leaf",
+# decisions.md:114; plan.md:181 "Single carve point (G)"; NC12; adjudication
+# memo §7.3 "no split brain at base" + §6.4 Finding A).
+# ============================================================================
+# A SUPERVISED SATELLITE (a unit whose cgroup leaf is in the satellite leaf
+# set — default only `ensemble-views.service` — and whose BASE unit file
+# declares PartOf=<our unit>) is carved OUT of the owned set at BOTH carve
+# points, by cgroup leaf, never path-based:
+#     (a) the census  — `_supervision_owned_pids` (scripts/upgrade/lib.sh)
+#     (b) the stop    — `_classify` (scripts/stop-ensemble.sh)
+# Every refusal (no unit file, masked, unreadable, PartOf only in a drop-in,
+# a drop-in assigning a relationship key, malformed grammar, wrong target,
+# leaf not in the set) simply LEAVES the pid owned ⇒ the existing stray path
+# (unchanged token `owned-pids-outside-unit-cgroup` / the pid-scoped stop).
+#
+#   A  census carve-out — explicit target, AUTO target (core-leaf rule),
+#      ENSEMBLE_RESTART_UNIT target.
+#   B  refusals stay owned — missing unit, masked, PartOf-in-drop-in,
+#      drop-in relationship key, quote/continuation grammar, PartOf to a
+#      non-core unit, unknown leaf, post-cutover leaf (out of scope, R6).
+#   C  the one-line leaf-list extension works (`ENSEMBLE_SUPERVISION_SATELLITE_
+#      LEAVES`) and still requires PartOf.
+#   D  stop-side carve — DRY_RUN: the satellite pid is never "would signal",
+#      the main pid is; no-relationship variant stays owned.
+#   E  structural pins — two carve points exist, ONE predicate, default leaf
+#      set is exactly `ensemble-views.service`, non-Linux reads nothing.
+#
+# FENCES (all load-bearing):
+#   * FAKE_HOME under /tmp + POSTGRES_* scrubbed per-variable (never the
+#     silent `env -u POSTGRES_*` no-op); ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0
+#     and ENSEMBLE_RAM_GUARD=0;
+#   * every path is a mktemp fixture under /tmp (never a live-shaped path):
+#     INSTALL_DIR fixture, unit dir via ENSEMBLE_SUPERVISION_UNIT_DIRS /
+#     SUPERVISION_UNIT_DIR (Q1 ruling), synthetic /proc via the deliberate
+#     ENSEMBLE_SUPERVISION_PROC_ROOT seam (lib.sh `_supervision_pid_cgroup_path`);
+#   * candidates are REAL fixture processes (`exec -a` argv under the fixture
+#     install dir) so pgrep/ps/awk resolve them exactly as in production; the
+#     cgroup row comes from the injected proc root, never the live cgroup;
+#   * cleanup: only fixtures under /tmp (escape guard), decoys killed -9.
+#
+# Run:
+#   bash tests/test_satellite_carve.sh
+# ============================================================================
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+LIB="$REPO_ROOT/scripts/upgrade/lib.sh"
+STOP="$REPO_ROOT/scripts/stop-ensemble.sh"
+
+PASS=0
+FAIL=0
+FAILED_TESTS=""
+_p() { PASS=$((PASS + 1)); }
+_f() {
+    FAIL=$((FAIL + 1))
+    FAILED_TESTS="$FAILED_TESTS
+  ✗ $1"
+    printf 'FAIL: %s\n' "$1" >&2
+}
+
+TMP="$(mktemp -d /tmp/ae-satcarve.XXXXXX)" || { echo "mktemp failed" >&2; exit 2; }
+case "$TMP" in
+    /tmp/ae-satcarve.*) ;;
+    *) echo "REFUSING: fixture dir $TMP is not under /tmp" >&2; exit 2 ;;
+esac
+DECOYS=""
+cleanup() {
+    local p
+    for p in $DECOYS; do kill -9 "$p" 2>/dev/null || true; done
+    case "$TMP" in
+        /tmp/ae-satcarve.*) rm -rf "$TMP" 2>/dev/null || true ;;
+    esac
+}
+trap cleanup EXIT
+
+# ── env fence ───────────────────────────────────────────────────────────────
+mkdir -p "$TMP/home"
+export HOME="$TMP/home"
+unset POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD POSTGRES_HOST POSTGRES_PORT POSTGRES_URL DATABASE_URL
+unset SUPERVISION_UNIT ENSEMBLE_RESTART_UNIT ENSEMBLE_SUPERVISION_SATELLITE_LEAVES 2>/dev/null || true
+export ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0
+export ENSEMBLE_RAM_GUARD=0
+
+INSTALL="$TMP/install"
+UNITS="$TMP/units"
+PROC="$TMP/proc"
+mkdir -p "$INSTALL/current" "$UNITS" "$PROC"
+PORT=19987
+
+export ENSEMBLE_SUPERVISION_PROC_ROOT="$PROC"
+export ENSEMBLE_SUPERVISION_UNIT_DIRS="$UNITS"
+export SUPERVISION_UNIT_DIR="$UNITS"
+
+# ── fixture helpers ─────────────────────────────────────────────────────────
+# mkunit <name> <partof-tokens or ''> — base unit file with a clean shape.
+mkunit() {
+    local name="$1" partof="${2:-}"
+    {
+        printf '[Unit]\n'
+        printf 'Description=fixture %s\n' "$name"
+        [ -n "$partof" ] && printf 'PartOf=%s\n' "$partof"
+        printf '[Service]\n'
+        printf 'Type=simple\n'
+        printf 'ExecStart=/bin/true\n'
+        printf '[Install]\n'
+        printf 'WantedBy=multi-user.target\n'
+    } > "$UNITS/$name"
+}
+
+# spawn_decoy <leaf> [write-cgroup 1|0] — a real process whose argv is the
+# anchored tier-1a shape under the FIXTURE install dir; cgroup row synthetic.
+spawn_decoy() {
+    local leaf="$1" write="${2:-1}" p
+    bash -c 'exec -a "$1" sleep 900' _ "$INSTALL/current/ensemble-prod" >/dev/null 2>&1 &
+    p=$!
+    DECOYS="$DECOYS $p"
+    if [ "$write" = "1" ]; then
+        mkdir -p "$PROC/$p"
+        printf '0::/system.slice/%s\n' "$leaf" > "$PROC/$p/cgroup"
+    fi
+    sleep 0.2
+    printf '%s\n' "$p"
+}
+
+# set_leaf <pid> <leaf> — rewrite the synthetic cgroup row of a decoy.
+set_leaf() {
+    mkdir -p "$PROC/$1"
+    printf '0::/system.slice/%s\n' "$2" > "$PROC/$1/cgroup"
+}
+
+# census — runs the REAL `_supervision_owned_pids` with the fixture env.
+census() {
+    bash -c 'export INSTALL_DIR="$1"; . "$2" >/dev/null 2>&1; _supervision_owned_pids' _ "$INSTALL" "$LIB" 2>/dev/null
+}
+
+# stop_dry — runs the REAL stop-ensemble.sh in DRY_RUN against the fixture.
+stop_dry() {
+    DRY_RUN=1 WAIT_S=3 bash "$STOP" "$INSTALL" "$PORT" 2>&1
+}
+
+in_list() { # in_list <needle> <newline-list>
+    printf '%s\n' "$2" | grep -qx "$1"
+}
+
+# ── A. census carve-out ─────────────────────────────────────────────────────
+mkunit ensemble-main.service ""
+mkunit ensemble-views.service "ensemble-main.service"
+MAIN="$(spawn_decoy ensemble-main.service)"
+VIEWS="$(spawn_decoy ensemble-views.service)"
+STRAY="$(spawn_decoy unrelated.service)"
+
+echo "== A: census carve-out (main=$MAIN views=$VIEWS stray=$STRAY) =="
+
+# A1 — explicit target
+OUT="$(SUPERVISION_UNIT=ensemble-main.service census)"
+in_list "$MAIN" "$OUT" && _p || _f "A1 explicit: main pid missing from owned set"
+in_list "$STRAY" "$OUT" && _p || _f "A1 explicit: stray pid missing from owned set"
+in_list "$VIEWS" "$OUT" && _f "A1 explicit: satellite pid NOT carved out" || _p
+
+# A2 — AUTO (the live condition): PartOf target = cgroup leaf of an OTHER
+# owned candidate (ensemble-main.service)
+OUT="$(census)"
+in_list "$MAIN" "$OUT" && _p || _f "A2 AUTO: main pid missing"
+in_list "$VIEWS" "$OUT" && _f "A2 AUTO: satellite pid NOT carved out" || _p
+in_list "$STRAY" "$OUT" && _p || _f "A2 AUTO: stray pid missing"
+
+# A3 — ENSEMBLE_RESTART_UNIT is the explicit target when SUPERVISION_UNIT unset
+OUT="$(ENSEMBLE_RESTART_UNIT=ensemble-main.service census)"
+in_list "$VIEWS" "$OUT" && _f "A3 restart-unit target: satellite pid NOT carved" || _p
+
+# A4 — output stays numerically sorted (the two-pass collect preserves order)
+OUT="$(census)"
+SORTED="$(printf '%s\n' "$OUT" | sort -n)"
+[ "$OUT" = "$SORTED" ] && _p || _f "A4 census output not numerically sorted"
+
+# ── B. refusals stay owned ──────────────────────────────────────────────────
+echo "== B: refusals stay owned =="
+
+# B1 — no PartOf= at all
+mkunit ensemble-views.service ""
+OUT="$(census)"
+in_list "$VIEWS" "$OUT" && _p || _f "B1 no-PartOf: satellite pid carved without PartOf (must stay owned)"
+
+# B2 — PartOf only in a drop-in (base file has none) ⇒ refused
+mkunit ensemble-views.service ""
+mkdir -p "$UNITS/ensemble-views.service.d"
+printf '[Unit]\nPartOf=ensemble-main.service\n' > "$UNITS/ensemble-views.service.d/10-partof.conf"
+OUT="$(census)"
+in_list "$VIEWS" "$OUT" && _p || _f "B2 PartOf-in-drop-in: pid carved (must refuse, stays owned)"
+rm -rf "$UNITS/ensemble-views.service.d"
+
+# B3 — a drop-in assigning a relationship key on an otherwise-good unit ⇒ refused
+mkunit ensemble-views.service "ensemble-main.service"
+mkdir -p "$UNITS/ensemble-views.service.d"
+printf '[Unit]\nAfter=other.service\n' > "$UNITS/ensemble-views.service.d/10-after.conf"
+OUT="$(census)"
+in_list "$VIEWS" "$OUT" && _p || _f "B3 drop-in After: pid carved (must refuse, stays owned)"
+printf '[Service]\nExecStart=/bin/false\n' > "$UNITS/ensemble-views.service.d/10-after.conf"
+OUT="$(census)"
+in_list "$VIEWS" "$OUT" && _p || _f "B3 drop-in ExecStart: pid carved (must refuse, stays owned)"
+# a BENIGN drop-in does not disqualify
+printf '[Service]\nEnvironment=X=1\n' > "$UNITS/ensemble-views.service.d/10-after.conf"
+OUT="$(census)"
+in_list "$VIEWS" "$OUT" && _f "B3 benign drop-in: satellite pid NOT carved" || _p
+rm -rf "$UNITS/ensemble-views.service.d"
+
+# B4 — grammar: quoted value / trailing continuation ⇒ unit-unparsable ⇒ owned
+mkunit ensemble-views.service '"ensemble-main.service"'
+OUT="$(census)"
+in_list "$VIEWS" "$OUT" && _p || _f "B4 quoted PartOf: pid carved (must stay owned)"
+{
+    printf '[Unit]\n'
+    printf 'Description=bad continuation\n'
+    printf 'PartOf=ensemble-main.service \\\n'
+    printf 'Wants=x.service\n'
+    printf '[Service]\nType=simple\nExecStart=/bin/true\n'
+} > "$UNITS/ensemble-views.service"
+OUT="$(census)"
+in_list "$VIEWS" "$OUT" && _p || _f "B4 continuation line: pid carved (must stay owned)"
+
+# B5 — PartOf a unit that is NOT a core leaf (AUTO) and not the explicit target
+mkunit ensemble-views.service "ensemble-other.service"
+OUT="$(census)"
+in_list "$VIEWS" "$OUT" && _p || _f "B5 non-core PartOf (AUTO): pid carved (must stay owned)"
+OUT="$(SUPERVISION_UNIT=ensemble-main.service census)"
+in_list "$VIEWS" "$OUT" && _p || _f "B5 wrong target (explicit main): pid carved (must stay owned)"
+OUT="$(SUPERVISION_UNIT=ensemble-other.service census)"
+in_list "$VIEWS" "$OUT" && _f "B5 explicit other target: satellite pid NOT carved" || _p
+
+# B6 — masked (symlink to /dev/null)
+mkunit ensemble-views.service "ensemble-main.service"
+rm -f "$UNITS/ensemble-views.service"
+ln -s /dev/null "$UNITS/ensemble-views.service"
+OUT="$(census)"
+in_list "$VIEWS" "$OUT" && _p || _f "B6 masked unit: pid carved (must stay owned)"
+rm -f "$UNITS/ensemble-views.service"
+
+# B7 — unit missing entirely
+OUT="$(census)"
+in_list "$VIEWS" "$OUT" && _p || _f "B7 unit missing: pid carved (must stay owned)"
+
+# B8 — unreadable unit file (skipped for root: root reads 000)
+if [ "$(id -u)" != "0" ]; then
+    mkunit ensemble-views.service "ensemble-main.service"
+    chmod 000 "$UNITS/ensemble-views.service"
+    OUT="$(census)"
+    in_list "$VIEWS" "$OUT" && _p || _f "B8 unreadable unit: pid carved (must stay owned)"
+    chmod 644 "$UNITS/ensemble-views.service"
+fi
+
+# B9 — unknown cgroup leaf is never carved
+mkunit ensemble-views.service "ensemble-main.service"
+set_leaf "$VIEWS" unrelated.service
+OUT="$(census)"
+in_list "$VIEWS" "$OUT" && _p || _f "B9 unknown leaf: pid carved (must stay owned)"
+set_leaf "$VIEWS" ensemble-views.service
+
+# B10 — post-cutover leaf is NOT in the default set (R6: cannot land before
+# the Phase-1 --unit= guard; the leaf-name pattern is a self-grantable
+# whitelist until then)
+SAT="$(spawn_decoy 'ensemble-satellite-views@live.service')"
+mkunit 'ensemble-satellite-views@live.service' "ensemble-main.service"
+OUT="$(census)"
+in_list "$SAT" "$OUT" && _p || _f "B10 post-cutover leaf: pid carved by DEFAULT (must be out of scope, R6)"
+
+# B11 — no cgroup row for the pid (unreadable) ⇒ owned
+NOPROC="$(spawn_decoy unrelated.service 0)"
+OUT="$(census)"
+in_list "$NOPROC" "$OUT" && _p || _f "B11 no proc row: pid missing from owned set (must stay owned)"
+
+# ── C. one-line leaf-list extension still requires PartOf ───────────────────
+echo "== C: leaf-list extension =="
+OUT="$(ENSEMBLE_SUPERVISION_SATELLITE_LEAVES='ensemble-views.service ensemble-satellite-*@*.service' census)"
+in_list "$SAT" "$OUT" && _f "C1 overridden leaf list: satellite-leaf pid NOT carved" || _p
+mkunit 'ensemble-satellite-views@live.service' ""
+OUT="$(ENSEMBLE_SUPERVISION_SATELLITE_LEAVES='ensemble-views.service ensemble-satellite-*@*.service' census)"
+in_list "$SAT" "$OUT" && _p || _f "C2 overridden leaf list without PartOf: pid carved (must require PartOf)"
+
+# restore the default fixture shape
+mkunit ensemble-views.service "ensemble-main.service"
+set_leaf "$VIEWS" ensemble-views.service
+
+# ── D. stop-side carve (the SECOND carve point, DRY_RUN) ────────────────────
+echo "== D: stop-side carve =="
+OUT="$(stop_dry)"
+printf '%s\n' "$OUT" | grep -q "satellite carve-out (C4)" && _p || _f "D1 stop: carve log line missing"
+printf '%s\n' "$OUT" | grep -q "would signal $VIEWS" && _f "D1 stop: satellite pid would be signalled (NC12 violated)" || _p
+printf '%s\n' "$OUT" | grep -q "would signal $MAIN" && _p || _f "D1 stop: main pid NOT selected (owned main must be signalled)"
+printf '%s\n' "$OUT" | grep -q "pid $VIEWS sits in satellite cgroup leaf ensemble-views.service" && _p || _f "D1 stop: carve-out note missing the leaf"
+
+# D2 — satellite unit without PartOf ⇒ still owned (stray is still signalled)
+mkunit ensemble-views.service ""
+OUT="$(stop_dry)"
+printf '%s\n' "$OUT" | grep -q "would signal $VIEWS" && _p || _f "D2 stop no-PartOf: satellite pid NOT selected (must stay owned)"
+
+# D3 — explicit ENSEMBLE_RESTART_UNIT target carves the same
+mkunit ensemble-views.service "ensemble-main.service"
+OUT="$(ENSEMBLE_RESTART_UNIT=ensemble-main.service stop_dry)"
+printf '%s\n' "$OUT" | grep -q "would signal $VIEWS" && _f "D3 stop explicit target: satellite pid would be signalled" || _p
+
+# D4 — no candidate in a satellite leaf ⇒ no carve note (pass not taken)
+OUT="$(ENSEMBLE_SUPERVISION_SATELLITE_LEAVES='no-such-leaf.service' stop_dry)"
+printf '%s\n' "$OUT" | grep -q "satellite carve-out (C4)" && _f "D4 stop: carve note emitted without any satellite-leaf candidate" || _p
+printf '%s\n' "$OUT" | grep -q "would signal $VIEWS" && _p || _f "D4 stop: candidate in non-satellite leaf not selected"
+
+# D5 — nothing was signalled under DRY_RUN (the decoys are still alive)
+if kill -0 "$VIEWS" 2>/dev/null && kill -0 "$MAIN" 2>/dev/null; then _p; else _f "D5 decoy died under DRY_RUN"; fi
+
+# ── F. per-process verdict cache + explicit-target short-circuit ────────────
+echo "== F: cache + short circuit =="
+F_OUT="$(SUPERVISION_UNIT=ensemble-main.service bash -c '
+  export INSTALL_DIR="$1"; . "$2" >/dev/null 2>&1
+  _SAT_CACHE=""
+  _supervision_satellite_carve "$3" ""; r1=$?
+  ENSEMBLE_SUPERVISION_UNIT_DIRS="/nonexistent-dir-xyz"; export ENSEMBLE_SUPERVISION_UNIT_DIRS
+  _supervision_satellite_carve "$3" ""; r2=$?; reason2="$_SAT_REASON"
+  echo "r1=$r1 r2=$r2 reason2=$reason2 lines=$(printf "%s\n" "$_SAT_CACHE" | grep -c "^[01]|")"
+' _ "$INSTALL" "$LIB" "$VIEWS" 2>&1)"
+printf '%s\n' "$F_OUT" | grep -q 'r1=0 r2=0 reason2=qualified lines=1' \
+    && _p || _f "F1 cache: second carve did not answer from _SAT_CACHE ($F_OUT)"
+# AUTO with an empty core set short-circuits (no core candidate ⇒ nothing carved)
+G_OUT="$(bash -c '
+  export INSTALL_DIR="$1"; . "$2" >/dev/null 2>&1
+  _SAT_CACHE=""
+  _supervision_satellite_carve "$3" ""; r=$?; echo "r=$r reason=$_SAT_REASON lines=$(printf "%s\n" "$_SAT_CACHE" | grep -c "^[01]|")"
+' _ "$INSTALL" "$LIB" "$VIEWS" 2>&1)"
+printf '%s\n' "$G_OUT" | grep -q 'r=1 reason=no-core-leaves lines=0' \
+    && _p || _f "F2 short-circuit: AUTO with empty core did not refuse before cache/reads ($G_OUT)"
+
+# Q1 — an explicitly set SUPERVISION_UNIT_DIR is the whole unit-dir list
+# (the fixture dir), with ENSEMBLE_SUPERVISION_UNIT_DIRS unset: the carve
+# still resolves the fixture unit and never reads a live-shaped default.
+Q1_OUT="$( ( unset ENSEMBLE_SUPERVISION_UNIT_DIRS; census ) )"
+in_list "$MAIN" "$Q1_OUT" && _p || _f "Q1 override: main missing when only SUPERVISION_UNIT_DIR is set"
+in_list "$VIEWS" "$Q1_OUT" && _f "Q1 override: satellite NOT carved when only SUPERVISION_UNIT_DIR is set" || _p
+
+# ── E. structural pins ──────────────────────────────────────────────────────
+echo "== E: structural pins =="
+DEF_LINE="$(grep -n 'ENSEMBLE_SUPERVISION_SATELLITE_LEAVES:-' "$LIB" | head -1)"
+printf '%s\n' "$DEF_LINE" | grep -q 'ENSEMBLE_SUPERVISION_SATELLITE_LEAVES:-ensemble-views.service}' \
+    && _p || _f "E1 default satellite leaf set is not exactly ensemble-views.service: $DEF_LINE"
+printf '%s\n' "$DEF_LINE" | grep -q 'ensemble-satellite' \
+    && _f "E1 default leaf set names a post-cutover leaf (R6: out of scope)" || _p
+
+grep -q '^_supervision_satellite_carve() {' "$LIB" && _p || _f "E2 lib.sh carve predicate missing"
+CNT="$(grep -c '_supervision_satellite_carve "' "$STOP")"
+[ "$CNT" = "1" ] && _p || _f "E2 stop-ensemble.sh carve call count=$CNT (want exactly 1 in _classify)"
+grep -q '_supervision_satellite_carve "\$cpid" "\$core_leaves"' "$LIB" && _p || _f "E2 census carve call missing in _supervision_owned_pids"
+# the census tier rules stay byte-identical (base 1ffdb75c2) — the carve is a
+# post-filter step, never a tier edit
+BASE_TIER="$(git -C "$REPO_ROOT" show 1ffdb75c2:scripts/upgrade/lib.sh 2>/dev/null \
+    | sed -n '/pgrep -f "${esc}\/launcher\\.sh( |\$)" 2>\/dev\/null$/,/awk .!seen\[\$0\]++./p' | sed 's/ \\$//')"
+CUR_TIER="$(sed -n '/pgrep -f "${esc}\/launcher\\.sh( |\$)" 2>\/dev\/null$/,/awk .!seen\[\$0\]++./p' "$LIB" | sed 's/ \\$//')"
+if [ -n "$BASE_TIER" ]; then
+    [ "$BASE_TIER" = "$CUR_TIER" ] && _p || _f "E3 census tier block drifted from base 1ffdb75c2"
+else
+    _f "E3 base extraction failed (1ffdb75c2 not in the repo object store)"
+fi
+
+# ── summary ─────────────────────────────────────────────────────────────────
+echo
+echo "PASS=$PASS FAIL=$FAIL"
+if [ "$FAIL" -ne 0 ]; then
+    printf 'FAILED:%s\n' "$FAILED_TESTS"
+    exit 1
+fi
+echo "ALL SATELLITE CARVE TESTS PASSED"
+exit 0
