@@ -81,6 +81,114 @@
   color: var(--accent);
 }
 
+/* ── Detail row (under the question, above the options) ─────────────────────
+   The expandable text link + small popup icon button sit in ONE row that wraps
+   on mobile instead of overflowing; the collapsed short text and the expanded
+   inline block render UNDER the row. */
+
+$qa-detail-inline-max-height: 360px;
+
+.detail {
+  margin-top: 12px;
+}
+
+.detail-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.detail-toggle {
+  border: 0;
+  background: transparent;
+  padding: 2px 0;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+  text-align: left;
+}
+
+.detail-toggle:hover {
+  color: var(--accent-strong);
+  text-decoration: underline;
+}
+
+.detail-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.detail-popup {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.detail-popup svg {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+}
+
+.detail-popup:hover {
+  border-color: var(--accent-dim);
+  color: var(--accent);
+}
+
+.detail-popup:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Collapsed: the short detail as PLAIN TEXT (interpolation, never innerHTML),
+   clamped to 3 lines with an ellipsis. */
+.detail-short {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+/* Expanded: the FULL detail inline as the sanitized detail document. The block
+   is BOUNDED with internal scroll — the daemon's inline document posts
+   ``qa-detail-height`` for auto-size; the card deliberately ignores it (ruling:
+   fixed cap + internal scroll, never page-height growth). The iframe carries
+   the dialog's exact security shape (sandbox without allow-same-origin ⇒
+   opaque origin; the embed CSP's frame-ancestors checks the ANCESTOR origin,
+   so the sandboxed child still loads). */
+.detail-inline {
+  margin: 8px 0 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  max-height: $qa-detail-inline-max-height;
+  overflow-y: auto;
+}
+
+.detail-inline-frame {
+  display: block;
+  width: 100%;
+  height: $qa-detail-inline-max-height;
+  border: 0;
+  background: var(--bg);
+}
+
 .card-body {
   margin-top: 14px;
 }
