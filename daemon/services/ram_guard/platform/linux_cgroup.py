@@ -458,6 +458,12 @@ def build_unit_name(tracking_id: str) -> str:
     return f"{UNIT_PREFIX}{safe}{UNIT_SUFFIX}"
 
 
+class UnenforcedDenyFence(RuntimeError):
+    """``deny_unit_spawn`` was requested on a bus where the fence is NOT
+    enforced (the rootless user manager) — refuse rather than arm an
+    unenforced security control (W4, measured 2026-12-19)."""
+
+
 def build_service_argv(
     *,
     tracking_id: str,
@@ -512,16 +518,31 @@ def build_service_argv(
     head.append("--property=OOMPolicy=stop")
     head.append("--property=KillMode=control-group")
     if deny_unit_spawn:
-        # ── fix cluster F1 (F) — the fence covers BOTH buses ──
-        # Probe P2 (2026-12-08, disposable units on this host):
-        #   InaccessiblePaths=-/run/dbus              ⇒ the SYSTEM bus is
-        #     denied ("Failed to connect to bus: Permission denied") — unit
-        #     minting is DENIED, and so are `systemctl` reads.
-        #   + InaccessiblePaths=-/run/user/<uid>/bus  ⇒ the USER bus is
-        #     denied too ("No medium found" on this host, which has no
-        #     user D-Bus; the path is denied regardless).
-        # Probe P1 (PrivateUsers=yes) did NOT deny minting — the polkit
-        # grant rests on the caller's uid, which the namespace preserves.
+        # ── W4 (review cycle 1) — the fence is SYSTEM-BUS ONLY ──
+        # The mount-ns property family (``InaccessiblePaths=``) is
+        # ACCEPTED-but-NOT-ENFORCED on the ROOTLESS USER manager: a probe
+        # on this host (2026-12-19) mints a user transient with
+        # ``InaccessiblePaths=<dir>`` and its payload READS a file under
+        # that dir (rc=0, contents returned).  On the SYSTEM manager the
+        # same shape is enforced (probe P2, 2026-12-08: "Failed to connect
+        # to bus: Permission denied").
+        #
+        # An unenforced security control must NEVER be silently accepted:
+        # the deny+user combination FAILS CLOSED here (it propagates out of
+        # ``arm`` as a spawn failure), with a message telling the operator
+        # what to do.  The properties are emitted only on the system bus.
+        if bus == BUS_USER:
+            raise UnenforcedDenyFence(
+                "exec_deny_unit_spawn is NOT enforceable on the user "
+                "manager: the mount-ns property family "
+                "(InaccessiblePaths=) is accepted but NOT enforced there "
+                "(measured 2026-12-19 — a user transient read a file under "
+                "the supposedly-inaccessible path). Refusing to arm an "
+                "unenforced security control. Turn RAM_GUARD_EXEC_DENY_UNIT_"
+                "SPAWN off on the user bus, or pin the legacy system bus "
+                "(ENSEMBLE_TRANSIENT_BUS=system)."
+            )
+        # The system bus: BOTH sockets denied (probe P2).
         head.append("--property=InaccessiblePaths=-/run/dbus")
         resolved_uid = os.geteuid() if uid is None else int(uid)
         head.append(

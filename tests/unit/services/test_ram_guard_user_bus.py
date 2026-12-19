@@ -83,17 +83,35 @@ class TestServiceArgv:
         assert "--uid=1234" in head
         assert "--gid=2345" in head
 
-    def test_the_deny_fence_still_covers_both_buses(self):
+    def test_the_deny_fence_is_enforced_on_the_system_bus(self):
+        """W4: the mount-ns fence IS enforced on the legacy system bus."""
         argv = lc.build_service_argv(
             tracking_id="t-1",
             argv=["/bin/true"],
             memory_max_bytes=64 * 1024 * 1024,
             deny_unit_spawn=True,
             uid=1000,
+            bus="system",
         )
         joined = " ".join(argv)
         assert "--property=InaccessiblePaths=-/run/dbus" in joined
         assert "--property=InaccessiblePaths=-/run/user/1000/bus" in joined
+
+    def test_the_deny_fence_fails_closed_on_the_user_bus(self):
+        """W4: ``InaccessiblePaths`` is accepted-but-NOT-enforced on the
+        rootless user manager (measured 2026-12-19).  deny+user must FAIL
+        CLOSED — never silently arm an unenforced security control."""
+        with pytest.raises(lc.UnenforcedDenyFence) as excinfo:
+            lc.build_service_argv(
+                tracking_id="t-1",
+                argv=["/bin/true"],
+                memory_max_bytes=64 * 1024 * 1024,
+                deny_unit_spawn=True,
+                uid=1000,
+                bus="user",
+            )
+        assert "NOT enforced" in str(excinfo.value)
+        assert "ENSEMBLE_TRANSIENT_BUS=system" in str(excinfo.value)
 
 
 # ── probe ──────────────────────────────────────────────────────────────────

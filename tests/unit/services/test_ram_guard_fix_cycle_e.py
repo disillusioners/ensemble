@@ -197,6 +197,8 @@ def test_the_operator_knobs_reach_the_unit_argv_behaviourally():
         memory_max_bytes=64 * 1024 * 1024,
         swap_max_bytes=enforcer._swap_max_bytes,
         deny_unit_spawn=enforcer._deny_unit_spawn,
+        # W4: the fence is enforced on the legacy system bus only.
+        bus="system",
     )
     assert "--property=MemorySwapMax=7" in argv, argv
     assert "--property=InaccessiblePaths=-/run/dbus" in argv, argv
@@ -343,6 +345,9 @@ async def test_the_factory_threads_the_fence_into_the_real_unit_argv(monkeypatch
     enforcer = platform_mod._linux_cgroup_enforcer(
         swap_max_bytes=0, deny_unit_spawn=True
     )
+    # W4: pin the legacy system bus — the fence is enforced there; the
+    # user bus fails closed on deny+user.
+    enforcer._bus = "system"
     await enforcer.arm(_request(), 64 * MIB)
 
     assert fake.argv, "the unit was never built"
