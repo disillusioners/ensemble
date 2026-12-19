@@ -8048,6 +8048,11 @@ _sc_manage_authz() {
     fi
     if _sc_is_host_systemctl "$resolved"; then
         _SC_MANAGE_MODE="sudo"
+        # cheap fold (review cycle 3): run the PROVEN path, not the bare name
+        # that `sudo` would re-resolve through its own secure_path (the caller's
+        # PATH ordering and secure_path can disagree — escalate the exact file
+        # the identity proof validated).
+        SC_MANAGE_ARGV[0]="$resolved"
     fi
     return 0
 }
@@ -8070,7 +8075,11 @@ sc_manage() {
     rc=$?
     if [ "$rc" -ne 0 ]; then
         first="$(head -n1 "$errfile" 2>/dev/null)"
-        _warn "sc_manage: 'sudo -n $verb ${*:-<none>}' FAILED (rc=$rc): ${first:-no stderr} — system-unit control needs passwordless sudo (or root); the polkit grant is being revoked"
+        # cheap fold (review cycle 3): $* still carries the verb — ${*:2} drops
+        # it so the message no longer prints the verb twice ("sudo -n stop stop").
+        local rest="${*:2}"
+        [ -n "$rest" ] || rest="<none>"
+        _warn "sc_manage: 'sudo -n $verb $rest' FAILED (rc=$rc): ${first:-no stderr} — system-unit control needs passwordless sudo (or root); the polkit grant is being revoked"
     fi
     rm -f "$errfile" 2>/dev/null || true
     return "$rc"
@@ -9207,14 +9216,22 @@ _handback_wrong_version_repair() {
     fi
     _handback_verify_reason_write "version-repair: the daemon on :${PORT:-?} serves the WRONG release (a watchdog that slipped in started it inside the ceremony window) — the bounded repair re-starts the unit (dual-fight re-check clean; the re-verify rides the existing budget)"
     _hb_verify_diag "hand-back verify: wrong-version daemon detected — the bounded repair re-starts the unit (dual-fight re-check clean; the re-verify rides the existing budget)"
-    if ! _run_bounded "$HANDBACK_START_BUDGET_S" -- sc_manage_exec stop "$unit" >/dev/null 2>&1; then
-        _handback_verify_reason_write "version-repair-failed: the unit stop failed — the wrong-version verdict stands"
-        _hb_verify_diag "hand-back verify: the bounded repair could NOT stop the unit — the wrong-version verdict stands; NOT success"
+    if _run_bounded "$HANDBACK_START_BUDGET_S" -- sc_manage_exec stop "$unit" >/dev/null 2>&1; then
+        :
+    else
+        # cheap fold (review cycle 3): surface the rc — a 64/70 refusal reason
+        # was previously discarded by the redirect.
+        local stop_rc=$?
+        _handback_verify_reason_write "version-repair-failed: the unit stop failed (rc=$stop_rc) — the wrong-version verdict stands"
+        _hb_verify_diag "hand-back verify: the bounded repair could NOT stop the unit (rc=$stop_rc) — the wrong-version verdict stands; NOT success"
         return 1
     fi
-    if ! _run_bounded "$HANDBACK_START_BUDGET_S" -- sc_manage_exec start "$unit" >/dev/null 2>&1; then
-        _handback_verify_reason_write "version-repair-failed: the unit start failed — the wrong-version verdict stands"
-        _hb_verify_diag "hand-back verify: the bounded repair could NOT start the unit — the wrong-version verdict stands; NOT success"
+    if _run_bounded "$HANDBACK_START_BUDGET_S" -- sc_manage_exec start "$unit" >/dev/null 2>&1; then
+        :
+    else
+        local start_rc=$?
+        _handback_verify_reason_write "version-repair-failed: the unit start failed (rc=$start_rc) — the wrong-version verdict stands"
+        _hb_verify_diag "hand-back verify: the bounded repair could NOT start the unit (rc=$start_rc) — the wrong-version verdict stands; NOT success"
         return 1
     fi
     return 0
@@ -9558,7 +9575,7 @@ _supervision_handback_unit() {
         # timeout. The event kind names the bounded-wait FAMILY; the row's
         # `kind=` names the OUTCOME (§4.2).
         if [ "$(_bounded_rc_kind "$sbrc")" = "budget" ]; then
-            _warn "reset-failed probe exceeded budget (${SYSTEMCTL_PROBE_BUDGET_S}s) for $unit — continuing (best-effort; child SIGTERM→SIGKILL'd)"
+            _warn "reset-failed probe exceeded budget (${SYSTEMCTL_PROBE_BUDGET_S}s) for $unit (rc=$sbrc) — continuing (best-effort; child SIGTERM→SIGKILL'd)"
             journal_history_append subprocess_wait_timeout \
                 "site=handback_reset_failed kind=budget reason=child: $(_bounded_rc_reason "$sbrc" "" "SYSTEMCTL_PROBE_BUDGET_S=${SYSTEMCTL_PROBE_BUDGET_S}") unit=$unit rc=$sbrc — SIGTERM→SIGKILL, continuing (best-effort)" \
                 || _warn "subprocess_wait_timeout journal event append FAILED (best-effort)"
@@ -14003,7 +14020,9 @@ _watchdog_hold_apply() {
             pe_list="${pe_list}${pe_list:+ }$prior_enabled"
             _log "watchdog hold: timer $timer stopped for the ceremony window (enable state preserved: $prior_enabled — a stopped timer is re-armed by systemd at boot)"
         else
-            _warn "watchdog hold: could NOT stop timer $timer — it may still fire inside the window (the version fast-fail + the bounded repair contain it)"
+            # cheap fold (review cycle 3): surface the rc (a 64/70 refusal).
+            local hold_rc=$?
+            _warn "watchdog hold: could NOT stop timer $timer (rc=$hold_rc) — it may still fire inside the window (the version fast-fail + the bounded repair contain it)"
         fi
     done
     if [ -z "$held" ]; then
@@ -14146,8 +14165,12 @@ _watchdog_rt_main() {
         # ⇒ DEFER: re-arm ourselves, bounded.
         journal_history_append watchdog_hold_deferred "watchdog hold deferred: iteration=$iteration of $WATCHDOG_HOLD_MAX_ITERATIONS; the txn is still open (unit=${daemon_unit:-none} state=${unit_state:-unknown} heartbeat_stale=$hb_stale) — the restore transient re-arms itself (the hold stays bounded by daemon liveness)" \
             || _warn "watchdog_hold_deferred journal append FAILED (best-effort)"
-        if ! _watchdog_rt_rearm "$run_id" "$iteration"; then
-            _warn "watchdog restore transient: could NOT re-arm itself — restoring the held timer(s) now (never leave the hold unbounded)"
+        if _watchdog_rt_rearm "$run_id" "$iteration"; then
+            :
+        else
+            # cheap fold (review cycle 3): surface the rc in the caller's WARN.
+            local rearm_rc=$?
+            _warn "watchdog restore transient: could NOT re-arm itself (rc=$rearm_rc) — restoring the held timer(s) now (never leave the hold unbounded)"
             _watchdog_hold_restore
             return 0
         fi

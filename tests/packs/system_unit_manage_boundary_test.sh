@@ -31,8 +31,8 @@
 #
 # Legs:
 #   B1  marker absent + non-root ⇒ DIRECT argv (no sudo)
-#   B2  marker present + non-root + host systemctl ⇒ `sudo -n systemctl <verb>
-#       <unit>` EXACTLY (C2-W3)
+#   B2  marker present + non-root + host systemctl ⇒ `sudo -n <proven
+#       systemctl> <verb> <unit>` EXACTLY (C2-W3 + the C3 exact-path fold)
 #   B3  refusal classes (extra unit, leading option, non-family unit, '/' in
 #       the unit, empty verb, glob/non-ASCII unit charset) ⇒ rc 64 + message,
 #       NOTHING executed
@@ -45,6 +45,8 @@
 #   B7  a shadowing `systemctl` FUNCTION + a PATH stub never escalate to the
 #       real host client (C3-W1: the identity proof is file-based, never the
 #       function-name string equality `command -v` would answer)
+#   B8  the escalated sudo client is the PROVEN ABSOLUTE PATH, not the bare
+#       name sudo would re-resolve via secure_path (C3 exact-path fold)
 #
 # Run:   timeout 120 bash tests/packs/system_unit_manage_boundary_test.sh
 # ============================================================================
@@ -132,6 +134,13 @@ exit 0
 STUB
 chmod +x "$POISON/systemctl"
 
+# The absolute host client the guard PROVES and escalates (lib.sh runs
+# `type -P systemctl` through the caller's PATH and passes THAT path to sudo —
+# the cheap fold — so the exact-argv pins below stay host-portable: /usr/bin on
+# usrmerge hosts, /bin on old split-/usr hosts).
+PRISTINE_SYSTEMCTL="$(PATH="$WORK:$PATH" type -P systemctl 2>/dev/null)"
+[ -n "$PRISTINE_SYSTEMCTL" ] || PRISTINE_SYSTEMCTL="systemctl"
+
 # run_sm <systemctl-bin> <marker 0|1> <setup> [mode] — run a snippet in a child
 # bash with lib.sh sourced and everything it could escalate to stubbed as
 # SHELL FUNCTIONS (zero host contact).
@@ -195,20 +204,20 @@ assert_contains "B1 the direct client received the argv" "stop ensemble-smbfixtu
 assert_contains "B1 rc is the client's rc" "rc=0" "$B1_OUT"
 assert_empty "B1 sudo was NEVER called" "$(cat "$SUDO_LOG" 2>/dev/null)"
 
-# ── B2 — marker present + host client ⇒ `sudo -n systemctl <verb> <unit>` ──
+# ── B2 — marker present + host client ⇒ `sudo -n <proven systemctl> <v> <u>` ─
 section "B2 — marker present + host systemctl ⇒ sudo -n argv EXACTLY"
 B2_OUT="$(run_sm systemctl 1 'sc_manage stop ensemble-smbfixture.service; echo "rc=$?"')"
-assert_eq "B2 the sudo argv is exactly 'sudo -n systemctl stop <unit>'" \
-    "-n systemctl stop ensemble-smbfixture.service" "$(cat "$SUDO_LOG" 2>/dev/null)"
+assert_eq "B2 the sudo argv is exactly 'sudo -n <proven systemctl> stop <unit>'" \
+    "-n $PRISTINE_SYSTEMCTL stop ensemble-smbfixture.service" "$(cat "$SUDO_LOG" 2>/dev/null)"
 assert_contains "B2 the call succeeded" "rc=0" "$B2_OUT"
 
 B2B_OUT="$(run_sm systemctl 1 'sc_manage reset-failed ensemble-upgrade-r-x.service; echo "rc=$?"')"
 assert_eq "B2 reset-failed rides the same exact argv" \
-    "-n systemctl reset-failed ensemble-upgrade-r-x.service" "$(cat "$SUDO_LOG" 2>/dev/null)"
+    "-n $PRISTINE_SYSTEMCTL reset-failed ensemble-upgrade-r-x.service" "$(cat "$SUDO_LOG" 2>/dev/null)"
 
 B2C_OUT="$(run_sm systemctl 1 'sc_manage start ensemble-keepalive.timer; echo "rc=$?"')"
 assert_eq "B2 a timer is inside the family (watchdog re-arm path)" \
-    "-n systemctl start ensemble-keepalive.timer" "$(cat "$SUDO_LOG" 2>/dev/null)"
+    "-n $PRISTINE_SYSTEMCTL start ensemble-keepalive.timer" "$(cat "$SUDO_LOG" 2>/dev/null)"
 
 # ── B3 — the refusal classes: rc 64, message, NOTHING executed ─────────────
 section "B3 — refusal classes (rc 64 + message, zero execution)"
@@ -313,6 +322,17 @@ assert_empty "B7 a function + PATH stub never escalates (no real host client)" "
 assert_contains "B7 the direct call hit the caller's own function (rc 97)" "rc=97" "$B7_OUT"
 assert_contains "B7 the tripwire recorded the direct function call" \
     "systemctl stop ensemble-smbfixture.service" "$(cat "$TRIPWIRE_LOG" 2>/dev/null)"
+
+# ── B8 — the escalated client is the PROVEN absolute file, never the name ───
+section "B8 — sudo runs the proven absolute path, not the bare name (C3 cheap)"
+# A shadowing FUNCTION is present and the client IS the host binary.  The guard
+# proves the FILE; the cheap fold then escalates THAT path rather than the bare
+# name sudo would re-resolve through secure_path.  The function is never called
+# (proof is file-based, and sudo cannot run a shell function anyway).
+B8_OUT="$(run_sm systemctl 1 'sc_manage stop ensemble-smbfixture.service; echo "rc=$?"' fnpoison)"
+assert_eq "B8 sudo ran the proven path, not the bare name" \
+    "-n $PRISTINE_SYSTEMCTL stop ensemble-smbfixture.service" "$(cat "$SUDO_LOG" 2>/dev/null)"
+assert_empty "B8 the shadowing function was NEVER called (proof is file-based)" "$(cat "$TRIPWIRE_LOG" 2>/dev/null)"
 
 # ── summary ─────────────────────────────────────────────────────────────────
 printf '\n== summary ==\n'

@@ -201,6 +201,9 @@ _adopt_manage() {
     fi
     if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1 \
        && _adopt_is_host_systemctl "$resolved"; then
+        # cheap fold (review cycle 3) twin: escalate the PROVEN path, not the
+        # bare name `sudo` would re-resolve through its own secure_path.
+        argv[0]="$resolved"
         sudo -n "${argv[@]}"
     else
         "${argv[@]}"
