@@ -419,7 +419,7 @@ class TestWildcardOriginCredentialsGuard:
         assert "auth.allowed_origins" in text
         assert "allow_credentials=true" in text
         assert "ENSEMBLE_AUTH_ALLOWED_ORIGINS" in text
-        assert "*" in text
+        assert repr(["*"]) in text
 
     def test_wildcard_helper_returns_empty_when_credentials_false(self):
         """(2) helper-level: allow_credentials=False → no detection."""
@@ -428,6 +428,19 @@ class TestWildcardOriginCredentialsGuard:
         assert _wildcard_any_origin_entries(["*"], allow_credentials=False) == []
         # helper still detects the same entry when credentials are true
         assert _wildcard_any_origin_entries(["*"], allow_credentials=True) == ["*"]
+
+    def test_wildcard_helper_detects_new_port_path_userinfo_shapes(self):
+        """(2b) helper-level: tightened predicate refuses port/path/userinfo
+        shapes whose hostname is fully wildcard."""
+        from daemon.config import _wildcard_any_origin_entries
+
+        new_shapes = ["https://*:443", "*:8080", "https://*/path", "https://*@*"]
+        assert _wildcard_any_origin_entries(new_shapes, allow_credentials=True) == new_shapes
+        # scoped / explicit hosts still not refused
+        assert _wildcard_any_origin_entries(
+            ["https://*.example.com", "https://ensemble.example.com"],
+            allow_credentials=True,
+        ) == []
 
     def test_auth_on_explicit_origins_constructs_fine(self, monkeypatch):
         """(3) auth ON + explicit origins list + credentials → constructs."""
@@ -443,7 +456,17 @@ class TestWildcardOriginCredentialsGuard:
 
     @pytest.mark.parametrize(
         "origin",
-        ["https://*", "*.*", "*://*", "https://*.*", "http*://*"],
+        [
+            "https://*",
+            "*.*",
+            "*://*",
+            "https://*.*",
+            "http*://*",
+            "https://*:443",
+            "*:8080",
+            "https://*/path",
+            "https://*@*",
+        ],
     )
     def test_pattern_forms_refused(self, monkeypatch, origin):
         """(4) pattern forms refused."""
@@ -461,6 +484,7 @@ class TestWildcardOriginCredentialsGuard:
         assert "auth.allowed_origins" in text
         assert "allow_credentials=true" in text
         assert origin in text
+        assert repr([origin]) in text
 
     def test_auth_off_allowed_origins_wildcard_no_raise(self):
         """(5) NFR-2: auth OFF + allowed_origins=['*'] → NO raise."""

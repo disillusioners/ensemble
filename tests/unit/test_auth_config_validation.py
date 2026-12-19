@@ -172,14 +172,25 @@ class TestRow5CorsReplacement:
         assert "auth.allowed_origins" in text
         assert "allow_credentials=true" in text
         assert "ENSEMBLE_AUTH_ALLOWED_ORIGINS" in text
-        assert "*" in text
+        assert repr(["*"]) in text
 
     def test_wildcard_pattern_forms_refused(self):
-        for origin in ("https://*", "*.*", "*://*", "https://*.*", "http*://*"):
+        for origin in (
+            "https://*",
+            "*.*",
+            "*://*",
+            "https://*.*",
+            "http*://*",
+            "https://*:443",
+            "*:8080",
+            "https://*/path",
+            "https://*@*",
+        ):
             text = _refusal_for(allowed_origins=[origin])
             assert "auth.allowed_origins" in text
             assert "allow_credentials=true" in text
             assert origin in text
+            assert repr([origin]) in text
 
     def test_scoped_wildcard_not_refused(self):
         kwargs = _valid_kwargs()
