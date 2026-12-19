@@ -1769,7 +1769,12 @@ class TestToolRegistration:
         # pok-store-tooling (2026-12-19): the base count was already 281 —
         # this pin's 272 was stale at base; +1 for the new `pok_reslug`
         # curator re-slug verb => 282.
-        assert len(KNOWN_TOOL_NAMES) == 282
+        # +1 room_rejoin, ari-room seat recovery 2026-12-19 => 283 in the
+        # MERGED tree (base 281 + `pok_reslug` + `room_rejoin`; the two adds
+        # are disjoint). NOTE: a tree that carries only ONE of the two verbs
+        # (e.g. the release-slot branch alone) reads 282 — the pin states the
+        # merged truth, not any single module branch's projection.
+        assert len(KNOWN_TOOL_NAMES) == 283
 
     def test_the_registry_has_no_drift(self) -> None:
         from daemon.tools._tool_registry import (

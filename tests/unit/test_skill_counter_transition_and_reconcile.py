@@ -463,19 +463,29 @@ def _scratch_db_with_divergence(tmp_path: Path):
     engine = create_engine(f"sqlite:///{db_path}")
     SQLModel.metadata.create_all(engine)
     skill_repo = SkillRepository(engine)
-    skill_repo.create(
-        name="cloned",
-        description="d",
-        content="content-v1",
-        project_id="p-div",
-    )
-    skill_repo.create(
-        name="cloned",
-        description="d",
-        content="content-v2",
-        project_id="p-div",
-        generation=1,
-    )
+    # Seeded at the ORM layer: the gauge measures PRE-EXISTING
+    # divergence (two same-name active rows in one project), which the
+    # Step-2 one-active-head guard refuses to CREATE. The guard is a
+    # production invariant; the fixture constructs the legacy shape
+    # directly, exactly as the production census reads it.
+    from sqlmodel import Session
+
+    from daemon.repositories.skill.models import Skill
+
+    for generation, body in ((0, "content-v1"), (1, "content-v2")):
+        with Session(skill_repo.engine) as session:
+            session.add(
+                Skill(
+                    name="cloned",
+                    description="d",
+                    content=body,
+                    project_id="p-div",
+                    generation=generation,
+                    created_at="2026-01-01T00:00:00+00:00",
+                    updated_at="2026-01-01T00:00:00+00:00",
+                )
+            )
+            session.commit()
     skill_repo.create(
         name="solo",
         description="d",

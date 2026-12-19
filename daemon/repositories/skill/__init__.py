@@ -28,6 +28,7 @@ from .models import (
     SkillUsageRecord,
 )
 from .repository import (
+    ActiveSkillConflictError,
     SkillABTestRepository,
     SkillEmbeddingRepository,
     SkillLineageRepository,
@@ -45,6 +46,7 @@ __all__ = [
     "SkillEmbedding",
     "SkillABTest",
     # Repositories
+    "ActiveSkillConflictError",
     "SkillRepository",
     "SkillLineageRepository",
     "SkillUsageRepository",
