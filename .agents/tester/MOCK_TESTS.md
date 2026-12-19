@@ -24,10 +24,10 @@ Update when mock tests are added/modified.
 - **Created**: 2026-12-19
 - **Script**: `tests/e2e/live_view_notify_real_creator.py` (entry `tests/e2e/run_live_view_notify_real_creator.sh`, pack `test/packs/live_view_notify_real_creator_red_test.sh`)
 - **Language**: Python (`$WT/.venv/bin/python`)
-- **Status**: ACTIVE (RED until the product fix; GREEN re-run = `--expect required`)
+- **Status**: ACTIVE — **GREEN on product fix `61bfb4cc`** (2026-12-19: `--expect required` → PASS 151 s, 14/14 checks); `today` = pre-fix characterization (expected FAIL post-fix)
 
 ### Configuration
-- **Timeout**: runner watchdog 290 s + outer `timeout 300`; phases `up|red|down` for a split (measured 178 s official / 232.7 s smoke)
+- **Timeout**: runner watchdog 290 s + outer `timeout 300`; phases `--phase up|red|down|park` (split up/red phases are unusable under the systemd sandbox — KillMode=control-group reaps the daemons when a phase exits; `--phase park` is self-contained). Measured 151 s GREEN / 178 s RED (official), 232.7 s first smoke
 - **Service Ports**: MAIN 127.0.0.1:8077 (`--main-port`), SIDECAR 127.0.0.1:19851 (`--sidecar-port`, default 9850 — see note)
 - **Mock Ports**: LLM 127.0.0.1:11500 (`--llm-port`)
 - **Cleanup**: kills only recorded PIDs after a `/proc/<pid>/cmdline` check; deletes own rows by recorded ids (16 tables); removes the wave root unless `--keep`
@@ -47,7 +47,7 @@ Update when mock tests are added/modified.
 
 ### Success Criteria
 - [x] `today` verdict PASS on the untouched product (rig validity)
-- [ ] `required` verdict PASS (the fix)
+- [x] `required` verdict PASS (the fix) — 2026-12-19 @ `61bfb4cc`: 200 `queued`, ≥1 row, woken on the same instance, `consumed` + `assistant_after` + notify text in the turn
 - [x] No process leaks, ports freed, own rows deleted
 
 ### Implementation Notes
@@ -56,11 +56,12 @@ Update when mock tests are added/modified.
 - Auth: real public passcode lane (per-run Fernet key) → grant cookie → shell bootstrap write token
 
 ### Last Run
-- **Date**: 2026-12-19T02:19Z
-- **Worker Instance**: 71980d24-db08-4e59-86a8-847a008d13e5
-- **Result**: `RESULT: FAIL` (intended RED; `today` PASS, `required` FAIL) in 178 s
-- **Quick Fixes**: `137f943f2` (rig env: MCP builtins fenced; harness-only)
-- **Report**: RESULTS/2026-12-19-sidecar-notify-real-creator-red.md
+- **Date**: 2026-12-19T05:52Z (GREEN, official) · RED official 2026-12-19T02:19Z
+- **Worker Instance**: 554fa39b-4016-4c45-84d5-158dce8563eb (GREEN) · 71980d24-db08-4e59-86a8-847a008d13e5 (RED)
+- **Result**: GREEN `RESULT: PASS` (rc 0) in 151 s — `--expect required --sidecar-port 19851 --extra-terminal-leg`; A `completed` → 200 `queued`, notify→running 1.71 s, →claim 34.56 s (shared-DB backlog), `consumed` + `assistant_after` ✓; E `error` → revived; census 5→5. RED `RESULT: FAIL` (rc 1) in 178 s pre-fix.
+- **Quick Fixes**: `137f943f2` (rig env: MCP builtins fenced) · `d1894c5d2` (GREEN legs: wake-latency poller, consumed/assistant_after, `--extra-terminal-leg`, `--phase park`)
+- **Browser legs**: fixture harness 28/28 PASS (43 s); parked-rig CDP driver `tests/browser/qa_notify_parked_rig_cdp.mjs` PASS (real click → 200 → real wake, +23.2 s) — see PACKS.md rows
+- **Report**: RESULTS/2026-12-19-sidecar-notify-real-creator-red.md (GREEN section)
 
 
 ## Mock Test: Pinned Instance Cleanup Protection
