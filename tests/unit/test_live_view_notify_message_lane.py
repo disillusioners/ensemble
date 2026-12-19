@@ -529,9 +529,17 @@ class TestTheTaskLessTrapIsReal:
 class TestTheDoor:
     """THE DOOR — the narrow typed door onto the shared message lane.
 
-    Each leg asserts the SAME invariant: a refusal writes NOTHING
-    (no MessageQueue row, no Task row, no JobItem row) and never
-    revives the creator.
+    TWO invariants — one per kind of leg:
+
+    * the REFUSAL legs (wrong origin / missing creator / superseded
+      creator) assert the SAME invariant: a refusal writes NOTHING
+      (no MessageQueue row, no Task row, no JobItem row) and never
+      revives the creator;
+    * the REVIVAL legs (a terminal creator — ``completed`` / ``error`` /
+      ``terminated`` / ``failed``) assert the OPPOSITE of a refusal: the
+      shared lane writes the lane rows (MessageQueue + Task + JobItem)
+      and DOES revive the terminal creator (status → ``running``)
+      through the shared prelude.
     """
 
     async def test_the_door_writes_the_shared_message_lane_rows(self, public_surface):
@@ -642,36 +650,63 @@ class TestTheDoor:
             "the terminal creator must be revived by the shared prelude"
         )
 
-    async def test_the_door_refuses_a_superseded_creator_without_reviving_it(self, public_surface):
+    @pytest.mark.parametrize("status", ["idle", "completed", "terminated"])
+    async def test_the_door_refuses_a_superseded_creator_without_reviving_it(
+        self, public_surface, status
+    ):
         """THE SUPERSESSION FENCE — inherited from the shared prelude.
 
         The fence (G1) fires INSIDE the shared lane's prelude ⇒ the
         transaction aborts with NO commit ⇒ zero rows, and the creator
         is NOT revived. The fence's RELEASE semantics are untouched —
         the door only inherits the gate (it never calls a releaser).
+
+        WHY THE TERMINAL LEGS (``completed`` / ``terminated``) EXIST —
+        FENCE-BEFORE-FLIP ORDER DETECTION: the G1 fence is the single
+        load-bearing refusal on this PUBLIC surface, and it must fire
+        BEFORE the prelude's ``is_terminal_revival`` status flip. An
+        ``idle`` creator CANNOT witness that order — with ``idle`` the
+        flip never fires at all, so a future REORDER of the fence BELOW
+        the flip would leave this control GREEN and blind. A production
+        superseded predecessor is TERMINATED (the teardown writes
+        ``InstanceStatus.TERMINATED`` directly —
+        ``daemon/services/supersession_teardown.py:396``), so the
+        terminal legs are the PRODUCTION shape: they assert the creator
+        STAYS ``completed`` / ``terminated`` (NOT revived to
+        ``running``) — exactly what a fence-below-the-flip reorder would
+        break.
         """
         app = public_surface
-        creator = _seed_creator_with_status(app, "idle")
+        creator = _seed_creator_with_status(app, status)
         _mark_superseded(app, creator)
         door = _build_door(app)
 
         from daemon.services.sidecar_message_lane import CreatorSignalRefused
+
+        before = _counts(app, "door")
 
         with pytest.raises(CreatorSignalRefused) as excinfo:
             await door.enqueue_creator_signal(
                 instance_id=creator,
                 message="[live-view interactive] superseded creator",
                 source="live-view-interactive",
-                idempotency_key="qa-notify:doorprobe:superseded",
+                idempotency_key=f"qa-notify:doorprobe:superseded-{status}",
             )
         assert excinfo.value.reason == "creator_instance_superseded", excinfo.value
         assert excinfo.value.status == "superseded", excinfo.value
-        counts = _counts(app, "door")
-        assert counts["job_queue_items"] == 0, counts
-        assert counts["task"] == 0, counts
-        assert counts["message_queue"] == 0, counts
-        assert _creator_status(app, creator) == "idle", (
-            "a superseded creator must NOT be revived"
+        after = _counts(app, "door")
+        assert after == before, (
+            f"a refusal MUST write NOTHING: before={before} after={after}"
+        )
+        assert after == {
+            "job_queue_items": 0,
+            "job_locks": 0,
+            "message_queue": 0,
+            "task": 0,
+        }, after
+        assert _creator_status(app, creator) == status, (
+            f"a superseded {status} creator must NOT be revived — the G1 "
+            "fence must fire BEFORE the prelude's status flip"
         )
 
     async def test_the_door_cancels_the_phantom_task_on_a_dedup_hit(self, public_surface):

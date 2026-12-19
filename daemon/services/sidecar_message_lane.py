@@ -57,7 +57,11 @@ prelude + the enqueue actually touch):
   MAIN-side LLM effect and the sidecar has no LLM client. Documented
   divergence.
 * ``_settings_service`` — ``None``: the supersession fence's settings
-  read is optional (its fail-open lever).
+  read is optional (its fail-open lever). The sidecar's supersession
+  fence is therefore FAIL-OPEN-ONLY — the sidecar facade carries no
+  settings service, so the operator's ``fail_closed`` lever does not
+  apply on the sidecar; the real fix is a recorded follow-up (project
+  future ``c25a7077``), NOT this commit.
 
 THE IMPORT WEIGHT (R3)
 -----------------------
