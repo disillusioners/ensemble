@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [v0.32.91] — 2026-12-19
+
+### Public live views accept the passcode as a query parameter — `?passcode=XXXX` on any passcode-gated public view; the share-URL tools return the public URL with the parameter appended
+
+- **What changed:** a passcode-gated public view can now be unlocked with a `?passcode=XXXX` query parameter on the view URL itself, instead of posting the gate form. This applies to every passcode-gated public view: `view_write` reports, `view_qa_publish` Q&A pages, `view_link` roots, and the public board.
+- **Same gate verify, not a second one:** the query parameter is verified by the SAME verify path as the form POST — the same passcode row, the same generation, and the same lockout counters. On success the request sets the grant cookie and 303-redirects to the same URL WITHOUT the query string (the passcode does not survive into the redirected URL).
+- **Failure behaviour is unchanged:** a WRONG parameter renders the gate form exactly as today and increments the SAME wrong-attempt counter (the 10-strike lockout is shared with the form path; a row that is already locked stays locked). A MISSING parameter also renders the gate form as today. The passcode is never logged and never echoed back.
+- **Tool output:** `view_write`, `view_qa_publish`, `view_link` and `board_link` return their `Public URL:` line WITH `?passcode=XXXX` appended, so the URL that is returned can be shared as-is. The separate `Passcode:` line is unchanged, the always-passcode contract is unchanged, and the `Authenticated URL:` line still carries no passcode parameter.
+- **Release:** version-slot cut only — this entry and the 5 version files (`daemon/__init__.py`, `pyproject.toml`, `uv.lock`, `tests/test_api.py`, `CHANGELOG.md`). The feature itself is carried by the passcode query-parameter commission's own modules. No tag is cut by this lane — the integration lane cuts and pushes the tag.
+
 ## [v0.32.90] — 2026-12-18
 
 ### Re-issued stage-only cut — v0.32.89 content + the views-wrapper allow-list fix; manifest `rollback_safe=true` (no promote)
