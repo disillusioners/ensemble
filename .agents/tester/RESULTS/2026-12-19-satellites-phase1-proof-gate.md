@@ -143,3 +143,32 @@ Import side-effect probes (`import daemon.manager`, `import daemon.repositories.
 
 ### 12.3 Verdict on the frozen tree
 **25 controls: 21 PASS · G3 required-scenario = PASS (safety) + 🟠 NEW product finding (benign lost race mis-audited as `unit-fragment-exists` + alarm on systemd 255 transient fragments) · 4 NV (NC12, NC13 armed, NC2 `restart.sh`, V4 unreadable-/proc).** `G3-FRAGMENT` (static fragment ⇒ loud) PASS. Scoped regression 5/5 green (unit 379/379, boot_probes 86/86, guard 313/313, concurrency quarantine-adjudicated, Tier-2 zero product regressions). Cleanup: every leg CLEAN; fragment file gone; 0 stray units/listeners/processes. **NOT READY solely on the G3 lost-race misclassification (🟠) — one transient-fragment exclusion + pin away from green; everything else proven on a single fingerprint.**
+## 13. FINAL GATE — post-round-5 tree (2026-12-19 21:50–22:09Z) — ONE product fingerprint `e7d24c2f547cee27`
+
+Tree frozen after fix round 5 (transient-fragment lost-race: `UnitState.transient` read from the same `show --property=…` call; loud only when a fragment is present AND NOT `Transient=yes` AND NOT under our own `/run/user/<uid>/systemd/transient/`). All four proof packs ran sequentially (RAM steer honoured: no `ram_limit_exceeded`, loadavg 1.4–2.3) and printed `PRODUCT-FINGERPRINT: stable e7d24c2f547cee27` — exact match across every pack; no `PREFLIGHT FAIL`, no `PRODUCT-CHANGED-DURING-RUN`.
+
+### G3 CONFIRMATION (the §12.1 🟠 finding is FIXED)
+- **Concurrent double-start — PASS**: winner `started:ok`; loser `started:lost-race` with `fragment_path=/run/user/1000/systemd/transient/…@dev-fenced-rig.service` (transient path, `Transient=yes`) and **`alarm_outcomes: []` — alarm NOT raised** (`loser_no_alarm: true`). One satellite pid == unit MainPID, one unit, env subset, uid parity, main env unchanged (all 11 G3 checks true).
+- **G3-FRAGMENT — PASS**: real static fragment in `~/.config/systemd/user.control/` ⇒ `start-refused:unit-fragment-exists` + alarm (`satellite ensure ALARM: …`), no unit started (`ActiveState inactive`, `MainPID 0`), port still free; fragment removed (`exists_after: false`, `LoadState not-found`, `daemon-reload rc 0`); post-run `ls` confirms gone.
+
+### Final gate table (post-round-5, single fingerprint)
+| Pack | Result | Wall | Footprint (memory.peak) |
+|---|---|---|---|
+| `satellites_nc_gate_test` | **PASS 9/9** — PRE/G1/NC10a/G2/**G3**/**G3-FRAGMENT**/STOP-MAIN PASS; NC14 NV (table pre-existed; 23→24 rows, one new), G4 NV (NC12); CLEAN | 64.5 s | main 347.2 · satellite 247.4 · harness 638.7 MiB (leg ≈ 1.23 GB) |
+| `satellites_nc_lifecycle_test` | **PASS** — 9 PASS (PRE/L1/ENV-SAT/L2/NC1/NC9/NC2/ENV-MAIN/V5) + NC13 NV; CLEAN | 80.9 s | satellite 245.5 · main-b1 301.0 · main-b2 313.9 · harness 432.9 MiB (leg ≈ 1.29 GB) |
+| `satellites_nc_killpath_test` | **PASS 9/9** (NC4 SIGTERM 10.227 s → SIGKILL → free 0.261 s; NC7 diff 0; NC5a/b `refused-foreign-deployment`; NC6a/b 0 connections; NC6c six codes + 0 probe/occupant/start calls); CLEAN | 67.3 s | satellite 245.9 · harness tree 672.6 MiB (incl. planted app 508.6) (leg ≈ 1.43 GB) |
+| `satellites_e13_versioning_test` | **PASS 6/6** (V1/V3 `replacement_verified: true`, no unverified row, alarm_lines []); CLEAN | 83.3 s | satellite 245.1 · harness tree 673.3 MiB (leg ≈ 1.43 GB) |
+| `satellites_unit_test` | **PASS 388/388** in 3.99 s (wall 10.75 s) — matches the tree count 388 | 10.8 s | n/a (pure unit) |
+| `systemctl_intent_guard_unit` (direct invocation) | **PASS 324/324** in 3.31 s — guard file 285 + 13 + 16 + 10; 17 new guard pins green (`ensemble-satellite` family, 9851/9852 + `19851` negative, `--unit=`/`-u` value guard) | 11 s | n/a |
+| `boot_probes_unit_test` (equivalent invocation) | **PASS 86/86** in 19.83 s — `test_health_probes.py` 56 + `test_main_entry.py` 30 | 28 s | n/a |
+
+**Count reconciliation (vs the orchestrator's expectations):** satellites+env = **388** ✓ (PACKS.md cell 388; the pack script header was stale at 379 → fixed to 388, 1-line comment). Guard: the "285" is the **guard file alone**; the 4-file pack total is **324** (was 296 at first registration; the guard file grew 274→285 in the fix rounds). `test_main_entry`: measured **30** nodes (28 defs, 1 new node vs HEAD, one node parametrized ×3) — not 6; the "6" expectation matched no measurement on this tree (flagged; the pack is green either way).
+
+### Remaining NV (unchanged, with reason)
+NC12 (C4 carve-out absent in this lane — sibling-lane dependency, plan §15b) · NC13 armed/blackhole form (production gate cannot arm in source mode; boot→readyz 27.3/28.2 s corroboration only, above the plan's unarmed max due to host load) · NC2 `restart.sh` leg (`restart.sh` not exercised on a fenced rig) · V4 unreadable-`/proc` sub-shape (not constructible same-uid; unit-test-pinned in `tests/unit/satellites/test_version.py`).
+
+### Cleanup
+Every pack `CLEANUP: CLEAN` (`dirty_reasons: []`, 0 loaded `ensemble-satellite-*` / `satellites-proof-*` units, port 19872 free); fragment file confirmed absent (`~/.config/systemd/user.control/`); 0 stray processes; no live port/unit touched; no product edits; no git mutations beyond the tester-owned commit.
+
+### Verdict
+**25/25 controls: 21 PASS · 4 NV (disclosed) · 0 FAIL — the G3 🟠 finding is CLOSED (loser `started:lost-race`, no alarm) and the static-fragment loud path still holds.** Regression 7/7 green on the single fingerprint `e7d24c2f547cee27`: unit 388/388 · guard 324/324 · boot_probes 86/86 · four proof packs green · Tier-2 full adjudication = zero product regressions (§12.2). **READY for the stage decision.**
