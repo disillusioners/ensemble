@@ -133,7 +133,7 @@ import logging
 import os
 import re
 from typing import TYPE_CHECKING
-from urllib.parse import urlsplit
+from urllib.parse import unquote_plus, urlsplit
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
@@ -2489,12 +2489,48 @@ def _request_public_url_path(
     (queryless; RFC 6265 §5.1.4 path-matching excludes the
     query, so a query-bearing Path attribute can never match
     a subsequent request).
+
+    REDACTION (passcode-url-param lane, 2026-12-19): the
+    ``passcode`` query param is ALWAYS dropped — it feeds the
+    interstitial / failure form action AND the 303
+    ``Location``, and the secret must never be echoed into a
+    form action, a redirect, a header, or a body. Every OTHER
+    param stays VERBATIM.
     """
     base = f"/views/public/{root_name}/{rel_path}"
     raw_query = request.url.query
-    if raw_query:
-        return f"{base}?{raw_query}"
-    return base
+    if not raw_query:
+        return base
+    # REDACTION (passcode-url-param lane, 2026-12-19): the
+    # ``passcode`` query param NEVER rides along. This helper feeds
+    # the interstitial / failure form action AND the 303
+    # ``Location`` — a passcode echoed into either of them would
+    # leak the secret into the browser history, the Referer of the
+    # next hop, and any proxy log that records the URL. Every OTHER
+    # param (``raw=1``, ``utm_source``, ...) stays VERBATIM — the
+    # same-URL POST contract (D6:78) round-trips them unchanged.
+    #
+    # The name comparison is percent-decoded + case-insensitive:
+    # ``?pass%63ode=...`` decodes to the SAME param name the gate
+    # reads (``request.query_params`` decodes names), so it MUST be
+    # dropped here too — otherwise the gate would CONSUME a
+    # percent-encoded passcode and ECHO it back in the redirect.
+    kept: list[str] = []
+    for part in raw_query.split("&"):
+        name = part.split("=", 1)[0]
+        try:
+            decoded_name = unquote_plus(name)
+        except Exception:  # noqa: BLE001 — a bad escape never fails the echo
+            decoded_name = name
+        if decoded_name.lower() == "passcode":
+            continue
+        kept.append(part)
+    if not kept:
+        return base
+    query = "&".join(kept)
+    if not query:
+        return base
+    return f"{base}?{query}"
 
 
 def _build_grant_cookie_value(
@@ -3261,6 +3297,17 @@ def build_router() -> APIRouter:
         3. passcode row exists (any miss → uniform 404; NO
            row is created for unminted paths — ADR T7
            write-amplification pin)
+        3b. passcode-as-a-URL-param entry lane (2026-12-19): a
+           request carrying a NON-EMPTY ``passcode`` query param
+           is an entry attempt — it is verified against the SAME
+           row + generation with the SAME primitives the POST lane
+           uses (per-IP bucket → locked short-circuit →
+           constant-time compare → grant mint / strike). The lane
+           CONSUMES the request: on success it 303s to the
+           queryless public path (the one-time link is consumed and
+           the address bar is cleaned); on failure it renders the
+           gate form / locked page exactly as a wrong POST does. A
+           request WITHOUT the param continues unchanged.
         4. grant cookie valid? (valid → resolved envelope
            for serving; invalid/absent → fall through)
         5. locked? (returns a locked Response, not None —
@@ -3326,6 +3373,23 @@ def build_router() -> APIRouter:
         row = passcode_service.get_row(root_name, rel_path)
         if row is None:
             return _uniform_404(request)
+        # ── PASSCODE-AS-A-URL-PARAM ENTRY LANE (2026-12-19) ──
+        # Placement: AFTER the passcode-row lookup (gate #3) and
+        # BEFORE the grant-cookie check (gate #4) and BEFORE the R1
+        # session bypass. Rationale: the one-time link is ALWAYS
+        # consumed (the param is verified, never ignored), and the
+        # address bar is ALWAYS cleaned (the 303 target is the
+        # queryless path). A request WITHOUT the param returns None
+        # here and continues with the UNCHANGED flow.
+        param_response = await _public_passcode_param_lane(
+            request,
+            passcode_service,
+            row,
+            root_name=root_name,
+            rel_path=rel_path,
+        )
+        if param_response is not None:
+            return param_response
         # Grant cookie check — gate #4 — runs BEFORE the
         # locked check (architecture-recommendation.md
         # D5:68: "Valid grant cookies persist through
@@ -3573,6 +3637,7 @@ def build_router() -> APIRouter:
         rel_path: str,
         ip: str,
         actor: str | None,
+        location: str | None = None,
     ) -> Response:
         """Mint the grant cookie + 303 — the SINGLE success block.
 
@@ -3597,6 +3662,16 @@ def build_router() -> APIRouter:
         NO compare, NO strike, NO limiter touch happens here — the
         caller decides authority (passcode OK / valid session) and
         this block only mints.
+
+        ``location`` (passcode-url-param lane, 2026-12-19): the
+        ``Location`` header of the 303. ``None`` (the default) keeps
+        the historical behaviour byte-identically — the same-URL
+        PRG target built by :func:`_request_public_url_path` — so
+        the POST lane and the R1 session bypass are UNCHANGED. The
+        URL-param lane passes the QUERYLESS public path
+        (:func:`_grant_cookie_path`): the one-time link is consumed
+        and the address bar is cleaned, so the secret never rides
+        along in the redirect.
         """
         from daemon.services.view_passcode_service import (
             issue_grant_cookie,
@@ -3693,8 +3768,19 @@ def build_router() -> APIRouter:
                 # customer just POSTed from — query
                 # included verbatim (same-URL POST →
                 # PRG; D6:78). NOT the cookie path.
-                "Location": _request_public_url_path(
-                    request, root_name, rel_path
+                #
+                # ``location`` (passcode-url-param lane): the
+                # URL-param lane overrides it with the QUERYLESS
+                # public path — the one-time link is consumed and
+                # the address bar is cleaned. ``None`` (the
+                # default) keeps the POST / session-bypass
+                # behaviour byte-identical.
+                "Location": (
+                    location
+                    if location is not None
+                    else _request_public_url_path(
+                        request, root_name, rel_path
+                    )
                 ),
                 "Set-Cookie": _build_grant_cookie_value(
                     token=token,
@@ -3712,6 +3798,187 @@ def build_router() -> APIRouter:
         # ``Secure`` flag is still honored by browsers on
         # those potentially-trustworthy origins.
         return response
+
+    async def _public_passcode_param_lane(
+        request: Request,
+        passcode_service: "ViewPasscodeService",
+        row: "LiveViewPasscode",
+        *,
+        root_name: str,
+        rel_path: str,
+    ) -> Response | None:
+        """The passcode-as-a-URL-param entry lane.
+
+        A public-lane request that carries a NON-EMPTY ``passcode``
+        query param is an ENTRY ATTEMPT: the one-time link shape
+        (``/views/public/<root>/<rel>?passcode=<code>``). The lane
+        verifies the presented code with the SAME primitives the POST
+        verify lane uses — the per-IP ``VerifyRateLimiter`` bucket,
+        the constant-time compare, the atomic strike counter, the
+        closed audit action set — against the SAME row + generation.
+
+        Return value:
+
+        * a ``Response`` — the lane CONSUMED the request (the param
+          was present and non-empty). The caller MUST return it
+          verbatim; the normal flow does not continue.
+        * ``None`` — the param was MISSING or EMPTY: the request is
+          NOT an entry attempt and the caller continues with the
+          UNCHANGED flow (the gate form, NO strike, NO bucket
+          consumption).
+
+        The ordering mirrors the POST entry lane exactly:
+
+        1. per-IP bucket (429 page; consumes NEITHER a strike NOR a
+           row-strike — the bucket is BEFORE the counter, T5(a));
+        2. locked short-circuit (locked page; NO compare, NO
+           increment — the POST lane's explicit ``_row_locked``
+           short-circuit);
+        3. constant-time compare;
+        4. OK → the SINGLE-HOMED grant mint
+           (:func:`_grant_success_response`) + a 303 to the
+           QUERYLESS public path (the one-time link is consumed and
+           the address bar is cleaned);
+        5. wrong → the strike counter increments EXACTLY as a wrong
+           POST does (same ``record_failure`` call, the same
+           10-strike ceiling, the same ``deny`` audit row, the same
+           counter-snapshot-only log line), then the locked page when
+           the strike just flipped the lock, else the failure page.
+
+        NO CSRF origin check here — this lane is a NAVIGATION entry
+        (the link is followed from anywhere, including an external
+        mail client), so the same-host Origin/Referer gate of the
+        POST lane would refuse every legitimate one-time link. The
+        secret IS the authorization; the durable strike lock is the
+        brute-force control (identical to the POST lane).
+
+        Logging hygiene (D11:131): NEVER the submitted passcode,
+        NEVER a grant token, NEVER a ciphertext — the deny line
+        carries the counter snapshot ONLY.
+        """
+        from daemon.services.view_passcode_service import (
+            VerifyOutcome,
+        )
+
+        presented = request.query_params.get("passcode")
+        if not presented:
+            # Missing / empty param ⇒ NOT an entry attempt. The
+            # flow is UNCHANGED (gate form, NO strike, NO bucket
+            # consumption).
+            return None
+
+        # Per-IP bucket — the SAME seam as the POST entry lane
+        # (architecture-recommendation.md §Attack surface :186).
+        # An over-budget IP gets the 429 page WITHOUT touching the
+        # strike counter (binding T5 interplay pin a).
+        limiter = _resolve_verify_rate_limiter(request)
+        ip = _client_ip_for_bucket(request)
+        if limiter is not None and not limiter.check(ip):
+            return _render_rate_limited_page(request)
+
+        # Locked short-circuit — NO compare, NO increment (the POST
+        # lane's gate #3 posture, architecture-recommendation.md
+        # D5:65).
+        if _row_locked(row):
+            return _render_locked_page(request)
+
+        # Constant-time compare — the SAME primitive the POST lane
+        # uses. ``presented`` is always a ``str`` here (the query
+        # param API yields strings), so the POST lane's ``TypeError``
+        # branch has no analogue.
+        try:
+            outcome = passcode_service.verify(row, presented)
+        except Exception:
+            # Rotation-fail / cipher unavailable / any decryption
+            # exception — the canonical primitive is "regeneration
+            # required". NEVER a 500; render the interstitial with
+            # the generic error so the customer can retry once the
+            # owner has refreshed.
+            logger.warning(
+                "[LiveViews] public verify rotation-fail "
+                "for root=%s rel=%s",
+                root_name,
+                rel_path,
+            )
+            return _render_failure_page(
+                request, root_name, rel_path
+            )
+
+        if outcome == VerifyOutcome.OK:
+            # Success — the SINGLE-HOMED mint block (the POST lane
+            # and the R1 session bypass enter the SAME block, so
+            # the grants are byte-identical). The 303 targets the
+            # QUERYLESS public path: the one-time link is consumed
+            # and the address bar is cleaned — the secret never
+            # rides along in the redirect.
+            return await _grant_success_response(
+                request,
+                passcode_service,
+                row,
+                root_name=root_name,
+                rel_path=rel_path,
+                ip=ip,
+                actor=None,
+                location=_grant_cookie_path(root_name, rel_path),
+            )
+
+        if outcome == VerifyOutcome.LOCKED:
+            # Race — the row locked between the short-circuit above
+            # and the compare. NO increment (the POST lane's
+            # posture); the locked page is the outcome.
+            return _render_locked_page(request)
+
+        # Wrong code — the counter increments EXACTLY as a wrong
+        # POST does. The bucket AND the strike both fire (binding
+        # T5 interplay pin c).
+        try:
+            attempts, locked_now = passcode_service.record_failure(
+                root_name,
+                rel_path,
+                ip=ip,
+                actor=None,
+            )
+        except Exception:
+            attempts, locked_now = -1, False
+        # Audit row — wrong verify emits ``deny``
+        # (architecture-recommendation.md D9:115) — the SAME action
+        # the POST lane emits.
+        try:
+            passcode_service.append_audit(
+                root_name,
+                rel_path,
+                _row_generation(row),
+                action="deny",
+                actor=None,
+                ip=ip,
+            )
+        except Exception:
+            logger.warning(
+                "[LiveViews] deny audit append failed for "
+                "root=%s rel=%s",
+                root_name,
+                rel_path,
+            )
+        # LOG: counter snapshot only — NEVER the submitted
+        # passcode, NEVER the ciphertext
+        # (architecture-recommendation.md D11:131).
+        logger.info(
+            "[LiveViews] public verify denied for "
+            "root=%s rel=%s attempts=%s",
+            root_name,
+            rel_path,
+            attempts if attempts >= 0 else "n/a",
+        )
+        # If the strike just flipped the lock, render the locked
+        # page instead of the generic failure
+        # (architecture-recommendation.md V3 — HTTP 200 with
+        # notice). The response body never discloses the count
+        # (architecture-recommendation.md D2:40).
+        if locked_now:
+            return _render_locked_page(request)
+        return _render_failure_page(
+            request, root_name, rel_path
+        )
 
     async def _public_post(
         request: Request, root_name: str, rel_path: str
@@ -3980,6 +4247,22 @@ def build_router() -> APIRouter:
             # unminted board is indistinguishable from any other
             # miss: the uniform 404, byte-identical.
             return _uniform_404(request)
+        # ── PASSCODE-AS-A-URL-PARAM ENTRY LANE (2026-12-19) ──
+        # The SAME placement as the file lane: after the row
+        # lookup, before the grant-cookie check and before the R1
+        # session bypass — the one-time link is always consumed and
+        # the address bar is always cleaned. A request WITHOUT the
+        # param returns None here and continues with the UNCHANGED
+        # flow.
+        param_response = await _public_passcode_param_lane(
+            request,
+            passcode_service,
+            row,
+            root_name="board",
+            rel_path="index.html",
+        )
+        if param_response is not None:
+            return param_response
         # Grant cookie — a valid grant short-circuits to the render;
         # an absent / invalid / stale-generation cookie falls through
         # to the locked / interstitial branch (log-only, no audit row).
