@@ -673,6 +673,11 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
         The path must be canonical (no '//' separators, no '.' segments,
         no trailing slash) — non-canonical paths are refused.
 
+        The returned ``Public URL`` is shared AS RETURNED: it carries
+        the passcode as a ``?passcode=...`` query param, so the reader
+        is not prompted for the code; a link without the param still
+        shows the gate form. Keep the separate ``Passcode`` line too.
+
         Each question is one dict: ``text`` (the question), ``type``
         ("text" | "single" | "multi"), ``required`` (bool), ``options``
         (a non-empty list of strings for "single"/"multi", null for
@@ -949,8 +954,18 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
         if public_url is None:
             public_url = f"{live_views_service.public_base()}/views/public/{REPORTS_ROOT_NAME}/{rel}"
 
+        # Append the passcode as a URL param so the link is shared
+        # ready-to-open (the reader is not prompted for the code).
+        # build_public_url never emits a query today, so the first
+        # separator is '?'; fall back to '&' only if a URL ever
+        # already carried one.
+        _sep = "&" if "?" in public_url else "?"
+        public_url_with_passcode = (
+            f"{public_url}{_sep}passcode={result.passcode}"
+        )
+
         out = (
-            f"Public URL: {public_url}\n"
+            f"Public URL: {public_url_with_passcode}\n"
             f"Passcode: {result.passcode}\n"
             f"View ID: {view_id}\n"
             f"Questions: {len(questions)}\n"

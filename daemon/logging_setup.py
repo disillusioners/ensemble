@@ -47,6 +47,18 @@ import re
 import sys
 from logging.handlers import RotatingFileHandler
 
+# Passcode log redaction (passcode-url-param lane, 2026-12-19): the
+# live-view passcode must never reach a log line on EITHER process
+# (main + standalone public surface). Attached at the HANDLER level —
+# NOT to a logger: a logger-level filter does not apply to records
+# propagated from child loggers, so it would silently protect nothing.
+# The filter module itself is stdlib-only (pinned by test); importing it
+# initializes the ``daemon.services`` package, whose service chain is
+# loaded by every real boot path anyway (api.py / standalone app factory)
+# and does NOT import the app builders (``daemon.api`` / ``daemon.manager``
+# — pinned by test), so this edge is not a boot cycle.
+from daemon.services.passcode_log_redaction import get_passcode_log_redaction_filter
+
 # ── back-compat logger gates (read once at import, as before) ───────────────
 _LOG_LEVEL = os.environ.get("LOG_LEVEL", "info").upper()
 _DAEMON_LEVEL_ENV = os.environ.get("LOG_LEVEL_DAEMON", "info").upper()
@@ -146,6 +158,11 @@ def install_root_logging() -> None:
         datefmt='%H:%M:%S',
     ))
     setattr(stderr_handler, _HANDLER_TAG, True)
+    # Passcode redaction on the stderr handler (belt-and-braces: no query
+    # string is logged today — access_log=False on both uvicorn configs,
+    # SelectiveAccessLogMiddleware logs scope["path"] which EXCLUDES the
+    # query — but the commission mandates the filter regardless).
+    stderr_handler.addFilter(get_passcode_log_redaction_filter())
 
     # File handler — level DEBUG by default; rotation policy UNCHANGED
     # (10 MB × 5). Wrapped in try/except so an unwritable log dir does
@@ -165,6 +182,9 @@ def install_root_logging() -> None:
             datefmt='%H:%M:%S',
         ))
         setattr(file_handler, _HANDLER_TAG, True)
+        # Passcode redaction on the file handler (same rationale as the
+        # stderr handler above).
+        file_handler.addFilter(get_passcode_log_redaction_filter())
     except OSError as exc:
         # Log to stderr (the only handler guaranteed to work) and continue.
         print(

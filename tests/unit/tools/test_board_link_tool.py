@@ -218,7 +218,13 @@ class TestMintAndShape:
             "Generation",
             "Locked",
         ]
-        assert lines[0] == "Public URL: /views/public/board/index.html"
+        assert lines[0] == (
+            "Public URL: /views/public/board/index.html"
+            f"?passcode={lines[1].split(': ', 1)[1]}"
+        )
+        # The passcode rides on the Public URL as a param AND stays on
+        # its own line; the Authenticated URL carries NO param.
+        assert "?passcode=" not in lines[2]
         assert lines[2] == "Authenticated URL: /views/board/index.html"
         assert "Generation: 1" in out
         assert "Locked: no" in out

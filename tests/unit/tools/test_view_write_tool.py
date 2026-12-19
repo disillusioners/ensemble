@@ -370,13 +370,21 @@ class TestWriteAndShape:
             "Generation",
             "Locked",
         ]
-        # The public URL is the passcode-gated lane.
-        assert first_five[0].startswith(
-            "Public URL: /views/public/reports/page.html"
+        # The public URL is the passcode-gated lane, carrying the
+        # passcode as a URL param (shared AS RETURNED); it is the FIRST
+        # separator ``?`` because the URL carries no query otherwise.
+        public_url_line = first_five[0]
+        assert public_url_line.startswith(
+            "Public URL: /views/public/reports/page.html?passcode="
         )
+        param = public_url_line.split("?passcode=", 1)[1]
+        assert len(param) == 6 and "&" not in param
+        # ...and the passcode stays on its own line, byte-identical.
+        assert first_five[1] == f"Passcode: {param}"
         assert first_five[2].startswith(
             "Authenticated URL: /views/reports/page.html"
         )
+        assert "?passcode=" not in first_five[2]
 
     def test_a1b_title_is_echoed_but_not_injected_into_the_html(
         self, manager, reports_dir: Path
