@@ -123,8 +123,23 @@ _adopt_is_host_systemctl() {
     local resolved pristine
     resolved="$(_adopt_physical "${1:-}")"
     [ -n "$resolved" ] || return 1
-    pristine="$(PATH=/usr/bin:/bin command -v systemctl 2>/dev/null)" || pristine=""
-    [ -n "$pristine" ] || return 1
+    # C3-W1 (review cycle 3) — twin of lib.sh's _sc_is_host_systemctl: prove
+    # identity on ABSOLUTE REGULAR FILES on BOTH sides, the pristine one found
+    # with `type -P` (PATH only).  A shell FUNCTION named `systemctl` answers
+    # `command -v` with its own (relative) name; physicalized it becomes
+    # "$PWD/systemctl", which a bogus equality could "prove" host — then a
+    # BARE `sudo -n systemctl` would run the REAL host binary via secure_path.
+    case "$resolved" in
+        /*) ;;
+        *) return 1 ;;
+    esac
+    [ -f "$resolved" ] || return 1
+    pristine="$(PATH=/usr/bin:/bin type -P systemctl 2>/dev/null)" || pristine=""
+    case "$pristine" in
+        /*) ;;
+        *) return 1 ;;
+    esac
+    [ -f "$pristine" ] || return 1
     [ "$resolved" = "$(_adopt_physical "$pristine")" ]
 }
 
@@ -169,7 +184,9 @@ _adopt_manage() {
         argv=("$SYSTEMCTL_BIN" "$verb" "$@")
     fi
     local resolved=""
-    resolved="$(command -v "$SYSTEMCTL_BIN" 2>/dev/null)" || resolved=""
+    # C3-W1 twin of lib.sh's _sc_manage_authz: resolve the CLIENT through PATH
+    # only (`type -P` ignores functions/aliases and answers with a real file).
+    resolved="$(type -P "$SYSTEMCTL_BIN" 2>/dev/null)" || resolved=""
     if [ -z "$resolved" ]; then
         _warn "adopt_manage: REFUSED — '$SYSTEMCTL_BIN' does not resolve to an executable (nothing was run)"
         return 65

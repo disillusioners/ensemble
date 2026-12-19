@@ -7916,8 +7916,25 @@ _sc_is_host_systemctl() {
     local resolved pristine
     resolved="$(_sc_physical "${1:-}")"
     [ -n "$resolved" ] || return 1
-    pristine="$(PATH=/usr/bin:/bin command -v systemctl 2>/dev/null)" || pristine=""
-    [ -n "$pristine" ] || return 1
+    # C3-W1 (review cycle 3).  Prove identity on REAL FILES, never on names.
+    # A shell FUNCTION (or alias) named `systemctl` answers `command -v
+    # systemctl` with its own name; `_sc_physical` maps that relative token to
+    # "$PWD/systemctl", so a bogus string equality could authorize a real
+    # `sudo -n systemctl …` (sudo's secure_path bypasses the function).  Both
+    # sides must therefore be ABSOLUTE REGULAR FILES — no function/alias name
+    # can satisfy that — and the pristine side is found with `type -P` (PATH
+    # only: functions and aliases are ignored).
+    case "$resolved" in
+        /*) ;;
+        *) return 1 ;;
+    esac
+    [ -f "$resolved" ] || return 1
+    pristine="$(PATH=/usr/bin:/bin type -P systemctl 2>/dev/null)" || pristine=""
+    case "$pristine" in
+        /*) ;;
+        *) return 1 ;;
+    esac
+    [ -f "$pristine" ] || return 1
     [ "$resolved" = "$(_sc_physical "$pristine")" ]
 }
 # _sc_manage_argv <verb> [<unit>] — the VALIDATION half of the manage route.
@@ -7998,7 +8015,11 @@ _sc_manage_argv() {
 _sc_manage_authz() {
     _SC_MANAGE_MODE="direct"
     local resolved=""
-    resolved="$(command -v "$SYSTEMCTL_BIN" 2>/dev/null)" || resolved=""
+    # C3-W1 (review cycle 3): resolve the CLIENT through PATH only.  `type -P`
+    # answers with a real FILE and ignores functions/aliases, so a shadowing
+    # `systemctl` function can neither decide the mode nor smuggle the bare
+    # name into the escalated argv (a function is not an executable client).
+    resolved="$(type -P "$SYSTEMCTL_BIN" 2>/dev/null)" || resolved=""
     if [ -z "$resolved" ]; then
         _warn "sc_manage: REFUSED — '$SYSTEMCTL_BIN' does not resolve to an executable (nothing was run)"
         return 65

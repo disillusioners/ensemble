@@ -41,6 +41,9 @@
 #       rc 124 and no surviving client; and it refuses a top-level call
 #   B6  the marked lane with NO sudo fails CLOSED (rc 70) for the host binary
 #       — proven by an EMPTY tripwire log (no direct fork reached a client)
+#   B7  a shadowing `systemctl` FUNCTION + a PATH stub never escalate to the
+#       real host client (C3-W1: the identity proof is file-based, never the
+#       function-name string equality `command -v` would answer)
 #
 # Run:   timeout 120 bash tests/packs/system_unit_manage_boundary_test.sh
 # ============================================================================
@@ -113,6 +116,21 @@ STUB
 chmod +x "$SLOW"
 SLOW_PIDFILE="$WORK/slow.pid"
 
+# A PATH stub named `systemctl` for the W1 leg (B7).  With a shadowing FUNCTION
+# ALSO present, `command -v systemctl` answers the FUNCTION (the old shape:
+# bogus host proof ⇒ escalate the BARE name ⇒ a real root systemctl), while
+# `type -P systemctl` answers THIS file (the new shape: not the host binary ⇒
+# no escalation).  Lives OUTSIDE $WORK's root so only legs that opt in via the
+# run_sm <extra-path> parameter see it.
+POISON="$WORK/poison-path"
+mkdir -p "$POISON"
+cat > "$POISON/systemctl" <<'STUB'
+#!/bin/bash
+printf 'stub-systemctl %s\n' "$*"
+exit 0
+STUB
+chmod +x "$POISON/systemctl"
+
 # run_sm <systemctl-bin> <marker 0|1> <setup> [mode] — run a snippet in a child
 # bash with lib.sh sourced and everything it could escalate to stubbed as
 # SHELL FUNCTIONS (zero host contact).
@@ -120,12 +138,15 @@ SLOW_PIDFILE="$WORK/slow.pid"
 #   mode="nosudo" NO sudo at all: `command -v sudo` is shadowed to fail while
 #                 every other `command` answer stays real (the host client still
 #                 resolves); `sudo`/`systemctl` are TRIPWIRE functions (W3)
+#   mode="fnpoison" `sudo` records; a shadowing `systemctl` FUNCTION is the
+#                 tripwire (W1 — a direct call must hit it, never a host binary)
+# extra-path (5th arg) prefixes PATH for the leg (the W1 PATH-stub leg only).
 run_sm() {
-    local scbin="$1" marker="$2" setup="$3" mode="${4:-fn}"
+    local scbin="$1" marker="$2" setup="$3" mode="${4:-fn}" extra="${5:-}"
     : > "$SUDO_LOG"
     : > "$SM_LOG"
     : > "$TRIPWIRE_LOG"
-    PATH="$WORK:$PATH" bash -c '
+    PATH="${extra:+$extra:}$WORK:$PATH" bash -c '
         export INSTALL_DIR="'"$WORK"'"
         export UP_TARGET=sandbox
         export SYSTEMCTL_BIN="'"$scbin"'"
@@ -154,6 +175,9 @@ run_sm() {
             # intercept that fork: they log and fail (rc 97) so the pack can
             # never fork a REAL host sudo/systemctl.  Asserted EMPTY below.
             sudo() { _tripwire sudo "$@"; }
+            systemctl() { _tripwire systemctl "$@"; }
+        elif [ "'"$mode"'" = "fnpoison" ]; then
+            sudo() { printf "%s\n" "$*" >> "'"$SUDO_LOG"'"; return 0; }
             systemctl() { _tripwire systemctl "$@"; }
         else
             sudo() { printf "%s\n" "$*" >> "'"$SUDO_LOG"'"; return 0; }
@@ -262,6 +286,20 @@ assert_contains "B6b a STUB client still runs direct without sudo (the seam)" \
     "stop ensemble-smbfixture.service" "$B6B_OUT"
 assert_contains "B6b and it succeeds" "rc=0" "$B6B_OUT"
 assert_empty "B6b the tripwire log is EMPTY (the stub ran, not a host client)" "$(cat "$TRIPWIRE_LOG" 2>/dev/null)"
+
+# ── B7 — a shadowing `systemctl` function must not hijack the identity proof ─
+section "B7 — exported systemctl() function + PATH stub ⇒ NEVER escalates (C3-W1)"
+# PATH carries a STUB file named `systemctl` AND the child defines a FUNCTION
+# named `systemctl`.  `command -v` answers the FUNCTION (old guard: both sides
+# collapse to "$PWD/systemctl" ⇒ bogus host proof ⇒ escalate the BARE name to
+# the real host binary).  The fixed guard resolves via `type -P` (the STUB
+# file) and proves against the host by REGULAR FILE — so this is NOT the host
+# client and MUST run direct (where the caller's own function answers).
+B7_OUT="$(run_sm systemctl 1 'sc_manage stop ensemble-smbfixture.service; echo "rc=$?"' fnpoison "$POISON")"
+assert_empty "B7 a function + PATH stub never escalates (no real host client)" "$(cat "$SUDO_LOG" 2>/dev/null)"
+assert_contains "B7 the direct call hit the caller's own function (rc 97)" "rc=97" "$B7_OUT"
+assert_contains "B7 the tripwire recorded the direct function call" \
+    "systemctl stop ensemble-smbfixture.service" "$(cat "$TRIPWIRE_LOG" 2>/dev/null)"
 
 # ── summary ─────────────────────────────────────────────────────────────────
 printf '\n== summary ==\n'
