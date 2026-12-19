@@ -187,7 +187,8 @@ class TestBootSweep:
     def test_both_buses_swept_with_their_own_flag(self):
         runner = RecordingRunner(units=[UNIT])
         stopped, errors = lc.boot_sweep(
-            runner=runner, buses=["user", "system"], max_units=8
+            runner=runner, buses=["user", "system"], max_units=8,
+            user_manager_probe=lambda: True,
         )
         assert errors == []
         assert stopped == 2  # the one unit per manager
@@ -196,10 +197,58 @@ class TestBootSweep:
         assert user_stop in runner.calls
         assert system_stop in runner.calls
 
+    def test_no_user_manager_skips_the_user_leg_without_an_error(self):
+        """C2-W5 — no ``/run/user/<uid>/bus`` ⇒ ZERO user-bus units can exist.
+
+        A root daemon / a uid with no Linger made ``systemctl --user`` answer
+        rc=1 EVERY boot, which surfaced as a false
+        ``[RamGuard] boot sweep FAILED`` ERROR. The leg is skipped (debug),
+        and NOTHING is reported; the system leg is untouched.
+        """
+        runner = RecordingRunner(units=[UNIT])
+        stopped, errors = lc.boot_sweep(
+            runner=runner, buses=["user", "system"], max_units=8,
+            user_manager_probe=lambda: False,
+        )
+        assert errors == [], errors
+        assert all("--user" not in call for call in runner.calls), runner.calls
+        assert stopped == 1, "the system leg must still sweep"
+
+    def test_a_present_user_manager_sweeps_the_user_leg(self):
+        """C2-W5's other branch: the socket exists ⇒ the leg runs (and its
+        failures are still REPORTED, never skipped)."""
+        runner = RecordingRunner(units=[UNIT])
+        stopped, errors = lc.boot_sweep(
+            runner=runner, buses=["user", "system"], max_units=8,
+            user_manager_probe=lambda: True,
+        )
+        assert errors == []
+        assert stopped == 2
+        assert any("--user" in call for call in runner.calls), runner.calls
+
+    def test_a_present_user_manager_still_reports_a_leg_failure(self):
+        """The skip is scoped to ABSENCE — a present manager that fails is
+        still an ERROR (never silently swallowed by the C2-W5 gate)."""
+
+        class _BoomUser(RecordingRunner):
+            def __call__(self, argv, *, timeout=None, env=None):
+                if "--user" in argv:
+                    raise RuntimeError("user bus wedged")
+                return super().__call__(argv, timeout=timeout, env=env)
+
+        runner = _BoomUser(units=[UNIT])
+        stopped, errors = lc.boot_sweep(
+            runner=runner, buses=["user", "system"], max_units=8,
+            user_manager_probe=lambda: True,
+        )
+        assert stopped == 1
+        assert any("user:" in e for e in errors), errors
+
     def test_cap_is_shared_across_buses_and_reported(self):
         runner = RecordingRunner(units=[UNIT, "ensemble-exec-b.service"])
         stopped, errors = lc.boot_sweep(
-            runner=runner, buses=["user", "system"], max_units=1
+            runner=runner, buses=["user", "system"], max_units=1,
+            user_manager_probe=lambda: True,
         )
         assert stopped == 1
         assert any("cap reached" in e for e in errors), errors
@@ -213,7 +262,8 @@ class TestBootSweep:
 
         runner = _Boom(units=["ensemble-exec-b.service"])
         stopped, errors = lc.boot_sweep(
-            runner=runner, buses=["user", "system"], max_units=8
+            runner=runner, buses=["user", "system"], max_units=8,
+            user_manager_probe=lambda: True,
         )
         # The system-bus leg still swept; the user-bus leg is REPORTED.
         assert stopped == 1
@@ -419,7 +469,8 @@ class TestListUnitsFailure:
         still yield a REPORTED error, not zero units and zero errors."""
         runner = RecordingRunner(returncode=1)
         stopped, errors = lc.boot_sweep(
-            runner=runner, buses=["user", "system"], max_units=8
+            runner=runner, buses=["user", "system"], max_units=8,
+            user_manager_probe=lambda: True,
         )
         assert stopped == 0
         assert "user: list-units: rc=1" in errors, errors
@@ -437,8 +488,59 @@ class TestBootSweepBothLegsUnconditional:
             lc._st, "resolve_spawn_bus", lambda *a, **k: ("system", "")
         )
         runner = RecordingRunner(units=[UNIT])
-        stopped, errors = lc.boot_sweep(runner=runner, max_units=8)
+        stopped, errors = lc.boot_sweep(
+            runner=runner, max_units=8, user_manager_probe=lambda: True
+        )
         assert errors == []
         assert stopped == 2
         assert ["systemctl", "--user", "stop", UNIT] in runner.calls
         assert ["systemctl", "stop", UNIT] in runner.calls
+
+
+# ── capability-bus observability (review cycle-2 fold-in) ──────────────────
+
+
+class TestCapabilityBusRecord:
+    def test_probe_records_the_bus_it_measured(self, monkeypatch):
+        """``Capability.bus`` carries the manager the probe ran on — the
+        precondition for seeing a probe/spawn disagreement at all."""
+        monkeypatch.setattr(
+            lc,
+            "probe_capability",
+            lambda **kw: lc.ContainmentCapability(available=True, bus="system"),
+        )
+        enforcer = lc.LinuxCgroupEnforcer(bus="system")
+        cap = enforcer.probe()
+        assert cap.available is True
+        assert cap.bus == "system"
+        assert cap.as_dict()["bus"] == "system"
+
+    def test_a_stale_probe_bus_warns_once(self, caplog):
+        """A probe answered on one bus and spawning on another is LOUD ONCE
+        (never per spawn), so the boot-before-the-bus staleness is visible."""
+        import logging
+
+        enforcer = lc.LinuxCgroupEnforcer(bus="user")
+        enforcer._capability = lc.ContainmentCapability(available=True, bus="system")
+        with caplog.at_level(logging.WARNING, logger=lc.logger.name):
+            enforcer._warn_on_probe_bus_staleness("user")
+            enforcer._warn_on_probe_bus_staleness("user")
+        hits = [
+            rec
+            for rec in caplog.records
+            if "capability probe answered on bus=" in rec.getMessage()
+        ]
+        assert len(hits) == 1, [r.getMessage() for r in caplog.records]
+
+    def test_a_matching_probe_bus_is_silent(self, caplog):
+        import logging
+
+        enforcer = lc.LinuxCgroupEnforcer(bus="user")
+        enforcer._capability = lc.ContainmentCapability(available=True, bus="user")
+        with caplog.at_level(logging.WARNING, logger=lc.logger.name):
+            enforcer._warn_on_probe_bus_staleness("user")
+        assert not [
+            rec
+            for rec in caplog.records
+            if "capability probe answered on bus=" in rec.getMessage()
+        ]

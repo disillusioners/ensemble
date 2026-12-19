@@ -1236,6 +1236,7 @@ def boot_sweep(
     runner=None,
     max_units: int = BOOT_SWEEP_MAX_UNITS,
     buses: Optional[Sequence[str]] = None,
+    user_manager_probe=None,
 ) -> Tuple[int, List[str]]:
     """Stop + clean every lingering exec unit from a previous daemon life.
 
@@ -1258,6 +1259,15 @@ def boot_sweep(
     legacy-bus failure (e.g. the polkit grant already revoked) is REPORTED
     in ``errors``, never silent — the units stay capped, which is a leak,
     not a safety hole.
+
+    **NO USER MANAGER ⇒ NO USER LEG (C2-W5).**  A root daemon, or a
+    daemon whose uid has no login session and no ``Linger=yes``, has no
+    ``/run/user/<uid>/bus``; ``systemctl --user`` then answers rc=1 EVERY
+    boot, which used to surface as a false ``[RamGuard] boot sweep FAILED
+    for 1 unit(s)`` ERROR on a perfectly healthy host.  With no manager
+    there can be ZERO user-bus units, so the leg is SKIPPED with a debug
+    line — not an error.  The system leg is untouched (a system-manager
+    failure is still REPORTED).
     """
     if buses is None:
         # Transition safety (2026-12-19): sweep BOTH managers
@@ -1276,10 +1286,30 @@ def boot_sweep(
         if bus not in ordered:
             ordered.append(bus)
 
+    probe = user_manager_probe or _st.user_manager_available
     stopped = 0
     errors: List[str] = []
     remaining = int(max_units) if max_units is not None else None
     for bus in ordered:
+        if bus == BUS_USER:
+            # C2-W5 — no user manager ⇒ no user-bus units exist.  Skipping is
+            # the CORRECT answer; treating the unreachable manager as a
+            # failure produced a boot-time ERROR on every root / no-Linger
+            # host.  A probe that itself raises is treated as "available" so
+            # a broken probe can never SILENCE a real sweep failure.
+            try:
+                user_bus_present = bool(probe())
+            except Exception:  # noqa: BLE001 — the sweep never raises here
+                user_bus_present = True
+            if not user_bus_present:
+                logger.debug(
+                    "ram-guard: boot sweep skipping the USER leg — no user "
+                    "manager socket at %s (no login session, no "
+                    "Linger=yes): zero user-bus units can exist, nothing to "
+                    "sweep, NOT an error",
+                    _st.user_bus_path(),
+                )
+                continue
         try:
             units = list_exec_units(prefix=prefix, runner=runner, bus=bus)
         except UnitListError as exc:
@@ -1413,6 +1443,10 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
         #: (``metadata["bus"]``): each execution is single-bus.
         self._bus = bus
         self._capability: Optional[ContainmentCapability] = None
+        #: Review cycle-2 fold-in: the probe/second-spawn bus-disagreement
+        #: warning is emitted ONCE per enforcer (see
+        #: :meth:`_warn_on_probe_bus_staleness`).
+        self._bus_mismatch_warned = False
         # The unit → cgroup-path cache (fix cluster G, M2).  One tick
         # interval: the steady state is ONE forked `systemctl show` per
         # unit per tick, not one per record per tick.
@@ -1453,12 +1487,18 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
     # ── The capability ─────────────────────────────────────────────────────
 
     def probe(self) -> Capability:
-        """Probe the transient-service capability ONCE."""
+        """Probe the transient-service capability ONCE.
+
+        The answer RECORDS the bus it was measured on (``Capability.bus``) so
+        a later spawn on a different bus can be SEEN (see
+        :meth:`_warn_on_probe_bus_staleness`).
+        """
         if self._capability is None:
             self._capability = probe_capability(bus=self._bus_value())
         reason = self._capability.reason
+        probe_bus = getattr(self._capability, "bus", "") or ""
         if self._capability.available:
-            return Capability(available=True, reason=reason)
+            return Capability(available=True, reason=reason, bus=probe_bus)
         # ``describe()`` is the SINGLE renderer of the capability line.
         # The PLATFORM goes in ``detail`` — never a host path: the old
         # shape put ``systemd_run_path`` there, so the envelope rendered
@@ -1470,6 +1510,35 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
             available=False,
             reason=classification or reason or "transient units unavailable",
             detail=platform_part.rstrip(")").strip() or platform.system(),
+            bus=probe_bus,
+        )
+
+    def _warn_on_probe_bus_staleness(self, spawn_bus: str) -> None:
+        """Warn ONCE when the boot probe's bus differs from a spawn's bus.
+
+        Review cycle-2 fold-in (accepted, non-blocking): a daemon that boots
+        BEFORE ``/run/user/<uid>/bus`` exists probes the LEGACY bus, then
+        spawns on the user bus (or the operator flips
+        ``ENSEMBLE_TRANSIENT_BUS``).  The capability LINE then describes a
+        manager this execution never touches.  The record existed only in the
+        probe object; now ``Capability.bus`` carries it and the disagreement is
+        loud ONCE per enforcer instead of invisible.
+        """
+        cap = self._capability
+        probe_bus = getattr(cap, "bus", "") if cap is not None else ""
+        if not probe_bus or probe_bus == spawn_bus:
+            return
+        if self._bus_mismatch_warned:
+            return
+        self._bus_mismatch_warned = True
+        logger.warning(
+            "ram-guard: the capability probe answered on bus=%s but this "
+            "spawn resolves bus=%s — the probe ran before that manager was "
+            "reachable (or the preference changed); each execution is "
+            "single-bus (the bus rides the handle), but the capability line "
+            "describes the PROBE's manager, not this spawn's",
+            probe_bus,
+            spawn_bus,
         )
 
     # ── The launch ─────────────────────────────────────────────────────────
@@ -1488,6 +1557,9 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
         # bus).  The resolved bus rides on the handle so every later read /
         # kill for THIS execution uses the same manager.
         spawn_bus = self._bus_value()
+        # The probe's bus is RECORDED (Capability.bus) — surface a probe/spawn
+        # disagreement once (review cycle-2 fold-in).
+        self._warn_on_probe_bus_staleness(spawn_bus)
         argv = build_service_argv(
             tracking_id=request.tracking_id,
             argv=list(request.argv),

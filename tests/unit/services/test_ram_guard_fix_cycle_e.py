@@ -274,8 +274,25 @@ def test_the_real_unit_alive_reads_the_real_cgroup_path(tmp_path, monkeypatch):
     ) is None
 
 
-def test_the_real_usage_reports_incomplete_when_the_cgroup_is_gone(tmp_path):
-    """THE LINK-2 PIN (b) — the ``complete=False`` semantics of ``usage()``."""
+def test_the_real_usage_reports_incomplete_when_the_cgroup_is_gone(
+    tmp_path, monkeypatch
+):
+    """THE LINK-2 PIN (b) — the ``complete=False`` semantics of ``usage()``.
+
+    C2-W1-class hermeticity (review cycle-2 fold-in): the REAL ``usage()``
+    path reads the unit through ``systemctl show`` — on this host that was a
+    REAL ``systemctl --user show`` fork (and, without a user manager, an
+    unrecorded host dependency).  The runner is injected; the unit reports no
+    ControlGroup, which is exactly the "cgroup is gone" shape.
+    """
+
+    class _Completed:
+        returncode = 0
+        stdout = "ControlGroup=\n"
+        stderr = ""
+
+    monkeypatch.setattr(linux_cgroup, "run", lambda *a, **kw: _Completed())
+
     cgroup_root = tmp_path / "cgroup"
     enforcer = linux_cgroup.LinuxCgroupEnforcer(cgroup_root=cgroup_root)
     handle = ArmedExecution(

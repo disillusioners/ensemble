@@ -373,7 +373,9 @@ def test_the_boot_sweep_is_bounded():
     try:
         linux_cgroup.list_exec_units = lambda **kwargs: list(units)
         linux_cgroup.cleanup_unit = lambda unit, **kwargs: stopped.append(unit) or True
-        count, errors = linux_cgroup.boot_sweep(max_units=3)
+        count, errors = linux_cgroup.boot_sweep(
+            max_units=3, user_manager_probe=lambda: True
+        )
     finally:
         linux_cgroup.list_exec_units = monkey
         linux_cgroup.cleanup_unit = original_cleanup
