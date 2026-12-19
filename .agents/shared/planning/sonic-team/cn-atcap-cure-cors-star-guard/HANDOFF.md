@@ -4,9 +4,13 @@ HANDOFF_PATH = .agents/shared/planning/sonic-team/cn-atcap-cure-cors-star-guard/
 Commission: job ae5065de — two small hardening fixes (curator follow-ups, 2026-12-19). STAGE ONLY — NO promote.
 Base: origin/latest @ 2b7556dd3cf2a533375e216db7f728ec7d0268e5
 origin/latest MOVED mid-lane to f3a87f1f935f78575378f4835f5dc364f055896d (doc-only: merge fix/runbook-stage-tree-lifecycle-disputed-line, commit e55f35ec3, one file docs/runbooks/stage-tree-lifecycle.md) — merged into the integration branch (eae7d8030, clean, disjoint from every module file).
-Integration branch: sonic/cn-atcap-cure-cors-star-guard · integration tip: eae7d80307ee4f1d1c2173da6c3eb00aadbaef91
+Integration branch: sonic/cn-atcap-cure-cors-star-guard · integration tip: 6032025d0bd600f918068a3396d29f83be378c7e (handoff refreshed on the re-slotted tip) · release tag: v0.32.95
 Module branches (merged --no-ff, merge-order slots): sonic/cn-atcap-cure @ 26a40730367befad7b24d58b460dcb7eb628d891 (slot 1, merge 1ddb073e1); sonic/cors-star-guard @ 4101bc2ddef81c94ca157c0a399866f3a2b1eb7b (slot 2, merge a40b7314b)
 Complexity verdict: LOW
+
+### Supersede / re-slot (2026-12-19)
+
+v0.32.94 was tagged and pushed at ce9cc4e6e...; the stage was then refused by the L1 tip-identity guard because a concurrent lane merged feature/satellites-design to origin/latest (150db2d00 — docs-only: .agents/approver/active.md, .agents/approver/satellites-tracking.md, .agents/shared/planning/satellites/{plan,decisions,deferred-design}.md). Per FINALIZE + never-re-cut-a-pushed-tag: origin/latest was merged into the integration branch (merge --no-ff -> 6032025d0, clean, disjoint from module files), the 4-file gate re-run (206 passed), and the release re-cut as **v0.32.95**. The pushed remote tag v0.32.94 is RETAINED as immutable audit trail (no stage dir was produced for it; never staged). The /home/nea/ensemble-src-wt-stage-v0.32.94 tree (detached at v0.32.94, FE provenance sidecar only, never staged) is a G3-protected release-stage tree — left in place, reported wt-refuse guard=G3. No disposal of any staged release was needed.
 
 ## Files touched across modules
 
