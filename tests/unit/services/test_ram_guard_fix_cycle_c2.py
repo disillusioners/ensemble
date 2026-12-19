@@ -24,6 +24,7 @@ Every pin below was proved RED against the pre-fix behaviour.
 
 from __future__ import annotations
 
+import logging
 import os
 import threading
 from pathlib import Path
@@ -395,3 +396,62 @@ def test_the_boot_sweep_is_gated_on_the_guard_switch():
     sweep_at = api_source.index("_ram_boot_sweep()")
     gate_at = api_source.rindex("if config.ram_guard_derived_switch:", 0, sweep_at)
     assert gate_at < sweep_at, "the boot sweep runs OUTSIDE the guard-enabled gate"
+
+
+# ── the no-user-manager skip (C2-W5) — the probe-raises arm (C3) ──────────
+
+
+def test_a_raising_user_manager_probe_still_sweeps_the_user_leg(monkeypatch):
+    """THE PIN (C3) — a probe that RAISES is treated as "AVAILABLE".
+
+    The except arm distinguishes "no user manager" (skip is CORRECT) from
+    "the probe ITSELF is broken" — the latter must never SILENCE a real sweep
+    failure, so the USER leg is still swept.  Previously untested; RED if the
+    arm is dropped (the raise would escape ``boot_sweep``).
+    """
+    seen: list[str] = []
+
+    def exploding_probe():
+        raise RuntimeError("broken user-manager probe")
+
+    monkeypatch.setattr(
+        linux_cgroup,
+        "list_exec_units",
+        lambda **kwargs: seen.append(kwargs["bus"]) or [],
+    )
+
+    count, errors = linux_cgroup.boot_sweep(
+        max_units=3, user_manager_probe=exploding_probe
+    )
+
+    assert count == 0
+    assert linux_cgroup.BUS_USER in seen, seen
+    assert not errors, errors
+
+
+def test_the_no_user_manager_skip_is_logged_at_info(caplog, monkeypatch):
+    """THE PIN (C3) — the skip is logged at INFO and the USER leg is skipped.
+
+    DEBUG made a boot race with the user manager near-invisible; the correct
+    skip answer must still be observable in the normal journal.  RED against a
+    DEBUG-level regression (the record's level is pinned exactly).
+    """
+    seen: list[str] = []
+
+    monkeypatch.setattr(
+        linux_cgroup,
+        "list_exec_units",
+        lambda **kwargs: seen.append(kwargs["bus"]) or [],
+    )
+
+    with caplog.at_level(logging.INFO, logger=linux_cgroup.__name__):
+        count, errors = linux_cgroup.boot_sweep(
+            max_units=3, user_manager_probe=lambda: False
+        )
+
+    assert count == 0
+    assert linux_cgroup.BUS_USER not in seen, seen
+    assert not errors, errors
+    skips = [r for r in caplog.records if "skipping the USER leg" in r.getMessage()]
+    assert skips, caplog.messages
+    assert skips[0].levelno == logging.INFO, skips[0].levelname

@@ -1302,7 +1302,11 @@ def boot_sweep(
             except Exception:  # noqa: BLE001 — the sweep never raises here
                 user_bus_present = True
             if not user_bus_present:
-                logger.debug(
+                # C3 (review cycle 3): INFO, not DEBUG — a boot race with the
+                # user manager is otherwise near-invisible (the skip is the
+                # CORRECT answer for a root/no-Linger host, but it must be
+                # observable in the normal journal).
+                logger.info(
                     "ram-guard: boot sweep skipping the USER leg — no user "
                     "manager socket at %s (no login session, no "
                     "Linger=yes): zero user-bus units can exist, nothing to "
