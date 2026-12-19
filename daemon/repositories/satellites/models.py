@@ -35,6 +35,11 @@ OUTCOME VOCABULARY (documented here, single source):
 * ``signal-failed``                   — the ladder could not deliver a signal;
                                         terminal row (no start).
 * ``refused-predicate:<code>``        — a pre-probe refusal (refusals.py codes).
+* ``refused-predicate:legacy-views-unit-present`` — PRE-CUTOVER guard: the
+                                        legacy static ``ensemble-views.service``
+                                        is present/enabled on the LIVE host;
+                                        refuse before any probe/signal/start
+                                        (``refusals.check_legacy_views_unit``).
 * ``refused-foreign-deployment``      — the occupant attributes to ANOTHER root
                                         (stricter E12 reading; no signal).
 * ``refused-version-unestablished``   — E13: the occupant's release could not be
@@ -76,6 +81,10 @@ OUTCOME VOCABULARY (documented here, single source):
                                         (terminal row — no run ends on a bare
                                         ``kill-pending``/``killed``).
 * ``skipped-gate``                    — an arming gate leg failed; nothing ran.
+                                        The operator kill switch (env
+                                        ``ENSEMBLE_SATELLITES_ENSURE`` = a false
+                                        token) rides this outcome with reason
+                                        ``disabled-by-operator`` in ``detail``.
 """
 
 from __future__ import annotations
@@ -105,6 +114,10 @@ OUTCOME_REFUSED_OCCUPANT = "refused-occupant"
 OUTCOME_REVERIFY_FAILED = "reverify-failed"
 OUTCOME_SIGNAL_FAILED = "signal-failed"
 OUTCOME_REFUSED_FOREIGN = "refused-foreign-deployment"
+#: PRE-CUTOVER guard (refusals.check_legacy_views_unit): the LEGACY static
+#: ``ensemble-views.service`` was present/enabled on the LIVE host — refuse
+#: before any probe, signal or start (audited + alarmed).
+OUTCOME_REFUSED_LEGACY_VIEWS_UNIT = "refused-predicate:legacy-views-unit-present"
 OUTCOME_REFUSED_VERSION_UNESTABLISHED = "refused-version-unestablished"
 OUTCOME_UNATTRIBUTABLE = "unattributable"
 OUTCOME_PORT_STILL_OCCUPIED = "port-still-occupied"
@@ -249,6 +262,7 @@ __all__ = [
     "OUTCOME_NO_OCCUPANT",
     "OUTCOME_PORT_STILL_OCCUPIED",
     "OUTCOME_REFUSED_FOREIGN",
+    "OUTCOME_REFUSED_LEGACY_VIEWS_UNIT",
     "OUTCOME_REFUSED_OCCUPANT",
     "OUTCOME_REFUSED_VERSION_UNESTABLISHED",
     "OUTCOME_REVERIFY_FAILED",

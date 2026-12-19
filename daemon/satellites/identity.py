@@ -5,6 +5,15 @@ result (``GateResult``) is memoised ONCE by the caller (lifespan start). This
 module is dependency-light so the gate is unit-testable with injected values
 (no real ``/proc``, no frozen binary, no DB).
 
+Kill switch (leg 0, operator): the env var ``ENSEMBLE_SATELLITES_ENSURE`` set
+to a false token (``0`` / ``false`` / ``no`` / ``off`` — case-insensitive,
+whitespace-trimmed; mirrors ``daemon.config._PROACTIVE_FALSE_BOOLS``) makes
+the gate SHORT-CIRCUIT to ``armed=False`` with the single reason
+``disabled-by-operator`` BEFORE any other leg (``evaluate_arming_gate``'s
+``ensure_switch``). Downstream that is the existing not-armed path: ONE
+``skipped-gate`` audit row, no probe, no signal, no unit. Any other value
+(including ``1``) and an ABSENT variable leave the gate unchanged.
+
 Five legs (reason code on failure):
   1. **Role** — ``role-public-surface``. The full MAIN role only: a process
      that resolves to ``public-surface`` is the satellite itself and must not
@@ -67,6 +76,9 @@ __all__ = [
     "REASON_EXE_NOT_CURRENT_RELEASE",
     "REASON_PYTEST_DEFAULT_OFF",
     "REASON_PLATFORM_UNSUPPORTED",
+    "REASON_DISABLED_BY_OPERATOR",
+    "ENSURE_SWITCH_ENV",
+    "FALSE_SWITCH_TOKENS",
 ]
 
 #: Reason-code vocabulary (exact strings the audit / tests pin).
@@ -81,6 +93,18 @@ REASON_MAIN_PORT_EPHEMERAL = "main-port-ephemeral"
 REASON_EXE_NOT_CURRENT_RELEASE = "exe-not-current-release"
 REASON_PYTEST_DEFAULT_OFF = "pytest-default-off"
 REASON_PLATFORM_UNSUPPORTED = "platform-unsupported"
+#: Kill switch (leg 0): the operator set ``ENSEMBLE_SATELLITES_ENSURE`` to a
+#: false token — the gate short-circuits before every other leg.
+REASON_DISABLED_BY_OPERATOR = "disabled-by-operator"
+
+#: The operator kill-switch env var (absent ⇒ unchanged behaviour).
+ENSURE_SWITCH_ENV = "ENSEMBLE_SATELLITES_ENSURE"
+
+#: The house FALSE tokens (whitespace-trimmed, case-insensitive). Mirrors
+#: ``daemon.config._PROACTIVE_FALSE_BOOLS`` — kept as a local frozenset so the
+#: gate stays dependency-light (importing ``daemon.config`` pulls pydantic +
+#: yaml); ``tests/unit/satellites/test_identity.py`` pins the equality.
+FALSE_SWITCH_TOKENS: frozenset[str] = frozenset({"0", "false", "no", "off"})
 
 _EPHEMERAL_LO = 32768
 _EPHEMERAL_HI = 60999
@@ -152,6 +176,19 @@ def _normalise_env_source(
     return env_source
 
 
+def _ensure_switch_disabled(ensure_switch: Optional[str]) -> bool:
+    """True iff the kill switch carries an explicit FALSE token.
+
+    Absent / empty / any non-false value (including ``1``) ⇒ NOT disabled.
+    """
+    if ensure_switch is None:
+        return False
+    token = str(ensure_switch).strip().lower()
+    if not token:
+        return False
+    return token in FALSE_SWITCH_TOKENS
+
+
 def evaluate_arming_gate(
     frozen: bool = False,
     executable: str = "",
@@ -162,12 +199,31 @@ def evaluate_arming_gate(
     manifest: Optional[SatelliteManifest] = None,
     main_port: Optional[int] = None,
     platform: str = "linux",
+    ensure_switch: Optional[str] = None,
 ) -> GateResult:
     """Evaluate all five legs from INJECTED values (pure; no I/O beyond stat).
 
     Every argument is injectable so each leg is unit-testable. Reasons
     accumulate (all failures are reported, not just the first).
+
+    ``ensure_switch`` is the operator kill switch (the raw
+    ``ENSEMBLE_SATELLITES_ENSURE`` value). A FALSE token short-circuits the
+    gate to :data:`REASON_DISABLED_BY_OPERATOR` BEFORE any other leg — no
+    reason from any leg is reported alongside it.
     """
+    # --- leg 0: operator kill switch (SHORT-CIRCUIT) ----------------------
+    if _ensure_switch_disabled(ensure_switch):
+        return GateResult(
+            armed=False,
+            reasons=(REASON_DISABLED_BY_OPERATOR,),
+            env_name=env_marker,
+            env_source=_normalise_env_source(env_marker, env_source),
+            install_root=None,
+            release_dir=None,
+            release_version=None,
+            detail="skipped-gate: " + REASON_DISABLED_BY_OPERATOR,
+        )
+
     reasons: list[str] = []
 
     install_root: Optional[Path] = None
@@ -296,7 +352,8 @@ def resolve_arming_gate(
 
     Under a pytest run this returns ``pytest-default-off`` (the ambient
     auto-derive must never arm in tests). In production it reads the marker,
-    install root, frozen flag, and role from the live daemon and delegates to
+    install root, frozen flag, role and the operator kill switch
+    (``ENSEMBLE_SATELLITES_ENSURE``) from the live daemon and delegates to
     :func:`evaluate_arming_gate`.
     """
     if _pytest_active():
@@ -353,4 +410,5 @@ def resolve_arming_gate(
         manifest=manifest,
         main_port=main_port,
         platform=platform if platform is not None else _platform_name(),
+        ensure_switch=os.environ.get(ENSURE_SWITCH_ENV),
     )
