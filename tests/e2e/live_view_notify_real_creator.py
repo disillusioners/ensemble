@@ -2126,30 +2126,35 @@ def phase_up(harness: RealCreatorHarness, state: dict[str, Any]) -> dict[str, An
         harness, creator_c["instance_id"], state["tag"]
     )
 
-    # T — TERMINATED creator: drive one turn to completed, then terminate via API
+    # T — TERMINATED creator: terminate IMMEDIATELY after creation (status
+    # idle/created -> terminated). DELETE on an already-terminal instance
+    # is a no-op on status (re-entrancy guard in instance_lifecycle), so
+    # driving a turn first would leave status=completed and the leg would
+    # never exercise the terminated refusal. The ruling does not depend on
+    # turn history, so terminate while non-terminal.
     creator_t = make_creator("T", kind)
     state["creator_t"] = creator_t
-    sent_t = api.send_message(creator_t["instance_id"], "Answer in one short sentence.")
-    state["creator_t_send"] = sent_t
-    t_done = wait_for_status(harness, creator_t["instance_id"], ("completed", "error", "failed"), 90.0)
-    state["creator_t_after_turn"] = {
-        "wait": t_done,
-        "measure": measure_instance(harness, creator_t["instance_id"], "T_after_turn"),
-    }
-    harness.phase(
-        "creator_t_after_turn",
-        status=t_done.get("status"),
-        seconds=t_done.get("elapsed_s"),
-    )
     tr_t = api.terminate(creator_t["instance_id"])
     state["creator_t_terminate"] = tr_t
     t_info_after_term = api.instance_info(creator_t["instance_id"])
     state["creator_t_status_after_terminate"] = t_info_after_term.get("status")
+    t_row_after_term = measure_instance(
+        harness, creator_t["instance_id"], "T_after_terminate"
+    )
+    state["creator_t_after_terminate_measure"] = t_row_after_term
     harness.phase(
         "creator_t_terminated",
         status=t_info_after_term.get("status"),
         terminate_status=tr_t.get("status_code"),
     )
+    # Pre-notify setup gate: FAIL THE RIG LOUD if the row is not
+    # genuinely terminated. Prevents ever reporting T evidence on a
+    # non-terminated creator.
+    if (t_row_after_term.get("row") or {}).get("status") != "terminated":
+        raise E.HarnessError(
+            "T leg is NOT terminated before notify: status="
+            + repr((t_row_after_term.get("row") or {}).get("status"))
+        )
 
     # ST — superseded AND terminated
     creator_st = make_creator("ST", kind)
@@ -2877,6 +2882,12 @@ def compute_verdicts(
     )
 
     today_checks = {
+        "T_row_is_terminated": (
+            ((results.get("T", {}).get("row_before") or {}).get("row") or {}).get(
+                "status"
+            )
+            == "terminated"
+        ),
         "T_200_queued": (
             status_of(results.get("T", {})) == 200
             and t_body.get("creator_signal") == "queued"
@@ -2916,6 +2927,12 @@ def compute_verdicts(
         "A_assistant_after": bool(a_facts.get("assistant_after_notify")),
         "A_notify_text_in_turn": bool(a_facts.get("notify_text_in_transcript")),
         "never_spawn_instance_count_unchanged": instances_unchanged,
+        "T_row_is_terminated": (
+            ((results.get("T", {}).get("row_before") or {}).get("row") or {}).get(
+                "status"
+            )
+            == "terminated"
+        ),
         "T_503": status_of(results.get("T", {})) == 503,
         "T_error_creator_instance_terminated": (
             t_body.get("error") == "creator_instance_terminated"
