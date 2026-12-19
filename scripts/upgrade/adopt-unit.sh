@@ -99,8 +99,35 @@ SYSTEMCTL_BIN="${SYSTEMCTL_BIN:-systemctl}"
 # and does NOT source lib.sh).  The adoption lane controls the SYSTEM unit
 # it just installed.  Allowlist: ``daemon-reload`` + ``enable``; units:
 # the ensemble-*.service family.  ``sudo -n`` ONLY (never interactive),
-# and only when non-root with the DEFAULT systemctl binary — a test/operator
-# SYSTEMCTL_BIN stub (an absolute path) runs DIRECT so the seam is preserved.
+# and only when non-root AND the client that RESOLVED from SYSTEMCTL_BIN is
+# the HOST's own systemctl (C2-W3) — anything else (a test/operator stub)
+# runs DIRECT so the seam is preserved.  ``_warn`` comes from lib.sh, which
+# this script sources BEFORE any of these functions is CALLED.
+
+# _adopt_physical <path> — the PHYSICAL path (directory symlinks resolved;
+# on usrmerge hosts /bin IS /usr/bin).  Prints the input when unresolvable.
+_adopt_physical() {
+    local d b
+    [ -n "${1:-}" ] || return 0
+    d="$(cd "$(dirname "$1")" 2>/dev/null && pwd -P)" || { printf '%s' "$1"; return 0; }
+    b="$(basename "$1")"
+    printf '%s/%s' "$d" "$b"
+}
+
+# _adopt_is_host_systemctl <resolved-path> — C2-W3: escalate ONLY the host
+# client.  sudo's secure_path resolves a bare ``systemctl`` to the real
+# binary, so escalating a stub would bypass the stub and run the REAL root
+# systemctl.  Proof = the path resolves physically to the same file the
+# SYSTEM PATH resolves for ``systemctl``.
+_adopt_is_host_systemctl() {
+    local resolved pristine
+    resolved="$(_adopt_physical "${1:-}")"
+    [ -n "$resolved" ] || return 1
+    pristine="$(PATH=/usr/bin:/bin command -v systemctl 2>/dev/null)" || pristine=""
+    [ -n "$pristine" ] || return 1
+    [ "$resolved" = "$(_adopt_physical "$pristine")" ]
+}
+
 _adopt_manage() {
     local verb="${1:-}"
     local -a args=("$@")
@@ -121,8 +148,14 @@ _adopt_manage() {
             return 64
             ;;
     esac
+    local resolved=""
+    resolved="$(command -v "$SYSTEMCTL_BIN" 2>/dev/null)" || resolved=""
+    if [ -z "$resolved" ]; then
+        _warn "adopt_manage: REFUSED — '$SYSTEMCTL_BIN' does not resolve to an executable (nothing was run)"
+        return 65
+    fi
     if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1 \
-       && [ "$SYSTEMCTL_BIN" = "systemctl" ]; then
+       && _adopt_is_host_systemctl "$resolved"; then
         sudo -n "$SYSTEMCTL_BIN" "${args[@]}"
     else
         "$SYSTEMCTL_BIN" "${args[@]}"

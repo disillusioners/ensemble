@@ -7880,6 +7880,37 @@ SYSTEMCTL_BIN="${SYSTEMCTL_BIN:-systemctl}"
 # ``sudo -n`` ONLY (never interactive); a refusal FAILS LOUD (rc propagated
 # + the raw sudo text surfaced).  Root / sudo-less hosts run direct.
 SC_MANAGE_VERBS=" stop start restart kill reset-failed enable disable daemon-reload "
+
+# _sc_physical <path> — the PHYSICAL path of a file (directory symlinks
+# resolved; on usrmerge hosts /bin IS /usr/bin).  Prints the input unchanged
+# when it cannot be resolved.  Pure path arithmetic — no target access.
+_sc_physical() {
+    local d b
+    [ -n "${1:-}" ] || return 0
+    d="$(cd "$(dirname "$1")" 2>/dev/null && pwd -P)" || { printf '%s' "$1"; return 0; }
+    b="$(basename "$1")"
+    printf '%s/%s' "$d" "$b"
+}
+
+# _sc_is_host_systemctl <resolved-path> — is this the HOST's OWN systemctl?
+#
+# C2-W3 (review cycle 2).  sudo's ``secure_path`` resolves a BARE
+# ``systemctl`` to the real host binary, BYPASSING any PATH stub.  Escalating
+# therefore requires PROOF that the client we validated IS that same file —
+# otherwise a test/operator ``SYSTEMCTL_BIN`` stub would quietly become a REAL
+# root systemctl invocation.  The proof: the path resolves (physically) to the
+# same file the SYSTEM PATH resolves for ``systemctl`` (``/usr/bin:/bin`` is
+# the part of sudo's secure_path that can hold it; physical resolution absorbs
+# the ``/bin -> /usr/bin`` symlink).  A stub on the caller's PATH can never
+# satisfy this, so stub/test binaries NEVER escalate — they run direct.
+_sc_is_host_systemctl() {
+    local resolved pristine
+    resolved="$(_sc_physical "${1:-}")"
+    [ -n "$resolved" ] || return 1
+    pristine="$(PATH=/usr/bin:/bin command -v systemctl 2>/dev/null)" || pristine=""
+    [ -n "$pristine" ] || return 1
+    [ "$resolved" = "$(_sc_physical "$pristine")" ]
+}
 sc_manage() {
     local verb="${1:-}"
     [ -n "$verb" ] || { _warn "sc_manage: REFUSED — no verb"; return 64; }
@@ -7903,15 +7934,27 @@ sc_manage() {
         esac
         argv=("$SYSTEMCTL_BIN" "$verb" "$@")
     fi
-    # The authz path: `sudo -n` is used ONLY when the de-privileged executor
-    # lane marks itself (the promote/restart payload and the keepdog restore
-    # transient set ENSEMBLE_SYSTEM_MANAGE_VIA_SUDO=1).  Direct invocations
-    # (root, an operator script, the script test packs' PATH stubs) keep
-    # historical semantics — no surprise escalation, no stub bypass.
-    local use_sudo=0
+    # The authz path: `sudo -n` is used ONLY when ALL of these hold:
+    #   (a) the de-privileged executor lane marks itself
+    #       (ENSEMBLE_SYSTEM_MANAGE_VIA_SUDO=1 — the promote/restart payload
+    #       and the keepdog restore transient set it),
+    #   (b) we are NOT root, and
+    #   (c) `sudo` exists, and
+    #   (d) the client that RESOLVED from SYSTEMCTL_BIN is the HOST's own
+    #       systemctl (C2-W3).
+    # Direct invocations (root, an operator script, the script test packs'
+    # PATH stubs) keep historical semantics — no surprise escalation, no stub
+    # bypass.
+    local resolved="" use_sudo=0
+    resolved="$(command -v "$SYSTEMCTL_BIN" 2>/dev/null)" || resolved=""
+    if [ -z "$resolved" ]; then
+        _warn "sc_manage: REFUSED — '$SYSTEMCTL_BIN' does not resolve to an executable (nothing was run)"
+        return 65
+    fi
     if [ "${ENSEMBLE_SYSTEM_MANAGE_VIA_SUDO:-0}" = "1" ] \
        && [ "$(id -u)" -ne 0 ] \
-       && command -v sudo >/dev/null 2>&1; then
+       && command -v sudo >/dev/null 2>&1 \
+       && _sc_is_host_systemctl "$resolved"; then
         use_sudo=1
     fi
     if [ "$use_sudo" -eq 0 ]; then
