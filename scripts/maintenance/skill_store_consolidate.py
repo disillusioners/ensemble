@@ -180,19 +180,29 @@ def print_row(r: Dict[str, Any]) -> None:
     print(f"    content: len={r['content_length']} sha256={r['content_sha256']}")
 
 
-def drift_check(row: Optional[Skill], exp: Dict[str, Any]) -> List[str]:
+def is_retired(row: Optional[Skill]) -> bool:
+    """True when the row already carries the canonical after-state pair."""
+    return row is not None and row.status == "inactive" and not bool(row.is_active)
+
+
+def drift_check(row: Optional[Skill], exp: Dict[str, Any],
+                allow_retired: bool = False) -> List[str]:
     diffs: List[str] = []
     if row is None:
         diffs.append(f"{exp['id']}: row NOT FOUND")
         return diffs
+    # A RETIRE row may already carry the after-state (idempotent re-run);
+    # every other field must still match the expected before-values.
+    retired = allow_retired and is_retired(row)
     checks = [
         ("project_id", row.project_id, PROJECT_ID),
         ("name", row.name, exp["name"]),
         ("generation", row.generation, exp["generation"]),
-        ("status", row.status, exp["status"]),
-        ("is_active", bool(row.is_active), bool(exp["is_active"])),
-        ("ab_test_group", row.ab_test_group, exp["ab_test_group"]),
     ]
+    if not retired:
+        checks.append(("status", row.status, exp["status"]))
+        checks.append(("is_active", bool(row.is_active), bool(exp["is_active"])))
+    checks.append(("ab_test_group", row.ab_test_group, exp["ab_test_group"]))
     for field, got, want in checks:
         if got != want:
             diffs.append(f"{exp['id']}: {field} expected={want!r} got={got!r}")
@@ -303,17 +313,27 @@ def main() -> int:
         print("DRIFT GUARD")
         print("=" * 80)
         all_expected = RETIRE_EXPECTED + KEEP_EXPECTED
+        retire_id_set = set(RETIRE_IDS)
         diffs: List[str] = []
         for exp in all_expected:
             row = skill_repo.get(exp["id"])
-            diffs.extend(drift_check(row, exp))
+            diffs.extend(drift_check(row, exp, allow_retired=exp["id"] in retire_id_set))
         # also ensure project_id on rows (already in drift_check)
         if diffs:
             print("DRIFT DETECTED — refusing to proceed:")
             for d in diffs:
                 print(f"  {d}")
             return 2
-        print("  all RETIRE/KEEP rows match expected before-values: OK")
+        print("  all RETIRE/KEEP rows match expected values: OK")
+
+        # Current-state partition for RETIRE rows (idempotent re-run support).
+        already_retired: List[str] = []
+        planned_flips: List[str] = []
+        for exp in RETIRE_EXPECTED:
+            if is_retired(skill_repo.get(exp["id"])):
+                already_retired.append(exp["id"])
+            else:
+                planned_flips.append(exp["id"])
 
         # Planned flips.
         print("\n" + "=" * 80)
@@ -321,6 +341,9 @@ def main() -> int:
         print("=" * 80)
         for exp in RETIRE_EXPECTED:
             print(f"  {exp['id']}  {exp['name']}  gen={exp['generation']}")
+            if exp["id"] in already_retired:
+                print("      already retired — no-op")
+                continue
             print(f"      status: {exp['status']} -> inactive")
             print(f"      is_active: True -> False")
             print(f"      ab_test_group: {fmt_null(exp['ab_test_group'])} -> unchanged")
@@ -390,14 +413,11 @@ def main() -> int:
             if args.plan_sha != PLAN_SHA:
                 print(f"ERROR: plan-sha mismatch: expected {PLAN_SHA} got {args.plan_sha}", file=sys.stderr)
                 return 2
-            # in-use enforcement
-            blocked = False
-            for rid, info in in_use.items():
-                if info["usage_recent"] > 0 or info["live_instances"] > 0:
-                    blocked = True
-                    print(f"ERROR: in-use refusal for {rid}: {info}", file=sys.stderr)
-            if blocked:
-                return 3
+            # in-use skip (per-row, never all-or-nothing)
+            skipped_in_use = [rid for rid, info in in_use.items()
+                              if info["usage_recent"] > 0 or info["live_instances"] > 0]
+            for rid in skipped_in_use:
+                print(f"IN-USE SKIP: {rid} — NOT retired (in use)")
 
             # receipt dir guard
             receipt_dir = Path(args.receipt_dir) if args.receipt_dir else resolve_data_dir()
@@ -421,6 +441,9 @@ def main() -> int:
                 "full_before_rows": before_dicts,
                 "retire": RETIRE_IDS,
                 "keep": KEEP_IDS,
+                "planned_flips": planned_flips,
+                "already_retired": already_retired,
+                "skipped_in_use": skipped_in_use,
             }
             # write-ahead (atomic)
             fd, tmp = tempfile.mkstemp(dir=str(receipt_dir))
@@ -438,10 +461,15 @@ def main() -> int:
                 raise
             print(f"\n  wrote receipt: {receipt_path}")
 
-            # flip
+            # flip (skip in-use rows and already-retired no-ops)
             flipped: List[str] = []
             try:
                 for rid in RETIRE_IDS:
+                    if rid in skipped_in_use:
+                        continue
+                    if rid in already_retired:
+                        print(f"  skip {rid}: already retired — no-op")
+                        continue
                     updated = deactivate_skill(skill_repo, rid)
                     if updated is None:
                         raise RuntimeError(f"deactivate returned None for {rid}")
@@ -475,14 +503,28 @@ def main() -> int:
             ok = True
             for name in TARGET_NAMES:
                 keep_id = next(k["id"] for k in KEEP_EXPECTED if k["name"] == name)
-                active_rows = [r for r in by_name2.get(name, []) if r.is_active]
-                if len(active_rows) != 1 or active_rows[0].id != keep_id:
+                keep_row = next((r for r in by_name2.get(name, []) if r.id == keep_id), None)
+                if keep_row is None or not keep_row.is_active or keep_row.status != "active":
                     ok = False
-                    print(f"  ASSERT FAIL: {name} active row is not the KEEP id {keep_id}", file=sys.stderr)
+                    print(f"  ASSERT FAIL: {name} KEEP row {keep_id} is not active/active", file=sys.stderr)
+                for rid in flipped:
+                    row = next((r for r in by_name2.get(name, []) if r.id == rid), None)
+                    if row is not None and (row.is_active or row.status != "inactive"):
+                        ok = False
+                        print(f"  ASSERT FAIL: flipped row {rid} not inactive/false", file=sys.stderr)
+                if not skipped_in_use:
+                    active_rows = [r for r in by_name2.get(name, []) if r.is_active]
+                    if len(active_rows) != 1 or active_rows[0].id != keep_id:
+                        ok = False
+                        print(f"  ASSERT FAIL: {name} active row is not the KEEP id {keep_id}", file=sys.stderr)
             if not ok:
                 print("  post-condition FAILED", file=sys.stderr)
                 return 1
-            print("\n  post-condition: OK")
+            if skipped_in_use:
+                print(f"  post-condition PARTIAL: skipped rows still active (in use): {skipped_in_use}",
+                      file=sys.stderr)
+            else:
+                print("\n  post-condition: OK")
 
             out_json = {
                 "mode": "apply",
@@ -491,7 +533,10 @@ def main() -> int:
                 "retire": RETIRE_IDS,
                 "keep": KEEP_IDS,
                 "in_use": in_use,
-                "writes_performed": len(RETIRE_IDS),
+                "planned_flips": planned_flips,
+                "already_retired": already_retired,
+                "skipped_in_use": skipped_in_use,
+                "writes_performed": len(flipped),
                 "receipt": str(receipt_path),
             }
             print("\n" + json.dumps(out_json, sort_keys=True))
@@ -505,6 +550,8 @@ def main() -> int:
             "retire": RETIRE_IDS,
             "keep": KEEP_IDS,
             "in_use": in_use,
+            "planned_flips": planned_flips,
+            "already_retired": already_retired,
             "writes_performed": 0,
         }
         print("\n" + json.dumps(out_json, sort_keys=True))
