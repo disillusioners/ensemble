@@ -65,8 +65,13 @@
       ],
       "changed_leaves": [
         "factories.create_board_link_tools[0][1].function.description",
-        "factories.create_view_write_tools[0][1].function.description"
+        "factories.create_view_write_tools[0][1].function.description",
+        "factories.create_view_write_tools[0][1].function.parameters.properties.path.description"
       ],
+      "stale_catch_up": {
+        "leaf": "factories.create_view_write_tools[0][1].function.parameters.properties.path.description",
+        "why": "not a passcode-url-param change: this leaf was ALREADY STALE at base e8ad743af - daemon/tools/view_write.py carried the CANONICAL clause (line 503 at base) while the base fixture did not. The warm regeneration of the two owned factories caught it up; it is recorded here rather than silently dropped."
+      },
       "unchanged_factories": [
         "create_board_tools",
         "create_job_tools",

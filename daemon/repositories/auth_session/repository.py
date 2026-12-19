@@ -191,6 +191,31 @@ class AuthSessionRepository:
             session.commit()
             return result.rowcount > 0
 
+    def extend_session(
+        self,
+        session_id: str,
+        *,
+        now_iso: str,
+        ttl_seconds: int,
+    ) -> int:
+        """UNCONDITIONAL expiry extension (auth session auto-refresh).
+
+        Unlike :meth:`renew_sessions`, there is NO min-interval WHERE
+        gate: every call writes ``expires_at = now + ttl`` and
+        ``last_used_at = now`` for the row identified by ``session_id``.
+        Returns the number of rows updated (0 when the id is absent).
+        """
+        new_expiry = _iso_plus_seconds(now_iso, ttl_seconds)
+        stmt = (
+            update(AuthSession)
+            .where(col(AuthSession.id) == session_id)
+            .values(last_used_at=now_iso, expires_at=new_expiry)
+        )
+        with Session(self._engine) as session:
+            result = session.exec(stmt)
+            session.commit()
+            return result.rowcount or 0
+
     # ── States (exactly-once CAS) ───────────────────────────────────
 
     def insert_state(self, row: AuthState) -> None:

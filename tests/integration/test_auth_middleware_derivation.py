@@ -64,6 +64,7 @@ class TestDerivedSets:
             "/api/auth/logout",
             "/api/auth/session",
             "/api/auth/me",
+            "/api/auth/refresh",
         }
         assert expected <= set(mw._public_paths)
         # Every tagged route IS in the derived set.

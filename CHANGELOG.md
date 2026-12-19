@@ -6,6 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [v0.32.93] — 2026-12-19
+
+### Auth session auto-refresh — daemon `POST /api/auth/refresh` + SPA proactive timer & single-flight 401 refresh-retry
+
+- **Daemon:** new `POST /api/auth/refresh` (auth-self router; public-probe tagged by EXACT template `/api/auth/refresh`). Fail-closed session validation (`401 AUTH_REQUIRED` on missing/expired/invalid cookie); the EXISTING C1 CSRF predicate when it applies (Origin/Referer present): origin comparator -> `403 CSRF_ORIGIN_MISMATCH`, then REQUIRED `x-csrf-token` echo vs the readable `ensemble_csrf` cookie -> `403 CSRF_TOKEN_MISMATCH` (machine lane with no Origin/Referer stays exempt per the existing predicate). Success: UNCONDITIONAL DB expiry extension (`AuthSessionRepository.extend_session` — never the min-interval-gated `renew_sessions`), fresh `ensemble_sid` + `ensemble_csrf` cookies with `Max-Age=auth.session_ttl_seconds`, `/me`-shaped `{subject, scopes, auth_method, expires_at}` body carrying the NEW expiry, and ONE `[AuthAudit] event=session_refreshed subject=<subject>` line (subject only, no cookie values). The CSRF origin-policy derivation was extracted to module-level `build_csrf_origin_policy` (middleware delegates — behavior-identical); every OTHER route's CSRF semantics (only-when-present `x-csrf-token`, OD-15) are unchanged.
+- **Frontend:** `AuthRefreshService` — single-flight `POST /api/auth/refresh` (one shared in-flight promise; `x-csrf-token` read from the `ensemble_csrf` cookie at CALL time). `SessionService` — proactive refresh timer at `expires_at - 60s` skew (5 s floor; re-armed per refresh; hidden-tab pause via `visibilitychange`, past-due visible resume refreshes immediately). `authRedirectInterceptor` — 401 on `/api/**` (non-auth-surface) -> single-flight refresh -> retry ONCE; replay-401 or refresh failure -> the existing one-shot login redirect with return URL; `/api/auth/**` stays loop-guarded.
+- **Unchanged by design:** `auth.session_ttl_seconds` (8h live) and `auth.sliding_renewal` (OFF) are NOT touched; no auth-default changes; no new npm deps; no schema migration (migration delta v0.32.92..v0.32.93 = 0 files).
+- **Release:** version-slot cut only — this entry plus the 5 version files (`daemon/__init__.py`, `pyproject.toml`, `uv.lock`, `tests/test_api.py`, `CHANGELOG.md`). Stage-only; no promote. Promote inherits the release-line queue condition (halt-for-human, per commission fence) — not this feature's own gate.
+
+## [v0.32.92] — 2026-12-19
+
+### RE-DISPATCH #1 re-cut — supersede the staged, non-promoted v0.32.91; the v0.32.91 tag is retained as the immutable audit record
+
+- **Why this cut exists:** v0.32.91 was STAGED but not promoted, and the RE-DISPATCH #1 fix commits post-date that stage. A pushed tag is immutable — v0.32.91 is never re-cut — so the fixes land as a fresh slot, v0.32.92. The v0.32.91 tagged tree is NOT altered.
+- **Feature statement (unchanged, still holds):** public live views accept `?passcode=XXXX` on any passcode-gated public view, and `view_write` / `view_qa_publish` / `view_link` / `board_link` return their `Public URL:` line with `?passcode=XXXX` appended — verified by the SAME gate verify as the form POST (same row, generation and lockout counters), grant cookie + 303 to the same URL without the query string on success, wrong param -> gate form + same wrong-attempt counter (10-strike lockout), missing param -> gate form, passcode never logged or echoed.
+- **SUPERSEDE / DISPOSAL of v0.32.91 (house precedent):** v0.32.91 was staged-not-promoted and is superseded by this cut. The staged `releases/v0.32.91` dir is DISPOSED (its sidecars preserved out-of-tree under `/tmp/v03291-sidecars-preserved-<ts>/`); the LOCAL `v0.32.91` tag is DISPOSED; the REMOTE `v0.32.91` tag (90a6b72c...) is RETAINED as the immutable audit record; the v0.32.91 stage tree is owned by the ceremony lane. The v0.32.91 tagged tree is not altered.
+- **RE-DISPATCH #1 fix (a) — `view_link` return shape:** `view_link`'s return block was mis-indented into the locked branch so a normal mint returned `None`. Dedented so the labeled shape (`Public URL: ...?passcode=<code>`) returns unconditionally, with a new unlocked-result test pinning it.
+- **RE-DISPATCH #1 fix (b) — re-baseline record:** the `module_level_inputs_a_base.json` re-baseline record now lists the third changed leaf (`create_view_write_tools` `path.description` — stale catch-up at base) and notes it.
+- **RE-DISPATCH #1 fix (c) — record-claim corrections (HANDOFF only):** the auth `[AuthAudit]` log emits the sanitized `return_to` RAW (`?passcode=...`, not URL-quoted — `_quote` feeds only the `Location`). Redaction still holds via the `=` form. No code change; documentation only.
+- **Release:** version-slot cut only — this entry and the 5 version files (`daemon/__init__.py`, `pyproject.toml`, `uv.lock`, `tests/test_api.py`, `CHANGELOG.md`). No tag is cut by this lane — the integration lane cuts and pushes the tag. The remote `v0.32.91` tag is retained as the immutable audit record and is not touched.
+
 ## [v0.32.91] — 2026-12-19
 
 ### Public live views accept the passcode as a query parameter — `?passcode=XXXX` on any passcode-gated public view; the share-URL tools return the public URL with the parameter appended
