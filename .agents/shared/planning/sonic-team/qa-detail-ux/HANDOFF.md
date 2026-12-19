@@ -4,31 +4,38 @@ Commission: Q&A Angular SPA — question-detail UX rework (the Emperor's improve
 optional publisher field `detail_short`, additive `/state` detail keys, a browser-harness proof, and
 three screenshots + the template PNG. **Stage-only, NO promote.**
 
-**Integration state (refreshed 2026-12-19 for T1 — re-synced BEFORE the gate):**
+**Integration state (refreshed 2026-12-19 for T2 — RE-DISPATCH #1 fixes applied; fresh gate pending):**
 - Branch `sonic/qa-detail-ux-integration`, worktree `/home/nea/ensemble-src-wt-qa-detail-ux`,
-  **T1 = this branch's tip after this HANDOFF refresh** (the merged code tip before the refresh
-  commit is `3648bd6932e10ed735c6c9c8f11a23e0efd5816a`), working tree clean.
-- Base at plan-open: `e8ad743af` (origin/latest = v0.32.90). `origin/latest` moved **four times**
-  while the lane ran; each time the lane re-synced (`merge --no-ff`, never force) and re-cut the
-  release slot: `f77f3bec8` (v0.32.91) -> `e5e17714c` (v0.32.92) -> `1ffdb75c2` (v0.32.93) ->
-  `15666aa71` (v0.32.97) -> `a52485e5b` (v0.32.98, current `origin/latest`, confirmed an ancestor
-  of the tip).
-- **Re-sync merge sha:** `3648bd693` (integration) = merge of `sonic/qa-detail-ux-bump @ 893c0d8fe`
-  (re-cut #4: that branch merged `--no-ff origin/latest a52485e5b`; CHANGELOG.md was the ONLY
-  conflicting file — origin's `## [v0.32.98]` section kept verbatim, ours retitled to
-  `## [v0.32.99] — 2026-12-19` above it; four pins 0.32.98 -> 0.32.99). No non-bump file conflicted.
-- **Release slot pinned: `v0.32.99`** (pyproject.toml, daemon/__init__.py, tests/test_api.py,
-  uv.lock; CHANGELOG top entry `## [v0.32.99] — 2026-12-19`). Verified free at re-cut time: newest
-  pushed tag = `v0.32.98` (`7950b5a04`); live = `v0.32.93`. Re-verify at push time — if the race is
-  lost, re-cut the bump only (5 files) and disclose T1..T2.
-- **NOT pushed, NOT tagged, NOT staged.** When the gate passes: push
-  `origin sonic/qa-detail-ux-integration:latest` FIRST, then the annotated tag `v0.32.99` at the
-  integration tip (explicit refspecs — never `--tags`), then the house stage (no promote), then the
-  Close Gate. Never reuse a pushed tag.
+  **T2 = this branch's tip after this HANDOFF refresh** (the merged code tip before the refresh
+  commit is `02947517ecfb4ee90c938f38bd4795f9cce2dfd4`), working tree clean.
+- **T1 was `f18d8a512f325bf0127e7f8f0ba8c536d1e2b76b`** (one-wave gate range `a52485e5b..f18d8a512`;
+  reviewer `74c4c942` NEEDS-REVISION — 1 blocking; tester `6c58fcd5` PASS). **T2 = T1 + RE-DISPATCH #1:**
+  - **PG boot-ensure (BLOCKING, closed):** `daemon/manager.py` `EnsembleManager._ensure_postgres_columns`
+    now carries `ALTER TABLE live_view_interactive_question_details ADD COLUMN IF NOT EXISTS
+    detail_short TEXT` (+ the docstring bullet, the migration header's dual-driver note, and the pin
+    test `tests/unit/services/test_live_view_interactive_pg_ensure_pin.py`). Merge `02947517e` of
+    `sonic/qa-detail-ux-daemon @ c49c8e98f`. Fresh PG gets the column from the model via `create_all`;
+    existing PG gets it from this idempotent entry (the `.sql` runner is SQLite-only).
+  - **Slot re-pin:** `v0.32.102` — merge `966ae06ba` of `sonic/qa-detail-ux-bump @ 6956a59e1`
+    (pins 0.32.99 -> 0.32.102 in pyproject.toml / daemon/__init__.py / tests/test_api.py / uv.lock;
+    CHANGELOG heading `## [v0.32.102] — 2026-12-19`; stale migration-delta label -> `v0.32.98`).
+  - This HANDOFF refresh (`## What is UNTESTED` / `## Known risks` updated: PG path, closed risk, the
+    two non-blocking notes) + the tester's RESULTS file.
+- Base at plan-open: `e8ad743af` (origin/latest = v0.32.90). `origin/latest` moved onward during the
+  lane to `416aee932` (v0.32.101; tags v0.32.99 / v0.32.100 / v0.32.101 pushed by other lanes after
+  T1). The integration branch has **NOT** merged that newer origin/latest: the **pre-push re-sync is
+  the separate last step** (leader-gated) — it will merge the then-current origin/latest, re-measure
+  the slot, re-cut if it moved, and push immediately.
+- **Release slot pinned: `v0.32.102`** (four pins + CHANGELOG heading agree). Verified free at
+  re-cut time (highest pushed tag = `v0.32.101`). Re-verify with
+  `git ls-remote --tags origin 'refs/tags/v0.32.1*'` at the pre-push re-sync; never reuse a pushed tag.
+- **NOT pushed, NOT tagged, NOT staged.** When the fresh gate passes: pre-push re-sync -> push
+  `origin sonic/qa-detail-ux-integration:latest` FIRST -> annotated tag at the push-time-free slot at
+  the integration tip (explicit refspecs — never `--tags`) -> house stage (no promote) -> Close Gate.
 
 ## Files touched across modules
 
-26 commission files, +2714 / -130 vs `e8ad743af` (commission files only; the origin/latest re-syncs
+28 commission files, +2794 / -130 vs `e8ad743af` (commission files only; the origin/latest re-syncs
 brought other lanes' files verbatim and are not listed).
 
 **qa-daemon** (slot 1, `70d886adb` -> merge `f3623b962`) — 6 files, +138/-2:
@@ -38,6 +45,8 @@ brought other lanes' files verbatim and are not listed).
 - `daemon/routers/live_view_interactive.py` (additive `setdefault` of the three keys in `_normalize_state`)
 - `daemon/tools/live_view_qa.py` (tool validation + `view_qa_publish` schema/docstring description)
 - `agents/ari/skills-template/qa-live-view-publishing.md` (publishing-LLM doc for `detail_short`)
+- `daemon/manager.py` (T2 — `_ensure_postgres_columns` PG boot-ensure for `detail_short` + docstring bullet)
+- `tests/unit/services/test_live_view_interactive_pg_ensure_pin.py` (T2 NEW — pin test for the PG entry + migration header)
 
 **qa-spa** (slot 2, `87b01e08a` -> merge `35dc752f1`) — 7 files, +722/-14:
 - `frontend/projects/qa-app/src/app/models/qa.models.ts` (`has_detail`, `detail_short`, `detail_visibility`)
@@ -106,7 +115,8 @@ only imported lazily); the legacy interactive TEMPLATE page renderer.
    `app.state.public_surface_role`. The harness auto-detects the SPA page and runs 8 SPA legs with
    named screenshot capture; on the SPA page the template-only passConditions are dropped and
    `questionsRendered`/`answerSaved` re-derive from SPA observations, so the SPA drive is gateable.
-9. **Release pin** re-cut to `v0.32.99` (the slot moved four times: 0.32.91 -> 0.32.92 -> 0.32.93 -> 0.32.94 -> 0.32.98 -> 0.32.99), CHANGELOG top entry added (origin's sections kept verbatim).
+9. **Release pin** re-cut to `v0.32.102` (the slot moved repeatedly: 0.32.91 -> 0.32.92 -> 0.32.93 -> 0.32.94 -> 0.32.98 -> 0.32.99 -> 0.32.102), CHANGELOG top entry added (origin's sections kept verbatim); the stale `Migration delta vs v0.32.92` label fixed to `v0.32.98`.
+10. **PG boot-ensure for `detail_short` (T2, RE-DISPATCH #1 blocking fix).** `EnsembleManager._ensure_postgres_columns` (`daemon/manager.py`) carries the idempotent `ALTER TABLE live_view_interactive_question_details ADD COLUMN IF NOT EXISTS detail_short TEXT`; fresh PG gets the column from the model via `create_all`, existing PG DBs from this entry (the `.sql` runner is SQLite-only). Migration header carries the dual-driver note (UP/DOWN statements byte-identical); pin test `tests/unit/services/test_live_view_interactive_pg_ensure_pin.py`.
 
 ## What is UNTESTED
 
@@ -124,9 +134,18 @@ only imported lazily); the legacy interactive TEMPLATE page renderer.
   `page_path == "/views/public/reports/qa.html"` while `origin/latest`'s `live_view_qa.py:934` now
   appends `?passcode=` — a base failure left by the passcode-URL-param lane, not this commission).
   The five live-view contract suites, the render/sanitizer suites and the router/CSP suites pass.
-- **Migration SQL not executed against PostgreSQL** in this lane: the migration file is the record
-  (additive `ADD COLUMN`), the fixture used file-backed SQLite via SQLModel `create_all` (which
-  builds the column from the model). Prefix uniqueness asserted (163 files, 0 duplicate prefixes).
+- **PostgreSQL column path: the boot-ensure entry is pinned, NOT executed against a live PG.** In
+  T2 the column reaches fresh PG via `SQLModel.metadata.create_all` (the SQLModel declares it) and
+  EXISTING PG via `EnsembleManager._ensure_postgres_columns` (`daemon/manager.py`, entry + docstring
+  bullet, pinned by `tests/unit/services/test_live_view_interactive_pg_ensure_pin.py` and
+  `ast.parse`d). Neither the boot-ensure entry nor the `.sql` migration (runner is SQLite-only) was
+  executed against a live PostgreSQL instance in this lane; the fixture used file-backed SQLite via
+  `create_all`. Prefix uniqueness asserted (163 files, 0 duplicate prefixes).
+- **Popup Esc-close / focus-return is not browser-asserted** (spec item 5): it is covered by
+  MatDialog defaults + `restoreFocus: true` (`app.component.ts:98`), not by a harness leg.
+- **The SPA collapsed leg records `clamp="3"` and `clientHeight=39` but does not assert them as hard
+  gates** (the gate is `aria-expanded="false"` + short-present); the measured values are in the
+  drive JSON.
 - **Inline iframe contents are opaque to the harness**: the frame is `sandbox="allow-scripts"`
   (opaque origin), so the SPA legs cannot read inside it. The expanded state is proven by iframe src
   (`?embed=inline`), computed `max-height: 360px` + `overflow-y: auto`, and the screenshot — not by
@@ -143,9 +162,13 @@ only imported lazily); the legacy interactive TEMPLATE page renderer.
 
 ## Known risks
 
-- **`origin/latest` keeps moving** (four moves during this lane, each consuming a version slot).
-  `v0.32.99` is pinned and free as of this handoff; re-verify at push time and re-cut the bump ONLY
-  if retired. Never reuse a pushed tag, never force-push.
+- **`origin/latest` keeps moving** (many moves during this lane, each consuming a version slot).
+  `v0.32.102` is pinned and free as of this handoff (highest pushed tag `v0.32.101`, origin/latest
+  `416aee932`, NOT yet merged — the pre-push re-sync is the last step); re-verify at push time and
+  re-cut the bump ONLY if retired. Never reuse a pushed tag, never force-push.
+- **PG column boot-ensure is the only production path for existing PG DBs** (the `.sql` runner
+  skips PG): a promote to a PG install relies on `_ensure_postgres_columns` running at boot. The
+  entry is idempotent (`IF NOT EXISTS`) and pinned, but not exercised against a live PG in this lane.
 - **Pre-existing red tests** (anomaly `b91448a3` missing `jest-canvas-mock`; 11 event-loop failures
   in `tests/test_api.py`; `test_live_view_qa_render.py::test_real_lane_end_to_end` failing at
   `origin/latest` `a52485e5b` because of the `?passcode=` URL change) — not introduced by this
@@ -169,11 +192,12 @@ only imported lazily); the legacy interactive TEMPLATE page renderer.
 
 ## How to verify
 
-From `/home/nea/ensemble-src-wt-qa-detail-ux` (integration tip T1 `3648bd693`; this HANDOFF refresh commit sits on top):
+From `/home/nea/ensemble-src-wt-qa-detail-ux` (T2: merged code tip `02947517e`; this HANDOFF refresh commit sits on top):
 
 1. Unit (5 live-view suites — all pass):
    `/home/nea/ensemble-src/.venv/bin/python -m pytest -q -p no:cacheprovider tests/unit/tools/test_live_view_qa_tool.py tests/unit/services/test_live_view_interactive_service.py tests/unit/services/test_live_view_interactive_detail_short.py tests/unit/routers/test_live_view_interactive_router.py tests/unit/routers/test_live_view_interactive_csp.py`
-   plus `test_live_view_qa_render.py`, `test_live_view_qa_detail_sanitizer.py` and `tests/test_api.py -k "not db_offload"` -> 343 passed / 12 failed (11 pre-existing event-loop + 1 pre-existing base failure `test_real_lane_end_to_end`); the five contract suites are green on T1.
+   plus `test_live_view_qa_render.py`, `test_live_view_qa_detail_sanitizer.py` and `tests/test_api.py -k "not db_offload"` -> 343 passed / 12 failed (11 pre-existing event-loop + 1 pre-existing base failure `test_real_lane_end_to_end`); the five contract suites are green.
+   T2 additions: `tests/unit/services/test_live_view_interactive_pg_ensure_pin.py` + `tests/migration/test_migration_comment_semicolon.py` -> 6 passed; `tests/test_api.py -k health_check` -> 1 passed (0.32.102 pin).
 2. Migration corpus: `ls daemon/migrations/versions/*.sql | wc -l` = 163, zero duplicate prefixes;
    the new file is `20261219_000001_add_live_view_interactive_question_detail_short.sql`.
 3. Build: `cd frontend && npm run build:qa-app` -> postbuild shell gate PASS (marker, nonce literal,
@@ -201,7 +225,7 @@ procs with their own timeouts; no blocking bash call exceeded the 600 s default.
 **medium** — the plan-open verdict, unchanged (no handover raised, no override). The split needed
 more waves than first planned: the browser module was too coarse (fixture, harness legs, verdict
 gating as three separate turns); the first verdict attempt lost its edits to a forbidden
-`git stash`/`git checkout -- .` and was redone as `3efdc8032`; the moving `origin/latest` forced four re-syncs and re-cuts.
+`git stash`/`git checkout -- .` and was redone as `3efdc8032`; the moving `origin/latest` forced repeated re-syncs and re-cuts; RE-DISPATCH #1 added the PG boot-ensure the reviewer caught (a real promote blocker, fixed in T2 on the canonical `_ensure_postgres_columns` seam).
 The product surface itself is additive and low-risk: one additive migration, three additive `/state`
 keys, one optional publisher field, one SPA component rework; no auth change, no `daemon/api.py`,
 no template-renderer change.
