@@ -18,6 +18,50 @@
 ## Updating MOCK_TESTS.md
 
 Update when mock tests are added/modified.
+## Mock Test: Sidecar `/notify` vs a REAL creator — fenced real-boot RED rig
+
+### Metadata
+- **Created**: 2026-12-19
+- **Script**: `tests/e2e/live_view_notify_real_creator.py` (entry `tests/e2e/run_live_view_notify_real_creator.sh`, pack `test/packs/live_view_notify_real_creator_red_test.sh`)
+- **Language**: Python (`$WT/.venv/bin/python`)
+- **Status**: ACTIVE (RED until the product fix; GREEN re-run = `--expect required`)
+
+### Configuration
+- **Timeout**: runner watchdog 290 s + outer `timeout 300`; phases `up|red|down` for a split (measured 178 s official / 232.7 s smoke)
+- **Service Ports**: MAIN 127.0.0.1:8077 (`--main-port`), SIDECAR 127.0.0.1:19851 (`--sidecar-port`, default 9850 — see note)
+- **Mock Ports**: LLM 127.0.0.1:11500 (`--llm-port`)
+- **Cleanup**: kills only recorded PIDs after a `/proc/<pid>/cmdline` check; deletes own rows by recorded ids (16 tables); removes the wave root unless `--keep`
+
+### What It Tests
+- The public-surface sidecar door `POST /views/public/interactive/{view_id}/notify` against creators written by the RUNNING daemon (chat-bound via `POST /api/sources` + `/mappings`, `metadata.source_type=telegram`, Ari root; plain via `POST /api/instances`)
+- Two verdicts: `today` (characterization of the current door) and `required` (Emperor: a `completed` creator is woken on the same instance through the enqueue path; never-spawn, superseded fence, unknown → refused)
+
+### Mock Services Required
+- OpenAI-compatible LLM (`/v1/models`, `/v1/chat/completions` with `stream:true` SSE + tools, title-generation calls); `[[HOLD]]` in the prompt blocks until `POST /control/release` (120 s safety) — deterministic mid-turn
+
+### Test Scenarios
+1. A between-turns (`completed`): `/notify` → today 503 `terminal`, 0 rows (RED); required 200 `committed`, ≥1 row, woken
+2. B mid-turn (`running`): `/notify` → 200 `queued`, consumed after release (job `done`, task `completed`)
+3. C superseded → 503 `superseded`, 0 rows · unknown id → 503 `not_found`, 0 rows
+4. Discriminator: the sidecar's own engine/repository reads the same `ensemble_dev` row (refutes scope/cache alternatives)
+
+### Success Criteria
+- [x] `today` verdict PASS on the untouched product (rig validity)
+- [ ] `required` verdict PASS (the fix)
+- [x] No process leaks, ports freed, own rows deleted
+
+### Implementation Notes
+- Port NUMBER 9850 is owned by the live prod sidecar; the daemon's port-ownership guard refuses a second install on it (exit 78) → run with `--sidecar-port 19851`; the harness fails loud in ~15 s on 9850
+- Shared `ensemble_dev` (app role cannot `CREATE DATABASE`); both boots carry the two sweep pins; unused MCP builtins fenced off (`MCP_DISABLE_BUILT_IN_WEBFETCH/CONTEXT7=true`) to avoid a >60 s cold-start stall under a fresh HOME
+- Auth: real public passcode lane (per-run Fernet key) → grant cookie → shell bootstrap write token
+
+### Last Run
+- **Date**: 2026-12-19T02:19Z
+- **Worker Instance**: 71980d24-db08-4e59-86a8-847a008d13e5
+- **Result**: `RESULT: FAIL` (intended RED; `today` PASS, `required` FAIL) in 178 s
+- **Quick Fixes**: `137f943f2` (rig env: MCP builtins fenced; harness-only)
+- **Report**: RESULTS/2026-12-19-sidecar-notify-real-creator-red.md
+
 
 ## Mock Test: Pinned Instance Cleanup Protection
 
