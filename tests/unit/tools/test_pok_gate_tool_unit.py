@@ -462,6 +462,161 @@ class TestAskRoundTrip:
         assert again["code"] == "pok_gate_already_answered"
 
 
+# ── the answer-classifier shapes (Wave-2 FIX 3) ────────────────────────────
+#
+# The two REAL 2026-12-19 mis-declined answers (ledger excerpts
+# truncated at 240 chars; tails reconstructed from the history record).
+# The OLD decline-first bag-of-tokens classifier matched ANY decline
+# token anywhere, so both long confirmations were mis-declined: shape 1
+# quotes the false "'No autonomous resolver'" clause and shape 2
+# carries a "git clone --no-local" flag — each yields a bare "no"
+# token. The NEW leading-verb classifier lets the leading "Confirm"
+# decide; the quoted clause and the flag are IGNORED.
+
+_REAL_CONFIRM_SHAPE_1 = (
+    "Confirm the merge — write the judge's proposed merged body "
+    "verbatim (it keeps the comparisons semantics, carries the "
+    "real-arm-traffic pointer from the archived skill-evolution-04 "
+    "row, and drops the false 'No autonomous resolver' clause)."
+)
+
+_REAL_CONFIRM_SHAPE_2 = (
+    "Confirm the merge — write the judge's proposed merged body "
+    "verbatim (repairs the truncated tail, keeps the "
+    "hold-even-when-named rule, and carries the cp -a cause and "
+    "git clone --no-local remedy folded in from the archived "
+    "wt-copy-01 row)."
+)
+
+
+class TestAnswerClassifierShapes:
+    """FIX 3 — the leading-verb classifier end-to-end through the G1
+    answer tool: the real mis-declined shapes now EXECUTE the pending
+    write; genuine declines decline; a negated clause never flips; a
+    garbage answer writes nothing."""
+
+    def _mint_ask(self, tool_env, monkeypatch, gate_id: str, slug: str):
+        _enforce(monkeypatch)
+        _install_judge(
+            monkeypatch,
+            GateVerdict(
+                verdict="ASK",
+                family="reason",
+                gate_id=gate_id,
+                question="which invariant?",
+            ),
+        )
+        tools = _tools(tool_env)
+        out = tools[0].invoke(
+            {"slug": slug, "body": "the body", "reason": "the invariant"}
+        )
+        assert out["action"] == "confirmation_required"
+        assert out["gate_id"] == gate_id
+        return tools
+
+    def test_the_real_shape_1_mis_declined_confirmation_executes(
+        self, tool_env, monkeypatch
+    ) -> None:
+        tools = self._mint_ask(tool_env, monkeypatch, "g-real-1", "fact-real-1")
+        answer = tools[3].invoke(
+            {"gate_id": "g-real-1", "answer": _REAL_CONFIRM_SHAPE_1}
+        )
+        assert answer["written"] is True
+        assert answer["slug"] == "fact-real-1"
+        assert "ASK_EXECUTED" in [r.phase for r in _ledger(tool_env)]
+
+    def test_the_real_shape_2_mis_declined_confirmation_executes(
+        self, tool_env, monkeypatch
+    ) -> None:
+        tools = self._mint_ask(tool_env, monkeypatch, "g-real-2", "fact-real-2")
+        answer = tools[3].invoke(
+            {"gate_id": "g-real-2", "answer": _REAL_CONFIRM_SHAPE_2}
+        )
+        assert answer["written"] is True
+        assert answer["slug"] == "fact-real-2"
+        assert "ASK_EXECUTED" in [r.phase for r in _ledger(tool_env)]
+
+    def test_bare_yes_confirms_and_executes(self, tool_env, monkeypatch) -> None:
+        tools = self._mint_ask(tool_env, monkeypatch, "g-shape-yes", "fact-shape-yes")
+        answer = tools[3].invoke({"gate_id": "g-shape-yes", "answer": "yes"})
+        assert answer["written"] is True
+
+    def test_i_confirm_confirms_and_executes(self, tool_env, monkeypatch) -> None:
+        tools = self._mint_ask(tool_env, monkeypatch, "g-shape-iconf", "fact-shape-iconf")
+        answer = tools[3].invoke(
+            {"gate_id": "g-shape-iconf", "answer": "I confirm the merge"}
+        )
+        assert answer["written"] is True
+
+    def test_yes_confirmed_confirms_and_executes(self, tool_env, monkeypatch) -> None:
+        tools = self._mint_ask(tool_env, monkeypatch, "g-shape-yesconf", "fact-shape-yesconf")
+        answer = tools[3].invoke(
+            {"gate_id": "g-shape-yesconf", "answer": "yes, confirmed"}
+        )
+        assert answer["written"] is True
+
+    @pytest.mark.parametrize(
+        "idx,decline_answer",
+        [
+            (1, "Decline — the gate stays pending, nothing to write."),
+            (2, "No — decline this merge for now."),
+            (3, "no, declined"),
+        ],
+    )
+    def test_genuine_declines_still_decline(
+        self, tool_env, monkeypatch, idx, decline_answer
+    ) -> None:
+        gate_id = f"g-shape-decl-{idx}"
+        slug = f"fact-shape-decl-{idx}"
+        tools = self._mint_ask(tool_env, monkeypatch, gate_id, slug)
+        answer = tools[3].invoke({"gate_id": gate_id, "answer": decline_answer})
+        assert answer["written"] is False
+        assert answer["action"] == "declined"
+        assert "ASK_EXECUTED" not in [r.phase for r in _ledger(tool_env)]
+
+    def test_hmm_maybe_later_is_unrecognized_and_writes_nothing(
+        self, tool_env, monkeypatch
+    ) -> None:
+        tools = self._mint_ask(tool_env, monkeypatch, "g-shape-hmm", "fact-shape-hmm")
+        answer = tools[3].invoke({"gate_id": "g-shape-hmm", "answer": "hmm, maybe later"})
+        assert answer["code"] == "pok_gate_answer_unrecognized"
+        assert "written" not in answer or answer["written"] is False
+        assert "ASK_EXECUTED" not in [r.phase for r in _ledger(tool_env)]
+
+    @pytest.mark.parametrize(
+        "idx,garbage",
+        [(1, "do not confirm"), (2, "wrong, decline")],
+    )
+    def test_negated_or_quoted_classifiers_are_unrecognized_and_writes_nothing(
+        self, tool_env, monkeypatch, idx, garbage
+    ) -> None:
+        gate_id = f"g-shape-neg-{idx}"
+        slug = f"fact-shape-neg-{idx}"
+        tools = self._mint_ask(tool_env, monkeypatch, gate_id, slug)
+        answer = tools[3].invoke({"gate_id": gate_id, "answer": garbage})
+        assert answer["code"] == "pok_gate_answer_unrecognized"
+        assert "written" not in answer or answer["written"] is False
+        assert "ASK_EXECUTED" not in [r.phase for r in _ledger(tool_env)]
+
+    def test_a_quoted_decline_inside_a_confirmation_never_flips(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """The negated clause inside the real shape never flips the
+        leading confirm — the PENDING WRITE EXECUTES."""
+        tools = self._mint_ask(tool_env, monkeypatch, "g-shape-quote", "fact-shape-quote")
+        answer = tools[3].invoke(
+            {
+                "gate_id": "g-shape-quote",
+                "answer": (
+                    "Confirm — I do not reject, decline or cancel this "
+                    "merge despite the phrase 'No autonomous resolver' "
+                    "and the flag --no-local in the body."
+                ),
+            }
+        )
+        assert answer["written"] is True
+
+
 # ── the MERGE legs (T7.6 / T8.2 / T8.12 / phase11 T12) ────────────────────
 
 
