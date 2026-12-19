@@ -192,7 +192,13 @@ async def test_terminate_armed_really_kills_the_unit(monkeypatch):
     monkeypatch.setattr(
         linux_cgroup, "kill_unit", lambda unit, **kw: seen.append((unit, kw)) or True
     )
-    enforcer = linux_cgroup.LinuxCgroupEnforcer()
+    # Pin the bus on the ENFORCER (D2, 2026-12-19 review): ``bus=None``
+    # resolves ``ENSEMBLE_TRANSIENT_BUS``/the host's user-bus socket, so the
+    # asserted ``"bus": "user"`` was host-coupled (it flipped to "system"
+    # under ``ENSEMBLE_TRANSIENT_BUS=system`` or on hosts without
+    # ``/run/user/<uid>/bus``).  An explicit constructor bus freezes it
+    # BEFORE ``arm()`` first-use resolution.
+    enforcer = linux_cgroup.LinuxCgroupEnforcer(bus="user")
     armed = await _arm_for_real(enforcer, monkeypatch)
 
     assert terminate_armed(armed, force=True) is True

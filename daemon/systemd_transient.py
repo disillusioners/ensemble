@@ -277,8 +277,12 @@ def leaf_matches_unit(
     **Transition safety (deliberate):** with ``bus=None`` BOTH leaf shapes
     match — the user manager's ``…/app.slice/<unit>`` and the legacy
     ``/system.slice/<unit>`` — so a stale system-bus unit from the
-    pre-migration daemon is still recognised (and swept).  Pass an explicit
-    ``bus`` to pin the check to one manager.
+    pre-migration daemon is still recognised.  This is a LEAF MATCHER
+    helper (exercised by the tests; available to callers that must resolve
+    a cgroup path to a unit); the boot sweep's transition safety rides on
+    its own per-bus enumeration (``list_exec_units`` walks BOTH managers),
+    not on this matcher.  Pass an explicit ``bus`` to pin the check to one
+    manager.
 
     A path whose leaf merely EQUALS the unit name but lives under no known
     manager slice still matches via the basename arm — cgroup hierarchies

@@ -145,10 +145,7 @@ class TestSelectors:
     )
     def test_user_bus_flag_on_the_verb(self, fn, verb):
         runner = RecordingRunner()
-        if fn is lc.kill_unit:
-            fn(UNIT, runner=runner, bus="user")
-        else:
-            fn(UNIT, runner=runner, bus="user")
+        fn(UNIT, runner=runner, bus="user")
         stop_calls = [c for c in runner.calls if verb in c]
         assert stop_calls, runner.calls
         assert stop_calls[0][:3] == ["systemctl", "--user", verb], stop_calls[0]
@@ -203,6 +200,33 @@ class TestBootSweep:
         # The system-bus leg still swept; the user-bus leg is REPORTED.
         assert stopped == 1
         assert any("user:" in e for e in errors), errors
+
+    def test_a_failed_stop_rc_is_reported_never_counted(self):
+        """A stop that returns rc!=0 WITHOUT raising is a FAILURE (D1).
+
+        ``cleanup_unit`` reports the stop confirmation as a boolean; the
+        sweep used to discard it and count the unit as stopped regardless.
+        The polkit grant revoked ⇒ ``systemctl stop`` rc=1 "Interactive
+        authentication required." — no exception, no counted stop.
+        """
+
+        class _StopFails(RecordingRunner):
+            def __call__(self, argv, *, timeout=None, env=None):
+                if "stop" in argv:
+                    return lc.CommandResult(
+                        returncode=1,
+                        stdout="",
+                        stderr="Interactive authentication required.",
+                    )
+                return super().__call__(argv, timeout=timeout, env=env)
+
+        runner = _StopFails(units=[UNIT])
+        stopped, errors = lc.boot_sweep(
+            runner=runner, buses=["system"], max_units=8
+        )
+        # NOT counted as stopped, and REPORTED with the failing bus:unit.
+        assert stopped == 0
+        assert errors == [f"system:{UNIT}: stop returned failure"], errors
 
 
 # ── the user manager's not-found-with-Result shape ────────────────────────

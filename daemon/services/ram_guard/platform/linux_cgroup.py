@@ -1194,10 +1194,18 @@ def boot_sweep(
             units = units[:remaining]
         for unit in units:
             try:
-                cleanup_unit(unit, runner=runner, bus=bus)
-                stopped += 1
+                cleaned = cleanup_unit(unit, runner=runner, bus=bus)
             except Exception as exc:  # noqa: BLE001 — the sweep never raises
                 errors.append(f"{bus}:{unit}: {type(exc).__name__}")
+            else:
+                # ``cleanup_unit`` returns the STOP CONFIRMATION: a falsy
+                # return (e.g. ``systemctl stop`` rc=1 "Interactive
+                # authentication required." once the polkit grant is
+                # revoked) is a FAILURE — never a counted stop (D1).
+                if cleaned:
+                    stopped += 1
+                else:
+                    errors.append(f"{bus}:{unit}: stop returned failure")
         if remaining is not None:
             remaining -= len(units)
     return stopped, errors
