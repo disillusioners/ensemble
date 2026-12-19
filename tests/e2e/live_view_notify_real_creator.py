@@ -901,16 +901,6 @@ def listening_addresses() -> list[str]:
     return addrs
 
 
-def port_is_listening(port: int) -> bool:
-    """True when 127.0.0.1:port is LISTEN (the LIVE 192.168.1.151:9850
-    bind is a DIFFERENT address and is NOT a conflict)."""
-    target = f"127.0.0.1:{port}"
-    for addr in listening_addresses():
-        if addr == target:
-            return True
-    return False
-
-
 def preflight_ports(ports: dict[str, int]) -> dict[str, Any]:
     """Refuse to start when one of OUR addresses is already taken."""
     addrs = listening_addresses()
