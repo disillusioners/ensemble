@@ -433,15 +433,18 @@ class RoomChatService:
         joiner_tree_root: str | None,
         agent_id: str | None = None,
         base_name: str | None = None,
+        allow_insert: bool = False,
     ) -> dict[str, Any]:
         """Re-seat a participant under the per-room lock (off-loop).
 
         Three-state upsert behind
         :meth:`RoomRepository.rejoin_room`: an already-ACTIVE member is
         a NO-OP (``rejoined: False``, no event), a LEFT row is
-        reactivated in place, and an absent row is inserted through the
-        naming registry. Admission (tree scope, room state, caps) is the
-        SAME typed predicate a join uses.
+        reactivated in place, and a caller with NO row is refused
+        :class:`RoomJoinNotAMemberError` unless the INTERNAL
+        ``allow_insert=True`` opt-in is passed (the turn-start
+        re-assert's missing-row backstop). Admission (tree scope, room
+        state, caps) is the SAME typed predicate a join uses.
 
         LIFECYCLE BROADCAST: fired ONLY when ``rejoined`` is ``True`` —
         an idempotent no-op does NOT re-broadcast ``room_joined`` (the
@@ -469,6 +472,7 @@ class RoomChatService:
                 joiner_tree_root=joiner_tree_root,
                 agent_id=agent_id,
                 base_name=base_name,
+                allow_insert=allow_insert,
             )
         if result.get("rejoined") is True:
             # F-3 lifecycle broadcast — content-free, the SAME payload
@@ -498,6 +502,29 @@ class RoomChatService:
             self._repo.list_reclaimable_member_instance_ids,
             room_id=room_id,
         )
+
+    async def evict_stale_idle_seat(
+        self, *, room_id: str, exclude_instance_id: str | None = None
+    ) -> str | None:
+        """Evict ONE zombie ``idle`` seat under the per-room lock
+        (off-loop) — the 16-cap remedy for a cap-blocked re-assert.
+
+        Delegates to :meth:`RoomRepository.evict_stale_idle_seat`
+        (selection: :func:`membership.select_stalest_idle_seat_id`;
+        eviction: ``leave_room`` with its ONE content-free ``room_leave``
+        event). Returns the evicted instance id, or ``None``.
+
+        LOCK ORDER: a caller holding ``SYSTEM_ROOM_LOCK_KEY`` keeps it
+        held BEFORE this per-room lock (never acquire the system lock
+        from inside here).
+        """
+        lock = await self.get_room_lock(room_id)
+        async with lock:
+            return await asyncio.to_thread(
+                self._repo.evict_stale_idle_seat,
+                room_id=room_id,
+                exclude_instance_id=exclude_instance_id,
+            )
 
     # ── cursors ────────────────────────────────────────────────────────
 

@@ -35,14 +35,15 @@ The seven verbs
   semantics, ``tags=[]`` clears). The write is audit-coupled and
   fails closed on a no-op.
 * ``room_rejoin`` — SELF-SERVICE seat recovery: re-acquire YOUR OWN
-  seat in a room you already belong to. Membership is still granted
-  only at spawn (this verb is NOT a join); the seat rows of a member
+  seat in a room you already belong to (the seat rows of a member
   whose instance went terminal are reclaimed lazily by the room
   machinery, so an instance that comes back can find itself holding
-  ``not-a-member`` on every write verb. This verb puts its OWN row
-  back — it can never add a different instance, never cross a tree,
-  and never mint a NEW membership (the caller must already be a
-  member of that room: a LEFT row is restored, never invented).
+  ``not-a-member`` on every write verb). Rejoin restores the caller's
+  OWN existing (LEFT) seat; it never mints a membership — a caller
+  with NO membership row in that room is refused ``not-a-member``
+  (membership is granted at spawn only; the turn-start re-assert is
+  the internal path that may insert a missing row for a live Ari).
+  It can never add a different instance and never cross a tree.
 
 Access posture — TWO layers, BOTH required
 ------------------------------------------
@@ -192,6 +193,15 @@ TOKEN_ROOM_CAP = "room-cap"
 #: here).
 TOKEN_CROSS_TREE = "cross-tree"
 TOKEN_MEMBER_CAP = "member-cap"
+#: The seat-recovery NAMING-REGISTRY refusal — DISTINCT from
+#: ``member-cap`` and from ``not-a-member``: the per-room
+#: ``UNIQUE(room_id, member_name)`` registry refused the name, so the
+#: rejoin did NOT seat the caller (retry the rejoin; the registry owns
+#: the suffix). The class (``MemberNameCollisionError``) subclasses
+#: BOTH ``RoomError`` and ``RoomJoinError`` — caught BEFORE the base
+#: ``RoomJoinError`` arm, which now answers the no-row refusal and
+#: would otherwise mis-report a collision as ``not-a-member``.
+TOKEN_MEMBER_NAME_COLLISION = "member-name-collision"
 #: The §9 PER-TURN POST BUDGET refusal (A-P6-1) — its OWN token: a
 #: budget exhaustion is a NAMED, actionable condition (post again next
 #: turn), distinct from the room-count cap above.
@@ -1702,6 +1712,9 @@ def create_room_tools(
                 RoomJoinRoomStateError,
                 RoomJoinUnknownRoomError,
             )
+            from daemon.repositories.room.repository import (
+                MemberNameCollisionError,
+            )
 
             # The room's scope anchor — the caller's OWN tree root
             # (resolved OFF-LOOP; the same seam the other verbs use).
@@ -1741,9 +1754,10 @@ def create_room_tools(
                 return _refusal(
                     "room_rejoin",
                     TOKEN_MEMBER_CAP,
-                    f"room {resolved_room_id} is at its member cap "
-                    "(the owner's seat included) — seats are reclaimed "
-                    "when a member's instance goes terminal; retry later",
+                    f"room {resolved_room_id} is at the member cap (16, "
+                    "owner included) — the cap frees when dead seats "
+                    "are reclaimed or the stalest long-idle seat is "
+                    "evicted for a live Ari re-assert; retry later",
                 )
             except RoomJoinRoomCapError:
                 return _refusal(
@@ -1752,19 +1766,36 @@ def create_room_tools(
                     "this tree is at or near the active-room cap — close "
                     "a room before re-acquiring a seat",
                 )
+            except MemberNameCollisionError:
+                # The per-room naming-registry backstop — a DISTINCT
+                # fault, and a DUAL-FAMILY subclass (RoomError AND
+                # RoomJoinError): it MUST precede the base arm below or
+                # the base arm would swallow it and mis-report a
+                # collision as ``not-a-member``.
+                return _refusal(
+                    "room_rejoin",
+                    TOKEN_MEMBER_NAME_COLLISION,
+                    f"the room's per-room naming registry refused the "
+                    f"name in room {resolved_room_id} (a member-name "
+                    "collision) — retry the rejoin",
+                )
             except RoomJoinError:
-                # The admission family's remaining members (and the
-                # base itself): the caller has NO membership row in this
-                # room. Rejoin restores the caller's OWN already-granted
-                # seat; it never grants one (membership is granted at
-                # spawn) — so a non-member is refused, not admitted.
+                # The no-row refusal (RoomJoinNotAMemberError, raised
+                # by the real service — a RoomJoinError SUBCLASS, so
+                # the base arm is the catch site; no import of that
+                # class is needed) and any remaining base-family
+                # refusal: the caller has NO membership row in this
+                # room. Rejoin restores the caller's OWN already-
+                # granted (LEFT) seat; it never grants one (membership
+                # is granted at spawn) — so a non-member is refused,
+                # not admitted.
                 return _refusal(
                     "room_rejoin",
                     TOKEN_NOT_A_MEMBER,
                     f"you have no membership row in room "
-                    f"{resolved_room_id} — rejoin restores your own lost "
-                    "seat, it never grants one (membership is granted at "
-                    "spawn)",
+                    f"{resolved_room_id} — rejoin restores your own "
+                    "lost (LEFT) seat, it never grants one (membership "
+                    "is granted at spawn)",
                 )
             return json.dumps(
                 {
@@ -1823,6 +1854,9 @@ def _build_full_doc(label: str) -> str:
         "The category is PRIVILEGED (entry #23) — opt-in via an explicit "
         "tools.allow entry — AND every call is gated on ROOM MEMBERSHIP: "
         "a non-member is refused BEFORE any write (fail-closed).\n"
+        "room_rejoin restores YOUR OWN existing seat only — a caller "
+        "with no membership row is refused not-a-member (membership is "
+        "granted at spawn only).\n"
         "room_close is OWNER-only (close = parent tool only): a closed "
         "room is read-only and is purged 14 days after the close.\n"
     )

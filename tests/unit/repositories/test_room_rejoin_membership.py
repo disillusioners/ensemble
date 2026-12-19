@@ -35,9 +35,11 @@ Coverage:
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterator
 
 import pytest
+from sqlalchemy import text
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, select
 
@@ -51,6 +53,11 @@ from daemon.repositories.room import (
     RoomJoinRoomStateError,
     RoomJoinUnknownRoomError,
     RoomRepository,
+)
+from daemon.repositories.room.membership import (
+    ROOM_IDLE_SEAT_STALE_SECONDS,
+    RoomJoinNotAMemberError,
+    select_stalest_idle_seat_id,
 )
 from daemon.repositories.room.models import (
     RECLAIMABLE_INSTANCE_STATUSES_FOR_ROOMS,
@@ -433,6 +440,9 @@ class TestRejoinLeftReactivation:
 
 
 class TestRejoinInsertIfAbsent:
+    """Internal insert opt-in (``allow_insert=True``) — the backstop the
+    turn-start re-assert needs for a missing-row Ari seat."""
+
     def test_inserts_through_registry_with_suffix(
         self, engine, repo, tree, room_id
     ):
@@ -445,6 +455,7 @@ class TestRejoinInsertIfAbsent:
             instance_id="newcomer-1",
             joiner_tree_root=tree["root"],
             base_name="dup",
+            allow_insert=True,
         )
         assert out["rejoined"] is True
         assert out["member_name"] == "dup-1"
@@ -460,6 +471,7 @@ class TestRejoinInsertIfAbsent:
             room_id=room_id,
             instance_id=iid,
             joiner_tree_root=tree["root"],
+            allow_insert=True,
         )
         assert out["rejoined"] is True
         assert out["member_name"] == "12345678"
@@ -478,6 +490,7 @@ class TestRejoinInsertIfAbsent:
             room_id=room_id,
             instance_id=iid,
             joiner_tree_root=tree["root"],
+            allow_insert=True,
         )
         assert out["member_name"] == "abcdef123456"
 
@@ -488,6 +501,20 @@ class TestRejoinInsertIfAbsent:
 
 
 class TestRejoinAdmissionRefusals:
+    def _seed_left_member(
+        self, engine, repo, room_id: str, instance_id: str, base_name: str
+    ) -> None:
+        """Give the caller a LEFT row so admission is REACHED: a no-row
+        caller is refused not-a-member before any conjunct runs."""
+        if count_rows(
+            engine, ChatRoomMember, room_id=room_id, instance_id=instance_id
+        ):
+            return
+        repo.join_room(
+            room_id=room_id, instance_id=instance_id, base_name=base_name
+        )
+        repo.leave_room(room_id=room_id, instance_id=instance_id)
+
     def test_unknown_room(self, engine, repo, tree):
         import uuid
 
@@ -514,6 +541,13 @@ class TestRejoinAdmissionRefusals:
             )
 
     def test_member_cap(self, engine, repo, tree, room_id):
+        # A RETURNING member (LEFT row) so the cap refusal is reached:
+        # a no-row caller is now refused not-a-member BEFORE the cap.
+        seed_instance(engine, "returner-1", tree["owner"])
+        repo.join_room(
+            room_id=room_id, instance_id="returner-1", base_name="returner"
+        )
+        repo.leave_room(room_id=room_id, instance_id="returner-1")
         for i in range(14):
             iid = f"fill-{i}"
             seed_instance(engine, iid, tree["owner"])
@@ -524,11 +558,55 @@ class TestRejoinAdmissionRefusals:
         with pytest.raises(RoomJoinMemberCapError):
             repo.rejoin_room(
                 room_id=room_id,
-                instance_id=tree["child2"],
+                instance_id="returner-1",
                 joiner_tree_root=tree["root"],
             )
 
+    def test_no_row_caller_is_refused_not_a_member(
+        self, engine, repo, tree, room_id
+    ):
+        """The explicit rejoin restores an existing seat; a caller with
+        NO membership row is refused typed, and nothing is written."""
+        before_events = _room_join_event_count(engine)
+        with pytest.raises(RoomJoinNotAMemberError):
+            repo.rejoin_room(
+                room_id=room_id,
+                instance_id=tree["child2"],
+                joiner_tree_root=tree["root"],
+            )
+        assert count_rows(
+            engine, ChatRoomMember, room_id=room_id, instance_id=tree["child2"]
+        ) == 0
+        assert _room_join_event_count(engine) == before_events
+
+    def test_no_row_refusal_precedes_cap_and_tree(
+        self, engine, repo, tree, room_id
+    ):
+        """Not-a-member wins over the cap and the tree conjuncts: the
+        no-row caller is refused with the SAME typed error at a full
+        room and cross-tree."""
+        for i in range(14):
+            iid = f"fill-{i}"
+            seed_instance(engine, iid, tree["owner"])
+            join_member(engine, room_id, iid, iid)
+        assert count_rows(
+            engine, ChatRoomMember, room_id=room_id, state="active"
+        ) == 16
+        with pytest.raises(RoomJoinNotAMemberError):
+            repo.rejoin_room(
+                room_id=room_id,
+                instance_id=tree["child2"],
+                joiner_tree_root=tree["root"],
+            )
+        with pytest.raises(RoomJoinNotAMemberError):
+            repo.rejoin_room(
+                room_id=room_id,
+                instance_id=tree["child2"],
+                joiner_tree_root=tree["foreign_root"],
+            )
+
     def test_cross_tree_non_ari(self, engine, repo, tree, room_id):
+        self._seed_left_member(engine, repo, room_id, tree["child2"], "child2")
         with pytest.raises(RoomJoinCrossTreeError):
             repo.rejoin_room(
                 room_id=room_id,
@@ -538,6 +616,7 @@ class TestRejoinAdmissionRefusals:
             )
 
     def test_unresolved_tree_root_fails_closed(self, engine, repo, tree, room_id):
+        self._seed_left_member(engine, repo, room_id, tree["child2"], "child2")
         with pytest.raises(RoomJoinCrossTreeError):
             repo.rejoin_room(
                 room_id=room_id,
@@ -561,7 +640,9 @@ class TestRejoinAdmissionRefusals:
         self, engine, repo, tree, system_room_id
     ):
         """The sentinel-room carve-out is the SAME waiver a join gets:
-        a real tree root + ``agent_id='ari'`` is admitted."""
+        a real tree root + ``agent_id='ari'`` is admitted. This rides the
+        INTERNAL cross-tree Ari backstop (``allow_insert=True``) — the
+        explicit verb is never reachable cross-tree."""
         seed_instance(engine, "ari-emissary", tree["root"])
         out = repo.rejoin_room(
             room_id=system_room_id,
@@ -569,6 +650,7 @@ class TestRejoinAdmissionRefusals:
             joiner_tree_root=tree["root"],
             agent_id="ari",
             base_name="emissary",
+            allow_insert=True,
         )
         assert out["rejoined"] is True
         assert out["member_name"] == "emissary"
@@ -578,6 +660,7 @@ class TestRejoinAdmissionRefusals:
         self, engine, repo, tree, system_room_id
     ):
         seed_instance(engine, "non-ari-1", tree["root"])
+        self._seed_left_member(engine, repo, system_room_id, "non-ari-1", "non-ari")
         with pytest.raises(RoomJoinCrossTreeError):
             repo.rejoin_room(
                 room_id=system_room_id,
@@ -590,6 +673,7 @@ class TestRejoinAdmissionRefusals:
         """A refused rejoin writes NOTHING (no row, no event)."""
         import uuid
 
+        self._seed_left_member(engine, repo, room_id, tree["child2"], "child2")
         before_events = _room_join_event_count(engine)
         before_members = count_rows(engine, ChatRoomMember)
         with pytest.raises(RoomJoinUnknownRoomError):
@@ -705,3 +789,197 @@ class TestRestoreEligibilityPinUnchanged:
         assert out["eligible"] is True
         assert out["reason"] == "eligible"
         assert out["member_state"] == "active"
+
+
+# ---------------------------------------------------------------------------
+# (g) zombie idle seat eviction — the 16-cap remedy
+# ---------------------------------------------------------------------------
+
+
+def _seed_stale_instance_times(
+    engine: Engine, instance_id: str, *, ts: str | None
+) -> None:
+    """CORE-SQL stale seed: the ORM ``before_update`` listener overwrites
+    ``updated_at`` on every ORM UPDATE, so the seed must bypass the ORM."""
+    with engine.begin() as conn:
+        if ts is None:
+            conn.execute(
+                text(
+                    "UPDATE instances SET created_at='not-a-timestamp', "
+                    "updated_at='not-a-timestamp' WHERE instance_id=:iid"
+                ),
+                {"iid": instance_id},
+            )
+        else:
+            conn.execute(
+                text(
+                    "UPDATE instances SET created_at=:ts, updated_at=:ts "
+                    "WHERE instance_id=:iid"
+                ),
+                {"ts": ts, "iid": instance_id},
+            )
+
+
+def _iso(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).isoformat()
+
+
+class TestZombieIdleSeatEviction:
+    """``select_stalest_idle_seat_id`` + ``evict_stale_idle_seat``.
+
+    Eligibility: ACTIVE non-owner member, instance row EXISTS, status
+    ``idle``, parseable evidence timestamp OLDER than now − 6h. Everything
+    else fails closed.
+    """
+
+    @pytest.fixture
+    def now(self) -> datetime:
+        return datetime.now(timezone.utc)
+
+    def _seat(self, engine, room_id, iid, ts: datetime | None, status="idle"):
+        seed_instance(engine, iid, "parent-1", status=status)
+        join_member(engine, room_id, iid, iid)
+        if ts is not None:
+            _seed_stale_instance_times(engine, iid, ts=_iso(ts))
+
+    def test_stale_idle_is_selected(self, engine, repo, room_id, now):
+        self._seat(engine, room_id, "zombie-1", now - timedelta(hours=7))
+        assert select_stalest_idle_seat_id(
+            engine, room_id=room_id, now=now
+        ) == "zombie-1"
+
+    def test_fresh_idle_is_not_eligible(self, engine, repo, room_id, now):
+        """Default seed = just-created idle → NOT a zombie."""
+        self._seat(engine, room_id, "fresh-1", None)
+        assert select_stalest_idle_seat_id(
+            engine, room_id=room_id, now=now
+        ) is None
+
+    def test_stale_running_is_not_eligible(self, engine, repo, room_id, now):
+        self._seat(
+            engine, room_id, "runner-1", now - timedelta(hours=7),
+            status="running",
+        )
+        assert select_stalest_idle_seat_id(
+            engine, room_id=room_id, now=now
+        ) is None
+
+    def test_owner_stale_idle_is_not_eligible(self, engine, tree, room_id, now):
+        _seed_stale_instance_times(
+            engine, tree["owner"], ts=_iso(now - timedelta(hours=7))
+        )
+        assert select_stalest_idle_seat_id(
+            engine, room_id=room_id, now=now
+        ) is None
+
+    def test_exclude_instance_id_is_skipped(self, engine, repo, room_id, now):
+        self._seat(engine, room_id, "zombie-1", now - timedelta(hours=7))
+        assert select_stalest_idle_seat_id(
+            engine,
+            room_id=room_id,
+            exclude_instance_id="zombie-1",
+            now=now,
+        ) is None
+
+    def test_stalest_of_several_chosen_deterministically(
+        self, engine, repo, room_id, now
+    ):
+        self._seat(engine, room_id, "older-1", now - timedelta(hours=9))
+        self._seat(engine, room_id, "newer-1", now - timedelta(hours=7))
+        assert select_stalest_idle_seat_id(
+            engine, room_id=room_id, now=now
+        ) == "older-1"
+        # Tie-break: same evidence → instance_id order (deterministic).
+        tied = _iso(now - timedelta(hours=8))
+        _seed_stale_instance_times(engine, "older-1", ts=tied)
+        _seed_stale_instance_times(engine, "newer-1", ts=tied)
+        assert select_stalest_idle_seat_id(
+            engine, room_id=room_id, now=now
+        ) == "newer-1"
+
+    def test_malformed_timestamp_is_not_eligible(
+        self, engine, repo, room_id, now
+    ):
+        seed_instance(engine, "broken-1", "parent-1", status="idle")
+        join_member(engine, room_id, "broken-1", "broken-1")
+        _seed_stale_instance_times(engine, "broken-1", ts=None)
+        assert select_stalest_idle_seat_id(
+            engine, room_id=room_id, now=now
+        ) is None
+
+    def test_missing_instance_row_is_not_eligible(
+        self, engine, repo, room_id, now
+    ):
+        join_member(engine, room_id, "ghost-1", "ghost-1")
+        assert select_stalest_idle_seat_id(
+            engine, room_id=room_id, now=now
+        ) is None
+
+    def test_zulu_and_offset_timestamps_parse(self, engine, repo, room_id, now):
+        self._seat(engine, room_id, "zulu-1", now - timedelta(hours=7))
+        zulu = _iso(now - timedelta(hours=7)).replace("+00:00", "Z")
+        _seed_stale_instance_times(engine, "zulu-1", ts=zulu)
+        assert select_stalest_idle_seat_id(
+            engine, room_id=room_id, now=now
+        ) == "zulu-1"
+
+    def test_updated_at_wins_over_created_at(self, engine, repo, room_id, now):
+        """Evidence = updated_at when parseable: an old created_at with a
+        fresh updated_at is NOT stale."""
+        seed_instance(engine, "touched-1", "parent-1", status="idle")
+        join_member(engine, room_id, "touched-1", "touched-1")
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE instances SET created_at=:old, updated_at=:fresh "
+                    "WHERE instance_id='touched-1'"
+                ),
+                {
+                    "old": _iso(now - timedelta(days=3)),
+                    "fresh": _iso(now - timedelta(minutes=1)),
+                },
+            )
+        assert select_stalest_idle_seat_id(
+            engine, room_id=room_id, now=now
+        ) is None
+
+    def test_repo_evict_returns_id_and_leaves_the_seat(
+        self, engine, repo, room_id, now
+    ):
+        self._seat(engine, room_id, "zombie-1", now - timedelta(hours=7))
+        before_leaves = count_rows(engine, Event, kind="room_leave")
+        before_active = count_rows(
+            engine, ChatRoomMember, room_id=room_id, state="active"
+        )
+        evicted = repo.evict_stale_idle_seat(room_id=room_id)
+        assert evicted == "zombie-1"
+        assert count_rows(
+            engine, ChatRoomMember, room_id=room_id,
+            instance_id="zombie-1", state="left",
+        ) == 1
+        assert count_rows(engine, Event, kind="room_leave") == (
+            before_leaves + 1
+        )
+        assert count_rows(
+            engine, ChatRoomMember, room_id=room_id, state="active"
+        ) == before_active - 1
+
+    def test_repo_evict_returns_none_when_nothing_eligible(
+        self, engine, repo, room_id
+    ):
+        self._seat(engine, room_id, "fresh-1", None)
+        assert repo.evict_stale_idle_seat(room_id=room_id) is None
+
+    async def test_service_wrapper(self, engine, repo, svc, room_id, now):
+        self._seat(engine, room_id, "zombie-1", now - timedelta(hours=7))
+        evicted = await svc.evict_stale_idle_seat(room_id=room_id)
+        assert evicted == "zombie-1"
+        assert count_rows(
+            engine, ChatRoomMember, room_id=room_id,
+            instance_id="zombie-1", state="left",
+        ) == 1
+        # Nothing left eligible → the wrapper reports None.
+        assert await svc.evict_stale_idle_seat(room_id=room_id) is None
+
+    def test_stale_seconds_default_is_six_hours(self):
+        assert ROOM_IDLE_SEAT_STALE_SECONDS == 6 * 3600
