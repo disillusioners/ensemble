@@ -2935,8 +2935,20 @@ def compute_verdicts(
             ((results.get("T", {}).get("row_before") or {}).get("row"))
             == ((results.get("T", {}).get("measure") or {}).get("row"))
         ),
-        "T_never_woke": not bool(
-            ((results.get("T", {}).get("woke_poll") or {}).get("reached"))
+        "T_never_woke": (
+            not bool(
+                (results.get("T", {}).get("wake_timeline") or {}).get(
+                    "status_running_at"
+                )
+            )
+            and not bool(
+                (results.get("T", {}).get("woke_poll") or {}).get("reached")
+            )
+            and not bool(t_facts.get("mock_marker_seen"))
+            and (
+                ((results.get("T", {}).get("row_before") or {}).get("row"))
+                == ((results.get("T", {}).get("measure") or {}).get("row"))
+            )
         ),
         "ST_refused_superseded": (
             status_of(results.get("ST", {})) == 503
