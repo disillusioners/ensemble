@@ -4,41 +4,32 @@ Commission: Q&A Angular SPA — question-detail UX rework (the Emperor's improve
 optional publisher field `detail_short`, additive `/state` detail keys, a browser-harness proof, and
 three screenshots + the template PNG. **Stage-only, NO promote.**
 
-**Integration state (refreshed 2026-12-19 for T2 — RE-DISPATCH #1 fixes applied; fresh gate pending):**
+**Integration state (final, for T3 — pre-push re-sync done, slot v0.32.102):**
 - Branch `sonic/qa-detail-ux-integration`, worktree `/home/nea/ensemble-src-wt-qa-detail-ux`,
-  **T2 = this branch's tip after this HANDOFF refresh** (the merged code tip before the refresh
-  commit is `02947517ecfb4ee90c938f38bd4795f9cce2dfd4`), working tree clean.
-- **T1 was `f18d8a512f325bf0127e7f8f0ba8c536d1e2b76b`** (one-wave gate range `a52485e5b..f18d8a512`;
-  reviewer `74c4c942` NEEDS-REVISION — 1 blocking; tester `6c58fcd5` PASS). **T2 = T1 + RE-DISPATCH #1:**
-  - **PG boot-ensure (BLOCKING, closed):** `daemon/manager.py` `EnsembleManager._ensure_postgres_columns`
-    now carries `ALTER TABLE live_view_interactive_question_details ADD COLUMN IF NOT EXISTS
-    detail_short TEXT` (+ the docstring bullet, the migration header's dual-driver note, and the pin
-    test `tests/unit/services/test_live_view_interactive_pg_ensure_pin.py`). Merge `02947517e` of
-    `sonic/qa-detail-ux-daemon @ c49c8e98f`. Fresh PG gets the column from the model via `create_all`;
-    existing PG gets it from this idempotent entry (the `.sql` runner is SQLite-only).
-  - **Slot re-pin:** `v0.32.102` — merge `966ae06ba` of `sonic/qa-detail-ux-bump @ 6956a59e1`
-    (pins 0.32.99 -> 0.32.102 in pyproject.toml / daemon/__init__.py / tests/test_api.py / uv.lock;
-    CHANGELOG heading `## [v0.32.102] — 2026-12-19`; stale migration-delta label -> `v0.32.98`).
-  - This HANDOFF refresh (`## What is UNTESTED` / `## Known risks` updated: PG path, closed risk, the
-    two non-blocking notes) + the tester's RESULTS file.
-- Base at plan-open: `e8ad743af` (origin/latest = v0.32.90). `origin/latest` moved onward during the
-  lane to `416aee932` (v0.32.101; tags v0.32.99 / v0.32.100 / v0.32.101 pushed by other lanes after
-  T1). The integration branch has **NOT** merged that newer origin/latest: the **pre-push re-sync is
-  the separate last step** (leader-gated) — it will merge the then-current origin/latest, re-measure
-  the slot, re-cut if it moved, and push immediately.
-- **Release slot pinned: `v0.32.102`** (four pins + CHANGELOG heading agree). Verified free at
-  re-cut time (highest pushed tag = `v0.32.101`). Re-verify with
-  `git ls-remote --tags origin 'refs/tags/v0.32.1*'` at the pre-push re-sync; never reuse a pushed tag.
-- **NOT pushed, NOT tagged, NOT staged.** When the fresh gate passes: pre-push re-sync -> push
-  `origin sonic/qa-detail-ux-integration:latest` FIRST -> annotated tag at the push-time-free slot at
-  the integration tip (explicit refspecs — never `--tags`) -> house stage (no promote) -> Close Gate.
+  **T3 = this branch's pushed tip** (the merged code tip before this final HANDOFF refresh is
+  `f7fcbc25dc5cfeb5d2ab963238437006a5982734`; T2 was `87403579c`, T1 `f18d8a512`), tree clean.
+- **Pre-push re-sync (the LAST step before the push):** merged `--no-ff origin/latest dda2c600f`
+  (v0.32.101; 18 commits: ari-room RE-DISPATCH #1 re-cuts + the weekly review fold) into the
+  integration branch. Conflicts: the five bump-owned files only — four version files resolved to
+  the re-cut `0.32.102`; `CHANGELOG.md` resolved as ours (`## [v0.32.102] — 2026-12-19`) on top with
+  origin's `v0.32.101` / `v0.32.100` / `v0.32.99` sections verbatim below; `.agents/tester/PACKS.md`
+  auto-merged. Merge commit `f7fcbc25d`.
+- **Release slot: `v0.32.102`** (four pins + CHANGELOG heading agree; measured free on the remote at
+  re-cut and immediately before the push; highest pushed tag = `v0.32.101`).
+- **Gate history:** T1 `f18d8a512` -> reviewer `74c4c942` NEEDS-REVISION (1 blocking: PG boot-ensure
+  for `detail_short`) -> RE-DISPATCH #1 -> T2 `87403579c` -> fresh reviewer `a1858c05` **REVIEW: PASS**,
+  fresh tester `d7c63dcb` **TEST: PASS** -> green-light -> this pre-push re-sync -> T3 (this commit).
+- **Re-verify receipt:**
+  `re-dispatch: used — REVIEW: NEEDS-REVISION on T1 f18d8a512 (blocking: PG boot-ensure for detail_short) -> RE-DISPATCH #1 -> T2 87403579c`
+  `re-verify: reviewer=a1858c05-9af6-49eb-98ed-0fb57812ede9 (REVIEW: PASS) tester=d7c63dcb-06c3-4bc4-bd02-1aa89c7a05cc (TEST: PASS) tip=87403579c`
+  `not-verifiables: browser drives + build:qa-app inherited (frontend/ + tests/browser/ unchanged T1->T2); jest qa-app gap (host jest-canvas-mock, anomaly b91448a3); PG boot-ensure not executed (source-level pin only); full 6-file sweep not re-run (T1: 282P/1F base-attributed); PNGs not image-read.`
 
 ## Files touched across modules
 
-28 commission files, +2794 / -130 vs `e8ad743af` (commission files only; the origin/latest re-syncs
+27 commission files, +2228 / -130 vs `e8ad743af` (29 files, +2391 / -92 vs the T1 gate base `a52485e5b`) (commission files only; the origin/latest re-syncs
 brought other lanes' files verbatim and are not listed).
 
-**qa-daemon** (slot 1, `70d886adb` -> merge `f3623b962`) — 6 files, +138/-2:
+**qa-daemon** (slot 1, `70d886adb` -> merge `f3623b962`; T2 fix `c49c8e98f` -> merge `02947517e`) — 8 files, +218/-2:
 - `daemon/repositories/live_view_interactive/models.py` (`detail_short` column on the detail sidecar)
 - `daemon/migrations/versions/20261219_000001_add_live_view_interactive_question_detail_short.sql` (NEW, additive)
 - `daemon/services/live_view_interactive_service.py` (`QA_DETAIL_SHORT_MAX_CHARS = 280`, validation, persistence, `/state` keys)
