@@ -356,11 +356,26 @@ class TestTypedEchoTaxonomy:
             current_instance_id="inst-1",
             agent_id="developer",
         )
-        for i in (1, 2, 3):
+        # Bound-generic (pok-store-tooling): the family bound is the
+        # managed setting limits.pok_family_max (default 4) carried by
+        # the factory, so seed exactly the bound and refuse the next.
+        from daemon.services.pok_service import POK_FAMILY_MAX
+
+        for i in range(POK_FAMILY_MAX):
             tools[0].invoke(
-                {"slug": f"fam-{i:02d}-m", "body": f"member {i}", "reason": "unit fixture reason"}
+                {
+                    "slug": f"fam-{i + 1:02d}-m",
+                    "body": f"member {i}",
+                    "reason": "unit fixture reason",
+                }
             )
-        out = tools[0].invoke({"slug": "fam-04-m", "body": "the 4th", "reason": "unit fixture reason"})
+        out = tools[0].invoke(
+            {
+                "slug": f"fam-{POK_FAMILY_MAX + 1:02d}-m",
+                "body": "one too many",
+                "reason": "unit fixture reason",
+            }
+        )
         assert out.get("code") == "pok_family_full"
         for slug in ("pa", "pb"):
             tools[0].invoke({"slug": slug, "body": f"pin {slug}", "reason": "unit fixture reason"})
