@@ -136,27 +136,35 @@ class ActiveSkillConflictError(ValueError):
         ]
 
 
-def _conflict_rows(rows: Any) -> list[dict[str, Any]]:
+def _conflict_rows(
+    rows: Any, role: Optional[str] = None
+) -> list[dict[str, Any]]:
     """Describe conflicting rows for the refusal payload.
 
     Each entry carries ``id`` / ``version`` (parsed from the content
     front-matter) / ``generation`` / ``status`` — the identity triple
     an operator needs to pick the row to retire.
+
+    ``role`` is an optional tag (``'winner'`` / ``'incumbent'``) added
+    to every entry when the refusal involves BOTH sides of a promotion:
+    the row being promoted and the row(s) already holding the head.
+    Omitted when ``None``, so incumbent-only payloads stay unchanged.
     """
     described: list[dict[str, Any]] = []
     for row in rows or []:
-        described.append(
-            {
-                "id": getattr(row, "id", None),
-                "version": _skill_version_from_content(
-                    getattr(row, "content", "")
-                ),
-                "generation": getattr(row, "generation", None),
-                "status": getattr(row, "status", None),
-                "name": getattr(row, "name", None),
-                "project_id": getattr(row, "project_id", None),
-            }
-        )
+        entry: dict[str, Any] = {
+            "id": getattr(row, "id", None),
+            "version": _skill_version_from_content(
+                getattr(row, "content", "")
+            ),
+            "generation": getattr(row, "generation", None),
+            "status": getattr(row, "status", None),
+            "name": getattr(row, "name", None),
+            "project_id": getattr(row, "project_id", None),
+        }
+        if role is not None:
+            entry["role"] = role
+        described.append(entry)
     return described
 
 
@@ -390,11 +398,14 @@ class SkillRepository:
                         f"id={r.id} version={_skill_version_from_content(r.content)} "
                         f"gen={r.generation}" for r in existing
                     )
+                    incoming_version = _skill_version_from_content(content)
                     raise ActiveSkillConflictError(
                         f"Active skill conflict for name={name!r} "
                         f"project_id={project_id!r}: inserting a new "
                         f"active row would leave two serving heads. "
-                        f"Conflicting existing rows: {rows_desc}",
+                        f"Conflicting existing rows: {rows_desc}. "
+                        f"Incoming row (not yet persisted — no id): "
+                        f"version={incoming_version} gen={generation}",
                         conflicts=_conflict_rows(existing),
                     )
         skill = Skill(
@@ -3108,11 +3119,21 @@ class SkillABTestRepository:
                         f"id={r.id} version={_skill_version_from_content(r.content)} "
                         f"gen={r.generation}" for r in others
                     )
+                    winner_desc = (
+                        f"id={winner.id} "
+                        f"version={_skill_version_from_content(winner.content)} "
+                        f"gen={winner.generation}"
+                    )
                     raise ActiveSkillConflictError(
                         f"Active skill conflict for name={winner.name!r} "
                         f"project_id={winner.project_id!r}: resolving to "
                         f"active would leave two serving heads. "
-                        f"Conflicting rows: {rows_desc}"
+                        f"Conflicting rows: {rows_desc}. "
+                        f"Winner being promoted: {winner_desc}",
+                        conflicts=(
+                            _conflict_rows(others, role="incumbent")
+                            + _conflict_rows([winner], role="winner")
+                        ),
                     )
                 winner.ab_test_group = None
                 winner.status = "active"

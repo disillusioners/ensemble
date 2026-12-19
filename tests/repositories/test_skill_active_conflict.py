@@ -52,9 +52,20 @@ def test_create_second_active_raises_and_names_both_rows(skill_repo, project_id)
             status="active", is_active=True,
         )
     msg = str(exc.value)
+    # The persisted incumbent(s) are named with the identity triple ...
     assert first.id in msg
     assert "version=1.0.0" in msg
     assert f"gen={first.generation}" in msg
+    # ... AND the incoming (not-yet-persisted) row echoes its own
+    # version (from the content front-matter) + generation, saying
+    # explicitly that it has no id yet.
+    assert "version=2.0.0" in msg
+    assert "gen=1" in msg
+    assert "not yet persisted" in msg
+    assert "no id" in msg
+    # ``conflicts`` stays the PERSISTED rows only (the challenger has no id).
+    assert [row["id"] for row in exc.value.conflicts] == [first.id]
+    assert exc.value.conflict_ids == [first.id]
 
 
 def test_update_promote_to_active_conflicts(skill_repo, project_id):
@@ -112,8 +123,22 @@ def test_resolve_atomic_conflict_raises_and_rolls_back(
     with pytest.raises(ActiveSkillConflictError) as exc:
         ab_test_repo.resolve_atomic(group, new.id, old.id)
     msg = str(exc.value)
+    # The incumbent conflicting row is named with the identity triple ...
     assert blocker.id in msg
     assert "version=1.0.0" in msg
+    # ... AND the winner being promoted is named too (id + version + gen).
+    assert new.id in msg
+    assert "version=3.0.0" in msg
+    assert f"gen={new.generation}" in msg
+    assert "Winner being promoted" in msg
+    # ``conflicts`` carries BOTH sides, tagged by role, winner included.
+    by_id = {row["id"]: row for row in exc.value.conflicts}
+    assert set(by_id) == {blocker.id, new.id}
+    assert by_id[blocker.id]["role"] == "incumbent"
+    assert by_id[new.id]["role"] == "winner"
+    assert by_id[new.id]["version"] == "3.0.0"
+    assert by_id[new.id]["generation"] == new.generation
+    assert set(exc.value.conflict_ids) == {blocker.id, new.id}
 
     # Rollback: pair unresolved, loser untouched.
     pair = ab_test_repo.get_by_group(group)

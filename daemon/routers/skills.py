@@ -972,13 +972,16 @@ async def update_skill(
     #
     # Deliberately NOT reusing the E4 dual-column writer
     # (`daemon/services/skill_deactivation.py::write_skill_pair`, the
-    # mechanism's guarded forward writer): that writer is now the guarded
-    # forward writer; wiring it here would put the active-head conflict
-    # refusal on this public REST path, which the inlined translation avoids.
+    # mechanism's guarded forward writer): it adds no refusal this route
+    # does not already have.  The inlined translation still goes through
+    # the guarded ``SkillRepository.update``, so this route CAN raise the
+    # active-head conflict refusal exactly as the E4 writer would — and
+    # that refusal IS mapped onto HTTP 409 below (the
+    # ``except ActiveSkillConflictError`` arm calling
+    # ``_to_http_409_conflict``), never flattened into a 400.
     # The inlined both-columns translation fixes the desync without
-    # altering what the endpoint accepts OR refuses, and it still goes
-    # through ``SkillRepository.update`` (guarded — no bypass of the
-    # one-active-head guard).  The lane's earlier
+    # altering what the endpoint accepts, and it does not bypass the
+    # one-active-head guard.  The lane's earlier
     # ``SkillRepository.deactivate_with_receipt`` was an ORPHANED second
     # writer with no production caller and was DELETED (tidier M1); the
     # pair-writers that remain are the repository primitives, the two E4

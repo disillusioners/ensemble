@@ -80,6 +80,41 @@ def _conflict() -> ActiveSkillConflictError:
     )
 
 
+def _resolve_conflict() -> ActiveSkillConflictError:
+    """The RESOLVE-path refusal shape: incumbent(s) + the winner promoted.
+
+    Mirrors ``SkillABTestRepository.resolve_atomic``: the message names
+    BOTH sides with the identity triple and ``conflicts`` carries both,
+    each entry tagged with a ``role``.
+    """
+    return ActiveSkillConflictError(
+        "Active skill conflict for name='s' project_id='p': resolving to "
+        "active would leave two serving heads. Conflicting rows: "
+        "id=head-1 version=1.0.0 gen=0. Winner being promoted: "
+        "id=winner-1 version=3.0.0 gen=2",
+        conflicts=[
+            {
+                "id": "head-1",
+                "version": "1.0.0",
+                "generation": 0,
+                "status": "active",
+                "name": "s",
+                "project_id": "p",
+                "role": "incumbent",
+            },
+            {
+                "id": "winner-1",
+                "version": "3.0.0",
+                "generation": 2,
+                "status": "ab_testing",
+                "name": "s",
+                "project_id": "p",
+                "role": "winner",
+            },
+        ],
+    )
+
+
 class TestTheConflictIsA409:
     def test_the_update_route_answers_409_with_the_conflict_ids(self) -> None:
         client = _app_with(_RaisingStore(_conflict()))
@@ -193,3 +228,26 @@ class TestResolveRouteAnswers409:
         assert response.status_code == 409, response.text
         detail = response.json()["detail"]
         assert detail["conflict_ids"] == ["head-1"]
+
+    def test_the_resolve_route_payload_carries_both_sides(self) -> None:
+        """The resolve refusal names the incumbent(s) AND the winner being
+        promoted, and the 409 payload carries BOTH in ``conflicts`` /
+        ``conflict_ids`` (role-tagged, existing keys intact)."""
+        evolution = _ResolveRaisingEvolution(_resolve_conflict())
+        client = _app_with_resolve(evolution)
+        response = client.post("/api/skills/skill-abc/ab-test/resolve")
+        assert response.status_code == 409, response.text
+        detail = response.json()["detail"]
+        # The message names both sides with the identity triple.
+        assert "head-1 version=1.0.0 gen=0" in detail["error"]
+        assert "winner-1 version=3.0.0 gen=2" in detail["error"]
+        assert "Winner being promoted" in detail["error"]
+        # The winner id is included in conflict_ids (intended by this
+        # adjudication), and each entry keeps the existing keys + role.
+        assert detail["conflict_ids"] == ["head-1", "winner-1"]
+        by_id = {row["id"]: row for row in detail["conflicts"]}
+        assert by_id["head-1"]["role"] == "incumbent"
+        assert by_id["winner-1"]["role"] == "winner"
+        assert by_id["winner-1"]["version"] == "3.0.0"
+        assert by_id["winner-1"]["generation"] == 2
+        assert by_id["head-1"]["status"] == "active"

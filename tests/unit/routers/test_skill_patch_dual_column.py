@@ -17,8 +17,11 @@ THE FIX (inlined, deliberately NOT the E4 writer).  The handler keeps the
 public flag AND derives the paired status, so ``store.update_skill`` persists
 BOTH in one repository call.  Reusing the E4 mechanism's guarded forward
 writer (``daemon/services/skill_deactivation.py::write_skill_pair``) was
-REJECTED: it refuses on an open A/B test, which would add NEW refusals to an
-existing public REST path — a semantic change, not a desync fix.  (The lane's
+REJECTED: it adds no refusal this route does not already have.  The inlined
+translation still goes through the guarded ``SkillRepository.update``, so the
+route CAN raise the active-head conflict refusal exactly as the E4 writer
+would — and that refusal IS mapped onto HTTP 409 (``_to_http_409_conflict``),
+never flattened into a 400.  (The lane's
 earlier ``SkillRepository.deactivate_with_receipt`` was an ORPHANED second
 writer with no production caller; it was DELETED — tidier M1.  The
 pair-writers that remain are the repository primitives, the two E4 doors
