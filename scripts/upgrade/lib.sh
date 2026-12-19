@@ -7953,8 +7953,9 @@ _sc_is_host_systemctl() {
 #     one legitimate option in the tree, adopt's ``enable --now``, lives in
 #     the ADOPT twin's own allowlist);
 #   * every remaining token must be the ONE unit, family-checked;
-#   * the unit may contain no '/', no '..' and no whitespace (a path or a
-#     composite argument is never a unit name).
+#   * the unit may contain no '/' and no whitespace (a path or a composite
+#     argument is never a unit name); a bare '..' is INERT — see the charset
+#     pin below (no path component can be '..' once '/' is refused).
 # Non-conforming input is a LOUD refusal (rc 64 + message), never a
 # passthrough.
 _sc_manage_argv() {
@@ -7995,8 +7996,11 @@ _sc_manage_argv() {
     # token, MANY units, under the marked sudo.  Pin the documented
     # adopt-unit.sh:36-38 charset [0-9A-Za-z@._-] (covers main/views,
     # ensemble-upgrade-run-YYYYmmdd-HHMMSS-pid.service, restart + watchdog
-    # timers).  '/' is already refused above, so the old separate '..' test is
-    # subsumed and dropped.
+    # timers).  The base's separate '*..*' test was DROPPED (cycle-3 W2): a
+    # bare '..' (e.g. ensemble-..service) now PASSES the family + charset
+    # checks.  That acceptance is INERT — '/' is refused first, so no path
+    # component can ever be '..', and the charset above excludes '/' — but the
+    # base DID refuse it (the '*..*' case), so this is not a no-op.
     case "$unit" in
         *[!0-9A-Za-z@._-]*) _warn "sc_manage: REFUSED — unit '$unit' contains a character outside the allowed charset [0-9A-Za-z@._-] (systemctl would glob-expand it across loaded units)"; return 64 ;;
     esac

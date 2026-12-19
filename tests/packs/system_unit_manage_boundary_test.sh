@@ -13,21 +13,28 @@
 # ZERO HOST CONTACT. The bash-tool live-pattern guard blocks behavioural runs
 # of the manage helper against the live host (expected). So:
 #   * `sudo` is a SHELL FUNCTION in every leg (it records its argv and returns
-#     0 — no real sudo is ever executed);
+#     0 — no real sudo is ever executed), EXCEPT the exec-path leg: bash
+#     cannot `exec` a function, so that leg gets a REAL executable `sudo`
+#     stub in its own PATH dir (records argv, rc 0 — still no real sudo);
 #   * `mktemp` is a SHELL FUNCTION (returns /dev/null — no /tmp churn);
 #   * the DIRECT legs point SYSTEMCTL_BIN at /bin/echo (a real binary that
 #     just prints its argv), and the EXEC leg points it at a throwaway
 #     `sleep` stub under a registered fixture dir;
 #   * no live unit name is ever passed to the host: every unit in this pack is
-#     a NON-LIVE fixture name (ensemble-smbfixture.service etc.), and no real
-#     systemctl process is spawned (the host client is only ever the TARGET of
-#     a stubbed sudo — or, in the `nosudo` legs, of a TRIPWIRE function);
-#   * W3 (review cycle 3, HOST-SAFETY): the `nosudo` legs also define
-#     `sudo()` AND `systemctl()` tripwire FUNCTIONS (log to TRIPWIRE_LOG, rc
-#     97). Today the marked lane refuses with rc 70 BEFORE any client runs —
-#     the tripwires exist so a REGRESSION in that path forks a logged no-op
+#     a NON-LIVE fixture name (ensemble-smbfixture.service,
+#     ensemble-smbtimer.timer, ensemble-smbfixture-run-1.service,
+#     ensemble-slow.service), and no real systemctl process is spawned (a
+#     stubbed sudo is the only escalation path; the DIRECT legs run /bin/echo
+#     or a registered fixture stub — never a host client);
+#   * W3 (review cycle 3, HOST-SAFETY): tripwire FUNCTIONS `sudo()` and
+#     `systemctl()` (log to TRIPWIRE_LOG, rc 97) are defined in the `nosudo`
+#     legs AND `systemctl()` is defined in the DEFAULT `fn` mode too
+#     (defense-in-depth: `fn` was the one mode with no `systemctl` tripwire).
+#     Today the marked lane refuses with rc 70 BEFORE any client runs — the
+#     tripwires exist so a REGRESSION in that path forks a logged no-op
 #     instead of a REAL `systemctl stop ensemble-…` as uid 1000. Every
-#     `nosudo` leg asserts the tripwire log is EMPTY.
+#     `nosudo` leg asserts the tripwire log is EMPTY, and the escalated `fn`
+#     legs do too (nothing may fall through to a direct function call).
 #
 # Legs:
 #   B1  marker absent + non-root ⇒ DIRECT argv (no sudo)
@@ -40,6 +47,8 @@
 #       marker present (C2-W3)
 #   B5  `sc_manage_exec` under `_run_bounded` DIES with the budget (C2-W4):
 #       rc 124 and no surviving client; and it refuses a top-level call
+#   B5B `sc_manage_exec` in the MARKED lane escalates the PROVEN path exactly
+#       (`sudo -n <proven> <verb> <fixture>`, R5)
 #   B6  the marked lane with NO sudo fails CLOSED (rc 70) for the host binary
 #       — proven by an EMPTY tripwire log (no direct fork reached a client)
 #   B7  a shadowing `systemctl` FUNCTION + a PATH stub never escalate to the
@@ -134,6 +143,18 @@ exit 0
 STUB
 chmod +x "$POISON/systemctl"
 
+# R5: a REAL `sudo` executable for the exec-path leg (bash cannot `exec` a
+# shell function).  Records its argv and returns 0 — no real sudo runs.  Lives
+# in its own dir, opt-in via run_sm's extra-path, so no other leg sees it.
+EXECBIN="$WORK/execbin"
+mkdir -p "$EXECBIN"
+cat > "$EXECBIN/sudo" <<'STUB'
+#!/bin/bash
+printf '%s\n' "$*" >> "$SUDO_LOG"
+exit 0
+STUB
+chmod +x "$EXECBIN/sudo"
+
 # The absolute host client the guard PROVES and escalates (lib.sh runs
 # `type -P systemctl` through the caller's PATH and passes THAT path to sudo —
 # the cheap fold — so the exact-argv pins below stay host-portable: /usr/bin on
@@ -144,13 +165,21 @@ PRISTINE_SYSTEMCTL="$(PATH="$WORK:$PATH" type -P systemctl 2>/dev/null)"
 # run_sm <systemctl-bin> <marker 0|1> <setup> [mode] — run a snippet in a child
 # bash with lib.sh sourced and everything it could escalate to stubbed as
 # SHELL FUNCTIONS (zero host contact).
-#   mode="fn"     (default) `sudo` is a recording function; `mktemp` → /dev/null
+#   mode="fn"     (default) `sudo` is a recording function; `mktemp` → /dev/null;
+#                 `systemctl` is a TRIPWIRE function (defense-in-depth so a
+#                 regression that forks the bare name is logged, never real)
 #   mode="nosudo" NO sudo at all: `command -v sudo` is shadowed to fail while
 #                 every other `command` answer stays real (the host client still
 #                 resolves); `sudo`/`systemctl` are TRIPWIRE functions (W3)
 #   mode="fnpoison" `sudo` records; a shadowing `systemctl` FUNCTION is the
 #                 tripwire (W1 — a direct call must hit it, never a host binary)
-# extra-path (5th arg) prefixes PATH for the leg (the W1 PATH-stub leg only).
+#   mode="execsudo" `sc_manage_exec` EXECs its client, and bash cannot `exec` a
+#                 shell function (rc 127), so this mode provides NO sudo
+#                 function: the `sudo` that answers `command -v` and is exec'd
+#                 is the REAL executable stub in the extra PATH dir. A
+#                 `systemctl` tripwire is still defined.
+# extra-path (5th arg) prefixes PATH for the leg (the W1 PATH-stub leg and the
+#             R5 exec leg only).
 run_sm() {
     local scbin="$1" marker="$2" setup="$3" mode="${4:-fn}" extra="${5:-}"
     : > "$SUDO_LOG"
@@ -189,8 +218,19 @@ run_sm() {
         elif [ "'"$mode"'" = "fnpoison" ]; then
             sudo() { printf "%s\n" "$*" >> "'"$SUDO_LOG"'"; return 0; }
             systemctl() { _tripwire systemctl "$@"; }
+        elif [ "'"$mode"'" = "execsudo" ]; then
+            # R5: `sc_manage_exec` `exec`s its client; bash cannot `exec` a
+            # shell function (rc 127), so the sudo this mode relies on is the
+            # REAL executable stub in the extra PATH dir — `command -v sudo`
+            # finds it and `exec sudo …` runs it. It records argv, rc 0.
+            systemctl() { _tripwire systemctl "$@"; }
         else
             sudo() { printf "%s\n" "$*" >> "'"$SUDO_LOG"'"; return 0; }
+            # W3 defense-in-depth: `fn` was the one mode with NO systemctl
+            # tripwire. A regression in the escalation gate that fell through
+            # to a DIRECT bare-name call now hits this logged no-op (rc 97)
+            # instead of the real host client.
+            systemctl() { _tripwire systemctl "$@"; }
         fi
         . "'"$LIBSH"'" >/dev/null 2>&1
         '"$setup"'
@@ -210,14 +250,16 @@ B2_OUT="$(run_sm systemctl 1 'sc_manage stop ensemble-smbfixture.service; echo "
 assert_eq "B2 the sudo argv is exactly 'sudo -n <proven systemctl> stop <unit>'" \
     "-n $PRISTINE_SYSTEMCTL stop ensemble-smbfixture.service" "$(cat "$SUDO_LOG" 2>/dev/null)"
 assert_contains "B2 the call succeeded" "rc=0" "$B2_OUT"
+assert_empty "B2 nothing fell through to a direct systemctl (tripwire empty)" \
+    "$(cat "$TRIPWIRE_LOG" 2>/dev/null)"
 
-B2B_OUT="$(run_sm systemctl 1 'sc_manage reset-failed ensemble-upgrade-r-x.service; echo "rc=$?"')"
+B2B_OUT="$(run_sm systemctl 1 'sc_manage reset-failed ensemble-smbfixture-run-1.service; echo "rc=$?"')"
 assert_eq "B2 reset-failed rides the same exact argv" \
-    "-n $PRISTINE_SYSTEMCTL reset-failed ensemble-upgrade-r-x.service" "$(cat "$SUDO_LOG" 2>/dev/null)"
+    "-n $PRISTINE_SYSTEMCTL reset-failed ensemble-smbfixture-run-1.service" "$(cat "$SUDO_LOG" 2>/dev/null)"
 
-B2C_OUT="$(run_sm systemctl 1 'sc_manage start ensemble-keepalive.timer; echo "rc=$?"')"
+B2C_OUT="$(run_sm systemctl 1 'sc_manage start ensemble-smbtimer.timer; echo "rc=$?"')"
 assert_eq "B2 a timer is inside the family (watchdog re-arm path)" \
-    "-n $PRISTINE_SYSTEMCTL start ensemble-keepalive.timer" "$(cat "$SUDO_LOG" 2>/dev/null)"
+    "-n $PRISTINE_SYSTEMCTL start ensemble-smbtimer.timer" "$(cat "$SUDO_LOG" 2>/dev/null)"
 
 # ── B3 — the refusal classes: rc 64, message, NOTHING executed ─────────────
 section "B3 — refusal classes (rc 64 + message, zero execution)"
@@ -291,6 +333,19 @@ if [ -n "$B5_PID" ] && kill -0 "$B5_PID" 2>/dev/null; then
 else
     _pass
 fi
+
+# ── B5B — sc_manage_exec in the MARKED lane: the escalated argv ────────────
+section "B5B — sc_manage_exec (marked lane) runs 'sudo -n <proven> <verb> <unit>'"
+# R5 (review cycle 3): B5 exercises sc_manage_exec only through the marker-0
+# echo/stub path; nothing pinned the `sudo -n <proven path>` argv that the
+# exec route builds.  `execsudo` mode supplies a REAL `sudo` executable stub
+# (exec cannot run a shell function) — hermetic, records argv, rc 0.
+B5B_OUT="$(run_sm systemctl 1 '_run_bounded 5 -- sc_manage_exec stop ensemble-smbfixture.service; echo "rc=$?"' execsudo "$EXECBIN")"
+assert_eq "B5B the exec route escalates the PROVEN path + verb + fixture" \
+    "-n $PRISTINE_SYSTEMCTL stop ensemble-smbfixture.service" "$(cat "$SUDO_LOG" 2>/dev/null)"
+assert_contains "B5B the bounded exec succeeded" "rc=0" "$B5B_OUT"
+assert_empty "B5B nothing fell through to a direct systemctl (tripwire empty)" \
+    "$(cat "$TRIPWIRE_LOG" 2>/dev/null)"
 
 # ── B6 — the marked lane with no sudo FAILS CLOSED (rc 70) ─────────────────
 section "B6 — marked lane + no sudo ⇒ fail closed for the host client"

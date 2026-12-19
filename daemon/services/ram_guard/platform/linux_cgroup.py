@@ -1265,9 +1265,11 @@ def boot_sweep(
     ``/run/user/<uid>/bus``; ``systemctl --user`` then answers rc=1 EVERY
     boot, which used to surface as a false ``[RamGuard] boot sweep FAILED
     for 1 unit(s)`` ERROR on a perfectly healthy host.  With no manager
-    there can be ZERO user-bus units, so the leg is SKIPPED with a debug
-    line — not an error.  The system leg is untouched (a system-manager
-    failure is still REPORTED).
+    there can be ZERO user-bus units, so the leg is SKIPPED with an INFO
+    line — not an error, and deliberately NOT a debug line: a boot race
+    with the user manager must stay observable in the normal journal
+    rather than be near-invisible.  The system leg is untouched (a
+    system-manager failure is still REPORTED).
     """
     if buses is None:
         # Transition safety (2026-12-19): sweep BOTH managers

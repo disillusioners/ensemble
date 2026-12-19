@@ -160,7 +160,8 @@ _adopt_manage() {
         # C2-W1 discipline, twin of lib.sh's _sc_manage_argv: no option
         # passthrough EXCEPT the one option an in-tree call site needs
         # (``enable --now "$UNIT_NAME"``); every non-option token must be the
-        # ONE unit, family-checked, bare (no '/', no '..', no whitespace).
+        # ONE unit, family-checked, bare (no '/' and no whitespace; a bare '..'
+        # is inert — see the charset pin below).
         [ "$#" -ge 1 ] || { _warn "adopt_manage: REFUSED — enable needs a unit"; return 64; }
         for tok in "$@"; do
             case "$tok" in
@@ -184,8 +185,11 @@ _adopt_manage() {
         # C3-W2 twin of lib.sh's charset pin: the family glob does not pin the
         # CHARSET (the unit is the case SUBJECT — a VALUE like
         # "ensemble-*.service" passes and systemctl glob-expands it across
-        # loaded units).  Pin adopt-unit.sh:36-38's [0-9A-Za-z@._-]; '/' was
-        # refused above, so the old separate '..' test is subsumed and dropped.
+        # loaded units).  Pin adopt-unit.sh:36-38's [0-9A-Za-z@._-]; the base's
+        # separate '*..*' test was DROPPED (cycle-3 W2): a bare '..' (e.g.
+        # ensemble-..service) now PASSES family + charset.  Inert — '/' is
+        # refused above first and the charset excludes '/', so no path
+        # component can be '..' — but the base DID refuse it.
         case "$unit" in
             *[!0-9A-Za-z@._-]*) _warn "adopt_manage: REFUSED — unit '$unit' contains a character outside the allowed charset [0-9A-Za-z@._-] (systemctl would glob-expand it across loaded units)"; return 64 ;;
         esac
