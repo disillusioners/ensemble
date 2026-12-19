@@ -7396,6 +7396,7 @@ def _tag_route_classes(app: FastAPI) -> None:
         "/api/auth/logout",
         "/api/auth/session",
         "/api/auth/me",
+        "/api/auth/refresh",
     ):
         tag_routes_by_path(app, exact_path=exact)
 

@@ -29,11 +29,17 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from daemon.auth.cookie import (
+    CSRF_COOKIE_NAME,
+    SESSION_COOKIE_NAME,
     clear_session_cookies,
+    csrf_applies,
+    parse_operator_audience,
     set_csrf_cookie,
     set_session_cookie,
+    validate_browser_lane_origin,
+    validate_csrf_header,
 )
-from daemon.middleware.auth import sanitize_return_to
+from daemon.middleware.auth import build_csrf_origin_policy, sanitize_return_to
 from daemon.services.auth_service import (
     AuthService,
     IdpRejectedError,
@@ -179,6 +185,75 @@ async def delete_session_alias(request: Request, response: Response):
     (route-collision test in T3.6).
     """
     return await logout(request, response)
+
+
+@router.post("/refresh")
+async def refresh(request: Request, response: Response) -> Any:
+    """Auth session auto-refresh (daemon half).
+
+    Public-probe tagged (EXACT template): the middleware does NOT
+    attach an auth context, so we self-validate the cookie like
+    ``/me``'s fallback branch. Fail-closed cookie validation → 401;
+    the EXISTING CSRF predicate (origin comparator + REQUIRED
+    x-csrf-token echo) → 403 when it applies; then an UNCONDITIONAL
+    DB expiry extension and a fresh cookie pair (Max-Age=ttl).
+    """
+    service = _get_auth_service(request)
+    auth_config = request.app.state.auth_config
+    client = request.scope.get("client")
+    client_ip = client[0] if client else None
+    headers = {k.lower(): v for k, v in request.headers.items()}
+    cookies = request.cookies
+    session_id = cookies.get(SESSION_COOKIE_NAME, "")
+
+    # (1) fail-closed session validation → 401.
+    ctx = (
+        await service.validate_session(session_id, client_ip=client_ip, touch=False)
+        if session_id
+        else None
+    )
+    if ctx is None:
+        return _error(401, "AUTH_REQUIRED", "Authentication required")
+
+    # (2) CSRF predicate when it applies (browser lane) → 403.
+    if csrf_applies("POST", headers):
+        audience_hosts, audience_origins = parse_operator_audience(auth_config)
+        policy = build_csrf_origin_policy(
+            request.scope,
+            headers,
+            auth_config=auth_config,
+            audience_hosts=audience_hosts,
+            audience_origins=audience_origins,
+        )
+        if not validate_browser_lane_origin(headers, policy=policy):
+            logger.warning(
+                "[AuthAudit] event=csrf_origin_rejected path=%s method=%s",
+                request.url.path,
+                "POST",
+            )
+            return _error(403, "CSRF_ORIGIN_MISMATCH", "CSRF origin mismatch")
+        if not validate_csrf_header(headers, cookies):
+            logger.warning(
+                "[AuthAudit] event=csrf_token_rejected path=%s method=%s",
+                request.url.path,
+                "POST",
+            )
+            return _error(403, "CSRF_TOKEN_MISMATCH", "CSRF token mismatch")
+
+    # (3) unconditional extension + fresh cookies.
+    new_ctx = await service.refresh_session(session_id, client_ip=client_ip)
+    if new_ctx is None:
+        return _error(401, "AUTH_REQUIRED", "Authentication required")
+
+    set_session_cookie(response, session_id, auth_config=auth_config)
+    set_csrf_cookie(response, session_id, auth_config=auth_config)
+    logger.info("[AuthAudit] event=session_refreshed subject=%s", new_ctx.subject)
+    return {
+        "subject": new_ctx.subject,
+        "scopes": sorted(new_ctx.scopes),
+        "auth_method": new_ctx.auth_method,
+        "expires_at": new_ctx.expires_at,
+    }
 
 
 @router.get("/me")
