@@ -509,7 +509,13 @@ def _build_sidecar_message_lane(
     MAIN's message-lane rows). The door's collaborators:
 
     * the instance read-repository — the creator lookup (the door
-      re-reads the creator and refuses a missing / terminal one);
+      re-reads the creator and refuses a missing or superseded one via
+      the shared prelude's supersession fence; a ``completed`` /
+      ``error`` / ``failed`` creator is REVIVED through the shared
+      lane, while a DELIBERATELY ``terminated`` one is REFUSED at the
+      door with its own slug ``creator_instance_terminated`` — the
+      supersession answer is decided FIRST, so a superseded predecessor
+      is never shadowed by the terminated refusal).
     * the enqueue-only ``JobQueueService`` — the JobItem (the shared
       lane's ``enqueue``);
     * the TaskRepository — **MANDATORY**: without it the shared lane's

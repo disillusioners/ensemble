@@ -512,7 +512,7 @@ project_cn_add(
 
 **Updates**: To modify an existing entry, pass the optional `entry_id` parameter. The id is resolved **by representation** — exact bytes, then normalized form (whitespace / zero-width / unicode dash / case / hyphenless 32-hex), then a strict 32-hex fingerprint; there is no fuzzy matching. Two limits: structurally malformed ids (wrong hex count) are **not** auto-resolved — the not-found error names the stored form (`repr()`-escaped) for an exact-bytes retry — and when several entries share the requested id's representation the call **refuses as ambiguous** and nothing changes (use `project_cn_list` and retry with the exact id). Updatable fields: `category`, `priority`, `summary`, `reference`, `detail_ref`, `source_agent`. `category` is included so a recategorize is visible, never silent.
 
-**Cap**: At 200 entries the project is full; an add then fails with an explicit error naming eviction candidates — no silent evictions.
+**Cap**: At 200 entries the project is full; an add then fails with an explicit error stating the sanctioned cure ladder — (a) supersede a FIXED row (fixing sha + test/measurement) or a SUPERSEDED row (carrier id) via `project_cn_supersede`, (b) never evict or close an OPEN or UNKNOWN defect to make room, (c) otherwise request a curator pass, (d) pins have their own cap — and names no stored row. No silent evictions.
 
 #### project_cn_list
 

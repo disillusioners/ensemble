@@ -408,8 +408,8 @@ class TestAc19TerminalityCured:
         with pytest.raises(POKError) as ei:
             svc.upsert(
                 project_id="p3",
-                slug="dep-04-m",
-                body="the 4th member",
+                slug=f"dep-{POK_FAMILY_MAX + 1:02d}-m",
+                body="one member too many",
                 agent_id="developer",
             )
         assert ei.value.code == "pok_family_full"
@@ -443,10 +443,11 @@ class TestAc19TerminalityCured:
         The at-cap case (live == bound) is satisfied by a service that
         reports the constant forever, so this test seeds the family
         OVER CAP directly through the REPOSITORY (the service gate is
-        bypassed): 4 seeded members against a bound of 3. A
-        bound-echoing message (3) therefore FAILS here, and so does the
-        singular "archive one … to free a slot" cure — archiving one
-        would still leave 3 (>= the bound), so the real cure is 2.
+        bypassed): ``POK_FAMILY_MAX + 1`` seeded members against the
+        bound. A bound-echoing message therefore FAILS here, and so
+        does the singular "archive one … to free a slot" cure —
+        archiving one would still leave exactly the bound (>= the
+        bound), so the real cure is 2.
         """
         from daemon.services.pok_service import POK_FAMILY_MAX
 
@@ -465,8 +466,8 @@ class TestAc19TerminalityCured:
         with pytest.raises(POKError) as ei:
             svc.upsert(
                 project_id="p5",
-                slug="over-cap-05-m",
-                body="the 5th member",
+                slug=f"over-cap-{POK_FAMILY_MAX + 2:02d}-m",
+                body="one member too many",
                 agent_id="developer",
             )
         assert ei.value.code == "pok_family_full"

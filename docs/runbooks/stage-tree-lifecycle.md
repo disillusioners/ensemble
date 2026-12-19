@@ -981,31 +981,41 @@ that armed the ceremony. The Emperor's ruling is required before the re-arm is t
 binding. This runbook states the mechanism so the close is never lost across a restart;
 it does not close the ruling.
 
-**THE TWO LIVE POK ENTRIES THAT CONTRADICT THIS RUNBOOK — OPEN, AND BOTH MUST BE RETIRED OR
-RE-SCOPED BEFORE THE NEXT PROMOTE.** (Not one of the five rulings above — a follow-up raised
-by the 2026-12-04 removal waves.) Both prescribe a `--force` removal of stage trees, which
-§9 (iv) records as exactly the mechanism that destroyed six class members' payloads on
-2026-12-04:
+**THE TWO POK ENTRIES THAT CONTRADICTED THIS RUNBOOK AS OF 2026-12-04 — BOTH SINCE
+SUPERSEDED; THE CURRENT STATE (2026-12-19) FOLLOWS THE BULLETS.** (Not one of the five
+rulings above — a follow-up raised by the 2026-12-04 removal waves.) Both prescribed a
+`--force` removal of stage trees, which §9 (iv) records as exactly the mechanism that
+destroyed six class members' payloads on 2026-12-04 (the bullets quote the rows AS THEY
+READ THEN; both ids below are superseded ancestors now):
 
 - `disk-churn-03-stage-worktree-per-release` (POK id
   `fee8de36-9091-4eb1-b669-274c91882416`, created by `ari`, audience `operation`) —
   *"Each release build leaves a registered stage worktree /home/nea/ensemble-src-wt-stage-*
   (~1.5 GiB). Collect with `git worktree remove --force` per path; never `rm -rf`, which
-  leaves registry rot."* It names this runbook's OWN tree class and prescribes
+  leaves registry rot."* It names this runbook's OWN tree class and prescribed
   `git worktree remove --force` for `ensemble-src-wt-stage-*`.
 - `merge-lane-01-post-merge-worktree-cleanup` (POK id
   `b12c5c9b-def0-41bc-b039-e489bd2b8cb6`, created by `leader`, audience `both`) —
-  *"… then `git worktree remove --force` + `git branch -d`."* It prescribes `--force`
+  *"… then `git worktree remove --force` + `git branch -d`."* It prescribed `--force`
   post-merge cleanup.
 
-**The leader has marked BOTH as DISPUTED via curation, so their ACTIVE INJECTION is
-suppressed** (measured 2026-12-04: both rows read `status=active`, `disputed=true`). The
-supersede that replaces them is **PENDING THE POK WRITE GATE**. Until it lands, neither
-entry may be followed as written: this runbook's §3–§5 gate — `git worktree remove` WITHOUT
-`--force`, never `rm -rf`, never `git clean`, and the §9 (iv) land-or-archive precondition —
-is the governing procedure for a release stage tree. `disputed=true` suppresses INJECTION; it
-does NOT delete the text, and a reader who opens the POK row directly still sees a
-`--force` instruction.
+**CURRENT STATE (measured 2026-12-19) — NEITHER ROW IS DISPUTED ANY MORE; THE `--force`
+TEXTS SURVIVE ONLY IN SUPERSEDED ANCESTORS.** The 2026-12-04 measurement stands as recorded:
+both rows then read `status=active`, `disputed=true`, and the leader's dispute suppressed
+their ACTIVE INJECTION. As of 2026-12-19, `disk-churn-03-stage-worktree-per-release` is the
+ACTIVE row `510a3e83-791b-4f8b-8938-d5fe8b6faa8d` (`fee8de36…` above is its superseded
+ancestor) — `status=active`, `disputed=false`, untouched by the 2026-12-19 curation — and
+its rule is IN FORCE: removal stays journaled clean+merged, NO `--force`.
+`merge-lane-01-post-merge-worktree-cleanup` — the only one of the two still DISPUTED going
+into 2026-12-19 — was SUPERSEDED that day (NOW-FALSE basis) as POK row
+`7b972501-ed70-4242-81b8-74350e506d49` (`b12c5c9b…` above is its superseded ancestor):
+`status=active`, `disputed=false`. Close Gate cleanup = `git worktree remove <path>` WITHOUT
+`--force` (a git refusal is reported, never forced), then `git branch -d`; `--force` only
+for an ARCHIVED RULE-3 tree, and reclaim stays no-force too. The supersede is no longer
+pending the POK write gate: a reader who opens either ACTIVE row reads a no-`--force` rule;
+only the superseded ancestors carry the old `--force` text. This runbook's §3–§5 gate —
+`git worktree remove` WITHOUT `--force`, never `rm -rf`, never `git clean`, and the §9 (iv)
+land-or-archive precondition — remains the governing procedure for a release stage tree.
 
 **ALSO STILL OPEN (carried from this runbook's earlier text — the S1 skills' scoping
 note).** The skills' note ("kept until the ceremony COMPLETES; the ceremony lane closes it

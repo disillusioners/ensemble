@@ -650,6 +650,79 @@ class POKRepository:
             session.refresh(row)
             return row
 
+    def reslug(
+        self,
+        entry_id: str,
+        new_slug: str,
+        *,
+        ledger_row: POKWriteGateLedger | None = None,
+    ) -> ProjectOperatingKnowledge | None:
+        """Rename a row's slug IN PLACE — ONE transaction (pok_reslug).
+
+        WHAT IS WRITTEN: ``slug`` + ``updated_at`` on the named row and
+        (see below) on the rest of its LINEAGE. Everything else is left
+        untouched: ``id``, ``body``, ``content_sha256``, ``status``,
+        ``source_tier``, ``pinned``, ``superseded_by_id`` and the
+        lineage counters. The row keeps its identity; only its address
+        moves.
+
+        THE WHOLE LINEAGE MOVES: every row of the project carrying the
+        PRE-RENAME slug is renamed in the SAME commit, because
+        :meth:`lineage` resolves a chain by ``slug`` equality — a
+        head-only rename would leave the supersede ancestors under the
+        old slug (so the old slug would STILL resolve to a row in
+        ``scope="owner"``) and would orphan the chain from its head.
+        Multi-archived ambiguity is preserved: the rows keep their
+        statuses, so the owner precedence still picks the same row.
+
+        LOCKING: the named row is read under :meth:`_read_for_update`
+        (``SELECT ... FOR UPDATE`` on PostgreSQL; the SQLite dialect
+        ignores the clause and its writer serialization is the fence).
+        Locking the named row is sufficient — the lineage's other rows
+        are terminal (a superseded ancestor can never be superseded
+        again; an archived row is forward-only).
+
+        ``ledger_row`` rides THIS transaction (the same-transaction rule
+        the EXECUTION rows follow, design-amendments-v2 §13.10): the
+        rename and its audit note commit together or not at all.
+
+        A ``uq_pok_active_slug`` violation (the new slug already held by
+        an ACTIVE row) is re-raised untranslated: the SERVICE classifies
+        it with ``_is_slug_unique_violation`` so only a real slug
+        conflict becomes ``pok_slug_collision``. The transaction is
+        rolled back first, so the caller sees a clean session.
+        """
+        with Session(self._engine) as session:
+            row = self._read_for_update(session, entry_id)
+            if row is None:
+                return None
+            old_slug = row.slug
+            now = _utc_now_iso()
+            lineage_rows = [row]
+            if old_slug:
+                lineage_rows = list(
+                    session.exec(
+                        select(ProjectOperatingKnowledge).where(
+                            ProjectOperatingKnowledge.project_id == row.project_id,
+                            ProjectOperatingKnowledge.slug == old_slug,
+                        )
+                    ).all()
+                )
+            for member in lineage_rows:
+                member.slug = new_slug
+                member.updated_at = now
+                session.add(member)
+            if ledger_row is not None:
+                self._scrub_ledger_row(ledger_row)
+                session.add(ledger_row)
+            try:
+                session.commit()
+            except Exception:  # noqa: BLE001 — rollback then classify upstream
+                session.rollback()
+                raise
+            session.refresh(row)
+            return row
+
     def bump_access(self, entry_ids: Iterable[str], *, now: str | None = None) -> int:
         """Query-path bookkeeping: access_count += 1, last_accessed_at."""
         ids = [i for i in entry_ids if i]

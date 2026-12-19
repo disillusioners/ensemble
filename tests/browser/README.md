@@ -104,7 +104,7 @@ Two caveats the split lane must honour:
 
 ```sh
 WT=/home/nea/ensemble-src-wt-sidecar-notify-fix
-cd "$WT" && env -u OPENAI_API_KEY -u SYSTEM_ENCRYPTION_KEY -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT -u POSTGRES_URL -u DATABASE_URL -u ENSEMBLE_DATA_DIR ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 ENSEMBLE_SELF_ENV=dev DAEMON_LOG_DIR=/tmp/iqa-logs PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$WT" "$WT/.venv/bin/python" tests/browser/serve_qa_fixture.py --port 9899 --workdir "$(mktemp -d)"
+cd "$WT" && env -u OPENAI_API_KEY -u SYSTEM_ENCRYPTION_KEY -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT -u POSTGRES_URL -u DATABASE_URL -u ENSEMBLE_DATA_DIR ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 ENSEMBLE_RAM_GUARD=0 ENSEMBLE_SELF_ENV=dev DAEMON_LOG_DIR=/tmp/iqa-logs PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$WT" "$WT/.venv/bin/python" tests/browser/serve_qa_fixture.py --port 9899 --workdir "$(mktemp -d)"
 ```
 
 The fixture prints `QA_URL=...`, `QA_PASSCODE=...`, `db_backend=sqlite` and
@@ -225,7 +225,7 @@ would make every other leg meaningless.
 | --- | --- |
 | `notifyCreatorQueuedLeg` | 200, `creator_signal: "queued"`, `job_id` present, `creator_instance_id` **absent**, and the double shows exactly one enqueue carrying the view id + creator id + `answer_set_hash` |
 | `notifyDedupLeg` | an identical repeat answers 200 `notified: false` / `no_changes_since_last_notify` and enqueues **nothing** |
-| `notifyCreatorTerminalLeg` | 503 `creator_instance_not_found` + `creator_instance_status: "terminal"`, no enqueue |
+| `notifyCreatorTerminalLeg` | 200 `creator_signal: "queued"` + `job_id`, one NEW enqueue on the double (the `completed` revival leg — a `completed` creator is revived by the shared prelude, at FE parity; the door refuses only a deliberately `terminated` one; the fixture double does not run the prelude, so the status itself does not flip here) |
 | `notifyCreatorSupersededLeg` | 503 `creator_instance_not_found` + `creator_instance_status: "superseded"`, no enqueue |
 | `notifyCapLeg` | 5 distinct-hash notifies enqueue; the 6th answers 429 + `Retry-After` + `creator_signal: "capped"` and enqueues nothing |
 | `notifyCapRollingWindowLeg` | after `cap/advance` rolls the window past the **shipped** `window_seconds` the 429 body reported, a 6th distinct-hash notify answers 200 `queued` with exactly one new enqueue and the dedup stamp still holding — the window is TRUE ROLLING |
