@@ -567,6 +567,10 @@ def _normalize_state(state: Any, view_id: str) -> dict[str, Any]:
         if isinstance(questions, (list, tuple))
         else []
     )
+    for q in data["questions"]:
+        q.setdefault("has_detail", False)
+        q.setdefault("detail_short", None)
+        q.setdefault("detail_visibility", None)
     commit = data.get("commit")
     commit_data = dict(commit) if isinstance(commit, dict) else {}
     for key in _COMMIT_STATE_KEYS:
