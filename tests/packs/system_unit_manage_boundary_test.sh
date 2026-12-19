@@ -19,21 +19,28 @@
 #     just prints its argv), and the EXEC leg points it at a throwaway
 #     `sleep` stub under a registered fixture dir;
 #   * no live unit name is ever passed to the host: every unit in this pack is
-#     a fixture name (ensemble-main.service / ensemble-x.service etc.), and no
-#     real systemctl process is spawned (the host client is only ever the
-#     TARGET of a stubbed sudo).
+#     a NON-LIVE fixture name (ensemble-smbfixture.service etc.), and no real
+#     systemctl process is spawned (the host client is only ever the TARGET of
+#     a stubbed sudo — or, in the `nosudo` legs, of a TRIPWIRE function);
+#   * W3 (review cycle 3, HOST-SAFETY): the `nosudo` legs also define
+#     `sudo()` AND `systemctl()` tripwire FUNCTIONS (log to TRIPWIRE_LOG, rc
+#     97). Today the marked lane refuses with rc 70 BEFORE any client runs —
+#     the tripwires exist so a REGRESSION in that path forks a logged no-op
+#     instead of a REAL `systemctl stop ensemble-…` as uid 1000. Every
+#     `nosudo` leg asserts the tripwire log is EMPTY.
 #
 # Legs:
 #   B1  marker absent + non-root ⇒ DIRECT argv (no sudo)
 #   B2  marker present + non-root + host systemctl ⇒ `sudo -n systemctl <verb>
 #       <unit>` EXACTLY (C2-W3)
-#   B3  refusal classes (extra unit, leading option, non-family unit, '/' and
-#       '..' in the unit, empty verb) ⇒ rc 64 + message, NOTHING executed
+#   B3  refusal classes (extra unit, leading option, non-family unit, '/' in
+#       the unit, empty verb) ⇒ rc 64 + message, NOTHING executed
 #   B4  binary guard: a non-host SYSTEMCTL_BIN never escalates even with the
 #       marker present (C2-W3)
 #   B5  `sc_manage_exec` under `_run_bounded` DIES with the budget (C2-W4):
 #       rc 124 and no surviving client; and it refuses a top-level call
 #   B6  the marked lane with NO sudo fails CLOSED (rc 70) for the host binary
+#       — proven by an EMPTY tripwire log (no direct fork reached a client)
 #
 # Run:   timeout 120 bash tests/packs/system_unit_manage_boundary_test.sh
 # ============================================================================
@@ -91,8 +98,10 @@ preflight_guard
 WORK="$(mktemp -d -t smb-fix.XXXXXX)"; _register_fixture "$WORK"
 SUDO_LOG="$WORK/sudo.log"
 SM_LOG="$WORK/sm.log"
+TRIPWIRE_LOG="$WORK/tripwire.log"
 : > "$SUDO_LOG"
 : > "$SM_LOG"
+: > "$TRIPWIRE_LOG"
 
 # The slow client for the budget leg (a real executable: exec needs one).
 SLOW="$WORK/slow-client"
@@ -110,11 +119,12 @@ SLOW_PIDFILE="$WORK/slow.pid"
 #   mode="fn"     (default) `sudo` is a recording function; `mktemp` → /dev/null
 #   mode="nosudo" NO sudo at all: `command -v sudo` is shadowed to fail while
 #                 every other `command` answer stays real (the host client still
-#                 resolves).
+#                 resolves); `sudo`/`systemctl` are TRIPWIRE functions (W3)
 run_sm() {
     local scbin="$1" marker="$2" setup="$3" mode="${4:-fn}"
     : > "$SUDO_LOG"
     : > "$SM_LOG"
+    : > "$TRIPWIRE_LOG"
     PATH="$WORK:$PATH" bash -c '
         export INSTALL_DIR="'"$WORK"'"
         export UP_TARGET=sandbox
@@ -122,10 +132,15 @@ run_sm() {
         export ENSEMBLE_SYSTEM_MANAGE_VIA_SUDO="'"$marker"'"
         export SUDO_LOG="'"$SUDO_LOG"'"
         export SM_LOG="'"$SM_LOG"'"
+        export TRIPWIRE_LOG="'"$TRIPWIRE_LOG"'"
         export SLOW_PIDFILE="'"$SLOW_PIDFILE"'"
         # ── the stubs: SHELL FUNCTIONS (a function shadows the host binary;
         # `command -v` still finds it, which is exactly what the helper probes).
         mktemp() { printf "%s" "/dev/null"; }
+        _tripwire() {
+            printf "%s %s\n" "$1" "${*:2}" >> "'"$TRIPWIRE_LOG"'"
+            return 97
+        }
         if [ "'"$mode"'" = "nosudo" ]; then
             # "no sudo on this host" — WITHOUT hiding systemctl: only the
             # exact `command -v sudo` probe is refused.
@@ -133,8 +148,15 @@ run_sm() {
                 if [ "${1:-}" = "-v" ] && [ "${2:-}" = "sudo" ]; then return 1; fi
                 builtin command "$@"
             }
+            # W3 (review cycle 3, HOST-SAFETY) — tripwires.  If the rc-70
+            # fail-closed path regressed, the manage route would fall through
+            # to a DIRECT invocation of the bare client.  These functions
+            # intercept that fork: they log and fail (rc 97) so the pack can
+            # never fork a REAL host sudo/systemctl.  Asserted EMPTY below.
+            sudo() { _tripwire sudo "$@"; }
+            systemctl() { _tripwire systemctl "$@"; }
         else
-            sudo() { printf "%s\n" "$*" >> "$SUDO_LOG"; return 0; }
+            sudo() { printf "%s\n" "$*" >> "'"$SUDO_LOG"'"; return 0; }
         fi
         . "'"$LIBSH"'" >/dev/null 2>&1
         '"$setup"'
@@ -143,16 +165,16 @@ run_sm() {
 
 # ── B1 — marker absent ⇒ DIRECT (no sudo) ──────────────────────────────────
 section "B1 — marker absent + non-root ⇒ direct argv, no escalation"
-B1_OUT="$(run_sm /bin/echo 0 'sc_manage stop ensemble-main.service; echo "rc=$?"')"
-assert_contains "B1 the direct client received the argv" "stop ensemble-main.service" "$B1_OUT"
+B1_OUT="$(run_sm /bin/echo 0 'sc_manage stop ensemble-smbfixture.service; echo "rc=$?"')"
+assert_contains "B1 the direct client received the argv" "stop ensemble-smbfixture.service" "$B1_OUT"
 assert_contains "B1 rc is the client's rc" "rc=0" "$B1_OUT"
 assert_empty "B1 sudo was NEVER called" "$(cat "$SUDO_LOG" 2>/dev/null)"
 
 # ── B2 — marker present + host client ⇒ `sudo -n systemctl <verb> <unit>` ──
 section "B2 — marker present + host systemctl ⇒ sudo -n argv EXACTLY"
-B2_OUT="$(run_sm systemctl 1 'sc_manage stop ensemble-main.service; echo "rc=$?"')"
+B2_OUT="$(run_sm systemctl 1 'sc_manage stop ensemble-smbfixture.service; echo "rc=$?"')"
 assert_eq "B2 the sudo argv is exactly 'sudo -n systemctl stop <unit>'" \
-    "-n systemctl stop ensemble-main.service" "$(cat "$SUDO_LOG" 2>/dev/null)"
+    "-n systemctl stop ensemble-smbfixture.service" "$(cat "$SUDO_LOG" 2>/dev/null)"
 assert_contains "B2 the call succeeded" "rc=0" "$B2_OUT"
 
 B2B_OUT="$(run_sm systemctl 1 'sc_manage reset-failed ensemble-upgrade-r-x.service; echo "rc=$?"')"
@@ -174,22 +196,22 @@ _refusal_leg() {
     assert_contains "$name — the reason is stated" "$expect_msg" "$out"
     assert_empty "$name — NOTHING was executed (no sudo)" "$(cat "$SUDO_LOG" 2>/dev/null)"
     case "$out" in
-        *"stop ensemble-main.service"*|*"kill ensemble-"*)
+        *"stop ensemble-smbfixture.service"*|*"kill ensemble-"*)
             _fail "$name — a direct invocation leaked through" "no client argv" "$out" ;;
     esac
 }
 
-_refusal_leg "B3a extra unit (stop other.service ensemble-main.service)" \
-    'sc_manage stop other.service ensemble-main.service; echo "rc=$?"' \
+_refusal_leg "B3a extra unit (stop other.service ensemble-smbfixture.service)" \
+    'sc_manage stop other.service ensemble-smbfixture.service; echo "rc=$?"' \
     "takes exactly ONE unit"
-_refusal_leg "B3b leading option (stop --host=root@h ensemble-main.service)" \
-    'sc_manage stop --host=root@h ensemble-main.service; echo "rc=$?"' \
+_refusal_leg "B3b leading option (stop --host=root@h ensemble-smbfixture.service)" \
+    'sc_manage stop --host=root@h ensemble-smbfixture.service; echo "rc=$?"' \
     "option '--host=root@h' is not accepted"
 _refusal_leg "B3c non-family unit (stop other.service)" \
     'sc_manage stop other.service; echo "rc=$?"' \
     "outside the ensemble-*.service|ensemble-*.timer family"
-_refusal_leg "B3d path in the unit (stop /etc/ensemble-main.service)" \
-    'sc_manage stop /etc/ensemble-main.service; echo "rc=$?"' \
+_refusal_leg "B3d path in the unit (stop /etc/ensemble-smbfixture.service)" \
+    'sc_manage stop /etc/ensemble-smbfixture.service; echo "rc=$?"' \
     "must be a bare unit name"
 _refusal_leg "B3e traversal in the unit (stop ensemble-../x.service)" \
     'sc_manage stop ensemble-../x.service; echo "rc=$?"' \
@@ -198,18 +220,18 @@ _refusal_leg "B3f no unit at all" \
     'sc_manage stop; echo "rc=$?"' \
     "needs exactly one unit"
 _refusal_leg "B3g non-allowlisted verb (restart — C2-W2 trimmed it)" \
-    'sc_manage restart ensemble-main.service; echo "rc=$?"' \
+    'sc_manage restart ensemble-smbfixture.service; echo "rc=$?"' \
     "verb 'restart' is not allowlisted"
 
 # ── B4 — the binary guard: a non-host client NEVER escalates ───────────────
 section "B4 — non-host SYSTEMCTL_BIN never escalates (C2-W3)"
-B4_OUT="$(run_sm /bin/echo 1 'sc_manage stop ensemble-main.service; echo "rc=$?"')"
-assert_contains "B4 the stub ran DIRECT" "stop ensemble-main.service" "$B4_OUT"
+B4_OUT="$(run_sm /bin/echo 1 'sc_manage stop ensemble-smbfixture.service; echo "rc=$?"')"
+assert_contains "B4 the stub ran DIRECT" "stop ensemble-smbfixture.service" "$B4_OUT"
 assert_empty "B4 the stub was NEVER escalated" "$(cat "$SUDO_LOG" 2>/dev/null)"
 
 # ── B5 — sc_manage_exec: the budget kill reaches the client (C2-W4) ────────
 section "B5 — sc_manage_exec under _run_bounded dies with the budget"
-B5_TOP="$(run_sm /bin/echo 0 'sc_manage_exec stop ensemble-main.service; echo "rc=$?"')"
+B5_TOP="$(run_sm /bin/echo 0 'sc_manage_exec stop ensemble-smbfixture.service; echo "rc=$?"')"
 assert_contains "B5 a TOP-LEVEL exec is refused (it would replace the script)" "rc=64" "$B5_TOP"
 assert_contains "B5 the top-level refusal says why" "must run in a child shell" "$B5_TOP"
 
@@ -226,15 +248,20 @@ fi
 
 # ── B6 — the marked lane with no sudo FAILS CLOSED (rc 70) ─────────────────
 section "B6 — marked lane + no sudo ⇒ fail closed for the host client"
-B6_OUT="$(run_sm systemctl 1 'sc_manage stop ensemble-main.service; echo "rc=$?"' nosudo)"
+B6_OUT="$(run_sm systemctl 1 'sc_manage stop ensemble-smbfixture.service; echo "rc=$?"' nosudo)"
 assert_contains "B6 the marked lane with no sudo refuses (rc 70)" "rc=70" "$B6_OUT"
 assert_contains "B6 the refusal names the cure" "sudo is NOT available" "$B6_OUT"
 assert_empty "B6 nothing was executed" "$(cat "$SUDO_LOG" 2>/dev/null)"
+# W3 (review cycle 3, HOST-SAFETY): the tripwires must NEVER fire — an empty
+# log proves the rc-70 REFUSAL produced the answer (no direct fork reached a
+# real host sudo/systemctl).  This is the regression tripwire.
+assert_empty "B6 the tripwire log is EMPTY (rc-70 refusal, no host client)" "$(cat "$TRIPWIRE_LOG" 2>/dev/null)"
 
-B6B_OUT="$(run_sm /bin/echo 1 'sc_manage stop ensemble-main.service; echo "rc=$?"' nosudo)"
+B6B_OUT="$(run_sm /bin/echo 1 'sc_manage stop ensemble-smbfixture.service; echo "rc=$?"' nosudo)"
 assert_contains "B6b a STUB client still runs direct without sudo (the seam)" \
-    "stop ensemble-main.service" "$B6B_OUT"
+    "stop ensemble-smbfixture.service" "$B6B_OUT"
 assert_contains "B6b and it succeeds" "rc=0" "$B6B_OUT"
+assert_empty "B6b the tripwire log is EMPTY (the stub ran, not a host client)" "$(cat "$TRIPWIRE_LOG" 2>/dev/null)"
 
 # ── summary ─────────────────────────────────────────────────────────────────
 printf '\n== summary ==\n'
