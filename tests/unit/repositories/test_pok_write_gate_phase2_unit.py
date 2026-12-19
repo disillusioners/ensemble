@@ -265,6 +265,16 @@ def _census_slugs() -> list[str]:
     return slugs
 
 
+#: The HISTORICAL admission bound the 2026-11-23 census was taken under.
+#: The live default moved to 4 with the pok-store-tooling managed key
+#: (``limits.pok_family_max``, 2026-12-19) but the census is a DATED
+#: measurement: re-deriving it under a new bound would silently change
+#: what these pins measure (and delete the 19-dissolve / 2-real
+#: reconciliation). The census legs therefore read against this explicit
+#: historical bound; the dynamic legs keep using ``POK_FAMILY_MAX``.
+CENSUS_BOUND = 3
+
+
 class TestCensusReVerify:
     def test_the_census_document_parses_to_499_active_rows(self) -> None:
         assert len(_census_slugs()) == 499
@@ -277,7 +287,7 @@ class TestCensusReVerify:
             key = pok_family_key(slug)
             if key is not None:
                 counts[key] += 1
-        over = {k: v for k, v in counts.items() if v > POK_FAMILY_MAX}
+        over = {k: v for k, v in counts.items() if v > CENSUS_BOUND}
         assert over == {"guard-inv": 4, "prompt-assent": 4}
 
     def test_the_at_cap_family_set_matches_the_census(self) -> None:
@@ -288,7 +298,7 @@ class TestCensusReVerify:
             key = pok_family_key(slug)
             if key is not None:
                 counts[key] += 1
-        derived = sorted(k for k, v in counts.items() if v == POK_FAMILY_MAX)
+        derived = sorted(k for k, v in counts.items() if v == CENSUS_BOUND)
         census_at_cap = sorted(
             "baseleg, bindfix, ceremony-clean-checkout, discord, disk, "
             "engine-pilot, forensics, gateleg, gc-gate, gc-p4, group-chat, "
@@ -308,7 +318,7 @@ class TestCensusReVerify:
         slugs = _census_slugs()
         fams = {k for k in (pok_family_key(s) for s in slugs) if k}
         prefix_over = [
-            f for f in fams if sum(1 for s in slugs if s.startswith(f + "-")) > POK_FAMILY_MAX
+            f for f in fams if sum(1 for s in slugs if s.startswith(f + "-")) > CENSUS_BOUND
         ]
         assert len(prefix_over) == 21
 
@@ -325,9 +335,9 @@ class TestCensusReVerify:
         prefix_over = {
             f
             for f in fams
-            if sum(1 for s in slugs if s.startswith(f + "-")) > POK_FAMILY_MAX
+            if sum(1 for s in slugs if s.startswith(f + "-")) > CENSUS_BOUND
         }
-        still_over = {f for f in prefix_over if strict[f] > POK_FAMILY_MAX}
+        still_over = {f for f in prefix_over if strict[f] > CENSUS_BOUND}
         assert len(prefix_over) - len(still_over) == 19
         assert still_over == {"guard-inv", "prompt-assent"}
 

@@ -93,6 +93,16 @@ class TestStrictFamilyCount:
 
 # ── Class B — distilled census-structure pin ─────────────────────────────
 
+#: The HISTORICAL admission bound the 2026-11-23 census was taken under.
+#: The live default moved to 4 with the pok-store-tooling managed key
+#: (``limits.pok_family_max``) on 2026-12-19, so the census STRUCTURE pins
+#: below read against this explicit bound instead of the moving module
+#: constant: the census is a dated measurement, and re-reading it under a
+#: new bound would silently change what the pin measures. The dynamic
+#: legs (Class A / C) keep using ``POK_FAMILY_MAX`` and must stay green at
+#: ANY bound.
+CENSUS_BOUND = 3
+
 CENSUS_STRICT = {
     "skill": 3,
     "stage": 2,
@@ -116,6 +126,15 @@ CENSUS_STRICT = {
     "rogue": 1,
     "sonic": 2,
 }
+
+
+def _rebound(svc: POKService, bound: int) -> POKService:
+    """The SAME engine under an explicit family bound (the census's own).
+
+    A fresh service over ``svc._repo``'s engine — the census-structure
+    legs must measure the dated census, not whatever the live default is.
+    """
+    return POKService(svc._repo._engine, family_max=bound)
 
 
 def _seed_family(svc: POKService, family: str, n: int, longer: bool = True) -> list[str]:
@@ -158,15 +177,31 @@ class TestCensusStructureStrictMembership:
         assert prefix_count > strict_count, (family, prefix_count, strict_count)
 
     def test_census_shape_two_over_three_nineteen_at_or_under(self) -> None:
-        over = [f for f, n in CENSUS_STRICT.items() if n > 3]
-        at_or_under = [f for f, n in CENSUS_STRICT.items() if n <= 3]
+        over = [f for f, n in CENSUS_STRICT.items() if n > CENSUS_BOUND]
+        at_or_under = [f for f, n in CENSUS_STRICT.items() if n <= CENSUS_BOUND]
         assert len(over) == 2, over
         assert len(at_or_under) == 19, at_or_under
         # 21 total
         assert len(CENSUS_STRICT) == 21
 
-    @pytest.mark.parametrize("family", [f for f, n in CENSUS_STRICT.items() if n < 3])
+    def test_the_same_census_has_no_breach_at_the_new_default_bound(self) -> None:
+        """Re-derived at the CURRENT default (4): the two historical
+        breaches (guard-inv, prompt-assent at 4 each) are exactly AT the
+        new bound, so no family is OVER it. Same census, new bound —
+        the structure pin above stays a dated measurement."""
+        assert POK_FAMILY_MAX == 4
+        over = [f for f, n in CENSUS_STRICT.items() if n > POK_FAMILY_MAX]
+        at = sorted(f for f, n in CENSUS_STRICT.items() if n == POK_FAMILY_MAX)
+        assert over == []
+        assert at == ["guard-inv", "prompt-assent"]
+
+    @pytest.mark.parametrize(
+        "family", [f for f, n in CENSUS_STRICT.items() if n < CENSUS_BOUND]
+    )
     def test_phantom_dissolution_admitted(self, svc: POKService, family: str) -> None:
+        # Under an explicit HISTORICAL-bound service (the census's own 3):
+        # the structure pin is about the census, not the live default.
+        svc = _rebound(svc, CENSUS_BOUND)
         n = CENSUS_STRICT[family]
         _seed_family(svc, family, n, longer=True)
         pid = f"proj-{family}"
@@ -174,17 +209,20 @@ class TestCensusStructureStrictMembership:
         out = svc.upsert(project_id=pid, slug=f"{family}-{n + 1:02d}-z", body="new", agent_id="d")
         assert out.action == "created"
 
-    @pytest.mark.parametrize("family", [f for f, n in CENSUS_STRICT.items() if n == 3])
+    @pytest.mark.parametrize(
+        "family", [f for f, n in CENSUS_STRICT.items() if n == CENSUS_BOUND]
+    )
     def test_at_three_refused_with_live_count_three(self, svc: POKService, family: str) -> None:
+        svc = _rebound(svc, CENSUS_BOUND)
         n = CENSUS_STRICT[family]
         _seed_family(svc, family, n, longer=True)
         pid = f"proj-{family}"
         with pytest.raises(POKError) as ei:
             svc.upsert(project_id=pid, slug=f"{family}-{n + 1:02d}-z", body="new", agent_id="d")
         assert ei.value.code == "pok_family_full"
-        assert ei.value.details["active_count"] == 3
+        assert ei.value.details["active_count"] == CENSUS_BOUND
         msg = ei.value.message
-        assert "holds 3 active entries" in msg
+        assert f"holds {CENSUS_BOUND} active entries" in msg
         assert "active family members" in msg
 
 
@@ -192,14 +230,23 @@ class TestCensusStructureStrictMembership:
 
 
 class TestStrictRefusalBehaviour:
-    def test_fourth_member_into_a_family_holding_exactly_three_refuses(self, svc: POKService) -> None:
+    """The refusal legs are BOUND-GENERIC: they seed ``POK_FAMILY_MAX``
+    members and assert the next write refuses, so they stay green at any
+    managed bound (3 before pok-store-tooling, 4 as the default now)."""
+
+    def test_next_member_into_a_full_family_refuses(self, svc: POKService) -> None:
         for i in range(POK_FAMILY_MAX):
             svc.upsert(project_id="p1", slug=f"rf-{i + 1:02d}-m", body=f"m{i}", agent_id="d")
         with pytest.raises(POKError) as ei:
-            svc.upsert(project_id="p1", slug="rf-04-z", body="z", agent_id="d")
+            svc.upsert(
+                project_id="p1",
+                slug=f"rf-{POK_FAMILY_MAX + 1:02d}-z",
+                body="z",
+                agent_id="d",
+            )
         assert ei.value.code == "pok_family_full"
         assert ei.value.details["family"] == "rf"
-        assert ei.value.details["active_count"] == 3
+        assert ei.value.details["active_count"] == POK_FAMILY_MAX
         assert ei.value.details["archive_needed"] == 1
         msg = ei.value.message
         assert "active family members" in msg
@@ -211,7 +258,12 @@ class TestStrictRefusalBehaviour:
             svc.upsert(project_id="p1", slug=f"strictdemo-{i + 1:02d}-a", body=f"m{i}", agent_id="d")
         svc.upsert(project_id="p1", slug="strictdemo-x-01-y", body="longer", agent_id="d")
         with pytest.raises(POKError) as ei:
-            svc.upsert(project_id="p1", slug="strictdemo-04-z", body="z", agent_id="d")
+            svc.upsert(
+                project_id="p1",
+                slug=f"strictdemo-{POK_FAMILY_MAX + 1:02d}-z",
+                body="z",
+                agent_id="d",
+            )
         assert ei.value.code == "pok_family_full"
         msg = ei.value.message
         members = ei.value.details["members"]
@@ -220,11 +272,9 @@ class TestStrictRefusalBehaviour:
             assert f"strictdemo-{i + 1:02d}-a" in members
         assert "strictdemo-x-01-y" not in msg
         assert "strictdemo-x-01-y" not in members
-        assert ei.value.details["active_count"] == 3
+        assert ei.value.details["active_count"] == POK_FAMILY_MAX
 
     def test_genuinely_over_families_still_refuse(self, svc: POKService) -> None:
-        from daemon.services.pok_service import POK_FAMILY_MAX
-
         for fam in ("guard-inv", "prompt-assent"):
             pid = f"proj-{fam}"
             for i in range(POK_FAMILY_MAX + 1):
@@ -239,25 +289,36 @@ class TestStrictRefusalBehaviour:
                 )
             assert svc._repo.count_active_in_family(pid, fam) == POK_FAMILY_MAX + 1
             with pytest.raises(POKError) as ei:
-                svc.upsert(project_id=pid, slug=f"{fam}-05-m", body="new", agent_id="d")
+                svc.upsert(
+                    project_id=pid,
+                    slug=f"{fam}-{POK_FAMILY_MAX + 2:02d}-m",
+                    body="new",
+                    agent_id="d",
+                )
             assert ei.value.code == "pok_family_full"
             assert ei.value.details["active_count"] == POK_FAMILY_MAX + 1
             assert ei.value.details["archive_needed"] == 2
             assert "over the bound by 1" in ei.value.message
 
-    def test_at_three_families_are_one_write_away(self, svc: POKService) -> None:
-        # holding exactly 2 admits the 3rd
-        svc.upsert(project_id="p2", slug="at3-01-a", body="a", agent_id="d")
-        svc.upsert(project_id="p2", slug="at3-02-b", body="b", agent_id="d")
-        out = svc.upsert(project_id="p2", slug="at3-03-c", body="c", agent_id="d")
+    def test_a_family_one_below_the_bound_is_one_write_away(self, svc: POKService) -> None:
+        # holding bound-1 admits the bound-th
+        for i in range(POK_FAMILY_MAX - 1):
+            svc.upsert(project_id="p2", slug=f"at3-{i + 1:02d}-a", body=f"a{i}", agent_id="d")
+        out = svc.upsert(
+            project_id="p2",
+            slug=f"at3-{POK_FAMILY_MAX:02d}-c",
+            body="c",
+            agent_id="d",
+        )
         assert out.action == "created"
-        # holding exactly 3 refuses the 4th
-        svc2 = svc
-        svc2.upsert(project_id="p3", slug="at3b-01-a", body="a", agent_id="d")
-        svc2.upsert(project_id="p3", slug="at3b-02-b", body="b", agent_id="d")
-        svc2.upsert(project_id="p3", slug="at3b-03-c", body="c", agent_id="d")
+        # holding exactly the bound refuses the next
         with pytest.raises(POKError) as ei:
-            svc2.upsert(project_id="p3", slug="at3b-04-d", body="d", agent_id="d")
+            svc.upsert(
+                project_id="p2",
+                slug=f"at3-{POK_FAMILY_MAX + 1:02d}-d",
+                body="d",
+                agent_id="d",
+            )
         assert ei.value.code == "pok_family_full"
 
     def test_supersede_remains_count_preserving(self, svc: POKService) -> None:

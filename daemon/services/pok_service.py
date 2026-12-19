@@ -19,7 +19,8 @@ Policy layer over :class:`daemon.repositories.pok.repository.POKRepository`
   (a disputed body cannot re-enter under a new slug); the SUPERSEDE
   transaction; ADMISSION (active-entry refuse-never-evict at
   ``POK_ACTIVE_CAP_PER_PROJECT`` with the
-  named cure; family >3 active → ``pok_family_full``);
+  named cure; family at/over ``limits.pok_family_max`` active →
+  ``pok_family_full``);
 * ``pok_curate`` policy: pin cap 2 PER PROJECT (ER-1 consistency
   note — pins are project-level facts), archived forward-only,
   audience/audience_agents validation;
@@ -147,8 +148,14 @@ POK_PIN_CAP_PER_PROJECT = 2
 #: derivation (the bound is a function of admitted count × entry
 #: ceiling, not of which band supplied the entries).
 POK_CURATED_CAP_PER_VIEW = 2
-#: family admission bound.
-POK_FAMILY_MAX = 3
+#: family admission bound. As of the pok-store-tooling commission this
+#: is ALSO the default tier of the boot-applied managed setting
+#: ``limits.pok_family_max`` (registry + ``LimitsConfig`` field mirror
+#: it; DB > env ``LIMITS_POK_FAMILY_MAX`` > yaml > this default). The
+#: live admission value is carried per-service via ``POKService(
+#: family_max=...)`` — this module global is the constructor fallback,
+#: never a live re-read.
+POK_FAMILY_MAX = 4
 #: FULL rendered block incl. wrapper — PER-VIEW (audience filter
 #: precedes admission, so the project-wide worst case bounds every view).
 POK_BLOCK_MAX_CHARS = 2_900
@@ -368,9 +375,19 @@ class POKService:
     ``POK_ACTIVE_CAP_PER_PROJECT``, read at CONSTRUCTION time — never
     as a def-time default — so a test (or the injection pack) may
     monkeypatch the module global and construct afterwards.
+
+    ``family_max`` — the EFFECTIVE per-family admission bound (the
+    boot-applied managed setting ``limits.pok_family_max``). ``None``
+    falls back to the module default ``POK_FAMILY_MAX``, read at
+    CONSTRUCTION time (same never-a-def-time-default rule).
     """
 
-    def __init__(self, engine: Any, active_cap: int | None = None) -> None:
+    def __init__(
+        self,
+        engine: Any,
+        active_cap: int | None = None,
+        family_max: int | None = None,
+    ) -> None:
         # VALIDATE BEFORE COERCE: ``int(active_cap)`` would SILENTLY
         # accept ``True`` (→ 1), ``1.5`` (→ 1) and ``"12"`` (→ 12), so
         # a mistyped managed-setting value would become a silent cap
@@ -391,10 +408,27 @@ class POKService:
                     f"active_cap must be >= 1 (got {active_cap!r}); "
                     "managed setting limits.pok_active_cap_per_project"
                 )
+        # The family bound mirrors the active-cap guard EXACTLY: same
+        # validate-before-coerce order (``int(True)`` is 1 and
+        # ``int(1.5)`` is 1, so a mistyped managed-setting value must
+        # refuse loudly, never silently move the bound), same
+        # bool-first type check, same named setting.
+        if family_max is not None:
+            if isinstance(family_max, bool) or not isinstance(family_max, int):
+                raise ValueError(
+                    f"family_max must be an int (got {family_max!r}); "
+                    "managed setting limits.pok_family_max"
+                )
+            if family_max < 1:
+                raise ValueError(
+                    f"family_max must be >= 1 (got {family_max!r}); "
+                    "managed setting limits.pok_family_max"
+                )
         self._repo = POKRepository(engine)
         self._active_cap = (
             POK_ACTIVE_CAP_PER_PROJECT if active_cap is None else int(active_cap)
         )
+        self._family_max = POK_FAMILY_MAX if family_max is None else int(family_max)
 
     # ── pok_upsert (§4.2) ────────────────────────────────────────────────
 
@@ -653,11 +687,13 @@ class POKService:
                 "resolves to that ACTIVE row)",
                 oldest_least_verified=cure_slug,
             )
-        # 8. family admission (§4.5: family max 3 active).
+        # 8. family admission (§4.5; the bound is the construction-time
+        # ``self._family_max`` — the boot-applied managed setting
+        # ``limits.pok_family_max``, default 4).
         family = _slug_family(slug)
         if family is not None:
             family_active = self._repo.count_active_in_family(project_id, family)
-            if family_active >= POK_FAMILY_MAX:
+            if family_active >= self._family_max:
                 # STRICT MEMBERSHIP (was a prefix superset): the rows
                 # listed below are the family's OWN members — each row's
                 # canonical family key must EQUAL ``family``. A LONGER
@@ -675,21 +711,21 @@ class POKService:
                 # when the family is OVER the bound, archiving one
                 # still leaves it at/over the bound and the retry is
                 # STILL refused, so the cure must name the real count.
-                archive_needed = family_active - POK_FAMILY_MAX + 1
-                over_by = family_active - POK_FAMILY_MAX
+                archive_needed = family_active - self._family_max + 1
+                over_by = family_active - self._family_max
                 if over_by > 0:
                     head = (
                         f"family {family!r} is over the bound by {over_by} "
                         f"— it holds {family_active} active entries "
-                        f"against the bound of {POK_FAMILY_MAX} "
-                        "(POK_FAMILY_MAX)"
+                        f"against the bound of {self._family_max} "
+                        "(limits.pok_family_max)"
                     )
                     cure = (
                         f"cure: archive (at least) {archive_needed} "
                         "members via pok_curate to free slots (archiving "
                         f"one alone would still leave {family_active - 1} "
                         f"active entries — still at the bound of "
-                        f"{POK_FAMILY_MAX}, so the retry would still be "
+                        f"{self._family_max}, so the retry would still be "
                         "refused), or supersede one via same-slug upsert "
                         "to fold the new fact into it (family size "
                         "UNCHANGED — it does NOT free a slot)"
@@ -697,8 +733,8 @@ class POKService:
                 else:
                     head = (
                         f"family {family!r} already holds {family_active} "
-                        f"active entries — the bound is {POK_FAMILY_MAX} "
-                        "(POK_FAMILY_MAX)"
+                        f"active entries — the bound is {self._family_max} "
+                        "(limits.pok_family_max)"
                     )
                     cure = (
                         "cure: archive one via pok_curate to free a slot "

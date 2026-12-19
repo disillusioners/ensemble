@@ -13,10 +13,10 @@ IN-BODY role gates from the FACTORY-CAPTURED ``agent_id``
   ``agent``; ``curated`` is leader/PM-only). Write-time fence +
   escape-aware budget + exact-dup echo + dispute-laundering guard +
   supersede transaction + admission caps (active-entry
-  refuse-never-evict; family >3). Supersede-of-PINNED or
-  -of-CURATED is leader/PM-only (the guard predicate widened in
-  Phase 2, addendum T-3; an omitted tier on supersede INHERITS the
-  target's tier).
+  refuse-never-evict; family bound = ``limits.pok_family_max``).
+  Supersede-of-PINNED or -of-CURATED is leader/PM-only (the guard
+  predicate widened in Phase 2, addendum T-3; an omitted tier on
+  supersede INHERITS the target's tier).
 * :func:`pok_query` — ONE step, project-scoped, selector-reuse.
   UNIVERSAL READ INVARIANT (ER-1.4, generalized by addendum T-4):
   NO audience filter and NO tier filter — every agent on the
@@ -99,6 +99,7 @@ from ..services.boot_subprocess_sweep import is_prod_lane
 from ..services.pok_service import (
     POKError,
     POK_ACTIVE_CAP_PER_PROJECT,
+    POK_FAMILY_MAX,
     POK_SLUG_MAX_CHARS,
     POK_SLUG_PATTERN,
     POKService,
@@ -686,12 +687,22 @@ CONTENT_CLASS_ROUTES: dict[str, dict[str, Any]] = {
     },
     "episode": {
         "route": "board_or_kv",
-        "destination": "the board (a human-facing ledger) or the shared KV",
+        # BOTH routed homes per the guideline §4 (pok-store-tooling FIX 2):
+        # snapshot / release-inventory state → the RELEASE MACHINERY (the
+        # tree cannot lie about itself); episode / lane state → the board
+        # (a human-facing ledger) or the shared KV.
+        "destination": (
+            "the release machinery (release dirs, tags, releases/state.json) "
+            "for snapshot/release-inventory state, or the board (a "
+            "human-facing ledger) / the shared KV for episode/lane state"
+        ),
         "categories": ("board", "shared_meta_kv"),
         "instruction": (
-            "a snapshot or an episode does not belong in a durable store — "
-            "put it on the board (or the shared KV) and keep only the "
-            "invariant here"
+            "a snapshot, an inventory or an episode does not belong in a "
+            "durable store — release/staging inventory and 'current "
+            "version' claims go to the release machinery (release dirs, "
+            "tags, releases/state.json), episode/lane state goes to the "
+            "board (or the shared KV), and only the invariant stays here"
         ),
     },
 }
@@ -1335,6 +1346,15 @@ def create_pok_tools(
     if active_cap is None:
         active_cap = POK_ACTIVE_CAP_PER_PROJECT
     active_cap = int(active_cap)
+    # The FAMILY bound rides the same rule (pok-store-tooling): resolved
+    # ONCE here from ``limits.pok_family_max`` and carried into every
+    # POKService this factory builds; a missing config falls back to the
+    # module constant read INSIDE this factory body (never a def-time
+    # default, so it still follows a monkeypatched module global).
+    family_max = getattr(_limits_cfg, "pok_family_max", None)
+    if family_max is None:
+        family_max = POK_FAMILY_MAX
+    family_max = int(family_max)
     # Captured agent id (factory param first — the proven in-body
     # pattern; the instance row's agent_id is the fallback so a
     # test/spawn path that omitted the param still attributes
@@ -1350,7 +1370,7 @@ def create_pok_tools(
     def _service() -> POKService | None:
         if engine is None:
             return None
-        return POKService(engine, active_cap=active_cap)
+        return POKService(engine, active_cap=active_cap, family_max=family_max)
 
     def _scope(
         explicit_project_id: str | None = None,
@@ -2123,7 +2143,7 @@ def create_pok_tools(
         policy = merge_policy_override(engine)
         if policy == "AUTO":
             merged_body = proposal or candidate_body
-            svc = POKService(engine, active_cap=active_cap)
+            svc = POKService(engine, active_cap=active_cap, family_max=family_max)
             try:
                 merged = svc.upsert(
                     project_id=project_id,
@@ -2286,8 +2306,9 @@ def create_pok_tools(
           with no family, or an unmapped family, is refused with a
           typed code and nothing is written.
         - Admission is refuse-never-evict: at <active_cap> active
-          entries the call refuses naming the archive cure; a family's
-          4th active member refuses (pok_family_full).
+          entries the call refuses naming the archive cure; a family
+          member beyond ``limits.pok_family_max`` active entries
+          refuses (pok_family_full).
         - ``project_id`` (optional): the TARGET project for a
           NON-SCOPED caller (the front door) — an existing,
           non-default project id. Omit it when your instance is
@@ -2659,6 +2680,25 @@ def create_pok_tools(
           — the pending entry already stores the adjudicated body and
           every write input, and the write is re-checked at answer
           time: scope, fence, budget, no-op and the admission caps).
+          The accepted vocabulary is FROZEN (case-insensitive, shared
+          with the gate's classifier):
+
+          * the LEADING VERB decides, and everything AFTER it is
+            IGNORED (one optional leading "I " is skipped first) — a
+            quoted negation later in the sentence never flips it.
+            CONFIRM verbs: confirm / confirms / confirmed / confirming,
+            approve / approves / approved, accept / accepts / accepted,
+            agree / agrees / agreed, proceed, merge / merged.
+            DECLINE verbs: decline / declines / declined / declining,
+            reject / rejects / rejected, cancel / cancels / cancelled /
+            canceled, abort / aborts / aborted, stop / stops / stopped,
+            refuse / refuses / refused, disagree / disagrees /
+            disagreed.
+          * VERBLESS forms match the FIRST TOKEN ONLY: yes / y / ok /
+            okay / approve / approved → CONFIRM; no / n → DECLINE.
+          * anything else is UNRECOGNIZED
+            (``pok_gate_answer_unrecognized``) — it NEVER defaults to
+            accept.
         - A CONFIRMING answer executes the pending write; a DECLINING
           answer writes nothing.
         - MISSING or UNCLASSIFIABLE answers NEVER default to accept:
