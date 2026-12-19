@@ -26,6 +26,9 @@ Coverage (mission matrix items 8, 9 + the python side of 12):
      (promote-supervised-satellites 2026-12-19): verdict + reason
      vocabulary pinned; agree-cells live in tests/test_supervision_twins.sh
      §B2. No guard rows (the ExecStart / .wants anchors are CUT).
+  +  satB — shape B (user-bus transient `ensemble-satellite-views@<self-env>
+     .service`, extension 2026-12-19): anchored leaf match + self-env
+     resolution (explicit / opt-out / garbage→auto / .env rung / sandbox).
 """
 from __future__ import annotations
 
@@ -426,6 +429,68 @@ def main() -> None:
             "ensemble-views.service", core_leaves=["ensemble-main.service"], env=senv)
         expect((v, r) == ("unknown", "unit-missing"),
                "sat missing unit → unknown (never carved)")
+        # ── satB. shape B: user-bus transient leaf (extension 2026-12-19;
+        # devops 992dc578, build lane c339af7d) ─────────────────────────────
+        v, r = uj._supervision_classify_satellite(
+            "ensemble-satellite-views@dev.service",
+            env={"ENSEMBLE_SELF_ENV": "dev"})
+        expect((v, r) == ("satellite", "qualified-user-bus"),
+               "satB resolved self-env userbus leaf → qualified-user-bus "
+               "(no unit file, no PartOf, no core leaves needed)")
+        v, r = uj._supervision_classify_satellite(
+            "ensemble-satellite-views@live.service",
+            env={"ENSEMBLE_SELF_ENV": "dev"})
+        expect((v, r) == ("unknown", "leaf-not-satellite"),
+               "satB other-env (@live under self-env=dev) → not matched")
+        for leaf in ("user@1000.service", "xdg-desktop-portal.service",
+                     "xensemble-satellite-views@dev.service",
+                     "ensemble-satellite-views@dev.service.bak",
+                     "ensemble-satellite-views@.service"):
+            v, r = uj._supervision_classify_satellite(
+                leaf, env={"ENSEMBLE_SELF_ENV": "dev"})
+            expect((v, r) == ("unknown", "leaf-not-satellite"),
+                   f"satB non-match leaf {leaf} → leaf-not-satellite (got {(v, r)})")
+        v, r = uj._supervision_classify_satellite(
+            "ensemble-satellite-views@dev.service",
+            env={"ENSEMBLE_SELF_ENV": "off"})
+        expect((v, r) == ("unknown", "leaf-not-satellite"),
+               "satB explicit opt-out self-env fails closed (not carved)")
+        v, r = uj._supervision_classify_satellite(
+            "ensemble-satellite-views@sandbox.service",
+            env={"ENSEMBLE_SELF_ENV": "bogus", "POSTGRES_DB": "ensemble_dev"})
+        expect((v, r) == ("unknown", "leaf-not-satellite"),
+               "satB garbage marker + dev db → auto-derived dev; @sandbox not matched")
+        v, r = uj._supervision_classify_satellite(
+            "ensemble-satellite-views@dev.service",
+            env={"ENSEMBLE_SELF_ENV": "bogus", "POSTGRES_DB": "ensemble_dev"})
+        expect((v, r) == ("satellite", "qualified-user-bus"),
+               "satB garbage marker → auto-derive POSTGRES_DB=ensemble_dev → dev")
+        with tempfile.TemporaryDirectory(prefix="sup-py-satB.") as td5:
+            inst5 = Path(td5)
+            (inst5 / ".env").write_text("ENSEMBLE_SELF_ENV=live\n")
+            env5 = {"INSTALL_DIR": str(inst5)}
+            v, r = uj._supervision_classify_satellite(
+                "ensemble-satellite-views@live.service", env=env5)
+            expect((v, r) == ("satellite", "qualified-user-bus"),
+                   "satB .env rung: ENSEMBLE_SELF_ENV=live in INSTALL_DIR/.env → @live carved")
+            v, r = uj._supervision_classify_satellite(
+                "ensemble-satellite-views@live.service",
+                env=dict(env5, ENSEMBLE_SELF_ENV="dev"))
+            expect((v, r) == ("unknown", "leaf-not-satellite"),
+                   "satB env var wins over .env")
+            with tempfile.TemporaryDirectory(prefix="sup-py-satB-sbx.") as td6:
+                inst6 = Path(td6)
+                (inst6 / "releases").mkdir()   # no .env: no marker signal
+                v, r = uj._supervision_classify_satellite(
+                    "ensemble-satellite-views@sandbox.service",
+                    env={"INSTALL_DIR": str(inst6)})
+                expect((v, r) == ("satellite", "qualified-user-bus"),
+                       "satB auto-derive sandbox (INSTALL_DIR with releases/, non-canonical basename)")
+        expect(uj._supervision_self_env({"ENSEMBLE_SELF_ENV": "dev"}) == "dev"
+               and uj._supervision_self_env({"ENSEMBLE_SELF_ENV": "off"}) is None
+               and uj._supervision_self_env({}) is None,
+               "satB _supervision_self_env: explicit dev / opt-out None / no-signal None")
+
         expect(uj.SUPERVISION_SATELLITE_VERDICT == "satellite"
                and uj.SUPERVISION_SATELLITE_UNKNOWN == "unknown",
                "sat verdict vocabulary pinned (satellite | unknown)")

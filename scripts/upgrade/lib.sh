@@ -10064,8 +10064,33 @@ _supervision_ere_escape() {
 # and the Tier-1b comm tier `_classify` of scripts/stop-ensemble.sh (it
 # sources lib.sh and calls the same predicate) — by cgroup leaf, never
 # path-based:
-#     pid → /proc/<pid>/cgroup → leaf ∈ the SATELLITE LEAF SET → unit on disk
-#     → the BASE file declares PartOf=<our unit>.
+# TWO-GATE STRUCTURE (written down because the leaf check is NOT the entry
+# filter):
+#   GATE 1 — the census (`_supervision_owned_pids`, below): a pid is
+#     classified AT ALL only if the ownership tiers admit it first (tier 1a
+#     anchored `<INSTALL>/current/ensemble-prod`; tier 1b ensemble-shaped
+#     with cwd == the install dir). A process outside the census never
+#     reaches the leaf/name check.
+#   GATE 2 — the leaf/name match (`_supervision_satellite_carve`): the
+#     cgroup LEAF segment decides, with TWO recognised shapes (shape B =
+#     extension 2026-12-19: the user-bus satellite shape, devops report
+#     992dc578, build lane c339af7d):
+#       shape A — pre-cutover, system bus (`ensemble-views.service`):
+#         leaf ∈ the satellite leaf set → unit on disk → the BASE file
+#         declares PartOf=<our unit> (strict, fail-closed; below).
+#       shape B — user-bus transient `ensemble-satellite-views@<self-env>
+#         .service`: the WHOLE leaf must equal that anchored, env-derived
+#         name (ENV SCOPED: `@<other-env>` never matches; unresolved /
+#         opt-out self-env ⇒ no match ⇒ fail closed). NO unit file, NO
+#         PartOf= (plan.md:99 gives the transient unit neither). LEAF ONLY
+#         — never a path, prefix, substring or `user.slice` test: the leaf
+#         of the user manager (`user@1000.service`, a path component only)
+#         and every portal / other user unit stay excluded.
+#     Name provenance (attested, origin/latest e1fc41ff):
+#     `.agents/shared/planning/satellites/` plan.md:44/:99/:181,
+#     decisions.md:41-42/:95/:109,
+#     architecture-recommendation.md:13/:40/:44/:75/:109.
+#     The `--unit=` guard (plan W2) remains the satellites Phase-1 lane's.
 # <our unit> is exactly $SUPERVISION_UNIT (or $ENSEMBLE_RESTART_UNIT) when one
 # is explicitly set; under the AUTO resolver — the live condition — it is the
 # cgroup leaf of at least one OTHER owned candidate (the unit we actually own
@@ -10096,15 +10121,14 @@ _supervision_ere_escape() {
 # release).
 
 # _supervision_satellite_leaves — THE ONE overridable satellite leaf list
-# (invariant I11: tests never read live-shaped paths). Entries may be exact
-# names or shell globs. Default: the pre-cutover unit ONLY.
-#   NOT in this commission (R6 / adjudication 3.3): the post-cutover transient
-#   leaf `ensemble-satellite-*@*.service` — it declares NO PartOf= by design
-#   (plan.md:99) so the PartOf=<unit> primary cannot apply to it, and an agent
-#   can mint a transient unit under that name today (plan W2: `--unit=` values
-#   bypass the guard) ⇒ a pattern-only carve would be a self-grantable
-#   whitelist. The satellites Phase-1 lane adds that leaf HERE, in ONE line,
-#   TOGETHER with its own `--unit=` guard.
+# for SHAPE A (invariant I11: tests never read live-shaped paths). Entries
+# may be exact names or shell globs. Default: the pre-cutover system-bus
+# unit ONLY (`ensemble-views.service`).
+#   Shape B (the user-bus transient `ensemble-satellite-views@<self-env>
+#   .service`) is NOT in this list: it is matched by its OWN anchored
+#   name-vs-resolved-self-env rule (`_supervision_satellite_userbus_leaf`
+#   + `_supervision_self_env`). Overriding this list neither admits nor
+#   excludes it.
 _supervision_satellite_leaves() {
     local l
     for l in ${ENSEMBLE_SUPERVISION_SATELLITE_LEAVES:-ensemble-views.service}; do
@@ -10123,6 +10147,154 @@ _supervision_satellite_leaf_match() {
         case "$leaf" in $l) return 0 ;; esac
     done
     return 1
+}
+
+# _supervision_dotenv_value <KEY> — read one KEY=value from $INSTALL_DIR/.env
+# (precedent: _supervision_unit_from_dotenv above; _resolve_wait_s in
+# scripts/stop-ensemble.sh:97-116 — deploy/Makefile invocations do not export
+# the staged env, so the file is the only reliable source). Strips one layer
+# of matching quotes; prints the raw value; rc 1 when absent/empty.
+_supervision_dotenv_value() {
+    local key="${1:-}" raw env_file="${INSTALL_DIR:-}/.env"
+    [ -n "$key" ] || return 1
+    [ -n "${INSTALL_DIR:-}" ] && [ -r "$env_file" ] || return 1
+    raw="$(sed -n "s/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}${key}[[:space:]]*=[[:space:]]*//p" "$env_file" 2>/dev/null | head -1)"
+    raw="${raw%$'\r'}"
+    case "$raw" in
+        \"*\") raw="${raw#\"}"; raw="${raw%\"}" ;;
+        \'*\') raw="${raw#\'}"; raw="${raw%\'}" ;;
+    esac
+    [ -n "$raw" ] || return 1
+    printf '%s\n' "$raw"
+}
+
+# _supervision_self_env_raw — the raw ENSEMBLE_SELF_ENV marker: the env var
+# FIRST, then $INSTALL_DIR/.env (pipeline .env rung; env var wins —
+# _resolve_wait_s precedence). Whitespace-trimmed; rc 1 when absent/empty.
+_supervision_self_env_raw() {
+    local raw="${ENSEMBLE_SELF_ENV:-}"
+    raw="$(printf '%s' "$raw" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+    if [ -z "$raw" ]; then
+        raw="$(_supervision_dotenv_value ENSEMBLE_SELF_ENV 2>/dev/null)" || raw=""
+        raw="$(printf '%s' "$raw" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+    fi
+    [ -n "$raw" ] || return 1
+    printf '%s\n' "$raw"
+}
+
+# _supervision_self_env_auto — pipeline mirror of upgrade_tools
+# _auto_derive_env (multi-signal, never a single-signal guess):
+#   1. sandbox  — $INSTALL_DIR carries releases/ AND its basename is NOT a
+#                 canonical install name (agents-ensemble /
+#                 agents-ensemble-demo). (The tool layer's frozen-binary arm
+#                 is py-side only; the install-dir-with-releases evidence is
+#                 the same signal the staged payload leaves.)
+#   2. live/demo — canonical basename + POSTGRES_DB cross-check: the env
+#                 $POSTGRES_DB OR $INSTALL_DIR/.env POSTGRES_DB equals the
+#                 env's expected DB (ensemble_prod → live, ensemble_demo →
+#                 demo).
+#   3. dev      — $POSTGRES_DB == ensemble_dev (repo checkout default).
+#   else None (fail-closed).
+_supervision_self_env_auto() {
+    local base db_hint db_env
+    base="$(basename "${INSTALL_DIR:-}")"
+    if [ -n "${INSTALL_DIR:-}" ] && [ -d "$INSTALL_DIR/releases" ]; then
+        case "$base" in
+            agents-ensemble|agents-ensemble-demo) ;;
+            *) printf 'sandbox\n'; return 0 ;;
+        esac
+    fi
+    db_hint="$(printf '%s' "${POSTGRES_DB:-}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+    case "$base" in
+        agents-ensemble|agents-ensemble-demo)
+            db_env="$(_supervision_dotenv_value POSTGRES_DB 2>/dev/null)" || db_env=""
+            db_env="$(printf '%s' "$db_env" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+            if [ "$base" = "agents-ensemble" ]; then
+                if [ "$db_hint" = "ensemble_prod" ] || [ "$db_env" = "ensemble_prod" ]; then
+                    printf 'live\n'; return 0
+                fi
+            else
+                if [ "$db_hint" = "ensemble_demo" ] || [ "$db_env" = "ensemble_demo" ]; then
+                    printf 'demo\n'; return 0
+                fi
+            fi
+            ;;
+    esac
+    if [ "$db_hint" = "ensemble_dev" ]; then
+        printf 'dev\n'; return 0
+    fi
+    return 1
+}
+
+# _supervision_self_env — resolve <self-env> for the shape-B leaf name.
+# Mirror of upgrade_tools _self_env_marker: the marker value (env var then
+# INSTALL_DIR/.env) — valid enum (dev|demo|live|sandbox) WINS → explicit
+# opt-out 0|false|no|off ⇒ None (fail-closed) → garbage/absent ⇒
+# auto-derive → None. Prints the env; rc 1 when unresolved (shape B then
+# does NOT match — fail closed). Cached per process.
+_supervision_self_env() {
+    if [ "${_SAT_SELF_ENV_DONE:-0}" = "1" ]; then
+        [ -n "${_SAT_SELF_ENV:-}" ] || return 1
+        printf '%s\n' "$_SAT_SELF_ENV"
+        return 0
+    fi
+    _SAT_SELF_ENV_DONE=1
+    _SAT_SELF_ENV=""
+    local raw low auto=""
+    if raw="$(_supervision_self_env_raw 2>/dev/null)"; then
+        case "$raw" in
+            dev|demo|live|sandbox) _SAT_SELF_ENV="$raw" ;;
+            *)
+                low="$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]')"
+                case "$low" in
+                    0|false|no|off) _SAT_SELF_ENV="" ;;   # explicit opt-out
+                    *)
+                        auto="$(_supervision_self_env_auto 2>/dev/null)" || auto=""
+                        _SAT_SELF_ENV="$auto"             # garbage → auto-derive
+                        ;;
+                esac
+                ;;
+        esac
+    else
+        auto="$(_supervision_self_env_auto 2>/dev/null)" || auto=""
+        _SAT_SELF_ENV="$auto"
+    fi
+    [ -n "$_SAT_SELF_ENV" ] || return 1
+    printf '%s\n' "$_SAT_SELF_ENV"
+}
+
+# _supervision_satellite_userbus_leaf <leaf> — SHAPE B: the user-bus
+# transient satellite leaf. ANCHORED FULL-LEAF equality against
+# `ensemble-satellite-views@<self-env>.service` with the resolved
+# ENSEMBLE_SELF_ENV. Leaf segment ONLY: `user@1000.service` (the user
+# manager — a path component, never the leaf), portals, other user units,
+# prefix/suffix variants, `@<other-env>` and `@.service` NEVER match. No
+# env resolution (/ no .env read) unless the leaf has the literal
+# prefix+suffix shape.
+_supervision_satellite_userbus_leaf() {
+    local leaf="${1:-}" senv
+    case "$leaf" in
+        ensemble-satellite-views@*.service) ;;
+        *) return 1 ;;
+    esac
+    senv="$(_supervision_self_env 2>/dev/null)" || return 1
+    [ -n "$senv" ] || return 1
+    [ "$leaf" = "ensemble-satellite-views@${senv}.service" ] || return 1
+    return 0
+}
+
+# _supervision_satellite_leaf_candidate <leaf> [<shape-A leaves list>] — rc 0
+# when the leaf could be a recognised satellite leaf at all (shape A list
+# match OR shape B). Detection only (sat_present / the stop pre-pass / the
+# core-leaf exclusion); the CARVE decision stays _supervision_satellite_carve.
+_supervision_satellite_leaf_candidate() {
+    local leaf="${1:-}" alist="${2:-}"
+    [ -n "$leaf" ] || return 1
+    [ -n "$alist" ] || alist="$(_supervision_satellite_leaves)"
+    if [ -n "$alist" ] && _supervision_satellite_leaf_match "$leaf" "$alist"; then
+        return 0
+    fi
+    _supervision_satellite_userbus_leaf "$leaf"
 }
 
 # _supervision_realpath <path> — bounded, fork-light canonicaliser (dirs via
@@ -10377,30 +10549,45 @@ _supervision_satellite_qualifies() {
     return 1
 }
 
-# _supervision_satellite_carve <pid> <core-leaves> — THE carve predicate.
-# rc 0 = the pid is a SUPERVISED SATELLITE ⇒ carve it out of the owned set;
-# rc 1 = not carved (every refusal — the pid stays owned). _SAT_REASON carries
-# the reason for the operator-visible note; _SAT_CACHE caches the unit-file
-# verdict per `leaf|target` within a process (per-unit discovery once).
-# The target: $SUPERVISION_UNIT, else $ENSEMBLE_RESTART_UNIT, else AUTO
-# (relationship to the core leaves). uname FIRST — zero reads off Linux.
+# _supervision_satellite_carve <pid> <core-leaves> — THE carve predicate
+# (GATE 2). rc 0 = the pid is a SUPERVISED SATELLITE ⇒ carve it out of the
+# owned set; rc 1 = not carved (every refusal — the pid stays owned).
+# _SAT_REASON carries the reason for the operator-visible note (vocabulary:
+# qualified | qualified-user-bus | no-pid | non-linux | cgroup-unreadable |
+# no-satellite-leaves | leaf-not-satellite | no-core-leaves |
+# partof-target-mismatch | no-core-partof | unit-missing | unit-masked |
+# exotic-alias | unit-unreadable | unit-unparsable | partof-in-dropin |
+# dropin-relationship-key | dropin-unreadable | exotic-dropin-dir).
+# _SAT_CACHE caches the shape-A unit-file verdict per `leaf|target|core`
+# within a process (the cache key ignores unit-dir changes — a process
+# never changes its unit dirs). The target: $SUPERVISION_UNIT, else
+# $ENSEMBLE_RESTART_UNIT, else AUTO (relationship to the core leaves).
+# uname FIRST — zero /proc + disk reads off Linux.
 _supervision_satellite_carve() {
     local pid="${1:-}" core="${2:-}" leaf target key line rest t leaves
     _SAT_REASON=""
     [ -n "$pid" ] || { _SAT_REASON="no-pid"; return 1; }
     [ "$(uname -s)" = "Linux" ] || { _SAT_REASON="non-linux"; return 1; }
+    # GATE 2 (see the block comment): the cgroup LEAF decides. Shape B
+    # (user-bus transient) first — anchored leaf == name@<self-env>.service;
+    # no unit file and no PartOf (plan.md:99). Then shape A (the system-bus
+    # unit: leaf list + base-file PartOf=<our unit>).
+    leaf="$(_supervision_pid_cgroup_leaf "$pid" 2>/dev/null)" || leaf=""
+    [ -n "$leaf" ] || { _SAT_REASON="cgroup-unreadable"; return 1; }
+    if _supervision_satellite_userbus_leaf "$leaf"; then
+        _SAT_REASON="qualified-user-bus"
+        return 0
+    fi
     leaves="$(_supervision_satellite_leaves)"
     [ -n "$leaves" ] || { _SAT_REASON="no-satellite-leaves"; return 1; }
+    _supervision_satellite_leaf_match "$leaf" "$leaves" || { _SAT_REASON="leaf-not-satellite"; return 1; }
     # AUTO with no core candidate (no OTHER owned pid to anchor the PartOf
-    # target on) => nothing can qualify: short-circuit BEFORE any cgroup or
-    # unit-file read (fail closed; keeps disk out of the empty-set path).
+    # target on) => nothing can qualify: short-circuit BEFORE any unit-file
+    # read (fail closed). Shape B never reaches here.
     if [ -z "${SUPERVISION_UNIT:-${ENSEMBLE_RESTART_UNIT:-}}" ] && [ -z "$core" ]; then
         _SAT_REASON="no-core-leaves"
         return 1
     fi
-    leaf="$(_supervision_pid_cgroup_leaf "$pid" 2>/dev/null)" || leaf=""
-    [ -n "$leaf" ] || { _SAT_REASON="cgroup-unreadable"; return 1; }
-    _supervision_satellite_leaf_match "$leaf" "$leaves" || { _SAT_REASON="leaf-not-satellite"; return 1; }
     target="${SUPERVISION_UNIT:-${ENSEMBLE_RESTART_UNIT:-}}"
     if [ -n "$target" ]; then
         key="$leaf|$target|"
@@ -10447,7 +10634,7 @@ _supervision_owned_pids() {
     # hosts; the tiers below and the inline cwd gate are byte-identical to the
     # pre-carve function — the carve is a step AFTER them (pass 1 collects the
     # admitted candidates + leaves, pass 2 decides the satellite-leaf ones).
-    local cands="" cpid cleaf sat_present=0 core_leaves="" leaves="" linux=0 cwd
+    local cands="" cpid cleaf sat_present=0 core_leaves="" leaves="" linux=0 cwd c
     if [ "$(uname -s)" = "Linux" ]; then
         linux=1
         leaves="$(_supervision_satellite_leaves)"
@@ -10462,15 +10649,20 @@ _supervision_owned_pids() {
                 cwd="$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)"
                 [ "$cwd" = "$INSTALL_DIR" ] || [ "$cwd" = "$phys" ] || continue
             fi
-            # ── C4 carve-out by cgroup leaf — pass 1 (collect; NO disk read):
-            # a candidate sitting in a satellite leaf is decided AFTER the
-            # loop, because under the AUTO resolver its PartOf target must be
-            # the leaf of at least one OTHER owned candidate. Nothing is read
-            # off Linux (the carve is a no-op there).
+            # ── C4 carve-out by cgroup leaf — pass 1 (collect; ZERO unit-file
+            # reads; one -r-guarded cgroup read per admitted candidate on
+            # Linux — it only records the leaf + flags sat_present): a
+            # candidate sitting in a satellite leaf (shape A or shape B,
+            # `_supervision_satellite_leaf_candidate`) is decided AFTER the
+            # loop, because under the AUTO resolver the PartOf target must be
+            # the leaf of at least one OTHER owned candidate. The sat_present
+            # gate below is the unit-file (disk) gate — pass 2 is skipped
+            # entirely while no candidate sits in a satellite leaf. Nothing
+            # is read off Linux (the carve is a no-op there).
             cleaf=""
-            if [ "$linux" = 1 ] && [ -n "$leaves" ]; then
+            if [ "$linux" = 1 ]; then
                 cleaf="$(_supervision_pid_cgroup_leaf "$pid" 2>/dev/null)" || cleaf=""
-                if [ -n "$cleaf" ] && _supervision_satellite_leaf_match "$cleaf" "$leaves"; then
+                if [ -n "$cleaf" ] && _supervision_satellite_leaf_candidate "$cleaf" "$leaves"; then
                     sat_present=1
                 fi
             fi
@@ -10489,17 +10681,18 @@ _supervision_owned_pids() {
                     print pid}'
     } 2>/dev/null | sort -n | awk '!seen[$0]++'
     )
-    # ── C4 carve-out, pass 2 — zero disk reads while no candidate sits in a
-    # satellite leaf. Core leaves = the cgroup leaves of the OTHER owned
-    # candidates (the unit we actually own pids in); a satellite-leaf
-    # candidate is carved only when its unit's BASE file declares PartOf that
-    # unit (or the explicitly set one). Any refusal leaves it owned.
+    # ── C4 carve-out, pass 2 — zero unit-file (disk) reads while no candidate
+    # sits in a satellite leaf. Core leaves = the cgroup leaves of the OTHER
+    # owned candidates (the unit we actually own pids in); a satellite-leaf
+    # candidate is carved when its shape qualifies — shape A: its unit's BASE
+    # file declares PartOf that unit (or the explicitly set one); shape B:
+    # anchored user-bus name. Any refusal leaves it owned.
     if [ "$sat_present" = 1 ]; then
         _SAT_CACHE=""
         for c in $cands; do
             cleaf="${c#*|}"
             [ -n "$cleaf" ] || continue
-            _supervision_satellite_leaf_match "$cleaf" "$leaves" && continue
+            _supervision_satellite_leaf_candidate "$cleaf" "$leaves" && continue
             case " $core_leaves " in
                 *" $cleaf "*) ;;
                 *) core_leaves="$core_leaves $cleaf" ;;
@@ -10509,7 +10702,7 @@ _supervision_owned_pids() {
     for c in $cands; do
         cpid="${c%%|*}"
         cleaf="${c#*|}"
-        if [ "$sat_present" = 1 ] && [ -n "$cleaf" ] && _supervision_satellite_leaf_match "$cleaf" "$leaves"; then
+        if [ "$sat_present" = 1 ] && [ -n "$cleaf" ] && _supervision_satellite_leaf_candidate "$cleaf" "$leaves"; then
             _supervision_satellite_carve "$cpid" "$core_leaves" && continue
         fi
         printf '%s\n' "$cpid"

@@ -283,7 +283,14 @@ section "B2 — C4 satellite carve-out twins (shared fixture corpus)"
 #   case | leaf | target (u:<name>=SUPERVISION_UNIT, r:<name>=ENSEMBLE_RESTART_
 #   UNIT, - = none) | core (comma-separated core leaves or -) | unit dirs
 #   (comma-separated; FIRST = highest precedence; - = none) | leaves override
-#   (- = default set, SPACE = a whitespace-only override) | nonlinux (0|1)
+#   (- = default set, SPACE = a whitespace-only override) | nonlinux (0|1) |
+#   selfenv (ENSEMBLE_SELF_ENV value for shape B, or - = unset; harness
+#   unsets POSTGRES_DB and points INSTALL_DIR at a nonexistent fixture so
+#   auto-derive has no signal)
+#
+# SHAPE B (extension 2026-12-19, devops 992dc578): the user-bus transient
+# satellite `ensemble-satellite-views@<self-env>.service` — anchored full
+# leaf equality against the resolved self-env; no unit file, no PartOf=.
 
 SATROOT="$WORK/sat"
 mkdir -p "$SATROOT"
@@ -423,9 +430,11 @@ for raw in sys.stdin:
     raw = raw.rstrip("\n")
     if not raw:
         continue
-    parts = (raw.split("|") + [""] * 7)[:7]
-    case, leaf, target, core, dirs, leaves, nonlinux = parts
+    parts = (raw.split("|") + [""] * 8)[:8]
+    case, leaf, target, core, dirs, leaves, nonlinux, selfenv = parts
     env = {}
+    if selfenv and selfenv != "-":
+        env["ENSEMBLE_SELF_ENV"] = selfenv
     if dirs and dirs != "-":
         dl = dirs.split(",")
         env["ENSEMBLE_SUPERVISION_UNIT_DIRS"] = " ".join(dl)
@@ -445,14 +454,18 @@ PYEOF
 # shell side for one row: the REAL carve predicate (leaf read stubbed at the
 # same seam the classify suite uses), verdict mapped rc 0=satellite / else
 # unknown, reason = _SAT_REASON.
-sh_sat() { # <leaf> <target> <core-sh> <dirs_csv> <leaves> <nonlinux>
+sh_sat() { # <leaf> <target> <core-sh> <dirs_csv> <leaves> <nonlinux> <selfenv>
     SAT_LEAF="$1" SAT_TARGET="$2" SAT_CORE="$3" SAT_DIRS="$4" SAT_LEAVES="$5" \
-    SAT_NONLINUX="$6" SAT_UNAME_BIN="$SAT_UNAME_BIN" \
+    SAT_NONLINUX="$6" SAT_SELFENV="$7" SAT_NOINSTALL="$SATROOT/no-install" \
+    SAT_UNAME_BIN="$SAT_UNAME_BIN" \
     bash -c '
         unset SUPERVISION_UNIT ENSEMBLE_RESTART_UNIT ENSEMBLE_SUPERVISION_SATELLITE_LEAVES \
-              ENSEMBLE_SUPERVISION_UNIT_DIRS SUPERVISION_UNIT_DIR
+              ENSEMBLE_SUPERVISION_UNIT_DIRS SUPERVISION_UNIT_DIR \
+              ENSEMBLE_SELF_ENV POSTGRES_DB
+        export INSTALL_DIR="$SAT_NOINSTALL"
         . "$1" >/dev/null 2>&1
         _supervision_pid_cgroup_leaf() { printf "%s\n" "$SAT_LEAF"; return 0; }
+        case "$SAT_SELFENV" in ""|-) : ;; *) export ENSEMBLE_SELF_ENV="$SAT_SELFENV" ;; esac
         case "$SAT_DIRS" in ""|-) : ;; *) export ENSEMBLE_SUPERVISION_UNIT_DIRS="${SAT_DIRS//,/ }" ;; esac
         case "$SAT_LEAVES" in
             ""|-) : ;;
@@ -476,52 +489,62 @@ sh_sat() { # <leaf> <target> <core-sh> <dirs_csv> <leaves> <nonlinux>
 }
 
 SAT_ROWS="
-explicit-qualified|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_qual|-|0
-auto-qualified|ensemble-views.service|-|ensemble-main.service|$SATROOT/d_qual|-|0
-restart-unit-target|ensemble-views.service|r:ensemble-main.service|-|$SATROOT/d_qual|-|0
-auto-multi-partof|ensemble-views.service|-|ensemble-main.service|$SATROOT/d_multi|-|0
-explicit-target-mismatch|ensemble-views.service|u:ensemble-other.service|-|$SATROOT/d_qual|-|0
-explicit-other-target-qualified|ensemble-views.service|u:ensemble-other.service|-|$SATROOT/d_other|-|0
-auto-no-core-partof|ensemble-views.service|-|ensemble-main.service|$SATROOT/d_other|-|0
-auto-no-partof|ensemble-views.service|-|ensemble-main.service|$SATROOT/d_nopartof|-|0
-leaf-not-satellite|ensemble-peer.service|u:ensemble-main.service|-|$SATROOT/d_peer|-|0
-unit-missing|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_missing|-|0
-unit-masked|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_masked|-|0
-masked-higher-precedence-wins|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_mask_prec_a,$SATROOT/d_mask_prec_b|-|0
-exotic-alias|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_alias|-|0
-partof-in-dropin|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_dropin_partof|-|0
-dropin-relationship-key-after|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_dropin_after|-|0
-dropin-relationship-key-execstart|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_dropin_exec|-|0
-benign-dropin-qualified|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_dropin_benign|-|0
-quoted-partof-unparsable|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_quoted|-|0
-continuation-line-unparsable|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_cont|-|0
-line-without-eq-unparsable|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_noeq|-|0
-non-regular-unit-unreadable|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_dirunit|-|0
-dropin-same-name-higher-precedence-bad|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_mo_bad_a,$SATROOT/d_mo_bad_b|-|0
-dropin-same-name-higher-precedence-good|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_mo_good_a,$SATROOT/d_mo_good_b|-|0
-dropin-lex-order-both-read|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_mo_lex|-|0
-dropin-across-dirs-merged|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_mo_across_a,$SATROOT/d_mo_across_b|-|0
-dropin-exotic-alt-dir|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_mo_altdir|-|0
-dropin-non-conf-ignored|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_mo_noconf|-|0
-post-cutover-leaf-default-out|ensemble-satellite-views@live.service|u:ensemble-main.service|-|$SATROOT/d_sat|-|0
-post-cutover-leaf-override|ensemble-satellite-views@live.service|u:ensemble-main.service|-|$SATROOT/d_sat|ensemble-views.service ensemble-satellite-*@*.service|0
-override-without-partof|ensemble-satellite-views@live.service|-|ensemble-main.service|$SATROOT/d_sat_nopartof|ensemble-views.service ensemble-satellite-*@*.service|0
-non-linux-noop|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_qual|-|1
-no-core-leaves|ensemble-views.service|-|-|$SATROOT/d_qual|-|0
-no-satellite-leaves|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_qual|SPACE|0
-leaf-empty||u:ensemble-main.service|-|$SATROOT/d_qual|-|0
+explicit-qualified|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_qual|-|0|-
+auto-qualified|ensemble-views.service|-|ensemble-main.service|$SATROOT/d_qual|-|0|-
+restart-unit-target|ensemble-views.service|r:ensemble-main.service|-|$SATROOT/d_qual|-|0|-
+auto-multi-partof|ensemble-views.service|-|ensemble-main.service|$SATROOT/d_multi|-|0|-
+explicit-target-mismatch|ensemble-views.service|u:ensemble-other.service|-|$SATROOT/d_qual|-|0|-
+explicit-other-target-qualified|ensemble-views.service|u:ensemble-other.service|-|$SATROOT/d_other|-|0|-
+auto-no-core-partof|ensemble-views.service|-|ensemble-main.service|$SATROOT/d_other|-|0|-
+auto-no-partof|ensemble-views.service|-|ensemble-main.service|$SATROOT/d_nopartof|-|0|-
+leaf-not-satellite|ensemble-peer.service|u:ensemble-main.service|-|$SATROOT/d_peer|-|0|-
+unit-missing|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_missing|-|0|-
+unit-masked|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_masked|-|0|-
+masked-higher-precedence-wins|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_mask_prec_a,$SATROOT/d_mask_prec_b|-|0|-
+exotic-alias|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_alias|-|0|-
+partof-in-dropin|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_dropin_partof|-|0|-
+dropin-relationship-key-after|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_dropin_after|-|0|-
+dropin-relationship-key-execstart|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_dropin_exec|-|0|-
+benign-dropin-qualified|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_dropin_benign|-|0|-
+quoted-partof-unparsable|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_quoted|-|0|-
+continuation-line-unparsable|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_cont|-|0|-
+line-without-eq-unparsable|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_noeq|-|0|-
+non-regular-unit-unreadable|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_dirunit|-|0|-
+dropin-same-name-higher-precedence-bad|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_mo_bad_a,$SATROOT/d_mo_bad_b|-|0|-
+dropin-same-name-higher-precedence-good|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_mo_good_a,$SATROOT/d_mo_good_b|-|0|-
+dropin-lex-order-both-read|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_mo_lex|-|0|-
+dropin-across-dirs-merged|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_mo_across_a,$SATROOT/d_mo_across_b|-|0|-
+dropin-exotic-alt-dir|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_mo_altdir|-|0|-
+dropin-non-conf-ignored|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_mo_noconf|-|0|-
+userbus-unresolved-env|ensemble-satellite-views@live.service|u:ensemble-main.service|-|$SATROOT/d_sat|-|0|-
+shapeA-override-of-usernamed-leaf|ensemble-satellite-views@live.service|u:ensemble-main.service|-|$SATROOT/d_sat|ensemble-views.service ensemble-satellite-*@*.service|0|-
+override-without-partof|ensemble-satellite-views@live.service|-|ensemble-main.service|$SATROOT/d_sat_nopartof|ensemble-views.service ensemble-satellite-*@*.service|0|-
+non-linux-noop|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_qual|-|1|-
+no-core-leaves|ensemble-views.service|-|-|$SATROOT/d_qual|-|0|-
+no-satellite-leaves|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_qual|SPACE|0|-
+leaf-empty||u:ensemble-main.service|-|$SATROOT/d_qual|-|0|-
+userbus-resolved-env|ensemble-satellite-views@dev.service|-|-|-|-|0|dev
+userbus-other-env|ensemble-satellite-views@live.service|-|-|-|-|0|dev
+userbus-opt-out|ensemble-satellite-views@dev.service|-|-|-|-|0|off
+userbus-garbage-no-signal|ensemble-satellite-views@dev.service|-|-|-|-|0|bogus
+userbus-user-manager-leaf|user@1000.service|-|-|-|-|0|dev
+userbus-portal-leaf|xdg-desktop-portal.service|-|-|-|-|0|dev
+userbus-prefix-variant|xensemble-satellite-views@dev.service|-|-|-|-|0|dev
+userbus-suffix-variant|ensemble-satellite-views@dev.service.bak|-|-|-|-|0|dev
+userbus-empty-env-name|ensemble-satellite-views@.service|-|-|-|-|0|dev
+userbus-other-env-shapeA-override|ensemble-satellite-views@live.service|u:ensemble-main.service|-|$SATROOT/d_sat|ensemble-views.service ensemble-satellite-*@*.service|0|dev
 "
 # the unreadable-file row only exists where chmod 000 actually denies the read
 if [ "$(id -u)" != "0" ]; then
     SAT_ROWS="$SAT_ROWS
-unreadable-unit-file|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_unreadable|-|0"
+unreadable-unit-file|ensemble-views.service|u:ensemble-main.service|-|$SATROOT/d_unreadable|-|0|-"
 fi
 
 PY_SAT_LINES="$(printf '%s\n' "$SAT_ROWS" | grep -v '^$' | python3 "$WORK/sat_runner.py" "$REPO_ROOT")"
 
 SAT_N=0
 SAT_CARVED=0
-while IFS='|' read -r scase sleaf starget score sdirs sleaves snonlinux; do
+while IFS='|' read -r scase sleaf starget score sdirs sleaves snonlinux sselfenv; do
     [ -n "$scase" ] || continue
     SAT_N=$((SAT_N + 1))
     if [ -z "$score" ] || [ "$score" = "-" ]; then
@@ -529,7 +552,7 @@ while IFS='|' read -r scase sleaf starget score sdirs sleaves snonlinux; do
     else
         sh_core=" ${score//,/ }"
     fi
-    sh_out="$(sh_sat "$sleaf" "$starget" "$sh_core" "$sdirs" "$sleaves" "$snonlinux")"
+    sh_out="$(sh_sat "$sleaf" "$starget" "$sh_core" "$sdirs" "$sleaves" "$snonlinux" "$sselfenv")"
     sh_verdict="${sh_out%%|*}"
     sh_reason="${sh_out#*|}"
     py_line="$(printf '%s\n' "$PY_SAT_LINES" | grep "^$scase|")"
@@ -542,7 +565,7 @@ done <<EOF
 $SAT_ROWS
 EOF
 
-[ "$SAT_N" -ge 30 ] && _pass "B2 corpus size ($SAT_N rows)" || _fail "B2 corpus too small" ">=30" "$SAT_N"
+[ "$SAT_N" -ge 45 ] && _pass "B2 corpus size ($SAT_N rows)" || _fail "B2 corpus too small" ">=45" "$SAT_N"
 [ "$SAT_CARVED" -gt 0 ] && _pass "B2 corpus exercises the carved verdict ($SAT_CARVED rows)" \
     || _fail "B2 corpus has NO carved row (vacuous)"
 [ "$SAT_CARVED" -lt "$SAT_N" ] && _pass "B2 corpus exercises refusals ($((SAT_N - SAT_CARVED)) rows)" \
@@ -575,10 +598,30 @@ assert_eq "B2 expected lex-order both read" \
     "dropin-lex-order-both-read|unknown|dropin-relationship-key" "$(_sat_line dropin-lex-order-both-read)"
 assert_eq "B2 expected non-linux no-op" \
     "non-linux-noop|unknown|non-linux" "$(_sat_line non-linux-noop)"
-assert_eq "B2 expected post-cutover leaf out of default set (R6)" \
-    "post-cutover-leaf-default-out|unknown|leaf-not-satellite" "$(_sat_line post-cutover-leaf-default-out)"
-assert_eq "B2 expected post-cutover leaf under override" \
-    "post-cutover-leaf-override|satellite|qualified" "$(_sat_line post-cutover-leaf-override)"
+assert_eq "B2 expected userbus resolved-env carved (shape B)" \
+    "userbus-resolved-env|satellite|qualified-user-bus" "$(_sat_line userbus-resolved-env)"
+assert_eq "B2 expected userbus other-env stays owned" \
+    "userbus-other-env|unknown|leaf-not-satellite" "$(_sat_line userbus-other-env)"
+assert_eq "B2 expected userbus opt-out fails closed" \
+    "userbus-opt-out|unknown|leaf-not-satellite" "$(_sat_line userbus-opt-out)"
+assert_eq "B2 expected userbus garbage + no signal fails closed" \
+    "userbus-garbage-no-signal|unknown|leaf-not-satellite" "$(_sat_line userbus-garbage-no-signal)"
+assert_eq "B2 expected user manager leaf (path component) never matched" \
+    "userbus-user-manager-leaf|unknown|leaf-not-satellite" "$(_sat_line userbus-user-manager-leaf)"
+assert_eq "B2 expected portal leaf never matched" \
+    "userbus-portal-leaf|unknown|leaf-not-satellite" "$(_sat_line userbus-portal-leaf)"
+assert_eq "B2 expected prefix variant never matched" \
+    "userbus-prefix-variant|unknown|leaf-not-satellite" "$(_sat_line userbus-prefix-variant)"
+assert_eq "B2 expected suffix variant never matched" \
+    "userbus-suffix-variant|unknown|leaf-not-satellite" "$(_sat_line userbus-suffix-variant)"
+assert_eq "B2 expected empty-env unit name never matched" \
+    "userbus-empty-env-name|unknown|leaf-not-satellite" "$(_sat_line userbus-empty-env-name)"
+assert_eq "B2 expected shape-A override still routes a userbus-named leaf (selfenv mismatch)" \
+    "userbus-other-env-shapeA-override|satellite|qualified" "$(_sat_line userbus-other-env-shapeA-override)"
+assert_eq "B2 expected unresolved self-env fails closed (shape B not matched)" \
+    "userbus-unresolved-env|unknown|leaf-not-satellite" "$(_sat_line userbus-unresolved-env)"
+assert_eq "B2 expected shape-A override of a userbus-named leaf (no selfenv)" \
+    "shapeA-override-of-usernamed-leaf|satellite|qualified" "$(_sat_line shapeA-override-of-usernamed-leaf)"
 assert_eq "B2 expected no-core-leaves short-circuit" \
     "no-core-leaves|unknown|no-core-leaves" "$(_sat_line no-core-leaves)"
 assert_eq "B2 expected no-satellite-leaves" \

@@ -591,8 +591,14 @@ supervised satellite pid from the owned set at both carve points
 (`_supervision_owned_pids` in `scripts/upgrade/lib.sh` and the pid-scoped
 stop's `_classify` in `scripts/stop-ensemble.sh`): cgroup leaf ∈ the satellite
 leaf set (default only `ensemble-views.service`) AND the BASE unit file
-declares `PartOf=<our unit>` — strict, fail-closed. With a live satellite the
-supervision preflight is `conforming` and no pid-scoped stop shape signals it.
+declares `PartOf=<our unit>` — strict, fail-closed. A SECOND shape (extension
+2026-12-19; devops `992dc578`, build lane `c339af7d`) is the user-bus
+transient `ensemble-satellite-views@<self-env>.service` (leaf under
+`user.slice/user-1000.slice/user@1000.service/app.slice/`, no unit file, no
+`PartOf=`): anchored full-leaf equality against the resolved
+`ENSEMBLE_SELF_ENV`; leaf only, never a `user.slice` rule. With a live
+satellite the supervision preflight is `conforming` and no pid-scoped stop
+shape signals it.
 On a UNIT-MANAGED main stop/restart, systemd's own `PartOf=` propagation and
 the `.wants` symlink move the unit; the PID-scope branch leaves the satellite
 on its old release (E10). The fix does not apply to its own promote (the

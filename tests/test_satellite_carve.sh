@@ -20,13 +20,25 @@
 #      ENSEMBLE_RESTART_UNIT target.
 #   B  refusals stay owned — missing unit, masked, PartOf-in-drop-in,
 #      drop-in relationship key, quote/continuation grammar, PartOf to a
-#      non-core unit, unknown leaf, post-cutover leaf (out of scope, R6).
+#      non-core unit, unknown leaf, user-named leaf under an UNRESOLVED or
+#      mismatched self-env (fail closed).
 #   C  the one-line leaf-list extension works (`ENSEMBLE_SUPERVISION_SATELLITE_
 #      LEAVES`) and still requires PartOf.
 #   D  stop-side carve — DRY_RUN: the satellite pid is never "would signal",
 #      the main pid is; no-relationship variant stays owned.
 #   E  structural pins — two carve points exist, ONE predicate, default leaf
 #      set is exactly `ensemble-views.service`, non-Linux reads nothing.
+#   G  SHAPE B (extension 2026-12-19; devops 992dc578, build lane c339af7d):
+#      the user-bus transient satellite `ensemble-satellite-views@<self-env>
+#      .service` (cgroup leaf in
+#      user.slice/user-1000.slice/user@1000.service/app.slice/...). Anchored
+#      leaf match against the RESOLVED self-env; tier-1b census admission
+#      (releases/<ver>/ensemble-prod satellite-exec + cwd=install); census +
+#      stop-side carve-out; self-env source ladder (explicit env / .env rung
+#      / auto-derive); user manager leaf + portal + prefix/suffix variants
+#      never matched; unresolved/opt-out ⇒ stays owned; DUAL_FIGHT preflight
+#      `conforming` with a live user-bus satellite and exit 78 when the env
+#      is mismatched (stray path unchanged). No `user.slice` rule.
 #
 # FENCES (all load-bearing):
 #   * FAKE_HOME under /tmp + POSTGRES_* scrubbed per-variable (never the
@@ -80,6 +92,7 @@ mkdir -p "$TMP/home"
 export HOME="$TMP/home"
 unset POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD POSTGRES_HOST POSTGRES_PORT POSTGRES_URL DATABASE_URL
 unset SUPERVISION_UNIT ENSEMBLE_RESTART_UNIT ENSEMBLE_SUPERVISION_SATELLITE_LEAVES 2>/dev/null || true
+unset ENSEMBLE_SELF_ENV 2>/dev/null || true
 export ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0
 export ENSEMBLE_RAM_GUARD=0
 
@@ -358,6 +371,136 @@ if [ -n "$BASE_TIER" ]; then
 else
     _f "E3 base extraction failed (1ffdb75c2 not in the repo object store)"
 fi
+
+# ── G. shape B: user-bus transient satellite (extension 2026-12-19) ────────
+echo "== G: user-bus transient satellite shape (shape B) =="
+
+# spawn_userbus <leaf> [install_dir] [proc_dir] — a REAL fixture process in
+# the user-bus satellite's argv shape: argv0 <install>/releases/v0.99.0/
+# ensemble-prod + `satellite-exec`, cwd = <install> (so the census admits it
+# via TIER 1b — the token + cwd gate — never tier 1a's current/ensemble-prod).
+mkdir -p "$INSTALL/releases/v0.99.0"
+spawn_userbus() {
+    local leaf="$1" inst="${2:-$INSTALL}" pdir="${3:-$PROC}" p
+    ( cd "$inst" && exec -a "$inst/releases/v0.99.0/ensemble-prod" \
+        python3 -c 'import time; time.sleep(900)' satellite-exec ) >/dev/null 2>&1 &
+    p=$!
+    DECOYS="$DECOYS $p"
+    mkdir -p "$pdir/$p"
+    printf '0::/user.slice/user-1000.slice/user@1000.service/app.slice/%s\n' "$leaf" > "$pdir/$p/cgroup"
+    sleep 0.4
+    printf '%s\n' "$p"
+}
+
+UBD="$(spawn_userbus 'ensemble-satellite-views@dev.service')"
+UBL="$(spawn_userbus 'ensemble-satellite-views@live.service')"
+
+# G0 — tier-1b census admission (not tier 1a): argv token + cwd = INSTALL
+pgrep -f "${INSTALL}/current/ensemble-prod( |$)" 2>/dev/null | grep -qx "$UBD" \
+    && _f "G0 user-bus decoy matched TIER 1A (unexpected argv shape)" || _p
+ps -o args= -p "$UBD" 2>/dev/null | grep -Eq '(ensemble-prod)( |$)' && _p || _f "G0 user-bus argv lacks the ensemble-prod token"
+lsof -a -p "$UBD" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | grep -qx "$(cd -P "$INSTALL" && pwd)" && _p || _f "G0 user-bus cwd is not the install dir"
+
+# G1 — census carve-out: resolved self-env = dev, leaf @dev ⇒ carved;
+# under self-env = live the @dev leaf is NOT matched (stays owned — and the
+# @live leaf IS the one matched)
+OUT="$(ENSEMBLE_SELF_ENV=dev census)"
+in_list "$UBD" "$OUT" && _f "G1 census: user-bus @dev NOT carved (self-env=dev)" || _p
+in_list "$MAIN" "$OUT" && _p || _f "G1 census: main pid lost"
+OUT="$(ENSEMBLE_SELF_ENV=live census)"
+in_list "$UBD" "$OUT" && _p || _f "G1 census: @dev pid NOT owned under self-env=live (fail closed ⇒ stays owned)"
+in_list "$UBL" "$OUT" && _f "G1 census: @live pid NOT carved under self-env=live" || _p
+OUT="$(ENSEMBLE_SELF_ENV=dev census)"
+in_list "$UBL" "$OUT" && _p || _f "G1 census: @live pid not owned under self-env=dev"
+
+# G2 — self-env source ladder: explicit env / .env rung / auto-derive
+RES() { env -u ENSEMBLE_SELF_ENV -u POSTGRES_DB "$@" bash -c '. "$1" >/dev/null 2>&1; _supervision_self_env 2>/dev/null || echo "<none>"' _ "$LIB"; }
+[ "$(RES ENSEMBLE_SELF_ENV=dev)" = "dev" ] && _p || _f "G2 explicit env dev"
+[ "$(RES ENSEMBLE_SELF_ENV=off)" = "<none>" ] && _p || _f "G2 opt-out off ⇒ unresolved"
+[ "$(RES ENSEMBLE_SELF_ENV=bogus)" = "<none>" ] && _p || _f "G2 garbage + no signal ⇒ unresolved"
+mkdir -p "$TMP/inst_dotenv"
+printf 'ENSEMBLE_SELF_ENV=live\n' > "$TMP/inst_dotenv/.env"
+[ "$(RES INSTALL_DIR="$TMP/inst_dotenv")" = "live" ] && _p || _f "G2 .env rung (INSTALL_DIR/.env) ⇒ live"
+[ "$(RES ENSEMBLE_SELF_ENV=demo INSTALL_DIR="$TMP/inst_dotenv")" = "demo" ] && _p || _f "G2 env var wins over .env"
+mkdir -p "$TMP/sbx/releases"
+[ "$(RES INSTALL_DIR="$TMP/sbx")" = "sandbox" ] && _p || _f "G2 auto-derive sandbox (releases/, non-canonical basename)"
+[ "$(RES INSTALL_DIR="$TMP/devwork" POSTGRES_DB=ensemble_dev)" = "dev" ] && _p || _f "G2 auto-derive dev (POSTGRES_DB=ensemble_dev)"
+mkdir -p "$TMP/devwork" "$TMP/agents-ensemble" "$TMP/agents-ensemble-demo"
+printf 'POSTGRES_DB=ensemble_prod\n' > "$TMP/agents-ensemble/.env"
+[ "$(RES INSTALL_DIR="$TMP/agents-ensemble")" = "live" ] && _p || _f "G2 auto-derive live (canonical dir + .env ensemble_prod)"
+printf 'POSTGRES_DB=ensemble_demo\n' > "$TMP/agents-ensemble-demo/.env"
+[ "$(RES INSTALL_DIR="$TMP/agents-ensemble-demo")" = "demo" ] && _p || _f "G2 auto-derive demo (canonical dir + .env ensemble_demo)"
+[ "$(RES ENSEMBLE_SELF_ENV=oops INSTALL_DIR="$TMP/devwork" POSTGRES_DB=ensemble_dev)" = "dev" ] && _p || _f "G2 garbage marker falls through to auto-derive (dev)"
+
+# G3 — .env rung end-to-end through the census: self-env=live staged in
+# $INSTALL/.env (no env var) ⇒ the @live user-bus leaf is carved
+printf 'ENSEMBLE_SELF_ENV=live\n' > "$INSTALL/.env"
+OUT="$(census)"
+in_list "$UBL" "$OUT" && _f "G3 census: .env-rung self-env=live did NOT carve user-bus @live" || _p
+in_list "$UBD" "$OUT" && _p || _f "G3 census: @dev pid not owned under .env self-env=live"
+rm -f "$INSTALL/.env"
+
+# G4 — stop-side carve-out (DRY_RUN): the user-bus @dev satellite is never
+# "would signal"; under self-env=live it stays owned and IS selected
+OUT="$(ENSEMBLE_SELF_ENV=dev stop_dry)"
+printf '%s\n' "$OUT" | grep -q "would signal $UBD" && _f "G4 stop: user-bus @dev pid would be signalled (must be carved; NC12)" || _p
+printf '%s\n' "$OUT" | grep -q "satellite carve-out (C4): pid $UBD sits in satellite cgroup leaf ensemble-satellite-views@dev.service" && _p || _f "G4 stop: carve-out note missing for the user-bus leaf"
+printf '%s\n' "$OUT" | grep -q "would signal $MAIN" && _p || _f "G4 stop: main pid not selected"
+OUT="$(ENSEMBLE_SELF_ENV=live stop_dry)"
+printf '%s\n' "$OUT" | grep -q "would signal $UBD" && _p || _f "G4 stop: user-bus @dev pid NOT selected under self-env=live (fail closed ⇒ stays owned)"
+
+# G5 — DUAL_FIGHT + supervision_preflight with a live user-bus satellite.
+# A second install fixture (INSTALL2) + private proc root keep the census
+# scoped to ONE user-bus decoy (the earlier decoys sit under $INSTALL, so
+# the INSTALL2-anchored census tiers + cwd gate exclude them).
+mkdir -p "$TMP/install2/current" "$TMP/install2/releases/v0.99.0" "$TMP/proc2" "$TMP/bin"
+printf '{"current":"v0.99.0","previous":null,"in_flight":null,"history":[]}\n' > "$TMP/install2/releases/state.json"
+cat > "$TMP/bin/systemctl" <<'STUB'
+#!/bin/bash
+case "$1" in
+    is-active) echo active ;;
+    show)
+        case "$*" in
+            *Restart*) echo no ;;
+            *MainPID*) echo 1 ;;
+            *ControlGroup*) echo "${STUB_CG:-/system.slice/ensemble-main.service}" ;;
+        esac ;;
+esac
+exit 0
+STUB
+chmod +x "$TMP/bin/systemctl"
+UB2="$(spawn_userbus 'ensemble-satellite-views@dev.service' "$TMP/install2" "$TMP/proc2")"
+preflight() { # <selfenv>
+    ENSEMBLE_SUPERVISION=unit ENSEMBLE_RESTART_UNIT=ensemble-main.service \
+    ENSEMBLE_SELF_ENV="$1" PATH="$TMP/bin:$PATH" \
+    bash -c '
+        export INSTALL_DIR="$1" ENSEMBLE_SUPERVISION_PROC_ROOT="$2" PORT="$3"
+        unset ENSEMBLE_SUPERVISION_UNIT_DIRS SUPERVISION_UNIT_DIR
+        . "$4" >/dev/null 2>&1
+        supervision_preflight
+    ' _ "$TMP/install2" "$TMP/proc2" "$PORT" "$LIB" 2>&1
+}
+OUT="$(preflight dev)"; PRC=$?
+[ "$PRC" = "0" ] && _p || _f "G5 preflight with user-bus satellite (self-env=dev) rc=$PRC (want 0)"
+printf '%s\n' "$OUT" | grep -q 'ENSEMBLE_SUPERVISION_OUTCOME=conforming' && _p || _f "G5 preflight outcome not conforming with a live user-bus satellite: $(printf '%s' "$OUT" | tail -3 | tr '\n' ' ')"
+OUT="$(preflight live)"; PRC=$?
+[ "$PRC" = "78" ] && _p || _f "G5 preflight mismatch (self-env=live vs @dev leaf) rc=$PRC (want 78 — stray stays a halt)"
+grep -q 'supervision DUAL_FIGHT (owned-pids-outside-unit-cgroup)' "$TMP/install2/releases/state.json" && _p || _f "G5 preflight mismatch: halt row with the unchanged Check-A fault token not journaled"
+grep -q '"event":"halt"' "$TMP/install2/releases/state.json" && _p || _f "G5 preflight mismatch: no halt row in the journal"
+grep -q 'owned-pids-outside-unit-cgroup' "$LIB" && _p || _f "G5 token missing"
+
+# G6 — structural pins for shape B
+[ "$(grep -c 'journal_history_append halt "supervision DUAL_FIGHT (' "$LIB")" = "3" ] && _p || _f "G6 DUAL_FIGHT emitter count != 3"
+grep -q '^_supervision_satellite_userbus_leaf() {' "$LIB" && _p || _f "G6 userbus leaf predicate missing"
+grep -q 'qualified-user-bus' "$LIB" && _p || _f "G6 qualified-user-bus reason missing"
+grep -q 'ensemble-satellite-views@\${senv}.service' "$LIB" && _p || _f "G6 anchored assignment form missing"
+# NO broad user.slice rule in the shape-B predicate: the function body must
+# not test the path / `user.slice` at all (leaf-segment equality only)
+UB_BODY="$(sed -n '/^_supervision_satellite_userbus_leaf() {/,/^}/p' "$LIB")"
+printf '%s\n' "$UB_BODY" | grep -q 'user\.slice' \
+    && _f "G6 a user.slice test appears in _supervision_satellite_userbus_leaf (forbidden — leaf-only match)" || _p
+printf '%s\n' "$UB_BODY" | grep -qF 'ensemble-satellite-views@' && _p || _f "G6 anchored full-leaf equality missing (unit-name prefix)"
+printf '%s\n' "$UB_BODY" | grep -qF '{senv}.service" ]' && _p || _f "G6 anchored full-leaf equality missing (resolved-env suffix)"
 
 # ── summary ─────────────────────────────────────────────────────────────────
 echo

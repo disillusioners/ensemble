@@ -506,6 +506,18 @@ missing unit ⇒ the pid stays owned). With a live satellite
 no TERM on its pid). Dated pointer: commission job `444af3e6`, board
 `wi-a6590db9`; satellites merge `150db2d00`, 2026-12-19.
 
+**Shape B — the user-bus satellite (extension 2026-12-19; devops `992dc578`,
+build lane `c339af7d`).** The satellite's start unit moved to the USER bus: a
+transient `ensemble-satellite-views@<self-env>.service` (cgroup leaf under
+`user.slice/user-1000.slice/user@1000.service/app.slice/`, no unit file, no
+`PartOf=`). The carve-out recognises it as a SECOND shape: anchored full-leaf
+equality against `ensemble-satellite-views@<self-env>.service` with the
+resolved `ENSEMBLE_SELF_ENV` (env → `INSTALL_DIR/.env` → auto-derive; leaf
+segment only — `user@1000.service` / portals / other user units are never
+matched, and unresolved/opt-out fails closed). It is admitted by census tier
+1b (`releases/<ver>/ensemble-prod satellite-exec`, cwd = install) and carved
+at both carve points like shape A.
+
 **What is systemd, not the pipeline.** On a UNIT-MANAGED main stop/restart
 the unit's own `PartOf=ensemble-main.service` propagates the operation (stop
 unconditionally; restart as TRY-RESTART) and the `.wants` symlink

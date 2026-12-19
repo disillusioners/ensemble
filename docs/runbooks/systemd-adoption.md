@@ -740,7 +740,9 @@ read at `origin/latest`). **Code:** `scripts/upgrade/lib.sh`
 `_supervision_satellite_carve` + `_supervision_owned_pids` (census);
 `scripts/stop-ensemble.sh` `_classify` (pid-scoped stop); python advisory twin
 `daemon/tools/upgrade_journal.py` `_supervision_classify_satellite`; tests
-`tests/test_satellite_carve.sh` and `tests/test_supervision_twins.sh` §B2.
+`tests/test_satellite_carve.sh` (§G = shape B) and
+`tests/test_supervision_twins.sh` §B2. **Extension 2026-12-19 — the user-bus
+satellite shape (shape B): devops report `992dc578`, build lane `c339af7d`.**
 
 ### 9.1 What the carve-out does (and what it does NOT do)
 
@@ -768,8 +770,43 @@ through ONE predicate, `_supervision_satellite_carve`:
     pid → /proc/<pid>/cgroup → leaf ∈ the satellite leaf set → unit on disk
     → the BASE unit file declares PartOf=<our unit>.
 
-- **Satellite leaf set** — default ONLY `ensemble-views.service`; overridable
-  via `ENSEMBLE_SUPERVISION_SATELLITE_LEAVES` (space-separated names/globs).
+**TWO recognised shapes** (shape B = extension 2026-12-19, devops report
+`992dc578`, build lane `c339af7d`): the satellite's start unit moved to the
+**USER bus** — a transient `ensemble-satellite-views@<self-env>.service`
+whose cgroup leaf is
+`user.slice/user-1000.slice/user@1000.service/app.slice/ensemble-satellite-views@<self-env>.service`
+— NOT a `PartOf=ensemble-main.service` unit in `/system.slice`, and it has NO
+unit file and NO `PartOf=` by design (plan.md:99). Both shapes are recognised:
+
+- **shape A** (pre-cutover, system bus) — `ensemble-views.service`: leaf ∈
+  the satellite leaf set → unit on disk → the BASE file declares
+  `PartOf=<our unit>` (the strict rule below).
+- **shape B** (user-bus transient) — the cgroup **leaf** must equal, anchored
+  in full, `ensemble-satellite-views@<self-env>.service`, where `<self-env>`
+  is the resolved `ENSEMBLE_SELF_ENV` (`dev|demo|live|sandbox`). Leaf segment
+  ONLY — no path / prefix / substring / `user.slice` test: the user manager
+  (`user@1000.service`, a path component), portals
+  (`xdg-desktop-portal*.service`) and every other user unit stay excluded;
+  `@<other-env>`, prefix/suffix variants and `@.service` never match;
+  unresolved or explicit opt-out (`0|false|no|off`) ⇒ no match ⇒ the pid
+  STAYS owned (fail closed). `<self-env>` resolution: `ENSEMBLE_SELF_ENV` env
+  → `INSTALL_DIR/.env` → auto-derive (install dir with `releases/` and a
+  non-canonical basename → `sandbox`; canonical `agents-ensemble` /
+  `agents-ensemble-demo` + `POSTGRES_DB` cross-check → `live`/`demo`;
+  `POSTGRES_DB=ensemble_dev` → `dev`).
+
+**TWO-GATE structure.** A pid is classified at all only if the census
+ownership tiers admit it (gate 1; the user-bus satellite is admitted by TIER
+1b — argv `{release}/ensemble-prod satellite-exec`, i.e.
+`releases/<ver>/ensemble-prod` not `current/ensemble-prod`, + cwd = the
+install dir); the leaf/name match is gate 2. Both carve points call the same
+predicate, so the pid-scoped stop shapes skip the user-bus satellite too (no
+TERM on its pid). No broad `user.slice` rule exists anywhere.
+
+- **Satellite leaf set (shape A only)** — default ONLY
+  `ensemble-views.service`; overridable via
+  `ENSEMBLE_SUPERVISION_SATELLITE_LEAVES` (space-separated names/globs).
+  Shape B is not governed by that list.
 - **<our unit>** — `$SUPERVISION_UNIT`, else `$ENSEMBLE_RESTART_UNIT`; else
   AUTO = the cgroup leaf of at least one OTHER owned candidate (no core
   candidate ⇒ nothing is carved: fail closed).
@@ -833,14 +870,16 @@ the unit: the wants-link must stay; the stop is enough to clear the census.
 already disabled (the old pin's pid-scoped stop TERMs it — NC2 fails). After
 stage, the pin carries the carve-out.
 
-### 9.4 Deferred leaf, kingdom-node hand-off, recorded correction
+### 9.4 Shape B, kingdom-node hand-off, recorded correction
 
-- **Deferred** (satellites Phase-1 lane): the post-cutover transient leaf
-  `ensemble-satellite-*@*.service` is NOT in the leaf set. plan.md:99 gives
-  that transient unit NO `PartOf=`/`Wants=` by design, so the
-  `PartOf=$SUPERVISION_UNIT` primary cannot apply to it; and `--unit=` values
-  are unguarded today (plan W2) — the leaf is taken in ONE line of
-  `_supervision_satellite_leaves` TOGETHER with its `--unit=` guard.
+- **Shape B is recognised** (extension 2026-12-19 — supersedes the earlier
+  "transient leaf deferred" wording): the user-bus transient
+  `ensemble-satellite-views@<self-env>.service` is carved by its anchored
+  leaf match against the resolved self-env (§9.1) even though plan.md:99
+  gives it NO `PartOf=`/`Wants=` — it needs neither. The `--unit=` guard
+  (plan W2: option values bypass the guard) remains the satellites Phase-1
+  lane's; a process that can already mint a unit under the exact attested
+  `@<self-env>` name is inside that recorded residual, not solved here.
 - **Kingdom-node hand-off:** when the kingdom-node starts managing the
   satellite, the unit retires and this preflight arm narrows to the
   kingdom-node's own satellite record.
