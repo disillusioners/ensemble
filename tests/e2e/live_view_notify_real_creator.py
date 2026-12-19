@@ -503,6 +503,18 @@ class RealCreatorHarness:
             "OPENAI_MODEL": self.env_values["OPENAI_MODEL"],
             "OPENAI_MODEL_TITLE": self.env_values["OPENAI_MODEL_TITLE"],
             "SYSTEM_ENCRYPTION_KEY": self.env_values["SYSTEM_ENCRYPTION_KEY"],
+            # THE MCP FENCE (2026-12-19 harness quick fix): the webfetch
+            # / context7 builtins spawn uvx/npx children whose cold start
+            # (a fresh wave HOME => an empty package cache, no
+            # UV_CACHE_DIR in the MCP default env) stalled MAIN >60 s and
+            # the creator mappings POST timed out with a bare
+            # TimeoutError BEFORE any verdict. The MCP lane is NOT under
+            # test in this rig; disabling the two builtins is the
+            # documented fence (bootstrap skips+deactivates the rows,
+            # warmup skips registration, preload skips the rows; a later
+            # normal boot re-activates the shared dev-DB rows).
+            "MCP_DISABLE_BUILT_IN_WEBFETCH": "true",
+            "MCP_DISABLE_BUILT_IN_CONTEXT7": "true",
             # A first boot against the shared dev DB is the ambient tier.
             "ENSEMBLE_DB_AMBIENT_ALLOW": "1",
         }
