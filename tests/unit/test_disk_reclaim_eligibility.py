@@ -3200,3 +3200,260 @@ class TestOwnerLiveness:
         assert core.OWNERSHIP_VERDICTS == frozenset({
             core.OWNERSHIP_LIVE_LANE, core.OWNERSHIP_DEAD_LANE, core.OWNERSHIP_UNKNOWN,
             core.OWNERSHIP_NOT_OWNED, core.OWNERSHIP_NOT_APPLICABLE})
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# THE PRIVILEGED PID PROOF (the non-dumpable same-uid process)
+# ─────────────────────────────────────────────────────────────────────────────
+
+class TestPrivilegedPidProof:
+    @staticmethod
+    def _proc_with_unreadable_pid(tmp_path, pid=7):
+        proc = tmp_path / "proc"
+        proc.mkdir()
+        pdir = proc / str(pid)
+        pdir.mkdir()
+        (pdir / "status").write_text(
+            f"Name:\tsleeper\nState:\tS\nUid:\t{os.getuid()}\t{os.getuid()}\t{os.getuid()}\t{os.getuid()}\n",
+            encoding="utf-8")
+        (pdir / "cmdline").write_bytes(b"sleeper\x00")
+        fd = pdir / "fd"
+        fd.mkdir()
+        os.chmod(fd, 0o000)
+        (pdir / "comm").write_text("gpg-agent\n", encoding="utf-8")
+        (pdir / "cgroup").write_text(
+            f"0::/user.slice/user-{os.getuid()}.slice/user@{os.getuid()}.service/app.slice/gpg-agent.service\n",
+            encoding="utf-8")
+        return proc
+
+    def test_privileged_probe_command_exact(self):
+        assert core.privileged_probe_command(42) == (
+            "sudo", "-n", "--", "lsof", "-a", "-p", "42", "-Fpn")
+
+    def test_probe_complete_with_names(self, tmp_path):
+        def run(argv):
+            return ("p7\nn/some/file\n", "", 0, False)
+        pr = core.probe_unreadable_pid(7, run_capture=run, proc_root=str(tmp_path))
+        assert pr.state == core.PROOF_COMPLETE
+        assert pr.paths == ("/some/file",)
+
+    def test_probe_complete_inside_tree_is_held(self, tmp_path):
+        proc = self._proc_with_unreadable_pid(tmp_path)
+        tree = tmp_path / "tree"; tree.mkdir()
+        handle = tree / "x"; handle.write_text("x")
+        os.chmod(proc / "7" / "fd", 0o755)
+        # make fd readable but empty (leg readable? need unreadable fd for leg_errors)
+        os.chmod(proc / "7" / "fd", 0o000)
+        proof = core.PrivilegedPidProof(pid=7, state=core.PROOF_COMPLETE,
+                                        source="sudo-lsof-p", paths=(str(handle),))
+        scan = core.collect_occupancy_scan(str(proc), uids={os.getuid()})
+        uid, err = core.tree_owner_uid(str(tree))
+        dec = core.evaluate_occupancy(scan, str(tree), owner_uid=uid,
+                                      owner_uid_error=err, privileged_proofs={7: proof})
+        assert dec.verdict == core.OCCUPANCY_HELD
+        assert dec.held_pids == (7,)
+
+    def test_probe_complete_outside_clears(self, tmp_path):
+        proc = self._proc_with_unreadable_pid(tmp_path)
+        tree = tmp_path / "tree"; tree.mkdir()
+        proof = core.PrivilegedPidProof(pid=7, state=core.PROOF_COMPLETE,
+                                        source="sudo-lsof-p", paths=("/totally/outside",))
+        scan = core.collect_occupancy_scan(str(proc), uids={os.getuid()})
+        uid, err = core.tree_owner_uid(str(tree))
+        dec = core.evaluate_occupancy(scan, str(tree), owner_uid=uid,
+                                      owner_uid_error=err, privileged_proofs={7: proof})
+        assert dec.verdict == core.OCCUPANCY_NOT_HELD
+        assert dec.cleared_pids == (7,)
+        assert "proc:cleared:pid=7:leg=sudo-lsof-p" in dec.reason
+
+    def test_probe_unparseable_name_unknown(self, tmp_path):
+        proc = self._proc_with_unreadable_pid(tmp_path)
+        tree = tmp_path / "tree"; tree.mkdir()
+        proof = core.PrivilegedPidProof(pid=7, state=core.PROOF_COMPLETE,
+                                        source="sudo-lsof-p", paths=("/bad\x00path",))
+        scan = core.collect_occupancy_scan(str(proc), uids={os.getuid()})
+        uid, err = core.tree_owner_uid(str(tree))
+        dec = core.evaluate_occupancy(scan, str(tree), owner_uid=uid,
+                                      owner_uid_error=err, privileged_proofs={7: proof})
+        assert dec.verdict == core.OCCUPANCY_UNKNOWN
+        assert "unparseable-path" in dec.reason
+
+    def test_proof_vanished_clears_nothing(self, tmp_path):
+        proc = self._proc_with_unreadable_pid(tmp_path)
+        tree = tmp_path / "tree"; tree.mkdir()
+        proof = core.PrivilegedPidProof(pid=7, state=core.PROOF_VANISHED,
+                                        source="sudo-lsof-p")
+        scan = core.collect_occupancy_scan(str(proc), uids={os.getuid()})
+        uid, err = core.tree_owner_uid(str(tree))
+        dec = core.evaluate_occupancy(scan, str(tree), owner_uid=uid,
+                                      owner_uid_error=err, privileged_proofs={7: proof})
+        assert dec.verdict == core.OCCUPANCY_NOT_HELD
+        assert dec.cleared_pids == ()
+        assert dec.vanished >= 1
+
+    def test_probe_vanished(self, tmp_path):
+        def run(argv):
+            return ("", "", 1, False)
+        pr = core.probe_unreadable_pid(7, run_capture=run, proc_root=str(tmp_path / "nope"))
+        assert pr.state == core.PROOF_VANISHED
+
+    def test_probe_vanished_live_pid_is_error(self, tmp_path):
+        proc = tmp_path / "proc"; proc.mkdir()
+        (proc / "7").mkdir()
+        def run(argv):
+            return ("", "", 1, False)
+        pr = core.probe_unreadable_pid(7, run_capture=run, proc_root=str(proc))
+        assert pr.state == core.PROOF_ERROR
+        assert pr.error == "lsof-no-names-pid-alive"
+
+    def test_probe_warned_stderr_is_error(self, tmp_path):
+        def run(argv):
+            return ("", "warn", 1, False)
+        pr = core.probe_unreadable_pid(7, run_capture=run, proc_root=str(tmp_path / "nope"))
+        assert pr.state == core.PROOF_ERROR
+
+    def test_probe_rc2_is_error(self, tmp_path):
+        def run(argv):
+            return ("", "", 2, False)
+        pr = core.probe_unreadable_pid(7, run_capture=run, proc_root=str(tmp_path / "nope"))
+        assert pr.state == core.PROOF_ERROR
+
+    def test_probe_timeout_is_error(self, tmp_path):
+        def run(argv):
+            return (None, None, None, True)
+        pr = core.probe_unreadable_pid(7, run_capture=run, proc_root=str(tmp_path / "nope"))
+        assert pr.state == core.PROOF_ERROR
+        assert pr.error == "lsof-timeout"
+
+    def test_probe_spawn_failed(self, tmp_path):
+        def run(argv):
+            return (None, None, None, False)
+        pr = core.probe_unreadable_pid(7, run_capture=run, proc_root=str(tmp_path / "nope"))
+        assert pr.state == core.PROOF_ERROR
+        assert pr.error == "sudo-probe-spawn-failed"
+
+    def test_parse_pid_probe_valid(self):
+        pr = core.parse_pid_probe(
+            {"7": {"state": "complete", "paths": ["/a"], "source": "fx"}}, 7)
+        assert pr.state == core.PROOF_COMPLETE
+        assert pr.paths == ("/a",)
+        assert pr.source == "fx"
+
+    def test_parse_pid_probe_invalid_malformations(self):
+        assert core.parse_pid_probe("nope", 7).error == "pid-probe-fixture-invalid"
+        assert core.parse_pid_probe({"7": {"state": "bogus"}}, 7).error == "pid-probe-fixture-invalid"
+        assert core.parse_pid_probe({"7": {"state": "complete", "paths": "x"}}, 7).error == "pid-probe-fixture-invalid"
+        assert core.parse_pid_probe({"7": {"state": "complete", "paths": [1]}}, 7).error == "pid-probe-fixture-invalid"
+        assert core.parse_pid_probe({"7": {"state": "complete", "paths": ["/a"], "source": 5}}, 7).error == "pid-probe-fixture-invalid"
+
+    def test_unclassified_unreadable_pids_filters(self, tmp_path):
+        proc = self._proc_with_unreadable_pid(tmp_path)
+        # readable pid (no leg_errors) not included
+        pdir2 = proc / "8"; pdir2.mkdir()
+        (pdir2 / "status").write_text(
+            f"Name:\tsleeper\nState:\tS\nUid:\t{os.getuid()}\t{os.getuid()}\t{os.getuid()}\t{os.getuid()}\n",
+            encoding="utf-8")
+        (pdir2 / "cmdline").write_bytes(b"sleeper\x00")
+        (pdir2 / "fd").mkdir()
+        (pdir2 / "cgroup").write_text(
+            f"0::/user.slice/user-{os.getuid()}.slice/user@{os.getuid()}.service/init.scope\n",
+            encoding="utf-8")
+        # cgroup-exempt pid (init.scope) not included
+        scan = core.collect_occupancy_scan(str(proc), uids={os.getuid()})
+        pids = core.unclassified_unreadable_pids(scan, os.getuid())
+        assert 7 in pids
+        assert 8 not in pids
+
+    def test_cgroup_exempt_unreadable_not_included(self, tmp_path):
+        proc = tmp_path / "proc"; proc.mkdir()
+        pdir = proc / "11"; pdir.mkdir()
+        (pdir / "status").write_text(
+            f"Name:\tsleeper\nState:\tS\nUid:\t{os.getuid()}\t{os.getuid()}\t{os.getuid()}\t{os.getuid()}\n",
+            encoding="utf-8")
+        (pdir / "cmdline").write_bytes(b"sleeper\x00")
+        fd = pdir / "fd"; fd.mkdir(); os.chmod(fd, 0o000)
+        (pdir / "cgroup").write_text(
+            f"0::/user.slice/user-{os.getuid()}.slice/user@{os.getuid()}.service/init.scope\n",
+            encoding="utf-8")
+        try:
+            scan = core.collect_occupancy_scan(str(proc), uids={os.getuid()})
+        finally:
+            os.chmod(fd, 0o755)
+        pids = core.unclassified_unreadable_pids(scan, os.getuid())
+        assert 11 not in pids
+
+    def test_uid_none_not_included(self, tmp_path):
+        proc = tmp_path / "proc"; proc.mkdir()
+        pdir = proc / "9"; pdir.mkdir()
+        # no status => uid None
+        (pdir / "cmdline").write_bytes(b"sleeper\x00")
+        (pdir / "fd").mkdir()
+        os.chmod(pdir, 0o000)
+        try:
+            scan = core.collect_occupancy_scan(str(proc), uids={os.getuid()})
+        finally:
+            os.chmod(pdir, 0o755)
+        pids = core.unclassified_unreadable_pids(scan, os.getuid())
+        assert 9 not in pids
+
+    def test_readable_holder_not_exempted(self, tmp_path):
+        # proof provided for a readable pid must be ignored
+        proc = tmp_path / "proc"; proc.mkdir()
+        pdir = proc / "10"; pdir.mkdir()
+        (pdir / "status").write_text(
+            f"Name:\tsleeper\nState:\tS\nUid:\t{os.getuid()}\t{os.getuid()}\t{os.getuid()}\t{os.getuid()}\n",
+            encoding="utf-8")
+        (pdir / "cmdline").write_bytes(b"sleeper\x00")
+        (pdir / "cwd").symlink_to(tmp_path)  # not needed
+        fd = pdir / "fd"; fd.mkdir()
+        (pdir / "cgroup").write_text("0::/x\n", encoding="utf-8")
+        tree = tmp_path / "tree"; tree.mkdir()
+        proof = core.PrivilegedPidProof(pid=10, state=core.PROOF_COMPLETE,
+                                        source="sudo-lsof-p", paths=())
+        # make fd readable with a handle inside tree so pid holds
+        os.unlink(pdir / "cwd")
+        handle = tree / "h"; handle.write_text("x")
+        os.symlink(str(handle), fd / "3")
+        scan = core.collect_occupancy_scan(str(proc), uids={os.getuid()})
+        uid, err = core.tree_owner_uid(str(tree))
+        dec = core.evaluate_occupancy(scan, str(tree), owner_uid=uid,
+                                      owner_uid_error=err, privileged_proofs={10: proof})
+        # readable holder still held by its own legs
+        assert dec.verdict == core.OCCUPANCY_HELD
+
+    def test_proof_for_absent_pid_ignored(self, tmp_path):
+        proc = tmp_path / "proc"; proc.mkdir()
+        tree = tmp_path / "tree"; tree.mkdir()
+        proof = core.PrivilegedPidProof(pid=999, state=core.PROOF_COMPLETE,
+                                        source="sudo-lsof-p", paths=(str(tree / "x"),))
+        scan = core.collect_occupancy_scan(str(proc), uids={os.getuid()})
+        uid, err = core.tree_owner_uid(str(tree))
+        dec = core.evaluate_occupancy(scan, str(tree), owner_uid=uid,
+                                      owner_uid_error=err, privileged_proofs={999: proof})
+        # no rows => not held, no cleared
+        assert dec.cleared_pids == ()
+
+    def test_proof_error_fallthrough(self, tmp_path):
+        proc = self._proc_with_unreadable_pid(tmp_path)
+        tree = tmp_path / "tree"; tree.mkdir()
+        proof = core.PrivilegedPidProof(pid=7, state=core.PROOF_ERROR,
+                                        source="sudo-lsof-p", error="boom")
+        scan = core.collect_occupancy_scan(str(proc), uids={os.getuid()})
+        uid, err = core.tree_owner_uid(str(tree))
+        dec = core.evaluate_occupancy(scan, str(tree), owner_uid=uid,
+                                      owner_uid_error=err, privileged_proofs={7: proof})
+        assert dec.verdict == core.OCCUPANCY_UNKNOWN
+        assert "proof=sudo-lsof-p:boom" in dec.reason
+
+    def test_comm_never_decides(self, tmp_path):
+        proc = self._proc_with_unreadable_pid(tmp_path)
+        # change comm name
+        (proc / "7" / "comm").write_text("x\n", encoding="utf-8")
+        tree = tmp_path / "tree"; tree.mkdir()
+        proof = core.PrivilegedPidProof(pid=7, state=core.PROOF_ERROR,
+                                        source="sudo-lsof-p", error="boom")
+        scan = core.collect_occupancy_scan(str(proc), uids={os.getuid()})
+        uid, err = core.tree_owner_uid(str(tree))
+        dec = core.evaluate_occupancy(scan, str(tree), owner_uid=uid,
+                                      owner_uid_error=err, privileged_proofs={7: proof})
+        assert "comm=x" in dec.reason or "comm=gpg-agent" not in dec.reason

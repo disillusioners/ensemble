@@ -3065,3 +3065,152 @@ def test_blocker2_apply_mode_unknown_occupancy_refuses_and_tree_survives(fixture
     assert target in registered
 
 
+
+
+# --------------------------------------------------------------------------
+# THE PRIVILEGED PID PROOF (non-dumpable same-uid process) — executor seam
+# --------------------------------------------------------------------------
+
+def _nd_proc(tmp_path, uid, pid=777):
+    root = os.path.join(str(tmp_path), "proc-nd")
+    os.makedirs(root, exist_ok=True)
+    write_proc_entry(root, pid, uid=uid, unreadable_fd=True, comm="gpg-agent",
+                      cgroup=[f"0::/user.slice/user-{uid}.slice/user@{uid}.service/app.slice/gpg-agent.service"])
+    return root
+
+
+def test_nd_proof_clears_dry_run_and_removes_on_apply(fixture_repo, tmp_path):
+    fr = fixture_repo
+    target = fresh_retire_tree(fr, tmp_path, "wt-nd-clear")
+    uid = os.stat(target).st_uid
+    proc_root = _nd_proc(tmp_path, uid)
+    import json
+    fixture = tmp_path / "probe-clear.json"
+    fixture.write_text(json.dumps({"777": {"state": "complete", "paths": ["/totally/outside"]}}))
+    args = permissive_args(fr, tmp_path)
+    args[args.index("--proc-root") + 1] = proc_root
+    args += ["--pid-probe-fixture", str(fixture)]
+    r = run(*args)
+    assert r.returncode == 0, r.stderr
+    line = verdicts(r.stdout)[target]
+    assert fields(line)["occupancy"] == "not-held", line
+    det = occupancy_detail(r.stderr, target)
+    assert "cleared" in det["reason"], r.stderr
+    assert "pid-probe telemetry:" in r.stderr
+    # apply removes
+    ra = run(*args, "--apply")
+    assert ra.returncode == 0, ra.stderr
+    assert not os.path.exists(target)
+
+
+def test_nd_proof_held_fixture_refuses_apply(fixture_repo, tmp_path):
+    fr = fixture_repo
+    target = fresh_retire_tree(fr, tmp_path, "wt-nd-held")
+    uid = os.stat(target).st_uid
+    proc_root = _nd_proc(tmp_path, uid)
+    handle = os.path.join(target, "dist", "hold.txt")
+    with open(handle, "w") as fh:
+        fh.write("x")
+    import json
+    fixture = tmp_path / "probe-held.json"
+    fixture.write_text(json.dumps({"777": {"state": "complete", "paths": [handle]}}))
+    args = permissive_args(fr, tmp_path)
+    args[args.index("--proc-root") + 1] = proc_root
+    args += ["--pid-probe-fixture", str(fixture)]
+    r = run(*args, "--apply")
+    assert r.returncode == 4, r.stderr
+    assert f"REFUSE(now-occupancy-unknown) {target} reason=held:" in r.stderr
+    assert os.path.isdir(target)
+
+
+def test_nd_proof_error_fixture_refuses_apply(fixture_repo, tmp_path):
+    fr = fixture_repo
+    target = fresh_retire_tree(fr, tmp_path, "wt-nd-err")
+    uid = os.stat(target).st_uid
+    proc_root = _nd_proc(tmp_path, uid)
+    import json
+    fixture = tmp_path / "probe-err.json"
+    fixture.write_text(json.dumps({"777": {"state": "error", "error": "boom"}}))
+    args = permissive_args(fr, tmp_path)
+    args[args.index("--proc-root") + 1] = proc_root
+    args += ["--pid-probe-fixture", str(fixture)]
+    r = run(*args, "--apply")
+    assert r.returncode == 4, r.stderr
+    assert f"REFUSE(now-occupancy-unknown) {target} reason=unknown:" in r.stderr
+    assert os.path.isdir(target)
+
+
+def test_nd_proof_missing_fixture_refuses_apply(fixture_repo, tmp_path):
+    fr = fixture_repo
+    target = fresh_retire_tree(fr, tmp_path, "wt-nd-missing")
+    uid = os.stat(target).st_uid
+    proc_root = _nd_proc(tmp_path, uid)
+    args = permissive_args(fr, tmp_path)
+    args[args.index("--proc-root") + 1] = proc_root
+    args += ["--pid-probe-fixture", str(tmp_path / "no-such-file.json")]
+    r = run(*args, "--apply")
+    assert r.returncode == 4, r.stderr
+    assert os.path.isdir(target)
+
+
+def test_nd_proof_malformed_fixture_refuses_apply(fixture_repo, tmp_path):
+    fr = fixture_repo
+    target = fresh_retire_tree(fr, tmp_path, "wt-nd-malformed")
+    uid = os.stat(target).st_uid
+    proc_root = _nd_proc(tmp_path, uid)
+    fixture = tmp_path / "probe-bad.json"
+    fixture.write_text("{not json")
+    args = permissive_args(fr, tmp_path)
+    args[args.index("--proc-root") + 1] = proc_root
+    args += ["--pid-probe-fixture", str(fixture)]
+    r = run(*args, "--apply")
+    assert r.returncode == 4, r.stderr
+    assert os.path.isdir(target)
+    r2 = run(*[a for a in args if a != "--apply"])
+    det = occupancy_detail(r2.stderr, target)
+    assert "pid-probe-fixture-invalid" in det["reason"] or "fixture-unreadable" in det["reason"], r2.stderr
+
+
+def test_nd_abstain_no_fixture_refuses_apply(fixture_repo, tmp_path):
+    fr = fixture_repo
+    target = fresh_retire_tree(fr, tmp_path, "wt-nd-abstain")
+    uid = os.stat(target).st_uid
+    proc_root = _nd_proc(tmp_path, uid)
+    args = permissive_args(fr, tmp_path)
+    args[args.index("--proc-root") + 1] = proc_root
+    # no --pid-probe-fixture => abstain
+    r = run(*args, "--apply")
+    assert r.returncode == 4, r.stderr
+    assert os.path.isdir(target)
+    assert "pid-probe telemetry: state=abstained(reason=proc-root-test-seam)" in r.stderr
+
+
+def test_nd_stdout_byte_identity(fixture_repo, tmp_path):
+    fr = fixture_repo
+    target = fresh_retire_tree(fr, tmp_path, "wt-nd-byteid")
+    uid = os.stat(target).st_uid
+    proc_root = _nd_proc(tmp_path, uid)
+    import json
+    fixture = tmp_path / "probe-bi.json"
+    fixture.write_text(json.dumps({"777": {"state": "complete", "paths": ["/totally/outside"]}}))
+    args = permissive_args(fr, tmp_path)
+    args[args.index("--proc-root") + 1] = proc_root
+    args += ["--pid-probe-fixture", str(fixture)]
+    r1 = run(*args)
+    r2 = run(*args)
+    assert r1.stdout == r2.stdout
+
+
+def test_nd_telemetry_line_present(fixture_repo, tmp_path):
+    fr = fixture_repo
+    target = fresh_retire_tree(fr, tmp_path, "wt-nd-telem")
+    uid = os.stat(target).st_uid
+    proc_root = _nd_proc(tmp_path, uid)
+    import json
+    fixture = tmp_path / "probe-t.json"
+    fixture.write_text(json.dumps({"777": {"state": "complete", "paths": ["/totally/outside"]}}))
+    args = permissive_args(fr, tmp_path)
+    args[args.index("--proc-root") + 1] = proc_root
+    args += ["--pid-probe-fixture", str(fixture)]
+    r = run(*args)
+    assert "pid-probe telemetry:" in r.stderr
