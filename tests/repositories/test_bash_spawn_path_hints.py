@@ -197,13 +197,12 @@ class TestExtractorMatrix:
         """DOCUMENTED CHOICE: the string form is whitespace-split (no shell
         parsing), so ``"/tmp/a b"`` yields ``"/tmp/a`` + ``b"`` → the first
         segment ``/tmp/a`` is the hint (still a correct /tmp prefix for
-        attribution); ``b"`` is dropped."""
+        attribution); ``b"`` is dropped. List form applies the SAME rule
+        (every item is whitespace-split too)."""
         hints, _ = extract_path_hints('ls "/tmp/a b"')
         assert hints == ["/tmp/a"]
-        # list form: the item is ONE token, so the quoted path survives
-        # quote-stripping whole (with its internal space).
-        hints, _ = extract_path_hints(["'/tmp/a b'"])
-        assert hints == ["/tmp/a b"]
+        hints, _ = extract_path_hints(["ls", '"/tmp/a b"'])
+        assert hints == ["/tmp/a"]
 
     def test_token_over_256_chars_dropped_not_truncated(self) -> None:
         long_tok = "/tmp/" + "a" * 252  # 257 chars
@@ -234,9 +233,13 @@ class TestExtractorMatrix:
             ["tar", "-xf", "/tmp/arch.tar.gz", "-C", "/tmp/out", "K=/tmp/envval", "/tmp/out;"]
         )
         assert hints == ["/tmp/arch.tar.gz", "/tmp/out"]
-        # the list form does NOT whitespace-split an item
+        # the list form ALSO whitespace-splits every item (identical pipeline
+        # as the string form): a bare-path item passes unchanged, an item
+        # with internal whitespace yields its first segment.
+        hints, _ = extract_path_hints(["/tmp/bare"])
+        assert hints == ["/tmp/bare"]
         hints, _ = extract_path_hints(["/tmp/a b"])
-        assert hints == ["/tmp/a b"]
+        assert hints == ["/tmp/a"]
 
     def test_list_form_drops_non_str_items(self) -> None:
         hints, _ = extract_path_hints(["/tmp/a", 1, None, b"/tmp/bytes", 3.5, {"k": "v"}])
@@ -312,6 +315,62 @@ class TestExtractorCwd:
         hints, cwd = extract_path_hints("echo /tmp/p", "/home/u")
         assert hints == ["/tmp/p"]
         assert cwd is None
+
+
+class TestExtractorListFormScriptSplit:
+    """List-form argv: EVERY item is whitespace-split too — a ``sh -c
+    "<script>"`` item's script is tokenized, so list-form spawns are
+    attributable (the requirement-A class). The fence is unchanged."""
+
+    def test_sh_c_script_is_tokenized(self) -> None:
+        hints, cwd = extract_path_hints(
+            ["/bin/sh", "-c", "cat /tmp/list.txt"], cwd=None
+        )
+        assert hints == ["/tmp/list.txt"]
+        assert cwd is None
+
+    def test_env_assignment_item_still_dropped(self) -> None:
+        hints, _ = extract_path_hints(
+            ["env", "FOO=/tmp/secret.csv", "tar", "cf", "/tmp/out.tar"]
+        )
+        assert hints == ["/tmp/out.tar"]
+        assert "/tmp/secret.csv" not in hints
+
+    def test_script_escape_and_foreign_tree_dropped(self) -> None:
+        hints, _ = extract_path_hints(
+            ["sh", "-c", "cat /tmp/../etc/passwd /var/tmp/x"]
+        )
+        assert hints == []
+
+    def test_script_env_value_not_a_hint(self) -> None:
+        hints, _ = extract_path_hints(
+            ["bash", "-c", "echo OPENAI_API_KEY=sk-live; cp /tmp/a /tmp/b"]
+        )
+        assert hints == ["/tmp/a", "/tmp/b"]
+        assert not any("sk-live" in h for h in hints)
+
+    @pytest.mark.parametrize(
+        "cwd, expected",
+        [("/tmp/wd", "/tmp/wd"), ("/var/tmp", None), ("/tmp", None), (None, None)],
+    )
+    def test_list_form_cwd_rules(self, cwd: str | None, expected: str | None) -> None:
+        hints, out_cwd = extract_path_hints(["sh", "-c", "cat /tmp/list.txt"], cwd)
+        assert hints == ["/tmp/list.txt"]
+        assert out_cwd == expected
+
+    def test_script_quotes_punct_dedupe_and_cap_across_items(self) -> None:
+        hints, _ = extract_path_hints(
+            ["bash", "-c", "touch /tmp/x; echo '/tmp/y' /tmp/x /tmp/z)"]
+        )
+        assert hints == ["/tmp/x", "/tmp/y", "/tmp/z"]
+        # cap still counts DISTINCT tokens across the whole argv
+        script = " ".join(f"/tmp/c{i:02d}" for i in range(17))
+        hints, _ = extract_path_hints(["bash", "-c", script, "/tmp/c00"])
+        assert hints == [f"/tmp/c{i:02d}" for i in range(16)]
+
+    def test_non_str_items_still_dropped_in_list_form(self) -> None:
+        hints, _ = extract_path_hints(["sh", "-c", "cat /tmp/a", 7, None, b"/tmp/b"])
+        assert hints == ["/tmp/a"]
 
 
 # ── parse_hints ─────────────────────────────────────────────────────────────
@@ -840,6 +899,17 @@ class TestBashSeamWiring:
         assert "EXIT CODE: 0" in out
         hints = seam.list_recent_hints()
         assert [h.path_hints for h in hints] == [["/tmp/list-a", "/tmp/list-b"]]
+
+    async def test_list_form_sh_c_script_records_hint(self, seam) -> None:
+        """The requirement-A class: a list-form `sh -c "<script>"` spawn
+        must be attributable (the script lives inside ONE argv item)."""
+        out = await bash_module.bash.coroutine(
+            command=["/bin/sh", "-c", "echo K=/tmp/env-v /tmp/sh-c-probe"],
+            instance_id=INSTANCE,
+        )
+        assert "EXIT CODE: 0" in out
+        hints = seam.list_recent_hints()
+        assert [h.path_hints for h in hints] == [["/tmp/sh-c-probe"]]
 
     async def test_no_tmp_command_writes_spawn_row_only(self, seam) -> None:
         out = await bash_module.bash.coroutine(command="echo hi", instance_id=INSTANCE)
