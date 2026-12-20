@@ -98,7 +98,72 @@ OWNERSHIP CENSUS GATE — the canonical ownership vocabulary
 - the vocabulary import itself is a fail-closed event: if
   `disk_reclaim_eligibility.py` cannot be imported, EVERY non-keep tree is
   refused and `--apply` removes nothing.
+  refused and `--apply` removes nothing.
 
+OWNER-LIVENESS LEG (2026-12-20) — the gate gains an owner-liveness leg on top
+of the canonical vocabulary above. A claim row is no longer classified by its
+free-form `state` alone: a claim row whose recorded owner instance is confirmed
+TERMINAL is a DEAD claim (permissive for the retire path); an owner confirmed
+LIVE keeps it an ALIVE claim; an unresolved or unreadable owner stays UNKNOWN
+-> REFUSE (fail-closed, named per row). The leg is an INPUT (a read-only
+`instances` read supplied via `--instance-status`), not a daemon write.
+
+- Owner resolution precedence (fixed): explicit instance-id fields
+  `owner_instance`, `instance_id`, `developer_instance`, `coder_instance`,
+  `instance` (first non-empty wins) -> then the row's `_context_key` (the KV
+  partition key = the writing lineage's tree-root instance id, carried by the
+  census `context_keys` map; an ambiguous key never resolves) -> else UNRESOLVED.
+- Instance status sets: LIVE = running, waiting, paused, waiting_children, idle,
+  queued (non-terminal = live, fail-closed); TERMINAL = completed, terminated,
+  error, failed. A status outside both sets is UNKNOWN.
+- Decision table, in order: state in {closed, released, done, retired, merged} ->
+  DEAD (`state_vocabulary:dead`); owner LIVE -> ALIVE (`owner_live:<status>`);
+  owner TERMINAL -> DEAD (`owner_terminal:<status>`, terminal-owner -> DEAD);
+  owner status outside the vocabulary -> UNKNOWN (`owner_status_unknown:<status>`);
+  owner unresolved OR no liveness input -> state fallback:
+  {active, claimed, running, open} -> ALIVE (`state_vocabulary:live` /
+  `state_nonlive_owner_unresolved:<state|missing>` /
+  `state_nonlive_owner_unverified:<state|missing>`), everything else -> UNKNOWN
+  (REFUSE, unresolved -> REFUSE).
+- Reason tokens (`liveness_source`): `state_vocabulary:dead`,
+  `state_vocabulary:live`, `owner_live:<status>`, `owner_terminal:<status>`,
+  `owner_status_unknown:<status>`,
+  `state_nonlive_owner_unresolved:<state|missing>`,
+  `state_nonlive_owner_unverified:<state|missing>`.
+- HARD RULES: no state value alone clears a claim except the pre-existing DEAD
+  vocabulary; an unresolved or unreadable owner NEVER yields DEAD; with NO
+  instance-status input the classification is EXACTLY the previous behaviour; an
+  EMPTY instances read is NO input; the ownership census completeness rule
+  (`census_read_is_complete` = non-empty AND all rows parsed) is unchanged;
+  OWNED_BY_DEAD_LANE still requires a COMPLETE census.
+
+NEW INPUT `--instance-status FILE` (env default `ENSEMBLE_WT_INSTANCE_STATUS`):
+JSON either a flat `{instance_id: status}` object or an envelope
+`{"read_at": <ISO-8601>, "source": "instances", "statuses": {...}}` produced
+by a READ-ONLY whole-`instances` SELECT. The census file gains optional
+top-level `context_keys` (meta_key -> context_key, only keys that appear under
+exactly ONE context_key), `ambiguous_keys` (list) and `read_at`; the executor
+attaches `_context_key` / `_context_key_ambiguous` to each row. A legacy census
+(no context_keys) behaves exactly as before.
+
+Fail-closed: a missing input = today's behaviour; an unreadable/empty input in a
+dry-run proceeds WITHOUT the liveness leg and prints
+`instance-status=unavailable(<err>)`; in `--apply` an explicitly-passed-but-
+unreadable input is a HARD-REFUSE rc=78
+`instance-status-unreadable-in-apply-mode` (nothing removed).
+
+Evidence: per-tree TEXT token
+`owner=<instance[:8]|->:<status|->:<liveness_source>[@<read_at>]` before
+`reasons=`; the refusal token
+`ownership=<VERDICT>(<reason>;src=<liveness_source>)`; `--json` per-tree fields
+`owner_instance`, `owner_status`, `liveness_source`, `liveness_read_at`;
+top-level `ownership_census.{sha256,read_at,context_keys,ambiguous_keys}` and
+`instance_status.{source,sha256,read_at,count,error}`.
+
+The leg is an INPUT supplied via the executor's `--instance-status` flag
+(read-only instances read), not a daemon-side mutation. S2-O2
+(claim-row ownership for CLOSING a stage tree) is a DIFFERENT gate and is
+unchanged by this leg.
 PROCESS CENSUS COMPLETENESS (D7 leg a — loud UNKNOWN, fail closed where it counts)
 
 - an UNREADABLE `/proc/<pid>/cwd` is **UNKNOWN-HELD** — never unheld: a
@@ -238,7 +303,11 @@ scripts/maintenance/retire_stage_trees.sh \
 
 # with the ownership census (JSON object of wt.active.* / wt.claim.* rows)
 scripts/maintenance/retire_stage_trees.sh --census <census.json>
+scripts/maintenance/retire_stage_trees.sh --census <census.json>
 
+# with the owner-liveness leg (read-only instances read)
+scripts/maintenance/retire_stage_trees.sh --census <census.json> \
+    --instance-status <instance-status.json>
 # act (promote-success event / scheduler)
 scripts/maintenance/retire_stage_trees.sh --apply --census <census.json>
 
@@ -253,10 +322,14 @@ Each verdict line records the axes:
     unpushed=<n|unknown> held=<no|yes:pids|unknown(census-partial)|
     unknown(census-unavailable:<err>)>
     d4=<elsewhere|nowhere-else> ownership=<verdict|unavailable>
+    owner=<instance[:8]|->:<status|->:<liveness_source>[@<read_at>]
     reasons=<comma-separated named reasons>
     [retire-proof=successor=<tag>;event=<name>;ts=<journal ts>;
      source=<journal file>;head=<full sha>;tag=<tag>;census=<proc state>]
 ```
+
+The ownership verdict carries the liveness source as a refusal suffix when it
+refuses: `ownership=<VERDICT>(<reason>;src=<liveness_source>)`.
 
 A RETIRE verdict carries the `retire-proof=` trailer: the proving promote
 EVENT, the journal SOURCE FILE it was read from (the live
@@ -264,7 +337,13 @@ EVENT, the journal SOURCE FILE it was read from (the live
 `releases/journal-history/*.json` archive), the git ancestry (full HEAD
 sha + the tree's tag) and the PROC-census state at decision time
 (`complete|partial|unavailable`).
+(`complete|partial|unavailable`).
 
+### --json evidence fields (owner-liveness leg)
+
+Per-tree: `owner_instance`, `owner_status`, `liveness_source`,
+`liveness_read_at`. Top-level: `ownership_census.{sha256,read_at,context_keys,
+ambiguous_keys}` and `instance_status.{source,sha256,read_at,count,error}`.
 ### Census provenance — what the ownership census IS and how to produce it
 
 TWO CENSUSES, TWO LEDGERS.  The ownership census (below) answers "which lane
@@ -332,6 +411,43 @@ psql "$READ_ONLY_DSN" -A -t -c "SET default_transaction_read_only=on" \
 # that returns nothing.  To make an empty read explicit, normalise it:
 jq 'if .rows == null then .rows = {} else . end' /tmp/wt-census.json \
    > /tmp/wt-census.json.tmp && mv /tmp/wt-census.json.tmp /tmp/wt-census.json
+
+# TWO-ARTIFACT READ-ONLY RECIPE (2026-12-20): the census gains optional
+# top-level `context_keys` (meta_key -> context_key, only keys that appear
+# under exactly ONE context_key), `ambiguous_keys` (list) and `read_at`; the
+# executor attaches `_context_key` / `_context_key_ambiguous` to each row.
+# A legacy census (no context_keys) behaves exactly as before.
+# (1) OWNERSHIP CENSUS — whole-table, claim-shape, with context_keys:
+psql "$READ_ONLY_DSN" -A -t -c "SET default_transaction_read_only=on" \
+  -c "WITH claims AS (
+        SELECT meta_key, meta_value, context_key
+        FROM shared_context_metadata
+        WHERE (meta_key LIKE 'wt.active.%' OR meta_key LIKE 'wt.claim.%')
+          AND jsonb_typeof(meta_value) = 'object'
+          AND meta_value ? 'path'
+      )
+      SELECT json_build_object('scope', 'whole-table', 'read_at', now(),
+              'rows', (SELECT json_object_agg(meta_key, meta_value) FROM claims),
+              'context_keys', (SELECT json_object_agg(meta_key, context_key)
+                               FROM claims
+                               GROUP BY meta_key
+                               HAVING count(DISTINCT context_key) = 1),
+              'ambiguous_keys', coalesce((SELECT json_agg(meta_key)
+                                          FROM claims
+                                          GROUP BY meta_key
+                                          HAVING count(DISTINCT context_key) > 1), '[]'::json))" \
+  > /tmp/wt-census.json
+
+# (2) INSTANCE STATUS — read-only whole-`instances` SELECT:
+psql "$READ_ONLY_DSN" -A -t -c "SET default_transaction_read_only=on" \
+  -c "SELECT json_build_object('read_at', now(), 'source', 'instances',
+          'statuses', (SELECT json_object_agg(instance_id, status) FROM instances))" \
+  > /tmp/wt-instance-status.json
+
+# Pass the instance-status artifact to the executor:
+#   scripts/maintenance/retire_stage_trees.sh --census /tmp/wt-census.json \
+#       --instance-status /tmp/wt-instance-status.json
+# (or set ENSEMBLE_WT_INSTANCE_STATUS=/tmp/wt-instance-status.json).
 
 # SCOPE MATTERS, and the census reports it honestly.  Two shapes were
 # measured on the live host (2026-12-15):
