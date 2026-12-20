@@ -69,6 +69,7 @@ from daemon.tools.upgrade_journal import (
     NONCE_RE,
     NONCE_TTL_S,
     USER_ORIGIN_CHAT_SOURCE_TYPES,
+    USER_ORIGIN_WINDOW_S,
     JournalTorn,
     PendingAction,
     PendingOp,
@@ -832,34 +833,97 @@ class TestNonceStore:
         ttl = uj.parse_iso_utc(action.ttl_expires_at) - uj.parse_iso_utc(action.issued_at)
         assert abs(ttl.total_seconds() - NONCE_TTL_S) < 5
 
-    def test_manager_fallback_nonce_literal_matches_canonical(self) -> None:
-        """ADR-036 + FIX-BACK review hygiene N1: ``daemon/manager.py:4078``
-        carries a defensive pragma fallback (``NONCE_TTL_S = 60 * 60``)
-        that fires ONLY when the canonical ``daemon.tools.upgrade_journal``
-        import fails. The fallback exists precisely for that failure
-        mode, so aliasing it at the site is IMPOSSIBLE-by-construction
-        (a module-level re-export from upgrade_journal would defeat the
-        pragma's purpose — the pragma must be a self-contained literal).
-        The chosen pin is therefore dual-mode: assert the canonical is
-        reachable AND the pragma fallback's literal matches the canonical
-        post-ADR-036 value, so a drift between the two surfaces here
-        before any user-origin window is stamped with the wrong TTL."""
-        # (a) the canonical is reachable AND reflects the ADR-036 width.
-        assert NONCE_TTL_S == 60 * 60, (
-            f"canonical NONCE_TTL_S drifted from ADR-036 (60min): {NONCE_TTL_S!r}"
+    # ── nonce-TTL vs user-origin-window SPLIT (2026-12-20) ───────────────
+    # Two SEPARATE controls now share a file but not a width:
+    #   NONCE_TTL_S          = §4.3 promote nonce TTL (8h, Emperor
+    #                          directive 2026-12-20 amending ADR-036)
+    #   USER_ORIGIN_WINDOW_S = user-origin provenance window (60min, the
+    #                          DF-4 hazard boundary — UNCHANGED)
+    # The predicates below are PURE (value in → verdict out) so the pins
+    # can be COUNTER-MUTATED: each pin is evaluated against the real value
+    # AND against a reverted/widened mutant, proving the pin reds on the
+    # mutation it guards and stays green on the OTHER control's mutation.
+    @staticmethod
+    def _nonce_pin(value: int) -> bool:
+        """The NONCE pin as a pure predicate (8h, Emperor directive)."""
+        return value == 8 * 60 * 60
+
+    @staticmethod
+    def _window_pin(value: int) -> bool:
+        """The WINDOW pin as a pure predicate (60min, DF-4 boundary)."""
+        return value == 60 * 60
+
+    def test_nonce_ttl_is_eight_hours(self) -> None:
+        """NONCE_TTL_S = 8h per the Emperor directive 2026-12-20 (a dated
+        amendment to ADR-036, which had set 60min)."""
+        assert self._nonce_pin(NONCE_TTL_S), (
+            "NONCE_TTL_S must be 8 * 60 * 60 (8h) per the Emperor directive "
+            f"2026-12-20 (dated amendment to ADR-036); got {NONCE_TTL_S!r}"
         )
-        # (b) the manager-side pragma fallback carries the same literal.
-        # Inspect the source of the stamp method (the only call site of
-        # the fallback) — the literal ``NONCE_TTL_S = 60 * 60`` must
-        # appear in the pragma branch so a widening in the canonical
-        # forces an explicit update of the fallback in lockstep.
+
+    def test_user_origin_window_is_60min(self) -> None:
+        """USER_ORIGIN_WINDOW_S stays 60min: the DF-4 hazard boundary is a
+        SEPARATE control from the promote nonce TTL and was not widened."""
+        assert self._window_pin(USER_ORIGIN_WINDOW_S), (
+            "USER_ORIGIN_WINDOW_S must remain 60 * 60 (60min, DF-4 hazard "
+            f"boundary) — it is a separate control from NONCE_TTL_S; got "
+            f"{USER_ORIGIN_WINDOW_S!r}"
+        )
+
+    def test_counter_mutation_nonce_reverted_reds_nonce_only(self) -> None:
+        """Counter-mutation: reverting the nonce to 60min REDS the NONCE pin
+        while the WINDOW pin stays GREEN (the pins are independent)."""
+        mutant = 60 * 60  # the pre-directive ADR-036 width
+        assert not self._nonce_pin(mutant), (
+            "NONCE pin failed to redden on the 60min revert mutant"
+        )
+        assert self._window_pin(mutant), (
+            "WINDOW pin reddened on a NONCE-only mutation — the two pins "
+            "are not independent"
+        )
+
+    def test_counter_mutation_window_widened_reds_window_only(self) -> None:
+        """Counter-mutation: widening the window to 8h REDS the WINDOW pin
+        while the NONCE pin stays GREEN (the pins are independent)."""
+        mutant = 8 * 60 * 60  # the nonce width must NOT leak into the window
+        assert not self._window_pin(mutant), (
+            "WINDOW pin failed to redden on the 8h widening mutant"
+        )
+        assert self._nonce_pin(mutant), (
+            "NONCE pin reddened on a WINDOW-only mutation — the two pins "
+            "are not independent"
+        )
+
+    def test_manager_fallback_nonce_literal_matches_canonical(self) -> None:
+        """FIX-BACK review hygiene N1 (re-pointed 2026-12-20): the stamp
+        method in ``daemon/manager.py`` carries a defensive pragma fallback
+        that fires ONLY when the canonical ``daemon.tools.upgrade_journal``
+        import fails. The fallback exists precisely for that failure mode,
+        so aliasing it at the site is IMPOSSIBLE-by-construction (a
+        module-level re-export from upgrade_journal would defeat the
+        pragma's purpose — the pragma must be a self-contained literal).
+
+        The pin is now SPLIT-AWARE: the stamp method must consume the
+        WINDOW constant (not the nonce TTL) from the canonical module, and
+        its pragma literal must mirror the WINDOW width (60min)."""
         import inspect
         from daemon.manager import InstanceManager
         src = inspect.getsource(InstanceManager.stamp_user_origin_window)
-        assert "NONCE_TTL_S = 60 * 60" in src, (
-            "daemon/manager.py fallback NONCE_TTL_S literal drifted from "
-            "ADR-036 (must remain 60 * 60); update daemon/manager.py:4078 "
-            "in lockstep with daemon/tools/upgrade_journal.py:116"
+        assert "USER_ORIGIN_WINDOW_S = 60 * 60" in src, (
+            "daemon/manager.py fallback USER_ORIGIN_WINDOW_S literal drifted "
+            "from the 60min DF-4 hazard boundary; update it in lockstep with "
+            "daemon/tools/upgrade_journal.py:170"
+        )
+        assert (
+            "from daemon.tools.upgrade_journal import USER_ORIGIN_WINDOW_S" in src
+        ), (
+            "daemon/manager.py must import USER_ORIGIN_WINDOW_S from "
+            "daemon.tools.upgrade_journal (the WINDOW control's SSOT)"
+        )
+        assert "NONCE_TTL_S" not in src, (
+            "daemon/manager.py stamp_user_origin_window still references "
+            "NONCE_TTL_S — the user-origin window is a SEPARATE control from "
+            "the promote nonce TTL and must not inherit its width"
         )
 
 

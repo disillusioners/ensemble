@@ -166,7 +166,8 @@ LOCK_STALE_S = 300              # lib.sh LOCK_STALE_S
 # back to the default via _env_int (a garbage bound reading as 0 would
 # reap FRESH siblings — the inverse failure).
 ROLLBACK_LOCK_STALE_PRUNE_S_DEFAULT = 7 * 24 * 60 * 60
-NONCE_TTL_S = 60 * 60           # §4.3 nonce TTL (60min; widened from 15min per user decision 2026-09-30, ADR-036)
+NONCE_TTL_S = 8 * 60 * 60       # §4.3 nonce TTL (480min = 8h; widened from 60min per Emperor directive 2026-12-20, dated amendment to ADR-036)
+USER_ORIGIN_WINDOW_S = 60 * 60  # user-origin provenance window TTL (DF-4 60min hazard boundary; UNCHANGED at 60min — a SEPARATE control from the nonce TTL; consumed by manager.stamp_user_origin_window)
 PENDING_OP_EXPIRE_RESTART_S = 30 * 60    # D-FA1.1 restart +30min
 PENDING_OP_EXPIRE_PROMOTE_S = 10 * 60    # D-FA1.1 promote +10min outer window
 RECONCILE_GRACE_S = 10 * 60     # grace past expires_at before a dead op is
