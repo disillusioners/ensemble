@@ -361,12 +361,13 @@ def _renderer_question_specs(questions) -> list[dict]:
     return specs
 
 
-#: Publish-time renderer selector (D5/D5a). ``template`` is the soak
-#: DEFAULT; the Phase-9 flip changes the default to ``shell``. Legacy
-#: published views are never converted (their file stays a template).
+#: Publish-time renderer selector (D5/D5a). ``shell`` is the
+#: default for NEW publishes (Emperor directive 2026-12-20); ``template``
+#: is retired for new publishes (typed refusal). Legacy published views
+#: are never converted (their file stays a template).
 RENDERER_TEMPLATE = "template"
 RENDERER_SHELL = "shell"
-RENDERER_SELECTOR_DEFAULT = RENDERER_TEMPLATE
+RENDERER_SELECTOR_DEFAULT = RENDERER_SHELL
 _RENDERER_CHOICES = (RENDERER_TEMPLATE, RENDERER_SHELL)
 
 
@@ -616,10 +617,11 @@ class ViewQaPublishInput(BaseModel):
         Field(
             default=RENDERER_SELECTOR_DEFAULT,
             description=(
-                "Publish-time page renderer. 'template' (default during "
-                "soak) renders the legacy interactive page; 'shell' "
-                "publishes the Angular SPA shell. Existing published "
-                "views are never converted by this selector."
+                "Publish-time page renderer. 'shell' (the Angular SPA "
+                "shell) is the DEFAULT; 'template' is retired for new "
+                "publishes (existing template views keep serving "
+                "byte-for-byte). Existing published views are never "
+                "converted by this selector."
             ),
         ),
     ] = RENDERER_SELECTOR_DEFAULT
@@ -658,8 +660,10 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
             Field(
                 default=RENDERER_SELECTOR_DEFAULT,
                 description=(
-                    "Publish-time page renderer: 'template' (default "
-                    "during soak) or 'shell' (Angular SPA shell)."
+                    "Publish-time page renderer: 'shell' (the Angular SPA "
+                    "shell) is the default; 'template' is retired for new "
+                    "publishes (existing template views keep serving "
+                    "byte-for-byte)."
                 ),
             ),
         ] = RENDERER_SELECTOR_DEFAULT,
@@ -667,8 +671,8 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
         """Publish an interactive Q&A live view.
 
         Use this tool to publish a Q&A view with view_qa_publish using typed
-        questions — the template renders the page. Do NOT write HTML for a
-        Q&A view: publish typed questions and let the template render it.
+        questions — the Angular shell renders the page. Do NOT write HTML
+        for a Q&A view: publish typed questions and let the shell render it.
 
         The path must be canonical (no '//' separators, no '.' segments,
         no trailing slash) — non-canonical paths are refused.
@@ -695,6 +699,12 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
             return _error(
                 "view_qa_publish is restricted to the 'ari' agent — "
                 f"this call came from agent {caller_agent_id!r}."
+            )
+        if renderer == RENDERER_TEMPLATE:
+            return _error(
+                "renderer_retired: 'template' is retired for NEW publishes; "
+                "existing template-published views continue to serve as they "
+                "are; the only valid choice is 'shell' (or omit the arg)"
             )
         if renderer not in _RENDERER_CHOICES:
             return _error(
@@ -971,6 +981,19 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
             f"Questions: {len(questions)}\n"
             f"Title: {title}"
         )
+        if renderer == RENDERER_SHELL:
+            from urllib.parse import urlparse
+
+            _emitted_host = urlparse(public_url).netloc
+            out = out + "\n" + f"Renderer: shell"
+            import daemon.services.standalone_mode as _sm
+            if _sm.read_role_from_env() is None:
+                out = out + "\n" + (
+                    f"WARNING: emitted URL origin is {_emitted_host}; "
+                    f"the shell page boots only on the views origin (the "
+                    f"standalone public surface serving /views/public/qa-app); "
+                    f"share the SAME path on the views origin instead"
+                )
         if _validation_note:
             out = out + "\n" + _validation_note
         if embed_note:
