@@ -171,9 +171,10 @@ WantedBy=ensemble-main.service
 **Order: the edge route FIRST, then the base URL, then the main restart.**
 
 1. **Apply the edge route** (the data-center-scripts lane's artifact, applied by the operator). It must answer on the public name BEFORE the flip — the minted links resolve only once the route exists.
-2. **Set the shared base URL** to the public origin: `live_views.external_base_url` (today's value `https://www.ensem.dev` is the **named rollback**).
-   - This key is the **shared base** and keeps the house yaml-beats-env precedence: a **NON-NONE** yaml value beats the environment; an **ABSENT or None-valued** key does not. The key is shared on purpose — both processes must agree on it. (The role and the bind are the OPPOSITE shape: ENV-ONLY, yaml IGNORED loudly — §3.4 and §8.)
-   - There is NO `live_views.standalone.public_base_url`: a second base key would be a second thing to keep in agreement.
+2. **Set the shared base URL** to the public origin: `live_views.external_base_url`. **Since the 2026-12-20 flip (ENSEMBLE-53 step 4) the SHIPPED `config.yaml` carries `external_base_url: https://view.ensem.dev`** — the public base the passcode-bearing Public URL is minted on. The direct behind-OAuth lane's Authenticated URL mints on the new optional `live_views.authenticated_base_url` (`https://www.ensem.dev` in the shipped config; falls back to the public base when unset/malformed). `https://www.ensem.dev` is the **named rollback** for the public base.
+   - **The install `config.yaml` does NOT travel with releases** (a promote swaps only `launcher.sh` — `scripts/upgrade/lib.sh:5919` — and runs its key-shape compat check against the install config) ⇒ **the operator act at promote time is editing the INSTALL config**: set `external_base_url: https://view.ensem.dev`, and add `authenticated_base_url: https://www.ensem.dev` ONLY once the release carrying the key is staged/promoted — `LiveViewsConfig` is `extra=forbid`, so the OLD daemon refuses to boot on the restart if the key lands early. (Measured 2026-12-20: the install config still carries the pre-flip `https://www.ensem.dev` and no `authenticated_base_url`.)
+   - This key is the **shared base**: on the MAIN, the house yaml-beats-env precedence holds (a **NON-NONE** yaml value beats the environment; an **ABSENT or None-valued** key does not — with the role gate off the main resolves from the yaml/init-kwarg tier). The STANDALONE's role-overlay tier resolves the base from its UNIT-OWNED env, and an ENV-vs-yaml DISAGREEMENT is WARNED with the ENV value winning (measured 2026-12-20 boot log: `external_base_url DISAGREEMENT: the ENV tier says https://view.ensem.dev … the install yaml says https://www.ensem.dev … ENV WINS`) ⇒ after the install edit both processes agree and the DISAGREEMENT line disappears. (The role and the bind are a different shape again: ENV-ONLY, yaml IGNORED loudly — §3.4 and §8.)
+   - There is NO `live_views.standalone.public_base_url` (no standalone-scoped base key). The flip added exactly ONE base key — `live_views.authenticated_base_url` — and it is a LANE base (the direct behind-OAuth lane's mint), not a standalone knob.
 3. **Restart the main daemon** (operator act). The flip takes effect ONLY after a restart — the resolver snapshots the config value at construction and the runtime fallback is populated once at the lifespan.
    ```bash
    sudo systemctl restart ensemble-main.service
@@ -181,6 +182,13 @@ WantedBy=ensemble-main.service
 4. **Read the flip's evidence**: the tripwire is **LOUD, NOT BLOCKING** and names the tier it observed. `LIVE_VIEWS_MINT_BASE_MISMATCH` means the running daemon still holds the old value (the restart has not happened or did not pick it up); `LIVE_VIEWS_MINT_BASE_UNSET` means the daemon is minting Host-derived or bind-evidence links (the key is unset in the running process).
 
 **THE FLIP CHANGES WHAT THE DAEMON MINTS, NOT WHAT THE PAGE MAY FETCH.** The page is origin-agnostic by construction; no CSP change and no two-keys-must-agree coupling ride on this.
+
+**MEASURED 2026-12-20 (HEAD-only curls — the flip's edge-state baseline; observation only, no edge change is prescribed or applied by this runbook):**
+
+- **`view.ensem.dev` forwards ONLY `PathPrefix /views/public` → `ensemble-views:9850`.** The direct lane (`/views/<root>/<path>`), `/views/livez` and `/api/*` are **404** there — the direct lane has no route on the public name.
+- **`www.ensem.dev` (the private main):** the direct lane is ALIVE — `/views/board/index.html` → **302 → `/api/auth/login?return_to=…`** (behind the daemon's own auth) — but `/views/public/qa-app/entry.js` is **404 `application/json`** on `www` while the same path is `200 application/javascript` on `view.ensem.dev` ⇒ the Angular SHELL Q&A views render ONLY on `view.ensem.dev`; template-rendered pages self-contain their assets and load on both hosts.
+- **Repo-vs-live divergence (reported to the edge lane):** the repo manifest's `www` `PathPrefix /views/public` → 9850 rule (data-center-scripts `httproute.yaml:43-53`) is NOT what is live — `www` serves `/views/public` from the main (`9797`). This runbook records the observation; the edge is another lane's.
+- **What the flip moves and what it does not.** After the install-config edit (§4 step 2) both processes agree on `https://view.ensem.dev` and the satellite boot's `external_base_url DISAGREEMENT` line disappears (measured 2026-12-20 20:23:05Z, while the install yaml still said `www`: `… the ENV tier says https://view.ensem.dev … the install yaml says https://www.ensem.dev … ENV WINS`). The OIDC callback does NOT move: the boot log's `redirect chain tier-1=set tier-2=set` pins it on tier-1. The auth one-shot copy (auth ON) feeds the CSRF audience + the public pages' CSP origins + the views origin gate — after the flip they anchor on `view.ensem.dev`, and `www` leaves the DECLARED anchor set (`auth.allowed_origins` is the operator's check).
 
 ---
 
@@ -214,7 +222,7 @@ WantedBy=ensemble-main.service
 
 1. **Stop the unit** (§6 step 1).
 2. **Unset the role** on both processes (§6 step 2) ⇒ both are NEUTRAL. (The main is serving the public surface throughout in this release — the fence is phase B.)
-3. **Restore the base URL** to `https://www.ensem.dev` and **restart the main** — the flip, in either direction, takes effect only after a restart.
+3. **Restore the base URL** to `https://www.ensem.dev` **and drop the `authenticated_base_url` key** from the install config (or set it equal to `https://www.ensem.dev`), then **restart the main** — the flip, in either direction, takes effect only after a restart. (Dropping the key is the clean rollback shape: the pre-flip release does not know `authenticated_base_url` — `LiveViewsConfig` is `extra=forbid` — and would refuse to boot with a leftover key.)
 4. **What survives:** everything. No migration delta, no schema change, no data loss — the minted passcode rows live in the DB and both processes read them. What is lost is only the second process's uptime.
 5. **What must NOT be rolled back:** the promoted artifact itself. The standalone is the SAME binary; there is nothing to un-deploy.
 
