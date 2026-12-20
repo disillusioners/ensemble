@@ -3065,3 +3065,138 @@ class TestM13MergeOccupancyLegs:
         assert merged.verdict == core.OCCUPANCY_HELD
         assert merged.reason == "lsof:pids:7:fd;proc:pids:9:cwd", merged.reason
         assert merged.held_pids == (7, 9)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# OWNER-INSTANCE LIVENESS (stage-tree retire ownership gate)
+# ─────────────────────────────────────────────────────────────────────────────
+
+class TestOwnerLiveness:
+    def _row(self, state="active", ctx="inst-1", **extra):
+        r = {"path": "/p", "state": state}
+        if ctx is not None:
+            r["_context_key"] = ctx
+        r.update(extra)
+        return {"wt.claim.x": r}
+
+    def test_live_owner_parametrized(self, tmp_path):
+        import pytest
+        statuses = ["running", "waiting", "paused", "waiting_children", "idle", "queued"]
+        for s in statuses:
+            il = core.InstanceLiveness.from_mapping({ "inst-1": s.upper() if False else s })
+            rows = self._row(state="active", ctx="inst-1")
+            owns = core.lane_ownerships_from_kv_rows(rows, instance_liveness=il)
+            assert owns[0].owner_state == core.LIVENESS_ALIVE, s
+            assert owns[0].liveness_source == f"owner_live:{s}", s
+            assert owns[0].owner_instance == "inst-1"
+            assert owns[0].owner_status == s
+            assert owns[0].liveness_read_at == il.read_at
+            dec = core.evaluate_lane_ownership("/p", owns, census_complete=True)
+            assert dec.verdict == core.OWNERSHIP_LIVE_LANE, s
+
+    def test_terminal_owner_parametrized(self):
+        for s in ["completed", "terminated", "error", "failed"]:
+            il = core.InstanceLiveness.from_mapping({"inst-1": s})
+            rows = self._row(state="active", ctx="inst-1")
+            owns = core.lane_ownerships_from_kv_rows(rows, instance_liveness=il)
+            assert owns[0].owner_state == core.LIVENESS_DEAD, s
+            assert owns[0].liveness_source == f"owner_terminal:{s}", s
+            dec = core.evaluate_lane_ownership("/p", owns, census_complete=True)
+            assert dec.verdict == core.OWNERSHIP_DEAD_LANE, s
+            dec2 = core.evaluate_lane_ownership("/p", owns, census_complete=False)
+            assert dec2.verdict == core.OWNERSHIP_UNKNOWN, s
+
+    def test_terminal_owner_state_staged(self):
+        il = core.InstanceLiveness.from_mapping({"inst-1": "completed"})
+        rows = self._row(state="staged", ctx="inst-1")
+        owns = core.lane_ownerships_from_kv_rows(rows, instance_liveness=il)
+        assert owns[0].owner_state == core.LIVENESS_DEAD
+        assert owns[0].liveness_source == "owner_terminal:completed"
+
+    def test_unknown_liveness(self):
+        # no map + staged + ctx -> unverified
+        rows = self._row(state="staged", ctx="inst-1")
+        owns = core.lane_ownerships_from_kv_rows(rows)
+        assert owns[0].owner_state == core.LIVENESS_UNKNOWN
+        assert owns[0].liveness_source == "state_nonlive_owner_unverified:staged"
+        # map supplied, ctx not in map -> unresolved
+        il = core.InstanceLiveness.from_mapping({"other": "running"})
+        owns2 = core.lane_ownerships_from_kv_rows(self._row(state="staged", ctx="inst-1"), instance_liveness=il)
+        assert owns2[0].owner_state == core.LIVENESS_UNKNOWN
+        assert owns2[0].liveness_source == "state_nonlive_owner_unresolved:staged"
+        # zombie status
+        il3 = core.InstanceLiveness.from_mapping({"inst-1": "zombie"})
+        owns3 = core.lane_ownerships_from_kv_rows(self._row(state="active", ctx="inst-1"), instance_liveness=il3)
+        assert owns3[0].liveness_source == "owner_status_unknown:zombie"
+        assert owns3[0].owner_state == core.LIVENESS_UNKNOWN
+        # explicit field naming an id absent from the map -> unresolved
+        il4 = core.InstanceLiveness.from_mapping({"other": "running"})
+        rows4 = {"wt.claim.x": {"path": "/p", "state": "staged", "owner_instance": "inst-x"}}
+        owns4 = core.lane_ownerships_from_kv_rows(rows4, instance_liveness=il4)
+        assert owns4[0].owner_state == core.LIVENESS_UNKNOWN
+        assert owns4[0].liveness_source == "state_nonlive_owner_unresolved:staged"
+        assert owns4[0].owner_instance == "inst-x"
+
+    def test_regression_no_map(self):
+        # dead-vocab row no map -> DEAD
+        rows = {"wt.claim.x": {"path": "/p", "state": "closed"}}
+        owns = core.lane_ownerships_from_kv_rows(rows)
+        assert owns[0].owner_state == core.LIVENESS_DEAD
+        assert owns[0].liveness_source == "state_vocabulary:dead"
+        # live-vocab no map -> ALIVE
+        rows2 = {"wt.claim.x": {"path": "/p", "state": "active"}}
+        owns2 = core.lane_ownerships_from_kv_rows(rows2)
+        assert owns2[0].owner_state == core.LIVENESS_ALIVE
+        assert owns2[0].liveness_source == "state_vocabulary:live"
+        # mixed fixture: without kwarg equals instance_liveness=None
+        rows3 = {
+            "a": {"path": "/p1", "state": "active"},
+            "b": {"path": "/p2", "state": "closed"},
+        }
+        o1 = core.lane_ownerships_from_kv_rows(rows3)
+        o2 = core.lane_ownerships_from_kv_rows(rows3, instance_liveness=None)
+        assert [(o.owner_state, o.liveness_source) for o in o1] == [(o.owner_state, o.liveness_source) for o in o2]
+
+    def test_unresolved_owner_staged_named_reason(self):
+        rows = self._row(state="staged", ctx=None)
+        # remove _context_key
+        rows["wt.claim.x"].pop("_context_key", None)
+        owns = core.lane_ownerships_from_kv_rows(rows)
+        assert owns[0].liveness_source.startswith("state_nonlive_owner_unresolved:")
+        co = core.claim_owner_from_row(rows["wt.claim.x"])
+        assert co.unresolved_reason in ("owner_unresolved:context-key-ambiguous", "owner_unresolved:no-owner-field:no-context-key")
+
+    def test_explicit_precedence(self):
+        row = {"path": "/p", "state": "active", "instance_id": "inst-live", "_context_key": "inst-dead"}
+        il = core.InstanceLiveness.from_mapping({"inst-live": "running", "inst-dead": "completed"})
+        owns = core.lane_ownerships_from_kv_rows({"r": row}, instance_liveness=il)
+        assert owns[0].owner_state == core.LIVENESS_ALIVE
+        assert owns[0].owner_instance == "inst-live"
+
+    def test_context_ambiguous(self):
+        row = {"path": "/p", "state": "staged", "_context_key": "inst-1", "_context_key_ambiguous": True}
+        co = core.claim_owner_from_row(row)
+        assert co.owner_id is None
+        assert co.unresolved_reason == "owner_unresolved:context-key-ambiguous"
+
+    def test_empty_map_from_mapping_none(self):
+        assert core.InstanceLiveness.from_mapping({}) is None
+        assert core.InstanceLiveness.from_mapping({"statuses": {}}) is None
+
+    def test_case_whitespace_normalization(self):
+        il = core.InstanceLiveness.from_mapping({" Inst-1 ": " RuNNing "})
+        assert "Inst-1" in il.statuses
+        assert il.statuses["Inst-1"] == "running"
+
+    def test_owner_instance_fields_order(self):
+        assert core.OWNER_INSTANCE_FIELDS == ("owner_instance", "instance_id", "developer_instance", "coder_instance", "instance")
+
+    def test_all_carries_new_names(self):
+        for n in ["LIVE_INSTANCE_STATUSES", "TERMINAL_INSTANCE_STATUSES", "OWNER_INSTANCE_FIELDS",
+                  "InstanceLiveness", "ClaimOwner", "claim_owner_from_row"]:
+            assert n in core.__all__
+
+    def test_five_verdict_vocabulary(self):
+        assert core.OWNERSHIP_VERDICTS == frozenset({
+            core.OWNERSHIP_LIVE_LANE, core.OWNERSHIP_DEAD_LANE, core.OWNERSHIP_UNKNOWN,
+            core.OWNERSHIP_NOT_OWNED, core.OWNERSHIP_NOT_APPLICABLE})
