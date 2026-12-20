@@ -247,6 +247,13 @@ FORBIDDEN_IMPORTS = (
     "dbus",
     "sdbus",
 )
+# DELIBERATELY NOT forbidden: ``platform.systemd_bus``.  It is a
+# stdlib-only LEAF (no subprocess, no manager invocation) that the core
+# would need only for pure decisions, and the invariant this gate really
+# enforces is "the core never INVOKES a manager" (FORBIDDEN_TOKENS), not
+# "the core never names a bus constant".  Today no core module imports it
+# (grep-verified), so the question is hypothetical; adding it here would
+# claim more than the architecture requires.
 
 
 def _strip_docstrings(tree):
@@ -626,8 +633,8 @@ def test_the_dec7_cgroup_kill_targets_the_unit_not_the_client():
     assert not any(str(token).isdigit() for token in argv[1:]), argv
 
 
-def test_the_cgroup_unit_is_created_with_the_reservation_and_pinned_ids(tmp_path):
-    """The unit carries ``MemoryMax=<reservation>``; ids pinned on the LEGACY bus.
+def test_the_cgroup_unit_is_created_with_the_reservation_and_no_ids_on_the_default_bus(tmp_path):
+    """The unit carries ``MemoryMax=<reservation>``; NO ids on the DEFAULT bus.
 
     **User-bus default (2026-12-19):** ``build_service_argv`` defaults to
     ``bus="user"``: the argv carries ``--user`` and NO ``--uid``/``--gid``

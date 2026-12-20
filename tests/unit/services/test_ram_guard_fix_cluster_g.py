@@ -447,9 +447,16 @@ class TestTheStopConfirmationSeam:
 
     @staticmethod
     def _has(calls, verb, unit):
-        """A systemctl call for ``verb <unit>`` on EITHER manager."""
+        """A systemctl call for EXACTLY ``[systemctl, (--user), verb, unit]``.
+
+        Exact shape, not a membership test: a widened argv (an extra option,
+        a different unit) must FAIL this check.
+        """
         return any(
-            call[:1] == ["systemctl"] and verb in call[:3] and call[-1] == unit
+            call in (
+                ["systemctl", verb, unit],
+                ["systemctl", "--user", verb, unit],
+            )
             for call in calls
         )
 

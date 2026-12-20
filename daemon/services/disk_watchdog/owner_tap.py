@@ -30,6 +30,8 @@ import time
 from datetime import datetime, timezone
 from typing import Any
 
+from daemon.services.ram_guard.platform.systemd_bus import unit_in_cgroup_path
+
 from . import storage
 
 logger = logging.getLogger(__name__)
@@ -345,17 +347,11 @@ def _unit_from_cgroup(cgroup: str) -> str:
     """
     if not cgroup:
         return ""
-    try:
-        from daemon.services.ram_guard.platform.systemd_bus import (
-            unit_in_cgroup_path,
-        )
-
-        return unit_in_cgroup_path(cgroup, (UNIT_MARKER,))
-    except Exception:  # noqa: BLE001 — the local shape mirrors the helper
-        for segment in cgroup.split("/"):
-            if segment.startswith(UNIT_MARKER) and segment.endswith(UNIT_SUFFIX):
-                return segment
-        return ""
+    # No local fallback: the helper scans DEEPEST-first (a nested child
+    # cgroup belongs to the unit ABOVE it), and a hand-rolled first-match
+    # loop silently answered a DIFFERENT segment.  The import is a plain
+    # stdlib-only leaf module, so it is safe to do it at module top.
+    return unit_in_cgroup_path(cgroup, (UNIT_MARKER,))
 
 
 def _readlink(path: str) -> str | None:

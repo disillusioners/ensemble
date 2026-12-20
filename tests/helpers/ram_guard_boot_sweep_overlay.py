@@ -92,7 +92,7 @@ exception).  The overlay fabricates ``CommandResult(returncode=0)`` for EVERY in
 ``ensemble-exec-*`` stop ⇒ ``cleanup_unit`` returns truthy ⇒ the overlay does not change
 ``boot_sweep``'s returned ``(stopped_count, errors)``.
 
-IN-TREE-HASH: the sha256 of THIS file with this one line removed is `4692dcabad53c4df1c794407f0550efbccd123c9d51cae7e7d19b789d2e665bf` (verifiable: delete this line, then sha256sum).
+IN-TREE-HASH: the sha256 of THIS file with this one line removed is `b1295a5faf72bbcac7772ca2d84d342bbd16b29758066919ff45fc06a4ffedc0` (verifiable: delete this line, then sha256sum).
 """
 
 from __future__ import annotations
@@ -110,7 +110,9 @@ def isolate_boot_sweep(monkeypatch) -> list:
     original_run = linux_cgroup.run
     intercepted: list = []
 
-    def _overlay_run(argv, *, timeout: float = 15.0, env=None):
+    def _overlay_run(
+        argv, *, timeout: float = 15.0, env: dict[str, str] | None = None
+    ):
         args = list(argv)
         # The stop shape on EITHER manager: the user-bus migration
         # (2026-12-19) prepends ``--user``, and the boot sweep now walks

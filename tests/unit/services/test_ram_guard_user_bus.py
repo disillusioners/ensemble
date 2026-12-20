@@ -292,9 +292,28 @@ class TestBootSweep:
         stopped, errors = lc.boot_sweep(
             runner=runner, buses=["system"], max_units=8
         )
-        # NOT counted as stopped, and REPORTED with the failing bus:unit.
+        # NOT counted as stopped, and REPORTED with the failing bus:unit
+        # plus the client's rc and stderr tail (never a bare "failure").
         assert stopped == 0
-        assert errors == [f"system:{UNIT}: stop returned failure"], errors
+        assert len(errors) == 1, errors
+        assert errors[0].startswith(f"system:{UNIT}: stop failed rc=1"), errors
+        assert "Interactive authentication required." in errors[0], errors
+
+    def test_a_collected_unit_stop_is_a_successful_no_op(self):
+        """rc=5 "not loaded" = the user manager collected the unit between
+        the list and the stop: an already-stopped unit, NOT a failure."""
+        from daemon.services.ram_guard.platform import linux_cgroup as _lc
+
+        collected = _lc.CommandResult(
+            returncode=5,
+            stdout="",
+            stderr=f"Failed to stop {UNIT}: Unit {UNIT} not loaded.",
+        )
+        assert _lc._stop_ok(collected) is True
+        # ... while a genuine rc=5 with another complaint stays a failure.
+        assert _lc._stop_ok(
+            _lc.CommandResult(returncode=5, stdout="", stderr="access denied")
+        ) is False
 
 
 # ── B2 — the GC'd transient's fabricated success is not trusted ────────────
@@ -462,7 +481,9 @@ class TestListUnitsFailure:
         runner = RecordingRunner(returncode=1)
         with pytest.raises(lc.UnitListError) as excinfo:
             lc.list_exec_units(runner=runner, bus="user")
-        assert str(excinfo.value) == "user: list-units: rc=1"
+        assert str(excinfo.value).startswith("user: list-units: rc=1")
+        assert excinfo.value.bus == "user"
+        assert excinfo.value.returncode == 1
 
     def test_boot_sweep_reports_the_rc_for_a_returning_runner(self):
         """A runner that RETURNS rc=1 (production never raises there) must

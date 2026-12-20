@@ -179,17 +179,21 @@ def client_env(
     return ensure_user_bus_env(dict(base), uid)
 
 
-def bus_flag(bus: str) -> list:
+def bus_flag(bus: str) -> list[str]:
     """``["--user"]`` for the user bus, ``[]`` for the system bus."""
     return ["--user"] if bus == BUS_USER else []
 
 
-def systemctl_argv(bus: str, *args: str, systemctl: str = "systemctl") -> list:
+def systemctl_argv(
+    bus: str, *args: str, systemctl: str = "systemctl"
+) -> list[str]:
     """``systemctl [--user] <args…>`` for ``bus``."""
     return [systemctl] + bus_flag(bus) + [str(a) for a in args]
 
 
-def systemd_run_argv(bus: str, *args: str, systemd_run: str = "systemd-run") -> list:
+def systemd_run_argv(
+    bus: str, *args: str, systemd_run: str = "systemd-run"
+) -> list[str]:
     """``systemd-run [--user] <args…>`` for ``bus``."""
     return [systemd_run] + bus_flag(bus) + [str(a) for a in args]
 
@@ -201,7 +205,7 @@ def resolve_spawn_bus(
     environ: Optional[MutableMapping[str, str]] = None,
     bus_path: Optional[str] = None,
     warn: bool = True,
-) -> tuple:
+) -> tuple[str, str]:
     """``(bus, reason)`` — the bus a NEW transient unit goes to.
 
     ``reason`` is "" on a clean user-bus selection, else a short evidence
@@ -287,7 +291,8 @@ def unit_in_cgroup_path(
     # ABOVE the transient unit, and a nested child cgroup sits BELOW it —
     # the innermost matching segment is the unit the process belongs to.
     for segment in reversed(segments):
-        if not (segment.endswith(".service") or segment.endswith(".scope")):
+        # The unit-name test lives ONCE in unit_name_from_leaf.
+        if not unit_name_from_leaf(segment):
             continue
         if prefixes and not any(segment.startswith(p) for p in prefixes):
             continue
@@ -355,9 +360,9 @@ __all__ = [
     "resolve_spawn_bus",
     "systemctl_argv",
     "systemd_run_argv",
+    "unit_in_cgroup_path",
     "unit_leaf",
     "unit_leaf_system",
-    "unit_in_cgroup_path",
     "unit_leaf_user",
     "unit_name_from_leaf",
     "user_bus_env",
