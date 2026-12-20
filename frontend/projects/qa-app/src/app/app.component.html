@@ -68,9 +68,9 @@
     @if (state.notice() !== null) {
       <div
         class="banner"
-        [class.banner-ok]="state.notice()?.kind === 'commit-ok' || state.notice()?.kind === 'notify-ok'"
+        [class.banner-ok]="state.notice()?.kind === 'notify-ok'"
         [class.banner-warn]="state.notice()?.kind === 'notify-noop' || state.notice()?.kind === 'rate-limited'"
-        [class.banner-error]="state.notice()?.kind === 'commit-error' || state.notice()?.kind === 'notify-conflict' || state.notice()?.kind === 'notify-retry' || state.notice()?.kind === 'commit-conflict'"
+        [class.banner-error]="state.notice()?.kind === 'notify-conflict' || state.notice()?.kind === 'notify-retry'"
         role="status"
         data-testid="notice"
       >
@@ -99,6 +99,14 @@
     <footer class="bar" data-testid="action-bar">
       <div class="bar-state">
         <span class="save-state" role="status" aria-live="polite" data-testid="save-state">{{ saveLabel() }}</span>
+        <span
+          class="notify-reason"
+          id="notify-reason"
+          data-testid="notify-reason"
+          role="status"
+          aria-live="polite"
+          >{{ state.notifyReasonLabel() }}</span
+        >
         @if (state.lastNotifiedAt() !== null) {
           <span class="bar-meta" data-testid="last-notified">
             Creator notified at {{ formatTime(state.lastNotifiedAt()) }}
@@ -108,21 +116,14 @@
       <div class="bar-actions">
         <button
           type="button"
-          class="btn btn-secondary"
-          data-testid="commit-btn"
-          [disabled]="!state.canCommit()"
-          (click)="state.commit()"
-        >
-          Commit answers
-        </button>
-        <button
-          type="button"
           class="btn btn-primary"
           data-testid="notify-btn"
           [disabled]="!state.canNotify()"
+          [attr.aria-busy]="state.busy()"
+          aria-describedby="notify-reason"
           (click)="state.notify()"
         >
-          {{ state.busy() ? 'Working…' : 'Notify creator' }}
+          {{ state.busy() ? 'Working…' : 'Notify the creator' }}
         </button>
       </div>
     </footer>
