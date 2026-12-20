@@ -816,3 +816,86 @@ class TestAutoDetectNeverProducesNonsense:
             svc.build_url("docs", "foo")
             == "http://10.0.0.1:8088/views/docs/foo"
         )
+
+# ===========================================================================
+# ENSEMBLE-53 D5 — authenticated_base() pins
+# ===========================================================================
+
+
+class TestAuthenticatedBase:
+    """``LiveViewsService.authenticated_base()`` (D5)."""
+
+    def test_unset_equals_public_base(self, tmp_path: pathlib.Path):
+        cfg = LiveViewsConfig()
+        cfg.roots["docs"] = LiveViewsRootConfig(
+            type="filesystem", path=str(tmp_path)
+        )
+        svc = LiveViewsService(config=cfg)
+        assert svc.authenticated_base() == svc.public_base()
+
+    def test_set_returns_normalized_override(self, tmp_path: pathlib.Path):
+        cfg = LiveViewsConfig(authenticated_base_url="https://www.ensem.dev/")
+        cfg.roots["docs"] = LiveViewsRootConfig(
+            type="filesystem", path=str(tmp_path)
+        )
+        svc = LiveViewsService(config=cfg)
+        assert svc.authenticated_base() == "https://www.ensem.dev"
+
+    def test_set_but_malformed_falls_back(self, tmp_path: pathlib.Path):
+        cfg = LiveViewsConfig(authenticated_base_url="not a url")
+        cfg.roots["docs"] = LiveViewsRootConfig(
+            type="filesystem", path=str(tmp_path)
+        )
+        svc = LiveViewsService(config=cfg)
+        assert svc.authenticated_base() == svc.public_base()
+
+    def test_declared_external_base_url_unaffected(self, tmp_path: pathlib.Path):
+        cfg = LiveViewsConfig(
+            external_base_url="https://view.ensem.dev",
+            authenticated_base_url="https://www.ensem.dev",
+        )
+        cfg.roots["docs"] = LiveViewsRootConfig(
+            type="filesystem", path=str(tmp_path)
+        )
+        svc = LiveViewsService(config=cfg)
+        assert svc.declared_external_base_url == "https://view.ensem.dev"
+
+    def test_build_url_mints_on_authenticated_base(self, tmp_path: pathlib.Path):
+        cfg = LiveViewsConfig(
+            external_base_url="https://view.ensem.dev",
+            authenticated_base_url="https://www.ensem.dev",
+        )
+        cfg.roots["docs"] = LiveViewsRootConfig(
+            type="filesystem", path=str(tmp_path)
+        )
+        svc = LiveViewsService(config=cfg)
+        assert (
+            svc.build_url("docs", "foo/bar.html")
+            == "https://www.ensem.dev/views/docs/foo/bar.html"
+        )
+
+    def test_build_public_url_stays_on_public_base(self, tmp_path: pathlib.Path):
+        cfg = LiveViewsConfig(
+            external_base_url="https://view.ensem.dev",
+            authenticated_base_url="https://www.ensem.dev",
+        )
+        cfg.roots["docs"] = LiveViewsRootConfig(
+            type="filesystem", path=str(tmp_path)
+        )
+        svc = LiveViewsService(config=cfg)
+        assert (
+            svc.build_public_url("docs", "foo/bar.html")
+            == "https://view.ensem.dev/views/public/docs/foo/bar.html"
+        )
+
+    def test_both_unset_both_path_relative(self, tmp_path: pathlib.Path):
+        cfg = LiveViewsConfig()
+        cfg.roots["docs"] = LiveViewsRootConfig(
+            type="filesystem", path=str(tmp_path)
+        )
+        svc = LiveViewsService(config=cfg)
+        assert svc.build_url("docs", "foo/bar.html") == "/views/docs/foo/bar.html"
+        assert (
+            svc.build_public_url("docs", "foo/bar.html")
+            == "/views/public/docs/foo/bar.html"
+        )

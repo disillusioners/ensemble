@@ -833,6 +833,13 @@ class BaseURLResolver:
        proxy terminates TLS and we don't have a recorded host yet.
     4. **None** — caller emits a path-relative URL (last resort,
        should be rare after host-capture kicks in).
+
+    ENSEMBLE-53 D5: the DIRECT (authenticated) lane mints against
+    ``live_views.authenticated_base_url`` when it is set and
+    well-formed; that value takes precedence over the public chain
+    above. It is a MINT base only and is never a trust declaration
+    (FIX-7). The resolver itself does not resolve it — the service's
+    :meth:`LiveViewsService.authenticated_base` does.
     """
 
     _ALLOWED_SCHEMES = ("http", "https")
@@ -1235,6 +1242,29 @@ class LiveViewsService:
         """
         return self._base_url_resolver.resolve() or ""
 
+    def authenticated_base(self) -> str:
+        """Return the base URL prefix for the Authenticated URL line.
+
+        ENSEMBLE-53 D5: the direct (behind-OAuth) lane mints against
+        ``live_views.authenticated_base_url`` when it is set and
+        well-formed; otherwise it falls back to :meth:`public_base`
+        (neutral = today's behaviour). A set-but-malformed value
+        emits a one-shot-per-process warning and falls back to the
+        public base. The value is a MINT base only — it is never a
+        trust declaration (FIX-7).
+        """
+        raw = self._config.authenticated_base_url
+        if raw:
+            validated = BaseURLResolver._validate_external_base_url(raw)
+            if validated:
+                return validated
+            _warn_once(
+                "authenticated-base-malformed",
+                f"[LiveViews] authenticated_base_url malformed "
+                f"({raw!r}) — falling back to the public base",
+            )
+        return self.public_base()
+
     @property
     def declared_external_base_url(self) -> str | None:
         """The operator-DECLARED ``live_views.external_base_url`` (or None).
@@ -1245,6 +1275,9 @@ class LiveViewsService:
         accessor — the raw tier-1 operator config only; the resolved
         chain (:meth:`public_base` / host-capture / bind tiers) is
         request-derived and must never be read as a declaration.
+        authenticated_base_url is a MINT base only and is NEVER a
+        trust declaration (FIX-7: the views origin gate and the CSP
+        ``<origins>`` read only the public declaration).
         """
         return self._base_url_resolver.declared_external_base_url
 
@@ -1628,6 +1661,10 @@ class LiveViewsService:
           auto-detect (the most recent inbound Host the daemon
           served) > bind evidence (``config.daemon.host``/``port``,
           wildcards mapped to ``127.0.0.1``).
+
+          ENSEMBLE-53 D5: the direct lane now mints against
+          ``authenticated_base()`` — authenticated_base_url (validated)
+          takes precedence over the public chain above.
         * Path-relative ``/views/<root>/<rel>`` when nothing
           trustworthy resolves (last resort; should become rare
           after Host-capture kicks in).
@@ -1649,7 +1686,7 @@ class LiveViewsService:
         if not is_well_formed_rel_path(rel_path):
             return None
         path_part = f"/views/{root_name}/{rel_path}"
-        base = self._base_url_resolver.resolve()
+        base = self.authenticated_base()
         if base:
             return f"{base}{path_part}"
         return path_part

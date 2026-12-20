@@ -552,7 +552,10 @@ def create_view_write_tools(
         the passcode as a ``?passcode=`` URL param, so the reader is
         not prompted for the code. A link WITHOUT the param still shows
         the gate form. The ``Passcode`` line is kept separately, and
-        the ``Authenticated URL`` line carries NO param.
+        the ``Authenticated URL`` line carries NO param. The
+        ``Authenticated URL`` line's base is
+        ``live_views.authenticated_base_url`` (fallback:
+        ``external_base_url``).
 
         Args:
             path: Relative path under the ``reports`` root. ``.html`` is
@@ -1038,7 +1041,9 @@ Returns:
     a ``?passcode=`` URL param, so the reader is not prompted for the
     code; a link WITHOUT the param still shows the gate form. The
     ``Passcode`` line is kept separately, and the ``Authenticated URL``
-    line carries NO param.
+    line carries NO param. The ``Authenticated URL`` line's base is
+    ``live_views.authenticated_base_url`` (fallback:
+    ``external_base_url``).
 
     The first five lines are byte-compatible with ``view_link``'s shape.
     A ``Hint:`` line is appended when the passcode is locked; a
