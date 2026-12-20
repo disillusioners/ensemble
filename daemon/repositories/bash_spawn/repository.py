@@ -27,7 +27,17 @@ both depend on these):
   missing row returns ``None``.
 * :meth:`prune_reaped_older_than` — minor-4 one-shot retention prune of
   REAPED rows older than the window (called by the boot reconcile;
-  open rows are never touched).
+  open rows are never touched). ALSO prunes the sibling path-hint table
+  (``prune_hints_older_than``, disk-watchdog v2.1) so hints — which only
+  matter inside the 24 h attribution window — stay bounded with the rows
+  they describe; the return value stays the REAPED-row count.
+
+disk-watchdog v2.1 (requirement A — the storage leg):
+* :meth:`insert_open_row` accepts ``path_hints`` / ``cwd`` and writes the
+  sibling ``BashSpawnPathHint`` row in the SAME Session as the spawn row
+  (one commit — atomic), only when there is something to record.
+* :meth:`list_recent_hints` — newest-first read for the owner tap.
+* :meth:`prune_hints_older_than` — the hint-table retention prune.
 
 Restart-lane exclusion is structural (no writer outside the bash seam);
 this repository never reaches into the restart lane.
@@ -41,7 +51,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import delete, update
 from sqlmodel import Session, select
 
-from daemon.repositories.bash_spawn.models import BashSpawnRecord
+from daemon.repositories.bash_spawn.models import BashSpawnPathHint, BashSpawnRecord
 from daemon.services.timestamps import now_utc_iso
 
 if TYPE_CHECKING:
@@ -53,19 +63,41 @@ BASH_SPAWN_RETENTION_DAYS = 30
 
 
 class BashSpawnRepository:
-    """Sync repository over ``bash_spawn_registry``."""
+    """Sync repository over ``bash_spawn_registry`` (+ the path-hint sibling)."""
 
     def __init__(self, engine: Engine) -> None:
         self.engine = engine
 
     def insert_open_row(
-        self, record: BashSpawnRecord | None = None, **fields: Any
+        self,
+        record: BashSpawnRecord | None = None,
+        path_hints: list[str] | None = None,
+        cwd: str | None = None,
+        **fields: Any,
     ) -> BashSpawnRecord:
-        """Insert one open row. Accepts a record instance or keyword fields."""
+        """Insert one open row. Accepts a record instance or keyword fields.
+
+        disk-watchdog v2.1: when ``path_hints`` (non-empty) or ``cwd`` is
+        given, the sibling ``BashSpawnPathHint`` row is written in the SAME
+        Session — ONE commit, so both rows land or neither does. The hint
+        row reuses the spawn row's ``tracking_id`` / ``instance_id`` /
+        ``created_at`` (the two ledgers line up). Nothing is recorded when
+        there is nothing to attribute (no hints, no ``/tmp`` cwd).
+        """
         if record is None:
             record = BashSpawnRecord(**fields)
         with Session(self.engine) as session:
             session.add(record)
+            if path_hints or cwd:
+                session.add(
+                    BashSpawnPathHint(
+                        tracking_id=record.tracking_id,
+                        instance_id=record.instance_id,
+                        cwd=cwd or None,
+                        path_hints=list(path_hints or []),
+                        created_at=record.created_at,
+                    )
+                )
             session.commit()
             session.refresh(record)
         return record
@@ -187,7 +219,13 @@ class BashSpawnRepository:
         service). OPEN rows are never touched; the partial open-subset
         indexes are unaffected. ``reaped_at`` is same-format aware-UTC
         ISO (``now_utc_iso()``), so the bound compares lexicographically
-        correct. Returns the number of rows deleted.
+        correct. Returns the number of REAPED rows deleted.
+
+        disk-watchdog v2.1: ALSO prunes the sibling path-hint table
+        (:meth:`prune_hints_older_than`, same window) — hints only matter
+        inside the 24 h attribution window, so the hint table must never
+        outlive the rows it describes. The hint deletions are NOT folded
+        into the return value (the callers log it as "reaped row(s)").
         """
         cutoff = (
             datetime.now(timezone.utc) - timedelta(days=days)
@@ -196,6 +234,43 @@ class BashSpawnRepository:
             stmt = delete(BashSpawnRecord).where(
                 BashSpawnRecord.reaped_at.is_not(None),
                 BashSpawnRecord.reaped_at < cutoff,
+            )
+            result = session.exec(stmt)
+            session.commit()
+            reaped_deleted = int(result.rowcount or 0)
+        self.prune_hints_older_than(days=days)
+        return reaped_deleted
+
+    def list_recent_hints(self, limit: int = 1000) -> list[BashSpawnPathHint]:
+        """The path-hint rows, NEWEST-first (the owner-tap read).
+
+        ``created_at`` is aware-UTC ISO TEXT (``now_utc_iso()``), so the
+        descending lexicographic order IS chronological newest-first.
+        """
+        with Session(self.engine) as session:
+            stmt = (
+                select(BashSpawnPathHint)
+                .order_by(BashSpawnPathHint.created_at.desc())
+                .limit(limit)
+            )
+            return list(session.exec(stmt).all())
+
+    def prune_hints_older_than(
+        self, days: int = BASH_SPAWN_RETENTION_DAYS
+    ) -> int:
+        """Delete path-hint rows older than ``days`` (bounded retention).
+
+        Hints only matter inside the 24 h attribution window; the hint
+        table has no state column (every row is equally prunable by age).
+        ``created_at`` is same-format aware-UTC ISO, so the bound compares
+        lexicographically correct. Returns the number of rows deleted.
+        """
+        cutoff = (
+            datetime.now(timezone.utc) - timedelta(days=days)
+        ).isoformat()
+        with Session(self.engine) as session:
+            stmt = delete(BashSpawnPathHint).where(
+                BashSpawnPathHint.created_at < cutoff,
             )
             result = session.exec(stmt)
             session.commit()

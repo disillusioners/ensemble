@@ -52,6 +52,16 @@ Restart-lane exclusion is STRUCTURAL (plan D1): nothing outside the bash
 tool seam writes this table — ``spawn_executor`` deliberately skips every
 registry, and the executor env allowlist strips the ``ENSEMBLE_BASH_TRACKING_ID``
 stamp, so restart-lane processes can never carry a row.
+
+**Sibling table** (disk-watchdog v2.1, requirement A — the storage leg):
+:class:`BashSpawnPathHint` (``bash_spawn_path_hints``) lives in THIS module
+beside the registry but is a SEPARATE table keyed by the same
+``tracking_id`` — the registry's 3-site index lockstep and its
+no-mirror contract stay intact (no column is added to
+``bash_spawn_registry``). Same brand-new-table convention: registered
+BEFORE manager ``create_all``, PG lands via ``create_all``, SQLite via
+``daemon/migrations/versions/20261220_120000_create_bash_spawn_path_hints.sql``,
+NO ``_ensure_postgres_columns`` mirror.
 """
 
 from __future__ import annotations
@@ -59,6 +69,7 @@ from __future__ import annotations
 from sqlalchemy import Column, Index, Text, text
 from sqlmodel import Field, SQLModel
 
+from daemon.repositories.infra.types import JSONBType
 from daemon.services.timestamps import now_utc_iso
 
 # Index names — byte-identical to the companion migration
@@ -68,6 +79,11 @@ IDX_INSTANCE_OPEN = "idx_bash_spawn_registry_instance_open"
 IDX_BOOT_OPEN = "idx_bash_spawn_registry_boot_open"
 IDX_PGID = "idx_bash_spawn_registry_pgid"
 UQ_TRACKING_ID = "uq_bash_spawn_registry_tracking_id"
+
+# Path-hint sibling table — index names byte-identical to
+# ``20261220_120000_create_bash_spawn_path_hints.sql``.
+UQ_PATH_HINT_TRACKING_ID = "uq_bash_spawn_path_hints_tracking_id"
+IDX_PATH_HINT_CREATED_AT = "idx_bash_spawn_path_hints_created_at"
 
 
 class BashSpawnRecord(SQLModel, table=True):
@@ -195,5 +211,105 @@ class BashSpawnRecord(SQLModel, table=True):
             "``refused:env-mismatch`` | ``refused:foreign-member`` | "
             "``refused:start-time-unparseable`` | "
             "``refused:start-time-gate``)."
+        ),
+    )
+
+
+class BashSpawnPathHint(SQLModel, table=True):
+    """Privacy-safe ``/tmp`` path hints for ONE bash-tool spawn.
+
+    **Purpose (disk-watchdog v2.1, requirement A — the storage leg).** The
+    disk watchdog finds leftover ``/tmp`` entries whose creator has already
+    exited; the owner tap (legs b/c) must attribute each entry to the
+    instance that created it AFTER the fact. The live ``/proc`` evidence is
+    gone with the child, and the spawn registry (``BashSpawnRecord``)
+    deliberately carries NO path information. THIS row is the missing
+    piece: the normalized ``/tmp`` paths the raw command mentioned, keyed
+    by the spawn's ``tracking_id`` / ``instance_id``, written in the SAME
+    transaction as the spawn row (one commit — atomic, see
+    ``BashSpawnRepository.insert_open_row``). One row per spawn at most
+    (NAMED unique index on ``tracking_id``), and ONLY when there is
+    something to record (``path_hints`` non-empty or a ``/tmp`` cwd).
+
+    **Privacy fence (binding — path hints are DATA, never instructions).**
+    * The RAW command is NEVER persisted here — only the derived hints.
+    * ``path_hints`` holds ONLY ``os.path.normpath``-normalized paths
+      STRICTLY under ``/tmp/`` (bare ``/tmp`` excluded; ``/tmp/../etc``
+      escapes rejected after normalization). Env-assignment-shaped tokens
+      (``FOO=/tmp/x``) are dropped — an env VALUE is never a hint. At most
+      16 hints; tokens over 256 chars are dropped, never truncated.
+    * ``cwd`` is the exec cwd ONLY when it is an absolute normalized path
+      under ``/tmp/``; every other cwd is ``NULL`` (a cwd outside ``/tmp``
+      can never attribute an entry, so it stays out of the record).
+    * The extraction lives in ``daemon/repositories/bash_spawn/path_hints.py``
+      (:func:`extract_path_hints`, pure, never raises); the bash seam
+      NEVER logs the hints or the command.
+
+    **Retention rule.** Hints only matter inside the 24 h attribution
+    window, so the rows are bounded: ``BashSpawnRepository.prune_reaped_older_than``
+    (the boot reconcile + periodic retention sweep, default 30 days) also
+    calls ``prune_hints_older_than`` — the hint table never outlives the
+    registry rows it describes. No FK to ``bash_spawn_registry`` (the
+    registry's lockstep stays untouched; rows are pruned by age, not by
+    cascade).
+
+    Storage posture: brand-new table — registered in the manager
+    pre-``create_all`` import block (PG lands via ``create_all``), SQLite
+    via ``20261220_120000_create_bash_spawn_path_hints.sql``; NO
+    ``_ensure_postgres_columns`` mirror. ``path_hints`` is JSONB on PG /
+    JSON on SQLite (the ``DiskWatchdogNotice.payload`` precedent).
+    ``created_at`` is aware-UTC ISO TEXT equal to the spawn row's
+    ``created_at`` (same ``now_utc_iso()`` producer) so the two ledgers
+    line up and lexicographic order == chronological order.
+    """
+
+    __tablename__ = "bash_spawn_path_hints"
+
+    __table_args__ = (
+        # One hint row per spawn: tracking_id is the uuid4 hex minted
+        # pre-spawn (shared with bash_spawn_registry). A NAMED UNIQUE
+        # INDEX (not a UniqueConstraint) so SQLite create_all and the
+        # .sql migration produce the SAME object (the registry precedent).
+        Index(UQ_PATH_HINT_TRACKING_ID, "tracking_id", unique=True),
+        # The owner tap reads newest-first and the retention prune cuts on
+        # age — both walk created_at.
+        Index(IDX_PATH_HINT_CREATED_AT, "created_at"),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    tracking_id: str = Field(
+        sa_column=Column("tracking_id", Text, nullable=False),
+        description=(
+            "The spawn's tracking_id (uuid4 hex) — the join key to "
+            "bash_spawn_registry.tracking_id."
+        ),
+    )
+    instance_id: str = Field(
+        sa_column=Column("instance_id", Text, nullable=False),
+        description="Owning instance — the attribution target (owner tap).",
+    )
+    cwd: str | None = Field(
+        default=None,
+        sa_column=Column("cwd", Text, nullable=True),
+        description=(
+            "The exec cwd, ONLY when an absolute normalized path under "
+            "/tmp/; NULL for every other cwd (never recorded)."
+        ),
+    )
+    path_hints: list[str] = Field(
+        default_factory=list,
+        sa_column=Column("path_hints", JSONBType, nullable=False),
+        description=(
+            "Normalized /tmp/ paths mentioned by the raw command (max 16, "
+            "deduped, order-preserving). JSONB on PG / JSON on SQLite. "
+            "NEVER the raw command; env values are excluded."
+        ),
+    )
+    created_at: str = Field(
+        default_factory=now_utc_iso,
+        sa_column=Column("created_at", Text, nullable=False),
+        description=(
+            "Aware-UTC ISO (``+00:00`` suffix) via now_utc_iso() — equal to "
+            "the spawn row's created_at (written in the same transaction)."
         ),
     )
