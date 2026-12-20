@@ -1,0 +1,89 @@
+# HANDOFF — Q&A Angular shell: ONE "Notify the creator" button + the answers-unchanged hash disable gate
+
+HANDOFF_PATH = .agents/shared/planning/sonic-team/qa-notify-shell/HANDOFF.md
+
+- Commission: sonic-leader, 2026-12-20 (Emperor's ask Discord ~10:45 ICT, binding addition ~10:55 ICT: "disable that button when answers didn't change from last button click … we have that feature before on previous version, just check and use that again"). Route STANDARD. STAGE ONLY — no promote, no daemon restart.
+- Task worktree `/home/nea/ensemble-src-wt-qa-notify-shell` · integration branch `feature/qa-shell-notify-one-button`.
+- **Base:** `origin/latest` `f47b0bfa0cdeee4406dcb0acc8462474f288b5f8` (v0.32.103 lineage; re-synced at push time — see §Release).
+- **Merged tip (integration, before the bump):** `445475697`. **Release tip (bump merged):** `3256ac4ae` · `pyproject.toml` version `0.32.104`.
+- **Slot:** `v0.32.104` (next free at dispatch; re-resolved at push time — see the leader report). **Staged id:** the stage runs AFTER this commit by design; the post-release refresh at the end of this file records the staged id and the Close Gate receipts.
+- **Complexity verdict:** medium (§Complexity self-assessment).
+
+## Files touched across modules
+
+### Module qa-shell-notify — `sonic/qa-shell-notify @ 17a6bcdd2`, merged `783a0de43` (slot 1) — the FE vertical
+- `frontend/projects/qa-app/src/app/services/qa-state.service.ts` — hash gate computeds, `canNotify`, `notify()` success/error adoption, typed 409 → inline; `commit()` / `canCommit` / `commit-*` notices removed
+- `frontend/projects/qa-app/src/app/services/qa-api.service.ts` — `QaApiError.code` + `.detail` (additive), error body read on `!ok`, 409 split by slug, `commit()` removed
+- `frontend/projects/qa-app/src/app/models/qa.models.ts` — `AnswerAck.answer_set_hash?`, `NotifyAck.committed?/committed_at?/notified_at?`; `CommitAck` removed
+- `frontend/projects/qa-app/src/app/app.component.html` — one button + always-visible `notify-reason`; commit button removed
+- `frontend/projects/qa-app/src/app/app.component.scss` — `.notify-reason`; `.btn-secondary` removed
+- NEW `frontend/projects/qa-app/src/app/services/qa-state.service.spec.ts`, NEW `…/services/qa-api.service.spec.ts`, NEW `…/app.component.spec.ts`
+- Not touched: `app.component.ts` (no change needed), `qa.models.spec.ts` (normalizers unchanged)
+
+### Module qa-server-pin — `sonic/qa-server-pin @ 7fbf15e62`, merged `c5abb0efe` (slot 2)
+- `tests/unit/routers/test_live_view_interactive_router.py` (+12/−1): zero-commit-row assertions behind the notify required gate
+
+### Module qa-probe-sync — `sonic/qa-probe-sync @ 31cda2b97`, merged `445475697` (slot 3)
+- `frontend/scripts/qa-app-probe.mjs` (+146/−31): dev probe re-synced to the one-button shell (also repairs the pre-existing 87b01e08a `detail-btn` drift)
+
+### Module qa-release-bump — `sonic/qa-release-bump @ e219f6ebf`, merged `3256ac4ae` (slot 4)
+- `CHANGELOG.md`, `pyproject.toml`, `daemon/__init__.py`, `tests/test_api.py`, `uv.lock` (`! New version 0.32.104`, the 5-file bump convention)
+
+**Server production code: UNTOUCHED** — zero edits under `daemon/**`; the frozen template page `daemon/services/live_view_qa_render.py` untouched; `/commit` and `/notify` remain callable for API users and the template page (not converted). No user-bus-lane file, no satellites file touched.
+
+## What changed
+
+1. **One action.** The footer has exactly ONE button, `data-testid="notify-btn"`, labelled **"Notify the creator"** ("Working…" in flight, `aria-busy`). "Commit answers" and EVERY client path to `/commit` are gone (button, `QaStateService.commit()`, `QaApiService.commit()`, `CommitAck`, the `commit-*` notice kinds, `canCommit`).
+2. **Composition = SERVER (already existed; chosen, not built).** One click = ONE `POST /notify`. Evidence — `daemon/routers/live_view_interactive.py` `notify_interactive_creator` (from L1757): `_authorize` → `_job_budget_allows` → `service.read_state` → **required gate** `assert_required_answered` (409 `{"error":"required_unanswered","missing_question_ids":[…],"missing_question_ordinals":[…]}` BEFORE dedup, no commit row) → **dedup** 200 `{"notified":false,"reason":"no_changes_since_last_notify",…}` → **cap** 429 `notify_rate_limited` + `Retry-After` → commit → enqueue through the typed door → 200 `{notified, committed, answer_set_hash, last_notified_hash, committed_at, job_id, message_id, creator_signal, creator_instance_status, notified_at}`. Pinned by `test_notify_success_body` (L787 `committed is True`; L791–793 `answer_set_hash == last_notified_hash == the committed hash`), `test_notify_required_unanswered_beats_the_dedup_short_circuit` (L845+), `test_notify_required_multi_answered_empty_list_is_409_with_ordinal` (L1180+). **No server defect found.** No client-side commit→notify sequence was added.
+3. **Disable gate — the §8.7 mechanism REUSED, not re-invented.** `disabled = (answer_set_hash !== null && answer_set_hash === last_notified_hash) && !unsavedEdits`, plus the existing busy / rate-limited / offline / fatal blocks. `canNotify` has NO `can_commit` term. Both hashes come from the SERVER: `/state` top-level fields, every `/answer` ack (the real ack carries `answer_set_hash` — service L1524, router-backstopped L1383–1411 — now adopted by the FE), and every `/notify` 200 (both branches) adopted as BOTH hashes (the template's `adoptServerHashes` rule: adopt, never compute). `unsavedEdits` in an auto-save shell = an in-flight save OR a failed save (`savingIds ∪ erroredIds` non-empty) — the analogue of the template's `hasUnsavedEdits()` (which compared DOM drafts to saved values).
+4. **Hash-gate provenance (file:commit, confirmed in-tree):** `77121f9d8` P1 canonical hash (`live_view_interactive_service.py`, 2026-12-14) → `a438c49f4` P3 router dedup + `answer_set_hash` (`live_view_interactive.py`) → **`3575d0f69` P4 renderer: ONE notify action + hash-disable** (`live_view_qa_render.py` `updateNotify`, ~L496–540) → `4720a78af` required gate before dedup → `1e7cb2f0a` / `61bfb4ccd` / `1991da21b` (typed door, shared FE-equivalent lane, terminated creator refused). **Why the shell dropped it:** the Angular shell was born (`250518c5e`, 2026-12-16) as a TWO-button surface mirroring the server's two routes, with `canNotify` ≡ `canCommit` (`fatal===null && can_commit && !blocked`); `d1528face` (same day) carried `last_notified_hash` in the MODEL / `normalizeQaState` only and never touched `canNotify`. No commit between the shell's birth and this base changes `canNotify` — the rule was never ported, not deliberately removed.
+5. **First-load semantics (template parity, stated):** `last_notified_hash === null` ⇒ `hashUnchanged` false ⇒ the button is **ENABLED**, reason **"changes not yet notified"**. Required missing + never notified ⇒ ENABLED, reason "required questions unanswered". Reason line always visible with the template's four verbatim strings.
+6. **Required gate AT THE CLICK.** With a required answer missing the button stays ENABLED; the click hits `/notify` → 409 → the API layer preserves the body → the inline `role="alert"` region (`data-testid="inline-error"`) shows `required_unanswered — nothing was committed and the creator was not notified (missing ordinals: 1; missing ids: q1)`; NO notice banner; nothing committed, no notify (server fact, now pinned). The old shell discarded the 409 body and `messageFor` mislabelled it as a dedup conflict — both fixed.
+7. **a11y:** one focusable button; `aria-busy` + "Working…" while in flight; `aria-describedby="notify-reason"`; reason `role="status"` `aria-live="polite"`; errors in the `role="alert"` inline region.
+8. **Behaviour changes beyond the pure port (honest list):** (a) a 429 on notify no longer overwrites the rate-limit notice + countdown with a conflict banner; (b) a 401 / interstitial / 404 on notify now routes to the same fatal panels `saveAnswer` already uses (session expired → reload instruction) instead of a generic "Something went wrong" notice; (c) the 'conflict' message for notify no longer says "already notified" (a 409 is never the dedup); (d) the 503 message is neutral ("The creator could not be notified right now. Retry the notify.") — no "your commit was saved" claim from the client.
+9. **Dev probe re-synced** (`frontend/scripts/qa-app-probe.mjs`): leg 1 rewritten for the one-button flow + hash gate + typed 409; the mock `/state` hash is now a sha256 of the answers (was a constant `hash-1`); the mock `/notify` mirrors the real composition; `detail-btn` → `detail-popup-btn`. It had been broken at base since `87b01e08a` (2026-12-19) removed `detail-btn`.
+
+## What is UNTESTED
+
+- **Browser-real × real daemon** (Angular shell served as `renderer=shell` on a fenced rig): NOT run by this lane — the tester owns PROOF (a)–(e) plus the second-notify cap/dedup, `write_token_invalid`, superseded-creator refusal, `creator_instance_terminated`, and the revive path. Nothing in this commission touches those server behaviours; they are pinned by the router suite, not re-proven live here.
+- The dev probe drives the built shell against a **mock server** under the plan-§5.2 D3b CSP constant, not the daemon-derived `_shell_csp_value` (named `[DEP]`, pre-existing); its other two `[DEP]` surfaces (N1 daemon-half premise, mermaid CORS) are also pre-existing and unchanged.
+- The `/notify` 401 / interstitial / 404 DOM render is covered through the API mapping + the shared `setStateFromError` path, not by a dedicated DOM spec.
+- `.notify-reason` styling is visual only (no spec asserts CSS).
+- `tests/test_api.py` beyond the health/version assertion was not re-run after the bump (the bump rewrites one string; prior releases follow the same practice).
+- The stage's `rollback_safe` is DERIVED by stage.sh (not asserted) — see §Known risks.
+
+## Known risks
+
+- **Failed-save semantics:** an errored answer keeps the button ENABLED (`unsavedEdits`), so a click commits the SERVER's set (without the failed edit) and notifies — this is the template's behaviour ("unsaved changes" ⇒ enabled); the footer still shows "N answers not saved". If the Emperor wants notify BLOCKED while an answer is unpersisted, that is a one-line policy change (`unsavedEdits` → `erroredIds().size > 0` blocks) — not made here.
+- **Adoption vs reconcile race:** an `/answer` ack adoption and the following `refresh()` are both server-sourced; whichever lands last wins. Benign (both are truths about the server at different instants), and the next ack re-syncs.
+- **Dedup-200 adoption:** adopting both hashes on a dedup 200 disables the button; a concurrent edit's ack re-enables it. Correct, but it means a viewer can never click into a dedup from this UI (the server's dedup stays the API/template safety net).
+- **Probe coverage is mock-server-based**; it is a developer check, not a gate, and not a substitute for the tester's fenced rig.
+- **Stage payload carries the satellites lane's migration** `daemon/migrations/versions/20261219_120000_create_satellite_audit_events.sql` (on `origin/latest` since `49f9cf158`, NOT from this commission; it contains `DROP TABLE IF EXISTS satellite_audit_events`). This commission's migration delta is zero. `ENSEMBLE_ROLLBACK_SAFE` is therefore left UNSET and derived by stage.sh; the derived value is in the leader report.
+- The user-bus lane may take a slot concurrently; the slot is resolved at push time and never forced.
+
+## How to verify
+
+On the merged tree (`/home/nea/ensemble-src-wt-qa-notify-shell` @ `3256ac4ae`; node via `~/.nvm/versions/node/v24.23.0/bin`; do NOT symlink `node_modules` — jest's resolver rejects it):
+```sh
+cd frontend && npm ci --prefer-offline --no-audit --no-fund
+npx jest projects/qa-app --maxWorkers=2          # expect: Test Suites: 5 passed, Tests: 64 passed
+npm run build:qa-app                              # expect: "shell gate           : PASS"
+node scripts/qa-app-probe.mjs                     # expect: checks: 92  passed: 92  failed: 0
+cd .. && ENSEMBLE_SELF_ENV=dev /home/nea/ensemble-src/.venv/bin/python -m pytest tests/unit/routers/test_live_view_interactive_router.py -q -p no:cacheprovider   # expect: 81 passed
+```
+Evidence recorded by this lane: jest 5/64 and build PASS at `c5abb0efe`; probe 92/92 at `445475697`; router 81 at `c5abb0efe`; all re-run at the release tip (leader report).
+Browser-real (tester, fenced rig — rig seeds `tests/e2e/run_live_view_notify_real_creator.sh` + `tests/browser/qa_notify_parked_rig_cdp.mjs`, with `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 ENSEMBLE_RAM_GUARD=0` and a per-variable `POSTGRES_*` scrub): build the shell (`npm run build:qa-app`), serve it as `renderer=shell`, then: (a) first load ⇒ button ENABLED, reason "changes not yet notified", NO commit button; (b) click with a required answer missing ⇒ 409, inline `required_unanswered … (missing ordinals: …)`, nothing committed, no notify; (c) answer all ⇒ click ⇒ ONE `POST /notify`, ONE combined 200, notice "notified", button DISABLED, reason "no changes since last notify"; (d) edit an answer ⇒ ENABLED; click ⇒ second notify; (e) second notify on an unchanged set is impossible from the UI (disabled) — hit `/notify` directly to see the cap/dedup answer; (f) invalid write token ⇒ 401 `write_token_invalid` (UI: the unauthorized fatal panel); (g) superseded / terminated creator refusals and the revive path are server-side and unchanged — exercise them per the rig's existing legs.
+
+## Bash-raises used
+
+none — no foreground command exceeded the 600 s default. The merged-tree probe run and the release builds/stage ran as background `proc` jobs (not raises). One verification command tree was RamGuard-killed (`cgroup-oom-kill`, 4 GiB exec ceiling) when jest-whole-frontend + build + pytest were chained in ONE shell; re-run separately, all green — no whole-frontend jest was needed (the FE diff is confined to `frontend/projects/qa-app/**` and `frontend/scripts/qa-app-probe.mjs`).
+
+## Complexity self-assessment
+
+**medium** — FE-only vertical (~10 files incl. 3 new specs), a reused and well-understood mechanism (template §8.7), server untouched except one test file's assertions; the risk sat in the auto-save × hash-gate interaction (`unsavedEdits`) and the typed-409 plumbing, not in coupling. Verdict reached after explore → plan → split, before dispatch (order per contract). No handover raised; no override.
+
+---
+
+## Release (post-release refresh — staged id + Close Gate receipts)
+
+(filled in after the stage and the Close Gate; see the leader report for the same facts)
