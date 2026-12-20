@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## [v0.32.108] — 2026-12-20
+## [v0.32.109] — 2026-12-20
 
 ### Q&A Angular shell — REVIEW fix round 1 (stage-only, no promote): notify 404 keeps the form, card drafts reach the hash gate, 503 committed_at text
 
@@ -15,7 +15,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **F3 — 503 text:** when the notify 503 body carries `committed_at`, the notice says the answers were committed but the creator could not be notified — retry (the 503 hash is never adopted; the dedup stamp may be unpersisted).
 - **F5 — spec tightening:** the 409 spec asserts the literal `missing ordinals: 1`; a real-service DOM test pins busy → disabled (`aria-busy`, "Working…") → cleared without faking `canNotify`; the card `editing` output has its own spec (debounce, single, last-uncheck, parent-catch-up). **Tests:** jest qa-app **5 suites / 79 tests**; `build:qa-app` shell gate PASS; probe **92/92**; router tests **81 passed**.
 - **F4 (409 alert placement / per-card missing marks) deferred** — recorded decision: the inline `role=alert` region is spec-compliant; relocating it or marking cards is a follow-up.
-- **Pins:** base `f9a96c5ab` (re-synced onto `f73bdf7f2`, the v0.32.107 lineage); fix module `sonic/qa-fix-f1f2` (`6612a3669`) merged `84b9ce832`; re-sync merge `2dc3c7393`. Stage-only, NO promote; this commission adds ZERO migrations (delta vs v0.32.107 is empty).
+- **Pins:** base origin/latest b80b95f17 (user-bus transient-units v0.32.108) after re-sync; fix module sonic/qa-fix-f1f2 (6612a3669) merged 84b9ce832; re-sync merge 2dc3c7393 (f73bdf7f2). Stage-only, NO promote; this commission adds ZERO migrations (delta vs v0.32.108 is empty).
+
+## [v0.32.108] — 2026-12-20
+
+### User-bus transient units — ram_guard exec lane + upgrade/restart executor on the USER bus + `sudo -n` system-unit route (stage-only, no promote)
+
+- **Stage only.** The ram_guard exec lane and the upgrade/restart executor now mint transient units on the USER bus (`ENSEMBLE_TRANSIENT_BUS=auto|user|system`; the system bus is retained as a reported last resort) — the prerequisite for revoking the over-broad system-bus polkit grant (a87f106c).
+- **De-privileged executor controls system units via `sudo -n systemctl`** (allowlisted `sc_manage`/`sc_manage_exec`).
+- **Also in this cut:** keepdog-restore on the user bus; shared cgroup-leaf matcher; GC'd-unit classification fix (journal-truth for non-loaded units); record-derived bus on the kill path.
+- **Proof:** `.agents/tester/RESULTS/2026-12-19-user-bus-transient-units-proof.md` (tester close-out on the synced content).
+- **Release pins:** base `origin/latest` f73bdf7f2 (v0.32.107); lane `feature/user-bus-transient-units` tip 05ab3afcd (gate PASS: reviewer APPROVE ×2, tester proof PASS on 5a62071b7 + origin/latest f73bdf7f2 merged clean, Tier-B syntax sanity green); landing merge d69bb1ab8; bump `! New version 0.32.108`. Stage-only, NO promote, no daemon restart, no polkit/sudoers change.
 
 ## [v0.32.107] — 2026-12-20
 

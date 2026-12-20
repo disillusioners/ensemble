@@ -109,6 +109,23 @@ the LD-1 envelope's protections (async serving-green observation, the
 closer lane, watchdog prevention) to the base halt-for-human / unconditional
 dispositions — the complete revert surface, named once here.
 
+**The watchdog hold's LINGER dependency (user-bus migration, 2026-12-19).**
+The keepdog restore transient (`ensemble-keepdog-restore-<run_id>`) is minted
+with `systemd-run --user`. The repair executor itself runs as the DAEMON's uid
+(1000), but its manage calls escalate via `sudo -n` (both restore paths set
+`ENSEMBLE_SYSTEM_MANAGE_VIA_SUDO=1`), so the `systemctl` CHILD runs as ROOT
+while the payload stays uid 1000. Two operator consequences, both loud:
+(a) **`Linger=yes` for `user@1000.service` is LOAD-BEARING** — without it the
+user bus disappears with the last login session and the restore transient can
+never fire (the hold degrades to containment (c), and the ceremony says so);
+(b) if `user@1000.service` itself goes away (hard stop of the user manager, no
+reboot), the restore transient dies with it: the held watchdog timer then stays
+**stopped** — the watchdog is HELD, reported, never silent — until an operator
+re-arms it (`sudo systemctl start <timer>` — `sc_manage` is a lib.sh shell
+function, not an operator command) or the host
+reboots (a stopped-but-**enabled** timer is re-armed by systemd at boot, which
+is why the hold never `disable`s).
+
 A third knob exists for the daemon's boot-grace horizon:
 `UPGRADE_CLOSER_BOOT_GRACE_S` (default **300**, **env-overridable, RAISE-only**
 — it may never be lowered below the hand-back budget's 300 s floor, because

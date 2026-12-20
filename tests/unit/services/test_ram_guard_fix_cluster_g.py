@@ -437,10 +437,28 @@ class TestTheStopConfirmationSeam:
     def _fake_runner(calls, *, stop_rc):
         def runner(argv, timeout=None):
             calls.append(list(argv))
-            rc = stop_rc if argv[:2] == ["systemctl", "stop"] else 0
+            # The stop verb sits after the optional ``--user`` flag
+            # (user-bus migration, 2026-12-19).
+            is_stop = argv[:1] == ["systemctl"] and "stop" in argv[:3]
+            rc = stop_rc if is_stop else 0
             return subprocess.CompletedProcess(argv, rc, stdout="", stderr="")
 
         return runner
+
+    @staticmethod
+    def _has(calls, verb, unit):
+        """A systemctl call for EXACTLY ``[systemctl, (--user), verb, unit]``.
+
+        Exact shape, not a membership test: a widened argv (an extra option,
+        a different unit) must FAIL this check.
+        """
+        return any(
+            call in (
+                ["systemctl", verb, unit],
+                ["systemctl", "--user", verb, unit],
+            )
+            for call in calls
+        )
 
     def test_a_failed_stop_confirms_nothing(self, monkeypatch):
         """stop rc != 0 (with reset-failed rc == 0) ⇒ the confirmation is False.
@@ -463,8 +481,8 @@ class TestTheStopConfirmationSeam:
             enforcer=enforcer,
         )
         assert release_armed(armed) is False
-        assert ["systemctl", "stop", "u.service"] in calls, calls
-        assert ["systemctl", "reset-failed", "u.service"] in calls, calls
+        assert self._has(calls, "stop", "u.service"), calls
+        assert self._has(calls, "reset-failed", "u.service"), calls
 
     def test_a_successful_stop_confirms_the_unit(self, monkeypatch):
         """stop rc == 0 ⇒ the confirmation is True."""
@@ -482,7 +500,7 @@ class TestTheStopConfirmationSeam:
             enforcer=enforcer,
         )
         assert release_armed(armed) is True
-        assert ["systemctl", "stop", "u.service"] in calls, calls
+        assert self._has(calls, "stop", "u.service"), calls
 
     def test_the_stop_argv_reaches_the_injected_runner(self, monkeypatch):
         """The stop's argv reaches the INJECTED runner, not module ``run``.
@@ -501,9 +519,5 @@ class TestTheStopConfirmationSeam:
 
         monkeypatch.setattr(linux_cgroup, "run", module_run)
         assert linux_cgroup.cleanup_unit("u.service", runner=injected) is True
-        assert calls[0][:3] == ["systemctl", "stop", "u.service"], calls
-        assert calls[1][:3] == [
-            "systemctl",
-            "reset-failed",
-            "u.service",
-        ], calls
+        assert self._has(calls, "stop", "u.service"), calls
+        assert self._has(calls, "reset-failed", "u.service"), calls

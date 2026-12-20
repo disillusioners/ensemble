@@ -256,6 +256,8 @@ def test_the_service_argv_carries_the_deny_unit_spawn_fence():
         memory_max_bytes=64 * 1024 * 1024,
         swap_max_bytes=0,
         deny_unit_spawn=True,
+        # W4: enforced on the legacy system bus only.
+        bus="system",
     )
     assert "--property=InaccessiblePaths=-/run/dbus" in argv, argv
 
@@ -331,17 +333,21 @@ def test_the_guard_passes_its_knobs_to_the_factory(monkeypatch):
 
 
 def test_the_config_description_states_the_fence_scope():
-    """The knob's help states that the fence covers the SYSTEM bus only."""
+    """The knob's help states the fence's REAL scope (W4).
+
+    It is enforced on the legacy SYSTEM bus only; on the user manager the
+    mount-ns family is accepted-not-enforced, so deny+user FAILS CLOSED.
+    """
     from daemon.config import RamGuardConfig
 
     description = RamGuardConfig.model_fields["exec_deny_unit_spawn"].description
     lowered = description.lower()
-    assert "user bus" in lowered, description
     assert "system bus" in lowered, description
-    # And what remains UNCOVERED is named (the user-bus half is an owed
-    # hardening, not a silent gap — fix cluster E).
-    # The fence's EXACT scope is stated: it denies BOTH buses, and what
-    # remains uncovered is named (fix cluster F1).
+    assert "user manager" in lowered, description
+    assert "not enforced" in lowered or "accepted but not enforced" in lowered, description
+    # Native fail-closed on the user bus is stated.
+    assert "fail" in lowered and "closed" in lowered, description
+    # The fence's exact sockets + what remains uncovered are named.
     assert "/run/dbus" in description, description
     assert "/run/user/" in description, description
     assert "uncovered" in lowered, description

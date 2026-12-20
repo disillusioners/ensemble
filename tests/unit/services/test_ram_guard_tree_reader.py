@@ -347,6 +347,11 @@ def test_package_module_decomposition_is_frozen():
         "linux_proc",
         "linux_tracked",
         "memory_info",
+        # The stdlib-only bus + cgroup-leaf helper (2026-12-19): the
+        # shared transient-unit bus decision, moved INSIDE the package so
+        # the import freeze holds (it used to be daemon/systemd_transient,
+        # which ram_guard may not import).
+        "systemd_bus",
     }
     # The emitter implementation lives OUTSIDE the package.
     outside = PACKAGE_DIR.parent / "ram_guard_events.py"
