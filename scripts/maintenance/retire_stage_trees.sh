@@ -90,17 +90,17 @@
 #               AND meta_value ? 'path'
 #           ),
 #           ctx AS (
-#             SELECT meta_key, meta_value, context_key,
-#                    count(DISTINCT context_key) OVER (PARTITION BY meta_key) AS d
+#             SELECT meta_key, min(context_key) AS context_key,
+#                    count(DISTINCT context_key) AS d
 #             FROM claim_rows
+#             GROUP BY meta_key
 #           )
 #           SELECT json_build_object(
 #             'scope','whole-table',
 #             'rows', (SELECT json_object_agg(meta_key, meta_value) FROM claim_rows),
 #             'context_keys', (SELECT json_object_agg(meta_key, context_key)
-#                              FROM claim_rows
-#                              WHERE meta_key IN (SELECT meta_key FROM ctx WHERE d = 1)),
-#             'ambiguous_keys', (SELECT json_agg(meta_key) FROM ctx WHERE d <> 1),
+#                              FROM ctx WHERE d = 1),
+#             'ambiguous_keys', COALESCE((SELECT json_agg(meta_key) FROM ctx WHERE d <> 1), '[]'::json),
 #             'read_at', now()::text
 #           )" > /tmp/wt-census.json
 #
