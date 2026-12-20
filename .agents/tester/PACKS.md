@@ -2,6 +2,7 @@
 ## USER-BUS TRANSIENT-UNITS PROOF GATE — lane `feature/user-bus-transient-units` (HEAD `953940fba`, base `b8a92c691`, worktree `/home/nea/ensemble-src-wt-user-bus-transient-units`) (2026-12-20 — NEWEST-FIRST, supersedes NOTHING)
 
 > **What this block registers.** The lane's 5 new suites were NOT registered in PACKS.md (the boundary pack had no row at all; the 4 new pytest files had no suite row). Rows below are the proof-gate contract. Gate report: `RESULTS/2026-12-19-user-bus-transient-units-proof.md`. Evidence root `/home/nea/ens-scratch/tester-userbus-20261220/` (per-worker dirs on disk). Scrubs below replicate `scripts/run_tests_scrubbed.sh`'s literal per-variable unset list (20 names — never `env -u POSTGRES_*`, a silent no-op); the wrapper itself was NOT used because it runs a stale-pytest-lock sweep that can interfere with concurrent legs.
+> **Re-run on the synced tip `6f579ba62` (2026-12-20 close-out, RESULTS addendum):** targeted six-file set **170/170** (now carrying the 9 B1/B2 kill-path-bus pins), import pin 1/1, supervision 136 pins, boundary pack **59/0** (25 s), `-k ram_guard` **718 collected → 714 pass / 1 pre-existing `test_l4` red / 3 opt-in skips**, shell suites 386/0 (adopt 80 · watchdog 31 · handback 120 · satellite-carve 155), `bash -n` 10 OK. B1 kill-path bus fix verified live: system-bus probe killed via the record-derived bus while the live default was USER.
 
 | Pack / leg | Invocation | Scope | Last run | Status |
 |---|---|---|---|---|

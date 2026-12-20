@@ -23,6 +23,7 @@ The commission prescribes the proof set (P1–P9). The lane touches 29 files: `d
 ### P1 — Exec lane via USER bus (real spawn path) — **PASS** (4/4 legs)
 Worker `9f0dbc17-540d-4cd9-9873-a49d5545c708` · scratch `…/p1_dFNRPh`
 - **Real call chain** (the same the bash tool uses): `daemon/tools/bash.py:1705 _get_ram_guard()` → `:1706 _prepare_spawn` → `daemon/services/ram_guard/spawn.py:878 prepare_spawn` → `:962 resolve_enforcer` → `LinuxCgroupEnforcer` (`platform/__init__.py:150-153`) → `:1010 MemoryRequest` → `:1025 PreparedSpawn(enforcer=…)`; `bash.py:1741 if prepared.enforcer is not None:` → `:1749 _arm_prepared` → `spawn.py:857` → `LinuxCgroupEnforcer.arm` (`linux_cgroup.py:1721`) → `build_service_argv` (`:541`) → `asyncio.create_subprocess_exec(*argv)`; `bash.py:1931 await proc.wait()` → `:1974 _classify_armed` → `LinuxCgroupEnforcer.classify` (`:1937`) → `read_unit_outcome` (`:1015`); `enforcer.release` (`:1984`) → `cleanup_unit` (`:1243`). **Nothing stubbed** on spawn/classify/release (pass-through recorders only).
+- **A1 correction (2026-12-20 close-out):** the P1 rig **enters at `enforcer.arm()`** — it constructs the production enforcer (`platform/__init__.py:150-153`, exactly as `prepare_spawn` would resolve it) and calls `LinuxCgroupEnforcer.arm(...)` directly, thereby **bypassing the `bash.py:1705 → prepare_spawn` admission layer** (no `RamGuard` object: `guard.admit` / ceiling algebra not exercised; the ceiling was passed to `arm()` as production passes `prepared.ceiling_bytes`; `enforcer.probe()` skipped). The **real bash-tool chain** `bash.py:1705 → prepare_spawn → arm → classify → release` is covered end-to-end by **P8** (scratch daemon, real bash-tool call). Nothing on the spawn/classify/release path itself was stubbed.
 - **Minted argv** (leg a, verbatim head): `["systemd-run","--user","--unit=ensemble-exec-migprobe-545224-auto.service","--wait","--pipe","--quiet","--property=MemoryMax=268435456","--property=MemorySwapMax=0","--property=OOMPolicy=stop","--property=KillMode=control-group","--working-directory=…","--setenv=…","--","/bin/sh","-c",<payload>]` — `--user`, **no `--uid`/`--gid`**.
 - Legs (each a separate `timeout 120` venv-python process):
 
@@ -223,3 +224,52 @@ PACKS.md got a new newest-first block `<!-- user-bus-transient-units-proof-20261
 ## 8. Evidence index
 
 `/home/nea/ens-scratch/tester-userbus-20261220/`: `prep_ejiksb`, `p5b_idAkh7`, `p1_dFNRPh`, `p2_NHJaCt`, `p4_5vF5GK`, `p5a_DUBff5`, `p7a_TLVaJc`, `p7b_Gloexa`, `p7c_kruuti`, `p7d_iIGMeH`, plus the P3/P6/P8 scratch dirs (per-worker logs, argv traces, boot logs, JSON leg records).
+---
+
+## ADDENDUM — close-out on the synced tip `6f579ba62` (2026-12-20)
+
+**Tip:** `6f579ba62` = proof-doc commit `00ef7ff1c` + developer B1/B2 fix `0963295bd` (`fix(ram_guard): carry the mint bus on synthetic handles; split the explicit-system warning`) + merge of `origin/latest` `0cbf93bef` (12 upstream commits: docs/frontend/QA tests). Product surface touched since the proof tip: `daemon/__init__.py`, `daemon/services/ram_guard/guard.py`, `daemon/services/ram_guard/platform/{linux_cgroup,systemd_bus}.py`. Venv re-synced at this tip (`ensemble 0.32.104`). Evidence root unchanged; close-out scratch dirs `close_*`.
+**Workers:** close-prep/receipt `5a212248` · A2 `29c59281` · B1 `276f7cf6` · S1 `fa3d55b0` · S2 `e6509409` · S3 `f3764028` · S4 `a7e459d2`.
+
+### B1 — kill-path bus fix — **PASS** (code + pins + mutation + live fenced demo)
+- **Code:** `bus_from_cgroup_path` (`systemd_bus.py:307-336`) derives the bus from the shared leaf shapes (user leaf `…/app.slice/<unit>` vs `/system.slice/<unit>`; `None` when unrecognised). `_handle_bus` (`linux_cgroup.py:1648`) order = metadata `bus` → `bus_from_cgroup_path(metadata["unit_cgroup_path"])` → live fallback, logged `"ram-guard: the handle for unit=%s carries no bus on the handle or record — assuming the current bus=%s (logged once per unit)"`. Callers: `:1867` usage · `:1895` unit_alive · `:1914` unit_cgroup_empty · `:1936` unit_state · `:1965` terminate · `:1981` classify · `:2030` release. `LinuxCgroupEnforcer.terminate` (`:1956`) → `kill_unit(handle.unit, signal="KILL" if force else "TERM", bus=self._handle_bus(handle))` (`:1148`) → `systemctl [--user] kill --signal=<S> <unit>` (`--user` only for the user bus; client env `None` on the system bus). The fleet-pressure route `guard._terminate_service` (`guard.py:3472`) builds the handle from the record and calls `enforcer.terminate(handle, force=True)` (`:3512`) — no ledger registration required. All six `ArmedExecution(...)` sites carry `metadata={"lane": record.lane, "unit_cgroup_path": str(getattr(record, "unit_cgroup_path", "") or "")}` (`guard.py:2078/2082-2089`, `:2233/2237-2244`, `:2294/2298-2305`, `:2720/2724-2731`, `:3039/3043-3050`, `:3494/3501-3508`). B2 constants `LEGACY_BUS_CAUSE_EXPLICIT="explicit bus=system"` / `LEGACY_BUS_CAUSE_AUTO_FALLBACK="auto fallback: user manager unreachable"` (`linux_cgroup.py:359-360`). **Kill path acts on the single `handle.unit` only**; `list_exec_units` has exactly one consumer (`boot_sweep`, `:1476`) and the kill path never reaches it.
+- **Pins:** `tests/unit/services/test_ram_guard_user_bus.py -k "TestRecordDerivedBus or TestKillPathBus or TestLegacyBusCause"` → **21 passed, 36 deselected** (9 pin functions expanded by parametrization).
+- **Mutation check** (scratch copy of `6f579ba62`, import provenance asserted under the copy; `$WT` untouched): baseline 21 passed → after replacing `bus_from_cgroup_path`'s body with `return BUS_USER`: **7 failed, 14 passed** — killed `test_a_system_record_path_targets_the_system_bus_under_a_user_live_bus` (`assert 'user' == 'system'`), `test_an_unrecognised_record_path_falls_back_with_an_accurate_label` (`assert []`), and 5 parametrized cases of `test_bus_from_cgroup_path_uses_the_shared_leaf_shapes`. `TestKillPathBus` stayed green by design (it pins the metadata step, not the derivation).
+- **Live fenced demo (probe only):** minted `ensemble-exec-migprobe-b1-829916.service` on the SYSTEM bus through the lane with `ENSEMBLE_TRANSIENT_BUS=system` (argv: `systemd-run --unit=… --wait --pipe --quiet --uid=1000 --gid=1000 --property=MemoryMax=134217728 --property=MemorySwapMax=0 --property=OOMPolicy=stop --property=KillMode=control-group … -- /bin/sh -c 'cat /proc/self/cgroup; sleep 60'`, no `--user`; `probe()` skipped ⇒ no `ensemble-exec-probe-*`). While active: `MainPID=829987`, `ControlGroup=/system.slice/ensemble-exec-migprobe-b1-829916.service`, `MemoryMax=134217728`, `ActiveState=active`. Kill process with `ENSEMBLE_TRANSIENT_BUS` unset: `resolve_spawn_bus()=('user','')` (live default USER) and `bus_from_cgroup_path('/system.slice/…')='system'`; synthetic handle via `guard._terminate_service` from a `SpawnRecord(unit=…, containment="service", unit_cgroup_path="/system.slice/…")` with NO bus key → `TERMINATE_SERVICE='killed' 'killed:ladder'`; captured kill argv **`['systemctl','kill','--signal=KILL','ensemble-exec-migprobe-b1-829916.service']`**, `ENV: None` (system bus — no `--user`); label `(explicit bus=system)`, no "carries no bus" fallback line; payload dead on the first poll after the kill (0 s); unit `Result=signal LoadState=loaded ActiveState=failed`; the `--wait` client returned rc=255 classified `ExitClass(kind='unattributed', reason='exit:255')` — a killed class, not ok; `systemctl --user list-units 'ensemble-exec-*'` stayed empty. Cleanup: `reset-failed` on the probe only → empty; `ensemble-exec-probe-*` none on either bus. (An earlier arm attempt `…-828230.service` with `sleep 25` ran out naturally and was garbage-collected — no residual.)
+- **Residual (acknowledged, not a defect):** a never-observed unit (empty `unit_cgroup_path`) still falls back to the live bus — now with the accurate label above.
+
+### A1 — wording fix — **DONE**
+§P1 now states the rig enters at `enforcer.arm()` (bypassing `bash.py:1705 → prepare_spawn`; admission layer not exercised), with P8 covering the real bash-tool chain end-to-end.
+
+### A2 — Phase-B wrapper source — **PASS-RECONSTRUCTED**
+The original `$S/tree/scratch_boot.py` was removed by the Phase-B teardown and is unrecoverable (the marker string exists only in `boot_b.log`). Verbatim survivors (`gate3.py`, the `boot_b.sh` exec line, the `boot_b.log` marker excerpt at line 237) plus a clearly-labelled reconstruction are archived in **`RESULTS/2026-12-19-user-bus-transient-units-proof.phase-b-wrapper.md`**.
+
+### A3 — widened emptiness receipt (read-only, close-prep) — **PASS**
+| pattern | SYSTEM bus | USER bus |
+|---|---|---|
+| `ensemble-exec-*` | 2 live units of the live daemon (`ensemble-exec-53092a5c…`, `ensemble-exec-e149b765…`) — untouched | none |
+| `ensemble-exec-probe-*` | **none** | **none** |
+| `ensemble-exec-migprobe*` / `ensemble-migprobe*` | none | none |
+| `ensemble-upgrade-*` | 2 pre-existing FAILED `ensemble-upgrade-r-20261219-103311-7fea` / `-185105-b50b` (rc=78; not ours) | none |
+| `ensemble-restart-*` / `ensemble-keepdog*` | none | none |
+
+**`ensemble-exec-probe-601056.service` is absent on both managers.** Live `state.json` at close-prep: sha `30b73718…`, 65458 B, mtime 05:44:05Z (self-rotating at its byte ceiling). Re-verified after B1/S1–S4: user bus empty; no probe-named unit remains (B1's `migprobe-b1-829916` reset-failed → empty; `migprobe-b1-828230` GC'd).
+
+### Suites on `6f579ba62` — exact counts
+| leg | result | runtime |
+|---|---|---|
+| S1 import-freeze pin (`test_ram_guard_tree_reader.py -k import`) | 1/1 (16 deselected) | ~6 s |
+| S1 targeted six-file set (incl. the 9 new B1/B2 pins; `test_ram_guard_user_bus.py` 57 nodes) | **170/170** | ~13 s |
+| S1 `test_supervision_python.py` (standalone) | **136 pins**, 0 failed | <1 s |
+| S2 `tests/packs/system_unit_manage_boundary_test.sh` | **59/0**, rc 0 (9 section headers + summary) | 25 s |
+| S3 `tests/unit -k ram_guard` (legs 383 / 249 / 1 / 85 = **718 = collected**) | **714 passed · 1 failed (pre-existing `test_l4`) · 3 skipped (opt-in `ENSEMBLE_RAM_GUARD_REAL_SCOPE=1`) · 0 errors** | ~21 / 10 / 15 / 56 s |
+| S4 `tests/test_adopt_unit.sh` | 80/0 | 52 s |
+| S4 `tests/packs/watchdog_hold_test.sh` | 31/0 (privileged leg SKIP by design) | 7 s |
+| S4 `tests/packs/handback_verify_budget_test.sh` | 120/0 | 175 s |
+| S4 `tests/test_satellite_carve.sh` | 155/0 | 100 s |
+| S4 `bash -n` on the 10 touched shell files (incl. upstream `test/packs/satellites_nc12_joint_test.sh`) | **10 OK / 0 FAIL** | <1 s |
+
+Attribution: the single red is the known `tests/unit/tools/test_git_refusal_envelope.py::test_l4_the_ram_guard_refusal_envelope_is_byte_unchanged` (pre-existing per §P7d — identical digest at pristine base; file + `ram_guard/errors.py` byte-identical; not net-new). No other failures, no timeouts, both buses clean after every leg, only the accepted gitignored `data/logs/ensemble.log` writes in-tree.
+
+### Final verdict (close-out)
+**On the synced, final tip `6f579ba62`: B1/B2 verified (code, 21 pin cases, mutation-killed, live fenced system-bus kill through the record-derived bus while the live default is USER); A1–A3 closed; all suites green except the one pre-existing `test_l4` red (attributed). No blocking defect. READY for leader adjudication.** Open items unchanged from §7: ensure.md Tier-2 mechanical trigger via `daemon/api.py` not executed; P4c live NV; P6 `--setenv` contract; P8 Phase-B disclosed deviation.
