@@ -947,9 +947,11 @@ def _rogue_containment_port_claims_fence(tmp_path_factory):
 # It changes NO assertion and NO test's behaviour other than intercepting the
 # host stop: it returns a SUCCESSFUL ``CommandResult`` only for
 # ``systemctl stop <ensemble-exec-*>``, so ``boot_sweep``'s
-# ``(stopped_count, errors)`` is unchanged (``cleanup_unit`` discards
-# ``stop_unit``'s boolean; ``boot_sweep`` counts the stop regardless of the
-# return code and appends to ``errors`` only on an exception).
+# ``(stopped_count, errors)`` is unchanged (``boot_sweep`` increments
+# ``stopped`` only when ``cleanup_unit``'s stop confirmation is truthy and
+# records a ``bus:unit`` error on a failed stop; the overlay fabricates rc=0
+# for every intercepted ``ensemble-exec-*`` stop, so ``cleanup_unit`` returns
+# truthy).
 @pytest.fixture(autouse=True)
 def _isolate_boot_sweep_host_stop(monkeypatch):
     import os as _os

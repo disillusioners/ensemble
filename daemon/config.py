@@ -1722,7 +1722,9 @@ class RamGuardConfig(BaseSettings):
       (default 0 — no swap escape).
     * ``exec_deny_unit_spawn``      — opt-in ``InaccessiblePaths`` fence on
       the child unit (default false — it blinds legitimate ``systemctl``
-      reads inside guarded executions).
+      reads inside guarded executions). ENFORCED on the legacy SYSTEM bus
+      only; on the user manager the mount-ns family is accepted-not-
+      enforced, so deny+user FAILS CLOSED at spawn (W4, 2026-12-19).
 
     Env: ``RAM_GUARD_*``. Restart-required for any flip. OFF (the
     master switch) bypasses BOTH validation and the settings sources
@@ -2068,16 +2070,19 @@ class RamGuardConfig(BaseSettings):
         default=False,
         description=(
             "Opt-in fence: deny the child unit access to the D-Bus "
-            "sockets so it cannot mint its own scope. EXACT SCOPE: it "
-            "denies the SYSTEM bus (/run/dbus) AND the USER bus "
-            "(/run/user/<uid>/bus) — both, since the fence rewrite "
-            "(2026-12-08, probe P2b). WHAT REMAINS UNCOVERED: it is a "
-            "PATH denial, not a sandbox — a payload that finds another "
-            "route to a bus (a different socket, a setuid helper) is not "
-            "stopped, and it says nothing about the unit's MemoryMax "
-            "(the real cap). COST: systemctl and every other D-Bus "
-            "client stop working INSIDE the guarded execution. OFF by "
-            "default — it blinds that house workflow. Env "
+            "sockets so it cannot mint its own scope. ENFORCED ON THE "
+            "LEGACY SYSTEM BUS ONLY (/run/dbus AND /run/user/<uid>/bus; "
+            "probe P2, 2026-12-08). On the USER manager the mount-ns "
+            "property family (InaccessiblePaths=) is ACCEPTED but NOT "
+            "ENFORCED (measured 2026-12-19: a user transient read a file "
+            "under the inaccessible path) — so deny+user FAILS CLOSED at "
+            "spawn (it does not silently arm an unenforced control). WHAT "
+            "REMAINS UNCOVERED: it is a PATH denial, not a sandbox — a "
+            "payload that finds another route to a bus (a different "
+            "socket, a setuid helper) is not stopped, and it says nothing "
+            "about the unit's MemoryMax (the real cap). COST: systemctl "
+            "and every other D-Bus client stop working INSIDE the guarded "
+            "execution. OFF by default. Env "
             "RAM_GUARD_EXEC_DENY_UNIT_SPAWN."
         ),
     )

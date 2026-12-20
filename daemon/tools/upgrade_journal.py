@@ -142,6 +142,16 @@ from typing import Any, Callable, Iterable, NamedTuple, NoReturn, Literal
 
 from daemon.constants import is_reserved_source
 
+#: The ONE bus + cgroup-leaf helper (user-bus migration, 2026-12-19).  The
+#: executor unit is minted on the USER manager by default; the legacy
+#: SYSTEM bus survives only as an explicit opt-in / loud auto-fallback
+#: (the over-broad polkit grant that made system-bus minting possible is
+#: being revoked).  The helper is the STDLIB-ONLY leaf inside the
+#: ``ram_guard`` platform seam (the import freeze forbids
+#: ``ram_guard → daemon``); the permitted direction ``tools/* → ram_guard``
+#: carries it here.  ``daemon/systemd_transient.py`` is a re-export shim.
+from daemon.services.ram_guard.platform import systemd_bus as _st
+
 logger = logging.getLogger(__name__)
 
 # ── Constants (mirror scripts/upgrade/lib.sh — single source is lib.sh; a
@@ -5620,21 +5630,26 @@ def executor_unit_state_probe(
     evidence of death (RC8: on any read failure the classifier degrades
     to outcome-unobserved — never a death verdict).
     """
-    argv = ["systemctl"]
-    if bus_kind == "user":
-        argv.append("--user")
-    argv += [
+    argv = _st.systemctl_argv(
+        bus_kind,
         "show", unit,
         "-p", "LoadState", "-p", "ActiveState", "-p", "SubState",
         "-p", "Result", "-p", "ExecMainStatus",
-    ]
+    )
+    # User-bus discovery (2026-12-19): the daemon inherits no login session,
+    # so a bare ``systemctl --user`` from the reaper cannot find the bus.
+    # Fill the two non-secret discovery vars when the caller did not supply
+    # an env (the system bus keeps the historical ``os.environ`` inherit).
+    probe_env = env
+    if probe_env is None:
+        probe_env = _st.client_env(bus_kind) or os.environ
     try:
         r = subprocess.run(
             argv,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             timeout=timeout_s,
-            env=(os.environ if env is None else env),
+            env=probe_env,
             check=False,
         )
     except subprocess.TimeoutExpired:
@@ -5782,10 +5797,17 @@ def classify_executor_exit(
         f"SubState={sub} Result={props.get('Result', '')} "
         f"ExecMainStatus={props.get('ExecMainStatus', '')}"
     )
-    if load == "not-found":
-        # ``--collect`` GC'd the terminated transient (or it never loaded):
-        # the unit's terminal status is LOST — fall back to the JOURNAL's
-        # own truth (heartbeat freshness + terminal ceremony row).
+    if load != "loaded":
+        # ── B2 (review cycle 1): NOT a trusted terminal read ──
+        # Terminal classification is gated on ``LoadState == "loaded"``,
+        # INDEPENDENT of ``Result``.  Measured on this host (2026-12-19):
+        # a ``--collect`` unit whose payload exited **7** reads back
+        # ``LoadState=not-found Result=success ExecMainStatus=0`` — the
+        # manager FABRICATES a success for a GC'd unit.  Any shape that is
+        # not LOADED therefore routes to JOURNAL-TRUTH (heartbeat freshness,
+        # the terminal ceremony row, the OBSERVED client exit code) for
+        # every shape and every bus — never a phantom ``unit_terminal``
+        # success row for a failed executor.
         try:
             if journal_owner_heartbeat_fresh(install_dir):
                 return ExecutorExitClassification(
@@ -6735,6 +6757,20 @@ SERVICE_BRANCH_SERVICE = "service"
 SERVICE_BRANCH_LEGACY = "legacy"
 SERVICE_BRANCH_UNAVAILABLE = "unavailable"
 
+#: Monotonic probe-unit discriminator (2026-12-19): pid+epoch can collide
+#: for two calls in the same second; a process-local sequence makes the
+#: transient probe name unique per call, no self-collision.  (A plain
+#: module integer — NOT ``itertools.count``, which the ADR-034 AST pin
+#: reads as occurrence-counting.)
+_DETECT_PROBE_SEQ = 0
+
+
+def _next_detect_probe_seq() -> int:
+    """The next probe-unit discriminator (monotonic, per process)."""
+    global _DETECT_PROBE_SEQ
+    _DETECT_PROBE_SEQ += 1
+    return _DETECT_PROBE_SEQ
+
 
 def _service_detect_real(env: dict[str, str] | None = None) -> tuple[str, str, str]:
     """Real detector — returns ``(branch, bus_kind, reason)``.
@@ -6745,12 +6781,14 @@ def _service_detect_real(env: dict[str, str] | None = None) -> tuple[str, str, s
     The ``env`` arg, when supplied, is the EXACT env the spawn inherits
     (executor_env shape). Detection probes with THIS env, not the daemon's
     ambient — on session-env Linux hosts (r-f82e fix cycle 1) the
-    bus-discovery vars (XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS) are
-    ambient in the daemon process but the allowlist strips them from the
-    spawn env, so probing with ambient would falsely report "user bus
-    available" while the spawn would lack the bus address and the unit
-    would never start. ``env=None`` preserves the ambient probe for the
-    never-raises pin that exercises a hostile PATH.
+    bus-discovery vars (XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS) can be
+    ambient in the daemon process while the spawn env differs, so probing
+    with ambient could falsely report "user bus available" while the spawn
+    lacks the bus address and the unit never starts.  (The vars ARE in
+    ``EXECUTOR_ENV_ALLOWLIST`` and ``spawn_executor`` fills them; the
+    point is to probe with EXACTLY what the spawn will inherit.)
+    ``env=None`` preserves the ambient probe for the never-raises pin that
+    exercises a hostile PATH.
 
     Detection must NEVER raise: the catch-all returns ``unavailable``
     (loud-refusal class) — on a unit-managed host a swallowed exception
@@ -6774,16 +6812,47 @@ def _service_detect_real(env: dict[str, str] | None = None) -> tuple[str, str, s
                     "systemd PID1 present but systemd-run binary not on PATH")
         # Probe exactly what we will do — a transient SERVICE start (the
         # old scope probe tested --scope, a different unit class). Probe
-        # name carries pid+epoch: unique per call, no self-collision.
-        # Probes run with ``env=env`` (the spawn env), NOT the daemon's
-        # full ambient (r-f82e fix cycle 1 parity — pin 6a).
-        probe_unit = f"ensemble-upgrade-detect-{os.getpid()}-{int(time.time())}"
+        # name carries pid+epoch+MONOTONIC counter: unique per call, so a
+        # same-second double call can never collide on the unit name
+        # (fail-loud today; the counter makes it impossible).
+        probe_unit = (
+            f"ensemble-upgrade-detect-{os.getpid()}-{int(time.time())}"
+            f"-{_next_detect_probe_seq()}"
+        )
         err_tail = ""
-        for probe_argv in (
-            ["systemd-run", "--user", f"--unit={probe_unit}", "/bin/true"],
-            ["systemd-run", f"--unit={probe_unit}", "/bin/true"],
-        ):
-            bus = "user" if "--user" in probe_argv else "system"
+        # Bus preference (2026-12-19): the preference → bus POLICY is the
+        # ONE helper (``resolve_spawn_bus``); the legacy-system warning is
+        # emitted by the SPAWN site (spawn_executor), not here — so it
+        # fires from one place.  We ask the resolver for the primary bus
+        # (warn=False) and still PROBE the actual mint below.
+        preference = _st.configured_bus_preference()
+        # Single-source the preference → bus POLICY (and keep the legacy
+        # warning at the ONE spawn site): ``resolve_spawn_bus`` decides the
+        # explicit case; auto still PROBES user-first then the legacy bus
+        # (the probe is the authority on actual minting, on hosts where the
+        # socket check and the mint disagree).
+        primary_bus, _pref_reason = _st.resolve_spawn_bus(preference, warn=False)
+        if preference == _st.BUS_AUTO:
+            probe_buses = [_st.BUS_USER, _st.BUS_SYSTEM]
+        else:
+            probe_buses = [primary_bus]
+        # (bus, argv) PAIRS: the bus is never re-derived from the argv's
+        # shape (a ``--user`` substring test would silently mislabel any
+        # future flag that happens to contain it).
+        probe_pairs: list[tuple[str, list[str]]] = [
+            (
+                bus_name,
+                _st.systemd_run_argv(
+                    bus_name,
+                    f"--unit={probe_unit}",
+                    "--quiet",
+                    "--collect",
+                    "/bin/true",
+                ),
+            )
+            for bus_name in probe_buses
+        ]
+        for bus, probe_argv in probe_pairs:
             try:
                 r = subprocess.run(
                     probe_argv,
@@ -6912,10 +6981,10 @@ def build_service_argv(
                 "alone is insufficient (it fences only the refusal exit class)"
             )
         props.append(prop)
-    head: list[str] = ["systemd-run"]
-    if bus_kind == "user":
-        head.append("--user")
-    # else "system" → system bus (no --user flag)
+    # The client shape is the ONE helper's (``_st.systemd_run_argv``):
+    # ["systemd-run"] + (["--user"] on the user bus).  A hand-rolled append
+    # would drift from the bus policy.
+    head: list[str] = _st.systemd_run_argv(bus_kind)
     head.append(f"--unit={unit}")
     head.append("--wait")     # R5: client observes the UNIT to its exit
     head.append("--collect")  # GC the transient unit once it terminates
@@ -6973,10 +7042,56 @@ def _resolve_run_id(argv: list[str], run_id: str | None) -> str:
     return f"spawn-{os.getpid()}-{int(time.time())}"
 
 
+#: The Python-side twin of scripts/upgrade/lib.sh ``sc_manage`` (2026-12-19,
+#: B3): the SINGLE route for a Python-issued SYSTEM-unit ``systemctl`` manage
+#: call from the de-privileged executor.  Allowlist: the ``reset-failed`` verb
+#: on the executor's OWN transient-unit family.  ``sudo -n`` is prepended ONLY
+#: when the manager is the SYSTEM bus, we are not root, and the spawn marked
+#: the lane (``ENSEMBLE_SYSTEM_MANAGE_VIA_SUDO=1``) — never interactive, never
+#: a broad pass-through.
+_PY_MANAGE_VERBS: frozenset[str] = frozenset({"reset-failed"})
+_PY_MANAGE_UNIT_FAMILIES: tuple[str, ...] = (
+    UNIT_NAME_PREFIX,
+    UNIT_NAME_PREFIX_RESTART,
+)
+
+
+def _python_system_manage_argv(
+    bus_kind: str, verb: str, unit: str, env: dict[str, str] | None
+) -> list[str]:
+    """Build the allowlisted systemctl manage argv (with ``sudo -n`` when the
+    de-privileged executor must control a SYSTEM unit)."""
+    if verb not in _PY_MANAGE_VERBS:
+        raise ValueError(f"python manage: verb {verb!r} is not allowlisted")
+    # C2-W1 parity with the shell twins: ONE bare unit, family-checked.  No
+    # path, no '..', no whitespace, and the EXACT executor-unit suffix —
+    # never a timer/scope, never a composite argument.
+    if not (
+        isinstance(unit, str)
+        and unit
+        and any(unit.startswith(p) for p in _PY_MANAGE_UNIT_FAMILIES)
+        and unit.endswith(".service")
+        and "/" not in unit
+        and ".." not in unit
+        and not any(ch.isspace() for ch in unit)
+    ):
+        raise ValueError(
+            f"python manage: unit {unit!r} is outside the executor-unit family"
+        )
+    argv = _st.systemctl_argv(bus_kind, verb, unit)
+    if (
+        bus_kind == _st.BUS_SYSTEM
+        and os.geteuid() != 0
+        and str((env or {}).get("ENSEMBLE_SYSTEM_MANAGE_VIA_SUDO", "")) == "1"
+    ):
+        argv = ["sudo", "-n"] + argv
+    return argv
+
+
 def _reset_failed_unit(
     run_id: str,
     bus_kind: str,
-    env: dict[str, str],
+    env: dict[str, str] | None,
     unit_prefix: str = UNIT_NAME_PREFIX,
 ) -> None:
     """Ruling R4 hygiene — ``systemctl [--user] reset-failed <unit>``
@@ -6984,12 +7099,28 @@ def _reset_failed_unit(
     crash without --collect, or a prior daemon generation) cannot wedge
     the new transient start. Best-effort: any failure logs a warning and
     continues — the systemd-run start itself is the loud authority on
-    bus/authorization problems."""
-    unit = f"{unit_prefix}{run_id}"
-    argv = ["systemctl"]
-    if bus_kind == "user":
-        argv.append("--user")
-    argv += ["reset-failed", unit]
+    bus/authorization problems.
+
+    B3: the argv is built by the allowlisted :func:`_python_system_manage_argv`
+    (``sudo -n`` on the SYSTEM bus from the de-privileged executor).
+    """
+    # The transient's REAL unit name carries the ``.service`` suffix (systemd
+    # appends it to ``--unit=ensemble-upgrade-<run_id>``).  Passing the full
+    # name keeps the manage route's allowlist EXACT — the same discipline the
+    # shell twins enforce (C2-W1/W2 parity: one bare, suffixed, family-checked
+    # unit).
+    unit = f"{unit_prefix}{run_id}.service"
+    try:
+        argv = _python_system_manage_argv(bus_kind, "reset-failed", unit, env)
+    except ValueError as exc:
+        # A non-conforming run_id must not abort spawn_executor: this step
+        # is best-effort hygiene (the systemd-run start is the loud
+        # authority on bus/authorization problems).
+        logger.warning(
+            "upgrade_journal: reset-failed %s skipped (non-fatal): %s",
+            unit, exc,
+        )
+        return
     try:
         r = subprocess.run(
             argv,
@@ -7172,10 +7303,45 @@ def spawn_executor(
     # r-f82e fix cycle 1 parity: build the env dict FIRST — detection must
     # probe with exactly the env the spawn inherits (executor_env shape).
     env = executor_env(extra_env)
+    # User-bus migration (2026-12-19): the daemon runs under
+    # ``ensemble-main.service`` and inherits NO login session, so the two
+    # bus-discovery variables are absent even though the allowlist permits
+    # them.  Fill them (only when missing — an operator override wins) so
+    # BOTH the detection probe and the spawn reach the user manager.  An
+    # explicit system-bus opt-in is left untouched.
+    if _st.configured_bus_preference() != _st.BUS_SYSTEM:
+        env = _st.ensure_user_bus_env(env)
+    # B3 (2026-12-19): mark this payload as the DE-PRIVILEGED executor lane.
+    # It controls the SYSTEM daemon unit / watchdog timers from the daemon's
+    # uid, so the in-pipeline ``sc_manage`` helper routes those manage calls
+    # through ``sudo -n`` (the existing passwordless sudo; the over-broad
+    # polkit grant is being revoked).  Direct/root invocations keep the
+    # historical direct semantics.
+    env["ENSEMBLE_SYSTEM_MANAGE_VIA_SUDO"] = "1"
     branch, bus_kind, reason = _service_detect_fn(env)
 
     if branch == SERVICE_BRANCH_UNAVAILABLE:
         _refuse_systemd_unavailable(install_dir, reason)
+
+    if branch == SERVICE_BRANCH_SERVICE and bus_kind == _st.BUS_SYSTEM:
+        # The legacy path is NOT silent: it works only while the over-broad
+        # polkit grant exists, and fails closed the moment it is revoked.
+        logger.warning(
+            "upgrade_journal: executor spawned on the %s",
+            _st.LEGACY_SYSTEM_BUS_WARNING,
+        )
+
+    if branch == SERVICE_BRANCH_SERVICE and bus_kind == _st.BUS_USER:
+        # B3 (2026-12-19): the de-privileged lane's effective uid and its
+        # consequence, stated at spawn for BOTH lanes (promote + restart).
+        logger.info(
+            "upgrade_journal: executor payload runs as uid=%d on the USER "
+            "bus (a user transient runs as the daemon uid, no --uid/--gid); "
+            "controlling SYSTEM units (e.g. ensemble-main.service) or system "
+            "timers requires the allowlisted `sudo -n` authz (sc_manage) "
+            "once the polkit grant is revoked",
+            os.geteuid(),
+        )
 
     if branch == SERVICE_BRANCH_SERVICE:
         run_id = _resolve_run_id(argv, run_id)

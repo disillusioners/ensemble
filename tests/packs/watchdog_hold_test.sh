@@ -122,6 +122,11 @@ cat > "$STUBBIN/systemctl" <<'STUB'
 # state-changing verbs (stop/start) record their effect in $SC_LOG.state.
 echo "$*" >> "${SC_LOG:-/dev/null}"
 sub="$1"; shift
+# The user-bus migration (2026-12-19): the RT's cancel is a USER-manager call,
+# so `systemctl --user stop <rt>.timer` reaches this stub with the manager flag
+# BEFORE the verb. Consume it — the old shape fell into `*) exit 0`, so the
+# rt-cancel leg was never recorded (review cycle-2 fold-in).
+if [ "$sub" = "--user" ]; then sub="${1:-}"; shift; fi
 state="${SC_STATE:-/tmp}"
 case "$sub" in
     list-unit-files)
@@ -273,6 +278,11 @@ assert_contains "AC-D2-1 the restore clears the marker" "marker-after=cleared" "
 WD1_LOG="$(cat "$SC_LOG" 2>/dev/null)"
 assert_not_contains "AC-D2-1 the timer is never DISABLED" "disable" "$WD1_LOG"
 assert_contains "AC-D2-1 the timer is STOPPED (not disabled)" "stop $TIMER" "$WD1_LOG"
+# The RT's own cancel is a USER-manager call (`systemctl --user stop <rt>.timer`)
+# — the stub now consumes the --user flag, so this leg is RECORDED (review
+# cycle-2 fold-in: it used to fall through `*) exit 0` and go unrecorded).
+assert_contains "AC-D2-1 the restore transient is cancelled via the USER manager" \
+    "--user stop ensemble-keepdog-restore-run-wd1.timer" "$WD1_LOG"
 # the ORDER pin: the restore transient is minted BEFORE the timer is stopped
 WD1_RUN_LOG="$(cat "$SC_LOG.systemd-run" 2>/dev/null)"
 assert_contains "AC-D2-2 the restore transient is minted with the TTL" "--on-active=${RT_TTL:-5}" "$WD1_RUN_LOG"

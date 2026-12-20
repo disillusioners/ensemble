@@ -171,6 +171,9 @@ def test_the_fence_denies_both_buses():
         memory_max_bytes=64 * MIB,
         deny_unit_spawn=True,
         uid=1000,
+        # W4: the fence is ENFORCED on the legacy system bus only; the
+        # user bus refuses it (accepted-but-not-enforced).
+        bus="system",
     )
     assert "--property=InaccessiblePaths=-/run/dbus" in argv, argv
     assert "--property=InaccessiblePaths=-/run/user/1000/bus" in argv, argv

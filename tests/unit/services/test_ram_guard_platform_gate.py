@@ -247,6 +247,13 @@ FORBIDDEN_IMPORTS = (
     "dbus",
     "sdbus",
 )
+# DELIBERATELY NOT forbidden: ``platform.systemd_bus``.  It is a
+# stdlib-only LEAF (no subprocess, no manager invocation) that the core
+# would need only for pure decisions, and the invariant this gate really
+# enforces is "the core never INVOKES a manager" (FORBIDDEN_TOKENS), not
+# "the core never names a bus constant".  Today no core module imports it
+# (grep-verified), so the question is hypothetical; adding it here would
+# claim more than the architecture requires.
 
 
 def _strip_docstrings(tree):
@@ -460,7 +467,7 @@ def test_a_vanished_unit_is_an_unattributed_kill(monkeypatch):
     )
     monkeypatch.setattr(
         "daemon.services.ram_guard.platform.linux_cgroup.read_unit_outcome",
-        lambda unit, cgroup_root=None: UnitOutcome(unit=unit, vanished=True),
+        lambda unit, cgroup_root=None, **kw: UnitOutcome(unit=unit, vanished=True),
     )
     verdict = enforcer.classify(handle, 137)
     assert verdict.kind == base_module.EXIT_UNATTRIBUTED
@@ -626,34 +633,56 @@ def test_the_dec7_cgroup_kill_targets_the_unit_not_the_client():
     assert not any(str(token).isdigit() for token in argv[1:]), argv
 
 
-def test_the_cgroup_unit_is_created_with_the_reservation_and_pinned_ids(tmp_path):
-    """The unit carries ``MemoryMax=<reservation>`` + the pinned ids.
+def test_the_cgroup_unit_is_created_with_the_reservation_and_no_ids_on_the_default_bus(tmp_path):
+    """The unit carries ``MemoryMax=<reservation>``; NO ids on the DEFAULT bus.
 
-    The uid/gid are pinned (the system bus runs payloads as ROOT
-    otherwise) and the swap escape is closed (``MemorySwapMax=0``).
+    **User-bus default (2026-12-19):** ``build_service_argv`` defaults to
+    ``bus="user"``: the argv carries ``--user`` and NO ``--uid``/``--gid``
+    (the user manager already runs as this uid and REFUSES identity
+    switching — 216/GROUP).  The LEGACY system-bus shape keeps the pinned
+    ids (a system transient runs payloads as ROOT otherwise).  Both close
+    the swap escape (``MemorySwapMax=0``).
     """
     from daemon.services.ram_guard.platform.linux_cgroup import (
         build_service_argv,
         build_unit_name,
     )
 
+    env = {"PATH": "/usr/bin:/bin", "HOME": "/home/nea", "LANG": "C.UTF-8",
+           "TMPDIR": "/tmp", "OPENAI_API_KEY": "sk-not-a-real-key",
+           "SYSTEM_ENCRYPTION_KEY": "not-a-real-key"}
+
+    # User-bus default.
     argv = build_service_argv(
         tracking_id="t-1",
         argv=["/bin/true"],
         memory_max_bytes=64 * 1024 * 1024,
         swap_max_bytes=0,
-        env={"PATH": "/usr/bin:/bin", "HOME": "/home/nea", "LANG": "C.UTF-8",
-             "TMPDIR": "/tmp", "OPENAI_API_KEY": "sk-not-a-real-key",
-             "SYSTEM_ENCRYPTION_KEY": "not-a-real-key"},
+        env=env,
         tracking_env_var="ENSEMBLE_BASH_TRACKING_ID",
     )
     joined = " ".join(argv)
     assert build_unit_name("t-1") in joined
+    assert "--user" in argv[: argv.index("--")], argv
+    assert "--uid=" not in joined and "--gid=" not in joined, argv
     assert "MemoryMax=67108864" in joined
     assert "MemorySwapMax=0" in joined
     assert "OOMPolicy=stop" in joined
     assert "KillMode=control-group" in joined
-    assert "--uid=" in joined and "--gid=" in joined
+
+    # Legacy system-bus shape (explicit opt-in): ids pinned.
+    legacy = " ".join(
+        build_service_argv(
+            tracking_id="t-1",
+            argv=["/bin/true"],
+            memory_max_bytes=64 * 1024 * 1024,
+            swap_max_bytes=0,
+            env=env,
+            bus="system",
+        )
+    )
+    assert "--user" not in legacy
+    assert "--uid=" in legacy and "--gid=" in legacy
     # The environment is an ALLOW-LIST: only the four non-secret names
     # and the guard's own stamp travel.  The daemon's CREDENTIALS never
     # reach the unit's world-readable ``Environment=`` property.

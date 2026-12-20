@@ -7863,6 +7863,279 @@ pointer_alias_assert_commit() {
 # sequences, MainPID changes (P5 will script all of these).
 SYSTEMCTL_BIN="${SYSTEMCTL_BIN:-systemctl}"
 
+# ── sc_manage (2026-12-19) — the SINGLE system-unit manage route ───────────
+#
+# The promote/restart ceremony now runs as the DAEMON's uid (1000) in a
+# USER-bus transient unit (the over-broad system-bus polkit grant is being
+# revoked).  Controlling the SYSTEM daemon unit (ensemble-main.service) and
+# the watchdog timers from uid 1000 needs an authz path.  Measured on this
+# host: ``sudo -n -l`` → ``(ALL) NOPASSWD: ALL`` — the EXISTING passwordless
+# sudo is the path; NO new polkit rule, NO sudoers edit.
+#
+# Allowlist (deliberately NARROW — NO broad pass-through, no shell; every
+# entry is justified by an ACTUAL in-tree call site — C2-W2):
+#   verbs: stop start kill reset-failed
+#          (stop: stop-ensemble.sh:794 + the watchdog hold + the hand-back
+#           repair; start: the hand-back repair, the scope-arm arm, the
+#           watchdog restore; kill: stop-ensemble.sh's SIGKILL escalation;
+#           reset-failed: the hand-back hygiene step.  ``restart`` /
+#           ``enable`` / ``disable`` / ``daemon-reload`` have ZERO sc_manage
+#           call sites — enable/daemon-reload belong to the ADOPT twin's own
+#           allowlist, where they ARE called.)
+#   units: the ensemble-*.service / ensemble-*.timer family
+#          (the pipeline controls only its OWN units; ``*.scope`` has no
+#          in-tree call site and is NOT allowlisted).
+# Read-only probes (show / is-active) do NOT route here — they need no authz.
+# ``sudo -n`` ONLY (never interactive); a refusal FAILS LOUD (rc propagated
+# + the raw sudo text surfaced).  Root / sudo-less hosts run direct.
+SC_MANAGE_VERBS=" stop start kill reset-failed "
+
+# _sc_physical <path> — the PHYSICAL path of a file (directory symlinks
+# resolved; on usrmerge hosts /bin IS /usr/bin).  Prints the input unchanged
+# when it cannot be resolved.  Pure path arithmetic — no target access.
+_sc_physical() {
+    local d b
+    [ -n "${1:-}" ] || return 0
+    d="$(cd "$(dirname "$1")" 2>/dev/null && pwd -P)" || { printf '%s' "$1"; return 0; }
+    b="$(basename "$1")"
+    printf '%s/%s' "$d" "$b"
+}
+
+# _sc_is_host_systemctl <resolved-path> — is this the HOST's OWN systemctl?
+#
+# C2-W3 (review cycle 2).  sudo's ``secure_path`` resolves a BARE
+# ``systemctl`` to the real host binary, BYPASSING any PATH stub.  Escalating
+# therefore requires PROOF that the client we validated IS that same file —
+# otherwise a test/operator ``SYSTEMCTL_BIN`` stub would quietly become a REAL
+# root systemctl invocation.  The proof: the path resolves (physically) to the
+# same file the SYSTEM PATH resolves for ``systemctl`` (``/usr/bin:/bin`` is
+# the part of sudo's secure_path that can hold it; physical resolution absorbs
+# the ``/bin -> /usr/bin`` symlink).  A stub on the caller's PATH can never
+# satisfy this, so stub/test binaries NEVER escalate — they run direct.
+_sc_is_host_systemctl() {
+    local resolved pristine
+    resolved="$(_sc_physical "${1:-}")"
+    [ -n "$resolved" ] || return 1
+    # C3-W1 (review cycle 3).  Prove identity on REAL FILES, never on names.
+    # A shell FUNCTION (or alias) named `systemctl` answers `command -v
+    # systemctl` with its own name; `_sc_physical` maps that relative token to
+    # "$PWD/systemctl", so a bogus string equality could authorize a real
+    # `sudo -n systemctl …` (sudo's secure_path bypasses the function).  Both
+    # sides must therefore be ABSOLUTE REGULAR FILES — no function/alias name
+    # can satisfy that — and the pristine side is found with `type -P` (PATH
+    # only: functions and aliases are ignored).
+    case "$resolved" in
+        /*) ;;
+        *) return 1 ;;
+    esac
+    [ -f "$resolved" ] || return 1
+    pristine="$(PATH=/usr/bin:/bin type -P systemctl 2>/dev/null)" || pristine=""
+    case "$pristine" in
+        /*) ;;
+        *) return 1 ;;
+    esac
+    [ -f "$pristine" ] || return 1
+    [ "$resolved" = "$(_sc_physical "$pristine")" ]
+}
+# _sc_manage_argv <verb> [<unit>] — the VALIDATION half of the manage route.
+# Sets SC_MANAGE_ARGV to the exact argv to run; executes NOTHING.
+#
+# C2-W1 (review cycle 2).  The old shape family-checked only the LAST argv
+# token, so ANY token between the verb and the unit passed unchecked:
+#     sc_manage stop other.service ensemble-main.service
+#         -> sudo -n systemctl stop other.service ensemble-main.service
+#     sc_manage stop --host=root@h ensemble-x.service
+#         -> a leading OPTION reached systemctl AS ROOT.
+# No in-tree call site does either — but "no broad pass-through" has to be
+# TRUE, not merely true of today's callers.  The discipline enforced here:
+#   * the verb must be allowlisted;
+#   * NO token may begin with '-' (there is no option passthrough at all; the
+#     one legitimate option in the tree, adopt's ``enable --now``, lives in
+#     the ADOPT twin's own allowlist);
+#   * every remaining token must be the ONE unit, family-checked;
+#   * the unit may contain no '/' and no whitespace (a path or a composite
+#     argument is never a unit name); a bare '..' is INERT — see the charset
+#     pin below (no path component can be '..' once '/' is refused).
+# Non-conforming input is a LOUD refusal (rc 64 + message), never a
+# passthrough.
+_sc_manage_argv() {
+    local verb="${1:-}" tok unit="" units=0
+    SC_MANAGE_ARGV=()
+    [ -n "$verb" ] || { _warn "sc_manage: REFUSED — no verb"; return 64; }
+    case "$verb" in
+        -*) _warn "sc_manage: REFUSED — option '$verb' is not accepted in the verb slot"; return 64 ;;
+    esac
+    case " $SC_MANAGE_VERBS " in
+        *" $verb "*) ;;
+        *) _warn "sc_manage: REFUSED — verb '$verb' is not allowlisted (${SC_MANAGE_VERBS})"; return 64 ;;
+    esac
+    shift
+    [ "$#" -ge 1 ] || { _warn "sc_manage: REFUSED — '$verb' needs exactly one unit"; return 64; }
+    for tok in "$@"; do
+        case "$tok" in
+            -*) _warn "sc_manage: REFUSED — option '$tok' is not accepted (the manage route takes a verb + ONE unit; there is no option passthrough)"; return 64 ;;
+        esac
+        units=$(( units + 1 ))
+        unit="$tok"
+    done
+    [ "$units" -eq 1 ] || { _warn "sc_manage: REFUSED — '$verb' takes exactly ONE unit (got $units: $*)"; return 64; }
+    case "$unit" in
+        */*) _warn "sc_manage: REFUSED — unit '$unit' must be a bare unit name (no path)"; return 64 ;;
+    esac
+    case "$unit" in
+        *[[:space:]]*) _warn "sc_manage: REFUSED — unit '$unit' must not contain whitespace"; return 64 ;;
+    esac
+    case "$unit" in
+        ensemble-*.service|ensemble-*.timer) ;;
+        *) _warn "sc_manage: REFUSED — unit '$unit' is outside the ensemble-*.service|ensemble-*.timer family (no in-tree call site controls anything else)"; return 64 ;;
+    esac
+    # C3-W2 (review cycle 3).  The family glob checks the SHAPE, not the
+    # CHARSET — the unit is the case SUBJECT, so a VALUE carrying glob
+    # metacharacters ("ensemble-*.service", "ensemble-[a-z].service") passes,
+    # and systemctl then GLOB-EXPANDS it against every loaded unit: one argv
+    # token, MANY units, under the marked sudo.  Pin the documented
+    # adopt-unit.sh:36-38 charset [0-9A-Za-z@._-] (covers main/views,
+    # ensemble-upgrade-run-YYYYmmdd-HHMMSS-pid.service, restart + watchdog
+    # timers).  The base's separate '*..*' test was DROPPED (cycle-3 W2): a
+    # bare '..' (e.g. ensemble-..service) now PASSES the family + charset
+    # checks.  That acceptance is INERT — '/' is refused first, so no path
+    # component can ever be '..', and the charset above excludes '/' — but the
+    # base DID refuse it (the '*..*' case), so this is not a no-op.
+    case "$unit" in
+        *[!0-9A-Za-z@._-]*) _warn "sc_manage: REFUSED — unit '$unit' contains a character outside the allowed charset [0-9A-Za-z@._-] (systemctl would glob-expand it across loaded units)"; return 64 ;;
+    esac
+    SC_MANAGE_ARGV=("$SYSTEMCTL_BIN" "$verb" "$unit")
+    return 0
+}
+
+# _sc_manage_authz — decide HOW SC_MANAGE_ARGV runs.  Sets _SC_MANAGE_MODE
+# to "direct" or "sudo"; a non-zero rc means the call must NOT run at all.
+#
+# Escalation requires ALL of:
+#   (a) the de-privileged executor lane marks itself
+#       (ENSEMBLE_SYSTEM_MANAGE_VIA_SUDO=1 — the promote/restart payload and
+#       the keepdog restore transient set it),
+#   (b) we are NOT root,
+#   (c) `sudo` exists, and
+#   (d) the client that RESOLVED from SYSTEMCTL_BIN is the HOST's own
+#       systemctl (C2-W3).
+# Direct invocations (root, an operator script, the script test packs' PATH
+# stubs) keep historical semantics — no surprise escalation, no stub bypass.
+#
+# FAIL-CLOSED (review cycle-2 fold-in): the MARKED lane, non-root, with NO
+# sudo on the host, does NOT silently fall through to an unprivileged direct
+# attempt (whose systemctl error would misattribute the refusal).  It refuses
+# with rc 70 and a message that names the cure.  Scoped to the HOST binary on
+# purpose: a SYSTEMCTL_BIN stub is a TEST/OPERATOR seam that never needs
+# privilege, so it keeps running direct.
+_sc_manage_authz() {
+    _SC_MANAGE_MODE="direct"
+    local resolved=""
+    # C3-W1 (review cycle 3): resolve the CLIENT through PATH only.  `type -P`
+    # answers with a real FILE and ignores functions/aliases, so a shadowing
+    # `systemctl` function can neither decide the mode nor smuggle the bare
+    # name into the escalated argv (a function is not an executable client).
+    resolved="$(type -P "$SYSTEMCTL_BIN" 2>/dev/null)" || resolved=""
+    if [ -z "$resolved" ]; then
+        _warn "sc_manage: REFUSED — '$SYSTEMCTL_BIN' does not resolve to an executable (nothing was run)"
+        return 65
+    fi
+    if [ "${ENSEMBLE_SYSTEM_MANAGE_VIA_SUDO:-0}" != "1" ] || [ "$(id -u)" -eq 0 ]; then
+        return 0
+    fi
+    if ! command -v sudo >/dev/null 2>&1; then
+        if _sc_is_host_systemctl "$resolved"; then
+            _warn "sc_manage: REFUSED — ENSEMBLE_SYSTEM_MANAGE_VIA_SUDO=1 and non-root, but sudo is NOT available on this host; system-unit control from a de-privileged lane cannot proceed (install passwordless sudo for the daemon uid, or run as root). Nothing was run."
+            return 70
+        fi
+        return 0
+    fi
+    if _sc_is_host_systemctl "$resolved"; then
+        _SC_MANAGE_MODE="sudo"
+        # cheap fold (review cycle 3): run the PROVEN path, not the bare name
+        # that `sudo` would re-resolve through its own secure_path (the caller's
+        # PATH ordering and secure_path can disagree — escalate the exact file
+        # the identity proof validated).
+        SC_MANAGE_ARGV[0]="$resolved"
+    fi
+    return 0
+}
+
+sc_manage() {
+    local verb="${1:-}"
+    _sc_manage_argv "$@" || return $?
+    _sc_manage_authz || return $?
+    if [ "$_SC_MANAGE_MODE" != "sudo" ]; then
+        "${SC_MANAGE_ARGV[@]}"
+        return $?
+    fi
+    local errfile rc first
+    errfile="$(mktemp /tmp/.ensemble-scmanage.XXXXXX 2>/dev/null)" || errfile=""
+    if [ -z "$errfile" ]; then
+        _warn "sc_manage: mktemp failed — running sudo -n WITHOUT capturing stderr (its refusal text goes straight to the terminal)"
+        sudo -n "${SC_MANAGE_ARGV[@]}"
+        return $?
+    fi
+    sudo -n "${SC_MANAGE_ARGV[@]}" 2>"$errfile"
+    rc=$?
+    if [ "$rc" -ne 0 ]; then
+        first="$(head -n1 "$errfile" 2>/dev/null)"
+        # cheap fold (review cycle 3): $* still carries the verb — ${*:2} drops
+        # it so the message no longer prints the verb twice ("sudo -n stop stop").
+        local rest="${*:2}"
+        [ -n "$rest" ] || rest="<none>"
+        _warn "sc_manage: 'sudo -n $verb $rest' FAILED (rc=$rc): ${first:-no stderr} — system-unit control needs passwordless sudo (or root); the polkit grant is being revoked"
+    fi
+    rm -f "$errfile" 2>/dev/null || true
+    return "$rc"
+}
+
+# sc_manage_exec <verb> <unit> — the BUDGETED manage route (C2-W4).
+#
+# WHY IT EXISTS.  ``_run_bounded`` runs its child as ``"$@" &`` — when "$@" is
+# a shell FUNCTION, ``$!`` is the WRAPPER SUBSHELL, not the real client, so
+# the budget's SIGTERM/SIGKILL lands on the subshell while a hung
+# ``sudo -n systemctl stop|start`` is ORPHANED past the budget (reproduced:
+# a wrapped ``sleep`` survived rc=124; the direct shape died).  This entry
+# point validates exactly like ``sc_manage`` and then ``exec``s the client, so
+# the forked subshell BECOMES the client and the budget kill reaches it.
+#
+# CONTRACT: MUST run in a CHILD shell (always: ``_run_bounded <budget> --
+# sc_manage_exec …``).  A top-level ``exec`` would REPLACE the calling script,
+# so a non-child call fails closed.
+sc_manage_exec() {
+    if [ "${BASH_SUBSHELL:-0}" -eq 0 ]; then
+        _warn "sc_manage_exec: REFUSED — must run in a child shell (via _run_bounded); a top-level exec would replace the calling script"
+        return 64
+    fi
+    _sc_manage_argv "$@" || return $?
+    _sc_manage_authz || return $?
+    if [ "$_SC_MANAGE_MODE" = "sudo" ]; then
+        exec sudo -n "${SC_MANAGE_ARGV[@]}"
+    fi
+    exec "${SC_MANAGE_ARGV[@]}"
+}
+
+# _sc_user_env <client> <args...> — run a USER-bus client with the
+# discovery env.  The daemon/transient inherits no login session, so
+# XDG_RUNTIME_DIR + DBUS_SESSION_BUS_ADDRESS must be explicit for
+# `systemctl --user` / `systemd-run --user` to reach the user manager (an
+# operator-set value wins).
+_sc_user_env() {
+    local client="$1"
+    shift
+    local rt="/run/user/$(id -u)"
+    env XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$rt}" \
+        DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$rt/bus}" \
+        "$client" --user "$@"
+}
+sc_user_systemctl() {
+    _sc_user_env "$SYSTEMCTL_BIN" "$@"
+}
+sc_user_systemd_run() {
+    _sc_user_env "$SYSTEMD_RUN_BIN" "$@"
+}
+
 # SUPERVISION_UNIT_DIR — directory scanned for unit FILES by the
 # nohup-survivor heal inside supervision_classify (supervisor war r3,
 # 2026-09-30). Default /etc/systemd/system = the adopt-unit.sh DEST
@@ -8958,14 +9231,22 @@ _handback_wrong_version_repair() {
     fi
     _handback_verify_reason_write "version-repair: the daemon on :${PORT:-?} serves the WRONG release (a watchdog that slipped in started it inside the ceremony window) — the bounded repair re-starts the unit (dual-fight re-check clean; the re-verify rides the existing budget)"
     _hb_verify_diag "hand-back verify: wrong-version daemon detected — the bounded repair re-starts the unit (dual-fight re-check clean; the re-verify rides the existing budget)"
-    if ! _run_bounded "$HANDBACK_START_BUDGET_S" -- "$SYSTEMCTL_BIN" stop "$unit" >/dev/null 2>&1; then
-        _handback_verify_reason_write "version-repair-failed: the unit stop failed — the wrong-version verdict stands"
-        _hb_verify_diag "hand-back verify: the bounded repair could NOT stop the unit — the wrong-version verdict stands; NOT success"
+    if _run_bounded "$HANDBACK_START_BUDGET_S" -- sc_manage_exec stop "$unit" >/dev/null 2>&1; then
+        :
+    else
+        # cheap fold (review cycle 3): surface the rc — a 64/70 refusal reason
+        # was previously discarded by the redirect.
+        local stop_rc=$?
+        _handback_verify_reason_write "version-repair-failed: the unit stop failed (rc=$stop_rc) — the wrong-version verdict stands"
+        _hb_verify_diag "hand-back verify: the bounded repair could NOT stop the unit (rc=$stop_rc) — the wrong-version verdict stands; NOT success"
         return 1
     fi
-    if ! _run_bounded "$HANDBACK_START_BUDGET_S" -- "$SYSTEMCTL_BIN" start "$unit" >/dev/null 2>&1; then
-        _handback_verify_reason_write "version-repair-failed: the unit start failed — the wrong-version verdict stands"
-        _hb_verify_diag "hand-back verify: the bounded repair could NOT start the unit — the wrong-version verdict stands; NOT success"
+    if _run_bounded "$HANDBACK_START_BUDGET_S" -- sc_manage_exec start "$unit" >/dev/null 2>&1; then
+        :
+    else
+        local start_rc=$?
+        _handback_verify_reason_write "version-repair-failed: the unit start failed (rc=$start_rc) — the wrong-version verdict stands"
+        _hb_verify_diag "hand-back verify: the bounded repair could NOT start the unit (rc=$start_rc) — the wrong-version verdict stands; NOT success"
         return 1
     fi
     return 0
@@ -9297,7 +9578,7 @@ _supervision_handback_unit() {
     # SYSTEMCTL_PROBE_BUDGET_S (default 5s); on timeout journal the
     # canonical event + loud stderr + CONTINUE (reset-failed is
     # best-effort by its own comment).
-    if _run_bounded "$SYSTEMCTL_PROBE_BUDGET_S" -- "$SYSTEMCTL_BIN" reset-failed "$unit" >/dev/null 2>&1; then
+    if _run_bounded "$SYSTEMCTL_PROBE_BUDGET_S" -- sc_manage_exec reset-failed "$unit" >/dev/null 2>&1; then
         :
     else
         local sbrc=$?
@@ -9309,7 +9590,7 @@ _supervision_handback_unit() {
         # timeout. The event kind names the bounded-wait FAMILY; the row's
         # `kind=` names the OUTCOME (§4.2).
         if [ "$(_bounded_rc_kind "$sbrc")" = "budget" ]; then
-            _warn "reset-failed probe exceeded budget (${SYSTEMCTL_PROBE_BUDGET_S}s) for $unit — continuing (best-effort; child SIGTERM→SIGKILL'd)"
+            _warn "reset-failed probe exceeded budget (${SYSTEMCTL_PROBE_BUDGET_S}s) for $unit (rc=$sbrc) — continuing (best-effort; child SIGTERM→SIGKILL'd)"
             journal_history_append subprocess_wait_timeout \
                 "site=handback_reset_failed kind=budget reason=child: $(_bounded_rc_reason "$sbrc" "" "SYSTEMCTL_PROBE_BUDGET_S=${SYSTEMCTL_PROBE_BUDGET_S}") unit=$unit rc=$sbrc — SIGTERM→SIGKILL, continuing (best-effort)" \
                 || _warn "subprocess_wait_timeout journal event append FAILED (best-effort)"
@@ -9452,7 +9733,7 @@ _supervision_handback_unit() {
     # (§2.1: "start rc ≠ 0 ∧ ≠ 124").
     errfile="$(mktemp /tmp/.ensemble-hb-sc.XXXXXX)"
     local start_hung=0
-    if _run_bounded "$HANDBACK_START_BUDGET_S" -- "$SYSTEMCTL_BIN" start "$unit" 2>"$errfile"; then
+    if _run_bounded "$HANDBACK_START_BUDGET_S" -- sc_manage_exec start "$unit" 2>"$errfile"; then
         :
     else
         local sbrc=$?
@@ -9862,7 +10143,7 @@ restart_via_launcher() {
             # — `local _sbs=$?` after `fi` would silently capture 0).
             local _sc_errfile="/tmp/.ensemble-scerr.$$"
             local _sc_rc=0
-            _run_bounded "$SCOPE_START_BUDGET_S" -- "$SYSTEMCTL_BIN" start "$ENSEMBLE_RESTART_UNIT" 2>"$_sc_errfile"
+            _run_bounded "$SCOPE_START_BUDGET_S" -- sc_manage_exec start "$ENSEMBLE_RESTART_UNIT" 2>"$_sc_errfile"
             _sc_rc=$?
             if [ "$_sc_rc" = "0" ]; then
                 rm -f "$_sc_errfile"
@@ -14176,10 +14457,12 @@ _watchdog_hold_dir() {
     printf '%s/data/upgrade/%s\n' "${INSTALL_DIR:-}" "${UP_TARGET:-demo}"
 }
 
-# _watchdog_hold_marker_path — the marker FILE. Root-written by the executor
-# (it runs on the system bus as root) and daemon-readable (mode 0644 — the
-# RC8 privilege boundary: the daemon side reads the hold state; the RT
-# re-arms BY TIMER NAME and never rewrites the marker).
+# _watchdog_hold_marker_path — the marker FILE.  Written by the executor, which
+# since the user-bus migration (2026-12-19) runs as the daemon's uid (1000) in a
+# USER-bus transient unit — NOT as root on the system bus; the 0644 stays because
+# the marker is the daemon-readable record (the RC8 privilege boundary: the daemon
+# side reads the hold state; the RT re-arms BY TIMER NAME and never rewrites the
+# marker).
 _watchdog_hold_marker_path() {
     printf '%s/watchdog.hold.json\n' "$(_watchdog_hold_dir)"
 }
@@ -14384,7 +14667,8 @@ _watchdog_marker_field() {
 }
 
 # _watchdog_marker_write <run_id> <rt-unit> <timers> <prior-active> <prior-enabled> <daemon-unit>
-# — write the marker (root-written; mode 0644 so the daemon can READ it).
+# — write the marker (written by the executor as the daemon uid on the USER bus
+# since the 2026-12-19 migration; mode 0644 so the daemon can READ it).
 # The record is flat on purpose (the RT re-arms BY TIMER NAME and never
 # rewrites the marker — the RC8 privilege boundary).
 _watchdog_marker_write() {
@@ -14430,12 +14714,13 @@ _watchdog_rt_arm() {
     libpath="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)/$(basename "${BASH_SOURCE[0]:-$0}")"
     [ -f "$libpath" ] || libpath="${BASH_SOURCE[0]:-$0}"
     ttl="$WATCHDOG_HOLD_RT_TTL_S"
-    out="$(_run_bounded "$WATCHDOG_PROBE_READ_BUDGET_S" -- "$SYSTEMD_RUN_BIN" \
+    out="$(_run_bounded "$WATCHDOG_PROBE_READ_BUDGET_S" -- sc_user_systemd_run \
         --on-active="$ttl" \
         --unit="$unit" \
         --description="ensemble watchdog restore transient (run $run_id)" \
         --setenv=_LIB_WATCHDOG_RT_ENTRY=1 \
         --setenv=INSTALL_DIR="${INSTALL_DIR:-}" \
+        --setenv=ENSEMBLE_SYSTEM_MANAGE_VIA_SUDO=1 \
         --setenv=UP_TARGET="${UP_TARGET:-demo}" \
         --setenv=WATCHDOG_RT_RUN_ID="$run_id" \
         --setenv=WATCHDOG_RT_ITERATION=1 \
@@ -14478,13 +14763,15 @@ _watchdog_hold_apply() {
         prior_enabled="$(_watchdog_probe_read "$WATCHDOG_PROBE_READ_BUDGET_S" -- show "$timer" -p UnitFileState --value 2>/dev/null || printf 'unknown')"
         [ -n "$prior_active" ] || prior_active="unknown"
         [ -n "$prior_enabled" ] || prior_enabled="unknown"
-        if _run_bounded "$WATCHDOG_PROBE_READ_BUDGET_S" -- "$SYSTEMCTL_BIN" stop "$timer" >/dev/null 2>&1; then
+        if _run_bounded "$WATCHDOG_PROBE_READ_BUDGET_S" -- sc_manage_exec stop "$timer" >/dev/null 2>&1; then
             held="${held}${held:+ }$timer"
             pa_list="${pa_list}${pa_list:+ }$prior_active"
             pe_list="${pe_list}${pe_list:+ }$prior_enabled"
             _log "watchdog hold: timer $timer stopped for the ceremony window (enable state preserved: $prior_enabled — a stopped timer is re-armed by systemd at boot)"
         else
-            _warn "watchdog hold: could NOT stop timer $timer — it may still fire inside the window (the version fast-fail + the bounded repair contain it)"
+            # cheap fold (review cycle 3): surface the rc (a 64/70 refusal).
+            local hold_rc=$?
+            _warn "watchdog hold: could NOT stop timer $timer (rc=$hold_rc) — it may still fire inside the window (the version fast-fail + the bounded repair contain it)"
         fi
     done
     if [ -z "$held" ]; then
@@ -14508,7 +14795,7 @@ _watchdog_hold_apply() {
 # Called on EVERY terminal path (P4 commit / P5 abort-pre-flip / P6 halt)
 # and by the EXIT trap (the belt that covers the paths nobody enumerated).
 _watchdog_hold_restore() {
-    local marker timers rt_unit timer rc=0 restored=""
+    local marker timers rt_unit timer rc=0 restored="" rt_cancel_rc=0
     marker="$(_watchdog_hold_marker_path)"
     WATCHDOG_RESTORE_DETAIL=""
     if [ ! -f "$marker" ]; then
@@ -14518,16 +14805,24 @@ _watchdog_hold_restore() {
     timers="$(_watchdog_marker_field "$marker" timers)" || timers=""
     rt_unit="$(_watchdog_marker_field "$marker" rt_unit)" || rt_unit=""
     for timer in $timers; do
-        if _run_bounded "$WATCHDOG_PROBE_READ_BUDGET_S" -- "$SYSTEMCTL_BIN" start "$timer" >/dev/null 2>&1; then
+        if _run_bounded "$WATCHDOG_PROBE_READ_BUDGET_S" -- sc_manage_exec start "$timer" >/dev/null 2>&1; then
             restored="${restored}${restored:+ }$timer"
         else
             rc=1
             _warn "watchdog restore: could NOT re-arm timer $timer — the watchdog stays down until an operator re-arms it (loud, never silent)"
         fi
     done
-    # cancel the restore transient (it has nothing left to restore)
+    # cancel the restore transient (it has nothing left to restore) — a
+    # failure is WARNED with its rc, never silently discarded (the timer may
+    # still fire a second restore; the operator must see it).
     if [ -n "$rt_unit" ]; then
-        _run_bounded "$WATCHDOG_PROBE_READ_BUDGET_S" -- "$SYSTEMCTL_BIN" stop "$rt_unit.timer" >/dev/null 2>&1 || true
+        # NOT `if ! cmd`: inside a negated condition `$?` is the NEGATED status
+        # (always 0), so the warn would print rc=0 on a real failure. Capture
+        # the child's rc directly; the cancel stays best-effort (non-fatal).
+        _run_bounded "$WATCHDOG_PROBE_READ_BUDGET_S" -- sc_user_systemctl stop "$rt_unit.timer" >/dev/null 2>&1 || rt_cancel_rc=$?
+        if [ "$rt_cancel_rc" -ne 0 ]; then
+            _warn "watchdog restore: cancelling the restore transient $rt_unit.timer FAILED (rc=$rt_cancel_rc) — it may fire again; the marker is still cleared"
+        fi
     fi
     rm -f "$marker" 2>/dev/null || true
     WATCHDOG_HOLD_ARMED=0
@@ -14560,12 +14855,13 @@ _watchdog_rt_rearm() {
     if ! command -v "$SYSTEMD_RUN_BIN" >/dev/null 2>&1; then
         return 1
     fi
-    _run_bounded "$WATCHDOG_PROBE_READ_BUDGET_S" -- "$SYSTEMD_RUN_BIN" \
+    _run_bounded "$WATCHDOG_PROBE_READ_BUDGET_S" -- sc_user_systemd_run \
         --on-active="$ttl" \
         --unit="$unit" \
         --description="ensemble watchdog restore transient (run $run_id, iteration $next)" \
         --setenv=_LIB_WATCHDOG_RT_ENTRY=1 \
         --setenv=INSTALL_DIR="${INSTALL_DIR:-}" \
+        --setenv=ENSEMBLE_SYSTEM_MANAGE_VIA_SUDO=1 \
         --setenv=UP_TARGET="${UP_TARGET:-demo}" \
         --setenv=WATCHDOG_RT_RUN_ID="$run_id" \
         --setenv=WATCHDOG_RT_ITERATION="$next" \
@@ -14626,8 +14922,12 @@ _watchdog_rt_main() {
         # ⇒ DEFER: re-arm ourselves, bounded.
         journal_history_append watchdog_hold_deferred "watchdog hold deferred: iteration=$iteration of $WATCHDOG_HOLD_MAX_ITERATIONS; the txn is still open (unit=${daemon_unit:-none} state=${unit_state:-unknown} heartbeat_stale=$hb_stale) — the restore transient re-arms itself (the hold stays bounded by daemon liveness)" \
             || _warn "watchdog_hold_deferred journal append FAILED (best-effort)"
-        if ! _watchdog_rt_rearm "$run_id" "$iteration"; then
-            _warn "watchdog restore transient: could NOT re-arm itself — restoring the held timer(s) now (never leave the hold unbounded)"
+        if _watchdog_rt_rearm "$run_id" "$iteration"; then
+            :
+        else
+            # cheap fold (review cycle 3): surface the rc in the caller's WARN.
+            local rearm_rc=$?
+            _warn "watchdog restore transient: could NOT re-arm itself (rc=$rearm_rc) — restoring the held timer(s) now (never leave the hold unbounded)"
             _watchdog_hold_restore
             return 0
         fi
