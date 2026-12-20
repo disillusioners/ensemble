@@ -268,6 +268,19 @@ For the live-promote attestation:
 - **Backward compatibility.** Nonces minted before the constant change are valid only until their existing `ttl_expires_at` (which is `< 2026-09-30 mint_time + 15min`). After upgrade deploy, the new TTL applies to all new mints; existing rows aged past 15min are GC'd on the next sweep tick.
 - **Operational notes.** Dry-run nonce banner now reads `"Nonce single-use, expires in 60min."`; refusal now reads `"TTL 60min elapsed"`. No journal schema change. No migration. No shell-side (`scripts/upgrade/lib.sh`) change — the nonce TTL is enforced entirely in Python (the canonical single-source).
 
+### ADR-036 — dated amendment (2026-12-20, Emperor directive): nonce TTL 60min → 480min (8h); provenance window UNCHANGED at 60min
+
+**Context.** Emperor directive 2026-12-20: "sometime i busy, or sleeping, 1h is too short" — the 60min nonce window is too short for real-world ceremony latency. The nonce TTL is widened to 480min (8h). The user-origin provenance window is a SEPARATE control and is UNCHANGED at 60min (the DF-4 "env-flip 60min hazard" boundary).
+
+**Split.** The single-source TTL is split into two constants:
+- `NONCE_TTL_S = 8 * 60 * 60` at `upgrade_journal.py:169` (nonce mint→confirm window, now 8h);
+- `USER_ORIGIN_WINDOW_S = 60 * 60` at `upgrade_journal.py:170` (user-origin provenance window, unchanged 60min).
+`manager.stamp_user_origin_window` now imports and stamps `USER_ORIGIN_WINDOW_S` (no longer mirrors the nonce TTL). `PROVENANCE_TTL_S` (inherited provenance) stays 60min. `PendingAction.ttl_expires_at` stays on `NONCE_TTL_S`.
+
+**Decision.** (a) nonce TTL 60→480min (8h) per Emperor directive 2026-12-20. (b) user-origin provenance window UNCHANGED at 60min — a SEPARATE control (DF-4 "env-flip 60min hazard" boundary). (c) Security properties UNCHANGED: single-use + instance-bound + action-bound + 3-factor arm ceremony all intact; post-arm pending_op arithmetic unchanged (`PENDING_OP_EXPIRE_*` / `RECONCILE_GRACE_S` untouched). (d) Why the ceremony works with the 60min window: the user's nonce echo is a fresh direct user message — the message-processing funnel (`manager._process_message_with_tracking` → `stamp_user_origin_window`) re-stamps the window at processing start, and factor-2 is read at arm time in the same turn; the promote-kind sweep wake re-stamp is post-arm. (e) The prompt-assent token TTL was decoupled to its own constant `PROMPT_ASSENT_TOKEN_TTL_S = 60 * 60` so it stays 60min. (f) Pins: both widths asserted in `tests/unit/tools/test_upgrade_journal.py`; nonce boundary both directions in `tests/unit/tools/test_upgrade_tools.py`; window boundary both directions; counter-mutation evidence (revert-either reddens its own pin only).
+
+**Consequence.** Marginal risk of the wider 8h nonce window is the additional observation window for a captured nonce; bounded by single-use + instance-bound + action-bound + origin-bound. Residual risk: LOW. Prompt-assent TTL decoupled so it stays 60min independent of the nonce change.
+
 ---
 
 ## Pre-Freeze Assumption-Closure Checklist (added 2026-08-22 per review)
