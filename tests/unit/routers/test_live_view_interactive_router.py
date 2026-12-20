@@ -849,6 +849,7 @@ def test_notify_required_unanswered_beats_the_dedup_short_circuit(service):
     the dedup WOULD answer 200 ``notified:false``) while a required
     question is still blank: the answer is the 409 with the missing
     ordinals, NEVER the 200.
+    The required gate writes NO commit row behind it (zero-commit-row leg).
     """
     service.views[_VIEW_ID].last_notified_hash = (
         service.compute_answer_set_hash(_VIEW_ID)
@@ -869,6 +870,10 @@ def test_notify_required_unanswered_beats_the_dedup_short_circuit(service):
     assert "reason" not in payload
     # and NOTHING was enqueued
     assert jobs.calls == []
+    # zero commit row behind the required gate
+    assert service.commit_count == 0
+    assert service.views[_VIEW_ID].committed_at is None
+    assert service.notified == []
 
 
 def test_notify_bounds_the_viewer_note(client, job_service):
@@ -1175,7 +1180,9 @@ def test_commit_is_refused_even_when_the_client_claims_all_is_answered(client):
 def test_notify_required_multi_answered_empty_list_is_409_with_ordinal(service):
     """A required multi answered ``[]`` is NOT answered — the 409 body
     carries that question's ordinal (agrees with the service's
-    validity gate, not a naive ``in (None, "")`` check)."""
+    validity gate, not a naive ``in (None, "")`` check).
+    The required gate writes NO commit row behind it (zero-commit-row leg).
+    """
     service.define_questions(
         _VIEW_ID,
         [
@@ -1211,6 +1218,10 @@ def test_notify_required_multi_answered_empty_list_is_409_with_ordinal(service):
     assert payload["error"] == "required_unanswered"
     assert payload["missing_question_ids"] == ["q3"]
     assert payload["missing_question_ordinals"] == [1]
+    # zero commit row behind the required gate
+    assert service.commit_count == 0
+    assert service.views[_VIEW_ID].committed_at is None
+    assert service.notified == []
 
 
 def test_commit_succeeds_once_every_required_question_has_an_answer(client):
