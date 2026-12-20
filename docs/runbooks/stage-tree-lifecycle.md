@@ -213,6 +213,51 @@ wt-stage-refuse: path=<path> guard=S2 reason=claim-row-lacks-release
   receipt.
 
 Ownership is NEVER attributed by tree name.
+### THE RETIRE GATE'S OWNER-LIVENESS LEG (2026-12-20)
+
+The retire gate's ownership census gains an OWNER-LIVENESS LEG. A claim row
+(`wt.active.*` / `wt.claim.*`) is no longer classified by its free-form `state`
+alone: a claim row whose recorded owner instance is confirmed TERMINAL is a
+DEAD claim (permissive for the retire path); an owner confirmed LIVE keeps it an
+ALIVE claim; an unresolved or unreadable owner stays UNKNOWN -> REFUSE
+(fail-closed, named per row). The leg is an INPUT: it is a read-only `instances`
+read supplied to the gate, never a daemon write.
+
+- Owner resolution precedence (fixed): explicit instance-id fields
+  `owner_instance`, `instance_id`, `developer_instance`, `coder_instance`,
+  `instance` (first non-empty wins) -> then the row's `_context_key` (the KV
+  partition key = the writing lineage's tree-root instance id, carried by the
+  census `context_keys` map; an ambiguous key never resolves) -> else UNRESOLVED.
+- Instance status sets: LIVE = running, waiting, paused, waiting_children, idle,
+  queued (non-terminal = live, fail-closed); TERMINAL = completed, terminated,
+  error, failed (daemon/repositories/instance/models.py InstanceStatus). A status
+  outside both sets is UNKNOWN.
+- Decision table, in order: state in {closed, released, done, retired, merged} ->
+  DEAD (unchanged, `state_vocabulary:dead`); owner LIVE -> ALIVE
+  (`owner_live:<status>`); owner TERMINAL -> DEAD (`owner_terminal:<status>`,
+  terminal-owner -> DEAD); owner status outside the vocabulary -> UNKNOWN
+  (`owner_status_unknown:<status>`); owner unresolved OR no liveness input ->
+  state fallback: {active, claimed, running, open} -> ALIVE
+  (`state_vocabulary:live` / `state_nonlive_owner_unresolved:<state|missing>` /
+  `state_nonlive_owner_unverified:<state|missing>`), everything else -> UNKNOWN
+  (REFUSE, unresolved -> REFUSE).
+- Reason tokens (`liveness_source`): `state_vocabulary:dead`,
+  `state_vocabulary:live`, `owner_live:<status>`, `owner_terminal:<status>`,
+  `owner_status_unknown:<status>`, `state_nonlive_owner_unresolved:<state|missing>`,
+  `state_nonlive_owner_unverified:<state|missing>`.
+`state_nonlive_owner_unverified:<state|missing>`.
+
+Apply-mode hard-refuse: `instance-status-unreadable-in-apply-mode` (rc=78). Evidence token: `owner=<instance[:8]|->:<status|->:<liveness_source>[@<read_at>]`.- HARD RULES: no state value alone clears a claim except the pre-existing DEAD
+  vocabulary; an unresolved or unreadable owner NEVER yields DEAD; with NO
+  instance-status input the classification is EXACTLY the previous behaviour; an
+  EMPTY instances read is NO input; the ownership census completeness rule
+  (`census_read_is_complete` = non-empty AND all rows parsed) is unchanged;
+  OWNED_BY_DEAD_LANE still requires a COMPLETE census.
+
+The leg is an INPUT supplied via the executor's `--instance-status` flag
+(read-only instances read), not a daemon-side mutation. S2-O2
+(claim-row ownership for CLOSING a stage tree) is a DIFFERENT gate and is
+unchanged by this leg.
 
 Two measured facts make that clause a definition rather than a live check (2026-12-04):
 no live stage tree currently carries a `wt.claim.*` row — the KV read is PARTITION-SCOPED,

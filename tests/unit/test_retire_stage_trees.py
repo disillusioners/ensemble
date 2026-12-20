@@ -346,14 +346,28 @@ def write_proc_entry(root, pid, *, cwd=None, unreadable=False, exe=None,
     return d
 
 
-def write_census(root, name, rows):
+def write_census(root, name, rows, context_keys=None, ambiguous_keys=None):
     path = os.path.join(str(root), name)
     # N2 (round 2): the census input carries the scope marker.  A bare
     # object is a partitioned read and is refused (census_scope_partition);
     # the helper always emits the whole-table shape so synthetic tests get a
     # complete read.  To exercise the scope gate, write the JSON directly.
+    doc = {"scope": "whole-table", "rows": rows}
+    if context_keys is not None:
+        doc["context_keys"] = context_keys
+    if ambiguous_keys is not None:
+        doc["ambiguous_keys"] = ambiguous_keys
     with open(path, "w") as f:
-        json.dump({"scope": "whole-table", "rows": rows}, f)
+        json.dump(doc, f)
+    return path
+
+
+def write_instance_status(root, name, statuses, read_at=None):
+    path = os.path.join(str(root), name)
+    doc = {"read_at": read_at or "2026-01-01T00:00:00Z",
+           "source": "instances", "statuses": statuses}
+    with open(path, "w") as f:
+        json.dump(doc, f)
     return path
 
 
@@ -2091,7 +2105,7 @@ def stdout_print_count():
 
 
 def test_json_key_set_and_stdout_print_count_are_unchanged(fixture_repo, tmp_path):
-    """CASE 6 — the receipt contract: 14 JSON keys, 7 stdout prints.
+    """CASE 6 — the receipt contract: 15 JSON keys, 7 stdout prints.
 
     A new role/reason goes into the EXISTING `role` / `reasons` fields: no
     JSON key is added and no stdout print is added (new evidence would go to
@@ -2104,8 +2118,8 @@ def test_json_key_set_and_stdout_print_count_are_unchanged(fixture_repo, tmp_pat
     assert set(doc.keys()) == {
         "current", "rollback", "staged", "staged_source", "staged_journal",
         "promoted_journal", "release_journal", "proc_census",
-        "ownership_census", "ownership_vocabulary", "apply", "keep", "refuse",
-        "retire"}, sorted(doc.keys())
+        "ownership_census", "ownership_vocabulary", "instance_status", "apply",
+        "keep", "refuse", "retire"}, sorted(doc.keys())
     assert stdout_print_count() == 7, (
         "the stdout print count is a hard invariant (7): "
         f"{stdout_print_count()}")
@@ -2342,6 +2356,152 @@ def test_json_mode_carries_roles_and_census_status(fixture_repo, tmp_path):
     assert doc["ownership_vocabulary"]["imported"] is True
     roles = {c["role"] for c in doc["keep"]}
     assert roles == {"current-release", "rollback-target", "staged-release"}
+
+
+# --------------------------------------------------------------------------
+# OWNER-INSTANCE LIVENESS (E1-E7)
+# --------------------------------------------------------------------------
+
+def test_E1_terminal_owner_retires(fixture_repo, tmp_path):
+    fr = fixture_repo
+    census = write_census(tmp_path, "c-e1.json", {
+        "wt.claim.x": {"path": fr["wts"]["retire"], "state": "active",
+                       "slug": "x"}},
+        context_keys={"wt.claim.x": "inst-1"})
+    ist = write_instance_status(tmp_path, "is-e1.json", {"inst-1": "completed"})
+    args = permissive_args(fr, tmp_path, census=census) + ["--instance-status", ist]
+    r = run(*args)
+    assert r.returncode == 0, r.stderr
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    assert "RETIRE" in line, line
+    assert "ownership=OWNED_BY_DEAD_LANE" in line, line
+    assert "owner=" in line
+    # owner token carries completed
+    assert ":completed" in line or "completed" in line
+    rj = run(*args, "--json")
+    doc = json.loads(rj.stdout)
+    cand = [c for c in doc["retire"] if c["path"] == fr["wts"]["retire"]][0]
+    assert cand["owner_instance"] == "inst-1"
+    assert cand["owner_status"] == "completed"
+    assert cand["liveness_source"] == "owner_terminal:completed"
+    assert cand["liveness_read_at"] == "2026-01-01T00:00:00Z"
+
+
+def test_E2_live_owner_refuses(fixture_repo, tmp_path):
+    fr = fixture_repo
+    census = write_census(tmp_path, "c-e2.json", {
+        "wt.claim.x": {"path": fr["wts"]["retire"], "state": "active",
+                       "slug": "x"}},
+        context_keys={"wt.claim.x": "inst-1"})
+    ist = write_instance_status(tmp_path, "is-e2.json", {"inst-1": "waiting_children"})
+    args = permissive_args(fr, tmp_path, census=census) + ["--instance-status", ist]
+    r = run(*args)
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    assert "REFUSE" in line, line
+    assert "OWNED_BY_LIVE_LANE" in line, line
+    assert "owner_live:waiting_children" in line, line
+
+
+def test_E3_ctx_absent_from_map_refuses(fixture_repo, tmp_path):
+    fr = fixture_repo
+    census = write_census(tmp_path, "c-e3.json", {
+        "wt.claim.x": {"path": fr["wts"]["retire"], "state": "staged",
+                       "slug": "x"}},
+        context_keys={"wt.claim.x": "inst-1"})
+    ist = write_instance_status(tmp_path, "is-e3.json", {"other": "running"})
+    args = permissive_args(fr, tmp_path, census=census) + ["--instance-status", ist]
+    r = run(*args)
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    assert "REFUSE" in line, line
+    assert "OWNERSHIP_UNKNOWN" in line, line
+    assert "state_nonlive_owner_unresolved" in line, line
+
+
+def test_E4_no_instance_status(fixture_repo, tmp_path):
+    fr = fixture_repo
+    census = write_census(tmp_path, "c-e4.json", {
+        "wt.claim.x": {"path": fr["wts"]["retire"], "state": "staged",
+                       "slug": "x"}},
+        context_keys={"wt.claim.x": "inst-1"})
+    args = permissive_args(fr, tmp_path, census=census)
+    r = run(*args)
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    assert "REFUSE" in line, line
+    assert "OWNERSHIP_UNKNOWN" in line, line
+    rj = run(*args, "--json")
+    doc = json.loads(rj.stdout)
+    assert doc["instance_status"]["source"] is None
+
+
+def test_E5_unreadable_instance_status(fixture_repo, tmp_path):
+    fr = fixture_repo
+    census = write_census(tmp_path, "c-e5.json", {
+        "wt.claim.x": {"path": fr["wts"]["retire"], "state": "staged",
+                       "slug": "x"}},
+        context_keys={"wt.claim.x": "inst-1"})
+    bad = os.path.join(str(tmp_path), "bad.json")
+    with open(bad, "w") as f:
+        f.write("{not json")
+    args = permissive_args(fr, tmp_path, census=census) + ["--instance-status", bad]
+    r = run(*args)
+    assert r.returncode == 0, r.stderr
+    assert "instance-status=unavailable(" in r.stdout, r.stdout
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    assert "REFUSE" in line, line
+    # apply mode -> rc=78
+    ra = run(*args + ["--apply"])
+    assert ra.returncode == 78, ra.returncode
+    assert "instance-status-unreadable-in-apply-mode" in ra.stderr, ra.stderr
+    # nothing removed
+    assert os.path.isdir(fr["wts"]["retire"])
+
+
+def test_E6_legacy_census(fixture_repo, tmp_path):
+    fr = fixture_repo
+    census = write_census(tmp_path, "c-e6.json", {
+        "wt.claim.x": {"path": fr["wts"]["retire"], "state": "staged",
+                       "slug": "x"}})
+    ist = write_instance_status(tmp_path, "is-e6.json", {"inst-1": "completed"})
+    args = permissive_args(fr, tmp_path, census=census) + ["--instance-status", ist]
+    r = run(*args)
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    assert "REFUSE" in line, line
+    assert "OWNERSHIP_UNKNOWN" in line, line
+    assert "state_nonlive_owner_unresolved" in line or "state_nonlive_owner_unverified" in line or "state_vocabulary" in line
+
+
+def test_E7_apply_removes(fixture_repo, tmp_path):
+    fr = fixture_repo
+    census = write_census(tmp_path, "c-e7.json", {
+        "wt.claim.x": {"path": fr["wts"]["retire"], "state": "active",
+                       "slug": "x"}},
+        context_keys={"wt.claim.x": "inst-1"})
+    ist = write_instance_status(tmp_path, "is-e7.json", {"inst-1": "completed"})
+    args = permissive_args(fr, tmp_path, census=census) + ["--instance-status", ist]
+    r = run(*args)
+    line = verdicts(r.stdout)[fr["wts"]["retire"]]
+    assert "RETIRE" in line, line
+    assert "OWNED_BY_DEAD_LANE" in line, line
+    # E2/E3 trees stay (retire tree removed only)
+    ra = run(*args + ["--apply"])
+    assert ra.returncode == 0, ra.stderr
+    assert not os.path.isdir(fr["wts"]["retire"]), "E1 tree should be removed"
+    # apply receipt carries owner evidence
+    assert "owner=" in ra.stdout or "owner=" in ra.stderr
+    # restore the shared fixture tree so later tests keep their baseline
+    subprocess.run(["git", "-C", fr["src"], "worktree", "add", "--detach",
+                    fr["wts"]["retire"], "v9.9.6"],
+                   check=False, capture_output=True)
+    # re-add sidecars
+    os.makedirs(os.path.join(fr["wts"]["retire"], "dist"), exist_ok=True)
+    with open(os.path.join(fr["wts"]["retire"], "dist",
+                           "ensemble-prod.build-provenance.json"), "w") as f:
+        f.write('{"artifact_sha256": "fixture"}\n')
+    fe = os.path.join(fr["wts"]["retire"], "frontend", "dist", "frontend",
+                      "browser", "index.html.build-provenance.json")
+    os.makedirs(os.path.dirname(fe), exist_ok=True)
+    with open(fe, "w") as f:
+        f.write('{"artifact_sha256": "fixture-fe"}\n')
 
 
 def test_apply_retires_only_the_fully_proven_tree(fixture_repo, tmp_path):
@@ -2903,3 +3063,5 @@ def test_blocker2_apply_mode_unknown_occupancy_refuses_and_tree_survives(fixture
     assert os.path.isdir(target), "the gated tree must SURVIVE --apply"
     registered = git("worktree", "list", "--porcelain", cwd=fr["src"])
     assert target in registered
+
+

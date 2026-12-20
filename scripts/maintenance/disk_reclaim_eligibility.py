@@ -281,6 +281,9 @@ __all__ = [
     "OWNERSHIP_NOT_APPLICABLE",
     "OWNERSHIP_VERDICTS",
     "OWNERSHIP_VERDICT_NAMES",
+    "LIVE_INSTANCE_STATUSES",
+    "TERMINAL_INSTANCE_STATUSES",
+    "OWNER_INSTANCE_FIELDS",
     "UNPUSHED_NONE",
     "UNPUSHED_PRESENT",
     "UNPUSHED_UNKNOWN",
@@ -305,6 +308,8 @@ __all__ = [
     "LivenessDecision",
     "RegistrationResolution",
     "LaneOwnership",
+    "InstanceLiveness",
+    "ClaimOwner",
     "OwnershipDecision",
     "UnpushedEvidence",
     "UnpushedDecision",
@@ -332,6 +337,7 @@ __all__ = [
     "evaluate_lane_ownership",
     "ownership_not_applicable",
     "lane_ownerships_from_kv_rows",
+    "claim_owner_from_row",
     "census_read_is_complete",
     "census_skipped_rows",
     "evaluate_unpushed_commits",
@@ -461,6 +467,22 @@ OWNERSHIP_VERDICT_NAMES: tuple[str, ...] = (
     "OWNERSHIP_UNKNOWN",
     "OWNERSHIP_NOT_OWNED",
     "OWNERSHIP_NOT_APPLICABLE",
+)
+
+# ── OWNER-INSTANCE LIVENESS (stage-tree retire ownership gate) ──────────────
+# Source of truth: daemon/repositories/instance/models.py InstanceStatus.  This
+# core is pure — it MUST NOT import daemon code — so the vocabulary is
+# mirrored here by value.  idle/queued are NON-terminal (LIVE), fail-closed.
+LIVE_INSTANCE_STATUSES: frozenset[str] = frozenset(
+    {"running", "waiting", "paused", "waiting_children", "idle", "queued"}
+)
+TERMINAL_INSTANCE_STATUSES: frozenset[str] = frozenset(
+    {"completed", "terminated", "error", "failed"}
+)
+#: FIXED precedence for resolving an owner instance id from a claim row.
+OWNER_INSTANCE_FIELDS: tuple[str, ...] = (
+    "owner_instance", "instance_id", "developer_instance", "coder_instance",
+    "instance",
 )
 
 UNPUSHED_NONE = "NO_UNPUSHED_COMMITS"
@@ -690,6 +712,91 @@ class RegistrationResolution:
 
 
 @dataclass(frozen=True)
+class InstanceLiveness:
+    """Owner-instance liveness input (pure data, no collection).
+
+    ``statuses`` maps instance_id -> lower-cased status.  Built from a
+    collector's read (the executor's ``read_instance_status``); the core
+    never reads it itself.
+    """
+
+    statuses: Mapping[str, str] = field(default_factory=dict)
+    read_at: str | None = None
+    source: str = "instance_status"
+
+    @classmethod
+    def from_mapping(cls, obj, *, read_at=None, source="instance_status"):
+        if not isinstance(obj, Mapping):
+            return None
+        envelope = isinstance(obj.get("statuses"), Mapping)
+        if envelope:
+            statuses_raw = obj.get("statuses")
+            if read_at is None and "read_at" in obj:
+                read_at = obj.get("read_at")
+            if source == "instance_status" and "source" in obj:
+                src = obj.get("source")
+                if src is not None:
+                    source = src
+        else:
+            statuses_raw = obj
+        if not isinstance(statuses_raw, Mapping):
+            return None
+        normalized: dict[str, str] = {}
+        for key, value in statuses_raw.items():
+            k = str(key).strip()
+            if not k:
+                continue
+            normalized[k] = str(value).strip().lower()
+        if not normalized:
+            return None
+        if read_at is not None and not isinstance(read_at, str):
+            read_at = str(read_at)
+        if isinstance(read_at, str):
+            read_at = read_at.strip() or None
+        src = str(source).strip() if source is not None else ""
+        if not src:
+            src = "instance_status"
+        return cls(statuses=normalized, read_at=read_at, source=src)
+
+
+@dataclass(frozen=True)
+class ClaimOwner:
+    """Resolved owner of a claim row."""
+
+    owner_id: str | None
+    source: str | None
+    unresolved_reason: str | None
+
+
+def claim_owner_from_row(row):
+    """Resolve the owner instance id of a claim row (pure)."""
+    if isinstance(row, Mapping):
+        for field_name in OWNER_INSTANCE_FIELDS:
+            value = row.get(field_name)
+            if isinstance(value, str) and value.strip() != "":
+                return ClaimOwner(
+                    owner_id=value, source=f"explicit:{field_name}",
+                    unresolved_reason=None,
+                )
+        context_key = row.get("_context_key")
+        ambiguous = row.get("_context_key_ambiguous")
+        if isinstance(context_key, str) and context_key.strip() != "" and not ambiguous:
+            return ClaimOwner(
+                owner_id=context_key, source="context_key",
+                unresolved_reason=None,
+            )
+        if ambiguous:
+            reason = "owner_unresolved:context-key-ambiguous"
+        else:
+            reason = "owner_unresolved:no-owner-field:no-context-key"
+        return ClaimOwner(owner_id=None, source=None, unresolved_reason=reason)
+    return ClaimOwner(
+        owner_id=None, source=None,
+        unresolved_reason="owner_unresolved:no-owner-field:no-context-key",
+    )
+
+
+@dataclass(frozen=True)
 class LaneOwnership:
     """One lane's claim on one or more working checkouts.
 
@@ -703,6 +810,10 @@ class LaneOwnership:
     owner_state: str = LIVENESS_UNKNOWN
     owner_pid: int | None = None
     source: str = "unknown"
+    owner_instance: str | None = None
+    owner_status: str | None = None
+    liveness_source: str = "state_vocabulary"
+    liveness_read_at: str | None = None
 
 
 @dataclass(frozen=True)
@@ -721,6 +832,10 @@ class OwnershipDecision:
     lane_id: str | None = None
     reason: str = ""
     matched_paths: tuple[str, ...] = ()
+    owner_instance: str | None = None
+    owner_status: str | None = None
+    liveness_source: str = "state_vocabulary"
+    liveness_read_at: str | None = None
 
     @property
     def owned_by_live_lane(self) -> bool:
@@ -1631,17 +1746,27 @@ def evaluate_lane_ownership(
 
     An owner whose state cannot be established is UNKNOWN, and UNKNOWN
     refuses — a lane we cannot see is a lane we must not sweep.
+
+    The four evidence fields (owner_instance, owner_status, liveness_source,
+    liveness_read_at) are copied from the DECIDING ownership; not_owned and
+    not_applicable carry None.
     """
     normalised = normalise_path(candidate)
     if normalised is None:
         return OwnershipDecision(
             verdict=OWNERSHIP_UNKNOWN,
             reason="candidate_unparseable",
+            owner_instance=None,
+            owner_status=None,
+            liveness_source=None,
+            liveness_read_at=None,
         )
 
     matched_lane: str | None = None
     matched_paths: tuple[str, ...] = ()
     unknown_lane: str | None = None
+    unknown_ownership: LaneOwnership | None = None
+    matched_ownership: LaneOwnership | None = None
     state = OWNERSHIP_NOT_OWNED
     for ownership in ownerships:
         hits = sorted(
@@ -1654,66 +1779,92 @@ def evaluate_lane_ownership(
         if not hits:
             continue
         if ownership.owner_state == LIVENESS_ALIVE:
-            # (1) A LIVE lane claim wins over everything, including a
-            # not-applicable declaration.
             return OwnershipDecision(
                 verdict=OWNERSHIP_LIVE_LANE,
                 lane_id=ownership.lane_id,
                 reason=f"live_lane_owns_candidate:{ownership.source}",
                 matched_paths=tuple(hits),
+                owner_instance=ownership.owner_instance,
+                owner_status=ownership.owner_status,
+                liveness_source=ownership.liveness_source,
+                liveness_read_at=ownership.liveness_read_at,
             )
         if ownership.owner_state == LIVENESS_UNKNOWN:
             state = OWNERSHIP_UNKNOWN
-            unknown_lane = ownership.lane_id
+            if unknown_lane is None:
+                unknown_lane = ownership.lane_id
+                unknown_ownership = ownership
             if matched_lane is None:
                 matched_lane = ownership.lane_id
                 matched_paths = tuple(hits)
+                matched_ownership = ownership
         elif matched_lane is None:
             matched_lane = ownership.lane_id
             matched_paths = tuple(hits)
+            matched_ownership = ownership
 
     if not ownership_applies:
-        # (2) The class has no lane-ownership concept: the lookup is
-        # inapplicable, so the ownership gate does not block.  This is NOT
-        # "unknown" (which refuses) and NOT "not owned" (a positive reading
-        # of a completed census).
         return OwnershipDecision(
             verdict=OWNERSHIP_NOT_APPLICABLE,
             reason="class_has_no_lane_ownership_concept",
             matched_paths=matched_paths,
+            owner_instance=None,
+            owner_status=None,
+            liveness_source=None,
+            liveness_read_at=None,
         )
     if state == OWNERSHIP_UNKNOWN:
+        o = unknown_ownership or matched_ownership
         return OwnershipDecision(
             verdict=OWNERSHIP_UNKNOWN,
             lane_id=unknown_lane or matched_lane,
             reason="lane_ownership_unknown",
             matched_paths=matched_paths,
+            owner_instance=o.owner_instance if o is not None else None,
+            owner_status=o.owner_status if o is not None else None,
+            liveness_source=o.liveness_source if o is not None else None,
+            liveness_read_at=o.liveness_read_at if o is not None else None,
         )
     if matched_lane is not None:
-        # A CLOSED lane released the tree — but only a COMPLETE census can
-        # say that: an incomplete census may simply not carry the row of
-        # the live lane that also owns this path.
         if not census_complete:
+            o = matched_ownership
             return OwnershipDecision(
                 verdict=OWNERSHIP_UNKNOWN,
                 lane_id=matched_lane,
                 reason="census_read_incomplete",
                 matched_paths=matched_paths,
+                owner_instance=o.owner_instance if o is not None else None,
+                owner_status=o.owner_status if o is not None else None,
+                liveness_source=o.liveness_source if o is not None else None,
+                liveness_read_at=o.liveness_read_at if o is not None else None,
             )
+        o = matched_ownership
         return OwnershipDecision(
             verdict=OWNERSHIP_DEAD_LANE,
             lane_id=matched_lane,
             reason="lane_closed",
             matched_paths=matched_paths,
+            owner_instance=o.owner_instance if o is not None else None,
+            owner_status=o.owner_status if o is not None else None,
+            liveness_source=o.liveness_source if o is not None else None,
+            liveness_read_at=o.liveness_read_at if o is not None else None,
         )
     if not census_complete:
         return OwnershipDecision(
             verdict=OWNERSHIP_UNKNOWN,
             reason="census_read_incomplete",
+            owner_instance=None,
+            owner_status=None,
+            liveness_source=None,
+            liveness_read_at=None,
         )
     return OwnershipDecision(
         verdict=OWNERSHIP_NOT_OWNED,
         reason="no_lane_claims_candidate",
+        owner_instance=None,
+        owner_status=None,
+        liveness_source=None,
+        liveness_read_at=None,
     )
 
 
@@ -1772,7 +1923,11 @@ def census_read_is_complete(rows: Mapping[str, Mapping[str, object]]) -> bool:
     return census_skipped_rows(rows) == 0
 
 
-def lane_ownerships_from_kv_rows(rows: Mapping[str, Mapping[str, object]]) -> tuple[LaneOwnership, ...]:
+def lane_ownerships_from_kv_rows(
+    rows: Mapping[str, Mapping[str, object]],
+    *,
+    instance_liveness: "InstanceLiveness | None" = None,
+) -> tuple[LaneOwnership, ...]:
     """Turn ``wt.active.*`` / ``wt.claim.*`` census rows into ownership records.
 
     WHY: the house census is the visible record of which lane owns which
@@ -1781,7 +1936,23 @@ def lane_ownerships_from_kv_rows(rows: Mapping[str, Mapping[str, object]]) -> tu
 
     The row's ``path`` is matched EXACTLY (component-wise) against the
     candidate; a row that names a directory owns what is under it too.
+
+    Owner-instance liveness is an INPUT (core stays pure).  Decision table
+    (evaluated in this order): (a) state in the DEAD vocab -> DEAD; (b) owner
+    resolved AND map AND status in the LIVE set -> ALIVE; (c) owner resolved
+    AND map AND status in the TERMINAL set -> DEAD; (d) owner resolved AND map
+    AND status present but in NEITHER set -> UNKNOWN; (e) owner id resolved but
+    NOT in the map -> unresolved for the fallback; (f) fallback (owner
+    unresolved, or map is None): state in the LIVE vocab -> ALIVE, else
+    UNKNOWN (state_nonlive_owner_unresolved when the owner is unresolved, or
+    state_nonlive_owner_unverified when an owner id exists but no map was
+    supplied).  HARD RULES: with instance_liveness=None the classification of
+    every row is EXACTLY the previous behaviour; NO state value alone clears a
+    claim except the pre-existing DEAD vocabulary; an unresolved/unreadable
+    owner NEVER yields DEAD.
     """
+    statuses = instance_liveness.statuses if instance_liveness is not None else None
+    read_at_map = instance_liveness.read_at if instance_liveness is not None else None
     ownerships: list[LaneOwnership] = []
     for key, row in sorted(rows.items()):
         if not isinstance(row, Mapping):
@@ -1790,12 +1961,57 @@ def lane_ownerships_from_kv_rows(rows: Mapping[str, Mapping[str, object]]) -> tu
         if not isinstance(path, str) or not path:
             continue
         state = str(row.get("state", "")).strip().lower()
-        if state in {"active", "claimed", "running", "open"}:
-            owner_state = LIVENESS_ALIVE
-        elif state in {"closed", "released", "done", "retired", "merged"}:
+        co = claim_owner_from_row(row)
+        owner_id = co.owner_id
+        owner_instance = owner_id
+        owner_status: str | None = None
+        liveness_read_at: str | None = None
+        liveness_source: str
+
+        dead_vocab = {"closed", "released", "done", "retired", "merged"}
+        live_vocab = {"active", "claimed", "running", "open"}
+
+        if state in dead_vocab:
             owner_state = LIVENESS_DEAD
+            liveness_source = "state_vocabulary:dead"
+        elif (owner_id is not None and statuses is not None
+              and owner_id in statuses):
+            st = statuses[owner_id]
+            owner_status = st
+            liveness_read_at = read_at_map
+            if st in LIVE_INSTANCE_STATUSES:
+                owner_state = LIVENESS_ALIVE
+                liveness_source = f"owner_live:{st}"
+            elif st in TERMINAL_INSTANCE_STATUSES:
+                owner_state = LIVENESS_DEAD
+                liveness_source = f"owner_terminal:{st}"
+            else:
+                owner_state = LIVENESS_UNKNOWN
+                liveness_source = f"owner_status_unknown:{st}"
+        elif owner_id is not None and statuses is not None and owner_id not in statuses:
+            # (e) resolved but not in map -> unresolved for fallback
+            if state in live_vocab:
+                owner_state = LIVENESS_ALIVE
+                liveness_source = "state_vocabulary:live"
+            else:
+                owner_state = LIVENESS_UNKNOWN
+                liveness_source = f"state_nonlive_owner_unresolved:{state or 'missing'}"
         else:
-            owner_state = LIVENESS_UNKNOWN
+            # fallback: owner unresolved, or map is None
+            if state in live_vocab:
+                owner_state = LIVENESS_ALIVE
+                liveness_source = "state_vocabulary:live"
+            else:
+                owner_state = LIVENESS_UNKNOWN
+                if owner_id is None:
+                    liveness_source = f"state_nonlive_owner_unresolved:{state or 'missing'}"
+                else:
+                    liveness_source = f"state_nonlive_owner_unverified:{state or 'missing'}"
+
+        # owner_instance recorded whenever an id resolves
+        if owner_id is None:
+            owner_instance = None
+
         lane_id = str(row.get("slug") or row.get("task") or key)
         ownerships.append(
             LaneOwnership(
@@ -1804,6 +2020,10 @@ def lane_ownerships_from_kv_rows(rows: Mapping[str, Mapping[str, object]]) -> tu
                 owner_state=owner_state,
                 owner_pid=None,
                 source=f"kv_census:{key}",
+                owner_instance=owner_instance,
+                owner_status=owner_status,
+                liveness_source=liveness_source,
+                liveness_read_at=liveness_read_at,
             )
         )
     return tuple(ownerships)
