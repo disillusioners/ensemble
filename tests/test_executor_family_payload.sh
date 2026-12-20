@@ -151,6 +151,32 @@ else
     _pass
 fi
 
+# RETIRED (satellites-cutover, 2026-12-20): the pre-cutover legacy public-views
+# pair is NOT a family member anymore — the two artifacts stay in the repo as
+# ARCHIVED references (rollback source), but the payload must NOT carry them.
+# RED-capable: re-adding either entry to executor_family_paths() fails here.
+for _retired in scripts/systemd/ensemble-views scripts/systemd/ensemble-views.service; do
+    if printf '%s\n' "$FAMILY_PATHS" | grep -Fxq "$_retired"; then
+        _fail "retired legacy-views unit path is NOT in the family list ($_retired)" "absent (archived, not shipped)" "listed"
+    else
+        _pass
+    fi
+done
+# and the exec-bit list must not carry it either (a stale exec entry for a
+# non-member fails executor_family_install's exec-bit post-condition — the
+# destination file would never exist).
+EXEC_PATHS_NOW="$(executor_family_exec_paths)"
+if printf '%s\n' "$EXEC_PATHS_NOW" | grep -Fxq "scripts/systemd/ensemble-views"; then
+    _fail "retired legacy-views wrapper is NOT in executor_family_exec_paths" "absent" "listed"
+else
+    _pass
+fi
+if printf '%s\n' "$EXEC_PATHS_NOW" | grep -Fvx "$(printf '%s\n' "$FAMILY_PATHS")" | grep -Eq '^scripts/'; then
+    _fail "every exec-path entry is a family member" "exec paths ⊆ family paths" "exec-only entries present"
+else
+    _pass
+fi
+
 # ─── 1b. the maintenance/ member — DECLARED, not side-listed ────────────────
 # ONE TRANSPORT, ONE LIST (2026-12-01): the executor family ships through
 # the LIST only. There is NO directory-shaped second transport — a directory
@@ -395,13 +421,27 @@ assert_eq "stage.sh's family-walk rationale states the whole-tree/unbounded trut
 #     releases/state.json and probes the live /livez) — it needs the live
 #     install, not a payload.
 #
+#   scripts/upgrade/remove_legacy_views_unit.sh
+#     DOES NOT SHIP: ABSENT from executor_family_paths(), so
+#     executor_family_install never places it in a payload - NOT a payload
+#     member. (Secondary corroboration: nothing in the shipped set sources
+#     or invokes it; the helper itself CALLS the shipped journal_splice.py -
+#     the census leg (iv) direction is shipped->excluded, not excluded->shipped.)
+#     commit (satellites-cutover lane, feature/satellites-cutover, 2026-12-20)
+#     An OPERATOR removal helper for the pre-cutover legacy public-views unit
+#     (docs/runbooks/satellites-cutover.md §4a): root-run by hand against the
+#     LIVE host's /etc/systemd placement objects + the live install dir
+#     (backups, journal/upgrade.log), with --root/--install-dir overrides for
+#     its fenced tests. Needs the live install, not a payload.
+#
 # SCOPE: this census walks scripts/upgrade/ FILES only. A payload DIRECTORY
 # member (e.g. scripts/maintenance/) is not enumerated here and needs no
 # NON_SHIPPED entry. PARKED: if a directory ever reaches THIS enumeration,
 # per-file exclusion must be re-derived — a file inside a shipped directory
 # cannot be excluded (the directory ships wholesale).
 NON_SHIPPED_SIBLINGS="scripts/upgrade/boot_smoke.sh
-scripts/upgrade/pointer-alias-repair.sh"
+scripts/upgrade/pointer-alias-repair.sh
+scripts/upgrade/remove_legacy_views_unit.sh"
 
 # (i) every REGULAR FILE in scripts/upgrade/ is in the family list OR in the
 #     explicit NON_SHIPPED allow-list. DIRECTORIES are skipped — an untracked

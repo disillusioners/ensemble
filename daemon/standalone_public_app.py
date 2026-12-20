@@ -363,6 +363,15 @@ class VersionParityGate:
     carries ``main_reachable: false``); a DB failure ⇒ 503
     ``db-unreachable``.
 
+    THE SKEW IS STICKY: a mismatch observed on a REACHABLE tick keeps
+    the gate stale across later UNREACHABLE ticks — an unreachable main
+    cannot mask a persistent skew (without the stickiness, 503
+    ``stale-version`` silently flips to 200 ``ok`` the moment the main
+    goes down). The comparison is recomputed on EVERY reachable tick,
+    so a later parity CLEARS the stickiness; booting with the main
+    unreachable and no skew ever observed is NOT stale (today's 200
+    ``main-unreachable`` shape).
+
     The probe runs OFF the event loop (the caller uses
     ``asyncio.to_thread``), and the health route reads the CACHED
     state ⇒ the probe is O(1) per request.
@@ -381,6 +390,11 @@ class VersionParityGate:
         self.install_dir = install_dir
         self.timeout_s = timeout_s
         self.state = PublicHealthState()
+        # The sticky-skew memory: the last version the main REPORTED and
+        # whether it disagreed with ours. Set only on a REACHABLE tick,
+        # so an unreachable tick can neither set nor clear the skew.
+        self.last_main_version: str | None = None
+        self.skew_observed: bool = False
 
     # ── the probes ──
 
@@ -442,16 +456,19 @@ class VersionParityGate:
             main_reachable, main_version = self.probe_main()
             db_reachable = self.probe_db(engine)
             pointer_stale = self.probe_pointer()
-            version_stale = bool(
-                main_reachable
-                and main_version
-                and main_version != self.own_version
-            )
+            # The skew is STICKY (see the class docstring): only a
+            # REACHABLE tick reporting a version can set or CLEAR it —
+            # an unreachable tick keeps whatever was last observed, so a
+            # persistent skew is never masked by the main going down.
+            if main_reachable and main_version:
+                self.last_main_version = main_version
+                self.skew_observed = main_version != self.own_version
+            version_stale = bool(self.skew_observed)
             state = PublicHealthState(
                 db_reachable=db_reachable,
                 main_reachable=main_reachable,
                 stale=bool(version_stale or pointer_stale),
-                main_version=main_version,
+                main_version=main_version or self.last_main_version,
                 checked_at=time.time(),
             )
         except Exception as exc:  # pragma: no cover - the gate never raises
@@ -466,9 +483,9 @@ class VersionParityGate:
         if state.stale:
             logger.warning(
                 "[LiveViews] VERSION PARITY: this process is v%s but the "
-                "main reports v%s (pointer_stale included) — the public "
-                "surface answers 503 stale-version at the REQUEST level; "
-                "the process stays alive.",
+                "main last reported v%s (pointer_stale included) — the "
+                "public surface answers 503 stale-version at the REQUEST "
+                "level; the process stays alive.",
                 self.own_version,
                 state.main_version or "unknown",
             )

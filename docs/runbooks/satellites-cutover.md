@@ -2,6 +2,8 @@
 
 **Status:** procedure only. **Stage only — this change performs NO promote.** The cutover date is the Emperor's decision and is **NOT scheduled**; this document is the operator procedure for when that decision is made.
 
+**Operative procedure:** §4a (Option 1 — Emperor-accepted 2026-12-20). The legacy manual variant is §4 (superseded 2026-12-20).
+
 **Scope:** the live public-views satellite on `192.168.1.151:9850` (`view.ensem.dev`), moving from the static system unit `ensemble-views.service` to the kingdom-node start-time ensure path (`daemon/satellites/ensure.py`), which starts a **USER-bus transient unit** `ensemble-satellite-views@<self-env>.service`.
 
 **Audience:** operator (human). Agents are refused the systemd window verbs (`_systemctl_guard.py`) — the cutover window is operator-only (decision D7).
@@ -164,7 +166,185 @@ Run as the operator, **before** the window:
 
 ---
 
-## 4. Cutover procedure (in order)
+## 4a. Option 1 cutover procedure (OPERATIVE — Emperor-accepted 2026-12-20)
+
+**Option 1 is the operative procedure.** It is the certain, self-contained ≈20–45 s path. The zero-outage orphan variant is REJECTED: it halts the next promote with exit 78, because the C4 carve-out refuses when the unit file is missing (`scripts/upgrade/lib.sh:10379-10386`). The pre-cutover guard predicate `refused-predicate:legacy-views-unit-present` STAYS and becomes a no-op once the four objects are gone. The legacy manual procedure above (§4) is superseded by this section.
+
+Placeholders: `<INSTALL_DIR>` = install root (e.g. `/home/nea/agents-ensemble`); `<USER>` = the user-bus owner (uid 1000); `<PID>` = the orphan satellite's `ensemble-prod` child pid. Every command is copy-pasteable; adjust placeholders only.
+
+### 4a.0 Pre-checks (before touching anything)
+
+- Live main version (the live main binds **9797** on this host — `PORT` in the main unit's environment; config.yaml's `${PORT:-8088}` default is NOT what the live unit binds. Confirm with `ss -ltnp | grep ensemble-prod` first):
+  ```bash
+  ss -ltnp | grep ensemble-prod          # expect: 0.0.0.0:9797 (main) + 192.168.1.151:9850 (legacy satellite)
+  curl -sS http://127.0.0.1:9797/livez
+  ```
+  Expected: 200 with the running release/version field (e.g. `"version":"0.32.109"`). Record it.
+- Install pointer:
+  ```bash
+  readlink <INSTALL_DIR>/current
+  ```
+  Expected: a release dir ≥ the one carrying the manager + the pre-cutover guard (§2.7/§8).
+- ONE listener on the views port and the legacy unit active (read-only verbs):
+  ```bash
+  ss -ltnp | grep ':9850'          # expect exactly one listener
+  systemctl is-active ensemble-views.service    # expect: active
+  systemctl is-enabled ensemble-views.service   # expect: enabled
+  ```
+- The four placement objects present:
+  ```bash
+  test -e /etc/systemd/system/ensemble-views.service && echo "1 present: unit file"
+  test -e /etc/systemd/system/ensemble-views.service.d/override.conf && echo "2 present: override.conf"
+  test -e /etc/systemd/system/ensemble-main.service.wants/ensemble-views.service && echo "3 present: wants symlink"
+  test -e <INSTALL_DIR>/scripts/systemd/ensemble-views && echo "4 present: install-root wrapper"
+  ```
+- Manager's pre-cutover guard row in `satellite_audit_events` (expected outcome — the guard doing its job):
+  ```sql
+  SELECT ts, outcome, detail FROM satellite_audit_events
+  WHERE deployment_name = 'live'
+    AND outcome = 'refused-predicate:legacy-views-unit-present'
+  ORDER BY ts DESC LIMIT 1;
+  ```
+  Expected: at least one row; `detail.refusal_detail` names the present path(s).
+- Linger:
+  ```bash
+  loginctl show-user <USER> -p Linger   # expect: Linger=yes
+  ```
+- Latest staged release is what the restart will run:
+  ```bash
+  bash <INSTALL_DIR>/scripts/upgrade/status.sh
+  ```
+  Confirm the staged release matches the intended promote target.
+
+### 4a.1 The cutover
+
+**(a) OPERATOR (root) — removal helper.** The helper is **NOT shipped in the release payload** (it is a one-time cutover tool, registered as a non-shipped sibling in `executor_family.sh`) — run it from a **repo checkout that carries this lane** (e.g. the scripts-pin worktree or `/home/nea/ensemble-src`), pointing it at the real root and install dir explicitly:
+```bash
+cd <REPO_CHECKOUT>            # a checkout of latest carrying scripts/upgrade/remove_legacy_views_unit.sh
+sudo bash scripts/upgrade/remove_legacy_views_unit.sh --dry-run --root / --install-dir <INSTALL_DIR>
+```
+Expected: prints the plan (the four objects present, backup dir, journal destination, the best-effort daemon-reload step, the stale-transient-units reminder); touches nothing. Review it.
+```bash
+cd <REPO_CHECKOUT>
+sudo bash scripts/upgrade/remove_legacy_views_unit.sh --apply --root / --install-dir <INSTALL_DIR> --yes-i-am-root-on-live-host
+```
+Expected: backs up + removes the four objects, journals the action, prints the **RESTORE MANIFEST** (paths + modes); best-effort `daemon-reload`. **Views stay UP:** the orphan satellite keeps serving; systemd does not kill it; the unit becomes not-found; the cgroup is retained.
+
+**(b) Views stay UP here.** The orphan satellite continues to serve `192.168.1.151:9850`; there is ZERO views downtime in the window (a)→(c).
+
+**(c) OPERATOR (root) — stop the orphan satellite PROCESS.** Pid+starttime-guarded SIGTERM of the `ensemble-prod` child in the `ensemble-views.service` cgroup. NEVER a pattern kill; the wrapper exits with the child's code; no restart (the unit is not-found).
+
+Identify the candidate (read-only):
+```bash
+for p in /proc/[0-9]*; do
+  pid=${p##*/}
+  if grep -q 'ensemble-views.service' "$p/cgroup" 2>/dev/null; then
+    exe=$(readlink "$p/exe" 2>/dev/null || true)
+    case "$exe" in
+      *"<INSTALL_DIR>/releases/"*"/ensemble-prod")
+        st=$(awk '{print $22}' "$p/stat" 2>/dev/null)
+        echo "pid=$pid starttime=$st exe=$exe"
+        ;;
+    esac
+  fi
+done
+```
+Verify `readlink /proc/<PID>/exe` resolves under `<INSTALL_DIR>/releases/<ver>/ensemble-prod` and `cat /proc/<PID>/cgroup` contains `ensemble-views.service`. Then guard and terminate:
+```bash
+set -u
+PID=<PID>
+test -n "$PID" || { echo "PID is empty — abort (nothing signalled)"; exit 1; }
+ST=$(awk '{print $22}' "/proc/$PID/stat") || { echo "cannot read /proc/$PID/stat — abort"; exit 1; }
+test -n "$ST" || { echo "starttime unreadable — abort (nothing signalled)"; exit 1; }
+# guard: re-read starttime IMMEDIATELY before signalling (one test, no gap)
+if [ "$(awk '{print $22}' "/proc/$PID/stat" 2>/dev/null)" != "$ST" ]; then
+  echo "starttime changed (pid reused?) — abort (nothing signalled)"; exit 1
+fi
+kill -TERM "$PID"
+# ~0.3 s for 9850 to free
+sleep 1
+ss -ltnp | grep ':9850' || echo "port 9850 free"
+```
+Expected: 9850 frees in ≈0.3 s.
+
+**(d) Agent-sanctioned (house form) — graceful main restart.** The agent runs this (not root):
+```bash
+cd <INSTALL_DIR>
+bash scripts/upgrade/restart.sh
+```
+Expected: graceful restart carrying in-flight turns; the new main's ensure finds the satellite NOT living and the port free, then starts `ensemble-satellite-views@live.service` on the USER bus; satellite boot 6–8 s; audit row `started:ok`.
+
+### 4a.2 Expected downtime
+
+≈20–45 s (main restart 13–34 s measured + satellite boot 6–8 s). The orphan-keeps-serving window (a)→(c) has ZERO views downtime.
+
+### 4a.3 Verification
+
+- USER-bus unit active (read-only):
+  ```bash
+  systemctl --user is-active 'ensemble-satellite-views@live.service'   # expect: active
+  ```
+- ONE listener on 9850:
+  ```bash
+  ss -ltnp | grep ':9850'   # expect exactly one
+  ```
+- Edge gate 200:
+  ```bash
+  curl -sS -o /dev/null -w '%{http_code}\n' https://view.ensem.dev   # expect: 200
+  ```
+- `/views/livez` (body may freeze until the Q1 fix `_refresh_parity` reassign ships and the satellite restarts; a `stale-version`/`main-unreachable` body is NOT a fault until then):
+  ```bash
+  curl -sS http://192.168.1.151:9850/views/livez
+  ```
+  Serving truth = the edge 200 + the manager's six-shape LIVING predicate.
+- Audit row:
+  ```sql
+  SELECT ts, outcome, occupant_pid, probe_outcome, detail
+  FROM satellite_audit_events
+  WHERE deployment_name = 'live'
+  ORDER BY ts DESC LIMIT 10;
+  ```
+  Expected: a `started:ok` row (detail may carry `replacement_verified: true`).
+- Supervision census free of DUAL_FIGHT:
+  ```bash
+  bash <INSTALL_DIR>/scripts/upgrade/status.sh
+  ```
+  Expected: conforming (no DUAL_FIGHT).
+- External (DevOps/front-door) promote-time parity probe contract: treat the six documented shapes incl. 503 `stale-version` as LIVING; do NOT gate the commit on `stale:false` until the Q1 fix ships; evaluate-until-LIVING with an explicit bound (e.g. 60 s) and log `stale-version` as WARN.
+
+### 4a.4 ROLLBACK (satellite-first, written)
+
+```bash
+# 1. stop the transient satellite (USER bus; if already exited via --collect it is LoadState=not-found)
+systemctl --user stop 'ensemble-satellite-views@live.service'
+
+# 2. restore the backed-up files from the RESTORE MANIFEST (paths + modes)
+#    (use the paths/modes printed by remove_legacy_views_unit.sh --apply)
+sudo cp -a <BACKUP_PATH> /etc/systemd/system/ensemble-views.service
+# and the drop-in dir if it was backed up:
+# sudo cp -a <BACKUP_DROPIN_PATH> /etc/systemd/system/ensemble-views.service.d
+# and the install-root WRAPPER copy (the unit's ExecStart points at it — the unit cannot start without it):
+# sudo mkdir -p <INSTALL_DIR>/scripts/systemd && sudo cp -a <BACKUP_WRAPPER_PATH> <INSTALL_DIR>/scripts/systemd/ensemble-views && sudo chmod 755 <INSTALL_DIR>/scripts/systemd/ensemble-views
+#    (the helper prints this exact cp -a line in the RESTORE MANIFEST; the enablement symlink is recreated by step 3's `enable`)
+
+# 3. reload + enable + start
+sudo systemctl daemon-reload
+sudo systemctl enable --now ensemble-views.service
+
+# 4. verify
+systemctl status ensemble-views.service
+curl -sS http://192.168.1.151:9850/views/livez
+```
+
+### 4a.5 Post-cutover housekeeping
+
+```bash
+systemctl reset-failed ensemble-upgrade-r-20261219-103311-7fea.service ensemble-upgrade-r-20261219-185105-b50b.service
+```
+Reminder only: two stale FAILED transient units from yesterday's halted promotes; they are not satellites.
+
+
+## 4. (SUPERSEDED 2026-12-20 — see §4a Option 1) Cutover procedure (in order) — legacy manual `disable --now` variant
 
 > **ORDER IS HARD (decisions §0a ruling 3 / D7 / plan §15b): cutover FIRST (step 1 — `disable --now` + remove the unit file + `daemon-reload`), THEN the promote (step 2). The manager's first live start MUST come AFTER the legacy unit is removed.** A manager-carrying release started while the legacy unit still exists refuses the ensure (`refused-predicate:legacy-views-unit-present`, §2.7 — the expected pre-cutover outcome, not a fault); without the guard that same start would restart the legacy unit via `Wants=` and race the transient satellite on 9850.
 

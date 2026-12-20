@@ -1,5 +1,10 @@
 #!/bin/bash
 # ============================================================================
+# ARCHIVED 2026-12-20 — pre-cutover legacy public-views unit/wrapper; NOT in
+# the release payload (retired from scripts/upgrade/executor_family.sh);
+# kept for rollback reference — procedure: docs/runbooks/satellites-cutover.md
+# ============================================================================
+# ============================================================================
 # scripts/systemd/ensemble-views — the exec WRAPPER for the standalone public
 # live-views surface (ENSEMBLE-53, phase A step A12).
 # ============================================================================
