@@ -776,11 +776,12 @@ def load_tools_doc_for_agent(
         if category_doc:
             section += f"{category_doc}\n\n"
         section += f"**Available tools:** {tools_list}\n"
-        section += "Use tool_help(\"tool_name\") for detailed documentation."
         
         sections.append(section)
     
-    return "\n\n".join(sections)
+    if not sections:
+        return ""
+    return "\n\n".join(sections) + "\n\nUse tool_help(\"tool_name\") for detailed documentation."
 
 
 def load_project_experience() -> str:
