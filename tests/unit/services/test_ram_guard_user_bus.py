@@ -841,3 +841,54 @@ class TestCapabilityBusRecord:
             for rec in caplog.records
             if "capability probe answered on bus=" in rec.getMessage()
         ]
+
+
+
+# ── Production-default runner path (regression pin, 2026-12-20) ─────────────
+#
+# ``boot_sweep()`` is called in production with NO ``runner=`` argument, so
+# ``runner`` defaults to ``None``.  Every OTHER entry point resolves that
+# ``None`` to the module-global ``run`` (``runner = runner or run``); the
+# per-unit loop here forwards the raw ``None`` into
+# ``_cleanup_unit_outcome(unit, runner=None, …)`` → ``_invoke_runner(None, …)``
+# → ``TypeError: 'NoneType' object is not callable``.  The sweep then records
+# ``errors == ["user:<unit>: TypeError"]`` and ``stopped == 0`` — i.e. the
+# boot sweep NEVER cleans a lingering unit on a default-runner host.
+#
+# This pin exercises the PRODUCTION-DEFAULT path (no ``runner=``) and asserts
+# the intended post-fix behaviour: one unit stopped, no errors, and the
+# ``systemctl --user stop`` / ``reset-failed`` argv actually issued.  It is
+# RED on the base tree (the bug) and goes GREEN once the fix lands
+# (``runner = runner or run`` in ``boot_sweep``).
+class TestBootSweepDefaultRunner:
+    def test_production_default_runner_resolves_and_cleans(self, monkeypatch):
+        unit = "ensemble-exec-ea6e3d0ada4d4d069a2bd6346e90d038.service"
+        calls: list[list[str]] = []
+
+        def fake(argv, *, timeout=None, env=None):
+            calls.append(list(argv))
+            if "list-units" in argv:
+                return lc.CommandResult(
+                    returncode=0,
+                    stdout=f"{unit} loaded active running test unit",
+                    stderr="",
+                )
+            if "stop" in argv:
+                return lc.CommandResult(returncode=0, stdout="", stderr="")
+            if "reset-failed" in argv:
+                return lc.CommandResult(returncode=0, stdout="", stderr="")
+            return lc.CommandResult(returncode=0, stdout="", stderr="")
+
+        # In-test monkeypatch replaces the root conftest autouse overlay.
+        monkeypatch.setattr(lc, "run", fake)
+
+        stopped, errors = lc.boot_sweep(
+            buses=["user"], max_units=8, user_manager_probe=lambda: True
+        )
+
+        assert (stopped, errors) == (1, []), (stopped, errors)
+        assert ["systemctl", "--user", "stop", unit] in calls
+        assert ["systemctl", "--user", "reset-failed", unit] in calls
+        list_calls = [c for c in calls if "list-units" in c]
+        assert list_calls, calls
+        assert all("--user" in c for c in list_calls), list_calls
