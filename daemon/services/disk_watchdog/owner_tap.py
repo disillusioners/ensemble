@@ -1,14 +1,34 @@
-"""``disk_watchdog.owner_tap`` — the owner tap (R6).
+"""``disk_watchdog.owner_tap`` — the owner tap (R6 / v2.1 requirement A).
 
 Who created the big temporary artefacts? The tap answers with EVIDENCE
-ONLY — never a guess:
+ONLY — never a guess. Three legs, in order:
 
 * **path (a) — a live holder.** A process whose ``cwd`` / ``root`` /
   ``exe`` / ``fd/*`` points inside the candidate entry; its cgroup
   names the RAM-guard unit, whose tracking id resolves to an instance
   through the durable spawn ledger.
-* **path (b) — the spawn event.** A spawn-ledger row whose command
-  line names the candidate inside the entry's creation window.
+* **path (b) — a recorded spawn path hint.** A spawn-ledger row whose
+  recorded ``/tmp`` path hints name the candidate entry (one hint
+  equals it, names a parent of it, or names something inside it),
+  with the row created inside the entry's creation window.
+* **path (c) — a recorded spawn cwd.** A spawn-ledger row whose
+  recorded ``cwd`` lies under the entry (the entry itself or a path
+  inside it), with the row created inside the same window.
+
+Why the old ``spawn-cmdline`` leg was RETIRED (root cause): it matched
+``path in command_sanitized``, but ``daemon/tools/bash.py``'s
+``_sanitize_command_for_registry`` keeps ONLY argv[0] for string
+commands (POK forensics-04) — the candidate path never survived into
+``command_sanitized``, so the leg could never fire and finished
+leftovers were unattributable BY CONSTRUCTION (live evidence: the
+feature's first 24 h showed entries=14, notices_sent=0,
+unattributed=14). The recorded hint extractor also covers list-form
+argv, so the old leg is fully subsumed and removed.
+
+UNATTRIBUTABLE BY DESIGN: an entry with no live holder AND no recorded
+hint naming it (or a parent/child) AND no recorded cwd under it — e.g.
+an entry created before this feature landed, by a process that is not
+the bash tool, or by a command that never named the path.
 
 Contract (binding for the service that calls this module):
 
@@ -503,19 +523,92 @@ def _holder_instance(
     return None
 
 
-def _spawn_event_instance(
-    path: str, rows: list[Any], entry: dict, *, now_epoch: float | None
-) -> str | None:
-    """The instance of the SPAWN EVENT that named the candidate path."""
+def _spawn_window(entry: dict) -> tuple[float, float]:
+    """The entry's creation window: ``mtime - MAX_ENTRY_AGE_S`` to
+    ``mtime + SPAWN_WINDOW_TAIL_S`` (shared by both recorded legs)."""
     try:
         mtime = float((entry or {}).get("mtime_epoch", 0.0) or 0.0)
     except (TypeError, ValueError):
         mtime = 0.0
-    window_start = mtime - MAX_ENTRY_AGE_S
-    window_end = mtime + SPAWN_WINDOW_TAIL_S
+    return mtime - MAX_ENTRY_AGE_S, mtime + SPAWN_WINDOW_TAIL_S
+
+
+def _hint_rows(engine: Any, manager: Any = None) -> list[Any]:
+    """The recorded spawn-hint rows (the path-hint ledger read).
+
+    Delegates to ``daemon.repositories.bash_spawn.path_hints.
+    load_recent_hints(engine, manager)`` (a lazy import — the module is
+    authored alongside this leg and may be absent on an older tree); a
+    missing module or a failed read yields ``[]`` + one warning, never
+    an exception. Rows are expected newest-first (``created_at`` desc).
+    """
+    try:
+        from daemon.repositories.bash_spawn.path_hints import (
+            load_recent_hints,
+        )
+
+        return list(load_recent_hints(engine, manager) or [])
+    except Exception as exc:  # noqa: BLE001 — the ledger is best-effort
+        logger.warning(
+            "[disk-watchdog] owner tap: the spawn-hint read failed: %s: %s",
+            type(exc).__name__,
+            exc,
+        )
+        return []
+
+
+def _hint_matches(path: str, token: Any) -> bool:
+    """Does one recorded path hint name the entry, a parent, or a child?
+
+    * ``token == path`` — the hint names the entry itself;
+    * ``path.startswith(token + "/")`` — the hint names a parent;
+    * ``token.startswith(path + "/")`` — the hint names something inside.
+    """
+    hint = str(token or "").rstrip("/")
+    if not hint:
+        return False
+    root = path.rstrip("/")
+    if not root:
+        return False
+    return (
+        hint == root
+        or root.startswith(hint + "/")
+        or hint.startswith(root + "/")
+    )
+
+
+def _hint_instance(
+    path: str, rows: list[Any], entry: dict
+) -> str | None:
+    """Leg (b): the spawn whose recorded path hints name the entry."""
+    window_start, window_end = _spawn_window(entry)
     for row in rows:
-        command = str(getattr(row, "command_sanitized", "") or "")
-        if not command or path not in command:
+        tokens = getattr(row, "path_hints", None) or ()
+        try:
+            tokens = list(tokens)
+        except TypeError:
+            continue
+        if not any(_hint_matches(path, token) for token in tokens):
+            continue
+        created = _epoch_of(getattr(row, "created_at", ""))
+        if created is None:
+            continue
+        if not (window_start <= created <= window_end):
+            continue
+        instance = str(getattr(row, "instance_id", "") or "")
+        if instance:
+            return instance
+    return None
+
+
+def _spawn_cwd_instance(
+    path: str, rows: list[Any], entry: dict
+) -> str | None:
+    """Leg (c): the spawn whose recorded cwd lies under the entry."""
+    window_start, window_end = _spawn_window(entry)
+    for row in rows:
+        cwd = str(getattr(row, "cwd", "") or "")
+        if not cwd or not _inside(cwd, path):
             continue
         created = _epoch_of(getattr(row, "created_at", ""))
         if created is None:
@@ -538,9 +631,10 @@ def attribute(
 ) -> dict:
     """The owning instance of one candidate entry — EVIDENCE ONLY.
 
-    Returns ``{"instance_id": str | None, "evidence":
-    "holder-cgroup" | "spawn-cmdline" | ""}``. Never guesses, never
-    raises.
+    Precedence: ``holder-cgroup`` → ``spawn-path-hint`` → ``spawn-cwd``
+    → ``""``. Returns ``{"instance_id": str | None, "evidence":
+    "holder-cgroup" | "spawn-path-hint" | "spawn-cwd" | ""}``. Never
+    guesses, never raises.
     """
     result: dict[str, Any] = {"instance_id": None, "evidence": ""}
     try:
@@ -553,12 +647,16 @@ def attribute(
             result["instance_id"] = holder
             result["evidence"] = "holder-cgroup"
             return result
-        spawned = _spawn_event_instance(
-            path, rows, entry or {}, now_epoch=now_epoch
-        )
-        if spawned:
-            result["instance_id"] = spawned
-            result["evidence"] = "spawn-cmdline"
+        hints = _hint_rows(engine, manager)
+        hinted = _hint_instance(path, hints, entry or {})
+        if hinted:
+            result["instance_id"] = hinted
+            result["evidence"] = "spawn-path-hint"
+            return result
+        cwd_owner = _spawn_cwd_instance(path, hints, entry or {})
+        if cwd_owner:
+            result["instance_id"] = cwd_owner
+            result["evidence"] = "spawn-cwd"
         return result
     except Exception as exc:  # noqa: BLE001 — never raise out of a read
         logger.warning(
@@ -892,7 +990,10 @@ async def run_owner_tap(
     """Run the owner tap (at most once per ten minutes per population).
 
     Returns ``{"enabled", "scanned", "skipped_reason", "entries",
-    "notices_sent", "unattributed", "owner_dead", "board_item"}``.
+    "notices_sent", "unattributed", "owner_dead", "board_item",
+    "legs"}``. ``legs`` counts EVERY scanned entry by its attribution
+    evidence (``holder-cgroup`` / ``spawn-path-hint`` / ``spawn-cwd``;
+    an empty evidence counts as ``unattributed``).
 
     ``skipped_reason`` is the caller's "nothing to report" signal:
     ``"disabled"`` (the knob is off), ``"scan-interval"`` (the scan ran
@@ -915,6 +1016,12 @@ async def run_owner_tap(
         "unattributed": [],
         "owner_dead": [],
         "board_item": None,
+        "legs": {
+            "holder-cgroup": 0,
+            "spawn-path-hint": 0,
+            "spawn-cwd": 0,
+            "unattributed": 0,
+        },
     }
     try:
         cfg = getattr(service, "config", None)
@@ -964,6 +1071,12 @@ async def run_owner_tap(
             )
             finding["instance_id"] = attribution.get("instance_id")
             finding["evidence"] = str(attribution.get("evidence", "") or "")
+            legs = result["legs"]
+            leg = finding["evidence"]
+            if leg in ("holder-cgroup", "spawn-path-hint", "spawn-cwd"):
+                legs[leg] += 1
+            else:
+                legs["unattributed"] += 1
             owner_id = finding["instance_id"]
             if not owner_id:
                 finding["outcome"] = "unattributed"

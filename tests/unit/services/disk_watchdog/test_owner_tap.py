@@ -281,27 +281,52 @@ async def test_ot1_the_spawn_ledger_is_read_from_the_own_engine(
     assert result["notices_sent"][0]["instance_id"] == "inst-owner-1"
 
 
-# ── OT2: the spawn event ───────────────────────────────────────────────
+# ── OT2: the recorded spawn hint / cwd legs ────────────────────────────
+
+
+def _hint_row(
+    *,
+    tracking_id="track-abc123",
+    instance_id="inst-owner-1",
+    path_hints=(),
+    cwd=None,
+    created_at=None,
+):
+    return SimpleNamespace(
+        tracking_id=tracking_id,
+        instance_id=instance_id,
+        cwd=cwd,
+        path_hints=list(path_hints),
+        created_at=created_at
+        or datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+    )
 
 
 @pytest.mark.asyncio
 async def test_ot2_spawn_event_command_line_resolves_the_owner(
-    engine, tmp_path
+    engine, tmp_path, monkeypatch
 ):
     entry = _make_entry(tmp_path, size=4096)
     proc_root = tmp_path / "proc"
     proc_root.mkdir(exist_ok=True)
     stamp = time.time() - 120
-    manager = FakeManager(
-        instances=[_live_instance()],
-        spawn_rows=[
-            _spawn_row(
-                command=f"bash -lc tar -xf /data/archive.tar -C {entry}",
+    # The old spawn-cmdline leg is retired; a recorded path hint carries
+    # the evidence now (the sanitizer kept only argv[0] of the command).
+    monkeypatch.setattr(
+        owner_tap,
+        "_hint_rows",
+        lambda *_a, **_k: [
+            _hint_row(
+                path_hints=[str(entry)],
                 created_at=datetime.fromtimestamp(
                     stamp, timezone.utc
                 ).isoformat(),
             )
         ],
+    )
+    manager = FakeManager(
+        instances=[_live_instance()],
+        spawn_rows=[_spawn_row()],
     )
     service = FakeService(engine=engine, manager=manager)
 
@@ -315,28 +340,33 @@ async def test_ot2_spawn_event_command_line_resolves_the_owner(
     assert len(result["notices_sent"]) == 1
     sent = result["notices_sent"][0]
     assert sent["instance_id"] == "inst-owner-1"
-    assert sent["evidence"] == "spawn-cmdline"
+    assert sent["evidence"] == "spawn-path-hint"
     assert len(manager.delivered) == 1
 
 
 @pytest.mark.asyncio
 async def test_ot2_a_spawn_outside_the_window_is_not_attributed(
-    engine, tmp_path
+    engine, tmp_path, monkeypatch
 ):
     entry = _make_entry(tmp_path, size=4096)
     proc_root = tmp_path / "proc"
     proc_root.mkdir(exist_ok=True)
     outside = time.time() - 3 * 86400
-    manager = FakeManager(
-        instances=[_live_instance()],
-        spawn_rows=[
-            _spawn_row(
-                command=f"bash -lc touch {entry}",
+    monkeypatch.setattr(
+        owner_tap,
+        "_hint_rows",
+        lambda *_a, **_k: [
+            _hint_row(
+                path_hints=[str(entry)],
                 created_at=datetime.fromtimestamp(
                     outside, timezone.utc
                 ).isoformat(),
             )
         ],
+    )
+    manager = FakeManager(
+        instances=[_live_instance()],
+        spawn_rows=[_spawn_row()],
     )
     service = FakeService(engine=engine, manager=manager)
 
