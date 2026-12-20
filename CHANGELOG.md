@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Root cause:** `boot_sweep()` (`daemon/services/ram_guard/platform/linux_cgroup.py`) accepted `runner=None` and never normalized it (`runner = runner or run`). The production caller `_ram_boot_sweep()` (`daemon/api.py`) passes no runner, so `None` reached `_cleanup_unit_outcome` → `_invoke_runner` and raised `TypeError: 'NoneType' object is not callable` per lingering exec unit. Consequence: a user-bus lingering `ensemble-exec-*` unit was never stopped (live v0.32.111 boot error `user:ensemble-exec-ea6e3d0ada4d4d069a2bd6346e90d038.service: TypeError`).
 - **Fix:** normalize the runner at `boot_sweep()` entry, matching the sibling entry points.
 - **Test:** a regression pin exercises the production-default runner path via a monkeypatched module-global `run`.
-- **Release pins:** stage only, NO promote; ZERO migrations (delta vs v0.32.111 is empty).
+- **Release pins:** stage only, NO promote; this commission adds ZERO migrations — the tag-to-tag migration delta vs v0.32.111 is the disk-watchdog v2.1 lane's additive `20261220_120000_create_bash_spawn_path_hints.sql`, already on latest.
 
 ## [v0.32.111] — 2026-12-20
 
