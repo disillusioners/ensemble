@@ -1160,7 +1160,12 @@ class InstanceManager:
         # Brand-new table ⇒ NO _ensure_postgres_columns mirror; SQLite
         # path is the migration runner below
         # (20261031_110000_create_bash_spawn_registry.sql).
+        # disk-watchdog v2.1 (requirement A): the SIBLING path-hint table
+        # registers beside it — same brand-new-table convention (PG via
+        # create_all, NO mirror); SQLite path is
+        # 20261220_120000_create_bash_spawn_path_hints.sql.
         from .repositories.bash_spawn.models import (  # noqa: F401  # bash-tool orphan reaper P1
+            BashSpawnPathHint,
             BashSpawnRecord,
         )
         # project-skill-loader Phase 4 — A10 SITE 5: register the 3
@@ -1342,6 +1347,11 @@ class InstanceManager:
         # L3: the backoff table is boot-critical (a missing row re-admits
         # the dispatch storm) — fail the boot loudly if it is not regged.
         assert "disk_watchdog_backoff" in SQLModel.metadata.tables
+        # disk-watchdog v2.1 (requirement A): the spawn path-hint sibling
+        # table must be registered beside bash_spawn_registry — a missing
+        # table would fail every hint insert at the bash seam (fail-open,
+        # so silent) and leave the owner tap without attribution input.
+        assert "bash_spawn_path_hints" in SQLModel.metadata.tables
         SQLModel.metadata.create_all(self._engine)
 
         # Run file-based migrations using MigrationRunner

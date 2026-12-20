@@ -1880,9 +1880,33 @@ async def bash(
             # socket — the bounded wait_for is the guarantee. On timeout the
             # detached inner task still lands a best-effort late tombstone.
             # Fail-open: DB trouble ⇒ WARNING, tool result unchanged (S4).
+            # disk-watchdog v2.1 (requirement A): the stamp ALSO carries the
+            # privacy-safe /tmp path hints (extract_path_hints on the RAW
+            # command + exec cwd — derived /tmp paths ONLY; NEVER the command,
+            # NEVER logged; an env VALUE is never a hint). Best-effort: a
+            # hint failure never costs the tombstone.
             if _bash_reaper_switch():
                 _durable_writer = get_bash_process_registry().get_durable_writer()
                 if _durable_writer is not None:
+                    try:
+                        # Local import: keeps the SQLModel/engine chain out
+                        # of the bash-tool module import (the TYPE_CHECKING
+                        # posture above); resolved once, cached after.
+                        from daemon.repositories.bash_spawn.path_hints import (
+                            extract_path_hints as _extract_path_hints,
+                        )
+
+                        _spawn_hints, _spawn_hint_cwd = _extract_path_hints(
+                            command, workdir
+                        )
+                    except Exception as exc:  # noqa: BLE001 — hints are sugar
+                        _spawn_hints, _spawn_hint_cwd = [], None
+                        logger.warning(
+                            "bash: spawn path-hint extraction skipped (the "
+                            "durable stamp proceeds without hints): "
+                            "%s: %s (pid=%d)",
+                            type(exc).__name__, exc, proc.pid,
+                        )
                     try:
                         # minor-5: route the durable insert through the
                         # dedicated BOUNDED executor (not the loop's
@@ -1904,6 +1928,8 @@ async def bash(
                                         boot_id=_CURRENT_BOOT_ID,
                                         daemon_pid=os.getpid(),
                                         created_at=_now_utc_iso(),
+                                        path_hints=_spawn_hints,
+                                        cwd=_spawn_hint_cwd,
                                     ),
                                 )
                             ),
