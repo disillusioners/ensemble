@@ -90,6 +90,7 @@
           [disabled]="state.inputsDisabled()"
           (save)="onSave(question.id, $event)"
           (detail)="openDetail(question)"
+          (editing)="onEditing(question.id, $event)"
         />
       } @empty {
         <p class="empty">This view has no questions yet.</p>

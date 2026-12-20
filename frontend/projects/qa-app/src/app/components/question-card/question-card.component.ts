@@ -50,6 +50,8 @@ export class QuestionCardComponent {
   readonly save = output<AnswerValue>();
   /** Popup lane — opens the detail dialog in AppComponent (kept exactly as it is). */
   readonly detail = output<void>();
+  /** Card-level draft edit state — true while an unconfirmed draft differs from the server answer. */
+  readonly editing = output<boolean>();
 
   private readonly api = inject(QaApiService);
   private readonly sanitizer = inject(DomSanitizer);
@@ -138,7 +140,7 @@ export class QuestionCardComponent {
       untracked(() => {
         if (this.dirty) {
           if (answerValuesEqual(question.answer, this.pendingValue())) {
-            this.dirty = false;
+            this.setDirty(false);
           }
           return;
         }
@@ -165,7 +167,7 @@ export class QuestionCardComponent {
       }
       this.multiDraft.set(next);
       this.customMode.set(false);
-      this.dirty = true;
+      this.setDirty(true);
       if (next.size > 0) {
         this.emitCurrent();
       }
@@ -173,14 +175,14 @@ export class QuestionCardComponent {
     }
     this.singleDraft.set(option);
     this.customMode.set(false);
-    this.dirty = true;
+    this.setDirty(true);
     this.emitCurrent();
   }
 
   protected onTextInput(event: Event): void {
     const target = event.target as HTMLTextAreaElement | null;
     this.textDraft.set(target?.value ?? '');
-    this.dirty = true;
+    this.setDirty(true);
     this.scheduleSave();
   }
 
@@ -188,14 +190,14 @@ export class QuestionCardComponent {
     const target = event.target as HTMLTextAreaElement | null;
     this.customText.set(target?.value ?? '');
     this.customMode.set(true);
-    this.dirty = true;
+    this.setDirty(true);
     this.scheduleSave();
   }
 
   protected toggleCustom(): void {
     const next = !this.customMode();
     this.customMode.set(next);
-    this.dirty = true;
+    this.setDirty(true);
     if (!next) {
       // Back to the listed options: re-emit the option draft if one is selected.
       this.emitCurrent();
@@ -235,7 +237,7 @@ export class QuestionCardComponent {
       // the parent still needs to hear it — a stale per-question SAVE ERROR is
       // resolved precisely because the answer IS persisted (S1). The state service
       // suppresses the network call for an unchanged value.
-      this.dirty = false;
+      this.setDirty(false);
     }
     this.save.emit(value);
   }
@@ -262,6 +264,14 @@ export class QuestionCardComponent {
       return values.length === 0 ? null : values;
     }
     return this.singleDraft();
+  }
+
+private setDirty(next: boolean): void {
+    if (this.dirty === next) {
+      return;
+    }
+    this.dirty = next;
+    this.editing.emit(next);
   }
 
   private seed(answer: AnswerValue | null): void {

@@ -78,6 +78,10 @@ export class AppComponent implements OnInit {
     void this.state.saveAnswer(questionId, value);
   }
 
+  protected onEditing(questionId: string, editing: boolean): void {
+    this.state.setEdited(questionId, editing);
+  }
+
   protected openDetail(question: QaQuestion): void {
     const data: DetailDialogData = {
       ordinal: question.ordinal,

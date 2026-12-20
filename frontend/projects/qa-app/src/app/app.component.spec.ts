@@ -41,6 +41,7 @@ interface FakeState {
   hasError: jest.Mock<boolean, [string]>;
   load: jest.Mock<Promise<void>, []>;
   notify: jest.Mock<Promise<void>, []>;
+  setEdited: jest.Mock<void, [string, boolean]>;
 }
 
 function makeFakeState(): FakeState {
@@ -73,6 +74,7 @@ function makeFakeState(): FakeState {
     hasError: jest.fn<boolean, [string]>(() => false),
     load: jest.fn<Promise<void>, []>(() => Promise.resolve()),
     notify: jest.fn<Promise<void>, []>(() => Promise.resolve()),
+    setEdited: jest.fn<void, [string, boolean]>(),
   };
 }
 

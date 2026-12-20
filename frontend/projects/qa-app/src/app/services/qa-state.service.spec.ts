@@ -253,7 +253,7 @@ describe('QaStateService', () => {
     const inline = service.inlineError() ?? '';
     expect(inline).toContain('required_unanswered');
     expect(inline).toContain('q1');
-    expect(inline).toContain('1');
+    expect(inline).toContain('missing ordinals: 1');
     expect(inline).not.toContain('already notified');
     expect(inline).toContain('nothing was committed and the creator was not notified');
     expect(service.notice()).toBeNull();
