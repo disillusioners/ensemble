@@ -146,6 +146,13 @@ UNIT_SUFFIX = ".service"
 BUS_USER = _st.BUS_USER
 BUS_SYSTEM = _st.BUS_SYSTEM
 
+#: The manager a recorded cgroup path belongs to (B1): a synthetic handle
+#: built from a SpawnRecord carries no metadata bus, but the record's last
+#: observed cgroup path still says WHERE its unit lives.  The derivation is
+#: the shared leaf matcher's (:func:`systemd_bus.bus_from_cgroup_path`) —
+#: never an ad-hoc parser here.
+bus_from_cgroup_path = _st.bus_from_cgroup_path
+
 #: The capability-failure classifications (addendum 3 item 1: the refusal
 #: must NAME the failure mode).  Each one names WHAT is missing, never a
 #: repr.
@@ -345,6 +352,14 @@ def _warn_legacy_bus_once(cause: str) -> None:
     logger.warning("%s (%s)", _st.LEGACY_SYSTEM_BUS_WARNING, cause)
 
 
+#: The cause tails of the legacy-bus warning, ONE per arm.  The explicit
+#: arm and the ``auto`` fallback are DIFFERENT facts (an operator pinned the
+#: legacy path vs. the user manager could not be reached) — sharing one tail
+#: mislabelled the pinned arm as an unreachable-manager fallback (B2).
+LEGACY_BUS_CAUSE_EXPLICIT = "explicit bus=system"
+LEGACY_BUS_CAUSE_AUTO_FALLBACK = "auto fallback: user manager unreachable"
+
+
 def _resolve_bus(bus: Optional[str]) -> str:
     """The bus to use: an explicit one, else the resolved spawn bus.
 
@@ -354,18 +369,19 @@ def _resolve_bus(bus: Optional[str]) -> str:
     Neither legacy-bus arm is silent: an EXPLICIT ``BUS_SYSTEM`` and the
     ``auto`` FALLBACK both log the revocation consequence, through ONE
     shared latch (the per-read call sites would otherwise flood the log).
+    Each arm logs its OWN cause tail: an explicit pin is not a fallback.
     An explicit ``BUS_USER`` needs no warning.
     """
     if bus == BUS_USER:
         return BUS_USER
     if bus == BUS_SYSTEM:
-        _warn_legacy_bus_once("explicit enforcer/read bus=system")
+        _warn_legacy_bus_once(LEGACY_BUS_CAUSE_EXPLICIT)
         return BUS_SYSTEM
     # The decision (and its policy) stays single-sourced in systemd_bus;
     # warn here so the ONE latch covers the fallback arm too.
     resolved, _reason = _st.resolve_spawn_bus(warn=False)
     if resolved == BUS_SYSTEM:
-        _warn_legacy_bus_once("auto fallback: user manager unreachable")
+        _warn_legacy_bus_once(LEGACY_BUS_CAUSE_AUTO_FALLBACK)
     return resolved
 
 
@@ -1632,32 +1648,49 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
     def _handle_bus(self, handle: ArmedExecution) -> str:
         """The bus the EXECUTION behind ``handle`` was minted on.
 
-        The handle carries it (``metadata["bus"]``) so a per-spawn bus
-        resolution can never make a read disagree with the minting bus.
-        Legacy handles with no recorded bus fall back to the enforcer's
-        current/spawn bus.
+        Resolution order (B1):
+
+        1. the handle's ``metadata["bus"]`` — what :meth:`arm` records, so
+           a per-spawn bus resolution can never make a read disagree with
+           the minting bus;
+        2. the bus DERIVED from ``metadata["unit_cgroup_path"]`` (the
+           record's last observed cgroup path) via
+           :func:`bus_from_cgroup_path` — a synthetic handle built from a
+           ``SpawnRecord`` carries no metadata bus, but its record does
+           remember where the unit was seen: a unit minted on the SYSTEM
+           manager during the pre-user-manager boot window must still be
+           read/killed on SYSTEM after the live resolution flips to USER;
+        3. the enforcer's current/spawn bus (the live fallback).
+
+        Only step 3 is a GUESS, and its INFO line says so.
         """
         metadata = getattr(handle, "metadata", None) or {}
         bus = metadata.get("bus")
         if bus in (BUS_USER, BUS_SYSTEM):
             return bus
-        # A legacy handle without a recorded bus: the fallback is a FACT
-        # worth one INFO line (a wrong guess would misroute the read/kill
-        # to the other manager) — not DEBUG (invisible) and not WARNING
-        # (a legacy handle is not a fault).  ONCE per unit: this runs at
-        # ~1 Hz per unit from the read/kill/classify paths, so an
-        # unlatched line would flood the log for a pre-migration handle.
+        recorded = metadata.get("unit_cgroup_path")
+        if recorded:
+            derived = bus_from_cgroup_path(str(recorded))
+            if derived is not None:
+                return derived
+        # No bus on the handle AND no recognisable record path: the
+        # fallback is a FACT worth one INFO line (a wrong guess would
+        # misroute the read/kill to the other manager) — not DEBUG
+        # (invisible) and not WARNING (a missing bus is not a fault).
+        # ONCE per unit: this runs at ~1 Hz per unit from the
+        # read/kill/classify paths, so an unlatched line would flood.
+        current = self._bus_value()
         if _note_no_controlgroup(
             self._bus_fallback_noted, handle.unit or ""
         ):
             logger.info(
-                "ram-guard: the handle for unit=%s carries no bus in its "
-                "metadata (a pre-migration handle) — falling back to the "
-                "enforcer's resolved bus=%s (logged once per unit)",
+                "ram-guard: the handle for unit=%s carries no bus on the "
+                "handle or record — assuming the current bus=%s "
+                "(logged once per unit)",
                 getattr(handle, "unit", ""),
-                self._bus_value(),
+                current,
             )
-        return self._bus_value()
+        return current
 
     # ── The capability ─────────────────────────────────────────────────────
 
@@ -2042,6 +2075,7 @@ __all__ = [
     "TRIPWIRE_TOKEN",
     "BUS_SYSTEM",
     "BUS_USER",
+    "bus_from_cgroup_path",
     "UNIT_PREFIX",
     "UNIT_SUFFIX",
     "CommandResult",

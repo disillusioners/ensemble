@@ -502,6 +502,253 @@ class TestPerSpawnBus:
         assert handle.metadata["bus"] == "user"
 
 
+# ── B1/B2 review fixes (2026-12-20) ────────────────────────────────────────
+#
+# B1: a SYNTHETIC handle built from a SpawnRecord carries no metadata bus;
+# its record's last observed cgroup path is the only evidence of WHICH
+# manager minted the unit.  Resolving it from the live bus can target the
+# wrong manager (a unit minted on SYSTEM in the pre-user-manager boot window
+# is later read/killed on USER ⇒ the kill fails, the hog survives).
+
+SYSTEM_LEAF = "/system.slice/" + UNIT
+USER_LEAF = "user.slice/user-1000.slice/user@1000.service/app.slice/" + UNIT
+
+
+def _synthetic_handle(**metadata):
+    from daemon.services.ram_guard.platform.base import ArmedExecution
+
+    return ArmedExecution(
+        kind="linux-cgroup", unit=UNIT, tracking_id="t-b1", metadata=metadata
+    )
+
+
+class TestRecordDerivedBus:
+    def test_a_system_record_path_targets_the_system_bus_under_a_user_live_bus(
+        self, monkeypatch
+    ):
+        """Pin 1: record path /system.slice/... ⇒ BUS_SYSTEM, live bus USER."""
+        monkeypatch.setattr(lc, "_resolve_bus", lambda _bus: "user")
+        enforcer = lc.LinuxCgroupEnforcer(bus=None)
+        handle = _synthetic_handle(lane="bash", unit_cgroup_path=SYSTEM_LEAF)
+        assert enforcer._handle_bus(handle) == "system"
+
+    def test_a_user_record_path_targets_the_user_bus_under_a_system_live_bus(
+        self, monkeypatch
+    ):
+        """Pin 2: record path user.slice/.../app.slice/... ⇒ BUS_USER, live SYSTEM."""
+        monkeypatch.setattr(lc, "_resolve_bus", lambda _bus: "system")
+        enforcer = lc.LinuxCgroupEnforcer(bus=None)
+        handle = _synthetic_handle(lane="bash", unit_cgroup_path=USER_LEAF)
+        assert enforcer._handle_bus(handle) == "user"
+
+    def test_the_metadata_bus_still_wins_over_the_record_path(self, monkeypatch):
+        """The minting bus on the handle outranks a stale record path."""
+        monkeypatch.setattr(lc, "_resolve_bus", lambda _bus: "user")
+        enforcer = lc.LinuxCgroupEnforcer(bus=None)
+        handle = _synthetic_handle(
+            lane="bash", bus="system", unit_cgroup_path=USER_LEAF
+        )
+        assert enforcer._handle_bus(handle) == "system"
+
+    def test_an_unrecognised_record_path_falls_back_with_an_accurate_label(
+        self, monkeypatch, caplog
+    ):
+        """Pin 4: no bus on handle OR record ⇒ one INFO, never 'pre-migration'."""
+        import logging
+
+        monkeypatch.setattr(lc, "_resolve_bus", lambda _bus: "user")
+        enforcer = lc.LinuxCgroupEnforcer(bus=None)
+        handle = _synthetic_handle(lane="bash", unit_cgroup_path="/weird/nested")
+        with caplog.at_level(logging.INFO, logger=lc.logger.name):
+            assert enforcer._handle_bus(handle) == "user"
+            assert enforcer._handle_bus(handle) == "user"  # latched
+        messages = [rec.getMessage() for rec in caplog.records]
+        hits = [m for m in messages if "carries no bus" in m]
+        assert len(hits) == 1, messages
+        assert "assuming the current bus=user" in hits[0]
+        assert "pre-migration" not in hits[0]
+
+    @pytest.mark.parametrize(
+        "path, expected",
+        [
+            (SYSTEM_LEAF, "system"),
+            (USER_LEAF, "user"),
+            ("/" + USER_LEAF, "user"),
+            (SYSTEM_LEAF + "/nested-child", "system"),
+            (USER_LEAF + "/nested-child", "user"),
+            ("", None),
+            ("/system.slice", None),
+            ("/weird/nested", None),
+        ],
+    )
+    def test_bus_from_cgroup_path_uses_the_shared_leaf_shapes(
+        self, path, expected
+    ):
+        """The derivation is the leaf matcher's, not a new parser."""
+        assert lc.bus_from_cgroup_path(path, uid=1000) == expected
+
+
+class TestKillPathBus:
+    def test_the_service_kill_handle_carries_the_record_path(self, monkeypatch):
+        """Pin 3 (behaviour): the KILL path's handle carries the record's
+        path, so a kill can never fall back to the live bus."""
+        from daemon.services.ram_guard.verdict import SpawnRecord
+
+        captured = {}
+
+        class _Enforcer:
+            name = "linux-cgroup"
+
+            def terminate(self, handle, *, force=False):
+                captured["handle"] = handle
+                return True
+
+        monkeypatch.setattr(lc, "_resolve_bus", lambda _bus: "user")
+        guard = _guard_with_enforcer(_Enforcer())
+        record = _record(
+            SpawnRecord,
+            unit=UNIT,
+            containment="service",
+            unit_cgroup_path=SYSTEM_LEAF,
+        )
+        status, reason = guard._terminate_service(record)
+        assert (status, reason) == ("killed", "killed:ladder")
+        assert captured["handle"].metadata["unit_cgroup_path"] == SYSTEM_LEAF
+
+    @pytest.mark.parametrize(
+        "method",
+        [
+            "_unit_alive",
+            "_unit_cgroup_empty",
+            "_read_unit_state",
+            "_update_ledger_anchor",
+            "_unit_dir_present",
+            "_terminate_service",
+        ],
+    )
+    def test_every_synthetic_handle_carries_the_record_path(
+        self, method, monkeypatch
+    ):
+        """Pin 3 (structural): ALL SIX construction sites pass the record path."""
+        from daemon.services.ram_guard.verdict import SpawnRecord
+
+        captured = {}
+
+        class _Enforcer:
+            name = "linux-cgroup"
+
+            def unit_alive(self, handle):
+                captured["handle"] = handle
+                return True
+
+            def unit_cgroup_empty(self, handle):
+                captured["handle"] = handle
+                return True
+
+            def unit_state(self, handle):
+                captured["handle"] = handle
+                return None
+
+            def usage(self, handle):
+                captured["handle"] = handle
+                return lc.UsageBytes(complete=False)
+
+            def terminate(self, handle, *, force=False):
+                captured["handle"] = handle
+                return True
+
+        guard = _guard_with_enforcer(_Enforcer())
+        record = _record(
+            SpawnRecord,
+            unit=UNIT,
+            containment="service",
+            unit_cgroup_path=SYSTEM_LEAF,
+        )
+        getattr(guard, method)(record)
+        assert captured, method
+        assert captured["handle"].metadata["unit_cgroup_path"] == SYSTEM_LEAF
+
+
+def _guard_with_enforcer(enforcer):
+    """A minimally-constructed guard carrying ``enforcer``."""
+    from daemon.services.ram_guard.guard import RamGuard
+
+    guard = RamGuard.__new__(RamGuard)
+    guard._enforcer = enforcer
+    import threading
+    from collections import OrderedDict
+
+    guard._lock = threading.RLock()
+    guard._unit_state_probe_reads = 0
+    guard._unit_state_probe_failures = 0
+    guard._unit_state_probe_warnings = 0
+    guard._unit_state_latch_signature = ""
+    guard._unit_state_episode_failures = 0
+    guard._unit_state_last_warn_at = 0.0
+    guard._unit_state_failure_streak = 0
+    guard._unit_state_success_streak = 0
+    guard._tick_stamp_index = {}
+    guard._cgroup_root = "/sys/fs/cgroup"
+    guard._exec_deny_unit_spawn = False
+    guard._bus_fallback_noted = OrderedDict()
+    return guard
+
+
+def _record(record_cls, **overrides):
+    kwargs = dict(
+        tracking_id="t-b1",
+        instance_id="i-1",
+        lane="bash",
+        pid=4242,
+        pgid=4242,
+        start_time_jiffies=4242,
+        ceiling_bytes=512 * 1024,
+        poll_interval_ms=200,
+        grace_ms=250,
+    )
+    kwargs.update(overrides)
+    return record_cls(**kwargs)
+
+
+# ── B2 — an explicit system pin is not an auto fallback ────────────────────
+
+
+class TestLegacyBusCause:
+    def test_an_explicit_system_pin_logs_the_explicit_cause(self, monkeypatch, caplog):
+        import logging
+
+        from daemon.services.ram_guard.platform import linux_cgroup as _lc
+
+        monkeypatch.setattr(_lc, "_LEGACY_BUS_WARNED", False)
+
+        def _boom(*_a, **_k):  # pragma: no cover — must not be reached
+            raise AssertionError("an explicit pin must not consult the resolver")
+
+        monkeypatch.setattr(_lc._st, "resolve_spawn_bus", _boom)
+        with caplog.at_level(logging.WARNING, logger=_lc.logger.name):
+            assert _lc._resolve_bus("system") == "system"
+        messages = [rec.getMessage() for rec in caplog.records]
+        assert any("(explicit bus=system)" in m for m in messages), messages
+        assert not any("auto fallback" in m for m in messages), messages
+
+    def test_an_auto_fallback_logs_the_unreachable_cause(self, monkeypatch, caplog):
+        import logging
+
+        from daemon.services.ram_guard.platform import linux_cgroup as _lc
+
+        monkeypatch.setattr(_lc, "_LEGACY_BUS_WARNED", False)
+        monkeypatch.setattr(
+            _lc._st, "resolve_spawn_bus", lambda *a, **k: ("system", "auto fallback")
+        )
+        with caplog.at_level(logging.WARNING, logger=_lc.logger.name):
+            assert _lc._resolve_bus(None) == "system"
+        messages = [rec.getMessage() for rec in caplog.records]
+        assert any(
+            "(auto fallback: user manager unreachable)" in m for m in messages
+        ), messages
+        assert not any("(explicit bus=system)" in m for m in messages), messages
+
+
 # ── W3 — a non-zero list rc is REPORTED, never a silent empty list ─────────
 
 

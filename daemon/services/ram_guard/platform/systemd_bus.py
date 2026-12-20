@@ -304,6 +304,37 @@ def _norm(path: str) -> str:
     return "/" + str(path or "").strip("/")
 
 
+def bus_from_cgroup_path(
+    cgroup_path: str, *, uid: Optional[int] = None
+) -> Optional[str]:
+    """The manager a cgroup path belongs to: ``BUS_USER`` / ``BUS_SYSTEM`` / ``None``.
+
+    The path shapes are the two leaves this module already owns
+    (:func:`unit_leaf_user` / :func:`unit_leaf_system`): a unit's own
+    ``ControlGroup`` is exactly one leaf, and a nested child cgroup sits
+    UNDER it.  The unit name comes from :func:`unit_name_from_leaf`; the
+    match is the normalized leaf, or the leaf as a directory prefix (a
+    nested child).  No new parser, no new shape knowledge.
+
+    ``None`` ⇒ the path is not a recognised unit leaf (empty, a slice, an
+    escaped name, …) and the caller must fall back to its own bus.
+    """
+    # The DEEPEST unit-name segment: a nested child cgroup sits BELOW the
+    # unit, so the leaf alone is not the unit there.
+    unit = unit_in_cgroup_path(cgroup_path)
+    if not unit:
+        return None
+    target = _norm(cgroup_path)
+    for bus, leaf in (
+        (BUS_USER, unit_leaf_user(unit, uid)),
+        (BUS_SYSTEM, unit_leaf_system(unit)),
+    ):
+        candidate = _norm(leaf)
+        if target == candidate or target.startswith(candidate + "/"):
+            return bus
+    return None
+
+
 def leaf_matches_unit(
     cgroup_path: str,
     unit: str,
@@ -353,6 +384,7 @@ __all__ = [
     "LEGACY_SYSTEM_BUS_WARNING",
     "TRANSIENT_BUS_ENV",
     "bus_flag",
+    "bus_from_cgroup_path",
     "client_env",
     "configured_bus_preference",
     "ensure_user_bus_env",
