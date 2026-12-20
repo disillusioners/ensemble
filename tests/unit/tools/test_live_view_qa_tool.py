@@ -354,11 +354,24 @@ def reports_dir(tmp_path):
 
 
 @pytest.fixture
-def live_views_service(reports_dir):
+def live_views_service(reports_dir, tmp_path, monkeypatch):
     cfg = LiveViewsConfig()
     cfg.roots["reports"] = LiveViewsRootConfig(
         type="filesystem", path=str(reports_dir.resolve()), allowed_extensions=["html"]
     )
+    # Default publish now produces a SHELL page, so a built bundle must
+    # exist at the seam publish reads. Tests that need the bundle-missing
+    # path override qa_app_asset_root_dir themselves.
+    try:
+        import daemon.services.live_views as _lv
+        payload = tmp_path / "qa-app-bundle-default"
+        payload.mkdir(exist_ok=True)
+        (payload / "index.html").write_text(_CANONICAL_SHELL_TEMPLATE, encoding="utf-8")
+        (payload / "entry.js").write_text("console.log('entry');")
+        (payload / "entry.css").write_text("/* entry */")
+        monkeypatch.setattr(_lv, "qa_app_asset_root_dir", lambda: payload)
+    except Exception:
+        pass
     return LiveViewsService(config=cfg)
 
 
@@ -607,9 +620,10 @@ def test_f5_rotate_rewrites_the_published_page_with_the_new_token(
     assert old_token.encode() not in new_bytes
     assert "Page: updated (rot.html)" in out2
     assert manager.live_view_interactive_service.rotate_calls == [view_id]
-    # the question ids survived the re-render (no blank page)
-    qid = manager.live_view_interactive_service._views[view_id]["qids"][0]
-    assert qid.encode() in new_bytes
+    # the shell marker survives the re-render (no blank page)
+    assert b'<meta name="ensemble-view" content="spa-shell">' in new_bytes
+    # the bootstrap block carries the NEW token (and view id) as JSON
+    assert new_token.encode() in new_bytes
     assert _temp_litter(root) == []
 
 
@@ -914,7 +928,7 @@ def test_f6_notify_unknown_view(
 
 
 @pytest.fixture
-def real_engine(tmp_path):
+def real_engine(tmp_path, monkeypatch):
     from sqlalchemy import create_engine
     from sqlalchemy.pool import NullPool
     from sqlmodel import SQLModel
@@ -933,6 +947,14 @@ def real_engine(tmp_path):
         poolclass=NullPool,
     )
     SQLModel.metadata.create_all(eng)
+    # default publish now shell: provide a built bundle at the seam
+    import daemon.services.live_views as _lv
+    payload = tmp_path / "qa-app-bundle-real"
+    payload.mkdir(exist_ok=True)
+    (payload / "index.html").write_text(_CANONICAL_SHELL_TEMPLATE, encoding="utf-8")
+    (payload / "entry.js").write_text("console.log('entry');")
+    (payload / "entry.css").write_text("/* entry */")
+    monkeypatch.setattr(_lv, "qa_app_asset_root_dir", lambda: payload)
     yield eng
     eng.dispose()
 
@@ -1137,7 +1159,7 @@ def test_f9_overwrite_promotes_the_new_page_and_keeps_the_passcode(
     assert _field(out2, "Passcode") == _field(out1, "Passcode")
     page2 = page.read_bytes()
     assert page2 != page1
-    assert b"v2" in page2
+    assert b'<meta name="ensemble-view" content="spa-shell">' in page2
     assert _view_rows(real_engine) == 2
     assert _temp_litter(root) == []
 
@@ -1310,11 +1332,12 @@ def test_real_service_publish_then_answers_end_to_end(
     html = page.read_text(encoding="utf-8")
     assert view_id in html
     assert captured["write_token"] in html
+    assert '<meta name="ensemble-view" content="spa-shell">' in html
+    assert "ens-qa-bootstrap" in html
     view = real_interactive_service.get_view(view_id)
     assert view is not None and view.rel_path == "e2e.html"
     qids = [q.id for q in real_interactive_service.list_questions(view_id)]
     assert len(qids) == 5
-    assert qids[0] in html
     assert real_interactive_service.verify_token(view_id, captured["write_token"])
 
     # save an answer through the REAL service, read it through the TOOL
@@ -1393,14 +1416,13 @@ def test_f5_real_service_rotate_rewrites_the_served_page(
     html = page.read_text(encoding="utf-8")
     assert new_token in html
     assert old_token not in html
+    assert '<meta name="ensemble-view" content="spa-shell">' in html
     assert "Page: updated (rot-real.html)" in res
     assert real_interactive_service.verify_token(view_id, new_token) is True
     assert real_interactive_service.verify_token(view_id, old_token) is False
-    # both questions survived the re-render
+    # both questions survived the publish (service side)
     qids = [q.id for q in real_interactive_service.list_questions(view_id)]
     assert len(qids) == 2
-    for qid in qids:
-        assert qid in html
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -1421,7 +1443,7 @@ ORIGINAL_PUBLISH_DESCRIPTION = "Publish an interactive Q&A live view."
 #: The guidance the description must carry, in substance.
 PUBLISH_GUIDANCE_PHRASES = (
     "typed questions",
-    "the template renders the page",
+    "the angular shell renders the page",
     "Do NOT write HTML for a Q&A view",
     "view_qa_answers",
 )
@@ -1470,7 +1492,7 @@ def test_the_qa_live_view_skill_body_ships_with_the_rule():
 
     # THE RULE — never write HTML for a Q&A view
     assert "Never write HTML for a Q&A view" in body
-    assert "the template renders it" in body
+    assert "the Angular shell renders it" in body
 
     # the typed question shape
     for token in (
@@ -1559,7 +1581,7 @@ class _ProjectRepoDouble:
 
 
 @pytest.fixture
-def embed_live_views_service(tmp_path):
+def embed_live_views_service(tmp_path, monkeypatch):
     """A live-views service with the reports root AND the
     project-scoped ``designer-artifact`` root (two projects)."""
     from daemon.config import LiveViewsConfig, LiveViewsRootConfig
@@ -1592,6 +1614,13 @@ def embed_live_views_service(tmp_path):
         )
         mockup.parent.mkdir(parents=True, exist_ok=True)
         mockup.write_text(_EMBED_MOCKUP_HTML, encoding="utf-8")
+    import daemon.services.live_views as _lv
+    payload = tmp_path / "qa-app-bundle-embed"
+    payload.mkdir(exist_ok=True)
+    (payload / "index.html").write_text(_CANONICAL_SHELL_TEMPLATE, encoding="utf-8")
+    (payload / "entry.js").write_text("console.log('entry');")
+    (payload / "entry.css").write_text("/* entry */")
+    monkeypatch.setattr(_lv, "qa_app_asset_root_dir", lambda: payload)
     return LiveViewsService(
         config=cfg,
         project_workdir_by_shortname_resolver=lambda shortname: (
@@ -2140,8 +2169,9 @@ def _install_shell_bundle(tmp_path, monkeypatch):
     return payload
 
 
-def test_publish_default_renderer_is_template(manager, tmp_path):
-    """The SOAK default publishes a template page (NO shell marker)."""
+def test_publish_default_renderer_is_shell(manager, tmp_path, monkeypatch):
+    """The default publishes a shell page (marker + bootstrap block)."""
+    _install_shell_bundle(tmp_path, monkeypatch)
     publish, _answers, _notify, _rotate = _tools(manager)
     out = _call(
         publish, path="qa/default.html", title="t",
@@ -2150,8 +2180,9 @@ def test_publish_default_renderer_is_template(manager, tmp_path):
     assert "Error" not in out.splitlines()[0], out
     page = manager.live_views_service.root_path("reports") / "qa/default.html"
     text = page.read_text(encoding="utf-8")
-    assert '<meta name="ensemble-view" content="spa-shell">' not in text
+    assert '<meta name="ensemble-view" content="spa-shell">' in text
     assert "__CSP_NONCE__" in text
+    assert "ens-qa-bootstrap" in text
 
 
 def test_publish_shell_renderer_bakes_the_marker_and_token(
@@ -2194,6 +2225,55 @@ def test_publish_shell_without_a_built_bundle_is_refused(
     assert "shell bundle is not built" in out
 
 
+def test_publish_default_without_a_built_bundle_is_refused(
+    manager, tmp_path, monkeypatch
+):
+    """The DEFAULT (omitted) renderer is the shell: same loud refusal."""
+    from daemon.services import live_views as lv_service
+
+    empty = tmp_path / "empty-bundle-default"
+    empty.mkdir()
+    monkeypatch.setattr(lv_service, "qa_app_asset_root_dir", lambda: empty)
+    publish, _answers, _notify, _rotate = _tools(manager)
+    out = _call(
+        publish, path="qa/spa-default.html", title="t",
+        questions=[dict(_QA_QUESTION)],
+    )
+    assert out.startswith("Error")
+    assert "shell bundle is not built" in out
+
+def test_renderer_of_existing_template_page_classifies_template(tmp_path):
+    from daemon.tools.live_view_qa import _renderer_of_existing_page
+    p = tmp_path / "t.html"
+    p.write_text("<html><body>legacy template</body></html>", encoding="utf-8")
+    assert _renderer_of_existing_page(p) == "template"
+
+
+def test_rotate_shell_page_carries_new_token_and_marker(manager, tmp_path, monkeypatch):
+    _install_shell_bundle(tmp_path, monkeypatch)
+    publish, _answers, _notify, rotate = _tools(manager)
+    out = _call(
+        publish, path="qa/rotshell.html", title="t",
+        questions=[dict(_QA_QUESTION)],
+    )
+    view_id = None
+    for line in out.splitlines():
+        if line.startswith("View ID:"):
+            view_id = line.split(":",1)[1].strip()
+    root = manager.live_views_service.root_path("reports")
+    page = root / "qa" / "rotshell.html"
+    text = page.read_text(encoding="utf-8")
+    assert '<meta name="ensemble-view" content="spa-shell">' in text
+    old_token = manager.live_view_interactive_service._views[view_id]["token"]
+    assert old_token in text
+    out2 = _call(rotate, view_id=view_id)
+    assert "Page: updated" in out2
+    new_text = page.read_text(encoding="utf-8")
+    assert '<meta name="ensemble-view" content="spa-shell">' in new_text
+    new_token = [l for l in out2.splitlines() if l.startswith("New Token:")][0].split(":",1)[1].strip()
+    assert new_token in new_text
+
+
 def test_publish_refuses_an_unknown_renderer(manager):
     publish, _answers, _notify, _rotate = _tools(manager)
     out = _call(
@@ -2202,6 +2282,62 @@ def test_publish_refuses_an_unknown_renderer(manager):
     )
     assert out.startswith("Error")
     assert "unknown renderer" in out
+
+def test_publish_explicit_template_renderer_is_refused_as_retired(manager):
+    publish, _answers, _notify, _rotate = _tools(manager)
+    root = manager.live_views_service.root_path("reports")
+    before_views = 0
+    try:
+        from sqlmodel import Session, select
+    except Exception:
+        pass
+    out = _call(
+        publish, path="qa/retired.html", title="t",
+        questions=[dict(_QA_QUESTION)], renderer="template",
+    )
+    assert out.startswith("Error")
+    assert "renderer_retired" in out
+    assert "template" in out
+    assert "retired for NEW publishes" in out or "retired" in out
+    # no rows/file on refusal
+    page = root / "qa" / "retired.html"
+    assert not page.exists()
+
+
+def test_publish_warning_present_in_default_process(manager, tmp_path, monkeypatch):
+    _install_shell_bundle(tmp_path, monkeypatch)
+    from daemon.services import standalone_mode as sm
+    monkeypatch.delenv(sm.STANDALONE_ROLE_ENV_VAR, raising=False)
+    # make emitted URL carry a host so the warning names it
+    orig = manager.live_views_service.build_public_url
+    monkeypatch.setattr(manager.live_views_service, "build_public_url", lambda rn, rp: "https://www.ensem.dev/views/public/reports/qa/warn.html")
+    publish, _answers, _notify, _rotate = _tools(manager)
+    out = _call(
+        publish, path="qa/warn.html", title="t",
+        questions=[dict(_QA_QUESTION)],
+    )
+    assert "Error" not in out.splitlines()[0], out
+    assert "Renderer: shell" in out
+    assert "WARNING:" in out
+    # parse host
+    import re
+    m = re.search(r"WARNING: emitted URL origin is ([^;]+);", out)
+    assert m, out
+    assert m.group(1).strip()
+
+
+def test_publish_warning_absent_on_public_surface(manager, tmp_path, monkeypatch):
+    _install_shell_bundle(tmp_path, monkeypatch)
+    from daemon.services import standalone_mode as sm
+    monkeypatch.setenv(sm.STANDALONE_ROLE_ENV_VAR, "public-surface")
+    publish, _answers, _notify, _rotate = _tools(manager)
+    out = _call(
+        publish, path="qa/nowarn.html", title="t",
+        questions=[dict(_QA_QUESTION)],
+    )
+    assert "Error" not in out.splitlines()[0], out
+    assert "Renderer: shell" in out
+    assert "WARNING:" not in out
 
 # ─────────────────────────────────────────────────────────────────
 # detail_short tool-layer validation (qa-daemon-tests module)
