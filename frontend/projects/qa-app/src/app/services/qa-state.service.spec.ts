@@ -253,7 +253,7 @@ describe('QaStateService', () => {
     const inline = service.inlineError() ?? '';
     expect(inline).toContain('required_unanswered');
     expect(inline).toContain('q1');
-    expect(inline).toContain('1');
+    expect(inline).toContain('missing ordinals: 1');
     expect(inline).not.toContain('already notified');
     expect(inline).toContain('nothing was committed and the creator was not notified');
     expect(service.notice()).toBeNull();
@@ -315,5 +315,82 @@ describe('QaStateService', () => {
     expect(service.canNotify()).toBe(false);
     await service.notify();
     expect(fake.notify).not.toHaveBeenCalled();
+  });
+
+  // ── F1: notify 404 → load() re-check, no fatal swap ─────────────
+  it('notify 404: load() re-runs, fatal stays null, a notice is set', async () => {
+    boot(makeState({ answer_set_hash: 'h1', last_notified_hash: null }));
+    fake.state.mockResolvedValue(makeState({ answer_set_hash: 'h1', last_notified_hash: null }));
+    fake.notify.mockRejectedValueOnce(new QaApiError('not_found', 404, null, null, null));
+    await service.notify();
+    expect(fake.state).toHaveBeenCalled();
+    expect(service.fatal()).toBeNull();
+    expect(service.notice()?.kind).toBe('notify-conflict');
+  });
+
+  it('notify 404 where /state also 404s: fatal becomes not-found', async () => {
+    boot(makeState({ answer_set_hash: 'h1', last_notified_hash: null }));
+    fake.state.mockRejectedValueOnce(new QaApiError('not_found', 404, null, null, null));
+    fake.notify.mockRejectedValueOnce(new QaApiError('not_found', 404, null, null, null));
+    await service.notify();
+    // load() is fire-and-forget inside notify(); let it settle.
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(service.fatal()).toBe('not-found');
+  });
+
+  it('notify unauthorized escalates to fatal (unchanged)', async () => {
+    boot(makeState({ answer_set_hash: 'h1', last_notified_hash: null }));
+    fake.notify.mockRejectedValueOnce(new QaApiError('unauthorized', 401, null, null, null));
+    await service.notify();
+    expect(service.fatal()).toBe('unauthorized');
+  });
+
+  // ── F2: editedIds ───────────────────────────────────────────────
+  it('setEdited(true) enables the button with "unsaved changes"', () => {
+    boot(makeState({ answer_set_hash: 'h1', last_notified_hash: 'h1' }));
+    service.setEdited('q1', true);
+    expect(service.canNotify()).toBe(true);
+    expect(service.notifyReason()).toBe('unsaved_changes');
+  });
+
+  it('setEdited(false) returns to the hash gate', () => {
+    boot(makeState({ answer_set_hash: 'h1', last_notified_hash: 'h1' }));
+    service.setEdited('q1', true);
+    service.setEdited('q1', false);
+    expect(service.canNotify()).toBe(false);
+    expect(service.notifyReason()).toBe('no_changes_since_last_notify');
+  });
+
+  it('a successful load() clears editedIds', async () => {
+    boot(makeState({ answer_set_hash: 'h1', last_notified_hash: null }));
+    service.setEdited('q1', true);
+    expect(service.editedIds().has('q1')).toBe(true);
+    fake.state.mockResolvedValue(makeState({ answer_set_hash: 'h1', last_notified_hash: null }));
+    await service.load();
+    expect(service.editedIds().size).toBe(0);
+  });
+
+  // ── F3: 503 committed_at text ────────────────────────────────────
+  it('503 with committed_at: notice message says committed + could not be notified', async () => {
+    boot(makeState({ answer_set_hash: 'h1', last_notified_hash: null }));
+    fake.notify.mockRejectedValueOnce(
+      new QaApiError('unavailable', 503, null, 'enqueue_failed', {
+        committed_at: '2026-12-20T05:00:00+00:00',
+      }),
+    );
+    await service.notify();
+    const msg = service.notice()?.message ?? '';
+    expect(msg).toContain('committed');
+    expect(msg).toContain('could not be notified');
+  });
+
+  it('503 with null detail: neutral message (no committed)', async () => {
+    boot(makeState({ answer_set_hash: 'h1', last_notified_hash: null }));
+    fake.notify.mockRejectedValueOnce(new QaApiError('unavailable', 503, null, 'enqueue_failed', null));
+    await service.notify();
+    const msg = service.notice()?.message ?? '';
+    expect(msg).not.toContain('committed');
   });
 });

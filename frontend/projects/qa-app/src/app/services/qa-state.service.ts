@@ -90,6 +90,12 @@ function messageFor(error: unknown, action: 'load' | 'answer' | 'notify'): strin
       case 'required_unanswered':
         return requiredUnansweredMessage(error);
       case 'unavailable':
+        if (action === 'notify') {
+          const committedAt = (error.detail as { committed_at?: unknown } | null)?.committed_at;
+          if (typeof committedAt === 'string' && committedAt.trim() !== '') {
+            return 'Your answers were committed, but the creator could not be notified — retry the notify.';
+          }
+        }
         return action === 'notify'
           ? 'The creator could not be notified right now. Retry the notify.'
           : 'The service is temporarily unavailable — your unsaved edits remain on this page; do not close it and try again.';
@@ -129,6 +135,8 @@ export class QaStateService {
    * card saves successfully.
    */
   readonly erroredIds = signal<ReadonlySet<string>>(new Set<string>());
+  /** Card-level draft edits (debounce window / dirty flag). Drives "unsaved changes". */
+  readonly editedIds = signal<ReadonlySet<string>>(new Set<string>());
   /** Message for the most recent failure (durable state lives in erroredIds / loadError). */
   readonly inlineError = signal<string | null>(null);
   /** S3 — a non-fatal ``/state`` load failure (distinct from "no questions"). */
@@ -185,7 +193,7 @@ export class QaStateService {
    * the server hash does not yet reflect the viewer's content, so the hash
    * equality must not disable the button under them.
    */
-  readonly unsavedEdits = computed<boolean>(() => this.savingIds().size > 0 || this.erroredIds().size > 0);
+  readonly unsavedEdits = computed<boolean>(() => this.savingIds().size > 0 || this.erroredIds().size > 0 || this.editedIds().size > 0);
   readonly notifyDisabledByHash = computed<boolean>(() => this.hashUnchanged() && !this.unsavedEdits());
 
   /** The template's precedence: disabled-by-hash → unsaved → required → not-yet-notified. */
@@ -233,6 +241,7 @@ export class QaStateService {
       this.state.set(snapshot);
       this.fatal.set(null);
       this.loadError.set(null);
+      this.editedIds.set(new Set<string>());
     } catch (error) {
       this.handleRateLimit(error);
       if (error instanceof QaApiError) {
@@ -379,10 +388,22 @@ export class QaStateService {
         } else if (error.kind === 'conflict') {
           this.notice.set({ kind: 'notify-conflict', message: messageFor(error, 'notify') });
           void this.refresh();
+        } else if (error.kind === 'not_found') {
+          // A notify 404 is ambiguous: the server fails closed to 404 for ANY
+          // untyped exception in read_state / the required gate / hash
+          // computation on the notify route. A transient fault must NOT render
+          // the fatal "view no longer exists" panel or drop the form. Re-check
+          // the current state via load(); a genuine deletion re-404s on
+          // /state and reaches the fatal 'not-found' panel through load()'s
+          // existing path.
+          this.notice.set({
+            kind: 'notify-conflict',
+            message: 'The view was not found (404) — re-checking the current state. If the view was removed, this page will update.',
+          });
+          void this.load();
         } else if (
           error.kind === 'unauthorized' ||
-          error.kind === 'interstitial' ||
-          error.kind === 'not_found'
+          error.kind === 'interstitial'
         ) {
           // Session/blocking failures take the same route as saveAnswer's.
           this.setStateFromError(error, 'notify');
@@ -407,6 +428,18 @@ export class QaStateService {
   /** S1 — drives the per-card "Not saved" chip. */
   hasError(questionId: string): boolean {
     return this.erroredIds().has(questionId);
+  }
+
+  setEdited(questionId: string, edited: boolean): void {
+    this.editedIds.update((current) => {
+      const next = new Set(current);
+      if (edited) {
+        next.add(questionId);
+      } else {
+        next.delete(questionId);
+      }
+      return next;
+    });
   }
 
   private markErrored(questionId: string, errored: boolean): void {
