@@ -73,9 +73,10 @@ SHAPE (identical to the canonical instrument):
 * **patch point:** the MODULE-GLOBAL ``linux_cgroup.run`` — resolved at call time by
   ``stop_unit`` / ``cleanup_unit`` / ``list_exec_units`` (each does ``runner = runner or run``),
   so ONE patch covers the whole chain;
-* **intercepted:** exactly ``["systemctl", "stop", <unit>]`` where ``<unit>`` starts with
-  ``ensemble-exec-`` ⇒ a synthetic ``CommandResult(returncode=0, stdout="", stderr="")`` — the
-  value a SUCCESSFUL stop produces;
+* **intercepted:** exactly ``["systemctl", ("--user")?, "stop", <unit>]`` where ``<unit>`` starts
+  with ``ensemble-exec-`` ⇒ a synthetic ``CommandResult(returncode=0, stdout="", stderr="")`` — the
+  value a SUCCESSFUL stop produces; both argv shapes are covered (the user-bus migration prepends
+  ``--user`` and the sweep walks both managers);
 * **passed through UNCHANGED:** ``systemctl list-units`` (the sweep's own enumeration),
   ``systemctl reset-failed <unit>`` (the non-destructive half), and every non-systemctl call;
 * **not reachable** from ``boot_sweep()``: ``systemctl kill``, ``daemon-reload`` — so nothing
@@ -84,12 +85,14 @@ SHAPE (identical to the canonical instrument):
   lanes' lingering units; 0, 3, 4, 5, 7 and 11 have all been observed), never a measurement
   constant.
 
-**No assertion is disabled.**  ``cleanup_unit`` discards ``stop_unit``'s boolean; ``boot_sweep``
-counts ``stopped += 1`` per unit regardless of the stop's return code (it appends to ``errors``
-only on an exception) ⇒ the overlay does not change ``boot_sweep``'s returned
-``(stopped_count, errors)``.
+**No assertion is disabled.**  ``cleanup_unit`` returns the STOP CONFIRMATION (``True`` iff
+``systemctl stop`` succeeded); ``boot_sweep`` increments ``stopped`` only when that return is
+truthy, and records a ``bus:unit`` error entry when the stop returns failure (rc≠0 or an
+exception).  The overlay fabricates ``CommandResult(returncode=0)`` for EVERY intercepted
+``ensemble-exec-*`` stop ⇒ ``cleanup_unit`` returns truthy ⇒ the overlay does not change
+``boot_sweep``'s returned ``(stopped_count, errors)``.
 
-IN-TREE-HASH: the sha256 of THIS file with this one line removed is `a431a9c4aec239f2360af0973c579f38155ba519b5315257b9124cd623cd53b9` (verifiable: delete this line, then sha256sum).
+IN-TREE-HASH: the sha256 of THIS file with this one line removed is `b1295a5faf72bbcac7772ca2d84d342bbd16b29758066919ff45fc06a4ffedc0` (verifiable: delete this line, then sha256sum).
 """
 
 from __future__ import annotations
@@ -107,22 +110,31 @@ def isolate_boot_sweep(monkeypatch) -> list:
     original_run = linux_cgroup.run
     intercepted: list = []
 
-    def _overlay_run(argv, *, timeout: float = 15.0):
+    def _overlay_run(
+        argv, *, timeout: float = 15.0, env: dict[str, str] | None = None
+    ):
         args = list(argv)
+        # The stop shape on EITHER manager: the user-bus migration
+        # (2026-12-19) prepends ``--user``, and the boot sweep now walks
+        # both managers, so the interception must cover both argv shapes —
+        # otherwise the overlay would let a REAL host stop through.
+        stop_at = 1
+        if args[:2] == ["systemctl", "--user"]:
+            stop_at = 2
         if (
-            len(args) >= 3
+            len(args) >= stop_at + 2
             and args[0] == "systemctl"
-            and args[1] == "stop"
-            and isinstance(args[2], str)
-            and args[2].startswith("ensemble-exec-")
+            and args[stop_at] == "stop"
+            and isinstance(args[stop_at + 1], str)
+            and args[stop_at + 1].startswith("ensemble-exec-")
         ):
-            intercepted.append(args[2])
+            intercepted.append(args[stop_at + 1])
             # ``CommandResult`` IS present in the module (``class CommandResult``);
             # the canonical source's "CommandResult absent" defensive fallback is
             # deliberately NOT copied — it would return ``None`` and land in
             # ``boot_sweep``'s ``errors`` list.
             return linux_cgroup.CommandResult(returncode=0, stdout="", stderr="")
-        return original_run(argv, timeout=timeout)
+        return original_run(argv, timeout=timeout, env=env)
 
     monkeypatch.setattr(linux_cgroup, "run", _overlay_run)
     return intercepted

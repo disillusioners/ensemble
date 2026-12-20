@@ -2079,7 +2079,15 @@ class RamGuard:
             kind=str(getattr(enforcer, "name", "?")),
             unit=str(unit),
             tracking_id=str(record.tracking_id),
-            metadata={"lane": record.lane},
+            metadata={
+                "lane": record.lane,
+                # B1: the record's last observed cgroup path lets the
+                # enforcer derive the unit's manager when the handle
+                # carries no metadata bus.
+                "unit_cgroup_path": str(
+                    getattr(record, "unit_cgroup_path", "") or ""
+                ),
+            },
         )
         try:
             return bool(checker(handle))
@@ -2226,7 +2234,15 @@ class RamGuard:
             kind=str(getattr(enforcer, "name", "?")),
             unit=str(unit),
             tracking_id=str(record.tracking_id),
-            metadata={"lane": record.lane},
+            metadata={
+                "lane": record.lane,
+                # B1: the record's last observed cgroup path lets the
+                # enforcer derive the unit's manager when the handle
+                # carries no metadata bus.
+                "unit_cgroup_path": str(
+                    getattr(record, "unit_cgroup_path", "") or ""
+                ),
+            },
         )
         try:
             return checker(handle)
@@ -2279,7 +2295,15 @@ class RamGuard:
             kind=str(getattr(enforcer, "name", "?")),
             unit=str(unit),
             tracking_id=str(record.tracking_id),
-            metadata={"lane": record.lane},
+            metadata={
+                "lane": record.lane,
+                # B1: the record's last observed cgroup path lets the
+                # enforcer derive the unit's manager when the handle
+                # carries no metadata bus.
+                "unit_cgroup_path": str(
+                    getattr(record, "unit_cgroup_path", "") or ""
+                ),
+            },
         )
         with self._lock:
             self._unit_state_probe_reads += 1
@@ -2697,7 +2721,15 @@ class RamGuard:
             kind=str(getattr(enforcer, "name", "?")),
             unit=str(unit),
             tracking_id=str(record.tracking_id),
-            metadata={"lane": record.lane},
+            metadata={
+                "lane": record.lane,
+                # B1: the record's last observed cgroup path lets the
+                # enforcer derive the unit's manager when the handle
+                # carries no metadata bus.
+                "unit_cgroup_path": str(
+                    getattr(record, "unit_cgroup_path", "") or ""
+                ),
+            },
         )
         try:
             usage = usage_reader(handle)
@@ -3008,7 +3040,15 @@ class RamGuard:
             kind=str(getattr(enforcer, "name", "?")),
             unit=str(unit),
             tracking_id=str(record.tracking_id),
-            metadata={"lane": record.lane},
+            metadata={
+                "lane": record.lane,
+                # B1: the record's last observed cgroup path lets the
+                # enforcer derive the unit's manager when the handle
+                # carries no metadata bus.
+                "unit_cgroup_path": str(
+                    getattr(record, "unit_cgroup_path", "") or ""
+                ),
+            },
         )
         try:
             return bool(checker(handle))
@@ -3458,7 +3498,15 @@ class RamGuard:
             unit=getattr(record, "unit", None),
             tracking_id=str(record.tracking_id),
             process=None,
-            metadata={"lane": record.lane},
+            metadata={
+                "lane": record.lane,
+                # B1: the record's last observed cgroup path lets the
+                # enforcer derive the unit's manager when the handle
+                # carries no metadata bus.
+                "unit_cgroup_path": str(
+                    getattr(record, "unit_cgroup_path", "") or ""
+                ),
+            },
         )
         try:
             killed = bool(enforcer.terminate(handle, force=True))

@@ -93,6 +93,88 @@ set -u
 
 DRY_RUN="${DRY_RUN:-0}"
 SYSTEMCTL_BIN="${SYSTEMCTL_BIN:-systemctl}"
+
+# ── _adopt_manage (2026-12-19) — the narrow system-unit manage route ───────
+# Companion of lib.sh's ``sc_manage`` with its OWN allowlist (adopt manages
+# only the system unit it just installed: ``daemon-reload`` + ``enable``, on
+# the ensemble-*.service family).  This script SOURCES lib.sh (below, before
+# any of these functions is CALLED), so the shared authorization helpers
+# ``_sc_physical`` / ``_sc_is_host_systemctl`` are used DIRECTLY here rather
+# than duplicated.  ``sudo -n`` ONLY (never interactive), and only when
+# non-root AND the client that RESOLVED from SYSTEMCTL_BIN is the HOST's own
+# systemctl (C2-W3) — anything else (a test/operator stub) runs DIRECT so the
+# seam is preserved.
+
+_adopt_manage() {
+    local verb="${1:-}" tok unit="" units=0
+    local -a argv=()
+    [ -n "$verb" ] || { _warn "adopt-unit: REFUSED — no verb"; return 64; }
+    case "$verb" in
+        -*) _warn "adopt-unit: REFUSED — option '$verb' is not accepted in the verb slot"; return 64 ;;
+        daemon-reload|enable) ;;
+        *) _warn "adopt-unit: REFUSED — verb '$verb' is not allowlisted (daemon-reload|enable)"; return 64 ;;
+    esac
+    shift
+    if [ "$verb" = "daemon-reload" ]; then
+        [ "$#" -eq 0 ] || { _warn "adopt-unit: REFUSED — daemon-reload takes no unit"; return 64; }
+        argv=("$SYSTEMCTL_BIN" daemon-reload)
+    else
+        # C2-W1 discipline, twin of lib.sh's _sc_manage_argv: no option
+        # passthrough EXCEPT the one option an in-tree call site needs
+        # (``enable --now "$UNIT_NAME"``); every non-option token must be the
+        # ONE unit, family-checked, bare (no '/' and no whitespace; a bare '..'
+        # is inert — see the charset pin below).
+        [ "$#" -ge 1 ] || { _warn "adopt-unit: REFUSED — enable needs a unit"; return 64; }
+        for tok in "$@"; do
+            case "$tok" in
+                --now) continue ;;
+                -*) _warn "adopt-unit: REFUSED — option '$tok' is not accepted (--now is the only option, and only for enable)"; return 64 ;;
+            esac
+            units=$(( units + 1 ))
+            unit="$tok"
+        done
+        [ "$units" -eq 1 ] || { _warn "adopt-unit: REFUSED — '$verb' takes exactly ONE unit (got $units: $*)"; return 64; }
+        case "$unit" in
+            */*) _warn "adopt-unit: REFUSED — unit '$unit' must be a bare unit name (no path)"; return 64 ;;
+        esac
+        case "$unit" in
+            *[[:space:]]*) _warn "adopt-unit: REFUSED — unit '$unit' must not contain whitespace"; return 64 ;;
+        esac
+        case "$unit" in
+            ensemble-*.service) ;;
+            *) _warn "adopt-unit: REFUSED — unit '$unit' is outside the ensemble-*.service family"; return 64 ;;
+        esac
+        # C3-W2 twin of lib.sh's charset pin: the family glob does not pin the
+        # CHARSET (the unit is the case SUBJECT — a VALUE like
+        # "ensemble-*.service" passes and systemctl glob-expands it across
+        # loaded units).  Pin adopt-unit.sh:36-38's [0-9A-Za-z@._-]; the base's
+        # separate '*..*' test was DROPPED (cycle-3 W2): a bare '..' (e.g.
+        # ensemble-..service) now PASSES family + charset.  Inert — '/' is
+        # refused above first and the charset excludes '/', so no path
+        # component can be '..' — but the base DID refuse it.
+        case "$unit" in
+            *[!0-9A-Za-z@._-]*) _warn "adopt-unit: REFUSED — unit '$unit' contains a character outside the allowed charset [0-9A-Za-z@._-] (systemctl would glob-expand it across loaded units)"; return 64 ;;
+        esac
+        argv=("$SYSTEMCTL_BIN" "$verb" "$@")
+    fi
+    local resolved=""
+    # C3-W1 twin of lib.sh's _sc_manage_authz: resolve the CLIENT through PATH
+    # only (`type -P` ignores functions/aliases and answers with a real file).
+    resolved="$(type -P "$SYSTEMCTL_BIN" 2>/dev/null)" || resolved=""
+    if [ -z "$resolved" ]; then
+        _warn "adopt-unit: REFUSED — '$SYSTEMCTL_BIN' does not resolve to an executable (nothing was run)"
+        return 65
+    fi
+    if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1 \
+       && _sc_is_host_systemctl "$resolved"; then
+        # cheap fold (review cycle 3) twin: escalate the PROVEN path, not the
+        # bare name `sudo` would re-resolve through its own secure_path.
+        argv[0]="$resolved"
+        sudo -n "${argv[@]}"
+    else
+        "${argv[@]}"
+    fi
+}
 UNIT_DIR="${UNIT_DIR:-/etc/systemd/system}"
 POLKIT_RULES_DIR="${POLKIT_RULES_DIR:-/etc/polkit-1/rules.d}"
 ADOPT_SYSTEMD_RUN_DIR="${ADOPT_SYSTEMD_RUN_DIR:-/run/systemd/system}"
@@ -135,6 +217,14 @@ LOG_TAG="${LOG_TAG:-adopt-unit}"
 UP_TARGET="adopt"
 # shellcheck disable=SC1091
 . "$SELF_DIR/lib.sh" || exit 1
+# The helper block above is defined BEFORE this line and CALLED only after it;
+# assert the lib.sh contract explicitly so a lib.sh change that drops _warn /
+# the shared authorization helpers fails here, not mid-adoption.
+for _need in _warn _log _sc_physical _sc_is_host_systemctl; do
+    command -v "$_need" >/dev/null 2>&1 \
+        || { echo "adopt-unit: lib.sh did not provide $_need" >&2; exit 1; }
+done
+unset _need
 
 # ── Partial-state ledger (failure reporting — "no partial SILENT state") ────
 LEDGER_UNIT_FILE="not installed"
@@ -569,7 +659,7 @@ rm -f "$UNIT_TMP"
 LEDGER_UNIT_FILE="installed at $DEST (0600 — hygiene; carries no secrets)"
 _log "step (d).1: unit installed → $DEST (0600 — hygiene; unit carries no secrets)"
 
-"$SYSTEMCTL_BIN" daemon-reload \
+_adopt_manage daemon-reload \
     || _report_partial_and_fail "daemon-reload"
 LEDGER_RELOAD="done"
 _log "step (d).2: daemon-reload — OK"
@@ -579,7 +669,7 @@ _stage_restart_unit_env \
 LEDGER_ENV_STAGED="ENSEMBLE_RESTART_UNIT=$UNIT_NAME"
 _log "step (d).3: .env staged (additive; verified re-read) — OK"
 
-"$SYSTEMCTL_BIN" enable --now "$UNIT_NAME" \
+_adopt_manage enable --now "$UNIT_NAME" \
     || _report_partial_and_fail "enable-now" "$SYSTEMCTL_BIN enable --now $UNIT_NAME failed (polkit denial? see §Polkit prerequisite in the runbook)"
 LEDGER_ENABLED="yes"
 _log "step (d).4: enable --now $UNIT_NAME — issued"
