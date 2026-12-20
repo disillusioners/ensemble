@@ -4,7 +4,6 @@ import {
   normalizeQaState,
   type AnswerAck,
   type AnswerValue,
-  type CommitAck,
   type NotifyAck,
   type QaState,
 } from '../models/qa.models';
@@ -16,6 +15,7 @@ export type QaErrorKind =
   | 'not_found'
   | 'bad_request'
   | 'conflict'
+  | 'required_unanswered'
   | 'rate_limited'
   | 'unavailable'
   | 'interstitial'
@@ -27,6 +27,10 @@ export class QaApiError extends Error {
     readonly kind: QaErrorKind,
     readonly status: number,
     readonly retryAfterSeconds: number | null = null,
+    /** The server body's ``error`` slug (e.g. ``required_unanswered``), when present. */
+    readonly code: string | null = null,
+    /** The parsed JSON error body, when the server sent one. Never logged. */
+    readonly detail: Readonly<Record<string, unknown>> | null = null,
   ) {
     super(`qa-api ${kind} (${status})`);
     this.name = 'QaApiError';
@@ -115,10 +119,6 @@ export class QaApiService {
     return this.request<AnswerAck>('POST', '/answer', { question_id: questionId, value }, true);
   }
 
-  commit(): Promise<CommitAck> {
-    return this.request<CommitAck>('POST', '/commit', undefined, true);
-  }
-
   notify(): Promise<NotifyAck> {
     return this.request<NotifyAck>('POST', '/notify', undefined, true);
   }
@@ -157,7 +157,21 @@ export class QaApiService {
         throw new QaApiError('network', 0);
       }
       if (!response.ok) {
-        throw this.mapStatus(response);
+        // The error body is the ONLY carrier of the server's typed refusal
+        // (409 ``required_unanswered`` carries the missing ids/ordinals), so
+        // read it best-effort: non-JSON or an aborted read ⇒ null, never a
+        // second failure. The deadline stays ARMED through this read (the
+        // finally below clears it), and the body never reaches a log.
+        let body: Readonly<Record<string, unknown>> | null = null;
+        try {
+          const parsed: unknown = await response.json();
+          if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+            body = parsed as Record<string, unknown>;
+          }
+        } catch {
+          body = null;
+        }
+        throw this.mapStatus(response, body);
       }
       const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
       if (!contentType.includes('application/json')) {
@@ -182,24 +196,37 @@ export class QaApiService {
     }
   }
 
-  private mapStatus(response: Response): QaApiError {
+  /**
+   * Map an HTTP failure to the UI taxonomy. ``body`` is the parsed JSON error
+   * body (best effort): its ``error`` slug becomes ``code`` and the whole body
+   * becomes ``detail``, so a typed refusal survives to the caller.
+   *
+   * 409 is TWO refusals: the server's required-answer gate
+   * (``required_unanswered``) and a genuine view-changed conflict. Only the
+   * former is its own kind; a 409 is NEVER the notify dedup (that is a 200).
+   */
+  private mapStatus(response: Response, body: Readonly<Record<string, unknown>> | null): QaApiError {
     const status = response.status;
     const retryAfter = parseRetryAfter(response.headers.get('retry-after'));
+    const rawCode = body?.['error'];
+    const code = typeof rawCode === 'string' && rawCode !== '' ? rawCode : null;
     switch (status) {
       case 400:
-        return new QaApiError('bad_request', status);
+        return new QaApiError('bad_request', status, null, code, body);
       case 401:
-        return new QaApiError('unauthorized', status);
+        return new QaApiError('unauthorized', status, null, code, body);
       case 404:
-        return new QaApiError('not_found', status);
+        return new QaApiError('not_found', status, null, code, body);
       case 409:
-        return new QaApiError('conflict', status);
+        return code === 'required_unanswered'
+          ? new QaApiError('required_unanswered', status, null, code, body)
+          : new QaApiError('conflict', status, null, code, body);
       case 429:
-        return new QaApiError('rate_limited', status, retryAfter);
+        return new QaApiError('rate_limited', status, retryAfter, code, body);
       case 503:
-        return new QaApiError('unavailable', status, retryAfter);
+        return new QaApiError('unavailable', status, retryAfter, code, body);
       default:
-        return new QaApiError(status >= 500 ? 'unavailable' : 'bad_request', status, retryAfter);
+        return new QaApiError(status >= 500 ? 'unavailable' : 'bad_request', status, retryAfter, code, body);
     }
   }
 }
