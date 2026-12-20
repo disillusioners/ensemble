@@ -1045,28 +1045,21 @@ class Ctx:
         dec = evaluate_occupancy(
             scan, real_path, owner_uid=owner_uid, owner_uid_error=owner_error,
             privileged_proofs=proofs)
-        # accumulate per-pass proof outcome counts for telemetry
-        if owner_uid not in self._pid_probe_cleared:
-            self._pid_probe_cleared[owner_uid] = 0
-            self._pid_probe_held[owner_uid] = 0
-            self._pid_probe_error[owner_uid] = 0
-            self._pid_probe_vanished[owner_uid] = 0
-        self._pid_probe_cleared[owner_uid] += len(dec.cleared_pids)
-        self._pid_probe_held[owner_uid] += len(dec.held_pids) if False else 0
-        # held count = number of probed pids that ended held via proof: approximate
-        # by counting proof_legs that are NOT in cleared_pids
-        held_proof_pids = set(dec.proof_legs) - set((p, None) for p in dec.cleared_pids)
-        # simpler: count proofs with state complete that did not clear
+        # EXACT per-pass proof accounting for telemetry (never per-tree sums):
+        # the cached proofs dict is the source of truth for probed/error/
+        # vanished; a COMPLETE proof whose pid this decision HELD is held;
+        # cleared pids accumulate in a SET per owner uid.
         proofs_map = self._pid_proofs.get(owner_uid, {})
-        # held = complete proofs whose pid not in cleared_pids
-        cleared_set = set(dec.cleared_pids)
-        held_n = sum(1 for pid, pr in proofs_map.items()
-                     if pr.state == PROOF_COMPLETE and pid not in cleared_set)
-        # but across trees, accumulate unique held pids
-        # We'll just add held_n (may double count across trees, but fixture has one tree)
-        self._pid_probe_held[owner_uid] += held_n
-        self._pid_probe_error[owner_uid] += sum(1 for pr in proofs_map.values() if pr.state == PROOF_ERROR)
-        self._pid_probe_vanished[owner_uid] += sum(1 for pr in proofs_map.values() if pr.state == PROOF_VANISHED)
+        if owner_uid not in self._pid_probe_cleared:
+            self._pid_probe_cleared[owner_uid] = set()
+        self._pid_probe_cleared[owner_uid].update(dec.cleared_pids)
+        self._pid_probe_held[owner_uid] = {
+            pid for pid, pr in proofs_map.items()
+            if pr.state == PROOF_COMPLETE and pid in set(dec.held_pids)}
+        self._pid_probe_error[owner_uid] = sum(
+            1 for pr in proofs_map.values() if pr.state == PROOF_ERROR)
+        self._pid_probe_vanished[owner_uid] = sum(
+            1 for pr in proofs_map.values() if pr.state == PROOF_VANISHED)
         return dec
 
     # ── THE PRIVILEGED LSOF LEG (FACT 3) — the completeness lever ──────────
@@ -1248,13 +1241,17 @@ class Ctx:
             proofs = {}
             if file_err is not None:
                 for pid in pids:
-                    pass  # MUTANT E1: empty proofs (ignored)
+                    proofs[pid] = PrivilegedPidProof(
+                        pid=pid, state=PROOF_ERROR, source="fixture",
+                        error=file_err)
             else:
                 if not isinstance(payload, Mapping):
                     payload = None
                 for pid in pids:
                     if payload is None:
-                        pass  # MUTANT E1
+                        proofs[pid] = PrivilegedPidProof(
+                            pid=pid, state=PROOF_ERROR, source="fixture",
+                            error="pid-probe-fixture-invalid")
                     else:
                         proofs[pid] = parse_pid_probe(payload, pid, source="fixture")
             self._pid_proofs[owner_uid] = proofs
@@ -1402,8 +1399,8 @@ class Ctx:
         source = "fixture" if pid_probe_fixture_arg else "sudo"
         proofs = self._pid_proofs.get(owner_uid, {})
         probed = len(proofs)
-        cleared_n = self._pid_probe_cleared.get(owner_uid, 0)
-        held_n = self._pid_probe_held.get(owner_uid, 0)
+        cleared_n = len(self._pid_probe_cleared.get(owner_uid) or ())
+        held_n = len(self._pid_probe_held.get(owner_uid) or ())
         error_n = self._pid_probe_error.get(owner_uid, 0)
         vanished_n = self._pid_probe_vanished.get(owner_uid, 0)
         # if proofs empty but pids non-empty due to abstain? handled.

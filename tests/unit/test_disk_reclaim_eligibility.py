@@ -3346,6 +3346,26 @@ class TestPrivilegedPidProof:
         assert core.parse_pid_probe({"7": {"state": "complete", "paths": [1]}}, 7).error == "pid-probe-fixture-invalid"
         assert core.parse_pid_probe({"7": {"state": "complete", "paths": ["/a"], "source": 5}}, 7).error == "pid-probe-fixture-invalid"
 
+    def test_parse_pid_probe_empty_complete_paths_invalid(self):
+        # F3a: an EMPTY "complete" proof is not a proof of anything.
+        pr = core.parse_pid_probe({"7": {"state": "complete", "paths": []}}, 7)
+        assert pr.state == core.PROOF_ERROR
+        assert pr.error == "pid-probe-fixture-invalid"
+
+    def test_empty_complete_proof_is_unknown_not_cleared(self, tmp_path):
+        # F3b: an empty-path COMPLETE proof ⇒ UNKNOWN, never cleared.
+        proc = self._proc_with_unreadable_pid(tmp_path)
+        tree = tmp_path / "tree"; tree.mkdir()
+        proof = core.PrivilegedPidProof(pid=7, state=core.PROOF_COMPLETE,
+                                        source="sudo-lsof-p", paths=())
+        scan = core.collect_occupancy_scan(str(proc), uids={os.getuid()})
+        uid, err = core.tree_owner_uid(str(tree))
+        dec = core.evaluate_occupancy(scan, str(tree), owner_uid=uid,
+                                      owner_uid_error=err, privileged_proofs={7: proof})
+        assert dec.verdict == core.OCCUPANCY_UNKNOWN
+        assert dec.cleared_pids == ()
+        assert "proof=sudo-lsof-p:no-paths" in dec.reason
+
     def test_unclassified_unreadable_pids_filters(self, tmp_path):
         proc = self._proc_with_unreadable_pid(tmp_path)
         # readable pid (no leg_errors) not included

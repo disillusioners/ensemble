@@ -2455,7 +2455,13 @@ def evaluate_occupancy(
                     deleted_clears += row.deleted_clears
                     # skip the pid's errors and any ruling reason; it is gone.
                     continue
-                if proof.state == PROOF_COMPLETE:
+                if proof.state == PROOF_COMPLETE and not proof.paths:
+                    # F3: an EMPTY "complete" proof is never a clearance.
+                    unknown_reasons.append(
+                        f"proc:pid={row.pid};proof={proof.source}:no-paths")
+                    unknown_reasons.extend(row.leg_errors)
+                    unknown_reasons.append(_ruling_unknown_reason(row, uid_error=None))
+                elif proof.state == PROOF_COMPLETE:
                     hold, unparseable = _evaluate_captured_names(
                         proof.paths, tree,
                         unparseable_reason=(
@@ -3104,6 +3110,10 @@ def parse_pid_probe(
         return invalid
     paths = entry.get("paths", [])
     if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
+        return invalid
+    if state == PROOF_COMPLETE and not paths:
+        # F3: an EMPTY "complete" proof is not a proof of anything: a live
+        # process always has at least its cwd.  Fail closed.
         return invalid
     error = entry.get("error")
     if error is not None and not isinstance(error, str):

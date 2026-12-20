@@ -3214,3 +3214,35 @@ def test_nd_telemetry_line_present(fixture_repo, tmp_path):
     args += ["--pid-probe-fixture", str(fixture)]
     r = run(*args)
     assert "pid-probe telemetry:" in r.stderr
+    # EXACT accounting: ONE probed pid, cleared once, held/error/vanished 0
+    # (the counts never grow with the tree count).
+    line = [ln for ln in r.stderr.splitlines()
+            if ln.startswith("pid-probe telemetry:")][0]
+    assert "probed=1" in line, line
+    assert "cleared=1" in line, line
+    assert "held=0" in line, line
+    assert "error=0" in line, line
+    assert "vanished=0" in line, line
+    assert "source=fixture" in line, line
+
+
+def test_nd_telemetry_counts_do_not_grow_with_tree_count(fixture_repo, tmp_path):
+    """F2 pin: with a 2-tree fixture the telemetry counts equal the pid
+    counts of the fixture (one probed pid) — they do not multiply."""
+    fr = fixture_repo
+    t1 = fresh_retire_tree(fr, tmp_path, "wt-nd-telem2-a")
+    fresh_retire_tree(fr, tmp_path, "wt-nd-telem2-b")
+    uid = os.stat(t1).st_uid
+    proc_root = _nd_proc(tmp_path, uid)
+    import json
+    fixture = tmp_path / "probe-t2.json"
+    fixture.write_text(json.dumps({"777": {"state": "complete", "paths": ["/totally/outside"]}}))
+    args = permissive_args(fr, tmp_path)
+    args[args.index("--proc-root") + 1] = proc_root
+    args += ["--pid-probe-fixture", str(fixture)]
+    r = run(*args)
+    line = [ln for ln in r.stderr.splitlines()
+            if ln.startswith("pid-probe telemetry:")][0]
+    assert "probed=1" in line, line
+    assert "cleared=1" in line, line
+    assert "error=0" in line, line
