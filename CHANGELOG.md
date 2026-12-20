@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [v0.32.111] — 2026-12-20
+
+### Stage-tree retire occupancy gate — fix round 1: an unrecognised proof state can never clear a tree (stage-only, no promote)
+
+- **B1 (blocking, reviewer):** the proof-state dispatch in `evaluate_occupancy` had no terminal `else` — a `PrivilegedPidProof.state` outside {complete, error, vanished} fell through and could reach NOT_HELD (a silent clearance for a hand-built/typo'd exported dataclass). Now a terminal `else` ⇒ UNKNOWN (`proc:pid=<pid>;proof=<source>:unrecognised-state` + the pid's leg errors + the ruling reason), identical order to the ERROR fall-through. Pinned by `TestPrivilegedPidProof::test_unrecognised_proof_state_is_unknown_never_not_held`; mutant M10 (core matrix, now 10/10 RED).
+- **N1 (non-blocking):** the executor's `pid-probe telemetry` `held=` is now an exact per-pass count (a per-owner-uid SET of proof-held pids, like `cleared`); the authoritative `REFUSE(now-occupancy-unknown) … reason=held:` line is unchanged. Pinned by `test_nd_telemetry_held_accumulates_across_trees`.
+- **N2 (non-blocking):** mutation-matrix rows E1/E2 tightened to the exact mutations (pre-edit shas re-recorded: core `1e16f3fe…`, executor `ee17e9fd…`).
+- **Verification on the merged fix tip:** four-file suite 374 collected / 373 passed / 1 deselected (core 246, executor 96, docs 29, packs 3); both matrices re-run (core 10/10, executor 4/4 RED) with byte-exact restores; `grep -c MUTANT` 0/0; real-host READ-ONLY dry-run with the live gpg-agent: the three RETIRE trees `occupancy=not-held … proc:cleared:pid=1007394:leg=sudo-lsof-p`, stdout byte-identical across two runs.
+- **Release pins:** base `origin/latest` e2d75af42 (v0.32.110 + its HANDOFF refresh); fix module sonic/occupancy-proof-fix1 (82480d7e1) merged b8edaac00 on sonic/occupancy-nondumpable-classify-r1. Stage-only, NO promote; ZERO migrations (delta vs v0.32.110 is empty); the retire `--apply` re-run remains the maintenancer's (job a2a5962e).
+
 ## [v0.32.110] — 2026-12-20
 
 ### Stage-tree retire occupancy gate — non-dumpable same-uid pids are CLASSIFIED by a privileged read-only proof (stage-only, no promote)
