@@ -343,6 +343,10 @@ class TestR4ResetFailedHygiene:
         self, install: Path, monkeypatch: pytest.MonkeyPatch, recorder: Recorder
     ) -> None:
         _stub_detect(monkeypatch, uj.SERVICE_BRANCH_SERVICE, "system")
+        # The ``sudo -n`` routing is non-root only (upgrade_journal
+        # ``os.geteuid() != 0``) — pin a non-zero euid so a root CI run
+        # does not red this pin.
+        monkeypatch.setattr(uj.os, "geteuid", lambda: 1000)
         uj.spawn_executor(
             ["bash", "promote.sh", "demo"], install, {}, run_id="r-hyg-2",
         )

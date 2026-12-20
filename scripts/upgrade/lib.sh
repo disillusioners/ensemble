@@ -14795,7 +14795,7 @@ _watchdog_hold_apply() {
 # Called on EVERY terminal path (P4 commit / P5 abort-pre-flip / P6 halt)
 # and by the EXIT trap (the belt that covers the paths nobody enumerated).
 _watchdog_hold_restore() {
-    local marker timers rt_unit timer rc=0 restored=""
+    local marker timers rt_unit timer rc=0 restored="" rt_cancel_rc=0
     marker="$(_watchdog_hold_marker_path)"
     WATCHDOG_RESTORE_DETAIL=""
     if [ ! -f "$marker" ]; then
@@ -14816,8 +14816,12 @@ _watchdog_hold_restore() {
     # failure is WARNED with its rc, never silently discarded (the timer may
     # still fire a second restore; the operator must see it).
     if [ -n "$rt_unit" ]; then
-        if ! _run_bounded "$WATCHDOG_PROBE_READ_BUDGET_S" -- sc_user_systemctl stop "$rt_unit.timer" >/dev/null 2>&1; then
-            _warn "watchdog restore: cancelling the restore transient $rt_unit.timer FAILED (rc=$?) — it may fire again; the marker is still cleared"
+        # NOT `if ! cmd`: inside a negated condition `$?` is the NEGATED status
+        # (always 0), so the warn would print rc=0 on a real failure. Capture
+        # the child's rc directly; the cancel stays best-effort (non-fatal).
+        _run_bounded "$WATCHDOG_PROBE_READ_BUDGET_S" -- sc_user_systemctl stop "$rt_unit.timer" >/dev/null 2>&1 || rt_cancel_rc=$?
+        if [ "$rt_cancel_rc" -ne 0 ]; then
+            _warn "watchdog restore: cancelling the restore transient $rt_unit.timer FAILED (rc=$rt_cancel_rc) — it may fire again; the marker is still cleared"
         fi
     fi
     rm -f "$marker" 2>/dev/null || true

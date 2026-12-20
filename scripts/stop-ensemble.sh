@@ -821,7 +821,8 @@ if [ -n "$SU_UNIT" ]; then
     # first surfaced the unbounded-wait family). Bounded at
     # STOP_SCRIPT_BUDGET_S (default 120s); on timeout: loud stderr +
     # fall through to the EXISTING bounded re-verify loop (:843-852)
-    # and the SIGKILL escalation (:853-869) — that machinery already
+    # and the SIGKILL escalation (:853-866; the post-kill re-verify loop
+    # :870-879) — that machinery already
     # handles a still-running unit. The daemon must never sit stopped
     # forever: if everything fails, the existing exit 1 at :880-881
     # beats an infinite stall. DRY_RUN (:813) stays untouched.

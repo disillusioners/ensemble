@@ -453,6 +453,35 @@ class TestPerSpawnBus:
         # The carried bus wins over the (now-system) resolution.
         assert enforcer._handle_bus(handle) == "user"
 
+    def test_the_legacy_handle_fallback_logs_once_per_unit(
+        self, monkeypatch, caplog
+    ):
+        """A pre-migration handle (no ``metadata["bus"]``) falls back to the
+        resolved bus, but the INFO line is LATCHED per unit: ``_handle_bus``
+        runs at ~1 Hz per unit from the read/kill/classify paths, so an
+        unlatched line would be thousands of records a day."""
+        import logging
+
+        from daemon.services.ram_guard.platform.base import ArmedExecution
+
+        monkeypatch.setattr(lc, "_resolve_bus", lambda _bus: "user")
+        enforcer = lc.LinuxCgroupEnforcer(bus=None)
+        legacy = ArmedExecution(unit=UNIT, tracking_id="t-legacy", metadata={})
+        other = ArmedExecution(
+            unit="ensemble-exec-tracking-2.service", tracking_id="t-legacy-2",
+            metadata={},
+        )
+        with caplog.at_level(logging.INFO, logger=lc.logger.name):
+            assert enforcer._handle_bus(legacy) == "user"
+            assert enforcer._handle_bus(legacy) == "user"  # 2nd call: silent
+            assert enforcer._handle_bus(other) == "user"   # other unit: one
+        hits = [
+            rec for rec in caplog.records
+            if "carries no bus" in rec.getMessage()
+        ]
+        assert len(hits) == 2, [r.getMessage() for r in caplog.records]
+        assert UNIT in hits[0].getMessage()
+
     async def test_arm_records_the_resolved_bus_on_the_handle(self, monkeypatch):
         from daemon.services.ram_guard.platform.base import MemoryRequest
 

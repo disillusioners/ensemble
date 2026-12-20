@@ -1598,6 +1598,14 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
         #: warning is emitted ONCE per enforcer (see
         #: :meth:`_warn_on_probe_bus_staleness`).
         self._bus_mismatch_warned = False
+        #: The legacy-handle bus-fallback INFO latch: the units whose
+        #: missing-bus fallback has ALREADY been logged.  ``_handle_bus``
+        #: runs at ~1 Hz per unit from the read/kill/classify paths, so an
+        #: unlatched INFO here is ~8.6k lines/day for one pre-migration
+        #: handle.  Bounded by the same LRU cap as the NO-ControlGroup
+        #: latch (``_note_no_controlgroup`` is the generic once-per-unit
+        #: helper; unit names are unique per execution).
+        self._bus_fallback_noted: "OrderedDict[str, bool]" = OrderedDict()
         # The unit → cgroup-path cache (fix cluster G, M2).  One tick
         # interval: the steady state is ONE forked `systemctl show` per
         # unit per tick, not one per record per tick.
@@ -1636,14 +1644,19 @@ class LinuxCgroupEnforcer(MemoryEnforcer):
         # A legacy handle without a recorded bus: the fallback is a FACT
         # worth one INFO line (a wrong guess would misroute the read/kill
         # to the other manager) — not DEBUG (invisible) and not WARNING
-        # (a legacy handle is not a fault).
-        logger.info(
-            "ram-guard: the handle for unit=%s carries no bus in its "
-            "metadata (a pre-migration handle) — falling back to the "
-            "enforcer's resolved bus=%s",
-            getattr(handle, "unit", ""),
-            self._bus_value(),
-        )
+        # (a legacy handle is not a fault).  ONCE per unit: this runs at
+        # ~1 Hz per unit from the read/kill/classify paths, so an
+        # unlatched line would flood the log for a pre-migration handle.
+        if _note_no_controlgroup(
+            self._bus_fallback_noted, handle.unit or ""
+        ):
+            logger.info(
+                "ram-guard: the handle for unit=%s carries no bus in its "
+                "metadata (a pre-migration handle) — falling back to the "
+                "enforcer's resolved bus=%s (logged once per unit)",
+                getattr(handle, "unit", ""),
+                self._bus_value(),
+            )
         return self._bus_value()
 
     # ── The capability ─────────────────────────────────────────────────────
