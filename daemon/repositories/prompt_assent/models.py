@@ -63,8 +63,9 @@ TIMESTAMPS
 ISO-8601 UTC TEXT stamps (``%Y-%m-%dT%H:%M:%SZ`` — the
 ``upgrade_journal.now_iso`` lineage), so string comparison is the window
 predicate and the PG session timezone cannot shift a digit. ``ttl_expires_at``
-= ``issued_at + NONCE_TTL_S`` with ``NONCE_TTL_S`` IMPORTED from
-``daemon/tools/upgrade_journal.py`` (the SSOT — 60 min; never re-declared).
+= ``issued_at + PROMPT_ASSENT_TOKEN_TTL_S`` with ``PROMPT_ASSENT_TOKEN_TTL_S``
+declared HERE (60 min) — prompt-assent's OWN constant, decoupled from the
+promote lane's ``NONCE_TTL_S``.
 
 INDEXES (names byte-identical to the .sql migration)
 ----------------------------------------------------
@@ -93,11 +94,12 @@ def _now_iso() -> str:
     """UTC ISO-8601 stamp in the upgrade_journal format (second precision).
 
     Same shape as ``upgrade_journal.now_iso`` (the lineage the token
-    table's clocks follow); the SSOT CONSTANTS (``NONCE_TTL_S``) are
-    still IMPORTED from ``daemon.tools.upgrade_journal`` — deferred to
-    call time, because a module-level import from ``daemon.tools``
-    would re-enter ``daemon.tools.__init__`` → ``instance.py`` →
-    ``repositories.factory`` and dead-lock the boot import order.
+    table's clocks follow); the TTL constant
+    (``PROMPT_ASSENT_TOKEN_TTL_S``) is declared in THIS module, so no
+    ``daemon.tools`` import is needed here (a module-level import from
+    ``daemon.tools`` would re-enter ``daemon.tools.__init__`` →
+    ``instance.py`` → ``repositories.factory`` and dead-lock the boot
+    import order).
     """
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -123,25 +125,28 @@ TOKEN_STATUSES: frozenset[str] = frozenset({
     STATUS_REVOKED,
 })
 
+#: Prompt-assent token TTL — a separate control; DECOUPLED 2026-12-20 from
+#: ``upgrade_journal.NONCE_TTL_S`` when the promote-nonce TTL moved
+#: 60 min → 480 min. This value STAYS 60 min: it is prompt-assent's own
+#: constant, never re-declared elsewhere.
+PROMPT_ASSENT_TOKEN_TTL_S = 60 * 60
+
 
 def token_ttl_expires_at(issued_at: str | None = None) -> str:
-    """``issued_at + NONCE_TTL_S`` as an ISO-8601 UTC stamp.
+    """``issued_at + PROMPT_ASSENT_TOKEN_TTL_S`` as an ISO-8601 UTC stamp.
 
-    The TTL comes from the IMPORTED ``NONCE_TTL_S`` SSOT (60 min —
-    ``daemon/tools/upgrade_journal``; deferred import: a module-level
-    ``daemon.tools`` import from a ``daemon.repositories`` module
-    dead-locks the boot import order) — the same constant the promote
-    lane uses, so a future TTL widening moves both lanes together.
+    The TTL comes from ``PROMPT_ASSENT_TOKEN_TTL_S`` (60 min) declared in
+    this module — prompt-assent's OWN constant, deliberately DECOUPLED
+    from the promote lane's nonce TTL: the two are separate controls, so
+    a promote-nonce TTL change never moves this lane.
     Called with no argument (or with the mint-time ``issued_at`` stamp)
     by ``PromptAssentTokenRepository.mint``.
     """
-    from daemon.tools.upgrade_journal import NONCE_TTL_S
-
     base = datetime.now(timezone.utc)
     if issued_at:
         parsed = datetime.strptime(issued_at, "%Y-%m-%dT%H:%M:%SZ")
         base = parsed.replace(tzinfo=timezone.utc)
-    return (base + timedelta(seconds=NONCE_TTL_S)).strftime(
+    return (base + timedelta(seconds=PROMPT_ASSENT_TOKEN_TTL_S)).strftime(
         "%Y-%m-%dT%H:%M:%SZ"
     )
 
@@ -172,7 +177,8 @@ class PromptAssentToken(SQLModel, table=True):
         minted_external_user_id: AR-1 mint context — the destination
             identity (AR-1/D-5: NEVER the approving-user key).
         issued_at: Mint time (ISO-8601 UTC).
-        ttl_expires_at: ``issued_at + NONCE_TTL_S`` (imported SSOT).
+        ttl_expires_at: ``issued_at + PROMPT_ASSENT_TOKEN_TTL_S`` (this
+            module's own constant, 60 min).
         superseded_at: When a re-mint flipped this row (``superseded``).
         consumed_at: When the D-4 co-transactional consume-CAS flipped this
             row (``consumed``).
