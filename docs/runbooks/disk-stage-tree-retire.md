@@ -197,6 +197,21 @@ decided in the instrument lane — a partial census no longer blocks a
 DRY-RUN verdict, and `--apply` remains fenced for this lane; the front door
 owns that decision.
 
+NOTE (2026-12-20) — OCCUPANCY PROOF OBLIGATION (cross-reference): the
+PROCESS CENSUS COMPLETENESS leg above is the `/proc` leg; from 2026-12-20 an
+unreadable same-uid pid is additionally classified by ONE allow-listed
+privileged proof leg (sibling runbook
+`docs/runbooks/stage-tree-lifecycle.md` §S4b item 6b): `sudo -n -- lsof -a -p <pid> -Fpn`,
+read-only, rc in {0,1} with EMPTY stderr and at least one captured absolute name.
+Outcome: a captured path AT or BELOW the candidate's REAL root ⇒ HELD; a COMPLETE
+capture whose every path lies OUTSIDE the root ⇒ the pid is cleared by proof
+(`proc:cleared:pid=<pid>:leg=sudo-lsof-p`); a proof error / zero live-pid names /
+unparseable capture ⇒ UNKNOWN ⇒ REFUSE. The fail-closed rule is unchanged
+(`REFUSE(now-occupancy-unknown)` rc=4), NO NAME WHITELIST applies (the exemption is
+a proof, never a process name — `gpg-agent` is not added to any vocabulary), and a
+seam run (`--proc-root <fixture>`) abstains and stays fail-closed. The two-leg strict
+merge and the `REFUSE(now-occupancy-unknown)` line shape are unchanged.
+
 PER-TREE VERIFICATION — all axes recorded for every candidate:
 1. **clean/dirty** — `git status --porcelain`.  A dirty tree is REPORTED as
    dirty and REFUSED by default: dirt may be the only copy of someone's
