@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [v0.32.114] — 2026-12-20
+
+### Stage-tree Close Gate S6 — pre-apply sidecar attestation capture in the retire executor (stage-only, no promote)
+
+- **The gap (anomaly 08a7b310):** retention evicts `releases/<ver>` INSIDE the promote window BEFORE the post-promote close gate runs (r4: v0.32.112 promote committed 17:43:55Z, `releases/v0.32.109` evicted 17:44:12Z), so the just-superseded release's S6 "receipt first" source is already gone; the retire run removed the stage tree on the sidecars-only leg WITHOUT copying the sidecar facts — `artifact_sha256` / `build_at` / `build_tool` / `git_head` became unrecoverable (r3 hit 4 trees, r4 hit 1).
+- **`scripts/maintenance/retire_stage_trees.sh`:** for every RETIRE tree whose receipt is ABSENT (S6's own predicate: missing / unreadable / no non-empty `stage_provenance` block) the executor now CAPTURES the attestation BEFORE `git worktree remove` (after the per-removal occupancy gate): both sidecars copied at their tree-relative paths + `s6-attestation.json` (schema `s6-attestation-v1`, fields verbatim, sha256 per sidecar FILE, `build-identity=UNPROVEN` S2b unchanged) under `--evidence-dir PATH` / `ENSEMBLE_RETIRE_EVIDENCE_DIR`, apply default `<install_root>/data/evidence/stage-tree-retire-<YYYYMMDD>/`; a MISSING sidecar is recorded `absent` and never blocks; an UNWRITABLE attestation in `--apply` is `REFUSE(now-attestation-unwritable)` rc=4 (remove nothing). Dry-run writes a preview ONLY with an explicit dir; stdout byte-identity, the 15-key JSON set and the 7-print contract are unchanged.
+- **Runbooks:** `docs/runbooks/stage-tree-lifecycle.md` — S6 ADDENDUM (2026-12-21) beside S6 + dated §4 pointer; `docs/runbooks/disk-stage-tree-retire.md` — `[--evidence-dir PATH]` Usage + dated NOTE.
+- **Tests:** +7 executor tests (PATH-shim ORDER pin proving the capture precedes the removal; receipt-present skip; absent/unreadable sidecar records; unwritable refusal; derived default dir; dry-run preview byte-identity; `--help` flag) and +7 doc pins; `test/packs/disk_auto_mgmt_seam_probes.sh` census fixture updated to the N2 whole-table shape (pre-existing N2/N6 red at base, restored to 9/9).
+- **Release pins:** stage only, NO promote; ZERO migrations this commission (`git diff --stat v0.32.113..HEAD -- daemon/migrations/versions/` is empty — verified); next free slot v0.32.114 (verified against `git ls-remote --tags origin`).
+
 ## [v0.32.113] — 2026-12-20
 
 ### Promote-nonce TTL 60min → 8h — split from the user-origin provenance window (stage-only, no promote)
