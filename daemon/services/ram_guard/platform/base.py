@@ -119,12 +119,19 @@ class Capability:
     available: bool
     reason: str = ""
     detail: str = ""
+    #: The manager the probe actually ran on (``user`` / ``system``), or ""
+    #: when the platform has no bus notion.  RECORDED so a caller can SEE a
+    #: probe/spawn bus disagreement (review cycle-2 fold-in: a probe that ran
+    #: before ``/run/user/<uid>/bus`` existed describes the LEGACY bus while
+    #: the next spawn resolves the user bus — observable instead of invisible).
+    bus: str = ""
 
     def as_dict(self) -> Dict[str, Any]:
         return {
             "available": bool(self.available),
             "reason": self.reason,
             "detail": self.detail,
+            "bus": self.bus,
         }
 
 

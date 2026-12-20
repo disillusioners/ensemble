@@ -30,6 +30,8 @@ import time
 from datetime import datetime, timezone
 from typing import Any
 
+from daemon.services.ram_guard.platform.systemd_bus import unit_in_cgroup_path
+
 from . import storage
 
 logger = logging.getLogger(__name__)
@@ -334,17 +336,22 @@ def _read_proc_cgroup(pid_dir: str) -> str:
 
 
 def _unit_from_cgroup(cgroup: str) -> str:
-    """The RAM-guard unit name inside a cgroup path ("" when absent)."""
+    """The RAM-guard unit name inside a cgroup path ("" when absent).
+
+    Delegates the LEAF parse to the ONE shared helper
+    (``ram_guard.platform.systemd_bus.unit_in_cgroup_path``): the unit's
+    cgroup leaf basename IS the unit file name on BOTH managers
+    (``…/app.slice/ensemble-exec-<id>.service`` on the user manager,
+    ``/system.slice/ensemble-exec-<id>.service`` on the legacy system
+    manager) — one matcher, no per-bus branch here.
+    """
     if not cgroup:
         return ""
-    index = cgroup.find(UNIT_MARKER)
-    if index < 0:
-        return ""
-    rest = cgroup[index + len(UNIT_MARKER):]
-    end = rest.find(UNIT_SUFFIX)
-    if end < 0:
-        return ""
-    return cgroup[index:index + len(UNIT_MARKER) + end + len(UNIT_SUFFIX)]
+    # No local fallback: the helper scans DEEPEST-first (a nested child
+    # cgroup belongs to the unit ABOVE it), and a hand-rolled first-match
+    # loop silently answered a DIFFERENT segment.  The import is a plain
+    # stdlib-only leaf module, so it is safe to do it at module top.
+    return unit_in_cgroup_path(cgroup, (UNIT_MARKER,))
 
 
 def _readlink(path: str) -> str | None:
