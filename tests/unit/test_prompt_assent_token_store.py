@@ -175,18 +175,28 @@ class TestTokenLifecycle:
         by_hash = token_repo.find_by_hash(_TOKEN_HASH)
         assert by_hash is not None and by_hash.token_id == row.token_id
 
-    def test_mint_sets_ttl_from_imported_ssot(self, token_repo):
-        row = _mint(token_repo)
-        from daemon.tools.upgrade_journal import NONCE_TTL_S, parse_iso_utc
+    def test_mint_sets_ttl_from_prompt_assent_constant(self, token_repo):
+        # PROMPT_ASSENT_TOKEN_TTL_S is prompt-assent's OWN constant (60 min),
+        # DECOUPLED 2026-12-20 from the promote-lane nonce TTL: a promote
+        # TTL widening must never move this lane.
         from datetime import datetime, timezone
 
+        from daemon.repositories.prompt_assent.models import (
+            PROMPT_ASSENT_TOKEN_TTL_S,
+            token_ttl_expires_at,
+        )
+
+        assert PROMPT_ASSENT_TOKEN_TTL_S == 60 * 60
+        row = _mint(token_repo)
         issued = datetime.strptime(
             row.issued_at, "%Y-%m-%dT%H:%M:%SZ"
         ).replace(tzinfo=timezone.utc)
         expires = datetime.strptime(
             row.ttl_expires_at, "%Y-%m-%dT%H:%M:%SZ"
         ).replace(tzinfo=timezone.utc)
-        assert int((expires - issued).total_seconds()) == NONCE_TTL_S
+        assert int((expires - issued).total_seconds()) == 3600
+        # Source pin: the helper must not read the promote-lane SSOT.
+        assert "NONCE_TTL_S" not in inspect.getsource(token_ttl_expires_at)
 
     def test_raw_token_never_stored(self, sqlite_engine, token_repo):
         _mint(token_repo)
