@@ -3,14 +3,21 @@
 # Timeout: 30s
 #
 # Verifies that the ``shared_meta_kv`` tool category appears in
-# ``tools.allow`` for EVERY agent definition (20 active + 2 templates
-# = 22 total). A missing entry means the agent cannot use the
-# ``shared_meta_kv`` tool — this is a config-level guard,
-# not a runtime check.
+# ``tools.allow`` for every agent definition listed below
+# (19 active + 2 templates = 21 total). A missing entry means the
+# agent cannot use the ``shared_meta_kv`` tool — this is a
+# config-level guard, not a runtime check.
+#
+# ``ari`` is a DELIBERATE non-holder (Emperor ruling 2026-12-21):
+# Ari does not spawn instances, its durable surface is the board,
+# and the category was removed from its ``tools.allow`` for prompt
+# token cost. A negative pin in the python body below protects that
+# saving from a template-sweep regression.
 #
 # Uses ``python -c`` for JSON parsing (more portable than ``jq``).
-# Exits 0 if all 22 agents have ``"shared_meta_kv"`` in ``tools.allow``,
-# exits 1 otherwise (with the offending agent's id on stdout/stderr).
+# Exits 0 if all 21 listed agents have ``"shared_meta_kv"`` in
+# ``tools.allow``, exits 1 otherwise (with the offending agent's id
+# on stdout/stderr).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -27,10 +34,10 @@ if [ ! -x "$PYTHON_BIN" ]; then
   PYTHON_BIN="python3"
 fi
 
-# The 22 agent directories whose meta.json we audit.
+# The 21 agent directories whose meta.json we audit.
+# (ari is deliberately absent — see the header note.)
 AGENTS=(
   "approver"
-  "ari"
   "charter"
   "coder"
   "developer"
@@ -96,6 +103,28 @@ for agent_id in agent_ids:
     if "shared_meta_kv" not in allow:
         missing.append((agent_id, "'shared_meta_kv' not in tools.allow"))
         continue
+
+# NEGATIVE pin: ari is a DELIBERATE non-holder (Emperor ruling
+# 2026-12-21) — the category was dropped from its tools.allow for
+# prompt token cost. Fail loudly if a template sweep re-adds it.
+ari_meta_path = agents_dir / "ari" / "meta.json"
+try:
+    with ari_meta_path.open("r", encoding="utf-8") as fh:
+        ari_data = json.load(fh)
+    ari_allow = ari_data.get("tools", {}).get("allow", [])
+except (OSError, json.JSONDecodeError) as e:
+    ari_allow = None
+    print(f"FAIL: cannot read {ari_meta_path}: {e}", file=sys.stderr)
+
+if ari_allow is None:
+    sys.exit(1)
+if "shared_meta_kv" in ari_allow:
+    print(
+        "FAIL: ari must NOT hold 'shared_meta_kv' "
+        "(deliberate non-holder, Emperor ruling 2026-12-21) — found in tools.allow",
+        file=sys.stderr,
+    )
+    sys.exit(1)
 
 # Report.
 if missing:
