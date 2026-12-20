@@ -433,6 +433,8 @@ Build constraints that follow: **`optimization.styles.inlineCritical: false`** (
 
 **Default if silent.** **(a).** **Owner.** **Emperor** (mechanism) + **front door** (security).
 
+**SUPERSEDED 2026-12-20 (Emperor directive, see plan §7.3 note):** 'DEFAULT during soak = template' is no longer in force — the default is `shell` and `template` is refused for new publishes; the rest of D5a (legacy views never converted, in-flight views never converted) stands until the follow-up lands the ruled lazy conversion.
+
 ---
 
 ### D6 — Data model
