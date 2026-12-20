@@ -695,7 +695,7 @@ async def s3_taxonomy(tools: dict, mgr: _ManagerFacade) -> None:
     uj.store_pending_action(FAKE_LIVE, stale)
     data = uj.journal_read(FAKE_LIVE)
     data["pending_actions"][stale.run_id]["ttl_expires_at"] = uj.iso_plus(
-        uj.now_iso(), -3600)
+        uj.now_iso(), -(uj.NONCE_TTL_S + 1))
     uj.journal_write(FAKE_LIVE, data)
     mgr.stamp_user_origin_window(INSTANCE_ID, "api", "msg-s3d")
     r = reason_of(await call(tools, "system_upgrade", target_env="live",
@@ -704,7 +704,7 @@ async def s3_taxonomy(tools: dict, mgr: _ManagerFacade) -> None:
     if r != "nonce-expired":
         fails.append(f"nonce-expired={r}")
     ev.append("nonce-expired (real-stored record aged out via the real atomic "
-              "journal writer, TTL 1h in the past)")
+              "journal writer, TTL past the 8h window)")
 
     if fails:
         record("S3", "FAIL", "; ".join(fails))
