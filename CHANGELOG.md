@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [v0.32.110] — 2026-12-20
+
+### Stage-tree retire occupancy gate — non-dumpable same-uid pids are CLASSIFIED by a privileged read-only proof (stage-only, no promote)
+
+- **Root cause:** a NON-DUMPABLE same-uid process (`gpg-agent --supervised`, uid 1000, `app.slice/gpg-agent.service`) denies `cwd`/`exe`/`fd`/`maps` to its own uid, so the uid-scoped `/proc` occupancy leg (`disk_reclaim_eligibility.py` `evaluate_occupancy`) returned UNKNOWN, the strict merge with the COMPLETE holder-free `lsof` leg stayed UNKNOWN, and the per-removal gate refused every RETIRE tree `REFUSE(now-occupancy-unknown)` rc=4 (2026-12-20 close lane, 3 trees, pids 993778/1007394).
+- **Fix (classify, don't refuse — fail-closed unchanged):** an unreadable same-uid pid that is not cgroup-exempt is classified by ONE allow-listed READ-ONLY privileged capture, `sudo -n -- lsof -a -p <pid> -Fpn` (core: `PrivilegedPidProof`, `privileged_probe_command`, `probe_unreadable_pid`, `unclassified_unreadable_pids`, `evaluate_occupancy(privileged_proofs=…)`; executor: `Ctx.pid_proofs`, `--pid-probe-fixture` TEST SEAM, one `pid-probe telemetry:` stderr line). A COMPLETE capture with every path OUTSIDE the candidate ⇒ cleared by proof (`proc:cleared:pid=<pid>:leg=sudo-lsof-p`); a path AT/BELOW the candidate ⇒ HELD; error / zero live-pid names / unparseable capture / unavailable sudo ⇒ UNKNOWN ⇒ REFUSE. NO process-name whitelist (the cgroup vocabulary is unchanged); stdout prints (7), JSON keys (15) and the `REFUSE(now-occupancy-unknown)` shape unchanged.
+- **Docs:** `docs/runbooks/stage-tree-lifecycle.md` §S4b item 6 amendment note + NEW item 6b (2026-12-20); `docs/runbooks/disk-stage-tree-retire.md` cross-reference.
+- **Tests:** core class `TestPrivilegedPidProof` (23) + executor `test_nd_*` (9) + 6 doc pins; mutation matrices `tests/occupancy_nondumpable_core_mutation_matrix.md` (9/9 RED) and `tests/occupancy_nondumpable_executor_mutation_matrix.md` (4/4 RED). Real-host READ-ONLY dry-run on the merged tree with the live gpg-agent: the three RETIRE trees read `occupancy=not-held … proc:cleared:pid=1007394:leg=sudo-lsof-p`.
+- **Release pins:** base `origin/latest` c7658a5ee (v0.32.109); modules sonic/occupancy-proof-instrument (47e3c33a9) + sonic/occupancy-proof-docs (c8067dfb4) merged on sonic/occupancy-nondumpable-classify. Stage-only, NO promote; ZERO migrations (delta vs v0.32.109 is empty); the retire `--apply` re-run is the maintenancer's (job a2a5962e).
+
 ## [v0.32.109] — 2026-12-20
 
 ### Q&A Angular shell — REVIEW fix round 1 (stage-only, no promote): notify 404 keeps the form, card drafts reach the hash gate, 503 committed_at text
