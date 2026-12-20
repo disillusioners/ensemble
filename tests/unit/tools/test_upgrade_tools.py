@@ -2951,22 +2951,24 @@ class TestLiveThreeFactorGate:
         )
         assert _refusal_reason(out) == "nonce-expired"
 
-    async def test_nonce_ttl_boundary_59m59s_still_valid(self, live_harness) -> None:
-        """ADR-036 (NONCE_TTL_S widened 15min→60min, 2026-09-30): a nonce
-        aged to 59:59 of its 60-minute window is STILL VALID — the
-        comparison is strict (``now > ttl``), so an in-window record
-        (ttl = now + 59*60+59s = +3599s) returns ``now <= ttl`` → not
-        expired → the 3-factor gate proceeds and the tool arms the
-        fake-live /tmp install (FIX-BACK review hygiene N4 — positive
-        assertion of the real success token, not the reviewer's guess)."""
+    async def test_nonce_ttl_boundary_8h_minus_1s_still_valid(self, live_harness) -> None:
+        """ADR-036, widened to 8h by the Emperor directive 2026-12-20 (it had
+        been 60min since 2026-09-30): a nonce aged to NONCE_TTL_S - 1s of its
+        window is STILL VALID — the comparison is strict (``now > ttl``), so
+        an in-window record (ttl = now + NONCE_TTL_S - 1s) returns
+        ``now <= ttl`` → not expired → the 3-factor gate proceeds and the
+        tool arms the fake-live /tmp install (FIX-BACK review hygiene N4 —
+        positive assertion of the real success token, not the reviewer's
+        guess). The offset is SYMBOLIC (NONCE_TTL_S - 1), so the pin stays
+        TTL-agnostic."""
         live = live_harness
         from daemon.tools.upgrade_journal import NONCE_TTL_S
         run_id, nonce, grouped = await self._mint_nonce(live)
         self._stamp_window(live, content=grouped)
-        # Sanity: the fresh mint must carry the new 60min TTL.
-        assert NONCE_TTL_S == 60 * 60, NONCE_TTL_S
+        # Sanity: the fresh mint must carry the 8h TTL.
+        assert NONCE_TTL_S == 8 * 60 * 60, NONCE_TTL_S
         data = uj.journal_read(live["install"])
-        # Set TTL to NONCE_TTL_S - 1 (= 59min 59s in the future) — boundary.
+        # Set TTL to NONCE_TTL_S - 1 (= 1s inside the window) — boundary.
         data["pending_actions"][run_id]["ttl_expires_at"] = uj.iso_plus(
             uj.now_iso(), NONCE_TTL_S - 1
         )
@@ -2993,7 +2995,7 @@ class TestLiveThreeFactorGate:
             f"reason={_refusal_reason(out)!r}: {out}"
         )
 
-    async def test_nonce_ttl_boundary_60m01s_expired(self, live_harness) -> None:
+    async def test_nonce_ttl_boundary_8h_plus_1s_expired(self, live_harness) -> None:
         """Expiry backdated to now − (NONCE_TTL_S + 1) so strict now > ttl fires with proportional margin."""
         from daemon.tools.upgrade_journal import NONCE_TTL_S
         live = live_harness
@@ -3013,6 +3015,114 @@ class TestLiveThreeFactorGate:
         )
         assert _refusal_reason(out) == "nonce-expired", (
             f"expected nonce-expired at TTL+1s past, got: {out}"
+        )
+
+    # ── user-origin WINDOW boundary (60min, SEPARATE from the nonce TTL) ──
+    # The 2026-12-20 split widened the promote NONCE to 8h while the
+    # user-origin provenance WINDOW stays at the 60min DF-4 hazard
+    # boundary. These two pins exercise the gate's window leg with the
+    # real live_harness helpers, and the width-lock assert keeps the
+    # window from silently following the nonce to 8h.
+
+    async def test_user_origin_window_boundary_minus_1s_still_valid(
+        self, live_harness
+    ) -> None:
+        """A window stamped at USER_ORIGIN_WINDOW_S - 1s is still valid:
+        the comparison is strict (``now > expires_at``), so the 3-factor
+        gate proceeds and the tool arms the fake-live /tmp install."""
+        from daemon.tools.upgrade_journal import USER_ORIGIN_WINDOW_S
+        live = live_harness
+        # Width-lock: the window must NOT follow the nonce TTL to 8h.
+        assert USER_ORIGIN_WINDOW_S == 60 * 60, USER_ORIGIN_WINDOW_S
+        run_id, nonce, grouped = await self._mint_nonce(live)
+        self._stamp_window(live, content=grouped)
+        live["windows"][INSTANCE_ID]["expires_at"] = uj.iso_plus(
+            uj.now_iso(), USER_ORIGIN_WINDOW_S - 1
+        )
+        out = await live["tools"]["system_upgrade"].ainvoke(
+            {"target_env": "live", "version": "1.2.3", "dry_run": False,
+             "user_confirmed": True, "nonce": grouped}
+        )
+        assert _refusal_reason(out) is None, (
+            f"in-window user-origin marker should NOT be a refusal, got "
+            f"reason={_refusal_reason(out)!r}: {out}"
+        )
+        assert "UPGRADE ARMED" in out, (
+            f"expected in-window user-origin marker to arm the gate, got: {out}"
+        )
+
+    async def test_user_origin_window_boundary_expired(
+        self, live_harness
+    ) -> None:
+        """A window whose expires_at is already past (strict now > expires)
+        refuses ``user-confirmation-missing`` and the text NAMES the window
+        as expired (W1 hardening: the failing value is stated, not guessed)."""
+        from daemon.tools.upgrade_journal import USER_ORIGIN_WINDOW_S
+        live = live_harness
+        # Width-lock: the window must NOT follow the nonce TTL to 8h.
+        assert USER_ORIGIN_WINDOW_S == 60 * 60, USER_ORIGIN_WINDOW_S
+        run_id, nonce, grouped = await self._mint_nonce(live)
+        self._stamp_window(live, content=grouped)
+        live["windows"][INSTANCE_ID]["expires_at"] = uj.iso_plus(
+            uj.now_iso(), -1
+        )
+        out = await live["tools"]["system_upgrade"].ainvoke(
+            {"target_env": "live", "version": "1.2.3", "dry_run": False,
+             "user_confirmed": True, "nonce": grouped}
+        )
+        assert _refusal_reason(out) == "user-confirmation-missing", out
+        assert "user-origin window" in out, (
+            f"the refusal must name the user-origin window, got: {out}"
+        )
+        assert "expired at" in out, (
+            f"the refusal must state the expired window, got: {out}"
+        )
+
+    # ── width-lock counter-mutations (pure predicates, journal-twin) ─────
+    # Each predicate is the pin for ONE control; the mutants prove each pin
+    # reds on the mutation it guards and stays green on the OTHER control's
+    # mutation (the two widths must stay independent).
+
+    @staticmethod
+    def _nonce_width_pin(value: int) -> bool:
+        """The NONCE pin as a pure predicate (8h, Emperor directive)."""
+        return value == 8 * 60 * 60
+
+    @staticmethod
+    def _window_width_pin(value: int) -> bool:
+        """The WINDOW pin as a pure predicate (60min, DF-4 boundary)."""
+        return value == 60 * 60
+
+    def test_counter_mutation_nonce_reverted_reds_nonce_only(self) -> None:
+        """Reverting the nonce width to 60min REDS only the NONCE pin."""
+        from daemon.tools.upgrade_journal import (
+            NONCE_TTL_S,
+            USER_ORIGIN_WINDOW_S,
+        )
+        assert self._nonce_width_pin(NONCE_TTL_S)
+        assert self._window_width_pin(USER_ORIGIN_WINDOW_S)
+        mutant = 60 * 60  # the pre-directive ADR-036 width
+        assert not self._nonce_width_pin(mutant), (
+            "NONCE pin failed to redden on the 60min revert mutant"
+        )
+        assert self._window_width_pin(mutant), (
+            "WINDOW pin reddened on a NONCE-only mutation"
+        )
+
+    def test_counter_mutation_window_widened_reds_window_only(self) -> None:
+        """Widening the window to 8h REDS only the WINDOW pin."""
+        from daemon.tools.upgrade_journal import (
+            NONCE_TTL_S,
+            USER_ORIGIN_WINDOW_S,
+        )
+        assert self._nonce_width_pin(NONCE_TTL_S)
+        assert self._window_width_pin(USER_ORIGIN_WINDOW_S)
+        mutant = 8 * 60 * 60  # the nonce width must NOT leak into the window
+        assert not self._window_width_pin(mutant), (
+            "WINDOW pin failed to redden on the 8h widening mutant"
+        )
+        assert self._nonce_width_pin(mutant), (
+            "NONCE pin reddened on a WINDOW-only mutation"
         )
 
     async def test_nonce_verification_unavailable(self, live_harness) -> None:
