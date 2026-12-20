@@ -12,6 +12,7 @@ import { TestBed } from '@angular/core/testing';
 import { AppComponent } from './app.component';
 import { QA_BOOTSTRAP } from './qa-bootstrap';
 import { QaStateService, type NotifyReason } from './services/qa-state.service';
+import { QaApiService } from './services/qa-api.service';
 
 interface FakeState {
   fatal: WritableSignal<string | null>;
@@ -176,5 +177,124 @@ describe('AppComponent — ONE action, hash-driven reason line', () => {
     expect(region).not.toBeNull();
     expect(region?.getAttribute('role')).toBe('alert');
     expect(region?.textContent).toContain('required_unanswered');
+  });
+});
+
+describe('AppComponent — editing binding', () => {
+  it('calls state.setEdited(questionId, boolean) when a card emits editing', async () => {
+    const fake = makeFakeState();
+    const question = {
+      id: 'q1',
+      ordinal: 1,
+      text: 'Describe',
+      answer_type: 'text',
+      required: false,
+      recommended_option: null,
+      options: [],
+      answer: null,
+      saved_at: null,
+      has_detail: false,
+      detail_short: null,
+      detail_visibility: null,
+    };
+    fake.questions.set([question] as unknown as readonly unknown[]);
+    await TestBed.configureTestingModule({
+      imports: [AppComponent],
+      providers: [
+        { provide: QA_BOOTSTRAP, useValue: { viewId: 'viewqaspatest', token: 'tok-a1b2' } },
+        { provide: QaStateService, useValue: fake },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(AppComponent);
+    fixture.detectChanges();
+    fixture.detectChanges();
+
+    const textarea = fixture.nativeElement.querySelector('textarea') as HTMLTextAreaElement;
+    textarea.value = 'hello';
+    textarea.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    expect(fake.setEdited).toHaveBeenCalledWith('q1', true);
+  });
+});
+
+describe('AppComponent — real-service notify busy DOM', () => {
+  it('disables the button + aria-busy + Working… while notify is pending, then clears', async () => {
+    const question = {
+      id: 'q1',
+      ordinal: 1,
+      text: 'Describe',
+      answer_type: 'text',
+      required: false,
+      recommended_option: null,
+      options: [],
+      answer: null,
+      saved_at: null,
+      has_detail: false,
+      detail_short: null,
+      detail_visibility: null,
+    };
+    const snapshot = {
+      view_id: 'viewqaspatest',
+      title: 'Q&A',
+      creator_agent_id: null,
+      questions: [question],
+      commit: { state: 'none', committed_at: null, answer_set_hash: null },
+      required_total: 0,
+      required_answered: 0,
+      can_commit: true,
+      answer_set_hash: 'h0',
+      last_notified_hash: null,
+      last_notified_at: null,
+    };
+
+    let resolveNotify!: (ack: unknown) => void;
+    const notifyPromise = new Promise((resolve) => {
+      resolveNotify = resolve;
+    });
+    const fakeApi = {
+      hasSession: true,
+      state: jest.fn(() => Promise.resolve(snapshot)),
+      answer: jest.fn(),
+      notify: jest.fn(() => notifyPromise),
+    };
+
+    await TestBed.configureTestingModule({
+      imports: [AppComponent],
+      providers: [
+        { provide: QA_BOOTSTRAP, useValue: { viewId: 'viewqaspatest', token: 'tok-a1b2' } },
+        { provide: QaApiService, useValue: fakeApi },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(AppComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const button = () => fixture.nativeElement.querySelector('[data-testid="notify-btn"]') as HTMLButtonElement;
+    expect(button().disabled).toBe(false);
+
+    button().click();
+    fixture.detectChanges();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(button().disabled).toBe(true);
+    expect(button().getAttribute('aria-busy')).toBe('true');
+    expect(button().textContent?.trim()).toBe('Working…');
+
+    resolveNotify({
+      notified: true,
+      committed: true,
+      committed_at: '2026-12-20T05:00:00+00:00',
+      answer_set_hash: 'h1',
+      last_notified_hash: 'h1',
+      notified_at: '2026-12-20T05:00:01+00:00',
+    });
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(button().disabled).toBe(true);
+    expect(button().textContent?.trim()).toBe('Notify the creator');
   });
 });

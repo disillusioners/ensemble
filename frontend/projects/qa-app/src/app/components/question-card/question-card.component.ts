@@ -266,7 +266,7 @@ export class QuestionCardComponent {
     return this.singleDraft();
   }
 
-private setDirty(next: boolean): void {
+  private setDirty(next: boolean): void {
     if (this.dirty === next) {
       return;
     }

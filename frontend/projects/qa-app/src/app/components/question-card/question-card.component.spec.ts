@@ -361,3 +361,204 @@ describe('QuestionCardComponent — source pins (ruling fences)', () => {
     expect(appComponentSrc).toContain('detailUrl(question.ordinal)');
   });
 });
+
+describe('QuestionCardComponent — editing output (draft parity)', () => {
+  let fixture: ComponentFixture<QuestionCardComponent>;
+
+  beforeEach(async () => {
+    jest.useFakeTimers();
+    await TestBed.configureTestingModule({
+      imports: [QuestionCardComponent],
+      providers: [{ provide: QA_BOOTSTRAP, useValue: { viewId: 'viewqaspatest', token: 'tok-a1b2' } }],
+    }).compileComponents();
+    fixture = TestBed.createComponent(QuestionCardComponent);
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  function render(question: QaQuestion): void {
+    fixture.componentRef.setInput('question', question);
+    fixture.detectChanges();
+    fixture.detectChanges();
+  }
+
+  it('emits editing(true) on a text input before the 700ms debounce fires', () => {
+    const q = normalizeQuestion(
+      {
+        id: 'q-text',
+        ordinal: 1,
+        text: 'Describe',
+        answer_type: 'text',
+        required: false,
+        recommended_option: null,
+        options: [],
+        answer: null,
+        saved_at: null,
+        has_detail: false,
+        detail_short: null,
+        detail_visibility: null,
+      },
+      0,
+    );
+    render(q);
+    const editingSpy = jest.fn();
+    fixture.componentInstance.editing.subscribe(editingSpy);
+    const saveSpy = jest.fn();
+    fixture.componentInstance.save.subscribe(saveSpy);
+
+    const textarea = fixture.nativeElement.querySelector('textarea') as HTMLTextAreaElement;
+    textarea.value = 'hello';
+    textarea.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    expect(editingSpy).toHaveBeenCalledWith(true);
+    // before debounce fires, save not yet emitted
+    expect(saveSpy).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(0);
+    expect(editingSpy).toHaveBeenCalledTimes(1);
+    jest.advanceTimersByTime(700);
+    fixture.detectChanges();
+    expect(saveSpy).toHaveBeenCalled();
+    // transitions only: no second editing(true)
+    expect(editingSpy.mock.calls.filter((c) => c[0] === true)).toHaveLength(1);
+  });
+
+  it('emits editing(true) on a single option change', () => {
+    const q = normalizeQuestion(
+      {
+        id: 'q-single',
+        ordinal: 1,
+        text: 'Pick',
+        answer_type: 'single',
+        required: false,
+        recommended_option: null,
+        options: ['A', 'B'],
+        answer: null,
+        saved_at: null,
+        has_detail: false,
+        detail_short: null,
+        detail_visibility: null,
+      },
+      0,
+    );
+    render(q);
+    const editingSpy = jest.fn();
+    fixture.componentInstance.editing.subscribe(editingSpy);
+
+    (fixture.componentInstance as any).onOptionChange('A', { target: { checked: true } } as unknown as Event);
+    fixture.detectChanges();
+
+    expect(editingSpy).toHaveBeenCalledWith(true);
+  });
+
+  it('multi: unchecking the LAST option emits editing(true) and no save', () => {
+    const q = normalizeQuestion(
+      {
+        id: 'q-multi',
+        ordinal: 1,
+        text: 'Pick all',
+        answer_type: 'multi',
+        required: false,
+        recommended_option: null,
+        options: ['A', 'B'],
+        answer: ['A'],
+        saved_at: null,
+        has_detail: false,
+        detail_short: null,
+        detail_visibility: null,
+      },
+      0,
+    );
+    render(q);
+    const editingSpy = jest.fn();
+    fixture.componentInstance.editing.subscribe(editingSpy);
+    const saveSpy = jest.fn();
+    fixture.componentInstance.save.subscribe(saveSpy);
+
+    (fixture.componentInstance as any).onOptionChange('A', { target: { checked: false } } as unknown as Event);
+    fixture.detectChanges();
+
+    expect(editingSpy).toHaveBeenCalledWith(true);
+    expect(saveSpy).not.toHaveBeenCalled();
+  });
+
+  it('emits editing(false) when the parent answer catches up to the draft', () => {
+    const q = normalizeQuestion(
+      {
+        id: 'q-text2',
+        ordinal: 1,
+        text: 'Describe',
+        answer_type: 'text',
+        required: false,
+        recommended_option: null,
+        options: [],
+        answer: null,
+        saved_at: null,
+        has_detail: false,
+        detail_short: null,
+        detail_visibility: null,
+      },
+      0,
+    );
+    render(q);
+    const editingSpy = jest.fn();
+    fixture.componentInstance.editing.subscribe(editingSpy);
+
+    // dirty the draft
+    const textarea = fixture.nativeElement.querySelector('textarea') as HTMLTextAreaElement;
+    textarea.value = 'hello';
+    textarea.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    expect(editingSpy).toHaveBeenCalledWith(true);
+
+    // parent updates answer to match the draft
+    const q2 = normalizeQuestion(
+      {
+        id: 'q-text2',
+        ordinal: 1,
+        text: 'Describe',
+        answer_type: 'text',
+        required: false,
+        recommended_option: null,
+        options: [],
+        answer: 'hello',
+        saved_at: null,
+        has_detail: false,
+        detail_short: null,
+        detail_visibility: null,
+      },
+      0,
+    );
+    fixture.componentRef.setInput('question', q2);
+    fixture.detectChanges();
+    fixture.detectChanges();
+
+    expect(editingSpy).toHaveBeenCalledWith(false);
+  });
+
+  it('an unchanged card emits no editing on render', () => {
+    const q = normalizeQuestion(
+      {
+        id: 'q-unchanged',
+        ordinal: 1,
+        text: 'Describe',
+        answer_type: 'text',
+        required: false,
+        recommended_option: null,
+        options: [],
+        answer: 'hi',
+        saved_at: null,
+        has_detail: false,
+        detail_short: null,
+        detail_visibility: null,
+      },
+      0,
+    );
+    const editingSpy = jest.fn();
+    fixture.componentInstance.editing.subscribe(editingSpy);
+    render(q);
+    expect(editingSpy).not.toHaveBeenCalled();
+  });
+});
