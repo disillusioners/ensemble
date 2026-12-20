@@ -83,22 +83,21 @@
 #
 #     psql "$READ_ONLY_DSN" -A -t -c "SET default_transaction_read_only=on" \
 #       -c "WITH claim_rows AS (
-#             SELECT meta_key, meta_value,
-#                    (meta_value->>'_context_key') AS ck
+#             SELECT meta_key, meta_value, context_key
 #             FROM shared_context_metadata
 #             WHERE (meta_key LIKE 'wt.active.%' OR meta_key LIKE 'wt.claim.%')
 #               AND jsonb_typeof(meta_value) = 'object'
 #               AND meta_value ? 'path'
 #           ),
 #           ctx AS (
-#             SELECT meta_key, meta_value,
-#                    count(DISTINCT meta_value->>'_context_key') OVER (PARTITION BY meta_key) AS d
+#             SELECT meta_key, meta_value, context_key,
+#                    count(DISTINCT context_key) OVER (PARTITION BY meta_key) AS d
 #             FROM claim_rows
 #           )
 #           SELECT json_build_object(
 #             'scope','whole-table',
 #             'rows', (SELECT json_object_agg(meta_key, meta_value) FROM claim_rows),
-#             'context_keys', (SELECT json_object_agg(meta_key, meta_value->>'_context_key')
+#             'context_keys', (SELECT json_object_agg(meta_key, context_key)
 #                              FROM claim_rows
 #                              WHERE meta_key IN (SELECT meta_key FROM ctx WHERE d = 1)),
 #             'ambiguous_keys', (SELECT json_agg(meta_key) FROM ctx WHERE d <> 1),
@@ -753,10 +752,18 @@ def successor_gate(tag, state_present, promoted, promote_events=None):
 def read_census(census_path):
     """Load the `wt.active.*` / `wt.claim.*` census rows (JSON object).
 
-    N2 (2026-12-15): ... (unchanged).  Additionally reads optional top-level
-    `context_keys` (meta_key->context_key), `ambiguous_keys` (list) and
-    `read_at`, and attaches `_context_key` / `_context_key_ambiguous` to each
-    row.  Returns (rows, err, meta).
+    N2 (2026-12-15): the census input is a JSON OBJECT of the form
+    {"scope": "whole-table", "rows": {<kv rows>}}.  A bare {<kv rows>}
+    object (no scope key) is a PARTITIONED read — shared_meta_kv returns
+    ONE partition, so a bare object cannot prove it covers every lane; it
+    is refused (census_scope_partition).  The scope marker must be the
+    literal "whole-table".
+
+    Optionally reads top-level `context_keys` (meta_key -> context_key),
+    `ambiguous_keys` (list) and `read_at`, and attaches `_context_key` /
+    `_context_key_ambiguous` to each row.  Returns (rows, err, meta).
+    A legacy census (no context_keys) yields no enrichment and reproduces
+    the previous behaviour.
     """
     if not census_path:
         return None, "no-census-source", {}
@@ -904,8 +911,7 @@ class Ctx:
             self.staged_source = "none"
         self.instance_liveness, self.instance_status_info, self.instance_status_err = read_instance_status(instance_status_arg)
         # apply-mode hard refuse for explicitly passed but unreadable
-        if (apply_mode and instance_status_cli and self.instance_status_err
-                and str(self.instance_status_err).startswith("instance-status-unreadable")):
+        if (apply_mode and instance_status_arg and self.instance_status_err):
             print("REFUSE(instance-status-unreadable-in-apply-mode): " + self.instance_status_err, file=sys.stderr)
             sys.exit(78)
         self.census_rows, self.census_err, self.census_meta = read_census(census_arg)

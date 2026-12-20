@@ -1706,7 +1706,50 @@ def evaluate_lane_ownership(
 ) -> OwnershipDecision:
     """Decide whether a LIVE lane owns the candidate.
 
-    (docstring unchanged)
+    WHY: FIXTURE 3.  Nine worktrees were clean, pushed and
+    ``origin/latest..HEAD = 0`` — and were the working checkouts of a RUNNING
+    commission.  Tree hygiene is not a warrant; a live lane's working
+    checkouts are protected REGARDLESS of class match.  The reclaim skill
+    says the same in its own words: the exclusions of RULE 3(c) include "any
+    tree named in a live commission or carrying a ``wt.active.*``/
+    ``wt.claim.*`` census row".
+
+    ``census_complete`` says whether the ownership census read SUCCEEDED.
+    It defaults to False because the dangerous reading is the silent one: an
+    empty (or failed) census read is not proof that no lane claims the
+    candidate, and the reclaim skill says so — "If the census read returns
+    ``{}`` for your own partition, liveness + the 48h filter are the only
+    real protection for other lanes' trees".  So an incomplete census yields
+    UNKNOWN, which REFUSES; only a complete census may report NOT_OWNED.
+
+    ``ownership_applies`` says whether the candidate's CLASS has a
+    lane-ownership concept at all.  It defaults to True (the four original
+    verdicts, unchanged).  When the caller sets it False — a system path no
+    lane owns, e.g. the journald vacuum or a user cache — the verdict is
+    ``OWNERSHIP_NOT_APPLICABLE``: the lookup is INAPPLICABLE, not unknown,
+    so the ownership gate does NOT block and the class is explicitly CLEARED
+    of the ownership question.
+
+    THE ORDER OF THE VERDICTS (the one thing a reader must not get wrong):
+
+    1. a LIVE lane claim wins over EVERYTHING — "the owner's lifecycle is
+       the tap": an owner lane's live worktrees stay protected regardless of
+       class match, so NOT_APPLICABLE can never override a live claim;
+    2. ``ownership_applies=False`` yields NOT_APPLICABLE — permissive, never
+       a refusal;
+    3. an owner whose state cannot be established is UNKNOWN, and UNKNOWN
+       refuses — a lane we cannot see is a lane we must not sweep;
+    4. a CLOSED lane releases the tree, but only when the census read
+       SUCCEEDED (an incomplete read may simply not carry the row of ANOTHER
+       live lane that owns the same path);
+    5. a complete census with no claim is NOT_OWNED.
+
+    An owner whose state cannot be established is UNKNOWN, and UNKNOWN
+    refuses — a lane we cannot see is a lane we must not sweep.
+
+    The four evidence fields (owner_instance, owner_status, liveness_source,
+    liveness_read_at) are copied from the DECIDING ownership; not_owned and
+    not_applicable carry None.
     """
     normalised = normalise_path(candidate)
     if normalised is None:
@@ -1824,6 +1867,7 @@ def evaluate_lane_ownership(
         liveness_read_at=None,
     )
 
+
 def ownership_not_applicable(
     reason: str = "class_has_no_lane_ownership_concept",
 ) -> OwnershipDecision:
@@ -1886,8 +1930,26 @@ def lane_ownerships_from_kv_rows(
 ) -> tuple[LaneOwnership, ...]:
     """Turn ``wt.active.*`` / ``wt.claim.*`` census rows into ownership records.
 
-    Owner-instance liveness is an INPUT (core stays pure).  See the module
-    design notes.
+    WHY: the house census is the visible record of which lane owns which
+    working checkout.  A row whose ``state`` is ``active`` is a LIVE claim —
+    the lane owns the path right now, whatever the tree's hygiene says.
+
+    The row's ``path`` is matched EXACTLY (component-wise) against the
+    candidate; a row that names a directory owns what is under it too.
+
+    Owner-instance liveness is an INPUT (core stays pure).  Decision table
+    (evaluated in this order): (a) state in the DEAD vocab -> DEAD; (b) owner
+    resolved AND map AND status in the LIVE set -> ALIVE; (c) owner resolved
+    AND map AND status in the TERMINAL set -> DEAD; (d) owner resolved AND map
+    AND status present but in NEITHER set -> UNKNOWN; (e) owner id resolved but
+    NOT in the map -> unresolved for the fallback; (f) fallback (owner
+    unresolved, or map is None): state in the LIVE vocab -> ALIVE, else
+    UNKNOWN (state_nonlive_owner_unresolved when the owner is unresolved, or
+    state_nonlive_owner_unverified when an owner id exists but no map was
+    supplied).  HARD RULES: with instance_liveness=None the classification of
+    every row is EXACTLY the previous behaviour; NO state value alone clears a
+    claim except the pre-existing DEAD vocabulary; an unresolved/unreadable
+    owner NEVER yields DEAD.
     """
     statuses = instance_liveness.statuses if instance_liveness is not None else None
     read_at_map = instance_liveness.read_at if instance_liveness is not None else None
