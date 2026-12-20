@@ -1429,6 +1429,17 @@ def boot_sweep(
     rather than be near-invisible.  The system leg is untouched (a
     system-manager failure is still REPORTED).
     """
+    # Production-default runner (2026-12-20): the real caller
+    # (daemon/api.py _ram_boot_sweep) invokes boot_sweep() with no runner,
+    # so `runner` arrives as None.  Every sibling entry point normalizes
+    # `runner = runner or run` before use; boot_sweep historically did NOT,
+    # which let None reach _cleanup_unit_outcome -> _stop_unit_outcome ->
+    # _invoke_runner(None, ...) where inspect.signature(None) raises
+    # TypeError (caught internally) and then `runner(argv, ...)` raises
+    # TypeError: 'NoneType' object is not callable — surfaced as
+    # "user:ensemble-exec-...service: TypeError" in the boot error list.
+    # Normalize once here, matching the sibling entry points.
+    runner = runner or run
     if buses is None:
         # Transition safety (2026-12-19): sweep BOTH managers
         # UNCONDITIONALLY, USER leg FIRST.  The resolved spawn bus is
