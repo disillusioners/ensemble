@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [v0.32.108] — 2026-12-20
+
+### Q&A Angular shell — REVIEW fix round 1 (stage-only, no promote): notify 404 keeps the form, card drafts reach the hash gate, 503 committed_at text
+
+- **F1 (blocking) — a notify 404 no longer renders the fatal "This view no longer exists" panel:** `QaStateService.notify()` dropped `not_found` from the fatal escalation (only `unauthorized` / `interstitial` still escalate, as `saveAnswer` always did). A notify 404 now sets a dismissible notice and calls `load()`; the server's `_service_error` fails closed to the uniform 404 for ANY untyped exception on the notify route, so a transient fault keeps the form, while a genuine deletion re-404s on `/state` and reaches the fatal 'not-found' panel through `load()`'s existing path.
+- **F2 — "unsaved changes" parity:** the question card's in-progress draft state (the 700 ms text/custom debounce window and the last-multi-uncheck path, which emits no save) is now surfaced as an `editing` output → `QaStateService.editedIds` OR'd into `unsavedEdits`; `editedIds` resets on a successful `load()`. During those windows the button is ENABLED with reason "unsaved changes" (template §8.7 parity); an errored save keeps it enabled (parity ruling unchanged).
+- **F3 — 503 text:** when the notify 503 body carries `committed_at`, the notice says the answers were committed but the creator could not be notified — retry (the 503 hash is never adopted; the dedup stamp may be unpersisted).
+- **F5 — spec tightening:** the 409 spec asserts the literal `missing ordinals: 1`; a real-service DOM test pins busy → disabled (`aria-busy`, "Working…") → cleared without faking `canNotify`; the card `editing` output has its own spec (debounce, single, last-uncheck, parent-catch-up). **Tests:** jest qa-app **5 suites / 79 tests**; `build:qa-app` shell gate PASS; probe **92/92**; router tests **81 passed**.
+- **F4 (409 alert placement / per-card missing marks) deferred** — recorded decision: the inline `role=alert` region is spec-compliant; relocating it or marking cards is a follow-up.
+- **Pins:** base `f9a96c5ab` (re-synced onto `f73bdf7f2`, the v0.32.107 lineage); fix module `sonic/qa-fix-f1f2` (`6612a3669`) merged `84b9ce832`; re-sync merge `2dc3c7393`. Stage-only, NO promote; this commission adds ZERO migrations (delta vs v0.32.107 is empty).
+
 ## [v0.32.107] — 2026-12-20
 
 - Stage-tree retire owner-liveness leg (claim-liveness-core-exec + docs + fix round: owner-liveness claim classification, fail-closed; pooled SQL recipe fix); stage-only, no promote
