@@ -6136,11 +6136,14 @@ def bounded_git_probe(cwd: Path, *args: str) -> tuple[int, str, str]:
 GIT_CHECKOUT_TIMEOUT_S = 30.0
 
 # The canonical executor family list (scripts/upgrade/executor_family.sh
-# `executor_family_paths` — 18 payload-relative paths). PYTHON MIRROR:
+# `executor_family_paths` — 33 payload-relative paths). PYTHON MIRROR:
 # the shell file is the single definition for STAGING; this tuple is the
 # daemon-side copy the advance's coverage + parity gates consume. The
 # mirror is pinned to the shell list by test_executor_family_payload.sh
-# (byte-parity leg) — extend BOTH together, never one.
+# (byte-parity leg) — extend BOTH together, never one. (The pre-2026-12-20
+# list was 35: the pre-cutover legacy public-views pair
+# scripts/systemd/ensemble-views{,.service} was RETIRED from the payload by
+# the satellites-cutover lane and stays in the repo as an archived reference.)
 EXECUTOR_FAMILY_PATHS: tuple[str, ...] = (
     "scripts/upgrade/_build_frontend.sh",
     "scripts/upgrade/adopt-unit.sh",
@@ -6156,8 +6159,6 @@ EXECUTOR_FAMILY_PATHS: tuple[str, ...] = (
     "scripts/upgrade/status.sh",
     "scripts/stop-ensemble.sh",
     "scripts/install-dir-guard.sh",
-    "scripts/systemd/ensemble-views",
-    "scripts/systemd/ensemble-views.service",
     "scripts/maintenance/disk_sweep_fence.sh",
     "scripts/maintenance/disk_inflight_detector.py",
     "scripts/maintenance/disk_class_budget.py",

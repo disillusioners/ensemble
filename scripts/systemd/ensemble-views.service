@@ -1,3 +1,6 @@
+# ARCHIVED 2026-12-20 — pre-cutover legacy public-views unit/wrapper; NOT in
+# the release payload (retired from scripts/upgrade/executor_family.sh);
+# kept for rollback reference — procedure: docs/runbooks/satellites-cutover.md
 # Ensemble public live-views surface (standalone role) — ARTIFACT, not applied.
 # The house shape is inherited from scripts/systemd/ensemble-daemon.service
 # (the ONLY .service in the repo, and a TEMPLATE that is never installed

@@ -38,7 +38,12 @@ TARGET = pathlib.Path(os.environ.get(
 ELEMENTS = {
     'census: NON_SHIPPED_SIBLINGS allow-list definition': 'NON_SHIPPED_SIBLINGS="scripts/upgrade/boot_smoke.sh',
     'census: allow-list entry boot_smoke.sh': 'NON_SHIPPED_SIBLINGS="scripts/upgrade/boot_smoke.sh',
-    'census: allow-list entry pointer-alias-repair.sh': 'scripts/upgrade/pointer-alias-repair.sh"',
+    # TRANSLATION (satellites-cutover 2026-12-20): the pointer-alias entry is
+    # no longer the LAST line of the assignment — the landed wording closes
+    # the list with the new remove_legacy_views_unit.sh entry. The CLAIM is
+    # unchanged (the pointer-alias entry is inside the allow-list definition).
+    'census: allow-list entry pointer-alias-repair.sh': 'scripts/upgrade/pointer-alias-repair.sh\nscripts/upgrade/remove_legacy_views_unit.sh"',
+    'census: allow-list entry remove_legacy_views_unit.sh (satellites-cutover 2026-12-20, the legacy-views removal helper)': 'scripts/upgrade/remove_legacy_views_unit.sh"',
     'census: anti-rot leg (the allow-list cannot rot)': 'assert_eq "every NON_SHIPPED sibling still exists on disk"',
     'census: anti-leak leg (the exclusion is deliberate and pinned)': 'assert_eq "no NON_SHIPPED sibling appears in the family list"',
     'census: allow-list membership is literal (grep -Fqx)': 'printf \'%s\\n\' "$NON_SHIPPED_SIBLINGS" | grep -Fqx "$rel" && continue',

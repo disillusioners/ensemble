@@ -96,6 +96,17 @@ set -u
 # declared HERE, not in a side list: it ships in BOTH the staged payload
 # and the flat install, and the stamp covers it (the stamp must vouch for
 # everything that ships).
+# RETIRED FROM THE PAYLOAD (satellites-cutover, 2026-12-20): the pre-cutover
+# legacy public-views pair — scripts/systemd/ensemble-views (the exec
+# WRAPPER) + scripts/systemd/ensemble-views.service (the unit) — is NO
+# LONGER a family member: it does not ship, and it is NOT in
+# executor_family_exec_paths() anymore. The two artifacts STAY in the repo
+# as ARCHIVED references (rollback needs the exact unit text to restore;
+# docs/runbooks/{ensemble-views-standalone,live-views-standalone,systemd-
+# adoption,satellites-cutover}.md and docs/guidelines/guideline-live-views-
+# standalone.md reference them). The removal helper is
+# scripts/upgrade/remove_legacy_views_unit.sh (operator-run, NON_SHIPPED
+# sibling below).
 executor_family_paths() {
     cat <<'EOF'
 scripts/upgrade/_build_frontend.sh
@@ -112,8 +123,6 @@ scripts/upgrade/stage.sh
 scripts/upgrade/status.sh
 scripts/stop-ensemble.sh
 scripts/install-dir-guard.sh
-scripts/systemd/ensemble-views
-scripts/systemd/ensemble-views.service
 scripts/maintenance/disk_sweep_fence.sh
 scripts/maintenance/disk_inflight_detector.py
 scripts/maintenance/disk_class_budget.py
@@ -180,18 +189,19 @@ executor_family_daemon_slice_paths() {
 # ``<python> <script>``), and listing a non-executable member in this list
 # would make executor_family_install FAIL its exec-bit post-condition.
 #
-# scripts/systemd/ensemble-views is here for THE SAME reason: it is an
-# executable .sh that the public-surface unit runs DIRECTLY (the unit's
-# ExecStart), so a copy that dropped its exec bit would arrive unusable — a
-# non-executable wrapper is a broken unit (systemd refuses to start it).  The
-# unit artifact beside it (scripts/systemd/ensemble-views.service) is NOT
-# here: it is 100644 by nature, and listing a non-executable member in this
-# list would make executor_family_install FAIL its exec-bit post-condition.
+# RETIRED (satellites-cutover, 2026-12-20): scripts/systemd/ensemble-views is
+# NO LONGER in this list — it is no longer a family member at all (the pair
+# is archived in the repo, not shipped; see the executor_family_paths()
+# retirement note). Its old entry read: it was an executable .sh the
+# public-surface unit ran DIRECTLY (the unit's ExecStart), so a copy that
+# dropped its exec bit would arrive unusable. The unit artifact beside it
+# (scripts/systemd/ensemble-views.service) was never here: 100644 by nature,
+# and listing a non-executable member in this list would make
+# executor_family_install FAIL its exec-bit post-condition.
 executor_family_exec_paths() {
     cat <<'EOF'
 scripts/stop-ensemble.sh
 scripts/install-dir-guard.sh
-scripts/systemd/ensemble-views
 scripts/maintenance/disk_sweep_fence.sh
 scripts/maintenance/run_disk_inflight_detector.sh
 scripts/maintenance/retire_stage_trees.sh
@@ -470,8 +480,15 @@ executor_family_verify_working_tree_census() {
     #     alias (idempotent, operator-run by hand: it reads the live
     #     releases/state.json and probes the live /livez) — it needs the live
     #     install, not a payload.
+    #   scripts/upgrade/remove_legacy_views_unit.sh
+    #     An OPERATOR removal helper for the pre-cutover legacy public-views
+    #     unit (satellites-cutover §4a, 2026-12-20): root-run by hand against
+    #     the LIVE host's /etc/systemd placement + the live install dir, with
+    #     --root/--install-dir overrides for its fenced test. Needs the live
+    #     install (backup dir, journal/upgrade.log), not a payload.
     local non_shipped_siblings="scripts/upgrade/boot_smoke.sh
-scripts/upgrade/pointer-alias-repair.sh"
+scripts/upgrade/pointer-alias-repair.sh
+scripts/upgrade/remove_legacy_views_unit.sh"
 
     if [ -z "$root" ] || [ ! -d "$root" ]; then
         printf 'executor_family_verify_working_tree_census: %s is not a directory (usage: <root>)\n' "${root:-<empty>}" >&2

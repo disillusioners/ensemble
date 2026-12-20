@@ -47,6 +47,7 @@ from typing import Any, AsyncIterator
 from daemon.services.standalone_mode import ROLE_PUBLIC_SURFACE
 from daemon.standalone_public_app import (
     PUBLIC_ALLOWLIST,
+    PublicHealthState,
     VersionParityGate,
     format_startup_manifest,
     log_mint_base_tripwire,
@@ -633,6 +634,33 @@ def _effective_base_tier(
     return "bind-evidence"
 
 
+def publish_parity_refresh(
+    app_state: Any,
+    gate: VersionParityGate,
+    engine: Any = None,
+) -> PublicHealthState:
+    """Refresh the version-parity gate and PUBLISH the new state.
+
+    THE BUG THIS CLOSES (2026-12-20): the boot path assigned
+    ``app.state.public_health`` ONCE, and the refresher loop called
+    ``gate.refresh`` and DISCARDED the returned object — so the served
+    state stayed the boot-time snapshot forever (``resolve_health`` in
+    ``daemon/standalone_public_app.py`` reads exactly that attribute).
+    One helper serves BOTH call sites so the boot read and the periodic
+    tick can never drift apart again.
+
+    The assignment is a single reference swap on an attribute the health
+    route reads per request ⇒ atomic under the GIL: a reader sees either
+    the old or the new state, never a torn one. ``gate.refresh`` never
+    raises (it keeps the last state on failure), so neither does this.
+
+    Returns the state that was published.
+    """
+    state = gate.refresh(engine)
+    app_state.public_health = state
+    return state
+
+
 @asynccontextmanager
 async def public_surface_lifespan(app: Any) -> AsyncIterator[None]:
     """The standalone's role-scoped lifespan.
@@ -898,13 +926,18 @@ async def public_surface_lifespan(app: Any) -> AsyncIterator[None]:
             main_base_url=main_base_url(config),
             install_dir=_resolve_install_dir(),
         )
-        app.state.public_health = gate.refresh(engine)
+        publish_parity_refresh(app_state=app.state, gate=gate, engine=engine)
 
         async def _refresh_parity() -> None:
             while True:
                 try:
                     await asyncio.sleep(PARITY_REFRESH_INTERVAL_S)
-                    await asyncio.to_thread(gate.refresh, engine)
+                    # The refresh's RETURN must be PUBLISHED onto
+                    # app.state.public_health — discarding it froze the
+                    # served body at the boot snapshot (2026-12-20 fix).
+                    await asyncio.to_thread(
+                        publish_parity_refresh, app.state, gate, engine
+                    )
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:  # pragma: no cover - defensive
@@ -984,6 +1017,7 @@ __all__ = [
     "STANDALONE_POOL_SIZE",
     "SidecarEnqueueResult",
     "public_surface_lifespan",
+    "publish_parity_refresh",
 ]
 
 #: The shim's PUBLIC instance-attribute set — the CONTRACT
