@@ -67,23 +67,29 @@ export interface AnswerAck {
   readonly required_total: number;
   readonly required_answered: number;
   readonly can_commit: boolean;
+  /**
+   * The server-side hash of the CURRENT answer set (C7 envelope, additive).
+   * The FE never computes a hash: it adopts this into state so the notify
+   * disable rule sees the post-save hash without waiting for a refresh.
+   */
+  readonly answer_set_hash?: string | null;
 }
 
-/** ``POST .../commit`` 200 payload. */
-export interface CommitAck {
-  readonly committed_at: string;
-  readonly answer_set_hash: string;
-  readonly answers: ReadonlyArray<{ readonly question_id: string; readonly value: AnswerValue }>;
-}
-
-/** ``POST .../notify`` 200 payload (``notified:false`` carries the dedup reason). */
+/**
+ * ``POST .../notify`` 200 payload. ONE request composes required-gate →
+ * dedup → cap → commit → signal server-side; ``notified:false`` is the
+ * idempotent short-circuit and carries the dedup reason.
+ */
 export interface NotifyAck {
   readonly notified: boolean;
   readonly reason?: string | null;
   readonly job_id?: string | null;
+  readonly committed?: boolean | null;
+  readonly committed_at?: string | null;
   readonly answer_set_hash?: string | null;
   readonly last_notified_hash?: string | null;
   readonly last_notified_at?: string | null;
+  readonly notified_at?: string | null;
 }
 
 /** Structural equality for the three answer shapes (used for no-op suppression). */
