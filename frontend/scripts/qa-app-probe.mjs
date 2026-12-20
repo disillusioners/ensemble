@@ -22,8 +22,8 @@
  *   0b. load failure (S3) — a 500 on /state renders the load-error panel (never the
  *       empty state) and Retry re-loads the questions.
  *   0c. hostile baked view id (O3) — `..` is rejected at boot with NO API request.
- *   1.  main flow — boot, title/progress from /state, four answer shapes, commit +
- *       notify.
+ *   1.  main flow — boot, title/progress from /state, four answer shapes, one notify
+ *       action + hash disable gate + typed 409.
  *   1b. save-error isolation (S1) — a failed save marks only its card; another
  *       card's success does not clear it; the retry clears it.
  *   1c. request deadline (S2) — a hung /answer fails at the deadline, busy clears.
@@ -49,7 +49,7 @@
  * Exit code 0 = PASS, 1 = FAIL.
  */
 import { spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, extname, join, normalize, sep } from 'node:path';
@@ -240,6 +240,8 @@ const questions = [
     required: true,
     recommended_option: 'PostgreSQL',
     options: ['PostgreSQL', 'SQLite', 'MySQL'],
+    has_detail: true,
+    detail_short: null,
   },
   {
     id: 'q2',
@@ -284,8 +286,28 @@ function canCommit() {
   return requiredAnswered() === questions.filter((q) => q.required).length;
 }
 
+function answerSetHash() {
+  const obj = {};
+  for (const [key, value] of [...answers.entries()].sort()) {
+    obj[key] = value;
+  }
+  return createHash('sha256').update(JSON.stringify(obj)).digest('hex');
+}
+
+function missingRequired() {
+  const out = [];
+  for (const q of questions.filter((x) => x.required).sort((a, b) => a.ordinal - b.ordinal)) {
+    const value = answers.get(q.id);
+    if (!answers.has(q.id) || !isValidAnswer(q, value)) {
+      out.push(q);
+    }
+  }
+  return out;
+}
+
 function currentState() {
   const now = new Date().toISOString();
+  const hash = answerSetHash();
   return {
     view_id: VIEW_ID,
     title: 'Probe: architecture decisions',
@@ -299,12 +321,12 @@ function currentState() {
       // N2: the daemon's vocabulary is 'none' / 'committed' — never 'open'.
       state: committedAt === null ? 'none' : 'committed',
       committed_at: committedAt,
-      answer_set_hash: committedAt === null ? null : 'hash-1',
+      answer_set_hash: committedAt === null ? null : hash,
     },
     required_total: questions.filter((q) => q.required).length,
     required_answered: requiredAnswered(),
     can_commit: canCommit(),
-    answer_set_hash: 'hash-1',
+    answer_set_hash: hash,
     last_notified_hash: notifiedHash,
     last_notified_at: notifiedAt,
   };
@@ -573,20 +595,28 @@ function createProbeServer() {
           required_total: questions.filter((q) => q.required).length,
           required_answered: requiredAnswered(),
           can_commit: canCommit(),
+          answer_set_hash: answerSetHash(),
         });
         return;
       }
 
       if (method === 'POST' && rest === '/commit') {
+        // TRIPOWIRE: kept answering so assertions can prove it is never called.
         requests.push(record);
-        if (!canCommit()) {
-          json(res, 409, { error: 'required_unanswered' });
+        const missing = missingRequired();
+        if (missing.length > 0) {
+          json(res, 409, {
+            error: 'required_unanswered',
+            missing_question_ids: missing.map((q) => q.id),
+            missing_question_ordinals: missing.map((q) => q.ordinal),
+          });
           return;
         }
         committedAt = new Date().toISOString();
+        const hash = answerSetHash();
         json(res, 200, {
           committed_at: committedAt,
-          answer_set_hash: 'hash-1',
+          answer_set_hash: hash,
           answers: [...answers.entries()].map(([question_id, value]) => ({ question_id, value })),
         });
         return;
@@ -594,17 +624,39 @@ function createProbeServer() {
 
       if (method === 'POST' && rest === '/notify') {
         requests.push(record);
-        if (!canCommit()) {
-          json(res, 409, { error: 'required_unanswered' });
+        const missing = missingRequired();
+        if (missing.length > 0) {
+          json(res, 409, {
+            error: 'required_unanswered',
+            missing_question_ids: missing.map((q) => q.id),
+            missing_question_ordinals: missing.map((q) => q.ordinal),
+          });
           return;
         }
-        if (notifiedHash === 'hash-1') {
-          json(res, 200, { notified: false, reason: 'no_changes_since_last_notify' });
+        const currentHash = answerSetHash();
+        if (notifiedHash !== null && notifiedHash === currentHash) {
+          json(res, 200, {
+            notified: false,
+            reason: 'no_changes_since_last_notify',
+            answer_set_hash: currentHash,
+            last_notified_hash: notifiedHash,
+            last_notified_at: notifiedAt,
+            creator_signal: 'queued',
+          });
           return;
         }
-        notifiedHash = 'hash-1';
+        committedAt = committedAt === null ? new Date().toISOString() : committedAt;
+        notifiedHash = currentHash;
         notifiedAt = new Date().toISOString();
-        json(res, 200, { notified: true, job_id: 'probe-job-1', answer_set_hash: 'hash-1' });
+        json(res, 200, {
+          notified: true,
+          committed: true,
+          committed_at: committedAt,
+          answer_set_hash: currentHash,
+          last_notified_hash: currentHash,
+          notified_at: notifiedAt,
+          job_id: 'probe-job-1',
+        });
         return;
       }
 
@@ -695,7 +747,7 @@ async function dialogOpen(page) {
 }
 
 async function openDetail(page, cardIndex = 0) {
-  await page.locator('[data-testid="question-card"]').nth(cardIndex).locator('[data-testid="detail-btn"]').click();
+  await page.locator('[data-testid="question-card"]').nth(cardIndex).locator('[data-testid="detail-popup-btn"]').click();
   await page.locator('[data-testid="detail-iframe"]').waitFor({ state: 'visible', timeout: 10_000 });
 }
 
@@ -1064,7 +1116,7 @@ async function main() {
   const timeoutElapsed = Math.round((Date.now() - stallStartedAt) / 1000);
   check('a hung request surfaces as a save failure (network/timeout) instead of hanging forever', timeoutChip === true, `after ~${timeoutElapsed}s`);
   check('the deadline fired near the 15s bound (not an infinite hang)', timeoutElapsed >= 10 && timeoutElapsed <= 30, `${timeoutElapsed}s`);
-  check('busy cleared: the commit button is usable again after the abort', (await page.locator('[data-testid="commit-btn"]').isDisabled()) === false);
+  check('busy cleared: the notify button is usable again after the abort', (await page.locator('[data-testid="notify-btn"]').isDisabled()) === false);
 
   // ============ S2b leg — POST-HEADERS body stall (the deadline stays armed) ============
   console.log('--- leg 1d (S2b): headers sent, body never completes ⇒ deadline aborts the read ---');
@@ -1092,23 +1144,85 @@ async function main() {
   check('the post-headers stall recovered within the deadline bound', bodyStallElapsed >= 10 && bodyStallElapsed <= 30, `${bodyStallElapsed}s`);
   check('busy cleared after the body-stall abort: the notify button is usable again', (await page.locator('[data-testid="notify-btn"]').isDisabled()) === false);
 
-  // commit + notify
-  const commitButton = page.locator('[data-testid="commit-btn"]');
+  // one notify action + hash disable gate + typed 409
   const notifyButton = page.locator('[data-testid="notify-btn"]');
-  await page.waitForFunction(() => document.querySelector('[data-testid="commit-btn"]')?.disabled === false, null, { timeout: 10_000 });
-  check('commit button enables once every required question is answered', !(await commitButton.isDisabled()));
-  check('notify button enables once every required question is answered', !(await notifyButton.isDisabled()));
 
-  await commitButton.click();
-  await waitFor(() => findRequests('POST', '/commit').length === 1, 10_000, 'POST /commit');
-  await page.waitForSelector('[data-testid="notice"]', { timeout: 10_000 });
-  check('commit 200 renders the commit notice', ((await page.locator('[data-testid="notice"]').textContent()) ?? '').includes('committed'));
+  // Reload to a clean client state (no in-flight/errored saves) while the
+  // server still holds the saved answers and has never been notified.
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForSelector('[data-testid="question-card"]', { timeout: 15_000 });
+  check('no commit-btn exists in the DOM (one-button shell)', (await page.locator('[data-testid="commit-btn"]').count()) === 0);
 
+  // (a) first load (never notified): ENABLED, reason "changes not yet notified"
+  check('notify button is enabled on first load (never notified)', !(await notifyButton.isDisabled()));
+  const reasonA = ((await page.locator('[data-testid="notify-reason"]').textContent()) ?? '').trim();
+  check('first load reason is "changes not yet notified"', reasonA === 'changes not yet notified', reasonA);
+
+  // (b) a required question still unanswered: ENABLED, reason "required questions unanswered";
+  //     click -> exactly one POST /notify (409), inline-error contains required_unanswered
+  //     + missing ordinal, no notice banner, committedAt/null notifiedHash stay null,
+  //     zero POST /commit.
+  answers.delete('q1');
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForSelector('[data-testid="question-card"]', { timeout: 15_000 });
+  check('with a required question unanswered: notify button is enabled', !(await notifyButton.isDisabled()));
+  const reasonB = ((await page.locator('[data-testid="notify-reason"]').textContent()) ?? '').trim();
+  check('unanswered reason is "required questions unanswered"', reasonB === 'required questions unanswered', reasonB);
+  const notifyCountBeforeB = findRequests('POST', '/notify').length;
+  const commitCountBeforeB = findRequests('POST', '/commit').length;
   await notifyButton.click();
-  await waitFor(() => findRequests('POST', '/notify').length === 1, 10_000, 'POST /notify');
+  await waitFor(() => findRequests('POST', '/notify').length > notifyCountBeforeB, 10_000, 'POST /notify (required gate)');
+  check('exactly one POST /notify was sent on the required-gate click', findRequests('POST', '/notify').length === notifyCountBeforeB + 1);
+  await page.waitForSelector('[data-testid="inline-error"]', { timeout: 10_000 });
+  const inlineB = ((await page.locator('[data-testid="inline-error"]').textContent()) ?? '').trim();
+  check('inline-error contains required_unanswered', inlineB.includes('required_unanswered'), inlineB);
+  check('inline-error contains the missing ordinal', inlineB.includes('missing ordinals: 1'), inlineB);
+  check('notice banner is absent after the 409', (await page.locator('[data-testid="notice"]').count()) === 0);
+  check('committedAt is still null after the 409', committedAt === null);
+  check('notifiedHash is still null after the 409', notifiedHash === null);
+  check('zero POST /commit across the required-gate click', findRequests('POST', '/commit').length === commitCountBeforeB);
+
+  // (c) answer the remaining required questions: ENABLED, reason "changes not yet notified";
+  //     ONE click -> exactly ONE POST /notify (200 notified:true), ZERO POST /commit,
+  //     notice contains "notified", notify-btn DISABLED, reason "no changes since last notify";
+  //     a second click is impossible (assert isDisabled instead).
+  const q1Card = page.locator('[data-testid="question-card"]').nth(0);
+  await q1Card.locator('input[type="radio"]').first().check();
+  await waitFor(() => findRequests('POST', '/answer').some((r) => r.body?.question_id === 'q1'), 10_000, 'POST /answer (q1)');
+  await waitFor(async () => ((await page.locator('[data-testid="notify-reason"]').textContent()) ?? '').trim() === 'changes not yet notified', 10_000, 'reason becomes changes not yet notified');
+  const reasonC = ((await page.locator('[data-testid="notify-reason"]').textContent()) ?? '').trim();
+  check('after answering: reason is "changes not yet notified"', reasonC === 'changes not yet notified', reasonC);
+  check('after answering: notify button is enabled', !(await notifyButton.isDisabled()));
+  const notifyCountBeforeC = findRequests('POST', '/notify').length;
+  await notifyButton.click();
+  await waitFor(() => findRequests('POST', '/notify').length > notifyCountBeforeC, 10_000, 'POST /notify (success)');
+  check('exactly one POST /notify on the success click', findRequests('POST', '/notify').length === notifyCountBeforeC + 1);
   await page.waitForFunction(() => (document.querySelector('[data-testid="notice"]')?.textContent ?? '').includes('notified'), null, { timeout: 10_000 });
-  const notifyNotice = ((await page.locator('[data-testid="notice"]').textContent()) ?? '').trim();
-  check('notify 200 renders the notified notice', notifyNotice.includes('notified'), notifyNotice);
+  const noticeC = ((await page.locator('[data-testid="notice"]').textContent()) ?? '').trim();
+  check('success notice contains "notified"', noticeC.includes('notified'), noticeC);
+  check('zero POST /commit after the success click', findRequests('POST', '/commit').length === 0);
+  check('notify button is disabled after success', await notifyButton.isDisabled());
+  const reasonC2 = ((await page.locator('[data-testid="notify-reason"]').textContent()) ?? '').trim();
+  check('after success reason is "no changes since last notify"', reasonC2 === 'no changes since last notify', reasonC2);
+  check('second click impossible (button disabled)', await notifyButton.isDisabled());
+
+  // (d) edit one answer: after its save ack the button is ENABLED, reason "changes not yet notified";
+  //     click -> ONE more POST /notify (200), back to DISABLED; total /notify count == 2 across c+d.
+  const q3InputD = page.locator('[data-testid="question-card"]').nth(2).locator('[data-testid="text-input"]');
+  await q3InputD.fill('Please keep the release window short (re-edited).');
+  await q3InputD.blur();
+  await waitFor(() => findRequests('POST', '/answer').filter((r) => r.body?.question_id === 'q3').length > 1, 10_000, 'POST /answer (q3 edit)');
+  await waitFor(async () => ((await page.locator('[data-testid="notify-reason"]').textContent()) ?? '').trim() === 'changes not yet notified', 10_000, 'reason becomes changes not yet notified after edit');
+  const reasonD = ((await page.locator('[data-testid="notify-reason"]').textContent()) ?? '').trim();
+  check('after edit: reason is "changes not yet notified"', reasonD === 'changes not yet notified', reasonD);
+  check('after edit: notify button is enabled', !(await notifyButton.isDisabled()));
+  const notifyCountBeforeD = findRequests('POST', '/notify').length;
+  await notifyButton.click();
+  await waitFor(() => findRequests('POST', '/notify').length > notifyCountBeforeD, 10_000, 'POST /notify (second)');
+  check('one more POST /notify on the second click', findRequests('POST', '/notify').length === notifyCountBeforeD + 1);
+  check('total /notify across c+d == 2 (success clicks)', findRequests('POST', '/notify').length === notifyCountBeforeB + 3);
+  check('notify button disabled again after second success', await notifyButton.isDisabled());
+  check('total POST /commit == 0', findRequests('POST', '/commit').length === 0);
 
   const mainViolations = await collectViolations(page);
   check('zero CSP violations during the shell flow', mainViolations.length === 0, JSON.stringify(mainViolations.slice(0, 3)));
@@ -1320,10 +1434,11 @@ async function main() {
   check('a correctly-shaped close message FROM the detail frame closes the dialog', closedByMessage === true);
 
   // Nonce runtime: every <style> Angular/CDK injected must carry the served nonce.
+  const currentNonce = await page.evaluate(() => document.querySelector('qa-root')?.getAttribute('ngcspnonce') ?? '');
   const injectedStyles = await page.evaluate(() =>
     Array.from(document.querySelectorAll('style')).map((style) => ({ nonce: style.nonce ?? '', size: (style.textContent ?? '').length })),
   );
-  const nonceLess = injectedStyles.filter((style) => style.nonce !== servedNonce);
+  const nonceLess = injectedStyles.filter((style) => style.nonce !== currentNonce);
   check(
     'Angular/CDK injected at least one runtime <style> carrying the per-response nonce',
     injectedStyles.length >= 1 && nonceLess.length === 0,
@@ -1335,7 +1450,7 @@ async function main() {
   //   - the leg-2b frame-ancestors 'none' refusal (negative control)
   // The injected S1/S2 failures are deliberate 500s, so their resource-load line is
   // expected too.
-  const EXPECTED_CONSOLE = /cors|access-control-allow-origin|err_failed|frame-ancestors|refused to (?:display|frame)|status of 500/i;
+  const EXPECTED_CONSOLE = /cors|access-control-allow-origin|err_failed|frame-ancestors|refused to (?:display|frame)|status of 500|status of 409/i;
   const expectedConsole = consoleErrors.filter((line) => EXPECTED_CONSOLE.test(line));
   const unexpectedConsole = consoleErrors.filter((line) => !EXPECTED_CONSOLE.test(line));
   console.log('  [info] console lines: total=' + String(consoleErrors.length) + ' expected-refusal=' + String(expectedConsole.length) + ' unexpected=' + String(unexpectedConsole.length));
