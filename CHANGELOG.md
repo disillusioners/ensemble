@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [v0.32.113] — 2026-12-20
+
+### Promote-nonce TTL 60min → 8h — split from the user-origin provenance window (stage-only, no promote)
+
+- **Promote-nonce TTL widened:** `NONCE_TTL_S` 60min → 480min (8h) per Emperor directive 2026-12-20 (Discord, verbatim: "sometime i busy, or sleeping, 1h is too short").
+- **TTL split from the user-origin provenance window:** `NONCE_TTL_S` no longer governs the user-origin window — NEW `USER_ORIGIN_WINDOW_S = 60 * 60` stays 60min (separate DF-4 control, NOT widened); `manager.stamp_user_origin_window` now imports/stamps `USER_ORIGIN_WINDOW_S` (fallback literal `USER_ORIGIN_WINDOW_S = 60 * 60`).
+- **Prompt-assent token TTL decoupled:** now its own `PROMPT_ASSENT_TOKEN_TTL_S = 60 * 60` (stays 60min).
+- **Prose updated:** `daemon/tools/upgrade_tools.py` (dry-run banner, nonce-expired refusal, docstring); `agents/ari/tools_note.md` (+ prompt-artifact baseline re-pin); `agents/maintenancer/knowledge/06-restart-upgrade-runbook.md`; ADR-036 dated amendment.
+- **Pins/tests updated:** drift guard for both constants in `tests/unit/tools/test_upgrade_journal.py` (+ counter-mutations); nonce boundary both directions in `tests/unit/tools/test_upgrade_tools.py`; window boundary both directions; `tests/mocks/upgrade_tools_live_safety_mock.py` expired-nonce probe backdate now `NONCE_TTL_S`-relative; window fixtures in `tests/unit/tools/test_agent_restart.py` and `tests/test_agent_restart_sim.sh`.
+- **Release pins:** stage only, NO promote; this commission adds ZERO migrations — the tag-to-tag migration delta vs v0.32.112 is empty (verified: `git diff --stat v0.32.112..HEAD -- daemon/migrations/versions/` empty); next free slot v0.32.113 (verified against `git ls-remote --tags origin` — highest v0.32.112).
+
 ## [v0.32.112] — 2026-12-20
 
 ### RAM-guard boot sweep — production-default runner fix (stage-only, no promote)
