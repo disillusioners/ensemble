@@ -356,6 +356,7 @@
 #                         [--instance-status FILE]
 #                         [--proc-root PATH (TEST SEAM ONLY)]
 #                         [--lsof-fixture FILE (TEST SEAM ONLY)]
+#                         [--pid-probe-fixture FILE (TEST SEAM ONLY)]
 #                         [--apply] [--json] [--ceremony-closed]
 set -euo pipefail
 
@@ -381,6 +382,7 @@ PROC_ROOT="/proc"
 # mode; the ARG wins over the ENV value when both are present.
 LSOF_FIXTURE_ENV="${ENSEMBLE_LSOF_FIXTURE:-}"
 LSOF_FIXTURE_CLI=""
+PID_PROBE_FIXTURE_CLI=""
 APPLY=0
 JSON=0
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -396,6 +398,7 @@ while [[ $# -gt 0 ]]; do
     --instance-status) INSTANCE_STATUS="$2"; INSTANCE_STATUS_CLI="$2"; shift 2 ;;
     --proc-root) PROC_ROOT="$2"; shift 2 ;;   # TEST SEAM ONLY — never in prod
     --lsof-fixture) LSOF_FIXTURE_CLI="$2"; shift 2 ;;   # TEST SEAM ONLY — never in prod
+    --pid-probe-fixture) PID_PROBE_FIXTURE_CLI="$2"; shift 2 ;;   # TEST SEAM ONLY — never in prod
     --apply) APPLY=1; shift ;;
     --json) JSON=1; shift ;;
     --ceremony-closed) shift ;;   # legacy no-op — NOT required to act
@@ -430,8 +433,9 @@ fi
 
 python3 - "$REPO" "$CURRENT" "$ROLLBACK" "$STAGED" "$APPLY" "$JSON" \
           "$INSTALL_ROOT" "$CENSUS" "$PROC_ROOT" "$SCRIPT_DIR" \
-          "$LSOF_FIXTURE" "$INSTANCE_STATUS" "$INSTANCE_STATUS_CLI" <<'PYEOF'
+          "$LSOF_FIXTURE" "$INSTANCE_STATUS" "$INSTANCE_STATUS_CLI" "$PID_PROBE_FIXTURE_CLI" <<'PYEOF'
 import json, os, re, subprocess, sys, time, hashlib
+from typing import Mapping
 from datetime import datetime, timezone
 
 repo, current, rollback = sys.argv[1], sys.argv[2].strip(), sys.argv[3].strip()
@@ -442,6 +446,7 @@ install_root, census_arg, proc_root, script_dir = (
 lsof_fixture_arg = sys.argv[11].strip() if len(sys.argv) > 11 else ""
 instance_status_arg = sys.argv[12].strip() if len(sys.argv) > 12 else ""
 instance_status_cli = sys.argv[13].strip() if len(sys.argv) > 13 else ""
+pid_probe_fixture_arg = sys.argv[14].strip() if len(sys.argv) > 14 else ""
 #: THE CLASS PREDICATE's sidecar legs (docs/runbooks/stage-tree-lifecycle.md
 #: §3 (b)) — BOTH build-provenance sidecars, at their EXACT depths.  The FE
 #: sidecar is FIVE levels deep: a shallow sweep misses it.
@@ -493,6 +498,14 @@ try:
         path_is_within,
         read_process_table,
         tree_owner_uid,
+        PROOF_COMPLETE,
+        PROOF_ERROR,
+        PROOF_VANISHED,
+        PrivilegedPidProof,
+        privileged_probe_command,
+        probe_unreadable_pid,
+        parse_pid_probe,
+        unclassified_unreadable_pids,
     )
 except Exception as exc:  # fail closed — refuse, never guess
     VOCAB_OK, VOCAB_ERR = False, f"{type(exc).__name__}: {exc}"
@@ -958,6 +971,12 @@ class Ctx:
         # LAZILY: a pass that never asks for an occupancy verdict never pays
         # for the scan.
         self._occupancy_scans: dict = {}
+        self._pid_proofs: dict = {}
+        self._pid_proofs_elapsed_ms: dict = {}
+        self._pid_probe_cleared: dict = {}
+        self._pid_probe_held: dict = {}
+        self._pid_probe_error: dict = {}
+        self._pid_probe_vanished: dict = {}
         # ── THE PRIVILEGED LSOF CAPTURE (FACT 3) — ONE cached capture per
         # decision pass, built LAZILY like the /proc scans above.  The cached
         # value is `(participates, scan_or_none)`: participates=False means
@@ -1022,8 +1041,26 @@ class Ctx:
                 reason=f"proc:{owner_error or 'owner-uid-unknown'}",
             )
         scan = self.occupancy_scan(owner_uid)
-        return evaluate_occupancy(
-            scan, real_path, owner_uid=owner_uid, owner_uid_error=owner_error)
+        proofs = self.pid_proofs(scan, owner_uid)
+        dec = evaluate_occupancy(
+            scan, real_path, owner_uid=owner_uid, owner_uid_error=owner_error,
+            privileged_proofs=proofs)
+        # EXACT per-pass proof accounting for telemetry (never per-tree sums):
+        # the cached proofs dict is the source of truth for probed/error/
+        # vanished; a COMPLETE proof whose pid this decision HELD is held;
+        # cleared pids accumulate in a SET per owner uid.
+        proofs_map = self._pid_proofs.get(owner_uid, {})
+        if owner_uid not in self._pid_probe_cleared:
+            self._pid_probe_cleared[owner_uid] = set()
+        self._pid_probe_cleared[owner_uid].update(dec.cleared_pids)
+        self._pid_probe_held[owner_uid] = {
+            pid for pid, pr in proofs_map.items()
+            if pr.state == PROOF_COMPLETE and pid in set(dec.held_pids)}
+        self._pid_probe_error[owner_uid] = sum(
+            1 for pr in proofs_map.values() if pr.state == PROOF_ERROR)
+        self._pid_probe_vanished[owner_uid] = sum(
+            1 for pr in proofs_map.values() if pr.state == PROOF_VANISHED)
+        return dec
 
     # ── THE PRIVILEGED LSOF LEG (FACT 3) — the completeness lever ──────────
     # ONE cached capture per decision pass (like the /proc scans above);
@@ -1172,6 +1209,72 @@ class Ctx:
             source="fixture",
         )
 
+    def pid_proofs(self, scan, owner_uid):
+        cached = self._pid_proofs.get(owner_uid)
+        if cached is not None:
+            return cached
+        started = time.monotonic()
+        # (a) vocabulary import failed ⇒ abstain
+        if not VOCAB_OK:
+            self._pid_proofs[owner_uid] = {}
+            self._pid_proofs_elapsed_ms[owner_uid] = int((time.monotonic() - started) * 1000)
+            return {}
+        pids = unclassified_unreadable_pids(scan, owner_uid)
+        if not pids:
+            self._pid_proofs[owner_uid] = {}
+            self._pid_proofs_elapsed_ms[owner_uid] = int((time.monotonic() - started) * 1000)
+            return {}
+        # (c) proc_root != /proc ⇒ abstain
+        if proc_root != "/proc" and not pid_probe_fixture_arg:
+            self._pid_proofs[owner_uid] = {}
+            self._pid_proofs_elapsed_ms[owner_uid] = int((time.monotonic() - started) * 1000)
+            return {}
+        # (b) fixture given
+        if pid_probe_fixture_arg:
+            payload = None
+            file_err = None
+            try:
+                with open(pid_probe_fixture_arg, encoding="utf-8") as fh:
+                    payload = json.load(fh)
+            except (OSError, ValueError) as exc:
+                file_err = f"pid-probe-fixture-unreadable:{type(exc).__name__}"
+            proofs = {}
+            if file_err is not None:
+                for pid in pids:
+                    proofs[pid] = PrivilegedPidProof(
+                        pid=pid, state=PROOF_ERROR, source="fixture",
+                        error=file_err)
+            else:
+                if not isinstance(payload, Mapping):
+                    payload = None
+                for pid in pids:
+                    if payload is None:
+                        proofs[pid] = PrivilegedPidProof(
+                            pid=pid, state=PROOF_ERROR, source="fixture",
+                            error="pid-probe-fixture-invalid")
+                    else:
+                        proofs[pid] = parse_pid_probe(payload, pid, source="fixture")
+            self._pid_proofs[owner_uid] = proofs
+            self._pid_proofs_elapsed_ms[owner_uid] = int((time.monotonic() - started) * 1000)
+            return proofs
+        # (d) real sudo probe
+        proofs = {}
+        for pid in pids:
+            argv = privileged_probe_command(pid)
+            try:
+                r = subprocess.run(list(argv), capture_output=True, text=True, timeout=60)
+                stdout, stderr, rc, timed_out = r.stdout, r.stderr, r.returncode, False
+            except subprocess.TimeoutExpired:
+                stdout, stderr, rc, timed_out = None, None, None, True
+            except OSError:
+                stdout, stderr, rc, timed_out = None, None, None, False
+            proofs[pid] = probe_unreadable_pid(
+                pid, run_capture=lambda a, s=stdout, e=stderr, c=rc, t=timed_out: (s, e, c, t),
+                proc_root=proc_root, source="sudo-lsof-p")
+        self._pid_proofs[owner_uid] = proofs
+        self._pid_proofs_elapsed_ms[owner_uid] = int((time.monotonic() - started) * 1000)
+        return proofs
+
     def lsof_capture(self):
         """THE LSOF CAPTURE, cached per decision pass.
 
@@ -1266,6 +1369,45 @@ class Ctx:
                 f"cwd-names={len(scan.cwd_paths)};open-names={open_names};"
                 f"excluded={len(self._lsof_excluded)};"
                 f"elapsed_ms={self.lsof_elapsed_ms})")
+
+    def pid_probe_telemetry(self, scan=None, owner_uid=None):
+        """ONE new STDERR line per pass for the pid-proof leg.
+
+        If no scan/owner_uid given, pick the first cached occupancy scan.
+        """
+        if scan is None:
+            if self._occupancy_scans:
+                uid0 = sorted(self._occupancy_scans)[0]
+                scan = self._occupancy_scans[uid0]
+                owner_uid = uid0
+            else:
+                scan = None
+                owner_uid = None
+        if owner_uid is None:
+            # no scan ran ⇒ not-needed
+            return "state=not-needed"
+        if not VOCAB_OK:
+            return "state=abstained(reason=vocabulary-import-failed)"
+        try:
+            ps = unclassified_unreadable_pids(scan, owner_uid)
+        except Exception:
+            ps = ()
+        if not ps:
+            return "state=not-needed"
+        if proc_root != "/proc" and not pid_probe_fixture_arg:
+            return "state=abstained(reason=proc-root-test-seam)"
+        source = "fixture" if pid_probe_fixture_arg else "sudo"
+        proofs = self._pid_proofs.get(owner_uid, {})
+        probed = len(proofs)
+        cleared_n = len(self._pid_probe_cleared.get(owner_uid) or ())
+        held_n = len(self._pid_probe_held.get(owner_uid) or ())
+        error_n = self._pid_probe_error.get(owner_uid, 0)
+        vanished_n = self._pid_probe_vanished.get(owner_uid, 0)
+        # if proofs empty but pids non-empty due to abstain? handled.
+        elapsed = self._pid_proofs_elapsed_ms.get(owner_uid, 0)
+        return (f"state=complete(source={source};probed={probed};cleared={cleared_n};"
+                f"held={held_n};error={error_n};vanished={vanished_n};"
+                f"elapsed_ms={elapsed})")
 
     def held_pids(self, real_path):
         """Live pids whose cwd is under the tree; None when unknowable.
@@ -1801,6 +1943,7 @@ sys.stderr.write(f"occupancy-census telemetry: {ctx.occupancy_telemetry()}\n")
 # abstention reason when the leg did not run (a test seam).  stdout keeps
 # only the stable classification tokens (byte-identity leg, D7 leg d/e).
 sys.stderr.write(f"lsof-census telemetry: {ctx.lsof_telemetry()}\n")
+sys.stderr.write(f"pid-probe telemetry: {ctx.pid_probe_telemetry()}\n")
 sys.stderr.write(archive_note + "\n")
 
 if json_mode:

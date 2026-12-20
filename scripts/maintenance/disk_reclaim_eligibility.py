@@ -296,6 +296,9 @@ __all__ = [
     "OCCUPANCY_UNKNOWN",
     "LSOF_COMPLETE",
     "LSOF_ERROR",
+    "PROOF_COMPLETE",
+    "PROOF_ERROR",
+    "PROOF_VANISHED",
     "RECLAIMABLE",
     "REFUSED",
     "REFUSED_UNKNOWN",
@@ -319,6 +322,7 @@ __all__ = [
     "OccupancyScan",
     "OccupancyDecision",
     "LsofScan",
+    "PrivilegedPidProof",
     "CandidateSize",
     "CeilingBudget",
     "SelectionPlan",
@@ -343,6 +347,10 @@ __all__ = [
     "evaluate_unpushed_commits",
     "evaluate_d4_reachability",
     "evaluate_occupancy",
+    "unclassified_unreadable_pids",
+    "privileged_probe_command",
+    "probe_unreadable_pid",
+    "parse_pid_probe",
     "parse_lsof_fpn",
     "evaluate_lsof_occupancy",
     "merge_occupancy_legs",
@@ -548,6 +556,24 @@ LSOF_COMPLETE = "complete"
 #: stderr content (``lsof: WARNING: can't stat(...)`` — a PARTIAL result).
 #: An ERROR capture is UNTRUSTWORTHY and the leg's verdict is UNKNOWN.
 LSOF_ERROR = "error"
+
+# ── THE PRIVILEGED PID PROOF'S STATE VOCABULARY (the non-dumpable pid) ─────
+# WHY a second vocabulary: a NON-DUMPABLE same-uid process (a user systemd
+# agent, a gpg-agent, anything that called prctl(PR_SET_DUMPABLE, 0)) makes
+# EVERY /proc leg unreadable, so the uid-scoped census answers UNKNOWN and
+# the strict merge refuses every candidate.  The pid inspector is a
+# PRIVILEGED, READ-ONLY command (`sudo -n -- lsof -a -p <pid> -Fpn`) whose
+# output is classified into these three states:
+#:   PROOF_COMPLETE  — the capture is trustworthy and the pid's open names
+#:                     were read (or, for PROOF_VANISHED, there are none).
+#:   PROOF_ERROR     — the capture could not answer (a spawn failure, a
+#:                     warning/rc>=2/timeout, or "no names for a LIVE pid"):
+#:                     the pid stays UNKNOWN and UNKNOWN refuses.
+#:   PROOF_VANISHED  — lsof reported no open files AND the pid is GONE from
+#:                     the proc root: a reaped process holds nothing.
+PROOF_COMPLETE = "complete"
+PROOF_ERROR = "error"
+PROOF_VANISHED = "vanished"
 
 RECLAIMABLE = "RECLAIMABLE"
 REFUSED = "REFUSED"
@@ -1037,6 +1063,31 @@ class OccupancyScan:
 
 
 @dataclass(frozen=True)
+class PrivilegedPidProof:
+    """The PRIVILEGED, READ-ONLY proof for ONE non-dumpable pid.
+
+    A non-dumpable same-uid process denies every ``/proc`` link, so the
+    uid-scoped leg can only say UNKNOWN about it.  ``sudo -n -- lsof -a -p
+    <pid> -Fpn`` can still read its open files (a read-only capture), and
+    THAT is the proof:
+
+    * ``state`` is one of :data:`PROOF_COMPLETE` / :data:`PROOF_ERROR` /
+      :data:`PROOF_VANISHED`;
+    * ``source`` names HOW the proof was produced (``sudo-lsof-p`` for the
+      real probe, a fixture's own label for the test seam) — telemetry, and
+      a token inside the receipt reason;
+    * ``paths`` are the pid's RESOLVED absolute open names (COMPLETE only);
+    * ``error`` names WHY an ERROR proof could not answer (space-free).
+    """
+
+    pid: int
+    state: str
+    source: str = ""
+    paths: tuple[str, ...] = ()
+    error: str | None = None
+
+
+@dataclass(frozen=True)
 class LsofScan:
     """The PRIVILEGED lsof capture — the completeness lever's EVIDENCE.
 
@@ -1106,6 +1157,11 @@ class OccupancyDecision:
     in_scope_pids: tuple[int, ...] = ()
     vanished: int = 0
     deleted_clears: int = 0
+    #: THE PRIVILEGED PROOF's contribution (the non-dumpable pid): the pids
+    #: the proof CLEARED, and the (pid, source) proof legs that cleared them.
+    #: A cleared pid's own leg_errors never reach ``unknown_reasons``.
+    cleared_pids: tuple[int, ...] = ()
+    proof_legs: tuple[tuple[int, str], ...] = ()
 
     @property
     def held(self) -> bool:
@@ -2240,6 +2296,7 @@ def evaluate_occupancy(
     *,
     owner_uid: int | None = None,
     owner_uid_error: str | None = None,
+    privileged_proofs: Mapping[int, PrivilegedPidProof] | None = None,
 ) -> OccupancyDecision:
     """Decide whether an in-scope process HOLDS the tree.
 
@@ -2344,6 +2401,8 @@ def evaluate_occupancy(
     hold_legs: list[tuple[int, str]] = []
     vanished = 0
     deleted_clears = 0
+    cleared_pids_list: list[int] = []
+    proof_legs_list: list[tuple[int, str]] = []
 
     for row in scan.rows:
         if row.uid is None:
@@ -2376,14 +2435,83 @@ def evaluate_occupancy(
             vanished += row.vanished
             deleted_clears += row.deleted_clears
             continue
+        # THE PRIVILEGED PROOF (the non-dumpable pid): a pid whose legs are
+        # READABLE never consults a proof (a proof must NEVER exempt a
+        # readable holder).  Only an UNREADABLE same-uid row that is NOT
+        # already cgroup-exempt may be classified by a proof.
+        proof = None
+        if privileged_proofs is not None:
+            proof = privileged_proofs.get(row.pid)
+        consulted_proof = bool(proof is not None and row.leg_errors)
+
+        # whether the proof is consulted or not, the READABLE-LEG case (no
+        # leg_errors) is evaluated normally below, including its legs.
+
+        if row.leg_errors:
+            if consulted_proof:
+                # PROOF path: handle the pid's classification here.
+                if proof.state == PROOF_VANISHED:
+                    vanished += 1 + row.vanished
+                    deleted_clears += row.deleted_clears
+                    # skip the pid's errors and any ruling reason; it is gone.
+                    continue
+                if proof.state == PROOF_COMPLETE and not proof.paths:
+                    # F3: an EMPTY "complete" proof is never a clearance.
+                    unknown_reasons.append(
+                        f"proc:pid={row.pid};proof={proof.source}:no-paths")
+                    unknown_reasons.extend(row.leg_errors)
+                    unknown_reasons.append(_ruling_unknown_reason(row, uid_error=None))
+                elif proof.state == PROOF_COMPLETE:
+                    hold, unparseable = _evaluate_captured_names(
+                        proof.paths, tree,
+                        unparseable_reason=(
+                            f"proc:pid={row.pid};proof={proof.source}:unparseable-path"),
+                        hold_leg=f"proof:{proof.source}",
+                    )
+                    if unparseable:
+                        unknown_reasons.extend(unparseable)
+                    if hold is not None:
+                        # A proof path inside the tree HOLDS the tree.
+                        held_pids.append(row.pid)
+                        hold_legs.append((row.pid, f"proof:{proof.source}"))
+                    if hold is None and not unparseable:
+                        # CLEARED: record the pid and the proof leg; do NOT
+                        # add its leg_errors or ruling reason to
+                        # unknown_reasons.
+                        cleared_pids_list.append(row.pid)
+                        proof_legs_list.append((row.pid, proof.source))
+                        vanished += row.vanished
+                        deleted_clears += row.deleted_clears
+                        continue
+                    # a proof that held or was unparseable does NOT clear:
+                    # fall through to add leg_errors + ruling reason ONLY
+                    # when it did not hold (a held pid is a holder, not an
+                    # unknown).  An unparseable proof keeps its unknown reason.
+                    if hold is None:
+                        unknown_reasons.extend(row.leg_errors)
+                        unknown_reasons.append(_ruling_unknown_reason(row, uid_error=None))
+                if proof.state == PROOF_ERROR:
+                    unknown_reasons.append(
+                        f"proc:pid={row.pid};proof={proof.source}:{proof.error or 'error'}")
+                    # fall through to the existing UNKNOWN path
+                # PROOF_ERROR already appended its reason above; the
+                # pid's own leg_errors + ruling reason still apply.
+                if proof.state == PROOF_ERROR:
+                    unknown_reasons.extend(row.leg_errors)
+                    unknown_reasons.append(_ruling_unknown_reason(row, uid_error=None))
+            else:
+                unknown_reasons.extend(row.leg_errors)
+                # The ruling's refusal names WHERE the unclassifiable process
+                # sits (pid + comm + cgroup) — the legs alone do not.
+                unknown_reasons.append(_ruling_unknown_reason(row, uid_error=None))
+        else:
+            # readable legs: evaluate the five legs normally.  A proof is
+            # NEVER consulted for a readable holder.
+            pass
+
         in_scope.append(row.pid)
         vanished += row.vanished
         deleted_clears += row.deleted_clears
-        if row.leg_errors:
-            unknown_reasons.extend(row.leg_errors)
-            # The ruling's refusal names WHERE the unclassifiable process
-            # sits (pid + comm + cgroup) — the legs alone do not.
-            unknown_reasons.append(_ruling_unknown_reason(row, uid_error=None))
 
         # THE FIVE LEGS, in a fixed order, so the receipt always names the
         # leg that saw the hold.
@@ -2461,6 +2589,8 @@ def evaluate_occupancy(
             in_scope_pids=tuple(sorted(in_scope)),
             vanished=vanished,
             deleted_clears=deleted_clears,
+            cleared_pids=tuple(sorted(set(cleared_pids_list))),
+            proof_legs=tuple(sorted(set(proof_legs_list))),
         )
     if held_pids:
         pids = tuple(sorted(set(held_pids)))
@@ -2472,13 +2602,24 @@ def evaluate_occupancy(
             in_scope_pids=tuple(sorted(in_scope)),
             vanished=vanished,
             deleted_clears=deleted_clears,
+            cleared_pids=tuple(sorted(set(cleared_pids_list))),
+            proof_legs=tuple(sorted(set(proof_legs_list))),
         )
+    # NOT_HELD reason: if cleared_pids, append the proof leg tokens.
+    if cleared_pids_list:
+        reason = "proc:no-in-scope-holder;" + ";".join(
+            f"proc:cleared:pid={pid}:leg={src}"
+            for pid, src in sorted(set(proof_legs_list)))
+    else:
+        reason = "proc:no-in-scope-holder"
     return OccupancyDecision(
         verdict=OCCUPANCY_NOT_HELD,
-        reason="proc:no-in-scope-holder",
+        reason=reason,
         in_scope_pids=tuple(sorted(in_scope)),
         vanished=vanished,
         deleted_clears=deleted_clears,
+        cleared_pids=tuple(sorted(set(cleared_pids_list))),
+        proof_legs=tuple(sorted(set(proof_legs_list))),
     )
 
 
@@ -2617,6 +2758,45 @@ def parse_lsof_fpn(
     return LSOF_COMPLETE, None, names_by_pid
 
 
+def _evaluate_captured_names(
+    names: Sequence[str],
+    tree: str,
+    *,
+    unparseable_reason: str,
+    hold_leg: str,
+) -> tuple[str | None, tuple[str, ...]]:
+    """THE SHARED NAME SEMANTICS of the lsof leg and the privileged proof.
+
+    ONE specification, ONE code path (the sibling proof must behave exactly
+    like the lsof leg, so it calls exactly this):
+
+    * an ABSENT (non-str / empty) name is skipped — not a leg failure;
+    * a name that ``normalise_process_path`` REFUSES is UNPARSEABLE: it is
+      returned as a reason (F1: never a clearance) and the walk continues;
+    * every other name is realpath'd; a REALPATH FAILURE keeps the RAW text
+      (the lsof-leg fallback: the name was captured by a privileged reader
+      that could resolve what this parser cannot, and an unresolvable name
+      is never silently cleared) and is still COMPARED;
+    * the FIRST name AT or BELOW ``tree`` (component-wise) stops the walk
+      and returns ``hold_leg``.
+
+    Returns ``(hold_leg_or_None, unparseable_reasons)``.
+    """
+    unparseable: list[str] = []
+    for source in names:
+        if not isinstance(source, str) or not source.strip():
+            continue
+        if normalise_process_path(source) is None:
+            unparseable.append(unparseable_reason)
+            continue
+        resolved, realpath_error = _realpath_hold_source(source)
+        if resolved is None and realpath_error:
+            resolved = source
+        if path_is_within_process(resolved, tree):
+            return hold_leg, tuple(unparseable)
+    return None, tuple(unparseable)
+
+
 def evaluate_lsof_occupancy(
     scan: LsofScan,
     tree_real_path: str,
@@ -2695,56 +2875,29 @@ def evaluate_lsof_occupancy(
     for pid, cwd in sorted(scan.cwd_paths.items()):
         if pid in excluded:
             continue
-        if not cwd:
-            continue
-        if normalise_process_path(cwd) is None:
-            unknown_reasons.append(f"lsof:pid={pid};leg=lsof-cwd:unparseable-path")
-            continue
-        resolved, realpath_error = _realpath_hold_source(cwd)
-        if resolved is None and realpath_error:
-            # THE LSOF LEG'S OWN FALLBACK (its M6 capture contract, KEPT):
-            # an unresolvable captured name keeps its RAW text — the name is
-            # still COMPARED (never dropped, never a silent clear).  The
-            # captured names are KERNEL-resolved by lsof itself; the
-            # unprivileged parser merely cannot traverse a root-owned
-            # directory to CONFIRM the resolution, and on this host that is
-            # the normal case for every root-owned name.
-            #
-            # THE ASYMMETRY WITH THE /proc LEG (stated, and flagged for the
-            # front door): the /proc leg keeps the strict M9 §5 rule — a
-            # realpath failure on a NON-deleted source is a NAMED UNKNOWN leg
-            # (=> REFUSE).  Turning the lsof leg's unresolvable names into
-            # UNKNOWN legs would make the PRIMARY leg permanently UNKNOWN on
-            # any host with root-owned files, and every retirement would be
-            # refused by the per-removal gate.
-            resolved = cwd
-        if path_is_within_process(resolved, tree):
+        hold, unparseable = _evaluate_captured_names(
+            (cwd,), tree,
+            unparseable_reason=f"lsof:pid={pid};leg=lsof-cwd:unparseable-path",
+            hold_leg="cwd")
+        unknown_reasons.extend(unparseable)
+        if hold is not None:
             # NO ancestor-cwd clause: a cwd ABOVE the tree never holds it
             # (the M9 ROOT-PREDICATE RULING) — the direct test is the whole
             # predicate.
             held_pids.append(pid)
-            hold_legs.append((pid, "cwd"))
+            hold_legs.append((pid, hold))
 
     for pid, paths in sorted(scan.open_paths.items()):
         if pid in excluded:
             continue
-        for source in paths:
-            if not isinstance(source, str) or not source.strip():
-                continue  # ABSENT is not a leg failure
-            if normalise_process_path(source) is None:
-                # F1: a hold source that cannot be parsed is NEVER a clear.
-                unknown_reasons.append(
-                    f"lsof:pid={pid};leg=lsof-fd:unparseable-path")
-                continue
-            resolved, realpath_error = _realpath_hold_source(source)
-            if resolved is None and realpath_error:
-                # THE SAME FALLBACK AS THE CWD DIMENSION (above): the raw
-                # captured name is still compared — never dropped.
-                resolved = source
-            if path_is_within_process(resolved, tree):
-                held_pids.append(pid)
-                hold_legs.append((pid, "fd"))
-                break
+        hold, unparseable = _evaluate_captured_names(
+            paths, tree,
+            unparseable_reason=f"lsof:pid={pid};leg=lsof-fd:unparseable-path",
+            hold_leg="fd")
+        unknown_reasons.extend(unparseable)
+        if hold is not None:
+            held_pids.append(pid)
+            hold_legs.append((pid, hold))
 
     if unknown_reasons:
         named = tuple(dict.fromkeys(unknown_reasons))
@@ -2856,6 +3009,154 @@ def merge_occupancy_legs(
         verdict=OCCUPANCY_NOT_HELD,
         reason=reason,
     )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# STEP 4e — THE PRIVILEGED PID PROOF (the non-dumpable same-uid process)
+# ─────────────────────────────────────────────────────────────────────────────
+
+#: THE ONE ALLOW-LISTED READ-ONLY ARGV for a pid proof.  The ``--`` is
+#: LOAD-BEARING: without it sudo parses ``-a``/``-p`` as ITS OWN options and
+#: prints its usage (rc=1) instead of running lsof.  ``-a -p <pid>`` ANDs
+#: the selection, so only THAT pid's open files are listed; ``+D <dir>`` is
+#: never used (it re-walks a directory tree per process and timed out).
+_PRIVILEGED_PROBE = ("sudo", "-n", "--", "lsof", "-a", "-p")
+
+
+def privileged_probe_command(pid: int) -> tuple[str, ...]:
+    """The ONE allow-listed read-only argv proving ONE pid's open files."""
+    return _PRIVILEGED_PROBE + (str(int(pid)), "-Fpn")
+
+
+def probe_unreadable_pid(
+    pid: int,
+    *,
+    run_capture: Callable[[tuple], tuple],
+    proc_root: str = "/proc",
+    source: str = "sudo-lsof-p",
+) -> PrivilegedPidProof:
+    """Classify ONE privileged pid capture into a :class:`PrivilegedPidProof`.
+
+    ``run_capture(argv)`` is INJECTED (the core never imports ``subprocess``)
+    and returns ``(stdout, stderr, rc, timed_out)``.  The classification:
+
+    * the EXISTING :func:`parse_lsof_fpn` decides the capture's trust: a
+      spawn failure (rc is None, not a timeout), a timeout, rc >= 2, or
+      stderr content is ERROR;
+    * a COMPLETE parse with NAMES for this pid is :data:`PROOF_COMPLETE` with
+      those names;
+    * a COMPLETE parse with NO names (lsof rc=1 + empty stderr = "no open
+      files") is only a proof when the pid is GONE from ``proc_root``
+      (:data:`PROOF_VANISHED`); a LIVE pid always has at least its cwd, so
+      zero names for a live pid is :data:`PROOF_ERROR`
+      (``lsof-no-names-pid-alive``) — never a clearance.
+
+    The pid's own proc directory is the only thing read from ``proc_root``
+    (an existence check), so a fixture root models it exactly.
+    """
+    argv = privileged_probe_command(pid)
+    stdout, stderr, rc, timed_out = run_capture(argv)
+    if rc is None and not timed_out:
+        # The runner could not even spawn: parse_lsof_fpn would call this a
+        # timeout, but a missing sudo is NOT a race.
+        return PrivilegedPidProof(
+            pid=int(pid), state=PROOF_ERROR, source=source,
+            error="sudo-probe-spawn-failed")
+    state, error, names_by_pid = parse_lsof_fpn(
+        stdout, stderr, rc, timeout=timed_out)
+    if state != LSOF_COMPLETE:
+        return PrivilegedPidProof(
+            pid=int(pid), state=PROOF_ERROR, source=source,
+            error=error or "sudo-probe-error")
+    names = names_by_pid.get(int(pid)) or []
+    if names:
+        return PrivilegedPidProof(
+            pid=int(pid), state=PROOF_COMPLETE, source=source,
+            paths=tuple(names))
+    # rc=1 + EMPTY stderr: lsof saw no open files.  For a LIVE process that
+    # is impossible (its cwd is always open) => the capture could not answer.
+    if os.path.isdir(os.path.join(proc_root, str(int(pid)))):
+        return PrivilegedPidProof(
+            pid=int(pid), state=PROOF_ERROR, source=source,
+            error="lsof-no-names-pid-alive")
+    return PrivilegedPidProof(pid=int(pid), state=PROOF_VANISHED, source=source)
+
+
+def parse_pid_probe(
+    payload,
+    pid: int,
+    *,
+    source: str = "fixture",
+) -> PrivilegedPidProof:
+    """The TEST-SEAM fixture parser: ONE pid's proof from a JSON payload.
+
+    ``payload`` is a mapping keyed by ``str(pid)`` ->
+    ``{"state": "complete"|"error"|"vanished", "paths": [str...],
+    "error": str?, "source": str?}``.  ANY malformation (a non-mapping
+    payload, a bad pid key, an unknown state, non-list paths, a non-str
+    element) is :data:`PROOF_ERROR` with ``pid-probe-fixture-invalid``: a
+    broken fixture must never read as a clearance.
+    """
+    invalid = PrivilegedPidProof(
+        pid=int(pid), state=PROOF_ERROR, source=source,
+        error="pid-probe-fixture-invalid")
+    if not isinstance(payload, Mapping):
+        return invalid
+    entry = payload.get(str(int(pid)))
+    if not isinstance(entry, Mapping):
+        return invalid
+    state = entry.get("state")
+    if state not in (PROOF_COMPLETE, PROOF_ERROR, PROOF_VANISHED):
+        return invalid
+    paths = entry.get("paths", [])
+    if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
+        return invalid
+    if state == PROOF_COMPLETE and not paths:
+        # F3: an EMPTY "complete" proof is not a proof of anything: a live
+        # process always has at least its cwd.  Fail closed.
+        return invalid
+    error = entry.get("error")
+    if error is not None and not isinstance(error, str):
+        return invalid
+    entry_source = entry.get("source")
+    if entry_source is not None and not isinstance(entry_source, str):
+        return invalid
+    return PrivilegedPidProof(
+        pid=int(pid),
+        state=state,
+        source=entry_source if entry_source else source,
+        paths=tuple(paths),
+        error=error)
+
+
+def unclassified_unreadable_pids(
+    scan: OccupancyScan,
+    owner_uid: int,
+) -> tuple[int, ...]:
+    """The pids a PRIVILEGED PROOF may classify, sorted.
+
+    A pid qualifies when ALL hold:
+
+    * its uid is KNOWN and equals ``owner_uid`` (a uid-UNKNOWN row is NOT
+      included: its scope is unknown, so it is not classified by a proof);
+    * it has leg read errors (an unreadable process);
+    * it is NOT already exempt by the front-door cgroup ruling (the owner's
+      ``init.scope`` leaf) — an exempt pid is out of scope and is never
+      probed.
+
+    A pid whose LEGS ARE READABLE is never in this set: a proof must never
+    exempt a readable holder.
+    """
+    pids: list[int] = []
+    for row in scan.rows:
+        if row.uid is None or row.uid != owner_uid:
+            continue
+        if not row.leg_errors:
+            continue
+        if _pid_is_out_of_scope_by_cgroup(row.cgroup, owner_uid):
+            continue
+        pids.append(row.pid)
+    return tuple(sorted(set(pids)))
 
 
 def own_process_tree_pids(
