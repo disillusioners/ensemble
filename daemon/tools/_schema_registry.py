@@ -115,14 +115,23 @@ def slim_docstrings_enabled() -> bool:
     return env_flag_enabled(_SLIM_DOCSTRINGS_ENV)
 
 
-#: Only these two tools' docstrings are slimming targets (QW1). Other tools
-#: already carry ``_full_doc_`` for ``tool_help`` but keep their short
-#: serialized description; the kill switch must NOT inflate those.
+#: QW1 name allowlist: these two tools' docstrings are slimming targets
+#: (Phase 0). Other tools already carry ``_full_doc_`` for ``tool_help``
+#: but keep their short serialized description; the kill switch must NOT
+#: inflate those unless they opt in via the ``_slim_doc_target`` marker.
 _QW1_SLIM_TARGETS = frozenset({"spawn_instance", "send_message"})
 
 
 def _full_doc_for(tool_obj: Any) -> str | None:
-    """Return the non-serialized full docstring carried by a QW1 target tool.
+    """Return the non-serialized full docstring carried by a swap target.
+
+    Two-path contract (QW1 name allowlist + ``_slim_doc_target`` marker):
+    a tool is a swap target when its name is in ``_QW1_SLIM_TARGETS`` OR
+    ``bool(getattr(tool_obj, "_slim_doc_target", False))`` is True. A tool
+    that carries ``_full_doc_`` without the marker and is not a QW1 target
+    returns None, so ``ENSEMBLE_SLIM_TOOL_DOCSTRINGS=0`` swaps
+    ``__doc__`` -> ``_full_doc_`` for every target while parameter schemas
+    stay untouched.
 
     ``_full_doc_`` is set on the tool object by the factory (the established
     repository pattern — see ``daemon/tools/agent_mother.py``) and registered
@@ -130,7 +139,10 @@ def _full_doc_for(tool_obj: Any) -> str | None:
     while slimming is enabled.
     """
     name = getattr(tool_obj, "name", "")
-    if name not in _QW1_SLIM_TARGETS:
+    is_target = (name in _QW1_SLIM_TARGETS) or bool(
+        getattr(tool_obj, "_slim_doc_target", False)
+    )
+    if not is_target:
         return None
     full = getattr(tool_obj, "_full_doc_", None)
     return full if isinstance(full, str) and full else None
