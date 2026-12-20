@@ -206,8 +206,11 @@ break (it is what makes the A-9 re-designation window observable).
 
 ## Token TTL and lifecycle
 
-- TTL = `NONCE_TTL_S` (the promote-lane SSOT, `upgrade_journal.py`) =
-  **60 minutes** from mint (`expires_at` is in the mint response).
+- TTL = `PROMPT_ASSENT_TOKEN_TTL_S` (prompt-assent's own constant,
+  `daemon/repositories/prompt_assent/models.py`) = **60 minutes** from
+  mint (`expires_at` is in the mint response) — decoupled from the
+  promote-lane `NONCE_TTL_S`, 2026-12-20: a separate control, stays
+  60 min.
 - Hash-only storage (`token_hash = sha256(token)`); the raw token
   exists exactly once — in the mint response shown with the diff.
 - Single-use: consumed only on a successful transition

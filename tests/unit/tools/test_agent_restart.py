@@ -104,7 +104,7 @@ def _stamp_direct(mgr, source="api", msg="m-1") -> None:
         "source": source,
         "message_id": msg,
         "stamped_at": uj.now_iso(),
-        "expires_at": uj.iso_plus(uj.now_iso(), uj.NONCE_TTL_S),
+        "expires_at": uj.iso_plus(uj.now_iso(), uj.USER_ORIGIN_WINDOW_S),
     }
 
 
@@ -261,7 +261,7 @@ class TestT0bSpoofVectors:
             "source": "api",
             "message_id": "m",
             "stamped_at": uj.now_iso(),
-            "expires_at": uj.iso_plus(uj.now_iso(), uj.NONCE_TTL_S),
+            "expires_at": uj.iso_plus(uj.now_iso(), uj.USER_ORIGIN_WINDOW_S),
         }
         # Direct: internal_agent:caller-1 inherits (mechanism B)
         mgr._inherited_provenance_windows.pop(INSTANCE_ID, None)

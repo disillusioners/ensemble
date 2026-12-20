@@ -147,7 +147,8 @@ class PromptAssentTokenRepository:
         decision through. ``force=True`` performs the supersede flip and
         inserts.
 
-        The TTL is ``issued_at + NONCE_TTL_S`` (imported SSOT, 60 min).
+        The TTL is ``issued_at + PROMPT_ASSENT_TOKEN_TTL_S`` (this
+        package's own constant, 60 min).
         NO audit event is written — the token table IS the mint ledger
         (D-9).
 

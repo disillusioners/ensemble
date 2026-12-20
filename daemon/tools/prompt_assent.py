@@ -2318,9 +2318,9 @@ async def _decide_branch(
 
     # ── 4c-ttl. the token's own TTL (task 3.6) ────────────────────────
     # Distinct from the WINDOW clocks (3d/3e): a minted token lives
-    # NONCE_TTL_S (60 min); fail-closed on an unparseable stamp
-    # (is_expired). NOT a mismatch — an expired token is a lifecycle
-    # fact, so it never consumes the K-9 budget nor the durable
+    # PROMPT_ASSENT_TOKEN_TTL_S (60 min); fail-closed on an unparseable
+    # stamp (is_expired). NOT a mismatch — an expired token is a
+    # lifecycle fact, so it never consumes the K-9 budget nor the durable
     # counter.
     try:
         token_expired = await asyncio.to_thread(token_repo.is_expired, token_row)

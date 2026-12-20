@@ -201,7 +201,7 @@ async def main() -> int:
     mgr._user_origin_windows = {IID: {
         "source": "api", "message_id": "m-sim",
         "stamped_at": uj.now_iso(),
-        "expires_at": uj.iso_plus(uj.now_iso(), uj.NONCE_TTL_S),
+        "expires_at": uj.iso_plus(uj.now_iso(), uj.USER_ORIGIN_WINDOW_S),
     }}
     mgr._inherited_provenance_windows = {}
     mgr._user_origin_last_stamp = {}
