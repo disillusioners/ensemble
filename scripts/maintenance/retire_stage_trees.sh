@@ -315,6 +315,39 @@
 #   test-pinned); a structured field in the payload is not a byte-identity
 #   violation.
 #
+# S6 PRE-APPLY ATTESTATION CAPTURE (2026-12-21, anomaly 08a7b310): retention
+#   evicts `releases/<ver>` INSIDE the promote window BEFORE the post-promote
+#   close gate runs (r4: the v0.32.112 promote committed 17:43:55Z and
+#   `releases/v0.32.109` was retention-evicted 17:44:12Z — 17 s later), so for
+#   the just-superseded release the S6 "receipt first" source
+#   (`releases/<ver>/manifest.json` -> `stage_provenance`) is ALREADY GONE and
+#   the close proceeds on the SIDECARS only.  A retire run that removed the
+#   tree without copying the sidecar facts destroyed them — artifact_sha256 /
+#   build_at / build_tool / git_head are unrecoverable after the removal
+#   (r3 hit 4 trees, r4 hit 1).  THE FIX: for every RETIRE tree whose S6
+#   receipt is ABSENT (the runbook's own predicate — a MISSING, UNREADABLE or
+#   block-less manifest counts as absent; the block is present only when it is
+#   a NON-EMPTY object), the executor CAPTURES BEFORE REMOVAL — immediately
+#   after the per-removal occupancy gate clears and BEFORE
+#   `git worktree remove`:
+#     * the record `<evidence-dir>/<tree-basename>/s6-attestation.json`
+#       (schema s6-attestation-v1, `.tmp` + os.replace) plus BOTH sidecar
+#       copies at their TREE-RELATIVE paths under the same directory, each
+#       with its sha256 and its parsed fields verbatim; a MISSING sidecar is
+#       recorded `absent` explicitly and NEVER blocks the removal.
+#     * `build-identity=UNPROVEN` (attribution S2b) is UNCHANGED — the
+#       capture only makes it EVIDENCED.
+#     * `--evidence-dir PATH` (env `ENSEMBLE_RETIRE_EVIDENCE_DIR`): in
+#       --apply the DEFAULT is
+#       `<install_root>/data/evidence/stage-tree-retire-<YYYYMMDD>/`; a
+#       dry-run PREVIEW is written ONLY when the dir is given EXPLICITLY
+#       (`s6-attestation-preview:` on stderr, apply=False; nothing on stdout —
+#       stdout stays byte-identical with vs without the flag).
+#     * FAIL CLOSED: in --apply a receipt-absent RETIRE tree whose
+#       attestation cannot be WRITTEN is
+#       `REFUSE(now-attestation-unwritable) <path> reason=<space-free err>`
+#       on STDERR, rc=4, and NOTHING is removed for that tree.
+#
 # PER-TREE VERIFICATION, all axes recorded per candidate:
 #   clean/dirty  (git status --porcelain)   — dirty is REPORTED and REFUSED
 #               by default (dirt may be the only copy of someone's work)
@@ -357,6 +390,7 @@
 #                         [--proc-root PATH (TEST SEAM ONLY)]
 #                         [--lsof-fixture FILE (TEST SEAM ONLY)]
 #                         [--pid-probe-fixture FILE (TEST SEAM ONLY)]
+#                         [--evidence-dir PATH]
 #                         [--apply] [--json] [--ceremony-closed]
 set -euo pipefail
 
@@ -368,6 +402,13 @@ STAGED=""
 CENSUS="${ENSEMBLE_WT_CENSUS:-}"
 INSTANCE_STATUS="${ENSEMBLE_WT_INSTANCE_STATUS:-}"
 INSTANCE_STATUS_CLI=""
+# S6 PRE-APPLY ATTESTATION CAPTURE (2026-12-21, anomaly 08a7b310): the
+# evidence dir the attestation record + sidecar copies are written to.  Empty
+# means "derived" in --apply (<install_root>/data/evidence/
+# stage-tree-retire-<YYYYMMDD>/) and "no preview" in a dry run (a dry run
+# writes NOTHING without an explicit dir — the real-inventory canary must
+# stay read-only).
+EVIDENCE_DIR="${ENSEMBLE_RETIRE_EVIDENCE_DIR:-}"
 PROC_ROOT="/proc"
 # THE LSOF-FIXTURE SEAM, PROVENANCE-TRACKED (M12 residual b, 2026-12-17):
 # `ENSEMBLE_LSOF_FIXTURE` is an AMBIENT environment variable — a prod env
@@ -399,10 +440,11 @@ while [[ $# -gt 0 ]]; do
     --proc-root) PROC_ROOT="$2"; shift 2 ;;   # TEST SEAM ONLY — never in prod
     --lsof-fixture) LSOF_FIXTURE_CLI="$2"; shift 2 ;;   # TEST SEAM ONLY — never in prod
     --pid-probe-fixture) PID_PROBE_FIXTURE_CLI="$2"; shift 2 ;;   # TEST SEAM ONLY — never in prod
+    --evidence-dir) EVIDENCE_DIR="$2"; shift 2 ;;
     --apply) APPLY=1; shift ;;
     --json) JSON=1; shift ;;
     --ceremony-closed) shift ;;   # legacy no-op — NOT required to act
-    --help|-h) sed -n '1,325p' "$0"; exit 0 ;;
+    --help|-h) sed -n '1,359p' "$0"; exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
 done
@@ -433,7 +475,8 @@ fi
 
 python3 - "$REPO" "$CURRENT" "$ROLLBACK" "$STAGED" "$APPLY" "$JSON" \
           "$INSTALL_ROOT" "$CENSUS" "$PROC_ROOT" "$SCRIPT_DIR" \
-          "$LSOF_FIXTURE" "$INSTANCE_STATUS" "$INSTANCE_STATUS_CLI" "$PID_PROBE_FIXTURE_CLI" <<'PYEOF'
+          "$LSOF_FIXTURE" "$INSTANCE_STATUS" "$INSTANCE_STATUS_CLI" "$PID_PROBE_FIXTURE_CLI" \
+          "$EVIDENCE_DIR" <<'PYEOF'
 import json, os, re, subprocess, sys, time, hashlib
 from typing import Mapping
 from datetime import datetime, timezone
@@ -447,6 +490,7 @@ lsof_fixture_arg = sys.argv[11].strip() if len(sys.argv) > 11 else ""
 instance_status_arg = sys.argv[12].strip() if len(sys.argv) > 12 else ""
 instance_status_cli = sys.argv[13].strip() if len(sys.argv) > 13 else ""
 pid_probe_fixture_arg = sys.argv[14].strip() if len(sys.argv) > 14 else ""
+evidence_dir_arg = sys.argv[15].strip() if len(sys.argv) > 15 else ""
 #: THE CLASS PREDICATE's sidecar legs (docs/runbooks/stage-tree-lifecycle.md
 #: §3 (b)) — BOTH build-provenance sidecars, at their EXACT depths.  The FE
 #: sidecar is FIVE levels deep: a shallow sweep misses it.
@@ -454,6 +498,129 @@ SIDECAR_BE = ("dist", "ensemble-prod.build-provenance.json")
 SIDECAR_FE = ("frontend", "dist", "frontend", "browser",
               "index.html.build-provenance.json")
 SIDECARS = (SIDECAR_BE, SIDECAR_FE)
+
+#: THE SIDECAR KEY SET (runbook §4: "EXACTLY seven keys") — RECORDED in every
+#: s6-attestation record as `key_set`, NEVER ENFORCED: a sidecar that drifts
+#: from the seven-key set is a FINDING, not a capture failure.
+SIDECAR_KEYS = ("artifact_path", "artifact_sha256", "build_at", "build_tool",
+                "git_dirty", "git_head", "git_head_short")
+
+
+# ── S6 PRE-APPLY ATTESTATION CAPTURE (2026-12-21, anomaly 08a7b310) ──────────
+# Retention evicts `releases/<ver>` INSIDE the promote window BEFORE the
+# post-promote close gate runs (r4: the v0.32.112 promote committed
+# 17:43:55Z; `releases/v0.32.109` was retention-evicted 17:44:12Z — 17 s
+# later), so for the just-superseded release the S6 "receipt first" source is
+# ALREADY GONE and the close proceeds on the SIDECARS only.  A retire run
+# that removed the tree without copying the sidecar facts destroyed them
+# (r3 hit 4 trees, r4 hit 1).  These two functions are the capture: they are
+# SELF-CONTAINED (module globals + args only — no closure over other script
+# state) because the test extracts and execs them standalone.
+def receipt_status(tag):
+    """THE S6 RECEIPT PREDICATE (runbook §3 S6, executor-side).
+
+    "RECEIPT ABSENT" INCLUDES AN UNREADABLE RECEIPT: a
+    `<install_root>/releases/<tag>/manifest.json` that is MISSING, UNREADABLE,
+    or carries NO `stage_provenance` block is the SAME absence — and the
+    executor reads the block as ABSENT unless it is a NON-EMPTY object
+    (missing key / non-object / empty object ⇒ absent — the conservative
+    direction: capture rather than skip).  A falsy tag ⇒ absent (`no-tag`).
+    """
+    if not tag:
+        return {"status": "absent", "reason": "no-tag", "path": None}
+    receipt_path = os.path.join(install_root, "releases", str(tag),
+                                "manifest.json")
+    if not os.path.isfile(receipt_path):
+        return {"status": "absent", "reason": "missing-file",
+                "path": receipt_path}
+    try:
+        with open(receipt_path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+    except Exception as exc:
+        return {"status": "absent",
+                "reason": f"unreadable:{type(exc).__name__}",
+                "path": receipt_path}
+    block = doc.get("stage_provenance") if isinstance(doc, dict) else None
+    if not (isinstance(block, dict) and block):
+        return {"status": "absent", "reason": "no-stage-provenance-block",
+                "path": receipt_path}
+    return {"status": "present", "reason": None, "path": receipt_path}
+
+
+def capture_s6_attestation(tree, tag, head, evidence_dir):
+    """THE S6 PRE-APPLY CAPTURE — one self-contained record per tree.
+
+    NEVER raises for a missing/unreadable sidecar (`absent` / `unreadable`
+    recorded explicitly — a missing sidecar never blocks the removal); a
+    WRITE/COPY failure DOES raise (the --apply caller turns it into the
+    fail-closed `REFUSE(now-attestation-unwritable)` refusal).  The record is
+    written atomically (`.tmp` + os.replace) to
+    `<evidence-dir>/<tree-basename>/s6-attestation.json`, and BOTH sidecar
+    copies land at their TREE-RELATIVE paths under the same directory.
+    """
+    base = os.path.basename(os.path.realpath(tree).rstrip("/"))
+    out_dir = os.path.join(evidence_dir, base)
+    os.makedirs(out_dir, exist_ok=True)
+    sidecars = {}
+    for label, rel in (("be", SIDECARS[0]), ("fe", SIDECARS[1])):
+        source = os.path.join(tree, *rel)
+        entry = {"status": "absent", "source": source, "copy": None,
+                 "sha256": None, "fields": None,
+                 "key_set": list(SIDECAR_KEYS)}
+        if os.path.isfile(source):
+            try:
+                with open(source, "rb") as fh:
+                    raw = fh.read()
+            except Exception:
+                entry["status"] = "unreadable"
+            else:
+                entry["status"] = "captured"
+                entry["sha256"] = hashlib.sha256(raw).hexdigest()
+                copy_path = os.path.join(out_dir, *rel)
+                os.makedirs(os.path.dirname(copy_path), exist_ok=True)
+                with open(copy_path, "wb") as fh:
+                    fh.write(raw)
+                entry["copy"] = copy_path
+                try:
+                    parsed = json.loads(raw.decode("utf-8"))
+                except Exception as exc:
+                    entry["fields_error"] = type(exc).__name__
+                else:
+                    if isinstance(parsed, dict):
+                        entry["fields"] = parsed
+                    else:
+                        entry["fields_error"] = "not-an-object"
+        sidecars[label] = entry
+    attestation_path = os.path.join(out_dir, "s6-attestation.json")
+    script_path = os.path.join(script_dir, "retire_stage_trees.sh")
+    try:
+        with open(script_path, "rb") as fh:
+            script_sha = hashlib.sha256(fh.read()).hexdigest()
+    except Exception:
+        script_sha = None
+    record = {
+        "schema": "s6-attestation-v1",
+        "captured_at": datetime.now(timezone.utc).isoformat().replace(
+            "+00:00", "Z"),
+        "apply": bool(apply_mode),
+        "tree": tree,
+        "tree_realpath": os.path.realpath(tree).rstrip("/"),
+        "tag": tag or None,
+        "head": head or None,
+        "head_short": (head[:12] if head else None),
+        "receipt": receipt_status(tag),
+        "build_identity": "UNPROVEN",
+        "attribution": "S2b",
+        "sidecars": sidecars,
+        "evidence_dir": evidence_dir,
+        "attestation_path": attestation_path,
+        "script": {"path": script_path, "sha256": script_sha},
+    }
+    tmp_path = attestation_path + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8") as fh:
+        json.dump(record, fh, indent=2)
+    os.replace(tmp_path, attestation_path)
+    return record
 
 
 def git(*args, cwd=None, check=True):
@@ -2016,6 +2183,36 @@ else:
             f"reason={c['occupancy_reason']}\n")
         print(fmt(c))
 
+# ── S6 DRY-RUN PREVIEW (2026-12-21) ──────────────────────────────────────────
+# With an EXPLICIT --evidence-dir a dry run writes the SAME record the apply
+# would write (apply=False) for every RETIRE candidate whose S6 receipt is
+# absent, and emits an `s6-attestation-preview:` line on STDERR.  NO default
+# derivation in a dry run: without an explicit dir a dry run writes NOTHING
+# (the real-inventory canary is a real dry-run with no evidence dir and must
+# stay read-only).  Stdout stays BYTE-IDENTICAL with vs without the flag —
+# everything here goes to STDERR, and a write failure NEVER changes rc.
+if not apply_mode and evidence_dir_arg:
+    for c in retire:
+        rs = receipt_status(c.get("tag"))
+        if rs["status"] != "absent":
+            continue
+        full_head = ((c.get("retire_proof") or {}).get("head")
+                     or git("rev-parse", "HEAD", cwd=c["path"], check=False))
+        try:
+            rec = capture_s6_attestation(c["path"], c.get("tag"), full_head,
+                                         evidence_dir_arg)
+        except Exception as e:
+            sys.stderr.write(
+                f"s6-attestation-preview-failed: {c['path']} "
+                f"reason={_spacefree(str(e))}\n")
+            continue
+        sys.stderr.write(
+            f"s6-attestation-preview: {c['path']} "
+            f"receipt=absent:{rs['reason']} "
+            f"be={rec['sidecars']['be']['status']} "
+            f"fe={rec['sidecars']['fe']['status']} "
+            f"-> {rec['attestation_path']}\n")
+
 if apply_mode:
     rc = 0
     removed = 0
@@ -2064,6 +2261,42 @@ if apply_mode:
                   file=sys.stderr)
             rc = 4
             continue
+        # ── S6 PRE-APPLY ATTESTATION CAPTURE (2026-12-21, anomaly 08a7b310) ─
+        # The ORDER IS LOAD-BEARING: the capture happens HERE — immediately
+        # after the per-removal occupancy gate clears and BEFORE the `git
+        # worktree remove` subprocess — because retention evicts the receipt
+        # (`releases/<ver>/manifest.json`) INSIDE the promote window and the
+        # sidecars DIE WITH THE TREE: after the removal the
+        # artifact_sha256 / build_at / build_tool / git_head facts are
+        # unrecoverable (r3 hit 4 trees, r4 hit 1).  A receipt-PRESENT tree
+        # is untouched (no capture, no output — unchanged behaviour); a
+        # receipt-ABSENT tree is captured first; a MISSING sidecar is
+        # recorded `absent` and never blocks; an UNWRITABLE attestation is
+        # FAIL-CLOSED: REFUSE(now-attestation-unwritable), rc=4, and NOTHING
+        # is removed for that tree.
+        rs = receipt_status(fresh.get("tag"))
+        if rs["status"] == "absent":
+            ev = evidence_dir_arg or os.path.join(
+                install_root, "data", "evidence",
+                "stage-tree-retire-"
+                + datetime.now(timezone.utc).strftime("%Y%m%d"))
+            full_head = ((fresh.get("retire_proof") or {}).get("head")
+                         or git("rev-parse", "HEAD", cwd=c["path"],
+                                check=False))
+            try:
+                rec = capture_s6_attestation(c["path"], fresh.get("tag"),
+                                             full_head, ev)
+            except Exception as e:
+                print(f"REFUSE(now-attestation-unwritable) {c['path']} "
+                      f"reason={_spacefree(str(e))}", file=sys.stderr)
+                rc = 4
+                continue   # remove NOTHING for this tree
+            sys.stderr.write(
+                f"s6-attestation: {c['path']} "
+                f"receipt=absent:{rs['reason']} "
+                f"be={rec['sidecars']['be']['status']} "
+                f"fe={rec['sidecars']['fe']['status']} "
+                f"-> {rec['attestation_path']}\n")
         print(f"removing: git worktree remove {c['path']}")
         r = subprocess.run(["git", "-C", repo, "worktree", "remove", c["path"]],
                            capture_output=True, text=True)

@@ -64,6 +64,7 @@ token on stdout, the volatile pid-bearing reason on a per-candidate STDERR
 pinned here as well.
 """
 import ast
+import hashlib
 import json
 import os
 import re
@@ -108,7 +109,10 @@ LIVE_SHAPED_ROOTS = tuple(
 )
 
 #: the flags whose NEXT argument is a path the guard inspects
-_PATH_FLAGS = ("--repo", "--install-root", "--proc-root", "--census")
+#: (--evidence-dir is the S6 attestation evidence dir, 2026-12-21 — the same
+#: escape-guard coverage: an evidence dir must never resolve live-shaped)
+_PATH_FLAGS = ("--repo", "--install-root", "--proc-root", "--census",
+               "--evidence-dir")
 
 
 def _assert_not_live_shaped(args):
@@ -3287,3 +3291,421 @@ def test_nd_telemetry_held_accumulates_across_trees(fixture_repo, tmp_path):
     assert "cleared=1" in line, line
     assert "error=0" in line, line
     assert "vanished=0" in line, line
+
+
+# --------------------------------------------------------------------------
+# S6 PRE-APPLY ATTESTATION CAPTURE (2026-12-21, anomaly 08a7b310) — retention
+# evicts `releases/<ver>` INSIDE the promote window (r4: v0.32.112 promote
+# committed 17:43:55Z, `releases/v0.32.109` evicted 17:44:12Z — 17 s later),
+# so the just-superseded release's receipt is ALREADY GONE and the close
+# proceeds on the SIDECARS only.  The executor now CAPTURES the sidecar facts
+# BEFORE `git worktree remove` for every receipt-absent RETIRE tree.
+# --------------------------------------------------------------------------
+
+#: the seven-key sidecar set (runbook §4) — recorded as `key_set`, never
+#: enforced
+_S6_KEY_SET = ["artifact_path", "artifact_sha256", "build_at", "build_tool",
+               "git_dirty", "git_head", "git_head_short"]
+
+
+def _rich_sidecar(label):
+    """A sidecar with ALL SEVEN runbook-§4 keys, every value distinct per
+    sidecar — the capture must carry the parsed fields VERBATIM."""
+    return json.dumps({
+        "artifact_path": f"dist/ensemble-prod-{label}",
+        "artifact_sha256": (label * 32)[:64],
+        "build_at": f"2026-12-20T10:00:00Z+{label}",
+        "build_tool": f"uv-build-{label}",
+        "git_dirty": f"dirty-flag-{label}",
+        "git_head": ("c" * 38) + label,
+        "git_head_short": ("c" * 10) + label,
+    })
+
+
+def _restore_shared_retire_tree(fr):
+    """Restore the module fixture's v9.9.6 tree after an --apply spent it
+    (the test_E7_apply_removes pattern): re-add at the same commit and
+    re-write the sidecars.  Harmless when the tree was never removed."""
+    subprocess.run(["git", "-C", fr["src"], "worktree", "add", "--detach",
+                    fr["wts"]["retire"], "v9.9.6"],
+                   check=False, capture_output=True)
+    os.makedirs(os.path.join(fr["wts"]["retire"], "dist"), exist_ok=True)
+    with open(os.path.join(fr["wts"]["retire"], "dist",
+                           "ensemble-prod.build-provenance.json"), "w") as f:
+        f.write('{"artifact_sha256": "fixture"}\n')
+    fe = os.path.join(fr["wts"]["retire"], "frontend", "dist", "frontend",
+                      "browser", "index.html.build-provenance.json")
+    os.makedirs(os.path.dirname(fe), exist_ok=True)
+    with open(fe, "w") as f:
+        f.write('{"artifact_sha256": "fixture-fe"}\n')
+
+
+def run_with_env(extra_env, *args, timeout=300):
+    """Run the script with an EXTENDED env (never mutating os.environ)."""
+    _assert_not_live_shaped(args)
+    env = dict(os.environ)
+    env.update(extra_env)
+    return subprocess.run([SCRIPT, *args], capture_output=True, text=True,
+                          timeout=timeout, env=env)
+
+
+def _fake_git_first_on_path(tmp_path):
+    """A `git` shim placed FIRST on PATH for ONE script subprocess ONLY.
+
+    Every call passes through to /usr/bin/git EXCEPT
+    `-C <repo> worktree remove <path>`: at THAT moment the shim asserts the
+    tree's `<S6_EXPECT_DIR>/<basename>/s6-attestation.json` ALREADY exists
+    (the S6 ORDER pin).  Missing => ORDER-VIOLATION on stderr, exit 97, so
+    the removal subprocess fails (the executor reports rc=5) and the test
+    goes red.  The shim is never on the test's own PATH.
+    """
+    bin_dir = os.path.join(str(tmp_path), "s6-fake-git-bin")
+    os.makedirs(bin_dir, exist_ok=True)
+    shim = os.path.join(bin_dir, "git")
+    with open(shim, "w") as f:
+        f.write(
+            "#!/usr/bin/env bash\n"
+            "# TEST-ONLY S6 ORDER PROBE: pass everything through to\n"
+            "# /usr/bin/git EXCEPT `worktree remove <path>` — the tree's\n"
+            "# s6-attestation.json must already exist at that moment.\n"
+            'if [[ "$1" == "-C" && "$3" == "worktree" && "$4" == "remove" ]]; then\n'
+            '  expected="$S6_EXPECT_DIR/$(basename "$5")/s6-attestation.json"\n'
+            '  if [[ ! -f "$expected" ]]; then\n'
+            '    echo "ORDER-VIOLATION: $expected missing at removal time" >&2\n'
+            '    exit 97\n'
+            '  fi\n'
+            "fi\n"
+            'exec /usr/bin/git "$@"\n'
+        )
+    os.chmod(shim, 0o755)
+    return bin_dir
+
+
+def test_s6_attestation_is_captured_before_removal_when_the_receipt_is_absent(
+        fixture_repo, tmp_path):
+    """THE ORDER TEST — the capture happens BEFORE `git worktree remove`.
+
+    The target carries RICH sidecars (all 7 keys each, distinct per sidecar)
+    and NO receipt exists in the install root, so the S6 receipt predicate
+    reads ABSENT (`missing-file`).  The record must carry the captured
+    sha256s, byte-identical copies, verbatim fields, and the provenance
+    fields — and the shim proves the record existed BEFORE the removal ran.
+    """
+    fr = fixture_repo
+    target = fresh_retire_tree(fr, tmp_path, "wt-stage-v9.9.6-s6-order")
+    be_path = os.path.join(target, SIDECAR_REL)
+    fe_path = os.path.join(target, FE_SIDECAR_REL)
+    be_text, fe_text = _rich_sidecar("be") + "\n", _rich_sidecar("fe") + "\n"
+    with open(be_path, "w") as f:
+        f.write(be_text)
+    with open(fe_path, "w") as f:
+        f.write(fe_text)
+    be_bytes = open(be_path, "rb").read()
+    fe_bytes = open(fe_path, "rb").read()
+    pre_be_sha = hashlib.sha256(be_bytes).hexdigest()
+    pre_fe_sha = hashlib.sha256(fe_bytes).hexdigest()
+    ev = os.path.join(str(tmp_path), "s6-evidence")
+    fake_bin = _fake_git_first_on_path(tmp_path)
+    full_head = git("rev-parse", "v9.9.6", cwd=fr["src"])
+    base_name = os.path.basename(target)
+    rel_map = {"be": tuple(SIDECAR_REL.split("/")),
+               "fe": tuple(FE_SIDECAR_REL.split("/"))}
+    try:
+        r = run_with_env({"PATH": fake_bin + os.pathsep + os.environ["PATH"],
+                          "S6_EXPECT_DIR": ev},
+                         *permissive_args(fr, tmp_path),
+                         "--apply", "--evidence-dir", ev)
+        assert r.returncode == 0, r.stderr
+        assert "ORDER-VIOLATION" not in r.stderr, r.stderr
+        assert not os.path.exists(target), "the target tree must be removed"
+        assert (f"s6-attestation: {target} receipt=absent:missing-file "
+                f"be=captured fe=captured") in r.stderr, r.stderr
+        rec_path = os.path.join(ev, base_name, "s6-attestation.json")
+        assert os.path.isfile(rec_path)
+        with open(rec_path, encoding="utf-8") as f:
+            doc = json.load(f)
+        assert doc["schema"] == "s6-attestation-v1"
+        assert doc["apply"] is True
+        assert doc["tree"] == target
+        assert doc["tree_realpath"] == os.path.realpath(target)
+        # the receipt was ABSENT — no manifest in the install root
+        assert doc["receipt"] == {
+            "status": "absent", "reason": "missing-file",
+            "path": os.path.join(fr["install_full"], "releases", "v9.9.6",
+                                 "manifest.json")}
+        for label, text, raw, sha in (("be", be_text, be_bytes, pre_be_sha),
+                                      ("fe", fe_text, fe_bytes, pre_fe_sha)):
+            entry = doc["sidecars"][label]
+            assert entry["status"] == "captured", entry
+            assert entry["sha256"] == sha, "the sha of the PRE-REMOVAL bytes"
+            assert entry["copy"] == os.path.join(ev, base_name,
+                                                 *rel_map[label])
+            with open(entry["copy"], "rb") as f:
+                assert f.read() == raw, "the copy must be byte-identical"
+            assert entry["fields"] == json.loads(text), "fields VERBATIM"
+            assert entry["key_set"] == _S6_KEY_SET
+        assert doc["build_identity"] == "UNPROVEN"
+        assert doc["attribution"] == "S2b"
+        assert doc["tag"] == "v9.9.6"
+        assert doc["head"] == full_head
+        assert re.fullmatch(r"[0-9a-f]{40}", doc["head"]), doc["head"]
+        assert doc["head_short"] == full_head[:12]
+        assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z",
+                            doc["captured_at"]), doc["captured_at"]
+        assert doc["evidence_dir"] == ev
+        assert doc["attestation_path"] == rec_path
+        assert doc["script"]["path"] == SCRIPT
+        assert doc["script"]["sha256"] == hashlib.sha256(
+            open(SCRIPT, "rb").read()).hexdigest()
+    finally:
+        _restore_shared_retire_tree(fr)
+
+
+def test_s6_capture_is_skipped_when_the_receipt_is_present(
+        fixture_repo, tmp_path):
+    """Receipt PRESENT (a NON-EMPTY `stage_provenance` block) => NO capture,
+    NO output, unchanged behaviour — and the tree still removes.  PER-TEST
+    install root: the shared module fixture's install roots are never
+    written (order-dependent pollution)."""
+    fr = fixture_repo
+    target = fresh_retire_tree(fr, tmp_path, "wt-stage-v9.9.6-s6-skip")
+    root = base_dir(fr, tmp_path, "install-s6-present")
+    write_state(root, state_json("v9.9.9", "v9.9.7", [commit_ev()]),
+                release_dirs=("v9.9.6",))
+    with open(os.path.join(str(root), "releases", "v9.9.6", "manifest.json"),
+              "w") as f:
+        json.dump({"stage_provenance": {
+            "be": {"git_head": "g" * 40, "artifact_sha256": "g" * 64},
+            "fe": {"git_head": "h" * 40, "artifact_sha256": "h" * 64}}}, f)
+    census = write_census(tmp_path, "c-s6-skip.json", {
+        "wt.active.closed-elsewhere": {
+            "path": "/elsewhere/other-tree", "state": "closed",
+            "slug": "closed-lane", "task": "a-lane-that-is-not-here"}})
+    ev = os.path.join(str(tmp_path), "s6-evidence-skip")
+    args = ["--repo", fr["src"], "--install-root", str(root),
+            "--proc-root", fr["proc_empty"], "--census", census,
+            "--apply", "--evidence-dir", ev]
+    try:
+        r = run(*args)
+        assert r.returncode == 0, r.stderr
+        # NO attestation for EITHER v9.9.6 tree: the receipt is keyed by TAG
+        # and both trees carry v9.9.6, so both are receipt-PRESENT.
+        assert not os.path.exists(ev), r.stderr
+        assert "s6-attestation" not in r.stderr, r.stderr
+        # the tree is STILL removed — the capture is not a precondition
+        assert not os.path.exists(target)
+        assert f"removing: git worktree remove {target}" in r.stdout
+    finally:
+        _restore_shared_retire_tree(fr)
+
+
+def test_s6_capture_records_absent_and_unreadable_sidecars_and_never_raises(
+        fixture_repo, tmp_path):
+    """FUNCTION-LEVEL: `receipt_status` + `capture_s6_attestation` are
+    extracted from the embedded python and exec'd STANDALONE — they must be
+    self-contained (module globals + args only, no closure over other script
+    state).  (a) a tree with NO sidecars records `absent`; (b) a chmod-000
+    sidecar records `unreadable`; neither raises and the record is still
+    written; (c) the receipt predicate across its whole absence vocabulary.
+    """
+    py = embedded_python()
+    parsed = ast.parse(py)
+    wanted = {}
+    for node in parsed.body:
+        if isinstance(node, ast.FunctionDef) and node.name in (
+                "receipt_status", "capture_s6_attestation"):
+            wanted[node.name] = ast.get_source_segment(py, node)
+        elif isinstance(node, ast.Assign):
+            names = [t.id for t in node.targets if isinstance(t, ast.Name)]
+            if any(n in ("SIDECAR_BE", "SIDECAR_FE", "SIDECARS", "SIDECAR_KEYS")
+                   for n in names):
+                for n in names:
+                    wanted[n] = ast.get_source_segment(py, node)
+    assert set(wanted) == {"receipt_status", "capture_s6_attestation",
+                           "SIDECAR_BE", "SIDECAR_FE", "SIDECARS",
+                           "SIDECAR_KEYS"}, sorted(wanted)
+    ns = {
+        "json": json, "os": os, "hashlib": hashlib,
+        "datetime": datetime, "timezone": timezone,
+        "install_root": str(tmp_path / "s6-func-install"),
+        "script_dir": os.path.dirname(SCRIPT),
+        "apply_mode": False,
+    }
+    exec(compile("\n\n".join(wanted[n] for n in (
+        "SIDECAR_BE", "SIDECAR_FE", "SIDECARS", "SIDECAR_KEYS",
+        "receipt_status", "capture_s6_attestation")), "<s6-extract>", "exec"),
+        ns)
+    receipt_status, capture = ns["receipt_status"], ns["capture_s6_attestation"]
+
+    # (a) a tree dir with NO sidecars — `absent`, no exception, record written
+    tree_dir = os.path.join(str(tmp_path), "s6-nosidecar-tree")
+    os.makedirs(tree_dir)
+    ev_a = os.path.join(str(tmp_path), "s6-func-ev-a")
+    rec = capture(tree_dir, "v9.9.6", "a" * 40, ev_a)
+    for entry in (rec["sidecars"]["be"], rec["sidecars"]["fe"]):
+        assert entry["status"] == "absent"
+        assert entry["copy"] is None and entry["sha256"] is None
+        assert entry["fields"] is None
+    assert rec["receipt"] == {
+        "status": "absent", "reason": "missing-file",
+        "path": os.path.join(str(tmp_path / "s6-func-install"), "releases",
+                             "v9.9.6", "manifest.json")}
+    assert rec["apply"] is False
+    assert os.path.isfile(rec["attestation_path"])
+    assert rec["build_identity"] == "UNPROVEN" and rec["attribution"] == "S2b"
+
+    # (b) a chmod-000 sidecar — `unreadable`, never raises
+    tree_dir2 = os.path.join(str(tmp_path), "s6-unreadable-tree")
+    os.makedirs(os.path.join(tree_dir2, "dist"))
+    be2 = os.path.join(tree_dir2, SIDECAR_REL)
+    with open(be2, "w") as f:
+        f.write('{"artifact_sha256": "x"}\n')
+    os.chmod(be2, 0o000)
+    try:
+        rec2 = capture(tree_dir2, None, "",
+                       os.path.join(str(tmp_path), "s6-func-ev-b"))
+        assert rec2["sidecars"]["be"]["status"] == "unreadable"
+        assert rec2["sidecars"]["be"]["sha256"] is None
+        assert rec2["sidecars"]["be"]["copy"] is None
+        assert rec2["sidecars"]["be"]["fields"] is None
+        assert rec2["sidecars"]["fe"]["status"] == "absent"
+        assert rec2["receipt"] == {"status": "absent", "reason": "no-tag",
+                                   "path": None}
+        assert rec2["head"] is None and rec2["head_short"] is None
+        assert os.path.isfile(rec2["attestation_path"])
+    finally:
+        os.chmod(be2, 0o644)
+
+    # (c) receipt_status across the absence vocabulary — the cases live under
+    # the namespace's OWN install_root (the extracted function reads that
+    # global, not the test's dir of choice)
+    rel_dir = os.path.join(str(tmp_path / "s6-func-install"), "releases")
+    os.makedirs(os.path.join(rel_dir, "v-missing"))
+    assert receipt_status("v-missing")["reason"] == "missing-file"
+    block_cases = {
+        "v-no-block": {"something": 1},
+        "v-empty-block": {"stage_provenance": {}},
+        "v-non-object": [1, 2],
+    }
+    for tag, doc in block_cases.items():
+        mpath = os.path.join(rel_dir, tag, "manifest.json")
+        os.makedirs(os.path.dirname(mpath), exist_ok=True)
+        with open(mpath, "w") as f:
+            json.dump(doc, f)
+        assert receipt_status(tag)["reason"] == "no-stage-provenance-block", tag
+    m_present = os.path.join(rel_dir, "v-present", "manifest.json")
+    os.makedirs(os.path.dirname(m_present), exist_ok=True)
+    with open(m_present, "w") as f:
+        json.dump({"stage_provenance": {"be": {"git_head": "g" * 40}}}, f)
+    assert receipt_status("v-present")["status"] == "present"
+    assert receipt_status("v-present")["reason"] is None
+    m_unreadable = os.path.join(rel_dir, "v-unreadable", "manifest.json")
+    os.makedirs(os.path.dirname(m_unreadable), exist_ok=True)
+    with open(m_unreadable, "w") as f:
+        f.write("{}")
+    os.chmod(m_unreadable, 0o000)
+    try:
+        rs = receipt_status("v-unreadable")
+        assert rs["status"] == "absent"
+        assert rs["reason"].startswith("unreadable:"), rs
+    finally:
+        os.chmod(m_unreadable, 0o644)
+    for bad in ("", None):
+        assert receipt_status(bad) == {"status": "absent", "reason": "no-tag",
+                                       "path": None}
+
+
+def test_apply_refuses_when_the_attestation_cannot_be_written(
+        fixture_repo, tmp_path):
+    """FAIL-CLOSED: in --apply a receipt-absent RETIRE tree whose attestation
+    cannot be WRITTEN is REFUSE(now-attestation-unwritable), rc=4, and
+    NOTHING is removed for that tree.  Perms restored in finally."""
+    fr = fixture_repo
+    target = fresh_retire_tree(fr, tmp_path, "wt-stage-v9.9.6-s6-ro")
+    ev = os.path.join(str(tmp_path), "s6-evidence-readonly")
+    os.makedirs(ev)
+    os.chmod(ev, 0o555)
+    try:
+        r = run(*permissive_args(fr, tmp_path), "--apply",
+                "--evidence-dir", ev)
+        assert r.returncode == 4, (r.returncode, r.stdout, r.stderr)
+        assert f"REFUSE(now-attestation-unwritable) {target} " in r.stderr, \
+            r.stderr
+        assert os.path.isdir(target), "the tree must SURVIVE the refusal"
+        assert "removing:" not in r.stdout, r.stdout
+    finally:
+        os.chmod(ev, 0o755)
+        _restore_shared_retire_tree(fr)
+
+
+def test_apply_default_evidence_dir_is_under_the_install_root(
+        fixture_repo, tmp_path):
+    """WITHOUT --evidence-dir the --apply capture derives
+    `<install_root>/data/evidence/stage-tree-retire-<YYYYMMDD>/` — under the
+    PER-TEST install root, never the real host's."""
+    fr = fixture_repo
+    target = fresh_retire_tree(fr, tmp_path, "wt-stage-v9.9.6-s6-default")
+    root = base_dir(fr, tmp_path, "install-s6-default")
+    write_state(root, state_json("v9.9.9", "v9.9.7", [commit_ev()]))
+    census = write_census(tmp_path, "c-s6-default.json", {
+        "wt.active.closed-elsewhere": {
+            "path": "/elsewhere/other-tree", "state": "closed",
+            "slug": "closed-lane", "task": "a-lane-that-is-not-here"}})
+    args = ["--repo", fr["src"], "--install-root", str(root),
+            "--proc-root", fr["proc_empty"], "--census", census, "--apply"]
+    try:
+        r = run(*args)
+        assert r.returncode == 0, r.stderr
+        evidence_parent = os.path.join(str(root), "data", "evidence")
+        day_dirs = [d for d in os.listdir(evidence_parent)
+                    if d.startswith("stage-tree-retire-")]
+        assert len(day_dirs) == 1, day_dirs
+        rec_path = os.path.join(evidence_parent, day_dirs[0],
+                                os.path.basename(target), "s6-attestation.json")
+        assert os.path.isfile(rec_path)
+        with open(rec_path, encoding="utf-8") as f:
+            doc = json.load(f)
+        assert doc["apply"] is True
+        assert doc["evidence_dir"] == os.path.dirname(os.path.dirname(rec_path))
+        assert not os.path.exists(target)
+    finally:
+        _restore_shared_retire_tree(fr)
+
+
+def test_dry_run_with_an_explicit_evidence_dir_previews_and_removes_nothing(
+        fixture_repo, tmp_path):
+    """Dry-run PREVIEW: written ONLY with an explicit --evidence-dir; stdout
+    stays BYTE-IDENTICAL with vs without the flag; the preview record carries
+    apply=False and NOTHING is removed or deregistered."""
+    fr = fixture_repo
+    target = fresh_retire_tree(fr, tmp_path, "wt-stage-v9.9.6-s6-preview")
+    ev = os.path.join(str(tmp_path), "s6-evidence-preview")
+    base = permissive_args(fr, tmp_path)
+    r_plain = run(*base)
+    assert r_plain.returncode == 0, r_plain.stderr
+    # a dry run WITHOUT an explicit dir writes NOTHING (the real-inventory
+    # canary is a real dry run with no evidence dir and must stay read-only)
+    assert not os.path.exists(ev)
+    assert "s6-attestation" not in r_plain.stderr
+    r_prev = run(*base, "--evidence-dir", ev)
+    assert r_prev.returncode == 0, r_prev.stderr
+    assert r_prev.stdout == r_plain.stdout, "stdout byte-identity"
+    assert (f"s6-attestation-preview: {target} "
+            f"receipt=absent:missing-file") in r_prev.stderr, r_prev.stderr
+    rec_path = os.path.join(ev, os.path.basename(target), "s6-attestation.json")
+    assert os.path.isfile(rec_path)
+    with open(rec_path, encoding="utf-8") as f:
+        doc = json.load(f)
+    assert doc["apply"] is False
+    assert os.path.isdir(target)
+    assert target in git("worktree", "list", "--porcelain", cwd=fr["src"])
+
+
+def test_help_names_the_evidence_dir_flag():
+    """--help names the new flag AND still ends at the same final header
+    line (the sed range was bumped by exactly the inserted block)."""
+    r = run("--help")
+    assert r.returncode == 0, r.stderr
+    assert "--evidence-dir" in r.stdout
+    assert r.stdout.rstrip().endswith(
+        "#   successor    (a later release proven promoted)")

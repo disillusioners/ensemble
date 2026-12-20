@@ -455,3 +455,114 @@ def test_s4b_6b_seam_and_telemetry(runbook: str) -> None:
     assert "--pid-probe-fixture FILE" in text
     assert "15 top-level keys unchanged" in text
     assert "7 prints unchanged" in text
+
+
+# ---------------------------------------------------------------------------
+# 8 — S6 ADDENDUM (2026-12-21): retention evicts the receipt inside the
+#     promote window; the executor captures PRE-APPLY
+# ---------------------------------------------------------------------------
+
+
+def _s6_addendum(runbook: str) -> str:
+    """The S6 addendum text — it must sit BESIDE S6 (between the S6 heading
+    and the RETIRE-RULE heading)."""
+    return _section(
+        runbook,
+        "### S6 ADDENDUM (2026-12-21)",
+        "### RETIRE-RULE DECISION POINTS",
+    )
+
+
+def test_s6_addendum_sits_beside_s6_and_the_original_literals_survive(
+    runbook: str,
+) -> None:
+    """The dated addendum sits AFTER the S6 block and BEFORE the retire-rule
+    decision points, and the original S6 block is intact (history is not
+    rewritten)."""
+    s6_at = runbook.index("### S6 PROVENANCE EVIDENCE PRESENT")
+    add_at = runbook.index("### S6 ADDENDUM (2026-12-21)")
+    retire_at = runbook.index("### RETIRE-RULE DECISION POINTS")
+    assert s6_at < add_at < retire_at, "the addendum sits BESIDE S6"
+    assert "VOID-BY-ABSENCE" in runbook
+    assert "guard=S6 reason=void-by-absence" in runbook
+    assert "THE ABSENCE IS A FINDING, NOT A FILE-NOT-FOUND." in runbook
+    assert '"RECEIPT ABSENT" INCLUDES AN UNREADABLE RECEIPT' in runbook
+
+
+def test_s6_addendum_names_the_ordering_fact(runbook: str) -> None:
+    """The r4 timestamps name the ordering fact: the receipt was evicted
+    INSIDE the promote window, 17 s after the promote committed."""
+    add = _flat(_s6_addendum(runbook))
+    assert "INSIDE THE PROMOTE WINDOW" in add
+    assert "17:43:55Z" in add
+    assert "17:44:12Z" in add
+    assert "ensemble-src-wt-stage-v0.32.109-qa" in add
+    assert "08a7b310" in add
+
+
+def test_s6_addendum_names_the_capture_contract(runbook: str) -> None:
+    """The capture-contract literals, verbatim, in the addendum."""
+    add = _flat(_s6_addendum(runbook))
+    assert "s6-attestation.json" in add
+    assert "build-identity=UNPROVEN" in add
+    assert "S2b" in add
+    assert "--evidence-dir" in add
+    assert "ENSEMBLE_RETIRE_EVIDENCE_DIR" in add
+    assert "REFUSE(now-attestation-unwritable)" in add
+    assert "recorded `absent` explicitly and NEVER blocks the retire" in add
+    assert "BEFORE `git worktree remove`" in add
+
+
+def test_s6_addendum_receipt_predicate_agrees_with_s6(runbook: str) -> None:
+    """The addendum REUSES S6's own literals — code and runbook agree
+    character-for-character, and the executor-side reading (the block counts
+    as present only when it is a NON-EMPTY object) is stated."""
+    add = _flat(_s6_addendum(runbook))
+    s6 = _flat(
+        _section(runbook, "### S6 PROVENANCE EVIDENCE PRESENT",
+                 "### S6 ADDENDUM (2026-12-21)"))
+    for literal in (
+        '"RECEIPT ABSENT" INCLUDES AN UNREADABLE RECEIPT',
+        "a manifest that carries no `stage_provenance` block",
+        "are the SAME absence",
+    ):
+        assert literal in add, f"addendum lost the S6 literal: {literal}"
+        assert literal in s6, f"S6 original lost: {literal}"
+    assert "NON-EMPTY object" in add
+
+
+def test_runbook_s4_carries_the_dated_executor_pointer(runbook: str) -> None:
+    """§4 names the executor-side capture for the RETIRE path, dated."""
+    section4 = _flat(_section(runbook, "## 4. BEFORE THE REMOVAL",
+                              "## 5. VERBS"))
+    assert "the EXECUTOR implements this capture for the RETIRE path" in section4
+    assert "(2026-12-21)" in section4
+    assert "S6 addendum in §3" in section4
+
+
+def test_retire_executor_carries_the_s6_capture_site() -> None:
+    """Code↔doc tripwire (the candidacy pattern): the SHIPPED executor
+    carries the capture site the addendum documents — the two functions, the
+    seven-key set, the record file, the flag, the env and the fail-closed
+    refusal.  If a refactor moves them, this REDs and the doc↔code agreement
+    is re-adjudicated."""
+    script = _read(RETIRE_EXECUTOR)
+    assert "def capture_s6_attestation" in script
+    assert "def receipt_status" in script
+    assert 'SIDECAR_KEYS = ("artifact_path"' in script
+    assert '"s6-attestation.json"' in script
+    assert "--evidence-dir" in script
+    assert "now-attestation-unwritable" in script
+    assert "ENSEMBLE_RETIRE_EVIDENCE_DIR" in script
+
+
+def test_retire_runbook_carries_the_dated_s6_capture_note() -> None:
+    """The retire runbook carries the 2026-12-21 cross-reference: the flag in
+    the Usage block, the fail-closed refusal, and the pointer to the
+    sibling runbook's S6 addendum."""
+    text = _read(RETIRE_RUNBOOK)
+    flat = _flat(text)
+    assert "NOTE (2026-12-21)" in flat
+    assert "[--evidence-dir PATH]" in text
+    assert "REFUSE(now-attestation-unwritable)" in flat
+    assert "stage-tree-lifecycle.md" in flat
