@@ -152,12 +152,32 @@ what the evaluator did (`the metric path is dispatching a reclaim lane now` /
 `refused: <reason>`), the "automatic dispatch in backoff until <iso>" line when
 the gate is closed, and one line asking for a manual run.
 
+**The room relay — STATE CHANGE ONLY.** The alert path also relays each emission
+to the global system room (the ONE `ari_room` keyed by `SYSTEM_ROOM_KIND_ARI`,
+resolved by sentinel-kind lookup and never created here; the post's author name
+is `disk-watchdog`). The relay posts a STATE CHANGE, never a repetition:
+
+- POSTED: a verdict transition (`none` → `cap` → `critical` → back — a
+  transition alert, `resolved` on the way back); a dispatch; a refusal whose
+  REASON changes (never the same anchor text each tick); a lane settled (bytes
+  + outcome); a critical notice sent; a deleted-open alert above its threshold;
+  an owner-tap run whose findings changed.
+- NOT POSTED: the same state repeated inside the window — instead at most ONE
+  `[digest]` line per 30 min while a breach persists (`ROOM_DIGEST_INTERVAL_S` =
+  1800 s, a code constant in `alerts.py`; no new knob was added).
+
+The alert rows, the anomaly ledger, the watcher fan-out and the board cards keep
+recording EVERY tick — no data loss; only the room relay is throttled. The
+receipt and the alert row's payload carry `room_decision`: `posted` | `digest` |
+`skipped` | `muted` | `failed` | `unavailable`. The gate is IN-MEMORY: a daemon
+restart may re-post a persistent state once.
+
 **The alert NEVER dispatches a lane.** It writes a notice row and (maybe) a board
 card. The hourly row never messages the human's chat — this daemon-side alert is
 the human channel.
 
 **The owner tap has its own, separate 6 h limit** (per owner instance, not per
-population) — see §6.
+population) — see §5.
 
 ---
 
@@ -177,17 +197,36 @@ a walk that exhausts its budget still qualifies, recorded as "at least the floor
 `st_mtime` is the documented proxy for "created" (`ctime` is metadata-change
 time).
 
-**How it attributes** (two paths, evidence only):
+**How it attributes** (three legs, tried in order, evidence only):
 
-- **(a) live holder** — a process whose `/proc/<pid>/cwd`, `/proc/<pid>/root`,
-  `/proc/<pid>/exe` or `/proc/<pid>/fd/*` points inside the candidate. The
-  process's cgroup must name the RAM-guard unit
+- **(a) `holder-cgroup`** — a LIVE process whose `/proc/<pid>/cwd`,
+  `/proc/<pid>/root`, `/proc/<pid>/exe` or `/proc/<pid>/fd/*` points inside the
+  entry. The process's cgroup must name the RAM-guard unit
   (`ensemble-exec-<tracking>.service`); the tracking id resolves to an instance
-  through the durable spawn ledger. The cgroup read is done INLINE (the boot
-  sweep's helper may not be imported into this package).
-- **(b) spawn event** — a spawn-ledger row whose command line contains the
-  candidate path AND whose `created_at` falls in `[entry_mtime − 24 h,
-  entry_mtime + 60 min]`. The row's instance is the owner.
+  through the spawn registry. The cgroup read is done INLINE (the boot sweep's
+  helper may not be imported into this package).
+- **(b) `spawn-path-hint`** — a recorded bash-tool spawn whose privacy-safe
+  `/tmp` PATH HINTS name the entry or its parent, with the spawn inside the
+  entry's creation window (`mtime − 24 h … mtime + 1 h`). The hints are recorded
+  at spawn time in the sibling table `bash_spawn_path_hints` (one row per
+  spawn, written with the spawn row): only ABSOLUTE path tokens under `/tmp`
+  that appear in the command string — never env values, never file contents —
+  capped at 16 tokens × 256 chars, plus the exec's cwd when it lies under
+  `/tmp`. The row's instance is the owner.
+- **(c) `spawn-cwd`** — a recorded spawn whose cwd lies UNDER the entry, inside
+  the same window. The row's instance is the owner.
+
+**The retired leg.** The old command-line leg is RETIRED: it matched
+`command_sanitized`, which stores only the program token, so it could never
+fire (live evidence: 0 notices in the feature's first 24 h).
+
+**Unattributable BY DESIGN.** No live holder and no recorded hint/cwd — entries
+older than the feature, non-bash-tool creators, commands that never named the
+path. Such entries are listed for the human, never guessed.
+
+The rate limit is unchanged — one notice per owner per 6 h, through the durable
+notice ledger — and the tap stays NOTIFY-ONLY: nothing is ever deleted or
+killed.
 
 **Outcomes:**
 
@@ -200,7 +239,9 @@ time).
 
 The findings are recorded in the alert row's payload and on a board card tagged
 `disk-owner-tap` (deduped against OPEN items), with the attributed / owner-dead /
-unattributed entries listed separately.
+unattributed entries listed separately. The tap result carries per-leg counts
+(`legs`: `holder-cgroup` / `spawn-path-hint` / `spawn-cwd` / `unattributed`) and
+the alert line shows them.
 
 ---
 
@@ -221,20 +262,26 @@ then a LOWER BOUND and the line says "at least". The scan result carries
 `sized_entries` / `count_only_entries` / `lower_bound` so the split is always
 visible.
 
+**The clean output.** One holder line per PID — the MAX bytes across that PID's
+fds, rendered `×N fds` when N > 1 (a PID is never named twice). The status line
+is SUPPRESSED when the scan measures zero entries: a measured zero is silence,
+not a line.
+
 **Never a false 0.** A scan that cannot run (unreadable proc root or mount)
 reports `available: false`, `deleted_open_bytes: null` and an error text; the
-alert line reads `deleted-but-open estimate UNAVAILABLE: <error>`.
+alert line reads `deleted-but-open estimate UNAVAILABLE: <error>` — unavailable
+is UNAVAILABLE / `None`, never a false 0.
 
 **Where it lands.** The alert row's payload (`deleted_open`) and
 `disk_watchdog_status`'s `deleted_open` field (the last scan dict; `null` until
 the first scan). Top holders are named (`pid`, `comm`, unit, bytes).
 
 **The holder notices.** A top holder whose cgroup resolves to an instance
-(the same evidence-only attribution as the owner tap) is notified ONCE per
-holder path per owner per 6 h: `your process holds a deleted <size> file
-(<path>); close/reopen it to free`. NOTIFY ONLY — the watchdog never kills,
-signals, closes an fd, or deletes. Unattributed holders are listed for the
-human.
+(the `holder-cgroup` leg — the same evidence-only attribution as the owner tap)
+is notified ONCE per holder path per owner per 6 h: `your process holds a
+deleted <size> file (<path>); close/reopen it to free`. NOTIFY ONLY — the
+watchdog never kills, signals, closes an fd, or deletes. Unattributed holders
+are listed for the human.
 
 **The bounds.** One scan per population per 600 s (its own gate, independent
 of the owner-notice knob), plus the walk bounds (5000 pids / 20000 fds / 5 s).
@@ -434,9 +481,11 @@ trigger fails closed and the alert path fails open.
 | `disk_watchdog_backoff` | the post-void retry deadline |
 | `disk_watchdog_lane_state` | the anti-runaway state (streak, last outcome, last reclaimed bytes, next deadline) |
 | `disk_watchdog_notice` | the durable 6 h ledgers (`critical_human` per population, `owner_tap` per owner) |
-| `disk_watchdog_alert` | the alert rows (dispatched / refused / degraded / critical human / owner tap) |
+| `bash_spawn_path_hints` | the privacy-safe `/tmp` path hints recorded with each bash-tool spawn (absolute `/tmp` path tokens from the command string + the exec's cwd when under `/tmp`; never env values, never file contents; 16 tokens × 256 chars) |
+| `disk_watchdog_alert` | the alert rows (dispatched / refused / degraded / critical human / owner tap); the payload carries `room_decision` and the owner tap's per-leg `legs` counts |
 | `job_queue_items` + `message_queue` | the dispatch ledger the census and the rule-6 ledger anchor read |
 | the board | the fallback cards: `disk-critical-alert`, `disk-owner-tap` |
 
 Deliberately NOT recorded: the raw chat destination (only `source_id` +
-`target_hash`), the environment, and the argv of a spawn.
+`target_hash`), the environment, and the raw argv of a spawn (only the
+privacy-safe `/tmp` path hints are recorded — §5).
