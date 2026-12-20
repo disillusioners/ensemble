@@ -1039,6 +1039,32 @@ async function main() {
     JSON.stringify(customCall.body?.value),
   );
 
+  // ============ HYDRATION leg (qa-shell-hydration) — saved answers render on reopen ============
+  console.log('--- hydration leg (qa-shell-hydration): saved answers render after reload ---');
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForSelector('[data-testid="question-card"]', { timeout: 15_000 });
+  // single
+  const hCard1 = page.locator('[data-testid="question-card"]').nth(0);
+  const hRadio = hCard1.locator('input[type="radio"][value="PostgreSQL"]');
+  check('hydration: single saved answer renders checked', await hRadio.isChecked());
+  // multi
+  const hCard2 = page.locator('[data-testid="question-card"]').nth(1);
+  const hChecks = hCard2.locator('input[type="checkbox"]');
+  // options order: Board, Q&A view, Plane sync
+  check('hydration: multi "Board" renders checked', await hChecks.nth(0).isChecked());
+  check('hydration: multi "Q&A view" renders unchecked', !(await hChecks.nth(1).isChecked()));
+  check('hydration: multi "Plane sync" renders checked', await hChecks.nth(2).isChecked());
+  // text
+  const hCard3 = page.locator('[data-testid="question-card"]').nth(2);
+  const hText = hCard3.locator('[data-testid="text-input"]');
+  check('hydration: text saved answer renders in textarea', (await hText.inputValue()) === 'Please keep the release window short.');
+  // custom
+  const hCard4 = page.locator('[data-testid="question-card"]').nth(3);
+  const hCustomToggle = hCard4.locator('[data-testid="custom-toggle"]');
+  check('hydration: custom mode is ON after reload', (await hCustomToggle.textContent())?.includes('Use a listed option') === true);
+  const hCustomInput = hCard4.locator('[data-testid="custom-input"]');
+  check('hydration: custom saved text renders', (await hCustomInput.inputValue()) === 'After the freeze');
+
   // ============ S1 leg — per-question error set (no cross-card clearing) ============
   console.log('--- leg 1b (S1): a failed save is isolated to its card ---');
   failAnswerOnce = 'q2';
