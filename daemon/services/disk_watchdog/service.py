@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import hashlib
 import json
 import logging
 import os
@@ -120,6 +121,23 @@ CRITICAL_NOTICE_INTERVAL_S = 21600.0
 #: entries drop first — bounded memory, fix-round 1).
 ALERT_DEDUPE_CAP = 32
 
+#: disk-watchdog v2.1 requirement C — the ROOM RELAY's state keys. The
+#: room hears a ``(room_key, room_state)`` CHANGE (the gate itself lives
+#: in ``alerts.Alerter``); the alert ROW, the anomaly ledger and the
+#: watcher fan-out keep recording EVERY emission. A site passes
+#: ``room_key`` + ``room_state`` (the thing that makes the state CHANGE
+#: — a reason text, a lane ref, a findings hash); the health/failure
+#: sites share ``health`` and let the text be the token.
+ROOM_KEY_HEALTH = "health"
+ROOM_KEY_REFUSAL = "refusal"
+ROOM_KEY_DISPATCH = "dispatch"
+ROOM_KEY_SETTLED = "settled"
+ROOM_KEY_DISPATCH_REFUSED = "dispatch_refused"
+ROOM_KEY_CRITICAL_NOTICE = "critical_notice"
+ROOM_KEY_DELETED_OPEN = "deleted_open"
+ROOM_KEY_OWNER_TAP = "owner_tap"
+ROOM_KEY_VERDICT = "verdict"
+
 #: C1 — bounded wait when the follow-through is handed to the daemon
 #: loop. The sampler thread WAITS so a dispatch failure cannot vanish.
 FOLLOW_THROUGH_TIMEOUT_S = 60.0
@@ -165,6 +183,25 @@ def arm_enabled() -> bool:
     if raw is None:
         return True
     return raw.strip().lower() not in {"0", "false", "no", "off"}
+
+
+def _owner_tap_room_state(entries: list, notices_sent: list, unattributed: list) -> str:
+    """The owner-tap emission's ROOM state token (v2.1 requirement C).
+
+    sha1 over the sorted ``path:outcome`` finding pairs plus the
+    entry / notice / unattributed counts: identical findings scan after
+    scan yield the identical token (the room suppresses them); a new
+    entry or a sent notice changes it (the room posts).
+    """
+    pairs = sorted(
+        f"{str(entry.get('path', '') or '')}:{str(entry.get('outcome', '') or '')}"
+        for entry in entries
+        if isinstance(entry, dict)
+    )
+    counts = f"{len(entries)}/{len(notices_sent)}/{len(unattributed)}"
+    return hashlib.sha1(
+        ("|".join(pairs) + "#" + counts).encode("utf-8")
+    ).hexdigest()
 
 
 class DiskWatchdogService:
@@ -228,6 +265,11 @@ class DiskWatchdogService:
         # the cap is reached.
         self._alert_last_at: dict[tuple, float] = {}
         self._armed_at: str | None = None
+        # disk-watchdog v2.1: the last verdict LEVEL the SCHEDULED tick
+        # observed ("none" | "cap" | "critical" | "below-cap"; None until
+        # the first evaluation) — the verdict-level transition emission
+        # (``_maybe_alert_level_transition``) fires on a CHANGE only.
+        self._last_alert_level: str | None = None
         # R10: the last deleted-but-open scan dict (None until the first
         # scan) — the ``status()["deleted_open"]`` field.
         self._last_deleted_open: dict | None = None
@@ -328,6 +370,7 @@ class DiskWatchdogService:
                     "last_error": getattr(self.sampler, "last_error", ""),
                 },
                 cfg=self.config,
+                room_key=ROOM_KEY_HEALTH,
             )
         return await self.status()
 
@@ -425,9 +468,14 @@ class DiskWatchdogService:
                     avail_bytes=0,
                     payload={"mount": self.config.mount},
                     cfg=self.config,
+                    room_key=ROOM_KEY_HEALTH,
                 )
             )
             return
+        # disk-watchdog v2.1: the verdict LEVEL transition (none → cap →
+        # critical → back) reaches the room on the CHANGE only — right
+        # after a successful evaluate, before the follow-through.
+        self._maybe_alert_level_transition(verdict)
         try:
             liveness.publish(
                 up=bool(
@@ -516,6 +564,7 @@ class DiskWatchdogService:
                     "detail": detail,
                 },
                 cfg=self.config,
+                room_key=ROOM_KEY_HEALTH,
             )
         )
 
@@ -753,6 +802,8 @@ class DiskWatchdogService:
                     "detail": detail,
                 },
                 cfg=self.config,
+                room_key=ROOM_KEY_SETTLED,
+                room_state=f"{lane_ref}:{outcome}",
             )
         )
         return True
@@ -938,6 +989,7 @@ class DiskWatchdogService:
                             "stall_s": LANE_STALL_S,
                         },
                         cfg=self.config,
+                        room_key=ROOM_KEY_HEALTH,
                     )
                 )
             return
@@ -995,6 +1047,7 @@ class DiskWatchdogService:
                     "backoff_s": POST_VOID_BACKOFF_S,
                 },
                 cfg=self.config,
+                room_key=ROOM_KEY_HEALTH,
             )
         )
         # R2: a FAILED lane counts as a no-op in the anti-runaway lane
@@ -1072,7 +1125,8 @@ class DiskWatchdogService:
     ) -> None:
         """NEW-1: the SAME receipt key as ``follow_through``'s DISPATCHED
         alert — a lane is announced EXACTLY ONCE whichever path fires,
-        with the REAL telemetry."""
+        with the REAL telemetry. The ROOM state is the lane ref (v2.1):
+        the same lane's receipt reaches the room once, whichever path."""
         await self._alert_once(
             key=(
                 tuple(payload["alert_key"])
@@ -1086,6 +1140,8 @@ class DiskWatchdogService:
             avail_bytes=avail_bytes,
             payload=payload,
             cfg=self.config,
+            room_key=ROOM_KEY_DISPATCH,
+            room_state=str(payload.get("lane_ref", "") or ""),
         )
 
     def _schedule_handoff_alert(self, loop, exc: BaseException) -> None:
@@ -1125,6 +1181,7 @@ class DiskWatchdogService:
                 avail_bytes=0,
                 payload={"error": f"{type(exc).__name__}: {exc}"},
                 cfg=self.config,
+                room_key=ROOM_KEY_HEALTH,
             )
         except Exception:  # noqa: BLE001 — alerting never kills the loop
             logger.exception(
@@ -1246,6 +1303,7 @@ class DiskWatchdogService:
             avail_bytes=0,
             payload={"gap_s": gap_s, "threshold_s": threshold_s},
             cfg=self.config,
+            room_key=ROOM_KEY_HEALTH,
         )
 
     def _maybe_emit_critical_alert(self) -> None:
@@ -1306,6 +1364,11 @@ class DiskWatchdogService:
             avail_bytes=verdict.avail_bytes,
             payload={"human_alert": result},
             cfg=self.config,
+            # v2.1: the room hears the NOTICE, not every tick's receipt —
+            # the state is the notice stamp ("skipped" while the durable
+            # 6 h limit holds the path).
+            room_key=ROOM_KEY_CRITICAL_NOTICE,
+            room_state=notified_at or "skipped",
         )
 
     def _maybe_run_owner_tap(self) -> None:
@@ -1391,11 +1454,15 @@ class DiskWatchdogService:
                     exc_info=True,
                 )
         lines = [str(line) for line in result.get("lines") or []]
-        text = "; ".join(lines) or (
-            "deleted-but-open estimate skipped: "
-            f"{result.get('skipped_reason', 'no result')}"
-        )
+        if not lines:
+            # disk-watchdog v2.1 (requirement B, service side): a MEASURED
+            # ZERO renders no line — there is nothing to say. No row, no
+            # room line (the old "estimate skipped" fallback text turned a
+            # zero into an alert every scan).
+            return
+        text = "; ".join(lines)
         scan_minute = storage.now_iso()[:16]
+        room_key, room_state, room_mute = self._deleted_open_room_state(scan)
         await self._alert_once(
             key=("deleted_open", scan_minute),
             severity=(
@@ -1409,7 +1476,56 @@ class DiskWatchdogService:
             avail_bytes=verdict.avail_bytes,
             payload={"deleted_open": result},
             cfg=self.config,
+            room_key=room_key,
+            room_state=room_state,
+            room_mute=room_mute,
         )
+
+    def _deleted_open_room_state(
+        self, scan: dict | None
+    ) -> tuple[str | None, str | None, bool]:
+        """The deleted-open emission's ROOM state (v2.1 requirement B).
+
+        * the estimate is AT OR BELOW the alert threshold
+          (``limits.disk_watchdog_deleted_open_alert_bytes``) — the room
+          is MUTED for this emission (the row still records it);
+        * ABOVE the threshold — key ``deleted_open``, state
+          ``"above:" + sha1(sorted (pid, bytes) holder pairs)[:16]``: the
+          same holders with the same sizes suppress, a changed holder set
+          posts;
+        * UNAVAILABLE (no byte estimate) — not muted: the error line is
+          said once and then suppressed by its own text token (a changed
+          error text posts again).
+
+        Returns ``(room_key, room_state, room_mute)``.
+        """
+        data = scan if isinstance(scan, dict) else {}
+        total = data.get("deleted_open_bytes")
+        if total is None:
+            return ROOM_KEY_DELETED_OPEN, None, False
+        try:
+            threshold = int(
+                getattr(self.config, "deleted_open_alert_bytes", 0) or 0
+            )
+        except (TypeError, ValueError):
+            threshold = 0
+        if int(total) <= threshold:
+            return None, None, True
+        pairs: list[tuple[int, int]] = []
+        for holder in data.get("top_holders") or []:
+            if not isinstance(holder, dict):
+                continue
+            try:
+                pairs.append(
+                    (int(holder.get("pid", 0) or 0), int(holder.get("bytes", 0) or 0))
+                )
+            except (TypeError, ValueError):
+                continue
+        pairs.sort()
+        digest = hashlib.sha1(
+            ";".join(f"{pid}:{size}" for pid, size in pairs).encode("utf-8")
+        ).hexdigest()[:16]
+        return ROOM_KEY_DELETED_OPEN, f"above:{digest}", False
 
     async def _emit_owner_tap(self, verdict: ReclaimVerdict) -> None:
         """Run the owner tap and record its receipt (once per scan)."""
@@ -1456,6 +1572,10 @@ class DiskWatchdogService:
             avail_bytes=verdict.avail_bytes,
             payload={"owner_tap": result},
             cfg=self.config,
+            # v2.1: the ROOM state is the FINDINGS — a sent notice or a new
+            # entry is a change; identical findings scan after scan are not.
+            room_key=ROOM_KEY_OWNER_TAP,
+            room_state=_owner_tap_room_state(entries, notices_sent, unattributed),
         )
 
     def _on_tick_health(self, sample: Sample | None) -> None:
@@ -1501,6 +1621,7 @@ class DiskWatchdogService:
                     "age_s": age,
                 },
                 cfg=self.config,
+                room_key=ROOM_KEY_HEALTH,
             )
         )
 
@@ -1568,6 +1689,7 @@ class DiskWatchdogService:
                 avail_bytes=verdict.avail_bytes,
                 payload={"reason": verdict.reason},
                 cfg=self.config,
+                room_key=ROOM_KEY_HEALTH,
             )
             outcome["dispatched"] = False
             outcome["refused"] = "config degraded (fail-closed)"
@@ -1593,6 +1715,10 @@ class DiskWatchdogService:
                     "mode": mode,
                 },
                 cfg=self.config,
+                # v2.1: the REASON is the room state — the same reason
+                # suppresses, a changed reason posts.
+                room_key=ROOM_KEY_REFUSAL,
+                room_state=decision.reason_text,
             )
             outcome["dispatched"] = False
             outcome["refused"] = decision.reason_text
@@ -1630,6 +1756,8 @@ class DiskWatchdogService:
                     "authorised_by": outcome["authorised_by"],
                 },
                 cfg=self.config,
+                room_key=ROOM_KEY_DISPATCH,
+                room_state=result.lane_ref,
             )
             outcome["lane_ref"] = result.lane_ref
             outcome["agent"] = result.agent_id
@@ -1650,6 +1778,8 @@ class DiskWatchdogService:
                     "authorised_by": outcome["authorised_by"],
                 },
                 cfg=self.config,
+                room_key=ROOM_KEY_DISPATCH_REFUSED,
+                room_state=result.refused_reason,
             )
             outcome["refused"] = result.refused_reason
         return outcome
@@ -2179,6 +2309,7 @@ class DiskWatchdogService:
                 avail_bytes=0,
                 payload={"action": "mint-refused-scan-unreadable"},
                 cfg=self.config,
+                room_key=ROOM_KEY_HEALTH,
             )
             return self._backstop_source_id
 
@@ -2226,6 +2357,7 @@ class DiskWatchdogService:
                     "durable": "status=starting, autostart=True",
                 },
                 cfg=self.config,
+                room_key=ROOM_KEY_HEALTH,
             )
         except Exception:  # noqa: BLE001 — alerting is fail-open
             logger.exception(
@@ -2270,6 +2402,8 @@ class DiskWatchdogService:
         self, *, key: tuple, severity: str, state: str, text: str,
         used_ratio: float, avail_bytes: int, payload: dict,
         cfg: WatchdogConfig,
+        room_key: str | None = None, room_state: str | None = None,
+        room_mute: bool = False,
     ) -> None:
         """Emit an alert with a bounded PER-KEY dedupe (repeated
         identical refusals alert once per key per ``REFUSAL_DEDUPE_S``).
@@ -2277,6 +2411,11 @@ class DiskWatchdogService:
         A single key slot (the old shape) let alternating keys alert on
         every tick — each key now owns its own timestamp, and the map
         is capped at ``ALERT_DEDUPE_CAP`` (oldest dropped first).
+
+        The dedupe governs the ROW (unchanged, disk-watchdog v2.1). The
+        three ``room_*`` arguments pass straight through to the alerter's
+        STATE-CHANGE GATE — they never affect the row, the anomaly
+        ledger or the watcher fan-out.
         """
         import time as _time
 
@@ -2299,7 +2438,57 @@ class DiskWatchdogService:
             avail_bytes=avail_bytes,
             payload=payload,
             cfg=cfg,
+            room_key=room_key,
+            room_state=room_state,
+            room_mute=room_mute,
         )
+
+    def _maybe_alert_level_transition(self, verdict: ReclaimVerdict) -> None:
+        """Say a verdict LEVEL transition in the room — none → cap →
+        critical → back (disk-watchdog v2.1).
+
+        Called from ``_on_sample`` right after a successful evaluate,
+        before the follow-through. The FIRST observation only records
+        the level (no emission — a boot is not a transition); a CHANGE
+        emits once, keyed by the new level and the stamp (never deduped
+        away by the row window), severity ``critical`` for the critical
+        level else ``caution``, state ``resolved`` when the level came
+        back to ``none`` else ``firing``. The room state is the new
+        level (``room_key="verdict"``): the room hears the transition
+        itself, never a repeat of it. The hand-off never raises out of
+        the tick.
+        """
+        new_level = str(getattr(verdict, "level", "none") or "none")
+        old_level = self._last_alert_level
+        self._last_alert_level = new_level
+        if old_level is None or old_level == new_level:
+            return
+        try:
+            self._hand_off(
+                self._alert_once(
+                    key=("verdict_level", new_level, storage.now_iso()),
+                    severity=(
+                        "critical" if new_level == "critical" else "caution"
+                    ),
+                    state=("resolved" if new_level == "none" else "firing"),
+                    text=(
+                        f"disk watchdog verdict {old_level} → {new_level} — "
+                        f"{verdict.used_ratio * 100:.1f}% used, "
+                        f"{verdict.avail_bytes}B avail"
+                    ),
+                    used_ratio=verdict.used_ratio,
+                    avail_bytes=verdict.avail_bytes,
+                    payload={"level_from": old_level, "level_to": new_level},
+                    cfg=self.config,
+                    room_key=ROOM_KEY_VERDICT,
+                    room_state=new_level,
+                )
+            )
+        except Exception:  # noqa: BLE001 — the tick never dies here
+            logger.warning(
+                "[disk-watchdog] verdict-level transition hand-off FAILED",
+                exc_info=True,
+            )
 
     # ── views ───────────────────────────────────────────────────────────
 
