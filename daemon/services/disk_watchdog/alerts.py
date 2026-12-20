@@ -16,6 +16,15 @@ Every emission fans out to THREE surfaces and persists ONE
    ``manager.enqueue_message_job`` (the same delivery path scheduler
    fires use).
 
+THE ROOM RELAY IS THROTTLED TO STATE CHANGES (disk-watchdog v2.1
+requirement C). Surfaces 1, 3 and the alert ROW run EXACTLY as before
+on EVERY emission — nothing is lost. The room (the human-facing
+surface) hears an emission only when its ``(room_key, room_state)``
+is new or CHANGED, and a persistent unchanged state at most ONE
+``[digest]`` line per ``ROOM_DIGEST_INTERVAL_S`` (one clock per
+Alerter, global across keys). What the room did is recorded on the
+row as ``payload["room_decision"]``.
+
 The alert path FAILS OPEN: an alert is the thing that must survive
 degradation — every surface failure is contained and logged, and the
 ``disk_watchdog_alert`` row is persisted regardless (best-effort; a
@@ -25,6 +34,7 @@ persist failure is logged, never raised into the caller).
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable
@@ -53,6 +63,31 @@ STATE_RESOLVED = "resolved"
 #: The room-post author name (house convention: system posts name the lane).
 ROOM_AUTHOR_NAME = "disk-watchdog"
 
+#: ROOM_DIGEST_INTERVAL_S — the room relay's digest window (disk-watchdog
+#: v2.1 requirement C). A ``(room_key, room_state)`` the room has ALREADY
+#: heard is suppressed until this many seconds have passed since the last
+#: room line (ANY key — one clock per Alerter); then it is said ONCE as a
+#: ``[digest]`` line and suppressed again. A MODULE CONSTANT on purpose,
+#: NOT a managed setting: the fourteen locked disk-watchdog settings are
+#: untouched.
+ROOM_DIGEST_INTERVAL_S = 1800.0
+
+#: The per-key room-state map bound (the OLDEST entry drops first —
+#: bounded memory; a dropped key simply re-posts on its next emission).
+ROOM_STATE_CAP = 64
+
+#: ``AlertOutcome.room_decision`` — the closed vocabulary of what the
+#: room leg did with ONE emission.
+ROOM_POSTED = "posted"  # a new / changed (key, state) — posted in full
+ROOM_DIGEST = "digest"  # an unchanged state past the window — "[digest] " line
+ROOM_SKIPPED = "skipped"  # unchanged inside the window — the room stayed quiet
+ROOM_MUTED = "muted"  # the caller muted the room leg for this emission
+ROOM_FAILED = "failed"  # the post RAISED (contained; the token is not recorded)
+ROOM_UNAVAILABLE = "unavailable"  # no room service / no room id (not recorded)
+
+#: The digest line's prefix on the room body.
+ROOM_DIGEST_PREFIX = "[digest] "
+
 
 @dataclass(frozen=True)
 class AlertOutcome:
@@ -64,6 +99,10 @@ class AlertOutcome:
     anomaly_ok: bool = False
     room_ok: bool = False
     room_id: str = ""
+    #: What the room leg did (the ``ROOM_*`` vocabulary above). ``posted``
+    #: is the default so a receipt built elsewhere reads as the
+    #: pre-throttle behaviour.
+    room_decision: str = ROOM_POSTED
     watchers_notified: int = 0
     alert_row_id: int | None = None
     errors: tuple = field(default_factory=tuple)
@@ -88,6 +127,12 @@ class Alerter:
         self._anomaly_reporter_provider = anomaly_reporter_provider
         self._enqueue_message_provider = enqueue_message_provider
         self._clock = clock
+        # The ROOM RELAY's state map (v2.1 requirement C): room key →
+        # (last token POSTED to the room, the epoch it was posted). The
+        # digest clock is ONE per Alerter (global across keys).
+        self._room_last: dict[str, tuple[str, float]] = {}
+        self._room_digest_clock: float | None = None
+        self._room_lock = threading.Lock()
 
     # ── the entry ───────────────────────────────────────────────────────
 
@@ -101,11 +146,26 @@ class Alerter:
         avail_bytes: int,
         payload: dict | None = None,
         cfg: WatchdogConfig | None = None,
+        room_key: str | None = None,
+        room_state: str | None = None,
+        room_mute: bool = False,
     ) -> AlertOutcome:
         """Emit ONE alert to all three surfaces + persist the row.
 
         FAILS OPEN: surface failures are contained into ``errors`` —
         the row is still written, the other surfaces still fire.
+
+        THE ROOM LEG IS STATE-CHANGE GATED (v2.1 requirement C). The
+        surfaces 1 (anomaly), 3 (watchers) and 4 (the row) run on EVERY
+        emission exactly as before. The room hears the body only when
+        ``(room_key or "default", room_state or whitespace-collapsed
+        text)`` is new or changed (``posted``); an unchanged state past
+        ``ROOM_DIGEST_INTERVAL_S`` is said once as a ``[digest]`` line
+        (``digest``), otherwise the room stays quiet (``skipped``);
+        ``room_mute`` silences the room leg outright (``muted``). A post
+        that raises or finds no room is ``failed`` / ``unavailable`` and
+        the token is NOT recorded — the next identical emission retries.
+        The decision rides the row as ``payload["room_decision"]``.
         """
         errors: list[str] = []
         body = self._render_body(text, used_ratio, avail_bytes, cfg, payload)
@@ -122,16 +182,30 @@ class Alerter:
                 exc_info=True,
             )
 
-        # ── 2. the room post ───────────────────────────────────────────────
+        # ── 2. the room post (STATE-CHANGE GATED — v2.1 requirement C) ────
+        # The decision + the slot reservation are SYNCHRONOUS (no await
+        # between them), so two emissions of one (key, state) cannot both
+        # decide "posted". A post that does not land UNDOES the reservation.
         room_ok = False
         room_id = ""
-        try:
-            room_ok, room_id = await self._post_room(body)
-        except Exception as exc:  # noqa: BLE001 — contained, fail-open
-            errors.append(f"room: {type(exc).__name__}: {exc}")
-            logger.warning(
-                "[disk-watchdog] room post failed: %s", exc, exc_info=True
-            )
+        room_decision, room_body, undo = self._reserve_room(
+            room_key, room_state, text, room_mute, body
+        )
+        if room_decision in (ROOM_POSTED, ROOM_DIGEST):
+            raised = False
+            try:
+                room_ok, room_id = await self._post_room(room_body)
+            except Exception as exc:  # noqa: BLE001 — contained, fail-open
+                raised = True
+                errors.append(f"room: {type(exc).__name__}: {exc}")
+                logger.warning(
+                    "[disk-watchdog] room post failed: %s", exc, exc_info=True
+                )
+            if not room_ok:
+                # The token is NOT recorded: the next identical emission
+                # retries (a transient room failure never silences a state).
+                self._undo_room(undo)
+                room_decision = ROOM_FAILED if raised else ROOM_UNAVAILABLE
 
         # ── 3. every subscribed watcher ────────────────────────────────────
         watchers_notified = 0
@@ -147,10 +221,14 @@ class Alerter:
             )
 
         # ── 4. persist the row (best-effort, best-late-than-never) ─────────
+        # The row says what the room did — on a COPY (the caller's payload
+        # dict is never mutated; surfaces 1 and 3 read the original).
+        row_payload = dict(payload or {})
+        row_payload["room_decision"] = room_decision
         row_id = None
         try:
             row_id = self._persist_row(
-                severity, state, used_ratio, avail_bytes, body, cfg, payload
+                severity, state, used_ratio, avail_bytes, body, cfg, row_payload
             )
         except Exception as exc:  # noqa: BLE001 — contained
             errors.append(f"alert_row: {type(exc).__name__}: {exc}")
@@ -167,6 +245,7 @@ class Alerter:
             anomaly_ok=anomaly_ok,
             room_ok=room_ok,
             room_id=room_id,
+            room_decision=room_decision,
             watchers_notified=watchers_notified,
             alert_row_id=row_id,
             errors=tuple(errors),
@@ -225,7 +304,86 @@ class Alerter:
         except Exception:  # noqa: BLE001 — resolver degrades to None
             return None
 
-    # ── surface 2: the room post ────────────────────────────────────────
+    # ── surface 2: the room post (STATE-CHANGE GATED) ──────────────────
+
+    def _reserve_room(
+        self,
+        room_key: str | None,
+        room_state: str | None,
+        text: str,
+        room_mute: bool,
+        body: str,
+    ) -> tuple[str, str, tuple | None]:
+        """Decide the room leg SYNCHRONOUSLY and reserve its slot.
+
+        Returns ``(decision, room_body, undo)``:
+
+        * ``ROOM_MUTED`` — the caller muted this emission (nothing is
+          recorded; the mute never advances the digest clock);
+        * ``ROOM_POSTED`` — the key was never posted OR its token
+          changed: the full body, the slot is recorded and the digest
+          clock reset;
+        * ``ROOM_DIGEST`` — the token is unchanged and at least
+          ``ROOM_DIGEST_INTERVAL_S`` passed since the last room line
+          (ANY key): the body prefixed ``[digest] ``;
+        * ``ROOM_SKIPPED`` — unchanged inside the window: no body.
+
+        The token is ``room_state`` when the caller supplied one, else
+        the whitespace-collapsed TEXT (the rendered body carries the
+        per-tick observed line, which would never repeat). ``undo``
+        restores the map and the clock when the post does not land —
+        the token is then NOT recorded and the next identical emission
+        retries.
+        """
+        key = str(room_key) if room_key else "default"
+        if room_state is not None:
+            token = str(room_state)
+        else:
+            token = " ".join(str(text).split())
+        now = float(self._clock())
+        with self._room_lock:
+            previous = self._room_last.get(key)
+            previous_clock = self._room_digest_clock
+            if room_mute:
+                return ROOM_MUTED, "", None
+            if previous is None or previous[0] != token:
+                decision = ROOM_POSTED
+                room_body = body
+            elif (
+                previous_clock is None
+                or (now - previous_clock) >= ROOM_DIGEST_INTERVAL_S
+            ):
+                decision = ROOM_DIGEST
+                room_body = ROOM_DIGEST_PREFIX + body
+            else:
+                decision = ROOM_SKIPPED
+                room_body = ""
+            if decision == ROOM_SKIPPED:
+                return decision, room_body, None
+            self._room_last[key] = (token, now)
+            self._room_digest_clock = now
+            self._trim_room_map()
+            return decision, room_body, (key, previous, previous_clock)
+
+    def _undo_room(self, undo: tuple | None) -> None:
+        """Roll back a reservation whose post did not land."""
+        if undo is None:
+            return
+        key, previous, previous_clock = undo
+        with self._room_lock:
+            if previous is None:
+                self._room_last.pop(key, None)
+            else:
+                self._room_last[key] = previous
+            self._room_digest_clock = previous_clock
+
+    def _trim_room_map(self) -> None:
+        """Bound the per-key map at ``ROOM_STATE_CAP`` (oldest dropped)."""
+        while len(self._room_last) > ROOM_STATE_CAP:
+            oldest = min(
+                self._room_last, key=lambda name: self._room_last[name][1]
+            )
+            self._room_last.pop(oldest, None)
 
     def _resolve_room_message_service(self) -> Any | None:
         """The room append service (manager-owned; test seam honored)."""
