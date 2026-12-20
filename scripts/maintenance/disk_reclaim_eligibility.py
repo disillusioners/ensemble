@@ -2449,7 +2449,11 @@ def evaluate_occupancy(
 
         if row.leg_errors:
             if consulted_proof:
-                # PROOF path: handle the pid's classification here.
+                # PROOF path: handle the pid's classification here.  THE
+                # DISPATCH IS EXHAUSTIVE (B1): VANISHED, COMPLETE (empty or
+                # not), ERROR, and the terminal ``else`` — a proof state
+                # outside the three named states is UNKNOWN, never a
+                # fall-through to NOT_HELD.
                 if proof.state == PROOF_VANISHED:
                     vanished += 1 + row.vanished
                     deleted_clears += row.deleted_clears
@@ -2490,13 +2494,25 @@ def evaluate_occupancy(
                     if hold is None:
                         unknown_reasons.extend(row.leg_errors)
                         unknown_reasons.append(_ruling_unknown_reason(row, uid_error=None))
-                if proof.state == PROOF_ERROR:
+                elif proof.state == PROOF_ERROR:
                     unknown_reasons.append(
                         f"proc:pid={row.pid};proof={proof.source}:{proof.error or 'error'}")
-                    # fall through to the existing UNKNOWN path
-                # PROOF_ERROR already appended its reason above; the
-                # pid's own leg_errors + ruling reason still apply.
-                if proof.state == PROOF_ERROR:
+                    # The pid's own leg_errors + ruling reason still apply —
+                    # the same UNKNOWN fall-through as before, now carried by
+                    # this one branch.
+                    unknown_reasons.extend(row.leg_errors)
+                    unknown_reasons.append(_ruling_unknown_reason(row, uid_error=None))
+                else:
+                    # B1 (BLOCKING fail-open, reviewer 2026-12-20): the
+                    # dispatch had NO terminal branch — a state outside the
+                    # three named proof states matched nothing, appended
+                    # nothing, and the pid fell through the five-leg loop to
+                    # NOT_HELD (a silent clearance; only reachable via a
+                    # hand-built or typo'd exported dataclass).  FAIL CLOSED:
+                    # treat it as UNKNOWN exactly like the ERROR fall-through.
+                    # The reason is SPACE-FREE for the receipt.
+                    unknown_reasons.append(
+                        f"proc:pid={row.pid};proof={proof.source}:unrecognised-state")
                     unknown_reasons.extend(row.leg_errors)
                     unknown_reasons.append(_ruling_unknown_reason(row, uid_error=None))
             else:

@@ -3246,3 +3246,44 @@ def test_nd_telemetry_counts_do_not_grow_with_tree_count(fixture_repo, tmp_path)
     assert "probed=1" in line, line
     assert "cleared=1" in line, line
     assert "error=0" in line, line
+
+
+def test_nd_telemetry_held_accumulates_across_trees(fixture_repo, tmp_path):
+    """N1 pin: ``held=`` accumulates per owner uid EXACTLY like ``cleared=``
+    — with TWO candidate trees and ONE proof-held pid the stderr telemetry
+    line still reports ``held=1`` AFTER the second tree (before the fix the
+    held set was ASSIGNED per tree decision, so the second tree — whose own
+    decision does not hold the pid — wiped it to 0).  The proof-held pid is
+    held for tree A (the captured fd path lies inside it) and cleared for
+    tree B (the same path lies outside it): the per-pass accounting keeps
+    BOTH facts instead of letting the last decision overwrite the first.
+    The authoritative ``REFUSE(now-occupancy-unknown) … reason=held:`` line
+    is untouched by this pin (dry run only)."""
+    fr = fixture_repo
+    t1 = fresh_retire_tree(fr, tmp_path, "wt-nd-held2-a")
+    t2 = fresh_retire_tree(fr, tmp_path, "wt-nd-held2-b")
+    uid = os.stat(t1).st_uid
+    proc_root = _nd_proc(tmp_path, uid)
+    # ONE proof-held pid: pid 777's captured open name lives INSIDE tree A.
+    handle = os.path.join(t1, "dist", "hold2.txt")
+    os.makedirs(os.path.dirname(handle), exist_ok=True)
+    with open(handle, "w") as fh:
+        fh.write("held\n")
+    import json
+    fixture = tmp_path / "probe-held2.json"
+    fixture.write_text(json.dumps({"777": {"state": "complete", "paths": [handle]}}))
+    args = permissive_args(fr, tmp_path)
+    args[args.index("--proc-root") + 1] = proc_root
+    args += ["--pid-probe-fixture", str(fixture)]
+    r = run(*args)
+    # tree A is HELD by the proof, tree B is cleared by it — the pass saw
+    # both decisions.
+    assert fields(verdicts(r.stdout)[t1])["occupancy"] == "held", r.stdout
+    assert fields(verdicts(r.stdout)[t2])["occupancy"] == "not-held", r.stdout
+    line = [ln for ln in r.stderr.splitlines()
+            if ln.startswith("pid-probe telemetry:")][0]
+    assert "probed=1" in line, line
+    assert "held=1" in line, line
+    assert "cleared=1" in line, line
+    assert "error=0" in line, line
+    assert "vanished=0" in line, line
