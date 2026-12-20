@@ -338,3 +338,46 @@ def test_runbook_f1_era_figures_labelled_past_measurement(runbook: str) -> None:
     """F1-era figures are labelled PAST MEASUREMENT."""
     assert "THE F1-ERA FIGURES" in runbook
     assert "PAST MEASUREMENT" in runbook
+
+
+# ---------------------------------------------------------------------------
+# 6 — owner-liveness leg (2026-12-20)
+# ---------------------------------------------------------------------------
+
+
+def test_owner_liveness_terminal_owner_dead_and_unresolved_refuse(runbook: str) -> None:
+    text = _flat(runbook)
+    assert "terminal-owner -> DEAD" in text
+    assert "unresolved -> REFUSE" in text
+
+
+def test_owner_liveness_status_sets(runbook: str) -> None:
+    text = _flat(runbook)
+    assert "LIVE = running, waiting, paused, waiting_children, idle, queued" in text
+    assert "TERMINAL = completed, terminated, error, failed" in text
+
+
+def test_owner_liveness_instance_status_flag() -> None:
+    text = _read(RETIRE_RUNBOOK)
+    assert "--instance-status" in text
+
+
+def test_owner_liveness_read_only_marker_in_both_recipes() -> None:
+    text = _read(RETIRE_RUNBOOK)
+    assert text.count("SET default_transaction_read_only=on") >= 2
+
+
+def test_owner_liveness_apply_mode_hard_refuse_name() -> None:
+    text = _read(RETIRE_RUNBOOK)
+    assert "instance-status-unreadable-in-apply-mode" in text
+
+
+def test_owner_liveness_owner_token() -> None:
+    text = _read(RETIRE_RUNBOOK)
+    assert "owner=" in text
+    assert "owner=<instance[:8]|->:<status|->:<liveness_source>" in text
+
+
+def test_owner_liveness_s2_unchanged(runbook: str) -> None:
+    text = _flat(runbook)
+    assert "S2-O2 (claim-row ownership for CLOSING a stage tree) is a DIFFERENT gate and is unchanged" in text
