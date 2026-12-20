@@ -292,10 +292,12 @@ def fmt_iso(dt) -> str:
 
 
 # ── agent-restart §2.4: inherited-provenance knobs ──────────────────────────
-# The inherited-window TTL aliases the provenance-window TTL SSOT
-# (``upgrade_journal.NONCE_TTL_S`` — 60min, ADR-036); named here so the
-# inherit lane reads intent-first (hygiene fold; same value, one source).
-PROVENANCE_TTL_S = 60 * 60  # = upgrade_journal.NONCE_TTL_S
+# The inherited-window TTL aliases the user-origin provenance-window TTL SSOT
+# (``upgrade_journal.USER_ORIGIN_WINDOW_S`` — 60min, the DF-4 hazard
+# boundary); named here so the inherit lane reads intent-first (hygiene
+# fold; same value, one source).  The promote NONCE TTL is a SEPARATE
+# control (now 8h) and is deliberately NOT aliased here.
+PROVENANCE_TTL_S = 60 * 60  # = upgrade_journal.USER_ORIGIN_WINDOW_S
 
 # ── agent-restart §2.4: inherited-provenance depth cap ──────────────────────
 # Mechanism-B inherited windows deepen at most 4 levels
@@ -6965,9 +6967,9 @@ class InstanceManager:
         fails CLOSED (window cleared). Cheap, in-memory, never raises.
         """
         try:
-            from daemon.tools.upgrade_journal import NONCE_TTL_S
+            from daemon.tools.upgrade_journal import USER_ORIGIN_WINDOW_S
         except Exception:  # pragma: no cover — defensive; module always present
-            NONCE_TTL_S = 60 * 60  # noqa: N816 — mirror upgrade_journal.NONCE_TTL_S (60min, ADR-036)
+            USER_ORIGIN_WINDOW_S = 60 * 60  # noqa: N816 — mirror upgrade_journal.USER_ORIGIN_WINDOW_S (60min, DF-4 hazard boundary)
         try:
             from daemon.tools import upgrade_journal as _uj
 
@@ -6989,7 +6991,7 @@ class InstanceManager:
                     "source": source,
                     "message_id": message_id,
                     "stamped_at": now,
-                    "expires_at": _uj.iso_plus(now, NONCE_TTL_S),
+                    "expires_at": _uj.iso_plus(now, USER_ORIGIN_WINDOW_S),
                 }
             else:
                 self._user_origin_windows.pop(instance_id, None)
