@@ -6836,20 +6836,23 @@ def _service_detect_real(env: dict[str, str] | None = None) -> tuple[str, str, s
             probe_buses = [_st.BUS_USER, _st.BUS_SYSTEM]
         else:
             probe_buses = [primary_bus]
-        probe_argv_list: list[list[str]] = []
-        for bus_name in probe_buses:
-            if bus_name == _st.BUS_USER:
-                probe_argv_list.append(
-                    ["systemd-run", "--user", f"--unit={probe_unit}",
-                     "--quiet", "--collect", "/bin/true"]
-                )
-            else:
-                probe_argv_list.append(
-                    ["systemd-run", f"--unit={probe_unit}",
-                     "--quiet", "--collect", "/bin/true"]
-                )
-        for probe_argv in probe_argv_list:
-            bus = "user" if "--user" in probe_argv else "system"
+        # (bus, argv) PAIRS: the bus is never re-derived from the argv's
+        # shape (a ``--user`` substring test would silently mislabel any
+        # future flag that happens to contain it).
+        probe_pairs: list[tuple[str, list[str]]] = [
+            (
+                bus_name,
+                _st.systemd_run_argv(
+                    bus_name,
+                    f"--unit={probe_unit}",
+                    "--quiet",
+                    "--collect",
+                    "/bin/true",
+                ),
+            )
+            for bus_name in probe_buses
+        ]
+        for bus, probe_argv in probe_pairs:
             try:
                 r = subprocess.run(
                     probe_argv,
@@ -6978,10 +6981,10 @@ def build_service_argv(
                 "alone is insufficient (it fences only the refusal exit class)"
             )
         props.append(prop)
-    head: list[str] = ["systemd-run"]
-    if bus_kind == "user":
-        head.append("--user")
-    # else "system" → system bus (no --user flag)
+    # The client shape is the ONE helper's (``_st.systemd_run_argv``):
+    # ["systemd-run"] + (["--user"] on the user bus).  A hand-rolled append
+    # would drift from the bus policy.
+    head: list[str] = _st.systemd_run_argv(bus_kind)
     head.append(f"--unit={unit}")
     head.append("--wait")     # R5: client observes the UNIT to its exit
     head.append("--collect")  # GC the transient unit once it terminates
@@ -7054,7 +7057,7 @@ _PY_MANAGE_UNIT_FAMILIES: tuple[str, ...] = (
 
 
 def _python_system_manage_argv(
-    bus_kind: str, verb: str, unit: str, env: dict[str, str]
+    bus_kind: str, verb: str, unit: str, env: dict[str, str] | None
 ) -> list[str]:
     """Build the allowlisted systemctl manage argv (with ``sudo -n`` when the
     de-privileged executor must control a SYSTEM unit)."""
@@ -7088,7 +7091,7 @@ def _python_system_manage_argv(
 def _reset_failed_unit(
     run_id: str,
     bus_kind: str,
-    env: dict[str, str],
+    env: dict[str, str] | None,
     unit_prefix: str = UNIT_NAME_PREFIX,
 ) -> None:
     """Ruling R4 hygiene — ``systemctl [--user] reset-failed <unit>``
@@ -7107,7 +7110,17 @@ def _reset_failed_unit(
     # shell twins enforce (C2-W1/W2 parity: one bare, suffixed, family-checked
     # unit).
     unit = f"{unit_prefix}{run_id}.service"
-    argv = _python_system_manage_argv(bus_kind, "reset-failed", unit, env)
+    try:
+        argv = _python_system_manage_argv(bus_kind, "reset-failed", unit, env)
+    except ValueError as exc:
+        # A non-conforming run_id must not abort spawn_executor: this step
+        # is best-effort hygiene (the systemd-run start is the loud
+        # authority on bus/authorization problems).
+        logger.warning(
+            "upgrade_journal: reset-failed %s skipped (non-fatal): %s",
+            unit, exc,
+        )
+        return
     try:
         r = subprocess.run(
             argv,

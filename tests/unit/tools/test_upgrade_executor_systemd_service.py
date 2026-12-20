@@ -296,6 +296,14 @@ class TestR3SetenvThreading:
                     install / "data" / "upgrade" / "demo" / "r-unverified.log"
                 ), f"unexpected narrative path: {value}"
                 continue
+            # B3 (2026-12-19) sanctioned exception: the DE-PRIVILEGED lane
+            # marker — computed by the DAEMON at spawn (never ambient), it is
+            # what lets the in-payload sc_manage route escalate SYSTEM-unit
+            # manage calls through `sudo -n`. Threaded by value, asserted by
+            # value, NOT added to EXECUTOR_ENV_ALLOWLIST.
+            if key == "ENSEMBLE_SYSTEM_MANAGE_VIA_SUDO":
+                assert t.split("=", 1)[1].split("=", 1)[1] == "1", t
+                continue
             assert (
                 key in uj.EXECUTOR_ENV_ALLOWLIST
                 or any(key.startswith(p) for p in uj.EXECUTOR_ENV_PREFIXES)
@@ -324,8 +332,11 @@ class TestR4ResetFailedHygiene:
         kinds = [c["kind"] for c in recorder.calls]
         assert kinds.index("run") < kinds.index("Popen"), recorder.calls
         rf = recorder.run_calls[0]
+        # B3 (2026-12-19): the REAL unit name carries the ``.service`` suffix
+        # (systemd appends it to ``--unit=ensemble-upgrade-<run_id>``); the
+        # manage route's allowlist is family+suffix EXACT.
         assert rf["argv"] == [
-            "systemctl", "--user", "reset-failed", "ensemble-upgrade-r-hyg-1",
+            "systemctl", "--user", "reset-failed", "ensemble-upgrade-r-hyg-1.service",
         ]
 
     def test_system_bus_skips_user_flag(
@@ -336,8 +347,11 @@ class TestR4ResetFailedHygiene:
             ["bash", "promote.sh", "demo"], install, {}, run_id="r-hyg-2",
         )
         rf = recorder.run_calls[0]
+        # B3: the SYSTEM-bus manage call from the de-privileged executor is
+        # allowlisted + sudo-routed (the lane marker is set at spawn).
         assert rf["argv"] == [
-            "systemctl", "reset-failed", "ensemble-upgrade-r-hyg-2",
+            "sudo", "-n", "systemctl", "reset-failed",
+            "ensemble-upgrade-r-hyg-2.service",
         ]
 
     def test_reset_failed_failure_does_not_block_spawn(

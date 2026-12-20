@@ -820,11 +820,11 @@ if [ -n "$SU_UNIT" ]; then
     # (incident ④ culprit — the pre-flip freeze on this site is what
     # first surfaced the unbounded-wait family). Bounded at
     # STOP_SCRIPT_BUDGET_S (default 120s); on timeout: loud stderr +
-    # fall through to the EXISTING bounded re-verify loop (:583-590)
-    # and the SIGKILL escalation (:591-603) — that machinery already
+    # fall through to the EXISTING bounded re-verify loop (:843-852)
+    # and the SIGKILL escalation (:853-869) — that machinery already
     # handles a still-running unit. The daemon must never sit stopped
-    # forever: if everything fails, the existing exit 1 at :606-607
-    # beats an infinite stall. DRY_RUN (:571-574) stays untouched.
+    # forever: if everything fails, the existing exit 1 at :880-881
+    # beats an infinite stall. DRY_RUN (:813) stays untouched.
     if _run_bounded "$STOP_SCRIPT_BUDGET_S" -- sc_manage_exec stop "$SU_UNIT" 2>"$SC_ERR"; then
         :  # success — fall through to the bounded re-verify loop below
     else

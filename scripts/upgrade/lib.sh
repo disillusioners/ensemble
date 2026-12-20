@@ -8072,6 +8072,7 @@ sc_manage() {
     local errfile rc first
     errfile="$(mktemp /tmp/.ensemble-scmanage.XXXXXX 2>/dev/null)" || errfile=""
     if [ -z "$errfile" ]; then
+        _warn "sc_manage: mktemp failed — running sudo -n WITHOUT capturing stderr (its refusal text goes straight to the terminal)"
         sudo -n "${SC_MANAGE_ARGV[@]}"
         return $?
     fi
@@ -8115,20 +8116,24 @@ sc_manage_exec() {
     exec "${SC_MANAGE_ARGV[@]}"
 }
 
-# The USER-bus client env: the daemon/transient inherits no login session,
-# so the two discovery vars must be explicit for `systemctl --user` /
-# `systemd-run --user` to reach the user manager.
-sc_user_systemctl() {
+# _sc_user_env <client> <args...> — run a USER-bus client with the
+# discovery env.  The daemon/transient inherits no login session, so
+# XDG_RUNTIME_DIR + DBUS_SESSION_BUS_ADDRESS must be explicit for
+# `systemctl --user` / `systemd-run --user` to reach the user manager (an
+# operator-set value wins).
+_sc_user_env() {
+    local client="$1"
+    shift
     local rt="/run/user/$(id -u)"
     env XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$rt}" \
         DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$rt/bus}" \
-        "$SYSTEMCTL_BIN" --user "$@"
+        "$client" --user "$@"
+}
+sc_user_systemctl() {
+    _sc_user_env "$SYSTEMCTL_BIN" "$@"
 }
 sc_user_systemd_run() {
-    local rt="/run/user/$(id -u)"
-    env XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$rt}" \
-        DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$rt/bus}" \
-        "$SYSTEMD_RUN_BIN" --user "$@"
+    _sc_user_env "$SYSTEMD_RUN_BIN" "$@"
 }
 
 # SUPERVISION_UNIT_DIR — directory scanned for unit FILES by the
@@ -14807,9 +14812,13 @@ _watchdog_hold_restore() {
             _warn "watchdog restore: could NOT re-arm timer $timer — the watchdog stays down until an operator re-arms it (loud, never silent)"
         fi
     done
-    # cancel the restore transient (it has nothing left to restore)
+    # cancel the restore transient (it has nothing left to restore) — a
+    # failure is WARNED with its rc, never silently discarded (the timer may
+    # still fire a second restore; the operator must see it).
     if [ -n "$rt_unit" ]; then
-        _run_bounded "$WATCHDOG_PROBE_READ_BUDGET_S" -- sc_user_systemctl stop "$rt_unit.timer" >/dev/null 2>&1 || true
+        if ! _run_bounded "$WATCHDOG_PROBE_READ_BUDGET_S" -- sc_user_systemctl stop "$rt_unit.timer" >/dev/null 2>&1; then
+            _warn "watchdog restore: cancelling the restore transient $rt_unit.timer FAILED (rc=$?) — it may fire again; the marker is still cleared"
+        fi
     fi
     rm -f "$marker" 2>/dev/null || true
     WATCHDOG_HOLD_ARMED=0
