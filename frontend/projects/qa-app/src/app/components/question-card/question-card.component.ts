@@ -4,6 +4,7 @@ import {
   computed,
   effect,
   inject,
+  linkedSignal,
   input,
   output,
   signal,
@@ -56,11 +57,61 @@ export class QuestionCardComponent {
   private readonly api = inject(QaApiService);
   private readonly sanitizer = inject(DomSanitizer);
 
-  protected readonly customMode = signal(false);
-  protected readonly customText = signal('');
-  protected readonly singleDraft = signal<string | null>(null);
-  protected readonly multiDraft = signal<ReadonlySet<string>>(new Set<string>());
-  protected readonly textDraft = signal('');
+  // Hydration fix (qa-shell-hydration): drafts derive SYNCHRONOUSLY from the
+  // server answer on first render via linkedSignal, so a saved answer renders
+  // on load without waiting for a post-change-detection effect flush. The dirty
+  // guard keeps an in-flight edit from being overwritten on a reconcile.
+  protected readonly customMode = linkedSignal<AnswerValue | null, boolean>({
+    source: () => this.question().answer,
+    computation: (answer, previous) => {
+      if (this.dirty) {
+        return previous?.value ?? false;
+      }
+      return isCustomAnswer(answer);
+    },
+  });
+  protected readonly customText = linkedSignal<AnswerValue | null, string>({
+    source: () => this.question().answer,
+    computation: (answer, previous) => {
+      if (this.dirty) {
+        return previous?.value ?? '';
+      }
+      return isCustomAnswer(answer) ? answer.text : '';
+    },
+  });
+  protected readonly singleDraft = linkedSignal<AnswerValue | null, string | null>({
+    source: () => this.question().answer,
+    computation: (answer, previous) => {
+      if (this.dirty) {
+        return previous?.value ?? null;
+      }
+      if (typeof answer === 'string' && !isCustomAnswer(answer)) {
+        return answer;
+      }
+      return null;
+    },
+  });
+  protected readonly multiDraft = linkedSignal<AnswerValue | null, ReadonlySet<string>>({
+    source: () => this.question().answer,
+    computation: (answer, previous) => {
+      if (this.dirty) {
+        return previous?.value ?? new Set<string>();
+      }
+      if (Array.isArray(answer)) {
+        return new Set<string>(answer as readonly string[]);
+      }
+      return new Set<string>();
+    },
+  });
+  protected readonly textDraft = linkedSignal<AnswerValue | null, string>({
+    source: () => this.question().answer,
+    computation: (answer, previous) => {
+      if (this.dirty) {
+        return previous?.value ?? '';
+      }
+      return typeof answer === 'string' && !isCustomAnswer(answer) ? answer : '';
+    },
+  });
   /** Inline detail block open? Collapsed by default unless the publisher said otherwise. */
   protected readonly detailExpanded = signal(false);
 
@@ -144,7 +195,8 @@ export class QuestionCardComponent {
           }
           return;
         }
-        this.seed(question.answer);
+        // Drafts are now derived synchronously from the server answer via
+        // linkedSignal (hydration fix); no post-CD seed is required here.
       });
     });
   }

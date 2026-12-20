@@ -562,3 +562,124 @@ describe('QuestionCardComponent — editing output (draft parity)', () => {
     expect(editingSpy).not.toHaveBeenCalled();
   });
 });
+
+
+describe('QuestionCardComponent — hydration of saved answers (qa-shell-hydration)', () => {
+  let fixture: ComponentFixture<QuestionCardComponent>;
+
+  beforeEach(async () => {
+    await TestBed.configureTestingModule({
+      imports: [QuestionCardComponent],
+      providers: [{ provide: QA_BOOTSTRAP, useValue: { viewId: 'viewqaspatest', token: 'tok-a1b2' } }],
+    }).compileComponents();
+    fixture = TestBed.createComponent(QuestionCardComponent);
+  });
+
+  function render(question: QaQuestion): void {
+    fixture.componentRef.setInput('question', question);
+    fixture.detectChanges();
+  }
+
+  function querySelector(sel: string): any {
+    return fixture.nativeElement.querySelector(sel);
+  }
+
+  it('single: saved answer renders as a checked radio', () => {
+    const q = normalizeQuestion(
+      {
+        id: 'q-h-single',
+        ordinal: 1,
+        text: 'Pick one',
+        answer_type: 'single',
+        required: false,
+        recommended_option: null,
+        options: ['Arm', 'Leg'],
+        answer: 'Leg',
+        saved_at: '2026-01-01T00:00:00Z',
+        has_detail: false,
+        detail_short: null,
+        detail_visibility: null,
+      },
+      0,
+    );
+    render(q);
+    const checked = querySelector('input[type="radio"][value="Leg"]') as HTMLInputElement;
+    const other = querySelector('input[type="radio"][value="Arm"]') as HTMLInputElement;
+    expect(checked.checked).toBe(true);
+    expect(other.checked).toBe(false);
+  });
+
+  it('multi: saved answers render as checked checkboxes (others unchecked)', () => {
+    const q = normalizeQuestion(
+      {
+        id: 'q-h-multi',
+        ordinal: 2,
+        text: 'Pick many',
+        answer_type: 'multi',
+        required: false,
+        recommended_option: null,
+        options: ['A', 'B', 'C'],
+        answer: ['A', 'C'],
+        saved_at: '2026-01-01T00:00:00Z',
+        has_detail: false,
+        detail_short: null,
+        detail_visibility: null,
+      },
+      0,
+    );
+    render(q);
+    const checks = Array.from(fixture.nativeElement.querySelectorAll('input[type="checkbox"]')) as HTMLInputElement[];
+    const byValue = Object.fromEntries(checks.map((c) => [c.value, c.checked]));
+    expect(byValue['A']).toBe(true);
+    expect(byValue['B']).toBe(false);
+    expect(byValue['C']).toBe(true);
+  });
+
+  it('text: saved answer renders in the textarea', () => {
+    const q = normalizeQuestion(
+      {
+        id: 'q-h-text',
+        ordinal: 3,
+        text: 'Free text',
+        answer_type: 'text',
+        required: false,
+        recommended_option: null,
+        options: [],
+        answer: 'saved text',
+        saved_at: '2026-01-01T00:00:00Z',
+        has_detail: false,
+        detail_short: null,
+        detail_visibility: null,
+      },
+      0,
+    );
+    render(q);
+    const ta = querySelector('textarea[data-testid="text-input"]') as HTMLTextAreaElement;
+    expect(ta.value).toBe('saved text');
+  });
+
+  it('custom: saved custom answer renders in custom mode with its text', () => {
+    const q = normalizeQuestion(
+      {
+        id: 'q-h-custom',
+        ordinal: 4,
+        text: 'Custom',
+        answer_type: 'single',
+        required: false,
+        recommended_option: null,
+        options: ['A', 'B'],
+        answer: { mode: 'custom', text: 'my custom' },
+        saved_at: '2026-01-01T00:00:00Z',
+        has_detail: false,
+        detail_short: null,
+        detail_visibility: null,
+      },
+      0,
+    );
+    render(q);
+    const toggle = querySelector('[data-testid="custom-toggle"]') as HTMLButtonElement;
+    expect(toggle.textContent).toContain('Use a listed option');
+    const ci = querySelector('[data-testid="custom-input"]') as HTMLTextAreaElement;
+    expect(ci.value).toBe('my custom');
+  });
+});
