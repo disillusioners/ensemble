@@ -1,10 +1,10 @@
 # Core Mutation Matrix — occupancy-nondumpable (disk_reclaim_eligibility.py)
 
-Pre-edit (fixed tip) sha256: 0999541131358d1bd38077babcbe2c34979f0bea6c6bc1df3d36cd7aca4071eb
-Restore sha256 verified after EVERY mutant: 0999541131358d1bd38077babcbe2c34979f0bea6c6bc1df3d36cd7aca4071eb
+Pre-edit (fixed tip) sha256: 1e16f3fea525951dc04ae3b0774f056df2253fc7effe7efd4be75763a83f2e71
+Restore sha256 verified after EVERY mutant: 1e16f3fea525951dc04ae3b0774f056df2253fc7effe7efd4be75763a83f2e71
 
 Command run per mutant: PYTHONDONTWRITEBYTECODE=1 /home/nea/ensemble-src/.venv/bin/python -m pytest tests/unit/test_disk_reclaim_eligibility.py -q -p no:cacheprovider
-Restore method: `cp /tmp/core.fixed scripts/maintenance/disk_reclaim_eligibility.py` then sha256 compare (byte-exact).
+Restore method: `cp /tmp/core.fixed-fix1 scripts/maintenance/disk_reclaim_eligibility.py` then sha256 compare (byte-exact).
 
 | Mutant | Edit | RED test(s) | RED count |
 |---|---|---|---|
@@ -17,5 +17,6 @@ Restore method: `cp /tmp/core.fixed scripts/maintenance/disk_reclaim_eligibility
 | M7 | drop cgroup-exemption check in unclassified_unreadable_pids | TestPrivilegedPidProof::test_cgroup_exempt_unreadable_not_included | 1 |
 | M8 | treat PROOF_VANISHED as cleared | TestPrivilegedPidProof::test_proof_vanished_clears_nothing | 1 |
 | M9 | empty-path COMPLETE proof clears (`if False` on the no-paths guard) | TestPrivilegedPidProof::test_empty_complete_proof_is_unknown_not_cleared | 1 |
+| M10 | disable the B1 terminal else in the proof dispatch: the `else:` branch that appends `proc:pid=<pid>;proof=<proof.source>:unrecognised-state` + the leg errors + the ruling reason is replaced by `pass`, so a proof state outside {complete, error, vanished} again falls through to NOT_HELD | TestPrivilegedPidProof::test_unrecognised_proof_state_is_unknown_never_not_held | 1 |
 
-Result: 9/9 RED.
+Result: 10/10 RED (M1–M9 re-run on the post-B1 file, M4 reproduced at 26 incl. both named tests; M10 = the new B1 pin).

@@ -3366,6 +3366,33 @@ class TestPrivilegedPidProof:
         assert dec.cleared_pids == ()
         assert "proof=sudo-lsof-p:no-paths" in dec.reason
 
+    def test_unrecognised_proof_state_is_unknown_never_not_held(self, tmp_path):
+        # B1 (BLOCKING fail-open): a hand-built/typo'd proof STATE outside
+        # the three named states must NEVER reach NOT_HELD — the terminal
+        # ``else`` treats it as UNKNOWN exactly like the ERROR fall-through,
+        # named SPACE-FREE, with the pid's leg errors and the ruling reason
+        # carried.  No ``__post_init__`` raise pins this: the dataclass must
+        # accept a bogus state at construction (that is how the bug ships)
+        # and the DECISION must still refuse.
+        proc = self._proc_with_unreadable_pid(tmp_path)
+        tree = tmp_path / "tree"; tree.mkdir()
+        proof = core.PrivilegedPidProof(pid=7, state="bogus", source="x")
+        scan = core.collect_occupancy_scan(str(proc), uids={os.getuid()})
+        uid, err = core.tree_owner_uid(str(tree))
+        dec = core.evaluate_occupancy(scan, str(tree), owner_uid=uid,
+                                      owner_uid_error=err, privileged_proofs={7: proof})
+        assert dec.verdict == core.OCCUPANCY_UNKNOWN
+        assert dec.verdict != core.OCCUPANCY_NOT_HELD
+        assert dec.cleared_pids == ()
+        assert "proc:pid=7;proof=x:unrecognised-state" in dec.reason
+        row = next(r for r in scan.rows if r.pid == 7)
+        assert row.leg_errors, "fixture must be an unreadable same-uid pid"
+        for leg_error in row.leg_errors:
+            assert leg_error in dec.unknown_reasons, leg_error
+        assert core._ruling_unknown_reason(row, uid_error=None) in dec.unknown_reasons
+        # SPACE-FREE: the token lands in a whitespace-delimited receipt.
+        assert " " not in "proc:pid=7;proof=x:unrecognised-state"
+
     def test_unclassified_unreadable_pids_filters(self, tmp_path):
         proc = self._proc_with_unreadable_pid(tmp_path)
         # readable pid (no leg_errors) not included
