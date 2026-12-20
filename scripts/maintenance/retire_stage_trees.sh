@@ -1047,15 +1047,25 @@ class Ctx:
             privileged_proofs=proofs)
         # EXACT per-pass proof accounting for telemetry (never per-tree sums):
         # the cached proofs dict is the source of truth for probed/error/
-        # vanished; a COMPLETE proof whose pid this decision HELD is held;
-        # cleared pids accumulate in a SET per owner uid.
+        # vanished; a COMPLETE proof whose pid this decision HELD is held,
+        # ACCUMULATED IN A SET per owner uid exactly like cleared (N1: the
+        # last tree's decision must not wipe an earlier tree's held pids —
+        # the set is order-independent across the pass's decisions); the
+        # not-in-cleared guard is the CURRENT decision's cleared pids (a
+        # decision never holds and clears the same pid), never the
+        # accumulated set (an earlier tree's clear must not erase a later
+        # tree's hold); cleared pids accumulate in a SET per owner uid.
         proofs_map = self._pid_proofs.get(owner_uid, {})
         if owner_uid not in self._pid_probe_cleared:
             self._pid_probe_cleared[owner_uid] = set()
         self._pid_probe_cleared[owner_uid].update(dec.cleared_pids)
-        self._pid_probe_held[owner_uid] = {
+        if owner_uid not in self._pid_probe_held:
+            self._pid_probe_held[owner_uid] = set()
+        self._pid_probe_held[owner_uid].update(
             pid for pid, pr in proofs_map.items()
-            if pr.state == PROOF_COMPLETE and pid in set(dec.held_pids)}
+            if pr.state == PROOF_COMPLETE
+            and pid in set(dec.held_pids)
+            and pid not in set(dec.cleared_pids))
         self._pid_probe_error[owner_uid] = sum(
             1 for pr in proofs_map.values() if pr.state == PROOF_ERROR)
         self._pid_probe_vanished[owner_uid] = sum(
