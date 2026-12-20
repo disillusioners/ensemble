@@ -212,6 +212,14 @@
   opacity: 0.8;
 }
 
+/* The always-visible notify reason line (beside the save state) — same
+   muted meta voice as .bar-meta, but it is INFORMATION, not a timestamp. */
+.notify-reason {
+  font-size: 11px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
 .bar-actions {
   display: flex;
   gap: 10px;
@@ -245,16 +253,6 @@
 
 .btn-primary:not(:disabled):hover {
   background: var(--accent);
-}
-
-.btn-secondary {
-  background: var(--surface-2);
-  border-color: var(--border);
-  color: var(--text);
-}
-
-.btn-secondary:not(:disabled):hover {
-  border-color: var(--accent-dim);
 }
 
 .ghost {
@@ -306,7 +304,8 @@
 
   .bar-actions {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    /* ONE action button now (the commit button is gone). */
+    grid-template-columns: 1fr;
   }
 
   .btn {
