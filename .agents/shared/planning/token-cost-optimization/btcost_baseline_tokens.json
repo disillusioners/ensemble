@@ -1,0 +1,4341 @@
+{
+  "agents": {
+    "ari": {
+      "blueprint": {
+        "scope_off_kwarg_accepted": false,
+        "scope_off_sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+        "scope_on_equals_scope_off": false,
+        "scope_on_kwarg_accepted": true,
+        "scope_on_sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+        "scope_query_chars": 664,
+        "scope_query_sha256": "8fa0f916d3e0ed7a262d6435374d5078302f0db53174ef843f6558ca208a75dc",
+        "scope_query_source": "corpus[0] (task-01)"
+      },
+      "capability": "tool_less",
+      "per_call_total": {
+        "cl100k_base": 71397,
+        "component_values": {
+          "context:blueprint (scope_on)": {
+            "cl100k_base": 2213,
+            "o200k_base": 2224
+          },
+          "context:critical_notes": {
+            "cl100k_base": 231,
+            "o200k_base": 237
+          },
+          "context:history": {
+            "cl100k_base": 190,
+            "o200k_base": 193
+          },
+          "context:pok": {
+            "cl100k_base": 693,
+            "o200k_base": 686
+          },
+          "context:project_json": {
+            "cl100k_base": 2257,
+            "o200k_base": 2259
+          },
+          "context:shared_meta_kv": {
+            "cl100k_base": 2305,
+            "o200k_base": 2396
+          },
+          "system_prompt_total": {
+            "cl100k_base": 30495,
+            "o200k_base": 30299
+          },
+          "tool_schema_total": {
+            "chars": 139338,
+            "cl100k_base": 33013,
+            "o200k_base": 33569
+          }
+        },
+        "components": [
+          "system_prompt_total",
+          "tool_schema_total",
+          "context:blueprint (scope_on)",
+          "context:project_json",
+          "context:critical_notes",
+          "context:history",
+          "context:shared_meta_kv",
+          "context:pok"
+        ],
+        "o200k_base": 71863
+      },
+      "per_spawn_total": {
+        "cl100k_base": 30629,
+        "note": "system_prompt_total + post_cache_appends (context_key + current-time + defense appends; language/timezone/platform defaults render no extra section). NOT part of per_call_total, whose system-prompt leg is the composed prompt per the brief.",
+        "o200k_base": 30436
+      },
+      "post_cache_appends_tokens": {
+        "cl100k_base": 134,
+        "o200k_base": 137
+      },
+      "reconciliation": {
+        "composed_total_cl100k_base": 30495,
+        "composed_total_o200k_base": 30299,
+        "reconciled": true,
+        "reconstruction_byte_identical": true,
+        "section_rows": 10,
+        "section_sum_cl100k_base": 30483,
+        "section_sum_o200k_base": 30287,
+        "separator_overhead_cl100k_base": 12,
+        "separator_overhead_o200k_base": 12,
+        "separator_unit_cl100k_base": 2
+      },
+      "role": "ari",
+      "rows": [
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 9852,
+          "cl100k_base": 2395,
+          "name": "soul",
+          "note": "",
+          "o200k_base": 2354
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 15558,
+          "cl100k_base": 3711,
+          "name": "rule",
+          "note": "",
+          "o200k_base": 3680
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 10082,
+          "cl100k_base": 2323,
+          "name": "skills/chart",
+          "note": "",
+          "o200k_base": 2307
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 13310,
+          "cl100k_base": 3188,
+          "name": "skills/job-orchestration",
+          "note": "",
+          "o200k_base": 3171
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 3336,
+          "cl100k_base": 734,
+          "name": "skills/question",
+          "note": "",
+          "o200k_base": 734
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 700,
+          "cl100k_base": 178,
+          "name": "skills/todo",
+          "note": "",
+          "o200k_base": 178
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 1791,
+          "cl100k_base": 374,
+          "name": "dynamic_tools_doc",
+          "note": "",
+          "o200k_base": 376
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 49390,
+          "cl100k_base": 12370,
+          "name": "tools_note",
+          "note": "",
+          "o200k_base": 12320
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 20250,
+          "cl100k_base": 4916,
+          "name": "workflow",
+          "note": "",
+          "o200k_base": 4868
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 5767,
+          "cl100k_base": 1200,
+          "name": "shared_knowledge",
+          "note": "offline harness: is_rag_enabled()=False; this row is the RAG-enabled production content (measured from agents/_prompt_system/knowledge.md; EXCLUDED from the composed total offline)",
+          "o200k_base": 1208
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 1261,
+          "cl100k_base": 294,
+          "name": "project_experience",
+          "note": "",
+          "o200k_base": 299
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 125593,
+          "cl100k_base": 30495,
+          "name": "system_prompt_total",
+          "note": "composed via compose_system_prompt (real loader inputs); reconstruction_byte_identical=True",
+          "o200k_base": 30299
+        },
+        {
+          "cadence": "per-spawn (system message)",
+          "chars": 563,
+          "cl100k_base": 134,
+          "name": "post_cache_appends",
+          "note": "appender-by-appender on an empty base (suffix-only cost); fixed now=2026-12-20T12:00:00+00:00; language default 'Auto' renders NO section (a set preference adds 66 chars / 13 cl100k tokens); timezone None (legacy format); platform None (root fixture, no platform); inject_allowed_models=False on this agent's meta.json (empty allowed_models fixture)",
+          "o200k_base": 137
+        },
+        {
+          "cadence": "every LLM call",
+          "chars": null,
+          "cl100k_base": null,
+          "name": "tool_count",
+          "note": "167 tools built via create_instance_tools + openai_tool_payloads (MagicMock manager, allowed_models=[], port=0 \u2014 mirrors measure_tokens._build_role_payloads)",
+          "o200k_base": null
+        },
+        {
+          "cadence": "every LLM call",
+          "chars": 139338,
+          "cl100k_base": 33013,
+          "name": "tool_schema_total",
+          "note": "canonical JSON json.dumps(sort_keys=True, separators=(',', ':'))",
+          "o200k_base": 33569
+        },
+        {
+          "cadence": "every LLM call",
+          "chars": 61842,
+          "cl100k_base": 14974,
+          "name": "tool_schema_descriptions",
+          "note": "sum of function.description tokens across all tools (slim docstrings active)",
+          "o200k_base": 14935
+        },
+        {
+          "cadence": "reference (broadened tool-metadata state)",
+          "chars": 8449,
+          "cl100k_base": 1866,
+          "name": "dynamic_tools_doc_post_create_ref",
+          "note": "REFERENCE ONLY \u2014 excluded from the composed total; measured after this agent's own create_instance_tools (the tool registry scan broadens the metadata universe vs the boot warm scan)",
+          "o200k_base": 1876
+        },
+        {
+          "cadence": "once per instance (checkpointed; re-paid every LLM call via history)",
+          "chars": 9092,
+          "cl100k_base": 2213,
+          "name": "context:blueprint",
+          "note": "capability=tool_less; render sha256=9ab83b80e799; real 5-set fixture; scope switch ENSEMBLE_BLUEPRINT_SCOPE_TRIM=1, PROGRESSIVE=1",
+          "o200k_base": 2224
+        },
+        {
+          "cadence": "reference (pre-1a full block)",
+          "chars": 27494,
+          "cl100k_base": 6862,
+          "name": "context:blueprint_scope_off_ref",
+          "note": "REFERENCE ONLY \u2014 excluded from per_call_total; render sha256=7e4eb8171c8a; scope switch ENSEMBLE_BLUEPRINT_SCOPE_TRIM=0",
+          "o200k_base": 6903
+        },
+        {
+          "cadence": "every turn (persistent Related Project block; checkpointed)",
+          "chars": 13840,
+          "cl100k_base": 2257,
+          "name": "context:project_json",
+          "note": "build_project_context_message wrapper-inclusive; measure_tokens._project_fixture (QW5 metadata caps active)",
+          "o200k_base": 2259
+        },
+        {
+          "cadence": "every turn (inside Related Project block)",
+          "chars": 855,
+          "cl100k_base": 231,
+          "name": "context:critical_notes",
+          "note": "6-note fixture (mixed priority/category, 1 pinned, 1 superseded dropped); standalone section, wrapper excluded",
+          "o200k_base": 237
+        },
+        {
+          "cadence": "every turn (inside Related Project block)",
+          "chars": 683,
+          "cl100k_base": 190,
+          "name": "context:history",
+          "note": "8-entry fixture; standalone section, wrapper excluded",
+          "o200k_base": 193
+        },
+        {
+          "cadence": "every turn (stable id kv:{context_key} in-place supersede; stays in history)",
+          "chars": 7266,
+          "cl100k_base": 2305,
+          "name": "context:shared_meta_kv",
+          "note": "45 keys fd.<NN>.status; serialized sorted-indent JSON = 7232 bytes (~7.1 KB; the front door reported ~10 KB on a live Ari root \u2014 OFFLINE FIXTURE)",
+          "o200k_base": 2396
+        },
+        {
+          "cadence": "every turn (stable id pok:{project_id} in-place supersede)",
+          "chars": 2925,
+          "cl100k_base": 693,
+          "name": "context:pok",
+          "note": "fixture-shaped (8 stub rows ~250 chars); wrapper-inclusive; cap POK_BLOCK_MAX_CHARS=2900",
+          "o200k_base": 686
+        },
+        {
+          "cadence": "every turn under the system default project only",
+          "chars": 1418,
+          "cl100k_base": 311,
+          "name": "context:scope_guide",
+          "note": "EXCLUDED from per_call_total (the measured project context is the non-default blueprint-active shape, which renders context:project_json instead)",
+          "o200k_base": 311
+        },
+        {
+          "cadence": "per turn with BM25 skill matches (typically turn-1)",
+          "chars": 5948,
+          "cl100k_base": 1249,
+          "name": "context:skills_bm25",
+          "note": "measure_tokens._SKILLS_INJECTION_FIXTURE via build_skills_message",
+          "o200k_base": 1247
+        },
+        {
+          "cadence": "turn-1 + on dynamic-skill change",
+          "chars": null,
+          "cl100k_base": null,
+          "name": "context:auto_load_skills",
+          "note": "DB-bound skill_bank bodies; not measured offline",
+          "o200k_base": null
+        },
+        {
+          "cadence": "every turn when a member",
+          "chars": 4000,
+          "cl100k_base": 753,
+          "name": "context:room_block_ceiling",
+          "note": "cap ceiling (ROOM_BLOCK_MAX_CHARS=4000 chars of prose fixture); live content DB-bound",
+          "o200k_base": 752
+        },
+        {
+          "cadence": "once per instance (briefing) + scheduler-wake refresh",
+          "chars": null,
+          "cl100k_base": 9000,
+          "name": "context:memoir_budget_ceiling",
+          "note": "declared token budgets (persona 2000 + keepsake 4000 + dynamic 3000); ceiling, not content",
+          "o200k_base": 9000
+        },
+        {
+          "cadence": "turn-1 only when snapshot_digest metadata present",
+          "chars": null,
+          "cl100k_base": 25000,
+          "name": "context:snapshot_digest_ceiling",
+          "note": "declared injection ceiling (SNAPSHOT_DIGEST_INJECTION_CEILING_TOKENS); ceiling, not content",
+          "o200k_base": 25000
+        },
+        {
+          "cadence": "per send_message carrying context",
+          "chars": 4000,
+          "cl100k_base": 753,
+          "name": "context:task_context_cap",
+          "note": "cap ceiling (_TASK_CONTEXT_MAX_CHARS=4000 chars of fixture prose)",
+          "o200k_base": 752
+        }
+      ],
+      "tool_count": 167,
+      "tool_schema": {
+        "tool_count": 167,
+        "tool_schema_descriptions": {
+          "chars": 61842,
+          "cl100k_base": 14974,
+          "o200k_base": 14935
+        },
+        "tool_schema_total": {
+          "chars": 139338,
+          "cl100k_base": 33013,
+          "o200k_base": 33569
+        }
+      },
+      "tool_top25": [
+        {
+          "description_chars": 5276,
+          "description_tokens_cl100k_base": 1368,
+          "description_tokens_o200k_base": 1357,
+          "name": "view_link",
+          "total_tokens_cl100k_base": 1558,
+          "total_tokens_o200k_base": 1554
+        },
+        {
+          "description_chars": 3470,
+          "description_tokens_cl100k_base": 917,
+          "description_tokens_o200k_base": 912,
+          "name": "pok_upsert",
+          "total_tokens_cl100k_base": 1101,
+          "total_tokens_o200k_base": 1104
+        },
+        {
+          "description_chars": 3197,
+          "description_tokens_cl100k_base": 769,
+          "description_tokens_o200k_base": 765,
+          "name": "image_save",
+          "total_tokens_cl100k_base": 983,
+          "total_tokens_o200k_base": 986
+        },
+        {
+          "description_chars": 2365,
+          "description_tokens_cl100k_base": 592,
+          "description_tokens_o200k_base": 590,
+          "name": "pok_curate",
+          "total_tokens_cl100k_base": 828,
+          "total_tokens_o200k_base": 836
+        },
+        {
+          "description_chars": 2666,
+          "description_tokens_cl100k_base": 614,
+          "description_tokens_o200k_base": 613,
+          "name": "skill_feedback",
+          "total_tokens_cl100k_base": 756,
+          "total_tokens_o200k_base": 759
+        },
+        {
+          "description_chars": 2051,
+          "description_tokens_cl100k_base": 523,
+          "description_tokens_o200k_base": 520,
+          "name": "generate_image",
+          "total_tokens_cl100k_base": 722,
+          "total_tokens_o200k_base": 729
+        },
+        {
+          "description_chars": 2254,
+          "description_tokens_cl100k_base": 599,
+          "description_tokens_o200k_base": 586,
+          "name": "pok_reslug",
+          "total_tokens_cl100k_base": 716,
+          "total_tokens_o200k_base": 703
+        },
+        {
+          "description_chars": 2399,
+          "description_tokens_cl100k_base": 594,
+          "description_tokens_o200k_base": 589,
+          "name": "pok_gate_answer",
+          "total_tokens_cl100k_base": 706,
+          "total_tokens_o200k_base": 705
+        },
+        {
+          "description_chars": 1476,
+          "description_tokens_cl100k_base": 359,
+          "description_tokens_o200k_base": 361,
+          "name": "view_qa_publish",
+          "total_tokens_cl100k_base": 683,
+          "total_tokens_o200k_base": 692
+        },
+        {
+          "description_chars": 1478,
+          "description_tokens_cl100k_base": 362,
+          "description_tokens_o200k_base": 363,
+          "name": "view_write",
+          "total_tokens_cl100k_base": 645,
+          "total_tokens_o200k_base": 653
+        },
+        {
+          "description_chars": 2218,
+          "description_tokens_cl100k_base": 482,
+          "description_tokens_o200k_base": 481,
+          "name": "generate_chart",
+          "total_tokens_cl100k_base": 608,
+          "total_tokens_o200k_base": 610
+        },
+        {
+          "description_chars": 1477,
+          "description_tokens_cl100k_base": 359,
+          "description_tokens_o200k_base": 357,
+          "name": "image_list",
+          "total_tokens_cl100k_base": 529,
+          "total_tokens_o200k_base": 532
+        },
+        {
+          "description_chars": 309,
+          "description_tokens_cl100k_base": 75,
+          "description_tokens_o200k_base": 73,
+          "name": "job_create",
+          "total_tokens_cl100k_base": 516,
+          "total_tokens_o200k_base": 529
+        },
+        {
+          "description_chars": 1599,
+          "description_tokens_cl100k_base": 398,
+          "description_tokens_o200k_base": 398,
+          "name": "board_link",
+          "total_tokens_cl100k_base": 492,
+          "total_tokens_o200k_base": 492
+        },
+        {
+          "description_chars": 440,
+          "description_tokens_cl100k_base": 105,
+          "description_tokens_o200k_base": 105,
+          "name": "list_missions",
+          "total_tokens_cl100k_base": 478,
+          "total_tokens_o200k_base": 483
+        },
+        {
+          "description_chars": 1696,
+          "description_tokens_cl100k_base": 396,
+          "description_tokens_o200k_base": 397,
+          "name": "explain_image",
+          "total_tokens_cl100k_base": 477,
+          "total_tokens_o200k_base": 480
+        },
+        {
+          "description_chars": 89,
+          "description_tokens_cl100k_base": 21,
+          "description_tokens_o200k_base": 21,
+          "name": "memoir_write",
+          "total_tokens_cl100k_base": 462,
+          "total_tokens_o200k_base": 470
+        },
+        {
+          "description_chars": 68,
+          "description_tokens_cl100k_base": 15,
+          "description_tokens_o200k_base": 15,
+          "name": "task_schedule",
+          "total_tokens_cl100k_base": 436,
+          "total_tokens_o200k_base": 454
+        },
+        {
+          "description_chars": 834,
+          "description_tokens_cl100k_base": 221,
+          "description_tokens_o200k_base": 226,
+          "name": "service_start",
+          "total_tokens_cl100k_base": 435,
+          "total_tokens_o200k_base": 447
+        },
+        {
+          "description_chars": 368,
+          "description_tokens_cl100k_base": 82,
+          "description_tokens_o200k_base": 82,
+          "name": "job_list",
+          "total_tokens_cl100k_base": 425,
+          "total_tokens_o200k_base": 439
+        },
+        {
+          "description_chars": 1006,
+          "description_tokens_cl100k_base": 278,
+          "description_tokens_o200k_base": 281,
+          "name": "service_stop",
+          "total_tokens_cl100k_base": 387,
+          "total_tokens_o200k_base": 393
+        },
+        {
+          "description_chars": 1212,
+          "description_tokens_cl100k_base": 291,
+          "description_tokens_o200k_base": 290,
+          "name": "image_get",
+          "total_tokens_cl100k_base": 378,
+          "total_tokens_o200k_base": 379
+        },
+        {
+          "description_chars": 56,
+          "description_tokens_cl100k_base": 13,
+          "description_tokens_o200k_base": 13,
+          "name": "instance_terminate",
+          "total_tokens_cl100k_base": 364,
+          "total_tokens_o200k_base": 370
+        },
+        {
+          "description_chars": 1084,
+          "description_tokens_cl100k_base": 262,
+          "description_tokens_o200k_base": 257,
+          "name": "pok_query",
+          "total_tokens_cl100k_base": 359,
+          "total_tokens_o200k_base": 354
+        },
+        {
+          "description_chars": 1212,
+          "description_tokens_cl100k_base": 293,
+          "description_tokens_o200k_base": 288,
+          "name": "pok_census",
+          "total_tokens_cl100k_base": 356,
+          "total_tokens_o200k_base": 353
+        }
+      ],
+      "tools_allow_count": 45
+    },
+    "developer": {
+      "blueprint": {
+        "scope_off_kwarg_accepted": false,
+        "scope_off_sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+        "scope_on_equals_scope_off": false,
+        "scope_on_kwarg_accepted": true,
+        "scope_on_sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+        "scope_query_chars": 664,
+        "scope_query_sha256": "8fa0f916d3e0ed7a262d6435374d5078302f0db53174ef843f6558ca208a75dc",
+        "scope_query_source": "corpus[0] (task-01)"
+      },
+      "capability": "tool_less",
+      "per_call_total": {
+        "cl100k_base": 41481,
+        "component_values": {
+          "context:blueprint (scope_on)": {
+            "cl100k_base": 2213,
+            "o200k_base": 2224
+          },
+          "context:critical_notes": {
+            "cl100k_base": 231,
+            "o200k_base": 237
+          },
+          "context:history": {
+            "cl100k_base": 190,
+            "o200k_base": 193
+          },
+          "context:pok": {
+            "cl100k_base": 693,
+            "o200k_base": 686
+          },
+          "context:project_json": {
+            "cl100k_base": 2257,
+            "o200k_base": 2259
+          },
+          "context:shared_meta_kv": {
+            "cl100k_base": 2305,
+            "o200k_base": 2396
+          },
+          "system_prompt_total": {
+            "cl100k_base": 15513,
+            "o200k_base": 15483
+          },
+          "tool_schema_total": {
+            "chars": 74246,
+            "cl100k_base": 18079,
+            "o200k_base": 18313
+          }
+        },
+        "components": [
+          "system_prompt_total",
+          "tool_schema_total",
+          "context:blueprint (scope_on)",
+          "context:project_json",
+          "context:critical_notes",
+          "context:history",
+          "context:shared_meta_kv",
+          "context:pok"
+        ],
+        "o200k_base": 41791
+      },
+      "per_spawn_total": {
+        "cl100k_base": 15647,
+        "note": "system_prompt_total + post_cache_appends (context_key + current-time + defense appends; language/timezone/platform defaults render no extra section). NOT part of per_call_total, whose system-prompt leg is the composed prompt per the brief.",
+        "o200k_base": 15620
+      },
+      "post_cache_appends_tokens": {
+        "cl100k_base": 134,
+        "o200k_base": 137
+      },
+      "reconciliation": {
+        "composed_total_cl100k_base": 15513,
+        "composed_total_o200k_base": 15483,
+        "reconciled": true,
+        "reconstruction_byte_identical": true,
+        "section_rows": 9,
+        "section_sum_cl100k_base": 15503,
+        "section_sum_o200k_base": 15473,
+        "separator_overhead_cl100k_base": 10,
+        "separator_overhead_o200k_base": 10,
+        "separator_unit_cl100k_base": 2
+      },
+      "role": "developer",
+      "rows": [
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 8303,
+          "cl100k_base": 1957,
+          "name": "soul",
+          "note": "",
+          "o200k_base": 1947
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 11372,
+          "cl100k_base": 2650,
+          "name": "rule",
+          "note": "",
+          "o200k_base": 2649
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 10082,
+          "cl100k_base": 2323,
+          "name": "skills/chart",
+          "note": "",
+          "o200k_base": 2307
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 3111,
+          "cl100k_base": 723,
+          "name": "skills/dynamic-skill",
+          "note": "",
+          "o200k_base": 718
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 700,
+          "cl100k_base": 178,
+          "name": "skills/todo",
+          "note": "",
+          "o200k_base": 178
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 944,
+          "cl100k_base": 203,
+          "name": "dynamic_tools_doc",
+          "note": "",
+          "o200k_base": 203
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 8508,
+          "cl100k_base": 2005,
+          "name": "tools_note",
+          "note": "",
+          "o200k_base": 2007
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 21534,
+          "cl100k_base": 5170,
+          "name": "workflow",
+          "note": "",
+          "o200k_base": 5165
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 3809,
+          "cl100k_base": 795,
+          "name": "shared_knowledge",
+          "note": "offline harness: is_rag_enabled()=False; this row is the RAG-enabled production content (measured from agents/_prompt_system/knowledge_no_force_explore.md; EXCLUDED from the composed total offline)",
+          "o200k_base": 802
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 1261,
+          "cl100k_base": 294,
+          "name": "project_experience",
+          "note": "",
+          "o200k_base": 299
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 65871,
+          "cl100k_base": 15513,
+          "name": "system_prompt_total",
+          "note": "composed via compose_system_prompt (real loader inputs); reconstruction_byte_identical=True",
+          "o200k_base": 15483
+        },
+        {
+          "cadence": "per-spawn (system message)",
+          "chars": 563,
+          "cl100k_base": 134,
+          "name": "post_cache_appends",
+          "note": "appender-by-appender on an empty base (suffix-only cost); fixed now=2026-12-20T12:00:00+00:00; language default 'Auto' renders NO section (a set preference adds 66 chars / 13 cl100k tokens); timezone None (legacy format); platform None (root fixture, no platform); inject_allowed_models=False on this agent's meta.json (empty allowed_models fixture)",
+          "o200k_base": 137
+        },
+        {
+          "cadence": "every LLM call",
+          "chars": null,
+          "cl100k_base": null,
+          "name": "tool_count",
+          "note": "67 tools built via create_instance_tools + openai_tool_payloads (MagicMock manager, allowed_models=[], port=0 \u2014 mirrors measure_tokens._build_role_payloads)",
+          "o200k_base": null
+        },
+        {
+          "cadence": "every LLM call",
+          "chars": 74246,
+          "cl100k_base": 18079,
+          "name": "tool_schema_total",
+          "note": "canonical JSON json.dumps(sort_keys=True, separators=(',', ':'))",
+          "o200k_base": 18313
+        },
+        {
+          "cadence": "every LLM call",
+          "chars": 43859,
+          "cl100k_base": 10687,
+          "name": "tool_schema_descriptions",
+          "note": "sum of function.description tokens across all tools (slim docstrings active)",
+          "o200k_base": 10659
+        },
+        {
+          "cadence": "reference (broadened tool-metadata state)",
+          "chars": 3744,
+          "cl100k_base": 790,
+          "name": "dynamic_tools_doc_post_create_ref",
+          "note": "REFERENCE ONLY \u2014 excluded from the composed total; measured after this agent's own create_instance_tools (the tool registry scan broadens the metadata universe vs the boot warm scan)",
+          "o200k_base": 792
+        },
+        {
+          "cadence": "once per instance (checkpointed; re-paid every LLM call via history)",
+          "chars": 9092,
+          "cl100k_base": 2213,
+          "name": "context:blueprint",
+          "note": "capability=tool_less; render sha256=9ab83b80e799; real 5-set fixture; scope switch ENSEMBLE_BLUEPRINT_SCOPE_TRIM=1, PROGRESSIVE=1",
+          "o200k_base": 2224
+        },
+        {
+          "cadence": "reference (pre-1a full block)",
+          "chars": 27494,
+          "cl100k_base": 6862,
+          "name": "context:blueprint_scope_off_ref",
+          "note": "REFERENCE ONLY \u2014 excluded from per_call_total; render sha256=7e4eb8171c8a; scope switch ENSEMBLE_BLUEPRINT_SCOPE_TRIM=0",
+          "o200k_base": 6903
+        },
+        {
+          "cadence": "every turn (persistent Related Project block; checkpointed)",
+          "chars": 13840,
+          "cl100k_base": 2257,
+          "name": "context:project_json",
+          "note": "build_project_context_message wrapper-inclusive; measure_tokens._project_fixture (QW5 metadata caps active)",
+          "o200k_base": 2259
+        },
+        {
+          "cadence": "every turn (inside Related Project block)",
+          "chars": 855,
+          "cl100k_base": 231,
+          "name": "context:critical_notes",
+          "note": "6-note fixture (mixed priority/category, 1 pinned, 1 superseded dropped); standalone section, wrapper excluded",
+          "o200k_base": 237
+        },
+        {
+          "cadence": "every turn (inside Related Project block)",
+          "chars": 683,
+          "cl100k_base": 190,
+          "name": "context:history",
+          "note": "8-entry fixture; standalone section, wrapper excluded",
+          "o200k_base": 193
+        },
+        {
+          "cadence": "every turn (stable id kv:{context_key} in-place supersede; stays in history)",
+          "chars": 7266,
+          "cl100k_base": 2305,
+          "name": "context:shared_meta_kv",
+          "note": "45 keys fd.<NN>.status; serialized sorted-indent JSON = 7232 bytes (~7.1 KB; the front door reported ~10 KB on a live Ari root \u2014 OFFLINE FIXTURE)",
+          "o200k_base": 2396
+        },
+        {
+          "cadence": "every turn (stable id pok:{project_id} in-place supersede)",
+          "chars": 2925,
+          "cl100k_base": 693,
+          "name": "context:pok",
+          "note": "fixture-shaped (8 stub rows ~250 chars); wrapper-inclusive; cap POK_BLOCK_MAX_CHARS=2900",
+          "o200k_base": 686
+        },
+        {
+          "cadence": "every turn under the system default project only",
+          "chars": 1418,
+          "cl100k_base": 311,
+          "name": "context:scope_guide",
+          "note": "EXCLUDED from per_call_total (the measured project context is the non-default blueprint-active shape, which renders context:project_json instead)",
+          "o200k_base": 311
+        },
+        {
+          "cadence": "per turn with BM25 skill matches (typically turn-1)",
+          "chars": 5948,
+          "cl100k_base": 1249,
+          "name": "context:skills_bm25",
+          "note": "measure_tokens._SKILLS_INJECTION_FIXTURE via build_skills_message",
+          "o200k_base": 1247
+        },
+        {
+          "cadence": "turn-1 + on dynamic-skill change",
+          "chars": null,
+          "cl100k_base": null,
+          "name": "context:auto_load_skills",
+          "note": "DB-bound skill_bank bodies; not measured offline",
+          "o200k_base": null
+        },
+        {
+          "cadence": "every turn when a member",
+          "chars": 4000,
+          "cl100k_base": 753,
+          "name": "context:room_block_ceiling",
+          "note": "cap ceiling (ROOM_BLOCK_MAX_CHARS=4000 chars of prose fixture); live content DB-bound",
+          "o200k_base": 752
+        },
+        {
+          "cadence": "once per instance (briefing) + scheduler-wake refresh",
+          "chars": null,
+          "cl100k_base": 9000,
+          "name": "context:memoir_budget_ceiling",
+          "note": "declared token budgets (persona 2000 + keepsake 4000 + dynamic 3000); ceiling, not content",
+          "o200k_base": 9000
+        },
+        {
+          "cadence": "turn-1 only when snapshot_digest metadata present",
+          "chars": null,
+          "cl100k_base": 25000,
+          "name": "context:snapshot_digest_ceiling",
+          "note": "declared injection ceiling (SNAPSHOT_DIGEST_INJECTION_CEILING_TOKENS); ceiling, not content",
+          "o200k_base": 25000
+        },
+        {
+          "cadence": "per send_message carrying context",
+          "chars": 4000,
+          "cl100k_base": 753,
+          "name": "context:task_context_cap",
+          "note": "cap ceiling (_TASK_CONTEXT_MAX_CHARS=4000 chars of fixture prose)",
+          "o200k_base": 752
+        }
+      ],
+      "tool_count": 67,
+      "tool_schema": {
+        "tool_count": 67,
+        "tool_schema_descriptions": {
+          "chars": 43859,
+          "cl100k_base": 10687,
+          "o200k_base": 10659
+        },
+        "tool_schema_total": {
+          "chars": 74246,
+          "cl100k_base": 18079,
+          "o200k_base": 18313
+        }
+      },
+      "tool_top25": [
+        {
+          "description_chars": 506,
+          "description_tokens_cl100k_base": 109,
+          "description_tokens_o200k_base": 108,
+          "name": "spawn_instance",
+          "total_tokens_cl100k_base": 1365,
+          "total_tokens_o200k_base": 1377
+        },
+        {
+          "description_chars": 3470,
+          "description_tokens_cl100k_base": 917,
+          "description_tokens_o200k_base": 912,
+          "name": "pok_upsert",
+          "total_tokens_cl100k_base": 1101,
+          "total_tokens_o200k_base": 1104
+        },
+        {
+          "description_chars": 3197,
+          "description_tokens_cl100k_base": 769,
+          "description_tokens_o200k_base": 765,
+          "name": "image_save",
+          "total_tokens_cl100k_base": 983,
+          "total_tokens_o200k_base": 986
+        },
+        {
+          "description_chars": 2365,
+          "description_tokens_cl100k_base": 592,
+          "description_tokens_o200k_base": 590,
+          "name": "pok_curate",
+          "total_tokens_cl100k_base": 828,
+          "total_tokens_o200k_base": 836
+        },
+        {
+          "description_chars": 2666,
+          "description_tokens_cl100k_base": 614,
+          "description_tokens_o200k_base": 613,
+          "name": "skill_feedback",
+          "total_tokens_cl100k_base": 756,
+          "total_tokens_o200k_base": 759
+        },
+        {
+          "description_chars": 2051,
+          "description_tokens_cl100k_base": 523,
+          "description_tokens_o200k_base": 520,
+          "name": "generate_image",
+          "total_tokens_cl100k_base": 722,
+          "total_tokens_o200k_base": 729
+        },
+        {
+          "description_chars": 2254,
+          "description_tokens_cl100k_base": 599,
+          "description_tokens_o200k_base": 586,
+          "name": "pok_reslug",
+          "total_tokens_cl100k_base": 716,
+          "total_tokens_o200k_base": 703
+        },
+        {
+          "description_chars": 2399,
+          "description_tokens_cl100k_base": 594,
+          "description_tokens_o200k_base": 589,
+          "name": "pok_gate_answer",
+          "total_tokens_cl100k_base": 706,
+          "total_tokens_o200k_base": 705
+        },
+        {
+          "description_chars": 2218,
+          "description_tokens_cl100k_base": 482,
+          "description_tokens_o200k_base": 481,
+          "name": "generate_chart",
+          "total_tokens_cl100k_base": 608,
+          "total_tokens_o200k_base": 610
+        },
+        {
+          "description_chars": 1477,
+          "description_tokens_cl100k_base": 359,
+          "description_tokens_o200k_base": 357,
+          "name": "image_list",
+          "total_tokens_cl100k_base": 529,
+          "total_tokens_o200k_base": 532
+        },
+        {
+          "description_chars": 1696,
+          "description_tokens_cl100k_base": 396,
+          "description_tokens_o200k_base": 397,
+          "name": "explain_image",
+          "total_tokens_cl100k_base": 477,
+          "total_tokens_o200k_base": 480
+        },
+        {
+          "description_chars": 1374,
+          "description_tokens_cl100k_base": 344,
+          "description_tokens_o200k_base": 350,
+          "name": "shared_meta_kv",
+          "total_tokens_cl100k_base": 459,
+          "total_tokens_o200k_base": 471
+        },
+        {
+          "description_chars": 834,
+          "description_tokens_cl100k_base": 221,
+          "description_tokens_o200k_base": 226,
+          "name": "service_start",
+          "total_tokens_cl100k_base": 435,
+          "total_tokens_o200k_base": 447
+        },
+        {
+          "description_chars": 196,
+          "description_tokens_cl100k_base": 45,
+          "description_tokens_o200k_base": 45,
+          "name": "edit_file",
+          "total_tokens_cl100k_base": 403,
+          "total_tokens_o200k_base": 422
+        },
+        {
+          "description_chars": 1006,
+          "description_tokens_cl100k_base": 278,
+          "description_tokens_o200k_base": 281,
+          "name": "service_stop",
+          "total_tokens_cl100k_base": 387,
+          "total_tokens_o200k_base": 393
+        },
+        {
+          "description_chars": 1212,
+          "description_tokens_cl100k_base": 291,
+          "description_tokens_o200k_base": 290,
+          "name": "image_get",
+          "total_tokens_cl100k_base": 378,
+          "total_tokens_o200k_base": 379
+        },
+        {
+          "description_chars": 455,
+          "description_tokens_cl100k_base": 104,
+          "description_tokens_o200k_base": 107,
+          "name": "send_message",
+          "total_tokens_cl100k_base": 363,
+          "total_tokens_o200k_base": 371
+        },
+        {
+          "description_chars": 1084,
+          "description_tokens_cl100k_base": 262,
+          "description_tokens_o200k_base": 257,
+          "name": "pok_query",
+          "total_tokens_cl100k_base": 359,
+          "total_tokens_o200k_base": 354
+        },
+        {
+          "description_chars": 1212,
+          "description_tokens_cl100k_base": 293,
+          "description_tokens_o200k_base": 288,
+          "name": "pok_census",
+          "total_tokens_cl100k_base": 356,
+          "total_tokens_o200k_base": 353
+        },
+        {
+          "description_chars": 954,
+          "description_tokens_cl100k_base": 223,
+          "description_tokens_o200k_base": 224,
+          "name": "proc_run",
+          "total_tokens_cl100k_base": 312,
+          "total_tokens_o200k_base": 316
+        },
+        {
+          "description_chars": 683,
+          "description_tokens_cl100k_base": 177,
+          "description_tokens_o200k_base": 176,
+          "name": "service_logs",
+          "total_tokens_cl100k_base": 294,
+          "total_tokens_o200k_base": 295
+        },
+        {
+          "description_chars": 860,
+          "description_tokens_cl100k_base": 196,
+          "description_tokens_o200k_base": 197,
+          "name": "report_anomaly",
+          "total_tokens_cl100k_base": 282,
+          "total_tokens_o200k_base": 288
+        },
+        {
+          "description_chars": 789,
+          "description_tokens_cl100k_base": 188,
+          "description_tokens_o200k_base": 191,
+          "name": "skill_fix",
+          "total_tokens_cl100k_base": 266,
+          "total_tokens_o200k_base": 273
+        },
+        {
+          "description_chars": 875,
+          "description_tokens_cl100k_base": 195,
+          "description_tokens_o200k_base": 196,
+          "name": "list_context",
+          "total_tokens_cl100k_base": 253,
+          "total_tokens_o200k_base": 257
+        },
+        {
+          "description_chars": 515,
+          "description_tokens_cl100k_base": 137,
+          "description_tokens_o200k_base": 138,
+          "name": "todo_graph_add_subtask",
+          "total_tokens_cl100k_base": 241,
+          "total_tokens_o200k_base": 248
+        }
+      ],
+      "tools_allow_count": 17
+    },
+    "explorer": {
+      "blueprint": {
+        "scope_off_kwarg_accepted": false,
+        "scope_off_sha256": "efb15f7223546f1d25bda8ad5049ea378962406e6388d2358ceb5d3b32accc54",
+        "scope_on_equals_scope_off": true,
+        "scope_on_kwarg_accepted": true,
+        "scope_on_sha256": "efb15f7223546f1d25bda8ad5049ea378962406e6388d2358ceb5d3b32accc54",
+        "scope_query_chars": 664,
+        "scope_query_sha256": "8fa0f916d3e0ed7a262d6435374d5078302f0db53174ef843f6558ca208a75dc",
+        "scope_query_source": "corpus[0] (task-01)"
+      },
+      "capability": "tool_bearing",
+      "per_call_total": {
+        "cl100k_base": 19812,
+        "component_values": {
+          "context:blueprint (scope_on)": {
+            "cl100k_base": 424,
+            "o200k_base": 417
+          },
+          "context:critical_notes": {
+            "cl100k_base": 231,
+            "o200k_base": 237
+          },
+          "context:history": {
+            "cl100k_base": 190,
+            "o200k_base": 193
+          },
+          "context:pok": {
+            "cl100k_base": 693,
+            "o200k_base": 686
+          },
+          "context:project_json": {
+            "cl100k_base": 2257,
+            "o200k_base": 2259
+          },
+          "context:shared_meta_kv": {
+            "cl100k_base": 2305,
+            "o200k_base": 2396
+          },
+          "system_prompt_total": {
+            "cl100k_base": 5335,
+            "o200k_base": 5303
+          },
+          "tool_schema_total": {
+            "chars": 34300,
+            "cl100k_base": 8377,
+            "o200k_base": 8482
+          }
+        },
+        "components": [
+          "system_prompt_total",
+          "tool_schema_total",
+          "context:blueprint (scope_on)",
+          "context:project_json",
+          "context:critical_notes",
+          "context:history",
+          "context:shared_meta_kv",
+          "context:pok"
+        ],
+        "o200k_base": 19973
+      },
+      "per_spawn_total": {
+        "cl100k_base": 5469,
+        "note": "system_prompt_total + post_cache_appends (context_key + current-time + defense appends; language/timezone/platform defaults render no extra section). NOT part of per_call_total, whose system-prompt leg is the composed prompt per the brief.",
+        "o200k_base": 5440
+      },
+      "post_cache_appends_tokens": {
+        "cl100k_base": 134,
+        "o200k_base": 137
+      },
+      "reconciliation": {
+        "composed_total_cl100k_base": 5335,
+        "composed_total_o200k_base": 5303,
+        "reconciled": true,
+        "reconstruction_byte_identical": true,
+        "section_rows": 6,
+        "section_sum_cl100k_base": 5329,
+        "section_sum_o200k_base": 5297,
+        "separator_overhead_cl100k_base": 6,
+        "separator_overhead_o200k_base": 6,
+        "separator_unit_cl100k_base": 2
+      },
+      "role": "explorer",
+      "rows": [
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 3238,
+          "cl100k_base": 734,
+          "name": "soul",
+          "note": "",
+          "o200k_base": 731
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 3056,
+          "cl100k_base": 710,
+          "name": "rule",
+          "note": "",
+          "o200k_base": 706
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 459,
+          "cl100k_base": 101,
+          "name": "dynamic_tools_doc",
+          "note": "",
+          "o200k_base": 101
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 2902,
+          "cl100k_base": 645,
+          "name": "tools_note",
+          "note": "",
+          "o200k_base": 646
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 11459,
+          "cl100k_base": 2845,
+          "name": "workflow",
+          "note": "",
+          "o200k_base": 2814
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 5767,
+          "cl100k_base": 1200,
+          "name": "shared_knowledge",
+          "note": "offline harness: is_rag_enabled()=False; this row is the RAG-enabled production content (measured from agents/_prompt_system/knowledge.md; EXCLUDED from the composed total offline)",
+          "o200k_base": 1208
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 1261,
+          "cl100k_base": 294,
+          "name": "project_experience",
+          "note": "",
+          "o200k_base": 299
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 22410,
+          "cl100k_base": 5335,
+          "name": "system_prompt_total",
+          "note": "composed via compose_system_prompt (real loader inputs); reconstruction_byte_identical=True",
+          "o200k_base": 5303
+        },
+        {
+          "cadence": "per-spawn (system message)",
+          "chars": 563,
+          "cl100k_base": 134,
+          "name": "post_cache_appends",
+          "note": "appender-by-appender on an empty base (suffix-only cost); fixed now=2026-12-20T12:00:00+00:00; language default 'Auto' renders NO section (a set preference adds 66 chars / 13 cl100k tokens); timezone None (legacy format); platform None (root fixture, no platform); inject_allowed_models=False on this agent's meta.json (empty allowed_models fixture)",
+          "o200k_base": 137
+        },
+        {
+          "cadence": "every LLM call",
+          "chars": null,
+          "cl100k_base": null,
+          "name": "tool_count",
+          "note": "28 tools built via create_instance_tools + openai_tool_payloads (MagicMock manager, allowed_models=[], port=0 \u2014 mirrors measure_tokens._build_role_payloads)",
+          "o200k_base": null
+        },
+        {
+          "cadence": "every LLM call",
+          "chars": 34300,
+          "cl100k_base": 8377,
+          "name": "tool_schema_total",
+          "note": "canonical JSON json.dumps(sort_keys=True, separators=(',', ':'))",
+          "o200k_base": 8482
+        },
+        {
+          "cadence": "every LLM call",
+          "chars": 23289,
+          "cl100k_base": 5585,
+          "name": "tool_schema_descriptions",
+          "note": "sum of function.description tokens across all tools (slim docstrings active)",
+          "o200k_base": 5562
+        },
+        {
+          "cadence": "reference (broadened tool-metadata state)",
+          "chars": 1766,
+          "cl100k_base": 371,
+          "name": "dynamic_tools_doc_post_create_ref",
+          "note": "REFERENCE ONLY \u2014 excluded from the composed total; measured after this agent's own create_instance_tools (the tool registry scan broadens the metadata universe vs the boot warm scan)",
+          "o200k_base": 374
+        },
+        {
+          "cadence": "once per instance (checkpointed; re-paid every LLM call via history)",
+          "chars": 1571,
+          "cl100k_base": 424,
+          "name": "context:blueprint",
+          "note": "capability=tool_bearing; render sha256=efb15f722354; real 5-set fixture; scope switch ENSEMBLE_BLUEPRINT_SCOPE_TRIM=1, PROGRESSIVE=1",
+          "o200k_base": 417
+        },
+        {
+          "cadence": "reference (pre-1a full block)",
+          "chars": 1571,
+          "cl100k_base": 424,
+          "name": "context:blueprint_scope_off_ref",
+          "note": "REFERENCE ONLY \u2014 excluded from per_call_total; render sha256=efb15f722354; scope switch ENSEMBLE_BLUEPRINT_SCOPE_TRIM=0",
+          "o200k_base": 417
+        },
+        {
+          "cadence": "every turn (persistent Related Project block; checkpointed)",
+          "chars": 13840,
+          "cl100k_base": 2257,
+          "name": "context:project_json",
+          "note": "build_project_context_message wrapper-inclusive; measure_tokens._project_fixture (QW5 metadata caps active)",
+          "o200k_base": 2259
+        },
+        {
+          "cadence": "every turn (inside Related Project block)",
+          "chars": 855,
+          "cl100k_base": 231,
+          "name": "context:critical_notes",
+          "note": "6-note fixture (mixed priority/category, 1 pinned, 1 superseded dropped); standalone section, wrapper excluded",
+          "o200k_base": 237
+        },
+        {
+          "cadence": "every turn (inside Related Project block)",
+          "chars": 683,
+          "cl100k_base": 190,
+          "name": "context:history",
+          "note": "8-entry fixture; standalone section, wrapper excluded",
+          "o200k_base": 193
+        },
+        {
+          "cadence": "every turn (stable id kv:{context_key} in-place supersede; stays in history)",
+          "chars": 7266,
+          "cl100k_base": 2305,
+          "name": "context:shared_meta_kv",
+          "note": "45 keys fd.<NN>.status; serialized sorted-indent JSON = 7232 bytes (~7.1 KB; the front door reported ~10 KB on a live Ari root \u2014 OFFLINE FIXTURE)",
+          "o200k_base": 2396
+        },
+        {
+          "cadence": "every turn (stable id pok:{project_id} in-place supersede)",
+          "chars": 2925,
+          "cl100k_base": 693,
+          "name": "context:pok",
+          "note": "fixture-shaped (8 stub rows ~250 chars); wrapper-inclusive; cap POK_BLOCK_MAX_CHARS=2900",
+          "o200k_base": 686
+        },
+        {
+          "cadence": "every turn under the system default project only",
+          "chars": 1418,
+          "cl100k_base": 311,
+          "name": "context:scope_guide",
+          "note": "EXCLUDED from per_call_total (the measured project context is the non-default blueprint-active shape, which renders context:project_json instead)",
+          "o200k_base": 311
+        },
+        {
+          "cadence": "per turn with BM25 skill matches (typically turn-1)",
+          "chars": 5948,
+          "cl100k_base": 1249,
+          "name": "context:skills_bm25",
+          "note": "measure_tokens._SKILLS_INJECTION_FIXTURE via build_skills_message",
+          "o200k_base": 1247
+        },
+        {
+          "cadence": "turn-1 + on dynamic-skill change",
+          "chars": null,
+          "cl100k_base": null,
+          "name": "context:auto_load_skills",
+          "note": "DB-bound skill_bank bodies; not measured offline",
+          "o200k_base": null
+        },
+        {
+          "cadence": "every turn when a member",
+          "chars": 4000,
+          "cl100k_base": 753,
+          "name": "context:room_block_ceiling",
+          "note": "cap ceiling (ROOM_BLOCK_MAX_CHARS=4000 chars of prose fixture); live content DB-bound",
+          "o200k_base": 752
+        },
+        {
+          "cadence": "once per instance (briefing) + scheduler-wake refresh",
+          "chars": null,
+          "cl100k_base": 9000,
+          "name": "context:memoir_budget_ceiling",
+          "note": "declared token budgets (persona 2000 + keepsake 4000 + dynamic 3000); ceiling, not content",
+          "o200k_base": 9000
+        },
+        {
+          "cadence": "turn-1 only when snapshot_digest metadata present",
+          "chars": null,
+          "cl100k_base": 25000,
+          "name": "context:snapshot_digest_ceiling",
+          "note": "declared injection ceiling (SNAPSHOT_DIGEST_INJECTION_CEILING_TOKENS); ceiling, not content",
+          "o200k_base": 25000
+        },
+        {
+          "cadence": "per send_message carrying context",
+          "chars": 4000,
+          "cl100k_base": 753,
+          "name": "context:task_context_cap",
+          "note": "cap ceiling (_TASK_CONTEXT_MAX_CHARS=4000 chars of fixture prose)",
+          "o200k_base": 752
+        }
+      ],
+      "tool_count": 28,
+      "tool_schema": {
+        "tool_count": 28,
+        "tool_schema_descriptions": {
+          "chars": 23289,
+          "cl100k_base": 5585,
+          "o200k_base": 5562
+        },
+        "tool_schema_total": {
+          "chars": 34300,
+          "cl100k_base": 8377,
+          "o200k_base": 8482
+        }
+      },
+      "tool_top25": [
+        {
+          "description_chars": 3470,
+          "description_tokens_cl100k_base": 917,
+          "description_tokens_o200k_base": 912,
+          "name": "pok_upsert",
+          "total_tokens_cl100k_base": 1101,
+          "total_tokens_o200k_base": 1104
+        },
+        {
+          "description_chars": 2365,
+          "description_tokens_cl100k_base": 592,
+          "description_tokens_o200k_base": 590,
+          "name": "pok_curate",
+          "total_tokens_cl100k_base": 828,
+          "total_tokens_o200k_base": 836
+        },
+        {
+          "description_chars": 2254,
+          "description_tokens_cl100k_base": 599,
+          "description_tokens_o200k_base": 586,
+          "name": "pok_reslug",
+          "total_tokens_cl100k_base": 716,
+          "total_tokens_o200k_base": 703
+        },
+        {
+          "description_chars": 2399,
+          "description_tokens_cl100k_base": 594,
+          "description_tokens_o200k_base": 589,
+          "name": "pok_gate_answer",
+          "total_tokens_cl100k_base": 706,
+          "total_tokens_o200k_base": 705
+        },
+        {
+          "description_chars": 1374,
+          "description_tokens_cl100k_base": 344,
+          "description_tokens_o200k_base": 350,
+          "name": "shared_meta_kv",
+          "total_tokens_cl100k_base": 459,
+          "total_tokens_o200k_base": 471
+        },
+        {
+          "description_chars": 1166,
+          "description_tokens_cl100k_base": 254,
+          "description_tokens_o200k_base": 254,
+          "name": "blueprint_update",
+          "total_tokens_cl100k_base": 408,
+          "total_tokens_o200k_base": 417
+        },
+        {
+          "description_chars": 196,
+          "description_tokens_cl100k_base": 45,
+          "description_tokens_o200k_base": 45,
+          "name": "edit_file",
+          "total_tokens_cl100k_base": 403,
+          "total_tokens_o200k_base": 422
+        },
+        {
+          "description_chars": 1084,
+          "description_tokens_cl100k_base": 262,
+          "description_tokens_o200k_base": 257,
+          "name": "pok_query",
+          "total_tokens_cl100k_base": 359,
+          "total_tokens_o200k_base": 354
+        },
+        {
+          "description_chars": 1212,
+          "description_tokens_cl100k_base": 293,
+          "description_tokens_o200k_base": 288,
+          "name": "pok_census",
+          "total_tokens_cl100k_base": 356,
+          "total_tokens_o200k_base": 353
+        },
+        {
+          "description_chars": 827,
+          "description_tokens_cl100k_base": 171,
+          "description_tokens_o200k_base": 173,
+          "name": "blueprint_create",
+          "total_tokens_cl100k_base": 314,
+          "total_tokens_o200k_base": 325
+        },
+        {
+          "description_chars": 1041,
+          "description_tokens_cl100k_base": 232,
+          "description_tokens_o200k_base": 232,
+          "name": "blueprint_release_lease",
+          "total_tokens_cl100k_base": 310,
+          "total_tokens_o200k_base": 312
+        },
+        {
+          "description_chars": 860,
+          "description_tokens_cl100k_base": 196,
+          "description_tokens_o200k_base": 197,
+          "name": "report_anomaly",
+          "total_tokens_cl100k_base": 282,
+          "total_tokens_o200k_base": 288
+        },
+        {
+          "description_chars": 875,
+          "description_tokens_cl100k_base": 195,
+          "description_tokens_o200k_base": 196,
+          "name": "list_context",
+          "total_tokens_cl100k_base": 253,
+          "total_tokens_o200k_base": 257
+        },
+        {
+          "description_chars": 588,
+          "description_tokens_cl100k_base": 123,
+          "description_tokens_o200k_base": 124,
+          "name": "blueprint_claim_pending",
+          "total_tokens_cl100k_base": 182,
+          "total_tokens_o200k_base": 184
+        },
+        {
+          "description_chars": 442,
+          "description_tokens_cl100k_base": 99,
+          "description_tokens_o200k_base": 99,
+          "name": "tool_help",
+          "total_tokens_cl100k_base": 173,
+          "total_tokens_o200k_base": 175
+        },
+        {
+          "description_chars": 483,
+          "description_tokens_cl100k_base": 101,
+          "description_tokens_o200k_base": 101,
+          "name": "blueprint_disable",
+          "total_tokens_cl100k_base": 171,
+          "total_tokens_o200k_base": 174
+        },
+        {
+          "description_chars": 423,
+          "description_tokens_cl100k_base": 91,
+          "description_tokens_o200k_base": 92,
+          "name": "blueprint_get",
+          "total_tokens_cl100k_base": 159,
+          "total_tokens_o200k_base": 162
+        },
+        {
+          "description_chars": 83,
+          "description_tokens_cl100k_base": 17,
+          "description_tokens_o200k_base": 17,
+          "name": "grep_files",
+          "total_tokens_cl100k_base": 140,
+          "total_tokens_o200k_base": 151
+        },
+        {
+          "description_chars": 367,
+          "description_tokens_cl100k_base": 84,
+          "description_tokens_o200k_base": 84,
+          "name": "read_context",
+          "total_tokens_cl100k_base": 140,
+          "total_tokens_o200k_base": 142
+        },
+        {
+          "description_chars": 365,
+          "description_tokens_cl100k_base": 74,
+          "description_tokens_o200k_base": 74,
+          "name": "blueprint_search",
+          "total_tokens_cl100k_base": 137,
+          "total_tokens_o200k_base": 139
+        },
+        {
+          "description_chars": 426,
+          "description_tokens_cl100k_base": 87,
+          "description_tokens_o200k_base": 88,
+          "name": "blueprint_acknowledge_pending",
+          "total_tokens_cl100k_base": 134,
+          "total_tokens_o200k_base": 138
+        },
+        {
+          "description_chars": 304,
+          "description_tokens_cl100k_base": 70,
+          "description_tokens_o200k_base": 70,
+          "name": "blueprint_list",
+          "total_tokens_cl100k_base": 127,
+          "total_tokens_o200k_base": 128
+        },
+        {
+          "description_chars": 345,
+          "description_tokens_cl100k_base": 67,
+          "description_tokens_o200k_base": 66,
+          "name": "blueprint_get_pending_count",
+          "total_tokens_cl100k_base": 114,
+          "total_tokens_o200k_base": 113
+        },
+        {
+          "description_chars": 76,
+          "description_tokens_cl100k_base": 17,
+          "description_tokens_o200k_base": 17,
+          "name": "glob_files",
+          "total_tokens_cl100k_base": 99,
+          "total_tokens_o200k_base": 106
+        },
+        {
+          "description_chars": 75,
+          "description_tokens_cl100k_base": 18,
+          "description_tokens_o200k_base": 18,
+          "name": "write_file",
+          "total_tokens_cl100k_base": 89,
+          "total_tokens_o200k_base": 94
+        }
+      ],
+      "tools_allow_count": 10
+    },
+    "leader": {
+      "blueprint": {
+        "scope_off_kwarg_accepted": false,
+        "scope_off_sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+        "scope_on_equals_scope_off": false,
+        "scope_on_kwarg_accepted": true,
+        "scope_on_sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+        "scope_query_chars": 664,
+        "scope_query_sha256": "8fa0f916d3e0ed7a262d6435374d5078302f0db53174ef843f6558ca208a75dc",
+        "scope_query_source": "corpus[0] (task-01)"
+      },
+      "capability": "tool_less",
+      "per_call_total": {
+        "cl100k_base": 51304,
+        "component_values": {
+          "context:blueprint (scope_on)": {
+            "cl100k_base": 2213,
+            "o200k_base": 2224
+          },
+          "context:critical_notes": {
+            "cl100k_base": 231,
+            "o200k_base": 237
+          },
+          "context:history": {
+            "cl100k_base": 190,
+            "o200k_base": 193
+          },
+          "context:pok": {
+            "cl100k_base": 693,
+            "o200k_base": 686
+          },
+          "context:project_json": {
+            "cl100k_base": 2257,
+            "o200k_base": 2259
+          },
+          "context:shared_meta_kv": {
+            "cl100k_base": 2305,
+            "o200k_base": 2396
+          },
+          "system_prompt_total": {
+            "cl100k_base": 21128,
+            "o200k_base": 20996
+          },
+          "tool_schema_total": {
+            "chars": 93045,
+            "cl100k_base": 22287,
+            "o200k_base": 22628
+          }
+        },
+        "components": [
+          "system_prompt_total",
+          "tool_schema_total",
+          "context:blueprint (scope_on)",
+          "context:project_json",
+          "context:critical_notes",
+          "context:history",
+          "context:shared_meta_kv",
+          "context:pok"
+        ],
+        "o200k_base": 51619
+      },
+      "per_spawn_total": {
+        "cl100k_base": 21262,
+        "note": "system_prompt_total + post_cache_appends (context_key + current-time + defense appends; language/timezone/platform defaults render no extra section). NOT part of per_call_total, whose system-prompt leg is the composed prompt per the brief.",
+        "o200k_base": 21133
+      },
+      "post_cache_appends_tokens": {
+        "cl100k_base": 134,
+        "o200k_base": 137
+      },
+      "reconciliation": {
+        "composed_total_cl100k_base": 21128,
+        "composed_total_o200k_base": 20996,
+        "reconciled": true,
+        "reconstruction_byte_identical": true,
+        "section_rows": 9,
+        "section_sum_cl100k_base": 21118,
+        "section_sum_o200k_base": 20986,
+        "separator_overhead_cl100k_base": 10,
+        "separator_overhead_o200k_base": 10,
+        "separator_unit_cl100k_base": 2
+      },
+      "role": "leader",
+      "rows": [
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 7297,
+          "cl100k_base": 1585,
+          "name": "soul",
+          "note": "",
+          "o200k_base": 1570
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 13673,
+          "cl100k_base": 3117,
+          "name": "rule",
+          "note": "",
+          "o200k_base": 3113
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 10082,
+          "cl100k_base": 2323,
+          "name": "skills/chart",
+          "note": "",
+          "o200k_base": 2307
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 2654,
+          "cl100k_base": 514,
+          "name": "skills/coordination",
+          "note": "",
+          "o200k_base": 517
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 700,
+          "cl100k_base": 178,
+          "name": "skills/todo",
+          "note": "",
+          "o200k_base": 178
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 1258,
+          "cl100k_base": 261,
+          "name": "dynamic_tools_doc",
+          "note": "",
+          "o200k_base": 263
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 10510,
+          "cl100k_base": 2475,
+          "name": "tools_note",
+          "note": "",
+          "o200k_base": 2461
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 44662,
+          "cl100k_base": 10371,
+          "name": "workflow",
+          "note": "",
+          "o200k_base": 10278
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 3809,
+          "cl100k_base": 795,
+          "name": "shared_knowledge",
+          "note": "offline harness: is_rag_enabled()=False; this row is the RAG-enabled production content (measured from agents/_prompt_system/knowledge_no_force_explore.md; EXCLUDED from the composed total offline)",
+          "o200k_base": 802
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 1261,
+          "cl100k_base": 294,
+          "name": "project_experience",
+          "note": "",
+          "o200k_base": 299
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 92153,
+          "cl100k_base": 21128,
+          "name": "system_prompt_total",
+          "note": "composed via compose_system_prompt (real loader inputs); reconstruction_byte_identical=True",
+          "o200k_base": 20996
+        },
+        {
+          "cadence": "per-spawn (system message)",
+          "chars": 563,
+          "cl100k_base": 134,
+          "name": "post_cache_appends",
+          "note": "appender-by-appender on an empty base (suffix-only cost); fixed now=2026-12-20T12:00:00+00:00; language default 'Auto' renders NO section (a set preference adds 66 chars / 13 cl100k tokens); timezone None (legacy format); platform None (root fixture, no platform); inject_allowed_models=False on this agent's meta.json (empty allowed_models fixture)",
+          "o200k_base": 137
+        },
+        {
+          "cadence": "every LLM call",
+          "chars": null,
+          "cl100k_base": null,
+          "name": "tool_count",
+          "note": "107 tools built via create_instance_tools + openai_tool_payloads (MagicMock manager, allowed_models=[], port=0 \u2014 mirrors measure_tokens._build_role_payloads)",
+          "o200k_base": null
+        },
+        {
+          "cadence": "every LLM call",
+          "chars": 93045,
+          "cl100k_base": 22287,
+          "name": "tool_schema_total",
+          "note": "canonical JSON json.dumps(sort_keys=True, separators=(',', ':'))",
+          "o200k_base": 22628
+        },
+        {
+          "cadence": "every LLM call",
+          "chars": 46817,
+          "cl100k_base": 11403,
+          "name": "tool_schema_descriptions",
+          "note": "sum of function.description tokens across all tools (slim docstrings active)",
+          "o200k_base": 11361
+        },
+        {
+          "cadence": "reference (broadened tool-metadata state)",
+          "chars": 6112,
+          "cl100k_base": 1280,
+          "name": "dynamic_tools_doc_post_create_ref",
+          "note": "REFERENCE ONLY \u2014 excluded from the composed total; measured after this agent's own create_instance_tools (the tool registry scan broadens the metadata universe vs the boot warm scan)",
+          "o200k_base": 1286
+        },
+        {
+          "cadence": "once per instance (checkpointed; re-paid every LLM call via history)",
+          "chars": 9092,
+          "cl100k_base": 2213,
+          "name": "context:blueprint",
+          "note": "capability=tool_less; render sha256=9ab83b80e799; real 5-set fixture; scope switch ENSEMBLE_BLUEPRINT_SCOPE_TRIM=1, PROGRESSIVE=1",
+          "o200k_base": 2224
+        },
+        {
+          "cadence": "reference (pre-1a full block)",
+          "chars": 27494,
+          "cl100k_base": 6862,
+          "name": "context:blueprint_scope_off_ref",
+          "note": "REFERENCE ONLY \u2014 excluded from per_call_total; render sha256=7e4eb8171c8a; scope switch ENSEMBLE_BLUEPRINT_SCOPE_TRIM=0",
+          "o200k_base": 6903
+        },
+        {
+          "cadence": "every turn (persistent Related Project block; checkpointed)",
+          "chars": 13840,
+          "cl100k_base": 2257,
+          "name": "context:project_json",
+          "note": "build_project_context_message wrapper-inclusive; measure_tokens._project_fixture (QW5 metadata caps active)",
+          "o200k_base": 2259
+        },
+        {
+          "cadence": "every turn (inside Related Project block)",
+          "chars": 855,
+          "cl100k_base": 231,
+          "name": "context:critical_notes",
+          "note": "6-note fixture (mixed priority/category, 1 pinned, 1 superseded dropped); standalone section, wrapper excluded",
+          "o200k_base": 237
+        },
+        {
+          "cadence": "every turn (inside Related Project block)",
+          "chars": 683,
+          "cl100k_base": 190,
+          "name": "context:history",
+          "note": "8-entry fixture; standalone section, wrapper excluded",
+          "o200k_base": 193
+        },
+        {
+          "cadence": "every turn (stable id kv:{context_key} in-place supersede; stays in history)",
+          "chars": 7266,
+          "cl100k_base": 2305,
+          "name": "context:shared_meta_kv",
+          "note": "45 keys fd.<NN>.status; serialized sorted-indent JSON = 7232 bytes (~7.1 KB; the front door reported ~10 KB on a live Ari root \u2014 OFFLINE FIXTURE)",
+          "o200k_base": 2396
+        },
+        {
+          "cadence": "every turn (stable id pok:{project_id} in-place supersede)",
+          "chars": 2925,
+          "cl100k_base": 693,
+          "name": "context:pok",
+          "note": "fixture-shaped (8 stub rows ~250 chars); wrapper-inclusive; cap POK_BLOCK_MAX_CHARS=2900",
+          "o200k_base": 686
+        },
+        {
+          "cadence": "every turn under the system default project only",
+          "chars": 1418,
+          "cl100k_base": 311,
+          "name": "context:scope_guide",
+          "note": "EXCLUDED from per_call_total (the measured project context is the non-default blueprint-active shape, which renders context:project_json instead)",
+          "o200k_base": 311
+        },
+        {
+          "cadence": "per turn with BM25 skill matches (typically turn-1)",
+          "chars": 5948,
+          "cl100k_base": 1249,
+          "name": "context:skills_bm25",
+          "note": "measure_tokens._SKILLS_INJECTION_FIXTURE via build_skills_message",
+          "o200k_base": 1247
+        },
+        {
+          "cadence": "turn-1 + on dynamic-skill change",
+          "chars": null,
+          "cl100k_base": null,
+          "name": "context:auto_load_skills",
+          "note": "DB-bound skill_bank bodies; not measured offline",
+          "o200k_base": null
+        },
+        {
+          "cadence": "every turn when a member",
+          "chars": 4000,
+          "cl100k_base": 753,
+          "name": "context:room_block_ceiling",
+          "note": "cap ceiling (ROOM_BLOCK_MAX_CHARS=4000 chars of prose fixture); live content DB-bound",
+          "o200k_base": 752
+        },
+        {
+          "cadence": "once per instance (briefing) + scheduler-wake refresh",
+          "chars": null,
+          "cl100k_base": 9000,
+          "name": "context:memoir_budget_ceiling",
+          "note": "declared token budgets (persona 2000 + keepsake 4000 + dynamic 3000); ceiling, not content",
+          "o200k_base": 9000
+        },
+        {
+          "cadence": "turn-1 only when snapshot_digest metadata present",
+          "chars": null,
+          "cl100k_base": 25000,
+          "name": "context:snapshot_digest_ceiling",
+          "note": "declared injection ceiling (SNAPSHOT_DIGEST_INJECTION_CEILING_TOKENS); ceiling, not content",
+          "o200k_base": 25000
+        },
+        {
+          "cadence": "per send_message carrying context",
+          "chars": 4000,
+          "cl100k_base": 753,
+          "name": "context:task_context_cap",
+          "note": "cap ceiling (_TASK_CONTEXT_MAX_CHARS=4000 chars of fixture prose)",
+          "o200k_base": 752
+        }
+      ],
+      "tool_count": 107,
+      "tool_schema": {
+        "tool_count": 107,
+        "tool_schema_descriptions": {
+          "chars": 46817,
+          "cl100k_base": 11403,
+          "o200k_base": 11361
+        },
+        "tool_schema_total": {
+          "chars": 93045,
+          "cl100k_base": 22287,
+          "o200k_base": 22628
+        }
+      },
+      "tool_top25": [
+        {
+          "description_chars": 5276,
+          "description_tokens_cl100k_base": 1368,
+          "description_tokens_o200k_base": 1357,
+          "name": "view_link",
+          "total_tokens_cl100k_base": 1558,
+          "total_tokens_o200k_base": 1554
+        },
+        {
+          "description_chars": 506,
+          "description_tokens_cl100k_base": 109,
+          "description_tokens_o200k_base": 108,
+          "name": "spawn_instance",
+          "total_tokens_cl100k_base": 1365,
+          "total_tokens_o200k_base": 1377
+        },
+        {
+          "description_chars": 3470,
+          "description_tokens_cl100k_base": 917,
+          "description_tokens_o200k_base": 912,
+          "name": "pok_upsert",
+          "total_tokens_cl100k_base": 1101,
+          "total_tokens_o200k_base": 1104
+        },
+        {
+          "description_chars": 3197,
+          "description_tokens_cl100k_base": 769,
+          "description_tokens_o200k_base": 765,
+          "name": "image_save",
+          "total_tokens_cl100k_base": 983,
+          "total_tokens_o200k_base": 986
+        },
+        {
+          "description_chars": 2365,
+          "description_tokens_cl100k_base": 592,
+          "description_tokens_o200k_base": 590,
+          "name": "pok_curate",
+          "total_tokens_cl100k_base": 828,
+          "total_tokens_o200k_base": 836
+        },
+        {
+          "description_chars": 2051,
+          "description_tokens_cl100k_base": 523,
+          "description_tokens_o200k_base": 520,
+          "name": "generate_image",
+          "total_tokens_cl100k_base": 722,
+          "total_tokens_o200k_base": 729
+        },
+        {
+          "description_chars": 2254,
+          "description_tokens_cl100k_base": 599,
+          "description_tokens_o200k_base": 586,
+          "name": "pok_reslug",
+          "total_tokens_cl100k_base": 716,
+          "total_tokens_o200k_base": 703
+        },
+        {
+          "description_chars": 2399,
+          "description_tokens_cl100k_base": 594,
+          "description_tokens_o200k_base": 589,
+          "name": "pok_gate_answer",
+          "total_tokens_cl100k_base": 706,
+          "total_tokens_o200k_base": 705
+        },
+        {
+          "description_chars": 2056,
+          "description_tokens_cl100k_base": 501,
+          "description_tokens_o200k_base": 503,
+          "name": "project_cn_add",
+          "total_tokens_cl100k_base": 650,
+          "total_tokens_o200k_base": 658
+        },
+        {
+          "description_chars": 2218,
+          "description_tokens_cl100k_base": 482,
+          "description_tokens_o200k_base": 481,
+          "name": "generate_chart",
+          "total_tokens_cl100k_base": 608,
+          "total_tokens_o200k_base": 610
+        },
+        {
+          "description_chars": 1477,
+          "description_tokens_cl100k_base": 359,
+          "description_tokens_o200k_base": 357,
+          "name": "image_list",
+          "total_tokens_cl100k_base": 529,
+          "total_tokens_o200k_base": 532
+        },
+        {
+          "description_chars": 1696,
+          "description_tokens_cl100k_base": 396,
+          "description_tokens_o200k_base": 397,
+          "name": "explain_image",
+          "total_tokens_cl100k_base": 477,
+          "total_tokens_o200k_base": 480
+        },
+        {
+          "description_chars": 1374,
+          "description_tokens_cl100k_base": 344,
+          "description_tokens_o200k_base": 350,
+          "name": "shared_meta_kv",
+          "total_tokens_cl100k_base": 459,
+          "total_tokens_o200k_base": 471
+        },
+        {
+          "description_chars": 68,
+          "description_tokens_cl100k_base": 15,
+          "description_tokens_o200k_base": 15,
+          "name": "task_schedule",
+          "total_tokens_cl100k_base": 436,
+          "total_tokens_o200k_base": 454
+        },
+        {
+          "description_chars": 1212,
+          "description_tokens_cl100k_base": 291,
+          "description_tokens_o200k_base": 290,
+          "name": "image_get",
+          "total_tokens_cl100k_base": 378,
+          "total_tokens_o200k_base": 379
+        },
+        {
+          "description_chars": 455,
+          "description_tokens_cl100k_base": 104,
+          "description_tokens_o200k_base": 107,
+          "name": "send_message",
+          "total_tokens_cl100k_base": 363,
+          "total_tokens_o200k_base": 371
+        },
+        {
+          "description_chars": 1084,
+          "description_tokens_cl100k_base": 262,
+          "description_tokens_o200k_base": 257,
+          "name": "pok_query",
+          "total_tokens_cl100k_base": 359,
+          "total_tokens_o200k_base": 354
+        },
+        {
+          "description_chars": 1212,
+          "description_tokens_cl100k_base": 293,
+          "description_tokens_o200k_base": 288,
+          "name": "pok_census",
+          "total_tokens_cl100k_base": 356,
+          "total_tokens_o200k_base": 353
+        },
+        {
+          "description_chars": 118,
+          "description_tokens_cl100k_base": 26,
+          "description_tokens_o200k_base": 26,
+          "name": "task_schedule_update",
+          "total_tokens_cl100k_base": 332,
+          "total_tokens_o200k_base": 348
+        },
+        {
+          "description_chars": 923,
+          "description_tokens_cl100k_base": 228,
+          "description_tokens_o200k_base": 229,
+          "name": "mid_flight_report",
+          "total_tokens_cl100k_base": 330,
+          "total_tokens_o200k_base": 338
+        },
+        {
+          "description_chars": 860,
+          "description_tokens_cl100k_base": 196,
+          "description_tokens_o200k_base": 197,
+          "name": "report_anomaly",
+          "total_tokens_cl100k_base": 282,
+          "total_tokens_o200k_base": 288
+        },
+        {
+          "description_chars": 1006,
+          "description_tokens_cl100k_base": 215,
+          "description_tokens_o200k_base": 216,
+          "name": "attest_completion",
+          "total_tokens_cl100k_base": 271,
+          "total_tokens_o200k_base": 274
+        },
+        {
+          "description_chars": 308,
+          "description_tokens_cl100k_base": 72,
+          "description_tokens_o200k_base": 72,
+          "name": "secret_store",
+          "total_tokens_cl100k_base": 258,
+          "total_tokens_o200k_base": 262
+        },
+        {
+          "description_chars": 515,
+          "description_tokens_cl100k_base": 137,
+          "description_tokens_o200k_base": 138,
+          "name": "todo_graph_add_subtask",
+          "total_tokens_cl100k_base": 241,
+          "total_tokens_o200k_base": 248
+        },
+        {
+          "description_chars": 80,
+          "description_tokens_cl100k_base": 19,
+          "description_tokens_o200k_base": 19,
+          "name": "room_post",
+          "total_tokens_cl100k_base": 210,
+          "total_tokens_o200k_base": 217
+        }
+      ],
+      "tools_allow_count": 29
+    },
+    "sonic-coder": {
+      "blueprint": {
+        "scope_off_kwarg_accepted": false,
+        "scope_off_sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+        "scope_on_equals_scope_off": false,
+        "scope_on_kwarg_accepted": true,
+        "scope_on_sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+        "scope_query_chars": 664,
+        "scope_query_sha256": "8fa0f916d3e0ed7a262d6435374d5078302f0db53174ef843f6558ca208a75dc",
+        "scope_query_source": "corpus[0] (task-01)"
+      },
+      "capability": "tool_less",
+      "per_call_total": {
+        "cl100k_base": 21013,
+        "component_values": {
+          "context:blueprint (scope_on)": {
+            "cl100k_base": 2213,
+            "o200k_base": 2224
+          },
+          "context:critical_notes": {
+            "cl100k_base": 231,
+            "o200k_base": 237
+          },
+          "context:history": {
+            "cl100k_base": 190,
+            "o200k_base": 193
+          },
+          "context:pok": {
+            "cl100k_base": 693,
+            "o200k_base": 686
+          },
+          "context:project_json": {
+            "cl100k_base": 2257,
+            "o200k_base": 2259
+          },
+          "context:shared_meta_kv": {
+            "cl100k_base": 2305,
+            "o200k_base": 2396
+          },
+          "system_prompt_total": {
+            "cl100k_base": 2987,
+            "o200k_base": 2989
+          },
+          "tool_schema_total": {
+            "chars": 40763,
+            "cl100k_base": 10137,
+            "o200k_base": 10266
+          }
+        },
+        "components": [
+          "system_prompt_total",
+          "tool_schema_total",
+          "context:blueprint (scope_on)",
+          "context:project_json",
+          "context:critical_notes",
+          "context:history",
+          "context:shared_meta_kv",
+          "context:pok"
+        ],
+        "o200k_base": 21250
+      },
+      "per_spawn_total": {
+        "cl100k_base": 3121,
+        "note": "system_prompt_total + post_cache_appends (context_key + current-time + defense appends; language/timezone/platform defaults render no extra section). NOT part of per_call_total, whose system-prompt leg is the composed prompt per the brief.",
+        "o200k_base": 3126
+      },
+      "post_cache_appends_tokens": {
+        "cl100k_base": 134,
+        "o200k_base": 137
+      },
+      "reconciliation": {
+        "composed_total_cl100k_base": 2987,
+        "composed_total_o200k_base": 2989,
+        "reconciled": true,
+        "reconstruction_byte_identical": true,
+        "section_rows": 7,
+        "section_sum_cl100k_base": 2981,
+        "section_sum_o200k_base": 2983,
+        "separator_overhead_cl100k_base": 6,
+        "separator_overhead_o200k_base": 6,
+        "separator_unit_cl100k_base": 2
+      },
+      "role": "sonic-coder",
+      "rows": [
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 1233,
+          "cl100k_base": 295,
+          "name": "soul",
+          "note": "",
+          "o200k_base": 294
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 3298,
+          "cl100k_base": 770,
+          "name": "rule",
+          "note": "",
+          "o200k_base": 768
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 700,
+          "cl100k_base": 178,
+          "name": "skills/todo",
+          "note": "",
+          "o200k_base": 178
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 674,
+          "cl100k_base": 148,
+          "name": "dynamic_tools_doc",
+          "note": "",
+          "o200k_base": 148
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 1690,
+          "cl100k_base": 413,
+          "name": "tools_note",
+          "note": "",
+          "o200k_base": 413
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 3683,
+          "cl100k_base": 883,
+          "name": "workflow",
+          "note": "",
+          "o200k_base": 883
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 3809,
+          "cl100k_base": 795,
+          "name": "shared_knowledge",
+          "note": "offline harness: is_rag_enabled()=False; this row is the RAG-enabled production content (measured from agents/_prompt_system/knowledge_no_force_explore.md; EXCLUDED from the composed total offline)",
+          "o200k_base": 802
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 1261,
+          "cl100k_base": 294,
+          "name": "project_experience",
+          "note": "",
+          "o200k_base": 299
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 12581,
+          "cl100k_base": 2987,
+          "name": "system_prompt_total",
+          "note": "composed via compose_system_prompt (real loader inputs); reconstruction_byte_identical=True",
+          "o200k_base": 2989
+        },
+        {
+          "cadence": "per-spawn (system message)",
+          "chars": 563,
+          "cl100k_base": 134,
+          "name": "post_cache_appends",
+          "note": "appender-by-appender on an empty base (suffix-only cost); fixed now=2026-12-20T12:00:00+00:00; language default 'Auto' renders NO section (a set preference adds 66 chars / 13 cl100k tokens); timezone None (legacy format); platform None (root fixture, no platform); inject_allowed_models=False on this agent's meta.json (empty allowed_models fixture)",
+          "o200k_base": 137
+        },
+        {
+          "cadence": "every LLM call",
+          "chars": null,
+          "cl100k_base": null,
+          "name": "tool_count",
+          "note": "40 tools built via create_instance_tools + openai_tool_payloads (MagicMock manager, allowed_models=[], port=0 \u2014 mirrors measure_tokens._build_role_payloads)",
+          "o200k_base": null
+        },
+        {
+          "cadence": "every LLM call",
+          "chars": 40763,
+          "cl100k_base": 10137,
+          "name": "tool_schema_total",
+          "note": "canonical JSON json.dumps(sort_keys=True, separators=(',', ':'))",
+          "o200k_base": 10266
+        },
+        {
+          "cadence": "every LLM call",
+          "chars": 26700,
+          "cl100k_base": 6595,
+          "name": "tool_schema_descriptions",
+          "note": "sum of function.description tokens across all tools (slim docstrings active)",
+          "o200k_base": 6568
+        },
+        {
+          "cadence": "reference (broadened tool-metadata state)",
+          "chars": 2272,
+          "cl100k_base": 493,
+          "name": "dynamic_tools_doc_post_create_ref",
+          "note": "REFERENCE ONLY \u2014 excluded from the composed total; measured after this agent's own create_instance_tools (the tool registry scan broadens the metadata universe vs the boot warm scan)",
+          "o200k_base": 495
+        },
+        {
+          "cadence": "once per instance (checkpointed; re-paid every LLM call via history)",
+          "chars": 9092,
+          "cl100k_base": 2213,
+          "name": "context:blueprint",
+          "note": "capability=tool_less; render sha256=9ab83b80e799; real 5-set fixture; scope switch ENSEMBLE_BLUEPRINT_SCOPE_TRIM=1, PROGRESSIVE=1",
+          "o200k_base": 2224
+        },
+        {
+          "cadence": "reference (pre-1a full block)",
+          "chars": 27494,
+          "cl100k_base": 6862,
+          "name": "context:blueprint_scope_off_ref",
+          "note": "REFERENCE ONLY \u2014 excluded from per_call_total; render sha256=7e4eb8171c8a; scope switch ENSEMBLE_BLUEPRINT_SCOPE_TRIM=0",
+          "o200k_base": 6903
+        },
+        {
+          "cadence": "every turn (persistent Related Project block; checkpointed)",
+          "chars": 13840,
+          "cl100k_base": 2257,
+          "name": "context:project_json",
+          "note": "build_project_context_message wrapper-inclusive; measure_tokens._project_fixture (QW5 metadata caps active)",
+          "o200k_base": 2259
+        },
+        {
+          "cadence": "every turn (inside Related Project block)",
+          "chars": 855,
+          "cl100k_base": 231,
+          "name": "context:critical_notes",
+          "note": "6-note fixture (mixed priority/category, 1 pinned, 1 superseded dropped); standalone section, wrapper excluded",
+          "o200k_base": 237
+        },
+        {
+          "cadence": "every turn (inside Related Project block)",
+          "chars": 683,
+          "cl100k_base": 190,
+          "name": "context:history",
+          "note": "8-entry fixture; standalone section, wrapper excluded",
+          "o200k_base": 193
+        },
+        {
+          "cadence": "every turn (stable id kv:{context_key} in-place supersede; stays in history)",
+          "chars": 7266,
+          "cl100k_base": 2305,
+          "name": "context:shared_meta_kv",
+          "note": "45 keys fd.<NN>.status; serialized sorted-indent JSON = 7232 bytes (~7.1 KB; the front door reported ~10 KB on a live Ari root \u2014 OFFLINE FIXTURE)",
+          "o200k_base": 2396
+        },
+        {
+          "cadence": "every turn (stable id pok:{project_id} in-place supersede)",
+          "chars": 2925,
+          "cl100k_base": 693,
+          "name": "context:pok",
+          "note": "fixture-shaped (8 stub rows ~250 chars); wrapper-inclusive; cap POK_BLOCK_MAX_CHARS=2900",
+          "o200k_base": 686
+        },
+        {
+          "cadence": "every turn under the system default project only",
+          "chars": 1418,
+          "cl100k_base": 311,
+          "name": "context:scope_guide",
+          "note": "EXCLUDED from per_call_total (the measured project context is the non-default blueprint-active shape, which renders context:project_json instead)",
+          "o200k_base": 311
+        },
+        {
+          "cadence": "per turn with BM25 skill matches (typically turn-1)",
+          "chars": 5948,
+          "cl100k_base": 1249,
+          "name": "context:skills_bm25",
+          "note": "measure_tokens._SKILLS_INJECTION_FIXTURE via build_skills_message",
+          "o200k_base": 1247
+        },
+        {
+          "cadence": "turn-1 + on dynamic-skill change",
+          "chars": null,
+          "cl100k_base": null,
+          "name": "context:auto_load_skills",
+          "note": "DB-bound skill_bank bodies; not measured offline",
+          "o200k_base": null
+        },
+        {
+          "cadence": "every turn when a member",
+          "chars": 4000,
+          "cl100k_base": 753,
+          "name": "context:room_block_ceiling",
+          "note": "cap ceiling (ROOM_BLOCK_MAX_CHARS=4000 chars of prose fixture); live content DB-bound",
+          "o200k_base": 752
+        },
+        {
+          "cadence": "once per instance (briefing) + scheduler-wake refresh",
+          "chars": null,
+          "cl100k_base": 9000,
+          "name": "context:memoir_budget_ceiling",
+          "note": "declared token budgets (persona 2000 + keepsake 4000 + dynamic 3000); ceiling, not content",
+          "o200k_base": 9000
+        },
+        {
+          "cadence": "turn-1 only when snapshot_digest metadata present",
+          "chars": null,
+          "cl100k_base": 25000,
+          "name": "context:snapshot_digest_ceiling",
+          "note": "declared injection ceiling (SNAPSHOT_DIGEST_INJECTION_CEILING_TOKENS); ceiling, not content",
+          "o200k_base": 25000
+        },
+        {
+          "cadence": "per send_message carrying context",
+          "chars": 4000,
+          "cl100k_base": 753,
+          "name": "context:task_context_cap",
+          "note": "cap ceiling (_TASK_CONTEXT_MAX_CHARS=4000 chars of fixture prose)",
+          "o200k_base": 752
+        }
+      ],
+      "tool_count": 40,
+      "tool_schema": {
+        "tool_count": 40,
+        "tool_schema_descriptions": {
+          "chars": 26700,
+          "cl100k_base": 6595,
+          "o200k_base": 6568
+        },
+        "tool_schema_total": {
+          "chars": 40763,
+          "cl100k_base": 10137,
+          "o200k_base": 10266
+        }
+      },
+      "tool_top25": [
+        {
+          "description_chars": 3470,
+          "description_tokens_cl100k_base": 917,
+          "description_tokens_o200k_base": 912,
+          "name": "pok_upsert",
+          "total_tokens_cl100k_base": 1101,
+          "total_tokens_o200k_base": 1104
+        },
+        {
+          "description_chars": 2365,
+          "description_tokens_cl100k_base": 592,
+          "description_tokens_o200k_base": 590,
+          "name": "pok_curate",
+          "total_tokens_cl100k_base": 828,
+          "total_tokens_o200k_base": 836
+        },
+        {
+          "description_chars": 2254,
+          "description_tokens_cl100k_base": 599,
+          "description_tokens_o200k_base": 586,
+          "name": "pok_reslug",
+          "total_tokens_cl100k_base": 716,
+          "total_tokens_o200k_base": 703
+        },
+        {
+          "description_chars": 2399,
+          "description_tokens_cl100k_base": 594,
+          "description_tokens_o200k_base": 589,
+          "name": "pok_gate_answer",
+          "total_tokens_cl100k_base": 706,
+          "total_tokens_o200k_base": 705
+        },
+        {
+          "description_chars": 1477,
+          "description_tokens_cl100k_base": 359,
+          "description_tokens_o200k_base": 357,
+          "name": "image_list",
+          "total_tokens_cl100k_base": 529,
+          "total_tokens_o200k_base": 532
+        },
+        {
+          "description_chars": 1696,
+          "description_tokens_cl100k_base": 396,
+          "description_tokens_o200k_base": 397,
+          "name": "explain_image",
+          "total_tokens_cl100k_base": 477,
+          "total_tokens_o200k_base": 480
+        },
+        {
+          "description_chars": 1374,
+          "description_tokens_cl100k_base": 344,
+          "description_tokens_o200k_base": 350,
+          "name": "shared_meta_kv",
+          "total_tokens_cl100k_base": 459,
+          "total_tokens_o200k_base": 471
+        },
+        {
+          "description_chars": 196,
+          "description_tokens_cl100k_base": 45,
+          "description_tokens_o200k_base": 45,
+          "name": "edit_file",
+          "total_tokens_cl100k_base": 403,
+          "total_tokens_o200k_base": 422
+        },
+        {
+          "description_chars": 1212,
+          "description_tokens_cl100k_base": 291,
+          "description_tokens_o200k_base": 290,
+          "name": "image_get",
+          "total_tokens_cl100k_base": 378,
+          "total_tokens_o200k_base": 379
+        },
+        {
+          "description_chars": 1084,
+          "description_tokens_cl100k_base": 262,
+          "description_tokens_o200k_base": 257,
+          "name": "pok_query",
+          "total_tokens_cl100k_base": 359,
+          "total_tokens_o200k_base": 354
+        },
+        {
+          "description_chars": 1212,
+          "description_tokens_cl100k_base": 293,
+          "description_tokens_o200k_base": 288,
+          "name": "pok_census",
+          "total_tokens_cl100k_base": 356,
+          "total_tokens_o200k_base": 353
+        },
+        {
+          "description_chars": 954,
+          "description_tokens_cl100k_base": 223,
+          "description_tokens_o200k_base": 224,
+          "name": "proc_run",
+          "total_tokens_cl100k_base": 312,
+          "total_tokens_o200k_base": 316
+        },
+        {
+          "description_chars": 860,
+          "description_tokens_cl100k_base": 196,
+          "description_tokens_o200k_base": 197,
+          "name": "report_anomaly",
+          "total_tokens_cl100k_base": 282,
+          "total_tokens_o200k_base": 288
+        },
+        {
+          "description_chars": 875,
+          "description_tokens_cl100k_base": 195,
+          "description_tokens_o200k_base": 196,
+          "name": "list_context",
+          "total_tokens_cl100k_base": 253,
+          "total_tokens_o200k_base": 257
+        },
+        {
+          "description_chars": 515,
+          "description_tokens_cl100k_base": 137,
+          "description_tokens_o200k_base": 138,
+          "name": "todo_graph_add_subtask",
+          "total_tokens_cl100k_base": 241,
+          "total_tokens_o200k_base": 248
+        },
+        {
+          "description_chars": 297,
+          "description_tokens_cl100k_base": 67,
+          "description_tokens_o200k_base": 68,
+          "name": "bash",
+          "total_tokens_cl100k_base": 200,
+          "total_tokens_o200k_base": 209
+        },
+        {
+          "description_chars": 305,
+          "description_tokens_cl100k_base": 88,
+          "description_tokens_o200k_base": 88,
+          "name": "todo_graph_create",
+          "total_tokens_cl100k_base": 179,
+          "total_tokens_o200k_base": 183
+        },
+        {
+          "description_chars": 442,
+          "description_tokens_cl100k_base": 99,
+          "description_tokens_o200k_base": 99,
+          "name": "tool_help",
+          "total_tokens_cl100k_base": 173,
+          "total_tokens_o200k_base": 175
+        },
+        {
+          "description_chars": 332,
+          "description_tokens_cl100k_base": 92,
+          "description_tokens_o200k_base": 93,
+          "name": "todo_graph_update_subtask",
+          "total_tokens_cl100k_base": 170,
+          "total_tokens_o200k_base": 175
+        },
+        {
+          "description_chars": 459,
+          "description_tokens_cl100k_base": 107,
+          "description_tokens_o200k_base": 107,
+          "name": "proc_stop",
+          "total_tokens_cl100k_base": 162,
+          "total_tokens_o200k_base": 164
+        },
+        {
+          "description_chars": 196,
+          "description_tokens_cl100k_base": 40,
+          "description_tokens_o200k_base": 40,
+          "name": "inner_soul",
+          "total_tokens_cl100k_base": 161,
+          "total_tokens_o200k_base": 167
+        },
+        {
+          "description_chars": 362,
+          "description_tokens_cl100k_base": 92,
+          "description_tokens_o200k_base": 92,
+          "name": "proc_logs",
+          "total_tokens_cl100k_base": 150,
+          "total_tokens_o200k_base": 153
+        },
+        {
+          "description_chars": 83,
+          "description_tokens_cl100k_base": 17,
+          "description_tokens_o200k_base": 17,
+          "name": "grep_files",
+          "total_tokens_cl100k_base": 140,
+          "total_tokens_o200k_base": 151
+        },
+        {
+          "description_chars": 367,
+          "description_tokens_cl100k_base": 84,
+          "description_tokens_o200k_base": 84,
+          "name": "read_context",
+          "total_tokens_cl100k_base": 140,
+          "total_tokens_o200k_base": 142
+        },
+        {
+          "description_chars": 265,
+          "description_tokens_cl100k_base": 65,
+          "description_tokens_o200k_base": 64,
+          "name": "proc_status",
+          "total_tokens_cl100k_base": 108,
+          "total_tokens_o200k_base": 109
+        }
+      ],
+      "tools_allow_count": 11
+    },
+    "sonic-leader": {
+      "blueprint": {
+        "scope_off_kwarg_accepted": false,
+        "scope_off_sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+        "scope_on_equals_scope_off": false,
+        "scope_on_kwarg_accepted": true,
+        "scope_on_sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+        "scope_query_chars": 664,
+        "scope_query_sha256": "8fa0f916d3e0ed7a262d6435374d5078302f0db53174ef843f6558ca208a75dc",
+        "scope_query_source": "corpus[0] (task-01)"
+      },
+      "capability": "tool_less",
+      "per_call_total": {
+        "cl100k_base": 32361,
+        "component_values": {
+          "context:blueprint (scope_on)": {
+            "cl100k_base": 2213,
+            "o200k_base": 2224
+          },
+          "context:critical_notes": {
+            "cl100k_base": 231,
+            "o200k_base": 237
+          },
+          "context:history": {
+            "cl100k_base": 190,
+            "o200k_base": 193
+          },
+          "context:pok": {
+            "cl100k_base": 693,
+            "o200k_base": 686
+          },
+          "context:project_json": {
+            "cl100k_base": 2257,
+            "o200k_base": 2259
+          },
+          "context:shared_meta_kv": {
+            "cl100k_base": 2305,
+            "o200k_base": 2396
+          },
+          "system_prompt_total": {
+            "cl100k_base": 11599,
+            "o200k_base": 11562
+          },
+          "tool_schema_total": {
+            "chars": 53349,
+            "cl100k_base": 12873,
+            "o200k_base": 13053
+          }
+        },
+        "components": [
+          "system_prompt_total",
+          "tool_schema_total",
+          "context:blueprint (scope_on)",
+          "context:project_json",
+          "context:critical_notes",
+          "context:history",
+          "context:shared_meta_kv",
+          "context:pok"
+        ],
+        "o200k_base": 32610
+      },
+      "per_spawn_total": {
+        "cl100k_base": 11733,
+        "note": "system_prompt_total + post_cache_appends (context_key + current-time + defense appends; language/timezone/platform defaults render no extra section). NOT part of per_call_total, whose system-prompt leg is the composed prompt per the brief.",
+        "o200k_base": 11699
+      },
+      "post_cache_appends_tokens": {
+        "cl100k_base": 134,
+        "o200k_base": 137
+      },
+      "reconciliation": {
+        "composed_total_cl100k_base": 11599,
+        "composed_total_o200k_base": 11562,
+        "reconciled": true,
+        "reconstruction_byte_identical": true,
+        "section_rows": 7,
+        "section_sum_cl100k_base": 11592,
+        "section_sum_o200k_base": 11555,
+        "separator_overhead_cl100k_base": 7,
+        "separator_overhead_o200k_base": 7,
+        "separator_unit_cl100k_base": 2
+      },
+      "role": "sonic-leader",
+      "rows": [
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 5381,
+          "cl100k_base": 1224,
+          "name": "soul",
+          "note": "",
+          "o200k_base": 1218
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 13290,
+          "cl100k_base": 3106,
+          "name": "rule",
+          "note": "",
+          "o200k_base": 3089
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 700,
+          "cl100k_base": 178,
+          "name": "skills/todo",
+          "note": "",
+          "o200k_base": 178
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 1071,
+          "cl100k_base": 231,
+          "name": "dynamic_tools_doc",
+          "note": "",
+          "o200k_base": 233
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 8294,
+          "cl100k_base": 1938,
+          "name": "tools_note",
+          "note": "",
+          "o200k_base": 1940
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 19088,
+          "cl100k_base": 4621,
+          "name": "workflow",
+          "note": "",
+          "o200k_base": 4598
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 3809,
+          "cl100k_base": 795,
+          "name": "shared_knowledge",
+          "note": "offline harness: is_rag_enabled()=False; this row is the RAG-enabled production content (measured from agents/_prompt_system/knowledge_no_force_explore.md; EXCLUDED from the composed total offline)",
+          "o200k_base": 802
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 1261,
+          "cl100k_base": 294,
+          "name": "project_experience",
+          "note": "",
+          "o200k_base": 299
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 49127,
+          "cl100k_base": 11599,
+          "name": "system_prompt_total",
+          "note": "composed via compose_system_prompt (real loader inputs); reconstruction_byte_identical=True",
+          "o200k_base": 11562
+        },
+        {
+          "cadence": "per-spawn (system message)",
+          "chars": 563,
+          "cl100k_base": 134,
+          "name": "post_cache_appends",
+          "note": "appender-by-appender on an empty base (suffix-only cost); fixed now=2026-12-20T12:00:00+00:00; language default 'Auto' renders NO section (a set preference adds 66 chars / 13 cl100k tokens); timezone None (legacy format); platform None (root fixture, no platform); inject_allowed_models=False on this agent's meta.json (empty allowed_models fixture)",
+          "o200k_base": 137
+        },
+        {
+          "cadence": "every LLM call",
+          "chars": null,
+          "cl100k_base": null,
+          "name": "tool_count",
+          "note": "55 tools built via create_instance_tools + openai_tool_payloads (MagicMock manager, allowed_models=[], port=0 \u2014 mirrors measure_tokens._build_role_payloads)",
+          "o200k_base": null
+        },
+        {
+          "cadence": "every LLM call",
+          "chars": 53349,
+          "cl100k_base": 12873,
+          "name": "tool_schema_total",
+          "note": "canonical JSON json.dumps(sort_keys=True, separators=(',', ':'))",
+          "o200k_base": 13053
+        },
+        {
+          "cadence": "every LLM call",
+          "chars": 27834,
+          "cl100k_base": 6842,
+          "name": "tool_schema_descriptions",
+          "note": "sum of function.description tokens across all tools (slim docstrings active)",
+          "o200k_base": 6820
+        },
+        {
+          "cadence": "reference (broadened tool-metadata state)",
+          "chars": 3437,
+          "cl100k_base": 744,
+          "name": "dynamic_tools_doc_post_create_ref",
+          "note": "REFERENCE ONLY \u2014 excluded from the composed total; measured after this agent's own create_instance_tools (the tool registry scan broadens the metadata universe vs the boot warm scan)",
+          "o200k_base": 750
+        },
+        {
+          "cadence": "once per instance (checkpointed; re-paid every LLM call via history)",
+          "chars": 9092,
+          "cl100k_base": 2213,
+          "name": "context:blueprint",
+          "note": "capability=tool_less; render sha256=9ab83b80e799; real 5-set fixture; scope switch ENSEMBLE_BLUEPRINT_SCOPE_TRIM=1, PROGRESSIVE=1",
+          "o200k_base": 2224
+        },
+        {
+          "cadence": "reference (pre-1a full block)",
+          "chars": 27494,
+          "cl100k_base": 6862,
+          "name": "context:blueprint_scope_off_ref",
+          "note": "REFERENCE ONLY \u2014 excluded from per_call_total; render sha256=7e4eb8171c8a; scope switch ENSEMBLE_BLUEPRINT_SCOPE_TRIM=0",
+          "o200k_base": 6903
+        },
+        {
+          "cadence": "every turn (persistent Related Project block; checkpointed)",
+          "chars": 13840,
+          "cl100k_base": 2257,
+          "name": "context:project_json",
+          "note": "build_project_context_message wrapper-inclusive; measure_tokens._project_fixture (QW5 metadata caps active)",
+          "o200k_base": 2259
+        },
+        {
+          "cadence": "every turn (inside Related Project block)",
+          "chars": 855,
+          "cl100k_base": 231,
+          "name": "context:critical_notes",
+          "note": "6-note fixture (mixed priority/category, 1 pinned, 1 superseded dropped); standalone section, wrapper excluded",
+          "o200k_base": 237
+        },
+        {
+          "cadence": "every turn (inside Related Project block)",
+          "chars": 683,
+          "cl100k_base": 190,
+          "name": "context:history",
+          "note": "8-entry fixture; standalone section, wrapper excluded",
+          "o200k_base": 193
+        },
+        {
+          "cadence": "every turn (stable id kv:{context_key} in-place supersede; stays in history)",
+          "chars": 7266,
+          "cl100k_base": 2305,
+          "name": "context:shared_meta_kv",
+          "note": "45 keys fd.<NN>.status; serialized sorted-indent JSON = 7232 bytes (~7.1 KB; the front door reported ~10 KB on a live Ari root \u2014 OFFLINE FIXTURE)",
+          "o200k_base": 2396
+        },
+        {
+          "cadence": "every turn (stable id pok:{project_id} in-place supersede)",
+          "chars": 2925,
+          "cl100k_base": 693,
+          "name": "context:pok",
+          "note": "fixture-shaped (8 stub rows ~250 chars); wrapper-inclusive; cap POK_BLOCK_MAX_CHARS=2900",
+          "o200k_base": 686
+        },
+        {
+          "cadence": "every turn under the system default project only",
+          "chars": 1418,
+          "cl100k_base": 311,
+          "name": "context:scope_guide",
+          "note": "EXCLUDED from per_call_total (the measured project context is the non-default blueprint-active shape, which renders context:project_json instead)",
+          "o200k_base": 311
+        },
+        {
+          "cadence": "per turn with BM25 skill matches (typically turn-1)",
+          "chars": 5948,
+          "cl100k_base": 1249,
+          "name": "context:skills_bm25",
+          "note": "measure_tokens._SKILLS_INJECTION_FIXTURE via build_skills_message",
+          "o200k_base": 1247
+        },
+        {
+          "cadence": "turn-1 + on dynamic-skill change",
+          "chars": null,
+          "cl100k_base": null,
+          "name": "context:auto_load_skills",
+          "note": "DB-bound skill_bank bodies; not measured offline",
+          "o200k_base": null
+        },
+        {
+          "cadence": "every turn when a member",
+          "chars": 4000,
+          "cl100k_base": 753,
+          "name": "context:room_block_ceiling",
+          "note": "cap ceiling (ROOM_BLOCK_MAX_CHARS=4000 chars of prose fixture); live content DB-bound",
+          "o200k_base": 752
+        },
+        {
+          "cadence": "once per instance (briefing) + scheduler-wake refresh",
+          "chars": null,
+          "cl100k_base": 9000,
+          "name": "context:memoir_budget_ceiling",
+          "note": "declared token budgets (persona 2000 + keepsake 4000 + dynamic 3000); ceiling, not content",
+          "o200k_base": 9000
+        },
+        {
+          "cadence": "turn-1 only when snapshot_digest metadata present",
+          "chars": null,
+          "cl100k_base": 25000,
+          "name": "context:snapshot_digest_ceiling",
+          "note": "declared injection ceiling (SNAPSHOT_DIGEST_INJECTION_CEILING_TOKENS); ceiling, not content",
+          "o200k_base": 25000
+        },
+        {
+          "cadence": "per send_message carrying context",
+          "chars": 4000,
+          "cl100k_base": 753,
+          "name": "context:task_context_cap",
+          "note": "cap ceiling (_TASK_CONTEXT_MAX_CHARS=4000 chars of fixture prose)",
+          "o200k_base": 752
+        }
+      ],
+      "tool_count": 55,
+      "tool_schema": {
+        "tool_count": 55,
+        "tool_schema_descriptions": {
+          "chars": 27834,
+          "cl100k_base": 6842,
+          "o200k_base": 6820
+        },
+        "tool_schema_total": {
+          "chars": 53349,
+          "cl100k_base": 12873,
+          "o200k_base": 13053
+        }
+      },
+      "tool_top25": [
+        {
+          "description_chars": 506,
+          "description_tokens_cl100k_base": 109,
+          "description_tokens_o200k_base": 108,
+          "name": "spawn_instance",
+          "total_tokens_cl100k_base": 1365,
+          "total_tokens_o200k_base": 1377
+        },
+        {
+          "description_chars": 3470,
+          "description_tokens_cl100k_base": 917,
+          "description_tokens_o200k_base": 912,
+          "name": "pok_upsert",
+          "total_tokens_cl100k_base": 1101,
+          "total_tokens_o200k_base": 1104
+        },
+        {
+          "description_chars": 2365,
+          "description_tokens_cl100k_base": 592,
+          "description_tokens_o200k_base": 590,
+          "name": "pok_curate",
+          "total_tokens_cl100k_base": 828,
+          "total_tokens_o200k_base": 836
+        },
+        {
+          "description_chars": 2254,
+          "description_tokens_cl100k_base": 599,
+          "description_tokens_o200k_base": 586,
+          "name": "pok_reslug",
+          "total_tokens_cl100k_base": 716,
+          "total_tokens_o200k_base": 703
+        },
+        {
+          "description_chars": 2399,
+          "description_tokens_cl100k_base": 594,
+          "description_tokens_o200k_base": 589,
+          "name": "pok_gate_answer",
+          "total_tokens_cl100k_base": 706,
+          "total_tokens_o200k_base": 705
+        },
+        {
+          "description_chars": 1477,
+          "description_tokens_cl100k_base": 359,
+          "description_tokens_o200k_base": 357,
+          "name": "image_list",
+          "total_tokens_cl100k_base": 529,
+          "total_tokens_o200k_base": 532
+        },
+        {
+          "description_chars": 1696,
+          "description_tokens_cl100k_base": 396,
+          "description_tokens_o200k_base": 397,
+          "name": "explain_image",
+          "total_tokens_cl100k_base": 477,
+          "total_tokens_o200k_base": 480
+        },
+        {
+          "description_chars": 1374,
+          "description_tokens_cl100k_base": 344,
+          "description_tokens_o200k_base": 350,
+          "name": "shared_meta_kv",
+          "total_tokens_cl100k_base": 459,
+          "total_tokens_o200k_base": 471
+        },
+        {
+          "description_chars": 1212,
+          "description_tokens_cl100k_base": 291,
+          "description_tokens_o200k_base": 290,
+          "name": "image_get",
+          "total_tokens_cl100k_base": 378,
+          "total_tokens_o200k_base": 379
+        },
+        {
+          "description_chars": 455,
+          "description_tokens_cl100k_base": 104,
+          "description_tokens_o200k_base": 107,
+          "name": "send_message",
+          "total_tokens_cl100k_base": 363,
+          "total_tokens_o200k_base": 371
+        },
+        {
+          "description_chars": 1084,
+          "description_tokens_cl100k_base": 262,
+          "description_tokens_o200k_base": 257,
+          "name": "pok_query",
+          "total_tokens_cl100k_base": 359,
+          "total_tokens_o200k_base": 354
+        },
+        {
+          "description_chars": 1212,
+          "description_tokens_cl100k_base": 293,
+          "description_tokens_o200k_base": 288,
+          "name": "pok_census",
+          "total_tokens_cl100k_base": 356,
+          "total_tokens_o200k_base": 353
+        },
+        {
+          "description_chars": 923,
+          "description_tokens_cl100k_base": 228,
+          "description_tokens_o200k_base": 229,
+          "name": "mid_flight_report",
+          "total_tokens_cl100k_base": 330,
+          "total_tokens_o200k_base": 338
+        },
+        {
+          "description_chars": 860,
+          "description_tokens_cl100k_base": 196,
+          "description_tokens_o200k_base": 197,
+          "name": "report_anomaly",
+          "total_tokens_cl100k_base": 282,
+          "total_tokens_o200k_base": 288
+        },
+        {
+          "description_chars": 875,
+          "description_tokens_cl100k_base": 195,
+          "description_tokens_o200k_base": 196,
+          "name": "list_context",
+          "total_tokens_cl100k_base": 253,
+          "total_tokens_o200k_base": 257
+        },
+        {
+          "description_chars": 515,
+          "description_tokens_cl100k_base": 137,
+          "description_tokens_o200k_base": 138,
+          "name": "todo_graph_add_subtask",
+          "total_tokens_cl100k_base": 241,
+          "total_tokens_o200k_base": 248
+        },
+        {
+          "description_chars": 80,
+          "description_tokens_cl100k_base": 19,
+          "description_tokens_o200k_base": 19,
+          "name": "room_post",
+          "total_tokens_cl100k_base": 210,
+          "total_tokens_o200k_base": 217
+        },
+        {
+          "description_chars": 297,
+          "description_tokens_cl100k_base": 67,
+          "description_tokens_o200k_base": 68,
+          "name": "bash",
+          "total_tokens_cl100k_base": 200,
+          "total_tokens_o200k_base": 209
+        },
+        {
+          "description_chars": 305,
+          "description_tokens_cl100k_base": 88,
+          "description_tokens_o200k_base": 88,
+          "name": "todo_graph_create",
+          "total_tokens_cl100k_base": 179,
+          "total_tokens_o200k_base": 183
+        },
+        {
+          "description_chars": 442,
+          "description_tokens_cl100k_base": 99,
+          "description_tokens_o200k_base": 99,
+          "name": "tool_help",
+          "total_tokens_cl100k_base": 173,
+          "total_tokens_o200k_base": 175
+        },
+        {
+          "description_chars": 68,
+          "description_tokens_cl100k_base": 17,
+          "description_tokens_o200k_base": 17,
+          "name": "room_read",
+          "total_tokens_cl100k_base": 171,
+          "total_tokens_o200k_base": 176
+        },
+        {
+          "description_chars": 332,
+          "description_tokens_cl100k_base": 92,
+          "description_tokens_o200k_base": 93,
+          "name": "todo_graph_update_subtask",
+          "total_tokens_cl100k_base": 170,
+          "total_tokens_o200k_base": 175
+        },
+        {
+          "description_chars": 73,
+          "description_tokens_cl100k_base": 18,
+          "description_tokens_o200k_base": 18,
+          "name": "room_create",
+          "total_tokens_cl100k_base": 162,
+          "total_tokens_o200k_base": 166
+        },
+        {
+          "description_chars": 196,
+          "description_tokens_cl100k_base": 40,
+          "description_tokens_o200k_base": 40,
+          "name": "inner_soul",
+          "total_tokens_cl100k_base": 161,
+          "total_tokens_o200k_base": 167
+        },
+        {
+          "description_chars": 104,
+          "description_tokens_cl100k_base": 23,
+          "description_tokens_o200k_base": 24,
+          "name": "room_task_decision",
+          "total_tokens_cl100k_base": 146,
+          "total_tokens_o200k_base": 153
+        }
+      ],
+      "tools_allow_count": 17
+    },
+    "tester": {
+      "blueprint": {
+        "scope_off_kwarg_accepted": false,
+        "scope_off_sha256": "efb15f7223546f1d25bda8ad5049ea378962406e6388d2358ceb5d3b32accc54",
+        "scope_on_equals_scope_off": true,
+        "scope_on_kwarg_accepted": true,
+        "scope_on_sha256": "efb15f7223546f1d25bda8ad5049ea378962406e6388d2358ceb5d3b32accc54",
+        "scope_query_chars": 664,
+        "scope_query_sha256": "8fa0f916d3e0ed7a262d6435374d5078302f0db53174ef843f6558ca208a75dc",
+        "scope_query_source": "corpus[0] (task-01)"
+      },
+      "capability": "tool_bearing",
+      "per_call_total": {
+        "cl100k_base": 52184,
+        "component_values": {
+          "context:blueprint (scope_on)": {
+            "cl100k_base": 424,
+            "o200k_base": 417
+          },
+          "context:critical_notes": {
+            "cl100k_base": 231,
+            "o200k_base": 237
+          },
+          "context:history": {
+            "cl100k_base": 190,
+            "o200k_base": 193
+          },
+          "context:pok": {
+            "cl100k_base": 693,
+            "o200k_base": 686
+          },
+          "context:project_json": {
+            "cl100k_base": 2257,
+            "o200k_base": 2259
+          },
+          "context:shared_meta_kv": {
+            "cl100k_base": 2305,
+            "o200k_base": 2396
+          },
+          "system_prompt_total": {
+            "cl100k_base": 24605,
+            "o200k_base": 24674
+          },
+          "tool_schema_total": {
+            "chars": 89264,
+            "cl100k_base": 21479,
+            "o200k_base": 21795
+          }
+        },
+        "components": [
+          "system_prompt_total",
+          "tool_schema_total",
+          "context:blueprint (scope_on)",
+          "context:project_json",
+          "context:critical_notes",
+          "context:history",
+          "context:shared_meta_kv",
+          "context:pok"
+        ],
+        "o200k_base": 52657
+      },
+      "per_spawn_total": {
+        "cl100k_base": 24739,
+        "note": "system_prompt_total + post_cache_appends (context_key + current-time + defense appends; language/timezone/platform defaults render no extra section). NOT part of per_call_total, whose system-prompt leg is the composed prompt per the brief.",
+        "o200k_base": 24811
+      },
+      "post_cache_appends_tokens": {
+        "cl100k_base": 134,
+        "o200k_base": 137
+      },
+      "reconciliation": {
+        "composed_total_cl100k_base": 24605,
+        "composed_total_o200k_base": 24674,
+        "reconciled": true,
+        "reconstruction_byte_identical": true,
+        "section_rows": 9,
+        "section_sum_cl100k_base": 24596,
+        "section_sum_o200k_base": 24665,
+        "separator_overhead_cl100k_base": 9,
+        "separator_overhead_o200k_base": 9,
+        "separator_unit_cl100k_base": 2
+      },
+      "role": "tester",
+      "rows": [
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 6910,
+          "cl100k_base": 1572,
+          "name": "soul",
+          "note": "",
+          "o200k_base": 1578
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 23464,
+          "cl100k_base": 5363,
+          "name": "rule",
+          "note": "",
+          "o200k_base": 5387
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 3111,
+          "cl100k_base": 723,
+          "name": "skills/dynamic-skill",
+          "note": "",
+          "o200k_base": 718
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 3818,
+          "cl100k_base": 959,
+          "name": "skills/test-pack",
+          "note": "",
+          "o200k_base": 964
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 700,
+          "cl100k_base": 178,
+          "name": "skills/todo",
+          "note": "",
+          "o200k_base": 178
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 3467,
+          "cl100k_base": 801,
+          "name": "dynamic_tools_doc",
+          "note": "",
+          "o200k_base": 803
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 4181,
+          "cl100k_base": 1006,
+          "name": "tools_note",
+          "note": "",
+          "o200k_base": 1002
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 56435,
+          "cl100k_base": 13700,
+          "name": "workflow",
+          "note": "",
+          "o200k_base": 13736
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 5767,
+          "cl100k_base": 1200,
+          "name": "shared_knowledge",
+          "note": "offline harness: is_rag_enabled()=False; this row is the RAG-enabled production content (measured from agents/_prompt_system/knowledge.md; EXCLUDED from the composed total offline)",
+          "o200k_base": 1208
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 1261,
+          "cl100k_base": 294,
+          "name": "project_experience",
+          "note": "",
+          "o200k_base": 299
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 103403,
+          "cl100k_base": 24605,
+          "name": "system_prompt_total",
+          "note": "composed via compose_system_prompt (real loader inputs); reconstruction_byte_identical=True",
+          "o200k_base": 24674
+        },
+        {
+          "cadence": "per-spawn (system message)",
+          "chars": 563,
+          "cl100k_base": 134,
+          "name": "post_cache_appends",
+          "note": "appender-by-appender on an empty base (suffix-only cost); fixed now=2026-12-20T12:00:00+00:00; language default 'Auto' renders NO section (a set preference adds 66 chars / 13 cl100k tokens); timezone None (legacy format); platform None (root fixture, no platform); inject_allowed_models=False on this agent's meta.json (empty allowed_models fixture)",
+          "o200k_base": 137
+        },
+        {
+          "cadence": "every LLM call",
+          "chars": null,
+          "cl100k_base": null,
+          "name": "tool_count",
+          "note": "90 tools built via create_instance_tools + openai_tool_payloads (MagicMock manager, allowed_models=[], port=0 \u2014 mirrors measure_tokens._build_role_payloads)",
+          "o200k_base": null
+        },
+        {
+          "cadence": "every LLM call",
+          "chars": 89264,
+          "cl100k_base": 21479,
+          "name": "tool_schema_total",
+          "note": "canonical JSON json.dumps(sort_keys=True, separators=(',', ':'))",
+          "o200k_base": 21795
+        },
+        {
+          "cadence": "every LLM call",
+          "chars": 50104,
+          "cl100k_base": 12051,
+          "name": "tool_schema_descriptions",
+          "note": "sum of function.description tokens across all tools (slim docstrings active)",
+          "o200k_base": 12031
+        },
+        {
+          "cadence": "reference (broadened tool-metadata state)",
+          "chars": 7219,
+          "cl100k_base": 1591,
+          "name": "dynamic_tools_doc_post_create_ref",
+          "note": "REFERENCE ONLY \u2014 excluded from the composed total; measured after this agent's own create_instance_tools (the tool registry scan broadens the metadata universe vs the boot warm scan)",
+          "o200k_base": 1599
+        },
+        {
+          "cadence": "once per instance (checkpointed; re-paid every LLM call via history)",
+          "chars": 1571,
+          "cl100k_base": 424,
+          "name": "context:blueprint",
+          "note": "capability=tool_bearing; render sha256=efb15f722354; real 5-set fixture; scope switch ENSEMBLE_BLUEPRINT_SCOPE_TRIM=1, PROGRESSIVE=1",
+          "o200k_base": 417
+        },
+        {
+          "cadence": "reference (pre-1a full block)",
+          "chars": 1571,
+          "cl100k_base": 424,
+          "name": "context:blueprint_scope_off_ref",
+          "note": "REFERENCE ONLY \u2014 excluded from per_call_total; render sha256=efb15f722354; scope switch ENSEMBLE_BLUEPRINT_SCOPE_TRIM=0",
+          "o200k_base": 417
+        },
+        {
+          "cadence": "every turn (persistent Related Project block; checkpointed)",
+          "chars": 13840,
+          "cl100k_base": 2257,
+          "name": "context:project_json",
+          "note": "build_project_context_message wrapper-inclusive; measure_tokens._project_fixture (QW5 metadata caps active)",
+          "o200k_base": 2259
+        },
+        {
+          "cadence": "every turn (inside Related Project block)",
+          "chars": 855,
+          "cl100k_base": 231,
+          "name": "context:critical_notes",
+          "note": "6-note fixture (mixed priority/category, 1 pinned, 1 superseded dropped); standalone section, wrapper excluded",
+          "o200k_base": 237
+        },
+        {
+          "cadence": "every turn (inside Related Project block)",
+          "chars": 683,
+          "cl100k_base": 190,
+          "name": "context:history",
+          "note": "8-entry fixture; standalone section, wrapper excluded",
+          "o200k_base": 193
+        },
+        {
+          "cadence": "every turn (stable id kv:{context_key} in-place supersede; stays in history)",
+          "chars": 7266,
+          "cl100k_base": 2305,
+          "name": "context:shared_meta_kv",
+          "note": "45 keys fd.<NN>.status; serialized sorted-indent JSON = 7232 bytes (~7.1 KB; the front door reported ~10 KB on a live Ari root \u2014 OFFLINE FIXTURE)",
+          "o200k_base": 2396
+        },
+        {
+          "cadence": "every turn (stable id pok:{project_id} in-place supersede)",
+          "chars": 2925,
+          "cl100k_base": 693,
+          "name": "context:pok",
+          "note": "fixture-shaped (8 stub rows ~250 chars); wrapper-inclusive; cap POK_BLOCK_MAX_CHARS=2900",
+          "o200k_base": 686
+        },
+        {
+          "cadence": "every turn under the system default project only",
+          "chars": 1418,
+          "cl100k_base": 311,
+          "name": "context:scope_guide",
+          "note": "EXCLUDED from per_call_total (the measured project context is the non-default blueprint-active shape, which renders context:project_json instead)",
+          "o200k_base": 311
+        },
+        {
+          "cadence": "per turn with BM25 skill matches (typically turn-1)",
+          "chars": 5948,
+          "cl100k_base": 1249,
+          "name": "context:skills_bm25",
+          "note": "measure_tokens._SKILLS_INJECTION_FIXTURE via build_skills_message",
+          "o200k_base": 1247
+        },
+        {
+          "cadence": "turn-1 + on dynamic-skill change",
+          "chars": null,
+          "cl100k_base": null,
+          "name": "context:auto_load_skills",
+          "note": "DB-bound skill_bank bodies; not measured offline",
+          "o200k_base": null
+        },
+        {
+          "cadence": "every turn when a member",
+          "chars": 4000,
+          "cl100k_base": 753,
+          "name": "context:room_block_ceiling",
+          "note": "cap ceiling (ROOM_BLOCK_MAX_CHARS=4000 chars of prose fixture); live content DB-bound",
+          "o200k_base": 752
+        },
+        {
+          "cadence": "once per instance (briefing) + scheduler-wake refresh",
+          "chars": null,
+          "cl100k_base": 9000,
+          "name": "context:memoir_budget_ceiling",
+          "note": "declared token budgets (persona 2000 + keepsake 4000 + dynamic 3000); ceiling, not content",
+          "o200k_base": 9000
+        },
+        {
+          "cadence": "turn-1 only when snapshot_digest metadata present",
+          "chars": null,
+          "cl100k_base": 25000,
+          "name": "context:snapshot_digest_ceiling",
+          "note": "declared injection ceiling (SNAPSHOT_DIGEST_INJECTION_CEILING_TOKENS); ceiling, not content",
+          "o200k_base": 25000
+        },
+        {
+          "cadence": "per send_message carrying context",
+          "chars": 4000,
+          "cl100k_base": 753,
+          "name": "context:task_context_cap",
+          "note": "cap ceiling (_TASK_CONTEXT_MAX_CHARS=4000 chars of fixture prose)",
+          "o200k_base": 752
+        }
+      ],
+      "tool_count": 90,
+      "tool_schema": {
+        "tool_count": 90,
+        "tool_schema_descriptions": {
+          "chars": 50104,
+          "cl100k_base": 12051,
+          "o200k_base": 12031
+        },
+        "tool_schema_total": {
+          "chars": 89264,
+          "cl100k_base": 21479,
+          "o200k_base": 21795
+        }
+      },
+      "tool_top25": [
+        {
+          "description_chars": 506,
+          "description_tokens_cl100k_base": 109,
+          "description_tokens_o200k_base": 108,
+          "name": "spawn_instance",
+          "total_tokens_cl100k_base": 1365,
+          "total_tokens_o200k_base": 1377
+        },
+        {
+          "description_chars": 3470,
+          "description_tokens_cl100k_base": 917,
+          "description_tokens_o200k_base": 912,
+          "name": "pok_upsert",
+          "total_tokens_cl100k_base": 1101,
+          "total_tokens_o200k_base": 1104
+        },
+        {
+          "description_chars": 3197,
+          "description_tokens_cl100k_base": 769,
+          "description_tokens_o200k_base": 765,
+          "name": "image_save",
+          "total_tokens_cl100k_base": 983,
+          "total_tokens_o200k_base": 986
+        },
+        {
+          "description_chars": 2365,
+          "description_tokens_cl100k_base": 592,
+          "description_tokens_o200k_base": 590,
+          "name": "pok_curate",
+          "total_tokens_cl100k_base": 828,
+          "total_tokens_o200k_base": 836
+        },
+        {
+          "description_chars": 2666,
+          "description_tokens_cl100k_base": 614,
+          "description_tokens_o200k_base": 613,
+          "name": "skill_feedback",
+          "total_tokens_cl100k_base": 756,
+          "total_tokens_o200k_base": 759
+        },
+        {
+          "description_chars": 2051,
+          "description_tokens_cl100k_base": 523,
+          "description_tokens_o200k_base": 520,
+          "name": "generate_image",
+          "total_tokens_cl100k_base": 722,
+          "total_tokens_o200k_base": 729
+        },
+        {
+          "description_chars": 2254,
+          "description_tokens_cl100k_base": 599,
+          "description_tokens_o200k_base": 586,
+          "name": "pok_reslug",
+          "total_tokens_cl100k_base": 716,
+          "total_tokens_o200k_base": 703
+        },
+        {
+          "description_chars": 2399,
+          "description_tokens_cl100k_base": 594,
+          "description_tokens_o200k_base": 589,
+          "name": "pok_gate_answer",
+          "total_tokens_cl100k_base": 706,
+          "total_tokens_o200k_base": 705
+        },
+        {
+          "description_chars": 1477,
+          "description_tokens_cl100k_base": 359,
+          "description_tokens_o200k_base": 357,
+          "name": "image_list",
+          "total_tokens_cl100k_base": 529,
+          "total_tokens_o200k_base": 532
+        },
+        {
+          "description_chars": 1696,
+          "description_tokens_cl100k_base": 396,
+          "description_tokens_o200k_base": 397,
+          "name": "explain_image",
+          "total_tokens_cl100k_base": 477,
+          "total_tokens_o200k_base": 480
+        },
+        {
+          "description_chars": 1374,
+          "description_tokens_cl100k_base": 344,
+          "description_tokens_o200k_base": 350,
+          "name": "shared_meta_kv",
+          "total_tokens_cl100k_base": 459,
+          "total_tokens_o200k_base": 471
+        },
+        {
+          "description_chars": 834,
+          "description_tokens_cl100k_base": 221,
+          "description_tokens_o200k_base": 226,
+          "name": "service_start",
+          "total_tokens_cl100k_base": 435,
+          "total_tokens_o200k_base": 447
+        },
+        {
+          "description_chars": 1166,
+          "description_tokens_cl100k_base": 254,
+          "description_tokens_o200k_base": 254,
+          "name": "blueprint_update",
+          "total_tokens_cl100k_base": 408,
+          "total_tokens_o200k_base": 417
+        },
+        {
+          "description_chars": 196,
+          "description_tokens_cl100k_base": 45,
+          "description_tokens_o200k_base": 45,
+          "name": "edit_file",
+          "total_tokens_cl100k_base": 403,
+          "total_tokens_o200k_base": 422
+        },
+        {
+          "description_chars": 1006,
+          "description_tokens_cl100k_base": 278,
+          "description_tokens_o200k_base": 281,
+          "name": "service_stop",
+          "total_tokens_cl100k_base": 387,
+          "total_tokens_o200k_base": 393
+        },
+        {
+          "description_chars": 1212,
+          "description_tokens_cl100k_base": 291,
+          "description_tokens_o200k_base": 290,
+          "name": "image_get",
+          "total_tokens_cl100k_base": 378,
+          "total_tokens_o200k_base": 379
+        },
+        {
+          "description_chars": 455,
+          "description_tokens_cl100k_base": 104,
+          "description_tokens_o200k_base": 107,
+          "name": "send_message",
+          "total_tokens_cl100k_base": 363,
+          "total_tokens_o200k_base": 371
+        },
+        {
+          "description_chars": 1084,
+          "description_tokens_cl100k_base": 262,
+          "description_tokens_o200k_base": 257,
+          "name": "pok_query",
+          "total_tokens_cl100k_base": 359,
+          "total_tokens_o200k_base": 354
+        },
+        {
+          "description_chars": 1212,
+          "description_tokens_cl100k_base": 293,
+          "description_tokens_o200k_base": 288,
+          "name": "pok_census",
+          "total_tokens_cl100k_base": 356,
+          "total_tokens_o200k_base": 353
+        },
+        {
+          "description_chars": 923,
+          "description_tokens_cl100k_base": 228,
+          "description_tokens_o200k_base": 229,
+          "name": "mid_flight_report",
+          "total_tokens_cl100k_base": 330,
+          "total_tokens_o200k_base": 338
+        },
+        {
+          "description_chars": 827,
+          "description_tokens_cl100k_base": 171,
+          "description_tokens_o200k_base": 173,
+          "name": "blueprint_create",
+          "total_tokens_cl100k_base": 314,
+          "total_tokens_o200k_base": 325
+        },
+        {
+          "description_chars": 99,
+          "description_tokens_cl100k_base": 20,
+          "description_tokens_o200k_base": 20,
+          "name": "snapshot_create",
+          "total_tokens_cl100k_base": 314,
+          "total_tokens_o200k_base": 318
+        },
+        {
+          "description_chars": 954,
+          "description_tokens_cl100k_base": 223,
+          "description_tokens_o200k_base": 224,
+          "name": "proc_run",
+          "total_tokens_cl100k_base": 312,
+          "total_tokens_o200k_base": 316
+        },
+        {
+          "description_chars": 1041,
+          "description_tokens_cl100k_base": 232,
+          "description_tokens_o200k_base": 232,
+          "name": "blueprint_release_lease",
+          "total_tokens_cl100k_base": 310,
+          "total_tokens_o200k_base": 312
+        },
+        {
+          "description_chars": 683,
+          "description_tokens_cl100k_base": 177,
+          "description_tokens_o200k_base": 176,
+          "name": "service_logs",
+          "total_tokens_cl100k_base": 294,
+          "total_tokens_o200k_base": 295
+        }
+      ],
+      "tools_allow_count": 25
+    },
+    "worker": {
+      "blueprint": {
+        "scope_off_kwarg_accepted": false,
+        "scope_off_sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+        "scope_on_equals_scope_off": false,
+        "scope_on_kwarg_accepted": true,
+        "scope_on_sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+        "scope_query_chars": 664,
+        "scope_query_sha256": "8fa0f916d3e0ed7a262d6435374d5078302f0db53174ef843f6558ca208a75dc",
+        "scope_query_source": "corpus[0] (task-01)"
+      },
+      "capability": "tool_less",
+      "per_call_total": {
+        "cl100k_base": 39663,
+        "component_values": {
+          "context:blueprint (scope_on)": {
+            "cl100k_base": 2213,
+            "o200k_base": 2224
+          },
+          "context:critical_notes": {
+            "cl100k_base": 231,
+            "o200k_base": 237
+          },
+          "context:history": {
+            "cl100k_base": 190,
+            "o200k_base": 193
+          },
+          "context:pok": {
+            "cl100k_base": 693,
+            "o200k_base": 686
+          },
+          "context:project_json": {
+            "cl100k_base": 2257,
+            "o200k_base": 2259
+          },
+          "context:shared_meta_kv": {
+            "cl100k_base": 2305,
+            "o200k_base": 2396
+          },
+          "system_prompt_total": {
+            "cl100k_base": 11584,
+            "o200k_base": 11552
+          },
+          "tool_schema_total": {
+            "chars": 82606,
+            "cl100k_base": 20190,
+            "o200k_base": 20479
+          }
+        },
+        "components": [
+          "system_prompt_total",
+          "tool_schema_total",
+          "context:blueprint (scope_on)",
+          "context:project_json",
+          "context:critical_notes",
+          "context:history",
+          "context:shared_meta_kv",
+          "context:pok"
+        ],
+        "o200k_base": 40026
+      },
+      "per_spawn_total": {
+        "cl100k_base": 11718,
+        "note": "system_prompt_total + post_cache_appends (context_key + current-time + defense appends; language/timezone/platform defaults render no extra section). NOT part of per_call_total, whose system-prompt leg is the composed prompt per the brief.",
+        "o200k_base": 11689
+      },
+      "post_cache_appends_tokens": {
+        "cl100k_base": 134,
+        "o200k_base": 137
+      },
+      "reconciliation": {
+        "composed_total_cl100k_base": 11584,
+        "composed_total_o200k_base": 11552,
+        "reconciled": true,
+        "reconstruction_byte_identical": true,
+        "section_rows": 8,
+        "section_sum_cl100k_base": 11577,
+        "section_sum_o200k_base": 11545,
+        "separator_overhead_cl100k_base": 7,
+        "separator_overhead_o200k_base": 7,
+        "separator_unit_cl100k_base": 2
+      },
+      "role": "worker",
+      "rows": [
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 9837,
+          "cl100k_base": 2271,
+          "name": "soul",
+          "note": "",
+          "o200k_base": 2268
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 15715,
+          "cl100k_base": 3527,
+          "name": "rule",
+          "note": "",
+          "o200k_base": 3507
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 3111,
+          "cl100k_base": 723,
+          "name": "skills/dynamic-skill",
+          "note": "",
+          "o200k_base": 718
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 700,
+          "cl100k_base": 178,
+          "name": "skills/todo",
+          "note": "",
+          "o200k_base": 178
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 3661,
+          "cl100k_base": 842,
+          "name": "dynamic_tools_doc",
+          "note": "",
+          "o200k_base": 846
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 2582,
+          "cl100k_base": 618,
+          "name": "tools_note",
+          "note": "",
+          "o200k_base": 619
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 12999,
+          "cl100k_base": 3124,
+          "name": "workflow",
+          "note": "",
+          "o200k_base": 3110
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 3809,
+          "cl100k_base": 795,
+          "name": "shared_knowledge",
+          "note": "offline harness: is_rag_enabled()=False; this row is the RAG-enabled production content (measured from agents/_prompt_system/knowledge_no_force_explore.md; EXCLUDED from the composed total offline)",
+          "o200k_base": 802
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 1261,
+          "cl100k_base": 294,
+          "name": "project_experience",
+          "note": "",
+          "o200k_base": 299
+        },
+        {
+          "cadence": "per-spawn (re-paid every LLM call)",
+          "chars": 49915,
+          "cl100k_base": 11584,
+          "name": "system_prompt_total",
+          "note": "composed via compose_system_prompt (real loader inputs); reconstruction_byte_identical=True",
+          "o200k_base": 11552
+        },
+        {
+          "cadence": "per-spawn (system message)",
+          "chars": 563,
+          "cl100k_base": 134,
+          "name": "post_cache_appends",
+          "note": "appender-by-appender on an empty base (suffix-only cost); fixed now=2026-12-20T12:00:00+00:00; language default 'Auto' renders NO section (a set preference adds 66 chars / 13 cl100k tokens); timezone None (legacy format); platform None (root fixture, no platform); inject_allowed_models=False on this agent's meta.json (empty allowed_models fixture)",
+          "o200k_base": 137
+        },
+        {
+          "cadence": "every LLM call",
+          "chars": null,
+          "cl100k_base": null,
+          "name": "tool_count",
+          "note": "87 tools built via create_instance_tools + openai_tool_payloads (MagicMock manager, allowed_models=[], port=0 \u2014 mirrors measure_tokens._build_role_payloads)",
+          "o200k_base": null
+        },
+        {
+          "cadence": "every LLM call",
+          "chars": 82606,
+          "cl100k_base": 20190,
+          "name": "tool_schema_total",
+          "note": "canonical JSON json.dumps(sort_keys=True, separators=(',', ':'))",
+          "o200k_base": 20479
+        },
+        {
+          "cadence": "every LLM call",
+          "chars": 49201,
+          "cl100k_base": 12046,
+          "name": "tool_schema_descriptions",
+          "note": "sum of function.description tokens across all tools (slim docstrings active)",
+          "o200k_base": 12013
+        },
+        {
+          "cadence": "reference (broadened tool-metadata state)",
+          "chars": 6314,
+          "cl100k_base": 1408,
+          "name": "dynamic_tools_doc_post_create_ref",
+          "note": "REFERENCE ONLY \u2014 excluded from the composed total; measured after this agent's own create_instance_tools (the tool registry scan broadens the metadata universe vs the boot warm scan)",
+          "o200k_base": 1415
+        },
+        {
+          "cadence": "once per instance (checkpointed; re-paid every LLM call via history)",
+          "chars": 9092,
+          "cl100k_base": 2213,
+          "name": "context:blueprint",
+          "note": "capability=tool_less; render sha256=9ab83b80e799; real 5-set fixture; scope switch ENSEMBLE_BLUEPRINT_SCOPE_TRIM=1, PROGRESSIVE=1",
+          "o200k_base": 2224
+        },
+        {
+          "cadence": "reference (pre-1a full block)",
+          "chars": 27494,
+          "cl100k_base": 6862,
+          "name": "context:blueprint_scope_off_ref",
+          "note": "REFERENCE ONLY \u2014 excluded from per_call_total; render sha256=7e4eb8171c8a; scope switch ENSEMBLE_BLUEPRINT_SCOPE_TRIM=0",
+          "o200k_base": 6903
+        },
+        {
+          "cadence": "every turn (persistent Related Project block; checkpointed)",
+          "chars": 13840,
+          "cl100k_base": 2257,
+          "name": "context:project_json",
+          "note": "build_project_context_message wrapper-inclusive; measure_tokens._project_fixture (QW5 metadata caps active)",
+          "o200k_base": 2259
+        },
+        {
+          "cadence": "every turn (inside Related Project block)",
+          "chars": 855,
+          "cl100k_base": 231,
+          "name": "context:critical_notes",
+          "note": "6-note fixture (mixed priority/category, 1 pinned, 1 superseded dropped); standalone section, wrapper excluded",
+          "o200k_base": 237
+        },
+        {
+          "cadence": "every turn (inside Related Project block)",
+          "chars": 683,
+          "cl100k_base": 190,
+          "name": "context:history",
+          "note": "8-entry fixture; standalone section, wrapper excluded",
+          "o200k_base": 193
+        },
+        {
+          "cadence": "every turn (stable id kv:{context_key} in-place supersede; stays in history)",
+          "chars": 7266,
+          "cl100k_base": 2305,
+          "name": "context:shared_meta_kv",
+          "note": "45 keys fd.<NN>.status; serialized sorted-indent JSON = 7232 bytes (~7.1 KB; the front door reported ~10 KB on a live Ari root \u2014 OFFLINE FIXTURE)",
+          "o200k_base": 2396
+        },
+        {
+          "cadence": "every turn (stable id pok:{project_id} in-place supersede)",
+          "chars": 2925,
+          "cl100k_base": 693,
+          "name": "context:pok",
+          "note": "fixture-shaped (8 stub rows ~250 chars); wrapper-inclusive; cap POK_BLOCK_MAX_CHARS=2900",
+          "o200k_base": 686
+        },
+        {
+          "cadence": "every turn under the system default project only",
+          "chars": 1418,
+          "cl100k_base": 311,
+          "name": "context:scope_guide",
+          "note": "EXCLUDED from per_call_total (the measured project context is the non-default blueprint-active shape, which renders context:project_json instead)",
+          "o200k_base": 311
+        },
+        {
+          "cadence": "per turn with BM25 skill matches (typically turn-1)",
+          "chars": 5948,
+          "cl100k_base": 1249,
+          "name": "context:skills_bm25",
+          "note": "measure_tokens._SKILLS_INJECTION_FIXTURE via build_skills_message",
+          "o200k_base": 1247
+        },
+        {
+          "cadence": "turn-1 + on dynamic-skill change",
+          "chars": null,
+          "cl100k_base": null,
+          "name": "context:auto_load_skills",
+          "note": "DB-bound skill_bank bodies; not measured offline",
+          "o200k_base": null
+        },
+        {
+          "cadence": "every turn when a member",
+          "chars": 4000,
+          "cl100k_base": 753,
+          "name": "context:room_block_ceiling",
+          "note": "cap ceiling (ROOM_BLOCK_MAX_CHARS=4000 chars of prose fixture); live content DB-bound",
+          "o200k_base": 752
+        },
+        {
+          "cadence": "once per instance (briefing) + scheduler-wake refresh",
+          "chars": null,
+          "cl100k_base": 9000,
+          "name": "context:memoir_budget_ceiling",
+          "note": "declared token budgets (persona 2000 + keepsake 4000 + dynamic 3000); ceiling, not content",
+          "o200k_base": 9000
+        },
+        {
+          "cadence": "turn-1 only when snapshot_digest metadata present",
+          "chars": null,
+          "cl100k_base": 25000,
+          "name": "context:snapshot_digest_ceiling",
+          "note": "declared injection ceiling (SNAPSHOT_DIGEST_INJECTION_CEILING_TOKENS); ceiling, not content",
+          "o200k_base": 25000
+        },
+        {
+          "cadence": "per send_message carrying context",
+          "chars": 4000,
+          "cl100k_base": 753,
+          "name": "context:task_context_cap",
+          "note": "cap ceiling (_TASK_CONTEXT_MAX_CHARS=4000 chars of fixture prose)",
+          "o200k_base": 752
+        }
+      ],
+      "tool_count": 87,
+      "tool_schema": {
+        "tool_count": 87,
+        "tool_schema_descriptions": {
+          "chars": 49201,
+          "cl100k_base": 12046,
+          "o200k_base": 12013
+        },
+        "tool_schema_total": {
+          "chars": 82606,
+          "cl100k_base": 20190,
+          "o200k_base": 20479
+        }
+      },
+      "tool_top25": [
+        {
+          "description_chars": 3470,
+          "description_tokens_cl100k_base": 917,
+          "description_tokens_o200k_base": 912,
+          "name": "pok_upsert",
+          "total_tokens_cl100k_base": 1101,
+          "total_tokens_o200k_base": 1104
+        },
+        {
+          "description_chars": 3197,
+          "description_tokens_cl100k_base": 769,
+          "description_tokens_o200k_base": 765,
+          "name": "image_save",
+          "total_tokens_cl100k_base": 983,
+          "total_tokens_o200k_base": 986
+        },
+        {
+          "description_chars": 2365,
+          "description_tokens_cl100k_base": 592,
+          "description_tokens_o200k_base": 590,
+          "name": "pok_curate",
+          "total_tokens_cl100k_base": 828,
+          "total_tokens_o200k_base": 836
+        },
+        {
+          "description_chars": 2666,
+          "description_tokens_cl100k_base": 614,
+          "description_tokens_o200k_base": 613,
+          "name": "skill_feedback",
+          "total_tokens_cl100k_base": 756,
+          "total_tokens_o200k_base": 759
+        },
+        {
+          "description_chars": 2213,
+          "description_tokens_cl100k_base": 581,
+          "description_tokens_o200k_base": 578,
+          "name": "kms_attach",
+          "total_tokens_cl100k_base": 730,
+          "total_tokens_o200k_base": 733
+        },
+        {
+          "description_chars": 2051,
+          "description_tokens_cl100k_base": 523,
+          "description_tokens_o200k_base": 520,
+          "name": "generate_image",
+          "total_tokens_cl100k_base": 722,
+          "total_tokens_o200k_base": 729
+        },
+        {
+          "description_chars": 2254,
+          "description_tokens_cl100k_base": 599,
+          "description_tokens_o200k_base": 586,
+          "name": "pok_reslug",
+          "total_tokens_cl100k_base": 716,
+          "total_tokens_o200k_base": 703
+        },
+        {
+          "description_chars": 2399,
+          "description_tokens_cl100k_base": 594,
+          "description_tokens_o200k_base": 589,
+          "name": "pok_gate_answer",
+          "total_tokens_cl100k_base": 706,
+          "total_tokens_o200k_base": 705
+        },
+        {
+          "description_chars": 1477,
+          "description_tokens_cl100k_base": 359,
+          "description_tokens_o200k_base": 357,
+          "name": "image_list",
+          "total_tokens_cl100k_base": 529,
+          "total_tokens_o200k_base": 532
+        },
+        {
+          "description_chars": 1700,
+          "description_tokens_cl100k_base": 382,
+          "description_tokens_o200k_base": 382,
+          "name": "ens_system_log_search",
+          "total_tokens_cl100k_base": 508,
+          "total_tokens_o200k_base": 515
+        },
+        {
+          "description_chars": 1696,
+          "description_tokens_cl100k_base": 396,
+          "description_tokens_o200k_base": 397,
+          "name": "explain_image",
+          "total_tokens_cl100k_base": 477,
+          "total_tokens_o200k_base": 480
+        },
+        {
+          "description_chars": 1374,
+          "description_tokens_cl100k_base": 344,
+          "description_tokens_o200k_base": 350,
+          "name": "shared_meta_kv",
+          "total_tokens_cl100k_base": 459,
+          "total_tokens_o200k_base": 471
+        },
+        {
+          "description_chars": 834,
+          "description_tokens_cl100k_base": 221,
+          "description_tokens_o200k_base": 226,
+          "name": "service_start",
+          "total_tokens_cl100k_base": 435,
+          "total_tokens_o200k_base": 447
+        },
+        {
+          "description_chars": 196,
+          "description_tokens_cl100k_base": 45,
+          "description_tokens_o200k_base": 45,
+          "name": "edit_file",
+          "total_tokens_cl100k_base": 403,
+          "total_tokens_o200k_base": 422
+        },
+        {
+          "description_chars": 1006,
+          "description_tokens_cl100k_base": 278,
+          "description_tokens_o200k_base": 281,
+          "name": "service_stop",
+          "total_tokens_cl100k_base": 387,
+          "total_tokens_o200k_base": 393
+        },
+        {
+          "description_chars": 1212,
+          "description_tokens_cl100k_base": 291,
+          "description_tokens_o200k_base": 290,
+          "name": "image_get",
+          "total_tokens_cl100k_base": 378,
+          "total_tokens_o200k_base": 379
+        },
+        {
+          "description_chars": 1084,
+          "description_tokens_cl100k_base": 262,
+          "description_tokens_o200k_base": 257,
+          "name": "pok_query",
+          "total_tokens_cl100k_base": 359,
+          "total_tokens_o200k_base": 354
+        },
+        {
+          "description_chars": 1212,
+          "description_tokens_cl100k_base": 293,
+          "description_tokens_o200k_base": 288,
+          "name": "pok_census",
+          "total_tokens_cl100k_base": 356,
+          "total_tokens_o200k_base": 353
+        },
+        {
+          "description_chars": 99,
+          "description_tokens_cl100k_base": 20,
+          "description_tokens_o200k_base": 20,
+          "name": "snapshot_create",
+          "total_tokens_cl100k_base": 314,
+          "total_tokens_o200k_base": 318
+        },
+        {
+          "description_chars": 954,
+          "description_tokens_cl100k_base": 223,
+          "description_tokens_o200k_base": 224,
+          "name": "proc_run",
+          "total_tokens_cl100k_base": 312,
+          "total_tokens_o200k_base": 316
+        },
+        {
+          "description_chars": 683,
+          "description_tokens_cl100k_base": 177,
+          "description_tokens_o200k_base": 176,
+          "name": "service_logs",
+          "total_tokens_cl100k_base": 294,
+          "total_tokens_o200k_base": 295
+        },
+        {
+          "description_chars": 860,
+          "description_tokens_cl100k_base": 196,
+          "description_tokens_o200k_base": 197,
+          "name": "report_anomaly",
+          "total_tokens_cl100k_base": 282,
+          "total_tokens_o200k_base": 288
+        },
+        {
+          "description_chars": 789,
+          "description_tokens_cl100k_base": 188,
+          "description_tokens_o200k_base": 191,
+          "name": "skill_fix",
+          "total_tokens_cl100k_base": 266,
+          "total_tokens_o200k_base": 273
+        },
+        {
+          "description_chars": 308,
+          "description_tokens_cl100k_base": 72,
+          "description_tokens_o200k_base": 72,
+          "name": "secret_store",
+          "total_tokens_cl100k_base": 258,
+          "total_tokens_o200k_base": 262
+        },
+        {
+          "description_chars": 713,
+          "description_tokens_cl100k_base": 180,
+          "description_tokens_o200k_base": 180,
+          "name": "ens_system_log_read",
+          "total_tokens_cl100k_base": 255,
+          "total_tokens_o200k_base": 257
+        }
+      ],
+      "tools_allow_count": 24
+    }
+  },
+  "basis": {
+    "context_messages_resolved_path": "daemon/services/context_messages.py",
+    "date": "2026-12-20",
+    "encodings": [
+      "cl100k_base",
+      "o200k_base"
+    ],
+    "fixture_notes": [
+      "real 5-set blueprint fixture: tests/benchmarks/fixtures/blueprints/real-matched-set.json sha256=1bb0b335a9ca\u2026 verified (rows=5, content_chars=22691)",
+      "scope query: corpus[0] (task-01) (chars=664)",
+      "shared_knowledge row measured directly from agents/_prompt_system/knowledge*.md because is_rag_enabled()=False offline (the loader returns '' and RAG/knowledge tools are absent from the schema; the schema total under-counts by those tools)",
+      "post-cache appends: individual appenders on an empty base; fixed now=2026-12-20T12:00:00+00:00; language default 'Auto' (no section); timezone None (legacy format); platform None; no default agent meta carries inject_allowed_models (allowed_models=[] stub)",
+      "context:project_json measured via build_project_context_message (wrapper-inclusive [SYSTEM CONTEXT: Related Project]); context:critical_notes / context:history measured as standalone sections (they render INSIDE that block \u2014 summing both plus the project_json row slightly over-counts the merged block, stated here for honesty)",
+      "context:shared_meta_kv fixture: 45 keys fd.<NN>.status, serialized sorted-indent JSON = 7232 bytes (~7.1 KB; the front door reported ~10 KB on a live Ari root \u2014 offline fixture, NOT a live measurement)",
+      "context:pok fixture: 8 stub entries ~250 chars each, wrapper-inclusive; cap POK_BLOCK_MAX_CHARS=2900",
+      "context:room_block_ceiling / context:task_context_cap: prose fixtures sliced to ROOM_BLOCK_MAX_CHARS=4000 / _TASK_CONTEXT_MAX_CHARS=4000 chars (cap ceilings; live content DB-bound)",
+      "context:memoir_budget_ceiling: declared budgets 2000+4000+3000=9000 tokens (daemon.services.memoir_briefing); context:snapshot_digest_ceiling: declared 25000 (SNAPSHOT_DIGEST_INJECTION_CEILING_TOKENS)",
+      "context:auto_load_skills: DB-bound skill_bank bodies; not measured offline (tokens null)",
+      "dynamic-skill agents (developer/worker/tester): skill-set.yaml dynamic skills are loaded by the manager, NOT by daemon.loader \u2014 they are NOT in the system-prompt rows (stated honestly)",
+      "dynamic_tools_doc is measured in the boot WARM-scan tool-metadata state (daemon.loader._ensure_tool_metadata_populated \u2014 the same state daemon.manager._warm_loader_caches_sync establishes at startup); each agent also carries dynamic_tools_doc_post_create_ref measured after its own create_instance_tools, because the registry scan BROADENS the universe in-process (observed sonic-coder doc 674 chars warm vs 2,272 chars broadened) \u2014 production doc content is order-dependent on instance builds and the no-TTL PromptCache pins whichever rendered first (pre-existing production behavior, reported honestly)",
+      "forced switch states (production defaults, ambient env cannot skew): ENSEMBLE_BLUEPRINT_PROGRESSIVE=1, ENSEMBLE_METADATA_ABSOLUTE_CAP=1, ENSEMBLE_SLIM_TOOL_DOCSTRINGS=1, ENSEMBLE_SKILL_DEDUP_TURN1=1; ENSEMBLE_BLUEPRINT_SCOPE_TRIM forced per-leg (1=scope_on row, 0=scope_off reference)",
+      "per_call_total_components = system_prompt_total + tool_schema_total + context:blueprint(scope_on) + context:project_json + context:critical_notes + context:history + context:shared_meta_kv + context:pok \u2014 scope_guide and the scope_off reference row are EXCLUDED",
+      "no database contact; all fixtures committed or synthetic; POSTGRES_* env never read; no network (encoders load from the local tiktoken cache /tmp/data-gym-cache)"
+    ],
+    "forced_switches": {
+      "ENSEMBLE_BLUEPRINT_PROGRESSIVE": "1",
+      "ENSEMBLE_BLUEPRINT_SCOPE_TRIM": "per-leg",
+      "ENSEMBLE_METADATA_ABSOLUTE_CAP": "1",
+      "ENSEMBLE_SKILL_DEDUP_TURN1": "1",
+      "ENSEMBLE_SLIM_TOOL_DOCSTRINGS": "1"
+    },
+    "git_head": "6fd1a34fe954fba53e30413c2b4ce70c7c765621",
+    "import_guard_passed": true,
+    "label": "baseline",
+    "module_sha256": {
+      "daemon/loader.py": "96b740f28bcefec83d406ce9aa0e803e940b0dab8ed69a6b2050fa5d4e0ceb26",
+      "daemon/services/context_messages.py": "327a36452cdd3936969ee7902a5684e82df96ee4c8c3f596f5f7539979388b53",
+      "daemon/services/instance_lifecycle.py": "d5f8a0513f4f2a463f05b87150500b6b9b6a56e2516f7c64e3b5c6b12dea8d14",
+      "daemon/tools/_schema_registry.py": "a1af4299de42a44d2144c449c6f2be08002644e2514da80346d90d324a2bafd7",
+      "daemon/tools/_tool_registry.py": "641cecb39c4a13ce6772786d0d3a76654478f9de16b654d72fcfc34ef3030448"
+    },
+    "primary_encoding": "cl100k_base",
+    "python": "3.13.15",
+    "rag_enabled": false,
+    "serialization": "json.dumps(sort_keys=True, separators=(',', ':'))",
+    "tiktoken_version": "0.12.0",
+    "tree_under_test_is_worktree": true
+  },
+  "measured_at": "2026-12-20T23:53:30.920173+00:00"
+}
