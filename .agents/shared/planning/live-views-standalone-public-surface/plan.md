@@ -161,3 +161,18 @@
 - **Phase B** waits for the fix lane's merge on `origin/latest` (the sha is recorded at landing).
 - **The cut** waits for the D7 legs (the other planner's matrix), the operator's unit install, and the Emperor's ceremony.
 - **This plan** waits for nothing further from the leader: the D-labels and Q1–Q4 are ruled (2026-12-12). The only open items are the operator acts, the fix lane's merge, **the Q2 edits (phase A A17 — the pin re-stamp is stamped at the tip, after the prod-fence-libpq-fix lane's merges, because the count is an `==` assertion)**, and **the proofs' own D-9 RAM-guard line, whose owner corrects it (R15 now RECORDS that the F-7 conditional FIRED: the unit pins `Environment=ENSEMBLE_RAM_GUARD=0` — `scripts/systemd/ensemble-views.service:60` — and the allow-list carries the name — `scripts/systemd/ensemble-views:155` — because a role fall-through boots the MAIN path, whose lifespan holds the host-wide boot sweep)**.
+
+## 13. Execution record — D5 / ceremony gate G4 base-URL flip (2026-12-20)
+
+Emperor approval (verbatim, 2026-12-20): "Yes — flip to view.ensem.dev".
+
+Module commit sha (code + config + tests): 7d2ff2e87a71fdf2076ad4e7f0951f86b459a03f (sonic/mint-authenticated-base).
+
+Authenticated-URL decision + measured facts (HEAD-only curls, 2026-12-20 ~21:25Z):
+- view.ensem.dev routes ONLY /views/public (→ ensemble-views:9850); the direct lane /views/<root>/<path>, /views/livez, /api/* all → 404 there.
+- www.ensem.dev: direct lane ALIVE (/views/board/index.html → 302 to /api/auth/login?return_to=…, behind the daemon's own auth), BUT /views/public/qa-app/entry.js → 404 application/json on www (served by the main 9797) ⇒ Angular SHELL views render ONLY on view.ensem.dev.
+- Therefore Public URL → live_views.external_base_url (shipped: https://view.ensem.dev); Authenticated URL → new optional live_views.authenticated_base_url (shipped: https://www.ensem.dev), falling back to the public base when unset or malformed (absent ⇒ NEUTRAL = today's behaviour).
+
+What remains the operator's: the INSTALL config.yaml edit + the restart ride the promote — the install config does not travel with releases (scripts/upgrade/lib.sh:5919).
+
+Pointer to the sonic handoff: .agents/shared/planning/sonic-team/view-base-flip/HANDOFF.md.

@@ -677,6 +677,8 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
         the passcode as a ``?passcode=...`` query param, so the reader
         is not prompted for the code; a link without the param still
         shows the gate form. Keep the separate ``Passcode`` line too.
+        The ``Public URL`` base is ``live_views.external_base_url`` and
+        this tool emits NO ``Authenticated URL`` line.
 
         Each question is one dict: ``text`` (the question), ``type``
         ("text" | "single" | "multi"), ``required`` (bool), ``options``

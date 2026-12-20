@@ -88,10 +88,12 @@ and clears a lockout — that is the only recovery path after 10 wrong
 attempts.
 
 The board's root name (``board``) is RESERVED: the router owns the URL
-and no file root may shadow it. The "Authenticated URL" line is
-INFORMATIONAL — the direct lane ``/views/board/index.html`` 404s by
-design, because the board is a DB-rendered public surface with no
-behind-the-OAuth variant.
+and no file root may shadow it. The "Authenticated URL" line follows
+``live_views.authenticated_base_url`` (fallback: ``external_base_url``);
+it stays INFORMATIONAL — the direct board lane 404s BY DESIGN on every
+base (board is a reserved root with no behind-the-OAuth variant), and on
+the public origin the edge forwards only ``/views/public`` so the
+direct lane is not routable there at all (measured 404).
 
 Access: ``board-link`` is a PRIVILEGED category (ari-only) AND the
 tool body re-checks the calling agent. Every failure returns a typed
@@ -213,9 +215,14 @@ def create_board_link_tools(
             prompted for the code. A link WITHOUT the param still shows
             the gate form. The ``Passcode`` line is kept separately, and
             the ``Authenticated URL`` line carries NO param. The
-            ``Authenticated URL`` line is INFORMATIONAL — the direct
-            lane 404s by design (the board is a DB-rendered public
-            surface). On any rejection, a typed ``"Error: ..."`` string.
+            ``Authenticated URL`` line follows
+            ``live_views.authenticated_base_url`` (fallback:
+            ``external_base_url``) and is INFORMATIONAL — the direct
+            board lane 404s BY DESIGN on every base (board is a reserved
+            root with no behind-the-OAuth variant), and on the public
+            origin the edge forwards only ``/views/public`` so the
+            direct lane is not routable there at all (measured 404). On
+            any rejection, a typed ``"Error: ..."`` string.
         """
         # ── LAYER 3: the in-body privilege gate ──────────────────
         # FIRST statement in the body — BEFORE the mint. An
@@ -307,7 +314,7 @@ def create_board_link_tools(
         # yields a stable pasted link.
         base = service.public_base()
         public_url = f"{base}{PUBLIC_NAMESPACE}/{BOARD_ROOT_NAME}/{BOARD_REL_PATH}"
-        authenticated_url = f"{base}/views/{BOARD_ROOT_NAME}/{BOARD_REL_PATH}"
+        authenticated_url = f"{service.authenticated_base()}/views/{BOARD_ROOT_NAME}/{BOARD_REL_PATH}"
         # The link is shared AS RETURNED: the passcode rides as a URL
         # param so the reader is not prompted. The composed URL carries
         # no query today ⇒ the first separator is ``?``; a future query
@@ -364,6 +371,12 @@ Returns:
     The ``Authenticated URL`` line is INFORMATIONAL: the board's root name
     (``board``) is RESERVED, so the direct lane ``/views/board/index.html``
     404s by design — there is no behind-the-OAuth variant of the board.
+    On the public origin the edge forwards only ``/views/public`` so the
+    direct lane is not routable there at all (measured 404).
+
+    The ``Authenticated URL`` line follows
+    ``live_views.authenticated_base_url`` (fallback:
+    ``external_base_url``) and stays INFORMATIONAL on every base.
 
     On any rejection a typed ``"Error: ..."`` string is returned — never a
     partial URL, never a crash. The typed envelopes are:
@@ -374,6 +387,9 @@ Notes:
     * The URL base is the Host-captured value; set
       ``live_views.external_base_url`` in the config for a stable pasted
       link.
+    * The Authenticated URL line's base is
+      ``live_views.authenticated_base_url`` (fallback:
+      ``external_base_url``).
     * A concurrent ``board_link(refresh=True)`` revokes outstanding grants
       by design — a reader bounces back to the passcode interstitial.
     * ``board_link`` is ari-only. The category is privileged, the

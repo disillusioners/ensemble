@@ -156,12 +156,17 @@ auth:
 # ─────────────────────────────────────────────────────────────────────────
 # Live-Views Subsystem (Phase 1 + Phase 2) — operator override model
 # ─────────────────────────────────────────────────────────────────────────
-# The daemon ships with sensible live_views defaults: the subsystem is
-# ENABLED, the three seed roots (``designer-artifact``, ``planning``,
-# ``tmp-images``) are registered, and ``external_base_url`` is UNSET.
-# Set ``external_base_url`` whenever the deployment has a known public
-# hostname — the operator override always wins over the Host-capture
-# auto-detect (see docs/runbooks/live-views.md §6 for the full chain).
+# The daemon ships with the live_views public mint base set to the public
+# origin https://view.ensem.dev (ENSEMBLE-53 D5): the edge forwards ONLY
+# /views/public there, so the direct lane is NOT routable on it.
+# ``external_base_url`` remains an operator override (an install
+# config.yaml replaces this file; edit + restart) and always wins over
+# the Host-capture auto-detect (see docs/runbooks/live-views.md §6).
+#
+# ``authenticated_base_url`` is the DIRECT (behind-OAuth) lane's mint
+# base — OPTIONAL. When absent, the Authenticated URL line follows
+# ``external_base_url`` (neutral = today's behaviour). Set it when the
+# direct lane is routable on a different origin (e.g. www.ensem.dev).
 #
 # Examples:
 #
@@ -198,6 +203,10 @@ auth:
 #
 # Restart the daemon after editing this section — the registry is
 # read once at lifespan start.
+
+live_views:
+  external_base_url: https://view.ensem.dev
+  authenticated_base_url: https://www.ensem.dev
 
 # Instance Limits
 limits:
