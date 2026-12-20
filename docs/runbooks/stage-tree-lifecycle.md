@@ -507,6 +507,12 @@ candidate tree:
    - ANY other unreadable same-uid process — including a pid whose `/proc/<pid>/cgroup` is
      itself absent/unreadable/unparseable, or that carries one hierarchy line outside the
      init.scope path — is UNKNOWN ⇒ REFUSE, the reason naming `pid` + `comm` + `cgroup`.
+   - **AMENDED 2026-12-20 (item 6b below):** the sentence above is the 2026-12-16 ruling's
+     wording, kept verbatim. From 2026-12-20 an "ANY other unreadable same-uid process" is
+     FIRST classified by the ONE allow-listed privileged proof leg (item 6b) — it is
+     UNKNOWN ⇒ REFUSE only when that proof does not COMPLETE (proof error, zero live-pid
+     names, unparseable capture). The cgroup ruling itself (the init.scope leaf, the
+     vocabulary, the component-wise match) is unchanged.
    The predicate is match-COMPONENT-WISE on the cgroup path (`user@1000.service-foo/init.scope`
    never matches `user@1000.service`; only the `init.scope` LEAF qualifies — the
    `user@<uid>.service` unit as a whole is NOT exempt, because its session/app scopes CAN
@@ -517,6 +523,54 @@ candidate tree:
    can still HOLD the tree. Comm and cgroup are read for exactly those pids; the cgroup
    file stays readable for non-dumpable pids, which is what makes the classification
    possible where the five legs are not.
+6b. **THE PROOF OBLIGATION (2026-12-20) — an unreadable same-uid pid is classified by
+   ONE allow-listed privileged proof, never by its name.** The 2026-12-20 close lane hit
+   the shape the cgroup ruling does not cover: `gpg-agent --supervised` (uid 1000, systemd
+   user unit `gpg-agent.service` in `app.slice`, socket-activated) is NON-DUMPABLE, so all
+   five `/proc` legs are `PermissionError`; the uid-scoped `/proc` leg returned UNKNOWN,
+   the strict merge with the COMPLETE, holder-free privileged `lsof` leg stayed UNKNOWN, and
+   the per-removal gate refused all three RETIRE trees `REFUSE(now-occupancy-unknown)` rc=4
+   (evidence: the 2026-12-20 close-lane dispositions, stage-tree-retire-20261220 run;
+   socket activation respawns the agent, so waiting never clears it). The proof leg closes
+   exactly that gap:
+   - **THE LEG.** ONE allow-listed READ-ONLY privileged capture per unreadable same-uid pid:
+     `sudo -n -- lsof -a -p <pid> -Fpn`. It is the only allow-listed leg that covers all
+     four unreadable leg classes (cwd, exe/txt, maps/mem, fd). The standing
+     passwordless-sudo policy allows READ-ONLY tools only (`lsof -p`,
+     `ls -l /proc/<pid>/fd`, `stat`): NO sudo writes, no `cat` of fd contents — the proof
+     reads NAMES, never bytes.
+   - **SCOPE.** ONLY same-uid pids whose `/proc` legs are UNREADABLE (leg errors) and that
+     are NOT exempt by the cgroup ruling above (the owner's
+     `user.slice/user-<uid>.slice/user@<uid>.service/init.scope` leaf — unchanged). A pid
+     whose uid is undeterminable is NOT classified by proof. A readable pid's own legs
+     decide — a proof NEVER exempts a readable holder.
+   - **THE COMPLETENESS CONTRACT.** A proof is COMPLETE only with rc in {0,1} AND EMPTY
+     stderr AND at least one captured absolute name for the pid. `rc=1` with stderr content,
+     `rc>=2`, a timeout, or a spawn failure ⇒ PROOF ERROR ⇒ UNKNOWN ⇒ REFUSE — fail-closed
+     unchanged. Zero captured names for a LIVE pid ⇒ ERROR (`lsof-no-names-pid-alive`) ⇒
+     UNKNOWN; a VANISHED pid (absent `/proc` entry + `rc=1` empty stderr) is counted
+     vanished and contributes nothing — the same race class as ENOENT.
+   - **THE OUTCOMES.** A captured path AT or BELOW the candidate's REAL root ⇒ HELD (the
+     refusal detail reason `proc:pids:<pid>:proof:sudo-lsof-p`; the gate line is unchanged,
+     `REFUSE(now-occupancy-unknown) ... reason=held:...`). A COMPLETE capture whose every
+     captured absolute path lies OUTSIDE the root ⇒ the pid is OUT OF SCOPE, cleared by
+     proof, and the leg is RECORDED in the not-held detail reason as
+     `proc:cleared:pid=<pid>:leg=sudo-lsof-p` (the plain `proc:no-in-scope-holder` stays
+     when nothing was cleared). A captured name that fails the process normaliser
+     (NUL/CR/LF) ⇒ UNKNOWN, never a clear. Results are unchanged for fully readable pids.
+   - **NO NAME WHITELIST.** The exemption is a PROOF (a complete privileged read,
+     holder-free), never a process name: `gpg-agent` is NOT added to any exemption
+     vocabulary and the cgroup vocabulary is unchanged. A name may NEVER clear a holder.
+   - **TEST SEAMS.** `--pid-probe-fixture FILE` (CLI only, TEST SEAM — synthetic per-pid
+     proofs; ANY malformation is an ERROR). Under `--proc-root <fixture>` the real proof leg
+     ABSTAINS (stderr telemetry `pid-probe telemetry: state=abstained(reason=proc-root-test-seam)`),
+     so a seam run never touches the real host and stays fail-closed.
+   - **TELEMETRY + RECEIPT INVARIANTS.** One new STDERR line per pass:
+     `pid-probe telemetry: state=complete(source=sudo;probed=N;cleared=N;held=N;error=N;vanished=N;elapsed_ms=N)`
+     (or `source=fixture`, `state=abstained(...)`, or `state=not-needed`). NO new JSON key
+     (15 top-level keys unchanged), NO new stdout print (7 prints unchanged); the stdout
+     `occupancy=` token and the `REFUSE(...)` line shapes are unchanged — volatile proof
+     detail lives on STDERR and in `occupancy_reason` in `--json`, by design.
 7. **THE RECEIPT + THE PER-REMOVAL GATE.**
    - **DRY-RUN classifies, it does not refuse.** Per candidate the MERGED verdict is
      `held` / `not-held` / `unknown`, printed as the stable token `occupancy=<verdict>` on

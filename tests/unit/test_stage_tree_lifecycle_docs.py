@@ -394,3 +394,64 @@ def test_census_recipe_uses_group_by_not_a_window_function() -> None:
     assert "count(DISTINCT context_key) AS d" in text
     assert "GROUP BY meta_key" in text
     assert "OVER (PARTITION BY meta_key)" not in text
+
+
+# ---------------------------------------------------------------------------
+# 7 — occupancy proof obligation (2026-12-20) §S4b item 6b
+# ---------------------------------------------------------------------------
+
+
+def test_s4b_6b_proof_amendment_exists_beside_item_6(runbook: str) -> None:
+    """The 6b dated amendment sits beside item 6; item 6's wording is preserved."""
+    text = _flat(runbook)
+    assert "THE PROOF OBLIGATION (2026-12-20)" in text
+    assert "AMENDED 2026-12-20 (item 6b below)" in text
+    # The original item 6 sentence is kept verbatim (history not rewritten).
+    assert "ANY other unreadable same-uid process" in text
+    assert "is UNKNOWN ⇒ REFUSE, the reason naming `pid` + `comm` + `cgroup`" in text
+
+
+def test_s4b_6b_names_the_proof_leg_literal(runbook: str) -> None:
+    """The proof leg is the one allow-listed privileged capture, verbatim."""
+    assert "sudo -n -- lsof -a -p <pid> -Fpn" in runbook
+
+
+def test_s4b_6b_fail_closed_contract(runbook: str) -> None:
+    """Fail-closed: empty stderr / zero names / error ⇒ UNKNOWN ⇒ REFUSE."""
+    text = _flat(runbook)
+    assert "rc in {0,1} AND EMPTY" in text
+    assert "stderr AND at least one captured absolute name" in text
+    assert "PROOF ERROR ⇒ UNKNOWN ⇒ REFUSE" in text
+    assert "lsof-no-names-pid-alive" in text
+    assert "VANISHED pid (absent `/proc` entry + `rc=1` empty stderr)" in text
+
+
+def test_s4b_6b_no_name_whitelist(runbook: str) -> None:
+    """The exemption is a proof, never a process name."""
+    text = _flat(runbook)
+    assert "NO NAME WHITELIST" in text
+    assert "never a process name" in text
+    assert "A name may NEVER clear a holder" in text
+    assert "gpg-agent` is NOT added to any exemption" in text
+
+
+def test_retire_runbook_carries_dated_cross_reference_to_6b() -> None:
+    """The retire runbook carries the dated 2026-12-20 cross-ref to §S4b 6b."""
+    text = _read(RETIRE_RUNBOOK)
+    flat = _flat(text)
+    assert "NOTE (2026-12-20)" in flat
+    assert "S4b" in flat
+    assert "6b" in flat
+    assert "proof" in flat.lower()
+    assert "fail-closed" in flat.lower()
+    assert "REFUSE(now-occupancy-unknown)" in flat
+
+
+def test_s4b_6b_seam_and_telemetry(runbook: str) -> None:
+    """Seams + telemetry invariants are documented verbatim."""
+    text = _flat(runbook)
+    assert "pid-probe telemetry: state=complete(source=sudo;" in text
+    assert "state=abstained(reason=proc-root-test-seam)" in text
+    assert "--pid-probe-fixture FILE" in text
+    assert "15 top-level keys unchanged" in text
+    assert "7 prints unchanged" in text
