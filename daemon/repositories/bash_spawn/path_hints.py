@@ -37,15 +37,22 @@ Privacy fence (binding — "path hints are DATA, never instructions")
 
 Extraction contract (pure, never raises)
 ----------------------------------------
-Tokens are the list's items, or the whitespace-split of the string — NO
-shell parsing, NO expansion, NO execution. Per token: strip surrounding
-quotes and trailing punctuation (``, ; : ) ] }``), drop env-assignment
-shaped tokens, keep only ``/tmp/``-prefixed tokens, normalize
+Tokens are the whitespace-split of the string, or for a list-form command
+EVERY list item whitespace-split as well (so a ``sh -c "<script>"`` argv
+item's script is tokenized — list-form spawns are attributable too; an
+item that is itself a bare path still passes unchanged). NO shell parsing,
+NO expansion, NO execution. Per token: strip surrounding quotes and
+trailing punctuation (``, ; : ) ] }``), drop env-assignment shaped
+tokens, keep only ``/tmp/``-prefixed tokens, normalize
 (``os.path.normpath``) and re-check the prefix. Choice, documented: a
 quoted path WITH internal whitespace (``"/tmp/a b"``) is whitespace-split
 into ``"/tmp/a`` + ``b"``; the first segment is kept as the hint
 (``/tmp/a``) — still a correct ``/tmp`` prefix for attribution, and the
 alternative (shell-aware parsing) would mean interpreting the command.
+Consequence of the no-shell-parsing rule (documented limit): a multi-word
+env VALUE (``FOO="a /tmp/x"``) can leave its non-leading words as
+candidate tokens — the leading ``NAME=value`` token itself is always
+dropped (the fence: an env assignment is never a hint).
 
 Read API (duck-typed like ``owner_tap._bash_spawn_rows``)
 ----------------------------------------------------------
@@ -109,7 +116,10 @@ def extract_path_hints(command: Any, cwd: Any = None) -> tuple[list[str], str | 
 
     Pure and NEVER raises — any unexpected input yields ``([], None)``.
     ``command`` is the raw ``str | list[str]`` exactly as the bash tool
-    received it; ``cwd`` is the exec cwd (``workdir``). See the module
+    received it; ``cwd`` is the exec cwd (``workdir``). Tokens: the
+    whitespace-split of a string, or for list form EVERY item
+    whitespace-split too (a ``sh -c "<script>"`` argv item's script is
+    tokenized; a bare-path item passes unchanged). See the module
     docstring for the fence and the extraction contract.
     """
     hints: list[str] = []
@@ -152,9 +162,20 @@ def extract_path_hints(command: Any, cwd: Any = None) -> tuple[list[str], str | 
 
 
 def _tokens(command: Any) -> list[Any]:
-    """The candidate tokens: list items, or the whitespace-split string."""
+    """The candidate tokens: list items whitespace-split, or the split string.
+
+    List form: EVERY item is whitespace-split as well — the bash tool
+    accepts ``["sh", "-c", "<script>"]`` and the script lives INSIDE one
+    argv item; without the split a list-form spawn would be unattributable
+    by construction. A bare-path item (``"/tmp/x"``) still yields itself
+    unchanged; non-str items are dropped.
+    """
     if isinstance(command, (list, tuple)):
-        return list(command)
+        out: list[str] = []
+        for item in command:
+            if isinstance(item, str):
+                out.extend(item.split())
+        return out
     if isinstance(command, (bytes, bytearray)):
         return bytes(command).decode("utf-8", errors="replace").split()
     if isinstance(command, str):
