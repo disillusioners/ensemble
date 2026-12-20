@@ -381,3 +381,16 @@ def test_owner_liveness_owner_token() -> None:
 def test_owner_liveness_s2_unchanged(runbook: str) -> None:
     text = _flat(runbook)
     assert "S2-O2 (claim-row ownership for CLOSING a stage tree) is a DIFFERENT gate and is unchanged" in text
+
+
+def test_census_recipe_uses_group_by_not_a_window_function() -> None:
+    """The census recipe must be the GROUP BY form (validated on the live DB).
+
+    PostgreSQL does not implement DISTINCT inside a window function
+    (``ERROR: DISTINCT is not implemented for window functions``), so the
+    per-key context count is a GROUP BY aggregate, never OVER (PARTITION BY).
+    """
+    text = _read(RETIRE_RUNBOOK)
+    assert "count(DISTINCT context_key) AS d" in text
+    assert "GROUP BY meta_key" in text
+    assert "OVER (PARTITION BY meta_key)" not in text
