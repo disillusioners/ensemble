@@ -56,6 +56,10 @@ The anti-runaway state machine's outcomes — `productive`, `no-op`, `failed`, `
 - **Dry-run** (`ENSEMBLE_DISK_WATCHDOG_DRY_RUN`): the dispatch is suppressed; rule 6 is untouched (no anchor is reserved).
 - **Paused job queue**: the dispatch is refused.
 
+### 2.5 The room-relay decision (`room_decision`, per emission)
+
+Every alert emission carries ONE room-relay decision, in its receipt and in its `disk_watchdog_alert` payload: `posted` | `digest` | `skipped` | `muted` | `failed` | `unavailable`. The relay itself is STATE CHANGE ONLY (§4): the decision says what the room leg did with THIS emission — never whether the other surfaces fired. The anomaly ledger, the watcher fan-out and the alert row record every tick regardless of the decision.
+
 ## 3. EXACT enablement steps
 
 There is no per-feature enable flag to turn on: the watchdog is armed at boot and the trigger matrix is always live. What an operator can change is the ARM and the fourteen thresholds.
@@ -149,7 +153,11 @@ Each entry names (a) the wrong move, (b) the silent consequence, (c) the signal.
 
 - **The critical alert NEVER dispatches a lane, and the hourly row NEVER messages the human's chat.** The wrong move: have the alert lane (or the schedule row) also enqueue a reclaim lane. The silent consequence: the human-facing path becomes a dispatch path — the fences no longer stand between an alert and a destructive action. The signal: `human_alert.py` and `owner_tap.py` write notice rows and board cards only; the schedule row's payload says the daemon-side critical alert is the human channel.
 
-- **The owner tap attributes by EVIDENCE ONLY.** The wrong move: guess an owner from a path shape or a timestamp. The silent consequence: the wrong instance is told to delete a file it never created — and a real owner's leftover is never cleaned. The signal: the finding carries its evidence (`holder-cgroup` — a live `/proc` holder whose cgroup names the RAM-guard unit, resolved through the spawn ledger; or `spawn-cmdline` — a spawn-ledger row whose command line names the path inside the entry's window). An entry with no evidence is `unattributed` and is listed for the human; it is never guessed.
+- **The room relay is STATE CHANGE ONLY — a repeated state is a digest, never a re-post.** The wrong move: relay every tick's alert to the global system room. The silent consequence: the room floods with the same breach line every tick and the human stops reading it. The signal: `room_decision` reads `posted` only for a state change — a verdict transition (`resolved` on the way back), a dispatch, a refusal whose REASON changes (not the same anchor text each tick), a lane settled (bytes + outcome), a critical notice sent, a deleted-open alert above its threshold, an owner-tap run whose findings changed. The same state inside the window reads `skipped`; a persisting breach reads `digest` — at most ONE `[digest]` line per 30 min while it persists (`ROOM_DIGEST_INTERVAL_S` = 1800 s, a code constant in `alerts.py`, NOT a knob). The alert rows, the anomaly ledger, the watcher fan-out and the board cards keep recording EVERY tick — no data loss; only the room relay is throttled. The gate is IN-MEMORY: a daemon restart may re-post a persistent state once.
+
+- **The owner tap attributes by EVIDENCE ONLY — three legs, tried in order.** The wrong move: guess an owner from a path shape or a timestamp. The silent consequence: the wrong instance is told to delete a file it never created — and a real owner's leftover is never cleaned. The signal: the finding carries its evidence (`holder-cgroup` — a LIVE `/proc` holder whose cwd/root/exe/fd points inside the entry and whose cgroup names the RAM-guard unit, resolved through the spawn registry; `spawn-path-hint` — a recorded bash-tool spawn whose privacy-safe `/tmp` path hints name the entry or its parent, inside the entry's creation window; `spawn-cwd` — a recorded spawn whose cwd lies under the entry, inside the same window). An entry with no evidence is `unattributed` and is listed for the human; it is never guessed.
+
+- **The command-line attribution leg is RETIRED — it could never fire.** The wrong move: keep matching `command_sanitized` for the candidate path and read the leg as attribution coverage. The silent consequence: `command_sanitized` stores only the program token, so the leg matches nothing — 0 notices in the feature's first 24 h — while the tap looks like it owns a second path. The signal: the tap's `legs` counts name `holder-cgroup` / `spawn-path-hint` / `spawn-cwd` / `unattributed` only; an entry with no live holder and no recorded hint/cwd is unattributable BY DESIGN (entries older than the feature, non-bash-tool creators, commands that never named the path) and is listed for the human, never guessed.
 
 - **The owner tap NEVER deletes anything.** The wrong move: treat the tap as a sweeper. The silent consequence: a file a live instance is still writing is removed under it. The signal: `owner_tap.py` only reads the filesystem and writes notice rows / board cards; the card is tagged `disk-owner-tap` and lists `attributed`, `owner-dead` and `unattributed` separately.
 
@@ -189,7 +197,7 @@ What each proves, and what an UNRUN check means:
 - `tests/unit/services/disk_watchdog/test_lane_state.py` — the outcome state machine (B1 doubling + cap, B2 reset), the tolerant parser and the idempotence.
 - `tests/unit/services/disk_watchdog/test_census_anchor.py` — the dispatch-ledger anchor (AC1).
 - `tests/unit/services/disk_watchdog/test_human_alert.py` — HA1 (chat), HA2 (6 h limit), HA3 (board fallback).
-- `tests/unit/services/disk_watchdog/test_owner_tap.py` — OT1 (holder → instance), OT2 (cmdline → instance), OT3 (unattributed), OT4 (per-owner rate limit).
+- `tests/unit/services/disk_watchdog/test_owner_tap.py` — OT1 (holder → instance), OT2 (path-hint / cwd → instance), OT3 (unattributed), OT4 (per-owner rate limit).
 - `tests/unit/services/disk_watchdog/test_k4a_static_pins.py` — the authoriser rule, the forbidden-token pins and the singular owner-notice allowlist.
 - `tests/unit/services/test_system_locked_settings_unit.py` — the locked-key count (13) and the managed-keys census (42).
 - `tests/unit/services/test_system_schedules_registry.py` — the 13-key threshold table and the hourly row's honest payload.
@@ -213,12 +221,13 @@ The evidence the feature leaves behind, and where:
 | `disk_watchdog_backoff` | the post-void retry backoff's `until_ts` (restart-durable) |
 | `disk_watchdog_lane_state` | the anti-runaway state: `consecutive_noop_lanes`, `last_lane_ref`, `last_outcome`, `last_reclaimed_bytes`, `next_auto_dispatch_at` |
 | `disk_watchdog_notice` | the durable rate-limit ledgers: `kind=critical_human` (per population) and `kind=owner_tap` (per owner instance) |
-| `disk_watchdog_alert` | the alert rows (dispatched / refused / config-degraded / critical human / owner tap) with their payload |
+| `bash_spawn_path_hints` | the privacy-safe `/tmp` path hints recorded with each bash-tool spawn (one row per spawn, written with the spawn row): absolute `/tmp` path tokens from the command string + the exec's cwd when it lies under `/tmp`; never env values, never file contents; capped at 16 tokens × 256 chars |
+| `disk_watchdog_alert` | the alert rows (dispatched / refused / config-degraded / critical human / owner tap) with their payload — including the per-emission `room_decision` (`posted` / `digest` / `skipped` / `muted` / `failed` / `unavailable`) and the owner tap's per-leg `legs` counts |
 | `job_queue_items` + `message_queue` | the dispatch ledger the rule-3 census and the rule-6 ledger anchor read |
 | `instances.metadata["dispatch_intent"]` | the scheduler-spawn signal the service-side mode resolution reads |
 | the board | the fallback surfaces: cards tagged `disk-critical-alert` and `disk-owner-tap` |
 
-Deliberately NOT recorded: the raw chat destination (only the `target_hash` and the `source_id` are stored), the environment, the argv of a spawn, and the CONTENT of a reclaim beyond the `bytes_reclaimed` / `actions_taken` metrics the lane reports. The notice payload keeps a truncated copy of the alert text (2000 chars) — the provenance is content-free, not value-free.
+Deliberately NOT recorded: the raw chat destination (only the `target_hash` and the `source_id` are stored), the environment, the raw argv of a spawn (only the privacy-safe `/tmp` path hints are recorded — §4), and the CONTENT of a reclaim beyond the `bytes_reclaimed` / `actions_taken` metrics the lane reports. The notice payload keeps a truncated copy of the alert text (2000 chars) — the provenance is content-free, not value-free.
 
 The "nothing happened" troubleshooting path (the feature ships inert most of the time):
 
