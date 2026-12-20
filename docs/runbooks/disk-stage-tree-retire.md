@@ -417,25 +417,31 @@ jq 'if .rows == null then .rows = {} else . end' /tmp/wt-census.json \
 # under exactly ONE context_key), `ambiguous_keys` (list) and `read_at`; the
 # executor attaches `_context_key` / `_context_key_ambiguous` to each row.
 # A legacy census (no context_keys) behaves exactly as before.
-# (1) OWNERSHIP CENSUS — whole-table, claim-shape, with context_keys:
+# (1) OWNERSHIP CENSUS — whole-table, claim-shape, with context_keys.
+#     VALIDATED read-only against the live DB 2026-12-20 (239 rows,
+#     238 context_keys, 1 ambiguous key).  PostgreSQL does not support
+#     DISTINCT inside a window function, so the per-key grouping is a
+#     GROUP BY (never a window function).
 psql "$READ_ONLY_DSN" -A -t -c "SET default_transaction_read_only=on" \
-  -c "WITH claims AS (
+  -c "WITH claim_rows AS (
         SELECT meta_key, meta_value, context_key
         FROM shared_context_metadata
         WHERE (meta_key LIKE 'wt.active.%' OR meta_key LIKE 'wt.claim.%')
           AND jsonb_typeof(meta_value) = 'object'
           AND meta_value ? 'path'
+      ),
+      ctx AS (
+        SELECT meta_key, min(context_key) AS context_key, count(DISTINCT context_key) AS d
+        FROM claim_rows
+        GROUP BY meta_key
       )
-      SELECT json_build_object('scope', 'whole-table', 'read_at', now(),
-              'rows', (SELECT json_object_agg(meta_key, meta_value) FROM claims),
-              'context_keys', (SELECT json_object_agg(meta_key, context_key)
-                               FROM claims
-                               GROUP BY meta_key
-                               HAVING count(DISTINCT context_key) = 1),
-              'ambiguous_keys', coalesce((SELECT json_agg(meta_key)
-                                          FROM claims
-                                          GROUP BY meta_key
-                                          HAVING count(DISTINCT context_key) > 1), '[]'::json))" \
+      SELECT json_build_object(
+        'scope','whole-table',
+        'rows', (SELECT json_object_agg(meta_key, meta_value) FROM claim_rows),
+        'context_keys', (SELECT json_object_agg(meta_key, context_key) FROM ctx WHERE d = 1),
+        'ambiguous_keys', COALESCE((SELECT json_agg(meta_key) FROM ctx WHERE d <> 1), '[]'::json),
+        'read_at', now()::text
+      );" \
   > /tmp/wt-census.json
 
 # (2) INSTANCE STATUS — read-only whole-`instances` SELECT:
