@@ -8,7 +8,9 @@ every visible ``du`` total unchanged. The watchdog was blind to it.
 This module estimates, for the ROOT mount only, how many bytes are
 held open by processes through file descriptors whose link target ends
 in ``" (deleted)"``, and names the top holders (pid, comm, unit,
-bytes). It is READ-ONLY:
+bytes, fd_count — ONE holder per pid, deduped; a pid holding N deleted
+fds counts all N toward the entry-stats and renders once with
+``fd_count=N`` and the largest fd's size). It is READ-ONLY:
 
 * it never deletes anything, never signals a process, never closes an
   fd (holds no fd at all beyond the transient directory reads);
@@ -117,8 +119,14 @@ def scan_deleted_open(
          "unattributed", "scan_ms"}
 
     Every holder is ``{"pid", "comm", "unit", "path", "bytes",
-    "size_exact", "instance_id", "evidence"}``; ``top_holders`` is
-    sorted by bytes descending with count-only entries last.
+    "fd_count", "size_exact", "instance_id", "evidence"}`` and is
+    DEDUPED PER PID: one holder per pid, ``bytes`` = the MAX over that
+    pid's deleted fds, ``path`` = the path of that max-bytes fd (first
+    encountered on ties), ``fd_count`` = how many deleted fds that pid
+    holds. The byte/entry stats still count FDs. ``top_holders`` is
+    sorted AFTER the dedup by size_exact descending then bytes
+    descending, with count-only entries last; ``top_n`` limits the
+    per-pid holders.
 
     NEVER raises. A ``proc_root`` that cannot be listed yields
     ``available=False`` / ``deleted_open_bytes=None`` with the error
@@ -177,6 +185,11 @@ def scan_deleted_open(
                 continue  # unreadable pid: skipped silently, counted nothing
             if not fd_names:
                 continue
+            # Numeric fd order: "first encountered on ties" is then
+            # deterministic (listdir order is filesystem-dependent).
+            fd_names.sort(
+                key=lambda n: (0, int(n)) if n.isdigit() else (1, n)
+            )
             comm = _read_comm(pid_dir)
             try:
                 pid_value = int(name) if not single else os.getpid()
@@ -185,6 +198,11 @@ def scan_deleted_open(
             unit = ""
             instance_id = None
             attributed = False
+            # ONE holder per pid: keep the best-ranked fd (sized beats
+            # count-only, then max bytes, first encountered on ties).
+            best: dict[str, Any] | None = None
+            best_key = (-1, -1)
+            fd_count = 0
             for fd_name in fd_names:
                 fds_seen += 1
                 if fds_seen > max_fds or time.monotonic() > deadline:
@@ -223,16 +241,27 @@ def scan_deleted_open(
                 except OSError:
                     # The former size is gone: COUNT it, never guess one.
                     count_only += 1
-                    holders.append(holder)
-                    continue
-                if int(getattr(stat_result, "st_dev", root_dev)) != root_dev:
-                    continue  # another mount: not the root mount's bytes
-                size = int(getattr(stat_result, "st_size", 0) or 0)
-                total += size
-                sized += 1
-                holder["bytes"] = size
-                holder["size_exact"] = True
-                holders.append(holder)
+                    fd_count += 1
+                    key = (0, 0)
+                else:
+                    st_dev = int(
+                        getattr(stat_result, "st_dev", root_dev)
+                    )
+                    if st_dev != root_dev:
+                        continue  # another mount: not the root mount's bytes
+                    size = int(getattr(stat_result, "st_size", 0) or 0)
+                    total += size
+                    sized += 1
+                    fd_count += 1
+                    holder["bytes"] = size
+                    holder["size_exact"] = True
+                    key = (1, size)
+                if key > best_key:
+                    best_key = key
+                    best = holder
+            if best is not None:
+                best["fd_count"] = fd_count
+                holders.append(best)
             if truncated:
                 break
 
@@ -281,9 +310,12 @@ def format_deleted_open_lines(scan: dict, threshold_bytes: int) -> list[str]:
     """The alert lines for one scan (never silent, never a false 0).
 
     An UNAVAILABLE scan renders its error instead of a number. An
-    available scan renders the total (prefixed "at least" when the
-    estimate is a LOWER BOUND) and the top holders; ONE extra line
-    appears when the estimate EXCEEDS ``threshold_bytes``.
+    available scan with ZERO entries (sized + count_only == 0) returns
+    ``[]`` — the healthy state emits NO line (never "0.0 B across 0
+    entries"). Otherwise it renders the total (prefixed "at least" when
+    the estimate is a LOWER BOUND) and the top holders (`` ×N fds``
+    appended when a pid holds more than one); ONE extra line appears
+    when the estimate EXCEEDS ``threshold_bytes``.
     """
     data = scan if isinstance(scan, dict) else {}
     if not data.get("available"):
@@ -297,6 +329,10 @@ def format_deleted_open_lines(scan: dict, threshold_bytes: int) -> list[str]:
     sized = int(data.get("sized_entries", 0) or 0)
     count_only = int(data.get("count_only_entries", 0) or 0)
     entries = sized + count_only
+    if entries == 0:
+        # Zero deleted-open entries is the healthy state: suppress the
+        # line entirely (never "0.0 B across 0 entries").
+        return []
     prefix = "at least " if data.get("lower_bound") else ""
     line = (
         f"deleted-but-open: {prefix}{owner_tap._human_bytes(total)} "
@@ -315,7 +351,14 @@ def format_deleted_open_lines(scan: dict, threshold_bytes: int) -> list[str]:
                 size = owner_tap._human_bytes(holder.get("bytes", 0))
             else:
                 size = "size unknown"
-            parts.append(f"pid {holder.get('pid', '?')} ({who}) {size}")
+            try:
+                fd_count = int(holder.get("fd_count", 1) or 1)
+            except (TypeError, ValueError):
+                fd_count = 1
+            fds_note = f" ×{fd_count} fds" if fd_count > 1 else ""
+            parts.append(
+                f"pid {holder.get('pid', '?')} ({who}) {size}{fds_note}"
+            )
         line += "; top: " + "; ".join(parts)
     lines = [line]
     try:

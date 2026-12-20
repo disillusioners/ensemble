@@ -911,3 +911,339 @@ async def test_deleted_open_knob_on_notices_with_same_scan(engine, tmp_path):
         engine, kind=owner_tap.NOTICE_KIND, subject="inst-owner-1"
     )
     assert row is not None
+
+
+# ── v2.1 requirement B: per-pid holders + zero-entry suppression ─────────
+
+
+def _fd(proc_root, pid: str, index: int) -> str:
+    return str(proc_root / pid / "fd" / str(index))
+
+
+def test_dedup_one_pid_with_four_fds_renders_one_holder_with_max_bytes(
+    tmp_path,
+):
+    proc_root = _make_proc(
+        tmp_path,
+        {
+            "1234": [
+                "/var/tmp/a (deleted)",
+                "/var/tmp/b (deleted)",
+                "/var/tmp/c (deleted)",
+                "/var/tmp/d (deleted)",
+            ]
+        },
+    )
+    stat = FakeStat(
+        {
+            _fd(proc_root, "1234", 0): 100,
+            _fd(proc_root, "1234", 1): 4096,
+            _fd(proc_root, "1234", 2): 2048,
+            _fd(proc_root, "1234", 3): 512,
+        }
+    )
+    scan = deleted_open.scan_deleted_open(
+        proc_root=str(proc_root), root_mount=ROOT, stat_fn=stat
+    )
+    # The stats still count FDs and sum every fd's bytes.
+    assert scan["deleted_open_bytes"] == 100 + 4096 + 2048 + 512
+    assert scan["sized_entries"] == 4
+    assert scan["count_only_entries"] == 0
+    assert scan["lower_bound"] is False
+    # ONE holder for the pid: max bytes, that fd's path, fd_count 4.
+    assert len(scan["top_holders"]) == 1
+    holder = scan["top_holders"][0]
+    assert holder["pid"] == 1234
+    assert holder["bytes"] == 4096
+    assert holder["path"] == "/var/tmp/b"
+    assert holder["size_exact"] is True
+    assert holder["fd_count"] == 4
+
+
+def test_dedup_two_pids_render_two_holders_sorted(tmp_path):
+    proc_root = _make_proc(
+        tmp_path,
+        {
+            "200": ["/var/tmp/p200-a (deleted)", "/var/tmp/p200-b (deleted)"],
+            "100": ["/var/tmp/p100 (deleted)"],
+        },
+    )
+    stat = FakeStat(
+        {
+            _fd(proc_root, "200", 0): 5000,
+            _fd(proc_root, "200", 1): 10,
+            _fd(proc_root, "100", 0): 9000,
+        }
+    )
+    scan = deleted_open.scan_deleted_open(
+        proc_root=str(proc_root), root_mount=ROOT, stat_fn=stat
+    )
+    assert scan["sized_entries"] == 3
+    assert scan["deleted_open_bytes"] == 5000 + 10 + 9000
+    holders = scan["top_holders"]
+    assert [h["pid"] for h in holders] == [100, 200]
+    assert holders[0]["bytes"] == 9000
+    assert holders[0]["fd_count"] == 1
+    assert holders[1]["bytes"] == 5000
+    assert holders[1]["path"] == "/var/tmp/p200-a"
+    assert holders[1]["fd_count"] == 2
+
+
+def test_dedup_ties_are_deterministic(tmp_path):
+    proc_root = _make_proc(
+        tmp_path,
+        {
+            "20": ["/var/tmp/twenty (deleted)"],
+            "10": ["/var/tmp/ten-first (deleted)", "/var/tmp/ten-second (deleted)"],
+        },
+    )
+    stat = FakeStat(
+        {
+            _fd(proc_root, "20", 0): 4096,
+            _fd(proc_root, "10", 0): 4096,
+            _fd(proc_root, "10", 1): 4096,
+        }
+    )
+    first = deleted_open.scan_deleted_open(
+        proc_root=str(proc_root), root_mount=ROOT, stat_fn=stat
+    )
+    second = deleted_open.scan_deleted_open(
+        proc_root=str(proc_root), root_mount=ROOT, stat_fn=stat
+    )
+    assert first["top_holders"] == second["top_holders"]
+    # Equal bytes: pid ascending; within the pid the FIRST fd wins.
+    holders = first["top_holders"]
+    assert [h["pid"] for h in holders] == [10, 20]
+    assert holders[0]["path"] == "/var/tmp/ten-first"
+    assert holders[0]["fd_count"] == 2
+    assert holders[1]["fd_count"] == 1
+
+
+def test_dedup_top_n_is_applied_after_the_dedup(tmp_path):
+    proc_root = _make_proc(
+        tmp_path,
+        {
+            "1": ["/var/tmp/1a (deleted)", "/var/tmp/1b (deleted)"],
+            "2": ["/var/tmp/2a (deleted)", "/var/tmp/2b (deleted)"],
+            "3": ["/var/tmp/3a (deleted)"],
+        },
+    )
+    stat = FakeStat(
+        {
+            _fd(proc_root, "1", 0): 100,
+            _fd(proc_root, "1", 1): 50,
+            _fd(proc_root, "2", 0): 400,
+            _fd(proc_root, "2", 1): 300,
+            _fd(proc_root, "3", 0): 200,
+        }
+    )
+    scan = deleted_open.scan_deleted_open(
+        proc_root=str(proc_root), root_mount=ROOT, stat_fn=stat, top_n=2
+    )
+    # The stats still count every fd / sum every byte.
+    assert scan["sized_entries"] == 5
+    assert scan["deleted_open_bytes"] == 100 + 50 + 400 + 300 + 200
+    holders = scan["top_holders"]
+    assert [h["pid"] for h in holders] == [2, 3]
+    assert holders[0]["bytes"] == 400
+    assert holders[0]["fd_count"] == 2
+    assert holders[1]["bytes"] == 200
+    assert holders[1]["fd_count"] == 1
+
+
+def test_dedup_count_only_pid_is_sorted_last_and_fd_count_counts(tmp_path):
+    proc_root = _make_proc(
+        tmp_path,
+        {
+            "5": ["/var/tmp/u1 (deleted)", "/var/tmp/u2 (deleted)"],
+            "6": ["/var/tmp/sized (deleted)"],
+        },
+    )
+    stat = FakeStat({_fd(proc_root, "6", 0): 1024})
+    # pid 5's fds stay unstatable -> count-only
+    scan = deleted_open.scan_deleted_open(
+        proc_root=str(proc_root), root_mount=ROOT, stat_fn=stat
+    )
+    assert scan["sized_entries"] == 1
+    assert scan["count_only_entries"] == 2
+    assert scan["deleted_open_bytes"] == 1024
+    assert scan["lower_bound"] is True
+    holders = scan["top_holders"]
+    assert [h["pid"] for h in holders] == [6, 5]
+    last = holders[-1]
+    assert last["size_exact"] is False
+    assert last["bytes"] == 0
+    assert last["path"] == "/var/tmp/u1"
+    assert last["fd_count"] == 2
+    line = deleted_open.format_deleted_open_lines(scan, 10**12)[0]
+    assert "size unknown ×2 fds" in line
+
+
+def test_dedup_sized_fd_beats_a_count_only_fd_of_the_same_pid(tmp_path):
+    proc_root = _make_proc(
+        tmp_path,
+        {"7": ["/var/tmp/gone (deleted)", "/var/tmp/kept (deleted)"]},
+    )
+    stat = FakeStat({_fd(proc_root, "7", 1): 2048})
+    scan = deleted_open.scan_deleted_open(
+        proc_root=str(proc_root), root_mount=ROOT, stat_fn=stat
+    )
+    assert len(scan["top_holders"]) == 1
+    holder = scan["top_holders"][0]
+    assert holder["size_exact"] is True
+    assert holder["bytes"] == 2048
+    assert holder["path"] == "/var/tmp/kept"
+    assert holder["fd_count"] == 2
+
+
+def test_format_suppresses_the_line_when_there_are_zero_entries(tmp_path):
+    proc_root = _make_proc(tmp_path, {"1": ["/var/tmp/plain.bin"]})
+    stat = FakeStat({_fd(proc_root, "1", 0): 1024})
+    scan = deleted_open.scan_deleted_open(
+        proc_root=str(proc_root), root_mount=ROOT, stat_fn=stat
+    )
+    assert scan["available"] is True
+    assert scan["deleted_open_bytes"] == 0
+    assert scan["sized_entries"] == 0
+    assert scan["count_only_entries"] == 0
+    assert scan["top_holders"] == []
+    # Zero entries -> NO line at all (never "0.0 B across 0 entries"),
+    # regardless of the threshold.
+    assert deleted_open.format_deleted_open_lines(scan, 0) == []
+    assert deleted_open.format_deleted_open_lines(scan, 10**12) == []
+    # A hand-built zero-entry scan behaves the same way.
+    zero = {
+        "available": True,
+        "error": "",
+        "deleted_open_bytes": 0,
+        "lower_bound": False,
+        "sized_entries": 0,
+        "count_only_entries": 0,
+        "top_holders": [],
+    }
+    assert deleted_open.format_deleted_open_lines(zero, 0) == []
+
+
+def test_format_unavailable_stays_unavailable_with_zero_entries(tmp_path):
+    missing = tmp_path / "no-such-proc"
+    scan = deleted_open.scan_deleted_open(
+        proc_root=str(missing), root_mount=ROOT, stat_fn=FakeStat({})
+    )
+    assert scan["available"] is False
+    assert scan["deleted_open_bytes"] is None
+    assert scan["sized_entries"] == 0
+    assert scan["count_only_entries"] == 0
+    # The zero-entry suppression NEVER applies to an unavailable scan.
+    lines = deleted_open.format_deleted_open_lines(scan, 0)
+    assert lines == [f"deleted-but-open estimate UNAVAILABLE: {scan['error']}"]
+    # total None on an available scan is still "no byte estimate".
+    none_total = {
+        "available": True,
+        "error": "",
+        "deleted_open_bytes": None,
+        "lower_bound": False,
+        "sized_entries": 0,
+        "count_only_entries": 0,
+        "top_holders": [],
+    }
+    assert deleted_open.format_deleted_open_lines(none_total, 0) == [
+        "deleted-but-open estimate UNAVAILABLE: no byte estimate"
+    ]
+
+
+def test_format_holder_renders_fd_count_only_when_above_one():
+    scan = {
+        "available": True,
+        "error": "",
+        "deleted_open_bytes": 5 * 1024**3,
+        "lower_bound": False,
+        "sized_entries": 3,
+        "count_only_entries": 0,
+        "top_holders": [
+            {
+                "pid": 11,
+                "comm": "python",
+                "unit": "ensemble-exec-t.service",
+                "path": "/var/tmp/many",
+                "bytes": 3 * 1024**3,
+                "size_exact": True,
+                "fd_count": 2,
+            },
+            {
+                "pid": 22,
+                "comm": "node",
+                "unit": "",
+                "path": "/var/tmp/one",
+                "bytes": 2 * 1024**3,
+                "size_exact": True,
+                "fd_count": 1,
+            },
+        ],
+    }
+    line = deleted_open.format_deleted_open_lines(scan, 10**12)[0]
+    assert "pid 11 (python, ensemble-exec-t.service) 3.0 GiB ×2 fds" in line
+    assert "pid 22 (node) 2.0 GiB" in line
+    assert "pid 22 (node) 2.0 GiB ×" not in line
+
+
+def test_threshold_line_still_only_above_the_threshold_after_dedup(tmp_path):
+    proc_root = _make_proc(
+        tmp_path,
+        {"1234": ["/var/tmp/a (deleted)", "/var/tmp/b (deleted)"]},
+    )
+    stat = FakeStat(
+        {
+            _fd(proc_root, "1234", 0): 3 * 1024**3,
+            _fd(proc_root, "1234", 1): 1 * 1024**3,
+        }
+    )
+    scan = deleted_open.scan_deleted_open(
+        proc_root=str(proc_root), root_mount=ROOT, stat_fn=stat
+    )
+    assert scan["deleted_open_bytes"] == 4 * 1024**3
+    above = deleted_open.format_deleted_open_lines(scan, 2 * 1024**3)
+    assert len(above) == 2
+    assert "exceed the alert threshold" in above[1]
+    exact = deleted_open.format_deleted_open_lines(scan, 4 * 1024**3)
+    assert len(exact) == 1
+    assert "exceed" not in exact[0]
+    below = deleted_open.format_deleted_open_lines(scan, 8 * 1024**3)
+    assert len(below) == 1
+
+
+def test_owner_tap_board_body_renders_the_new_holder_shape(tmp_path):
+    proc_root = _make_proc(
+        tmp_path,
+        {
+            "1234": ["/var/tmp/a (deleted)", "/var/tmp/b (deleted)"],
+            "5678": ["/var/tmp/u (deleted)"],
+        },
+    )
+    stat = FakeStat(
+        {
+            _fd(proc_root, "1234", 0): 100,
+            _fd(proc_root, "1234", 1): 4096,
+        }
+    )
+    scan = deleted_open.scan_deleted_open(
+        proc_root=str(proc_root), root_mount=ROOT, stat_fn=stat
+    )
+    scan["top_holders"][0]["instance_id"] = "inst-owner-1"
+    body = owner_tap._deleted_open_body(scan)
+    assert body
+    text = "\n".join(body)
+    assert "deleted-but-open holders (unlinked files still open):" in text
+    assert "pid 1234 (python, ) 4.0 KiB /var/tmp/b" in text
+    assert "pid 5678 (python, ) size unknown /var/tmp/u" in text
+    # The unmodified owner-tap helper renders an fd_count-bearing scan
+    # with no error too (and the zero-entry scan renders only the header).
+    zero = {
+        "available": True,
+        "error": "",
+        "deleted_open_bytes": 0,
+        "lower_bound": False,
+        "sized_entries": 0,
+        "count_only_entries": 0,
+        "top_holders": [],
+    }
+    assert owner_tap._deleted_open_body(zero)
