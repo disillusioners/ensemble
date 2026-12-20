@@ -82,11 +82,42 @@
 #   sub-keys such as `…head`; those are not claims):
 #
 #     psql "$READ_ONLY_DSN" -A -t -c "SET default_transaction_read_only=on" \
-#       -c "SELECT json_object_agg(meta_key, meta_value)
-#           FROM shared_context_metadata
-#           WHERE (meta_key LIKE 'wt.active.%' OR meta_key LIKE 'wt.claim.%')
-#             AND jsonb_typeof(meta_value) = 'object'
-#             AND meta_value ? 'path'" > /tmp/wt-census.json
+#       -c "WITH claim_rows AS (
+#             SELECT meta_key, meta_value,
+#                    (meta_value->>'_context_key') AS ck
+#             FROM shared_context_metadata
+#             WHERE (meta_key LIKE 'wt.active.%' OR meta_key LIKE 'wt.claim.%')
+#               AND jsonb_typeof(meta_value) = 'object'
+#               AND meta_value ? 'path'
+#           ),
+#           ctx AS (
+#             SELECT meta_key, meta_value,
+#                    count(DISTINCT meta_value->>'_context_key') OVER (PARTITION BY meta_key) AS d
+#             FROM claim_rows
+#           )
+#           SELECT json_build_object(
+#             'scope','whole-table',
+#             'rows', (SELECT json_object_agg(meta_key, meta_value) FROM claim_rows),
+#             'context_keys', (SELECT json_object_agg(meta_key, meta_value->>'_context_key')
+#                              FROM claim_rows
+#                              WHERE meta_key IN (SELECT meta_key FROM ctx WHERE d = 1)),
+#             'ambiguous_keys', (SELECT json_agg(meta_key) FROM ctx WHERE d <> 1),
+#             'read_at', now()::text
+#           )" > /tmp/wt-census.json
+#
+#   INSTANCE LIVENESS (optional, fail-closed): produce /tmp/wt-instance-status.json:
+#     psql "$READ_ONLY_DSN" -A -t -c "SET default_transaction_read_only=on" \
+#       -c "SELECT json_build_object('read_at', now()::text, 'source', 'instances',
+#             'statuses', json_object_agg(instance_id, status))
+#           FROM instances" > /tmp/wt-instance-status.json
+#   Then: --instance-status /tmp/wt-instance-status.json (or ENSEMBLE_WT_INSTANCE_STATUS).
+#   Decision table: DEAD vocab => DEAD; owner live (in LIVE set) => ALIVE;
+#   owner terminal (in TERMINAL set) => DEAD; owner status present but in
+#   neither set => UNKNOWN; owner resolved but absent from map => unresolved
+#   fallback; owner unresolved/unknown/unreadable => UNKNOWN.  NO state value
+#   alone clears a claim except the pre-existing DEAD vocabulary; an
+#   unresolved/unreadable owner NEVER yields DEAD.  instance_liveness=None
+#   reproduces today's classification byte-for-byte.
 #
 #   THE REPRODUCTION COMMAND (read-only, dry-run):
 #     scripts/maintenance/retire_stage_trees.sh --census /tmp/wt-census.json
@@ -323,6 +354,7 @@
 #   retire_stage_trees.sh [--repo PATH] [--install-root PATH]
 #                         [--current TAG] [--rollback TAG]
 #                         [--staged TAG]... [--census FILE]
+#                         [--instance-status FILE]
 #                         [--proc-root PATH (TEST SEAM ONLY)]
 #                         [--lsof-fixture FILE (TEST SEAM ONLY)]
 #                         [--apply] [--json] [--ceremony-closed]
@@ -334,6 +366,8 @@ CURRENT=""
 ROLLBACK=""
 STAGED=""
 CENSUS="${ENSEMBLE_WT_CENSUS:-}"
+INSTANCE_STATUS="${ENSEMBLE_WT_INSTANCE_STATUS:-}"
+INSTANCE_STATUS_CLI=""
 PROC_ROOT="/proc"
 # THE LSOF-FIXTURE SEAM, PROVENANCE-TRACKED (M12 residual b, 2026-12-17):
 # `ENSEMBLE_LSOF_FIXTURE` is an AMBIENT environment variable — a prod env
@@ -360,6 +394,7 @@ while [[ $# -gt 0 ]]; do
     --rollback) ROLLBACK="$2"; shift 2 ;;
     --staged) STAGED="${STAGED:+${STAGED},}$2"; shift 2 ;;
     --census) CENSUS="$2"; shift 2 ;;
+    --instance-status) INSTANCE_STATUS="$2"; INSTANCE_STATUS_CLI="$2"; shift 2 ;;
     --proc-root) PROC_ROOT="$2"; shift 2 ;;   # TEST SEAM ONLY — never in prod
     --lsof-fixture) LSOF_FIXTURE_CLI="$2"; shift 2 ;;   # TEST SEAM ONLY — never in prod
     --apply) APPLY=1; shift ;;
@@ -396,8 +431,9 @@ fi
 
 python3 - "$REPO" "$CURRENT" "$ROLLBACK" "$STAGED" "$APPLY" "$JSON" \
           "$INSTALL_ROOT" "$CENSUS" "$PROC_ROOT" "$SCRIPT_DIR" \
-          "$LSOF_FIXTURE" <<'PYEOF'
-import json, os, re, subprocess, sys, time
+          "$LSOF_FIXTURE" "$INSTANCE_STATUS" "$INSTANCE_STATUS_CLI" <<'PYEOF'
+import json, os, re, subprocess, sys, time, hashlib
+from datetime import datetime, timezone
 
 repo, current, rollback = sys.argv[1], sys.argv[2].strip(), sys.argv[3].strip()
 cli_staged = [t.strip() for t in sys.argv[4].split(",") if t.strip()]
@@ -405,6 +441,8 @@ apply_mode, json_mode = sys.argv[5] == "1", sys.argv[6] == "1"
 install_root, census_arg, proc_root, script_dir = (
     sys.argv[7], sys.argv[8].strip(), sys.argv[9].strip() or "/proc", sys.argv[10])
 lsof_fixture_arg = sys.argv[11].strip() if len(sys.argv) > 11 else ""
+instance_status_arg = sys.argv[12].strip() if len(sys.argv) > 12 else ""
+instance_status_cli = sys.argv[13].strip() if len(sys.argv) > 13 else ""
 #: THE CLASS PREDICATE's sidecar legs (docs/runbooks/stage-tree-lifecycle.md
 #: §3 (b)) — BOTH build-provenance sidecars, at their EXACT depths.  The FE
 #: sidecar is FIVE levels deep: a shallow sweep misses it.
@@ -446,6 +484,7 @@ try:
         census_skipped_rows,
         collect_occupancy_scan,
         evaluate_lane_ownership,
+        InstanceLiveness,
         evaluate_lsof_occupancy,
         evaluate_occupancy,
         lane_ownerships_from_kv_rows,
@@ -714,31 +753,111 @@ def successor_gate(tag, state_present, promoted, promote_events=None):
 def read_census(census_path):
     """Load the `wt.active.*` / `wt.claim.*` census rows (JSON object).
 
-    N2 (2026-12-15): the census input is a JSON OBJECT of the form
-    {"scope": "whole-table", "rows": {<kv rows>}}.  A bare {<kv rows>}
-    object (no scope key) is a PARTITIONED read — shared_meta_kv returns
-    ONE partition, so a bare object cannot prove it covers every lane; it
-    is refused (census_scope_partition).  The scope marker must be the
-    literal "whole-table".
+    N2 (2026-12-15): ... (unchanged).  Additionally reads optional top-level
+    `context_keys` (meta_key->context_key), `ambiguous_keys` (list) and
+    `read_at`, and attaches `_context_key` / `_context_key_ambiguous` to each
+    row.  Returns (rows, err, meta).
     """
     if not census_path:
-        return None, "no-census-source"
+        return None, "no-census-source", {}
     try:
         with open(census_path, encoding="utf-8") as fh:
-            loaded = json.load(fh)
+            raw = fh.read()
+        loaded = json.loads(raw)
     except Exception as exc:
-        return None, f"census-unreadable:{type(exc).__name__}"
+        return None, f"census-unreadable:{type(exc).__name__}", {}
     if not isinstance(loaded, dict):
-        return None, "census-not-a-json-object"
+        return None, "census-not-a-json-object", {}
     # N2: a legacy bare object (no scope key) is a partitioned read.
     if "scope" not in loaded or "rows" not in loaded:
-        return None, "census_scope_partition(scope marker missing -> the input is a single-partition read)"
+        return None, "census_scope_partition(scope marker missing -> the input is a single-partition read)", {}
     if loaded.get("scope") != "whole-table":
-        return None, f"census_scope_partition(scope={loaded.get('scope')!r} is not whole-table)"
+        return None, f"census_scope_partition(scope={loaded.get('scope')!r} is not whole-table)", {}
     rows = loaded.get("rows")
     if not isinstance(rows, dict):
-        return None, "census_scope_partition(rows must be a JSON object)"
-    return rows, None
+        return None, "census_scope_partition(rows must be a JSON object)", {}
+    sha = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    context_keys = loaded.get("context_keys")
+    if not isinstance(context_keys, dict):
+        context_keys = {}
+    ambiguous_keys = loaded.get("ambiguous_keys")
+    if not isinstance(ambiguous_keys, list):
+        ambiguous_keys = []
+    read_at = loaded.get("read_at")
+    if not (isinstance(read_at, str) and read_at.strip()):
+        try:
+            mtime = os.path.getmtime(census_path)
+            read_at = datetime.fromtimestamp(mtime, tz=timezone.utc).isoformat()
+        except Exception:
+            read_at = None
+    enriched = {}
+    for k, v in rows.items():
+        if isinstance(v, dict):
+            row = dict(v)
+            if k in ambiguous_keys:
+                row["_context_key_ambiguous"] = True
+            else:
+                ck = context_keys.get(k)
+                if isinstance(ck, str) and ck.strip() != "":
+                    row["_context_key"] = ck
+            enriched[k] = row
+        else:
+            enriched[k] = v
+    meta = {
+        "sha256": sha,
+        "read_at": read_at,
+        "context_keys": context_keys,
+        "ambiguous_keys": ambiguous_keys,
+        "context_keys_count": len(context_keys),
+    }
+    return enriched, None, meta
+
+
+def read_instance_status(path):
+    """Read owner-instance liveness input (pure-ish file read)."""
+    if not path:
+        return None, {"source": None, "sha256": None, "read_at": None, "count": 0}, None
+    try:
+        with open(path, encoding="utf-8") as fh:
+            raw = fh.read()
+        loaded = json.loads(raw)
+    except Exception as exc:
+        info = {"source": path, "sha256": None, "read_at": None, "count": 0,
+                "error": f"instance-status-unreadable:{type(exc).__name__}"}
+        # include exc detail? keep type only per spec-ish
+        return None, info, info["error"]
+    if not isinstance(loaded, dict):
+        info = {"source": path, "sha256": None, "read_at": None, "count": 0,
+                "error": "instance-status-not-a-json-object"}
+        return None, info, info["error"]
+    sha = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    # read_at
+    if isinstance(loaded.get("read_at"), str) and loaded.get("read_at").strip():
+        read_at = loaded.get("read_at").strip()
+    else:
+        try:
+            read_at = datetime.fromtimestamp(os.path.getmtime(path), tz=timezone.utc).isoformat()
+        except Exception:
+            read_at = None
+    if not VOCAB_OK:
+        info = {"source": path, "sha256": sha, "read_at": read_at, "count": 0,
+                "error": "instance-status-unavailable:vocabulary-import-failed"}
+        return None, info, info["error"]
+    il = InstanceLiveness.from_mapping(loaded, read_at=read_at,
+                                     source=loaded.get("source") if isinstance(loaded.get("source"), str) else "instance_status")
+    if il is None:
+        # empty statuses or unparseable
+        # determine if empty statuses
+        statuses_raw = loaded.get("statuses") if isinstance(loaded.get("statuses"), dict) else loaded
+        if not statuses_raw:
+            err = "instance-status-empty-read"
+        else:
+            err = "instance-status-empty-read"
+        info = {"source": path, "sha256": sha, "read_at": read_at, "count": 0,
+                "error": err}
+        return None, info, err
+    info = {"source": path, "sha256": sha, "read_at": il.read_at, "count": len(il.statuses)}
+    return il, info, None
 
 
 def scan_proc(root, exclude):
@@ -783,12 +902,23 @@ class Ctx:
             self.staged_source = "journal"
         else:
             self.staged_source = "none"
-        self.census_rows, self.census_err = read_census(census_arg)
+        self.instance_liveness, self.instance_status_info, self.instance_status_err = read_instance_status(instance_status_arg)
+        # apply-mode hard refuse for explicitly passed but unreadable
+        if (apply_mode and instance_status_cli and self.instance_status_err
+                and str(self.instance_status_err).startswith("instance-status-unreadable")):
+            print("REFUSE(instance-status-unreadable-in-apply-mode): " + self.instance_status_err, file=sys.stderr)
+            sys.exit(78)
+        self.census_rows, self.census_err, self.census_meta = read_census(census_arg)
         self.census_skipped = 0
         self.census_scope = "whole-table" if (self.census_err is None
                                              and self.census_rows is not None) else None
+        self.census_context_keys_count = (self.census_meta or {}).get("context_keys_count", 0)
+        self.census_ambiguous_keys = (self.census_meta or {}).get("ambiguous_keys", [])
+        self.census_sha256 = (self.census_meta or {}).get("sha256")
+        self.census_read_at = (self.census_meta or {}).get("read_at")
         if VOCAB_OK and self.census_rows is not None:
-            self.ownerships = lane_ownerships_from_kv_rows(self.census_rows)
+            self.ownerships = lane_ownerships_from_kv_rows(
+                self.census_rows, instance_liveness=self.instance_liveness)
             # W4: completeness is ALL-ROWS-PARSED, not "non-empty".  A
             # garbage/truncated row cannot be evaluated and may BE the claim
             # that owns the candidate — a non-empty unparseable census is an
@@ -1188,6 +1318,9 @@ class Ctx:
         decision = evaluate_lane_ownership(
             path, self.ownerships, census_complete=self.census_complete)
         if decision.verdict in REFUSING_OWNERSHIP:
+            src = decision.liveness_source
+            if src:
+                return f"ownership={decision.verdict}({decision.reason};src={src})"
             return f"ownership={decision.verdict}({decision.reason})"
         return None
 
@@ -1498,12 +1631,13 @@ def evaluate_tree(block, ctx):
             reasons.insert(0, "staged-release-dir-absent")
 
     ownership_display = "n/a"
+    ownership_decision = None
     if not VOCAB_OK:
         ownership_display = "unavailable"
     else:
-        decision = evaluate_lane_ownership(
+        ownership_decision = evaluate_lane_ownership(
             path, ctx.ownerships, census_complete=ctx.census_complete)
-        ownership_display = decision.verdict
+        ownership_display = ownership_decision.verdict
 
     if pointer_err:
         held_state = "unknown(pointer-copy)"
@@ -1536,6 +1670,14 @@ def evaluate_tree(block, ctx):
         "census_state": ctx.proc_state,
         "d4_elsewhere": d4_elsewhere, "d4_uncovered": d4_count,
         "ownership": ownership_display,
+        "owner_instance": (ownership_decision.owner_instance
+                           if ownership_decision is not None else None),
+        "owner_status": (ownership_decision.owner_status
+                         if ownership_decision is not None else None),
+        "liveness_source": (ownership_decision.liveness_source
+                            if ownership_decision is not None else None),
+        "liveness_read_at": (ownership_decision.liveness_read_at
+                             if ownership_decision is not None else None),
         "verdict": verdict, "reasons": reasons, "role": role,
         "retire_proof": retire_proof if verdict == "RETIRE" else None,
     }
@@ -1595,6 +1737,11 @@ def fmt(c):
             f"occupancy={c['occupancy']} "
             f"d4={'elsewhere' if c['d4_elsewhere'] else 'nowhere-else'} "
             f"ownership={c['ownership']} "
+            f"owner={ (c.get('owner_instance') or '-')[:8] if c.get('owner_instance') else '-' }:"
+            f"{ c.get('owner_status') or '-' }:"
+            f"{ c.get('liveness_source') or '-' }"
+            + (f"@{c.get('liveness_read_at')}" if c.get('liveness_read_at') else "")
+            + " "
             f"reasons={','.join(c['reasons']) or '-'}")
     proof = c.get("retire_proof")
     if proof:
@@ -1667,7 +1814,16 @@ if json_mode:
                              "rows": (len(ctx.census_rows)
                                       if ctx.census_rows is not None else None),
                              "skipped": ctx.census_skipped,
-                             "error": ctx.census_err},
+                             "error": ctx.census_err,
+                             "sha256": ctx.census_sha256,
+                             "read_at": ctx.census_read_at,
+                             "context_keys": ctx.census_context_keys_count,
+                             "ambiguous_keys": ctx.census_ambiguous_keys},
+        "instance_status": {"source": (ctx.instance_status_info or {}).get("source"),
+                            "sha256": (ctx.instance_status_info or {}).get("sha256"),
+                            "read_at": (ctx.instance_status_info or {}).get("read_at"),
+                            "count": (ctx.instance_status_info or {}).get("count", 0),
+                            "error": ctx.instance_status_err},
         "ownership_vocabulary": {"imported": VOCAB_OK, "error": VOCAB_ERR},
         "apply": apply_mode,
         "keep": keep, "refuse": refuse, "retire": retire,
@@ -1678,7 +1834,16 @@ else:
           f"staged-source={ctx.staged_source} apply={apply_mode} "
           f"candidates={len(candidates)} keep={len(keep)} refuse={len(refuse)} "
           f"retire={len(retire)}")
+    if ctx.instance_status_err:
+        instance_disp = f"unavailable({ctx.instance_status_err})"
+    elif ctx.instance_liveness is None and not instance_status_arg:
+        instance_disp = "none"
+    elif ctx.instance_liveness is None:
+        instance_disp = "unavailable(instance-status-empty-read)"
+    else:
+        instance_disp = f"complete(count={len(ctx.instance_liveness.statuses)})"
     print(f"proc-census={proc_disp} ownership-census={census_disp} "
+          f"instance-status={instance_disp} "
           f"ownership-vocabulary={'canonical-import' if VOCAB_OK else 'unavailable'}")
     for c in keep + refuse + retire:
         # F3 (reviewer 2026-12-16, MAJOR): the occupancy REASON carries live

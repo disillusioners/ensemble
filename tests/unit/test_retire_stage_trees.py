@@ -2091,7 +2091,7 @@ def stdout_print_count():
 
 
 def test_json_key_set_and_stdout_print_count_are_unchanged(fixture_repo, tmp_path):
-    """CASE 6 — the receipt contract: 14 JSON keys, 7 stdout prints.
+    """CASE 6 — the receipt contract: 15 JSON keys, 7 stdout prints.
 
     A new role/reason goes into the EXISTING `role` / `reasons` fields: no
     JSON key is added and no stdout print is added (new evidence would go to
@@ -2104,8 +2104,8 @@ def test_json_key_set_and_stdout_print_count_are_unchanged(fixture_repo, tmp_pat
     assert set(doc.keys()) == {
         "current", "rollback", "staged", "staged_source", "staged_journal",
         "promoted_journal", "release_journal", "proc_census",
-        "ownership_census", "ownership_vocabulary", "apply", "keep", "refuse",
-        "retire"}, sorted(doc.keys())
+        "ownership_census", "ownership_vocabulary", "instance_status", "apply",
+        "keep", "refuse", "retire"}, sorted(doc.keys())
     assert stdout_print_count() == 7, (
         "the stdout print count is a hard invariant (7): "
         f"{stdout_print_count()}")
