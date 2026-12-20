@@ -705,6 +705,49 @@ release staged before this receipt landed), are the SAME absence — neither is
 PROVENANCE REGISTER (§10) — the durable statement that the release's build provenance is
 unrecoverable on this host. It is never re-derived by looking again for a tree.
 
+### S6 ADDENDUM (2026-12-21) — RETENTION EVICTS THE RECEIPT INSIDE THE PROMOTE WINDOW; THE EXECUTOR CAPTURES PRE-APPLY
+
+**THE ORDERING FACT.** Retention evicts `releases/<ver>` INSIDE the promote window, BEFORE the
+post-promote close gate runs: in the r4 promote the v0.32.112 promote committed at 17:43:55Z
+and `releases/v0.32.109` was retention-evicted at 17:44:12Z — 17 s later — so for the
+just-superseded release the durable receipt was ALREADY GONE when the close ran, and the RETIRE
+tree `ensemble-src-wt-stage-v0.32.109-qa` proceeded on the SIDECARS-ONLY leg. The retire
+executor then removed the tree WITHOUT copying the sidecar facts first, and `artifact_sha256` /
+`build_at` / `build_tool` / `git_head` became unrecoverable — r3 hit 4 trees, r4 hit 1 (anomaly
+08a7b310; the r3/r4 evidence dirs are
+`/home/nea/agents-ensemble/data/evidence/stage-tree-retire-20261220-r3/` and `-r4/`).
+
+**THE EXECUTOR'S PRE-APPLY CAPTURE.** The retire executor
+(`scripts/maintenance/retire_stage_trees.sh`) now CAPTURES the sidecar facts BEFORE
+`git worktree remove` for every RETIRE tree whose S6 receipt is absent. The predicate is S6's
+own: **"RECEIPT ABSENT" INCLUDES AN UNREADABLE RECEIPT** — a `releases/<v>/manifest.json` that
+was retention-evicted, and a manifest that carries no `stage_provenance` block (every release
+staged before this receipt landed), are the SAME absence — and the executor reads the block as
+ABSENT unless it is a NON-EMPTY object (missing key / non-object / empty object ⇒ absent — the
+conservative direction: capture rather than skip). A receipt-PRESENT tree is untouched: no
+capture, no output, unchanged behaviour.
+
+**THE RECORD.** For each captured tree the executor writes
+`<evidence-dir>/<tree-basename>/s6-attestation.json` (schema `s6-attestation-v1`, written via a
+`.tmp` file + atomic rename) plus BOTH sidecar copies at their TREE-RELATIVE paths under the
+same directory (`dist/ensemble-prod.build-provenance.json` and
+`frontend/dist/frontend/browser/index.html.build-provenance.json`). The record carries each
+sidecar's sha256 (of the sidecar FILE bytes) and its parsed fields VERBATIM. A MISSING sidecar
+is recorded `absent` explicitly and NEVER blocks the retire; an UNREADABLE sidecar is recorded
+`unreadable` and likewise never blocks. `build-identity=UNPROVEN` (attribution S2b) is
+UNCHANGED — the capture only makes it EVIDENCED.
+
+**THE EVIDENCE DIR.** `--evidence-dir PATH` (env `ENSEMBLE_RETIRE_EVIDENCE_DIR`); in `--apply`
+the DEFAULT is `<install_root>/data/evidence/stage-tree-retire-<YYYYMMDD>/`. A dry run writes a
+PREVIEW record (apply=False, `s6-attestation-preview:` on stderr) ONLY when the dir is given
+EXPLICITLY — without an explicit dir a dry run writes NOTHING (the real-inventory canary stays
+read-only), and nothing timestamped reaches stdout (stdout is byte-identical with vs without
+the flag).
+
+**FAIL-CLOSED.** In `--apply` a receipt-absent RETIRE tree whose attestation cannot be WRITTEN
+is refused: `REFUSE(now-attestation-unwritable)` on stderr, rc=4, and NOTHING is removed for
+that tree — the same fail-closed shape as the per-removal occupancy gate.
+
 ### RETIRE-RULE DECISION POINTS — THE DEFAULTS ARE FROZEN
 
 Three questions sit on the RETIRE side of this class. Each is recorded here with the
@@ -781,6 +824,9 @@ untouched and never forced.
 build-provenance facts live in TWO places. They used to live ONLY inside the stage tree
 (the FE sidecar is deliberately excluded from the payload); the DURABLE RECEIPT is now
 the stage-time record that OUTLIVES the tree.
+
+**AMENDED 2026-12-21:** the EXECUTOR implements this capture for the RETIRE path
+(2026-12-21) — see the S6 addendum in §3.
 
 ### READ ORDER — THE DURABLE RECEIPT FIRST, THE SIDECARS SECOND
 

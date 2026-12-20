@@ -141,7 +141,9 @@ JSON
 #     claims nothing inside this sandbox — a missing or empty read is
 #     OWNERSHIP_UNKNOWN, and OWNERSHIP_UNKNOWN refuses.
 CENSUS="$SANDBOX/census.json"
-printf '%s\n' '{"wt.claim.probe-lane": {"path": "/nonexistent/probe-lane", "state": "closed", "slug": "probe-lane"}}' > "$CENSUS"
+# N2 scope-marker gate (executor ~L793): a BARE object is refused as a
+# single-partition read, so the fixture uses the whole-table shape.  `context_keys` stays omitted — a legacy census without it reproduces today's classification, which is what N9's probes rely on.
+printf '%s\n' '{"scope": "whole-table", "rows": {"wt.claim.probe-lane": {"path": "/nonexistent/probe-lane", "state": "closed", "slug": "probe-lane"}}}' > "$CENSUS"
 # (c) the PROCESS CENSUS: a COMPLETE read with no holder.  The host's real
 #     /proc is unreadable for most entries as a non-root user, so the pack
 #     uses the executor's own --proc-root test seam instead: an empty root

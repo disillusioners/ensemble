@@ -212,6 +212,20 @@ a proof, never a process name — `gpg-agent` is not added to any vocabulary), a
 seam run (`--proc-root <fixture>`) abstains and stays fail-closed. The two-leg strict
 merge and the `REFUSE(now-occupancy-unknown)` line shape are unchanged.
 
+NOTE (2026-12-21) — S6 PRE-APPLY ATTESTATION CAPTURE (cross-reference): from
+2026-12-21 the executor CAPTURES the build-provenance sidecar facts BEFORE
+`git worktree remove` for every RETIRE tree whose S6 receipt is absent (the
+receipt predicate is the sibling runbook's S6 one: an unreadable or block-less
+manifest is the SAME absence, and the block counts as present only when it is a
+NON-EMPTY object). `--evidence-dir PATH` (env `ENSEMBLE_RETIRE_EVIDENCE_DIR`)
+names where the per-tree `s6-attestation.json` record + both sidecar copies
+land; the `--apply` default is `<install-root>/data/evidence/stage-tree-retire-<YYYYMMDD>/`;
+a dry run previews ONLY with an explicit dir (stdout byte-identity holds). A
+MISSING sidecar is recorded `absent` and never blocks; an attestation that
+cannot be WRITTEN is fail-closed: `REFUSE(now-attestation-unwritable)` rc=4,
+nothing removed for that tree. See the S6 addendum in
+`docs/runbooks/stage-tree-lifecycle.md` §3.
+
 PER-TREE VERIFICATION — all axes recorded for every candidate:
 1. **clean/dirty** — `git status --porcelain`.  A dirty tree is REPORTED as
    dirty and REFUSED by default: dirt may be the only copy of someone's
@@ -323,6 +337,12 @@ scripts/maintenance/retire_stage_trees.sh --census <census.json>
 # with the owner-liveness leg (read-only instances read)
 scripts/maintenance/retire_stage_trees.sh --census <census.json> \
     --instance-status <instance-status.json>
+# with the S6 pre-apply attestation capture — [--evidence-dir PATH]
+# (env ENSEMBLE_RETIRE_EVIDENCE_DIR; the --apply default is
+# <install-root>/data/evidence/stage-tree-retire-<YYYYMMDD>/; a dry run
+# previews only with an explicit dir)
+scripts/maintenance/retire_stage_trees.sh --apply --census <census.json> \
+    --evidence-dir <evidence-dir>
 # act (promote-success event / scheduler)
 scripts/maintenance/retire_stage_trees.sh --apply --census <census.json>
 
