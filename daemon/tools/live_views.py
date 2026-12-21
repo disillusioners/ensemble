@@ -231,10 +231,12 @@ def create_live_view_tools(manager: "InstanceManager", current_instance_id: str)
           ALWAYS returned on every call (first-mint /
           idempotent / locked — the owner must see why
           ``refresh=True`` is needed).
-        * ``Authenticated URL`` — the legacy direct URL
-          (``/views/<root>/<path>``). Unchanged by this
-          feature; preserved so an agent that needs the
-          behind-OAuth-proxy URL still has it in one call.
+        * ``Authenticated URL`` — the direct (behind-OAuth) URL
+          (``/views/<root>/<path>``). Its base is
+          ``live_views.authenticated_base_url`` (fallback:
+          ``external_base_url``); carries no passcode param. Preserved
+          so an agent that needs the behind-OAuth-proxy URL still has it
+          in one call.
         * ``Generation`` — the passcode row's generation
           counter; incremented by ``refresh=True`` (silently
           revokes ALL outstanding grant cookies — ADR D3).

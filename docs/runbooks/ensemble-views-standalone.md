@@ -12,6 +12,10 @@ daemon is **untouched** throughout (no role drop-in, no restart, no base-URL cha
 
 **Commission:** ENSEMBLE-53 — *the public live-views surface moves off the main daemon's
 port into its own process*, so the main (`www.ensem.dev`) can become private-access only.
+**(Post-flip state — ENSEMBLE-53 step 4, landed 2026-12-20):** the mint base is
+`view.ensem.dev` (the shipped `config.yaml` `external_base_url`; the satellite already
+resolves it from its UNIT-OWNED env), and `www.ensem.dev` is the private main — the
+AUTHENTICATED lane's origin (the new optional `live_views.authenticated_base_url`).
 Board item: `wi-d4cd7ddc`. Design plan of record:
 `.agents/shared/planning/live-views-standalone-public-surface/`.
 
@@ -117,6 +121,16 @@ All must hold before §(b). STOP and report if any fails.
   2027-02-25). `www` soak baseline: `/views/public/board/index.html` 200,
   `/views/public/assets/mermaid/mermaid.min.js` 200, `/views/public/` 404,
   `/views/livez` 200 JSON (main lane).
+  **UPDATE (measured 2026-12-20, HEAD-only — the post-flip scope):** on `view.ensem.dev`
+  ONLY `PathPrefix /views/public` forwards (→ `ensemble-views:9850`); the direct lane
+  `/views/<root>/<path>`, `/views/livez` and `/api/*` are **404** there. On `www.ensem.dev`
+  the direct lane is ALIVE (`/views/board/index.html` → **302 →
+  `/api/auth/login?return_to=…`**, behind the daemon's own auth), but
+  `/views/public/qa-app/entry.js` is **404 `application/json`** on `www` (the main 9797
+  serving it) while the same path is `200 application/javascript` on `view.ensem.dev` ⇒ the
+  Angular SHELL Q&A views render ONLY on `view.ensem.dev`; template-rendered pages
+  self-contain their assets and load on both hosts. (The repo manifest's `www`
+  `/views/public` → 9850 rule is NOT what is live — see the §(i) note.)
 
 ---
 
@@ -206,11 +220,24 @@ Environment=FORWARDED_ALLOW_IPS=192.168.1.101,192.168.1.102,192.168.1.103,192.16
 # without forwarding it would be the E6-(d) trap.
 ```
 
+**Post-flip annotation (2026-12-20, ENSEMBLE-53 step 4).** The quoted drop-in text above is
+the 2026-12-18 artifact and stays verbatim. Its "(www.ensem.dev during the soak)"
+parenthetical describes the SOAK-TIME state: since the step-4 flip the shipped
+`config.yaml` carries `external_base_url: https://view.ensem.dev` — the satellite's
+UNIT-OWNED env and the shared yaml now AGREE, so the boot's `external_base_url DISAGREEMENT`
+WARN (measured 2026-12-20 20:23:05Z while the install yaml still said `www`: `… the ENV tier
+says https://view.ensem.dev … the install yaml says https://www.ensem.dev … ENV WINS`)
+disappears after the install edit — and `www.ensem.dev` is the main's AUTHENTICATED lane
+origin (the new optional `live_views.authenticated_base_url`). The rule itself — the public
+base URL is UNIT-OWNED on this unit, never a `.env` line — is unchanged.
+
 **Three rules this drop-in encodes (each is a trap, not a style choice):**
 
 1. **`ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL` is UNIT-OWNED, never the shared `.env`.** The main
    daemon reads the same `.env`; a `.env` line would flip BOTH processes at once. The shared
-   `.env` is the main's lane (`www.ensem.dev` during the soak).
+   `.env` is the main's lane (`www.ensem.dev` during the soak; since the 2026-12-20 step-4
+   flip the main resolves `view.ensem.dev` from its yaml tier and carries `www.ensem.dev`
+   as the AUTHENTICATED base).
 2. **`FORWARDED_ALLOW_IPS` = the five Envoy nodes; never `*`.** The live `.env` carries no
    `FORWARDED_ALLOW_IPS`, so this inherited value is the one the wrapper emits to the child.
 3. **`ENSEMBLE_DATA_DIR` / `DATA_DIR` are deliberately ABSENT.** The wrapper forwards neither
@@ -522,6 +549,17 @@ excludes it by construction.
 applied. The `www` route stays `ensemble/ensemble-ensem-dev-route` gen 2: single rule
 `PathPrefix /` → `ensemble-live:9797`, no filters. `www.ensem.dev` has no public A record.
 `httproute.yaml` at `6cfddf6` is committed, not applied.
+
+**Repo-vs-live divergence (observed 2026-12-20 — recorded FOR the edge lane; no edge change
+is prescribed or applied here).** The repo manifest's `httproute.yaml` (:43-53,
+data-center-scripts) carries a `www` `PathPrefix /views/public` → `ensemble-views:9850`
+rule, but it is NOT what is live: measured 2026-12-20 (HEAD-only), `www.ensem.dev` serves
+`/views/public` from the MAIN (`9797`) — `/views/public/qa-app/entry.js` answers `404
+application/json` on `www` while the same path is `200 application/javascript` on
+`view.ensem.dev` (the sidecar-only root). Template-rendered pages self-contain their assets
+and load on both hosts. The `www` route described above (gen 2, single rule) matches the
+live state; the manifest's extra rule does not — reconciling it is the data-center-scripts
+lane's call.
 
 **Receipt.** `service/ensemble-views`, `endpoints/ensemble-views` (`192.168.1.151:9850`),
 `ensemble-views-ensem-dev-route` (https listener) + `-redirect-to-https` (http listener) — both

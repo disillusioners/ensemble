@@ -438,3 +438,37 @@ class TestReadOnlyField:
         )
         assert "html" not in entry.allowed_extensions
         assert entry.read_only is True
+
+
+# ===========================================================================
+# ENSEMBLE-53 D5 — authenticated_base_url field
+# ===========================================================================
+
+
+class TestAuthenticatedBaseUrlField:
+    def test_default_is_none(self):
+        assert LiveViewsConfig().authenticated_base_url is None
+
+    def test_yaml_value_flows_to_field(self):
+        cfg = LiveViewsConfig(authenticated_base_url="https://www.ensem.dev")
+        assert cfg.authenticated_base_url == "https://www.ensem.dev"
+
+    def test_env_fills_when_yaml_silent(self, monkeypatch):
+        monkeypatch.setenv(
+            "ENSEMBLE_LIVE_VIEWS_AUTHENTICATED_BASE_URL", "https://www.ensem.dev"
+        )
+        cfg = LiveViewsConfig()
+        assert cfg.authenticated_base_url == "https://www.ensem.dev"
+
+    def test_env_absent_leaves_none(self, monkeypatch):
+        monkeypatch.delenv(
+            "ENSEMBLE_LIVE_VIEWS_AUTHENTICATED_BASE_URL", raising=False
+        )
+        cfg = LiveViewsConfig()
+        assert cfg.authenticated_base_url is None
+
+    def test_description_names_env_var_and_neutral(self):
+        field = LiveViewsConfig.model_fields["authenticated_base_url"]
+        desc = field.description or ""
+        assert "ENSEMBLE_LIVE_VIEWS_AUTHENTICATED_BASE_URL" in desc
+        assert "NEUTRAL" in desc

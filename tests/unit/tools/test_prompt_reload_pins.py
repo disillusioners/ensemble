@@ -218,6 +218,11 @@ class TestTheAriOnlyAllowList:
         # disk-watchdog lane appended "disk-watchdog" after it
         # (2026-12-13, merged 2026-12-15) — the array length grew
         # 45 -> 46.
+        # shared_meta_kv removal (2026-12-21, Emperor ruling; commission
+        # ari-shared-meta-kv-removal) REMOVED the mid-array entry after
+        # "context" — the array length shrank 46 -> 45; the relative
+        # pins are unaffected (the removed entry sat before
+        # prompt-reload).
         i = allow.index(CATEGORY)
         assert allow[i + 1] == "prompt-assent", (
             "the prompt-reload entry must sit IMMEDIATELY BEFORE the "
@@ -232,7 +237,7 @@ class TestTheAriOnlyAllowList:
         assert allow[i + 7] == "dynamic-skill"
         assert allow[i + 8] == "supersession-census"
         assert allow[i + 9] == "disk-watchdog"
-        assert len(allow) == 46
+        assert len(allow) == 45
 
     def test_no_other_agent_carries_the_category(self) -> None:
         offenders: list[str] = []
