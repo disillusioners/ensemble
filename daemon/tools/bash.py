@@ -698,6 +698,22 @@ class BashProcessRegistry:
                     f"bash cleanup: killpg({entry.pgid}) failed: "
                     f"{type(e).__name__}: {e}"
                 )
+            # C-3 — the RELEASE side of the carried handle.  The terminate
+            # above is a KILL REQUEST; the release is the unit CLEANUP
+            # (``systemctl stop`` + ``reset-failed``) — the stop that
+            # CONFIRMS the unit is gone and clears the ``failed`` unit row
+            # so it does not linger until the boot sweep.  Without it the
+            # paper does NOT come back on this path: the guard's record
+            # survives until the 25-tick liveness sweep retires it.
+            # The release sits AFTER the counted killpg so a stop that
+            # makes the ``--wait`` client exit can never drop the
+            # ``killed`` count, and it sits OUTSIDE the killpg try/except
+            # so a group-kill failure can never skip the RAM reclaim.
+            if armed is not None:
+                try:
+                    _release_armed(armed)
+                except Exception:
+                    pass
 
         # bash-tool orphan reaper Phase 2 (D4): durable-row reach —
         # strictly additive AFTER the RAM killpg pass, dedup'd by pgid.
@@ -1740,6 +1756,8 @@ async def bash(
                     unit=prepared.unit,
                     capability_reason=prepared.capability_reason,
                     capability=prepared.capability_reason,
+                    # C-4 — the SCOPED ALTERNATIVE (what to run instead).
+                    hint=getattr(prepared, "refusal_hint", "") or "",
                     # C2 — WHO was holding the fleet when this admission
                     # was refused (the TOP holders by paper).
                     holders_total=int(getattr(prepared, "holders_total", 0) or 0),

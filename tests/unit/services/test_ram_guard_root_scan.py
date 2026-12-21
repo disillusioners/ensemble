@@ -24,10 +24,17 @@ RAISES, so a refusal is proven to happen BEFORE the admission.
 
 from __future__ import annotations
 
+import importlib
+import json
+import logging
+
 import pytest
 
 from daemon.services.ram_guard import spawn as spawn_module
-from daemon.services.ram_guard.errors import PRE_SPAWN_REFUSAL_REASONS
+from daemon.services.ram_guard.errors import (
+    ENVELOPE_KEYS,
+    PRE_SPAWN_REFUSAL_REASONS,
+)
 from daemon.services.ram_guard.reasons import (
     REASON_ROOT_FS_SCAN_REFUSED,
     REASON_SET,
@@ -205,3 +212,163 @@ class TestTheHelperSurfaceIsOneName:
         ):
             assert not hasattr(spawn_module, alias), alias
         assert "command_is_root_fs_scan" in spawn_module.__all__
+
+
+# ── (C-4) — the ``du`` operand walker + the NAMEABLE refusal ──────────────
+
+
+class TestTheDuOperandWalker:
+    """(C-4) — ``du`` joins the search-tool set, with its OWN walker.
+
+    **The operator ruling.**  ``du`` is a whole-filesystem traversal tool,
+    so it joins the search-tool set and gets a ``du`` operand walker
+    built on the existing ``os.path.normpath`` normaliser.  The **ROOT
+    SET STAYS ``/`` ONLY** (settled: the port_holder's own ``/proc/*/fd``
+    walk must stay legal), the ROOT OPERAND alone is the offence (the
+    same rule as ``rg`` / ``ag`` / ``find`` — ``du`` takes no pattern and
+    recurses by default), and the refusal must be **LOUD AND NAMEABLE**
+    with the **SCOPED ALTERNATIVE** carried in its message.
+
+    **The ``-x`` nuance, stated.**  ``-x`` / ``--one-file-system`` does
+    NOT make the ROOT operand legal: the alternative the refusal names
+    is a **TARGETED PATH** (``du -shx <path>``), not a flag.
+    """
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "du -sh /",
+            "du -s /",
+            "du /",
+            "du -sh //",
+            "du -sh /./",
+            "du -shx /",
+            "du -d 1 /",
+            "du --max-depth 1 /",
+            "du --max-depth=1 /",
+            "du --exclude foo /",
+            "sudo -n du -sh /",
+            "/bin/sh -c 'du -sh / 2>/dev/null | head -5'",
+            ["du", "-sh", "/"],
+        ],
+    )
+    def test_a_du_over_the_root_is_refused(self, command):
+        """THE REFUSE LEG — the ROOT operand is the offence."""
+        assert command_is_root_fs_scan(command) != ""
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            # The mandated negative control: a TARGETED path is ALLOWED —
+            # with the ``-x`` flag, as the ruling names it.
+            "du -shx /home/nea/ensemble-src-wt-ramguard-cancel-unit-stop",
+            "du -sh /home/nea/x",
+            "du -h --max-depth=1 /home/nea/x",
+            "du -d 1 /home/nea/x",
+            "du --exclude foo /home/nea/x",
+            # The scope fence: the ROOT SET is ``/`` ONLY — the
+            # port_holder's own ``/proc/*/fd`` walk stays LEGAL.
+            "du -sh /proc/1234/fd",
+            "du -sh /sys",
+            # No operand at all.
+            "du -sh",
+            "du -sh .",
+        ],
+    )
+    def test_a_du_over_a_targeted_path_is_allowed(self, command):
+        """THE NEGATIVE CONTROL LEG — a targeted path is not refused."""
+        assert command_is_root_fs_scan(command) == ""
+
+    def test_the_refusal_is_nameable_and_carries_the_scoped_alternative(self, caplog):
+        """LOUD AND NAMEABLE — the typed reason, the tool, the alternative."""
+        with caplog.at_level(
+            logging.ERROR, logger="daemon.services.ram_guard.spawn"
+        ):
+            prepared = prepare_spawn(
+                guard=None,
+                tracking_id="t-du-root",
+                instance_id="i-1",
+                lane="bash",
+                command="du -sh /",
+            )
+        assert prepared.admitted is False
+        # NAMEABLE — the typed reason rides the refusal.
+        assert prepared.reason == REASON_ROOT_FS_SCAN_REFUSED
+        # The SCOPED ALTERNATIVE rides the refusal.
+        assert "du -shx" in prepared.refusal_hint
+        assert "TARGETED path" in prepared.refusal_hint
+        # LOUD — the daemon log names the reason, the TOOL and the
+        # alternative.
+        messages = [record.getMessage() for record in caplog.records]
+        assert any(REASON_ROOT_FS_SCAN_REFUSED in m for m in messages), messages
+        assert any("tool=du" in m for m in messages), messages
+        assert any("du -shx" in m for m in messages), messages
+
+    def test_the_refusal_envelope_carries_the_scoped_alternative(self):
+        """The AGENT-VISIBLE message carries the alternative."""
+        from daemon.services.ram_guard.errors import build_refusal_envelope
+
+        raw = build_refusal_envelope(
+            REASON_ROOT_FS_SCAN_REFUSED,
+            surface="bash.exec",
+            hint="use a TARGETED path instead (e.g. `du -shx <path>`)",
+        )
+        payload = json.loads(raw)
+        assert payload["reason"] == REASON_ROOT_FS_SCAN_REFUSED
+        assert "du -shx <path>" in payload["message"]
+        # The 38-key envelope shape is UNCHANGED — the hint rides the
+        # message TAIL, it never adds a key.
+        assert tuple(payload.keys()) == ENVELOPE_KEYS
+
+    def test_the_du_walker_is_the_code_under_test(self, monkeypatch):
+        """MUTATION PROOF — the walker was really REACHED.
+
+        The module under test is resolved with ``importlib`` (a bare
+        ``import daemon.services.ram_guard.spawn as s`` has bitten this
+        repo before: a mutation applied to the wrong object is silently
+        discarded and the suite reports a FALSE GREEN).  The walker is
+        intercepted with a COUNTING spy and the count is asserted ``> 0``
+        — a spy that was never reached cannot pass as a proof.
+        """
+        spawn = importlib.import_module("daemon.services.ram_guard.spawn")
+        calls: list = []
+        real = spawn._root_scan_du_paths
+
+        def _counting(args):
+            calls.append(list(args))
+            return real(args)
+
+        monkeypatch.setattr(spawn, "_root_scan_du_paths", _counting)
+        assert command_is_root_fs_scan("du -sh /") != ""
+        assert len(calls) > 0, (
+            "the du walker was NEVER reached — the interception cannot "
+            "prove anything"
+        )
+        assert calls[-1] == ["-sh", "/"], calls
+
+    def test_a_negative_control_runs_the_same_walker_over_a_targeted_path(
+        self, monkeypatch
+    ):
+        """THE NEGATIVE CONTROL — the SAME walker, a NON-root operand.
+
+        The walker MUST run (it is what computes the operands), so the
+        negative control is not "the walker was skipped" but "the walker
+        found a TARGETED path and nothing was refused".
+        """
+        spawn = importlib.import_module("daemon.services.ram_guard.spawn")
+        calls: list = []
+        real = spawn._root_scan_du_paths
+
+        def _counting(args):
+            calls.append(list(args))
+            return real(args)
+
+        monkeypatch.setattr(spawn, "_root_scan_du_paths", _counting)
+        assert command_is_root_fs_scan("du -sh /home/nea/x") == ""
+        assert len(calls) > 0, (
+            "the du walker was NEVER reached — the interception cannot "
+            "prove anything"
+        )
+        # The walker saw the TARGETED path, never the ROOT.
+        assert calls[-1] == ["-sh", "/home/nea/x"], calls
+        assert "/" not in calls[-1], calls

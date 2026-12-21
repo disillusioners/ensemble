@@ -1930,6 +1930,8 @@ class BackgroundProcessManager:
                 unit=prepared.unit,
                 capability_reason=prepared.capability_reason,
                 capability=prepared.capability_reason,
+                # C-4 — the SCOPED ALTERNATIVE (what to run instead).
+                hint=getattr(prepared, "refusal_hint", "") or "",
                 # C2 — WHO was holding the fleet when this admission was
                 # refused (the TOP holders by paper).
                 holders_total=int(getattr(prepared, "holders_total", 0) or 0),

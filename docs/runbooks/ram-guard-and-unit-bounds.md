@@ -1296,6 +1296,38 @@ OWN UNIT — AND IT IS NOT A BOUNDARY.** On this platform there is **no hard bou
 escape unless the fence is ON (§K.3.g). The containment weight therefore rests on the ledger's
 fleet cap plus the unit's `MemoryMax`, and the escape risk is NAMED, not closed.
 
+#### K.3.d.1 The root-fs recursive-scan tripwire — the ROOT OPERAND only
+
+> **THE CANDIDATE IS EVALUATED ON THE COMMAND TEXT ONLY.** A command carried in the tool call's
+> **`input`/stdin** is **NOT a candidate** — the tripwire reads the `command` field, never the
+> bytes the child reads on stdin. (The stdin stream is out of scope by design; the refusal is
+> about the command the agent typed, not about what the child later consumes.)
+
+**What it refuses** — a command that names the **ROOT** (`/`) as a recursive traversal root:
+
+| Tool | Recurses by default? | Refused |
+|---|---|---|
+| `grep` | **NO** — only `-r` / `-R` / `--recursive` / `-d recurse` (combined clusters walked letter by letter) | `grep -rl <pat> /` |
+| `rg` / `ag` | YES | `rg <pat> /` |
+| `find` | YES (the path operands come first, after the leading no-argument options) | `find / -name x` |
+| `du` | YES (it takes no pattern — EVERY non-option operand is a path) | `du -sh /` |
+
+**The ROOT SET IS `/` — ONLY.** `/proc` and `/sys` are **NOT** refused (settled with the
+operator: the port_holder's own `/proc/*/fd` walk must stay legal), so `find /proc -name x` and
+`du -sh /proc/1234/fd` are **ALLOWED**. A **TARGETED PATH** is allowed whatever the flags:
+`du -shx /home/nea/x` is ALLOWED while `du -sh /` is REFUSED — the alternative the refusal names
+is a **targeted path**, NOT a flag. (`-x` / `--one-file-system` does **not** make the ROOT operand
+legal.)
+
+**The refusal is LOUD AND NAMEABLE.** The typed reason is **`root-fs-scan-refused`** (it rides
+the same 38-key envelope as every other refusal), the daemon log names the offending **tool**, and
+the agent-visible message carries the **SCOPED ALTERNATIVE** — e.g. *"use a TARGETED path instead
+(e.g. `du -shx <path>`)"*. A refusal that only says "no" is not actionable.
+
+**What it is NOT:** a boundary. It is a TEXT tripwire — an obfuscated payload (a variable, a
+base64 blob, a shell function, a deeper `-c` nesting) can still smuggle the call past it. The
+residual is stated, not hidden.
+
 #### K.3.b Why the sampling lane cannot be the primary (the measured burst)
 
 The sampling lane (`linux-tracked`) is the **always-on second line**, not the primary, because it

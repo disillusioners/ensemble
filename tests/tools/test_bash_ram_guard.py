@@ -2360,6 +2360,13 @@ class TestCleanupInstanceStopsTheUnit:
     The registry carries the ARMED handle of every contained exec; the
     RAM tier hands it to ``_terminate_armed(force=True)`` FIRST, then
     ``_kill_group`` — the same order the cancel arm keeps.
+
+    **(C-3) — the RELEASE side.**  The terminate is a KILL REQUEST; the
+    RELEASE is the unit CLEANUP (``systemctl stop`` + ``reset-failed``) —
+    the stop that CONFIRMS the unit is gone and clears the ``failed``
+    unit row so it does not linger until the boot sweep.  Without the
+    release the paper does NOT come back on this path: the guard's
+    record survives until the 25-tick liveness sweep retires it.
     """
 
     async def test_the_ram_tier_terminates_the_armed_unit_before_kill_group(
@@ -2376,18 +2383,29 @@ class TestCleanupInstanceStopsTheUnit:
             order.append(("terminate_armed", handle, bool(force)))
             return True
 
+        def _release(handle):
+            order.append(("release_armed", handle))
+            return True
+
         def _kill_group(pgid):
             order.append(("kill_group", pgid))
 
         terminate_spy = MagicMock(side_effect=_terminate)
+        release_spy = MagicMock(side_effect=_release)
         monkeypatch.setattr(bash_module, "_terminate_armed", terminate_spy)
+        monkeypatch.setattr(bash_module, "_release_armed", release_spy)
         monkeypatch.setattr(registry, "_kill_group", _kill_group)
         killed = await registry.cleanup_instance(INSTANCE)
         assert killed == 1
         assert terminate_spy.call_args_list == [call(armed, force=True)]
+        # (C-3) — the RELEASE side of the carried handle: the SAME handle,
+        # once.  It runs AFTER the counted killpg, so a stop that makes the
+        # ``--wait`` client exit can never drop the ``killed`` count.
+        assert release_spy.call_args_list == [call(armed)]
         assert order == [
             ("terminate_armed", armed, True),
             ("kill_group", 4242),
+            ("release_armed", armed),
         ]
         assert registry.tracked_count() == 0
 
@@ -2396,7 +2414,9 @@ class TestCleanupInstanceStopsTheUnit:
         from unittest.mock import MagicMock
 
         terminate_spy = MagicMock()
+        release_spy = MagicMock()
         monkeypatch.setattr(bash_module, "_terminate_armed", terminate_spy)
+        monkeypatch.setattr(bash_module, "_release_armed", release_spy)
         registry = bash_module.BashProcessRegistry()
         await registry.register(INSTANCE, 4242, 4242)  # armed defaults to None
         killed: list[int] = []
@@ -2404,6 +2424,9 @@ class TestCleanupInstanceStopsTheUnit:
         assert await registry.cleanup_instance(INSTANCE) == 1
         assert killed == [4242]
         assert terminate_spy.call_args_list == []
+        # (C-3) — and the RELEASE never reaches the enforcer either: an
+        # unarmed entry has no unit to clean up.
+        assert release_spy.call_args_list == []
 
 
 class _CgroupUnitEnforcer(LaneEnforcer):

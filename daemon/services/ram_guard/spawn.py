@@ -707,7 +707,31 @@ def command_mints_unit(command: Any) -> str:
     return ""
 
 
-_ROOT_FS_SCAN_TOOLS = frozenset({"grep", "rg", "ag", "find"})
+_ROOT_FS_SCAN_TOOLS = frozenset({"grep", "rg", "ag", "find", "du"})
+
+#: The ``du`` SHORT options whose value is a SEPARATE token (never a path).
+#: Only ``-d`` (the depth) takes a value; every other ``du`` short option
+#: is a boolean flag (``-s`` summarize, ``-h`` human-readable, ``-x``
+#: one-file-system, ``-c`` count, ``-a`` all, ``-k``/``-m``/``-g`` blocks,
+#: ``-b`` bytes, ``-L``/``-H``/``-P`` dereference).
+_DU_VALUE_SHORTS = frozenset({"d"})
+
+#: The ``du`` LONG options whose value is a SEPARATE token (never a path).
+#: The boolean long options (``--summarize``, ``--one-file-system``,
+#: ``--all``, ``--bytes``, ``--apparent-size``, ``--null``,
+#: ``--count-links``, ``--separate-dirs``, ``--inodes``,
+#: ``--dereference-args``) are deliberately ABSENT: they consume nothing.
+_DU_VALUE_LONGS = frozenset(
+    {
+        "--max-depth",
+        "--block-size",
+        "--exclude",
+        "--exclude-from",
+        "--files0-from",
+        "--threshold",
+        "--time",
+    }
+)
 
 #: ``find`` options that PRECEDE the path operands and take NO argument.
 _FIND_LEADING_FLAGS = frozenset({"-H", "-L", "-P"})
@@ -925,7 +949,51 @@ def _root_scan_path_operands(base: str, args: List[str]) -> List[str]:
         return paths
     if base == "grep":
         return _root_scan_grep_argv(args)[1]
+    if base == "du":
+        return _root_scan_du_paths(args)
     return _root_scan_search_paths(base, args)
+
+
+def _root_scan_du_paths(args: List[str]) -> List[str]:
+    """The PATH operands of a ``du`` argv.
+
+    ``du`` takes NO PATTERN and recurses BY DEFAULT, so EVERY non-option
+    operand is a path — the ROOT operand alone is the offence (the same
+    rule as ``rg`` / ``ag`` / ``find``).  An option whose value is a
+    SEPARATE token (``-d 1``, ``--max-depth 1``, ``--exclude PAT``,
+    ``--exclude-from FILE``) consumes that token so it is never mistaken
+    for a path; an option written ``--max-depth=1`` carries its own value
+    and consumes nothing.
+
+    **The ROOT SET STAYS ``/`` ONLY.**  ``/proc`` and ``/sys`` are NOT
+    refused (the operator settled it: the port_holder's own
+    ``/proc/*/fd`` walk must stay legal), so ``du -sh /proc/1234/fd``
+    is ALLOWED.  A TARGETED path is allowed whatever the flags:
+    ``du -shx /home/nea/x`` is ALLOWED while ``du -sh /`` is REFUSED —
+    the alternative the refusal names is a TARGETED path, not a flag.
+    """
+    paths: List[str] = []
+    skip_next = False
+    for token in args:
+        if skip_next:
+            skip_next = False
+            continue
+        if token.startswith("--"):
+            name, has_value, _value = token.partition("=")
+            if not has_value and name in _DU_VALUE_LONGS:
+                skip_next = True
+            continue
+        if token.startswith("-") and len(token) > 1:
+            cluster = token[1:]
+            for offset, letter in enumerate(cluster):
+                if letter in _DU_VALUE_SHORTS:
+                    # ``-d 1`` (the value is the NEXT token) or ``-d1``
+                    # (the value is inside this token).
+                    skip_next = offset + 1 == len(cluster)
+                    break
+            continue
+        paths.append(token)
+    return paths
 
 
 def _root_scan_segment_offends(base: str, args: List[str]) -> bool:
@@ -943,8 +1011,8 @@ def _root_scan_segment_offends(base: str, args: List[str]) -> bool:
     return any(_root_scan_normalise_root(t) == "/" for t in paths)
 
 
-def _segment_root_fs_scan(tokens: List[str], depth: int = 0) -> str:
-    """The offending segment text, or '' if no root scan in this segment.
+def _segment_root_fs_scan(tokens: List[str], depth: int = 0) -> tuple:
+    """``(offending segment text, offending tool)`` — ``('', '')`` if none.
 
     Recurses into interpreter ``-c`` scripts, ``eval`` arguments and
     command substitutions — the classes the tripwire itself models, to
@@ -954,6 +1022,10 @@ def _segment_root_fs_scan(tokens: List[str], depth: int = 0) -> str:
     either: the existing coverage-flag mechanism
     (``tripwire_coverage_flags``) reports them, so they are never
     silently skipped.
+
+    The TOOL is returned alongside the text so the refusal can NAME the
+    offending shape and carry the tool's SCOPED ALTERNATIVE (a refusal
+    that only says "no" is not actionable).
     """
     i = 0
     n = len(tokens)
@@ -963,7 +1035,7 @@ def _segment_root_fs_scan(tokens: List[str], depth: int = 0) -> str:
         base = _tripwire_basename(tokens[i])
         i, _extra = _skip_wrapper_args(tokens, i + 1, base)
     if i >= n:
-        return ""
+        return "", ""
     base = _tripwire_basename(tokens[i])
     # Interpreter -c scripts / eval arguments: recurse into the script's
     # segments.
@@ -975,33 +1047,60 @@ def _segment_root_fs_scan(tokens: List[str], depth: int = 0) -> str:
         script = None
     if script and depth < TRIPWIRE_MAX_DEPTH:
         for piece in shell_segments(script):
-            off = _segment_root_fs_scan(_shell_tokens(piece), depth + 1)
+            off, tool = _segment_root_fs_scan(_shell_tokens(piece), depth + 1)
             if off:
-                return off
+                return off, tool
     # Command substitutions: recurse (EVERY segment class — the
     # interpreter's own arguments included).
     if depth < TRIPWIRE_MAX_DEPTH:
         for substitution in _substitution_scripts(" ".join(tokens)):
             for piece in shell_segments(substitution):
-                off = _segment_root_fs_scan(_shell_tokens(piece), depth + 1)
+                off, tool = _segment_root_fs_scan(_shell_tokens(piece), depth + 1)
                 if off:
-                    return off
+                    return off, tool
     if base not in _ROOT_FS_SCAN_TOOLS:
-        return ""
+        return "", ""
     if _root_scan_segment_offends(base, tokens[i + 1 :]):
-        return " ".join(tokens)
-    return ""
+        return " ".join(tokens), base
+    return "", ""
+
+
+#: The SCOPED ALTERNATIVE per tool — what the agent should run INSTEAD.
+#: A refusal that only says "no" is not actionable; every refusal names
+#: the tool's targeted-path form (``du -shx <path>`` and friends).
+_ROOT_FS_SCAN_ALTERNATIVES = {
+    "du": "use a TARGETED path instead (e.g. `du -shx <path>`)",
+    "grep": "use a TARGETED path instead (e.g. `grep -rl <pattern> <path>`)",
+    "rg": "use a TARGETED path instead (e.g. `rg <pattern> <path>`)",
+    "ag": "use a TARGETED path instead (e.g. `ag <pattern> <path>`)",
+    "find": "use a TARGETED path instead (e.g. `find <path> ...`)",
+}
+
+#: The generic alternative — the tool was not named.
+_ROOT_FS_SCAN_ALTERNATIVE_DEFAULT = (
+    "use a TARGETED path instead (the whole-filesystem root scan is refused)"
+)
+
+
+def _root_scan_alternative(tool: str) -> str:
+    """The SCOPED ALTERNATIVE for the offending tool ('' if unknown)."""
+    return _ROOT_FS_SCAN_ALTERNATIVES.get(tool, _ROOT_FS_SCAN_ALTERNATIVE_DEFAULT)
+
+
+def _root_scan_offense(command: Any) -> tuple:
+    """``(offending segment text, offending tool)`` — ``('', '')`` if none."""
+    for tokens in command_segments(command):
+        if not tokens:
+            continue
+        off, tool = _segment_root_fs_scan(tokens)
+        if off:
+            return off, tool
+    return "", ""
 
 
 def _root_scan_command(command: Any) -> str:
     """The offending segment of a ROOT-FS-WIDE RECURSIVE SCAN ('' if none)."""
-    for tokens in command_segments(command):
-        if not tokens:
-            continue
-        off = _segment_root_fs_scan(tokens)
-        if off:
-            return off
-    return ""
+    return _root_scan_offense(command)[0]
 
 
 command_is_root_fs_scan = _root_scan_command
@@ -1012,6 +1111,17 @@ def describe_capability(capability: Capability) -> str:
 
     ``"unavailable: <reason> (platform=<platform>)"`` — the operator
     learns BOTH that the capability is missing AND on which platform.
+
+    **THIS FUNCTION IS LIVE — DO NOT DELETE IT.**  (Determination
+    2026-12-22, the carrier's claim was FALSE.)  The carrier's
+    verification-round commit message claimed "the stray duplicate
+    ``describe_capability`` header is removed"; it was NOT — the carrier
+    removed the ALIAS cluster (``command_root_fs_scan`` / ``root_fs_scan``
+    / ``is_root_fs_scan`` / ``command_scans_root_fs``) and merely
+    DISPLACED this def.  It is still CALLED, at the
+    containment-unavailable refusal (below), and its rendering is pinned
+    by ``tests/unit/services/test_ram_guard_fix_cycle_c2.py``.  It is NOT
+    a duplicate and NOT dead.
     """
     available = bool(getattr(capability, "available", False))
     reason = str(getattr(capability, "reason", "") or "")
@@ -1053,6 +1163,12 @@ class PreparedSpawn:
     unit: Optional[str] = None
     #: The capability that made the containment unavailable.
     capability_reason: str = ""
+    #: The ACTIONABLE alternative for a refusal (the SCOPED ALTERNATIVE
+    #: the agent should use instead) — "" when the refusal has none.
+    #: The tripwire's root-fs-scan refusal carries the targeted-path form
+    #: (``du -shx <path>`` and friends): a refusal that only says "no" is
+    #: not actionable.
+    refusal_hint: str = ""
     #: The bytes this preparation RESERVED at admission (fix cycle C2).
     #: ``0`` when nothing was reserved (a tripwire refusal, an OFF gate).
     #: (v0.32.49: the PROVISIONAL paper ``min(F, ceiling)`` — the
@@ -1222,14 +1338,21 @@ def prepare_spawn(
             admitted=False,
             reason=REASON_UNIT_SPAWN_REFUSED,
         )
-    _root_scan = command_is_root_fs_scan(command)
+    _root_scan, _root_scan_tool = _root_scan_offense(command)
     if _root_scan:
+        # C-4 — the refusal is LOUD AND NAMEABLE: it names the offending
+        # TOOL and carries the SCOPED ALTERNATIVE (a TARGETED path), so
+        # the agent can act on it instead of guessing.
+        _root_scan_alternative_text = _root_scan_alternative(_root_scan_tool)
         logger.error(
             "ram-guard: tripwire REFUSED the command (tracking_id=%s "
-            "reason=%s) — recursive root-filesystem scan: '%s'%s",
+            "reason=%s) — recursive root-filesystem scan: '%s' "
+            "(tool=%s) — %s%s",
             tracking_id,
             REASON_ROOT_FS_SCAN_REFUSED,
             _root_scan,
+            _root_scan_tool or "unknown",
+            _root_scan_alternative_text,
             (
                 " — NOT-MODELLED CLASSES IN THIS COMMAND: " + ", ".join(_flags)
                 if _flags
@@ -1239,6 +1362,7 @@ def prepare_spawn(
         return PreparedSpawn(
             admitted=False,
             reason=REASON_ROOT_FS_SCAN_REFUSED,
+            refusal_hint=_root_scan_alternative_text,
         )
     if _flags:
         # The tripwire did NOT model a class in this command (a shell

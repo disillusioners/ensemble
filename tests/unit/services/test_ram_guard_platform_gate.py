@@ -371,6 +371,78 @@ def test_an_unimplemented_platform_refuses_and_names_itself(
     assert system_name in prepared.capability_reason
 
 
+def test_the_capability_renderer_is_live_and_reaches_the_refusal():
+    """``describe_capability`` is LIVE — it is NOT dead code (2026-12-22).
+
+    The carrier's verification-round commit message claimed "the stray
+    duplicate ``describe_capability`` header is removed".  That claim was
+    **FALSE**: the carrier removed the ALIAS cluster and merely DISPLACED
+    the def.  The def is still CALLED — here, at the containment-
+    unavailable refusal — and its rendering reaches the refusal envelope.
+    This pin exists so a future dead-code sweep cannot repeat the
+    carrier's error.
+    """
+    import importlib
+
+    spawn = importlib.import_module("daemon.services.ram_guard.spawn")
+    assert hasattr(spawn, "describe_capability")
+    # It is a module-level def (importable directly), not part of the
+    # curated ``__all__`` surface — that is fine: liveness is about the
+    # CALL SITE, not the export list.
+    assert callable(spawn.describe_capability)
+
+    calls: list = []
+    real = spawn.describe_capability
+
+    def _counting(capability):
+        calls.append(capability)
+        return real(capability)
+
+    from daemon.services.ram_guard.platform import base as platform_base
+
+    capability = platform_base.Capability(
+        available=False,
+        reason="systemd-run-absent",
+        detail="Linux",
+    )
+    assert real(capability) == "unavailable: systemd-run-absent (platform=Linux)"
+
+    # The CALL SITE is the containment-unavailable refusal: drive
+    # ``prepare_spawn`` with a guard whose enforcer is absent and read the
+    # rendered capability off the refusal.
+    class _NoEnforcerGuard:
+        containment_mode = "require"
+
+        def admit(self, **_kwargs):
+            from daemon.services.ram_guard.guard import AdmissionOutcome
+
+            return AdmissionOutcome(
+                admitted=True,
+                ceiling_bytes=256 * 1024 * 1024,
+                ceiling_source="mem-available",
+                budget={},
+                reason=None,
+                lane_key="daemon",
+                mem_available_bytes=0,
+            )
+
+        def resolve_enforcer(self, _mode=None):
+            return None, capability
+
+    prepared = spawn.prepare_spawn(
+        guard=_NoEnforcerGuard(),
+        tracking_id="t-renderer-live",
+        instance_id="i-1",
+        lane="bash",
+        command="echo hi",
+    )
+    assert prepared.admitted is False
+    assert prepared.reason == "containment-unavailable"
+    # The renderer produced this text — the def is on the LIVE path.
+    assert prepared.capability_reason == real(capability)
+    assert prepared.capability_reason == "unavailable: systemd-run-absent (platform=Linux)"
+
+
 class _FakeGuard:
     """The minimal guard double for the admission + enforcer seam."""
 
