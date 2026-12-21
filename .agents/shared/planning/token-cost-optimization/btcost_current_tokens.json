@@ -12,9 +12,10 @@
         "scope_query_source": "corpus[0] (task-01)"
       },
       "capability": "tool_less",
+      "knowledge_block_injected": false,
       "kv_ambient_tool_held": false,
       "per_call_total": {
-        "cl100k_base": 63418,
+        "cl100k_base": 58622,
         "component_values": {
           "context:blueprint (scope_on)": {
             "cl100k_base": 2213,
@@ -25,8 +26,8 @@
             "o200k_base": 237
           },
           "context:history": {
-            "cl100k_base": 190,
-            "o200k_base": 193
+            "cl100k_base": 191,
+            "o200k_base": 194
           },
           "context:pok": {
             "cl100k_base": 693,
@@ -41,8 +42,8 @@
             "o200k_base": 0
           },
           "system_prompt_total": {
-            "cl100k_base": 30385,
-            "o200k_base": 30189
+            "cl100k_base": 25588,
+            "o200k_base": 25413
           },
           "tool_schema_total": {
             "chars": 118414,
@@ -60,27 +61,28 @@
           "context:shared_meta_kv",
           "context:pok"
         ],
+        "kv_ambient_require_tool": true,
         "kv_ambient_state": "suppressed by ENSEMBLE_KV_AMBIENT_REQUIRE_TOOL gate",
         "kv_ambient_tool_held": false,
-        "o200k_base": 63807
+        "o200k_base": 59032
       },
       "per_spawn_total": {
-        "cl100k_base": 30519,
+        "cl100k_base": 25722,
         "note": "system_prompt_total + post_cache_appends (context_key + current-time + defense appends; language/timezone/platform defaults render no extra section). NOT part of per_call_total, whose system-prompt leg is the composed prompt per the brief.",
-        "o200k_base": 30326
+        "o200k_base": 25550
       },
       "post_cache_appends_tokens": {
         "cl100k_base": 134,
         "o200k_base": 137
       },
       "reconciliation": {
-        "composed_total_cl100k_base": 30385,
-        "composed_total_o200k_base": 30189,
+        "composed_total_cl100k_base": 25588,
+        "composed_total_o200k_base": 25413,
         "reconciled": true,
         "reconstruction_byte_identical": true,
         "section_rows": 10,
-        "section_sum_cl100k_base": 30373,
-        "section_sum_o200k_base": 30177,
+        "section_sum_cl100k_base": 25576,
+        "section_sum_o200k_base": 25401,
         "separator_overhead_cl100k_base": 12,
         "separator_overhead_o200k_base": 12,
         "separator_unit_cl100k_base": 2
@@ -145,11 +147,11 @@
         },
         {
           "cadence": "per-spawn (re-paid every LLM call)",
-          "chars": 49390,
-          "cl100k_base": 12370,
+          "chars": 29840,
+          "cl100k_base": 7573,
           "name": "tools_note",
           "note": "",
-          "o200k_base": 12320
+          "o200k_base": 7544
         },
         {
           "cadence": "per-spawn (re-paid every LLM call)",
@@ -164,7 +166,7 @@
           "chars": 5767,
           "cl100k_base": 1200,
           "name": "shared_knowledge",
-          "note": "offline harness: is_rag_enabled()=False; this row is the RAG-enabled production content (measured from agents/_prompt_system/knowledge.md; EXCLUDED from the composed total offline)",
+          "note": "measured through the NEW loader gate (ENSEMBLE_KB_BLOCK_REQUIRE_TOOL): SUPPRESSED (agent does not hold the knowledge category); RAG-enabled production content (is_rag_enabled()=False offline, measured from agents/_prompt_system/knowledge.md); the composed total reflects the real injection",
           "o200k_base": 1208
         },
         {
@@ -177,11 +179,11 @@
         },
         {
           "cadence": "per-spawn (re-paid every LLM call)",
-          "chars": 125055,
-          "cl100k_base": 30385,
+          "chars": 105505,
+          "cl100k_base": 25588,
           "name": "system_prompt_total",
           "note": "composed via compose_system_prompt (real loader inputs); reconstruction_byte_identical=True",
-          "o200k_base": 30189
+          "o200k_base": 25413
         },
         {
           "cadence": "per-spawn (system message)",
@@ -257,27 +259,27 @@
         },
         {
           "cadence": "every turn (inside Related Project block)",
-          "chars": 683,
-          "cl100k_base": 190,
+          "chars": 682,
+          "cl100k_base": 191,
           "name": "context:history",
           "note": "8-entry fixture; standalone section, wrapper excluded",
-          "o200k_base": 193
+          "o200k_base": 194
         },
         {
           "cadence": "every turn (stable id kv:{context_key} in-place supersede; stays in history)",
-          "chars": 7266,
-          "cl100k_base": 2305,
+          "chars": 4076,
+          "cl100k_base": 1071,
           "name": "context:shared_meta_kv",
           "note": "45 keys fd.<NN>.status; serialized sorted-indent JSON = 7232 bytes (~7.1 KB; the front door reported ~10 KB on a live Ari root \u2014 OFFLINE FIXTURE)",
-          "o200k_base": 2396
+          "o200k_base": 1165
         },
         {
           "cadence": "every turn (stable id kv:{context_key} in-place supersede; stays in history) \u2014 ONLY for agents holding shared_meta_kv since the tool-gate (front-door order 2026-12-21)",
-          "chars": 10056,
-          "cl100k_base": 2890,
+          "chars": 4082,
+          "cl100k_base": 1004,
           "name": "context:shared_meta_kv_populated_10kb",
           "note": "45 keys fd.<NN>.status with a ~100-char day-note per key; serialized sorted-indent JSON = 10022 bytes (~10 KB; the front door's live Ari-root shape before ari lost the tool: ~45 fd.* keys \u2248 10 KB \u2014 OFFLINE FIXTURE)",
-          "o200k_base": 2981
+          "o200k_base": 1089
         },
         {
           "cadence": "every turn (stable id pok:{project_id} in-place supersede)",
@@ -574,9 +576,10 @@
         "scope_query_source": "corpus[0] (task-01)"
       },
       "capability": "tool_less",
+      "knowledge_block_injected": true,
       "kv_ambient_tool_held": true,
       "per_call_total": {
-        "cl100k_base": 36983,
+        "cl100k_base": 36546,
         "component_values": {
           "context:blueprint (scope_on)": {
             "cl100k_base": 2213,
@@ -587,8 +590,8 @@
             "o200k_base": 237
           },
           "context:history": {
-            "cl100k_base": 190,
-            "o200k_base": 193
+            "cl100k_base": 191,
+            "o200k_base": 194
           },
           "context:pok": {
             "cl100k_base": 693,
@@ -599,12 +602,12 @@
             "o200k_base": 2259
           },
           "context:shared_meta_kv": {
-            "cl100k_base": 2305,
-            "o200k_base": 2396
+            "cl100k_base": 1071,
+            "o200k_base": 1165
           },
           "system_prompt_total": {
-            "cl100k_base": 15436,
-            "o200k_base": 15406
+            "cl100k_base": 16232,
+            "o200k_base": 16209
           },
           "tool_schema_total": {
             "chars": 57415,
@@ -622,29 +625,30 @@
           "context:shared_meta_kv",
           "context:pok"
         ],
+        "kv_ambient_require_tool": true,
         "kv_ambient_state": "injected",
         "kv_ambient_tool_held": true,
-        "o200k_base": 37301
+        "o200k_base": 36874
       },
       "per_spawn_total": {
-        "cl100k_base": 15570,
+        "cl100k_base": 16366,
         "note": "system_prompt_total + post_cache_appends (context_key + current-time + defense appends; language/timezone/platform defaults render no extra section). NOT part of per_call_total, whose system-prompt leg is the composed prompt per the brief.",
-        "o200k_base": 15543
+        "o200k_base": 16346
       },
       "post_cache_appends_tokens": {
         "cl100k_base": 134,
         "o200k_base": 137
       },
       "reconciliation": {
-        "composed_total_cl100k_base": 15436,
-        "composed_total_o200k_base": 15406,
+        "composed_total_cl100k_base": 16232,
+        "composed_total_o200k_base": 16209,
         "reconciled": true,
         "reconstruction_byte_identical": true,
-        "section_rows": 9,
-        "section_sum_cl100k_base": 15426,
-        "section_sum_o200k_base": 15396,
-        "separator_overhead_cl100k_base": 10,
-        "separator_overhead_o200k_base": 10,
+        "section_rows": 10,
+        "section_sum_cl100k_base": 16221,
+        "section_sum_o200k_base": 16198,
+        "separator_overhead_cl100k_base": 11,
+        "separator_overhead_o200k_base": 11,
         "separator_unit_cl100k_base": 2
       },
       "role": "developer",
@@ -718,7 +722,7 @@
           "chars": 3809,
           "cl100k_base": 795,
           "name": "shared_knowledge",
-          "note": "offline harness: is_rag_enabled()=False; this row is the RAG-enabled production content (measured from agents/_prompt_system/knowledge_no_force_explore.md; EXCLUDED from the composed total offline)",
+          "note": "measured through the NEW loader gate (ENSEMBLE_KB_BLOCK_REQUIRE_TOOL): INJECTED (agent holds the knowledge category); RAG-enabled production content (is_rag_enabled()=False offline, measured from agents/_prompt_system/knowledge_no_force_explore.md); the composed total reflects the real injection",
           "o200k_base": 802
         },
         {
@@ -731,11 +735,11 @@
         },
         {
           "cadence": "per-spawn (re-paid every LLM call)",
-          "chars": 65495,
-          "cl100k_base": 15436,
+          "chars": 69311,
+          "cl100k_base": 16232,
           "name": "system_prompt_total",
           "note": "composed via compose_system_prompt (real loader inputs); reconstruction_byte_identical=True",
-          "o200k_base": 15406
+          "o200k_base": 16209
         },
         {
           "cadence": "per-spawn (system message)",
@@ -811,27 +815,27 @@
         },
         {
           "cadence": "every turn (inside Related Project block)",
-          "chars": 683,
-          "cl100k_base": 190,
+          "chars": 682,
+          "cl100k_base": 191,
           "name": "context:history",
           "note": "8-entry fixture; standalone section, wrapper excluded",
-          "o200k_base": 193
+          "o200k_base": 194
         },
         {
           "cadence": "every turn (stable id kv:{context_key} in-place supersede; stays in history)",
-          "chars": 7266,
-          "cl100k_base": 2305,
+          "chars": 4076,
+          "cl100k_base": 1071,
           "name": "context:shared_meta_kv",
           "note": "45 keys fd.<NN>.status; serialized sorted-indent JSON = 7232 bytes (~7.1 KB; the front door reported ~10 KB on a live Ari root \u2014 OFFLINE FIXTURE)",
-          "o200k_base": 2396
+          "o200k_base": 1165
         },
         {
           "cadence": "every turn (stable id kv:{context_key} in-place supersede; stays in history) \u2014 ONLY for agents holding shared_meta_kv since the tool-gate (front-door order 2026-12-21)",
-          "chars": 10056,
-          "cl100k_base": 2890,
+          "chars": 4082,
+          "cl100k_base": 1004,
           "name": "context:shared_meta_kv_populated_10kb",
           "note": "45 keys fd.<NN>.status with a ~100-char day-note per key; serialized sorted-indent JSON = 10022 bytes (~10 KB; the front door's live Ari-root shape before ari lost the tool: ~45 fd.* keys \u2248 10 KB \u2014 OFFLINE FIXTURE)",
-          "o200k_base": 2981
+          "o200k_base": 1089
         },
         {
           "cadence": "every turn (stable id pok:{project_id} in-place supersede)",
@@ -1128,9 +1132,10 @@
         "scope_query_source": "corpus[0] (task-01)"
       },
       "capability": "tool_bearing",
+      "knowledge_block_injected": false,
       "kv_ambient_tool_held": true,
       "per_call_total": {
-        "cl100k_base": 16754,
+        "cl100k_base": 15521,
         "component_values": {
           "context:blueprint (scope_on)": {
             "cl100k_base": 424,
@@ -1141,8 +1146,8 @@
             "o200k_base": 237
           },
           "context:history": {
-            "cl100k_base": 190,
-            "o200k_base": 193
+            "cl100k_base": 191,
+            "o200k_base": 194
           },
           "context:pok": {
             "cl100k_base": 693,
@@ -1153,8 +1158,8 @@
             "o200k_base": 2259
           },
           "context:shared_meta_kv": {
-            "cl100k_base": 2305,
-            "o200k_base": 2396
+            "cl100k_base": 1071,
+            "o200k_base": 1165
           },
           "system_prompt_total": {
             "cl100k_base": 5302,
@@ -1176,9 +1181,10 @@
           "context:shared_meta_kv",
           "context:pok"
         ],
+        "kv_ambient_require_tool": true,
         "kv_ambient_state": "injected",
         "kv_ambient_tool_held": true,
-        "o200k_base": 16915
+        "o200k_base": 15685
       },
       "per_spawn_total": {
         "cl100k_base": 5436,
@@ -1248,7 +1254,7 @@
           "chars": 5767,
           "cl100k_base": 1200,
           "name": "shared_knowledge",
-          "note": "offline harness: is_rag_enabled()=False; this row is the RAG-enabled production content (measured from agents/_prompt_system/knowledge.md; EXCLUDED from the composed total offline)",
+          "note": "measured through the NEW loader gate (ENSEMBLE_KB_BLOCK_REQUIRE_TOOL): SUPPRESSED (agent does not hold the knowledge category); RAG-enabled production content (is_rag_enabled()=False offline, measured from agents/_prompt_system/knowledge.md); the composed total reflects the real injection",
           "o200k_base": 1208
         },
         {
@@ -1341,27 +1347,27 @@
         },
         {
           "cadence": "every turn (inside Related Project block)",
-          "chars": 683,
-          "cl100k_base": 190,
+          "chars": 682,
+          "cl100k_base": 191,
           "name": "context:history",
           "note": "8-entry fixture; standalone section, wrapper excluded",
-          "o200k_base": 193
+          "o200k_base": 194
         },
         {
           "cadence": "every turn (stable id kv:{context_key} in-place supersede; stays in history)",
-          "chars": 7266,
-          "cl100k_base": 2305,
+          "chars": 4076,
+          "cl100k_base": 1071,
           "name": "context:shared_meta_kv",
           "note": "45 keys fd.<NN>.status; serialized sorted-indent JSON = 7232 bytes (~7.1 KB; the front door reported ~10 KB on a live Ari root \u2014 OFFLINE FIXTURE)",
-          "o200k_base": 2396
+          "o200k_base": 1165
         },
         {
           "cadence": "every turn (stable id kv:{context_key} in-place supersede; stays in history) \u2014 ONLY for agents holding shared_meta_kv since the tool-gate (front-door order 2026-12-21)",
-          "chars": 10056,
-          "cl100k_base": 2890,
+          "chars": 4082,
+          "cl100k_base": 1004,
           "name": "context:shared_meta_kv_populated_10kb",
           "note": "45 keys fd.<NN>.status with a ~100-char day-note per key; serialized sorted-indent JSON = 10022 bytes (~10 KB; the front door's live Ari-root shape before ari lost the tool: ~45 fd.* keys \u2248 10 KB \u2014 OFFLINE FIXTURE)",
-          "o200k_base": 2981
+          "o200k_base": 1089
         },
         {
           "cadence": "every turn (stable id pok:{project_id} in-place supersede)",
@@ -1658,9 +1664,10 @@
         "scope_query_source": "corpus[0] (task-01)"
       },
       "capability": "tool_less",
+      "knowledge_block_injected": true,
       "kv_ambient_tool_held": true,
       "per_call_total": {
-        "cl100k_base": 46060,
+        "cl100k_base": 45623,
         "component_values": {
           "context:blueprint (scope_on)": {
             "cl100k_base": 2213,
@@ -1671,8 +1678,8 @@
             "o200k_base": 237
           },
           "context:history": {
-            "cl100k_base": 190,
-            "o200k_base": 193
+            "cl100k_base": 191,
+            "o200k_base": 194
           },
           "context:pok": {
             "cl100k_base": 693,
@@ -1683,12 +1690,12 @@
             "o200k_base": 2259
           },
           "context:shared_meta_kv": {
-            "cl100k_base": 2305,
-            "o200k_base": 2396
+            "cl100k_base": 1071,
+            "o200k_base": 1165
           },
           "system_prompt_total": {
-            "cl100k_base": 21062,
-            "o200k_base": 20930
+            "cl100k_base": 21858,
+            "o200k_base": 21733
           },
           "tool_schema_total": {
             "chars": 73710,
@@ -1706,29 +1713,30 @@
           "context:shared_meta_kv",
           "context:pok"
         ],
+        "kv_ambient_require_tool": true,
         "kv_ambient_state": "injected",
         "kv_ambient_tool_held": true,
-        "o200k_base": 46386
+        "o200k_base": 45959
       },
       "per_spawn_total": {
-        "cl100k_base": 21196,
+        "cl100k_base": 21992,
         "note": "system_prompt_total + post_cache_appends (context_key + current-time + defense appends; language/timezone/platform defaults render no extra section). NOT part of per_call_total, whose system-prompt leg is the composed prompt per the brief.",
-        "o200k_base": 21067
+        "o200k_base": 21870
       },
       "post_cache_appends_tokens": {
         "cl100k_base": 134,
         "o200k_base": 137
       },
       "reconciliation": {
-        "composed_total_cl100k_base": 21062,
-        "composed_total_o200k_base": 20930,
+        "composed_total_cl100k_base": 21858,
+        "composed_total_o200k_base": 21733,
         "reconciled": true,
         "reconstruction_byte_identical": true,
-        "section_rows": 9,
-        "section_sum_cl100k_base": 21052,
-        "section_sum_o200k_base": 20920,
-        "separator_overhead_cl100k_base": 10,
-        "separator_overhead_o200k_base": 10,
+        "section_rows": 10,
+        "section_sum_cl100k_base": 21847,
+        "section_sum_o200k_base": 21722,
+        "separator_overhead_cl100k_base": 11,
+        "separator_overhead_o200k_base": 11,
         "separator_unit_cl100k_base": 2
       },
       "role": "leader",
@@ -1802,7 +1810,7 @@
           "chars": 3809,
           "cl100k_base": 795,
           "name": "shared_knowledge",
-          "note": "offline harness: is_rag_enabled()=False; this row is the RAG-enabled production content (measured from agents/_prompt_system/knowledge_no_force_explore.md; EXCLUDED from the composed total offline)",
+          "note": "measured through the NEW loader gate (ENSEMBLE_KB_BLOCK_REQUIRE_TOOL): INJECTED (agent holds the knowledge category); RAG-enabled production content (is_rag_enabled()=False offline, measured from agents/_prompt_system/knowledge_no_force_explore.md); the composed total reflects the real injection",
           "o200k_base": 802
         },
         {
@@ -1815,11 +1823,11 @@
         },
         {
           "cadence": "per-spawn (re-paid every LLM call)",
-          "chars": 91831,
-          "cl100k_base": 21062,
+          "chars": 95647,
+          "cl100k_base": 21858,
           "name": "system_prompt_total",
           "note": "composed via compose_system_prompt (real loader inputs); reconstruction_byte_identical=True",
-          "o200k_base": 20930
+          "o200k_base": 21733
         },
         {
           "cadence": "per-spawn (system message)",
@@ -1895,27 +1903,27 @@
         },
         {
           "cadence": "every turn (inside Related Project block)",
-          "chars": 683,
-          "cl100k_base": 190,
+          "chars": 682,
+          "cl100k_base": 191,
           "name": "context:history",
           "note": "8-entry fixture; standalone section, wrapper excluded",
-          "o200k_base": 193
+          "o200k_base": 194
         },
         {
           "cadence": "every turn (stable id kv:{context_key} in-place supersede; stays in history)",
-          "chars": 7266,
-          "cl100k_base": 2305,
+          "chars": 4076,
+          "cl100k_base": 1071,
           "name": "context:shared_meta_kv",
           "note": "45 keys fd.<NN>.status; serialized sorted-indent JSON = 7232 bytes (~7.1 KB; the front door reported ~10 KB on a live Ari root \u2014 OFFLINE FIXTURE)",
-          "o200k_base": 2396
+          "o200k_base": 1165
         },
         {
           "cadence": "every turn (stable id kv:{context_key} in-place supersede; stays in history) \u2014 ONLY for agents holding shared_meta_kv since the tool-gate (front-door order 2026-12-21)",
-          "chars": 10056,
-          "cl100k_base": 2890,
+          "chars": 4082,
+          "cl100k_base": 1004,
           "name": "context:shared_meta_kv_populated_10kb",
           "note": "45 keys fd.<NN>.status with a ~100-char day-note per key; serialized sorted-indent JSON = 10022 bytes (~10 KB; the front door's live Ari-root shape before ari lost the tool: ~45 fd.* keys \u2248 10 KB \u2014 OFFLINE FIXTURE)",
-          "o200k_base": 2981
+          "o200k_base": 1089
         },
         {
           "cadence": "every turn (stable id pok:{project_id} in-place supersede)",
@@ -2212,9 +2220,10 @@
         "scope_query_source": "corpus[0] (task-01)"
       },
       "capability": "tool_less",
+      "knowledge_block_injected": false,
       "kv_ambient_tool_held": true,
       "per_call_total": {
-        "cl100k_base": 18048,
+        "cl100k_base": 16815,
         "component_values": {
           "context:blueprint (scope_on)": {
             "cl100k_base": 2213,
@@ -2225,8 +2234,8 @@
             "o200k_base": 237
           },
           "context:history": {
-            "cl100k_base": 190,
-            "o200k_base": 193
+            "cl100k_base": 191,
+            "o200k_base": 194
           },
           "context:pok": {
             "cl100k_base": 693,
@@ -2237,8 +2246,8 @@
             "o200k_base": 2259
           },
           "context:shared_meta_kv": {
-            "cl100k_base": 2305,
-            "o200k_base": 2396
+            "cl100k_base": 1071,
+            "o200k_base": 1165
           },
           "system_prompt_total": {
             "cl100k_base": 2932,
@@ -2260,9 +2269,10 @@
           "context:shared_meta_kv",
           "context:pok"
         ],
+        "kv_ambient_require_tool": true,
         "kv_ambient_state": "injected",
         "kv_ambient_tool_held": true,
-        "o200k_base": 18289
+        "o200k_base": 17059
       },
       "per_spawn_total": {
         "cl100k_base": 3066,
@@ -2340,7 +2350,7 @@
           "chars": 3809,
           "cl100k_base": 795,
           "name": "shared_knowledge",
-          "note": "offline harness: is_rag_enabled()=False; this row is the RAG-enabled production content (measured from agents/_prompt_system/knowledge_no_force_explore.md; EXCLUDED from the composed total offline)",
+          "note": "measured through the NEW loader gate (ENSEMBLE_KB_BLOCK_REQUIRE_TOOL): SUPPRESSED (agent does not hold the knowledge category); RAG-enabled production content (is_rag_enabled()=False offline, measured from agents/_prompt_system/knowledge_no_force_explore.md); the composed total reflects the real injection",
           "o200k_base": 802
         },
         {
@@ -2433,27 +2443,27 @@
         },
         {
           "cadence": "every turn (inside Related Project block)",
-          "chars": 683,
-          "cl100k_base": 190,
+          "chars": 682,
+          "cl100k_base": 191,
           "name": "context:history",
           "note": "8-entry fixture; standalone section, wrapper excluded",
-          "o200k_base": 193
+          "o200k_base": 194
         },
         {
           "cadence": "every turn (stable id kv:{context_key} in-place supersede; stays in history)",
-          "chars": 7266,
-          "cl100k_base": 2305,
+          "chars": 4076,
+          "cl100k_base": 1071,
           "name": "context:shared_meta_kv",
           "note": "45 keys fd.<NN>.status; serialized sorted-indent JSON = 7232 bytes (~7.1 KB; the front door reported ~10 KB on a live Ari root \u2014 OFFLINE FIXTURE)",
-          "o200k_base": 2396
+          "o200k_base": 1165
         },
         {
           "cadence": "every turn (stable id kv:{context_key} in-place supersede; stays in history) \u2014 ONLY for agents holding shared_meta_kv since the tool-gate (front-door order 2026-12-21)",
-          "chars": 10056,
-          "cl100k_base": 2890,
+          "chars": 4082,
+          "cl100k_base": 1004,
           "name": "context:shared_meta_kv_populated_10kb",
           "note": "45 keys fd.<NN>.status with a ~100-char day-note per key; serialized sorted-indent JSON = 10022 bytes (~10 KB; the front door's live Ari-root shape before ari lost the tool: ~45 fd.* keys \u2248 10 KB \u2014 OFFLINE FIXTURE)",
-          "o200k_base": 2981
+          "o200k_base": 1089
         },
         {
           "cadence": "every turn (stable id pok:{project_id} in-place supersede)",
@@ -2750,9 +2760,10 @@
         "scope_query_source": "corpus[0] (task-01)"
       },
       "capability": "tool_less",
+      "knowledge_block_injected": true,
       "kv_ambient_tool_held": true,
       "per_call_total": {
-        "cl100k_base": 29363,
+        "cl100k_base": 28213,
         "component_values": {
           "context:blueprint (scope_on)": {
             "cl100k_base": 2213,
@@ -2763,8 +2774,8 @@
             "o200k_base": 237
           },
           "context:history": {
-            "cl100k_base": 190,
-            "o200k_base": 193
+            "cl100k_base": 191,
+            "o200k_base": 194
           },
           "context:pok": {
             "cl100k_base": 693,
@@ -2775,12 +2786,12 @@
             "o200k_base": 2259
           },
           "context:shared_meta_kv": {
-            "cl100k_base": 2305,
-            "o200k_base": 2396
+            "cl100k_base": 1071,
+            "o200k_base": 1165
           },
           "system_prompt_total": {
-            "cl100k_base": 11511,
-            "o200k_base": 11474
+            "cl100k_base": 11594,
+            "o200k_base": 11569
           },
           "tool_schema_total": {
             "chars": 42679,
@@ -2798,29 +2809,30 @@
           "context:shared_meta_kv",
           "context:pok"
         ],
+        "kv_ambient_require_tool": true,
         "kv_ambient_state": "injected",
         "kv_ambient_tool_held": true,
-        "o200k_base": 29616
+        "o200k_base": 28481
       },
       "per_spawn_total": {
-        "cl100k_base": 11645,
+        "cl100k_base": 11728,
         "note": "system_prompt_total + post_cache_appends (context_key + current-time + defense appends; language/timezone/platform defaults render no extra section). NOT part of per_call_total, whose system-prompt leg is the composed prompt per the brief.",
-        "o200k_base": 11611
+        "o200k_base": 11706
       },
       "post_cache_appends_tokens": {
         "cl100k_base": 134,
         "o200k_base": 137
       },
       "reconciliation": {
-        "composed_total_cl100k_base": 11511,
-        "composed_total_o200k_base": 11474,
+        "composed_total_cl100k_base": 11594,
+        "composed_total_o200k_base": 11569,
         "reconciled": true,
         "reconstruction_byte_identical": true,
-        "section_rows": 7,
-        "section_sum_cl100k_base": 11504,
-        "section_sum_o200k_base": 11467,
-        "separator_overhead_cl100k_base": 7,
-        "separator_overhead_o200k_base": 7,
+        "section_rows": 8,
+        "section_sum_cl100k_base": 11586,
+        "section_sum_o200k_base": 11561,
+        "separator_overhead_cl100k_base": 8,
+        "separator_overhead_o200k_base": 8,
         "separator_unit_cl100k_base": 2
       },
       "role": "sonic-leader",
@@ -2867,18 +2879,18 @@
         },
         {
           "cadence": "per-spawn (re-paid every LLM call)",
-          "chars": 19088,
-          "cl100k_base": 4621,
+          "chars": 16056,
+          "cl100k_base": 3908,
           "name": "workflow",
           "note": "",
-          "o200k_base": 4598
+          "o200k_base": 3890
         },
         {
           "cadence": "per-spawn (re-paid every LLM call)",
           "chars": 3809,
           "cl100k_base": 795,
           "name": "shared_knowledge",
-          "note": "offline harness: is_rag_enabled()=False; this row is the RAG-enabled production content (measured from agents/_prompt_system/knowledge_no_force_explore.md; EXCLUDED from the composed total offline)",
+          "note": "measured through the NEW loader gate (ENSEMBLE_KB_BLOCK_REQUIRE_TOOL): INJECTED (agent holds the knowledge category); RAG-enabled production content (is_rag_enabled()=False offline, measured from agents/_prompt_system/knowledge_no_force_explore.md); the composed total reflects the real injection",
           "o200k_base": 802
         },
         {
@@ -2891,11 +2903,11 @@
         },
         {
           "cadence": "per-spawn (re-paid every LLM call)",
-          "chars": 48697,
-          "cl100k_base": 11511,
+          "chars": 49481,
+          "cl100k_base": 11594,
           "name": "system_prompt_total",
           "note": "composed via compose_system_prompt (real loader inputs); reconstruction_byte_identical=True",
-          "o200k_base": 11474
+          "o200k_base": 11569
         },
         {
           "cadence": "per-spawn (system message)",
@@ -2971,27 +2983,27 @@
         },
         {
           "cadence": "every turn (inside Related Project block)",
-          "chars": 683,
-          "cl100k_base": 190,
+          "chars": 682,
+          "cl100k_base": 191,
           "name": "context:history",
           "note": "8-entry fixture; standalone section, wrapper excluded",
-          "o200k_base": 193
+          "o200k_base": 194
         },
         {
           "cadence": "every turn (stable id kv:{context_key} in-place supersede; stays in history)",
-          "chars": 7266,
-          "cl100k_base": 2305,
+          "chars": 4076,
+          "cl100k_base": 1071,
           "name": "context:shared_meta_kv",
           "note": "45 keys fd.<NN>.status; serialized sorted-indent JSON = 7232 bytes (~7.1 KB; the front door reported ~10 KB on a live Ari root \u2014 OFFLINE FIXTURE)",
-          "o200k_base": 2396
+          "o200k_base": 1165
         },
         {
           "cadence": "every turn (stable id kv:{context_key} in-place supersede; stays in history) \u2014 ONLY for agents holding shared_meta_kv since the tool-gate (front-door order 2026-12-21)",
-          "chars": 10056,
-          "cl100k_base": 2890,
+          "chars": 4082,
+          "cl100k_base": 1004,
           "name": "context:shared_meta_kv_populated_10kb",
           "note": "45 keys fd.<NN>.status with a ~100-char day-note per key; serialized sorted-indent JSON = 10022 bytes (~10 KB; the front door's live Ari-root shape before ari lost the tool: ~45 fd.* keys \u2248 10 KB \u2014 OFFLINE FIXTURE)",
-          "o200k_base": 2981
+          "o200k_base": 1089
         },
         {
           "cadence": "every turn (stable id pok:{project_id} in-place supersede)",
@@ -3288,9 +3300,10 @@
         "scope_query_source": "corpus[0] (task-01)"
       },
       "capability": "tool_bearing",
+      "knowledge_block_injected": true,
       "kv_ambient_tool_held": true,
       "per_call_total": {
-        "cl100k_base": 47149,
+        "cl100k_base": 47117,
         "component_values": {
           "context:blueprint (scope_on)": {
             "cl100k_base": 424,
@@ -3301,8 +3314,8 @@
             "o200k_base": 237
           },
           "context:history": {
-            "cl100k_base": 190,
-            "o200k_base": 193
+            "cl100k_base": 191,
+            "o200k_base": 194
           },
           "context:pok": {
             "cl100k_base": 693,
@@ -3313,12 +3326,12 @@
             "o200k_base": 2259
           },
           "context:shared_meta_kv": {
-            "cl100k_base": 2305,
-            "o200k_base": 2396
+            "cl100k_base": 1071,
+            "o200k_base": 1165
           },
           "system_prompt_total": {
-            "cl100k_base": 24506,
-            "o200k_base": 24575
+            "cl100k_base": 25707,
+            "o200k_base": 25784
           },
           "tool_schema_total": {
             "chars": 70241,
@@ -3336,29 +3349,30 @@
           "context:shared_meta_kv",
           "context:pok"
         ],
+        "kv_ambient_require_tool": true,
         "kv_ambient_state": "injected",
         "kv_ambient_tool_held": true,
-        "o200k_base": 47627
+        "o200k_base": 47606
       },
       "per_spawn_total": {
-        "cl100k_base": 24640,
+        "cl100k_base": 25841,
         "note": "system_prompt_total + post_cache_appends (context_key + current-time + defense appends; language/timezone/platform defaults render no extra section). NOT part of per_call_total, whose system-prompt leg is the composed prompt per the brief.",
-        "o200k_base": 24712
+        "o200k_base": 25921
       },
       "post_cache_appends_tokens": {
         "cl100k_base": 134,
         "o200k_base": 137
       },
       "reconciliation": {
-        "composed_total_cl100k_base": 24506,
-        "composed_total_o200k_base": 24575,
+        "composed_total_cl100k_base": 25707,
+        "composed_total_o200k_base": 25784,
         "reconciled": true,
         "reconstruction_byte_identical": true,
-        "section_rows": 9,
-        "section_sum_cl100k_base": 24497,
-        "section_sum_o200k_base": 24566,
-        "separator_overhead_cl100k_base": 9,
-        "separator_overhead_o200k_base": 9,
+        "section_rows": 10,
+        "section_sum_cl100k_base": 25697,
+        "section_sum_o200k_base": 25774,
+        "separator_overhead_cl100k_base": 10,
+        "separator_overhead_o200k_base": 10,
         "separator_unit_cl100k_base": 2
       },
       "role": "tester",
@@ -3432,7 +3446,7 @@
           "chars": 5767,
           "cl100k_base": 1200,
           "name": "shared_knowledge",
-          "note": "offline harness: is_rag_enabled()=False; this row is the RAG-enabled production content (measured from agents/_prompt_system/knowledge.md; EXCLUDED from the composed total offline)",
+          "note": "measured through the NEW loader gate (ENSEMBLE_KB_BLOCK_REQUIRE_TOOL): INJECTED (agent holds the knowledge category); RAG-enabled production content (is_rag_enabled()=False offline, measured from agents/_prompt_system/knowledge.md); the composed total reflects the real injection",
           "o200k_base": 1208
         },
         {
@@ -3445,11 +3459,11 @@
         },
         {
           "cadence": "per-spawn (re-paid every LLM call)",
-          "chars": 102919,
-          "cl100k_base": 24506,
+          "chars": 108693,
+          "cl100k_base": 25707,
           "name": "system_prompt_total",
           "note": "composed via compose_system_prompt (real loader inputs); reconstruction_byte_identical=True",
-          "o200k_base": 24575
+          "o200k_base": 25784
         },
         {
           "cadence": "per-spawn (system message)",
@@ -3525,27 +3539,27 @@
         },
         {
           "cadence": "every turn (inside Related Project block)",
-          "chars": 683,
-          "cl100k_base": 190,
+          "chars": 682,
+          "cl100k_base": 191,
           "name": "context:history",
           "note": "8-entry fixture; standalone section, wrapper excluded",
-          "o200k_base": 193
+          "o200k_base": 194
         },
         {
           "cadence": "every turn (stable id kv:{context_key} in-place supersede; stays in history)",
-          "chars": 7266,
-          "cl100k_base": 2305,
+          "chars": 4076,
+          "cl100k_base": 1071,
           "name": "context:shared_meta_kv",
           "note": "45 keys fd.<NN>.status; serialized sorted-indent JSON = 7232 bytes (~7.1 KB; the front door reported ~10 KB on a live Ari root \u2014 OFFLINE FIXTURE)",
-          "o200k_base": 2396
+          "o200k_base": 1165
         },
         {
           "cadence": "every turn (stable id kv:{context_key} in-place supersede; stays in history) \u2014 ONLY for agents holding shared_meta_kv since the tool-gate (front-door order 2026-12-21)",
-          "chars": 10056,
-          "cl100k_base": 2890,
+          "chars": 4082,
+          "cl100k_base": 1004,
           "name": "context:shared_meta_kv_populated_10kb",
           "note": "45 keys fd.<NN>.status with a ~100-char day-note per key; serialized sorted-indent JSON = 10022 bytes (~10 KB; the front door's live Ari-root shape before ari lost the tool: ~45 fd.* keys \u2248 10 KB \u2014 OFFLINE FIXTURE)",
-          "o200k_base": 2981
+          "o200k_base": 1089
         },
         {
           "cadence": "every turn (stable id pok:{project_id} in-place supersede)",
@@ -3842,9 +3856,10 @@
         "scope_query_source": "corpus[0] (task-01)"
       },
       "capability": "tool_less",
+      "knowledge_block_injected": true,
       "kv_ambient_tool_held": true,
       "per_call_total": {
-        "cl100k_base": 34726,
+        "cl100k_base": 34289,
         "component_values": {
           "context:blueprint (scope_on)": {
             "cl100k_base": 2213,
@@ -3855,8 +3870,8 @@
             "o200k_base": 237
           },
           "context:history": {
-            "cl100k_base": 190,
-            "o200k_base": 193
+            "cl100k_base": 191,
+            "o200k_base": 194
           },
           "context:pok": {
             "cl100k_base": 693,
@@ -3867,12 +3882,12 @@
             "o200k_base": 2259
           },
           "context:shared_meta_kv": {
-            "cl100k_base": 2305,
-            "o200k_base": 2396
+            "cl100k_base": 1071,
+            "o200k_base": 1165
           },
           "system_prompt_total": {
-            "cl100k_base": 11474,
-            "o200k_base": 11442
+            "cl100k_base": 12270,
+            "o200k_base": 12245
           },
           "tool_schema_total": {
             "chars": 64390,
@@ -3890,29 +3905,30 @@
           "context:shared_meta_kv",
           "context:pok"
         ],
+        "kv_ambient_require_tool": true,
         "kv_ambient_state": "injected",
         "kv_ambient_tool_held": true,
-        "o200k_base": 35095
+        "o200k_base": 34668
       },
       "per_spawn_total": {
-        "cl100k_base": 11608,
+        "cl100k_base": 12404,
         "note": "system_prompt_total + post_cache_appends (context_key + current-time + defense appends; language/timezone/platform defaults render no extra section). NOT part of per_call_total, whose system-prompt leg is the composed prompt per the brief.",
-        "o200k_base": 11579
+        "o200k_base": 12382
       },
       "post_cache_appends_tokens": {
         "cl100k_base": 134,
         "o200k_base": 137
       },
       "reconciliation": {
-        "composed_total_cl100k_base": 11474,
-        "composed_total_o200k_base": 11442,
+        "composed_total_cl100k_base": 12270,
+        "composed_total_o200k_base": 12245,
         "reconciled": true,
         "reconstruction_byte_identical": true,
-        "section_rows": 8,
-        "section_sum_cl100k_base": 11467,
-        "section_sum_o200k_base": 11435,
-        "separator_overhead_cl100k_base": 7,
-        "separator_overhead_o200k_base": 7,
+        "section_rows": 9,
+        "section_sum_cl100k_base": 12262,
+        "section_sum_o200k_base": 12237,
+        "separator_overhead_cl100k_base": 8,
+        "separator_overhead_o200k_base": 8,
         "separator_unit_cl100k_base": 2
       },
       "role": "worker",
@@ -3978,7 +3994,7 @@
           "chars": 3809,
           "cl100k_base": 795,
           "name": "shared_knowledge",
-          "note": "offline harness: is_rag_enabled()=False; this row is the RAG-enabled production content (measured from agents/_prompt_system/knowledge_no_force_explore.md; EXCLUDED from the composed total offline)",
+          "note": "measured through the NEW loader gate (ENSEMBLE_KB_BLOCK_REQUIRE_TOOL): INJECTED (agent holds the knowledge category); RAG-enabled production content (is_rag_enabled()=False offline, measured from agents/_prompt_system/knowledge_no_force_explore.md); the composed total reflects the real injection",
           "o200k_base": 802
         },
         {
@@ -3991,11 +4007,11 @@
         },
         {
           "cadence": "per-spawn (re-paid every LLM call)",
-          "chars": 49377,
-          "cl100k_base": 11474,
+          "chars": 53193,
+          "cl100k_base": 12270,
           "name": "system_prompt_total",
           "note": "composed via compose_system_prompt (real loader inputs); reconstruction_byte_identical=True",
-          "o200k_base": 11442
+          "o200k_base": 12245
         },
         {
           "cadence": "per-spawn (system message)",
@@ -4071,27 +4087,27 @@
         },
         {
           "cadence": "every turn (inside Related Project block)",
-          "chars": 683,
-          "cl100k_base": 190,
+          "chars": 682,
+          "cl100k_base": 191,
           "name": "context:history",
           "note": "8-entry fixture; standalone section, wrapper excluded",
-          "o200k_base": 193
+          "o200k_base": 194
         },
         {
           "cadence": "every turn (stable id kv:{context_key} in-place supersede; stays in history)",
-          "chars": 7266,
-          "cl100k_base": 2305,
+          "chars": 4076,
+          "cl100k_base": 1071,
           "name": "context:shared_meta_kv",
           "note": "45 keys fd.<NN>.status; serialized sorted-indent JSON = 7232 bytes (~7.1 KB; the front door reported ~10 KB on a live Ari root \u2014 OFFLINE FIXTURE)",
-          "o200k_base": 2396
+          "o200k_base": 1165
         },
         {
           "cadence": "every turn (stable id kv:{context_key} in-place supersede; stays in history) \u2014 ONLY for agents holding shared_meta_kv since the tool-gate (front-door order 2026-12-21)",
-          "chars": 10056,
-          "cl100k_base": 2890,
+          "chars": 4082,
+          "cl100k_base": 1004,
           "name": "context:shared_meta_kv_populated_10kb",
           "note": "45 keys fd.<NN>.status with a ~100-char day-note per key; serialized sorted-indent JSON = 10022 bytes (~10 KB; the front door's live Ari-root shape before ari lost the tool: ~45 fd.* keys \u2248 10 KB \u2014 OFFLINE FIXTURE)",
-          "o200k_base": 2981
+          "o200k_base": 1089
         },
         {
           "cadence": "every turn (stable id pok:{project_id} in-place supersede)",
@@ -4391,6 +4407,8 @@
       "post-cache appends: individual appenders on an empty base; fixed now=2026-12-20T12:00:00+00:00; language default 'Auto' (no section); timezone None (legacy format); platform None; no default agent meta carries inject_allowed_models (allowed_models=[] stub)",
       "context:project_json measured via build_project_context_message (wrapper-inclusive [SYSTEM CONTEXT: Related Project]); context:critical_notes / context:history measured as standalone sections (they render INSIDE that block \u2014 summing both plus the project_json row slightly over-counts the merged block, stated here for honesty)",
       "context:shared_meta_kv fixture: 45 keys fd.<NN>.status, serialized sorted-indent JSON = 7232 bytes (~7.1 KB; the front door reported ~10 KB on a live Ari root \u2014 offline fixture, NOT a live measurement)",
+      "context:shared_meta_kv is now rendered COMPACT (separators=(',', ':')) with a NAMED per-key cap (KV_RENDER_KEY_CAP_CHARS=2000, truncate + POK-style marker) and a NAMED per-section cap (KV_RENDER_SECTION_CAP_CHARS=4096, drop lowest-priority keys, count in _omitted_kv_keys); see the kv_render_caps entry in this receipt's basis",
+      "context:shared_knowledge row is now GATE-AWARE (item 3): measured through the NEW loader gate \u2014 injected only for agents holding the knowledge category; the composed total reflects the real injection",
       "context:shared_meta_kv_populated_10kb fixture: 45 keys fd.<NN>.status with a ~100-char day-note per key, serialized sorted-indent JSON = 10022 bytes (~10 KB; the front door's live Ari-root shape before ari lost the tool \u2014 OFFLINE FIXTURE)",
       "context:pok fixture: 8 stub entries ~250 chars each, wrapper-inclusive; cap POK_BLOCK_MAX_CHARS=2900",
       "context:room_block_ceiling / context:task_context_cap: prose fixtures sliced to ROOM_BLOCK_MAX_CHARS=4000 / _TASK_CONTEXT_MAX_CHARS=4000 chars (cap ceilings; live content DB-bound)",
@@ -4398,25 +4416,33 @@
       "context:auto_load_skills: DB-bound skill_bank bodies; not measured offline (tokens null)",
       "dynamic-skill agents (developer/worker/tester): skill-set.yaml dynamic skills are loaded by the manager, NOT by daemon.loader \u2014 they are NOT in the system-prompt rows (stated honestly)",
       "dynamic_tools_doc is measured in the boot WARM-scan tool-metadata state (daemon.loader._ensure_tool_metadata_populated \u2014 the same state daemon.manager._warm_loader_caches_sync establishes at startup); each agent also carries dynamic_tools_doc_post_create_ref measured after its own create_instance_tools, because the registry scan BROADENS the universe in-process (observed sonic-coder doc 674 chars warm vs 2,272 chars broadened) \u2014 production doc content is order-dependent on instance builds and the no-TTL PromptCache pins whichever rendered first (pre-existing production behavior, reported honestly)",
-      "forced switch states (production defaults, ambient env cannot skew): ENSEMBLE_BLUEPRINT_PROGRESSIVE=1, ENSEMBLE_METADATA_ABSOLUTE_CAP=1, ENSEMBLE_SLIM_TOOL_DOCSTRINGS=1, ENSEMBLE_SKILL_DEDUP_TURN1=1; ENSEMBLE_BLUEPRINT_SCOPE_TRIM forced per-leg (1=scope_on row, 0=scope_off reference)",
+      "forced switch states (production defaults, ambient env cannot skew): ENSEMBLE_BLUEPRINT_PROGRESSIVE=1, ENSEMBLE_METADATA_ABSOLUTE_CAP=1, ENSEMBLE_SLIM_TOOL_DOCSTRINGS=1, ENSEMBLE_SKILL_DEDUP_TURN1=1, ENSEMBLE_KV_AMBIENT_REQUIRE_TOOL=1, ENSEMBLE_KB_BLOCK_REQUIRE_TOOL=1; ENSEMBLE_BLUEPRINT_SCOPE_TRIM forced per-leg (1=scope_on row, 0=scope_off reference)",
       "per_call_total_components = system_prompt_total + tool_schema_total + context:blueprint(scope_on) + context:project_json + context:critical_notes + context:history + context:shared_meta_kv + context:pok \u2014 scope_guide and the scope_off reference row are EXCLUDED",
       "no database contact; all fixtures committed or synthetic; POSTGRES_* env never read; no network (encoders load from the local tiktoken cache /tmp/data-gym-cache)"
     ],
     "forced_switches": {
       "ENSEMBLE_BLUEPRINT_PROGRESSIVE": "1",
       "ENSEMBLE_BLUEPRINT_SCOPE_TRIM": "per-leg",
+      "ENSEMBLE_KB_BLOCK_REQUIRE_TOOL": "1",
+      "ENSEMBLE_KV_AMBIENT_REQUIRE_TOOL": "1",
       "ENSEMBLE_METADATA_ABSOLUTE_CAP": "1",
       "ENSEMBLE_SKILL_DEDUP_TURN1": "1",
       "ENSEMBLE_SLIM_TOOL_DOCSTRINGS": "1"
     },
-    "git_head": "c99e85626fa6180e446e3e3b537c4c53de55e0a9",
+    "git_head": "3a63f270d4b38f4a0ecd728fd2b52c3bdf1f13c3",
     "import_guard_passed": true,
+    "kb_block_require_tool": true,
     "kv_ambient_gate_helper": "daemon.services.context_messages.ambient_kv_tool_held",
     "kv_ambient_require_tool": true,
+    "kv_render_caps": {
+      "KV_RENDER_KEY_CAP_CHARS": 2000,
+      "KV_RENDER_OMITTED_TAIL_KEY": "_omitted_kv_keys",
+      "KV_RENDER_SECTION_CAP_CHARS": 4096
+    },
     "label": "current",
     "module_sha256": {
-      "daemon/loader.py": "ab079390c7c563543903d67a9ab889c9bfa536daf6ab3c4d2802fe500992f196",
-      "daemon/services/context_messages.py": "13b2033d97a6297e3dfd55932bad52480b5bf88a133321bdcff17eb1cdcc8d2d",
+      "daemon/loader.py": "ea597dba064b0539610361896699288ccd3a7075715b533b0c64882043f4b523",
+      "daemon/services/context_messages.py": "b66d57cf22037edcd51c4067e762680cd8cb136ec35494574d589ddbdfad59b8",
       "daemon/services/instance_lifecycle.py": "d5f8a0513f4f2a463f05b87150500b6b9b6a56e2516f7c64e3b5c6b12dea8d14",
       "daemon/tools/_schema_registry.py": "e0a424ed28e5c054e3825a5289e1d95f78efd705ee4366e48e2b2793297155ae",
       "daemon/tools/_tool_registry.py": "641cecb39c4a13ce6772786d0d3a76654478f9de16b654d72fcfc34ef3030448"
@@ -4428,5 +4454,5 @@
     "tiktoken_version": "0.12.0",
     "tree_under_test_is_worktree": true
   },
-  "measured_at": "2026-12-21T04:02:19.209310+00:00"
+  "measured_at": "2026-12-21T11:56:41.065345+00:00"
 }

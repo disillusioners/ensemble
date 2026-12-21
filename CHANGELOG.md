@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [v0.32.117] — 2026-12-21
+
+### Blueprint token-cost round 2 — category-gate resolution + KB block gate + KV render budget + ari tools_note compression + sonic-leader dedupe (stage-only, no promote)
+
+- **ONE category-gate resolution + `## Knowledge Base` gate (M1):** `daemon/loader.py::_kb_block_allowed` gates the `## Knowledge Base` block on the `knowledge` tool category (kill switch `ENSEMBLE_KB_BLOCK_REQUIRE_TOOL=0` restores unconditional injection). Base leg measured with the new harness so `knowledge_block_injected=True` for every agent (verified in btcost_round1_base_tokens.json); tip leg shows ari/explorer/sonic-coder False. Per-call cl100k (receipt-derived): ari 64,620 -> 58,622 (-5,998, -9.3%); explorer 17,956 -> 15,521 (-2,435, -13.6%); sonic-coder 18,845 -> 16,815 (-2,030, -10.8%). Receipts: `btcost_round1_base_tokens.{json,txt}` (base, 76fdca5d5) and regenerated `btcost_current_tokens.{json,txt}` (tip).
+- **KV render budget + compact render (M1):** `daemon/services/context_messages.py` ships `KV_RENDER_KEY_CAP_CHARS=2_000`, `KV_RENDER_SECTION_CAP_CHARS=4_096`, `KV_RENDER_OMITTED_TAIL_KEY="_omitted_kv_keys"`, `KV_RENDER_TRUNCATION_MARKER="…[truncated +{omitted}c]"`. Per-key cap + section cap with lowest-priority drop counted in the synthetic tail key (no dead pointers); byte-stability verified against the stable-id supersede tests.
+- **ari tools_note compression (M2):** `agents/ari/tools_note.md` 49,776 -> 30,031 chars; prompt-artifact baseline regenerated.
+- **sonic-leader rule.md x workflow.md dedupe (M3):** ~950 tok duplicated removed; prompt-artifact baseline regenerated.
+- **Baseline regen:** `btcost_current_tokens.{json,txt}` overwritten with round-2 tip receipts; `btcost_round1_base_tokens.{json,txt}` added (round-1 base, new harness). `btcost_baseline_tokens.{json,txt}` (pre-round-1 base 6fd1a34fe) untouched.
+- **Release:** v0.32.116 -> v0.32.117, stage-only (no promote). ZERO migrations.
+
 ## [v0.32.116] — 2026-12-21
 
 ### Blueprint token-cost fix round — ambient Shared Meta KV block is tool-gated at the injection seam (BEHAVIOUR CHANGE by front-door order); measurement + doc corrections (stage-only, no promote)
