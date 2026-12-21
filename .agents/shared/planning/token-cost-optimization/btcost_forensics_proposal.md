@@ -12,7 +12,7 @@ Receipts: btcost_baseline_tokens.{json,txt} (before) and btcost_current_tokens.{
 | Dynamic tools doc (per-category headers + tool names + tool_help footer) | daemon/loader.py load_tools_doc_for_agent (:663) | per spawn | every LLM call |
 | Tool schemas (descriptions + parameters) | daemon/tools/_schema_registry.py openai_tool_payloads (:446) | per assembly | every LLM call |
 | Related Project JSON + critical notes + recent history | daemon/services/context_messages.py build_project_context_message (:1467) | once per instance (turn 1), checkpointed | every LLM call via history |
-| Shared Meta KV ambient block | context_messages.py build_shared_meta_kv_message (:1637), _fetch_kv_metadata (:2251), refresh branch (:2786-2796) | EVERY turn when the tree-root partition has rows (stable id kv:{context_key}, in-place supersede) | every LLM call |
+| Shared Meta KV ambient block | context_messages.py build_shared_meta_kv_message (:1637), _fetch_kv_metadata (:2251), refresh branch (:2786-2796) | EVERY turn when the tree-root partition has rows (stable id kv:{context_key}, in-place supersede) — since v0.32.116 injected ONLY when the agent's effective allow-list holds shared_meta_kv (daemon/services/context_messages.py::ambient_kv_tool_held / _ambient_kv_gate; kill switch ENSEMBLE_KV_AMBIENT_REQUIRE_TOOL=0 restores unconditional injection) | every LLM call |
 | POK block | daemon/services/pok_context.py build_pok_context_message (:71) via _maybe_pok_context_message | once + refresh gate; cap 2,900 chars | every LLM call via history |
 | Blueprint block | context_messages.py _build_blueprint_block_text (:2540); gate :3120-3180 | once per instance | every LLM call via history |
 | Auto-load skills / BM25 skills | context_messages.py (:2025) / (:2138) | turn 1 (+ REPLACE rebuild) / per assembly | every LLM call via history |
@@ -30,7 +30,7 @@ Headline per-call totals (cl100k_base; components = system prompt + tool schema 
 
 | agent | before | after | delta |
 |---|---|---|---|
-| ari | 71397 | 65714 | -5683 (-8.0%) |
+| ari | 71397 | 63418 | -7979 (-11.2%) |
 | leader | 51304 | 46060 | -5244 (-10.2%) |
 | sonic-leader | 32361 | 29363 | -2998 (-9.3%) |
 | developer | 41481 | 36983 | -4498 (-10.8%) |
@@ -47,7 +47,7 @@ Tool-schema totals (cl100k_base): ari 33013 -> 27440 (-16.9%), leader 22287 -> 1
 2. Repeated tool_help footer per category (7-11 copies per agent, 77-121 tok). IMPLEMENTED (a).
 3. Cross-section duplication in agent prompts (measured, NOT implemented): sonic-leader rule.md x workflow.md share 12 verbatim lines / 885 shared 5-grams (~950 tok duplicated: REVIEW VERDICT VOCABULARY, RE-VERIFY GATE, MAINTENANCER INVOCATION CONTRACT); ari tools_note.md is the single largest prompt block (12,370 tok) and restates tool how-to that also lives in schema descriptions (0 verbatim paragraph duplicates — conceptual overlap). Candidate (b)/(c): prompt-artifact edits with seal/pin re-baselines.
 4. Always-injected shared knowledge block (1,200 tok / 795 tok no_force_explore) in every system prompt, including the 19 agents whose tools.allow lacks the `knowledge` category (dead explore()/experience() instructions). Candidate (b).
-5. Uncapped ambient Shared Meta KV block: the whole tree-root store renders EVERY turn (32 KB escaped ceiling; offline 45-key ~7.1 KB fixture = 2,305 tok cl100k / 2,396 o200k per call; the front door reports ~10 KB on a live Ari root). Candidate (c): suppression when the root agent no longer holds shared_meta_kv, or a per-key/section cap — both change injected context.
+5. Uncapped ambient Shared Meta KV block: the whole tree-root store renders EVERY turn (32 KB escaped ceiling; offline 45-key ~7.1 KB fixture = 2,305 tok cl100k / 2,396 o200k per call; populated ~10 KB fixture = 2,890 tok cl100k / 2,981 o200k per call; the front door reports ~10 KB on a live Ari root — ~45 fd.* keys ~ 10 KB). IMPLEMENTED (b) as B5 (front-door order 2026-12-21): ambient block tool-gated at the injection seam — injected ONLY when the agent's effective allow-list holds shared_meta_kv (daemon/services/context_messages.py::ambient_kv_tool_held / _ambient_kv_gate); kill switch ENSEMBLE_KV_AMBIENT_REQUIRE_TOOL=0 restores unconditional injection. ari (non-holder) drops 2,305 tok/call (65,723 -> 63,418); holders byte-identical. Remaining: per-key/section cap (lossy) — still candidate (c).
 6. Blueprint: Phase 0 + 1a already on the base (compact index for the 3 tool-bearing roles ~417-519 tok; scoped render for tool-less roles, mean ~3,314 o200k vs the 6,905 full block). Remaining levers are structural: file_refs sub-scoping (~983 tok of the full block), audience tagging + threshold 0.30 -> 0.55 (needs a migration), stable blueprint ids (P4a). Candidate (b).
 
 ## 4. Ranked proposal
@@ -63,8 +63,10 @@ Tool-schema totals (cl100k_base): ari 33013 -> 27440 (-16.9%), leader 22287 -> 1
 - B2 gate the `## Knowledge Base` block on the `knowledge` category (-795 ... -1,200 tok for 19 agents).
 - B3 ari tools_note compression pass (12,370 tok; keep cross-tool doctrine + gotchas, move per-tool how-to to tool_help/skills).
 - B4 the ratified Phase 1/2 plan: blueprint file_refs sub-scoping, audience tagging + threshold 0.55, stable blueprint ids (P4a), prompt-cache prefix stabilization, historical ToolMessage compaction, token-count memoization.
+- B5 IMPLEMENTED by front-door order (steer 2026-12-21 ~03:00Z, seat relay; behaviour change disclosed for the Emperor's ceremony): ambient Shared Meta KV block tool-gated at the injection seam — injected ONLY when the agent's effective allow-list holds shared_meta_kv (daemon/services/context_messages.py::ambient_kv_tool_held / _ambient_kv_gate); kill switch ENSEMBLE_KV_AMBIENT_REQUIRE_TOOL=0 restores unconditional injection. ari (non-holder) drops 2,305 tok/call (65,723 -> 63,418); holders byte-identical. Remaining per-key/section cap (lossy) stays candidate (c).
 
 (c) needs the Emperor's ruling:
-- C1 the ambient Shared Meta KV block — suppress when the root agent lacks shared_meta_kv (ari lost it at 5b97a2966) and/or cap per key/section (lossy).
 - C2 any removal of safety-relevant doctrine (TrueAuto critical-override rules, credential rules, do-not-promote fences, protected-target rules) — NONE removed in this commission; every slim doc keeps authorization/refusal clauses verbatim.
 - C3 the two-tier tool registry (Phase 2) — ~80% schema cut but a routing-behaviour change requiring shadow telemetry.
+
+Note: the after-receipts (btcost_current_tokens.*) now reflect the gate — ari per_call cl100k 65,723 -> 63,418 (-2,305); every other sampled role unchanged (leader 46,060, sonic-leader 29,363, developer 36,983, worker 34,726, tester 47,149, explorer 16,754, sonic-coder 18,048). Held map: only ari is a non-holder (45 allow entries, no shared_meta_kv); all other seven sampled roles hold the category.

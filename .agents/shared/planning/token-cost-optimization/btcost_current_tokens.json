@@ -12,8 +12,9 @@
         "scope_query_source": "corpus[0] (task-01)"
       },
       "capability": "tool_less",
+      "kv_ambient_tool_held": false,
       "per_call_total": {
-        "cl100k_base": 65714,
+        "cl100k_base": 63418,
         "component_values": {
           "context:blueprint (scope_on)": {
             "cl100k_base": 2213,
@@ -36,17 +37,17 @@
             "o200k_base": 2259
           },
           "context:shared_meta_kv": {
-            "cl100k_base": 2305,
-            "o200k_base": 2396
+            "cl100k_base": 0,
+            "o200k_base": 0
           },
           "system_prompt_total": {
             "cl100k_base": 30385,
             "o200k_base": 30189
           },
           "tool_schema_total": {
-            "chars": 118384,
-            "cl100k_base": 27440,
-            "o200k_base": 28010
+            "chars": 118414,
+            "cl100k_base": 27449,
+            "o200k_base": 28019
           }
         },
         "components": [
@@ -59,7 +60,9 @@
           "context:shared_meta_kv",
           "context:pok"
         ],
-        "o200k_base": 66194
+        "kv_ambient_state": "suppressed by ENSEMBLE_KV_AMBIENT_REQUIRE_TOOL gate",
+        "kv_ambient_tool_held": false,
+        "o200k_base": 63807
       },
       "per_spawn_total": {
         "cl100k_base": 30519,
@@ -198,19 +201,19 @@
         },
         {
           "cadence": "every LLM call",
-          "chars": 118384,
-          "cl100k_base": 27440,
+          "chars": 118414,
+          "cl100k_base": 27449,
           "name": "tool_schema_total",
           "note": "canonical JSON json.dumps(sort_keys=True, separators=(',', ':'))",
-          "o200k_base": 28010
+          "o200k_base": 28019
         },
         {
           "cadence": "every LLM call",
-          "chars": 42079,
-          "cl100k_base": 9975,
+          "chars": 42081,
+          "cl100k_base": 9976,
           "name": "tool_schema_descriptions",
           "note": "sum of function.description tokens across all tools (slim docstrings active)",
-          "o200k_base": 9952
+          "o200k_base": 9953
         },
         {
           "cadence": "reference (broadened tool-metadata state)",
@@ -267,6 +270,14 @@
           "name": "context:shared_meta_kv",
           "note": "45 keys fd.<NN>.status; serialized sorted-indent JSON = 7232 bytes (~7.1 KB; the front door reported ~10 KB on a live Ari root \u2014 OFFLINE FIXTURE)",
           "o200k_base": 2396
+        },
+        {
+          "cadence": "every turn (stable id kv:{context_key} in-place supersede; stays in history) \u2014 ONLY for agents holding shared_meta_kv since the tool-gate (front-door order 2026-12-21)",
+          "chars": 10056,
+          "cl100k_base": 2890,
+          "name": "context:shared_meta_kv_populated_10kb",
+          "note": "45 keys fd.<NN>.status with a ~100-char day-note per key; serialized sorted-indent JSON = 10022 bytes (~10 KB; the front door's live Ari-root shape before ari lost the tool: ~45 fd.* keys \u2248 10 KB \u2014 OFFLINE FIXTURE)",
+          "o200k_base": 2981
         },
         {
           "cadence": "every turn (stable id pok:{project_id} in-place supersede)",
@@ -337,24 +348,24 @@
       "tool_schema": {
         "tool_count": 167,
         "tool_schema_descriptions": {
-          "chars": 42079,
-          "cl100k_base": 9975,
-          "o200k_base": 9952
+          "chars": 42081,
+          "cl100k_base": 9976,
+          "o200k_base": 9953
         },
         "tool_schema_total": {
-          "chars": 118384,
-          "cl100k_base": 27440,
-          "o200k_base": 28010
+          "chars": 118414,
+          "cl100k_base": 27449,
+          "o200k_base": 28019
         }
       },
       "tool_top25": [
         {
-          "description_chars": 1476,
-          "description_tokens_cl100k_base": 359,
-          "description_tokens_o200k_base": 361,
+          "description_chars": 1478,
+          "description_tokens_cl100k_base": 360,
+          "description_tokens_o200k_base": 362,
           "name": "view_qa_publish",
-          "total_tokens_cl100k_base": 683,
-          "total_tokens_o200k_base": 692
+          "total_tokens_cl100k_base": 692,
+          "total_tokens_o200k_base": 701
         },
         {
           "description_chars": 1720,
@@ -563,6 +574,7 @@
         "scope_query_source": "corpus[0] (task-01)"
       },
       "capability": "tool_less",
+      "kv_ambient_tool_held": true,
       "per_call_total": {
         "cl100k_base": 36983,
         "component_values": {
@@ -610,6 +622,8 @@
           "context:shared_meta_kv",
           "context:pok"
         ],
+        "kv_ambient_state": "injected",
+        "kv_ambient_tool_held": true,
         "o200k_base": 37301
       },
       "per_spawn_total": {
@@ -810,6 +824,14 @@
           "name": "context:shared_meta_kv",
           "note": "45 keys fd.<NN>.status; serialized sorted-indent JSON = 7232 bytes (~7.1 KB; the front door reported ~10 KB on a live Ari root \u2014 OFFLINE FIXTURE)",
           "o200k_base": 2396
+        },
+        {
+          "cadence": "every turn (stable id kv:{context_key} in-place supersede; stays in history) \u2014 ONLY for agents holding shared_meta_kv since the tool-gate (front-door order 2026-12-21)",
+          "chars": 10056,
+          "cl100k_base": 2890,
+          "name": "context:shared_meta_kv_populated_10kb",
+          "note": "45 keys fd.<NN>.status with a ~100-char day-note per key; serialized sorted-indent JSON = 10022 bytes (~10 KB; the front door's live Ari-root shape before ari lost the tool: ~45 fd.* keys \u2248 10 KB \u2014 OFFLINE FIXTURE)",
+          "o200k_base": 2981
         },
         {
           "cadence": "every turn (stable id pok:{project_id} in-place supersede)",
@@ -1106,6 +1128,7 @@
         "scope_query_source": "corpus[0] (task-01)"
       },
       "capability": "tool_bearing",
+      "kv_ambient_tool_held": true,
       "per_call_total": {
         "cl100k_base": 16754,
         "component_values": {
@@ -1153,6 +1176,8 @@
           "context:shared_meta_kv",
           "context:pok"
         ],
+        "kv_ambient_state": "injected",
+        "kv_ambient_tool_held": true,
         "o200k_base": 16915
       },
       "per_spawn_total": {
@@ -1329,6 +1354,14 @@
           "name": "context:shared_meta_kv",
           "note": "45 keys fd.<NN>.status; serialized sorted-indent JSON = 7232 bytes (~7.1 KB; the front door reported ~10 KB on a live Ari root \u2014 OFFLINE FIXTURE)",
           "o200k_base": 2396
+        },
+        {
+          "cadence": "every turn (stable id kv:{context_key} in-place supersede; stays in history) \u2014 ONLY for agents holding shared_meta_kv since the tool-gate (front-door order 2026-12-21)",
+          "chars": 10056,
+          "cl100k_base": 2890,
+          "name": "context:shared_meta_kv_populated_10kb",
+          "note": "45 keys fd.<NN>.status with a ~100-char day-note per key; serialized sorted-indent JSON = 10022 bytes (~10 KB; the front door's live Ari-root shape before ari lost the tool: ~45 fd.* keys \u2248 10 KB \u2014 OFFLINE FIXTURE)",
+          "o200k_base": 2981
         },
         {
           "cadence": "every turn (stable id pok:{project_id} in-place supersede)",
@@ -1625,6 +1658,7 @@
         "scope_query_source": "corpus[0] (task-01)"
       },
       "capability": "tool_less",
+      "kv_ambient_tool_held": true,
       "per_call_total": {
         "cl100k_base": 46060,
         "component_values": {
@@ -1672,6 +1706,8 @@
           "context:shared_meta_kv",
           "context:pok"
         ],
+        "kv_ambient_state": "injected",
+        "kv_ambient_tool_held": true,
         "o200k_base": 46386
       },
       "per_spawn_total": {
@@ -1872,6 +1908,14 @@
           "name": "context:shared_meta_kv",
           "note": "45 keys fd.<NN>.status; serialized sorted-indent JSON = 7232 bytes (~7.1 KB; the front door reported ~10 KB on a live Ari root \u2014 OFFLINE FIXTURE)",
           "o200k_base": 2396
+        },
+        {
+          "cadence": "every turn (stable id kv:{context_key} in-place supersede; stays in history) \u2014 ONLY for agents holding shared_meta_kv since the tool-gate (front-door order 2026-12-21)",
+          "chars": 10056,
+          "cl100k_base": 2890,
+          "name": "context:shared_meta_kv_populated_10kb",
+          "note": "45 keys fd.<NN>.status with a ~100-char day-note per key; serialized sorted-indent JSON = 10022 bytes (~10 KB; the front door's live Ari-root shape before ari lost the tool: ~45 fd.* keys \u2248 10 KB \u2014 OFFLINE FIXTURE)",
+          "o200k_base": 2981
         },
         {
           "cadence": "every turn (stable id pok:{project_id} in-place supersede)",
@@ -2168,6 +2212,7 @@
         "scope_query_source": "corpus[0] (task-01)"
       },
       "capability": "tool_less",
+      "kv_ambient_tool_held": true,
       "per_call_total": {
         "cl100k_base": 18048,
         "component_values": {
@@ -2215,6 +2260,8 @@
           "context:shared_meta_kv",
           "context:pok"
         ],
+        "kv_ambient_state": "injected",
+        "kv_ambient_tool_held": true,
         "o200k_base": 18289
       },
       "per_spawn_total": {
@@ -2399,6 +2446,14 @@
           "name": "context:shared_meta_kv",
           "note": "45 keys fd.<NN>.status; serialized sorted-indent JSON = 7232 bytes (~7.1 KB; the front door reported ~10 KB on a live Ari root \u2014 OFFLINE FIXTURE)",
           "o200k_base": 2396
+        },
+        {
+          "cadence": "every turn (stable id kv:{context_key} in-place supersede; stays in history) \u2014 ONLY for agents holding shared_meta_kv since the tool-gate (front-door order 2026-12-21)",
+          "chars": 10056,
+          "cl100k_base": 2890,
+          "name": "context:shared_meta_kv_populated_10kb",
+          "note": "45 keys fd.<NN>.status with a ~100-char day-note per key; serialized sorted-indent JSON = 10022 bytes (~10 KB; the front door's live Ari-root shape before ari lost the tool: ~45 fd.* keys \u2248 10 KB \u2014 OFFLINE FIXTURE)",
+          "o200k_base": 2981
         },
         {
           "cadence": "every turn (stable id pok:{project_id} in-place supersede)",
@@ -2695,6 +2750,7 @@
         "scope_query_source": "corpus[0] (task-01)"
       },
       "capability": "tool_less",
+      "kv_ambient_tool_held": true,
       "per_call_total": {
         "cl100k_base": 29363,
         "component_values": {
@@ -2742,6 +2798,8 @@
           "context:shared_meta_kv",
           "context:pok"
         ],
+        "kv_ambient_state": "injected",
+        "kv_ambient_tool_held": true,
         "o200k_base": 29616
       },
       "per_spawn_total": {
@@ -2926,6 +2984,14 @@
           "name": "context:shared_meta_kv",
           "note": "45 keys fd.<NN>.status; serialized sorted-indent JSON = 7232 bytes (~7.1 KB; the front door reported ~10 KB on a live Ari root \u2014 OFFLINE FIXTURE)",
           "o200k_base": 2396
+        },
+        {
+          "cadence": "every turn (stable id kv:{context_key} in-place supersede; stays in history) \u2014 ONLY for agents holding shared_meta_kv since the tool-gate (front-door order 2026-12-21)",
+          "chars": 10056,
+          "cl100k_base": 2890,
+          "name": "context:shared_meta_kv_populated_10kb",
+          "note": "45 keys fd.<NN>.status with a ~100-char day-note per key; serialized sorted-indent JSON = 10022 bytes (~10 KB; the front door's live Ari-root shape before ari lost the tool: ~45 fd.* keys \u2248 10 KB \u2014 OFFLINE FIXTURE)",
+          "o200k_base": 2981
         },
         {
           "cadence": "every turn (stable id pok:{project_id} in-place supersede)",
@@ -3222,6 +3288,7 @@
         "scope_query_source": "corpus[0] (task-01)"
       },
       "capability": "tool_bearing",
+      "kv_ambient_tool_held": true,
       "per_call_total": {
         "cl100k_base": 47149,
         "component_values": {
@@ -3269,6 +3336,8 @@
           "context:shared_meta_kv",
           "context:pok"
         ],
+        "kv_ambient_state": "injected",
+        "kv_ambient_tool_held": true,
         "o200k_base": 47627
       },
       "per_spawn_total": {
@@ -3469,6 +3538,14 @@
           "name": "context:shared_meta_kv",
           "note": "45 keys fd.<NN>.status; serialized sorted-indent JSON = 7232 bytes (~7.1 KB; the front door reported ~10 KB on a live Ari root \u2014 OFFLINE FIXTURE)",
           "o200k_base": 2396
+        },
+        {
+          "cadence": "every turn (stable id kv:{context_key} in-place supersede; stays in history) \u2014 ONLY for agents holding shared_meta_kv since the tool-gate (front-door order 2026-12-21)",
+          "chars": 10056,
+          "cl100k_base": 2890,
+          "name": "context:shared_meta_kv_populated_10kb",
+          "note": "45 keys fd.<NN>.status with a ~100-char day-note per key; serialized sorted-indent JSON = 10022 bytes (~10 KB; the front door's live Ari-root shape before ari lost the tool: ~45 fd.* keys \u2248 10 KB \u2014 OFFLINE FIXTURE)",
+          "o200k_base": 2981
         },
         {
           "cadence": "every turn (stable id pok:{project_id} in-place supersede)",
@@ -3765,6 +3842,7 @@
         "scope_query_source": "corpus[0] (task-01)"
       },
       "capability": "tool_less",
+      "kv_ambient_tool_held": true,
       "per_call_total": {
         "cl100k_base": 34726,
         "component_values": {
@@ -3812,6 +3890,8 @@
           "context:shared_meta_kv",
           "context:pok"
         ],
+        "kv_ambient_state": "injected",
+        "kv_ambient_tool_held": true,
         "o200k_base": 35095
       },
       "per_spawn_total": {
@@ -4004,6 +4084,14 @@
           "name": "context:shared_meta_kv",
           "note": "45 keys fd.<NN>.status; serialized sorted-indent JSON = 7232 bytes (~7.1 KB; the front door reported ~10 KB on a live Ari root \u2014 OFFLINE FIXTURE)",
           "o200k_base": 2396
+        },
+        {
+          "cadence": "every turn (stable id kv:{context_key} in-place supersede; stays in history) \u2014 ONLY for agents holding shared_meta_kv since the tool-gate (front-door order 2026-12-21)",
+          "chars": 10056,
+          "cl100k_base": 2890,
+          "name": "context:shared_meta_kv_populated_10kb",
+          "note": "45 keys fd.<NN>.status with a ~100-char day-note per key; serialized sorted-indent JSON = 10022 bytes (~10 KB; the front door's live Ari-root shape before ari lost the tool: ~45 fd.* keys \u2248 10 KB \u2014 OFFLINE FIXTURE)",
+          "o200k_base": 2981
         },
         {
           "cadence": "every turn (stable id pok:{project_id} in-place supersede)",
@@ -4303,6 +4391,7 @@
       "post-cache appends: individual appenders on an empty base; fixed now=2026-12-20T12:00:00+00:00; language default 'Auto' (no section); timezone None (legacy format); platform None; no default agent meta carries inject_allowed_models (allowed_models=[] stub)",
       "context:project_json measured via build_project_context_message (wrapper-inclusive [SYSTEM CONTEXT: Related Project]); context:critical_notes / context:history measured as standalone sections (they render INSIDE that block \u2014 summing both plus the project_json row slightly over-counts the merged block, stated here for honesty)",
       "context:shared_meta_kv fixture: 45 keys fd.<NN>.status, serialized sorted-indent JSON = 7232 bytes (~7.1 KB; the front door reported ~10 KB on a live Ari root \u2014 offline fixture, NOT a live measurement)",
+      "context:shared_meta_kv_populated_10kb fixture: 45 keys fd.<NN>.status with a ~100-char day-note per key, serialized sorted-indent JSON = 10022 bytes (~10 KB; the front door's live Ari-root shape before ari lost the tool \u2014 OFFLINE FIXTURE)",
       "context:pok fixture: 8 stub entries ~250 chars each, wrapper-inclusive; cap POK_BLOCK_MAX_CHARS=2900",
       "context:room_block_ceiling / context:task_context_cap: prose fixtures sliced to ROOM_BLOCK_MAX_CHARS=4000 / _TASK_CONTEXT_MAX_CHARS=4000 chars (cap ceilings; live content DB-bound)",
       "context:memoir_budget_ceiling: declared budgets 2000+4000+3000=9000 tokens (daemon.services.memoir_briefing); context:snapshot_digest_ceiling: declared 25000 (SNAPSHOT_DIGEST_INJECTION_CEILING_TOKENS)",
@@ -4320,12 +4409,14 @@
       "ENSEMBLE_SKILL_DEDUP_TURN1": "1",
       "ENSEMBLE_SLIM_TOOL_DOCSTRINGS": "1"
     },
-    "git_head": "5b1fa7e19f12ea7a13da860a87572abd3740551f",
+    "git_head": "c99e85626fa6180e446e3e3b537c4c53de55e0a9",
     "import_guard_passed": true,
+    "kv_ambient_gate_helper": "daemon.services.context_messages.ambient_kv_tool_held",
+    "kv_ambient_require_tool": true,
     "label": "current",
     "module_sha256": {
       "daemon/loader.py": "ab079390c7c563543903d67a9ab889c9bfa536daf6ab3c4d2802fe500992f196",
-      "daemon/services/context_messages.py": "327a36452cdd3936969ee7902a5684e82df96ee4c8c3f596f5f7539979388b53",
+      "daemon/services/context_messages.py": "13b2033d97a6297e3dfd55932bad52480b5bf88a133321bdcff17eb1cdcc8d2d",
       "daemon/services/instance_lifecycle.py": "d5f8a0513f4f2a463f05b87150500b6b9b6a56e2516f7c64e3b5c6b12dea8d14",
       "daemon/tools/_schema_registry.py": "e0a424ed28e5c054e3825a5289e1d95f78efd705ee4366e48e2b2793297155ae",
       "daemon/tools/_tool_registry.py": "641cecb39c4a13ce6772786d0d3a76654478f9de16b654d72fcfc34ef3030448"
@@ -4337,5 +4428,5 @@
     "tiktoken_version": "0.12.0",
     "tree_under_test_is_worktree": true
   },
-  "measured_at": "2026-12-21T01:38:45.923927+00:00"
+  "measured_at": "2026-12-21T04:02:19.209310+00:00"
 }
