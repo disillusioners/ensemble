@@ -189,40 +189,12 @@ def create_board_link_tools(
     ) -> str:
         """Mint (or regenerate) the passcode-gated public link for the board.
 
-        The board at ``/views/public/board/index.html`` is rendered FRESH
-        FROM THE DATABASE on every request — it always shows the current
-        rows, never a stale snapshot. This tool mints the ONE passcode
-        row that authorises reading it.
+        The board at /views/public/board/index.html is rendered FRESH FROM THE DATABASE on every request — it always shows the current rows. This tool mints the ONE passcode row that authorises reading it.
 
         Args:
-            refresh: Issue a NEW passcode. The generation is bumped, every
-                outstanding grant cookie is revoked, and a lockout is
-                cleared. This is the only recovery path after 10 wrong
-                attempts. The default (``False``) is IDEMPOTENT — the same
-                passcode and generation come back.
+            refresh: Issue a NEW passcode — the generation is bumped, every outstanding grant cookie is revoked, and a lockout is cleared (the only recovery path after 10 wrong attempts). Default False is IDEMPOTENT.
 
-        Returns:
-            The five-line labeled shape::
-
-                Public URL: /views/public/board/index.html?passcode=7KQ2ZM
-                Passcode: 7KQ2ZM
-                Authenticated URL: /views/board/index.html
-                Generation: 1
-                Locked: no
-
-            The ``Public URL`` is shared AS RETURNED: it carries the
-            passcode as a ``?passcode=`` URL param, so the reader is not
-            prompted for the code. A link WITHOUT the param still shows
-            the gate form. The ``Passcode`` line is kept separately, and
-            the ``Authenticated URL`` line carries NO param. The
-            ``Authenticated URL`` line follows
-            ``live_views.authenticated_base_url`` (fallback:
-            ``external_base_url``) and is INFORMATIONAL — the direct
-            board lane 404s BY DESIGN on every base (board is a reserved
-            root with no behind-the-OAuth variant), and on the public
-            origin the edge forwards only ``/views/public`` so the
-            direct lane is not routable there at all (measured 404). On
-            any rejection, a typed ``"Error: ..."`` string.
+        Returns the five-line labeled shape (Public URL / Passcode / Authenticated URL / Generation / Locked) with the passcode as a ?passcode= URL param. On any rejection a typed "Error: ..." string. board_link is ari-only: the category is privileged and the tool body re-checks the calling agent, so an unauthorized caller mints NO row.
         """
         # ── LAYER 3: the in-body privilege gate ──────────────────
         # FIRST statement in the body — BEFORE the mint. An
@@ -395,7 +367,39 @@ Notes:
     * ``board_link`` is ari-only. The category is privileged, the
       allow-list is ari-only, and the tool body re-checks the calling
       agent — an unauthorized caller mints NO row.
+
+Previous model-facing description (preserved verbatim):
+
+Mint (or regenerate) the passcode-gated public link for the board.
+
+The board at ``/views/public/board/index.html`` is rendered FRESH
+FROM THE DATABASE on every request — it always shows the current
+rows, never a stale snapshot. This tool mints the ONE passcode
+row that authorises reading it.
+
+Args:
+    refresh: Issue a NEW passcode. The generation is bumped, every
+        outstanding grant cookie is revoked, and a lockout is
+        cleared. This is the only recovery path after 10 wrong
+        attempts. The default (``False``) is IDEMPOTENT — the same
+        passcode and generation come back.
+
+    The ``Public URL`` is shared AS RETURNED: it carries the
+    passcode as a ``?passcode=`` URL param, so the reader is not
+    prompted for the code. A link WITHOUT the param still shows
+    the gate form. The ``Passcode`` line is kept separately, and
+    the ``Authenticated URL`` line carries NO param. The
+    ``Authenticated URL`` line follows
+    ``live_views.authenticated_base_url`` (fallback:
+    ``external_base_url``) and is INFORMATIONAL — the direct
+    board lane 404s BY DESIGN on every base (board is a reserved
+    root with no behind-the-OAuth variant), and on the public
+    origin the edge forwards only ``/views/public`` so the
+    direct lane is not routable there at all (measured 404). On
+    any rejection, a typed ``"Error: ..."`` string.
+
 """
+    board_link._slim_doc_target = True
 
     return [board_link]
 

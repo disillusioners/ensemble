@@ -1843,55 +1843,16 @@ Returns:
     ) -> str:
         """Record feedback on a skill's usefulness.
 
-        Delegates to :meth:`SkillMetricsService.record_feedback` (Phase 4
-        backend) to stamp ``feedback_applied`` / ``feedback_note`` onto
-        the latest :class:`SkillUsageRecord` for ``(skill_id,
-        instance_id)``. The closure-injected ``current_instance_id`` is
-        forwarded so the metrics service can locate the right usage
-        row; ``project_id`` / ``agent_id`` are resolved from the
-        instance repository when available, falling back to ``None``.
-
-        Phase 5 (2026-07-21): additionally captures the optional
-        ``usefulness`` quality score (1–10) and the ``improvement_note``
-        suggestion text. Both feed the per-skill usefulness rollup and
-        the skill-keeper evolution loop directly — the agent's
-        judgments become training signal for the next skill revision.
-
-        Soft-fail contract: the tool NEVER raises. Every failure mode
-        — missing service, missing instance repo, no usage record to
-        update, service-raised exception, out-of-range ``usefulness``
-        — returns a deterministic string the agent loop can render.
+        Stamps feedback_applied / feedback_note onto the latest usage record for (skill_id, instance_id) and captures the optional usefulness score (1-10) and improvement_note; both feed the per-skill usefulness rollup and the skill-keeper evolution loop. A pf:<ns>:<name> project-file address (or the pf-<hex16> pseudo-id) records metrics only.
 
         Args:
-            skill_id: The skill's UUID4 identifier, a bare skill NAME
-                (resolved to its generation-0 row via
-                ``SkillRepository.get_by_name(project_id, name, 0)`` —
-                the project scope comes from the originating
-                instance), a ``pf:<ns>:<name>``
-                project-file address, or the ``pf-<hex16>`` pseudo-id
-                the injection path renders for a file skill.
-            applied: ``True`` if the skill was directly useful, ``False``
-                if it was not relevant, or ``None`` / omitted if unsure.
-            usefulness: Optional agent-judged quality score 1-10.
-                Be honest — 1 means the skill was unusable or actively
-                harmful, 5 means mediocre (it didn't help much), 10
-                means excellent and directly helpful. Optional but
-                encouraged; out-of-range values (≤0, >10, non-int) are
-                rejected with a clear error string instead of being
-                clamped, so the agent can correct and retry. ``None``
-                = no numeric rating (the ``note`` / ``improvement_note``
-                still get recorded).
-            note: Optional general context observation about how the
-                skill was used. Distinct from ``improvement_note``
-                below — ``note`` describes the situation, not what
-                the skill should change.
-            improvement_note: Optional actionable suggestions for
-                improving the skill content itself (e.g. "Should
-                mention PACKS.md location", "Add example of timeout
-                checklist"). Distinct from ``note`` which is general
-                context observation. Feeds the skill-keeper
-                evolution loop directly — write specific, actionable
-                edits you'd want a human reviewer to apply.
+            skill_id: The skill's UUID4 id, a bare skill NAME, a pf:<ns>:<name> project-file address, or the pf-<hex16> file-skill pseudo-id.
+            applied: True if the skill was directly useful, False if it was not relevant, or None / omitted if unsure.
+            usefulness: Optional quality score 1-10 (1 = unusable, 5 = mediocre, 10 = excellent); out-of-range values are rejected with a clear error string instead of being clamped.
+            note: Optional general context observation about how the skill was used.
+            improvement_note: Optional actionable suggestions for improving the skill content itself.
+
+        Soft-fail contract: the tool NEVER raises — every failure mode returns a deterministic string the agent loop can render.
         """
         # D2 companion metrics-only path (task 6): ``pf:`` addresses and
         # the ``pf-`` pseudo-ids injection renders record into
@@ -2078,7 +2039,61 @@ Soft-fail contract:
     "not yet available" check is intentionally outside the
     ``try/except`` so the soft-fail message isn't masked when the
     service attribute is missing.
+
+Previous model-facing description (preserved verbatim):
+
+Delegates to :meth:`SkillMetricsService.record_feedback` (Phase 4
+backend) to stamp ``feedback_applied`` / ``feedback_note`` onto
+the latest :class:`SkillUsageRecord` for ``(skill_id,
+instance_id)``. The closure-injected ``current_instance_id`` is
+forwarded so the metrics service can locate the right usage
+row; ``project_id`` / ``agent_id`` are resolved from the
+instance repository when available, falling back to ``None``.
+
+Phase 5 (2026-07-21): additionally captures the optional
+``usefulness`` quality score (1–10) and the ``improvement_note``
+suggestion text. Both feed the per-skill usefulness rollup and
+the skill-keeper evolution loop directly — the agent's
+judgments become training signal for the next skill revision.
+
+Soft-fail contract: the tool NEVER raises. Every failure mode
+— missing service, missing instance repo, no usage record to
+update, service-raised exception, out-of-range ``usefulness``
+— returns a deterministic string the agent loop can render.
+
+Args:
+    skill_id: The skill's UUID4 identifier, a bare skill NAME
+        (resolved to its generation-0 row via
+        ``SkillRepository.get_by_name(project_id, name, 0)`` —
+        the project scope comes from the originating
+        instance), a ``pf:<ns>:<name>``
+        project-file address, or the ``pf-<hex16>`` pseudo-id
+        the injection path renders for a file skill.
+    applied: ``True`` if the skill was directly useful, ``False``
+        if it was not relevant, or ``None`` / omitted if unsure.
+    usefulness: Optional agent-judged quality score 1-10.
+        Be honest — 1 means the skill was unusable or actively
+        harmful, 5 means mediocre (it didn't help much), 10
+        means excellent and directly helpful. Optional but
+        encouraged; out-of-range values (≤0, >10, non-int) are
+        rejected with a clear error string instead of being
+        clamped, so the agent can correct and retry. ``None``
+        = no numeric rating (the ``note`` / ``improvement_note``
+        still get recorded).
+    note: Optional general context observation about how the
+        skill was used. Distinct from ``improvement_note``
+        below — ``note`` describes the situation, not what
+        the skill should change.
+    improvement_note: Optional actionable suggestions for
+        improving the skill content itself (e.g. "Should
+        mention PACKS.md location", "Add example of timeout
+        checklist"). Distinct from ``note`` which is general
+        context observation. Feeds the skill-keeper
+        evolution loop directly — write specific, actionable
+        edits you'd want a human reviewer to apply.
+
 """
+    skill_feedback._slim_doc_target = True
 
     return [
         skill_search,
