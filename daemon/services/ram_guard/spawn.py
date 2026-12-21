@@ -52,6 +52,7 @@ from .reasons import (
     OWNERSHIP_ENV_VAR_BY_LANE,
     REASON_BUDGET_EXHAUSTED,
     REASON_CONTAINMENT_UNAVAILABLE,
+    REASON_ROOT_FS_SCAN_REFUSED,
     REASON_UNIT_SPAWN_REFUSED,
 )
 
@@ -705,6 +706,93 @@ def command_mints_unit(command: Any) -> str:
     return ""
 
 
+def _normalize_root_operand(tok: Any) -> str:
+    t = str(tok).strip().strip("\"'")
+    if t != "/" and t.endswith("/"):
+        t = t.rstrip("/")
+        if t == "":
+            t = "/"
+    return t
+
+
+_ROOT_FS_SCAN_TOOLS = frozenset({"grep", "rg", "ag", "find"})
+
+
+def _segment_root_fs_scan(tokens: List[str]) -> str:
+    i = 0
+    n = len(tokens)
+    while i < n and _is_env_assignment(tokens[i]):
+        i += 1
+    while i < n and _tripwire_basename(tokens[i]) in TRIPWIRE_TRANSPARENT_TOKENS:
+        base = _tripwire_basename(tokens[i])
+        i, _extra = _skip_wrapper_args(tokens, i + 1, base)
+    base = _tripwire_basename(tokens[i]) if i < n else ""
+    if base in TRIPWIRE_INTERPRETER_TOKENS and i < n:
+        script = _interpreter_script(tokens, i + 1)
+        if script:
+            for piece in shell_segments(script):
+                off = _root_scan_command(piece)
+                if off:
+                    return off
+    if base not in _ROOT_FS_SCAN_TOOLS:
+        for script in _substitution_scripts(" ".join(tokens)):
+            for piece in shell_segments(script):
+                off = _root_scan_command(piece)
+                if off:
+                    return off
+        return ""
+    tool = base
+    rest = tokens[i + 1:]
+    recursive = (tool == "find")
+    for t in rest:
+        bt = _tripwire_basename(t)
+        if t in ("-r", "-R", "--recursive") or bt in ("-r", "-R", "--recursive"):
+            recursive = True
+        if bt == "--recursive":
+            recursive = True
+        if bt.startswith("-") and not bt.startswith("--"):
+            if "r" in bt.lstrip("-").lower():
+                recursive = True
+    if not recursive:
+        for script in _substitution_scripts(" ".join(tokens)):
+            for piece in shell_segments(script):
+                off = _root_scan_command(piece)
+                if off:
+                    return off
+        return ""
+    for t in rest:
+        if not str(t).strip().strip("\"'").startswith("-"):
+            if _normalize_root_operand(t) == "/":
+                return " ".join(tokens)
+    for script in _substitution_scripts(" ".join(tokens)):
+        for piece in shell_segments(script):
+            off = _root_scan_command(piece)
+            if off:
+                return off
+    return ""
+
+
+def _root_scan_command(command: Any) -> str:
+    if isinstance(command, (list, tuple)):
+        segments = [[str(item) for item in command]]
+    else:
+        segments = [_shell_tokens(seg) for seg in shell_segments(str(command))]
+    for tokens in segments:
+        if not tokens:
+            continue
+        off = _segment_root_fs_scan(tokens)
+        if off:
+            return off
+    return ""
+
+
+command_is_root_fs_scan = _root_scan_command
+command_root_fs_scan = _root_scan_command
+root_fs_scan = _root_scan_command
+is_root_fs_scan = _root_scan_command
+command_scans_root_fs = _root_scan_command
+
+
 def describe_capability(capability: Capability) -> str:
     """The capability classification + the platform — the refusal text.
 
@@ -919,6 +1007,19 @@ def prepare_spawn(
         return PreparedSpawn(
             admitted=False,
             reason=REASON_UNIT_SPAWN_REFUSED,
+        )
+    _root_scan = command_is_root_fs_scan(command)
+    if _root_scan:
+        logger.error(
+            "ram-guard: tripwire REFUSED the command (tracking_id=%s "
+            "reason=%s) — recursive root-filesystem scan: '%s'",
+            tracking_id,
+            REASON_ROOT_FS_SCAN_REFUSED,
+            _root_scan,
+        )
+        return PreparedSpawn(
+            admitted=False,
+            reason=REASON_ROOT_FS_SCAN_REFUSED,
         )
     elif _flags:
         # The tripwire did NOT model a class in this command (a shell
@@ -1143,6 +1244,7 @@ __all__ = [
     "PreparedSpawn",
     "arm_prepared",
     "classify_armed",
+    "command_is_root_fs_scan",
     "command_mints_unit",
     "command_positions",
     "command_tokens",

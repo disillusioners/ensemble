@@ -397,6 +397,7 @@ CONTAINMENT_UNAVAILABLE = "unavailable"
 PRE_SPAWN_REFUSAL_REASONS: frozenset = frozenset(
     {
         "unit-spawn-refused",
+        "root-fs-scan-refused",
         "budget-exhausted",
         "budget-reservation-saturated",
         "containment-unavailable",

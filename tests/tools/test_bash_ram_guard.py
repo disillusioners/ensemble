@@ -325,8 +325,8 @@ class _FakeBashRegistry:
     def get_durable_writer(self):
         return None
 
-    async def register(self, instance_id: str, pid: int, pgid: int) -> None:
-        self.registers.append((instance_id, pid, pgid))
+    async def register(self, instance_id: str, pid: int, pgid: int, armed=None) -> None:
+        self.registers.append((instance_id, pid, pgid, armed))
 
     async def unregister(self, instance_id: str, pid: int) -> None:
         self.unregisters.append((instance_id, pid))

@@ -21,7 +21,7 @@ from contextvars import ContextVar
 from functools import partial
 from uuid import uuid4
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Dict, List, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence
 
 from pydantic import BaseModel
 
@@ -603,6 +603,7 @@ class BashProcessEntry:
 
     pid: int
     pgid: int
+    armed: Any = None
 
 
 class BashProcessRegistry:
@@ -624,11 +625,11 @@ class BashProcessRegistry:
         """Return the injected durable writer (or None)."""
         return self._durable_writer
 
-    async def register(self, instance_id: str, pid: int, pgid: int) -> None:
+    async def register(self, instance_id: str, pid: int, pgid: int, armed: Any = None) -> None:
         """Register a bash subprocess under its owning instance."""
         async with self._lock:
             self._entries.setdefault(instance_id, []).append(
-                BashProcessEntry(pid=pid, pgid=pgid)
+                BashProcessEntry(pid=pid, pgid=pgid, armed=armed)
             )
 
     async def unregister(self, instance_id: str, pid: int) -> None:
@@ -683,6 +684,12 @@ class BashProcessRegistry:
 
         killed = 0
         for entry in entries:
+            armed = getattr(entry, "armed", None)
+            if armed is not None:
+                try:
+                    _terminate_armed(armed, force=True)
+                except Exception:
+                    pass
             try:
                 self._kill_group(entry.pgid)
                 killed += 1
@@ -1828,7 +1835,7 @@ async def bash(
                 job_ref=None,
                 reservation_id=reservation_id,
             )
-            await get_bash_process_registry().register(instance_id, proc.pid, pgid)
+            await get_bash_process_registry().register(instance_id, proc.pid, pgid, armed=_armed)
             # D14 alignment: sanitize the command string BEFORE
             # stamping it. We carry executable + argv-shape ONLY —
             # never the ``env`` overlay (which carries
@@ -2208,6 +2215,22 @@ async def bash(
             task = asyncio.current_task()
             if task is not None and hasattr(task, "uncancel"):
                 task.uncancel()
+            # (A) Stop the UNIT first, then the client.  ORDER MATTERS:
+            # stopping the unit while the client is still alive avoids the
+            # "not loaded" race; stopping the client first lets the unit's
+            # cgroup persist and strands the reservation.
+            if _armed is not None:
+                try:
+                    _stopped = bool(_terminate_armed(_armed, force=True))
+                except Exception:
+                    _stopped = False
+                try:
+                    _stopped = bool(_release_armed(_armed)) or _stopped
+                except Exception:
+                    pass
+                if _stopped:
+                    ram_unit_stopped = True
+                    ram_stopped_unit = str(getattr(_armed, "unit", "") or "")
             # M2: split kill + unregister into INDEPENDENT guarded blocks so
             # a second cancellation arriving mid-kill cannot skip the
             # ``unregister`` call and leave a stale registry entry behind.
@@ -2241,7 +2264,7 @@ async def bash(
                     )
                 except BaseException:
                     pass  # best-effort during cancellation
-        raise  # ALWAYS re-propagate the cancellation
+        raise asyncio.CancelledError()  # ALWAYS re-propagate the cancellation
     except SecretMarkerResolutionError as secret_env_exc:
         # agent-secrets P2 (design §1a) — typed envelope at the
         # existing error site. Short-circuits BEFORE the generic
