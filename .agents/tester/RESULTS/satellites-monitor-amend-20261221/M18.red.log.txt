@@ -1,0 +1,24 @@
+..........................F..                                            [100%]
+=================================== FAILURES ===================================
+_______________ test_nit_failed_reensure_attempt_row_fires_alarm _______________
+
+    async def test_nit_failed_reensure_attempt_row_fires_alarm():
+        fixture, repo, clock, monitor = _world()
+    
+        class _FailingRepo(FakeRepo):
+            def commit(self, row):
+                raise RuntimeError("audit write exploded")
+    
+        monitor._sink._audit = _FailingRepo()
+        monitor._repo = monitor._sink._audit
+        assert await monitor.run_once() == MO.TICK_TRIGGERED
+        alarm_outcomes = [outcome for outcome, _detail in fixture.alarms]
+>       assert OUTCOME_REENSURE_ATTEMPT in alarm_outcomes
+E       AssertionError: assert 'reensure:attempt' in []
+
+test_monitor_pin.py:767: AssertionError
+------------------------------ Captured log call -------------------------------
+ERROR    daemon.satellites:monitor.py:315 satellite re-ensure audit commit failed (outcome=reensure:attempt): audit write exploded
+=========================== short test summary info ============================
+FAILED test_monitor_pin.py::test_nit_failed_reensure_attempt_row_fires_alarm
+1 failed, 28 passed in 4.45s

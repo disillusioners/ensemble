@@ -56,7 +56,9 @@ from daemon.repositories.satellites.models import (
     OUTCOME_REENSURE_ATTEMPT,
     OUTCOME_REENSURE_EXHAUSTED,
     OUTCOME_REENSURE_RECOVERED,
+    OUTCOME_SKIPPED_GATE,
     OUTCOME_STARTED_OK,
+    REFUSED_PREDICATE_PREFIX,
     SatelliteAuditEvent,
 )
 from daemon.satellites import manifest as M
@@ -64,6 +66,9 @@ from daemon.satellites import start_unit as SU
 from daemon.satellites.backoff import BoundedBackoff, RollRetryParams
 
 logger = logging.getLogger("daemon.satellites")
+
+# W2: upper bound on a monitor audit commit (mirrors ensure's discipline).
+_TERMINAL_COMMIT_TIMEOUT_S = 5.0
 
 __all__ = [
     "MID_ROLL_OUTCOMES",
@@ -109,6 +114,18 @@ NON_VERIFIED_TERMINALS_PREFIXES = ("start-failed:", "start-refused:", "refused-"
 #: serving again).
 RECOVERY_OUTCOMES = frozenset({OUTCOME_STARTED_OK, OUTCOME_LEFT_ALONE})
 
+#: Terminal outcomes that CLOSE a roll generation (G5 linkage): once one of
+#: these carries the same ``roll_generation`` as the newest roll-progress row,
+#: the roll is over and the mid-roll guard no longer applies.
+ROLL_TERMINAL_OUTCOMES = frozenset(
+    {
+        "started:ok",
+        "started:lost-race",
+        "started:unhealthy-after-bound",
+    }
+)
+ROLL_TERMINAL_PREFIXES = ("start-failed:", "start-refused:", "started:exited:")
+
 # Tick outcomes (the value :meth:`SatelliteReEnsureMonitor.run_once` returns).
 TICK_DISABLED = "disabled"
 TICK_STAND_DOWN = "stand-down"
@@ -141,6 +158,15 @@ def _json(value: Any) -> str:
         return json.dumps({"unserialisable": type(value).__name__})
 
 
+def _ensure_switch_disabled(value: Any) -> bool:
+    if value is None:
+        return False
+    token = str(value).strip().lower()
+    if not token:
+        return False
+    return token in ("0", "false", "no", "off")
+
+
 def _is_non_verified_terminal(outcome: Optional[str]) -> bool:
     """True iff ``outcome`` is a terminal that did NOT verify a satellite."""
     if not outcome:
@@ -149,6 +175,47 @@ def _is_non_verified_terminal(outcome: Optional[str]) -> bool:
     if text in NON_VERIFIED_TERMINALS_EXACT:
         return True
     return text.startswith(NON_VERIFIED_TERMINALS_PREFIXES)
+
+
+def _is_deterministic_refusal(outcome: Optional[str]) -> bool:
+    """True iff ``outcome`` is a deterministic refusal that must NOT be retried.
+
+    ``skipped-gate`` (the arming gate refused) and ``refused-predicate:*``
+    (a pre-cutover predicate refused) are EXPECTED pre-cutover outcomes: the
+    monitor stands down on them — no attempt consumed, no exhausted alarm, no
+    counting toward the attempt cap.
+    """
+    if not outcome:
+        return False
+    text = str(outcome)
+    if text == OUTCOME_SKIPPED_GATE:
+        return True
+    return text.startswith(REFUSED_PREDICATE_PREFIX)
+
+
+def _is_roll_terminal(outcome: Optional[str]) -> bool:
+    """True iff ``outcome`` is a TERMINAL row of a roll (closes its generation)."""
+    if not outcome:
+        return False
+    text = str(outcome)
+    if text in ROLL_TERMINAL_OUTCOMES:
+        return True
+    return text.startswith(ROLL_TERMINAL_PREFIXES)
+
+
+def _roll_generation(row: Any) -> Optional[str]:
+    """The ``roll_generation`` linkage carried in a row's detail (G5), or None."""
+    detail = _get(row, "detail")
+    if isinstance(detail, str):
+        try:
+            detail = json.loads(detail)
+        except Exception:
+            return None
+    if isinstance(detail, dict):
+        generation = detail.get("roll_generation")
+        if generation:
+            return str(generation)
+    return None
 
 
 def _parse_iso(value: Optional[str]) -> Optional[datetime]:
@@ -239,10 +306,13 @@ class _AuditSink:
                 )
                 return True
             row = self._build(outcome, payload, deployment)
-            await _maybe_await(self._to_thread(self._audit.commit, row))
+            await asyncio.wait_for(
+                _maybe_await(self._to_thread(self._audit.commit, row)),
+                timeout=_TERMINAL_COMMIT_TIMEOUT_S,
+            )
             return True
         except Exception as exc:  # noqa: BLE001 — the audit is best-effort here
-            self._logger.warning(
+            self._logger.error(
                 "satellite re-ensure audit commit failed (outcome=%s): %s", outcome, exc
             )
             return False
@@ -287,6 +357,7 @@ class SatelliteReEnsureMonitor:
         occupants_fn: Optional[Callable[..., Any]] = None,
         gate_fn: Optional[Callable[..., Any]] = None,
         enabled: bool = True,
+        ensure_enabled: bool = True,
         initial_delay_s: float = 45.0,
         interval_s: float = 30.0,
         base_backoff_s: float = 2.0,
@@ -344,6 +415,7 @@ class SatelliteReEnsureMonitor:
         self._ensure_in_flight_fn = ensure_in_flight_fn
         self.env_name = env_name
         self.enabled = bool(enabled)
+        self.ensure_enabled = bool(ensure_enabled)
 
         self.initial_delay_s = float(initial_delay_s)
         self.interval_s = float(interval_s)
@@ -403,6 +475,7 @@ class SatelliteReEnsureMonitor:
         self._backoffs: Dict[str, BoundedBackoff] = {}
         self._task: Optional[asyncio.Task] = None
         self._last_state: Any = None
+        self._last_rows: List[Any] = []
 
     # ── knobs / helpers ──────────────────────────────────────────────────
 
@@ -486,6 +559,14 @@ class SatelliteReEnsureMonitor:
                 "switch (ENSEMBLE_SATELLITES_REENSURE) — the loop never starts"
             )
             return None
+        if (not self.ensure_enabled) or _ensure_switch_disabled(
+            os.environ.get("ENSEMBLE_SATELLITES_ENSURE")
+        ):
+            self._logger.info(
+                "[Satellites] re-ensure monitor disabled by the operator kill "
+                "switch (ENSEMBLE_SATELLITES_ENSURE) — the loop never starts"
+            )
+            return None
         self._task = asyncio.create_task(self.run(), name="satellite-reensure-monitor")
         return self._task
 
@@ -515,9 +596,16 @@ class SatelliteReEnsureMonitor:
             await self._sleep_fn(self.initial_delay_s)
         except asyncio.CancelledError:
             raise
+        except Exception as exc:  # noqa: BLE001 — the loop NEVER dies
+            self._logger.error(
+                "satellite re-ensure initial sleep raised (the loop continues): %s: %s",
+                type(exc).__name__,
+                exc,
+            )
         while True:
             try:
                 await self.run_once()
+                await self._sleep_fn(self.interval_s)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 — the loop NEVER dies
@@ -526,7 +614,6 @@ class SatelliteReEnsureMonitor:
                     type(exc).__name__,
                     exc,
                 )
-            await self._sleep_fn(self.interval_s)
 
     # ── the tick ──────────────────────────────────────────────────────────
 
@@ -575,7 +662,17 @@ class SatelliteReEnsureMonitor:
         unit_name = SU.UNIT_TEMPLATE.format(env_token=env_name)
 
         # ── the newest audit row for this env/deployment ─────────────────
-        newest = self._newest_row(env_name)
+        newest = await self._newest_row(env_name)
+
+        # ── stand-down guard 2b: deterministic refusals are STAND-DOWN ────
+        newest_outcome = str(_get(newest, "outcome", "") or "") if newest is not None else ""
+        if _is_deterministic_refusal(newest_outcome):
+            self._logger.info(
+                "satellite re-ensure stand-down: the newest row is a deterministic "
+                "refusal (outcome=%s) — not retried",
+                newest_outcome,
+            )
+            return TICK_STAND_DOWN
 
         # ── stand-down guard 3: the mid-roll window ─────────────────────
         if self._in_mid_roll(newest):
@@ -636,6 +733,17 @@ class SatelliteReEnsureMonitor:
                 exc,
             )
             return None
+        if _get(gate, "armed", True) is False:
+            reason = _get(gate, "detail")
+            reasons = _get(gate, "reasons")
+            if not reason and reasons:
+                reason = reasons[0] if isinstance(reasons, (list, tuple)) else reasons
+            self._logger.info(
+                "satellite re-ensure stand-down: the arming gate is not armed "
+                "(reason=%s)",
+                reason,
+            )
+            return None
         resolved = _get(gate, "env_name")
         if resolved:
             self.env_name = str(resolved)
@@ -646,7 +754,7 @@ class SatelliteReEnsureMonitor:
             )
         return str(resolved) if resolved else None
 
-    def _newest_row(self, env_name: str) -> Any:
+    async def _newest_row(self, env_name: str) -> Any:
         """The newest audit row ATTRIBUTABLE to this env/deployment.
 
         Attribution rule (F2): a row counts ONLY when it names BOTH this
@@ -661,9 +769,11 @@ class SatelliteReEnsureMonitor:
             return None
         try:
             try:
-                rows = self._repo.list_recent(limit=self._audit_scan_limit)
+                rows = await self._to_thread(
+                    self._repo.list_recent, limit=self._audit_scan_limit
+                )
             except TypeError:
-                rows = self._repo.list_recent()
+                rows = await self._to_thread(self._repo.list_recent)
         except Exception as exc:  # noqa: BLE001 — a read failure stands us down
             self._logger.warning(
                 "satellite re-ensure: the audit tail read failed (%s: %s)",
@@ -671,6 +781,7 @@ class SatelliteReEnsureMonitor:
                 exc,
             )
             return None
+        self._last_rows = list(rows or ())
         for row in rows or ():
             row_env = _get(row, "env_name")
             row_deployment = _get(row, "deployment_name")
@@ -685,13 +796,43 @@ class SatelliteReEnsureMonitor:
         return None
 
     def _in_mid_roll(self, newest: Any) -> bool:
-        """True iff the newest row is a YOUNG mid-roll row."""
+        """True iff the newest row is a mid-roll row whose roll is still OPEN.
+
+        Preferred key (G5 linkage, AGE-INDEPENDENT): the newest row is a
+        roll-progress row (``kill-pending`` / ``killed`` / ``start-pending``)
+        carrying a ``roll_generation`` AND no NEWER row of the same generation
+        is a roll TERMINAL (``started:ok`` / ``started:lost-race`` /
+        ``start-failed:*`` / ``start-refused:*`` / ``started:exited:*`` /
+        ``started:unhealthy-after-bound``). Because the progress row is the
+        newest attributable one, a roll still in its kill ladder or bounded
+        collision retries stays OPEN no matter how long it takes.
+
+        The age window (``3 x post_start_wait_s``) stays as a BACKSTOP for a
+        mid-roll row with NO linkage (older rows / a roll that died before
+        writing its generation): only age says whether it may still be in
+        flight there.
+        """
         if newest is None:
             return False
         outcome = str(_get(newest, "outcome", "") or "")
         if outcome not in MID_ROLL_OUTCOMES:
             return False
-        stamp = _parse_iso(_get(newest, "created_at") or _get(newest, "ts"))
+        generation = _roll_generation(newest)
+        if generation is None:
+            # No linkage on the newest row: the age window is all we have.
+            return self._young_enough(newest)
+        for row in self._last_rows or ():
+            if row is newest:
+                break
+            # Rows are newest-first: everything above `newest` is NEWER.
+            if _roll_generation(row) != generation:
+                continue
+            if _is_roll_terminal(_get(row, "outcome")):
+                return False
+        return True
+
+    def _young_enough(self, row: Any) -> bool:
+        stamp = _parse_iso(_get(row, "created_at") or _get(row, "ts"))
         if stamp is None:
             # A mid-roll row with no readable stamp: treat it as young (the
             # safe direction — never act while a roll may be in flight).
@@ -719,6 +860,8 @@ class SatelliteReEnsureMonitor:
         """
         state = await self._query_state(unit_name)
         if state is None:
+            return "unknown", False
+        if _get(state, "error") is not None:
             return "unknown", False
         if not bool(_get(state, "found", False)):
             return "not-serving", False
@@ -780,6 +923,10 @@ class SatelliteReEnsureMonitor:
         if self._query_state_fn is None:
             # Without a state reader the monitor cannot judge the unit — it
             # stands down (never acts on a guess).
+            self._logger.info(
+                "satellite re-ensure stand-down: no unit-state reader wired "
+                "(the monitor never acts on a guess)"
+            )
             return None
         if verdict == "unknown":
             return None
@@ -791,6 +938,36 @@ class SatelliteReEnsureMonitor:
         return TRIGGER_UNIT_NOT_SERVING
 
     # ── the action ────────────────────────────────────────────────────────
+
+    async def _commit_or_alarm(
+        self,
+        outcome: str,
+        *,
+        detail: Optional[Dict[str, Any]] = None,
+        deployment: Any = None,
+    ) -> bool:
+        """Commit one row; a FAILED ``reensure:*`` row is alarmed, not silent.
+
+        The evidence trail (attempt/recovered/exhausted) is the monitor's only
+        record that it acted at all: a write failure that only WARNed would let
+        it go quiet. Non-``reensure`` rows stay best-effort.
+        """
+        ok = await self._sink.commit(
+            outcome, detail=detail, deployment=deployment
+        )
+        if not ok and str(outcome).startswith("reensure:"):
+            failure_detail = {
+                "outcome": outcome,
+                "env": self._sink._env_name,
+                "deployment": getattr(deployment, "name", None),
+                "summary": (
+                    f"satellite re-ensure audit row FAILED to commit ({outcome}) "
+                    "— the evidence trail is incomplete"
+                ),
+                "suspected_cause": "audit-write-failure",
+            }
+            await self._fire_alarm(outcome, failure_detail)
+        return ok
 
     async def _act(
         self,
@@ -826,7 +1003,7 @@ class SatelliteReEnsureMonitor:
             deployment.name,
             float(delay),
         )
-        await self._sink.commit(
+        await self._commit_or_alarm(
             OUTCOME_REENSURE_ATTEMPT, detail=detail, deployment=deployment
         )
 
@@ -865,6 +1042,15 @@ class SatelliteReEnsureMonitor:
                 exc,
             )
 
+        if _is_deterministic_refusal(outcome):
+            self._logger.info(
+                "satellite re-ensure stand-down: the ensure returned a deterministic "
+                "refusal (outcome=%s) — not counted as an attempt",
+                outcome,
+            )
+            cycle.attempts = max(0, cycle.attempts - 1)
+            return TICK_STAND_DOWN
+
         if outcome in RECOVERY_OUTCOMES:
             recovered_detail = dict(detail)
             recovered_detail.update(
@@ -873,7 +1059,7 @@ class SatelliteReEnsureMonitor:
                     "ensure_detail": detail_payload,
                 }
             )
-            await self._sink.commit(
+            await self._commit_or_alarm(
                 OUTCOME_REENSURE_RECOVERED,
                 detail=recovered_detail,
                 deployment=deployment,
@@ -901,7 +1087,7 @@ class SatelliteReEnsureMonitor:
                     ),
                 }
             )
-            await self._sink.commit(
+            await self._commit_or_alarm(
                 OUTCOME_REENSURE_EXHAUSTED,
                 detail=exhausted_detail,
                 deployment=deployment,
@@ -1035,3 +1221,42 @@ class SatelliteReEnsureMonitor:
                 exc,
             )
             return None
+
+
+def monitor_task_done_callback(
+    task: Any,
+    *,
+    alarm_fn: Optional[Callable[[str, Dict[str, Any]], Any]] = None,
+    logger: Optional[logging.Logger] = None,
+) -> None:
+    """Best-effort done-callback for the monitor task (never raises).
+
+    Logs ERROR and fires a best-effort alarm on unexpected termination; a
+    clean cancel (shutdown) is silent.
+    """
+    lg = logger if logger is not None else logging.getLogger("daemon.satellites")
+    try:
+        exc = task.exception()
+    except asyncio.CancelledError:
+        return
+    except Exception as probe_exc:  # noqa: BLE001
+        lg.warning(
+            "satellite re-ensure monitor done-callback could not read the task "
+            "result: %s",
+            probe_exc,
+        )
+        return
+    if exc is not None:
+        lg.error(
+            "[Satellites] re-ensure monitor task RAISED: %s: %s",
+            type(exc).__name__,
+            exc,
+        )
+        if alarm_fn is not None:
+            try:
+                loop = asyncio.get_event_loop()
+                loop.create_task(_maybe_await(alarm_fn("reensure:monitor-crashed", {"error": f"{type(exc).__name__}: {exc}"})))
+            except Exception:  # noqa: BLE001
+                pass
+        return
+    # clean completion — nothing to do

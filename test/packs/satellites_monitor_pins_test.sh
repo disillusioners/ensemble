@@ -41,7 +41,7 @@ cd "$ROOT" || { echo "RESULT: FAIL"; exit 1; }
 PY="${SATELLITES_TEST_PYTHON:-/home/nea/ensemble-src/.venv/bin/python}"
 MUT="/tmp/satellites-monitor-mut-$$"
 PIN_SRC="$ROOT/tests/unit/satellites/test_monitor.py"
-EVID="${SATELLITES_MONITOR_EVIDENCE:-$ROOT/.agents/tester/RESULTS/satellites-reensure-monitor-20261220}"
+EVID="${SATELLITES_MONITOR_EVIDENCE:-$ROOT/.agents/tester/RESULTS/satellites-monitor-amend-20261221}"
 SUMMARY="$EVID/monitor-mutation-summary.txt"
 mkdir -p "$MUT" "$EVID" || { echo "RESULT: FAIL"; exit 1; }
 trap 'rm -rf "$MUT"' EXIT
@@ -221,6 +221,116 @@ expect_red 9 || FAIL=1
 restore_overlay
 expect_green 9 || FAIL=1
 
+# ── M10: the reensure:attempt row dropped ──────────────────────────────────
+restore_overlay
+mutate "daemon/satellites/monitor.py" \
+'            OUTCOME_REENSURE_ATTEMPT, detail=detail, deployment=deployment' \
+'            OUTCOME_REENSURE_ATTEMPT  # MUTATION M10: attempt row dropped' || FAIL=1
+expect_red 10 || FAIL=1
+restore_overlay
+expect_green 10 || FAIL=1
+
+# ── M11: the reensure:recovered row dropped ────────────────────────────────
+restore_overlay
+mutate "daemon/satellites/monitor.py" \
+'            await self._commit_or_alarm(
+                OUTCOME_REENSURE_RECOVERED,' \
+'            await self._commit_or_alarm(
+                OUTCOME_REENSURE_ATTEMPT,  # MUTATION M11: recovered row mislabeled' || FAIL=1
+expect_red 11 || FAIL=1
+restore_overlay
+expect_green 11 || FAIL=1
+
+# ── M12: skipped-gate stand-down disabled ──────────────────────────────────
+restore_overlay
+mutate "daemon/satellites/monitor.py" \
+'    if text == OUTCOME_SKIPPED_GATE:' \
+'    if False:  # MUTATION M12' || FAIL=1
+expect_red 12 || FAIL=1
+restore_overlay
+expect_green 12 || FAIL=1
+
+# ── M13: refused-predicate stand-down disabled ─────────────────────────────
+restore_overlay
+mutate "daemon/satellites/monitor.py" \
+'    return text.startswith(REFUSED_PREDICATE_PREFIX)' \
+'    return False  # MUTATION M13' || FAIL=1
+expect_red 13 || FAIL=1
+restore_overlay
+expect_green 13 || FAIL=1
+
+# ── M14: the ENSURE=0 kill switch honoured at start() disabled ─────────────
+restore_overlay
+mutate "daemon/satellites/monitor.py" \
+'        if (not self.ensure_enabled) or _ensure_switch_disabled(
+            os.environ.get("ENSEMBLE_SATELLITES_ENSURE")
+        ):' \
+'        if False:  # MUTATION M14
+            _ = os.environ.get("ENSEMBLE_SATELLITES_ENSURE")' || FAIL=1
+expect_red 14 || FAIL=1
+restore_overlay
+expect_green 14 || FAIL=1
+
+# ── M15: the W1 error shape no longer stands down ─────────────────────────
+restore_overlay
+mutate "daemon/satellites/monitor.py" \
+'        if _get(state, "error") is not None:' \
+'        if False:  # MUTATION M15' || FAIL=1
+expect_red 15 || FAIL=1
+restore_overlay
+expect_green 15 || FAIL=1
+
+# ── M16: the initial sleep moved outside the try ───────────────────────────
+restore_overlay
+mutate "daemon/satellites/monitor.py" \
+'        try:
+            await self._sleep_fn(self.initial_delay_s)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — the loop NEVER dies
+            self._logger.error(
+                "satellite re-ensure initial sleep raised (the loop continues): %s: %s",
+                type(exc).__name__,
+                exc,
+            )' \
+'        await self._sleep_fn(self.initial_delay_s)' || FAIL=1
+expect_red 16 || FAIL=1
+restore_overlay
+expect_green 16 || FAIL=1
+
+# ── M17: the W7 linkage ignored (age-only mid-roll) ───────────────────────
+restore_overlay
+mutate "daemon/satellites/monitor.py" \
+'        generation = _roll_generation(newest)
+        if generation is None:' \
+'        generation = None  # MUTATION M17: the linkage is ignored
+        if generation is None:' || FAIL=1
+expect_red 17 || FAIL=1
+restore_overlay
+expect_green 17 || FAIL=1
+
+# ── M18: a failed reensure:* row goes quiet (the nit) ─────────────────────
+restore_overlay
+mutate "daemon/satellites/monitor.py" \
+'        if not ok and str(outcome).startswith("reensure:"):' \
+'        if False:  # MUTATION M18: the failed-row alarm is dropped' || FAIL=1
+expect_red 18 || FAIL=1
+restore_overlay
+expect_green 18 || FAIL=1
+
+# ── M19: the monitor done-callback alarm dropped (W3) ────────────────────
+restore_overlay
+mutate "daemon/satellites/monitor.py" \
+'        if alarm_fn is not None:
+            try:
+                loop = asyncio.get_event_loop()' \
+'        if False:  # MUTATION M19: the done-callback alarm is dropped
+            try:
+                loop = asyncio.get_event_loop()' || FAIL=1
+expect_red 19 || FAIL=1
+restore_overlay
+expect_green 19 || FAIL=1
+
 # ── the summary ────────────────────────────────────────────────────────────
 {
   echo "MUTATION BASELINE: GREEN"
@@ -229,6 +339,16 @@ expect_green 9 || FAIL=1
   echo "MUTATION 7: RED -> GREEN (exhausted alarm dropped)"
   echo "MUTATION 8: RED -> GREEN (main-up guard dropped)"
   echo "MUTATION 9: RED -> GREEN (mid-roll stand-down disabled)"
+  echo "MUTATION 10: RED -> GREEN (reensure:attempt row dropped)"
+  echo "MUTATION 11: RED -> GREEN (reensure:recovered row dropped)"
+  echo "MUTATION 12: RED -> GREEN (skipped-gate stand-down disabled)"
+  echo "MUTATION 13: RED -> GREEN (refused-predicate stand-down disabled)"
+  echo "MUTATION 14: RED -> GREEN (ENSURE=0 kill switch disabled)"
+  echo "MUTATION 15: RED -> GREEN (W1 error shape disabled)"
+  echo "MUTATION 16: RED -> GREEN (initial sleep moved outside try)"
+  echo "MUTATION 17: RED -> GREEN (W7 roll linkage ignored)"
+  echo "MUTATION 18: RED -> GREEN (failed reensure row alarm dropped)"
+  echo "MUTATION 19: RED -> GREEN (monitor done-callback alarm dropped)"
   echo "EVIDENCE: $EVID"
   if [ "$FAIL" -eq 0 ]; then
     echo "RESULT: PASS"

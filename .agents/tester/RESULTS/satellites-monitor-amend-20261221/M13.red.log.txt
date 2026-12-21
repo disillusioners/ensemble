@@ -1,0 +1,18 @@
+....................F........                                            [100%]
+=================================== FAILURES ===================================
+____________________ test_c3a_refused_predicate_stands_down ____________________
+
+    async def test_c3a_refused_predicate_stands_down():
+        fixture, repo, clock, monitor = _world()
+        fixture.unit_state = SU.UnitState(found=False)
+        repo.rows.append(_row("refused-predicate:legacy-views-unit-present"))
+>       assert await monitor.run_once() == MO.TICK_STAND_DOWN
+E       AssertionError: assert 'attempted' == 'stand-down'
+E         
+E         - stand-down
+E         + attempted
+
+test_monitor_pin.py:658: AssertionError
+=========================== short test summary info ============================
+FAILED test_monitor_pin.py::test_c3a_refused_predicate_stands_down - Assertio...
+1 failed, 28 passed in 4.92s

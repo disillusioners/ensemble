@@ -1,0 +1,43 @@
+.......................F.....                                            [100%]
+=================================== FAILURES ===================================
+___________________ test_w3_raising_initial_sleep_is_caught ____________________
+
+caplog = <_pytest.logging.LogCaptureFixture object at 0x708c7443e060>
+
+    async def test_w3_raising_initial_sleep_is_caught(caplog):
+        fixture, repo, clock, monitor = _world()
+        fixture.unit_state = SU.UnitState(found=True, active_state="active", main_pid=4242)
+        fixture.probe = PR.ProbeResult(
+            living=True, status_code=200, body={"status": "ok"}, attempts=1, detail="fake"
+        )
+        calls = {"n": 0}
+    
+        async def sleep_fn(delay):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("boom")
+            raise asyncio.CancelledError()
+    
+        monitor._sleep_fn = sleep_fn
+        with caplog.at_level(logging.ERROR, logger="daemon.satellites"):
+            try:
+>               await monitor.run()
+
+test_monitor_pin.py:713: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+daemon/satellites/monitor.py:595: in run
+    await self._sleep_fn(self.initial_delay_s)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+delay = 45.0
+
+    async def sleep_fn(delay):
+        calls["n"] += 1
+        if calls["n"] == 1:
+>           raise RuntimeError("boom")
+E           RuntimeError: boom
+
+test_monitor_pin.py:707: RuntimeError
+=========================== short test summary info ============================
+FAILED test_monitor_pin.py::test_w3_raising_initial_sleep_is_caught - Runtime...
+1 failed, 28 passed in 4.05s

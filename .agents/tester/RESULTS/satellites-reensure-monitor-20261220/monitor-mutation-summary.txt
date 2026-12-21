@@ -4,5 +4,12 @@ MUTATION 6: RED -> GREEN (attempt cap ignored)
 MUTATION 7: RED -> GREEN (exhausted alarm dropped)
 MUTATION 8: RED -> GREEN (main-up guard dropped)
 MUTATION 9: RED -> GREEN (mid-roll stand-down disabled)
+MUTATION 10: RED -> GREEN (reensure:attempt row dropped)
+MUTATION 11: RED -> GREEN (reensure:recovered row dropped)
+MUTATION 12: RED -> GREEN (skipped-gate stand-down disabled)
+MUTATION 13: RED -> GREEN (refused-predicate stand-down disabled)
+MUTATION 14: RED -> GREEN (ENSURE=0 kill switch disabled)
+MUTATION 15: RED -> GREEN (W1 error shape disabled)
+MUTATION 16: RED -> GREEN (initial sleep moved outside try)
 EVIDENCE: /home/nea/ensemble-src-wt-satellites-roll-silent-exit/.agents/tester/RESULTS/satellites-reensure-monitor-20261220
 RESULT: PASS

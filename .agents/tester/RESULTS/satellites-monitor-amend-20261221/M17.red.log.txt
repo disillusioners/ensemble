@@ -1,0 +1,19 @@
+........................F....                                            [100%]
+=================================== FAILURES ===================================
+__________ test_w7_open_roll_linkage_stands_down_past_the_age_window ___________
+
+    async def test_w7_open_roll_linkage_stands_down_past_the_age_window():
+        fixture, repo, clock, monitor = _world()
+        # An OLD start-pending (past 3x post_start_wait_s) that still carries an
+        # OPEN generation: no terminal row of that generation landed after it.
+        repo.rows.append(_row_detail("start-pending", {"roll_generation": "gen-7"}, age_s=1000.0))
+>       assert await monitor.run_once() == MO.TICK_STAND_DOWN
+E       AssertionError: assert 'attempted' == 'stand-down'
+E         
+E         - stand-down
+E         + attempted
+
+test_monitor_pin.py:741: AssertionError
+=========================== short test summary info ============================
+FAILED test_monitor_pin.py::test_w7_open_roll_linkage_stands_down_past_the_age_window
+1 failed, 28 passed in 4.17s

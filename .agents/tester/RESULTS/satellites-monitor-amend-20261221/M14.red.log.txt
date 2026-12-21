@@ -1,0 +1,41 @@
+.....................F.......                                            [100%]/home/nea/ensemble-src/.venv/lib/python3.13/site-packages/_pytest/unraisableexception.py:33: RuntimeWarning: coroutine 'SatelliteReEnsureMonitor.run' was never awaited
+  gc.collect()
+RuntimeWarning: Enable tracemalloc to get the object allocation traceback
+
+=================================== FAILURES ===================================
+___________________ test_c3b_ensure_switch_off_never_starts ____________________
+
+caplog = <_pytest.logging.LogCaptureFixture object at 0x789fca939f30>
+
+    def test_c3b_ensure_switch_off_never_starts(caplog):
+        import os
+    
+        os.environ["ENSEMBLE_SATELLITES_ENSURE"] = "0"
+        try:
+            fixture, repo, clock, monitor = _world()
+            with caplog.at_level(logging.INFO, logger="daemon.satellites"):
+>               task = monitor.start()
+                       ^^^^^^^^^^^^^^^
+
+test_monitor_pin.py:673: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+daemon/satellites/monitor.py:569: in start
+    self._task = asyncio.create_task(self.run(), name="satellite-reensure-monitor")
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+coro = <coroutine object SatelliteReEnsureMonitor.run at 0x789fc8353a60>
+
+    def create_task(coro, *, name=None, context=None):
+        """Schedule the execution of a coroutine object in a spawn task.
+    
+        Return a Task object.
+        """
+>       loop = events.get_running_loop()
+               ^^^^^^^^^^^^^^^^^^^^^^^^^
+E       RuntimeError: no running event loop
+
+/home/nea/.local/share/uv/python/cpython-3.13.15-linux-x86_64-gnu/lib/python3.13/asyncio/tasks.py:407: RuntimeError
+=========================== short test summary info ============================
+FAILED test_monitor_pin.py::test_c3b_ensure_switch_off_never_starts - Runtime...
+1 failed, 28 passed in 4.98s

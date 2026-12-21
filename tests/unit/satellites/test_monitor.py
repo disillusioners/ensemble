@@ -637,3 +637,176 @@ def test_non_verified_terminal_classification():
         assert _is_non_verified_terminal(outcome) is True, outcome
     for outcome in ("started:ok", "left-alone", "kill-pending", "killed", "start-pending", None):
         assert _is_non_verified_terminal(outcome) is False, outcome
+
+
+# ── C3a: deterministic refusals stand down ──────────────────────────────────
+
+
+async def test_c3a_skipped_gate_stands_down():
+    fixture, repo, clock, monitor = _world()
+    fixture.unit_state = SU.UnitState(found=False)
+    repo.rows.append(_row("skipped-gate"))
+    assert await monitor.run_once() == MO.TICK_STAND_DOWN
+    assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 0
+    assert fixture.ensure_calls == 0
+
+
+async def test_c3a_refused_predicate_stands_down():
+    fixture, repo, clock, monitor = _world()
+    fixture.unit_state = SU.UnitState(found=False)
+    repo.rows.append(_row("refused-predicate:legacy-views-unit-present"))
+    assert await monitor.run_once() == MO.TICK_STAND_DOWN
+    assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 0
+    assert fixture.ensure_calls == 0
+
+
+# ── C3b: ensure switch off never starts ─────────────────────────────────────
+
+
+def test_c3b_ensure_switch_off_never_starts(caplog):
+    import os
+
+    os.environ["ENSEMBLE_SATELLITES_ENSURE"] = "0"
+    try:
+        fixture, repo, clock, monitor = _world()
+        with caplog.at_level(logging.INFO, logger="daemon.satellites"):
+            task = monitor.start()
+        assert task is None
+        assert repo.rows == []
+    finally:
+        os.environ.pop("ENSEMBLE_SATELLITES_ENSURE", None)
+
+
+# ── W1: the error shape stands down ─────────────────────────────────────────
+
+
+async def test_w1_unit_state_error_stands_down():
+    fixture, repo, clock, monitor = _world()
+    fixture.unit_state = SU.UnitState(found=False, error="rc=1 failed")
+    assert await monitor.run_once() == MO.TICK_STAND_DOWN
+    assert fixture.ensure_calls == 0
+    assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 0
+
+
+
+
+# ── W3: sleeps wrapped in try (monitor survives a raising sleep) ─────────────
+
+
+async def test_w3_raising_initial_sleep_is_caught(caplog):
+    fixture, repo, clock, monitor = _world()
+    fixture.unit_state = SU.UnitState(found=True, active_state="active", main_pid=4242)
+    fixture.probe = PR.ProbeResult(
+        living=True, status_code=200, body={"status": "ok"}, attempts=1, detail="fake"
+    )
+    calls = {"n": 0}
+
+    async def sleep_fn(delay):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("boom")
+        raise asyncio.CancelledError()
+
+    monitor._sleep_fn = sleep_fn
+    with caplog.at_level(logging.ERROR, logger="daemon.satellites"):
+        try:
+            await monitor.run()
+        except asyncio.CancelledError:
+            pass
+    assert any("initial sleep raised" in r.getMessage() for r in caplog.records)
+
+
+# ── W7: an OPEN roll keeps the stand-down regardless of age ────────────────
+
+
+def _row_detail(outcome: str, detail: dict, *, age_s: float = 0.0) -> SatelliteAuditEvent:
+    stamp = datetime.now(timezone.utc) - timedelta(seconds=age_s)
+    return SatelliteAuditEvent(
+        verb="ensure",
+        outcome=outcome,
+        deployment_name=DEPLOYMENT,
+        env_name=TOKEN,
+        declared_port=PORT,
+        ts=stamp.isoformat(),
+        created_at=stamp.isoformat(),
+        detail=json.dumps(detail),
+    )
+
+
+async def test_w7_open_roll_linkage_stands_down_past_the_age_window():
+    fixture, repo, clock, monitor = _world()
+    # An OLD start-pending (past 3x post_start_wait_s) that still carries an
+    # OPEN generation: no terminal row of that generation landed after it.
+    repo.rows.append(_row_detail("start-pending", {"roll_generation": "gen-7"}, age_s=1000.0))
+    assert await monitor.run_once() == MO.TICK_STAND_DOWN
+    assert fixture.ensure_calls == 0
+
+
+async def test_w7_closed_roll_does_not_stand_down():
+    fixture, repo, clock, monitor = _world()
+    # The same generation reached a terminal (a NEWER row) ⇒ the roll is over.
+    repo.rows.append(_row_detail("start-pending", {"roll_generation": "gen-7"}, age_s=1000.0))
+    repo.rows.append(_row_detail("started:ok", {"roll_generation": "gen-7"}, age_s=990.0))
+    assert await monitor.run_once() == MO.TICK_TRIGGERED
+
+
+# ── the nit: a FAILED reensure:* audit row alarms ──────────────────────────
+
+
+async def test_nit_failed_reensure_attempt_row_fires_alarm():
+    fixture, repo, clock, monitor = _world()
+
+    class _FailingRepo(FakeRepo):
+        def commit(self, row):
+            raise RuntimeError("audit write exploded")
+
+    monitor._sink._audit = _FailingRepo()
+    monitor._repo = monitor._sink._audit
+    assert await monitor.run_once() == MO.TICK_TRIGGERED
+    alarm_outcomes = [outcome for outcome, _detail in fixture.alarms]
+    assert OUTCOME_REENSURE_ATTEMPT in alarm_outcomes
+
+
+# ── W3: the monitor done-callback (api.py registers it) ────────────────────
+
+
+async def test_w3_monitor_done_callback_logs_and_alarms_on_crash(caplog):
+    alarms: List[tuple] = []
+
+    async def alarm_fn(outcome, detail):
+        alarms.append((outcome, detail))
+
+    async def boom():
+        raise RuntimeError("monitor crashed")
+
+    task = asyncio.create_task(boom())
+    try:
+        await task
+    except RuntimeError:
+        pass
+    with caplog.at_level(logging.ERROR, logger="daemon.satellites"):
+        MO.monitor_task_done_callback(task, alarm_fn=alarm_fn)
+        await asyncio.sleep(0)
+    assert any("re-ensure monitor task RAISED" in r.getMessage() for r in caplog.records)
+    assert len(alarms) == 1
+
+
+async def test_w3_monitor_done_callback_silent_on_cancel(caplog):
+    alarms: List[tuple] = []
+
+    async def alarm_fn(outcome, detail):
+        alarms.append((outcome, detail))
+
+    async def forever():
+        await asyncio.sleep(3600)
+
+    task = asyncio.create_task(forever())
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+    with caplog.at_level(logging.ERROR, logger="daemon.satellites"):
+        MO.monitor_task_done_callback(task, alarm_fn=alarm_fn)
+    assert alarms == []
+    assert not [r for r in caplog.records if r.levelno == logging.ERROR]

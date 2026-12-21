@@ -1,4 +1,4 @@
-F.............F....                                                      [100%]
+F.............F.........                                                 [100%]
 =================================== FAILURES ===================================
 ________ test_p_a_dropped_satellite_bounded_attempts_then_loud_terminal ________
 
@@ -17,11 +17,11 @@ ________ test_p_a_dropped_satellite_bounded_attempts_then_loud_terminal ________
 >       assert len(fixture.alarms) == 1
 E       assert 0 == 1
 E        +  where 0 = len([])
-E        +    where [] = <test_monitor_pin.Fixture object at 0x7c5923aedd30>.alarms
+E        +    where [] = <test_monitor_pin.Fixture object at 0x75e26cc75e80>.alarms
 
 test_monitor_pin.py:261: AssertionError
 ------------------------------ Captured log call -------------------------------
-ERROR    daemon.satellites:monitor.py:909 satellite re-ensure exhausted (5/5) deployment=dev-fenced-rig ensure_outcome=start-failed:unit-busy — cooling down 600s
+ERROR    daemon.satellites:monitor.py:996 satellite re-ensure exhausted (5/5) deployment=dev-fenced-rig ensure_outcome=start-failed:unit-busy — cooling down 600s
 ___________ test_p_i_production_alarm_shape_lands_one_anomaly_report ___________
 
     async def test_p_i_production_alarm_shape_lands_one_anomaly_report():
@@ -64,8 +64,8 @@ E        +  where 0 = len([])
 
 test_monitor_pin.py:532: AssertionError
 ------------------------------ Captured log call -------------------------------
-ERROR    daemon.satellites:monitor.py:909 satellite re-ensure exhausted (5/5) deployment=dev-fenced-rig ensure_outcome=start-failed:unit-busy — cooling down 600s
+ERROR    daemon.satellites:monitor.py:996 satellite re-ensure exhausted (5/5) deployment=dev-fenced-rig ensure_outcome=start-failed:unit-busy — cooling down 600s
 =========================== short test summary info ============================
 FAILED test_monitor_pin.py::test_p_a_dropped_satellite_bounded_attempts_then_loud_terminal
 FAILED test_monitor_pin.py::test_p_i_production_alarm_shape_lands_one_anomaly_report
-2 failed, 17 passed in 4.26s
+2 failed, 22 passed in 4.11s

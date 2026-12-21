@@ -1463,6 +1463,19 @@ async def lifespan(app: FastAPI):
                 ),
             )
             app.state.satellite_reensure_monitor_task = _sat_monitor.start()
+            _monitor_task = app.state.satellite_reensure_monitor_task
+            if _monitor_task is not None:
+                from daemon.satellites.monitor import monitor_task_done_callback
+
+                _monitor_task.add_done_callback(
+                    __import__("functools").partial(
+                        monitor_task_done_callback,
+                        alarm_fn=make_default_alarm(
+                            getattr(manager, "anomaly_service", None)
+                        ),
+                        logger=daemon_logger,
+                    )
+                )
             daemon_logger.info(
                 "[Satellites] re-ensure monitor %s (default ON; DD9/G8)",
                 "scheduled" if _reensure_enabled else "disabled (kill switch)",

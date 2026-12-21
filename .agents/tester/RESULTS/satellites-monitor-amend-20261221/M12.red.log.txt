@@ -1,0 +1,18 @@
+...................F.........                                            [100%]
+=================================== FAILURES ===================================
+______________________ test_c3a_skipped_gate_stands_down _______________________
+
+    async def test_c3a_skipped_gate_stands_down():
+        fixture, repo, clock, monitor = _world()
+        fixture.unit_state = SU.UnitState(found=False)
+        repo.rows.append(_row("skipped-gate"))
+>       assert await monitor.run_once() == MO.TICK_STAND_DOWN
+E       AssertionError: assert 'attempted' == 'stand-down'
+E         
+E         - stand-down
+E         + attempted
+
+test_monitor_pin.py:649: AssertionError
+=========================== short test summary info ============================
+FAILED test_monitor_pin.py::test_c3a_skipped_gate_stands_down - AssertionErro...
+1 failed, 28 passed in 4.30s
