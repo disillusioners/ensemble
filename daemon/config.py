@@ -3287,6 +3287,111 @@ class ServicesConfig(BaseSettings):
         ),
         description="Cumulative wait ceiling (seconds) per collision. Default 20.0.",
     )
+    # Satellites re-ensure monitor (roll-silent-exit fix plan §4, DD9 — G8).
+    # DEFAULT ON: the boot ensure is no longer the only chance a managed
+    # satellite gets. The monitor loop re-runs the ensure with a bounded
+    # backoff while the kingdom-node is up; the kill switch below turns the
+    # whole loop off (one INFO log at boot, no audit rows).
+    satellites_reensure_enabled: bool = Field(
+        default=True,
+        validation_alias=AliasChoices(
+            "satellites_reensure_enabled",
+            "ENSEMBLE_SATELLITES_REENSURE",
+        ),
+        description=(
+            "Master kill-switch for the satellites re-ensure monitor. "
+            "When False (or when ENSEMBLE_SATELLITES_REENSURE carries a "
+            "house false token — 0/false/no/off) the monitor loop never "
+            "starts: one INFO log at boot, no audit rows. Defaults to True."
+        ),
+    )
+
+    @field_validator("satellites_reensure_enabled", mode="before")
+    @classmethod
+    def _coerce_reensure_switch(cls, value: Any) -> Any:
+        """The house false-token rule (mirrors ``identity.FALSE_SWITCH_TOKENS``).
+
+        ``0`` / ``false`` / ``no`` / ``off`` ⇒ OFF; ``1`` / ``true`` / ``yes``
+        / ``on`` ⇒ ON; anything else (an operator typo) falls back to the
+        DEFAULT (ON) and NEVER raises — a bad knob must not wedge the boot.
+        """
+        if value is None:
+            return True
+        if isinstance(value, bool):
+            return value
+        token = str(value).strip().lower()
+        if not token:
+            return True
+        if token in ("0", "false", "no", "off"):
+            return False
+        return True
+    satellites_reensure_initial_delay_s: float = Field(
+        default=45.0,
+        ge=0.0,
+        validation_alias=AliasChoices(
+            "satellites_reensure_initial_delay_s",
+            "ENSEMBLE_SATELLITES_REENSURE_INITIAL_DELAY_S",
+        ),
+        description=(
+            "Delay (seconds) before the monitor's first tick — the boot "
+            "ensure gets the head start. Default 45.0."
+        ),
+    )
+    satellites_reensure_interval_s: float = Field(
+        default=30.0,
+        ge=1.0,
+        validation_alias=AliasChoices(
+            "satellites_reensure_interval_s",
+            "ENSEMBLE_SATELLITES_REENSURE_INTERVAL_S",
+        ),
+        description="Monitor tick interval (seconds). Default 30.0.",
+    )
+    satellites_reensure_base_backoff_s: float = Field(
+        default=2.0,
+        ge=0.0,
+        validation_alias=AliasChoices(
+            "satellites_reensure_base_backoff_s",
+            "ENSEMBLE_SATELLITES_REENSURE_BASE_BACKOFF_S",
+        ),
+        description=(
+            "First backoff wait (seconds) before a re-ensure attempt; each "
+            "further attempt doubles it (x2). Default 2.0."
+        ),
+    )
+    satellites_reensure_max_backoff_s: float = Field(
+        default=120.0,
+        ge=0.0,
+        validation_alias=AliasChoices(
+            "satellites_reensure_max_backoff_s",
+            "ENSEMBLE_SATELLITES_REENSURE_MAX_BACKOFF_S",
+        ),
+        description="Per-wait backoff ceiling (seconds). Default 120.0.",
+    )
+    satellites_reensure_max_attempts: int = Field(
+        default=5,
+        ge=1,
+        le=64,
+        validation_alias=AliasChoices(
+            "satellites_reensure_max_attempts",
+            "ENSEMBLE_SATELLITES_REENSURE_MAX_ATTEMPTS",
+        ),
+        description=(
+            "Bounded attempts per re-ensure cycle; the cap burns into a "
+            "LOUD `reensure:exhausted` row + alarm, then a cooldown. Default 5."
+        ),
+    )
+    satellites_reensure_cooldown_s: float = Field(
+        default=600.0,
+        ge=0.0,
+        validation_alias=AliasChoices(
+            "satellites_reensure_cooldown_s",
+            "ENSEMBLE_SATELLITES_REENSURE_COOLDOWN_S",
+        ),
+        description=(
+            "Cooldown (seconds) after an exhaustion: the monitor stands down "
+            "for this long, then starts a FRESH cycle of N attempts. Default 600.0."
+        ),
+    )
     stale_pause_sweep_enabled: bool = Field(
         default=True,
         description=(

@@ -1,0 +1,19 @@
+......F............                                                      [100%]
+=================================== FAILURES ===================================
+_____________________ test_p_d_stand_down_mid_roll_window ______________________
+
+    async def test_p_d_stand_down_mid_roll_window():
+        fixture, repo, clock, monitor = _world()
+        # A YOUNG mid-roll row (the roll is in flight) ⇒ never act.
+        for outcome in ("kill-pending", "killed", "start-pending"):
+            repo.rows.append(_row(outcome, age_s=5.0))
+>           assert await monitor.run_once() == MO.TICK_STAND_DOWN
+E           AssertionError: assert 'attempted' == 'stand-down'
+E             
+E             - stand-down
+E             + attempted
+
+test_monitor_pin.py:362: AssertionError
+=========================== short test summary info ============================
+FAILED test_monitor_pin.py::test_p_d_stand_down_mid_roll_window - AssertionEr...
+1 failed, 18 passed in 4.22s

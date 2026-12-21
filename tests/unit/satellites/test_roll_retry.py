@@ -333,7 +333,9 @@ def test_done_callback_normal_logs(caplog):
             EN.ensure_task_done_callback(t, repo=None, alarm_fn=None, logger=logging.getLogger("daemon.satellites.ensure"))
         return t
 
-    asyncio.get_event_loop().run_until_complete(main())
+    # F3: `asyncio.run` (not `asyncio.get_event_loop().run_until_complete`) —
+    # on Python 3.14 `get_event_loop()` no longer creates a loop (RuntimeError).
+    asyncio.run(main())
     assert any("terminal outcome=started:ok" in r.getMessage() for r in caplog.records)
 
 
@@ -358,7 +360,9 @@ def test_done_callback_exception_alarms_and_row():
         await asyncio.sleep(0.05)
         return alarms, repo
 
-    alarms, repo = asyncio.get_event_loop().run_until_complete(main())
+    # F3: `asyncio.run` (not `asyncio.get_event_loop().run_until_complete`) —
+    # on Python 3.14 `get_event_loop()` no longer creates a loop (RuntimeError).
+    alarms, repo = asyncio.run(main())
     assert any(a[0] == OUTCOME_ENSURE_EXCEPTION for a in alarms)
     assert any(r.outcome == OUTCOME_ENSURE_EXCEPTION for _, r in repo.rows) or repo.outcomes() == [OUTCOME_ENSURE_EXCEPTION]
 
@@ -378,5 +382,7 @@ def test_done_callback_cancelled_warns(caplog):
             EN.ensure_task_done_callback(t, repo=None, alarm_fn=None, logger=logging.getLogger("daemon.satellites.ensure"))
         return None
 
-    asyncio.get_event_loop().run_until_complete(main())
+    # F3: `asyncio.run` (not `asyncio.get_event_loop().run_until_complete`) —
+    # on Python 3.14 `get_event_loop()` no longer creates a loop (RuntimeError).
+    asyncio.run(main())
     assert any("CANCELLED" in r.getMessage() for r in caplog.records)

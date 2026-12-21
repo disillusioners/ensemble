@@ -579,20 +579,61 @@ LIMIT 10;
 ### 9.3 The default-ON re-ensure monitor
 
 The boot ensure is no longer the only chance a satellite gets. A monitor loop in the
-main daemon (alongside the ensure; cancelled at shutdown) re-runs the ensure with
-BOUNDED backoff when a managed satellite's unit is inactive while the main is up, or
-the newest audit row for the env is a non-verified terminal with no later `started:ok`.
-Every attempt is logged + audited (`reensure:attempt` → `reensure:recovered` on
-success); it never touches a healthy satellite or one mid-roll (stand-down guards).
-At the attempt cap it goes LOUD: `reensure:exhausted` audit row + alarm, and stops
-acting until the state changes. A healthy tick (or a new boot) resets the counter.
+main daemon (alongside the ensure — same deps, same manifest, same audit ledger;
+cancelled at shutdown) re-runs the ensure with BOUNDED backoff when a managed
+satellite is not serving while the kingdom-node is up.
+
+**The knobs** (`daemon/config.py` → `services.satellites_reensure_*`, env
+`ENSEMBLE_SATELLITES_REENSURE_*`):
+
+| Knob | Default | Meaning |
+|---|---|---|
+| `satellites_reensure_enabled` (`ENSEMBLE_SATELLITES_REENSURE`) | **true** | the master kill switch (§9.4) |
+| `satellites_reensure_initial_delay_s` | 45 | delay before the FIRST tick (the boot ensure gets the head start) |
+| `satellites_reensure_interval_s` | 30 | the tick cadence |
+| `satellites_reensure_base_backoff_s` | 2 | the first backoff wait; each further attempt doubles it (×2) |
+| `satellites_reensure_max_backoff_s` | 120 | the per-wait ceiling |
+| `satellites_reensure_max_attempts` | 5 | the bounded attempts per cycle (the cap ⇒ the LOUD terminal) |
+| `satellites_reensure_cooldown_s` | 600 | how long the monitor cools down after an exhaustion |
+
+**One tick, one decision.** For the armed deployment of THIS environment:
+
+* **STAND DOWN** (no action; the counters stay untouched): the main is not up
+  (boot epoch unset or readiness not green) · the boot ensure task is still in
+  flight · the newest audit row is a mid-roll row (`kill-pending` / `killed` /
+  `start-pending`) younger than `3 × post_start_wait_s` · the satellite is
+  HEALTHY (unit ACTIVE + live MainPID + a listener on the declared port +
+  `/views/livez` **200** — a 503-stale satellite is NOT healthy; a healthy tick
+  RESETS the attempt counter, the backoff and the cooldown) · the health
+  verdict could not be READ (the monitor never acts on a guess) · the
+  deployment is inside its cooldown.
+* **ACT**: the unit is inactive/not-found while the main is up (`trigger`
+  `unit-inactive`), or the unit is up but the satellite does not SERVE
+  (`trigger` `unit-not-serving`), or the newest row for the env is a
+  non-verified terminal — `started:lost-race`, `start-failed:*`,
+  `start-refused:*`, `refused-*`, `ensure:exception`, `ensure:interrupted`,
+  `started:unhealthy-after-bound` (`trigger` `unverified-terminal`). One
+  attempt = one `reensure:attempt` row (INFO log; the detail carries `env`,
+  `deployment`, `trigger`, `attempt` n/N and `delay_s`) + ONE awaited
+  `satellite_ensure` call (never two concurrent ensures).
+* **RECOVERED**: the attempt ended in a VERIFIED satellite (`started:ok` /
+  `left-alone`) ⇒ one `reensure:recovered` row and the counters reset.
+* **EXHAUSTED**: the bounded cap (5 attempts; the waits are 2, 4, 8, 16, 32 s
+  by default) was burned without a verified satellite ⇒ one
+  `reensure:exhausted` row + a LOUD alarm, then a **cooldown** (600 s). After
+  the cooldown the monitor starts a FRESH cycle of N attempts (each exhaustion
+  alarms again) — so the monitor never becomes a permanent blind spot and never
+  thrashes. A healthy tick (or a new boot) resets the counter.
+
+The attempt waits are the shared DD8 schedule (`daemon/satellites/backoff.py`):
+the wait for attempt *n* is `base × 2^(n-1)`, capped at `max_backoff_s`.
 
 ### 9.4 Kill switches
 
 | Switch | Side | Effect of `=0` |
 |---|---|---|
 | `ENSEMBLE_SATELLITES_ENSURE` (house false tokens `0`/`false`/`no`/`off`) | the manager (§2.7) | the ensure never arms (one `skipped-gate` row per start) AND the promote's hand-back check skips (`satellite handback: skipped (manager disabled)`) |
-| `ENSEMBLE_SATELLITES_REENSURE` | the monitor | the monitor loop never starts (one INFO log at boot; no rows) |
+| `ENSEMBLE_SATELLITES_REENSURE` (house false tokens `0`/`false`/`no`/`off`; the same rule as `ENSEMBLE_SATELLITES_ENSURE`) | the monitor | the monitor loop NEVER starts — one INFO log at boot, NO audit rows, no ensure call ever |
 
 `ENSEMBLE_SATELLITES_HANDBACK_CHECK=0` (check only): the post-commit satellites
 verdict is skipped — the promote journal carries

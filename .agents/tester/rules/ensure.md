@@ -54,8 +54,9 @@ Validated on every test request, scoped to the change set's packs.
 
 Scoped to the satellite ensure/roll change set (`daemon/satellites/**`,
 `daemon/services/port_holder.py`, `daemon/repositories/satellites/**`, the
-satellite hook in `daemon/api.py`, `daemon/config.py` roll knobs). Contract:
-`roll-silent-exit-fix-plan.md` DD1–DD8 + `decisions.md` §0b rulings 1–8 / D13.
+satellite hook in `daemon/api.py`, `daemon/config.py` roll + re-ensure knobs).
+Contract: `roll-silent-exit-fix-plan.md` DD1–DD9 + `decisions.md` §0b
+rulings 1–9 / D13.
 
 - [ ] **No silent END (G1/DD1)** — every ensure exit emits one `daemon.satellites`
   outcome log line + one terminal audit row
@@ -87,6 +88,36 @@ satellite hook in `daemon/api.py`, `daemon/config.py` roll knobs). Contract:
   bare-Popen roll `kill-pending → killed → started:ok`; port-free START
   `started:ok` + livez
   - Validation: pack `satellites_roll_rehearsal_test` (S4-FULL, S2-FULL, S3-FULL, S1)
+- [ ] The promote verifies the satellite after commit and is NON-FATAL — `satellite_handback_check` (scripts/upgrade/lib.sh, wired `promote.sh:1259` after the readyz-green commit) journals `satellite rolled: ok` / `satellite rolled: FAILED <reason>` (unit-inactive | no-mainpid | listener-count=<n> | livez=<code> | timeout) / `satellite handback: skipped (…)` per managed deployment (default the armed live row), every verdict returns 0, and the promote's exit code is unchanged by a FAILED verdict
+  - Validation: pack `satellites_promote_handback_test` PASS (seven verdict shapes + both skip rows + the non-fatal exit-code contract + the .env secret-hygiene fence + the systemctl-stub tripwire)
+- [ ] **Re-ensure monitor — DEFAULT ON (G8/DD9)** — a monitor loop runs BESIDE
+  the boot ensure (the SAME deps + manifest + audit repo) and re-runs the
+  ensure when a managed satellite is not serving while the kingdom-node is up.
+  It stands down while the boot ensure task is in flight / the main is not up
+  (boot epoch unset or readiness not green) / a mid-roll row
+  (`kill-pending|killed|start-pending`) is younger than `3 × post_start_wait_s`
+  / the satellite is HEALTHY (unit ACTIVE + live MainPID + a listener on the
+  declared port + livez **200** — a 503-stale satellite is NOT healthy). Every
+  attempt is audited (`reensure:attempt` → `reensure:recovered` on a verified
+  `started:ok`/`left-alone`); the bounded cap ends LOUD
+  (`reensure:exhausted` + alarm) and a cooldown precedes a FRESH cycle — never
+  a permanent blind spot, never a thrash. The alarm leg speaks the PRODUCTION
+  house shape (`make_default_alarm` ⇒ `alarm(outcome, detail_dict)`, ONE dict
+  — never unpacked kwargs, or the nest-anomaly record never lands), and the
+  newest-row read only accepts a row ATTRIBUTABLE to this deployment
+  (`deployment_name` AND `env_name` must both match — a NULL identity is not
+  attributable and never shadows the newest attributable row)
+  - Validation: pack `satellites_monitor_pins_test` PASS ((a) a DROPPED satellite ⇒ EXACTLY N bounded attempts then the loud terminal; (b) a HEALTHY satellite ⇒ never re-ensured; (c)/(d)/(e)/(f)/(g)/(h)/(i)/(j) the stand-down, recovery, kill-switch, loop-resilience, S1-shape, production-alarm and row-attribution pins; mutation-proven M5–M9)
+- [ ] **Monitor wiring + shutdown + knobs (G8/DD9)** — the monitor is built in
+  the ensure-scheduling block (right after the ensure task + its done-callback)
+  and cancelled (bounded cancel-await) in the shutdown block next to the ensure
+  task; the knobs are `services.satellites_reensure_*` (env
+  `ENSEMBLE_SATELLITES_REENSURE_*`; defaults: enabled **true**, initial delay
+  45 s, interval 30 s, base backoff 2 s, max backoff 120 s, max attempts 5,
+  cooldown 600 s). The kill switch `ENSEMBLE_SATELLITES_REENSURE` (house false
+  tokens `0`/`false`/`no`/`off`) ⇒ the loop NEVER starts (one INFO log at
+  boot, no audit rows)
+  - Validation: `satellites_unit_test` (the monitor pins + the real-`satellite_ensure` leg); `satellites_monitor_pins_test` mutation leg (M8 main-up guard dropped ⇒ RED)
 
 ## Release Gate (slow — big/critical/architecture changes ONLY)
 Run ONLY when blast-radius determines the change is big/critical (cross-module, architecture refactor, release). Each item must still run under a `timeout` wrapper; prefer converting each to a mock-test pack (daemon mocked) so it runs under the 5-min cap without `./dev.sh`.

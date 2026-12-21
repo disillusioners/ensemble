@@ -1,0 +1,97 @@
+.FF.....F...F......                                                      [100%]
+=================================== FAILURES ===================================
+________________ test_p_b_healthy_satellite_is_never_re_ensured ________________
+
+    async def test_p_b_healthy_satellite_is_never_re_ensured():
+        fixture, repo, clock, monitor = _world()
+        fixture.unit_state = SU.UnitState(found=True, active_state="active", main_pid=4242)
+        fixture.probe = PR.ProbeResult(
+            living=True, status_code=200, body={"status": "ok"}, attempts=1, detail="fake"
+        )
+        fixture.occupancy_ok = True
+    
+        for _ in range(10):
+>           assert await monitor.run_once() == MO.TICK_STAND_DOWN
+E           AssertionError: assert 'attempted' == 'stand-down'
+E             
+E             - stand-down
+E             + attempted
+
+test_monitor_pin.py:300: AssertionError
+_________________ test_p_b_healthy_tick_resets_a_burnt_counter _________________
+
+    async def test_p_b_healthy_tick_resets_a_burnt_counter():
+        fixture, repo, clock, monitor = _world()
+        # Burn one attempt (the satellite is down) ...
+        await monitor.run_once()
+        assert monitor.attempt_count() == 1
+        # ... then the satellite comes back: the healthy tick resets the counter.
+        fixture.unit_state = SU.UnitState(found=True, active_state="active", main_pid=4242)
+        await monitor.run_once()
+>       assert monitor.attempt_count() == 0
+E       assert 2 == 0
+E        +  where 2 = attempt_count()
+E        +    where attempt_count = <daemon.satellites.monitor.SatelliteReEnsureMonitor object at 0x780795e00190>.attempt_count
+
+test_monitor_pin.py:317: AssertionError
+____________________ test_p_e_recovery_resets_and_goes_idle ____________________
+
+    async def test_p_e_recovery_resets_and_goes_idle():
+        fixture, repo, clock, monitor = _world()
+        fixture.ensure_outcomes = ["start-failed:unit-busy", "started:ok"]
+    
+        assert await monitor.run_once() == MO.TICK_TRIGGERED
+        assert await monitor.run_once() == MO.TICK_RECOVERED
+        assert repo.count(OUTCOME_REENSURE_RECOVERED) == 1
+        assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 2
+        assert monitor.attempt_count() == 0
+        detail = json.loads(repo.only(OUTCOME_REENSURE_RECOVERED).detail)
+        assert detail["ensure_outcome"] == "started:ok"
+        assert detail["attempt"] == 2
+    
+        # The satellite is serving again ⇒ the next ticks are idle.
+        fixture.unit_state = SU.UnitState(found=True, active_state="active", main_pid=4242)
+        for _ in range(3):
+>           assert await monitor.run_once() == MO.TICK_STAND_DOWN
+E           AssertionError: assert 'attempted' == 'stand-down'
+E             
+E             - stand-down
+E             + attempted
+
+test_monitor_pin.py:395: AssertionError
+_________________ test_loop_runs_the_initial_delay_then_ticks __________________
+
+caplog = <_pytest.logging.LogCaptureFixture object at 0x780795e01f90>
+
+    async def test_loop_runs_the_initial_delay_then_ticks(caplog):
+        fixture, repo, clock, monitor = _world()
+        # A healthy satellite ⇒ the tick never acts (no backoff sleep).
+        fixture.unit_state = SU.UnitState(found=True, active_state="active", main_pid=4242)
+        sleeps_seen: List[float] = []
+    
+        async def sleep_fn(delay: float):
+            sleeps_seen.append(float(delay))
+            if len(sleeps_seen) >= 3:
+                raise asyncio.CancelledError()
+    
+        monitor._sleep_fn = sleep_fn
+        with caplog.at_level(logging.INFO, logger="daemon.satellites"):
+            task = asyncio.create_task(monitor.run())
+            try:
+                await asyncio.wait_for(task, timeout=5.0)
+            except asyncio.CancelledError:
+                pass
+        # The initial delay (45s) then the interval (30s) between the ticks.
+        assert sleeps_seen[0] == 45.0
+>       assert sleeps_seen[1] == 30.0
+E       assert 2.0 == 30.0
+
+test_monitor_pin.py:484: AssertionError
+------------------------------ Captured log call -------------------------------
+INFO     daemon.satellites:monitor.py:822 satellite re-ensure attempt 1/5 trigger=unit-not-serving deployment=dev-fenced-rig delay_s=2.0
+=========================== short test summary info ============================
+FAILED test_monitor_pin.py::test_p_b_healthy_satellite_is_never_re_ensured - ...
+FAILED test_monitor_pin.py::test_p_b_healthy_tick_resets_a_burnt_counter - as...
+FAILED test_monitor_pin.py::test_p_e_recovery_resets_and_goes_idle - Assertio...
+FAILED test_monitor_pin.py::test_loop_runs_the_initial_delay_then_ticks - ass...
+4 failed, 15 passed in 4.51s

@@ -109,6 +109,19 @@ OUTCOME VOCABULARY (documented here, single source):
 * ``ensure:interrupted``              — task cancellation between kill and start
                                         (terminal row — no run ends on a bare
                                         ``kill-pending``/``killed``).
+* ``reensure:attempt``                — DD9 monitor: ONE re-ensure attempt
+                                        (the monitor's own ledger row; the
+                                        detail carries ``trigger``, ``attempt``
+                                        (n/N) and ``delay_s``).
+* ``reensure:recovered``              — DD9 monitor: the re-ensure attempt
+                                        ended in a VERIFIED satellite
+                                        (``started:ok`` / ``left-alone``) — the
+                                        attempt counter + backoff reset.
+* ``reensure:exhausted``              — DD9 monitor: the bounded attempt cap
+                                        (N) was burned without a verified
+                                        satellite — LOUD terminal (ERROR +
+                                        alarm); the monitor then cools down
+                                        before starting a FRESH cycle.
 * ``skipped-gate``                    — an arming gate leg failed; nothing ran.
                                         The operator kill switch (env
                                         ``ENSEMBLE_SATELLITES_ENSURE`` = a false
@@ -171,6 +184,11 @@ OUTCOME_START_REFUSED_UNIT_FRAGMENT = "start-refused:unit-fragment-exists"
 OUTCOME_STARTED_REPLACEMENT_UNVERIFIED = "started:replacement-unverified"
 OUTCOME_ENSURE_INTERRUPTED = "ensure:interrupted"
 OUTCOME_SKIPPED_GATE = "skipped-gate"
+# DD9 — the default-ON re-ensure monitor's rows (one per attempt, one on a
+# verified recovery, one LOUD terminal when the bounded cap is burned).
+OUTCOME_REENSURE_ATTEMPT = "reensure:attempt"
+OUTCOME_REENSURE_RECOVERED = "reensure:recovered"
+OUTCOME_REENSURE_EXHAUSTED = "reensure:exhausted"
 
 #: Prefix families (the tail is data: the refusal code / exit code / reason).
 REFUSED_PREDICATE_PREFIX = "refused-predicate:"
@@ -313,6 +331,9 @@ __all__ = [
     "OUTCOME_START_FAILED_UNIT_BUSY",
     "OUTCOME_START_PENDING",
     "OUTCOME_ENSURE_EXCEPTION",
+    "OUTCOME_REENSURE_ATTEMPT",
+    "OUTCOME_REENSURE_EXHAUSTED",
+    "OUTCOME_REENSURE_RECOVERED",
     "OUTCOME_START_REFUSED_UNIT_FRAGMENT",
     "OUTCOME_UNATTRIBUTABLE",
     "REFUSED_PREDICATE_PREFIX",

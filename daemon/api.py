@@ -1295,6 +1295,7 @@ async def lifespan(app: FastAPI):
         from daemon.repositories.satellites.repository import (
             SatelliteAuditRepository,
         )
+        from daemon.satellites.ensure import default_deps
         from daemon.satellites.ensure import satellite_ensure
         from daemon.satellites.manifest import load_manifest
 
@@ -1305,6 +1306,15 @@ async def lifespan(app: FastAPI):
         SatelliteAuditEvent.__table__.create(manager.engine, checkfirst=True)
         _satellite_audit_repo = SatelliteAuditRepository(manager.engine)
         app.state.satellite_audit_repository = _satellite_audit_repo
+        # DD9: ONE manifest + ONE dependency bundle shared by the boot ensure
+        # and the re-ensure monitor (the monitor's health check and the
+        # ensure's action path must never drift apart).
+        _sat_manifest = load_manifest()
+        _sat_deps = default_deps(
+            manifest=_sat_manifest,
+            main_port=getattr(getattr(config, "daemon", None), "port", None),
+            anomaly_service=getattr(manager, "anomaly_service", None),
+        )
         # DD7: task-boundary done-callback (never raises) — logs the terminal
         # result / alarms + writes ``ensure:exception`` on a raised task.
         # DD3: roll-retry knobs from config.services (env overrides apply).
@@ -1331,7 +1341,7 @@ async def lifespan(app: FastAPI):
         _sat_task = asyncio.create_task(
             satellite_ensure(
                 repo=_satellite_audit_repo,
-                manifest=load_manifest(),
+                manifest=_sat_manifest,
                 env_name=None,  # the arming gate resolves (and memoises) it
                 main_port=getattr(getattr(config, "daemon", None), "port", None),
                 metrics_env_value=os.environ.get("LIMITS_METRICS_LISTENER_PORT"),
@@ -1345,6 +1355,10 @@ async def lifespan(app: FastAPI):
                 anomaly_service=getattr(manager, "anomaly_service", None),
                 # DD3: in-roll collision retry bounds (config.services knobs).
                 roll_retry=_roll_retry,
+                # DD9: the SHARED dependency bundle — the ensure and the
+                # re-ensure monitor read the SAME probe/occupants/unit-state
+                # seams (one source of truth, one set of fakes).
+                deps=_sat_deps,
             ),
             name="satellite-ensure",
         )
@@ -1361,6 +1375,103 @@ async def lifespan(app: FastAPI):
         daemon_logger.info(
             "[Satellites] ensure scheduled (post-initialize, pre-boot-epoch)"
         )
+
+        # ── DD9 (G8): the DEFAULT-ON re-ensure monitor ───────────────────
+        # The boot ensure is no longer the ONLY chance a managed satellite
+        # gets: a monitor loop runs BESIDE it (same deps, same audit ledger)
+        # and re-runs the ensure with a bounded backoff while the kingdom-node
+        # is up. It never touches a healthy satellite, never acts mid-roll and
+        # never while the boot ensure is still in flight; at the attempt cap it
+        # goes LOUD (`reensure:exhausted` + alarm) and then cools down.
+        # Kill switch: `services.satellites_reensure_enabled` (env
+        # `ENSEMBLE_SATELLITES_REENSURE`, house false tokens) — disabled ⇒ the
+        # loop NEVER starts (one INFO log, no audit rows).
+        try:
+            from daemon.satellites.monitor import SatelliteReEnsureMonitor
+
+            _reensure_svc = getattr(config, "services", None)
+            _reensure_enabled = bool(
+                getattr(_reensure_svc, "satellites_reensure_enabled", True)
+            )
+            # Ambient operator kill switch wins over the config knob (the same
+            # house rule identity.py applies to ENSEMBLE_SATELLITES_ENSURE:
+            # an explicit false token in the environment disables the lane).
+            _reensure_switch = os.environ.get("ENSEMBLE_SATELLITES_REENSURE")
+            if _reensure_switch is not None:
+                _reensure_token = str(_reensure_switch).strip().lower()
+                if _reensure_token in ("0", "false", "no", "off"):
+                    _reensure_enabled = False
+
+            async def _sat_ensure_again() -> Any:
+                """The monitor's ensure call — the UNCHANGED entry point."""
+                return await satellite_ensure(
+                    repo=_satellite_audit_repo,
+                    manifest=_sat_manifest,
+                    env_name=None,
+                    main_port=getattr(getattr(config, "daemon", None), "port", None),
+                    metrics_env_value=os.environ.get("LIMITS_METRICS_LISTENER_PORT"),
+                    main_port_raw=os.environ.get("PORT"),
+                    anomaly_service=getattr(manager, "anomaly_service", None),
+                    roll_retry=_roll_retry,
+                    deps=_sat_deps,
+                )
+
+            def _sat_main_up() -> bool:
+                """The main is up: the boot epoch is set AND readiness is green."""
+                try:
+                    from daemon.services.boot_epoch import get_boot_epoch
+
+                    if get_boot_epoch() is None:
+                        return False
+                except Exception:  # noqa: BLE001 — never act on a guess
+                    return False
+                composite = getattr(app.state, "readiness_composite", None)
+                return bool(getattr(composite, "ready", False))
+
+            def _sat_ensure_in_flight() -> bool:
+                """True while the boot ensure task is still running."""
+                task = getattr(app.state, "satellite_ensure_task", None)
+                return task is not None and not task.done()
+
+            _sat_monitor = SatelliteReEnsureMonitor(
+                manifest=_sat_manifest,
+                ensure_fn=_sat_ensure_again,
+                repo=_satellite_audit_repo,
+                alarm=make_default_alarm(getattr(manager, "anomaly_service", None)),
+                logger_=daemon_logger,
+                main_up_fn=_sat_main_up,
+                ensure_in_flight_fn=_sat_ensure_in_flight,
+                deps=_sat_deps,
+                enabled=_reensure_enabled,
+                initial_delay_s=float(
+                    getattr(_reensure_svc, "satellites_reensure_initial_delay_s", 45.0)
+                ),
+                interval_s=float(
+                    getattr(_reensure_svc, "satellites_reensure_interval_s", 30.0)
+                ),
+                base_backoff_s=float(
+                    getattr(_reensure_svc, "satellites_reensure_base_backoff_s", 2.0)
+                ),
+                max_backoff_s=float(
+                    getattr(_reensure_svc, "satellites_reensure_max_backoff_s", 120.0)
+                ),
+                max_attempts=int(
+                    getattr(_reensure_svc, "satellites_reensure_max_attempts", 5)
+                ),
+                cooldown_s=float(
+                    getattr(_reensure_svc, "satellites_reensure_cooldown_s", 600.0)
+                ),
+            )
+            app.state.satellite_reensure_monitor_task = _sat_monitor.start()
+            daemon_logger.info(
+                "[Satellites] re-ensure monitor %s (default ON; DD9/G8)",
+                "scheduled" if _reensure_enabled else "disabled (kill switch)",
+            )
+        except Exception as _monitor_err:  # noqa: BLE001 — never wedges boot
+            daemon_logger.warning(
+                "[Satellites] re-ensure monitor wiring failed (boot continues): %s",
+                _monitor_err,
+            )
     except Exception as _sat_err:  # noqa: BLE001 — never wedges boot
         daemon_logger.warning(
             "[Satellites] ensure scheduling failed (boot continues): %s", _sat_err
@@ -5419,6 +5530,22 @@ async def lifespan(app: FastAPI):
             except Exception as e:
                 logger.warning(f"[Satellites] ensure shutdown error: {e}")
         app.state.satellite_ensure_task = None
+
+    # Stop the satellites re-ensure monitor (DD9/G8) — the same shape as the
+    # ensure task above. The monitor holds no write-ahead (it is a bounded
+    # retry loop, not a destructive act), so a cancellation mid-attempt needs
+    # no terminal row; the bounded cancel-await keeps shutdown snappy.
+    if hasattr(app.state, "satellite_reensure_monitor_task"):
+        monitor_task = app.state.satellite_reensure_monitor_task
+        if monitor_task is not None and not monitor_task.done():
+            monitor_task.cancel()
+            try:
+                await asyncio.wait_for(monitor_task, timeout=10.0)
+            except (asyncio.CancelledError, asyncio.TimeoutError):
+                pass
+            except Exception as e:
+                logger.warning(f"[Satellites] re-ensure monitor shutdown error: {e}")
+        app.state.satellite_reensure_monitor_task = None
 
     # Stop the readiness composite refresher (Auto-Restart Phase 1).
     # Cheap to stop and first in line: once shutdown begins the

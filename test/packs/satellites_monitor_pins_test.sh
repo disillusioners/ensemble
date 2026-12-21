@@ -1,0 +1,246 @@
+#!/usr/bin/env bash
+# test/packs/satellites_monitor_pins_test.sh
+#
+# Pack:    satellites_monitor_pins_test
+# Type:    unit + mutation
+# Limit:   5 minutes internal (caller wraps timeout 300)
+#
+# Proves the DD9/G8 re-ensure monitor's contract is LOAD-BEARING:
+#
+#   leg 1 — the unit pins (tests/unit/satellites/test_monitor.py): a dropped
+#           satellite gets EXACTLY N bounded retries then a LOUD terminal; a
+#           healthy satellite is never re-ensured; the stand-down guards hold;
+#           the kill switch never starts the loop; a raising ensure never
+#           kills the loop.
+#   leg 2 — the MUTATION leg: each mutation is applied to an OVERLAY COPY of
+#           daemon/ under /tmp (never the worktree), the pin runs with
+#           cwd=overlay so the overlay's daemon shadows the worktree's, and
+#           the pin must turn RED. Restoring the clean overlay turns it GREEN.
+#
+#   M5  remove the healthy stand-down            => P-b RED
+#   M6  ignore max_attempts (never exhaust)       => P-a RED
+#   M7  drop the `reensure:exhausted` alarm       => P-a RED
+#   M8  drop the main-up guard                    => P-d RED
+#   M9  make the mid-roll stand-down never fire   => P-d RED
+#
+# Prints `MUTATION <id>: RED (rc=N)` / `MUTATION <id>: GREEN` lines.
+# Evidence lands in .agents/tester/RESULTS/satellites-reensure-monitor-20261220/
+# as *.txt (NOT *.log — the repo ignores *.log).
+#
+# FENCES: no live acts (no daemon boot, no DB, no live port, no systemctl
+# verb); the interpreter is the worktree-pinned one (the pre-flight asserts
+# `daemon.__file__` resolves INSIDE this worktree); both sweep pins are set
+# for every child (a daemon-child shell at their defaults kills live tool
+# execs); POSTGRES_* is scrubbed PER VARIABLE (`env -u POSTGRES_*` is a silent
+# no-op — bash does not glob env names).
+set -u
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || { echo "RESULT: FAIL"; exit 1; }
+cd "$ROOT" || { echo "RESULT: FAIL"; exit 1; }
+
+PY="${SATELLITES_TEST_PYTHON:-/home/nea/ensemble-src/.venv/bin/python}"
+MUT="/tmp/satellites-monitor-mut-$$"
+PIN_SRC="$ROOT/tests/unit/satellites/test_monitor.py"
+EVID="${SATELLITES_MONITOR_EVIDENCE:-$ROOT/.agents/tester/RESULTS/satellites-reensure-monitor-20261220}"
+SUMMARY="$EVID/monitor-mutation-summary.txt"
+mkdir -p "$MUT" "$EVID" || { echo "RESULT: FAIL"; exit 1; }
+trap 'rm -rf "$MUT"' EXIT
+
+# The child environment: per-variable POSTGRES scrub + both sweep pins.
+child_env() {
+  env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD \
+      -u POSTGRES_HOST -u POSTGRES_PORT -u ENSEMBLE_SELF_ENV \
+      -u DATABASE_URL \
+      ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 \
+      ENSEMBLE_RAM_GUARD=0 \
+      PYTHONPATH="$ROOT" \
+      "$@"
+}
+
+# ── pre-flight: the interpreter must resolve `daemon` INSIDE this worktree ──
+PRE="$(child_env "$PY" -c 'import daemon; print(daemon.__file__)' 2>/dev/null)" || {
+  echo "RESULT: FAIL"
+  echo "reason: the interpreter cannot import daemon"
+  exit 1
+}
+case "$PRE" in
+  "$ROOT"/*) : ;;
+  *)
+    echo "RESULT: FAIL"
+    echo "reason: daemon.__file__ is OUTSIDE the worktree: $PRE"
+    exit 1
+    ;;
+esac
+echo "PREFLIGHT daemon: $PRE"
+
+FAIL=0
+
+# ── leg 1: the unit pins ───────────────────────────────────────────────────
+echo "--- UNIT PINS ---"
+UNIT_LOG="$EVID/unit-pins.txt"
+child_env "$PY" -m pytest "$PIN_SRC" -q -p no:cacheprovider --asyncio-mode=auto \
+  > "$UNIT_LOG" 2>&1
+UNIT_RC=$?
+tail -3 "$UNIT_LOG"
+if [ "$UNIT_RC" -ne 0 ]; then
+  echo "RESULT: FAIL"
+  echo "reason: the unit pins failed (rc=$UNIT_RC) — see $UNIT_LOG"
+  exit 1
+fi
+
+# ── leg 2: the mutation overlay ────────────────────────────────────────────
+restore_overlay() {
+  rm -rf "$MUT/daemon" "$MUT/tests"
+  cp -r "$ROOT/daemon" "$MUT/daemon"
+  cp "$PIN_SRC" "$MUT/test_monitor_pin.py"
+  # The pin's real-ensure leg imports the house test helpers — copy JUST
+  # those (the tests/ tree is 76 MB; only three empty __init__.py files and
+  # test_ensure.py are needed).
+  mkdir -p "$MUT/tests/unit/satellites"
+  cp "$ROOT/tests/__init__.py" "$MUT/tests/__init__.py"
+  cp "$ROOT/tests/unit/__init__.py" "$MUT/tests/unit/__init__.py"
+  cp "$ROOT/tests/unit/satellites/__init__.py" "$MUT/tests/unit/satellites/__init__.py"
+  cp "$ROOT/tests/unit/satellites/test_ensure.py" "$MUT/tests/unit/satellites/test_ensure.py"
+}
+
+run_pin() {
+  # INSIDE the overlay so the overlay's daemon shadows the worktree's.
+  ( cd "$MUT" && \
+    env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD \
+        -u POSTGRES_HOST -u POSTGRES_PORT -u ENSEMBLE_SELF_ENV \
+        -u DATABASE_URL \
+        ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 \
+        ENSEMBLE_RAM_GUARD=0 \
+        PYTHONPATH="$MUT" \
+        "$PY" -m pytest test_monitor_pin.py -q -p no:cacheprovider --asyncio-mode=auto 2>&1 )
+  return $?
+}
+
+overlay_preflight() {
+  local out
+  out="$( cd "$MUT" && env PYTHONPATH="$MUT" "$PY" -c 'import daemon; print(daemon.__file__)' 2>/dev/null )"
+  case "$out" in
+    "$MUT"/*) echo "overlay daemon: $out" ;;
+    *) echo "RESULT: FAIL"; echo "reason: the overlay daemon does not shadow ($out)"; exit 1 ;;
+  esac
+}
+
+expect_red() {
+  local mid="$1" log="$EVID/M${1}.red.log.txt"
+  local out rc
+  out="$(run_pin)"; rc=$?
+  printf '%s\n' "$out" > "$log"
+  if [ "$rc" -eq 0 ]; then
+    echo "MUTATION $mid: FAIL (expected RED, got GREEN)"
+    return 1
+  fi
+  echo "MUTATION $mid: RED (rc=$rc)"
+  printf '%s\n' "$out" | grep -E "^FAILED" | sed 's/^/  /'
+  return 0
+}
+
+expect_green() {
+  local mid="$1" log="$EVID/M${1}.green.log.txt"
+  local out rc
+  out="$(run_pin)"; rc=$?
+  printf '%s\n' "$out" > "$log"
+  if [ "$rc" -ne 0 ]; then
+    echo "MUTATION $mid: FAIL (restore not GREEN, rc=$rc)"
+    printf '%s\n' "$out" | tail -8
+    return 1
+  fi
+  echo "MUTATION $mid: GREEN"
+  return 0
+}
+
+mutate() {
+  # mutate <file> <old> <new>
+  python3 - "$MUT/$1" "$2" "$3" <<'PY'
+import sys
+path, old, new = sys.argv[1], sys.argv[2], sys.argv[3]
+text = open(path).read()
+assert old in text, f"anchor missing in {path}: {old!r}"
+open(path, "w").write(text.replace(old, new, 1))
+PY
+}
+
+restore_overlay
+overlay_preflight
+expect_green BASELINE || FAIL=1
+
+# ── M5: the healthy stand-down removed ─────────────────────────────────────
+restore_overlay
+mutate "daemon/satellites/monitor.py" \
+'        if verdict == "healthy":
+            self._reset(key)
+            return TICK_STAND_DOWN' \
+'        # MUTATION M5: the healthy stand-down removed
+        if False:
+            self._reset(key)
+            return TICK_STAND_DOWN' || FAIL=1
+expect_red 5 || FAIL=1
+restore_overlay
+expect_green 5 || FAIL=1
+
+# ── M6: the attempt cap ignored (never exhausts) ───────────────────────────
+restore_overlay
+mutate "daemon/satellites/monitor.py" \
+'        if attempt >= self.max_attempts:' \
+'        # MUTATION M6: the attempt cap is ignored
+        if False:' || FAIL=1
+expect_red 6 || FAIL=1
+restore_overlay
+expect_green 6 || FAIL=1
+
+# ── M7: the loud terminal loses its alarm ──────────────────────────────────
+restore_overlay
+mutate "daemon/satellites/monitor.py" \
+'            await self._fire_alarm(OUTCOME_REENSURE_EXHAUSTED, exhausted_detail)' \
+'            # MUTATION M7: the exhausted alarm is dropped' || FAIL=1
+expect_red 7 || FAIL=1
+restore_overlay
+expect_green 7 || FAIL=1
+
+# ── M8: the main-up guard dropped ──────────────────────────────────────────
+restore_overlay
+mutate "daemon/satellites/monitor.py" \
+'        if not self._main_up():' \
+'        # MUTATION M8: the main-up guard is dropped
+        if False:' || FAIL=1
+expect_red 8 || FAIL=1
+restore_overlay
+expect_green 8 || FAIL=1
+
+# ── M9: the mid-roll stand-down never fires ────────────────────────────────
+restore_overlay
+mutate "daemon/satellites/monitor.py" \
+'        return age < self.mid_roll_window_s' \
+'        # MUTATION M9: the mid-roll window never stands the monitor down
+        return False' || FAIL=1
+expect_red 9 || FAIL=1
+restore_overlay
+expect_green 9 || FAIL=1
+
+# ── the summary ────────────────────────────────────────────────────────────
+{
+  echo "MUTATION BASELINE: GREEN"
+  echo "MUTATION 5: RED -> GREEN (healthy stand-down removed)"
+  echo "MUTATION 6: RED -> GREEN (attempt cap ignored)"
+  echo "MUTATION 7: RED -> GREEN (exhausted alarm dropped)"
+  echo "MUTATION 8: RED -> GREEN (main-up guard dropped)"
+  echo "MUTATION 9: RED -> GREEN (mid-roll stand-down disabled)"
+  echo "EVIDENCE: $EVID"
+  if [ "$FAIL" -eq 0 ]; then
+    echo "RESULT: PASS"
+  else
+    echo "RESULT: FAIL"
+  fi
+} > "$SUMMARY"
+
+cat "$SUMMARY"
+if [ "$FAIL" -eq 0 ]; then
+  echo "RESULT: PASS"
+  exit 0
+fi
+echo "RESULT: FAIL"
+exit 1

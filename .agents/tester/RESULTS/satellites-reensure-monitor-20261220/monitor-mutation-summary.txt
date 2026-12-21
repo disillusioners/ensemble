@@ -1,0 +1,8 @@
+MUTATION BASELINE: GREEN
+MUTATION 5: RED -> GREEN (healthy stand-down removed)
+MUTATION 6: RED -> GREEN (attempt cap ignored)
+MUTATION 7: RED -> GREEN (exhausted alarm dropped)
+MUTATION 8: RED -> GREEN (main-up guard dropped)
+MUTATION 9: RED -> GREEN (mid-roll stand-down disabled)
+EVIDENCE: /home/nea/ensemble-src-wt-satellites-roll-silent-exit/.agents/tester/RESULTS/satellites-reensure-monitor-20261220
+RESULT: PASS

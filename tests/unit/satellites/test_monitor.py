@@ -1,0 +1,639 @@
+"""DD9/G8 — the default-ON satellites re-ensure monitor unit pins.
+
+Fakes only: no systemd, no ``/proc`` read, no DB, no socket, no sleep. The
+time is injected (``sleep_fn`` / ``clock`` / ``now_fn``), so every pin drives
+the monitor deterministically.
+
+Pins (the commission's list):
+
+* P-a — a DROPPED satellite: exactly ``max_attempts`` ``reensure:attempt``
+  rows with the bounded delays, then ONE ``reensure:exhausted`` + alarm; no
+  attempt during the cooldown; a FRESH cycle after it.
+* P-b — a HEALTHY satellite over many ticks: zero ensure calls, zero attempt
+  rows, counters reset.
+* P-c — a 503-serving old satellite is NOT healthy ⇒ the monitor acts.
+* P-d — stand-down: the boot ensure is in flight / the main is not up / a
+  mid-roll row is young ⇒ no action.
+* P-e — recovery: the ensure answers ``started:ok`` on attempt 2 ⇒
+  ``reensure:recovered``, counters reset, the next ticks are idle.
+* P-f — the kill switch: ``start()`` creates NO task and NO audit row.
+* P-g — loop resilience: a raising ensure is logged ERROR, the loop
+  continues and the next tick acts.
+* P-h — a ``refused-version-unestablishable`` newest row (the S1 shape: the
+  old satellite is still active but 503) ⇒ the monitor acts.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from datetime import datetime, timedelta, timezone
+from typing import Any, List
+
+from daemon.repositories.satellites.models import (
+    OUTCOME_REENSURE_ATTEMPT,
+    OUTCOME_REENSURE_EXHAUSTED,
+    OUTCOME_REENSURE_RECOVERED,
+    SatelliteAuditEvent,
+)
+from daemon.satellites import manifest as M
+from daemon.satellites import monitor as MO
+from daemon.satellites import port_ops as PO
+from daemon.satellites import probe as PR
+from daemon.satellites import start_unit as SU
+from daemon.satellites.ensure import EnsureResult
+
+TOKEN = M.FENCED_DEPLOYMENT_NAME  # "dev-fenced-rig"
+PORT = M.FENCED_BIND_PORT  # 19872
+DEPLOYMENT = M.fenced_rig_manifest().name  # "views" — the SATELLITE name (the audit rows' deployment_name)
+DEPLOYMENT_ROW = M.fenced_rig_manifest().deployments[TOKEN].name  # "dev-fenced-rig" — the armed deployment row
+
+
+# ── fakes ───────────────────────────────────────────────────────────────────
+
+
+class FakeRepo:
+    """Records the monitor's audit rows; reads them back newest-first."""
+
+    def __init__(self) -> None:
+        self.rows: List[SatelliteAuditEvent] = []
+
+    def commit(self, row: SatelliteAuditEvent) -> int:
+        self.rows.append(row)
+        return 1
+
+    def list_recent(self, limit: int = 50):
+        return list(reversed(self.rows))[:limit]
+
+    def outcomes(self) -> List[str]:
+        return [row.outcome for row in self.rows]
+
+    def count(self, outcome: str) -> int:
+        return sum(1 for row in self.rows if row.outcome == outcome)
+
+    def only(self, outcome: str) -> SatelliteAuditEvent:
+        matches = [row for row in self.rows if row.outcome == outcome]
+        assert len(matches) == 1, f"expected one {outcome!r}, got {self.outcomes()}"
+        return matches[0]
+
+
+class Clock:
+    """A monotonic clock the pins advance by hand."""
+
+    def __init__(self, start: float = 1000.0) -> None:
+        self.now = float(start)
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += float(seconds)
+
+
+class Fixture:
+    """The mutable world the monitor reads."""
+
+    def __init__(self) -> None:
+        self.unit_state: Any = SU.UnitState(found=False)
+        self.probe: Any = PR.ProbeResult(
+            living=True, status_code=200, body={"status": "ok"}, attempts=1, detail="fake"
+        )
+        self.occupancy_ok = True
+        self.occupancy_unreadable = False
+        self.main_up = True
+        self.ensure_in_flight = False
+        self.ensure_outcomes: List[str] = ["start-failed:unit-busy"]
+        self.ensure_raises = False
+        self.ensure_calls = 0
+        self.sleeps: List[float] = []
+        self.alarms: List[tuple] = []
+
+
+def _occupancy(holders: bool = True):
+    holder = PO.OccupantSnapshot(
+        pid=4242,
+        starttime=1234,
+        exe="/r/releases/v-new/ensemble-prod",
+        cwd="/r",
+        inode="999",
+        attribution_raw="/r",
+        attribution_root_normalised="/r",
+        cgroup_leaf="x",
+        cmdline_sha256="0" * 64,
+        argv0="ensemble-prod",
+    )
+    return PO.OccupancyResult(
+        tables_state="ok" if holders else "ok",
+        inodes=frozenset({holder.inode}),
+        holders=(holder,) if holders else (),
+        holders_unresolvable=False,
+        detail="fake",
+    )
+
+
+def _row(
+    outcome: str,
+    *,
+    env: str = TOKEN,
+    deployment: str = DEPLOYMENT,
+    age_s: float = 0.0,
+) -> SatelliteAuditEvent:
+    """One audit row (the monitor reads the newest one per env/deployment)."""
+    stamp = datetime.now(timezone.utc) - timedelta(seconds=age_s)
+    return SatelliteAuditEvent(
+        verb="ensure",
+        outcome=outcome,
+        deployment_name=deployment,
+        env_name=env,
+        declared_port=PORT,
+        ts=stamp.isoformat(),
+        created_at=stamp.isoformat(),
+    )
+
+
+async def _inline_to_thread(fn, *args, **kwargs):
+    return fn(*args, **kwargs)
+
+
+def _build(
+    fixture: Fixture,
+    repo: FakeRepo,
+    clock: Clock,
+    *,
+    enabled: bool = True,
+    max_attempts: int = 5,
+    cooldown_s: float = 600.0,
+    base_backoff_s: float = 2.0,
+    max_backoff_s: float = 120.0,
+    interval_s: float = 30.0,
+    initial_delay_s: float = 45.0,
+    now_fn=None,
+    ensure_fn=None,
+    alarm=None,
+):
+    """Build the monitor over the fixture (every seam is a fake)."""
+
+    async def query_state_fn(unit_name: str):
+        return fixture.unit_state
+
+    async def probe_fn(bind_host, bind_port, **kwargs):
+        return fixture.probe
+
+    def occupants_fn(proc_root="/proc", port=0, exclude_pid=None):
+        if fixture.occupancy_unreadable:
+            return PO.OccupancyResult(
+                "unreadable", frozenset(), (), False, "fake unreadable"
+            )
+        return _occupancy(fixture.occupancy_ok)
+
+    async def ensure_fn_default():
+        fixture.ensure_calls += 1
+        if fixture.ensure_raises:
+            raise RuntimeError("fake ensure explosion")
+        outcome = (
+            fixture.ensure_outcomes.pop(0)
+            if fixture.ensure_outcomes
+            else "start-failed:unit-busy"
+        )
+        return EnsureResult(outcome=outcome, detail={"fake": True})
+
+    async def default_alarm(outcome: str, detail=None):
+        # The PRODUCTION alarm shape (`make_default_alarm`): ONE detail dict,
+        # NOT unpacked kwargs. A kwargs-style call from the monitor would
+        # raise TypeError here — the same drift the production wiring had.
+        fixture.alarms.append((outcome, detail if detail is not None else {}))
+
+    async def sleep_fn(delay: float):
+        fixture.sleeps.append(float(delay))
+
+    monitor = MO.SatelliteReEnsureMonitor(
+        manifest=M.fenced_rig_manifest(),
+        ensure_fn=ensure_fn if ensure_fn is not None else ensure_fn_default,
+        repo=repo,
+        alarm=alarm if alarm is not None else default_alarm,
+        main_up_fn=lambda: fixture.main_up,
+        ensure_in_flight_fn=lambda: fixture.ensure_in_flight,
+        env_name=TOKEN,
+        query_state_fn=query_state_fn,
+        probe_fn=probe_fn,
+        occupants_fn=occupants_fn,
+        enabled=enabled,
+        initial_delay_s=initial_delay_s,
+        interval_s=interval_s,
+        base_backoff_s=base_backoff_s,
+        max_backoff_s=max_backoff_s,
+        max_attempts=max_attempts,
+        cooldown_s=cooldown_s,
+        sleep_fn=sleep_fn,
+        clock=clock,
+        now_fn=now_fn if now_fn is not None else (lambda: datetime.now(timezone.utc)),
+        to_thread=_inline_to_thread,
+        exclude_pid=1,
+    )
+    return monitor
+
+
+def _world(**kwargs):
+    """A fresh (fixture, repo, clock, monitor) tuple."""
+    fixture = Fixture()
+    repo = FakeRepo()
+    clock = Clock()
+    monitor = _build(fixture, repo, clock, **kwargs)
+    return fixture, repo, clock, monitor
+
+
+# ── P-a: the dropped satellite ──────────────────────────────────────────────
+
+
+async def test_p_a_dropped_satellite_bounded_attempts_then_loud_terminal():
+    fixture, repo, clock, monitor = _world()
+
+    for _ in range(5):
+        await monitor.run_once()
+
+    # EXACTLY max_attempts attempt rows with the bounded delays.
+    assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 5
+    assert fixture.sleeps == [2.0, 4.0, 8.0, 16.0, 32.0]
+    assert fixture.ensure_calls == 5
+    # ONE loud terminal + the alarm.
+    assert repo.count(OUTCOME_REENSURE_EXHAUSTED) == 1
+    assert len(fixture.alarms) == 1
+    assert fixture.alarms[0][0] == OUTCOME_REENSURE_EXHAUSTED
+    # No recovery row.
+    assert repo.count(OUTCOME_REENSURE_RECOVERED) == 0
+    # The attempt rows name the trigger + the bounded attempt number.
+    first = repo.only(OUTCOME_REENSURE_ATTEMPT) if False else repo.rows[0]
+    detail = json.loads(first.detail)
+    assert detail["trigger"] == MO.TRIGGER_UNIT_INACTIVE
+    assert detail["attempt"] == 1
+    assert detail["max_attempts"] == 5
+    assert detail["delay_s"] == 2.0
+    assert detail["env"] == TOKEN
+
+    # NO attempt during the cooldown.
+    assert await monitor.run_once() == MO.TICK_STAND_DOWN
+    assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 5
+    assert fixture.ensure_calls == 5
+    assert monitor.cooldown_remaining_s() > 0
+
+    # A FRESH cycle after the cooldown (the schedule restarts).
+    clock.advance(601.0)
+    assert await monitor.run_once() == MO.TICK_TRIGGERED
+    assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 6
+    assert fixture.sleeps[-1] == 2.0
+    assert monitor.attempt_count() == 1
+
+
+# ── P-b: the healthy satellite is never re-ensured ──────────────────────────
+
+
+async def test_p_b_healthy_satellite_is_never_re_ensured():
+    fixture, repo, clock, monitor = _world()
+    fixture.unit_state = SU.UnitState(found=True, active_state="active", main_pid=4242)
+    fixture.probe = PR.ProbeResult(
+        living=True, status_code=200, body={"status": "ok"}, attempts=1, detail="fake"
+    )
+    fixture.occupancy_ok = True
+
+    for _ in range(10):
+        assert await monitor.run_once() == MO.TICK_STAND_DOWN
+
+    assert fixture.ensure_calls == 0
+    assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 0
+    assert repo.rows == []
+    assert monitor.attempt_count() == 0
+    assert monitor.cooldown_remaining_s() == 0
+
+
+async def test_p_b_healthy_tick_resets_a_burnt_counter():
+    fixture, repo, clock, monitor = _world()
+    # Burn one attempt (the satellite is down) ...
+    await monitor.run_once()
+    assert monitor.attempt_count() == 1
+    # ... then the satellite comes back: the healthy tick resets the counter.
+    fixture.unit_state = SU.UnitState(found=True, active_state="active", main_pid=4242)
+    await monitor.run_once()
+    assert monitor.attempt_count() == 0
+    assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 1
+
+
+# ── P-c: a 503-stale satellite is NOT healthy ⇒ the monitor acts ────────────
+
+
+async def test_p_c_503_serving_satellite_is_not_healthy_and_acts():
+    fixture, repo, clock, monitor = _world()
+    fixture.unit_state = SU.UnitState(found=True, active_state="active", main_pid=4242)
+    fixture.probe = PR.ProbeResult(
+        living=True, status_code=503, body={"status": "stale-version"}, attempts=1, detail="fake"
+    )
+
+    assert await monitor.run_once() == MO.TICK_TRIGGERED
+    assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 1
+    assert fixture.ensure_calls == 1
+    detail = json.loads(repo.rows[-1].detail)
+    assert detail["trigger"] == MO.TRIGGER_UNIT_NOT_SERVING
+
+
+# ── P-d: the stand-down guards ──────────────────────────────────────────────
+
+
+async def test_p_d_stand_down_ensure_in_flight():
+    fixture, repo, clock, monitor = _world()
+    fixture.ensure_in_flight = True
+    assert await monitor.run_once() == MO.TICK_STAND_DOWN
+    assert fixture.ensure_calls == 0
+    assert repo.rows == []
+
+
+async def test_p_d_stand_down_main_not_up():
+    fixture, repo, clock, monitor = _world()
+    fixture.main_up = False
+    assert await monitor.run_once() == MO.TICK_STAND_DOWN
+    assert fixture.ensure_calls == 0
+    assert repo.rows == []
+
+
+async def test_p_d_stand_down_mid_roll_window():
+    fixture, repo, clock, monitor = _world()
+    # A YOUNG mid-roll row (the roll is in flight) ⇒ never act.
+    for outcome in ("kill-pending", "killed", "start-pending"):
+        repo.rows.append(_row(outcome, age_s=5.0))
+        assert await monitor.run_once() == MO.TICK_STAND_DOWN
+        assert fixture.ensure_calls == 0
+        assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 0
+        repo.rows.clear()
+
+
+async def test_p_d_old_mid_roll_row_does_not_stand_down():
+    fixture, repo, clock, monitor = _world()
+    # An OLD mid-roll row (past 3 x post_start_wait_s) ⇒ the monitor acts.
+    repo.rows.append(_row("kill-pending", age_s=1000.0))
+    assert await monitor.run_once() == MO.TICK_TRIGGERED
+    assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 1
+
+
+# ── P-e: the recovery ───────────────────────────────────────────────────────
+
+
+async def test_p_e_recovery_resets_and_goes_idle():
+    fixture, repo, clock, monitor = _world()
+    fixture.ensure_outcomes = ["start-failed:unit-busy", "started:ok"]
+
+    assert await monitor.run_once() == MO.TICK_TRIGGERED
+    assert await monitor.run_once() == MO.TICK_RECOVERED
+    assert repo.count(OUTCOME_REENSURE_RECOVERED) == 1
+    assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 2
+    assert monitor.attempt_count() == 0
+    detail = json.loads(repo.only(OUTCOME_REENSURE_RECOVERED).detail)
+    assert detail["ensure_outcome"] == "started:ok"
+    assert detail["attempt"] == 2
+
+    # The satellite is serving again ⇒ the next ticks are idle.
+    fixture.unit_state = SU.UnitState(found=True, active_state="active", main_pid=4242)
+    for _ in range(3):
+        assert await monitor.run_once() == MO.TICK_STAND_DOWN
+    assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 2
+
+
+# ── P-f: the kill switch ────────────────────────────────────────────────────
+
+
+async def test_p_f_kill_switch_off_never_starts_and_never_audits(caplog):
+    fixture, repo, clock, monitor = _world(enabled=False)
+    with caplog.at_level(logging.INFO, logger="daemon.satellites"):
+        task = monitor.start()
+    assert task is None
+    assert repo.rows == []
+    assert await monitor.run_once() == MO.TICK_DISABLED
+    assert repo.rows == []
+    assert fixture.ensure_calls == 0
+    # ONE INFO log (the "the loop never starts" note).
+    infos = [
+        record
+        for record in caplog.records
+        if record.levelno == logging.INFO and "re-ensure monitor disabled" in record.getMessage()
+    ]
+    assert len(infos) == 1
+
+
+# ── P-g: the loop survives a raising ensure ────────────────────────────────
+
+
+async def test_p_g_raising_ensure_is_logged_and_the_loop_continues(caplog):
+    fixture, repo, clock, monitor = _world()
+    fixture.ensure_raises = True
+
+    with caplog.at_level(logging.ERROR, logger="daemon.satellites"):
+        assert await monitor.run_once() == MO.TICK_TRIGGERED
+    errors = [
+        record
+        for record in caplog.records
+        if record.levelno == logging.ERROR and "the ensure raised" in record.getMessage()
+    ]
+    assert errors, "the raising ensure must be logged ERROR"
+    assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 1
+
+    # The next tick acts again (the loop continues).
+    fixture.ensure_raises = False
+    assert await monitor.run_once() == MO.TICK_TRIGGERED
+    assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 2
+    assert fixture.ensure_calls == 2
+
+
+# ── P-h: the S1 shape (the old satellite is active but 503) ─────────────────
+
+
+async def test_p_h_refused_version_unestablishable_row_acts():
+    fixture, repo, clock, monitor = _world()
+    fixture.unit_state = SU.UnitState(found=True, active_state="active", main_pid=4242)
+    fixture.probe = PR.ProbeResult(
+        living=True, status_code=503, body={"status": "stale-version"}, attempts=1, detail="fake"
+    )
+    repo.rows.append(_row("refused-version-unestablishable"))
+
+    assert await monitor.run_once() == MO.TICK_TRIGGERED
+    assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 1
+    detail = json.loads(repo.rows[-1].detail)
+    assert detail["trigger"] == MO.TRIGGER_UNVERIFIED_TERMINAL
+
+
+# ── the loop shape ──────────────────────────────────────────────────────────
+
+
+async def test_loop_runs_the_initial_delay_then_ticks(caplog):
+    fixture, repo, clock, monitor = _world()
+    # A healthy satellite ⇒ the tick never acts (no backoff sleep).
+    fixture.unit_state = SU.UnitState(found=True, active_state="active", main_pid=4242)
+    sleeps_seen: List[float] = []
+
+    async def sleep_fn(delay: float):
+        sleeps_seen.append(float(delay))
+        if len(sleeps_seen) >= 3:
+            raise asyncio.CancelledError()
+
+    monitor._sleep_fn = sleep_fn
+    with caplog.at_level(logging.INFO, logger="daemon.satellites"):
+        task = asyncio.create_task(monitor.run())
+        try:
+            await asyncio.wait_for(task, timeout=5.0)
+        except asyncio.CancelledError:
+            pass
+    # The initial delay (45s) then the interval (30s) between the ticks.
+    assert sleeps_seen[0] == 45.0
+    assert sleeps_seen[1] == 30.0
+
+
+async def test_stop_is_idempotent():
+    fixture, repo, clock, monitor = _world()
+    task = monitor.start()
+    assert task is not None
+    await monitor.stop()
+    await monitor.stop()
+    assert task.done()
+
+
+# ── the PRODUCTION alarm wiring (the smoke pin) ────────────────────────────
+
+
+async def test_p_i_production_alarm_shape_lands_one_anomaly_report():
+    """The PRODUCTION alarm closure (``make_default_alarm``) really lands.
+
+    The monitor's alarm leg is the house closure api.py wires
+    (``make_default_alarm(anomaly_service)``) — its signature is
+    ``alarm(outcome, detail_dict)``, ONE dict. A kwargs-style call raises
+    TypeError, the monitor's except swallows it and the nest-anomaly record
+    NEVER lands — the loud terminal would be silent. This pin drives the
+    exhausted path with the REAL closure over a fake anomaly service and
+    asserts exactly ONE report (M7 — the alarm call dropped — turns it RED).
+    """
+    from daemon.satellites.ensure import make_default_alarm
+
+    reports: List[dict] = []
+
+    class _FakeAnomalyService:
+        async def accept_report(self, **kwargs):
+            reports.append(kwargs)
+
+    fixture = Fixture()
+    repo = FakeRepo()
+    clock = Clock()
+    monitor = _build(
+        fixture,
+        repo,
+        clock,
+        alarm=make_default_alarm(_FakeAnomalyService()),
+    )
+
+    for _ in range(5):
+        await monitor.run_once()
+
+    assert repo.count(OUTCOME_REENSURE_EXHAUSTED) == 1
+    assert len(reports) == 1, "the loud terminal must land exactly one anomaly report"
+    report = reports[0]
+    assert report["category"] == "satellite-ensure"
+    assert report["severity"] == "major"
+    assert OUTCOME_REENSURE_EXHAUSTED in report["description"]
+    # The env/deployment detail rides the report (the operator reads it).
+    assert f"env={TOKEN}" in report["description"]
+    assert f"deployment={DEPLOYMENT_ROW}" in report["description"]
+
+
+# ── the newest-row attribution rule ─────────────────────────────────────────
+
+
+async def test_p_j_newest_row_must_be_attributable_to_this_deployment():
+    """A NULL-identity row never shadows the newest attributable row."""
+    fixture, repo, clock, monitor = _world()
+    fixture.unit_state = SU.UnitState(found=True, active_state="active", main_pid=4242)
+    fixture.probe = PR.ProbeResult(
+        living=True, status_code=503, body={"status": "stale-version"}, attempts=1, detail="fake"
+    )
+
+    # The unattributable row is the NEWEST one (appended last) and it is NOT
+    # a non-verified terminal; the attributable row below it IS.
+    repo.rows.append(_row("left-alone", env=None, deployment=None))
+    repo.rows.append(_row("start-failed:unit-busy"))
+
+    assert await monitor.run_once() == MO.TICK_TRIGGERED
+    detail = json.loads(repo.rows[-1].detail)
+    assert detail["trigger"] == MO.TRIGGER_UNVERIFIED_TERMINAL
+
+
+async def test_p_j_unattributable_row_alone_is_ignored():
+    """With ONLY a NULL-identity row there is no attributable terminal."""
+    fixture, repo, clock, monitor = _world()
+    fixture.unit_state = SU.UnitState(found=True, active_state="active", main_pid=4242)
+    fixture.probe = PR.ProbeResult(
+        living=True, status_code=503, body={"status": "stale-version"}, attempts=1, detail="fake"
+    )
+    repo.rows.append(_row("start-refused:unit-fragment-exists", env=None, deployment=None))
+
+    assert await monitor.run_once() == MO.TICK_TRIGGERED
+    detail = json.loads(repo.rows[-1].detail)
+    # The unattributable row is skipped ⇒ no non-verified terminal ⇒ the
+    # trigger is the plain "the unit does not serve" shape.
+    assert detail["trigger"] == MO.TRIGGER_UNIT_NOT_SERVING
+
+
+# ── the real-ensure leg (the monitor drives the UNCHANGED entry point) ─────
+
+
+async def test_monitor_drives_the_real_satellite_ensure():
+    """The monitor's ensure call is the REAL ``satellite_ensure`` (unchanged).
+
+    This is the in-process end-to-end shape: the monitor sees a DROPPED
+    satellite, acts, awaits the real ensure (which starts the satellite and
+    verifies the replacement), and audits the recovery. No systemd, no port —
+    the ensure's own seams are injected (the house unit-test pattern).
+    """
+    from tests.unit.satellites.test_ensure import (
+        RecordingRepo,
+        Recorder,
+        make_deps,
+        run_ensure,
+    )
+
+    repo = RecordingRepo()
+    rec = Recorder()
+    deps = make_deps(rec, living_flags=(False, True))
+
+    fixture = Fixture()
+    fixture.unit_state = SU.UnitState(found=False)  # the satellite is DOWN
+    clock = Clock()
+
+    async def real_ensure():
+        fixture.ensure_calls += 1
+        return await run_ensure(repo, rec, deps=deps)
+
+    monitor = _build(fixture, repo, clock, ensure_fn=real_ensure)
+
+    assert await monitor.run_once() == MO.TICK_RECOVERED
+    outcomes = repo.outcomes()
+    assert outcomes.count(OUTCOME_REENSURE_ATTEMPT) == 1
+    assert outcomes.count(OUTCOME_REENSURE_RECOVERED) == 1
+    assert "started:ok" in outcomes, outcomes
+    detail = json.loads(repo.only(OUTCOME_REENSURE_RECOVERED).detail)
+    assert detail["ensure_outcome"] == "started:ok"
+    assert monitor.attempt_count() == 0
+
+
+# ── the vocabulary pins ─────────────────────────────────────────────────────
+
+
+def test_non_verified_terminal_classification():
+    from daemon.satellites.monitor import _is_non_verified_terminal
+
+    for outcome in (
+        "started:lost-race",
+        "start-failed:unit-busy",
+        "start-refused:unit-fragment-exists",
+        "refused-version-unestablishable",
+        "refused-occupant",
+        "ensure:exception",
+        "ensure:interrupted",
+        "started:unhealthy-after-bound",
+    ):
+        assert _is_non_verified_terminal(outcome) is True, outcome
+    for outcome in ("started:ok", "left-alone", "kill-pending", "killed", "start-pending", None):
+        assert _is_non_verified_terminal(outcome) is False, outcome
