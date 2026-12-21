@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [v0.32.116] — 2026-12-21
+
+### Satellites roll silent-exit fix + re-ensure monitor + promote hand-back check (stage-only, no promote)
+
+- **The defect (promote-time ROLL silent exit).** A satellite ROLL could end with no log, no alarm and no listener — the main reported success while the satellite was silently down until the next main boot.
+- **`daemon/satellites/ensure.py`:** no silent END; `lost-race` is reclassified ONLY for a verified peer (a real listener attributed to this install); bounded in-roll retry; start-pending write-ahead (the intent is durable before the start); verified-before-done (the ROLL is done only after the listener is verified); ensure done-callback; `daemon/services/port_holder.py` scan-noise aggregation.
+- **`daemon/satellites/monitor.py` + `backoff.py` (new) — default-ON re-ensure monitor:** bounded-backoff re-ensure when a managed satellite is inactive/unverified while the main is up, a loud terminal at the cap, shared dependencies with the boot ensure. Kill switch `ENSEMBLE_SATELLITES_REENSURE=0`; `daemon/config.py`/`daemon/api.py` wire it.
+- **`scripts/upgrade/lib.sh` + `promote.sh` — promote hand-back check:** `satellite_handback_check` journals `satellite rolled: ok|FAILED <reason>` post-commit (non-fatal), with a wildcard-collapsed listener census.
+- **Runbooks:** `docs/runbooks/satellites-cutover.md`, `docs/runbooks/promote-handback-serving-green-closer.md`.
+- **Planning:** `.agents/shared/planning/satellites/plan.md` + `decisions.md` §0b/D13 (no silent END; re-ensure monitor default ON).
+- **Tests:** `tests/unit/satellites/{test_ensure,test_monitor,test_roll_retry}.py`; packs `satellites_monitor_pins_test.sh`, `satellites_promote_handback_test.sh`, `satellites_roll_mutation_test.sh` (+ `satellites_roll_mutation_pin.py`), `satellites_roll_rehearsal_test.sh`, `satellites_roll_rig/`; M1–M9 RED/GREEN mutation evidence under `.agents/tester/`.
+- **Release pins:** stage only, NO promote; refs `63ad0c69f` `27f6f8c6f` `69bd2eaf8` `af39eb328` `d5371c09b`.
+
 ## [v0.32.114] — 2026-12-20
 
 ### Stage-tree Close Gate S6 — pre-apply sidecar attestation capture in the retire executor (stage-only, no promote)
