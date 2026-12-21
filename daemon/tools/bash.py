@@ -2220,14 +2220,31 @@ async def bash(
             # "not loaded" race; stopping the client first lets the unit's
             # cgroup persist and strands the reservation.
             if _armed is not None:
+                # ── C-1 — THE STOP CONFIRMATION COMES FROM THE RELEASE
+                # ALONE.  ``_terminate_armed`` is a KILL REQUEST
+                # (``systemctl kill`` ⇒ rc 0 ⇒ "a signal was sent"); only
+                # ``_release_armed`` → ``cleanup_unit`` → ``systemctl stop``
+                # CONFIRMS that the unit is stopped (its cgroup is empty ⇒
+                # its payload is dead).  The old ``or _stopped`` let the
+                # kill-REQUEST stand in for the stop-CONFIRMATION, so the
+                # guard's liveness gates were bypassed and the paper came
+                # back while the payload may still have been draining —
+                # the MIRROR IMAGE of the stranding bug this lane kills.
+                # The unit-stop call itself STAYS (the unit must still be
+                # stopped); only its RETURN VALUE stops counting.
                 try:
-                    _stopped = bool(_terminate_armed(_armed, force=True))
-                except Exception:
+                    _terminate_armed(_armed, force=True)
+                except BaseException:
+                    # C-2/C-5 — ``BaseException``, NOT ``Exception``: a
+                    # ``BaseException`` raised by the stop path (e.g. the
+                    # ``asyncio.CancelledError`` that DERIVES from
+                    # ``BaseException``, not ``Exception``) must NEVER skip
+                    # the paper release below.
+                    pass  # best-effort: the stop failure never skips the release
+                try:
+                    _stopped = bool(_release_armed(_armed))
+                except BaseException:
                     _stopped = False
-                try:
-                    _stopped = bool(_release_armed(_armed)) or _stopped
-                except Exception:
-                    pass
                 if _stopped:
                     ram_unit_stopped = True
                     ram_stopped_unit = str(getattr(_armed, "unit", "") or "")

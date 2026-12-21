@@ -1762,7 +1762,18 @@ class TestSixExitPaths:
         # The stop confirmation rides the release (the C1 fast path): the
         # paper is RELEASED, never refused as a live watch.
         assert fake_guard.release_calls == [armed.tracking_id]
-        assert fake_guard.release_confirmations == [True]
+        # C-1 — the confirmation comes from the RELEASE ALONE.  The lane
+        # double's ``release`` returns ``False`` BY CONTRACT ("this double
+        # models no unit stop, so the lanes never claim a confirmation they
+        # cannot prove"), so the confirmation the guard receives is
+        # ``False`` — the kill REQUEST (the enforcer's ``terminate`` ⇒
+        # "a signal was sent") must NEVER stand in for the stop-
+        # CONFIRMATION.  The pre-fix ``or _stopped`` made this ``True``
+        # and this assertion is what encoded that defect.
+        assert fake_guard.enforcer.released == [armed.tracking_id]
+        assert fake_guard.release_confirmations == [False]
+        # The paper is still RELEASED (the record holds no live group
+        # member), never refused as a live watch.
         assert fake_guard.released == [armed.tracking_id]
         assert fake_guard.release_refusals == []
 
