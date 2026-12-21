@@ -183,6 +183,8 @@ FORCED_SWITCHES: dict[str, str] = {
     "ENSEMBLE_METADATA_ABSOLUTE_CAP": "1",
     "ENSEMBLE_SLIM_TOOL_DOCSTRINGS": "1",
     "ENSEMBLE_SKILL_DEDUP_TURN1": "1",
+    "ENSEMBLE_KV_AMBIENT_REQUIRE_TOOL": "1",
+    "ENSEMBLE_KB_BLOCK_REQUIRE_TOOL": "1",
 }
 _SCOPE_SWITCH = _MT.SCOPE_SWITCH  # "ENSEMBLE_BLUEPRINT_SCOPE_TRIM"
 
@@ -474,8 +476,18 @@ def measure_system_prompt(agent_id: str) -> dict[str, Any]:
     dynamic_tools_doc = load_tools_doc_for_agent(agent_id, None, None)
     project_experience = load_project_experience()
     recent_memories = load_recent_memories(agent_dir)
-    shared_knowledge_offline = load_shared_knowledge(
-        no_force_explore=bool(meta.get("no_force_explore"))
+    # The RAG-enabled production content of the knowledge.md block (the
+    # loader returns "" when RAG is off; the offline harness reads the file
+    # directly to simulate the RAG-enabled production shape). The composer
+    # applies the (3) loader gate per agent_meta, so the composed total
+    # reflects the real injection (holders get the block, non-holders do not).
+    knowledge_file = (
+        KNOWLEDGE_NO_FORCE_EXPLORE_FILE
+        if bool(meta.get("no_force_explore"))
+        else KNOWLEDGE_FILE
+    )
+    shared_knowledge_production = (
+        knowledge_file.read_text(encoding="utf-8") if knowledge_file.exists() else ""
     )
     composed = compose_system_prompt(
         prompts,
@@ -483,7 +495,8 @@ def measure_system_prompt(agent_id: str) -> dict[str, Any]:
         dynamic_tools_doc,
         project_experience,
         recent_memories,
-        shared_knowledge_offline,
+        shared_knowledge_production,
+        agent_meta=meta,
     )
 
     rows: list[dict[str, Any]] = []
@@ -521,15 +534,21 @@ def measure_system_prompt(agent_id: str) -> dict[str, Any]:
     if recent_memories:
         _add("recent_memories", f"## Recent Memories\n\n{recent_memories}")
 
-    # 10. shared_knowledge — OFFLINE: the loader returned "" because
-    #     is_rag_enabled() is False. Measure the RAG-enabled production
-    #     content directly from the file the loader WOULD read, replicating
-    #     the composer's H1-strip + header transformation.
-    knowledge_file = (
-        KNOWLEDGE_NO_FORCE_EXPLORE_FILE
-        if bool(meta.get("no_force_explore"))
-        else KNOWLEDGE_FILE
-    )
+    # 10. shared_knowledge — measured through the NEW loader gate. The row is
+    #     injected only when the agent holds the knowledge category (the
+    #     composer applies the gate per agent_meta), so the composed total
+    #     reflects the real injection (holders get the block, non-holders do
+    #     not). RAG is off in this offline harness, so this is the RAG-enabled
+    #     production shape, not the offline one.
+    try:
+        from daemon.tools._category_gate import agent_holds_tool_category
+        from daemon.services.context_messages import kb_block_require_tool_enabled
+        kb_gate_on = kb_block_require_tool_enabled()
+        kb_injected = (not kb_gate_on) or agent_holds_tool_category(
+            meta, "knowledge"
+        )
+    except Exception:
+        kb_injected = True
     if knowledge_file.exists():
         raw = knowledge_file.read_text(encoding="utf-8")
         content = re.sub(r"^#\s+.*\n*", "", raw.strip(), count=1)
@@ -537,12 +556,14 @@ def measure_system_prompt(agent_id: str) -> dict[str, Any]:
             "shared_knowledge",
             f"## Knowledge Base\n\n{content}",
             note=(
-                "offline harness: is_rag_enabled()=False; this row is the "
-                "RAG-enabled production content (measured from "
-                f"{_repo_rel_path(knowledge_file)}; EXCLUDED from the composed "
-                "total offline)"
+                "measured through the NEW loader gate (ENSEMBLE_KB_BLOCK_REQUIRE_TOOL): "
+                + ("INJECTED (agent holds the knowledge category)" if kb_injected
+                   else "SUPPRESSED (agent does not hold the knowledge category)")
+                + "; RAG-enabled production content (is_rag_enabled()=False offline, "
+                f"measured from {_repo_rel_path(knowledge_file)}); the composed total "
+                "reflects the real injection"
             ),
-            in_prompt=False,
+            in_prompt=kb_injected,
         )
 
     # 11. project_experience — composer-synthesized header.
@@ -586,6 +607,7 @@ def measure_system_prompt(agent_id: str) -> dict[str, Any]:
         "rows": rows,
         "reconciliation": reconciliation,
         "system_prompt_total": {"cl100k_base": composed_cl, "o200k_base": composed_o2},
+        "knowledge_block_injected": bool(kb_injected),
     }
 
 
@@ -1048,6 +1070,7 @@ def build_snapshot(agent_ids: list[str], label: str) -> dict[str, Any]:
     from daemon.services.context_messages import (
         ambient_kv_tool_held,
         kv_ambient_require_tool_enabled,
+        kb_block_require_tool_enabled,
     )
 
     # PIN the tool-metadata state to the production COLD-BOOT shape:
@@ -1127,9 +1150,15 @@ def build_snapshot(agent_ids: list[str], label: str) -> dict[str, Any]:
             return {"cl100k_base": row["cl100k_base"], "o200k_base": row["o200k_base"]}
 
         _held = bool(agents[agent_id].get("kv_ambient_tool_held", False))
+        try:
+            from daemon.services.context_messages import kv_ambient_require_tool_enabled
+            _switch_on = kv_ambient_require_tool_enabled()
+        except Exception:
+            _switch_on = True
+        _kv_injected = (not _switch_on) or _held
         _kv_component = (
             _context_row_value("context:shared_meta_kv")
-            if _held
+            if _kv_injected
             else {"cl100k_base": 0, "o200k_base": 0}
         )
         component_values = {
@@ -1148,9 +1177,9 @@ def build_snapshot(agent_ids: list[str], label: str) -> dict[str, Any]:
             "components": list(PER_CALL_TOTAL_COMPONENTS),
             "component_values": component_values,
             "kv_ambient_tool_held": _held,
+            "kv_ambient_require_tool": _switch_on,
             "kv_ambient_state": (
-                "injected"
-                if _held
+                "injected" if _kv_injected
                 else "suppressed by ENSEMBLE_KV_AMBIENT_REQUIRE_TOOL gate"
             ),
         }
@@ -1177,6 +1206,7 @@ def build_snapshot(agent_ids: list[str], label: str) -> dict[str, Any]:
             "capability": receivers[agent_id]["capability"],
             "tools_allow_count": receivers[agent_id]["tools_allow_count"],
             "kv_ambient_tool_held": bool(agents[agent_id].get("kv_ambient_tool_held", False)),
+            "knowledge_block_injected": bool(system.get("knowledge_block_injected", False)),
             "rows": rows,
             "reconciliation": system["reconciliation"],
             "tool_count": tools["tool_count"],
@@ -1226,6 +1256,14 @@ def build_snapshot(agent_ids: list[str], label: str) -> dict[str, Any]:
         f"sorted-indent JSON = {kv_bytes} bytes (~7.1 KB; the front door "
         "reported ~10 KB on a live Ari root — offline fixture, NOT a live "
         "measurement)",
+        "context:shared_meta_kv is now rendered COMPACT (separators=(',', ':')) "
+        "with a NAMED per-key cap (KV_RENDER_KEY_CAP_CHARS=2000, truncate + "
+        "POK-style marker) and a NAMED per-section cap (KV_RENDER_SECTION_CAP_CHARS"
+        "=4096, drop lowest-priority keys, count in _omitted_kv_keys); see the "
+        "kv_render_caps entry in this receipt's basis",
+        "context:shared_knowledge row is now GATE-AWARE (item 3): measured "
+        "through the NEW loader gate — injected only for agents holding the "
+        "knowledge category; the composed total reflects the real injection",
         "context:shared_meta_kv_populated_10kb fixture: 45 keys fd.<NN>.status "
         "with a ~100-char day-note per key, serialized sorted-indent JSON = "
         f"{len(json.dumps(_kv_populated_10kb_fixture(), sort_keys=True, indent=2))} "
@@ -1286,8 +1324,14 @@ def build_snapshot(agent_ids: list[str], label: str) -> dict[str, Any]:
             "import_guard_passed": True,
             "rag_enabled": rag_enabled,
             "forced_switches": {**FORCED_SWITCHES, _SCOPE_SWITCH: "per-leg"},
-            "kv_ambient_require_tool": True,
+            "kv_ambient_require_tool": bool(kv_ambient_require_tool_enabled()),
+            "kb_block_require_tool": bool(kb_block_require_tool_enabled()),
             "kv_ambient_gate_helper": "daemon.services.context_messages.ambient_kv_tool_held",
+            "kv_render_caps": {
+                "KV_RENDER_KEY_CAP_CHARS": 2000,
+                "KV_RENDER_SECTION_CAP_CHARS": 4096,
+                "KV_RENDER_OMITTED_TAIL_KEY": "_omitted_kv_keys",
+            },
             "fixture_notes": fixture_notes,
         },
         "agents": agents,
