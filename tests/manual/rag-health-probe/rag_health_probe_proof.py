@@ -113,7 +113,7 @@ DEFAULT_BAD_HOST = "http://127.0.0.1:9"
 DEFAULT_THRESHOLD = 3
 DEFAULT_FIDELITY_EVERY = 3
 
-#: The runner this harness drives (sits next to this file).
+#: The runner this harness drives (lives at scripts/maintenance/rag_health_probe.py).
 RUNNER_NAME = "rag_health_probe.py"
 
 #: Flag aliases, most-preferred first.  The runner's flag names are matched
