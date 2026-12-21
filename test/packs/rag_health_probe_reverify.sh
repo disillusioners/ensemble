@@ -96,7 +96,7 @@ echo "phase 1: unit suites OK ($UNIT_SUMMARY passed, floor $MIN_UNIT_NODES)"
 # ---------------------------------------------------------------- phase 2: static safety assertion
 # A harness that lost --capture-only could PAGE THE REAL USER. Assert it statically,
 # BEFORE executing it.
-PROOF_SCRIPT="$TREE/scripts/maintenance/rag_health_probe_proof.py"
+PROOF_SCRIPT="$TREE/tests/manual/rag-health-probe/rag_health_probe_proof.py"
 [ -f "$PROOF_SCRIPT" ] || fail "phase 2: proof harness not found at $PROOF_SCRIPT"
 grep -Eq 'REQUIRED_FLAGS\s*=.*capture_only' "$PROOF_SCRIPT" \
   || fail "phase 2: proof harness no longer requires --capture-only (delivery safety)"
