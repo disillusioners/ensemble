@@ -539,6 +539,8 @@ written to the ceremony narrative log (`_log`/`_warn`):
 | `satellite rolled: FAILED listener-count=<n> (…)` | the declared port has `n` LISTEN sockets: 0 = the satellite never bound; 2+ = a collision (a ghost of the old unit or a foreign occupant) | `ss -ltnp \| grep ':9850'` — identify the holders; do NOT pattern-kill (§4a.1(c) is the guarded form) |
 | `satellite rolled: FAILED livez=<code> (…)` | a listener exists but the edge answers non-200 (`000` = transport failure / timeout) | `curl -sS http://192.168.1.151:9850/views/livez`; a 503 body is the stale-version shape (§4a.3) |
 | `satellite rolled: FAILED timeout (… waited=90s)` | the budget expired with NO readable satellite state — **NOT evidence the satellite is down**; the check could not SEE (the user bus / `systemctl` unreachable from the executor's context) | probe manually: `systemctl --user show 'ensemble-satellite-views@live.service' -p ActiveState -p MainPID` |
+| `satellite rolled: UNDETERMINED host-unresolved (unit=… port=… — no bind host resolved: set ENSEMBLE_SATELLITES_HANDBACK_HOST or fix the unit Environment)` | NO bind host resolved (no `ENSEMBLE_SATELLITES_HANDBACK_HOST`, no `ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST` in the unit Environment, no manifest row for the unit's `@env`) ⇒ the satellite was NEVER probed — NOT a failure verdict and NOT a timeout; the check FAILS FAST (no 90 s wait, no probe) and stays non-fatal (X4, 2026-12-21) | set `ENSEMBLE_SATELLITES_HANDBACK_HOST` for the promote, or fix the unit's `ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST`; then re-promote (or probe manually: `curl -sS http://<bind-host>:9850/views/livez`) |
+| `satellite rolled: FAILED livez-undetermined (…)` | the livez stage could not be READ at all (no probe result — e.g. the `curl` binary was absent) — a named reason, NOT a masquerading `timeout` (X9) | give the executor a `curl` (or `ENSEMBLE_SATELLITES_HANDBACK_CURL`); probe manually: `curl -sS http://<bind-host>:9850/views/livez` |
 
 Three skip lines exist (event `satellite_handback`):
 `satellite handback: skipped (manager disabled)` — `ENSEMBLE_SATELLITES_ENSURE` is a
@@ -553,6 +555,14 @@ only — `daemon/satellites/manifest.py` `load_manifest` `armed_deployments ==
 false `FAILED unit-inactive`; returns 0 WITHOUT polling. An UNRESOLVED self-env
 does NOT skip (fail-open to the check).
 
+`satellite handback: skipped (no targets)` — the target spec yielded NO
+checkable target (an all-empty `ENSEMBLE_SATELLITES_HANDBACK_TARGETS` —
+separators only, e.g. `;;` — or a spec whose every entry is malformed) ⇒
+nothing was probed, nothing was waited on, and the promote is untouched;
+returns 0 (X8, 2026-12-21 — before this the all-empty spec exited with neither a
+log line nor a journal row). An EMPTY variable value is NOT an empty spec — it
+falls back to the default live target.
+
 **Host derivation (C1).** The livez probe targets the deployment's BIND HOST — never
 loopback by default (the live satellite binds `192.168.1.151:9850`, so a `127.0.0.1`
 probe can never go green on the live host). Precedence (first that resolves wins):
@@ -562,9 +572,11 @@ probe can never go green on the live host). Precedence (first that resolves wins
 (`daemon/satellites/manifest.py` `LIVE_BIND_HOST` = `192.168.1.151` for live/demo,
 `127.0.0.1` for dev — mirrored in the shell, the daemon module is never imported).
 The third target field (a full `http(s)://` URL) still WINS over every host
-derivation. When no host resolves the livez stage is UNDETERMINED (never a
-fabricated loopback probe) and the target reports `FAILED timeout` with a
-`host=unresolved` suffix + a one-line `_warn`.
+derivation. When NO host resolves the livez stage is UNDETERMINED (never a
+fabricated loopback probe): the target reports the DISTINCT verdict
+`satellite rolled: UNDETERMINED host-unresolved (…)`, FAILS FAST (no wait budget
+burned, no probe) and stays non-fatal (X4, 2026-12-21; it used to burn the full
+90 s and masquerade as `FAILED timeout … host=unresolved`).
 
 **Placement (non-fatal).** The hand-back runs AFTER `lock_release` (outside the
 pipeline lock) and is non-fatal by contract: the function always returns 0, never
@@ -658,11 +670,21 @@ the wait for attempt *n* is `base × 2^(n-1)`, capped at `max_backoff_s`.
 
 **Amendment (2026-12-21) — the monitor may never retry a deterministic refusal.**
 The stand-down set above is now explicit and complete:
-* `skipped-gate` and `refused-predicate:*` are DETERMINISTIC refusals (the arming
-  gate refused; a pre-probe predicate refused). The newest such row ⇒ the tick
-  stands down — NO attempt consumed, NO `reensure:attempt` row, NO
-  `reensure:exhausted` alarm. If the ensure itself RETURNS such an outcome, the
-  attempt it just consumed is rolled back.
+* `skipped-gate` and `refused-predicate:*` are classified by **REASON**, never by
+  outcome prefix (re-pass X2): ONLY the arming-gate reasons `platform-unsupported`
+  / `disabled-by-operator` / the not-armed shape(s) (`role-public-surface`,
+  `env-unresolved`, `install-layout-missing`, `not-frozen`,
+  `exe-not-under-releases`, `manifest-row-missing`, `deployment-not-armed`,
+  `main-port-ephemeral`, `exe-not-current-release`, `pytest-default-off`), the
+  predicate `legacy-views-unit-present`, and the `port-*` predicate family
+  (`port-unset` / `port-invalid` / `port-below-floor` / `port-deny-list`) are
+  DETERMINISTIC ⇒ the tick stands down — NO attempt consumed, NO
+  `reensure:attempt` row, NO `reensure:exhausted` alarm. EVERYTHING else —
+  `gate-error`, `occupant-tables-unreadable`, `occupant-unresolvable`, any
+  unknown reason, and a refusal with no readable reason — is TRANSIENT ⇒ the
+  monitor ACTS (fail toward action, never toward blindness); a `gate-error` row
+  also raises an alarm (ERROR). If the ensure itself RETURNS a deterministic
+  refusal, the attempt it just consumed is rolled back.
 * `ENSEMBLE_SATELLITES_ENSURE=0` STOPS the monitor (§9.4) — the operator's
   "no satellites" switch now reaches the monitor too.
 * A gate reporting `armed=False` ⇒ stand down (the gate's `armed` verdict is the

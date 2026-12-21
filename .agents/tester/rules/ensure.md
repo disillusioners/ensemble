@@ -152,6 +152,47 @@ rulings 1–9 / D13.
   is timeout-bounded; a timeout surfaces as an unreadable occupancy (loud refusal), never a
   silent success
   - Validation: `satellites_unit_test` (the bounded occupancy read pins)
+- [ ] **Hand-back: an unresolved bind host is UNDETERMINED, never a timeout (re-pass X4/X9)** —
+  no host resolved ⇒ the distinct verdict `satellite rolled: UNDETERMINED host-unresolved (…)`
+  (no ok/FAILED semantics), FAIL FAST (no 90 s poll, no probe), rc 0; an unreadable livez stage
+  is the named reason `livez-undetermined`, never a masquerading `timeout`
+  - Validation: pack `satellites_promote_handback_test` (P4: UNDETERMINED line, absent FAILED/ok, elapsed < 5 s, rc 0)
+- [ ] **Hand-back: every exit logs AND journals (re-pass X8)** — an all-empty/malformed target
+  spec ⇒ `satellite handback: skipped (no targets)` + one `_warn`, rc 0, no wait
+  - Validation: pack `satellites_promote_handback_test` (P5)
+- [ ] **Hand-back: the shell bind-host mirror stays in parity with the manifest (re-pass X5)** —
+  the mirror table in `lib.sh` == `daemon/satellites/manifest.py` deployment hosts; live default
+  `192.168.1.151`; no catch-all arm; the shell never imports the daemon module
+  - Validation: pack `satellites_handback_host_parity_test` (6 nodes)
+- [ ] **Hand-back mutation coverage (re-pass X11)** — M-D env-scope skip deleted ⇒ P3 RED; M-E
+  livez URL forced to loopback ⇒ P1 RED; control GREEN
+  - Validation: pack `satellites_promote_handback_mutation_test` (6 of 6 legs)
+- [ ] **Deterministic refusals are classified by REASON, never by outcome prefix (re-pass X2)** —
+  ONLY the enumerated gate reasons (`platform-unsupported`, `disabled-by-operator`, the not-armed
+  shapes), `legacy-views-unit-present` and the `port-*` family stand down; `gate-error`,
+  `occupant-tables-unreadable`, `occupant-unresolvable`, unknown and reason-less refusals are
+  TRANSIENT ⇒ the monitor ACTS; a deterministic refusal RETURNED by the ensure rolls the attempt back
+  - Validation: pack `satellites_monitor_pins_test` (X2 a–e′ pins; M23 ⇒ RED)
+- [ ] **A `gate-error` gate row alarms (re-pass X22)** — the `skipped-gate` row with
+  `reason=gate-error` fires the house alarm at ERROR; operator/platform/not-armed gates stay quiet
+  - Validation: pack `satellites_monitor_pins_test` (X22 pins) · `satellites_unit_test` (`test_gate_raises_fails_closed` asserts the alarm)
+- [ ] **Monitor tick reads are bounded (re-pass X3)** — the audit read and the occupancy read ride
+  `asyncio.wait_for(…, 5 s)`; a timeout ⇒ ONE WARN + the tick stands down (no row, no act)
+  - Validation: pack `satellites_monitor_pins_test` (X3 hanging-read pins)
+- [ ] **Monitor done-callback never swallows (re-pass X7)** — an alarm-scheduling failure logs
+  ERROR; the loop is `get_running_loop()`
+  - Validation: pack `satellites_monitor_pins_test` (X7 pins)
+- [ ] **Monitor wiring failure alarms (re-pass X14)** — `api.py` alarms via `make_default_alarm`
+  on a monitor that fails to wire (`reensure:monitor-wiring-failed`); boot stays non-fatal
+  - Validation: `satellites_unit_test` (api wiring pins)
+- [ ] **port_holder summary is WARN only when unresolved (re-pass X6)** — resolved ⇒ DEBUG
+  - Validation: `satellites_unit_test` (`test_roll_retry.py` port_holder pins)
+- [ ] **Mutant registry — M23**: `daemon/satellites/monitor.py` `_is_deterministic_refusal` — the
+  reason-based classification replaced by the old outcome-prefix rule. RED:
+  `test_x2_gate_error_skipped_gate_row_acts`, `test_x2_occupant_tables_unreadable_predicate_acts`,
+  `test_x2_occupant_unresolvable_predicate_acts`, `test_x2_unknown_reason_acts`,
+  `test_x2_reason_less_refusal_acts`, `test_x2_transient_ensure_refusal_counts_the_attempt`
+  - Validation: pack `satellites_monitor_pins_test` (M23 ⇒ RED → GREEN)
 
 ## Release Gate (slow — big/critical/architecture changes ONLY)
 Run ONLY when blast-radius determines the change is big/critical (cross-module, architecture refactor, release). Each item must still run under a `timeout` wrapper; prefer converting each to a mock-test pack (daemon mocked) so it runs under the 5-min cap without `./dev.sh`.
