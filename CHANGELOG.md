@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## [v0.32.120] — 2026-12-21
+## [v0.32.121] — 2026-12-21
 
 ### Satellites roll silent-exit fix + re-ensure monitor + promote hand-back check (stage-only, no promote)
 
@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Planning:** `.agents/shared/planning/satellites/plan.md` + `decisions.md` §0b/D13 (no silent END; re-ensure monitor default ON).
 - **Tests:** `tests/unit/satellites/{test_ensure,test_monitor,test_roll_retry}.py`; packs `satellites_monitor_pins_test.sh`, `satellites_promote_handback_test.sh`, `satellites_roll_mutation_test.sh` (+ `satellites_roll_mutation_pin.py`), `satellites_roll_rehearsal_test.sh`, `satellites_roll_rig/`; M1–M9 RED/GREEN mutation evidence under `.agents/tester/`.
 - **Release pins:** stage only, NO promote; refs `63ad0c69f` `27f6f8c6f` `69bd2eaf8` `af39eb328` `d5371c09b`.
+
+## [v0.32.120] — 2026-12-21
+
 ### Blueprint token-cost round 2 THIRD re-cut at the next free slot (stage-only, no promote)
 
 - **This is the THIRD re-cut of the round-2 blueprint-token-cost release**, at the next free slot again (v0.32.119 → v0.32.120), for the same structural reason the v0.32.118 / v0.32.119 sections record: the integration tip moved under a CONCURRENT, UNRELATED lane (the RAG census-unblock), and a pushed tag can never be re-cut. The v0.32.117, v0.32.118 and v0.32.119 tags are immutable: never re-cut, never deleted, never moved. **v0.32.119 was never staged** — its tree failed the stage's executor-family anti-drift census.
