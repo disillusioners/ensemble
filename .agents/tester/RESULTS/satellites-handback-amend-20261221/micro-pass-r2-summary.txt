@@ -1,0 +1,57 @@
+reviewer cycle-3 FINAL micro-pass — ITEM 3 (R2): the hand-back verdict names the real gap
+date: 2026-12-21T19:20Z
+root: /home/nea/ensemble-src-wt-satellites-roll-silent-exit
+branch: feature/satellites-roll-silent-exit (HEAD ba2ac94ea — edits on top, NOT committed)
+src lib: /home/nea/ensemble-src-wt-satellites-roll-silent-exit/scripts/upgrade/lib.sh
+hand-back pack: /home/nea/ensemble-src-wt-satellites-roll-silent-exit/test/packs/satellites_promote_handback_test.sh
+----------------------------------------
+THE DEFECT (R2): two UNDETERMINABLE stages left `last_fail` STALE, so the deadline
+verdict could contradict the last known state (e.g. `FAILED unit-inactive …
+last_state=active`).
+
+THE FIX (scripts/upgrade/lib.sh, _satellite_handback_check_target):
+  * the listener-census branch (neither `ss` nor `lsof` usable) now sets
+    last_fail="listener-undetermined";
+  * the unit-state-read branch (the `systemctl --user show` read unreadable)
+    sets last_fail="state-undetermined" WHEN a prior poll produced an
+    observation (the stale-reason case). When NOTHING was ever observed the
+    reason stays EMPTY ⇒ the deadline verdict remains `timeout` (the
+    pre-existing "the budget expired with NO readable state" shape — case 6
+    is unchanged and still GREEN).
+  * the deadline `case` block gained one `extra` line per new reason.
+
+NEW PINS (test/packs/satellites_promote_handback_test.sh):
+  caseP6 — both `ss` and `lsof` unusable (ENSEMBLE_SATELLITES_HANDBACK_SS /
+    _LSOF pointed at a non-existent binary) with the unit ACTIVE ⇒
+    `satellite rolled: FAILED listener-undetermined (unit=… port=… the
+    listener census could not be READ (neither ss nor lsof usable) elapsed=Ns)`,
+    NOT `unit-inactive`, rc 0; the journal row carries the same text.
+  caseP7 — the unit-state read undeterminable AFTER a concrete read (the
+    stub's new `active_once` mode: the FIRST read answers active, every LATER
+    read is unreadable — deterministic, no timing race) ⇒
+    `satellite rolled: FAILED state-undetermined (unit=… port=… the unit state
+    could not be READ elapsed=Ns)`, and the stale `listener-count=0` is
+    absent; rc 0; the journal row carries the same text.
+  (the stub gained the `active_once` mode + an SATHB_STUB_ONCE_COUNT counter
+   file inside the pack's scratch dir — the pack's fences are unchanged.)
+
+MUTATION PROOF (this directory): a /tmp COPY of lib.sh with BOTH R2 names
+removed (the pack's own SATELLITES_HANDBACK_LIB hook):
+  M-R2.red.txt   → rc=1 · caseP6 RED ('missing … FAILED listener-undetermined';
+                   the verdict degraded to `FAILED timeout … waited=2s`) and
+                   caseP7 RED ('missing … FAILED state-undetermined'; the stale
+                   `listener-count=0` stood as the reason) — the pins cover the
+                   fix.
+  M-R2.green.txt → rc=0 · RESULT: PASS · 74 assertions (control).
+
+PACK RUNS:
+  timeout 300 bash test/packs/satellites_promote_handback_test.sh
+    → rc=0 · RESULT: PASS · assertions passed: 74
+  timeout 300 bash test/packs/satellites_promote_handback_mutation_test.sh
+    (sibling pack, NOT owned by this lane — re-run to prove no regression)
+    → rc=0 · RESULT: PASS · legs passed: 6 (control + M-A..M-E)
+  bash -n scripts/upgrade/lib.sh → clean
+----------------------------------------
+RUNBOOK: docs/runbooks/promote-handback-serving-green-closer.md §11 — the
+FAILED list gained `listener-undetermined` and `state-undetermined` (one line
+each, with the operator reading of each).

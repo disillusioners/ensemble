@@ -1,4 +1,4 @@
-.......................F.......................                          [100%]
+.......................F.........................                        [100%]
 =================================== FAILURES ===================================
 _____________________ test_w1_unit_state_error_stands_down _____________________
 
@@ -14,4 +14,4 @@ E         + attempted
 test_monitor_pin.py:707: AssertionError
 =========================== short test summary info ============================
 FAILED test_monitor_pin.py::test_w1_unit_state_error_stands_down - AssertionE...
-1 failed, 46 passed in 5.35s
+1 failed, 48 passed in 5.54s

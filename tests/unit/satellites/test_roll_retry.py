@@ -219,11 +219,35 @@ async def test_roll_generation_links_kill_pending_to_terminal():
     kp = next(r for _, r in rows if r.outcome == "kill-pending")
     sp = next(r for _, r in rows if r.outcome == OUTCOME_START_PENDING)
     term = next(r for _, r in rows if r.outcome == OUTCOME_STARTED_OK)
-    rg_kp = None  # kill-pending has no roll_generation of its own; start-pending carries it
     rg_sp = json.loads(sp.detail)["roll_generation"]
     rg_term = json.loads(term.detail)["roll_generation"]
     assert rg_sp is not None
     assert rg_sp == rg_term
+
+
+async def test_kill_pending_row_carries_its_own_id_as_roll_generation():
+    """W7 residual: the kill-pending row's OWN detail links to its OWN id.
+
+    The monitor's open-roll detection reads ``roll_generation`` off the newest
+    row; without the stamp on the kill-pending row itself it falls back to the
+    age window and may act MID-roll once the kill ladder outlives it.
+    """
+    repo, rec = RecordingRepo(), Recorder()
+    old = _snapshot(pid=8888, attribution=SELF_ROOT, exe=f"{SELF_ROOT}/releases/v-old/ensemble-prod")
+    deps = make_deps(
+        rec,
+        living_flags=(False, True),
+        occupancy=_occupancy((old,)),
+        kingdom_release="v-new",
+    )
+    result = await run_ensure(repo, rec, deps=deps)
+    assert result.outcome == OUTCOME_STARTED_OK
+    kp = repo.only("kill-pending")
+    detail = json.loads(kp.detail)
+    assert detail["roll_generation"] == kp.id
+    # The write-ahead contract is untouched: the row still precedes the signal.
+    outcomes = repo.outcomes()
+    assert outcomes.index("kill-pending") < outcomes.index("killed")
 
 
 # ── DD4 port_holder aggregation ──────────────────────────────────────────────

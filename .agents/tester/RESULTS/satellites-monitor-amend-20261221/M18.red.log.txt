@@ -1,4 +1,4 @@
-...........................F...................                          [100%]
+............................F....................                        [100%]
 =================================== FAILURES ===================================
 _______________ test_nit_failed_reensure_attempt_row_fires_alarm _______________
 
@@ -16,9 +16,9 @@ _______________ test_nit_failed_reensure_attempt_row_fires_alarm _______________
 >       assert OUTCOME_REENSURE_ATTEMPT in alarm_outcomes
 E       AssertionError: assert 'reensure:attempt' in []
 
-test_monitor_pin.py:788: AssertionError
+test_monitor_pin.py:804: AssertionError
 ------------------------------ Captured log call -------------------------------
-ERROR    daemon.satellites:monitor.py:442 satellite re-ensure audit commit failed (outcome=reensure:attempt): audit write exploded
+ERROR    daemon.satellites:monitor.py:453 satellite re-ensure audit commit failed (outcome=reensure:attempt): audit write exploded
 =========================== short test summary info ============================
 FAILED test_monitor_pin.py::test_nit_failed_reensure_attempt_row_fires_alarm
-1 failed, 46 passed in 4.81s
+1 failed, 48 passed in 4.29s

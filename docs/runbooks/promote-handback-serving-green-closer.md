@@ -462,12 +462,18 @@ back to the default live target.)
 - `satellite rolled: ok (unit=… port=… pid=… elapsed=…s)` — the roll ended in
   a verified, serving satellite.
 - `satellite rolled: FAILED unit-inactive | no-mainpid | listener-count=<n> |
-  livez=<code> | livez-undetermined | timeout` — each named reason is the LAST
-  concrete failing observation at the deadline; `timeout` means the state was
+  livez=<code> | livez-undetermined | listener-undetermined |
+  state-undetermined | timeout` — each named reason is the LAST concrete
+  failing observation at the deadline; `timeout` means the state was
   never READABLE (not evidence of a down satellite — check the user bus /
   `systemctl` from the executor's context first); `livez-undetermined` means
   the livez stage could not be READ at all (no probe result — e.g. the curl
-  binary was absent), NOT that the satellite answered badly.
+  binary was absent), NOT that the satellite answered badly;
+  `listener-undetermined` means the listener census could not be READ (neither
+  `ss` nor `lsof` usable); `state-undetermined` means the unit state could not
+  be READ. Both undetermined reasons name the real gap instead of a stale
+  earlier observation (e.g. a `unit-inactive` that contradicts
+  `last_state=active`).
 - `satellite rolled: UNDETERMINED host-unresolved (unit=… port=… — no bind
   host resolved: set ENSEMBLE_SATELLITES_HANDBACK_HOST or fix the unit
   Environment)` — the satellite was NEVER probed (no bind host resolved): this

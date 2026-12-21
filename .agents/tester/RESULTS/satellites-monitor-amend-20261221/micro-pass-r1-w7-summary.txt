@@ -1,0 +1,63 @@
+reviewer cycle-3 FINAL micro-pass (reviewer C3) — satellites monitor/ensure (R1 + W7 residual)
+date: 2026-12-21T19:20Z
+root: /home/nea/ensemble-src-wt-satellites-roll-silent-exit
+branch: feature/satellites-roll-silent-exit (HEAD ba2ac94ea — edits on top, NOT committed)
+----------------------------------------
+ITEM 1 (R1) — the DETERMINISTIC predicate set is now DERIVED, not enumerated:
+  daemon/satellites/refusals.py  PREDICATE_TAILS (the CLOSED list of every
+    refused-predicate:<tail> the module can emit — 9 tails).
+  daemon/satellites/monitor.py   TRANSIENT_PREDICATE_TAILS = {occupant-tables-unreadable,
+    occupant-unresolvable}; DETERMINISTIC_PREDICATE_TAILS =
+    set(R.PREDICATE_TAILS) - TRANSIENT_PREDICATE_TAILS.
+  ⇒ own-main-listener / own-metrics-listener / other-deployment-port are
+    DETERMINISTIC (a static config fact ⇒ STAND-DOWN, zero attempts);
+    the two occupant-* codes stay TRANSIENT (⇒ ACT — the X2 guard);
+    the explicit `port-*` PREFIX rule stays in place (harmless).
+  new pins (tests/unit/satellites/test_monitor.py):
+    test_r1_static_listener_predicates_stand_down  — one of the three tails
+      ⇒ STAND-DOWN + ZERO reensure:attempt rows + ZERO ensure calls
+    test_x2_deterministic_reason_vocabulary         — the derived-set equality
+      (DETERMINISTIC == set(RF.PREDICATE_TAILS) - TRANSIENT) + the three tails
+      + the two occupant-* codes still transient
+  MUTANT M24 (test/packs/satellites_monitor_pins_test.sh): the derived set is
+    reverted to the OLD 5-tail enum ⇒ the three tails are transient again ⇒
+    the R1 + vocabulary pins go RED; restore ⇒ GREEN.
+  evidence: M24.red.log.txt / M24.green.log.txt / unit-pins.txt /
+    monitor-mutation-summary.txt (this directory).
+
+ITEM 2 (W7 residual) — the kill-pending row now links to ITSELF:
+  daemon/satellites/ensure.py  _commit_kill_pending_or_fail: the row's own
+    detail carries roll_generation = the row's own id, stamped BEFORE the
+    insert (the write-ahead contract is untouched: no kill without the row).
+    The start-pending + terminal rows already carry that id.
+  new pins:
+    tests/unit/satellites/test_roll_retry.py
+      test_kill_pending_row_carries_its_own_id_as_roll_generation
+      (detail["roll_generation"] == kp.id; kill-pending still precedes killed)
+    tests/unit/satellites/test_monitor.py
+      test_w7_kill_pending_own_id_linkage_stands_down_regardless_of_age
+      (an OLD kill-pending row with the linkage ⇒ STAND-DOWN regardless of age;
+       a NEWER terminal of the same generation closes the roll ⇒ ACT)
+  MUTATION M17 (the roll linkage ignored) also turns the new monitor pin RED.
+
+PACK RUNS (serial, ≤5 min each):
+  SATELLITES_TEST_PYTHON=/home/nea/ensemble-src/.venv/bin/python timeout 300 bash test/packs/satellites_unit_test.sh
+    → rc=0 · RESULT: PASS · 492 passed in 7.21s
+  timeout 300 bash test/packs/satellites_monitor_pins_test.sh
+    → rc=0 · RESULT: PASS · M5-M19 + M23 + M24 all RED->GREEN
+  timeout 300 bash test/packs/satellites_promote_handback_test.sh
+    → rc=0 · RESULT: PASS · 74 assertions
+  bash -n scripts/upgrade/lib.sh (+ both packs) → clean
+  pre-flight: daemon.__file__ = /home/nea/ensemble-src-wt-satellites-roll-silent-exit/daemon/__init__.py
+----------------------------------------
+FOLLOW-UP (reported, NOT fixed — the tree freezes after this pass):
+  * a roll that dies between its kill-pending row and any terminal row now
+    leaves the deployment's monitor permanently STAND-DOWN (the linkage is
+    age-independent by design, exactly as the start-pending rows already
+    behave). A bounded "the roll died" escape (e.g. an age bound on an
+    OPEN generation with no terminal) would need a separate ruling.
+  * daemon/satellites/ensure.py:885 writes `refused-predicate:unknown` when
+    the refusal module returns no code. That tail is in NEITHER the closed
+    list nor the transient list ⇒ it classifies as TRANSIENT ⇒ the monitor
+    ACTS (fail toward action — the X2 doctrine), so it is consistent, but it
+    is an undeclared code outside the closed list.

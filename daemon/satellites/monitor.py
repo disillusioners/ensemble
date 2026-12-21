@@ -63,6 +63,7 @@ from daemon.repositories.satellites.models import (
 )
 from daemon.satellites import identity as ID
 from daemon.satellites import manifest as M
+from daemon.satellites import refusals as R
 from daemon.satellites import start_unit as SU
 from daemon.satellites.backoff import BoundedBackoff, RollRetryParams
 
@@ -104,18 +105,27 @@ DETERMINISTIC_GATE_REASONS = frozenset(
     }
 )
 
-#: The DETERMINISTIC predicate tails (``daemon/satellites/refusals.py``): the
-#: pre-cutover sibling (``legacy-views-unit-present``) and the ``port-*``
-#: family — a static port fact (the declared port can never be the
-#: satellite's).
-DETERMINISTIC_PREDICATE_TAILS = frozenset(
+#: The TRANSIENT predicate tails: refusals whose CAUSE is a runtime READ (the
+#: occupancy tables / the holders) that may well succeed next tick. Everything
+#: else in :data:`daemon.satellites.refusals.PREDICATE_TAILS` is DETERMINISTIC
+#: (a static config fact: retrying can never change the answer).
+TRANSIENT_PREDICATE_TAILS = frozenset(
     {
-        "legacy-views-unit-present",
-        "port-unset",
-        "port-invalid",
-        "port-below-floor",
-        "port-deny-list",
+        "occupant-tables-unreadable",
+        "occupant-unresolvable",
     }
+)
+
+#: The DETERMINISTIC predicate tails (``daemon/satellites/refusals.py``) —
+#: DERIVED from the module's CLOSED list MINUS the transient set above (R1):
+#: the pre-cutover sibling (``legacy-views-unit-present``), the ``port-*``
+#: family and the listener/other-deployment facts (``own-main-listener``,
+#: ``own-metrics-listener``, ``other-deployment-port``, ``main-port-ephemeral``).
+#: Deriving (not enumerating) means a NEW predicate in refusals.py is
+#: deterministic by default and can never silently land in the transient
+#: bucket (attempt → exhaust → 600 s cooldown → repeat, forever).
+DETERMINISTIC_PREDICATE_TAILS = frozenset(
+    set(R.PREDICATE_TAILS) - TRANSIENT_PREDICATE_TAILS
 )
 
 #: The ``port-*`` predicate family (a PREFIX rule — a future port leg stays
@@ -136,6 +146,7 @@ __all__ = [
     "TICK_RECOVERED",
     "TICK_STAND_DOWN",
     "TICK_TRIGGERED",
+    "TRANSIENT_PREDICATE_TAILS",
     "TRIGGER_UNIT_INACTIVE",
     "TRIGGER_UNIT_NOT_SERVING",
     "TRIGGER_UNVERIFIED_TERMINAL",

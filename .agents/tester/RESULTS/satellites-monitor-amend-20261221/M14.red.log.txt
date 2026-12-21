@@ -1,8 +1,8 @@
-......................F........................                          [100%]
+......................F..........................                        [100%]
 =================================== FAILURES ===================================
 ___________________ test_c3b_ensure_switch_off_never_starts ____________________
 
-caplog = <_pytest.logging.LogCaptureFixture object at 0x716644abdf30>
+caplog = <_pytest.logging.LogCaptureFixture object at 0x7e52004e5f30>
 
     def test_c3b_ensure_switch_off_never_starts(caplog):
         import os
@@ -16,12 +16,12 @@ caplog = <_pytest.logging.LogCaptureFixture object at 0x716644abdf30>
 
 test_monitor_pin.py:694: 
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-daemon/satellites/monitor.py:701: in start
+daemon/satellites/monitor.py:712: in start
     self._task = asyncio.create_task(self.run(), name="satellite-reensure-monitor")
                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 
-coro = <coroutine object SatelliteReEnsureMonitor.run at 0x71664231b880>
+coro = <coroutine object SatelliteReEnsureMonitor.run at 0x7e51fe873790>
 
     def create_task(coro, *, name=None, context=None):
         """Schedule the execution of a coroutine object in a spawn task.
@@ -36,10 +36,10 @@ E       RuntimeError: no running event loop
 =========================== short test summary info ============================
 FAILED test_monitor_pin.py::test_c3b_ensure_switch_off_never_starts - Runtime...
 =============================== warnings summary ===============================
-<frozen abc>:105
-  <frozen abc>:105: RuntimeWarning: coroutine 'SatelliteReEnsureMonitor.run' was never awaited
+../../home/nea/ensemble-src-wt-memoir-reflect-timeout-model-r2/.venv/lib/python3.13/site-packages/hypothesis/vendor/pretty.py:119
+  /home/nea/ensemble-src-wt-memoir-reflect-timeout-model-r2/.venv/lib/python3.13/site-packages/hypothesis/vendor/pretty.py:119: RuntimeWarning: coroutine 'SatelliteReEnsureMonitor.run' was never awaited
   Enable tracemalloc to get traceback where the object was allocated.
   See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-1 failed, 46 passed, 1 warning in 4.74s
+1 failed, 48 passed, 1 warning in 4.68s

@@ -1,4 +1,4 @@
-F..F.......F...FF..............................                          [100%]
+F..F.......F...FF................................                        [100%]
 =================================== FAILURES ===================================
 ________ test_p_a_dropped_satellite_bounded_attempts_then_loud_terminal ________
 
@@ -27,7 +27,7 @@ E       KeyError: 'trigger'
 
 test_monitor_pin.py:269: KeyError
 ------------------------------ Captured log call -------------------------------
-ERROR    daemon.satellites:monitor.py:1263 satellite re-ensure exhausted (5/5) deployment=dev-fenced-rig ensure_outcome=start-failed:unit-busy — cooling down 600s
+ERROR    daemon.satellites:monitor.py:1274 satellite re-ensure exhausted (5/5) deployment=dev-fenced-rig ensure_outcome=start-failed:unit-busy — cooling down 600s
 ____________ test_p_c_503_serving_satellite_is_not_healthy_and_acts ____________
 
     async def test_p_c_503_serving_satellite_is_not_healthy_and_acts():
@@ -112,4 +112,4 @@ FAILED test_monitor_pin.py::test_p_c_503_serving_satellite_is_not_healthy_and_ac
 FAILED test_monitor_pin.py::test_p_h_refused_version_unestablishable_row_acts
 FAILED test_monitor_pin.py::test_p_j_newest_row_must_be_attributable_to_this_deployment
 FAILED test_monitor_pin.py::test_p_j_unattributable_row_alone_is_ignored - Ke...
-5 failed, 42 passed in 4.92s
+5 failed, 44 passed in 4.49s

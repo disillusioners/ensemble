@@ -1,8 +1,8 @@
-........................F......................                          [100%]
+........................F........................                        [100%]
 =================================== FAILURES ===================================
 ___________________ test_w3_raising_initial_sleep_is_caught ____________________
 
-caplog = <_pytest.logging.LogCaptureFixture object at 0x7f136d9be060>
+caplog = <_pytest.logging.LogCaptureFixture object at 0x7c1ee7fce060>
 
     async def test_w3_raising_initial_sleep_is_caught(caplog):
         fixture, repo, clock, monitor = _world()
@@ -25,7 +25,7 @@ caplog = <_pytest.logging.LogCaptureFixture object at 0x7f136d9be060>
 
 test_monitor_pin.py:734: 
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-daemon/satellites/monitor.py:727: in run
+daemon/satellites/monitor.py:738: in run
     await self._sleep_fn(self.initial_delay_s)
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 
@@ -40,4 +40,4 @@ E           RuntimeError: boom
 test_monitor_pin.py:728: RuntimeError
 =========================== short test summary info ============================
 FAILED test_monitor_pin.py::test_w3_raising_initial_sleep_is_caught - Runtime...
-1 failed, 46 passed in 5.41s
+1 failed, 48 passed in 4.66s

@@ -771,6 +771,22 @@ async def test_w7_closed_roll_does_not_stand_down():
     assert await monitor.run_once() == MO.TICK_TRIGGERED
 
 
+async def test_w7_kill_pending_own_id_linkage_stands_down_regardless_of_age():
+    """W7 residual: a kill-pending row whose detail carries its OWN id as
+    ``roll_generation`` (the ensure's stamp) keeps the roll OPEN past the age
+    window. Real row shape: the row id IS the generation of the later
+    start-pending/terminal rows."""
+    fixture, repo, clock, monitor = _world()
+    kill = _row_detail("kill-pending", {"roll_generation": "kp-1"}, age_s=1000.0)
+    kill.id = "kp-1"  # the row's own id == its detail linkage
+    repo.rows.append(kill)
+    assert await monitor.run_once() == MO.TICK_STAND_DOWN
+    assert fixture.ensure_calls == 0
+    # ... and the same row CLOSES once a NEWER terminal of that generation lands.
+    repo.rows.append(_row_detail("started:ok", {"roll_generation": "kp-1"}, age_s=990.0))
+    assert await monitor.run_once() == MO.TICK_TRIGGERED
+
+
 # ── the nit: a FAILED reensure:* audit row alarms ──────────────────────────
 
 
@@ -910,6 +926,25 @@ async def test_x2_port_predicate_family_stands_down():
     assert fixture.ensure_calls == 0
 
 
+async def test_r1_static_listener_predicates_stand_down():
+    """R1: the three static listener/deployment predicates ⇒ STAND-DOWN.
+
+    ``own-main-listener`` / ``own-metrics-listener`` / ``other-deployment-port``
+    are static config facts (the declared port can never be the satellite's):
+    retrying can never change the answer, so the monitor must NOT attempt,
+    exhaust and re-alarm every cooldown forever. Each tail is pinned
+    separately from a fresh world.
+    """
+    for tail in ("own-main-listener", "own-metrics-listener", "other-deployment-port"):
+        fixture, repo, clock, monitor = _world()
+        fixture.unit_state = SU.UnitState(found=False)
+        repo.rows.append(_row(f"refused-predicate:{tail}"))
+
+        assert await monitor.run_once() == MO.TICK_STAND_DOWN, tail
+        assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 0, tail
+        assert fixture.ensure_calls == 0, tail
+
+
 async def test_x2_unknown_reason_acts():
     """X2(e): an UNKNOWN reason ⇒ ACTS (fail toward action, never blindness)."""
     fixture, repo, clock, monitor = _world()
@@ -992,6 +1027,21 @@ def test_x2_deterministic_reason_vocabulary():
     ):
         assert reason in MO.DETERMINISTIC_GATE_REASONS, reason
     for tail in ("legacy-views-unit-present", "port-unset", "port-invalid"):
+        assert tail in MO.DETERMINISTIC_PREDICATE_TAILS, tail
+    # R1: the DETERMINISTIC predicate set is DERIVED from the closed list in
+    # refusals.py minus the declared transient tails — a NEW predicate is
+    # deterministic by default and can never silently land in the transient
+    # bucket (attempt -> exhaust -> cooldown -> repeat forever).
+    from daemon.satellites import refusals as RF
+
+    assert MO.TRANSIENT_PREDICATE_TAILS == {
+        "occupant-tables-unreadable",
+        "occupant-unresolvable",
+    }
+    assert MO.DETERMINISTIC_PREDICATE_TAILS == (
+        set(RF.PREDICATE_TAILS) - MO.TRANSIENT_PREDICATE_TAILS
+    )
+    for tail in ("own-main-listener", "own-metrics-listener", "other-deployment-port"):
         assert tail in MO.DETERMINISTIC_PREDICATE_TAILS, tail
     # The TRANSIENT reasons are NOT in the deterministic sets.
     for transient in (

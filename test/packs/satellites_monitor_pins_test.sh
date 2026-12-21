@@ -33,8 +33,11 @@
 #   M18 drop the failed reensure-row alarm        => the nit RED
 #   M19 drop the done-callback crash alarm        => W3 RED
 #   M23 revert to the PREFIX-based classification => X2(a) / X2(b) RED
+#   M24 revert the DERIVED deterministic predicate set to the old enum
+#       (own-main-listener / own-metrics-listener / other-deployment-port
+#       transient again)                         => R1 stand-down pins RED
 #
-# (M20-M22 live in the roll-retry pack — this pack's legs are M5-M19 + M23.)
+# (M20-M22 live in the roll-retry pack — this pack's legs are M5-M19 + M23 + M24.)
 #
 # Prints `MUTATION <id>: RED (rc=N)` / `MUTATION <id>: GREEN` lines.
 # Evidence lands in .agents/tester/RESULTS/satellites-monitor-amend-20261221/
@@ -364,6 +367,20 @@ expect_red 23 || FAIL=1
 restore_overlay
 expect_green 23 || FAIL=1
 
+# ── M24: the derived deterministic predicate set reverted to the OLD enum
+#        (the three static listener tails transient again) ──────────────────
+restore_overlay
+mutate "daemon/satellites/monitor.py" \
+'DETERMINISTIC_PREDICATE_TAILS = frozenset(
+    set(R.PREDICATE_TAILS) - TRANSIENT_PREDICATE_TAILS
+)' \
+'DETERMINISTIC_PREDICATE_TAILS = frozenset(  # MUTATION M24: the old enum
+    {"legacy-views-unit-present", "port-unset", "port-invalid", "port-below-floor", "port-deny-list"}
+)' || FAIL=1
+expect_red 24 || FAIL=1
+restore_overlay
+expect_green 24 || FAIL=1
+
 # ── the summary ────────────────────────────────────────────────────────────
 {
   echo "MUTATION BASELINE: GREEN"
@@ -383,6 +400,7 @@ expect_green 23 || FAIL=1
   echo "MUTATION 18: RED -> GREEN (failed reensure row alarm dropped)"
   echo "MUTATION 19: RED -> GREEN (monitor done-callback alarm dropped)"
   echo "MUTATION 23: RED -> GREEN (prefix-based refusal classification)"
+  echo "MUTATION 24: RED -> GREEN (static listener predicates back in the transient bucket)"
   echo "EVIDENCE: $EVID"
   if [ "$FAIL" -eq 0 ]; then
     echo "RESULT: PASS"

@@ -122,6 +122,27 @@ MAX_PORT = 65535
 EPHEMERAL_PORT_MIN = 32768
 EPHEMERAL_PORT_MAX = 60999
 
+#: The CLOSED list of every ``refused-predicate:<tail>`` this module can emit
+#: (the pre-cutover sibling first, then the port legs in the module docstring's
+#: pinned evaluation order; the TUPLE order is documentary — the SET is what
+#: consumers use). This is the source of truth for retry classification:
+#: ``daemon/satellites/monitor.py`` derives its DETERMINISTIC predicate set
+#: from this list MINUS the transient tails, so a NEW predicate here is
+#: deterministic by DEFAULT (a static fact is never retried forever) and a
+#: runtime-READ refusal must be declared transient explicitly, never by
+#: omission.
+PREDICATE_TAILS: tuple[str, ...] = (
+    "legacy-views-unit-present",
+    "port-unset",
+    "port-invalid",
+    "port-below-floor",
+    "port-deny-list",
+    "own-main-listener",
+    "own-metrics-listener",
+    "other-deployment-port",
+    "main-port-ephemeral",
+)
+
 
 @dataclass(frozen=True)
 class Refusal:
@@ -377,6 +398,7 @@ __all__ = [
     "MAX_PORT",
     "MIN_PORT",
     "PORT_FLOOR",
+    "PREDICATE_TAILS",
     "Refusal",
     "check_legacy_views_unit",
     "check_preprobe_refusals",

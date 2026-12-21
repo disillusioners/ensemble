@@ -1049,6 +1049,19 @@ async def _commit_kill_pending_or_fail(
             snapshot=snapshot,
             detail=pending_detail,
         )
+        # W7 (DD5 linkage): the row's OWN id is the roll generation, stamped
+        # into its OWN detail BEFORE the insert. The start-pending and
+        # terminal rows already link to this id; without it the monitor's
+        # open-roll detection falls back to the age window for a kill-pending
+        # newest row and can act MID-roll once the kill ladder outlives
+        # 3 x post_start_wait_s. The stamp is part of the same committed row
+        # (the write-ahead contract is untouched: no kill without the row).
+        try:
+            stamped_detail: Dict[str, Any] = dict(json.loads(pending_row.detail or "{}"))
+        except Exception:  # noqa: BLE001 — an unreadable detail is rebuilt, never fatal
+            stamped_detail = dict(pending_detail or {})
+        stamped_detail["roll_generation"] = str(pending_row.id)
+        pending_row.detail = _json(stamped_detail)
         # Defense in depth (M24): the primitive returns the rows written (``1``
         # on success, see ``SatelliteAuditRepository.commit``). A NON-``1``
         # return means the write-ahead row did NOT land, so — exactly like a

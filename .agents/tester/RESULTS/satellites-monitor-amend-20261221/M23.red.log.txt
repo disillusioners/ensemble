@@ -1,4 +1,4 @@
-..............................FFF...FF.F.......                          [100%]
+...............................FFF....FF.F.......                        [100%]
 =================================== FAILURES ===================================
 ___________________ test_x2_gate_error_skipped_gate_row_acts ___________________
 
@@ -14,7 +14,7 @@ E
 E         - attempted
 E         + stand-down
 
-test_monitor_pin.py:851: AssertionError
+test_monitor_pin.py:867: AssertionError
 ______________ test_x2_occupant_tables_unreadable_predicate_acts _______________
 
     async def test_x2_occupant_tables_unreadable_predicate_acts():
@@ -29,7 +29,7 @@ E
 E         - attempted
 E         + stand-down
 
-test_monitor_pin.py:862: AssertionError
+test_monitor_pin.py:878: AssertionError
 _________________ test_x2_occupant_unresolvable_predicate_acts _________________
 
     async def test_x2_occupant_unresolvable_predicate_acts():
@@ -44,7 +44,7 @@ E
 E         - attempted
 E         + stand-down
 
-test_monitor_pin.py:873: AssertionError
+test_monitor_pin.py:889: AssertionError
 _________________________ test_x2_unknown_reason_acts __________________________
 
     async def test_x2_unknown_reason_acts():
@@ -59,7 +59,7 @@ E
 E         - attempted
 E         + stand-down
 
-test_monitor_pin.py:919: AssertionError
+test_monitor_pin.py:954: AssertionError
 _______________________ test_x2_reason_less_refusal_acts _______________________
 
     async def test_x2_reason_less_refusal_acts():
@@ -74,7 +74,7 @@ E
 E         - attempted
 E         + stand-down
 
-test_monitor_pin.py:930: AssertionError
+test_monitor_pin.py:965: AssertionError
 _____________ test_x2_transient_ensure_refusal_counts_the_attempt ______________
 
     async def test_x2_transient_ensure_refusal_counts_the_attempt():
@@ -96,7 +96,7 @@ E
 E         - attempted
 E         + stand-down
 
-test_monitor_pin.py:970: AssertionError
+test_monitor_pin.py:1005: AssertionError
 =========================== short test summary info ============================
 FAILED test_monitor_pin.py::test_x2_gate_error_skipped_gate_row_acts - Assert...
 FAILED test_monitor_pin.py::test_x2_occupant_tables_unreadable_predicate_acts
@@ -104,4 +104,4 @@ FAILED test_monitor_pin.py::test_x2_occupant_unresolvable_predicate_acts - As...
 FAILED test_monitor_pin.py::test_x2_unknown_reason_acts - AssertionError: ass...
 FAILED test_monitor_pin.py::test_x2_reason_less_refusal_acts - AssertionError...
 FAILED test_monitor_pin.py::test_x2_transient_ensure_refusal_counts_the_attempt
-6 failed, 41 passed in 5.43s
+6 failed, 43 passed in 4.95s

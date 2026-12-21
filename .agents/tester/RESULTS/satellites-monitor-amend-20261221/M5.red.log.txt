@@ -1,4 +1,4 @@
-.FF.....F...F..................................                          [100%]
+.FF.....F...F....................................                        [100%]
 =================================== FAILURES ===================================
 ________________ test_p_b_healthy_satellite_is_never_re_ensured ________________
 
@@ -31,7 +31,7 @@ _________________ test_p_b_healthy_tick_resets_a_burnt_counter _________________
 >       assert monitor.attempt_count() == 0
 E       assert 2 == 0
 E        +  where 2 = attempt_count()
-E        +    where attempt_count = <daemon.satellites.monitor.SatelliteReEnsureMonitor object at 0x7f1701b24b90>.attempt_count
+E        +    where attempt_count = <daemon.satellites.monitor.SatelliteReEnsureMonitor object at 0x7c663c384b90>.attempt_count
 
 test_monitor_pin.py:318: AssertionError
 ____________________ test_p_e_recovery_resets_and_goes_idle ____________________
@@ -61,7 +61,7 @@ E             + attempted
 test_monitor_pin.py:396: AssertionError
 _________________ test_loop_runs_the_initial_delay_then_ticks __________________
 
-caplog = <_pytest.logging.LogCaptureFixture object at 0x7f1701b26850>
+caplog = <_pytest.logging.LogCaptureFixture object at 0x7c663c386850>
 
     async def test_loop_runs_the_initial_delay_then_ticks(caplog):
         fixture, repo, clock, monitor = _world()
@@ -88,10 +88,10 @@ E       assert 2.0 == 30.0
 
 test_monitor_pin.py:485: AssertionError
 ------------------------------ Captured log call -------------------------------
-INFO     daemon.satellites:monitor.py:1162 satellite re-ensure attempt 1/5 trigger=unit-not-serving deployment=dev-fenced-rig delay_s=2.0
+INFO     daemon.satellites:monitor.py:1173 satellite re-ensure attempt 1/5 trigger=unit-not-serving deployment=dev-fenced-rig delay_s=2.0
 =========================== short test summary info ============================
 FAILED test_monitor_pin.py::test_p_b_healthy_satellite_is_never_re_ensured - ...
 FAILED test_monitor_pin.py::test_p_b_healthy_tick_resets_a_burnt_counter - as...
 FAILED test_monitor_pin.py::test_p_e_recovery_resets_and_goes_idle - Assertio...
 FAILED test_monitor_pin.py::test_loop_runs_the_initial_delay_then_ticks - ass...
-4 failed, 43 passed in 4.94s
+4 failed, 45 passed in 5.11s

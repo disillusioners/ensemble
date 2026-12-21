@@ -15360,6 +15360,11 @@ _satellite_handback_check_target() {
                         else
                             last_fail="listener-count=$nlisten"
                         fi
+                    else
+                        # R2: the census itself was UNDETERMINABLE (neither ss
+                        # nor lsof usable) ⇒ name it, or a stale last_fail
+                        # (e.g. unit-inactive) would contradict last_state=active.
+                        last_fail="listener-undetermined"
                     fi
                     # listener census undeterminable ⇒ stage undetermined this poll
                 else
@@ -15367,6 +15372,17 @@ _satellite_handback_check_target() {
                 fi
             else
                 last_fail="unit-inactive"
+            fi
+        else
+            # R2: the unit-state read was UNDETERMINABLE. When a PRIOR poll
+            # produced an observation, that reason may now contradict the last
+            # known state (e.g. a stale `unit-inactive` beside
+            # last_state=active) ⇒ name the real gap instead. When NOTHING was
+            # ever observed, the reason stays empty ⇒ the deadline verdict is
+            # `timeout` (the pre-existing "the budget expired with NO
+            # readable state" shape — case 6).
+            if [ -n "$last_fail" ]; then
+                last_fail="state-undetermined"
             fi
         fi
         # state read undetermined ⇒ no verdict this poll; sleep and re-poll
@@ -15381,6 +15397,8 @@ _satellite_handback_check_target() {
         no-mainpid)    extra=" last_state=active" ;;
         timeout)       extra=" waited=${wait_s}s" ;;
         livez-undetermined) extra=" the livez stage could not be READ (no probe result)" ;;
+        listener-undetermined) extra=" the listener census could not be READ (neither ss nor lsof usable)" ;;
+        state-undetermined)    extra=" the unit state could not be READ" ;;
     esac
     # X4: the unresolved-host case never reaches this deadline (it returns its
     # own UNDETERMINED verdict above), so there is no `host=unresolved` suffix

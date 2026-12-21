@@ -300,6 +300,19 @@ case "$mode" in
     activating) printf 'ActiveState=activating\nMainPID=0\n' ;;
     pid0)       printf 'ActiveState=active\nMainPID=0\n' ;;
     unreadable) exit 1 ;;
+    # R2 shape: the FIRST state read is concrete (active), every LATER read is
+    # UNREADABLE — deterministic (no timing race), so the deadline verdict has
+    # a PRIOR observation to contradict.
+    active_once)
+        n="$(cat "${SATHB_STUB_ONCE_COUNT:?SATHB_STUB_ONCE_COUNT unset}" 2>/dev/null || printf '0')"
+        n=$((n + 1))
+        printf '%s' "$n" > "$SATHB_STUB_ONCE_COUNT"
+        if [ "$n" -le 1 ]; then
+            printf 'ActiveState=active\nMainPID=%s\n' "${SATHB_STUB_PID:-4242}"
+        else
+            exit 1
+        fi
+        ;;
     *)          printf 'ActiveState=failed\nMainPID=0\n' ;;
 esac
 STUB
@@ -309,6 +322,8 @@ echo active > "$SCRATCH/mode"
 echo 200 > "$SCRATCH/livez_mode"
 SATHB_STUB_MODE="$SCRATCH/mode"
 SATHB_STUB_UNIT="$SCRATCH/unit_allowed"
+SATHB_STUB_ONCE_COUNT="$SCRATCH/stub_once_count"
+printf '0' > "$SATHB_STUB_ONCE_COUNT"
 printf '%s\n' "$FAKE_UNIT" > "$SATHB_STUB_UNIT"
 SATHB_STUB_LOG="$SCRATCH/stub.log"
 : > "$SATHB_STUB_LOG"
@@ -317,7 +332,7 @@ SATHB_STUB_LOG="$SCRATCH/stub.log"
 # cases are unaffected; per-case overrides rewrite the file.
 SATHB_STUB_ENV="$SCRATCH/unit_env"
 printf 'ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST=127.0.0.1\n' > "$SATHB_STUB_ENV"
-export SATHB_STUB_MODE SATHB_STUB_UNIT SATHB_STUB_LOG SATHB_STUB_ENV
+export SATHB_STUB_MODE SATHB_STUB_UNIT SATHB_STUB_LOG SATHB_STUB_ENV SATHB_STUB_ONCE_COUNT
 
 # ── the check's env: exported ONCE here (array-expanded assignment prefixes
 #    before a function name are NOT reliable in bash — a quoted `V=x` word is
@@ -679,6 +694,41 @@ assert_absent "caseP5" "$OUT" "satellite rolled"
 assert_journal "caseP5" "satellite_handback" "satellite handback: skipped (no targets)"
 if [ "$P5_WALL" -lt 5 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseP5] OK: skipped in ${P5_WALL}s (no wait budget burned)"; else echo "[caseP5] FAIL: skip took ${P5_WALL}s"; FAIL=1; fi
 if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseP5] OK: rc=0"; else echo "[caseP5] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
+
+echo "=== caseP6: R2 listener census UNDETERMINABLE (ss+lsof unusable) with the unit ACTIVE => FAILED listener-undetermined (never unit-inactive), rc 0 ==="
+fresh_install "caseP6"
+unset _SAT_SELF_ENV_DONE _SAT_SELF_ENV
+echo active > "$SCRATCH/mode"
+OUT="$(ENSEMBLE_SATELLITES_HANDBACK_SS=/nonexistent/ss-r2 \
+       ENSEMBLE_SATELLITES_HANDBACK_LSOF=/nonexistent/lsof-r2 \
+       satellite_handback_check 2>&1)"
+RC=$?
+assert_contains "caseP6" "$OUT" "satellite rolled: FAILED listener-undetermined (unit=$FAKE_UNIT port=$LISTEN_PORT"
+assert_absent "caseP6" "$OUT" "unit-inactive"
+# R2 regression: no stale verdict masquerades as the reason
+assert_absent "caseP6" "$OUT" "last_state=active"
+assert_journal "caseP6" "satellite_rolled" "satellite rolled: FAILED listener-undetermined (unit=$FAKE_UNIT port=$LISTEN_PORT"
+if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseP6] OK: rc=0 (non-fatal contract)"; else echo "[caseP6] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
+
+echo "=== caseP7: R2 unit-state read UNDETERMINABLE after a concrete read => FAILED state-undetermined (never a stale reason), rc 0 ==="
+fresh_install "caseP7"
+unset _SAT_SELF_ENV_DONE _SAT_SELF_ENV
+# The stub's `active_once` mode answers the FIRST state read concretely
+# (active) and every LATER read with "unreadable" ⇒ the deadline verdict has
+# a PRIOR observation (listener-count=0) that the failed read must NOT let
+# stand as the reason (the stale-reason shape).
+echo active_once > "$SCRATCH/mode"
+printf '0' > "$SATHB_STUB_ONCE_COUNT"
+# The host override keeps the livez stage RESOLVED (an unresolvable host
+# would take the earlier UNDETERMINED host-unresolved exit).
+OUT="$(ENSEMBLE_SATELLITES_HANDBACK_HOST=127.0.0.1 satellite_handback_check 2>&1)"
+RC=$?
+assert_contains "caseP7" "$OUT" "satellite rolled: FAILED state-undetermined (unit=$FAKE_UNIT port=$LISTEN_PORT"
+assert_absent "caseP7" "$OUT" "listener-count=0"
+assert_absent "caseP7" "$OUT" "unit-inactive"
+assert_journal "caseP7" "satellite_rolled" "satellite rolled: FAILED state-undetermined (unit=$FAKE_UNIT port=$LISTEN_PORT"
+if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseP7] OK: rc=0 (non-fatal contract)"; else echo "[caseP7] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
+echo active > "$SCRATCH/mode"
 
 echo "=== tripwire + syntax legs ==="
 TRIP="$(grep -c 'TRIPWIRE' "$SATHB_STUB_LOG" 2>/dev/null || true)"

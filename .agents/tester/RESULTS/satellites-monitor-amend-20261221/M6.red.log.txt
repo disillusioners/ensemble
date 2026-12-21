@@ -1,4 +1,4 @@
-F.............F................................                          [100%]
+F.............F..................................                        [100%]
 =================================== FAILURES ===================================
 ________ test_p_a_dropped_satellite_bounded_attempts_then_loud_terminal ________
 
@@ -16,7 +16,7 @@ ________ test_p_a_dropped_satellite_bounded_attempts_then_loud_terminal ________
 >       assert repo.count(OUTCOME_REENSURE_EXHAUSTED) == 1
 E       AssertionError: assert 0 == 1
 E        +  where 0 = count('reensure:exhausted')
-E        +    where count = <test_monitor_pin.FakeRepo object at 0x7cbdc94aaba0>.count
+E        +    where count = <test_monitor_pin.FakeRepo object at 0x77c8a0266cf0>.count
 
 test_monitor_pin.py:261: AssertionError
 ___________ test_p_i_production_alarm_shape_lands_one_anomaly_report ___________
@@ -56,10 +56,10 @@ ___________ test_p_i_production_alarm_shape_lands_one_anomaly_report ___________
 >       assert repo.count(OUTCOME_REENSURE_EXHAUSTED) == 1
 E       AssertionError: assert 0 == 1
 E        +  where 0 = count('reensure:exhausted')
-E        +    where count = <test_monitor_pin.FakeRepo object at 0x7cbdc78d4600>.count
+E        +    where count = <test_monitor_pin.FakeRepo object at 0x77c89ea30530>.count
 
 test_monitor_pin.py:532: AssertionError
 =========================== short test summary info ============================
 FAILED test_monitor_pin.py::test_p_a_dropped_satellite_bounded_attempts_then_loud_terminal
 FAILED test_monitor_pin.py::test_p_i_production_alarm_shape_lands_one_anomaly_report
-2 failed, 45 passed in 4.54s
+2 failed, 47 passed in 4.50s

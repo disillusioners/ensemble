@@ -1,4 +1,4 @@
-........F........F.............................                          [100%]
+........F........F...............................                        [100%]
 =================================== FAILURES ===================================
 ____________________ test_p_e_recovery_resets_and_goes_idle ____________________
 
@@ -11,7 +11,7 @@ ____________________ test_p_e_recovery_resets_and_goes_idle ____________________
 >       assert repo.count(OUTCOME_REENSURE_RECOVERED) == 1
 E       AssertionError: assert 0 == 1
 E        +  where 0 = count('reensure:recovered')
-E        +    where count = <test_monitor_pin.FakeRepo object at 0x7a40c02aa950>.count
+E        +    where count = <test_monitor_pin.FakeRepo object at 0x771db3ab2750>.count
 
 test_monitor_pin.py:386: AssertionError
 ________________ test_monitor_drives_the_real_satellite_ensure _________________
@@ -49,13 +49,13 @@ ________________ test_monitor_drives_the_real_satellite_ensure _________________
         outcomes = repo.outcomes()
 >       assert outcomes.count(OUTCOME_REENSURE_ATTEMPT) == 1
 E       AssertionError: assert 2 == 1
-E        +  where 2 = <built-in method count of list object at 0x7a40bdadb380>('reensure:attempt')
-E        +    where <built-in method count of list object at 0x7a40bdadb380> = ['reensure:attempt', 'start-pending', 'started:ok', 'reensure:attempt'].count
+E        +  where 2 = <built-in method count of list object at 0x771db12be800>('reensure:attempt')
+E        +    where <built-in method count of list object at 0x771db12be800> = ['reensure:attempt', 'start-pending', 'started:ok', 'reensure:attempt'].count
 
 test_monitor_pin.py:614: AssertionError
 ------------------------------ Captured log call -------------------------------
-WARNING  daemon.satellites:monitor.py:941 satellite re-ensure: the audit tail read failed (AttributeError: 'RecordingRepo' object has no attribute 'list_recent')
+WARNING  daemon.satellites:monitor.py:952 satellite re-ensure: the audit tail read failed (AttributeError: 'RecordingRepo' object has no attribute 'list_recent')
 =========================== short test summary info ============================
 FAILED test_monitor_pin.py::test_p_e_recovery_resets_and_goes_idle - Assertio...
 FAILED test_monitor_pin.py::test_monitor_drives_the_real_satellite_ensure - A...
-2 failed, 45 passed in 5.89s
+2 failed, 47 passed in 5.89s

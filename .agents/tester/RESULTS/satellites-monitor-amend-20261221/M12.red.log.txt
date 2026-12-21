@@ -1,4 +1,4 @@
-...................F..................F........                          [100%]
+...................F....................F........                        [100%]
 =================================== FAILURES ===================================
 ________ test_c3a_skipped_gate_with_a_deterministic_reason_stands_down _________
 
@@ -45,8 +45,8 @@ E
 E         - stand-down
 E         + attempted
 
-test_monitor_pin.py:951: AssertionError
+test_monitor_pin.py:986: AssertionError
 =========================== short test summary info ============================
 FAILED test_monitor_pin.py::test_c3a_skipped_gate_with_a_deterministic_reason_stands_down
 FAILED test_monitor_pin.py::test_x2_deterministic_ensure_refusal_rolls_the_attempt_back
-2 failed, 45 passed in 4.78s
+2 failed, 47 passed in 4.58s
