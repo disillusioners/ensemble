@@ -138,6 +138,7 @@ scripts/maintenance/run_disk_inflight_detector.sh
 scripts/maintenance/retire_stage_trees.sh
 scripts/maintenance/worktree_retire.py
 scripts/maintenance/skill_store_consolidate.py
+scripts/maintenance/rag_health_probe.py
 scripts/pytest_scratch.py
 daemon/plugin_subsystem/promote_staleness.py
 daemon/plugin_subsystem/config_compat_check.py
@@ -172,6 +173,20 @@ executor_family_daemon_slice_paths() {
 # EXISTS at the stamped commit, so the family grew => the stamp must be
 # re-pinned to a commit that contains the grown set (D6-8 — the two halves
 # travel together; see docs/runbooks/upgrade-drills.md §A.8).
+
+# The RAG-health-probe RUNNER (scripts/maintenance/rag_health_probe.py) is
+# declared HERE for the same reason the fence is: DECLARING IS SHIPPING (the
+# list IS the shipped set), and this one ships because the user-bus systemd
+# timer executes it from the checkout/payload — a release that does not carry
+# the runner leaves the timer firing into a missing file.  Its unit pair
+# (ensemble-rag-health-probe.service/.timer) and the mutation-proof harness
+# (rag_health_probe_proof.py) are NON-SHIPPED (2026-12-20 payload pin: units
+# and proof harnesses never ride a release payload): they live at
+# tests/manual/rag-health-probe/ and are declared NOWHERE in this file — they
+# must be, because the scripts/maintenance/ census is STRICT and carries NO
+# non-shipped allow-list, so a unit or a proof harness left in that directory
+# refuses every release.
+# (rag-census-unblock, 2026-12-21)
 
 # The paths whose EXEC BIT is load-bearing (PR1's arm gate tests
 # os.access(X_OK) on the stop-script sibling; the guard is invoked as an

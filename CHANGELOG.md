@@ -18,6 +18,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Planning:** `.agents/shared/planning/satellites/plan.md` + `decisions.md` §0b/D13 (no silent END; re-ensure monitor default ON).
 - **Tests:** `tests/unit/satellites/{test_ensure,test_monitor,test_roll_retry}.py`; packs `satellites_monitor_pins_test.sh`, `satellites_promote_handback_test.sh`, `satellites_roll_mutation_test.sh` (+ `satellites_roll_mutation_pin.py`), `satellites_roll_rehearsal_test.sh`, `satellites_roll_rig/`; M1–M9 RED/GREEN mutation evidence under `.agents/tester/`.
 - **Release pins:** stage only, NO promote; refs `63ad0c69f` `27f6f8c6f` `69bd2eaf8` `af39eb328` `d5371c09b`.
+## [v0.32.119] — 2026-12-21
+
+### Blueprint token-cost round 2 SECOND RE-CUT at the next free slot (stage-only, no promote)
+
+- **This is the SECOND RE-CUT of the round-2 blueprint-token-cost release**, again at the next free slot (v0.32.118 → v0.32.119) for the same structural reason the v0.32.118 section records: the integration tip moved under a CONCURRENT, UNRELATED lane while v0.32.118 was being staged, and a pushed tag can never be re-cut. The v0.32.117 and v0.32.118 tags are immutable: never re-cut, never deleted, never moved.
+- **What changed relative to v0.32.118** (the review fixes only):
+  - **The `## Knowledge Base` holder/non-holder figure is corrected to 34 holders / 21 non-holders**, measured with the WARM metadata registry (production warms the registry at boot) over the 55 `agents/*/meta.json` files. `project-manager` and `wanderer` are the two agents whose resolution FLIPS between a warm and a cold registry (they name the literal `explore` tool rather than the `knowledge` category); the earlier 32/23 figure and the unconditional "registry-state-independent" claim are corrected accordingly.
+  - **The KV render budget's DEAD sort is deleted** and the policy it actually implements is NAMED: the keys are shed in DESCENDING KEY-NAME order (the greatest key name first) until the escaped body fits `KV_RENDER_SECTION_CAP_CHARS`, counted in `_omitted_kv_keys`. Behaviour is proven identical: the committed measurement receipts reproduce unchanged.
+- The content is otherwise IDENTICAL to the v0.32.117 / v0.32.118 sections — see the `## [v0.32.117]` section below for the full change list and every measured token figure (none is restated here).
+- **Release pin:** stage only, NO promote, no live restart, no live config change; the ceremony is the Emperor's. ZERO migrations.
+
+## [v0.32.118] — 2026-12-21
+
+### Blueprint token-cost round 2 RE-CUT at the next free slot (stage-only, no promote)
+
+- **This is a RE-CUT of the round-2 blueprint-token-cost release.** The content is IDENTICAL to the `## [v0.32.117]` section immediately below this one — that section carries the full change list and every measured figure; none of it is restated here.
+- **Why the re-cut:** while v0.32.117 was being staged, a CONCURRENT, UNRELATED lane pushed the integration tip (the RAG dependency health probe's fix turn 1). The stage's tip-identity guard refuses a staging tree that is not at the integration tip, and the promote's version-verify compares the release tag against `daemon/__init__.py` `__version__` — so a pushed tag cannot be moved and the release must be re-cut at the next free slot, which is what this section records. The v0.32.117 tag is immutable: never re-cut, never deleted, never moved.
+- **Release pin:** stage only, NO promote, no live restart, no live config change; the ceremony is the Emperor's. ZERO migrations.
+
+## [v0.32.117] — 2026-12-21
+
+### Blueprint token-cost round 2 — category-gate resolution + KB block gate + KV render budget + ari tools_note compression + sonic-leader dedupe (stage-only, no promote)
+
+- **ONE category-gate resolution + `## Knowledge Base` gate (M1):** `daemon/loader.py::_kb_block_allowed` gates the `## Knowledge Base` block on the `knowledge` tool category (kill switch `ENSEMBLE_KB_BLOCK_REQUIRE_TOOL=0` restores unconditional injection). Base leg measured with the new harness so `knowledge_block_injected=True` for every agent (verified in btcost_round1_base_tokens.json); tip leg shows ari/explorer/sonic-coder False. Per-call cl100k (receipt-derived): ari 64,620 -> 58,622 (-5,998, -9.3%); explorer 17,956 -> 15,521 (-2,435, -13.6%); sonic-coder 18,845 -> 16,815 (-2,030, -10.8%). Receipts: `btcost_round1_base_tokens.{json,txt}` (base, 76fdca5d5) and regenerated `btcost_current_tokens.{json,txt}` (tip).
+- **KV render budget + compact render (M1):** `daemon/services/context_messages.py` ships `KV_RENDER_KEY_CAP_CHARS=2_000`, `KV_RENDER_SECTION_CAP_CHARS=4_096`, `KV_RENDER_OMITTED_TAIL_KEY="_omitted_kv_keys"`, `KV_RENDER_TRUNCATION_MARKER="…[truncated +{omitted}c]"`. Per-key cap + section cap with descending key-name order shedding counted in the synthetic tail key (no dead pointers); byte-stability verified against the stable-id supersede tests.
+- **ari tools_note compression (M2):** `agents/ari/tools_note.md` 49,776 -> 30,031 chars; prompt-artifact baseline regenerated.
+- **sonic-leader rule.md x workflow.md dedupe (M3):** ~950 tok duplicated removed; prompt-artifact baseline regenerated.
+- **Baseline regen:** `btcost_current_tokens.{json,txt}` overwritten with round-2 tip receipts; `btcost_round1_base_tokens.{json,txt}` added (round-1 base, new harness). `btcost_baseline_tokens.{json,txt}` (pre-round-1 base 6fd1a34fe) untouched.
+- **Release:** v0.32.116 -> v0.32.117, stage-only (no promote). ZERO migrations.
 
 ## [v0.32.116] — 2026-12-21
 

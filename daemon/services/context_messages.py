@@ -223,6 +223,15 @@ def kv_ambient_require_tool_enabled() -> bool:
     return env_flag_enabled(_KV_AMBIENT_REQUIRE_TOOL_ENV)
 
 
+# ── The ``## Knowledge Base`` block gate (kb-block-gate, 2026-12-21) ──────
+_KB_BLOCK_REQUIRE_TOOL_ENV = "ENSEMBLE_KB_BLOCK_REQUIRE_TOOL"
+
+
+def kb_block_require_tool_enabled() -> bool:
+    """Return whether the KB block requires the knowledge tool (default: True)."""
+    return env_flag_enabled(_KB_BLOCK_REQUIRE_TOOL_ENV)
+
+
 # Hallucination-recovery ladder phase 1 (A-4/T-11): the durable loop
 # repair doc ("what was attempted" summary emitted by
 # ``daemon/services/symptom_repair_engine.py``). Stamping the doc with
@@ -1266,6 +1275,13 @@ POK_METADATA_OMITTED_TAIL_KEY: str = "_omitted_metadata_keys"
 POK_METADATA_TRUNCATION_MARKER: str = "…[truncated +{omitted}c]"
 
 
+# ─── Shared Meta KV render budget (btcost-r2-m1-gate) ───────────────────────
+KV_RENDER_KEY_CAP_CHARS: int = 2_000
+KV_RENDER_SECTION_CAP_CHARS: int = 4_096
+KV_RENDER_OMITTED_TAIL_KEY: str = "_omitted_kv_keys"
+KV_RENDER_TRUNCATION_MARKER: str = "…[truncated +{omitted}c]"
+
+
 def _is_pok_allowlisted_metadata_key(key: str) -> bool:
     """§4.8 allowlist membership: exact names + the ``plugin_`` prefix family."""
     return key in POK_METADATA_ALLOWLIST or key.startswith(POK_METADATA_ALLOWLIST_PREFIXES)
@@ -1657,84 +1673,13 @@ def build_project_scope_guide_message() -> HumanMessage:
 def ambient_kv_tool_held(agent_meta: Any) -> bool:
     """Does the agent hold the ``shared_meta_kv`` tool category?
 
-    The ambient ``[SYSTEM CONTEXT: Shared Meta KV]`` block is only useful
-    to an agent that can actually read or clear the partition. This helper
-    answers "does it hold the category" the ONLY way the daemon defines
-    tool access: through the tool layer's own resolution chain
-    (:func:`daemon.tools.instance.expand_allow_for_innate_skills` →
-    :func:`daemon.tools.instance.resolve_tool_filter`) — the exact pair
-    ``_apply_tool_filter`` calls at assembly time. It is deliberately NOT
-    a second allow-list parser.
-
-    The category name and the tool name are BOTH ``shared_meta_kv``
-    (``daemon/tools/shared_meta_kv_tools.py`` registers the single
-    first-party tool ``shared_meta_kv`` under the category of the same
-    name), so one membership test answers both. The MCP / dynamic-toolset
-    expansion argument (``all_tool_names``) is IRRELEVANT for this
-    first-party tool: its category is static, and no dynamic prefix
-    (``mcp_`` / ``plane_``) can sweep it in, so the resolver is called
-    with ``all_tool_names=None``.
-
-    Fail-open on the shapes the seam cannot read (never under-inject an
-    ambiguous role): ``agent_meta`` ``None``, a missing/``None`` ``tools``
-    attribute, or a resolver answer of ``None`` (no config, or empty
-    allow+deny ⇒ the all-tools universe, mirroring ``_apply_tool_filter``'s
-    no-config path) all count as HELD.
-
-    Args:
-        agent_meta: Duck-typed agent metadata carrying ``tools``
-            (a ``ToolFilter``-like object with ``.allow``/``.deny``, or a
-            dict with ``"allow"``/``"deny"``) and ``innate_skills``.
-
-    Returns:
-        ``True`` when the effective allow-list admits the
-        ``shared_meta_kv`` tool (or the filter is unrestricted).
+    Delegated to the ONE category-gate resolution
+    (``daemon/tools/_category_gate.py::agent_holds_tool_category``) so there
+    is exactly ONE allow-list resolution in the codebase.
     """
-    if agent_meta is None:
-        return True
-    tools = getattr(agent_meta, "tools", None)
-    if tools is None:
-        # Mirrors ``_apply_tool_filter``: no tools config ⇒ all tools
-        # allowed (the empty-allow inherit universe).
-        return True
-    if isinstance(tools, dict):
-        allow = tools.get("allow")
-        deny = tools.get("deny")
-    else:
-        allow = getattr(tools, "allow", None)
-        deny = getattr(tools, "deny", None)
-    innate_skills = getattr(agent_meta, "innate_skills", None)
+    from daemon.tools._category_gate import agent_holds_tool_category
 
-    if allow is not None and not isinstance(
-        allow, (list, tuple, set, frozenset)
-    ):
-        # An unreadable allow-list shape (never produced by the registry)
-        # — fail OPEN rather than guess a holder/non-holder.
-        return True
-
-    # Lazy import: services → tools is import-time circular (the tool tree
-    # imports this module lazily in turn, e.g. ``daemon/tools/pok.py``);
-    # inside the function the cycle is resolved.
-    from daemon.tools.instance import (
-        expand_allow_for_innate_skills,
-        resolve_tool_filter,
-    )
-
-    try:
-        effective_allow = expand_allow_for_innate_skills(allow, innate_skills)
-        allowed = resolve_tool_filter(
-            allow=effective_allow,
-            deny=deny,
-            all_tool_names=None,
-        )
-    except Exception as exc:  # noqa: BLE001 — fail OPEN (never under-inject)
-        logger.warning(
-            "[ContextMessages] ambient KV tool-gate resolution failed "
-            "(%s) — treating the agent as a holder",
-            type(exc).__name__,
-        )
-        return True
-    return allowed is None or "shared_meta_kv" in allowed
+    return agent_holds_tool_category(agent_meta, "shared_meta_kv")
 
 
 def _ambient_kv_gate(agent_meta: Any) -> bool:
@@ -1766,9 +1711,15 @@ def build_shared_meta_kv_message(
     instead of the project JSON dump) also surfaces ambient KV.
 
     Serialization is ``json.dumps(kv_metadata, sort_keys=True,
-    indent=2)`` — byte-stable between turns when the data is
-    unchanged, so a stable-id re-emit is a zero-cost no-op from the
-    reducer's perspective (D7 rationale).
+    separators=(",", ":"))`` (compact) — byte-stable between turns when the
+    data is unchanged, so a stable-id re-emit is a zero-cost no-op from the
+    reducer's perspective (D7 rationale). Per-key caps truncate oversize
+    values with a POK-style remainder marker; the per-section cap sheds
+    keys in DESCENDING KEY-NAME order (``sorted(keys, reverse=True)``)
+    until the escaped body fits ``KV_RENDER_SECTION_CAP_CHARS``, counting
+    the shed keys in the synthetic tail key ``_omitted_kv_keys`` (never a
+    dead pointer) and naming the cap and the count in a WARNING. The 32k
+    skip-on-overflow (W10) still runs on the full payload first.
 
     Degradation contract (all failure modes return ``None`` — the same
     observable outcome as an empty partition; never a truncated or
@@ -1799,24 +1750,18 @@ def build_shared_meta_kv_message(
     if not kv_metadata:
         return None
 
+    # W10 cap (2026-09-08 revision, W2 post-escape fix): bound the
+    # ESCAPED body. Runs on the FULL (un-budgeted) payload so a runaway
+    # partition is skipped, not silently truncated (W10 stays as-is).
     try:
-        payload = json.dumps(kv_metadata, sort_keys=True, indent=2)
+        full_payload = json.dumps(kv_metadata, sort_keys=True, separators=(",", ":"))
     except (TypeError, ValueError) as exc:
         logger.warning(
             f"[ContextMessages] Failed to serialize shared meta KV "
             f"({len(kv_metadata)} entries): {exc}"
         )
         return None
-
-    # W10 cap (2026-09-08 revision, W2 post-escape fix): bound the
-    # ESCAPED body. The cap used to sit on the RAW payload BEFORE
-    # ``escape_for_context_block`` — but the escape expands ``&``/``<``/``>``
-    # up to 6× (1 char → ``\\uXXXX``), so a 32k-raw payload dense in
-    # escapable glyphs could render at ~197k chars. The cap now sits
-    # AFTER the escape: on overflow log a WARNING and SKIP the block
-    # this turn (same skip-on-overflow outcome, never a truncated
-    # output).
-    body = escape_for_context_block(payload)
+    body = escape_for_context_block(full_payload)
     if len(body) > 32 * 1024:
         logger.warning(
             "[ContextMessages] shared_meta_kv escaped body exceeds 32k "
@@ -1825,6 +1770,75 @@ def build_shared_meta_kv_message(
         )
         return None
 
+    # ── Budget (btcost-r2-m1-gate): named caps, deterministic, visible. ──
+    def _cap_value(value: Any) -> Any:
+        try:
+            serialized = json.dumps(value, ensure_ascii=True)
+        except (TypeError, ValueError):
+            serialized = str(value)
+        if len(serialized) <= KV_RENDER_KEY_CAP_CHARS:
+            return value
+        omitted = len(serialized) - KV_RENDER_KEY_CAP_CHARS
+        return serialized[:KV_RENDER_KEY_CAP_CHARS] + KV_RENDER_TRUNCATION_MARKER.format(
+            omitted=omitted
+        )
+
+    capped: dict[str, Any] = {k: _cap_value(v) for k, v in kv_metadata.items()}
+
+    def _escaped_len(d: dict[str, Any]) -> int:
+        try:
+            return len(
+                escape_for_context_block(
+                    json.dumps(d, sort_keys=True, separators=(",", ":"))
+                )
+            )
+        except (TypeError, ValueError):
+            return 0
+
+    dropped = 0
+    working: dict[str, Any] = dict(capped)
+    if _escaped_len(working) > KV_RENDER_SECTION_CAP_CHARS:
+        # The shed policy is DESCENDING KEY-NAME order (deterministic and
+        # byte-stable): the greatest key name is shed first until the
+        # escaped body fits the section cap.
+        shed_order = sorted(working.keys(), reverse=True)
+        while (
+            dropped < len(shed_order)
+            and _escaped_len(working) > KV_RENDER_SECTION_CAP_CHARS
+        ):
+            key_to_drop = shed_order[dropped]
+            if key_to_drop in working:
+                del working[key_to_drop]
+            dropped += 1
+        if dropped:
+            working[KV_RENDER_OMITTED_TAIL_KEY] = dropped
+            while (
+                dropped < len(shed_order)
+                and _escaped_len(working) > KV_RENDER_SECTION_CAP_CHARS
+            ):
+                key_to_drop = shed_order[dropped]
+                if key_to_drop in working:
+                    del working[key_to_drop]
+                dropped += 1
+                working[KV_RENDER_OMITTED_TAIL_KEY] = dropped
+            logger.warning(
+                "[ContextMessages] shared_meta_kv escaped body exceeds "
+                "KV_RENDER_SECTION_CAP_CHARS (%d); dropped %d "
+                "key(s) in descending key-name order",
+                KV_RENDER_SECTION_CAP_CHARS,
+                dropped,
+            )
+
+    try:
+        payload = json.dumps(working, sort_keys=True, separators=(",", ":"))
+    except (TypeError, ValueError) as exc:
+        logger.warning(
+            f"[ContextMessages] Failed to serialize shared meta KV "
+            f"({len(kv_metadata)} entries): {exc}"
+        )
+        return None
+
+    body = escape_for_context_block(payload)
     return _make_context_message(
         kind=CONTEXT_KIND_SHARED_META_KV,
         title="Shared Meta KV",
@@ -3491,6 +3505,7 @@ __all__ = [
     # Ambient Shared-Meta-KV tool gate (kv-tool-gate)
     "ambient_kv_tool_held",
     "kv_ambient_require_tool_enabled",
+    "kb_block_require_tool_enabled",
     # Phase 1a switch
     "blueprint_scope_trim_enabled",
     # Phase 1a M4 — per-rule fail-open counters

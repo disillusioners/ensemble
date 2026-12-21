@@ -1,0 +1,4830 @@
+{
+  "schema": "rag-health-probe-mutation-proof/v1",
+  "generated_at": "2026-12-21T14:06:46Z",
+  "harness": "scripts/maintenance/rag_health_probe_proof.py",
+  "command": [
+    "python3",
+    "scripts/maintenance/rag_health_probe_proof.py",
+    "--evidence-dir",
+    ".agents/shared/planning/sonic-team/rag-dependency-health-probe/evidence"
+  ],
+  "runner": {
+    "path": "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+    "resolved_flags": {
+      "capture_only": "--capture-only",
+      "interval": "--interval",
+      "env_file": "--env-file",
+      "state_file": "--state-file",
+      "capture_file": "--capture-file",
+      "host": "--host",
+      "threshold": "--threshold",
+      "fidelity_every": "--fidelity-every"
+    },
+    "help_flags": [
+      "--capture-file",
+      "--capture-only",
+      "--env-file",
+      "--fidelity-every",
+      "--help",
+      "--host",
+      "--interval",
+      "--json",
+      "--once",
+      "--state-file",
+      "--threshold"
+    ],
+    "probe_log": []
+  },
+  "hosts": {
+    "good_host": "https://rag.mtri.app",
+    "bad_host": "http://127.0.0.1:9",
+    "threshold": 3,
+    "fidelity_every": 3
+  },
+  "safety": {
+    "capture_only_on_every_invocation": true,
+    "real_notification_sent": false,
+    "live_state_file_touched": false,
+    "live_capture_file_touched": false,
+    "state_and_capture_files": [
+      "/tmp/rag-health-proof-jej9zdmp/leg1-capture.log",
+      "/tmp/rag-health-proof-jej9zdmp/leg1-state.json",
+      "/tmp/rag-health-proof-jej9zdmp/leg2-state.json",
+      "/tmp/rag-health-proof-jej9zdmp/leg3-state.json",
+      "/tmp/rag-health-proof-jej9zdmp/leg4-capture.log",
+      "/tmp/rag-health-proof-jej9zdmp/leg4-state.json",
+      "/tmp/rag-health-proof-jej9zdmp/leg5-state.json",
+      "/tmp/rag-health-proof-jej9zdmp/leg6-state-0.json",
+      "/tmp/rag-health-proof-jej9zdmp/leg7-capture.log",
+      "/tmp/rag-health-proof-jej9zdmp/leg7-state.json"
+    ],
+    "tmp_dir": "/tmp/rag-health-proof-jej9zdmp",
+    "kept": false,
+    "api_key": "<set sha256:fa90ac639cef len=16>"
+  },
+  "cycles": {
+    "good_host_live": [
+      "leg3 good-host cycle (LIVE)",
+      "leg4 good-host cycle 1 (LIVE)",
+      "leg4 good-host cycle 2 (LIVE)",
+      "leg4 good-host silence cycle (LIVE)",
+      "leg7 good-host cycle 1 (LIVE)",
+      "leg7 good-host cycle 2 (LIVE)",
+      "leg7 good-host cycle 3 (LIVE)",
+      "leg7 good-host silence cycle 1 (LIVE)"
+    ],
+    "bad_host_simulated": [
+      "leg1 bad-host cycle 1",
+      "leg1 bad-host cycle 2",
+      "leg1 bad-host cycle 3",
+      "leg1 bad-host cycle 4",
+      "leg1 bad-host cycle 5",
+      "leg1 bad-host cycle 6",
+      "leg1 bad-host cycle 7",
+      "leg1 bad-host cycle 8",
+      "leg1 bad-host cycle 9",
+      "leg1 bad-host cycle 10",
+      "leg1 bad-host cycle 11",
+      "leg2 bad-host cycle 1",
+      "leg3 priming bad-host cycle (simulated)",
+      "leg4 bad-host cycle 1",
+      "leg4 bad-host cycle 2",
+      "leg4 bad-host cycle 3",
+      "leg4 bad-host cycle 4",
+      "leg5 bad-host cycle 1 (process A)",
+      "leg5 bad-host cycle 2 (process B)",
+      "leg6 priming bad-host cycle (simulated)",
+      "leg6 stub cycle 1 (server error on the fidelity probe)",
+      "leg6 stub cycle 2 (server error on the fidelity probe)",
+      "leg7 stub priming cycle 1",
+      "leg7 stub priming cycle 2",
+      "leg7 stub priming cycle 3",
+      "leg7 stub priming cycle 4",
+      "leg7 stub priming cycle 5",
+      "leg7 stub priming cycle 6",
+      "leg7 stub priming cycle 7",
+      "leg7 stub priming cycle 8",
+      "leg7 stub priming cycle 9",
+      "leg7 stub hold cycle 1",
+      "leg7 stub hold cycle 2",
+      "leg7 stub hold cycle 3",
+      "leg7 stub hold cycle 4",
+      "leg7 stub hold cycle 5",
+      "leg7 stub hold cycle 6",
+      "leg7 stub hold cycle 7",
+      "leg7 stub hold cycle 8",
+      "leg7 stub hold cycle 9",
+      "leg7 stub hold cycle 10",
+      "leg7 stub hold cycle 11",
+      "leg7 stub hold cycle 12"
+    ]
+  },
+  "summary": {
+    "total": 7,
+    "pass": 7,
+    "fail": 0,
+    "not_proven": 0,
+    "safety_ok": true,
+    "proof_complete": true
+  },
+  "safety_audit": {
+    "checks": [
+      {
+        "name": "every runner invocation exited 0 (capture-only: the notice was CAPTURED, never undelivered)",
+        "ok": true,
+        "detail": "51/51 invocations exited 0 (exit 4 = a notice was due and no surface delivered it)"
+      },
+      {
+        "name": "every runner invocation carried --capture-only",
+        "ok": true,
+        "detail": "51/51 invocations"
+      },
+      {
+        "name": "every runner invocation passed an explicit --env-file",
+        "ok": true,
+        "detail": "env file = /home/nea/agents-ensemble/.env"
+      },
+      {
+        "name": "every runner invocation defeated the min-gap (--interval 0)",
+        "ok": true,
+        "detail": "min_gap = max(0, 0 * (1 - 0.1)) = 0.0s -> never skips"
+      },
+      {
+        "name": "every runner invocation referenced the throwaway tmp dir",
+        "ok": true,
+        "detail": "tmp dir = /tmp/rag-health-proof-jej9zdmp"
+      },
+      {
+        "name": "no invocation referenced the live capture path /tmp/rag-health-capture.jsonl",
+        "ok": true,
+        "detail": "checked"
+      },
+      {
+        "name": "no invocation referenced the live state path /tmp/rag-health-state.json",
+        "ok": true,
+        "detail": "checked"
+      },
+      {
+        "name": "every receipt's state_file is inside the throwaway tmp dir",
+        "ok": true,
+        "detail": "51 receipt(s); tmp=/tmp/rag-health-proof-jej9zdmp"
+      }
+    ],
+    "ok": true
+  },
+  "legs": [
+    {
+      "proof": {
+        "kind": "SIMULATED",
+        "live_cycles": [],
+        "simulated_cycles": [
+          "leg1 bad-host cycle 1",
+          "leg1 bad-host cycle 2",
+          "leg1 bad-host cycle 3",
+          "leg1 bad-host cycle 4",
+          "leg1 bad-host cycle 5",
+          "leg1 bad-host cycle 6",
+          "leg1 bad-host cycle 7",
+          "leg1 bad-host cycle 8",
+          "leg1 bad-host cycle 9",
+          "leg1 bad-host cycle 10",
+          "leg1 bad-host cycle 11"
+        ],
+        "host_kinds": [
+          "closed-port",
+          "closed-port",
+          "closed-port",
+          "closed-port",
+          "closed-port",
+          "closed-port",
+          "closed-port",
+          "closed-port",
+          "closed-port",
+          "closed-port",
+          "closed-port"
+        ],
+        "statement": "Proved SIMULATED: every cycle in this leg ran against a closed local port (127.0.0.1:9). The real RAG host was not used."
+      },
+      "leg": 1,
+      "name": "bad host: the failure streak climbs and the alert fires exactly once",
+      "status": "pass",
+      "checks": [
+        {
+          "name": "cycle 1: runner exit code 0",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "cycle 1: transition is 'none' before the alert",
+          "ok": true,
+          "detail": "observed transition='none'"
+        },
+        {
+          "name": "cycle 1: no notification before the alert",
+          "ok": true,
+          "detail": "notifications=0"
+        },
+        {
+          "name": "cycle 2: runner exit code 0",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "cycle 2: transition is 'none' before the alert",
+          "ok": true,
+          "detail": "observed transition='none'"
+        },
+        {
+          "name": "cycle 2: no notification before the alert",
+          "ok": true,
+          "detail": "notifications=0"
+        },
+        {
+          "name": "cycle 3: runner exit code 0",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "cycle 3: transition is 'none' before the alert",
+          "ok": true,
+          "detail": "observed transition='none'"
+        },
+        {
+          "name": "cycle 3: no notification before the alert",
+          "ok": true,
+          "detail": "notifications=0"
+        },
+        {
+          "name": "cycle 4: runner exit code 0",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "cycle 5: runner exit code 0",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "cycle 5: no second alert after the first",
+          "ok": true,
+          "detail": "observed transition='none'"
+        },
+        {
+          "name": "cycle 6: runner exit code 0",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "cycle 6: no second alert after the first",
+          "ok": true,
+          "detail": "observed transition='none'"
+        },
+        {
+          "name": "cycle 7: runner exit code 0",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "cycle 7: no second alert after the first",
+          "ok": true,
+          "detail": "observed transition='none'"
+        },
+        {
+          "name": "cycle 8: runner exit code 0",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "cycle 8: no second alert after the first",
+          "ok": true,
+          "detail": "observed transition='none'"
+        },
+        {
+          "name": "cycle 9: runner exit code 0",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "cycle 9: no second alert after the first",
+          "ok": true,
+          "detail": "observed transition='none'"
+        },
+        {
+          "name": "cycle 10: runner exit code 0",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "cycle 10: no second alert after the first",
+          "ok": true,
+          "detail": "observed transition='none'"
+        },
+        {
+          "name": "cycle 11: runner exit code 0",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "cycle 11: no second alert after the first",
+          "ok": true,
+          "detail": "observed transition='none'"
+        },
+        {
+          "name": "the alert transition happened EXACTLY ONCE",
+          "ok": true,
+          "detail": "alert transitions=1"
+        },
+        {
+          "name": "the alert cycle produced exactly ONE notification",
+          "ok": true,
+          "detail": "notifications=1"
+        },
+        {
+          "name": "the alert payload carries the dependency name",
+          "ok": true,
+          "detail": "value='lightrag'"
+        },
+        {
+          "name": "the alert payload carries the host",
+          "ok": true,
+          "detail": "value='http://127.0.0.1:9' expected='http://127.0.0.1:9'"
+        },
+        {
+          "name": "the alert payload carries the consecutive-failure count (== 3)",
+          "ok": true,
+          "detail": "value=3"
+        },
+        {
+          "name": "the alert payload carries the first-failure timestamp",
+          "ok": true,
+          "detail": "value='2026-12-21T14:03:34'"
+        },
+        {
+          "name": "the alert payload carries the last-failure timestamp",
+          "ok": true,
+          "detail": "value='2026-12-21T14:03:45'"
+        },
+        {
+          "name": "the alert payload carries the sanitised last-failure reason",
+          "ok": true,
+          "detail": "value='ConnectErro...'"
+        },
+        {
+          "name": "the sanitised reason is a single short line (no raw body)",
+          "ok": true,
+          "detail": "len=14"
+        },
+        {
+          "name": "the alert payload carries NO api key",
+          "ok": true,
+          "detail": "api key <set sha256:fa90ac639cef len=16> absent from the payload"
+        },
+        {
+          "name": "the alert payload carries NO bearer token",
+          "ok": true,
+          "detail": "no bearer token"
+        },
+        {
+          "name": "the alert payload carries NO authorization header",
+          "ok": true,
+          "detail": "no authorization header"
+        },
+        {
+          "name": "the alert payload carries NO raw response body (html markers)",
+          "ok": true,
+          "detail": "no html markers"
+        },
+        {
+          "name": "the alert payload carries NO raw response body (no body-like key)",
+          "ok": true,
+          "detail": "no body-like key"
+        },
+        {
+          "name": "the alert payload carries no oversized value",
+          "ok": true,
+          "detail": "no value over 2000 chars"
+        }
+      ],
+      "notes": [],
+      "cycles": [
+        {
+          "label": "leg1 bad-host cycle 1",
+          "host": "http://127.0.0.1:9",
+          "host_kind": "closed-port",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:9",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg1-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg1-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 4.273,
+          "pid": 518199,
+          "receipt": {
+            "alert_active": false,
+            "check": "health",
+            "checked_at": "2026-12-21T14:03:34",
+            "consecutive": {
+              "fidelity": 0,
+              "health": 1
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:9",
+            "ok": true,
+            "reason": "ConnectError: [Errno 111] Connection refused",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg1-state.json",
+            "transition": "none"
+          },
+          "state_before": {},
+          "state_after": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 1,
+            "fidelity_consecutive_failures": 0,
+            "fidelity_first_failure_at": "",
+            "health_consecutive_failures": 1,
+            "health_first_failure_at": "2026-12-21T14:03:34",
+            "last_failure_at": "2026-12-21T14:03:34",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:03:34",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 0,
+          "capture_lines_after": 0,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg1 bad-host cycle 2",
+          "host": "http://127.0.0.1:9",
+          "host_kind": "closed-port",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:9",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg1-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg1-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.515,
+          "pid": 518268,
+          "receipt": {
+            "alert_active": false,
+            "check": "health",
+            "checked_at": "2026-12-21T14:03:38",
+            "consecutive": {
+              "fidelity": 0,
+              "health": 2
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:9",
+            "ok": true,
+            "reason": "ConnectError: [Errno 111] Connection refused",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg1-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 1,
+            "fidelity_consecutive_failures": 0,
+            "fidelity_first_failure_at": "",
+            "health_consecutive_failures": 1,
+            "health_first_failure_at": "2026-12-21T14:03:34",
+            "last_failure_at": "2026-12-21T14:03:34",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:03:34",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 2,
+            "fidelity_consecutive_failures": 0,
+            "fidelity_first_failure_at": "",
+            "health_consecutive_failures": 2,
+            "health_first_failure_at": "2026-12-21T14:03:34",
+            "last_failure_at": "2026-12-21T14:03:38",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:03:38",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 0,
+          "capture_lines_after": 0,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg1 bad-host cycle 3",
+          "host": "http://127.0.0.1:9",
+          "host_kind": "closed-port",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:9",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg1-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg1-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.744,
+          "pid": 518284,
+          "receipt": {
+            "alert_active": false,
+            "check": "fidelity",
+            "checked_at": "2026-12-21T14:03:41",
+            "consecutive": {
+              "fidelity": 1,
+              "health": 2
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:9",
+            "ok": true,
+            "reason": "ConnectError: All connection attempts failed",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg1-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 2,
+            "fidelity_consecutive_failures": 0,
+            "fidelity_first_failure_at": "",
+            "health_consecutive_failures": 2,
+            "health_first_failure_at": "2026-12-21T14:03:34",
+            "last_failure_at": "2026-12-21T14:03:38",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:03:38",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 3,
+            "fidelity_consecutive_failures": 1,
+            "fidelity_first_failure_at": "2026-12-21T14:03:41",
+            "health_consecutive_failures": 2,
+            "health_first_failure_at": "2026-12-21T14:03:34",
+            "last_failure_at": "2026-12-21T14:03:41",
+            "last_failure_reason": "ConnectError: All connection attempts failed",
+            "last_probe_at": "2026-12-21T14:03:41",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 0,
+          "capture_lines_after": 0,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg1 bad-host cycle 4",
+          "host": "http://127.0.0.1:9",
+          "host_kind": "closed-port",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:9",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg1-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg1-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.697,
+          "pid": 518322,
+          "receipt": {
+            "alert_active": true,
+            "check": "health",
+            "checked_at": "2026-12-21T14:03:45",
+            "consecutive": {
+              "fidelity": 1,
+              "health": 3
+            },
+            "delivered": [
+              {
+                "captured": true,
+                "delivered": false,
+                "surface": "ari-seat"
+              },
+              {
+                "captured": true,
+                "delivered": false,
+                "surface": "ari-room"
+              }
+            ],
+            "host": "http://127.0.0.1:9",
+            "ok": true,
+            "reason": "ConnectError: [Errno 111] Connection refused",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg1-state.json",
+            "transition": "alert"
+          },
+          "state_before": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 3,
+            "fidelity_consecutive_failures": 1,
+            "fidelity_first_failure_at": "2026-12-21T14:03:41",
+            "health_consecutive_failures": 2,
+            "health_first_failure_at": "2026-12-21T14:03:34",
+            "last_failure_at": "2026-12-21T14:03:41",
+            "last_failure_reason": "ConnectError: All connection attempts failed",
+            "last_probe_at": "2026-12-21T14:03:41",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:03:45",
+            "cycles": 4,
+            "fidelity_consecutive_failures": 1,
+            "fidelity_first_failure_at": "2026-12-21T14:03:41",
+            "health_consecutive_failures": 3,
+            "health_first_failure_at": "2026-12-21T14:03:34",
+            "last_failure_at": "2026-12-21T14:03:45",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:03:45",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 0,
+          "capture_lines_after": 3,
+          "new_capture_lines": [
+            "{\"captured_at\": \"2026-12-21T14:03:45.433500+00:00\", \"check\": \"health\", \"host\": \"http://127.0.0.1:9\", \"notice_kind\": \"alert\", \"payload\": \"RAG dependency alert: lightrag is failing its health checks. Dependency: lightrag Host: http://127.0.0.1:9 Consecutive failures: 3 (threshold 3) Streak started: 2026-12-21T14:03:34 (health check) First failure: 2026-12-21T14:03:34 Last failure: 2026-12-21T14:03:45 Last failure reason: ConnectErro...\", \"record\": \"runner-transition\", \"state_file\": \"/tmp/rag-health-proof-jej9zdmp/leg1-state.json\"}",
+            "{\"surface\": \"ari-seat\", \"notice_kind\": \"alert\", \"message\": \"RAG dependency alert: lightrag is failing its health checks.\\nDependency: lightrag\\nHost: http://127.0.0.1:9\\nConsecutive failures: 3 (threshold 3)\\nStreak started: 2026-12-21T14:03:34 (health check)\\nFirst failure: 2026-12-21T14:03:34\\nLast failure: 2026-12-21T14:03:45\\nLast failure reason: ConnectError: [Errno 111] Connection refused\\nHealth streak: 3 (since 2026-12-21T14:03:34)\\nFidelity streak: 1 (since 2026-12-21T14:03:41)\\nAlert fired at: 2026-12-21T14:03:45\\nAction: the RAG (LightRAG) backend is unreachable or unhealthy, so RAG-backed features fail until it recovers. The daemon boot gate will also refuse to start while the dependency is down.\", \"captured_at\": \"2026-12-21T14:03:45.514358+00:00\"}",
+            "{\"surface\": \"ari-room\", \"notice_kind\": \"alert\", \"message\": \"RAG dependency alert: lightrag is failing its health checks.\\nDependency: lightrag\\nHost: http://127.0.0.1:9\\nConsecutive failures: 3 (threshold 3)\\nStreak started: 2026-12-21T14:03:34 (health check)\\nFirst failure: 2026-12-21T14:03:34\\nLast failure: 2026-12-21T14:03:45\\nLast failure reason: ConnectError: [Errno 111] Connection refused\\nHealth streak: 3 (since 2026-12-21T14:03:34)\\nFidelity streak: 1 (since 2026-12-21T14:03:41)\\nAlert fired at: 2026-12-21T14:03:45\\nAction: the RAG (LightRAG) backend is unreachable or unhealthy, so RAG-backed features fail until it recovers. The daemon boot gate will also refuse to start while the dependency is down.\", \"captured_at\": \"2026-12-21T14:03:45.515094+00:00\"}"
+          ],
+          "delivered": [
+            {
+              "captured": true,
+              "delivered": false,
+              "surface": "ari-seat"
+            },
+            {
+              "captured": true,
+              "delivered": false,
+              "surface": "ari-room"
+            }
+          ],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg1 bad-host cycle 5",
+          "host": "http://127.0.0.1:9",
+          "host_kind": "closed-port",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:9",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg1-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg1-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 4.211,
+          "pid": 518354,
+          "receipt": {
+            "alert_active": true,
+            "check": "health",
+            "checked_at": "2026-12-21T14:03:49",
+            "consecutive": {
+              "fidelity": 1,
+              "health": 4
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:9",
+            "ok": true,
+            "reason": "ConnectError: [Errno 111] Connection refused",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg1-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:03:45",
+            "cycles": 4,
+            "fidelity_consecutive_failures": 1,
+            "fidelity_first_failure_at": "2026-12-21T14:03:41",
+            "health_consecutive_failures": 3,
+            "health_first_failure_at": "2026-12-21T14:03:34",
+            "last_failure_at": "2026-12-21T14:03:45",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:03:45",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:03:45",
+            "cycles": 5,
+            "fidelity_consecutive_failures": 1,
+            "fidelity_first_failure_at": "2026-12-21T14:03:41",
+            "health_consecutive_failures": 4,
+            "health_first_failure_at": "2026-12-21T14:03:34",
+            "last_failure_at": "2026-12-21T14:03:49",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:03:49",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 3,
+          "capture_lines_after": 3,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg1 bad-host cycle 6",
+          "host": "http://127.0.0.1:9",
+          "host_kind": "closed-port",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:9",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg1-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg1-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.77,
+          "pid": 518501,
+          "receipt": {
+            "alert_active": true,
+            "check": "fidelity",
+            "checked_at": "2026-12-21T14:03:53",
+            "consecutive": {
+              "fidelity": 2,
+              "health": 4
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:9",
+            "ok": true,
+            "reason": "ConnectError: All connection attempts failed",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg1-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:03:45",
+            "cycles": 5,
+            "fidelity_consecutive_failures": 1,
+            "fidelity_first_failure_at": "2026-12-21T14:03:41",
+            "health_consecutive_failures": 4,
+            "health_first_failure_at": "2026-12-21T14:03:34",
+            "last_failure_at": "2026-12-21T14:03:49",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:03:49",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:03:45",
+            "cycles": 6,
+            "fidelity_consecutive_failures": 2,
+            "fidelity_first_failure_at": "2026-12-21T14:03:41",
+            "health_consecutive_failures": 4,
+            "health_first_failure_at": "2026-12-21T14:03:34",
+            "last_failure_at": "2026-12-21T14:03:53",
+            "last_failure_reason": "ConnectError: All connection attempts failed",
+            "last_probe_at": "2026-12-21T14:03:53",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 3,
+          "capture_lines_after": 3,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg1 bad-host cycle 7",
+          "host": "http://127.0.0.1:9",
+          "host_kind": "closed-port",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:9",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg1-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg1-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.571,
+          "pid": 518815,
+          "receipt": {
+            "alert_active": true,
+            "check": "health",
+            "checked_at": "2026-12-21T14:03:57",
+            "consecutive": {
+              "fidelity": 2,
+              "health": 5
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:9",
+            "ok": true,
+            "reason": "ConnectError: [Errno 111] Connection refused",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg1-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:03:45",
+            "cycles": 6,
+            "fidelity_consecutive_failures": 2,
+            "fidelity_first_failure_at": "2026-12-21T14:03:41",
+            "health_consecutive_failures": 4,
+            "health_first_failure_at": "2026-12-21T14:03:34",
+            "last_failure_at": "2026-12-21T14:03:53",
+            "last_failure_reason": "ConnectError: All connection attempts failed",
+            "last_probe_at": "2026-12-21T14:03:53",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:03:45",
+            "cycles": 7,
+            "fidelity_consecutive_failures": 2,
+            "fidelity_first_failure_at": "2026-12-21T14:03:41",
+            "health_consecutive_failures": 5,
+            "health_first_failure_at": "2026-12-21T14:03:34",
+            "last_failure_at": "2026-12-21T14:03:57",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:03:57",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 3,
+          "capture_lines_after": 3,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg1 bad-host cycle 8",
+          "host": "http://127.0.0.1:9",
+          "host_kind": "closed-port",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:9",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg1-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg1-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 4.251,
+          "pid": 518851,
+          "receipt": {
+            "alert_active": true,
+            "check": "health",
+            "checked_at": "2026-12-21T14:04:01",
+            "consecutive": {
+              "fidelity": 2,
+              "health": 6
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:9",
+            "ok": true,
+            "reason": "ConnectError: [Errno 111] Connection refused",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg1-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:03:45",
+            "cycles": 7,
+            "fidelity_consecutive_failures": 2,
+            "fidelity_first_failure_at": "2026-12-21T14:03:41",
+            "health_consecutive_failures": 5,
+            "health_first_failure_at": "2026-12-21T14:03:34",
+            "last_failure_at": "2026-12-21T14:03:57",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:03:57",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:03:45",
+            "cycles": 8,
+            "fidelity_consecutive_failures": 2,
+            "fidelity_first_failure_at": "2026-12-21T14:03:41",
+            "health_consecutive_failures": 6,
+            "health_first_failure_at": "2026-12-21T14:03:34",
+            "last_failure_at": "2026-12-21T14:04:01",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:04:01",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 3,
+          "capture_lines_after": 3,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg1 bad-host cycle 9",
+          "host": "http://127.0.0.1:9",
+          "host_kind": "closed-port",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:9",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg1-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg1-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.745,
+          "pid": 518882,
+          "receipt": {
+            "alert_active": true,
+            "check": "fidelity",
+            "checked_at": "2026-12-21T14:04:05",
+            "consecutive": {
+              "fidelity": 3,
+              "health": 6
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:9",
+            "ok": true,
+            "reason": "ConnectError: All connection attempts failed",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg1-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:03:45",
+            "cycles": 8,
+            "fidelity_consecutive_failures": 2,
+            "fidelity_first_failure_at": "2026-12-21T14:03:41",
+            "health_consecutive_failures": 6,
+            "health_first_failure_at": "2026-12-21T14:03:34",
+            "last_failure_at": "2026-12-21T14:04:01",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:04:01",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:03:45",
+            "cycles": 9,
+            "fidelity_consecutive_failures": 3,
+            "fidelity_first_failure_at": "2026-12-21T14:03:41",
+            "health_consecutive_failures": 6,
+            "health_first_failure_at": "2026-12-21T14:03:34",
+            "last_failure_at": "2026-12-21T14:04:05",
+            "last_failure_reason": "ConnectError: All connection attempts failed",
+            "last_probe_at": "2026-12-21T14:04:05",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 3,
+          "capture_lines_after": 3,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg1 bad-host cycle 10",
+          "host": "http://127.0.0.1:9",
+          "host_kind": "closed-port",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:9",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg1-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg1-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 4.008,
+          "pid": 518932,
+          "receipt": {
+            "alert_active": true,
+            "check": "health",
+            "checked_at": "2026-12-21T14:04:09",
+            "consecutive": {
+              "fidelity": 3,
+              "health": 7
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:9",
+            "ok": true,
+            "reason": "ConnectError: [Errno 111] Connection refused",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg1-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:03:45",
+            "cycles": 9,
+            "fidelity_consecutive_failures": 3,
+            "fidelity_first_failure_at": "2026-12-21T14:03:41",
+            "health_consecutive_failures": 6,
+            "health_first_failure_at": "2026-12-21T14:03:34",
+            "last_failure_at": "2026-12-21T14:04:05",
+            "last_failure_reason": "ConnectError: All connection attempts failed",
+            "last_probe_at": "2026-12-21T14:04:05",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:03:45",
+            "cycles": 10,
+            "fidelity_consecutive_failures": 3,
+            "fidelity_first_failure_at": "2026-12-21T14:03:41",
+            "health_consecutive_failures": 7,
+            "health_first_failure_at": "2026-12-21T14:03:34",
+            "last_failure_at": "2026-12-21T14:04:09",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:04:09",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 3,
+          "capture_lines_after": 3,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg1 bad-host cycle 11",
+          "host": "http://127.0.0.1:9",
+          "host_kind": "closed-port",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:9",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg1-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg1-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.987,
+          "pid": 518983,
+          "receipt": {
+            "alert_active": true,
+            "check": "health",
+            "checked_at": "2026-12-21T14:04:13",
+            "consecutive": {
+              "fidelity": 3,
+              "health": 8
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:9",
+            "ok": true,
+            "reason": "ConnectError: [Errno 111] Connection refused",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg1-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:03:45",
+            "cycles": 10,
+            "fidelity_consecutive_failures": 3,
+            "fidelity_first_failure_at": "2026-12-21T14:03:41",
+            "health_consecutive_failures": 7,
+            "health_first_failure_at": "2026-12-21T14:03:34",
+            "last_failure_at": "2026-12-21T14:04:09",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:04:09",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:03:45",
+            "cycles": 11,
+            "fidelity_consecutive_failures": 3,
+            "fidelity_first_failure_at": "2026-12-21T14:03:41",
+            "health_consecutive_failures": 8,
+            "health_first_failure_at": "2026-12-21T14:03:34",
+            "last_failure_at": "2026-12-21T14:04:13",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:04:13",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 3,
+          "capture_lines_after": 3,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": "",
+          "alert_payload": {
+            "captured_at": "2026-12-21T14:03:45.433500+00:00",
+            "check": "health",
+            "host": "http://127.0.0.1:9",
+            "notice_kind": "alert",
+            "payload": "RAG dependency alert: lightrag is failing its health checks. Dependency: lightrag Host: http://127.0.0.1:9 Consecutive failures: 3 (threshold 3) Streak started: 2026-12-21T14:03:34 (health check) First failure: 2026-12-21T14:03:34 Last failure: 2026-12-21T14:03:45 Last failure reason: ConnectErro...",
+            "record": "runner-transition",
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg1-state.json"
+          }
+        }
+      ]
+    },
+    {
+      "proof": {
+        "kind": "SIMULATED",
+        "live_cycles": [],
+        "simulated_cycles": [
+          "leg2 bad-host cycle 1"
+        ],
+        "host_kinds": [
+          "closed-port"
+        ],
+        "statement": "Proved SIMULATED: every cycle in this leg ran against a closed local port (127.0.0.1:9). The real RAG host was not used."
+      },
+      "leg": 2,
+      "name": "negative control: one bad-host cycle notifies nobody",
+      "status": "pass",
+      "checks": [
+        {
+          "name": "runner exit code 0",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "consecutive health failures == 1",
+          "ok": true,
+          "detail": "observed=1 (receipt=1, state=1)"
+        },
+        {
+          "name": "transition is 'none'",
+          "ok": true,
+          "detail": "observed transition='none'"
+        },
+        {
+          "name": "NO capture line was produced (no notification at all)",
+          "ok": true,
+          "detail": "notifications=0 lines=[]"
+        }
+      ],
+      "notes": [],
+      "cycles": [
+        {
+          "label": "leg2 bad-host cycle 1",
+          "host": "http://127.0.0.1:9",
+          "host_kind": "closed-port",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:9",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg2-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg2-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.401,
+          "pid": 519036,
+          "receipt": {
+            "alert_active": false,
+            "check": "health",
+            "checked_at": "2026-12-21T14:04:16",
+            "consecutive": {
+              "fidelity": 0,
+              "health": 1
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:9",
+            "ok": true,
+            "reason": "ConnectError: [Errno 111] Connection refused",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg2-state.json",
+            "transition": "none"
+          },
+          "state_before": {},
+          "state_after": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 1,
+            "fidelity_consecutive_failures": 0,
+            "fidelity_first_failure_at": "",
+            "health_consecutive_failures": 1,
+            "health_first_failure_at": "2026-12-21T14:04:16",
+            "last_failure_at": "2026-12-21T14:04:16",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:04:16",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 0,
+          "capture_lines_after": 0,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        }
+      ]
+    },
+    {
+      "proof": {
+        "kind": "MIXED",
+        "live_cycles": [
+          "leg3 good-host cycle (LIVE)"
+        ],
+        "simulated_cycles": [
+          "leg3 priming bad-host cycle (simulated)"
+        ],
+        "host_kinds": [
+          "closed-port",
+          "live"
+        ],
+        "statement": "MIXED: the simulated cycle(s) ran against a closed local port (127.0.0.1:9), and the good-host cycle(s) ran LIVE against the real RAG host."
+      },
+      "leg": 3,
+      "name": "good host: silence, and the failure streak resets",
+      "status": "pass",
+      "checks": [
+        {
+          "name": "the priming cycle left a failure streak of 1 to reset",
+          "ok": true,
+          "detail": "state streak=1"
+        },
+        {
+          "name": "runner exit code 0",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "the health streak is 0",
+          "ok": true,
+          "detail": "observed=0 (receipt=0, state=0)"
+        },
+        {
+          "name": "the fidelity streak is 0",
+          "ok": true,
+          "detail": "observed=0 (receipt=0, state=0)"
+        },
+        {
+          "name": "the transition is 'none'",
+          "ok": true,
+          "detail": "observed transition='none'"
+        },
+        {
+          "name": "NO capture line was produced (silence)",
+          "ok": true,
+          "detail": "notifications=0"
+        },
+        {
+          "name": "the receipt reports ok=true",
+          "ok": true,
+          "detail": "ok=True"
+        },
+        {
+          "name": "the state file shows the streak RESET (1 -> 0)",
+          "ok": true,
+          "detail": "state streak before=1 after=0"
+        }
+      ],
+      "notes": [],
+      "cycles": [
+        {
+          "label": "leg3 priming bad-host cycle (simulated)",
+          "host": "http://127.0.0.1:9",
+          "host_kind": "closed-port",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:9",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg3-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg3-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.68,
+          "pid": 519066,
+          "receipt": {
+            "alert_active": false,
+            "check": "health",
+            "checked_at": "2026-12-21T14:04:20",
+            "consecutive": {
+              "fidelity": 0,
+              "health": 1
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:9",
+            "ok": true,
+            "reason": "ConnectError: [Errno 111] Connection refused",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg3-state.json",
+            "transition": "none"
+          },
+          "state_before": {},
+          "state_after": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 1,
+            "fidelity_consecutive_failures": 0,
+            "fidelity_first_failure_at": "",
+            "health_consecutive_failures": 1,
+            "health_first_failure_at": "2026-12-21T14:04:20",
+            "last_failure_at": "2026-12-21T14:04:20",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:04:20",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 0,
+          "capture_lines_after": 0,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg3 good-host cycle (LIVE)",
+          "host": "https://rag.mtri.app",
+          "host_kind": "live",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "https://rag.mtri.app",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg3-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg3-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.691,
+          "pid": 519103,
+          "receipt": {
+            "alert_active": false,
+            "check": "health",
+            "checked_at": "2026-12-21T14:04:23",
+            "consecutive": {
+              "fidelity": 0,
+              "health": 0
+            },
+            "delivered": [],
+            "host": "https://rag.mtri.app",
+            "ok": true,
+            "reason": "ok",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg3-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 1,
+            "fidelity_consecutive_failures": 0,
+            "fidelity_first_failure_at": "",
+            "health_consecutive_failures": 1,
+            "health_first_failure_at": "2026-12-21T14:04:20",
+            "last_failure_at": "2026-12-21T14:04:20",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:04:20",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 2,
+            "fidelity_consecutive_failures": 0,
+            "fidelity_first_failure_at": "",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "2026-12-21T14:04:20",
+            "last_failure_at": "2026-12-21T14:04:20",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:04:23",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 0,
+          "capture_lines_after": 0,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        }
+      ]
+    },
+    {
+      "proof": {
+        "kind": "MIXED",
+        "live_cycles": [
+          "leg4 good-host cycle 1 (LIVE)",
+          "leg4 good-host cycle 2 (LIVE)",
+          "leg4 good-host silence cycle (LIVE)"
+        ],
+        "simulated_cycles": [
+          "leg4 bad-host cycle 1",
+          "leg4 bad-host cycle 2",
+          "leg4 bad-host cycle 3",
+          "leg4 bad-host cycle 4"
+        ],
+        "host_kinds": [
+          "closed-port",
+          "closed-port",
+          "closed-port",
+          "closed-port",
+          "live",
+          "live",
+          "live"
+        ],
+        "statement": "MIXED: the simulated cycle(s) ran against a closed local port (127.0.0.1:9), and the good-host cycle(s) ran LIVE against the real RAG host."
+      },
+      "leg": 4,
+      "name": "recovery: exactly one recovery note, then silence",
+      "status": "pass",
+      "checks": [
+        {
+          "name": "the alert fired during the priming",
+          "ok": true,
+          "detail": "cycles run=4"
+        },
+        {
+          "name": "the alert fired before the recovery",
+          "ok": true,
+          "detail": "transition='alert'"
+        },
+        {
+          "name": "good-host cycle 1: runner exit code 0 (capture-only)",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "good-host cycle 2: runner exit code 0 (capture-only)",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "the transition is 'recovery' once both streaks are healthy",
+          "ok": true,
+          "detail": "recovery seen=True"
+        },
+        {
+          "name": "recovery_at is set",
+          "ok": true,
+          "detail": "key='recovery_at' value='2026-12-21T14:04:47'"
+        },
+        {
+          "name": "EXACTLY ONE recovery capture line",
+          "ok": true,
+          "detail": "notifications=1 lines=['{\"captured_at\": \"2026-12-21T14:04:48.050077+00:00\", \"check\": \"fidelity\", \"host\": \"https://rag.mtri.app\", \"notice_kind\": \"recovery\", \"payload\": \"RAG dependency recovered: lightrag is answering health checks again. Dependency: lightrag Host: https://rag.mtri.app Recovered at: 2026-12-21T14:04:47 Consecutive failures: 0 (both failure streaks reset on recovery) First failure: 2026-12-21T14:04:27 Last failure: 2026-12-21T14:04:39 Last failure...\", \"record\": \"runner-transition\", \"state_file\": \"/tmp/rag-health-proof-jej9zdmp/leg4-state.json\"}', '{\"surface\": \"ari-seat\", \"notice_kind\": \"recovery\", \"message\": \"RAG dependency recovered: lightrag is answering health checks again.\\\\nDependency: lightrag\\\\nHost: https://rag.mtri.app\\\\nRecovered at: 2026-12-21T14:04:47\\\\nConsecutive failures: 0 (both failure streaks reset on recovery)\\\\nFirst failure: 2026-12-21T14:04:27\\\\nLast failure: 2026-12-21T14:04:39\\\\nLast failure reason: ConnectError: [Errno 111] Connection refused\\\\nAlert fired at: 2026-12-21T14:04:39\\\\nAction: the RAG (LightRAG) dependency is reachable again; the alert is cleared and a new outage will alert afresh.\", \"captured_at\": \"2026-12-21T14:04:48.248356+00:00\"}', '{\"surface\": \"ari-room\", \"notice_kind\": \"recovery\", \"message\": \"RAG dependency recovered: lightrag is answering health checks again.\\\\nDependency: lightrag\\\\nHost: https://rag.mtri.app\\\\nRecovered at: 2026-12-21T14:04:47\\\\nConsecutive failures: 0 (both failure streaks reset on recovery)\\\\nFirst failure: 2026-12-21T14:04:27\\\\nLast failure: 2026-12-21T14:04:39\\\\nLast failure reason: ConnectError: [Errno 111] Connection refused\\\\nAlert fired at: 2026-12-21T14:04:39\\\\nAction: the RAG (LightRAG) dependency is reachable again; the alert is cleared and a new outage will alert afresh.\", \"captured_at\": \"2026-12-21T14:04:48.248863+00:00\"}']"
+        },
+        {
+          "name": "the NEXT good-host cycle produces NO new capture line (silence after recovery)",
+          "ok": true,
+          "detail": "notifications=0 lines=[]"
+        },
+        {
+          "name": "the transition after the recovery is 'none'",
+          "ok": true,
+          "detail": "transition='none'"
+        }
+      ],
+      "notes": [
+        "the recovery capture line identifies itself as a recovery"
+      ],
+      "cycles": [
+        {
+          "label": "leg4 bad-host cycle 1",
+          "host": "http://127.0.0.1:9",
+          "host_kind": "closed-port",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:9",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg4-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg4-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.605,
+          "pid": 519224,
+          "receipt": {
+            "alert_active": false,
+            "check": "health",
+            "checked_at": "2026-12-21T14:04:27",
+            "consecutive": {
+              "fidelity": 0,
+              "health": 1
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:9",
+            "ok": true,
+            "reason": "ConnectError: [Errno 111] Connection refused",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg4-state.json",
+            "transition": "none"
+          },
+          "state_before": {},
+          "state_after": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 1,
+            "fidelity_consecutive_failures": 0,
+            "fidelity_first_failure_at": "",
+            "health_consecutive_failures": 1,
+            "health_first_failure_at": "2026-12-21T14:04:27",
+            "last_failure_at": "2026-12-21T14:04:27",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:04:27",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 0,
+          "capture_lines_after": 0,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg4 bad-host cycle 2",
+          "host": "http://127.0.0.1:9",
+          "host_kind": "closed-port",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:9",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg4-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg4-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.944,
+          "pid": 519264,
+          "receipt": {
+            "alert_active": false,
+            "check": "health",
+            "checked_at": "2026-12-21T14:04:31",
+            "consecutive": {
+              "fidelity": 0,
+              "health": 2
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:9",
+            "ok": true,
+            "reason": "ConnectError: [Errno 111] Connection refused",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg4-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 1,
+            "fidelity_consecutive_failures": 0,
+            "fidelity_first_failure_at": "",
+            "health_consecutive_failures": 1,
+            "health_first_failure_at": "2026-12-21T14:04:27",
+            "last_failure_at": "2026-12-21T14:04:27",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:04:27",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 2,
+            "fidelity_consecutive_failures": 0,
+            "fidelity_first_failure_at": "",
+            "health_consecutive_failures": 2,
+            "health_first_failure_at": "2026-12-21T14:04:27",
+            "last_failure_at": "2026-12-21T14:04:31",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:04:31",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 0,
+          "capture_lines_after": 0,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg4 bad-host cycle 3",
+          "host": "http://127.0.0.1:9",
+          "host_kind": "closed-port",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:9",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg4-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg4-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.839,
+          "pid": 519445,
+          "receipt": {
+            "alert_active": false,
+            "check": "fidelity",
+            "checked_at": "2026-12-21T14:04:35",
+            "consecutive": {
+              "fidelity": 1,
+              "health": 2
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:9",
+            "ok": true,
+            "reason": "ConnectError: All connection attempts failed",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg4-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 2,
+            "fidelity_consecutive_failures": 0,
+            "fidelity_first_failure_at": "",
+            "health_consecutive_failures": 2,
+            "health_first_failure_at": "2026-12-21T14:04:27",
+            "last_failure_at": "2026-12-21T14:04:31",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:04:31",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 3,
+            "fidelity_consecutive_failures": 1,
+            "fidelity_first_failure_at": "2026-12-21T14:04:35",
+            "health_consecutive_failures": 2,
+            "health_first_failure_at": "2026-12-21T14:04:27",
+            "last_failure_at": "2026-12-21T14:04:35",
+            "last_failure_reason": "ConnectError: All connection attempts failed",
+            "last_probe_at": "2026-12-21T14:04:35",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 0,
+          "capture_lines_after": 0,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg4 bad-host cycle 4",
+          "host": "http://127.0.0.1:9",
+          "host_kind": "closed-port",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:9",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg4-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg4-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 4.294,
+          "pid": 519684,
+          "receipt": {
+            "alert_active": true,
+            "check": "health",
+            "checked_at": "2026-12-21T14:04:39",
+            "consecutive": {
+              "fidelity": 1,
+              "health": 3
+            },
+            "delivered": [
+              {
+                "captured": true,
+                "delivered": false,
+                "surface": "ari-seat"
+              },
+              {
+                "captured": true,
+                "delivered": false,
+                "surface": "ari-room"
+              }
+            ],
+            "host": "http://127.0.0.1:9",
+            "ok": true,
+            "reason": "ConnectError: [Errno 111] Connection refused",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg4-state.json",
+            "transition": "alert"
+          },
+          "state_before": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 3,
+            "fidelity_consecutive_failures": 1,
+            "fidelity_first_failure_at": "2026-12-21T14:04:35",
+            "health_consecutive_failures": 2,
+            "health_first_failure_at": "2026-12-21T14:04:27",
+            "last_failure_at": "2026-12-21T14:04:35",
+            "last_failure_reason": "ConnectError: All connection attempts failed",
+            "last_probe_at": "2026-12-21T14:04:35",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:04:39",
+            "cycles": 4,
+            "fidelity_consecutive_failures": 1,
+            "fidelity_first_failure_at": "2026-12-21T14:04:35",
+            "health_consecutive_failures": 3,
+            "health_first_failure_at": "2026-12-21T14:04:27",
+            "last_failure_at": "2026-12-21T14:04:39",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:04:39",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 0,
+          "capture_lines_after": 3,
+          "new_capture_lines": [
+            "{\"captured_at\": \"2026-12-21T14:04:39.366854+00:00\", \"check\": \"health\", \"host\": \"http://127.0.0.1:9\", \"notice_kind\": \"alert\", \"payload\": \"RAG dependency alert: lightrag is failing its health checks. Dependency: lightrag Host: http://127.0.0.1:9 Consecutive failures: 3 (threshold 3) Streak started: 2026-12-21T14:04:27 (health check) First failure: 2026-12-21T14:04:27 Last failure: 2026-12-21T14:04:39 Last failure reason: ConnectErro...\", \"record\": \"runner-transition\", \"state_file\": \"/tmp/rag-health-proof-jej9zdmp/leg4-state.json\"}",
+            "{\"surface\": \"ari-seat\", \"notice_kind\": \"alert\", \"message\": \"RAG dependency alert: lightrag is failing its health checks.\\nDependency: lightrag\\nHost: http://127.0.0.1:9\\nConsecutive failures: 3 (threshold 3)\\nStreak started: 2026-12-21T14:04:27 (health check)\\nFirst failure: 2026-12-21T14:04:27\\nLast failure: 2026-12-21T14:04:39\\nLast failure reason: ConnectError: [Errno 111] Connection refused\\nHealth streak: 3 (since 2026-12-21T14:04:27)\\nFidelity streak: 1 (since 2026-12-21T14:04:35)\\nAlert fired at: 2026-12-21T14:04:39\\nAction: the RAG (LightRAG) backend is unreachable or unhealthy, so RAG-backed features fail until it recovers. The daemon boot gate will also refuse to start while the dependency is down.\", \"captured_at\": \"2026-12-21T14:04:39.466675+00:00\"}",
+            "{\"surface\": \"ari-room\", \"notice_kind\": \"alert\", \"message\": \"RAG dependency alert: lightrag is failing its health checks.\\nDependency: lightrag\\nHost: http://127.0.0.1:9\\nConsecutive failures: 3 (threshold 3)\\nStreak started: 2026-12-21T14:04:27 (health check)\\nFirst failure: 2026-12-21T14:04:27\\nLast failure: 2026-12-21T14:04:39\\nLast failure reason: ConnectError: [Errno 111] Connection refused\\nHealth streak: 3 (since 2026-12-21T14:04:27)\\nFidelity streak: 1 (since 2026-12-21T14:04:35)\\nAlert fired at: 2026-12-21T14:04:39\\nAction: the RAG (LightRAG) backend is unreachable or unhealthy, so RAG-backed features fail until it recovers. The daemon boot gate will also refuse to start while the dependency is down.\", \"captured_at\": \"2026-12-21T14:04:39.467902+00:00\"}"
+          ],
+          "delivered": [
+            {
+              "captured": true,
+              "delivered": false,
+              "surface": "ari-seat"
+            },
+            {
+              "captured": true,
+              "delivered": false,
+              "surface": "ari-room"
+            }
+          ],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg4 good-host cycle 1 (LIVE)",
+          "host": "https://rag.mtri.app",
+          "host_kind": "live",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "https://rag.mtri.app",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg4-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg4-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.744,
+          "pid": 519772,
+          "receipt": {
+            "alert_active": true,
+            "check": "health",
+            "checked_at": "2026-12-21T14:04:43",
+            "consecutive": {
+              "fidelity": 1,
+              "health": 0
+            },
+            "delivered": [],
+            "host": "https://rag.mtri.app",
+            "ok": true,
+            "reason": "ok",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg4-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:04:39",
+            "cycles": 4,
+            "fidelity_consecutive_failures": 1,
+            "fidelity_first_failure_at": "2026-12-21T14:04:35",
+            "health_consecutive_failures": 3,
+            "health_first_failure_at": "2026-12-21T14:04:27",
+            "last_failure_at": "2026-12-21T14:04:39",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:04:39",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:04:39",
+            "cycles": 5,
+            "fidelity_consecutive_failures": 1,
+            "fidelity_first_failure_at": "2026-12-21T14:04:35",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "2026-12-21T14:04:27",
+            "last_failure_at": "2026-12-21T14:04:39",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:04:43",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 3,
+          "capture_lines_after": 3,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg4 good-host cycle 2 (LIVE)",
+          "host": "https://rag.mtri.app",
+          "host_kind": "live",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "https://rag.mtri.app",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg4-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg4-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 4.994,
+          "pid": 519854,
+          "receipt": {
+            "alert_active": false,
+            "check": "fidelity",
+            "checked_at": "2026-12-21T14:04:47",
+            "consecutive": {
+              "fidelity": 0,
+              "health": 0
+            },
+            "delivered": [
+              {
+                "captured": true,
+                "delivered": false,
+                "surface": "ari-seat"
+              },
+              {
+                "captured": true,
+                "delivered": false,
+                "surface": "ari-room"
+              }
+            ],
+            "host": "https://rag.mtri.app",
+            "ok": true,
+            "reason": "ok",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg4-state.json",
+            "transition": "recovery"
+          },
+          "state_before": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:04:39",
+            "cycles": 5,
+            "fidelity_consecutive_failures": 1,
+            "fidelity_first_failure_at": "2026-12-21T14:04:35",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "2026-12-21T14:04:27",
+            "last_failure_at": "2026-12-21T14:04:39",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:04:43",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": false,
+            "alert_fired_at": "2026-12-21T14:04:39",
+            "cycles": 6,
+            "fidelity_consecutive_failures": 0,
+            "fidelity_first_failure_at": "2026-12-21T14:04:35",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "2026-12-21T14:04:27",
+            "last_failure_at": "2026-12-21T14:04:39",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:04:47",
+            "last_transition": "recovery",
+            "recovery_at": "2026-12-21T14:04:47"
+          },
+          "capture_lines_before": 3,
+          "capture_lines_after": 6,
+          "new_capture_lines": [
+            "{\"captured_at\": \"2026-12-21T14:04:48.050077+00:00\", \"check\": \"fidelity\", \"host\": \"https://rag.mtri.app\", \"notice_kind\": \"recovery\", \"payload\": \"RAG dependency recovered: lightrag is answering health checks again. Dependency: lightrag Host: https://rag.mtri.app Recovered at: 2026-12-21T14:04:47 Consecutive failures: 0 (both failure streaks reset on recovery) First failure: 2026-12-21T14:04:27 Last failure: 2026-12-21T14:04:39 Last failure...\", \"record\": \"runner-transition\", \"state_file\": \"/tmp/rag-health-proof-jej9zdmp/leg4-state.json\"}",
+            "{\"surface\": \"ari-seat\", \"notice_kind\": \"recovery\", \"message\": \"RAG dependency recovered: lightrag is answering health checks again.\\nDependency: lightrag\\nHost: https://rag.mtri.app\\nRecovered at: 2026-12-21T14:04:47\\nConsecutive failures: 0 (both failure streaks reset on recovery)\\nFirst failure: 2026-12-21T14:04:27\\nLast failure: 2026-12-21T14:04:39\\nLast failure reason: ConnectError: [Errno 111] Connection refused\\nAlert fired at: 2026-12-21T14:04:39\\nAction: the RAG (LightRAG) dependency is reachable again; the alert is cleared and a new outage will alert afresh.\", \"captured_at\": \"2026-12-21T14:04:48.248356+00:00\"}",
+            "{\"surface\": \"ari-room\", \"notice_kind\": \"recovery\", \"message\": \"RAG dependency recovered: lightrag is answering health checks again.\\nDependency: lightrag\\nHost: https://rag.mtri.app\\nRecovered at: 2026-12-21T14:04:47\\nConsecutive failures: 0 (both failure streaks reset on recovery)\\nFirst failure: 2026-12-21T14:04:27\\nLast failure: 2026-12-21T14:04:39\\nLast failure reason: ConnectError: [Errno 111] Connection refused\\nAlert fired at: 2026-12-21T14:04:39\\nAction: the RAG (LightRAG) dependency is reachable again; the alert is cleared and a new outage will alert afresh.\", \"captured_at\": \"2026-12-21T14:04:48.248863+00:00\"}"
+          ],
+          "delivered": [
+            {
+              "captured": true,
+              "delivered": false,
+              "surface": "ari-seat"
+            },
+            {
+              "captured": true,
+              "delivered": false,
+              "surface": "ari-room"
+            }
+          ],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg4 good-host silence cycle (LIVE)",
+          "host": "https://rag.mtri.app",
+          "host_kind": "live",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "https://rag.mtri.app",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg4-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg4-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 4.046,
+          "pid": 519933,
+          "receipt": {
+            "alert_active": false,
+            "check": "health",
+            "checked_at": "2026-12-21T14:04:52",
+            "consecutive": {
+              "fidelity": 0,
+              "health": 0
+            },
+            "delivered": [],
+            "host": "https://rag.mtri.app",
+            "ok": true,
+            "reason": "ok",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg4-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": false,
+            "alert_fired_at": "2026-12-21T14:04:39",
+            "cycles": 6,
+            "fidelity_consecutive_failures": 0,
+            "fidelity_first_failure_at": "2026-12-21T14:04:35",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "2026-12-21T14:04:27",
+            "last_failure_at": "2026-12-21T14:04:39",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:04:47",
+            "last_transition": "recovery",
+            "recovery_at": "2026-12-21T14:04:47"
+          },
+          "state_after": {
+            "alert_active": false,
+            "alert_fired_at": "2026-12-21T14:04:39",
+            "cycles": 7,
+            "fidelity_consecutive_failures": 0,
+            "fidelity_first_failure_at": "2026-12-21T14:04:35",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "2026-12-21T14:04:27",
+            "last_failure_at": "2026-12-21T14:04:39",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:04:52",
+            "last_transition": "recovery",
+            "recovery_at": "2026-12-21T14:04:47"
+          },
+          "capture_lines_before": 6,
+          "capture_lines_after": 6,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        }
+      ]
+    },
+    {
+      "proof": {
+        "kind": "SIMULATED",
+        "live_cycles": [],
+        "simulated_cycles": [
+          "leg5 bad-host cycle 1 (process A)",
+          "leg5 bad-host cycle 2 (process B)"
+        ],
+        "host_kinds": [
+          "closed-port",
+          "closed-port"
+        ],
+        "statement": "Proved SIMULATED: every cycle in this leg ran against a closed local port (127.0.0.1:9). The real RAG host was not used."
+      },
+      "leg": 5,
+      "name": "durability: the streak survives the process boundary",
+      "status": "pass",
+      "checks": [
+        {
+          "name": "the first cycle exited 0",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "the second cycle exited 0",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "the two cycles ran in DIFFERENT processes",
+          "ok": true,
+          "detail": "pid A=520043 pid B=520253"
+        },
+        {
+          "name": "the first cycle counted 1 failure",
+          "ok": true,
+          "detail": "observed=1"
+        },
+        {
+          "name": "the second cycle counted 2 failures (the streak carried across the process boundary)",
+          "ok": true,
+          "detail": "observed=2"
+        },
+        {
+          "name": "the state file on disk carries the streak",
+          "ok": true,
+          "detail": "state streak after cycle 2 = 2"
+        }
+      ],
+      "notes": [],
+      "cycles": [
+        {
+          "label": "leg5 bad-host cycle 1 (process A)",
+          "host": "http://127.0.0.1:9",
+          "host_kind": "closed-port",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:9",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg5-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg5-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.908,
+          "pid": 520043,
+          "receipt": {
+            "alert_active": false,
+            "check": "health",
+            "checked_at": "2026-12-21T14:04:56",
+            "consecutive": {
+              "fidelity": 0,
+              "health": 1
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:9",
+            "ok": true,
+            "reason": "ConnectError: [Errno 111] Connection refused",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg5-state.json",
+            "transition": "none"
+          },
+          "state_before": {},
+          "state_after": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 1,
+            "fidelity_consecutive_failures": 0,
+            "fidelity_first_failure_at": "",
+            "health_consecutive_failures": 1,
+            "health_first_failure_at": "2026-12-21T14:04:56",
+            "last_failure_at": "2026-12-21T14:04:56",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:04:56",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 0,
+          "capture_lines_after": 0,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg5 bad-host cycle 2 (process B)",
+          "host": "http://127.0.0.1:9",
+          "host_kind": "closed-port",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:9",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg5-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg5-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.393,
+          "pid": 520253,
+          "receipt": {
+            "alert_active": false,
+            "check": "health",
+            "checked_at": "2026-12-21T14:04:59",
+            "consecutive": {
+              "fidelity": 0,
+              "health": 2
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:9",
+            "ok": true,
+            "reason": "ConnectError: [Errno 111] Connection refused",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg5-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 1,
+            "fidelity_consecutive_failures": 0,
+            "fidelity_first_failure_at": "",
+            "health_consecutive_failures": 1,
+            "health_first_failure_at": "2026-12-21T14:04:56",
+            "last_failure_at": "2026-12-21T14:04:56",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:04:56",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 2,
+            "fidelity_consecutive_failures": 0,
+            "fidelity_first_failure_at": "",
+            "health_consecutive_failures": 2,
+            "health_first_failure_at": "2026-12-21T14:04:56",
+            "last_failure_at": "2026-12-21T14:04:59",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:04:59",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 0,
+          "capture_lines_after": 0,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        }
+      ]
+    },
+    {
+      "proof": {
+        "kind": "SIMULATED",
+        "live_cycles": [],
+        "simulated_cycles": [
+          "leg6 priming bad-host cycle (simulated)",
+          "leg6 stub cycle 1 (server error on the fidelity probe)",
+          "leg6 stub cycle 2 (server error on the fidelity probe)"
+        ],
+        "host_kinds": [
+          "closed-port",
+          "local-stub",
+          "local-stub"
+        ],
+        "statement": "Proved SIMULATED: every cycle in this leg ran against a closed local port (127.0.0.1:9) and a local loopback stub. The real RAG host was not used."
+      },
+      "leg": 6,
+      "name": "fidelity independence: a fidelity failure does not reset the health streak",
+      "status": "pass",
+      "checks": [
+        {
+          "name": "a health-OK / fidelity-FAIL cycle resets the health streak to 0 (the health probe passed; the fidelity failure did not touch it)",
+          "ok": true,
+          "detail": "primed=1 health after=0"
+        },
+        {
+          "name": "the fidelity streak is what climbed",
+          "ok": true,
+          "detail": "fidelity streak=1"
+        },
+        {
+          "name": "the fidelity failure did NOT reset the fidelity streak to 0",
+          "ok": true,
+          "detail": "fidelity streak=1"
+        },
+        {
+          "name": "the health streak did NOT accumulate from the fidelity failure",
+          "ok": true,
+          "detail": "health streak=0 (would be >0 if the fidelity failure leaked)"
+        }
+      ],
+      "notes": [
+        "driven with the stub shape: server error on the fidelity probe (POST /query/data -> 500)"
+      ],
+      "cycles": [
+        {
+          "label": "leg6 priming bad-host cycle (simulated)",
+          "host": "http://127.0.0.1:9",
+          "host_kind": "closed-port",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:9",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg6-state-0.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg6-capture-0.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.671,
+          "pid": 520580,
+          "receipt": {
+            "alert_active": false,
+            "check": "health",
+            "checked_at": "2026-12-21T14:05:03",
+            "consecutive": {
+              "fidelity": 0,
+              "health": 1
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:9",
+            "ok": true,
+            "reason": "ConnectError: [Errno 111] Connection refused",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg6-state-0.json",
+            "transition": "none"
+          },
+          "state_before": {},
+          "state_after": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 1,
+            "fidelity_consecutive_failures": 0,
+            "fidelity_first_failure_at": "",
+            "health_consecutive_failures": 1,
+            "health_first_failure_at": "2026-12-21T14:05:03",
+            "last_failure_at": "2026-12-21T14:05:03",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:05:03",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 0,
+          "capture_lines_after": 0,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg6 stub cycle 1 (server error on the fidelity probe)",
+          "host": "http://127.0.0.1:35451",
+          "host_kind": "local-stub",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:35451",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg6-state-0.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg6-capture-0.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "2",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 4.197,
+          "pid": 520735,
+          "receipt": {
+            "alert_active": false,
+            "check": "fidelity",
+            "checked_at": "2026-12-21T14:05:07",
+            "consecutive": {
+              "fidelity": 1,
+              "health": 1
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:35451",
+            "ok": true,
+            "reason": "HTTP 500",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg6-state-0.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 1,
+            "fidelity_consecutive_failures": 0,
+            "fidelity_first_failure_at": "",
+            "health_consecutive_failures": 1,
+            "health_first_failure_at": "2026-12-21T14:05:03",
+            "last_failure_at": "2026-12-21T14:05:03",
+            "last_failure_reason": "ConnectError: [Errno 111] Connection refused",
+            "last_probe_at": "2026-12-21T14:05:03",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 2,
+            "fidelity_consecutive_failures": 1,
+            "fidelity_first_failure_at": "2026-12-21T14:05:07",
+            "health_consecutive_failures": 1,
+            "health_first_failure_at": "2026-12-21T14:05:03",
+            "last_failure_at": "2026-12-21T14:05:07",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:05:07",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 0,
+          "capture_lines_after": 0,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg6 stub cycle 2 (server error on the fidelity probe)",
+          "host": "http://127.0.0.1:35451",
+          "host_kind": "local-stub",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:35451",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg6-state-0.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg6-capture-0.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "2",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.74,
+          "pid": 520826,
+          "receipt": {
+            "alert_active": false,
+            "check": "health",
+            "checked_at": "2026-12-21T14:05:11",
+            "consecutive": {
+              "fidelity": 1,
+              "health": 0
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:35451",
+            "ok": true,
+            "reason": "ok",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg6-state-0.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 2,
+            "fidelity_consecutive_failures": 1,
+            "fidelity_first_failure_at": "2026-12-21T14:05:07",
+            "health_consecutive_failures": 1,
+            "health_first_failure_at": "2026-12-21T14:05:03",
+            "last_failure_at": "2026-12-21T14:05:07",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:05:07",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 3,
+            "fidelity_consecutive_failures": 1,
+            "fidelity_first_failure_at": "2026-12-21T14:05:07",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "2026-12-21T14:05:03",
+            "last_failure_at": "2026-12-21T14:05:07",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:05:11",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 0,
+          "capture_lines_after": 0,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        }
+      ]
+    },
+    {
+      "proof": {
+        "kind": "MIXED",
+        "live_cycles": [
+          "leg7 good-host cycle 1 (LIVE)",
+          "leg7 good-host cycle 2 (LIVE)",
+          "leg7 good-host cycle 3 (LIVE)",
+          "leg7 good-host silence cycle 1 (LIVE)"
+        ],
+        "simulated_cycles": [
+          "leg7 stub priming cycle 1",
+          "leg7 stub priming cycle 2",
+          "leg7 stub priming cycle 3",
+          "leg7 stub priming cycle 4",
+          "leg7 stub priming cycle 5",
+          "leg7 stub priming cycle 6",
+          "leg7 stub priming cycle 7",
+          "leg7 stub priming cycle 8",
+          "leg7 stub priming cycle 9",
+          "leg7 stub hold cycle 1",
+          "leg7 stub hold cycle 2",
+          "leg7 stub hold cycle 3",
+          "leg7 stub hold cycle 4",
+          "leg7 stub hold cycle 5",
+          "leg7 stub hold cycle 6",
+          "leg7 stub hold cycle 7",
+          "leg7 stub hold cycle 8",
+          "leg7 stub hold cycle 9",
+          "leg7 stub hold cycle 10",
+          "leg7 stub hold cycle 11",
+          "leg7 stub hold cycle 12"
+        ],
+        "host_kinds": [
+          "local-stub",
+          "local-stub",
+          "local-stub",
+          "local-stub",
+          "local-stub",
+          "local-stub",
+          "local-stub",
+          "local-stub",
+          "local-stub",
+          "local-stub",
+          "local-stub",
+          "local-stub",
+          "local-stub",
+          "local-stub",
+          "local-stub",
+          "local-stub",
+          "local-stub",
+          "local-stub",
+          "local-stub",
+          "local-stub",
+          "local-stub",
+          "live",
+          "live",
+          "live",
+          "live"
+        ],
+        "statement": "MIXED: the simulated cycle(s) ran against a local loopback stub, and the good-host cycle(s) ran LIVE against the real RAG host."
+      },
+      "leg": 7,
+      "name": "partial outage: the alert holds and never oscillates while one check stays down",
+      "status": "pass",
+      "checks": [
+        {
+          "name": "the alert fires against the partial outage (health OK, fidelity down)",
+          "ok": true,
+          "detail": "stub cycles run=9"
+        },
+        {
+          "name": "the alert cycle exited 0 (capture-only, notice captured)",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "hold cycle 1: runner exit code 0 (capture-only)",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "hold cycle 2: runner exit code 0 (capture-only)",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "hold cycle 3: runner exit code 0 (capture-only)",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "hold cycle 4: runner exit code 0 (capture-only)",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "hold cycle 5: runner exit code 0 (capture-only)",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "hold cycle 6: runner exit code 0 (capture-only)",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "hold cycle 7: runner exit code 0 (capture-only)",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "hold cycle 8: runner exit code 0 (capture-only)",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "hold cycle 9: runner exit code 0 (capture-only)",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "hold cycle 10: runner exit code 0 (capture-only)",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "hold cycle 11: runner exit code 0 (capture-only)",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "hold cycle 12: runner exit code 0 (capture-only)",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "NO second alert across the 12 hold cycles",
+          "ok": true,
+          "detail": "second alerts=0"
+        },
+        {
+          "name": "NO recovery across the 12 hold cycles",
+          "ok": true,
+          "detail": "recoveries=0"
+        },
+        {
+          "name": "the fidelity streak never decreased while it was still failing",
+          "ok": true,
+          "detail": "dips=[]"
+        },
+        {
+          "name": "the fidelity streak NEVER reset to 0 while it was still failing",
+          "ok": true,
+          "detail": "resets=[]"
+        },
+        {
+          "name": "the notification count did not grow during the partial outage",
+          "ok": true,
+          "detail": "at alert=1 after=1"
+        },
+        {
+          "name": "good-host cycle 1: runner exit code 0 (capture-only)",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "good-host cycle 2: runner exit code 0 (capture-only)",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "good-host cycle 3: runner exit code 0 (capture-only)",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "EXACTLY ONE recovery transition once both streaks are healthy",
+          "ok": true,
+          "detail": "recovery seen=True"
+        },
+        {
+          "name": "both streaks are 0 at the recovery",
+          "ok": true,
+          "detail": "health=0 fidelity=0"
+        },
+        {
+          "name": "silence cycle 1: runner exit code 0 (capture-only)",
+          "ok": true,
+          "detail": "exit=0"
+        },
+        {
+          "name": "no SECOND recovery transition after the recovery",
+          "ok": true,
+          "detail": "extra recoveries=0"
+        },
+        {
+          "name": "no new notification after the recovery (silence)",
+          "ok": true,
+          "detail": "at recovery=2 final=2"
+        }
+      ],
+      "notes": [
+        "the partial outage held the alert for 12 cycles with 0 second alerts and 0 recoveries"
+      ],
+      "cycles": [
+        {
+          "label": "leg7 stub priming cycle 1",
+          "host": "http://127.0.0.1:41275",
+          "host_kind": "local-stub",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:41275",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.664,
+          "pid": 520895,
+          "receipt": {
+            "alert_active": false,
+            "check": "health",
+            "checked_at": "2026-12-21T14:05:15",
+            "consecutive": {
+              "fidelity": 0,
+              "health": 0
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:41275",
+            "ok": true,
+            "reason": "ok",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "transition": "none"
+          },
+          "state_before": {},
+          "state_after": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 1,
+            "fidelity_consecutive_failures": 0,
+            "fidelity_first_failure_at": "",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "",
+            "last_failure_reason": "",
+            "last_probe_at": "2026-12-21T14:05:15",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 0,
+          "capture_lines_after": 0,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg7 stub priming cycle 2",
+          "host": "http://127.0.0.1:41275",
+          "host_kind": "local-stub",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:41275",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.547,
+          "pid": 520986,
+          "receipt": {
+            "alert_active": false,
+            "check": "health",
+            "checked_at": "2026-12-21T14:05:18",
+            "consecutive": {
+              "fidelity": 0,
+              "health": 0
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:41275",
+            "ok": true,
+            "reason": "ok",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 1,
+            "fidelity_consecutive_failures": 0,
+            "fidelity_first_failure_at": "",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "",
+            "last_failure_reason": "",
+            "last_probe_at": "2026-12-21T14:05:15",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 2,
+            "fidelity_consecutive_failures": 0,
+            "fidelity_first_failure_at": "",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "",
+            "last_failure_reason": "",
+            "last_probe_at": "2026-12-21T14:05:18",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 0,
+          "capture_lines_after": 0,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg7 stub priming cycle 3",
+          "host": "http://127.0.0.1:41275",
+          "host_kind": "local-stub",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:41275",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.363,
+          "pid": 521095,
+          "receipt": {
+            "alert_active": false,
+            "check": "fidelity",
+            "checked_at": "2026-12-21T14:05:22",
+            "consecutive": {
+              "fidelity": 1,
+              "health": 0
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:41275",
+            "ok": true,
+            "reason": "HTTP 500",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 2,
+            "fidelity_consecutive_failures": 0,
+            "fidelity_first_failure_at": "",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "",
+            "last_failure_reason": "",
+            "last_probe_at": "2026-12-21T14:05:18",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 3,
+            "fidelity_consecutive_failures": 1,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:05:22",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:05:22",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 0,
+          "capture_lines_after": 0,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg7 stub priming cycle 4",
+          "host": "http://127.0.0.1:41275",
+          "host_kind": "local-stub",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:41275",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.379,
+          "pid": 521310,
+          "receipt": {
+            "alert_active": false,
+            "check": "health",
+            "checked_at": "2026-12-21T14:05:25",
+            "consecutive": {
+              "fidelity": 1,
+              "health": 0
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:41275",
+            "ok": true,
+            "reason": "ok",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 3,
+            "fidelity_consecutive_failures": 1,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:05:22",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:05:22",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 4,
+            "fidelity_consecutive_failures": 1,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:05:22",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:05:25",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 0,
+          "capture_lines_after": 0,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg7 stub priming cycle 5",
+          "host": "http://127.0.0.1:41275",
+          "host_kind": "local-stub",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:41275",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.359,
+          "pid": 521401,
+          "receipt": {
+            "alert_active": false,
+            "check": "health",
+            "checked_at": "2026-12-21T14:05:28",
+            "consecutive": {
+              "fidelity": 1,
+              "health": 0
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:41275",
+            "ok": true,
+            "reason": "ok",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 4,
+            "fidelity_consecutive_failures": 1,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:05:22",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:05:25",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 5,
+            "fidelity_consecutive_failures": 1,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:05:22",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:05:28",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 0,
+          "capture_lines_after": 0,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg7 stub priming cycle 6",
+          "host": "http://127.0.0.1:41275",
+          "host_kind": "local-stub",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:41275",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.364,
+          "pid": 521454,
+          "receipt": {
+            "alert_active": false,
+            "check": "fidelity",
+            "checked_at": "2026-12-21T14:05:32",
+            "consecutive": {
+              "fidelity": 2,
+              "health": 0
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:41275",
+            "ok": true,
+            "reason": "HTTP 500",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 5,
+            "fidelity_consecutive_failures": 1,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:05:22",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:05:28",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 6,
+            "fidelity_consecutive_failures": 2,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:05:32",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:05:32",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 0,
+          "capture_lines_after": 0,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg7 stub priming cycle 7",
+          "host": "http://127.0.0.1:41275",
+          "host_kind": "local-stub",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:41275",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.889,
+          "pid": 521517,
+          "receipt": {
+            "alert_active": false,
+            "check": "health",
+            "checked_at": "2026-12-21T14:05:36",
+            "consecutive": {
+              "fidelity": 2,
+              "health": 0
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:41275",
+            "ok": true,
+            "reason": "ok",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 6,
+            "fidelity_consecutive_failures": 2,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:05:32",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:05:32",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 7,
+            "fidelity_consecutive_failures": 2,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:05:32",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:05:36",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 0,
+          "capture_lines_after": 0,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg7 stub priming cycle 8",
+          "host": "http://127.0.0.1:41275",
+          "host_kind": "local-stub",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:41275",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.979,
+          "pid": 521718,
+          "receipt": {
+            "alert_active": false,
+            "check": "health",
+            "checked_at": "2026-12-21T14:05:40",
+            "consecutive": {
+              "fidelity": 2,
+              "health": 0
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:41275",
+            "ok": true,
+            "reason": "ok",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 7,
+            "fidelity_consecutive_failures": 2,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:05:32",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:05:36",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 8,
+            "fidelity_consecutive_failures": 2,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:05:32",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:05:40",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 0,
+          "capture_lines_after": 0,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg7 stub priming cycle 9",
+          "host": "http://127.0.0.1:41275",
+          "host_kind": "local-stub",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:41275",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.513,
+          "pid": 521764,
+          "receipt": {
+            "alert_active": true,
+            "check": "fidelity",
+            "checked_at": "2026-12-21T14:05:43",
+            "consecutive": {
+              "fidelity": 3,
+              "health": 0
+            },
+            "delivered": [
+              {
+                "captured": true,
+                "delivered": false,
+                "surface": "ari-seat"
+              },
+              {
+                "captured": true,
+                "delivered": false,
+                "surface": "ari-room"
+              }
+            ],
+            "host": "http://127.0.0.1:41275",
+            "ok": true,
+            "reason": "HTTP 500",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "transition": "alert"
+          },
+          "state_before": {
+            "alert_active": false,
+            "alert_fired_at": "",
+            "cycles": 8,
+            "fidelity_consecutive_failures": 2,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:05:32",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:05:40",
+            "last_transition": "",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:05:43",
+            "cycles": 9,
+            "fidelity_consecutive_failures": 3,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:05:43",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:05:43",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 0,
+          "capture_lines_after": 3,
+          "new_capture_lines": [
+            "{\"captured_at\": \"2026-12-21T14:05:43.782079+00:00\", \"check\": \"fidelity\", \"host\": \"http://127.0.0.1:41275\", \"notice_kind\": \"alert\", \"payload\": \"RAG dependency alert: lightrag is failing its health checks. Dependency: lightrag Host: http://127.0.0.1:41275 Consecutive failures: 3 (threshold 3) Streak started: 2026-12-21T14:05:22 (fidelity check) First failure: 2026-12-21T14:05:22 Last failure: 2026-12-21T14:05:43 Last failure reason: HTTP ...\", \"record\": \"runner-transition\", \"state_file\": \"/tmp/rag-health-proof-jej9zdmp/leg7-state.json\"}",
+            "{\"surface\": \"ari-seat\", \"notice_kind\": \"alert\", \"message\": \"RAG dependency alert: lightrag is failing its health checks.\\nDependency: lightrag\\nHost: http://127.0.0.1:41275\\nConsecutive failures: 3 (threshold 3)\\nStreak started: 2026-12-21T14:05:22 (fidelity check)\\nFirst failure: 2026-12-21T14:05:22\\nLast failure: 2026-12-21T14:05:43\\nLast failure reason: HTTP 500\\nHealth streak: 0 (since unknown)\\nFidelity streak: 3 (since 2026-12-21T14:05:22)\\nAlert fired at: 2026-12-21T14:05:43\\nAction: the RAG (LightRAG) backend is unreachable or unhealthy, so RAG-backed features fail until it recovers. The daemon boot gate will also refuse to start while the dependency is down.\", \"captured_at\": \"2026-12-21T14:05:43.866581+00:00\"}",
+            "{\"surface\": \"ari-room\", \"notice_kind\": \"alert\", \"message\": \"RAG dependency alert: lightrag is failing its health checks.\\nDependency: lightrag\\nHost: http://127.0.0.1:41275\\nConsecutive failures: 3 (threshold 3)\\nStreak started: 2026-12-21T14:05:22 (fidelity check)\\nFirst failure: 2026-12-21T14:05:22\\nLast failure: 2026-12-21T14:05:43\\nLast failure reason: HTTP 500\\nHealth streak: 0 (since unknown)\\nFidelity streak: 3 (since 2026-12-21T14:05:22)\\nAlert fired at: 2026-12-21T14:05:43\\nAction: the RAG (LightRAG) backend is unreachable or unhealthy, so RAG-backed features fail until it recovers. The daemon boot gate will also refuse to start while the dependency is down.\", \"captured_at\": \"2026-12-21T14:05:43.867287+00:00\"}"
+          ],
+          "delivered": [
+            {
+              "captured": true,
+              "delivered": false,
+              "surface": "ari-seat"
+            },
+            {
+              "captured": true,
+              "delivered": false,
+              "surface": "ari-room"
+            }
+          ],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg7 stub hold cycle 1",
+          "host": "http://127.0.0.1:41275",
+          "host_kind": "local-stub",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:41275",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 4.613,
+          "pid": 521875,
+          "receipt": {
+            "alert_active": true,
+            "check": "health",
+            "checked_at": "2026-12-21T14:05:48",
+            "consecutive": {
+              "fidelity": 3,
+              "health": 0
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:41275",
+            "ok": true,
+            "reason": "ok",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:05:43",
+            "cycles": 9,
+            "fidelity_consecutive_failures": 3,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:05:43",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:05:43",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:05:43",
+            "cycles": 10,
+            "fidelity_consecutive_failures": 3,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:05:43",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:05:48",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 3,
+          "capture_lines_after": 3,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg7 stub hold cycle 2",
+          "host": "http://127.0.0.1:41275",
+          "host_kind": "local-stub",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:41275",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.782,
+          "pid": 522205,
+          "receipt": {
+            "alert_active": true,
+            "check": "health",
+            "checked_at": "2026-12-21T14:05:52",
+            "consecutive": {
+              "fidelity": 3,
+              "health": 0
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:41275",
+            "ok": true,
+            "reason": "ok",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:05:43",
+            "cycles": 10,
+            "fidelity_consecutive_failures": 3,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:05:43",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:05:48",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:05:43",
+            "cycles": 11,
+            "fidelity_consecutive_failures": 3,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:05:43",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:05:52",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 3,
+          "capture_lines_after": 3,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg7 stub hold cycle 3",
+          "host": "http://127.0.0.1:41275",
+          "host_kind": "local-stub",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:41275",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.764,
+          "pid": 522449,
+          "receipt": {
+            "alert_active": true,
+            "check": "fidelity",
+            "checked_at": "2026-12-21T14:05:55",
+            "consecutive": {
+              "fidelity": 4,
+              "health": 0
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:41275",
+            "ok": true,
+            "reason": "HTTP 500",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:05:43",
+            "cycles": 11,
+            "fidelity_consecutive_failures": 3,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:05:43",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:05:52",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:05:43",
+            "cycles": 12,
+            "fidelity_consecutive_failures": 4,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:05:55",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:05:55",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 3,
+          "capture_lines_after": 3,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg7 stub hold cycle 4",
+          "host": "http://127.0.0.1:41275",
+          "host_kind": "local-stub",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:41275",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 4.357,
+          "pid": 522647,
+          "receipt": {
+            "alert_active": true,
+            "check": "health",
+            "checked_at": "2026-12-21T14:06:00",
+            "consecutive": {
+              "fidelity": 4,
+              "health": 0
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:41275",
+            "ok": true,
+            "reason": "ok",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:05:43",
+            "cycles": 12,
+            "fidelity_consecutive_failures": 4,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:05:55",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:05:55",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:05:43",
+            "cycles": 13,
+            "fidelity_consecutive_failures": 4,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:05:55",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:06:00",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 3,
+          "capture_lines_after": 3,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg7 stub hold cycle 5",
+          "host": "http://127.0.0.1:41275",
+          "host_kind": "local-stub",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:41275",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.817,
+          "pid": 522941,
+          "receipt": {
+            "alert_active": true,
+            "check": "health",
+            "checked_at": "2026-12-21T14:06:03",
+            "consecutive": {
+              "fidelity": 4,
+              "health": 0
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:41275",
+            "ok": true,
+            "reason": "ok",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:05:43",
+            "cycles": 13,
+            "fidelity_consecutive_failures": 4,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:05:55",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:06:00",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:05:43",
+            "cycles": 14,
+            "fidelity_consecutive_failures": 4,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:05:55",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:06:03",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 3,
+          "capture_lines_after": 3,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg7 stub hold cycle 6",
+          "host": "http://127.0.0.1:41275",
+          "host_kind": "local-stub",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:41275",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.668,
+          "pid": 523238,
+          "receipt": {
+            "alert_active": true,
+            "check": "fidelity",
+            "checked_at": "2026-12-21T14:06:07",
+            "consecutive": {
+              "fidelity": 5,
+              "health": 0
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:41275",
+            "ok": true,
+            "reason": "HTTP 500",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:05:43",
+            "cycles": 14,
+            "fidelity_consecutive_failures": 4,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:05:55",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:06:03",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:05:43",
+            "cycles": 15,
+            "fidelity_consecutive_failures": 5,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:06:07",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:06:07",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 3,
+          "capture_lines_after": 3,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg7 stub hold cycle 7",
+          "host": "http://127.0.0.1:41275",
+          "host_kind": "local-stub",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:41275",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.577,
+          "pid": 523378,
+          "receipt": {
+            "alert_active": true,
+            "check": "health",
+            "checked_at": "2026-12-21T14:06:11",
+            "consecutive": {
+              "fidelity": 5,
+              "health": 0
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:41275",
+            "ok": true,
+            "reason": "ok",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:05:43",
+            "cycles": 15,
+            "fidelity_consecutive_failures": 5,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:06:07",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:06:07",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:05:43",
+            "cycles": 16,
+            "fidelity_consecutive_failures": 5,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:06:07",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:06:11",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 3,
+          "capture_lines_after": 3,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg7 stub hold cycle 8",
+          "host": "http://127.0.0.1:41275",
+          "host_kind": "local-stub",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:41275",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.615,
+          "pid": 523479,
+          "receipt": {
+            "alert_active": true,
+            "check": "health",
+            "checked_at": "2026-12-21T14:06:14",
+            "consecutive": {
+              "fidelity": 5,
+              "health": 0
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:41275",
+            "ok": true,
+            "reason": "ok",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:05:43",
+            "cycles": 16,
+            "fidelity_consecutive_failures": 5,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:06:07",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:06:11",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:05:43",
+            "cycles": 17,
+            "fidelity_consecutive_failures": 5,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:06:07",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:06:14",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 3,
+          "capture_lines_after": 3,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg7 stub hold cycle 9",
+          "host": "http://127.0.0.1:41275",
+          "host_kind": "local-stub",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:41275",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.536,
+          "pid": 523613,
+          "receipt": {
+            "alert_active": true,
+            "check": "fidelity",
+            "checked_at": "2026-12-21T14:06:18",
+            "consecutive": {
+              "fidelity": 6,
+              "health": 0
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:41275",
+            "ok": true,
+            "reason": "HTTP 500",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:05:43",
+            "cycles": 17,
+            "fidelity_consecutive_failures": 5,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:06:07",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:06:14",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:05:43",
+            "cycles": 18,
+            "fidelity_consecutive_failures": 6,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:06:18",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:06:18",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 3,
+          "capture_lines_after": 3,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg7 stub hold cycle 10",
+          "host": "http://127.0.0.1:41275",
+          "host_kind": "local-stub",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:41275",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.478,
+          "pid": 523655,
+          "receipt": {
+            "alert_active": true,
+            "check": "health",
+            "checked_at": "2026-12-21T14:06:21",
+            "consecutive": {
+              "fidelity": 6,
+              "health": 0
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:41275",
+            "ok": true,
+            "reason": "ok",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:05:43",
+            "cycles": 18,
+            "fidelity_consecutive_failures": 6,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:06:18",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:06:18",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:05:43",
+            "cycles": 19,
+            "fidelity_consecutive_failures": 6,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:06:18",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:06:21",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 3,
+          "capture_lines_after": 3,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg7 stub hold cycle 11",
+          "host": "http://127.0.0.1:41275",
+          "host_kind": "local-stub",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:41275",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.759,
+          "pid": 523713,
+          "receipt": {
+            "alert_active": true,
+            "check": "health",
+            "checked_at": "2026-12-21T14:06:25",
+            "consecutive": {
+              "fidelity": 6,
+              "health": 0
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:41275",
+            "ok": true,
+            "reason": "ok",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:05:43",
+            "cycles": 19,
+            "fidelity_consecutive_failures": 6,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:06:18",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:06:21",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:05:43",
+            "cycles": 20,
+            "fidelity_consecutive_failures": 6,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:06:18",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:06:25",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 3,
+          "capture_lines_after": 3,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg7 stub hold cycle 12",
+          "host": "http://127.0.0.1:41275",
+          "host_kind": "local-stub",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "http://127.0.0.1:41275",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 4.033,
+          "pid": 523744,
+          "receipt": {
+            "alert_active": true,
+            "check": "fidelity",
+            "checked_at": "2026-12-21T14:06:29",
+            "consecutive": {
+              "fidelity": 7,
+              "health": 0
+            },
+            "delivered": [],
+            "host": "http://127.0.0.1:41275",
+            "ok": true,
+            "reason": "HTTP 500",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:05:43",
+            "cycles": 20,
+            "fidelity_consecutive_failures": 6,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:06:18",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:06:25",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:05:43",
+            "cycles": 21,
+            "fidelity_consecutive_failures": 7,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:06:29",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:06:29",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 3,
+          "capture_lines_after": 3,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg7 good-host cycle 1 (LIVE)",
+          "host": "https://rag.mtri.app",
+          "host_kind": "live",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "https://rag.mtri.app",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.797,
+          "pid": 523809,
+          "receipt": {
+            "alert_active": true,
+            "check": "health",
+            "checked_at": "2026-12-21T14:06:34",
+            "consecutive": {
+              "fidelity": 7,
+              "health": 0
+            },
+            "delivered": [],
+            "host": "https://rag.mtri.app",
+            "ok": true,
+            "reason": "ok",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:05:43",
+            "cycles": 21,
+            "fidelity_consecutive_failures": 7,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:06:29",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:06:29",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:05:43",
+            "cycles": 22,
+            "fidelity_consecutive_failures": 7,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:06:29",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:06:34",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 3,
+          "capture_lines_after": 3,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg7 good-host cycle 2 (LIVE)",
+          "host": "https://rag.mtri.app",
+          "host_kind": "live",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "https://rag.mtri.app",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.414,
+          "pid": 523877,
+          "receipt": {
+            "alert_active": true,
+            "check": "health",
+            "checked_at": "2026-12-21T14:06:37",
+            "consecutive": {
+              "fidelity": 7,
+              "health": 0
+            },
+            "delivered": [],
+            "host": "https://rag.mtri.app",
+            "ok": true,
+            "reason": "ok",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:05:43",
+            "cycles": 22,
+            "fidelity_consecutive_failures": 7,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:06:29",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:06:34",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:05:43",
+            "cycles": 23,
+            "fidelity_consecutive_failures": 7,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:06:29",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:06:37",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "capture_lines_before": 3,
+          "capture_lines_after": 3,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg7 good-host cycle 3 (LIVE)",
+          "host": "https://rag.mtri.app",
+          "host_kind": "live",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "https://rag.mtri.app",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 5.14,
+          "pid": 523917,
+          "receipt": {
+            "alert_active": false,
+            "check": "fidelity",
+            "checked_at": "2026-12-21T14:06:41",
+            "consecutive": {
+              "fidelity": 0,
+              "health": 0
+            },
+            "delivered": [
+              {
+                "captured": true,
+                "delivered": false,
+                "surface": "ari-seat"
+              },
+              {
+                "captured": true,
+                "delivered": false,
+                "surface": "ari-room"
+              }
+            ],
+            "host": "https://rag.mtri.app",
+            "ok": true,
+            "reason": "ok",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "transition": "recovery"
+          },
+          "state_before": {
+            "alert_active": true,
+            "alert_fired_at": "2026-12-21T14:05:43",
+            "cycles": 23,
+            "fidelity_consecutive_failures": 7,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:06:29",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:06:37",
+            "last_transition": "alert",
+            "recovery_at": ""
+          },
+          "state_after": {
+            "alert_active": false,
+            "alert_fired_at": "2026-12-21T14:05:43",
+            "cycles": 24,
+            "fidelity_consecutive_failures": 0,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:06:29",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:06:41",
+            "last_transition": "recovery",
+            "recovery_at": "2026-12-21T14:06:41"
+          },
+          "capture_lines_before": 3,
+          "capture_lines_after": 6,
+          "new_capture_lines": [
+            "{\"captured_at\": \"2026-12-21T14:06:42.228192+00:00\", \"check\": \"fidelity\", \"host\": \"https://rag.mtri.app\", \"notice_kind\": \"recovery\", \"payload\": \"RAG dependency recovered: lightrag is answering health checks again. Dependency: lightrag Host: https://rag.mtri.app Recovered at: 2026-12-21T14:06:41 Consecutive failures: 0 (both failure streaks reset on recovery) First failure: 2026-12-21T14:05:22 Last failure: 2026-12-21T14:06:29 Last failure...\", \"record\": \"runner-transition\", \"state_file\": \"/tmp/rag-health-proof-jej9zdmp/leg7-state.json\"}",
+            "{\"surface\": \"ari-seat\", \"notice_kind\": \"recovery\", \"message\": \"RAG dependency recovered: lightrag is answering health checks again.\\nDependency: lightrag\\nHost: https://rag.mtri.app\\nRecovered at: 2026-12-21T14:06:41\\nConsecutive failures: 0 (both failure streaks reset on recovery)\\nFirst failure: 2026-12-21T14:05:22\\nLast failure: 2026-12-21T14:06:29\\nLast failure reason: HTTP 500\\nAlert fired at: 2026-12-21T14:05:43\\nAction: the RAG (LightRAG) dependency is reachable again; the alert is cleared and a new outage will alert afresh.\", \"captured_at\": \"2026-12-21T14:06:42.432255+00:00\"}",
+            "{\"surface\": \"ari-room\", \"notice_kind\": \"recovery\", \"message\": \"RAG dependency recovered: lightrag is answering health checks again.\\nDependency: lightrag\\nHost: https://rag.mtri.app\\nRecovered at: 2026-12-21T14:06:41\\nConsecutive failures: 0 (both failure streaks reset on recovery)\\nFirst failure: 2026-12-21T14:05:22\\nLast failure: 2026-12-21T14:06:29\\nLast failure reason: HTTP 500\\nAlert fired at: 2026-12-21T14:05:43\\nAction: the RAG (LightRAG) dependency is reachable again; the alert is cleared and a new outage will alert afresh.\", \"captured_at\": \"2026-12-21T14:06:42.432969+00:00\"}"
+          ],
+          "delivered": [
+            {
+              "captured": true,
+              "delivered": false,
+              "surface": "ari-seat"
+            },
+            {
+              "captured": true,
+              "delivered": false,
+              "surface": "ari-room"
+            }
+          ],
+          "stderr_tail": ""
+        },
+        {
+          "label": "leg7 good-host silence cycle 1 (LIVE)",
+          "host": "https://rag.mtri.app",
+          "host_kind": "live",
+          "argv": [
+            "/home/nea/ensemble-src/.venv/bin/python",
+            "/home/nea/ensemble-src-wt-rag-probe/scripts/maintenance/rag_health_probe.py",
+            "--host",
+            "https://rag.mtri.app",
+            "--state-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "--capture-file",
+            "/tmp/rag-health-proof-jej9zdmp/leg7-capture.log",
+            "--threshold",
+            "3",
+            "--fidelity-every",
+            "3",
+            "--env-file",
+            "/home/nea/agents-ensemble/.env",
+            "--interval",
+            "0.0",
+            "--capture-only"
+          ],
+          "returncode": 0,
+          "duration_s": 3.609,
+          "pid": 523975,
+          "receipt": {
+            "alert_active": false,
+            "check": "health",
+            "checked_at": "2026-12-21T14:06:45",
+            "consecutive": {
+              "fidelity": 0,
+              "health": 0
+            },
+            "delivered": [],
+            "host": "https://rag.mtri.app",
+            "ok": true,
+            "reason": "ok",
+            "skipped": false,
+            "state_file": "/tmp/rag-health-proof-jej9zdmp/leg7-state.json",
+            "transition": "none"
+          },
+          "state_before": {
+            "alert_active": false,
+            "alert_fired_at": "2026-12-21T14:05:43",
+            "cycles": 24,
+            "fidelity_consecutive_failures": 0,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:06:29",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:06:41",
+            "last_transition": "recovery",
+            "recovery_at": "2026-12-21T14:06:41"
+          },
+          "state_after": {
+            "alert_active": false,
+            "alert_fired_at": "2026-12-21T14:05:43",
+            "cycles": 25,
+            "fidelity_consecutive_failures": 0,
+            "fidelity_first_failure_at": "2026-12-21T14:05:22",
+            "health_consecutive_failures": 0,
+            "health_first_failure_at": "",
+            "last_failure_at": "2026-12-21T14:06:29",
+            "last_failure_reason": "HTTP 500",
+            "last_probe_at": "2026-12-21T14:06:45",
+            "last_transition": "recovery",
+            "recovery_at": "2026-12-21T14:06:41"
+          },
+          "capture_lines_before": 6,
+          "capture_lines_after": 6,
+          "new_capture_lines": [],
+          "delivered": [],
+          "stderr_tail": ""
+        }
+      ]
+    }
+  ]
+}

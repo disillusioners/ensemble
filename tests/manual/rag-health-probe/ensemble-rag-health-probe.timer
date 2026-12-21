@@ -1,0 +1,53 @@
+# ── REPO SOURCE OF TRUTH — mirror of deployed host artifact ─────────────
+# Host path: ~/.config/systemd/user/ensemble-rag-health-probe.timer
+# Commission: RAG-dependency health probe (out-of-daemon runner), 2026-12-21
+# Companion unit: ensemble-rag-health-probe.service (same directory).
+# NON-SHIPPING (2026-12-20 payload pin) — a repo artifact at tests/manual/rag-health-probe/, installed by an OPERATOR from the SOURCE CHECKOUT.
+#
+# WHY A TIMER AND NOT AN IN-DAEMON SWEEP: on 2026-12-21 the LightRAG host
+# (rag.mtri.app) was DOWN for 4 h 10 min (05:59:29Z -> 10:10:13Z).  The
+# daemon's boot auto-test refused to come up, so the daemon crash-looped
+# (336 failed boots) and was DOWN for essentially the whole window — a probe
+# living INSIDE the daemon never fired.  This timer lives on the USER bus,
+# so it keeps running while the daemon is dead.
+#
+# COVERAGE HONESTY (read before enabling):
+#   * The USER bus keeps running while the DAEMON is dead — that is the
+#     whole point of this placement.
+#   * BUT the USER bus dies with the user session: no login -> no user bus
+#     -> no timer -> no probe.  The SYSTEM bus is the operator's alternative
+#     (a system-level timer survives the session; install the same two unit
+#     files under /etc/systemd/system/ with a root-owned ExecStart and
+#     `systemctl enable --now` instead of `systemctl --user`).
+#   * Persistent=true catches up ONE missed run after downtime — the probe
+#     itself refuses a cycle that is closer than the interval (the receipt
+#     says "skipped"), so a catch-up burst cannot hammer the RAG host.
+#
+# INSTALL (user bus) — the unit files are a REPO ARTIFACT; this lane never
+# installs, enables or starts them:
+#     install -m 0644 tests/manual/rag-health-probe/ensemble-rag-health-probe.service \
+#         ~/.config/systemd/user/ensemble-rag-health-probe.service
+#     install -m 0644 tests/manual/rag-health-probe/ensemble-rag-health-probe.timer \
+#         ~/.config/systemd/user/ensemble-rag-health-probe.timer
+#     systemctl --user daemon-reload
+#     systemctl --user enable --now ensemble-rag-health-probe.timer
+#     systemctl --user list-timers ensemble-rag-health-probe.timer
+#
+# RATE: one cycle per minute == ONE request per cycle == 60 requests/hour
+# (40 health GETs + 20 fidelity POSTs; the fidelity POST is 1 cycle in 3).
+# The probe is READ-ONLY against the RAG host.
+# ────────────────────────────────────────────────────────────────────────
+[Unit]
+Description=Run the out-of-daemon RAG-dependency health probe every minute
+
+[Timer]
+# Every minute — matches the runner's 60 s minimum probe interval.
+OnCalendar=*:0/1
+# Catch up one missed run after downtime (the runner skips a cycle that is
+# closer than the interval, so the catch-up cannot burst the RAG host).
+Persistent=true
+AccuracySec=5s
+Unit=ensemble-rag-health-probe.service
+
+[Install]
+WantedBy=timers.target
