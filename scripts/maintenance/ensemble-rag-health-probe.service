@@ -18,8 +18,19 @@
 # PATHS: the ExecStart below assumes the ensemble source checkout at
 # /home/nea/ensemble-src (the checkout that owns both the .venv and the
 # daemon package).  Adjust BOTH paths together if the checkout lives
-# elsewhere.  The runner reads its env file from <repo-root>/.env by default
-# (LIGHTRAG_HOST / LIGHTRAG_API_KEY / LIGHTRAG_WORKSPACE / DATABASE_URL).
+# elsewhere.
+#
+# WHY --env-file IS NAMED EXPLICITLY: the checkout's own .env
+# (/home/nea/ensemble-src/.env) is the DEVELOPMENT environment on this host
+# (POSTGRES_HOST=127.0.0.1, POSTGRES_DB=ensemble_dev); the LIVE daemon
+# environment is /home/nea/agents-ensemble/.env (POSTGRES_HOST=10.44.0.2,
+# POSTGRES_DB=ensemble_prod).  Both carry the same LIGHTRAG_HOST, so
+# DETECTION is unaffected — but the DELIVERY would write the alert to the DEV
+# ari room and the DEV notify_audit ledger, and the front door would never
+# see it.  Naming the live env file explicitly is what keeps the alert on
+# the PRODUCTION ari room and the production ledger.  An operator on a
+# different layout must edit the --env-file path AND the repo paths
+# together.
 #
 # COVERAGE HONESTY: this is a USER-bus unit.  It keeps running while the
 # DAEMON is dead — the point of the placement — but it dies with the user
@@ -52,7 +63,7 @@ Description=Out-of-daemon RAG-dependency health probe (one cycle)
 
 [Service]
 Type=oneshot
-ExecStart=/home/nea/ensemble-src/.venv/bin/python /home/nea/ensemble-src/scripts/maintenance/rag_health_probe.py --once
+ExecStart=/home/nea/ensemble-src/.venv/bin/python /home/nea/ensemble-src/scripts/maintenance/rag_health_probe.py --once --env-file /home/nea/agents-ensemble/.env
 # The fidelity probe's worst case is the configured RAG timeout (120 s
 # default); the systemd default (90 s) would cut a slow cycle short.
 TimeoutStartSec=180
