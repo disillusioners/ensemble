@@ -34,7 +34,7 @@ HANDOFF_PATH = .agents/shared/planning/sonic-team/qa-more-detail-shell-default/H
 
 ### Sync merge — `origin/latest 6fd1a34fe` merged as `b910ee7fb` (no conflicts; overlap only `live_view_qa.py` docstring sentence + `live-views.md` §10 vs upstream hunks).
 
-**Untouched by design:** `daemon/services/live_view_qa_render.py` (template renderer still present and serving the 8 legacy views byte-for-byte), `daemon/routers/live_views.py` (marker fallback unchanged), every pack / browser harness / e2e rig, `CHANGELOG.md`, version files, `.agents/tester/PACKS.md`, the live install.
+**Untouched by design:** `daemon/services/live_view_qa_render.py` (template renderer still present and serving the 8 legacy views byte-for-byte), `daemon/routers/live_views.py` (marker fallback unchanged), every pack / browser harness / e2e rig under `tests/**` and `test/packs/`, `CHANGELOG.md`, version files, `.agents/tester/PACKS.md`, the live install. EDITED (developer scripts, NOT pack-registered — zero refs in `.agents/tester/PACKS.md` / `test/packs/`): `frontend/scripts/qa-app-probe.mjs` (M2 +26: hydration reload leg; fix round 1 F2 +1: (d)-leg de-flake wait) and NEW `frontend/scripts/qa-app-hydration-proof.mjs` (M2).
 
 ## What changed
 
@@ -104,3 +104,26 @@ none — every foreground command stayed ≤600 s (the longest: the 9-suite daem
 ## Close Gate receipts (my trees)
 
 The Close Gate runs AFTER this HANDOFF commit is pushed (the integration tree is itself a CLOSE-CANDIDATE), so the receipts cannot live in this file without a second docs commit. They are in the leader report, one `wt-close:` / `wt-refuse:` / `wt-stray:` line per tree: module trees `qa-flip-default`, `qa-flip-docs`, `qa-shell-hydration`, `qa-flip-pins` + the integration tree (this one). `registry: before=152 after=<in report>`.
+
+## Fix round 1 — REVIEW: NEEDS-REVISION on 8f208518b → fixed (code tip bbc36c556; this addendum commit = final tip)
+
+Reviewer (33884ea6) verdict NEEDS-REVISION: 2 blocking + 6 non-blocking; tester VOID (step budget; fresh tester runs on the fixed tip). ONE code re-dispatch (the commission's max-1). Owner mapping: B1/N3/N4/N7 → F1 `sonic/qa-flip-fix-r1` (daemon tool + its tests); N5/N6 → F2 `sonic/qa-shell-hydration-fix-r1` (card component/spec); B2/N8 → docs (integration tree).
+
+| # | Finding | Fix | Where |
+|---|---|---|---|
+| B1 | WARNING gate was `read_role_from_env() is None` (= "env ABSENT"); blank / unknown / `main-fenced` are NOT the public surface yet suppressed the only www guard | gate is now `if not _sm.resolve_standalone_mode().public_surface:` (no-arg production path; reads os.environ). Pins: unset → PRESENT, `"public-surface"` → ABSENT, `main-fenced` → PRESENT, blank `""` → PRESENT, typo `public-surface-typo` → PRESENT | live_view_qa.py ~L992; test_live_view_qa_tool.py |
+| N7 | WARNING self-contradictory when the emitted URL is already on the views origin | conditional wording, pinned: `WARNING: emitted URL origin is <host>; the shell page boots only on the views origin (the standalone public surface serving /views/public/qa-app) — if <host> is not the views origin, share the SAME path on the views origin instead`. No config coupling, no hardcoded host (my call) | live_view_qa.py ~L994-999 |
+| N3 | refusal pin's "no rows" half vacuous (dead sqlmodel try, unused before_views) | asserts `not manager.live_view_interactive_service._views` (the fake service's store); dead code removed | test_live_view_qa_tool.py |
+| N4 | unknown-renderer error advertised `'template'` | `unknown renderer <x> (expected one of ['shell'] …)`; order kept: `'template'` → typed `renderer_retired` first | live_view_qa.py ~L713 |
+| N6 | dead `seed()` (0 callers) | deleted; `isCustomAnswer` import kept (used by the linkedSignal computations) | question-card.component.ts (−23) |
+| N5 | NO automated red/green proof for the hydration fix (4 specs green at base; probe leg green at base) | NEW describe "hydration — synchronous derivation (N5)": `setInput('question', qSaved)` then read the protected drafts SYNCHRONOUSLY BEFORE any detectChanges/effect flush, for all four shapes, + DOM after one detectChanges. **RED at base 6fd1a34fe** (scratch worktree, spec copied in, no commit): 4 failures — single: received `null` vs expected `"Leg"`; multi: received `[]` vs `["A","C"]`; text: received `""` vs `"saved text"`; custom: `customMode()` received `false` vs `true` (32 passed there = the old non-discriminating specs). **GREEN at tip**: 5 suites / 87 tests | question-card.component.spec.ts (+125) |
+| B2 | runbook §10 rollback sentence false (guard is unconditional) | corrected: release rollback; a code-only rollback must flip the default AND remove/gate the `renderer_retired` guard | docs/runbooks/live-views.md L348 |
+| N8 | HANDOFF "every pack / browser harness untouched" vs the probe edit | wording fixed above (probe = developer script, not pack-registered) | this file |
+| extra | upstream `tests/unit/test_shipped_live_views_mint_base.py::test_view_qa_publish` became environment-dependent after the default flip (default publish needs a built shell; it had passed only because a stale `frontend/dist` was on disk) | made HERMETIC: `qa_app_asset_root_dir` monkeypatched to a tmp payload with a canonical `index.html` (marker + bootstrap + nonce placeholder); 78 passed with NO frontend build | F1 commit 51c82216b |
+| extra | probe (d)-leg race: `isDisabled()` read right after the REQUEST, before ack adoption (98/99 once, 99/99 next) | one bounded `waitFor(notifyButton.isDisabled())` before the unchanged check; 3× 99/99 | qa-app-probe.mjs +1 (F2 commit 8b323c637) |
+
+Mechanism the N5 spec discriminates: at BASE the drafts were plain `signal()`s seeded by a constructor `effect()` (runs only during CD → empty before the first flush); at TIP they are `linkedSignal()`s whose lazy first evaluation derives from `question().answer` on the first read (Angular 21.2.7). Risk: if a future Angular defers linkedSignal's first evaluation to CD, the spec stops discriminating — re-verify on Angular upgrades.
+
+**Gates on the fixed tree** (merged tip bbc36c556; FE src identical since 5182b62c1): daemon **461 passed / 9 suites** (was 458: +3 warning-role pins, +N3/N4, mint-base test now hermetic); jest qa-app **5 suites / 87** (83 + 4 N5); `build:qa-app` budget PASS **276.2 kB** raw + shell gate PASS; probe **99/99** (merged tree; F2 measured 3× 99/99); hydration proof desktop 1280×800 + mobile 390×844 all facts true. Verify commands: unchanged from §How to verify (expected counts updated here).
+
+Module tips: F1 `sonic/qa-flip-fix-r1 @ 51c82216b` (merged 2×: 6437868a5 → `…`, 51c82216b → b581877cd); F2 `sonic/qa-shell-hydration-fix-r1 @ 8b323c637` (merged 2×: e38cf102e → 5182b62c1, 8b323c637 → bbc36c556). Base for the round: 8f208518b (origin/latest unchanged at dispatch; re-checked at push — see the leader report).
