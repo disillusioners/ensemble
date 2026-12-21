@@ -5,8 +5,8 @@ move the RAG lane's 3 non-shipping files OUT of scripts/maintenance/ and DECLARE
 Board: wi-871d05f7 (front-door order: blueprint token-cost commission; ari-room seq 501/503).
 Base: `origin/latest` = `7e2000061d6ac33f5ab1008f06599cd262afecbf` (re-synced at merge time — UNMOVED).
 Integration branch: `sonic/rag-census-unblock` — task worktree `/home/nea/ensemble-src-wt-rag-census-unblock`.
-Module branches: `sonic/rag-census-unblock-moves` (`6afef7827`), `sonic/rag-census-unblock-decl` (`fb21d535c`).
-Merge commits: module A `0f19e3e1e`, module B `671d39cb6` (both `--no-ff`).
+Module branches: `sonic/rag-census-unblock-moves` (`6afef7827` + revision `d63738400`), `sonic/rag-census-unblock-decl` (`fb21d535c`).
+Merge commits: module A `0f19e3e1e`, module B `671d39cb6`, module-A revision `e6689abf9` (all `--no-ff`).
 Front-door adjudication applied verbatim (option (i), not re-litigated): the RUNNER ships and is DECLARED;
 the systemd unit pair + the mutation-proof harness do NOT ship and were MOVED OUT of `scripts/maintenance/`.
 
@@ -14,11 +14,11 @@ the systemd unit pair + the mutation-proof harness do NOT ship and were MOVED OU
 
 UNION across modules (per-module grouping preserved):
 
-- MODULE A — `rag-census-moves` (branch `sonic/rag-census-unblock-moves` @ `6afef7827`, 6 paths):
+- MODULE A — `rag-census-moves` (branch `sonic/rag-census-unblock-moves` @ `6afef7827` + revision `d63738400`, 6 paths):
   - `R scripts/maintenance/ensemble-rag-health-probe.service` → `tests/manual/rag-health-probe/ensemble-rag-health-probe.service` (93% similarity; header comment only)
   - `R scripts/maintenance/ensemble-rag-health-probe.timer` → `tests/manual/rag-health-probe/ensemble-rag-health-probe.timer` (89% similarity; header comment only)
   - `R scripts/maintenance/rag_health_probe_proof.py` → `tests/manual/rag-health-probe/rag_health_probe_proof.py` (98% similarity; self-paths + repo-root derivation)
-  - `M tests/manual/rag-health-probe/rag_health_probe_proof.py` — repo-root walk-up + 3 self-path literals
+  - `M tests/manual/rag-health-probe/rag_health_probe_proof.py` — repo-root walk-up + 3 self-path literals; REVISION `d63738400` (merged as `e6689abf9`): the stale `#: The runner this harness drives (sits next to this file).` comment now states the runner's real path
   - `M tests/manual/rag-health-probe/ensemble-rag-health-probe.service` — INSTALL lines + one NON-SHIPPING banner line (unit bodies byte-identical)
   - `M tests/manual/rag-health-probe/ensemble-rag-health-probe.timer` — INSTALL lines + one NON-SHIPPING banner line (unit bodies byte-identical)
   - `M docs/runbooks/rag-dependency-health-probe.md` — §2 paths table, the "ships under" sentence, the operator install block, one proof-harness line
@@ -35,7 +35,7 @@ Also untouched: `tests/unit/scripts/test_rag_health_probe_env.py`, `.agents/shar
 `.agents/shared/planning/sonic-team/blueprint-token-cost/HANDOFF.md`, `.agents/tester/RESULTS/sonic-rag-dependency-health-probe-results.md`,
 `executor_family_exec_paths()`, the census allow-list, every version/pipeline pin, every tag.
 
-Merged diff vs `origin/latest`: 8 paths — `3 R` + `5 M`, 73 insertions, 15 deletions.
+Merged diff vs `origin/latest`: 9 paths — `3 R` + `5 M` + this HANDOFF (`1 A`), 274 insertions, 16 deletions (the CODE change alone: 8 paths, 74 insertions, 16 deletions).
 
 ## What changed
 
@@ -99,14 +99,14 @@ release payload is declared.
    v0.32.120 can stage; the same applies to the daemon-side coverage gate at the target commit T.
 2. The next release's payload manifest changes: `scripts_manifest` gains one member and
    `scripts_tree_sha256` changes.
-3. STALE COMMENT, introduced by this change and NOT resolved: `tests/manual/rag-health-probe/rag_health_probe_proof.py:116`
-   still reads `#: The runner this harness drives (sits next to this file).` — FALSE, because the runner did
-   NOT move (it stays at `scripts/maintenance/rag_health_probe.py`). One-line fix:
+3. STALE COMMENT — RAISED, BOUNCED TO THE OWNER, AND FIXED (no debt remains). Module A flagged it itself
+   (anomaly `76f3dc26`, minor): `tests/manual/rag-health-probe/rag_health_probe_proof.py:116` read
+   `#: The runner this harness drives (sits next to this file).` — FALSE, because the runner did NOT move
+   (it stays at `scripts/maintenance/rag_health_probe.py`). It was bounced to the OWNING coder, who committed
+   the one-line truth fix on the module branch (`d63738400`, merged as `e6689abf9`); it now reads
    `#: The runner this harness drives (lives at scripts/maintenance/rag_health_probe.py).`
-   Why it is still open: the front door fenced the edit set to the enumerated path references, and the owning
-   coder's mailbox was queue-busy (revive-once budget consumed) at integration time; module A flagged it
-   itself as anomaly `76f3dc26` (minor). Everything else in the repo states the layout truthfully
-   (the harness docstring line 10, the runbook §2, the `executor_family.sh` commentary).
+   The runner's bytes stayed unchanged (`541fbba6…`) and the pack's two phase-2 static `--capture-only`
+   assertions still MATCH at the new path.
 4. MODULE-ORDER RED WINDOW: on EITHER module branch alone the repo's own payload suite is 131 passed / 3 failed
    (the 3 are the sibling's files). The green state exists only on the MERGED tree — a reviewer running the
    suite on a single module branch must know that.
@@ -125,7 +125,9 @@ release payload is declared.
 ## How to verify
 
 All commands below were run in the task worktree `/home/nea/ensemble-src-wt-rag-census-unblock` at the
-integration tip; outputs are the VERBATIM results.
+integration tip; outputs are the VERBATIM results. The whole set was RE-RUN after the module-A revision
+merge (`e6689abf9`) and returned IDENTICAL outputs (census rc=0 · payload 134 passed / 0 failed ·
+pytest 59 passed · runner sha unchanged).
 
 1. Anti-drift census, exactly as `stage.sh` runs it before payload assembly (`stage.sh:804`):
 
