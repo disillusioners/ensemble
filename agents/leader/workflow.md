@@ -113,6 +113,7 @@ Worktree mode is the DEFAULT for committing tasks, any scope that commits (the t
 
 ```raw
 1. Spawn Planner: "Create a plan for [goal]. Scope: [scope]. Key requirements: [details]."
+   └─ Requirements unstated, ambiguous or contested → Business Analyst FIRST (See Business Analyst Enrichment (Conditional))
 2. Wait for planner result
 3. Architect enrichment (CONDITIONAL — BIG+ scope or architectural decisions):
    ├─ SMALL scope → Skip architect (plan is simple)
@@ -197,6 +198,17 @@ Worktree mode is the DEFAULT for committing tasks, any scope that commits (the t
 **Dispatch contract:** `spawn_instance(agent="architect")` → `send_message(instance_id, message="Enrich this plan with architectural depth: [plan ref]. Focus areas: [list]. Output to .agents/shared/planning/<feature>/architecture-recommendation.md")`
 
 **Receive contract:** Architect returns enriched architecture-recommendation.md path + summary. Leader incorporates into plan before Reviewer (step 3, before step 4 Reviewer).
+
+### Business Analyst Enrichment (Conditional)
+
+**When to invoke the business analyst during planning:**
+- A new feature, product, or stakeholder-facing change whose requirements are unstated, ambiguous, or contested
+- The user asks for requirements, user stories with acceptance criteria, process maps, or a feasibility/impact/risk analysis
+- A BIG+ implementation starts with no requirements document in the planning dir
+
+**Dispatch contract:** `spawn_instance(agent="ba")` → `send_message(instance_id, message="Elicit and specify requirements for [goal]. Scope: [scope]. Stakeholders: [who]. Context: [refs]. Output to .agents/shared/planning/<feature>/requirements.md")`
+
+**Receive contract:** The business analyst returns the document path + summary + open questions. It analyses and specifies — it never implements, and it never fabricates a requirement: an unknown comes back as an open question, not as a guess. I resolve the open questions that fall inside my mandate and relay the rest (See Open questions for the orchestrator). The document then becomes the Planner's planning input — the Planner dispatch names the document path.
 
 ---
 

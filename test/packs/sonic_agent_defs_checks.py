@@ -45,6 +45,13 @@ team members (4 sonic + giter + devops + maintenancer); the agent's
 UNCHANGED (a roster member is not a tool grant) and the maintenancer's
 own roster (explorer/worker/coder) is untouched.
 
+Business-analyst roster amendment (commission 2026-12-21): the NEW ``ba``
+(business analyst) agent is APPENDED AFTER ``maintenancer`` — leader = its
+EIGHT team members (4 sonic + giter + devops + maintenancer + ba); the
+agent's ``meta.json`` version goes 1.1.2 -> 1.1.3.  Append-only: the
+historical rows never reorder.  The tool grants are UNCHANGED again (a
+roster member is not a tool grant).
+
 Three layers:
 
   --static      stdlib-only contract checks against the real tree.
@@ -149,7 +156,7 @@ SONIC_AGENTS = (
 # ----
 FROZEN_TEAMS = {
     "sonic-leader": ["sonic-developer", "sonic-coder", "sonic-reviewer",
-                     "sonic-tester", "giter", "devops", "maintenancer"],
+                     "sonic-tester", "giter", "devops", "maintenancer", "ba"],
     "sonic-developer": ["sonic-coder", "giter"],
     "sonic-coder": [],
     "sonic-reviewer": [],
@@ -192,15 +199,16 @@ FROZEN_TOOLS = {
 # ---- END FROZEN [sonic-tools-v2] ----
 
 # Effective spawn sets (combined spec §9 + v0.30.2 amendment + the 2026-11-20
-# maintenance-roster amendment): leader = its seven team members (4 sonic +
-# giter + devops + maintenancer) PLUS the two knowledge-lane support
+# maintenance-roster amendment + the 2026-12-21 business-analyst amendment):
+# leader = its eight team members (4 sonic +
+# giter + devops + maintenancer + ba) PLUS the two knowledge-lane support
 # agents (TOOL_REQUIRED_AGENTS maps "knowledge" -> ["explorer", "kb-writer"])
 # PLUS image-reader (TOOL_REQUIRED_AGENTS maps "image" -> ["image-reader"]);
 # developer = sonic-coder + giter PLUS the same three implicit members; coder/
 # reviewer = image-reader ONLY; tester = EMPTY.
 EXPECTED_EFFECTIVE = {
     "sonic-leader": {"sonic-developer", "sonic-coder", "sonic-reviewer",
-                     "sonic-tester", "giter", "devops", "maintenancer",
+                     "sonic-tester", "giter", "devops", "maintenancer", "ba",
                      "explorer", "kb-writer", "image-reader"},
     "sonic-developer": {"sonic-coder", "giter", "explorer", "kb-writer",
                         "image-reader"},
@@ -1440,7 +1448,7 @@ def a29_swept_verdict_surfaces(fx: Fixture) -> None:
 
 ASSERTIONS = (
     ("A1", a1_meta_parse, "meta.json parse + id==dirname x5"),
-    ("A2", a2_team_members, "team_members exact sets (leader=4 sonic + giter + devops + maintenancer; developer=[coder, giter])"),
+    ("A2", a2_team_members, "team_members exact sets (leader=4 sonic + giter + devops + maintenancer + ba; developer=[coder, giter])"),
     ("A3", a3_allow_deny, "frozen allow/deny arrays + effective spawn sets"),
     ("A4", a4_llm_model, "llm_model pin map + both in default set"),
     ("A5", a5_recursion, "multiplier 7 on coder + developer; absent on leader/reviewer/tester"),
@@ -1830,6 +1838,10 @@ def _mutation_legs():
         _mutate_meta(fixture, "sonic-leader",
                      lambda m: m["team_members"].remove("maintenancer"))
 
+    def a2_leader_drop_ba(fixture):
+        _mutate_meta(fixture, "sonic-leader",
+                     lambda m: m["team_members"].remove("ba"))
+
     def a2_coder_add_worker(fixture):
         _mutate_meta(fixture, "sonic-coder",
                      lambda m: m.__setitem__("team_members", ["worker"]))
@@ -1880,6 +1892,10 @@ def _mutation_legs():
     def a3_leader_drop_maintenancer(fixture):
         _mutate_meta(fixture, "sonic-leader",
                      lambda m: m["team_members"].remove("maintenancer"))
+
+    def a3_leader_drop_ba(fixture):
+        _mutate_meta(fixture, "sonic-leader",
+                     lambda m: m["team_members"].remove("ba"))
 
     def a3_developer_drop_giter(fixture):
         _mutate_meta(fixture, "sonic-developer",
@@ -2215,6 +2231,7 @@ def _mutation_legs():
         ("A1-trailing-comma", a1_trailing_comma),
         ("A2-leader-add-planner", a2_leader_add_planner),
         ("A2-leader-drop-maintenancer", a2_leader_drop_maintenancer),
+        ("A2-leader-drop-ba", a2_leader_drop_ba),
         ("A2-coder-add-worker", a2_coder_add_worker),
         ("A2-developer-add-reviewer", a2_developer_add_reviewer),
         ("A3-leader-drop-knowledge", a3_leader_drop_knowledge),
@@ -2228,6 +2245,7 @@ def _mutation_legs():
         ("A3-leader-drop-giter", a3_leader_drop_giter),
         ("A3-leader-drop-devops", a3_leader_drop_devops),
         ("A3-leader-drop-maintenancer", a3_leader_drop_maintenancer),
+        ("A3-leader-drop-ba", a3_leader_drop_ba),
         ("A3-developer-drop-giter", a3_developer_drop_giter),
         ("A3-leader-drop-image", a3_leader_drop_image),
         ("A3-developer-drop-image", a3_developer_drop_image),
@@ -2400,7 +2418,7 @@ def run_real() -> bool:
             print("FAIL A2-real sonic-coder spawned worker (deny-by-default broken)", file=sys.stderr)
             ok = False
     if ok:
-        print("PASS A2-real (discovery + leader spawns its 7 + developer spawns coder + coder deny-by-default)")
+        print("PASS A2-real (discovery + leader spawns its 8 + developer spawns coder + coder deny-by-default)")
     negatives = {
         "sonic-leader": ["leader", "developer", "planner", "worker"],
         "sonic-developer": ["worker", "sonic-reviewer", "sonic-leader",
