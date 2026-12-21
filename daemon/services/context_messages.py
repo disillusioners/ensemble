@@ -1714,10 +1714,12 @@ def build_shared_meta_kv_message(
     separators=(",", ":"))`` (compact) — byte-stable between turns when the
     data is unchanged, so a stable-id re-emit is a zero-cost no-op from the
     reducer's perspective (D7 rationale). Per-key caps truncate oversize
-    values with a POK-style remainder marker; the per-section cap drops
-    the lowest-priority keys and counts them in ``_omitted_kv_keys``
-    (never a dead pointer). The 32k skip-on-overflow (W10) still runs on
-    the full payload first.
+    values with a POK-style remainder marker; the per-section cap sheds
+    keys in DESCENDING KEY-NAME order (``sorted(keys, reverse=True)``)
+    until the escaped body fits ``KV_RENDER_SECTION_CAP_CHARS``, counting
+    the shed keys in the synthetic tail key ``_omitted_kv_keys`` (never a
+    dead pointer) and naming the cap and the count in a WARNING. The 32k
+    skip-on-overflow (W10) still runs on the full payload first.
 
     Degradation contract (all failure modes return ``None`` — the same
     observable outcome as an empty partition; never a truncated or
@@ -1796,13 +1798,10 @@ def build_shared_meta_kv_message(
     dropped = 0
     working: dict[str, Any] = dict(capped)
     if _escaped_len(working) > KV_RENDER_SECTION_CAP_CHARS:
-        shed_order = sorted(
-            working.keys(),
-            key=lambda k: -len(
-                json.dumps(working[k], ensure_ascii=True, default=str)
-            ),
-        )
-        shed_order = sorted(shed_order, reverse=True)
+        # The shed policy is DESCENDING KEY-NAME order (deterministic and
+        # byte-stable): the greatest key name is shed first until the
+        # escaped body fits the section cap.
+        shed_order = sorted(working.keys(), reverse=True)
         while (
             dropped < len(shed_order)
             and _escaped_len(working) > KV_RENDER_SECTION_CAP_CHARS
@@ -1825,7 +1824,7 @@ def build_shared_meta_kv_message(
             logger.warning(
                 "[ContextMessages] shared_meta_kv escaped body exceeds "
                 "KV_RENDER_SECTION_CAP_CHARS (%d); dropped %d "
-                "lowest-priority key(s)",
+                "key(s) in descending key-name order",
                 KV_RENDER_SECTION_CAP_CHARS,
                 dropped,
             )
