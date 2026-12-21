@@ -2,6 +2,10 @@
 
 Commission: Emperor, 2026-12-21. Branch: `feature/rag-dependency-health-probe`.
 Base: `origin/latest` @ `29d7845e4` (the first cut). This turn = the REVIEW: NEEDS-REVISION fix.
+LANDING: `origin/latest` MOVED during this turn (to `f5cd854bc`, another lane). Per the FINALIZE rule it was
+MERGED into this branch (`--no-ff`, no force) and BOTH GATES were re-run on the result: unit suites 235 passed,
+mutation proof 7/7 (97 checks), safety PASS. The tip therefore also carries that lane's 26 files; the diff of
+THIS branch against the moved base is exactly the 13 files listed below.
 **THE BOOT GATE DOES NOT CHANGE.** Pure ADDITION: 12 files, +3947/−546; every daemon boot-path file
 byte-unchanged (verified: `daemon/rag/config.py`, `daemon/rag/__init__.py`, `daemon/api.py`,
 `daemon/manager.py`, `daemon/config.py`, `config.yaml`, `daemon/services/maintenance.py`,
