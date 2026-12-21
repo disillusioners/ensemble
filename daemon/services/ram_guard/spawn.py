@@ -29,6 +29,7 @@ every fallback is STATED.
 from __future__ import annotations
 
 import logging
+import os
 import re
 import shlex
 from dataclasses import dataclass, field
@@ -706,19 +707,254 @@ def command_mints_unit(command: Any) -> str:
     return ""
 
 
-def _normalize_root_operand(tok: Any) -> str:
-    t = str(tok).strip().strip("\"'")
-    if t != "/" and t.endswith("/"):
-        t = t.rstrip("/")
-        if t == "":
-            t = "/"
-    return t
-
-
 _ROOT_FS_SCAN_TOOLS = frozenset({"grep", "rg", "ag", "find"})
 
+#: ``find`` options that PRECEDE the path operands and take NO argument.
+_FIND_LEADING_FLAGS = frozenset({"-H", "-L", "-P"})
+#: The grep / rg / ag SHORT options whose value is a SEPARATE token (never
+#: a path).  ``e`` — the PATTERN — is handled on its own by the walkers.
+_SEARCH_VALUE_SHORTS = {
+    "grep": frozenset("fmABCdD"),
+    "rg": frozenset("fgjmrtTABCM"),
+    "ag": frozenset("G"),
+}
+#: The grep / rg / ag LONG options whose value is a SEPARATE token.
+_SEARCH_VALUE_LONGS = {
+    "grep": frozenset(
+        {
+            "--file",
+            "--max-count",
+            "--after-context",
+            "--before-context",
+            "--context",
+            "--include",
+            "--exclude",
+            "--exclude-dir",
+            "--directories",
+            "--devices",
+            "--binary-files",
+            "--label",
+        }
+    ),
+    "rg": frozenset(
+        {
+            "--file",
+            "--glob",
+            "--type",
+            "--type-not",
+            "--replace",
+            "--threads",
+            "--engine",
+            "--sort",
+            "--ignore-file",
+            "--type-add",
+            "--type-clear",
+            "--max-count",
+            "--after-context",
+            "--before-context",
+            "--context",
+            "--path-separator",
+            "--context-separator",
+            "--fields",
+            "--config-path",
+            "--max-filesize",
+            "--max-columns",
+        }
+    ),
+    "ag": frozenset(
+        {
+            "--depth",
+            "--ignore",
+            "--ignore-dir",
+            "--file-search-regex",
+            "--file-to-parse",
+            "--path-to-ignore",
+        }
+    ),
+}
 
-def _segment_root_fs_scan(tokens: List[str]) -> str:
+
+def _root_scan_normalise_root(tok: Any) -> str:
+    """The operand as a PATH — ``//``, ``/./`` and a trailing slash are ``/``."""
+    text = str(tok).strip().strip("\"'")
+    if not text:
+        return text
+    normalised = os.path.normpath(text)
+    # POSIX keeps a leading ``//``; fold it back to the root.
+    if normalised.rstrip("/") == "":
+        return "/"
+    return normalised
+
+
+def _root_scan_grep_argv(args: List[str]) -> tuple:
+    """``(recursive, paths)`` for ONE grep argv.
+
+    GNU grep recurses ONLY on request: ``-r`` / ``-R`` / ``--recursive``
+    (``--recursive=no`` turns it off) or ``-d recurse`` /
+    ``--directories=recurse``.  Combined short clusters are walked letter
+    by letter (``-rl``, ``-Rn``, ``-Er`` recurse); a value-taking letter
+    consumes the REST of its cluster (``-er`` is ``-e r`` — the pattern
+    ``r``, NOT recursion) or, when it closes the cluster, the NEXT token
+    (``-e r``, ``-m 5``).  The PATTERN is the first non-option operand
+    unless ``-e`` / ``--regexp`` supplied it; every later non-option
+    operand is a path.
+    """
+    recursive = False
+    paths: List[str] = []
+    pattern_seen = False
+    skip_next = False  # the next token is an option VALUE
+    directories_next = False  # ... and that value is -d's ACTION
+    for token in args:
+        if skip_next:
+            skip_next = False
+            if directories_next and token in ("recurse", "r"):
+                recursive = True
+            directories_next = False
+            continue
+        if token.startswith("--"):
+            name, has_value, value = token.partition("=")
+            if name == "--recursive":
+                recursive = value != "no"
+            elif name == "--directories":
+                if has_value:
+                    recursive = recursive or value in ("recurse", "r")
+                else:
+                    skip_next = directories_next = True
+            elif name == "--regexp":
+                pattern_seen = True
+                skip_next = not has_value
+            elif not has_value and name in _SEARCH_VALUE_LONGS["grep"]:
+                skip_next = True
+            continue
+        if token.startswith("-") and len(token) > 1:
+            cluster = token[1:]
+            for offset, letter in enumerate(cluster):
+                rest = cluster[offset + 1 :]
+                if letter in ("r", "R"):
+                    recursive = True
+                elif letter == "e":
+                    pattern_seen = True
+                    skip_next = not rest
+                    break
+                elif letter == "d":
+                    if rest:
+                        recursive = recursive or rest in ("recurse", "r")
+                    else:
+                        skip_next = directories_next = True
+                    break
+                elif letter in _SEARCH_VALUE_SHORTS["grep"]:
+                    skip_next = not rest
+                    break
+            continue
+        if not pattern_seen:
+            pattern_seen = True
+            continue
+        paths.append(token)
+    return recursive, paths
+
+
+def _root_scan_search_paths(base: str, args: List[str]) -> List[str]:
+    """The SEARCH-ROOT operands of an rg / ag argv.
+
+    The PATTERN is the first non-option operand UNLESS it was supplied
+    through ``-e`` / ``--regexp`` (``-e PAT``, ``-ePAT``, ``--regexp PAT``,
+    ``--regexp=PAT``); every later non-option operand is a path.  An
+    option whose value is a SEPARATE token (``-m 5``, ``--glob '*.py'``)
+    consumes that token — it is never mistaken for a path.
+    """
+    value_shorts = _SEARCH_VALUE_SHORTS.get(base, frozenset())
+    value_longs = _SEARCH_VALUE_LONGS.get(base, frozenset())
+    paths: List[str] = []
+    pattern_seen = False
+    skip_next = False
+    for token in args:
+        if skip_next:
+            skip_next = False
+            continue
+        if token.startswith("--"):
+            name, has_value, _value = token.partition("=")
+            if name == "--regexp":
+                pattern_seen = True
+                skip_next = not has_value
+            elif not has_value and name in value_longs:
+                skip_next = True
+            continue
+        if token.startswith("-") and len(token) > 1:
+            cluster = token[1:]
+            for offset, letter in enumerate(cluster):
+                if letter == "e" or letter in value_shorts:
+                    if letter == "e":
+                        pattern_seen = True
+                    skip_next = offset + 1 == len(cluster)
+                    break
+            continue
+        if not pattern_seen:
+            pattern_seen = True
+            continue
+        paths.append(token)
+    return paths
+
+
+def _root_scan_path_operands(base: str, args: List[str]) -> List[str]:
+    """The SEARCH-ROOT operands of a search tool's argv.
+
+    ``find``: the paths come FIRST — after the leading no-argument
+    options (``-H`` / ``-L`` / ``-P``) and the two that take a value
+    (``-D`` / ``-O``) — and stop at the expression (``-`` / ``!`` /
+    ``(`` / ``)``).  ``grep``: see :func:`_root_scan_grep_argv`.
+    ``rg`` / ``ag``: see :func:`_root_scan_search_paths`.
+    """
+    if base == "find":
+        paths: List[str] = []
+        index = 0
+        while index < len(args):
+            token = args[index]
+            if token == "--":
+                index += 1
+                continue
+            if token in _FIND_LEADING_FLAGS:
+                index += 1
+                continue
+            if token.startswith("-O") or token.startswith("-D"):
+                index += 2 if len(token) == 2 else 1
+                continue
+            if token.startswith("-") or token in ("!", "(", ")"):
+                break
+            paths.append(token)
+            index += 1
+        return paths
+    if base == "grep":
+        return _root_scan_grep_argv(args)[1]
+    return _root_scan_search_paths(base, args)
+
+
+def _root_scan_segment_offends(base: str, args: List[str]) -> bool:
+    """Does this search-tool argv name the ROOT as a RECURSIVE search root?
+
+    grep needs an explicit recursion flag; rg / ag / find traverse by
+    default (F1 — operator ruling: REFUSE root-wide scans).
+    """
+    if base == "grep":
+        recursive, paths = _root_scan_grep_argv(args)
+        if not recursive:
+            return False
+    else:
+        paths = _root_scan_path_operands(base, args)
+    return any(_root_scan_normalise_root(t) == "/" for t in paths)
+
+
+def _segment_root_fs_scan(tokens: List[str], depth: int = 0) -> str:
+    """The offending segment text, or '' if no root scan in this segment.
+
+    Recurses into interpreter ``-c`` scripts, ``eval`` arguments and
+    command substitutions — the classes the tripwire itself models, to
+    the SAME depth cap (``TRIPWIRE_MAX_DEPTH``) — so a root scan hidden
+    in those classes is still found.  Classes the tripwire does NOT
+    model (shell keywords, nesting past the cap) are NOT chased here
+    either: the existing coverage-flag mechanism
+    (``tripwire_coverage_flags``) reports them, so they are never
+    silently skipped.
+    """
     i = 0
     n = len(tokens)
     while i < n and _is_env_assignment(tokens[i]):
@@ -726,58 +962,40 @@ def _segment_root_fs_scan(tokens: List[str]) -> str:
     while i < n and _tripwire_basename(tokens[i]) in TRIPWIRE_TRANSPARENT_TOKENS:
         base = _tripwire_basename(tokens[i])
         i, _extra = _skip_wrapper_args(tokens, i + 1, base)
-    base = _tripwire_basename(tokens[i]) if i < n else ""
-    if base in TRIPWIRE_INTERPRETER_TOKENS and i < n:
+    if i >= n:
+        return ""
+    base = _tripwire_basename(tokens[i])
+    # Interpreter -c scripts / eval arguments: recurse into the script's
+    # segments.
+    if base in TRIPWIRE_INTERPRETER_TOKENS:
         script = _interpreter_script(tokens, i + 1)
-        if script:
-            for piece in shell_segments(script):
-                off = _root_scan_command(piece)
+    elif base == "eval":
+        script = tokens[i + 1] if i + 1 < n else None
+    else:
+        script = None
+    if script and depth < TRIPWIRE_MAX_DEPTH:
+        for piece in shell_segments(script):
+            off = _segment_root_fs_scan(_shell_tokens(piece), depth + 1)
+            if off:
+                return off
+    # Command substitutions: recurse (EVERY segment class — the
+    # interpreter's own arguments included).
+    if depth < TRIPWIRE_MAX_DEPTH:
+        for substitution in _substitution_scripts(" ".join(tokens)):
+            for piece in shell_segments(substitution):
+                off = _segment_root_fs_scan(_shell_tokens(piece), depth + 1)
                 if off:
                     return off
     if base not in _ROOT_FS_SCAN_TOOLS:
-        for script in _substitution_scripts(" ".join(tokens)):
-            for piece in shell_segments(script):
-                off = _root_scan_command(piece)
-                if off:
-                    return off
         return ""
-    tool = base
-    rest = tokens[i + 1:]
-    recursive = (tool == "find")
-    for t in rest:
-        bt = _tripwire_basename(t)
-        if t in ("-r", "-R", "--recursive") or bt in ("-r", "-R", "--recursive"):
-            recursive = True
-        if bt == "--recursive":
-            recursive = True
-        if bt.startswith("-") and not bt.startswith("--"):
-            if "r" in bt.lstrip("-").lower():
-                recursive = True
-    if not recursive:
-        for script in _substitution_scripts(" ".join(tokens)):
-            for piece in shell_segments(script):
-                off = _root_scan_command(piece)
-                if off:
-                    return off
-        return ""
-    for t in rest:
-        if not str(t).strip().strip("\"'").startswith("-"):
-            if _normalize_root_operand(t) == "/":
-                return " ".join(tokens)
-    for script in _substitution_scripts(" ".join(tokens)):
-        for piece in shell_segments(script):
-            off = _root_scan_command(piece)
-            if off:
-                return off
+    if _root_scan_segment_offends(base, tokens[i + 1 :]):
+        return " ".join(tokens)
     return ""
 
 
 def _root_scan_command(command: Any) -> str:
-    if isinstance(command, (list, tuple)):
-        segments = [[str(item) for item in command]]
-    else:
-        segments = [_shell_tokens(seg) for seg in shell_segments(str(command))]
-    for tokens in segments:
+    """The offending segment of a ROOT-FS-WIDE RECURSIVE SCAN ('' if none)."""
+    for tokens in command_segments(command):
         if not tokens:
             continue
         off = _segment_root_fs_scan(tokens)
@@ -787,10 +1005,6 @@ def _root_scan_command(command: Any) -> str:
 
 
 command_is_root_fs_scan = _root_scan_command
-command_root_fs_scan = _root_scan_command
-root_fs_scan = _root_scan_command
-is_root_fs_scan = _root_scan_command
-command_scans_root_fs = _root_scan_command
 
 
 def describe_capability(capability: Capability) -> str:
@@ -1012,16 +1226,21 @@ def prepare_spawn(
     if _root_scan:
         logger.error(
             "ram-guard: tripwire REFUSED the command (tracking_id=%s "
-            "reason=%s) — recursive root-filesystem scan: '%s'",
+            "reason=%s) — recursive root-filesystem scan: '%s'%s",
             tracking_id,
             REASON_ROOT_FS_SCAN_REFUSED,
             _root_scan,
+            (
+                " — NOT-MODELLED CLASSES IN THIS COMMAND: " + ", ".join(_flags)
+                if _flags
+                else ""
+            ),
         )
         return PreparedSpawn(
             admitted=False,
             reason=REASON_ROOT_FS_SCAN_REFUSED,
         )
-    elif _flags:
+    if _flags:
         # The tripwire did NOT model a class in this command (a shell
         # keyword, a substitution past the depth cap).  The command is
         # ALLOWED — but the coverage LIMIT is VISIBLE, not silent.

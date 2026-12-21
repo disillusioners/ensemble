@@ -2264,7 +2264,7 @@ async def bash(
                     )
                 except BaseException:
                     pass  # best-effort during cancellation
-        raise asyncio.CancelledError()  # ALWAYS re-propagate the cancellation
+        raise  # ALWAYS re-propagate the cancellation
     except SecretMarkerResolutionError as secret_env_exc:
         # agent-secrets P2 (design §1a) — typed envelope at the
         # existing error site. Short-circuits BEFORE the generic

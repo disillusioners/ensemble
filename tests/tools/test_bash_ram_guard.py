@@ -37,6 +37,7 @@ import asyncio
 import importlib
 import json
 import os
+import signal
 import time
 from pathlib import Path
 
@@ -47,6 +48,7 @@ bash_module = importlib.import_module("daemon.tools.bash")
 from daemon.services.ram_guard import set_ram_guard
 from daemon.services.ram_guard.errors import ENVELOPE_KEYS
 from daemon.services.ram_guard.guard import RAM_GUARD_PENDING_MAX
+from daemon.services.ram_guard.platform.base import ArmedExecution
 from daemon.services.ram_guard.verdict import (
     STATE_BREACHED,
     STATE_KILLED,
@@ -63,6 +65,7 @@ from daemon.services.resource_monitor.pid_registry import (
     get_pid_registry,
     reset_pid_registry_for_tests,
 )
+from tests.helpers.ram_guard_lane_doubles import LaneEnforcer
 
 INSTANCE = "inst-ram-guard-tests"
 
@@ -1682,30 +1685,86 @@ class TestSixExitPaths:
     async def test_the_cancellation_arm_requests_the_release(
         self, fake_guard, monkeypatch
     ):
-        from unittest.mock import AsyncMock
+        """(a) — the cancel arm STOPS THE UNIT THROUGH THE ENFORCER FIRST.
+
+        ``_terminate_armed`` is called with the ARMED handle (the one the
+        enforcer minted and the registry carries) and ``force=True``
+        BEFORE the client is killed; the stop confirmation then rides the
+        finally-shaped release as ``unit_stopped=True`` (the C1 fast path).
+        """
+        from unittest.mock import AsyncMock, MagicMock, call
 
         fake_guard.record = _make_record(samples=1)
-        proc = _FakeProcess()
+        PGID = 5555  # the lane's captured pgid (synthetic — never signalled)
+
+        async def _cancel_at_wait(awaitable, *_args, **_kwargs):
+            # The real ``wait_for`` would have awaited the ``proc.wait()``
+            # coroutine — close it instead of leaving it un-awaited.
+            close = getattr(awaitable, "close", None)
+            if close is not None:
+                close()
+            raise asyncio.CancelledError
+
+        monkeypatch.setattr(bash_module.asyncio, "wait_for", _cancel_at_wait)
+
+        async def _record_kill(_proc, pgid=None):
+            fake_guard.events.append(("kill_process", _proc.pid))
+
         monkeypatch.setattr(
-            bash_module.asyncio,
-            "create_subprocess_shell",
-            AsyncMock(return_value=proc),
+            bash_module, "_kill_process", AsyncMock(side_effect=_record_kill)
         )
+        # Spy on the ENFORCER-level stop + release: the REAL
+        # ``terminate_armed`` / ``release_armed`` run (they record on the
+        # lane double) AND the call order is observable on ONE list.
+        real_terminate = bash_module._terminate_armed
+        real_release = bash_module._release_armed
+
+        def _spy_terminate(armed, *, force=False):
+            fake_guard.events.append(("terminate_armed", armed, bool(force)))
+            return real_terminate(armed, force=force)
+
+        def _spy_release(armed):
+            fake_guard.events.append(("release_armed", armed))
+            return real_release(armed)
+
+        terminate_spy = MagicMock(side_effect=_spy_terminate)
+        release_spy = MagicMock(side_effect=_spy_release)
+        monkeypatch.setattr(bash_module, "_terminate_armed", terminate_spy)
+        monkeypatch.setattr(bash_module, "_release_armed", release_spy)
+        registry = _FakeBashRegistry(events=fake_guard.events)
         monkeypatch.setattr(
-            bash_module.asyncio,
-            "wait_for",
-            AsyncMock(side_effect=asyncio.CancelledError),
+            bash_module, "get_bash_process_registry", lambda: registry
         )
-        monkeypatch.setattr(bash_module, "_kill_process", AsyncMock())
-        monkeypatch.setattr(
-            bash_module, "get_bash_process_registry", lambda: _FakeBashRegistry()
-        )
-        monkeypatch.setattr(bash_module.os, "getpgid", lambda _pid: proc.pid)
+        monkeypatch.setattr(bash_module.os, "getpgid", lambda _pid: PGID)
         with pytest.raises(asyncio.CancelledError):
             await bash_module.bash.coroutine(
                 command="echo hi", instance_id=INSTANCE
             )
-        assert fake_guard.release_calls
+        armed = fake_guard.enforcer.armed[0]
+        # (a): the ENFORCER-level stop ran — with the ARMED handle, forced —
+        # and the enforcer-level release ran on the same handle.
+        assert terminate_spy.call_args_list == [call(armed, force=True)]
+        assert release_spy.call_args_list == [call(armed)]
+        assert fake_guard.enforcer.terminated == [
+            {"tracking_id": armed.tracking_id, "force": True}
+        ]
+        assert fake_guard.enforcer.released == [armed.tracking_id]
+        # (a1): the registry carries the SAME handle — one registration,
+        # under the owning instance, with the lane's captured pid / pgid.
+        assert registry.registers == [(INSTANCE, armed.pid, PGID, armed)]
+        assert registry.registers[0][3] is armed
+        # ORDER: the unit is stopped BEFORE the client is killed, and the
+        # guard's release comes LAST (the finally-shaped release).
+        kinds = [event[0] for event in fake_guard.events]
+        assert kinds.index("terminate_armed") < kinds.index("release_armed")
+        assert kinds.index("release_armed") < kinds.index("kill_process")
+        assert kinds.index("kill_process") < kinds.index("release")
+        # The stop confirmation rides the release (the C1 fast path): the
+        # paper is RELEASED, never refused as a live watch.
+        assert fake_guard.release_calls == [armed.tracking_id]
+        assert fake_guard.release_confirmations == [True]
+        assert fake_guard.released == [armed.tracking_id]
+        assert fake_guard.release_refusals == []
 
     async def test_the_spawn_failure_arm_requests_the_release(
         self, fake_guard, monkeypatch
@@ -2279,3 +2338,269 @@ class TestTheRefusalEnvelopeHolders:
         assert payload["reason"] == "budget-exhausted"
         assert payload["holders_total"] == 2
         assert payload["holders"] == holders
+
+
+# ── (a1) / (a) — the cancel path stops the UNIT (the stranded-paper fix) ───
+
+
+class TestCleanupInstanceStopsTheUnit:
+    """(a1) — ``cleanup_instance``'s RAM tier stops the UNIT before the group.
+
+    The registry carries the ARMED handle of every contained exec; the
+    RAM tier hands it to ``_terminate_armed(force=True)`` FIRST, then
+    ``_kill_group`` — the same order the cancel arm keeps.
+    """
+
+    async def test_the_ram_tier_terminates_the_armed_unit_before_kill_group(
+        self, monkeypatch
+    ):
+        from unittest.mock import MagicMock, call
+
+        registry = bash_module.BashProcessRegistry()
+        armed = object()  # the handle is opaque to the registry
+        await registry.register(INSTANCE, 4242, 4242, armed=armed)
+        order: list[tuple] = []
+
+        def _terminate(handle, *, force=False):
+            order.append(("terminate_armed", handle, bool(force)))
+            return True
+
+        def _kill_group(pgid):
+            order.append(("kill_group", pgid))
+
+        terminate_spy = MagicMock(side_effect=_terminate)
+        monkeypatch.setattr(bash_module, "_terminate_armed", terminate_spy)
+        monkeypatch.setattr(registry, "_kill_group", _kill_group)
+        killed = await registry.cleanup_instance(INSTANCE)
+        assert killed == 1
+        assert terminate_spy.call_args_list == [call(armed, force=True)]
+        assert order == [
+            ("terminate_armed", armed, True),
+            ("kill_group", 4242),
+        ]
+        assert registry.tracked_count() == 0
+
+    async def test_an_unarmed_entry_keeps_the_plain_kill_path(self, monkeypatch):
+        """A pre-containment entry (``armed=None``) never reaches the enforcer."""
+        from unittest.mock import MagicMock
+
+        terminate_spy = MagicMock()
+        monkeypatch.setattr(bash_module, "_terminate_armed", terminate_spy)
+        registry = bash_module.BashProcessRegistry()
+        await registry.register(INSTANCE, 4242, 4242)  # armed defaults to None
+        killed: list[int] = []
+        monkeypatch.setattr(registry, "_kill_group", killed.append)
+        assert await registry.cleanup_instance(INSTANCE) == 1
+        assert killed == [4242]
+        assert terminate_spy.call_args_list == []
+
+
+class _CgroupUnitEnforcer(LaneEnforcer):
+    """A SERVICE-contained double over a FAKE cgroup directory.
+
+    ``arm`` launches a REAL payload and lists its pid in ``cgroup.procs``
+    (the kernel's membership file for the unit); ``terminate`` SIGKILLs
+    the payload and empties the file — the UNIT is stopped, its cgroup
+    DIRECTORY is left in place (the shape that stranded the paper: the
+    directory outlives the payload); ``release`` confirms the stop iff the
+    file is empty.
+    """
+
+    name = "linux-cgroup"  # ⇒ the record's containment label is "service"
+
+    def __init__(self, cgroup_dir: Path, unit: str) -> None:
+        super().__init__()
+        self.cgroup_dir = cgroup_dir
+        self.unit = unit
+
+    async def arm(self, request, budget_bytes: int) -> ArmedExecution:
+        stdin = (
+            request.stdin if request.stdin is not None else asyncio.subprocess.DEVNULL
+        )
+        stdout = (
+            request.stdout if request.stdout is not None else asyncio.subprocess.PIPE
+        )
+        stderr = (
+            request.stderr if request.stderr is not None else asyncio.subprocess.STDOUT
+        )
+        proc = await asyncio.create_subprocess_exec(
+            *request.argv,
+            stdin=stdin,
+            stdout=stdout,
+            stderr=stderr,
+            cwd=request.cwd,
+            env=dict(request.env) if request.env else None,
+            start_new_session=True,
+        )
+        (self.cgroup_dir / "cgroup.procs").write_text(f"{proc.pid}\n")
+        (self.cgroup_dir / "ActiveState").write_text("active\n")
+        armed = ArmedExecution(
+            kind=self.name,
+            pid=int(proc.pid),
+            pgid=int(proc.pid),
+            unit=self.unit,
+            tracking_id=request.tracking_id,
+            process=proc,
+            metadata={
+                "lane": request.lane,
+                "instance_id": request.instance_id,
+                "budget_bytes": int(budget_bytes),
+            },
+            enforcer=self,
+        )
+        self.armed.append(armed)
+        return armed
+
+    def terminate(self, handle: ArmedExecution, *, force: bool = False) -> bool:
+        self.terminated.append(
+            {"tracking_id": handle.tracking_id, "force": bool(force)}
+        )
+        try:
+            os.kill(handle.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        # ``systemctl stop`` ⇒ the unit's cgroup is EMPTY; the directory stays.
+        (self.cgroup_dir / "cgroup.procs").write_text("")
+        (self.cgroup_dir / "ActiveState").write_text("inactive\n")
+        return True
+
+    def release(self, handle: ArmedExecution) -> bool:
+        self.released.append(handle.tracking_id)
+        # The stop confirmation (C1): the cgroup is empty — the payload is dead.
+        return (self.cgroup_dir / "cgroup.procs").read_text().strip() == ""
+
+
+class TestTheCancelPathStopsTheUnit:
+    """(a) — a SERVICE-contained exec cancelled while its payload runs.
+
+    The fake cgroup directory models the strand: the payload's pid sits
+    in ``cgroup.procs`` and the DIRECTORY outlives the payload.  After
+    the cancellation the unit is stopped (the payload is dead, the file
+    is empty) and the EXISTING release leg — ``_ram_lane_release`` → the
+    guard's ``release(unit_stopped=True)`` — returns the paper at once.
+    No retire predicate is touched to make this pass.
+    """
+
+    async def test_cancel_stops_the_unit_and_the_existing_leg_releases(
+        self, fake_guard, monkeypatch, tmp_path
+    ):
+        unit = "ensemble-exec-fake-cgroup.service"
+        cgroup_dir = tmp_path / "cgroup" / "system.slice" / unit
+        cgroup_dir.mkdir(parents=True)
+        fake_guard.enforcer = _CgroupUnitEnforcer(cgroup_dir, unit)
+        # The record the lane registers: service-contained, its unit
+        # named, its group still holding the payload (samples > 0 ⇒ the
+        # never-sampled early return does NOT apply).
+        fake_guard.record = _make_record(
+            samples=5, unit=unit, containment="service", group_member_count=1
+        )
+        procs_file = cgroup_dir / "cgroup.procs"
+
+        async def _cancel_once_the_payload_runs(awaitable, *_args, **_kwargs):
+            # The real ``wait_for`` would have awaited ``proc.wait()`` —
+            # close the coroutine instead of leaving it un-awaited.
+            close = getattr(awaitable, "close", None)
+            if close is not None:
+                close()
+            for _ in range(100):
+                if procs_file.read_text().strip():
+                    break
+                await asyncio.sleep(0.05)
+            assert procs_file.read_text().strip(), "payload never landed in the cgroup"
+            raise asyncio.CancelledError
+
+        monkeypatch.setattr(
+            bash_module.asyncio, "wait_for", _cancel_once_the_payload_runs
+        )
+        registry = _FakeBashRegistry(events=fake_guard.events)
+        monkeypatch.setattr(
+            bash_module, "get_bash_process_registry", lambda: registry
+        )
+
+        with pytest.raises(asyncio.CancelledError):
+            await bash_module.bash.coroutine(
+                command=["sleep", "60"], instance_id=INSTANCE
+            )
+
+        armed = fake_guard.enforcer.armed[0]
+        payload_pid = armed.pid
+        # Reap the (killed) child so liveness is not a zombie artefact.
+        await armed.process.wait()
+        # The UNIT was stopped: the payload is dead and its cgroup is empty
+        # — while the cgroup DIRECTORY is still there (the strand shape).
+        assert fake_guard.enforcer.terminated == [
+            {"tracking_id": armed.tracking_id, "force": True}
+        ]
+        assert not _pid_alive(payload_pid)
+        assert procs_file.read_text().strip() == ""
+        assert cgroup_dir.is_dir()
+        # The SAME handle rode the registry (a1).
+        assert registry.registers == [(INSTANCE, payload_pid, payload_pid, armed)]
+        # The EXISTING leg returned the paper: the identity-matched
+        # confirmation reached the guard's release and nothing was refused.
+        assert fake_guard.release_calls == [armed.tracking_id]
+        assert fake_guard.release_confirmations == [True]
+        assert fake_guard.released == [armed.tracking_id]
+        assert fake_guard.release_refusals == []
+
+    async def test_without_the_unit_stop_the_existing_leg_holds_the_paper(
+        self, fake_guard, monkeypatch, tmp_path
+    ):
+        """NEGATIVE CONTROL — the same record, the pre-fix cancel arm.
+
+        With the enforcer-level stop neutralised (no unit stop, no stop
+        confirmation), the SAME release leg refuses the record as a live
+        watch — the stranded-paper shape the fix removes.
+        """
+        unit = "ensemble-exec-fake-cgroup.service"
+        cgroup_dir = tmp_path / "cgroup" / "system.slice" / unit
+        cgroup_dir.mkdir(parents=True)
+        fake_guard.enforcer = _CgroupUnitEnforcer(cgroup_dir, unit)
+        fake_guard.record = _make_record(
+            samples=5, unit=unit, containment="service", group_member_count=1
+        )
+        procs_file = cgroup_dir / "cgroup.procs"
+        # The pre-fix arm: no unit stop, no stop confirmation.
+        monkeypatch.setattr(
+            bash_module, "_terminate_armed", lambda armed, force=True: False
+        )
+        monkeypatch.setattr(bash_module, "_release_armed", lambda armed: False)
+
+        async def _cancel_once_the_payload_runs(awaitable, *_args, **_kwargs):
+            # The real ``wait_for`` would have awaited ``proc.wait()`` —
+            # close the coroutine instead of leaving it un-awaited.
+            close = getattr(awaitable, "close", None)
+            if close is not None:
+                close()
+            for _ in range(100):
+                if procs_file.read_text().strip():
+                    break
+                await asyncio.sleep(0.05)
+            raise asyncio.CancelledError
+
+        monkeypatch.setattr(
+            bash_module.asyncio, "wait_for", _cancel_once_the_payload_runs
+        )
+        monkeypatch.setattr(
+            bash_module, "get_bash_process_registry", lambda: _FakeBashRegistry()
+        )
+
+        with pytest.raises(asyncio.CancelledError):
+            await bash_module.bash.coroutine(
+                command=["sleep", "60"], instance_id=INSTANCE
+            )
+
+        armed = fake_guard.enforcer.armed[0]
+        # Clean up the payload (the test owns it).
+        try:
+            os.kill(armed.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        await armed.process.wait()
+        procs_file.write_text("")
+        # The paper is HELD: the release leg saw no confirmation.
+        assert fake_guard.enforcer.terminated == []
+        assert fake_guard.release_calls == [armed.tracking_id]
+        assert fake_guard.release_confirmations == [False]
+        assert fake_guard.released == []
+        assert fake_guard.release_refusals == [armed.tracking_id]
