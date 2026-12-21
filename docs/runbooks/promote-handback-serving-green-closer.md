@@ -407,11 +407,43 @@ satellite deployment (v1 armed: unit `ensemble-satellite-views@live.service`,
 port 9850, livez `/views/livez`) it runs a bounded wait (default 90 s,
 env-overridable) asserting: unit ACTIVE with a live MainPID
 (`systemctl --user show`), exactly ONE listening socket on the declared port
-(`ss`, documented `lsof` fallback), and `/views/livez` answering 200.
+(`ss`, documented `lsof` fallback), and `/views/livez` answering 200 —
+**probed at the deployment's BIND HOST, never loopback** (the live views
+satellite binds `192.168.1.151:9850`, so a `127.0.0.1` probe can never
+go green on the live host). Host precedence (first that resolves wins):
+(1) the literal `ENSEMBLE_SATELLITES_HANDBACK_HOST` override; (2) the
+running unit's `ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST` (from
+`systemctl --user show <unit> -p Environment`); (3) the satellite manifest
+default for that deployment (`daemon/satellites/manifest.py`
+`LIVE_BIND_HOST` = `192.168.1.151` for live/demo, `127.0.0.1` for dev —
+mirrored in the shell, the daemon module is never imported). The third
+target field (a full `http(s)://` URL) still WINS over every host
+derivation. When no host resolves the livez stage is UNDETERMINED (never
+a fabricated loopback probe) and the target reports `FAILED timeout` with
+a `host=unresolved` suffix + a one-line `_warn`.
 The listener count is **wildcard-collapsed**: a dual-stack wildcard bind
 (`0.0.0.0:P` + `[::]:P`, one logical listener) counts as ONE, each specific
 address counts individually, and a wildcard plus a specific address on the
 same port is genuinely two sockets (`listener-count=2`).
+
+**Env-scope skip (W5).** The default target is the armed LIVE row, so a
+dev/demo/sandbox promote would otherwise burn the full wait on a unit that
+is not even armed there and journal a false `FAILED unit-inactive`. The
+check resolves the deployment's own env (`_supervision_self_env`:
+`ENSEMBLE_SELF_ENV`, then `INSTALL_DIR/.env`, then auto-derive;
+dev|demo|live|sandbox) and, when it is not `live` — i.e. when the
+satellites manifest is not armed for that env (v1 arms LIVE only —
+`daemon/satellites/manifest.py` `load_manifest` `armed_deployments ==
+("live",)`) — journals a NAMED skip row
+`satellite handback: skipped (not armed for env=<env>)` (event
+`satellite_handback`) and returns 0 WITHOUT polling. An UNRESOLVED self-env
+does NOT skip (fail-open to the check). This is a distinct, operator-visible
+event — never an ok/FAILED row and never a 90 s wait. The same skip
+doctrine covers the manager-disabled row
+(`satellite handback: skipped (manager disabled)`, from
+`ENSEMBLE_SATELLITES_ENSURE` a false token in the ambient env or the install
+`.env`, read WITHOUT printing any value) and the check-disabled escape hatch
+(`satellite handback: skipped (check disabled)`).
 
 **What the journal says** (event `satellite_rolled`, plus the ceremony log —
 `_warn` for the FAILED shapes):
@@ -425,14 +457,22 @@ same port is genuinely two sockets (`listener-count=2`).
   the executor's context first).
 - Skip rows (event `satellite_handback`): `satellite handback: skipped
   (manager disabled)` (`ENSEMBLE_SATELLITES_ENSURE` a false token in the
-  ambient env or the install `.env` — read WITHOUT printing any value) and
-  `satellite handback: skipped (check disabled)` (`ENSEMBLE_SATELLITES_HANDBACK_CHECK=0`).
+  ambient env or the install `.env` — read WITHOUT printing any value),
+  `satellite handback: skipped (check disabled)`
+  (`ENSEMBLE_SATELLITES_HANDBACK_CHECK=0`), and
+  `satellite handback: skipped (not armed for env=<env>)` (W5 — the env is
+  not an armed satellite deployment).
 
-**Exit-code contract.** The check is NON-FATAL by construction: the function
-always returns 0, never exits, and the call site is
+**Placement — after `lock_release`, non-fatal.** The hand-back runs AFTER
+`lock_release` (outside the pipeline lock) and is non-fatal by contract:
+the function always returns 0, never exits, and the call site is
 `satellite_handback_check || true` — the promote's exit codes (0 committed ·
-1 rolled back · 78 refusal) are UNCHANGED by a FAILED verdict. The default-ON
-re-ensure monitor owns the retry; this check is the operator's LOUD signal.
+1 rolled back · 78 refusal) are UNCHANGED by a FAILED verdict. The
+default-ON re-ensure monitor owns the retry; this check is the operator's
+LOUD signal. The placement is deliberate: the hand-back verifies a
+COMMITTED promote (it must not hold the pipeline lock for its bounded wait
+— concurrent promotes are already serialized by the commit itself) and it
+probes the live deployment's bind host.
 
 **Kill switches** (full table in the satellites-cutover runbook §9.4):
 `ENSEMBLE_SATELLITES_ENSURE=0` (the manager's §2.7 switch — the hand-back

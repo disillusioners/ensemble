@@ -182,6 +182,7 @@ port=int(sys.argv[1]); modef=sys.argv[2]
 variant = sys.argv[3] if len(sys.argv)>3 else ""
 reuse = variant=="reuseport"
 wildcard = variant=="wildcard"
+bind_host = variant[5:] if variant.startswith("host:") else "127.0.0.1"
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version="HTTP/1.0"
     def do_GET(self):
@@ -222,10 +223,10 @@ else:
             if reuse:
                 self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
             super().server_bind()
-    Srv(("127.0.0.1",port),H).serve_forever()
+    Srv((bind_host,port),H).serve_forever()
 PY
 
-start_listener() {   # $1 = mode ("200"/"503"), $2 = "" | "reuseport" | "wildcard"
+start_listener() {   # $1 = mode ("200"/"503"), $2 = "" | "reuseport" | "wildcard" | "host:<addr>"
     local mode="$1" variant="${2:-}"
     echo "$mode" > "$SCRATCH/livez_mode"
     "${PYSCRUB[@]}" python3 "$SCRATCH/fake_sat.py" "$LISTEN_PORT" "$SCRATCH/livez_mode" "$variant" &
@@ -277,6 +278,17 @@ if [ "$unit" != "$allowed" ]; then
     printf 'TRIPWIRE stub: foreign unit shown: %s\n' "$unit" >> "$LOG"
     exit 99
 fi
+# `-p Environment` read (the livez bind-host derivation): prints the pack's
+# canned Environment line from SATHB_STUB_ENV (empty file ⇒ no line, the
+# caller then falls through to the manifest default).
+case " $* " in
+    *" -p Environment "*)
+        if [ -n "${SATHB_STUB_ENV:-}" ] && [ -s "$SATHB_STUB_ENV" ]; then
+            printf 'Environment=%s\n' "$(cat "$SATHB_STUB_ENV")"
+        fi
+        exit 0
+        ;;
+esac
 mode="$(cat "${SATHB_STUB_MODE:?SATHB_STUB_MODE unset}" 2>/dev/null || printf 'unreadable')"
 case "$mode" in
     active)     printf 'ActiveState=active\nMainPID=%s\n' "${SATHB_STUB_PID:-4242}" ;;
@@ -296,7 +308,12 @@ SATHB_STUB_UNIT="$SCRATCH/unit_allowed"
 printf '%s\n' "$FAKE_UNIT" > "$SATHB_STUB_UNIT"
 SATHB_STUB_LOG="$SCRATCH/stub.log"
 : > "$SATHB_STUB_LOG"
-export SATHB_STUB_MODE SATHB_STUB_UNIT SATHB_STUB_LOG
+# The unit's Environment line (the livez bind-host derivation, tier 2). The
+# default carries the fake listener's own bind (127.0.0.1) so the classic
+# cases are unaffected; per-case overrides rewrite the file.
+SATHB_STUB_ENV="$SCRATCH/unit_env"
+printf 'ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST=127.0.0.1\n' > "$SATHB_STUB_ENV"
+export SATHB_STUB_MODE SATHB_STUB_UNIT SATHB_STUB_LOG SATHB_STUB_ENV
 
 # ── the check's env: exported ONCE here (array-expanded assignment prefixes
 #    before a function name are NOT reliable in bash — a quoted `V=x` word is
@@ -314,9 +331,13 @@ ENSEMBLE_SATELLITES_HANDBACK_POLL_S=1
 ENSEMBLE_SATELLITES_HANDBACK_LIVEZ_TIMEOUT_S=3
 ENSEMBLE_SATELLITES_HANDBACK_SYSTEMCTL="$SCRATCH/bin/systemctl"
 ENSEMBLE_SATELLITES_HANDBACK_TARGETS="$FAKE_UNIT|$LISTEN_PORT|/views/livez"
+# The W5 env-scope gate: self-env resolves LIVE for the classic cases (the
+# manifest's only armed deployment), so the check runs. The env-scope pin
+# (caseP3) overrides this to dev inside a subshell.
+ENSEMBLE_SELF_ENV=live
 export ENSEMBLE_SATELLITES_HANDBACK_WAIT_S ENSEMBLE_SATELLITES_HANDBACK_POLL_S \
        ENSEMBLE_SATELLITES_HANDBACK_LIVEZ_TIMEOUT_S ENSEMBLE_SATELLITES_HANDBACK_SYSTEMCTL \
-       ENSEMBLE_SATELLITES_HANDBACK_TARGETS
+       ENSEMBLE_SATELLITES_HANDBACK_TARGETS ENSEMBLE_SELF_ENV
 
 # PATH shadowing (belt-and-braces on top of the absolute SYSTEMCTL override):
 PATH="$SCRATCH/bin:$PATH"
@@ -328,6 +349,22 @@ if [ "$(command -v systemctl)" != "$SCRATCH/bin/systemctl" ]; then
 fi
 
 # ── source the library under test (INSTALL_DIR set first: journal_path) ──────
+# SATELLITES_HANDBACK_LIB lets the mutation pack exercise a MUTATED COPY of
+# lib.sh (planted under /tmp, never in-tree); the default is the real file.
+# A copied lib resolves the journal splice helper via REPO_ROOT (the copy
+# sits outside the repo, so BASH_SOURCE-anchoring misses), so REPO_ROOT is
+# exported whenever the lib is a copy — without it every journal append
+# silently falls to the bash atomic path and the journal-row assertions
+# turn RED for the wrong reason.
+HAND_BACK_LIB="${SATELLITES_HANDBACK_LIB:-$ROOT/scripts/upgrade/lib.sh}"
+if [ ! -f "$HAND_BACK_LIB" ]; then
+    echo "RESULT: FAIL"
+    echo "reason: lib under test not found: $HAND_BACK_LIB"
+    exit 1
+fi
+if [ "$HAND_BACK_LIB" != "$ROOT/scripts/upgrade/lib.sh" ]; then
+    export REPO_ROOT="$ROOT"
+fi
 fresh_install() {   # $1 = case tag
     INSTALL_DIR="$SCRATCH/install-$1"
     export INSTALL_DIR
@@ -338,7 +375,7 @@ fresh_install() {   # $1 = case tag
 INSTALL_DIR="$SCRATCH/install-bootstrap"
 export INSTALL_DIR
 # shellcheck source=scripts/upgrade/lib.sh
-. "$ROOT/scripts/upgrade/lib.sh" >/dev/null 2>&1
+. "$HAND_BACK_LIB" >/dev/null 2>&1
 if ! command -v satellite_handback_check >/dev/null 2>&1; then
     echo "RESULT: FAIL"
     echo "reason: lib.sh does not define satellite_handback_check"
@@ -350,6 +387,9 @@ OUT=""
 RC=0
 run_check() {   # $1 = case tag (uses fresh INSTALL_DIR; env is exported above)
     fresh_install "$1"
+    # the self-env resolver caches per process; a case may have left a value
+    # in this shell (case9 runs bare) — reset so each case resolves afresh
+    unset _SAT_SELF_ENV_DONE _SAT_SELF_ENV
     OUT="$(satellite_handback_check 2>&1)"
     RC=$?
 }
@@ -531,12 +571,79 @@ assert_contains "case10" "$OUT" "malformed target"
 OUT="$(ENSEMBLE_SATELLITES_HANDBACK_TARGETS='u|notaport|/x' satellite_handback_check 2>&1)"
 assert_contains "case10" "$OUT" "malformed target"
 
+# ── C1 (host derivation) + W5 (env scope) pins ─────────────────────────────
+run_check_reset() {   # $1 = case tag; the caller pre-sets per-case env files
+    fresh_install "$1"
+    unset _SAT_SELF_ENV_DONE _SAT_SELF_ENV
+    OUT="$(satellite_handback_check 2>&1)"
+    RC=$?
+}
+
+echo "=== caseP1: DERIVED-HOST — the unit Environment host (127.0.0.2) is the livez target, NOT loopback ==="
+echo active > "$SCRATCH/mode"
+printf 'ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST=127.0.0.2\n' > "$SATHB_STUB_ENV"
+start_listener 200 "host:127.0.0.2"
+sleep 0.5
+run_check_reset "caseP1"
+# the listener answers ONLY on 127.0.0.2: a loopback probe can never be 200,
+# so `ok` proves the URL was built from the derived host
+assert_contains "caseP1" "$OUT" "satellite rolled: ok (unit=$FAKE_UNIT port=$LISTEN_PORT"
+assert_journal "caseP1" "satellite_rolled" "satellite rolled: ok (unit=$FAKE_UNIT port=$LISTEN_PORT"
+# precedence tier 1: a literal ENSEMBLE_SATELLITES_HANDBACK_HOST wins over the
+# unit Environment (same host here, so the verdict stays ok; the stub env is
+# retargeted to a dead host to prove tier 1 wins)
+printf 'ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST=192.0.2.1\n' > "$SATHB_STUB_ENV"
+OUT="$(ENSEMBLE_SATELLITES_HANDBACK_HOST=127.0.0.2 satellite_handback_check 2>&1)"
+assert_contains "caseP1" "$OUT" "satellite rolled: ok"
+stop_listeners || FAIL=1
+
+echo "=== caseP1c: manifest fallback (tier 3) — no override, no unit Environment, @dev unit => 127.0.0.1 ==="
+printf '%s\n' "ensemble-satellite-views@dev.service" > "$SATHB_STUB_UNIT"
+: > "$SATHB_STUB_ENV"
+start_listener 200
+sleep 0.5
+fresh_install "caseP1c"
+unset _SAT_SELF_ENV_DONE _SAT_SELF_ENV
+OUT="$(ENSEMBLE_SATELLITES_HANDBACK_TARGETS="ensemble-satellite-views@dev.service|$LISTEN_PORT|/views/livez" satellite_handback_check 2>&1)"
+assert_contains "caseP1c" "$OUT" "satellite rolled: ok (unit=ensemble-satellite-views@dev.service port=$LISTEN_PORT"
+stop_listeners || FAIL=1
+printf '%s\n' "$FAKE_UNIT" > "$SATHB_STUB_UNIT"
+printf 'ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST=127.0.0.1\n' > "$SATHB_STUB_ENV"
+
+echo "=== caseP2: NEGATIVE — specific-bind listener + livez URL forced to loopback => FAILED livez=000, never a false ok ==="
+echo active > "$SCRATCH/mode"
+start_listener 200 "host:127.0.0.2"
+sleep 0.5
+fresh_install "caseP2"
+unset _SAT_SELF_ENV_DONE _SAT_SELF_ENV
+OUT="$(ENSEMBLE_SATELLITES_HANDBACK_TARGETS="$FAKE_UNIT|$LISTEN_PORT|http://127.0.0.1:$LISTEN_PORT/views/livez" satellite_handback_check 2>&1)"
+assert_contains "caseP2" "$OUT" "satellite rolled: FAILED livez=000 (unit=$FAKE_UNIT port=$LISTEN_PORT"
+assert_absent "caseP2" "$OUT" "satellite rolled: ok"
+assert_journal "caseP2" "satellite_rolled" "satellite rolled: FAILED livez=000 (unit=$FAKE_UNIT port=$LISTEN_PORT"
+stop_listeners || FAIL=1
+
+echo "=== caseP3: ENV-SCOPE SKIP — self-env=dev => named skip row, no wait, no FAILED ==="
+echo inactive > "$SCRATCH/mode"
+fresh_install "caseP3"
+unset _SAT_SELF_ENV_DONE _SAT_SELF_ENV
+P3_START="$(_now_epoch 2>/dev/null || date +%s)"
+OUT="$(ENSEMBLE_SELF_ENV=dev satellite_handback_check 2>&1)"
+RC=$?
+P3_WALL="$(( $(_now_epoch 2>/dev/null || date +%s) - P3_START ))"
+assert_contains "caseP3" "$OUT" "satellite handback: skipped (not armed for env=dev)"
+assert_absent "caseP3" "$OUT" "FAILED"
+assert_journal "caseP3" "satellite_handback" "satellite handback: skipped (not armed for env=dev)"
+if [ "$P3_WALL" -lt 5 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseP3] OK: skipped in ${P3_WALL}s (no wait budget burned)"; else echo "[caseP3] FAIL: skip took ${P3_WALL}s (the 2s wait budget was polled)"; FAIL=1; fi
+if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseP3] OK: rc=0"; else echo "[caseP3] FAIL: rc=$RC"; FAIL=1; fi
+echo active > "$SCRATCH/mode"
+unset _SAT_SELF_ENV_DONE _SAT_SELF_ENV
+
 echo "=== tripwire + syntax legs ==="
 TRIP="$(grep -c 'TRIPWIRE' "$SATHB_STUB_LOG" 2>/dev/null || true)"
 if [ "${TRIP:-1}" = "0" ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[tripwire] OK: stub log clean (the real systemctl was never reachable)"; else echo "[tripwire] FAIL: $TRIP TRIPWIRE line(s) in the stub log"; FAIL=1; fi
 SHOWS="$(grep -c '^--user show' "$SATHB_STUB_LOG" 2>/dev/null || true)"
 if [ "${SHOWS:-0}" -gt 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[tripwire] OK: stub saw $SHOWS '--user show' invocation(s) only"; else echo "[tripwire] FAIL: stub saw no show calls (check never probed the unit state?)"; FAIL=1; fi
-if bash -n "$ROOT/scripts/upgrade/lib.sh" && bash -n "$ROOT/scripts/upgrade/promote.sh"; then
+if bash -n "$HAND_BACK_LIB" && bash -n "$ROOT/scripts/upgrade/promote.sh"; then
     PASS_COUNT=$((PASS_COUNT+1)); echo "[syntax] OK: bash -n clean on lib.sh + promote.sh"
 else
     echo "[syntax] FAIL: bash -n reported an error"

@@ -1,0 +1,17 @@
+satellites promote hand-back mutation pack
+date: 2026-12-21T14:10:23Z
+root: /home/nea/ensemble-src-wt-satellites-roll-silent-exit
+src lib: /home/nea/ensemble-src-wt-satellites-roll-silent-exit/scripts/upgrade/lib.sh
+hand-back pack: /home/nea/ensemble-src-wt-satellites-roll-silent-exit/test/packs/satellites_promote_handback_test.sh
+per-run cap: 60s
+----------------------------------------
+MUTATION BASE (control): GREEN (rc=0)
+  pristine copy ⇒ hand-back pack PASS (the copy mechanism itself is not the red)
+MUTATION M-A: RED (rc=1)
+  expected red observed: '[case1] FAIL journal [satellite_rolled]'
+MUTATION M-B: RED (rc=1)
+  expected red observed: '[case1] FAIL: missing 'satellite rolled: ok'
+MUTATION M-C: RED (rc=1)
+  expected red observed: '[case4] FAIL: missing 'satellite rolled: FAILED listener-count=2'
+----------------------------------------
+legs passed: 4 of 4 (control + M-A + M-B + M-C)

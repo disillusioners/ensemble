@@ -1250,7 +1250,14 @@ if [ -z "$gate_fail_reason" ]; then
     # site that proves the promote succeeded) and BEFORE the final
     # "promote complete" line, so the promote journal the next operator
     # reads carries the satellites verdict (`satellite rolled: ok` /
-    # `satellite rolled: FAILED <reason>` — lib.sh satellite_handback_check).
+    # `satellite rolled: FAILED <reason>` / `satellite handback: skipped
+    # (<why>)` — lib.sh satellite_handback_check).
+    # PLACEMENT: AFTER lock_release (the lock above is already gone) — the
+    # hand-back verifies a COMMITTED promote and must not hold the pipeline
+    # lock for its bounded wait; concurrent promotes are already serialized
+    # by the commit itself. The livez probe targets the deployment's BIND
+    # HOST (derived from the unit Environment / manifest default), never
+    # loopback.
     # NON-FATAL by contract: the function always returns 0 and never exits,
     # so the promote's exit code (0 committed · 1 rolled back · 78 refusal)
     # is UNCHANGED by a FAILED verdict — the default-ON re-ensure monitor

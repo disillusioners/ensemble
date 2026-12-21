@@ -14956,7 +14956,21 @@ _watchdog_rt_main() {
 #     (a) unit ACTIVE with a live MainPID
 #         (`systemctl --user show <unit> -p ActiveState -p MainPID`);
 #     (b) exactly ONE listening socket on the declared port;
-#     (c) /views/livez answering 200 (curl, short timeout).
+#     (c) /views/livez answering 200 (curl, short timeout) — probed at the
+#         DEPLOYMENT'S BIND HOST (never loopback by default: the live views
+#         satellite binds 192.168.1.151:9850, so a 127.0.0.1 probe can never
+#         go green on the live host). Host precedence (first one that
+#         resolves wins): (1) ENSEMBLE_SATELLITES_HANDBACK_HOST literal;
+#         (2) the running unit's Environment:
+#         ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST (systemctl --user show
+#         <unit> -p Environment); (3) the satellite manifest default for
+#         that deployment (daemon/satellites/manifest.py LIVE_BIND_HOST =
+#         192.168.1.151 for live/demo, 127.0.0.1 for dev — mirrored below,
+#         the daemon module is never imported into shell). The third target
+#         field (a full http(s):// URL) still WINS over the derived host.
+#         When no host resolves the livez stage is UNDETERMINED (never a
+#         fabricated loopback probe) and the target reports `timeout` with a
+#         one-line _warn naming the unresolved host.
 #   Verdict per target (journaled, event `satellite_rolled`, + narrative log):
 #     satellite rolled: ok              — all three green (unit/port/pid/elapsed)
 #     satellite rolled: FAILED <reason> — reason ∈ {unit-inactive, no-mainpid,
@@ -14984,6 +14998,20 @@ _watchdog_rt_main() {
 #   `satellite_handback`). The install .env is READ, never printed — only
 #   the verdict is emitted, never any file content.
 #
+# ENV SCOPE (W5): the default target is the LIVE row, so on a dev/demo promote
+#   a full 90 s wait would burn on a unit that is not even armed there and
+#   journal a false `FAILED unit-inactive`. The check therefore resolves the
+#   deployment's own env (_supervision_self_env: ENSEMBLE_SELF_ENV, then
+#   INSTALL_DIR/.env, then auto-derive; dev|demo|live|sandbox) and SKIPS with a
+#   NAMED row when the manager is not armed for it: the satellites manifest
+#   arms LIVE only (v1, daemon/satellites/manifest.py load_manifest
+#   armed_deployments == ("live",)), so any self-env other than `live` skips.
+#   The skip is its own event (`satellite_handback`), operator-visible, never
+#   an ok/FAILED row, and returns 0 WITHOUT polling:
+#     satellite handback: skipped (not armed for env=<env>)
+#   An UNRESOLVED self-env does NOT skip (fail-open to the check: the live
+#   default remains the v1 armed row).
+#
 # TUNABLES (all env-overridable — the pack runs with a PATH-stubbed
 #   systemctl and a fake listener on a fenced scratch port):
 #   ENSEMBLE_SATELLITES_HANDBACK_CHECK            default 1; a false token
@@ -15000,6 +15028,10 @@ _watchdog_rt_main() {
 #                                                 the manifest's v1 armed
 #                                                 deployment, satellites-
 #                                                 cutover.md §2.2)
+#   ENSEMBLE_SATELLITES_HANDBACK_HOST             literal bind-host override for
+#                                                 the livez URL (highest
+#                                                 precedence; the target's
+#                                                 full-URL field still wins)
 #   ENSEMBLE_SATELLITES_HANDBACK_WAIT_S           bounded wait per target (90)
 #   ENSEMBLE_SATELLITES_HANDBACK_POLL_S           poll cadence (2)
 #   ENSEMBLE_SATELLITES_HANDBACK_LIVEZ_TIMEOUT_S  per-curl max-time (5)
@@ -15185,13 +15217,77 @@ _satellite_handback_livez_code() {
     return 0
 }
 
+# _satellite_handback_unit_env_bind_host <unit> — the running unit's own
+# ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST from its systemd Environment line
+# (ONE `systemctl --user show -p Environment` read). Prints the host; rc 1
+# when the tool/unit/value is unavailable (the caller falls through to the
+# manifest default). No other Environment value is ever printed.
+_satellite_handback_unit_env_bind_host() {
+    local unit="$1" sctl out v
+    sctl="${ENSEMBLE_SATELLITES_HANDBACK_SYSTEMCTL:-systemctl}"
+    if ! command -v "$sctl" >/dev/null 2>&1; then
+        return 1
+    fi
+    out="$(command "$sctl" --user show "$unit" -p Environment 2>/dev/null)" || return 1
+    v="$(printf '%s\n' "$out" | sed -n 's/^Environment=//p' | tr ' ' '\n' | sed -n 's/^ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST=//p' | head -n 1)"
+    v="${v%\"}"; v="${v#\"}"
+    v="${v%\'}"; v="${v#\'}"
+    v="$(printf '%s' "$v" | tr -d '[:space:]')"
+    if [ -z "$v" ]; then
+        return 1
+    fi
+    printf '%s\n' "$v"
+}
+
+# _satellite_handback_manifest_bind_host <env-name> — the satellite manifest's
+# bind host for a deployment, MIRRORED from daemon/satellites/manifest.py
+# load_manifest() (the daemon module is NEVER imported into shell):
+#   live | demo → 192.168.1.151      dev → 127.0.0.1
+# Unknown env ⇒ rc 1 (no fabricated default).
+_satellite_handback_manifest_bind_host() {
+    case "${1:-}" in
+        live|demo) printf '192.168.1.151\n'; return 0 ;;
+        dev)       printf '127.0.0.1\n'; return 0 ;;
+    esac
+    return 1
+}
+
+# _satellite_handback_bind_host <unit> — the livez probe host. Precedence
+# (first one that resolves wins):
+#   (1) ENSEMBLE_SATELLITES_HANDBACK_HOST (literal operator override);
+#   (2) the running unit's ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST;
+#   (3) the manifest default for the unit's @<env> deployment.
+# rc 1 when none resolves: the caller then treats the livez stage as
+# UNDETERMINED (never a fabricated loopback probe).
+_satellite_handback_bind_host() {
+    local unit="$1" host env_name
+    host="$(printf '%s' "${ENSEMBLE_SATELLITES_HANDBACK_HOST:-}" | tr -d '[:space:]')"
+    if [ -n "$host" ]; then
+        printf '%s\n' "$host"
+        return 0
+    fi
+    if host="$(_satellite_handback_unit_env_bind_host "$unit")"; then
+        printf '%s\n' "$host"
+        return 0
+    fi
+    env_name=""
+    case "$unit" in
+        *@*.service)
+            env_name="${unit#*@}"
+            env_name="${env_name%.service}"
+            ;;
+    esac
+    _satellite_handback_manifest_bind_host "$env_name"
+}
+
 # _satellite_handback_check_target <unit> <port> <livez> — ONE target's
 # bounded wait + verdict. Stdout-clean (the verdict rides _log/_warn + the
 # journal). ALWAYS returns 0 (non-fatal by contract).
 _satellite_handback_check_target() {
     local unit="$1" port="$2" livez="$3"
-    local wait_s poll_s start_s now elapsed url
-    local state pid nlisten code last_fail=""
+    local wait_s poll_s start_s now elapsed url host
+    local state="" pid="" nlisten="" code="" last_fail=""
+    local reason extra detail
     wait_s="$(_numeric_knob ENSEMBLE_SATELLITES_HANDBACK_WAIT_S "${ENSEMBLE_SATELLITES_HANDBACK_WAIT_S:-}" 90)"
     poll_s="$(_numeric_knob ENSEMBLE_SATELLITES_HANDBACK_POLL_S "${ENSEMBLE_SATELLITES_HANDBACK_POLL_S:-}" 2)"
     case "$poll_s" in
@@ -15199,9 +15295,22 @@ _satellite_handback_check_target() {
     esac
     url="$livez"
     case "$url" in
-        http://*|https://*) : ;;
-        *) url="http://127.0.0.1:${port}${livez}" ;;
+        http://*|https://*)
+            : ;;   # the full-URL target field WINS over every host derivation
+        *)
+            if host="$(_satellite_handback_bind_host "$unit")"; then
+                case "$host" in
+                    *:*) host="[$host]" ;;   # bare IPv6 literal
+                esac
+                url="http://${host}:${port}${livez}"
+            else
+                url=""
+            fi
+            ;;
     esac
+    if [ -z "$url" ]; then
+        _warn "satellite handback: livez host UNRESOLVED for unit=$unit (no ENSEMBLE_SATELLITES_HANDBACK_HOST override, no ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST in the unit Environment, no manifest row for its @env) — the livez stage is undeterminable (never probed at loopback)"
+    fi
     start_s="$(_now_epoch)"
     while :; do
         now="$(_now_epoch)"
@@ -15215,16 +15324,19 @@ _satellite_handback_check_target() {
                 if [ -n "$pid" ] && [ "$pid" != "0" ]; then
                     if nlisten="$(_satellite_handback_listener_count "$port")"; then
                         if [ "$nlisten" = "1" ]; then
-                            if code="$(_satellite_handback_livez_code "$url")"; then
-                                if [ "$code" = "200" ]; then
-                                    elapsed=$(( $(_now_epoch) - start_s ))
-                                    _log "satellite rolled: ok (unit=$unit port=$port pid=$pid elapsed=${elapsed}s)"
-                                    journal_history_append satellite_rolled "satellite rolled: ok (unit=$unit port=$port pid=$pid elapsed=${elapsed}s)" || true
-                                    return 0
+                            if [ -n "$url" ]; then
+                                if code="$(_satellite_handback_livez_code "$url")"; then
+                                    if [ "$code" = "200" ]; then
+                                        elapsed=$(( $(_now_epoch) - start_s ))
+                                        _log "satellite rolled: ok (unit=$unit port=$port pid=$pid elapsed=${elapsed}s)"
+                                        journal_history_append satellite_rolled "satellite rolled: ok (unit=$unit port=$port pid=$pid elapsed=${elapsed}s)" || true
+                                        return 0
+                                    fi
+                                    last_fail="livez=$code"
                                 fi
-                                last_fail="livez=$code"
+                                # curl absent ⇒ livez stage undetermined this poll
                             fi
-                            # curl absent ⇒ livez stage undetermined this poll
+                            # url unresolved ⇒ livez stage undetermined this poll
                         else
                             last_fail="listener-count=$nlisten"
                         fi
@@ -15242,7 +15354,6 @@ _satellite_handback_check_target() {
         sleep "$poll_s"
     done
     elapsed=$(( $(_now_epoch) - start_s ))
-    local reason extra
     reason="${last_fail:-timeout}"
     extra=""
     case "$reason" in
@@ -15250,7 +15361,9 @@ _satellite_handback_check_target() {
         no-mainpid)    extra=" last_state=active" ;;
         timeout)       extra=" waited=${wait_s}s" ;;
     esac
-    local detail
+    if [ -z "$url" ]; then
+        extra="${extra} host=unresolved"
+    fi
     detail="satellite rolled: FAILED $reason (unit=$unit port=$port${extra} elapsed=${elapsed}s)"
     _warn "$detail — NON-FATAL for this promote; the default-ON re-ensure monitor retries (satellite_audit_events rows reensure:attempt|recovered|exhausted); escalate on reensure:exhausted or a persisting FAILED (docs/runbooks/satellites-cutover.md)"
     journal_history_append satellite_rolled "$detail" || true
@@ -15273,6 +15386,20 @@ satellite_handback_check() {
         _log "satellite handback: skipped (manager disabled — ENSEMBLE_SATELLITES_ENSURE is a false token; the install .env was read without printing any value)"
         journal_history_append satellite_handback "satellite handback: skipped (manager disabled)" || true
         return 0
+    fi
+    # W5 env scope: the satellites manifest arms LIVE only (v1,
+    # daemon/satellites/manifest.py load_manifest armed_deployments==("live",)),
+    # so a dev/demo/sandbox promote would poll a unit that is not even armed
+    # there and journal a false FAILED unit-inactive after the full wait.
+    # A NAMED SKIP row instead (distinct event, never an ok/FAILED row). An
+    # UNRESOLVED self-env does NOT skip (fail-open to the check).
+    local self_env
+    if self_env="$(_supervision_self_env 2>/dev/null)"; then
+        if [ "$self_env" != "live" ]; then
+            _log "satellite handback: skipped (not armed for env=$self_env)"
+            journal_history_append satellite_handback "satellite handback: skipped (not armed for env=$self_env)" || true
+            return 0
+        fi
     fi
     local spec t unit rest port livez
     spec="${ENSEMBLE_SATELLITES_HANDBACK_TARGETS:-ensemble-satellite-views@live.service|9850|/views/livez}"
