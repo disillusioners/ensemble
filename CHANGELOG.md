@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [v0.32.118] — 2026-12-21
+
+### Blueprint token-cost round 2 RE-CUT at the next free slot (stage-only, no promote)
+
+- **This is a RE-CUT of the round-2 blueprint-token-cost release.** The content is IDENTICAL to the `## [v0.32.117]` section immediately below this one — that section carries the full change list and every measured figure; none of it is restated here.
+- **Why the re-cut:** while v0.32.117 was being staged, a CONCURRENT, UNRELATED lane pushed the integration tip (the RAG dependency health probe's fix turn 1). The stage's tip-identity guard refuses a staging tree that is not at the integration tip, and the promote's version-verify compares the release tag against `daemon/__init__.py` `__version__` — so a pushed tag cannot be moved and the release must be re-cut at the next free slot, which is what this section records. The v0.32.117 tag is immutable: never re-cut, never deleted, never moved.
+- **Release pin:** stage only, NO promote, no live restart, no live config change; the ceremony is the Emperor's. ZERO migrations.
+
 ## [v0.32.117] — 2026-12-21
 
 ### Blueprint token-cost round 2 — category-gate resolution + KB block gate + KV render budget + ari tools_note compression + sonic-leader dedupe (stage-only, no promote)
