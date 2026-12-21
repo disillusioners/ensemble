@@ -41,7 +41,27 @@ Verbatim scope ruling (Emperor, 2026-12-19): *"The duty of kingdom-node in this 
 
 ---
 
-## §1 Lane decisions D1–D12
+### §0b — ROLL SILENT-EXIT FIX + DEFAULT-ON RE-ENSURE MONITOR (2026-12-20) — "no silent END"
+
+**ACCEPTED FINDING (fact; coder trace + independent `code-review` pass + tester S4-FULL repro `.agents/tester/RESULTS/2026-12-20-satellites-roll-silent-exit-repro.md`):** the E13 roll path has TWO log-silent, alarm-less exits. **(A)** After `kill-pending → killed`, the START leg's `systemd-run --user --unit=<same name>` collides with the still-registered dying transient unit (`already-exists` — tester shape: lingering cgroup member, unit `deactivating`, G3 rule 1 `Transient=yes`; live incident r-20261220-200341-094a shape: collected ghost, `fragment_path=null`/`transient=false`, rule 2); G3 reads the collider state AFTER the collision, so the disambiguation cannot tell "own dying predecessor" from "no collider" and falls into "benign lost race" → audit `started:lost-race` → END with **no log, no alarm, no replacement** (`daemon/satellites/ensure.py` @672022fc :1527-1546). The boot ensure is fire-and-forget (`daemon/api.py:1308-1325`, no done-callback), so the result is never consumed; the ensure runs only at boot ⇒ nothing retries. Views down 20:10:15Z→20:22:56Z. **(B)** An occupancy probe that cannot resolve the listener pid (non-dumpable / unreadable fd dir) → `refused-version-unestablishable` / `listener-pid-unresolvable` → no kill, **no alarm, no log** (tester S1). The `port_holder` fd-dir warnings are incidental scan noise (the `(permission)` label is hard-coded for any OSError). The START path (port free, nothing registered) is unaffected — the control restart succeeded.
+
+**RULINGS (binding; Emperor 2026-12-20 ~21:05Z + the fix commission; implementation = lane `feature/satellites-roll-silent-exit`, plan `roll-silent-exit-fix-plan.md`):**
+
+1. **No silent END.** Every exit of the ensure emits exactly ONE terminal outcome = a `daemon.satellites` log line + an audit row; a task-boundary exception ⇒ `ensure:exception` row + alarm. Lost-race (both subcases), raising `query_state_fn`, start-refused, occupancy-unresolvable and the generic passthrough are all covered.
+2. **Lost race only when a peer is genuinely serving.** `started:lost-race` requires the colliding unit to be verified healthy-serving (unit ACTIVE + live MainPID + listener + `/views/livez`). `deactivating` / ghost / inactive / unknown ⇒ NOT benign ⇒ ruling 3.
+3. **In-roll bounded retry** for the ghost window: capture the collider state BEFORE the start attempt, wait for the old unit to unload under bounded backoff, retry `systemd-run`; persist every failed `systemd-run` rc/stderr in the terminal row's detail. Exhausted ⇒ `start-failed:unit-busy` (ERROR + alarm). The roll gets BOTH this retry AND the monitor (ruling 9) — Leader decision on the lane's open question.
+4. **Occupancy-unresolvable is loud:** WARNING/ERROR log + alarm + audit row (outcome name unchanged so the monitor can key on it).
+5. **Write-ahead `start-pending`** before every start attempt, carrying `roll_generation` (= the `kill-pending` row id; `null` for a cold START); terminal rows carry the same linkage (D8 additive; TEXT column — no migration).
+6. **Verified before done:** `started:ok` only with `replacement_verified=true` (unit ACTIVE + live MainPID + listener + livez).
+7. **Done-callback** on the `satellite-ensure` task (pattern `_bash_reconcile_task`): terminal result logged + audited; exception alarmed.
+8. **`port_holder` noise:** per-scan aggregation with port context and accurate OSError labels; per-pid at DEBUG.
+9. **RE-ENSURE MONITOR — DEFAULT ON** (supersedes E9 "monitoring loop deferred" and D6 "NO monitoring loop" for the satellite; the Phase-1 start-at-boot-only model is withdrawn): asyncio loop at the post-initialize site alongside the ensure, cancelled at shutdown; re-runs the ensure when a managed satellite's unit is inactive while the main is up OR a roll did not end in a verified satellite; bounded backoff with capped attempts; log + audit EVERY attempt; never thrash; never touch a healthy satellite or one mid-roll (stand down while the ensure task is in flight / recent `kill-pending|killed|start-pending` rows); LOUD terminal (`reensure:exhausted` + alarm) at the cap. Kill switch `services.satellites_reensure_enabled` (env `ENSEMBLE_SATELLITES_REENSURE=0`).
+10. **Promote hand-back verifiable:** the post-commit check asserts each managed satellite active + ONE listener + edge answering and journals `satellite rolled: ok` or `satellite rolled: FAILED <named reason>` (loud, non-fatal for the main's promote).
+11. **Runbooks:** "verify satellites after commit" in `docs/runbooks/satellites-cutover.md` + `docs/runbooks/promote-handback-serving-green-closer.md`.
+
+---
+
+## §1 Lane decisions D1–D13
 
 Each block: **Q**uestion · **Options** · **Pick** · footer (Reversibility · default-if-silent · owner).
 
@@ -150,6 +170,15 @@ Memoise identity ONCE at lifespan start (precedent `plane_workspace.py:547`; alr
 **Q:** Where do the manifest and `satellite-exec` live? **Options:** (a) `daemon/satellites/manifests/`; (b) new top-level `satellites/` payload tree; (c) embedded in the frozen binary.
 **Pick:** (c) embedded in the frozen binary via `importlib.resources` (the running king IS `current/ensemble-prod`) ⇒ zero payload-shape change. (a) would NOT reach `releases/<ver>/`: `stage.sh:36` ships only `daemon/plugin_subsystem/` under `daemon/`, and `scripts/` is an exact 14-file family. Alternative named: (b) a new `satellites/` payload tree (stage.sh change) if manifest-only edits without a release are later wanted. Phase-0 decision.
 **Footer:** Reversibility medium · default-if-silent: (c) · owner: lane.
+
+---
+
+### D13 — Roll terminal-outcome contract + in-roll retry + default-ON re-ensure monitor (2026-12-20)
+
+**Q:** How does the E13 roll guarantee "ends in a verified replacement OR a loudly logged refusal with a named reason", and how does a dropped/unverified satellite recover while the kingdom-node stays up — given §0b's two silent exits?
+**Options:** (a) alarm-only on lost-race (no retry, no monitor — the operator sees it, fixes by hand); (b) monitor-only (the retry lives in the default-ON monitor; the roll stays one-shot and merely becomes loud); (c) BOTH — a bounded in-roll retry for the sub-second ghost window AND the default-ON monitor for the dropped/unverified cases, sharing one bounded-backoff helper.
+**Pick:** **(c)** — Leader decision 2026-12-20 on the lane's open question; Emperor ruling 2026-12-20 ~21:05Z makes the monitor default ON. Contract: every ensure exit ⇒ log line + audit row (§0b ruling 1); `started:lost-race` only for a verified-serving peer (ruling 2); ghost collision ⇒ pre-collision collider capture → bounded wait-for-unload/retry → `started:ok` (verified) or `start-failed:unit-busy` + alarm (ruling 3); `start-pending` write-ahead with `roll_generation` linkage (ruling 5); done-callback on the boot task (ruling 7). Monitor: asyncio loop beside the ensure at the post-initialize site, stand-down guards (ensure in flight / recent mid-roll rows / healthy satellite), `reensure:attempt|recovered|exhausted` rows, loud terminal at the cap. Vocabulary, knobs and defaults: `roll-silent-exit-fix-plan.md` §3–§4.
+**Footer:** **Reversibility** — high: additive TEXT outcomes (no migration), every behaviour behind a `services.satellites_*` knob, monitor kill switch `ENSEMBLE_SATELLITES_REENSURE=0`; the lost-race reclassification is the only semantic change to an existing outcome and is itself what the incident proves necessary. · **Default-if-silent** — in-roll retry ON, monitor ON, alarms ON. · **Owner** — dev lane `feature/satellites-roll-silent-exit` (stage only); promote/cutover = Emperor.
 
 ---
 
