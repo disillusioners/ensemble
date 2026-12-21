@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [v0.32.121] — 2026-12-21
 
+- **Release vehicle:** v0.32.120 was claimed and cut by the upstream blueprint-token-cost lane on its own tip (75a74a257); this release takes the fresh slot **v0.32.121** and CONTAINS that .120 content — it additionally ships the satellites promote-time ROLL silent-exit fix (loud named refusals + verified replacement) and the default-ON re-ensure monitor.
+
 ### Satellites roll silent-exit fix + re-ensure monitor + promote hand-back check (stage-only, no promote)
 
 - **The defect (promote-time ROLL silent exit).** A satellite ROLL could end with no log, no alarm and no listener — the main reported success while the satellite was silently down until the next main boot.
