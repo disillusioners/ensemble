@@ -14,5 +14,6 @@ MUTATION 16: RED -> GREEN (initial sleep moved outside try)
 MUTATION 17: RED -> GREEN (W7 roll linkage ignored)
 MUTATION 18: RED -> GREEN (failed reensure row alarm dropped)
 MUTATION 19: RED -> GREEN (monitor done-callback alarm dropped)
+MUTATION 23: RED -> GREEN (prefix-based refusal classification)
 EVIDENCE: /home/nea/ensemble-src-wt-satellites-roll-silent-exit/.agents/tester/RESULTS/satellites-monitor-amend-20261221
 RESULT: PASS

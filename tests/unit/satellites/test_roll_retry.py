@@ -280,10 +280,59 @@ def test_port_holder_one_summary_line_accurate_labels(tmp_path):
     assert "port=19872" in msg
     assert "unresolved_fd_dirs=2" in msg
     assert "inode_resolved=True" in msg
+    # X6: the inode RESOLVED ⇒ the summary is DEBUG, never a WARNING (an
+    # unreadable fd dir of an unrelated pid is not a failure — crying wolf on
+    # every scan is what X6 removes).
+    assert summary_recs[0].levelno == _lg.DEBUG
+    assert not [
+        r
+        for r in records
+        if r.levelno >= _lg.WARNING and "scan summary" in r.getMessage()
+    ]
     # per-pid at DEBUG
     assert len(debug_recs) == 2
     # labels accurate
     assert "PermissionError" in msg or any("PermissionError" in r.getMessage() for r in debug_recs)
+    logger.removeHandler(h)
+
+
+def test_port_holder_unresolved_inode_summary_is_one_warning(tmp_path):
+    """X6: the inode did NOT resolve ⇒ EXACTLY ONE WARNING summary line."""
+    import logging as _lg
+    import os
+
+    root = tmp_path / "proc"
+    (root / "net").mkdir(parents=True)
+    # One listener inode — but NO process holds it (the inode stays unresolved).
+    (root / "net" / "tcp").write_text(
+        "  sl  local_address rem_address   st tx_queue:rx_queue tr:tm->when retrnsmt   uid  timeout inode\n"
+        "   0: 0100007F:4DA0 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 12345\n"
+    )
+    # One pid whose fd dir is unreadable (the unresolved fd dir).
+    pid_dir = root / "50"
+    pid_dir.mkdir()
+    fd_dir = pid_dir / "fd"
+    fd_dir.mkdir()
+    os.chmod(fd_dir, 0o000)
+
+    logger = _lg.getLogger("daemon.services.port_holder")
+    records = []
+    h = _lg.Handler()
+    h.emit = lambda r: records.append(r)
+    logger.addHandler(h)
+    logger.setLevel(_lg.DEBUG)
+    try:
+        PH.find_listener_holders(str(root), port=19872, exclude_pid=999999)
+    finally:
+        os.chmod(fd_dir, 0o755)
+        logger.removeHandler(h)
+
+    summary_recs = [r for r in records if "scan summary" in r.getMessage()]
+    assert len(summary_recs) == 1
+    assert summary_recs[0].levelno == _lg.WARNING
+    msg = summary_recs[0].getMessage()
+    assert "inode_resolved=False" in msg
+    assert "port=19872" in msg
 
 
 # F3 pin: cold START with an ACTIVE unit but MainPID=0 is NOT verified

@@ -1485,6 +1485,27 @@ async def lifespan(app: FastAPI):
                 "[Satellites] re-ensure monitor wiring failed (boot continues): %s",
                 _monitor_err,
             )
+            # X14: a monitor that never starts is a SILENT safety net ⇒ ALARM
+            # (the house alarm: category satellite-ensure, severity major).
+            # The boot stays NON-FATAL (the warning above) — the alarm only
+            # makes the dead safety net LOUD.
+            try:
+                await make_default_alarm(getattr(manager, "anomaly_service", None))(
+                    "reensure:monitor-wiring-failed",
+                    {
+                        "summary": (
+                            "the satellites re-ensure monitor FAILED to wire — the "
+                            "default-ON re-ensure safety net is NOT running "
+                            f"({type(_monitor_err).__name__}: {_monitor_err})"
+                        ),
+                        "suspected_cause": "monitor-wiring-failure",
+                    },
+                )
+            except Exception as _alarm_err:  # noqa: BLE001 — an alarm never wedges boot
+                daemon_logger.error(
+                    "[Satellites] re-ensure monitor wiring alarm failed: %s",
+                    _alarm_err,
+                )
     except Exception as _sat_err:  # noqa: BLE001 — never wedges boot
         daemon_logger.warning(
             "[Satellites] ensure scheduling failed (boot continues): %s", _sat_err

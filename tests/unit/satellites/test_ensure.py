@@ -361,8 +361,16 @@ async def test_gate_raises_fails_closed():
     repo, rec = RecordingRepo(), Recorder()
     result = await run_ensure(repo, rec, deps=make_deps(rec, gate=boom), env_name=None)
     assert result.outcome == OUTCOME_SKIPPED_GATE
-    assert "gate raised" in json.loads(repo.only(OUTCOME_SKIPPED_GATE).detail)["error"]
-    assert rec.names() == []
+    detail = json.loads(repo.only(OUTCOME_SKIPPED_GATE).detail)
+    assert "gate raised" in detail["error"]
+    assert detail["reason"] == "gate-error"
+    # X22 (2026-12-21): a gate that ERRORED is not an operator choice ⇒ the
+    # row ALARMS (the loud signal). The fail-closed contract is unchanged:
+    # no probe, no signal, no unit.
+    assert "probe" not in rec.names()
+    assert "start" not in rec.names()
+    alarm_outcomes = [payload[0] for name, payload in rec.events if name == "alarm"]
+    assert OUTCOME_SKIPPED_GATE in alarm_outcomes
 
 
 async def test_manifest_row_not_armed_skips():

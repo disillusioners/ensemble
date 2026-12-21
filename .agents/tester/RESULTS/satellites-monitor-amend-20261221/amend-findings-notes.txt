@@ -1,0 +1,102 @@
+SATELLITES MONITOR — REVIEWER RE-PASS AMENDMENT (v0.32.119 tree, follow-up on 677c97e8f)
+Lane: feature/satellites-roll-silent-exit — STAGE ONLY, no live acts, no systemctl,
+no commit (a commit worker lands the follow-up group).
+
+ITEMS APPLIED (MUST-FIX X2 + X22, then X3, X6, X7, X14, X16, X17, X19)
+  X2  daemon/satellites/monitor.py — the refusal classification is REASON-based
+      (never the outcome prefix). Enumerated deterministic reasons below.
+  X22 daemon/satellites/ensure.py    — the `gate-error` skipped-gate row ALARMS
+      (ERROR + house alarm); operator/no-armed shapes stay INFO, no alarm.
+  X3  daemon/satellites/monitor.py — the audit-tail + occupancy reads are
+      bounded (_READ_TIMEOUT_S = 5.0, injectable); timeout ⇒ ONE WARN + STAND DOWN.
+  X6  daemon/services/port_holder.py — the scan summary is WARNING only when the
+      inode did NOT resolve; resolved ⇒ DEBUG.
+  X7  daemon/satellites/monitor.py — the done-callback's alarm SCHEDULING is
+      never silent (ERROR log) and uses asyncio.get_running_loop().
+  X14 daemon/api.py — a monitor that fails to wire ALARMS (house alarm:
+      category satellite-ensure, severity major); the boot stays NON-FATAL.
+  X16 test/packs/satellites_monitor_pins_test.sh — the scratch dir is `mktemp -d`
+      (+ the EXIT cleanup trap).
+  X17 test/packs/satellites_monitor_pins_test.sh — the header now names the real
+      legs (M5-M19 + M23).
+  X19 tests/unit/satellites/test_monitor.py — NO `asyncio.get_event_loop()` /
+      `run_until_complete` occurrence existed (the file is asyncio-native);
+      the only remaining mentions are prose comments.
+
+X2 — THE ENUMERATED DETERMINISTIC REASONS (source: file:line)
+  Arming-gate reasons (daemon/satellites/identity.py, the REASON_* constants):
+    platform-unsupported          identity.py:95   (REASON_PLATFORM_UNSUPPORTED)
+    disabled-by-operator          identity.py:98   (REASON_DISABLED_BY_OPERATOR)
+    role-public-surface          identity.py:85   (REASON_ROLE_PUBLIC_SURFACE)
+    env-unresolved                identity.py:86   (REASON_ENV_UNRESOLVED)
+    install-layout-missing        identity.py:87   (REASON_INSTALL_LAYOUT_MISSING)
+    not-frozen                    identity.py:88   (REASON_NOT_FROZEN)
+    exe-not-under-releases        identity.py:89   (REASON_EXE_NOT_UNDER_RELEASES)
+    manifest-row-missing          identity.py:90   (REASON_MANIFEST_ROW_MISSING)
+    deployment-not-armed          identity.py:91   (REASON_DEPLOYMENT_NOT_ARMED)
+    main-port-ephemeral           identity.py:92   (REASON_MAIN_PORT_EPHEMERAL)
+    exe-not-current-release       identity.py:93   (REASON_EXE_NOT_CURRENT_RELEASE)
+    pytest-default-off            identity.py:94   (REASON_PYTEST_DEFAULT_OFF)
+  Predicate codes (daemon/satellites/refusals.py):
+    legacy-views-unit-present     refusals.py:196-199 (the pre-cutover sibling)
+    port-unset                    refusals.py:329
+    port-invalid                  refusals.py:330, :333
+    port-below-floor              refusals.py:335
+    port-deny-list                refusals.py:337
+    (+ the `port-*` PREFIX RULE: a future port leg stays deterministic)
+  NOW TRANSIENT (the monitor ACTS — fail toward action, never toward blindness):
+    gate-error                    ensure.py:772 (the raised arming gate)
+    occupant-tables-unreadable    ensure.py:1107 (the #13 occupancy-timeout row)
+    occupant-unresolvable         ensure.py:1127
+    env-unresolved-after-gate     ensure.py:804
+    install-root-unresolved-after-gate  ensure.py:810
+    refused-predicate:unknown     ensure.py:868
+    ANY unknown reason, and a refusal with NO readable reason.
+
+NEW PINS (tests/unit/satellites/test_monitor.py)
+  X2(a) test_x2_gate_error_skipped_gate_row_acts           — skipped-gate/gate-error ⇒ ACT
+  X2(b) test_x2_occupant_tables_unreadable_predicate_acts   — the #13 predicate ⇒ ACT
+  X2(b') test_x2_occupant_unresolvable_predicate_acts       — the unresolvable predicate ⇒ ACT
+  X2(c) test_x2_disabled_by_operator_stands_down            — the operator's switch ⇒ STAND DOWN
+  X2(d) test_x2_legacy_views_unit_present_stands_down       — the pre-cutover predicate ⇒ STAND DOWN
+  X2(d') test_x2_port_predicate_family_stands_down          — the port-* family ⇒ STAND DOWN
+  X2(e) test_x2_unknown_reason_acts                         — an unknown reason ⇒ ACT
+  X2(e') test_x2_reason_less_refusal_acts                   — no reason ⇒ ACT
+  X2    test_x2_deterministic_ensure_refusal_rolls_the_attempt_back — the roll-back
+  X2    test_x2_transient_ensure_refusal_counts_the_attempt  — a transient refusal COUNTS
+  X2    test_x2_deterministic_reason_vocabulary              — the enumerated set
+  C3a   test_c3a_skipped_gate_with_a_deterministic_reason_stands_down (REWRITTEN:
+        the old pin had a reason-LESS skipped-gate row, which is now transient)
+  C3a   test_c3a_not_armed_gate_shape_stands_down           — the gate's reasons LIST
+  X3    test_x3_hanging_audit_tail_read_stands_down         — ONE WARN, no row, no act
+  X3    test_x3_hanging_occupancy_read_stands_down          — ONE WARN, no row, no act
+  X7    test_x7_done_callback_alarm_scheduling_failure_is_logged_error
+  X7    test_x7_done_callback_uses_the_running_loop
+  X22   test_x22_gate_error_row_alarms_at_error              — the gate-error ALARMS
+  X22   test_x22_not_armed_gate_stays_quiet                  — the operator's shape does NOT
+  X6    tests/unit/satellites/test_roll_retry.py::
+        test_port_holder_one_summary_line_accurate_labels   (UPDATED: resolved ⇒ DEBUG)
+        test_port_holder_unresolved_inode_summary_is_one_warning (NEW: unresolved ⇒ 1 WARNING)
+
+NEW MUTANTS (test/packs/satellites_monitor_pins_test.sh)
+  M23 — revert to the PREFIX-based classification ⇒ X2(a)/(b)/(e)/(e') go RED.
+  M12 — the skipped-gate REASON lookup disabled (anchor re-pointed at the new
+        reason-based code) ⇒ the C3a/X2 stand-down pins go RED.
+  M13 — the refused-predicate CODE lookup disabled ⇒ the C3a/X2 stand-down pins
+        go RED.
+  M19 — the done-callback alarm dropped (anchor re-pointed at
+        `asyncio.get_running_loop()`) ⇒ the W3 + X7 pins go RED.
+
+RUN RESULTS (this lane)
+  timeout 300 bash test/packs/satellites_monitor_pins_test.sh  → RESULT: PASS
+    (BASELINE green; M5-M19 + M23 every RED -> GREEN; evidence: M*.red.log.txt /
+     M*.green.log.txt / monitor-mutation-summary.txt / unit-pins.txt)
+  SATELLITES_TEST_PYTHON=... timeout 300 bash test/packs/satellites_unit_test.sh
+    → RESULT: PASS (489 passed)
+  python pre-flight: `import daemon` resolved INSIDE the worktree —
+    /home/nea/ensemble-src-wt-satellites-roll-silent-exit/daemon/__init__.py
+  bash admission was INTERMITTENT during the lane: exploratory greps were refused
+  with {"reason": "budget-reservation-saturated"} at 2026-12-21T14:57:11Z,
+  14:57:23Z and 15:00:52Z (fleet RAM budget saturated — anomaly a237c684). The
+  two REQUIRED gate runs were admitted and PASSED; no red was ever attributed
+  to the environment.

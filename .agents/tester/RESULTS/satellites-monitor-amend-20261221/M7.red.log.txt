@@ -1,4 +1,4 @@
-F.............F..............                                            [100%]
+F.............F................................                          [100%]
 =================================== FAILURES ===================================
 ________ test_p_a_dropped_satellite_bounded_attempts_then_loud_terminal ________
 
@@ -17,11 +17,11 @@ ________ test_p_a_dropped_satellite_bounded_attempts_then_loud_terminal ________
 >       assert len(fixture.alarms) == 1
 E       assert 0 == 1
 E        +  where 0 = len([])
-E        +    where [] = <test_monitor_pin.Fixture object at 0x7ed990299e80>.alarms
+E        +    where [] = <test_monitor_pin.Fixture object at 0x768805da9fd0>.alarms
 
-test_monitor_pin.py:261: AssertionError
+test_monitor_pin.py:262: AssertionError
 ------------------------------ Captured log call -------------------------------
-ERROR    daemon.satellites:monitor.py:1095 satellite re-ensure exhausted (5/5) deployment=dev-fenced-rig ensure_outcome=start-failed:unit-busy — cooling down 600s
+ERROR    daemon.satellites:monitor.py:1263 satellite re-ensure exhausted (5/5) deployment=dev-fenced-rig ensure_outcome=start-failed:unit-busy — cooling down 600s
 ___________ test_p_i_production_alarm_shape_lands_one_anomaly_report ___________
 
     async def test_p_i_production_alarm_shape_lands_one_anomaly_report():
@@ -62,10 +62,10 @@ E       AssertionError: the loud terminal must land exactly one anomaly report
 E       assert 0 == 1
 E        +  where 0 = len([])
 
-test_monitor_pin.py:532: AssertionError
+test_monitor_pin.py:533: AssertionError
 ------------------------------ Captured log call -------------------------------
-ERROR    daemon.satellites:monitor.py:1095 satellite re-ensure exhausted (5/5) deployment=dev-fenced-rig ensure_outcome=start-failed:unit-busy — cooling down 600s
+ERROR    daemon.satellites:monitor.py:1263 satellite re-ensure exhausted (5/5) deployment=dev-fenced-rig ensure_outcome=start-failed:unit-busy — cooling down 600s
 =========================== short test summary info ============================
 FAILED test_monitor_pin.py::test_p_a_dropped_satellite_bounded_attempts_then_loud_terminal
 FAILED test_monitor_pin.py::test_p_i_production_alarm_shape_lands_one_anomaly_report
-2 failed, 27 passed in 4.67s
+2 failed, 45 passed in 4.82s

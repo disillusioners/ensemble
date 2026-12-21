@@ -22,9 +22,22 @@
 #   M7  drop the `reensure:exhausted` alarm       => P-a RED
 #   M8  drop the main-up guard                    => P-d RED
 #   M9  make the mid-roll stand-down never fire   => P-d RED
+#   M10 drop the `reensure:attempt` row           => P-a RED
+#   M11 mislabel the `reensure:recovered` row     => P-e RED
+#   M12 drop the skipped-gate REASON lookup       => C3a / X2 RED
+#   M13 drop the refused-predicate CODE lookup    => C3a / X2 RED
+#   M14 disable the ENSURE=0 kill switch          => C3b RED
+#   M15 drop the unit-state error stand-down      => W1 RED
+#   M16 move the initial sleep outside the try    => W3 RED
+#   M17 ignore the roll-generation linkage        => W7 RED
+#   M18 drop the failed reensure-row alarm        => the nit RED
+#   M19 drop the done-callback crash alarm        => W3 RED
+#   M23 revert to the PREFIX-based classification => X2(a) / X2(b) RED
+#
+# (M20-M22 live in the roll-retry pack — this pack's legs are M5-M19 + M23.)
 #
 # Prints `MUTATION <id>: RED (rc=N)` / `MUTATION <id>: GREEN` lines.
-# Evidence lands in .agents/tester/RESULTS/satellites-reensure-monitor-20261220/
+# Evidence lands in .agents/tester/RESULTS/satellites-monitor-amend-20261221/
 # as *.txt (NOT *.log — the repo ignores *.log).
 #
 # FENCES: no live acts (no daemon boot, no DB, no live port, no systemctl
@@ -32,18 +45,20 @@
 # `daemon.__file__` resolves INSIDE this worktree); both sweep pins are set
 # for every child (a daemon-child shell at their defaults kills live tool
 # execs); POSTGRES_* is scrubbed PER VARIABLE (`env -u POSTGRES_*` is a silent
-# no-op — bash does not glob env names).
+# no-op — bash does not glob env names); the scratch dir is a `mktemp -d` (X16)
+# and the cleanup trap removes it on ANY exit.
 set -u
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || { echo "RESULT: FAIL"; exit 1; }
 cd "$ROOT" || { echo "RESULT: FAIL"; exit 1; }
 
 PY="${SATELLITES_TEST_PYTHON:-/home/nea/ensemble-src/.venv/bin/python}"
-MUT="/tmp/satellites-monitor-mut-$$"
+# X16: a `mktemp -d` scratch dir (never a predictable /tmp path) + the EXIT trap.
+MUT="$(mktemp -d /tmp/satellites-monitor-mut-XXXXXX)" || { echo "RESULT: FAIL"; exit 1; }
 PIN_SRC="$ROOT/tests/unit/satellites/test_monitor.py"
 EVID="${SATELLITES_MONITOR_EVIDENCE:-$ROOT/.agents/tester/RESULTS/satellites-monitor-amend-20261221}"
 SUMMARY="$EVID/monitor-mutation-summary.txt"
-mkdir -p "$MUT" "$EVID" || { echo "RESULT: FAIL"; exit 1; }
+mkdir -p "$EVID" || { echo "RESULT: FAIL"; exit 1; }
 trap 'rm -rf "$MUT"' EXIT
 
 # The child environment: per-variable POSTGRES scrub + both sweep pins.
@@ -244,8 +259,8 @@ expect_green 11 || FAIL=1
 # ── M12: skipped-gate stand-down disabled ──────────────────────────────────
 restore_overlay
 mutate "daemon/satellites/monitor.py" \
-'    if text == OUTCOME_SKIPPED_GATE:' \
-'    if False:  # MUTATION M12' || FAIL=1
+'            reason = payload.get("reason")' \
+'            reason = None  # MUTATION M12: the reason lookup is disabled' || FAIL=1
 expect_red 12 || FAIL=1
 restore_overlay
 expect_green 12 || FAIL=1
@@ -253,8 +268,8 @@ expect_green 12 || FAIL=1
 # ── M13: refused-predicate stand-down disabled ─────────────────────────────
 restore_overlay
 mutate "daemon/satellites/monitor.py" \
-'    return text.startswith(REFUSED_PREDICATE_PREFIX)' \
-'    return False  # MUTATION M13' || FAIL=1
+'    if text.startswith(REFUSED_PREDICATE_PREFIX):' \
+'    if False:  # MUTATION M13: the predicate-code lookup is disabled' || FAIL=1
 expect_red 13 || FAIL=1
 restore_overlay
 expect_green 13 || FAIL=1
@@ -323,13 +338,31 @@ restore_overlay
 mutate "daemon/satellites/monitor.py" \
 '        if alarm_fn is not None:
             try:
-                loop = asyncio.get_event_loop()' \
+                loop = asyncio.get_running_loop()' \
 '        if False:  # MUTATION M19: the done-callback alarm is dropped
             try:
-                loop = asyncio.get_event_loop()' || FAIL=1
+                loop = asyncio.get_running_loop()' || FAIL=1
 expect_red 19 || FAIL=1
 restore_overlay
 expect_green 19 || FAIL=1
+
+# ── M23: the PREFIX-based classification is back (the X2 regression) ───────
+restore_overlay
+mutate "daemon/satellites/monitor.py" \
+'    tokens = _refusal_reason_tokens(outcome, detail)
+    if not tokens:
+        return False' \
+'    # MUTATION M23: the prefix-based classification is back
+    if str(outcome or "") == OUTCOME_SKIPPED_GATE or str(outcome or "").startswith(
+        REFUSED_PREDICATE_PREFIX
+    ):
+        return True
+    tokens = _refusal_reason_tokens(outcome, detail)
+    if not tokens:
+        return False' || FAIL=1
+expect_red 23 || FAIL=1
+restore_overlay
+expect_green 23 || FAIL=1
 
 # ── the summary ────────────────────────────────────────────────────────────
 {
@@ -349,6 +382,7 @@ expect_green 19 || FAIL=1
   echo "MUTATION 17: RED -> GREEN (W7 roll linkage ignored)"
   echo "MUTATION 18: RED -> GREEN (failed reensure row alarm dropped)"
   echo "MUTATION 19: RED -> GREEN (monitor done-callback alarm dropped)"
+  echo "MUTATION 23: RED -> GREEN (prefix-based refusal classification)"
   echo "EVIDENCE: $EVID"
   if [ "$FAIL" -eq 0 ]; then
     echo "RESULT: PASS"

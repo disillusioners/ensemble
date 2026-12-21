@@ -61,6 +61,7 @@ from daemon.repositories.satellites.models import (
     REFUSED_PREDICATE_PREFIX,
     SatelliteAuditEvent,
 )
+from daemon.satellites import identity as ID
 from daemon.satellites import manifest as M
 from daemon.satellites import start_unit as SU
 from daemon.satellites.backoff import BoundedBackoff, RollRetryParams
@@ -70,7 +71,61 @@ logger = logging.getLogger("daemon.satellites")
 # W2: upper bound on a monitor audit commit (mirrors ensure's discipline).
 _TERMINAL_COMMIT_TIMEOUT_S = 5.0
 
+#: X3: the bound on the monitor's READS (the audit tail + the occupancy
+#: probe). The SAME discipline as ``_TERMINAL_COMMIT_TIMEOUT_S``: a wedged read
+#: must never hang a tick — the tick STANDS DOWN with ONE WARN (no row, no
+#: act). Never an exception out of the loop.
+_READ_TIMEOUT_S = 5.0
+
+#: X2 — the DETERMINISTIC refusal reasons (the ENUMERATED set). A refusal is
+#: deterministic ONLY when its REASON is one of these tokens; EVERYTHING else
+#: (``gate-error``, ``occupant-tables-unreadable``, ``occupant-unresolvable``,
+#: any unknown reason) is TRANSIENT ⇒ the monitor ACTS (fail toward action,
+#: never toward blindness).
+#:
+#: The arming-gate reasons are the house vocabulary
+#: (``daemon/satellites/identity.py`` — the ``REASON_*`` constants): the
+#: platform seam (``platform-unsupported``), the operator kill switch
+#: (``disabled-by-operator``) and the NOT-ARMED shape(s) (every gate leg).
+DETERMINISTIC_GATE_REASONS = frozenset(
+    {
+        ID.REASON_PLATFORM_UNSUPPORTED,
+        ID.REASON_DISABLED_BY_OPERATOR,
+        ID.REASON_ROLE_PUBLIC_SURFACE,
+        ID.REASON_ENV_UNRESOLVED,
+        ID.REASON_INSTALL_LAYOUT_MISSING,
+        ID.REASON_NOT_FROZEN,
+        ID.REASON_EXE_NOT_UNDER_RELEASES,
+        ID.REASON_MANIFEST_ROW_MISSING,
+        ID.REASON_DEPLOYMENT_NOT_ARMED,
+        ID.REASON_MAIN_PORT_EPHEMERAL,
+        ID.REASON_EXE_NOT_CURRENT_RELEASE,
+        ID.REASON_PYTEST_DEFAULT_OFF,
+    }
+)
+
+#: The DETERMINISTIC predicate tails (``daemon/satellites/refusals.py``): the
+#: pre-cutover sibling (``legacy-views-unit-present``) and the ``port-*``
+#: family — a static port fact (the declared port can never be the
+#: satellite's).
+DETERMINISTIC_PREDICATE_TAILS = frozenset(
+    {
+        "legacy-views-unit-present",
+        "port-unset",
+        "port-invalid",
+        "port-below-floor",
+        "port-deny-list",
+    }
+)
+
+#: The ``port-*`` predicate family (a PREFIX rule — a future port leg stays
+#: deterministic without a code change here).
+DETERMINISTIC_PREDICATE_PREFIXES = ("port-",)
+
 __all__ = [
+    "DETERMINISTIC_GATE_REASONS",
+    "DETERMINISTIC_PREDICATE_PREFIXES",
+    "DETERMINISTIC_PREDICATE_TAILS",
     "MID_ROLL_OUTCOMES",
     "NON_VERIFIED_TERMINALS_EXACT",
     "NON_VERIFIED_TERMINALS_PREFIXES",
@@ -177,20 +232,83 @@ def _is_non_verified_terminal(outcome: Optional[str]) -> bool:
     return text.startswith(NON_VERIFIED_TERMINALS_PREFIXES)
 
 
-def _is_deterministic_refusal(outcome: Optional[str]) -> bool:
-    """True iff ``outcome`` is a deterministic refusal that must NOT be retried.
+def _refusal_reason_tokens(outcome: Optional[str], detail: Any = None) -> List[str]:
+    """The reason tokens a refusal row/result carries (never raises).
 
-    ``skipped-gate`` (the arming gate refused) and ``refused-predicate:*``
-    (a pre-cutover predicate refused) are EXPECTED pre-cutover outcomes: the
-    monitor stands down on them — no attempt consumed, no exhausted alarm, no
-    counting toward the attempt cap.
+    ONLY the two refusal shapes carry a reason:
+
+    * ``refused-predicate:<tail>`` — the CODE is the reason (``refusals.py``
+      builds it there; the row's detail only EXPLAINs it);
+    * ``skipped-gate`` — the reason is in the DETAIL: the platform seam
+      writes ``{"reason": "platform-unsupported"}`` and the gate's
+      not-armed shape writes ``{"reasons": [...]}`` (``ensure.py``).
+
+    Any OTHER outcome (a recovery, a terminal, ...) is NOT a refusal and
+    carries NO token — it can never be classified as a deterministic refusal.
+
+    An EMPTY token list (a refusal whose reason could not be read) ⇒ the
+    refusal is TRANSIENT (the monitor acts — fail toward action, never toward
+    blindness).
     """
-    if not outcome:
+    tokens: List[str] = []
+    text = str(outcome or "")
+    if text.startswith(REFUSED_PREDICATE_PREFIX):
+        tail = text[len(REFUSED_PREDICATE_PREFIX) :].strip()
+        if tail:
+            tokens.append(tail)
+    elif text == OUTCOME_SKIPPED_GATE:
+        payload = detail
+        if isinstance(payload, str):
+            try:
+                payload = json.loads(payload)
+            except Exception:
+                payload = None
+        if isinstance(payload, dict):
+            reason = payload.get("reason")
+            if isinstance(reason, str) and reason.strip():
+                tokens.append(reason.strip())
+            reasons = payload.get("reasons")
+            if isinstance(reasons, (list, tuple)):
+                for item in reasons:
+                    if isinstance(item, str) and item.strip():
+                        tokens.append(item.strip())
+    seen = set()
+    unique: List[str] = []
+    for token in tokens:
+        if token in seen:
+            continue
+        seen.add(token)
+        unique.append(token)
+    return unique
+
+
+def _is_deterministic_reason(token: str) -> bool:
+    """True iff ONE reason token names a DETERMINISTIC refusal reason."""
+    text = str(token or "").strip()
+    if not text:
         return False
-    text = str(outcome)
-    if text == OUTCOME_SKIPPED_GATE:
+    if text in DETERMINISTIC_GATE_REASONS:
         return True
-    return text.startswith(REFUSED_PREDICATE_PREFIX)
+    if text in DETERMINISTIC_PREDICATE_TAILS:
+        return True
+    return text.startswith(DETERMINISTIC_PREDICATE_PREFIXES)
+
+
+def _is_deterministic_refusal(outcome: Optional[str], detail: Any = None) -> bool:
+    """True iff the refusal's REASON is deterministic (X2 — NEVER the prefix).
+
+    ``skipped-gate`` / ``refused-predicate:*`` are NOT deterministic BY
+    OUTCOME: only by REASON, and only for the ENUMERATED set (the arming-gate
+    reasons, ``legacy-views-unit-present`` and the ``port-*`` predicate
+    family). EVERYTHING else — ``gate-error``,
+    ``occupant-tables-unreadable``, ``occupant-unresolvable``, any unknown
+    reason, a reason-less row — is TRANSIENT ⇒ the monitor ACTS (the attempt
+    counts, the cap eventually alarms) instead of standing down blind.
+    """
+    tokens = _refusal_reason_tokens(outcome, detail)
+    if not tokens:
+        return False
+    return all(_is_deterministic_reason(token) for token in tokens)
 
 
 def _is_roll_terminal(outcome: Optional[str]) -> bool:
@@ -229,6 +347,15 @@ def _parse_iso(value: Optional[str]) -> Optional[datetime]:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed
+
+
+class _MonitorReadTimeout(Exception):
+    """A monitor read exceeded its bound (X3).
+
+    The tick STANDS DOWN on it: no row, no act, ONE WARN (never an exception
+    out of the loop). The audit-tail read raises it; the occupancy read turns
+    it into "unreadable" (the health verdict's ``unknown`` shape).
+    """
 
 
 @dataclass
@@ -371,6 +498,7 @@ class SatelliteReEnsureMonitor:
         proc_root: str = "/proc",
         exclude_pid: Optional[int] = None,
         audit_scan_limit: int = 50,
+        read_timeout_s: float = _READ_TIMEOUT_S,
         env_source: Optional[str] = None,
         install_root: Optional[str] = None,
     ) -> None:
@@ -431,6 +559,10 @@ class SatelliteReEnsureMonitor:
         self._proc_root = proc_root
         self._exclude_pid = exclude_pid
         self._audit_scan_limit = int(audit_scan_limit) if audit_scan_limit else 50
+        # X3: the bound on every READ the tick does (the audit tail + the
+        # occupancy probe). Injectable so the unit pins can drive a hanging
+        # read without waiting the production bound.
+        self._read_timeout_s = max(0.01, float(read_timeout_s))
 
         # Collaborators: explicit wins, else the ensure's deps bundle.
         self._query_state_fn = query_state_fn
@@ -662,15 +794,29 @@ class SatelliteReEnsureMonitor:
         unit_name = SU.UNIT_TEMPLATE.format(env_token=env_name)
 
         # ── the newest audit row for this env/deployment ─────────────────
-        newest = await self._newest_row(env_name)
+        try:
+            newest = await self._newest_row(env_name)
+        except _MonitorReadTimeout:
+            # X3: the audit-tail read exceeded its bound ⇒ the tick STANDS
+            # DOWN (no row, no act — the monitor never acts on a guess).
+            self._logger.info(
+                "satellite re-ensure stand-down: the audit tail read timed out "
+                "(the monitor never acts on a guess)"
+            )
+            return TICK_STAND_DOWN
 
         # ── stand-down guard 2b: deterministic refusals are STAND-DOWN ────
+        # X2: determinism is decided by the row's REASON, never by the
+        # outcome prefix — a `gate-error` / occupancy refusal is TRANSIENT
+        # and the monitor ACTS (fail toward action, never toward blindness).
         newest_outcome = str(_get(newest, "outcome", "") or "") if newest is not None else ""
-        if _is_deterministic_refusal(newest_outcome):
+        newest_detail = _get(newest, "detail") if newest is not None else None
+        if _is_deterministic_refusal(newest_outcome, newest_detail):
             self._logger.info(
                 "satellite re-ensure stand-down: the newest row is a deterministic "
-                "refusal (outcome=%s) — not retried",
+                "refusal (outcome=%s reason=%s) — not retried",
                 newest_outcome,
+                ",".join(_refusal_reason_tokens(newest_outcome, newest_detail)),
             )
             return TICK_STAND_DOWN
 
@@ -769,11 +915,28 @@ class SatelliteReEnsureMonitor:
             return None
         try:
             try:
-                rows = await self._to_thread(
-                    self._repo.list_recent, limit=self._audit_scan_limit
+                rows = await asyncio.wait_for(
+                    _maybe_await(
+                        self._to_thread(
+                            self._repo.list_recent, limit=self._audit_scan_limit
+                        )
+                    ),
+                    timeout=self._read_timeout_s,
                 )
             except TypeError:
-                rows = await self._to_thread(self._repo.list_recent)
+                rows = await asyncio.wait_for(
+                    _maybe_await(self._to_thread(self._repo.list_recent)),
+                    timeout=self._read_timeout_s,
+                )
+        except asyncio.TimeoutError:
+            # X3: a wedged read stands the tick DOWN (no row, no act) — ONE
+            # WARN, never an exception out of the loop.
+            self._logger.warning(
+                "satellite re-ensure: the audit tail read TIMED OUT after %ss "
+                "— the tick stands down (no row, no act)",
+                self._read_timeout_s,
+            )
+            raise _MonitorReadTimeout()
         except Exception as exc:  # noqa: BLE001 — a read failure stands us down
             self._logger.warning(
                 "satellite re-ensure: the audit tail read failed (%s: %s)",
@@ -1042,11 +1205,16 @@ class SatelliteReEnsureMonitor:
                 exc,
             )
 
-        if _is_deterministic_refusal(outcome):
+        # X2: the roll-back is REASON-based too — only a DETERMINISTIC
+        # refusal (the enumerated reasons) unwinds the attempt it consumed.
+        # A transient refusal (gate-error / occupancy) COUNTS (the cap must
+        # eventually alarm).
+        if _is_deterministic_refusal(outcome, detail_payload):
             self._logger.info(
                 "satellite re-ensure stand-down: the ensure returned a deterministic "
-                "refusal (outcome=%s) — not counted as an attempt",
+                "refusal (outcome=%s reason=%s) — not counted as an attempt",
                 outcome,
+                ",".join(_refusal_reason_tokens(outcome, detail_payload)),
             )
             cycle.attempts = max(0, cycle.attempts - 1)
             return TICK_STAND_DOWN
@@ -1183,14 +1351,26 @@ class SatelliteReEnsureMonitor:
         if self._occupants_fn is None:
             return None
         try:
-            return await _maybe_await(
-                self._to_thread(
-                    self._occupants_fn,
-                    self._proc_root,
-                    port=port,
-                    exclude_pid=self._exclude_pid,
-                )
+            return await asyncio.wait_for(
+                _maybe_await(
+                    self._to_thread(
+                        self._occupants_fn,
+                        self._proc_root,
+                        port=port,
+                        exclude_pid=self._exclude_pid,
+                    )
+                ),
+                timeout=self._read_timeout_s,
             )
+        except asyncio.TimeoutError:
+            # X3: a wedged occupancy read ⇒ the health verdict is UNKNOWN ⇒
+            # the tick STANDS DOWN (no row, no act) — ONE WARN.
+            self._logger.warning(
+                "satellite re-ensure: the occupancy probe TIMED OUT after %ss "
+                "— the tick stands down (no row, no act)",
+                self._read_timeout_s,
+            )
+            return None
         except Exception as exc:  # noqa: BLE001 — a read failure is not healthy
             self._logger.warning(
                 "satellite re-ensure: the occupancy probe raised (%s: %s)",
@@ -1223,6 +1403,20 @@ class SatelliteReEnsureMonitor:
             return None
 
 
+async def _await_alarm_quietly(payload: Any) -> None:
+    """Await a scheduled alarm WITHOUT letting it escape the loop (X7)."""
+    try:
+        await payload
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — an alarm never breaks the loop
+        logger.error(
+            "satellite re-ensure monitor crash alarm raised (%s: %s)",
+            type(exc).__name__,
+            exc,
+        )
+
+
 def monitor_task_done_callback(
     task: Any,
     *,
@@ -1233,6 +1427,12 @@ def monitor_task_done_callback(
 
     Logs ERROR and fires a best-effort alarm on unexpected termination; a
     clean cancel (shutdown) is silent.
+
+    X7: the alarm SCHEDULING is never silent — a scheduling failure (no
+    running loop, a non-awaitable alarm, a raising alarm) is logged ERROR
+    (the anomaly record did NOT land; silence would hide the dead safety
+    net). The loop is the RUNNING loop (``get_running_loop`` — the
+    deprecated ``get_event_loop`` no longer creates one on 3.12+).
     """
     lg = logger if logger is not None else logging.getLogger("daemon.satellites")
     try:
@@ -1254,9 +1454,25 @@ def monitor_task_done_callback(
         )
         if alarm_fn is not None:
             try:
-                loop = asyncio.get_event_loop()
-                loop.create_task(_maybe_await(alarm_fn("reensure:monitor-crashed", {"error": f"{type(exc).__name__}: {exc}"})))
-            except Exception:  # noqa: BLE001
-                pass
+                loop = asyncio.get_running_loop()
+                payload = alarm_fn(
+                    "reensure:monitor-crashed",
+                    {"error": f"{type(exc).__name__}: {exc}"},
+                )
+                if inspect.isawaitable(payload):
+                    loop.create_task(_await_alarm_quietly(payload))
+                else:
+                    lg.error(
+                        "[Satellites] re-ensure monitor crash alarm returned a "
+                        "non-awaitable (%s) — the anomaly record did NOT land",
+                        type(payload).__name__,
+                    )
+            except Exception as sched_exc:  # noqa: BLE001 — never silent (X7)
+                lg.error(
+                    "[Satellites] re-ensure monitor crash alarm SCHEDULING failed "
+                    "(%s: %s) — the anomaly record did NOT land",
+                    type(sched_exc).__name__,
+                    sched_exc,
+                )
         return
     # clean completion — nothing to do

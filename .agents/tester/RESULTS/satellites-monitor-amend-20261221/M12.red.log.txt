@@ -1,18 +1,52 @@
-...................F.........                                            [100%]
+...................F..................F........                          [100%]
 =================================== FAILURES ===================================
-______________________ test_c3a_skipped_gate_stands_down _______________________
+________ test_c3a_skipped_gate_with_a_deterministic_reason_stands_down _________
 
-    async def test_c3a_skipped_gate_stands_down():
+    async def test_c3a_skipped_gate_with_a_deterministic_reason_stands_down():
+        """A ``skipped-gate`` row whose REASON is deterministic ⇒ STAND-DOWN.
+    
+        X2: the classification reads the row's detail — a reason-less
+        ``skipped-gate`` is NOT deterministic any more (see
+        ``test_x2_unknown_reason_acts``).
+        """
         fixture, repo, clock, monitor = _world()
         fixture.unit_state = SU.UnitState(found=False)
-        repo.rows.append(_row("skipped-gate"))
+        repo.rows.append(
+            _row_detail("skipped-gate", {"reason": "platform-unsupported"})
+        )
 >       assert await monitor.run_once() == MO.TICK_STAND_DOWN
 E       AssertionError: assert 'attempted' == 'stand-down'
 E         
 E         - stand-down
 E         + attempted
 
-test_monitor_pin.py:649: AssertionError
+test_monitor_pin.py:658: AssertionError
+_________ test_x2_deterministic_ensure_refusal_rolls_the_attempt_back __________
+
+    async def test_x2_deterministic_ensure_refusal_rolls_the_attempt_back():
+        """The ensure RETURNING a deterministic refusal unwinds its attempt."""
+        fixture = Fixture()
+        repo = FakeRepo()
+        clock = Clock()
+        fixture.unit_state = SU.UnitState(found=False)
+    
+        async def deterministic_refusal():
+            fixture.ensure_calls += 1
+            return EnsureResult(
+                outcome="skipped-gate",
+                detail={"reason": "platform-unsupported"},
+            )
+    
+        monitor = _build(fixture, repo, clock, ensure_fn=deterministic_refusal)
+    
+>       assert await monitor.run_once() == MO.TICK_STAND_DOWN
+E       AssertionError: assert 'attempted' == 'stand-down'
+E         
+E         - stand-down
+E         + attempted
+
+test_monitor_pin.py:951: AssertionError
 =========================== short test summary info ============================
-FAILED test_monitor_pin.py::test_c3a_skipped_gate_stands_down - AssertionErro...
-1 failed, 28 passed in 4.30s
+FAILED test_monitor_pin.py::test_c3a_skipped_gate_with_a_deterministic_reason_stands_down
+FAILED test_monitor_pin.py::test_x2_deterministic_ensure_refusal_rolls_the_attempt_back
+2 failed, 45 passed in 4.78s

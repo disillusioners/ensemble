@@ -1,4 +1,4 @@
-.FF.....F...F................                                            [100%]
+.FF.....F...F..................................                          [100%]
 =================================== FAILURES ===================================
 ________________ test_p_b_healthy_satellite_is_never_re_ensured ________________
 
@@ -17,7 +17,7 @@ E
 E             - stand-down
 E             + attempted
 
-test_monitor_pin.py:300: AssertionError
+test_monitor_pin.py:301: AssertionError
 _________________ test_p_b_healthy_tick_resets_a_burnt_counter _________________
 
     async def test_p_b_healthy_tick_resets_a_burnt_counter():
@@ -31,9 +31,9 @@ _________________ test_p_b_healthy_tick_resets_a_burnt_counter _________________
 >       assert monitor.attempt_count() == 0
 E       assert 2 == 0
 E        +  where 2 = attempt_count()
-E        +    where attempt_count = <daemon.satellites.monitor.SatelliteReEnsureMonitor object at 0x7cc66dd8c7d0>.attempt_count
+E        +    where attempt_count = <daemon.satellites.monitor.SatelliteReEnsureMonitor object at 0x7f1701b24b90>.attempt_count
 
-test_monitor_pin.py:317: AssertionError
+test_monitor_pin.py:318: AssertionError
 ____________________ test_p_e_recovery_resets_and_goes_idle ____________________
 
     async def test_p_e_recovery_resets_and_goes_idle():
@@ -58,10 +58,10 @@ E
 E             - stand-down
 E             + attempted
 
-test_monitor_pin.py:395: AssertionError
+test_monitor_pin.py:396: AssertionError
 _________________ test_loop_runs_the_initial_delay_then_ticks __________________
 
-caplog = <_pytest.logging.LogCaptureFixture object at 0x7cc66dd8e490>
+caplog = <_pytest.logging.LogCaptureFixture object at 0x7f1701b26850>
 
     async def test_loop_runs_the_initial_delay_then_ticks(caplog):
         fixture, repo, clock, monitor = _world()
@@ -86,12 +86,12 @@ caplog = <_pytest.logging.LogCaptureFixture object at 0x7cc66dd8e490>
 >       assert sleeps_seen[1] == 30.0
 E       assert 2.0 == 30.0
 
-test_monitor_pin.py:484: AssertionError
+test_monitor_pin.py:485: AssertionError
 ------------------------------ Captured log call -------------------------------
-INFO     daemon.satellites:monitor.py:999 satellite re-ensure attempt 1/5 trigger=unit-not-serving deployment=dev-fenced-rig delay_s=2.0
+INFO     daemon.satellites:monitor.py:1162 satellite re-ensure attempt 1/5 trigger=unit-not-serving deployment=dev-fenced-rig delay_s=2.0
 =========================== short test summary info ============================
 FAILED test_monitor_pin.py::test_p_b_healthy_satellite_is_never_re_ensured - ...
 FAILED test_monitor_pin.py::test_p_b_healthy_tick_resets_a_burnt_counter - as...
 FAILED test_monitor_pin.py::test_p_e_recovery_resets_and_goes_idle - Assertio...
 FAILED test_monitor_pin.py::test_loop_runs_the_initial_delay_then_ticks - ass...
-4 failed, 25 passed in 4.13s
+4 failed, 43 passed in 4.94s

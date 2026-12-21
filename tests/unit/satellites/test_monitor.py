@@ -35,6 +35,7 @@ from daemon.repositories.satellites.models import (
     OUTCOME_REENSURE_ATTEMPT,
     OUTCOME_REENSURE_EXHAUSTED,
     OUTCOME_REENSURE_RECOVERED,
+    OUTCOME_SKIPPED_GATE,
     SatelliteAuditEvent,
 )
 from daemon.satellites import manifest as M
@@ -639,13 +640,21 @@ def test_non_verified_terminal_classification():
         assert _is_non_verified_terminal(outcome) is False, outcome
 
 
-# ── C3a: deterministic refusals stand down ──────────────────────────────────
+# ── C3a / X2: deterministic refusals stand down — BY REASON, never by prefix ─
 
 
-async def test_c3a_skipped_gate_stands_down():
+async def test_c3a_skipped_gate_with_a_deterministic_reason_stands_down():
+    """A ``skipped-gate`` row whose REASON is deterministic ⇒ STAND-DOWN.
+
+    X2: the classification reads the row's detail — a reason-less
+    ``skipped-gate`` is NOT deterministic any more (see
+    ``test_x2_unknown_reason_acts``).
+    """
     fixture, repo, clock, monitor = _world()
     fixture.unit_state = SU.UnitState(found=False)
-    repo.rows.append(_row("skipped-gate"))
+    repo.rows.append(
+        _row_detail("skipped-gate", {"reason": "platform-unsupported"})
+    )
     assert await monitor.run_once() == MO.TICK_STAND_DOWN
     assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 0
     assert fixture.ensure_calls == 0
@@ -655,6 +664,18 @@ async def test_c3a_refused_predicate_stands_down():
     fixture, repo, clock, monitor = _world()
     fixture.unit_state = SU.UnitState(found=False)
     repo.rows.append(_row("refused-predicate:legacy-views-unit-present"))
+    assert await monitor.run_once() == MO.TICK_STAND_DOWN
+    assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 0
+    assert fixture.ensure_calls == 0
+
+
+async def test_c3a_not_armed_gate_shape_stands_down():
+    """The gate's NOT-ARMED shape (a reasons LIST) ⇒ STAND-DOWN."""
+    fixture, repo, clock, monitor = _world()
+    fixture.unit_state = SU.UnitState(found=False)
+    repo.rows.append(
+        _row_detail("skipped-gate", {"reasons": ["role-public-surface"]})
+    )
     assert await monitor.run_once() == MO.TICK_STAND_DOWN
     assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 0
     assert fixture.ensure_calls == 0
@@ -810,3 +831,347 @@ async def test_w3_monitor_done_callback_silent_on_cancel(caplog):
         MO.monitor_task_done_callback(task, alarm_fn=alarm_fn)
     assert alarms == []
     assert not [r for r in caplog.records if r.levelno == logging.ERROR]
+
+
+# ── X2: the refusal classification is REASON-based (never the outcome prefix) ─
+#
+# The prefix-based classification called EVERY `skipped-gate` and EVERY
+# `refused-predicate:*` deterministic ⇒ after such a row the monitor stood
+# down until the next boot ensure wrote a newer row — while the satellite
+# could be DOWN (loud but blind). M23 reverts the classification to the
+# prefix and turns the (a)/(b) pins RED.
+
+
+async def test_x2_gate_error_skipped_gate_row_acts():
+    """X2(a): a ``gate-error`` is TRANSIENT ⇒ the tick ACTS."""
+    fixture, repo, clock, monitor = _world()
+    fixture.unit_state = SU.UnitState(found=False)
+    repo.rows.append(_row_detail("skipped-gate", {"reason": "gate-error"}))
+
+    assert await monitor.run_once() == MO.TICK_TRIGGERED
+    assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 1
+    assert fixture.ensure_calls == 1
+
+
+async def test_x2_occupant_tables_unreadable_predicate_acts():
+    """X2(b): ``refused-predicate:occupant-tables-unreadable`` ⇒ ACTS."""
+    fixture, repo, clock, monitor = _world()
+    fixture.unit_state = SU.UnitState(found=False)
+    repo.rows.append(_row("refused-predicate:occupant-tables-unreadable"))
+
+    assert await monitor.run_once() == MO.TICK_TRIGGERED
+    assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 1
+    assert fixture.ensure_calls == 1
+
+
+async def test_x2_occupant_unresolvable_predicate_acts():
+    """X2(b'): ``refused-predicate:occupant-unresolvable`` ⇒ ACTS."""
+    fixture, repo, clock, monitor = _world()
+    fixture.unit_state = SU.UnitState(found=False)
+    repo.rows.append(_row("refused-predicate:occupant-unresolvable"))
+
+    assert await monitor.run_once() == MO.TICK_TRIGGERED
+    assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 1
+    assert fixture.ensure_calls == 1
+
+
+async def test_x2_disabled_by_operator_stands_down():
+    """X2(c): the operator's own kill switch ⇒ STAND-DOWN (no attempt)."""
+    fixture, repo, clock, monitor = _world()
+    fixture.unit_state = SU.UnitState(found=False)
+    repo.rows.append(
+        _row_detail("skipped-gate", {"reasons": ["disabled-by-operator"]})
+    )
+
+    assert await monitor.run_once() == MO.TICK_STAND_DOWN
+    assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 0
+    assert fixture.ensure_calls == 0
+
+
+async def test_x2_legacy_views_unit_present_stands_down():
+    """X2(d): the pre-cutover predicate ⇒ STAND-DOWN (no attempt)."""
+    fixture, repo, clock, monitor = _world()
+    fixture.unit_state = SU.UnitState(found=False)
+    repo.rows.append(_row("refused-predicate:legacy-views-unit-present"))
+
+    assert await monitor.run_once() == MO.TICK_STAND_DOWN
+    assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 0
+    assert fixture.ensure_calls == 0
+
+
+async def test_x2_port_predicate_family_stands_down():
+    """X2(d'): the ``port-*`` predicate family is deterministic ⇒ STAND-DOWN."""
+    fixture, repo, clock, monitor = _world()
+    fixture.unit_state = SU.UnitState(found=False)
+    repo.rows.append(_row("refused-predicate:port-deny-list"))
+
+    assert await monitor.run_once() == MO.TICK_STAND_DOWN
+    assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 0
+    assert fixture.ensure_calls == 0
+
+
+async def test_x2_unknown_reason_acts():
+    """X2(e): an UNKNOWN reason ⇒ ACTS (fail toward action, never blindness)."""
+    fixture, repo, clock, monitor = _world()
+    fixture.unit_state = SU.UnitState(found=False)
+    repo.rows.append(_row_detail("skipped-gate", {"reason": "some-future-reason"}))
+
+    assert await monitor.run_once() == MO.TICK_TRIGGERED
+    assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 1
+    assert fixture.ensure_calls == 1
+
+
+async def test_x2_reason_less_refusal_acts():
+    """X2(e'): a refusal with NO readable reason ⇒ ACTS (never blind)."""
+    fixture, repo, clock, monitor = _world()
+    fixture.unit_state = SU.UnitState(found=False)
+    repo.rows.append(_row("skipped-gate"))
+
+    assert await monitor.run_once() == MO.TICK_TRIGGERED
+    assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 1
+    assert fixture.ensure_calls == 1
+
+
+async def test_x2_deterministic_ensure_refusal_rolls_the_attempt_back():
+    """The ensure RETURNING a deterministic refusal unwinds its attempt."""
+    fixture = Fixture()
+    repo = FakeRepo()
+    clock = Clock()
+    fixture.unit_state = SU.UnitState(found=False)
+
+    async def deterministic_refusal():
+        fixture.ensure_calls += 1
+        return EnsureResult(
+            outcome="skipped-gate",
+            detail={"reason": "platform-unsupported"},
+        )
+
+    monitor = _build(fixture, repo, clock, ensure_fn=deterministic_refusal)
+
+    assert await monitor.run_once() == MO.TICK_STAND_DOWN
+    assert fixture.ensure_calls == 1
+    # The attempt it consumed is rolled back (the counter is untouched).
+    assert monitor.attempt_count() == 0
+
+
+async def test_x2_transient_ensure_refusal_counts_the_attempt():
+    """A TRANSIENT refusal COUNTS (the bounded cap must eventually alarm)."""
+    fixture = Fixture()
+    repo = FakeRepo()
+    clock = Clock()
+    fixture.unit_state = SU.UnitState(found=False)
+
+    async def transient_refusal():
+        fixture.ensure_calls += 1
+        return EnsureResult(outcome="skipped-gate", detail={"reason": "gate-error"})
+
+    monitor = _build(fixture, repo, clock, ensure_fn=transient_refusal)
+
+    assert await monitor.run_once() == MO.TICK_TRIGGERED
+    assert fixture.ensure_calls == 1
+    assert monitor.attempt_count() == 1
+
+
+def test_x2_deterministic_reason_vocabulary():
+    """The ENUMERATED deterministic reasons (the vocabulary pin)."""
+    from daemon.satellites import identity as ID
+
+    for reason in (
+        ID.REASON_PLATFORM_UNSUPPORTED,
+        ID.REASON_DISABLED_BY_OPERATOR,
+        ID.REASON_ROLE_PUBLIC_SURFACE,
+        ID.REASON_ENV_UNRESOLVED,
+        ID.REASON_INSTALL_LAYOUT_MISSING,
+        ID.REASON_NOT_FROZEN,
+        ID.REASON_EXE_NOT_UNDER_RELEASES,
+        ID.REASON_MANIFEST_ROW_MISSING,
+        ID.REASON_DEPLOYMENT_NOT_ARMED,
+        ID.REASON_MAIN_PORT_EPHEMERAL,
+        ID.REASON_EXE_NOT_CURRENT_RELEASE,
+        ID.REASON_PYTEST_DEFAULT_OFF,
+    ):
+        assert reason in MO.DETERMINISTIC_GATE_REASONS, reason
+    for tail in ("legacy-views-unit-present", "port-unset", "port-invalid"):
+        assert tail in MO.DETERMINISTIC_PREDICATE_TAILS, tail
+    # The TRANSIENT reasons are NOT in the deterministic sets.
+    for transient in (
+        "gate-error",
+        "occupant-tables-unreadable",
+        "occupant-unresolvable",
+        "some-future-reason",
+    ):
+        assert transient not in MO.DETERMINISTIC_GATE_REASONS, transient
+        assert transient not in MO.DETERMINISTIC_PREDICATE_TAILS, transient
+        assert not MO._is_deterministic_reason(transient), transient
+
+
+# ── X3: a wedged read stands the tick DOWN (no row, no act) ─────────────────
+
+
+async def test_x3_hanging_audit_tail_read_stands_down(caplog):
+    """A hanging ``to_thread`` on the audit read ⇒ STAND-DOWN + ONE WARN."""
+    fixture, repo, clock, monitor = _world()
+    fixture.unit_state = SU.UnitState(found=False)
+    monitor._read_timeout_s = 0.05
+
+    async def hanging_to_thread(fn, *args, **kwargs):
+        await asyncio.sleep(3600)
+
+    monitor._to_thread = hanging_to_thread
+
+    with caplog.at_level(logging.WARNING, logger="daemon.satellites"):
+        assert await monitor.run_once() == MO.TICK_STAND_DOWN
+
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1, [r.getMessage() for r in warnings]
+    assert "audit tail read TIMED OUT" in warnings[0].getMessage()
+    # No row, no act.
+    assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 0
+    assert fixture.ensure_calls == 0
+
+
+async def test_x3_hanging_occupancy_read_stands_down(caplog):
+    """A hanging occupancy read ⇒ the verdict is UNKNOWN ⇒ STAND-DOWN."""
+    fixture, repo, clock, monitor = _world()
+    fixture.unit_state = SU.UnitState(found=True, active_state="active", main_pid=4242)
+    monitor._read_timeout_s = 0.05
+    real_to_thread = monitor._to_thread
+
+    async def selective_to_thread(fn, *args, **kwargs):
+        if fn is monitor._occupants_fn:
+            await asyncio.sleep(3600)
+        return await real_to_thread(fn, *args, **kwargs)
+
+    monitor._to_thread = selective_to_thread
+
+    with caplog.at_level(logging.WARNING, logger="daemon.satellites"):
+        assert await monitor.run_once() == MO.TICK_STAND_DOWN
+
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1, [r.getMessage() for r in warnings]
+    assert "occupancy probe TIMED OUT" in warnings[0].getMessage()
+    assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 0
+    assert fixture.ensure_calls == 0
+
+
+# ── X7: the done-callback's alarm SCHEDULING is never silent ───────────────
+
+
+async def test_x7_done_callback_alarm_scheduling_failure_is_logged_error(caplog):
+    """A scheduling failure is logged ERROR (never a silent ``pass``)."""
+    async def boom():
+        raise RuntimeError("monitor crashed")
+
+    task = asyncio.create_task(boom())
+    try:
+        await task
+    except RuntimeError:
+        pass
+
+    def sync_alarm(outcome, detail):
+        # NOT awaitable ⇒ the scheduling path cannot schedule it.
+        return None
+
+    with caplog.at_level(logging.ERROR, logger="daemon.satellites"):
+        MO.monitor_task_done_callback(task, alarm_fn=sync_alarm)
+
+    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert any("non-awaitable" in r.getMessage() for r in errors), [
+        r.getMessage() for r in errors
+    ]
+
+
+async def test_x7_done_callback_uses_the_running_loop(caplog):
+    """The crash alarm is scheduled on the RUNNING loop (never ``get_event_loop``)."""
+    alarms: List[tuple] = []
+
+    async def alarm_fn(outcome, detail):
+        alarms.append((outcome, detail))
+
+    async def boom():
+        raise RuntimeError("monitor crashed")
+
+    task = asyncio.create_task(boom())
+    try:
+        await task
+    except RuntimeError:
+        pass
+
+    with caplog.at_level(logging.ERROR, logger="daemon.satellites"):
+        MO.monitor_task_done_callback(task, alarm_fn=alarm_fn)
+        await asyncio.sleep(0)
+    assert len(alarms) == 1
+    assert alarms[0][0] == "reensure:monitor-crashed"
+    # The ONLY error is the crash itself — the SCHEDULING did not fail.
+    errors = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
+    assert any("re-ensure monitor task RAISED" in m for m in errors), errors
+    assert not any("SCHEDULING failed" in m for m in errors), errors
+    assert not any("non-awaitable" in m for m in errors), errors
+
+
+# ── X22: a gate that ERRORED alarms (it is not an operator choice) ──────────
+
+
+async def test_x22_gate_error_row_alarms_at_error(caplog):
+    """A RAISED arming gate ⇒ the ``skipped-gate`` row ALARMS (ERROR)."""
+    from tests.unit.satellites.test_ensure import (
+        RecordingRepo,
+        Recorder,
+        make_deps,
+        run_ensure,
+    )
+
+    async def raising_gate():
+        raise RuntimeError("gate exploded")
+
+    repo, rec = RecordingRepo(), Recorder()
+    deps = make_deps(rec, gate=raising_gate)
+
+    with caplog.at_level(logging.ERROR, logger="daemon.satellites.ensure"):
+        result = await run_ensure(repo, rec, deps=deps)
+
+    assert result.outcome == OUTCOME_SKIPPED_GATE
+    detail = json.loads(repo.only(OUTCOME_SKIPPED_GATE).detail)
+    assert detail["reason"] == "gate-error"
+    # The alarm FIRED (a gate that errored is not an operator choice).
+    alarm_outcomes = [payload[0] for name, payload in rec.events if name == "alarm"]
+    assert OUTCOME_SKIPPED_GATE in alarm_outcomes
+    # The row's own log line is ERROR.
+    assert any(
+        r.levelno == logging.ERROR and "outcome=skipped-gate" in r.getMessage()
+        for r in caplog.records
+    ), [r.getMessage() for r in caplog.records]
+
+
+async def test_x22_not_armed_gate_stays_quiet(caplog):
+    """The operator's own choice / the not-armed shapes ⇒ INFO, NO alarm."""
+    from daemon.satellites.identity import GateResult
+    from tests.unit.satellites.test_ensure import (
+        RecordingRepo,
+        Recorder,
+        make_deps,
+        run_ensure,
+    )
+
+    def operator_disabled_gate():
+        return GateResult(
+            armed=False,
+            reasons=("disabled-by-operator",),
+            env_name=TOKEN,
+            env_source="explicit",
+            install_root="/fake/install",
+            release_dir="/fake/install/releases/v",
+            release_version="v",
+            detail="fake gate",
+        )
+
+    repo, rec = RecordingRepo(), Recorder()
+    deps = make_deps(rec, gate=operator_disabled_gate)
+
+    with caplog.at_level(logging.INFO, logger="daemon.satellites.ensure"):
+        result = await run_ensure(repo, rec, deps=deps)
+
+    assert result.outcome == OUTCOME_SKIPPED_GATE
+    assert "alarm" not in rec.names()
+    detail = json.loads(repo.only(OUTCOME_SKIPPED_GATE).detail)
+    assert detail["reasons"] == ["disabled-by-operator"]

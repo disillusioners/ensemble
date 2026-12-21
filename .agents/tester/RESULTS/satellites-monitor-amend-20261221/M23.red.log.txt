@@ -1,0 +1,107 @@
+..............................FFF...FF.F.......                          [100%]
+=================================== FAILURES ===================================
+___________________ test_x2_gate_error_skipped_gate_row_acts ___________________
+
+    async def test_x2_gate_error_skipped_gate_row_acts():
+        """X2(a): a ``gate-error`` is TRANSIENT ⇒ the tick ACTS."""
+        fixture, repo, clock, monitor = _world()
+        fixture.unit_state = SU.UnitState(found=False)
+        repo.rows.append(_row_detail("skipped-gate", {"reason": "gate-error"}))
+    
+>       assert await monitor.run_once() == MO.TICK_TRIGGERED
+E       AssertionError: assert 'stand-down' == 'attempted'
+E         
+E         - attempted
+E         + stand-down
+
+test_monitor_pin.py:851: AssertionError
+______________ test_x2_occupant_tables_unreadable_predicate_acts _______________
+
+    async def test_x2_occupant_tables_unreadable_predicate_acts():
+        """X2(b): ``refused-predicate:occupant-tables-unreadable`` ⇒ ACTS."""
+        fixture, repo, clock, monitor = _world()
+        fixture.unit_state = SU.UnitState(found=False)
+        repo.rows.append(_row("refused-predicate:occupant-tables-unreadable"))
+    
+>       assert await monitor.run_once() == MO.TICK_TRIGGERED
+E       AssertionError: assert 'stand-down' == 'attempted'
+E         
+E         - attempted
+E         + stand-down
+
+test_monitor_pin.py:862: AssertionError
+_________________ test_x2_occupant_unresolvable_predicate_acts _________________
+
+    async def test_x2_occupant_unresolvable_predicate_acts():
+        """X2(b'): ``refused-predicate:occupant-unresolvable`` ⇒ ACTS."""
+        fixture, repo, clock, monitor = _world()
+        fixture.unit_state = SU.UnitState(found=False)
+        repo.rows.append(_row("refused-predicate:occupant-unresolvable"))
+    
+>       assert await monitor.run_once() == MO.TICK_TRIGGERED
+E       AssertionError: assert 'stand-down' == 'attempted'
+E         
+E         - attempted
+E         + stand-down
+
+test_monitor_pin.py:873: AssertionError
+_________________________ test_x2_unknown_reason_acts __________________________
+
+    async def test_x2_unknown_reason_acts():
+        """X2(e): an UNKNOWN reason ⇒ ACTS (fail toward action, never blindness)."""
+        fixture, repo, clock, monitor = _world()
+        fixture.unit_state = SU.UnitState(found=False)
+        repo.rows.append(_row_detail("skipped-gate", {"reason": "some-future-reason"}))
+    
+>       assert await monitor.run_once() == MO.TICK_TRIGGERED
+E       AssertionError: assert 'stand-down' == 'attempted'
+E         
+E         - attempted
+E         + stand-down
+
+test_monitor_pin.py:919: AssertionError
+_______________________ test_x2_reason_less_refusal_acts _______________________
+
+    async def test_x2_reason_less_refusal_acts():
+        """X2(e'): a refusal with NO readable reason ⇒ ACTS (never blind)."""
+        fixture, repo, clock, monitor = _world()
+        fixture.unit_state = SU.UnitState(found=False)
+        repo.rows.append(_row("skipped-gate"))
+    
+>       assert await monitor.run_once() == MO.TICK_TRIGGERED
+E       AssertionError: assert 'stand-down' == 'attempted'
+E         
+E         - attempted
+E         + stand-down
+
+test_monitor_pin.py:930: AssertionError
+_____________ test_x2_transient_ensure_refusal_counts_the_attempt ______________
+
+    async def test_x2_transient_ensure_refusal_counts_the_attempt():
+        """A TRANSIENT refusal COUNTS (the bounded cap must eventually alarm)."""
+        fixture = Fixture()
+        repo = FakeRepo()
+        clock = Clock()
+        fixture.unit_state = SU.UnitState(found=False)
+    
+        async def transient_refusal():
+            fixture.ensure_calls += 1
+            return EnsureResult(outcome="skipped-gate", detail={"reason": "gate-error"})
+    
+        monitor = _build(fixture, repo, clock, ensure_fn=transient_refusal)
+    
+>       assert await monitor.run_once() == MO.TICK_TRIGGERED
+E       AssertionError: assert 'stand-down' == 'attempted'
+E         
+E         - attempted
+E         + stand-down
+
+test_monitor_pin.py:970: AssertionError
+=========================== short test summary info ============================
+FAILED test_monitor_pin.py::test_x2_gate_error_skipped_gate_row_acts - Assert...
+FAILED test_monitor_pin.py::test_x2_occupant_tables_unreadable_predicate_acts
+FAILED test_monitor_pin.py::test_x2_occupant_unresolvable_predicate_acts - As...
+FAILED test_monitor_pin.py::test_x2_unknown_reason_acts - AssertionError: ass...
+FAILED test_monitor_pin.py::test_x2_reason_less_refusal_acts - AssertionError...
+FAILED test_monitor_pin.py::test_x2_transient_ensure_refusal_counts_the_attempt
+6 failed, 41 passed in 5.43s

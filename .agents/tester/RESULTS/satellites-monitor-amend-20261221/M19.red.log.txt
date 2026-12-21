@@ -1,8 +1,8 @@
-...........................F.                                            [100%]
+............................F..............FF..                          [100%]
 =================================== FAILURES ===================================
 ____________ test_w3_monitor_done_callback_logs_and_alarms_on_crash ____________
 
-caplog = <_pytest.logging.LogCaptureFixture object at 0x7a573b24e7b0>
+caplog = <_pytest.logging.LogCaptureFixture object at 0x755afcd6b1d0>
 
     async def test_w3_monitor_done_callback_logs_and_alarms_on_crash(caplog):
         alarms: List[tuple] = []
@@ -26,9 +26,74 @@ caplog = <_pytest.logging.LogCaptureFixture object at 0x7a573b24e7b0>
 E       assert 0 == 1
 E        +  where 0 = len([])
 
-test_monitor_pin.py:791: AssertionError
+test_monitor_pin.py:812: AssertionError
 ------------------------------ Captured log call -------------------------------
-ERROR    daemon.satellites:monitor.py:1250 [Satellites] re-ensure monitor task RAISED: RuntimeError: monitor crashed
+ERROR    daemon.satellites:monitor.py:1450 [Satellites] re-ensure monitor task RAISED: RuntimeError: monitor crashed
+________ test_x7_done_callback_alarm_scheduling_failure_is_logged_error ________
+
+caplog = <_pytest.logging.LogCaptureFixture object at 0x755afc59e750>
+
+    async def test_x7_done_callback_alarm_scheduling_failure_is_logged_error(caplog):
+        """A scheduling failure is logged ERROR (never a silent ``pass``)."""
+        async def boom():
+            raise RuntimeError("monitor crashed")
+    
+        task = asyncio.create_task(boom())
+        try:
+            await task
+        except RuntimeError:
+            pass
+    
+        def sync_alarm(outcome, detail):
+            # NOT awaitable ⇒ the scheduling path cannot schedule it.
+            return None
+    
+        with caplog.at_level(logging.ERROR, logger="daemon.satellites"):
+            MO.monitor_task_done_callback(task, alarm_fn=sync_alarm)
+    
+        errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+>       assert any("non-awaitable" in r.getMessage() for r in errors), [
+            r.getMessage() for r in errors
+        ]
+E       AssertionError: ['[Satellites] re-ensure monitor task RAISED: RuntimeError: monitor crashed']
+E       assert False
+E        +  where False = any(<generator object test_x7_done_callback_alarm_scheduling_failure_is_logged_error.<locals>.<genexpr> at 0x755af9de41e0>)
+
+test_monitor_pin.py:1079: AssertionError
+------------------------------ Captured log call -------------------------------
+ERROR    daemon.satellites:monitor.py:1450 [Satellites] re-ensure monitor task RAISED: RuntimeError: monitor crashed
+_________________ test_x7_done_callback_uses_the_running_loop __________________
+
+caplog = <_pytest.logging.LogCaptureFixture object at 0x755af9ddd7c0>
+
+    async def test_x7_done_callback_uses_the_running_loop(caplog):
+        """The crash alarm is scheduled on the RUNNING loop (never ``get_event_loop``)."""
+        alarms: List[tuple] = []
+    
+        async def alarm_fn(outcome, detail):
+            alarms.append((outcome, detail))
+    
+        async def boom():
+            raise RuntimeError("monitor crashed")
+    
+        task = asyncio.create_task(boom())
+        try:
+            await task
+        except RuntimeError:
+            pass
+    
+        with caplog.at_level(logging.ERROR, logger="daemon.satellites"):
+            MO.monitor_task_done_callback(task, alarm_fn=alarm_fn)
+            await asyncio.sleep(0)
+>       assert len(alarms) == 1
+E       assert 0 == 1
+E        +  where 0 = len([])
+
+test_monitor_pin.py:1103: AssertionError
+------------------------------ Captured log call -------------------------------
+ERROR    daemon.satellites:monitor.py:1450 [Satellites] re-ensure monitor task RAISED: RuntimeError: monitor crashed
 =========================== short test summary info ============================
 FAILED test_monitor_pin.py::test_w3_monitor_done_callback_logs_and_alarms_on_crash
-1 failed, 28 passed in 4.85s
+FAILED test_monitor_pin.py::test_x7_done_callback_alarm_scheduling_failure_is_logged_error
+FAILED test_monitor_pin.py::test_x7_done_callback_uses_the_running_loop - ass...
+3 failed, 44 passed in 5.53s

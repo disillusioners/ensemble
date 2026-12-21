@@ -1,4 +1,4 @@
-....................F........                                            [100%]
+....................F.............FF...........                          [100%]
 =================================== FAILURES ===================================
 ____________________ test_c3a_refused_predicate_stands_down ____________________
 
@@ -12,7 +12,39 @@ E
 E         - stand-down
 E         + attempted
 
-test_monitor_pin.py:658: AssertionError
+test_monitor_pin.py:667: AssertionError
+________________ test_x2_legacy_views_unit_present_stands_down _________________
+
+    async def test_x2_legacy_views_unit_present_stands_down():
+        """X2(d): the pre-cutover predicate ⇒ STAND-DOWN (no attempt)."""
+        fixture, repo, clock, monitor = _world()
+        fixture.unit_state = SU.UnitState(found=False)
+        repo.rows.append(_row("refused-predicate:legacy-views-unit-present"))
+    
+>       assert await monitor.run_once() == MO.TICK_STAND_DOWN
+E       AssertionError: assert 'attempted' == 'stand-down'
+E         
+E         - stand-down
+E         + attempted
+
+test_monitor_pin.py:897: AssertionError
+__________________ test_x2_port_predicate_family_stands_down ___________________
+
+    async def test_x2_port_predicate_family_stands_down():
+        """X2(d'): the ``port-*`` predicate family is deterministic ⇒ STAND-DOWN."""
+        fixture, repo, clock, monitor = _world()
+        fixture.unit_state = SU.UnitState(found=False)
+        repo.rows.append(_row("refused-predicate:port-deny-list"))
+    
+>       assert await monitor.run_once() == MO.TICK_STAND_DOWN
+E       AssertionError: assert 'attempted' == 'stand-down'
+E         
+E         - stand-down
+E         + attempted
+
+test_monitor_pin.py:908: AssertionError
 =========================== short test summary info ============================
 FAILED test_monitor_pin.py::test_c3a_refused_predicate_stands_down - Assertio...
-1 failed, 28 passed in 4.92s
+FAILED test_monitor_pin.py::test_x2_legacy_views_unit_present_stands_down - A...
+FAILED test_monitor_pin.py::test_x2_port_predicate_family_stands_down - Asser...
+3 failed, 44 passed in 5.27s

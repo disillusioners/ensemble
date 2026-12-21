@@ -769,9 +769,26 @@ async def satellite_ensure(
         try:
             gate = await _maybe_await(deps.gate_fn())
         except Exception as exc:  # noqa: BLE001 — fail closed, never a crash
-            detail = {"error": f"gate raised: {type(exc).__name__}: {exc}", "reason": "gate-error"}
+            # X22: a gate that ERRORED is not an operator choice ⇒ the row
+            # ALARMS (ERROR). The operator's own choice
+            # (`disabled-by-operator`), the platform seam and the not-armed
+            # shapes stay INFO with NO alarm.
+            detail = {
+                "error": f"gate raised: {type(exc).__name__}: {exc}",
+                "reason": "gate-error",
+                "summary": (
+                    "the arming gate RAISED — the ensure cannot decide "
+                    "(the re-ensure monitor must act)"
+                ),
+                "suspected_cause": "arming-gate-raised",
+            }
             await auditor.finish(
-                OUTCOME_SKIPPED_GATE, to_thread=deps.to_thread, detail=detail
+                OUTCOME_SKIPPED_GATE,
+                to_thread=deps.to_thread,
+                detail=detail,
+                level=logging.ERROR,
+                alarm=alarm,
+                fire_alarm=True,
             )
             return EnsureResult(OUTCOME_SKIPPED_GATE, armed=False, detail=detail)
 

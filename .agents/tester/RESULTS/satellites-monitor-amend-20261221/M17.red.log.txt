@@ -1,4 +1,4 @@
-........................F....                                            [100%]
+.........................F.....................                          [100%]
 =================================== FAILURES ===================================
 __________ test_w7_open_roll_linkage_stands_down_past_the_age_window ___________
 
@@ -13,7 +13,7 @@ E
 E         - stand-down
 E         + attempted
 
-test_monitor_pin.py:741: AssertionError
+test_monitor_pin.py:762: AssertionError
 =========================== short test summary info ============================
 FAILED test_monitor_pin.py::test_w7_open_roll_linkage_stands_down_past_the_age_window
-1 failed, 28 passed in 4.17s
+1 failed, 46 passed in 4.89s

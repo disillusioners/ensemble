@@ -244,7 +244,12 @@ def find_listener_holders(proc_root: str | Path = "/proc", port: int = 0, exclud
     if unresolved:
         distinct = sorted({u["reason"] for u in unresolved})
         inode_resolved = matched_inodes == listener_inodes and bool(listener_inodes)
-        logger.warning(
+        # X6: the scan summary is a WARNING only when the inode did NOT
+        # resolve (an unattributable listener ⇒ the ensure refuses). When the
+        # inode DID resolve, the summary is DEBUG: an unreadable fd dir of an
+        # unrelated pid is NOT a failure and must not cry wolf on every scan.
+        log = logger.warning if not inode_resolved else logger.debug
+        log(
             "port-holder: port=%s scan summary: unresolved_fd_dirs=%d "
             "inode_resolved=%s distinct_reasons=%s unresolved_pids=%s",
             port_int,

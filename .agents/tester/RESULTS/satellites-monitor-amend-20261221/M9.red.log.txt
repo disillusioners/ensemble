@@ -1,4 +1,4 @@
-......F......................                                            [100%]
+......F........................................                          [100%]
 =================================== FAILURES ===================================
 _____________________ test_p_d_stand_down_mid_roll_window ______________________
 
@@ -13,7 +13,7 @@ E
 E             - stand-down
 E             + attempted
 
-test_monitor_pin.py:362: AssertionError
+test_monitor_pin.py:363: AssertionError
 =========================== short test summary info ============================
 FAILED test_monitor_pin.py::test_p_d_stand_down_mid_roll_window - AssertionEr...
-1 failed, 28 passed in 4.98s
+1 failed, 46 passed in 5.34s
