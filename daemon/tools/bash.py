@@ -698,17 +698,32 @@ class BashProcessRegistry:
                     f"bash cleanup: killpg({entry.pgid}) failed: "
                     f"{type(e).__name__}: {e}"
                 )
-            # C-3 — the RELEASE side of the carried handle.  The terminate
-            # above is a KILL REQUEST; the release is the unit CLEANUP
-            # (``systemctl stop`` + ``reset-failed``) — the stop that
-            # CONFIRMS the unit is gone and clears the ``failed`` unit row
-            # so it does not linger until the boot sweep.  Without it the
-            # paper does NOT come back on this path: the guard's record
-            # survives until the 25-tick liveness sweep retires it.
-            # The release sits AFTER the counted killpg so a stop that
-            # makes the ``--wait`` client exit can never drop the
-            # ``killed`` count, and it sits OUTSIDE the killpg try/except
-            # so a group-kill failure can never skip the RAM reclaim.
+            # C-3 — the RELEASE side of the carried handle.
+            #
+            # WHAT THIS HUNK DOES, exactly: it calls ``_release_armed(armed)``
+            # once per armed entry and DISCARDS the returned stop
+            # confirmation (this path does not forward it to the guard —
+            # the guard's own liveness sweep still owns the record's
+            # retirement here).  Everything else is delegated: the call
+            # goes ``release_armed`` → ``enforcer.release(handle)``
+            # (``daemon/services/ram_guard/platform/linux_cgroup.py:2028``)
+            # → ``cleanup_unit(unit)`` (same file, ``:1259``), and it is
+            # ``cleanup_unit`` — NOT this hunk — that runs the
+            # ``systemctl stop`` and then the ``reset-failed``
+            # (``_cleanup_unit_outcome``, ``:1290``, the ``reset-failed``
+            # argv at ``:1297``), i.e. the stop that CONFIRMS the unit is
+            # gone and the ``reset-failed`` that clears the ``failed`` unit
+            # row so it does not linger until the boot sweep.
+            #
+            # WHY IT MATTERS: without this call the paper does NOT come
+            # back on this path — the guard's record survives until the
+            # 25-tick liveness sweep retires it, and no ``systemctl stop``
+            # ever runs from cleanup_instance at all.
+            #
+            # PLACEMENT: AFTER the counted killpg, so a stop that makes the
+            # ``--wait`` client exit can never drop the ``killed`` count;
+            # OUTSIDE the killpg try/except, so a group-kill failure can
+            # never skip the RAM reclaim.
             if armed is not None:
                 try:
                     _release_armed(armed)

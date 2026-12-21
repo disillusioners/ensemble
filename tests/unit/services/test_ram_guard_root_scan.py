@@ -247,6 +247,23 @@ class TestTheDuOperandWalker:
             "du --max-depth 1 /",
             "du --max-depth=1 /",
             "du --exclude foo /",
+            # ── THE ``--time`` MISCLASSIFICATION (the 🔴 gap) ──
+            # ``--time`` takes an OPTIONAL argument (``--time=WORD``); bare
+            # ``--time`` consumes NOTHING.  It used to be listed as
+            # value-consuming, so the walker ate the ``/`` and both shapes
+            # below were ALLOWED while real ``du`` walked the whole
+            # filesystem.
+            "du --time /",
+            "du --max-depth 1 --time /",
+            # The ``=`` form of the optional argument — never broken, kept
+            # as a regression pin for the ``partition("=")`` branch.
+            "du --time=atime /",
+            # ── THE SIBLING FIXES (each REQUIRES a value; each was missing
+            # from the walker, which over-refused ``du -B /`` &c.) ──
+            "du --time-style long-iso /",
+            "du -B 1M /",
+            "du -t 1M /",
+            "du -X /home/nea/patterns.txt /",
             "sudo -n du -sh /",
             "/bin/sh -c 'du -sh / 2>/dev/null | head -5'",
             ["du", "-sh", "/"],
@@ -266,6 +283,19 @@ class TestTheDuOperandWalker:
             "du -h --max-depth=1 /home/nea/x",
             "du -d 1 /home/nea/x",
             "du --exclude foo /home/nea/x",
+            # ── THE SEPARATE-TOKEN ALLOWED-SIDE CONTROL ──
+            # The skip-next logic must have an ALLOWED-side pin too: the
+            # value is consumed as its own token, and the TARGETED path
+            # after it is still seen (never mistaken for the value).
+            "du --max-depth 1 /home/nea/x",
+            "du --time-style long-iso /home/nea/x",
+            "du -B 1M /home/nea/x",
+            "du -t 1M /home/nea/x",
+            "du -X /home/nea/patterns.txt /home/nea/x",
+            # ``--time`` consumes NOTHING: the TARGETED path after it is
+            # still seen (this is the allowed side of the ``--time`` fix).
+            "du --time /home/nea/x",
+            "du --max-depth 1 --time /home/nea/x",
             # The scope fence: the ROOT SET is ``/`` ONLY — the
             # port_holder's own ``/proc/*/fd`` walk stays LEGAL.
             "du -sh /proc/1234/fd",

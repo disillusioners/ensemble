@@ -710,17 +710,60 @@ def command_mints_unit(command: Any) -> str:
 _ROOT_FS_SCAN_TOOLS = frozenset({"grep", "rg", "ag", "find", "du"})
 
 #: The ``du`` SHORT options whose value is a SEPARATE token (never a path).
-#: Only ``-d`` (the depth) takes a value; every other ``du`` short option
-#: is a boolean flag (``-s`` summarize, ``-h`` human-readable, ``-x``
-#: one-file-system, ``-c`` count, ``-a`` all, ``-k``/``-m``/``-g`` blocks,
-#: ``-b`` bytes, ``-L``/``-H``/``-P`` dereference).
-_DU_VALUE_SHORTS = frozenset({"d"})
+#:
+#: AUDITED against GNU du's own ``--help`` (coreutils) — the shorts that
+#: REQUIRE a value are exactly these four, and each is spelled with ``=``
+#: in the help text, which is what marks "this option takes an argument":
+#:
+#:     -B, --block-size=SIZE   scale sizes by SIZE before printing them
+#:     -d, --max-depth=N       print the total for a directory ...
+#:     -t, --threshold=SIZE    exclude entries smaller than SIZE if positive
+#:     -X, --exclude-from=FILE exclude files that match any pattern in FILE
+#:
+#: GNU ``getopt_long`` accepts the argument EITHER inline (``-d1``,
+#: ``--max-depth=1``) OR as the NEXT token (``-d 1``, ``--max-depth 1``)
+#: for an option that requires one, so the walker consumes the next token
+#: only when the short cluster ENDS on the value-taking letter.
+#:
+#: Every OTHER short option is a BOOLEAN flag and consumes nothing:
+#: ``-0`` null, ``-a`` all, ``-b`` bytes, ``-c`` total, ``-D``
+#: dereference-args, ``-H`` (= ``-D``), ``-h`` human-readable, ``-k``,
+#: ``-L`` dereference, ``-l`` count-links, ``-m``, ``-P``
+#: no-dereference, ``-S`` separate-dirs, ``-s`` summarize, ``-x``
+#: one-file-system.
+_DU_VALUE_SHORTS = frozenset({"B", "d", "t", "X"})
 
 #: The ``du`` LONG options whose value is a SEPARATE token (never a path).
-#: The boolean long options (``--summarize``, ``--one-file-system``,
-#: ``--all``, ``--bytes``, ``--apparent-size``, ``--null``,
-#: ``--count-links``, ``--separate-dirs``, ``--inodes``,
-#: ``--dereference-args``) are deliberately ABSENT: they consume nothing.
+#:
+#: AUDITED against GNU du's own ``--help`` — every entry below is printed
+#: with ``=VALUE`` in the help text, i.e. the argument is REQUIRED and may
+#: be written either ``--opt=VALUE`` or ``--opt VALUE``:
+#:
+#:     -B, --block-size=SIZE
+#:     -d, --max-depth=N
+#:         --exclude=PATTERN
+#:     -X, --exclude-from=FILE
+#:         --files0-from=F
+#:     -t, --threshold=SIZE
+#:         --time-style=STYLE
+#:
+#: **``--time`` IS DELIBERATELY ABSENT (the 🔴 misclassification).**  It is
+#: the ONE long option in this family whose argument is OPTIONAL, and GNU
+#: spells that by printing it WITHOUT ``=``:
+#:
+#:         --time            show time of the last modification ...
+#:         --time=WORD       show time as WORD instead of modification time
+#:
+#: An OPTIONAL argument is only ever attached (``--time=WORD``); bare
+#: ``--time`` consumes NOTHING.  Listing it as value-consuming made the
+#: walker eat the NEXT token — so ``du --time /`` and
+#: ``du --max-depth 1 --time /`` swallowed the ``/`` and were ALLOWED while
+#: real ``du`` walked the whole filesystem.
+#:
+#: The BOOLEAN long options are likewise ABSENT: ``--summarize``,
+#: ``--one-file-system``, ``--all``, ``--bytes``, ``--apparent-size``,
+#: ``--null``, ``--count-links``, ``--separate-dirs``, ``--inodes``,
+#: ``--dereference-args``, ``--si``.
 _DU_VALUE_LONGS = frozenset(
     {
         "--max-depth",
@@ -729,7 +772,7 @@ _DU_VALUE_LONGS = frozenset(
         "--exclude-from",
         "--files0-from",
         "--threshold",
-        "--time",
+        "--time-style",
     }
 )
 
