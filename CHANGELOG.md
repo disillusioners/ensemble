@@ -18,6 +18,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Planning:** `.agents/shared/planning/satellites/plan.md` + `decisions.md` §0b/D13 (no silent END; re-ensure monitor default ON).
 - **Tests:** `tests/unit/satellites/{test_ensure,test_monitor,test_roll_retry}.py`; packs `satellites_monitor_pins_test.sh`, `satellites_promote_handback_test.sh`, `satellites_roll_mutation_test.sh` (+ `satellites_roll_mutation_pin.py`), `satellites_roll_rehearsal_test.sh`, `satellites_roll_rig/`; M1–M9 RED/GREEN mutation evidence under `.agents/tester/`.
 - **Release pins:** stage only, NO promote; refs `63ad0c69f` `27f6f8c6f` `69bd2eaf8` `af39eb328` `d5371c09b`.
+### Blueprint token-cost round 2 THIRD re-cut at the next free slot (stage-only, no promote)
+
+- **This is the THIRD re-cut of the round-2 blueprint-token-cost release**, at the next free slot again (v0.32.119 → v0.32.120), for the same structural reason the v0.32.118 / v0.32.119 sections record: the integration tip moved under a CONCURRENT, UNRELATED lane (the RAG census-unblock), and a pushed tag can never be re-cut. The v0.32.117, v0.32.118 and v0.32.119 tags are immutable: never re-cut, never deleted, never moved. **v0.32.119 was never staged** — its tree failed the stage's executor-family anti-drift census.
+- **What changed relative to v0.32.119** — the carry and the two release mechanics, nothing else:
+  - **The RAG census unblock is carried** (the concurrent lane's `c6a99ecd7`): the 3 non-shipping RAG files moved out of `scripts/maintenance/` to `tests/manual/rag-health-probe/` and only the runner is declared, so the stage's executor-family anti-drift census returns rc=0 instead of refusing every release from that tip. Those files and that declaration are the concurrent lane's work, not this commission's.
+  - **The PIPELINE-FLOOR pair was bumped ONCE** by the single-writer `scripts/bump-pipeline-floor.sh` to `c6a99ecd7`, in ONE commit: the family grew 33→34, so the old floor's coverage printed `scripts/maintenance/rag_health_probe.py` (rc=1) and `stage.sh` would have stayed RED at `:1149` (exit 78). Both constants move together; a half-applied pair is impossible by construction.
+  - **The release version is bumped 0.32.119 → 0.32.120** by the house bumper, because the promote's version-verify compares the release tag against `daemon/__init__.py` `__version__` and FAILS CLOSED on drift.
+- **The token-cost content is UNCHANGED from v0.32.119** and was RE-MEASURED at this tip: every per-call figure identical (ari 58622 · leader 45623 · sonic-leader 28213 · developer 36546 · worker 34289 · tester 47117 · explorer 15521 · sonic-coder 16815); the only delta is the volatile `context:history` CHAR count (682 → 685, same 191 cl100k / 194 o200k). The `## [v0.32.117]` section carries the full change list and every measured figure; none is restated here.
+- **Release pin:** stage only, NO promote, no live restart, no live config change; the ceremony is the Emperor's. ZERO migrations.
+
 ## [v0.32.119] — 2026-12-21
 
 ### Blueprint token-cost round 2 SECOND RE-CUT at the next free slot (stage-only, no promote)
