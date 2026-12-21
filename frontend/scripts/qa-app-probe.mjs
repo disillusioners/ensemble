@@ -1247,6 +1247,7 @@ async function main() {
   await waitFor(() => findRequests('POST', '/notify').length > notifyCountBeforeD, 10_000, 'POST /notify (second)');
   check('one more POST /notify on the second click', findRequests('POST', '/notify').length === notifyCountBeforeD + 1);
   check('total /notify across c+d == 2 (success clicks)', findRequests('POST', '/notify').length === notifyCountBeforeB + 3);
+  await waitFor(async () => notifyButton.isDisabled(), 10_000, 'notify disabled after second success');
   check('notify button disabled again after second success', await notifyButton.isDisabled());
   check('total POST /commit == 0', findRequests('POST', '/commit').length === 0);
 
