@@ -372,10 +372,11 @@ passcode and its generation are the credential).
   wrapped or sanitised; `overwrite` replaces the page (URL stable); `refresh`
   mints a NEW passcode and revokes outstanding grants. The reply carries
   `Public URL`, `Passcode`, `Authenticated URL`, `Generation`, `Locked`. A page
-  over the 32 MiB served cap is refused BEFORE anything is written. Scripts
-  STAY ON: pages are sandboxed with `allow-scripts` (opaque origin — no host
-  cookies, no localStorage, no same-origin reads; forms and popups blocked), so
-  I author assuming my JavaScript WILL execute.
+  over the 32 MiB served cap is refused BEFORE anything is written. SCRIPT
+  EXECUTION STAYS ON in published pages: they are sandboxed with
+  `allow-scripts` (opaque origin — no host cookies, no localStorage, no
+  same-origin reads; forms and popups blocked), so I author assuming my
+  JavaScript WILL execute.
 - **`board_link`** mints the passcode for the LIVE board
   (`/views/public/board/index.html`) — rendered fresh from the database on
   every request, never a static file. Idempotent by default; `refresh=True`
