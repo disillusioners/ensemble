@@ -49,10 +49,81 @@ This module therefore ships the BOUNDED-DIVERGENCE FALLBACK:
   per-instance interval proxy — all read from the SAME ``notify_audit``
   ledger, with the SAME repository methods, the SAME outcome vocabulary
   and the SAME target hash (``notify_user._target_hash``);
+* **THE GATE SEQUENCE ITSELF IS A COPY, NOT A REUSE** — the helpers,
+  the constants, the resolver and the ledger repository are the house's
+  (imported, never re-implemented), but the ORDERED WALK through the
+  gates is spelled out again here, because the real
+  ``_notify_user_impl`` needs a live adapter, which is unavailable out
+  of daemon. See THE GATE SEQUENCE IS A FAITHFUL COPY below — the
+  honest statement is "reuses the building blocks, reimplements the
+  sequence";
 * **ONLY THE TRANSPORT CHANGES**: the chat text goes out over Discord's
   REST API (``POST /channels/{id}/messages``) using the SAME
   ``source_configs`` row (bot token + the channel/DM target) the adapter
   would have used — instead of through the adapter's gateway client.
+
+THE GATE SEQUENCE IS A FAITHFUL COPY
+------------------------------------
+This module REUSES ``notify_user``'s HELPERS, CONSTANTS, RESOLVER and
+LEDGER REPOSITORY. It REIMPLEMENTS the GATE SEQUENCE — the ordered walk
+through the gates is spelled out again here. Both statements are true at
+once, and the second one is the honest one: the building blocks are the
+house's, the ORDER is a COPY. Nothing in this module may be read as
+"the pipeline is reused".
+
+The copy exists because the real ``notify_user._notify_user_impl``
+cannot be called out of daemon: it needs a LIVE source adapter
+(``manager.source_registry.get(source_id)``) whose ``send()`` refuses
+unless the adapter status is ``RUNNING`` — a status that only ever
+exists inside ``DiscordAdapter.start()`` (the gateway handshake). With
+no daemon there is no adapter, so there is no ``_notify_user_impl`` to
+call, and the sequence has to be spelled out here.
+
+THE GATE ORDER — IN ORDER (the copy of ``notify_user``'s own order:
+``notify_user._notify_user_impl`` → ``notify_user._resolve_gate_and_send``):
+
+1. the layer-3 ari-only access gate
+   (``notify_user.NOTIFY_AUTHORIZED_AGENT``) — vacuous in this copy
+   (there is no caller agent; the ledger is attributed to ari — see the
+   ATTRIBUTION divergence below);
+2. the N9 kill-switch (``ENSEMBLE_NOTIFY_USER_ENABLED``) — the outermost
+   gate; its refusal never depends on ledger health;
+3. the D6 size gate (1..``max_chars``) — pure, before any resolution or
+   dispatch;
+4. the N4 orphan sweep (``audit_repo.sweep_stale_accepted``) — cheap and
+   defensive, BEFORE the gates, EXACTLY as ``notify_user`` does it (the
+   first statement of ``_resolve_gate_and_send``);
+5. the D1 resolution (``notify_user._resolve_bound_chat_source``, called
+   verbatim — nothing here re-implements it);
+6. the source gates — registered (the ``source_configs`` row), chat type
+   (``notify_user.USER_ORIGIN_CHAT_SOURCE_TYPES``), enabled
+   (``source_configs.enabled``);
+7. the transport-availability gate — THE divergence point: only a
+   ``discord`` source has a headless transport at all;
+8. the >=60s per-instance interval proxy — the enforceable stand-in for
+   the N=1-per-turn identity (a turn is not visible out of daemon);
+9. the C3/M commit-before-count rolling-hour budget (the write-ahead row
+   is committed BEFORE the count);
+10. the transport — the Discord REST API plus the single transient retry.
+
+WHAT IS REUSED (imported, never re-implemented): the constants
+(``NOTIFY_CODE_*``, ``USER_ORIGIN_CHAT_SOURCE_TYPES``,
+``NOTIFY_AUTHORIZED_AGENT``), the resolver
+(``notify_user._resolve_bound_chat_source``), the target hash
+(``notify_user._target_hash``), the body digest
+(``notify_user._body_digest``), the sweep threshold
+(``notify_user._orphan_sweep_seconds``), the bounds
+(``notify_user._resolve_bounds``) and the ledger repository
+(``NotifyAuditRepository`` — the SAME rows, the SAME methods, the SAME
+outcome vocabulary).
+
+WHAT THE COPY DOES NOT CARRY (stated, so "faithful" is not read as
+"identical"): the adapter gates (the registry lookup, the ``RUNNING``
+status check and the circuit breaker — they need a live adapter; see
+below) and the B2 per-destination serialisation lock
+(``notify_user._destination_lock``) — this module runs ONE notice per
+timer tick, out of daemon, so there is no second concurrent leg to
+serialise against; the ledger's commit-before-count is honoured.
 
 THE GATES THAT ARE STRUCTURALLY UNAVAILABLE OUTSIDE A DAEMON TURN
 -----------------------------------------------------------------
@@ -99,8 +170,25 @@ THE EXACT DIVERGENCES (stated, not hidden)
 3. **No source type other than ``discord``** has a headless transport
    here — a telegram/slack/whatsapp binding degrades to a typed
    "unavailable" outcome. No new transport pattern is invented.
-4. The credential read tolerates a plain-JSON credential blob when the
-   Fernet decrypt fails (the house registry raises in that case).
+4. The credential read NEVER raises. The live ``source_configs`` row
+   holds a FERNET blob keyed by ``SYSTEM_ENCRYPTION_KEY`` (the
+   production shape); a row written by a keyless daemon holds plain
+   JSON. This module decrypts the Fernet blob when the key is
+   available, falls back to a plain parse (the keyless daemon's row),
+   and — when neither yields a credential object — degrades to a TYPED
+   failure ("the credentials could not be read"). It never pretends to
+   have read a credential it could not read (the house registry raises
+   in that case).
+5. **ATTRIBUTION: a system send is ledgered under the ari agent id.**
+   The ledger rows carry ``agent_id =
+   notify_user.NOTIFY_AUTHORIZED_AGENT`` ("ari") and the ari-seat
+   instance id, because ``notify_user``'s layer-3 gate is ari-ONLY — a
+   system send cannot claim another agent id without being refused, and
+   this module may not change that gate. So a SYSTEM alert is ledgered
+   as an ari turn. An operator distinguishes the two by the NOTICE
+   BODY (the probe's own prose — "RAG dependency DOWN/UP") and by the
+   CAPTURE SEAM (``RAG_HEALTH_CAPTURE_FILE``) — NOT by the ledger's
+   ``agent_id``.
 
 THE CAPTURE SEAM
 ----------------
@@ -494,40 +582,77 @@ def _retry_after(body: str) -> float:
     return max(0.5, min(5.0, value))
 
 
-def _decrypt_credentials(raw: Any) -> dict[str, Any]:
+def _decrypt_credentials(raw: Any) -> tuple[dict[str, Any], str]:
     """The source row's credentials (the house decrypt path).
 
-    The registry decrypts with ``CredentialManager`` (Fernet, keyed by
-    ``SYSTEM_ENCRYPTION_KEY``). A row written by a keyless daemon is
-    plain JSON, so a Fernet failure falls back to a plain parse rather
-    than losing the row outright.
+    Returns ``(credentials, detail)``. ``detail`` is EMPTY on success
+    and a SHORT, SANITIZED reason otherwise — never the raw blob, never
+    a secret.
+
+    The PRODUCTION shape is a FERNET blob keyed by
+    ``SYSTEM_ENCRYPTION_KEY`` (the registry's ``CredentialManager``); a
+    row written by a keyless daemon is plain JSON. Both are honoured.
+    A row that can be NEITHER read (no key, a wrong key, an unreadable
+    blob) degrades to a typed reason — it never pretends to have read a
+    credential it could not read, and it never raises.
     """
     from daemon.sources.credentials import CredentialManager
 
     text = raw if isinstance(raw, str) else ""
     if not text:
-        return {}
+        return {}, ""
+
     manager = None
+    manager_error = ""
     try:
         manager = CredentialManager()
     except Exception as exc:  # noqa: BLE001 — a bad key is not fatal here
+        manager_error = type(exc).__name__
         logger.warning(
             "[rag-health] the credential manager could not be built: %s",
-            type(exc).__name__,
+            manager_error,
         )
+
+    decrypt_error = ""
     if manager is not None and manager.is_encryption_available():
         try:
             value = manager.decrypt(text)
-            if isinstance(value, dict):
-                return value
         except Exception as exc:  # noqa: BLE001 — the plain fallback
+            decrypt_error = type(exc).__name__
             logger.warning(
                 "[rag-health] the credential decrypt failed (%s) — trying "
                 "a plain parse",
-                type(exc).__name__,
+                decrypt_error,
             )
-    value = json.loads(text)
-    return value if isinstance(value, dict) else {}
+        else:
+            if isinstance(value, dict):
+                return value, ""
+            decrypt_error = "the decrypted payload is not a JSON object"
+
+    # The plain-JSON fallback (the keyless daemon's row).
+    try:
+        value = json.loads(text)
+    except (TypeError, ValueError):
+        # NOT plain JSON — the row holds an ENCRYPTED blob.
+        if decrypt_error:
+            reason = (
+                "the source row's credentials could not be read "
+                f"({decrypt_error})"
+            )
+        elif manager_error:
+            reason = (
+                "the source row's credentials could not be read (the "
+                f"credential manager could not be built: {manager_error})"
+            )
+        else:
+            reason = (
+                "the source row's credentials are an ENCRYPTED blob and no "
+                "encryption key is available (SYSTEM_ENCRYPTION_KEY is unset)"
+            )
+        return {}, reason
+    if isinstance(value, dict):
+        return value, ""
+    return {}, "the source row's credentials are not a JSON object"
 
 
 async def _resolve_rest_target(
@@ -720,12 +845,15 @@ async def _ari_seat_pipeline(
     engine: Any,
     row_holder: dict[str, str],
 ) -> DeliveryOutcome:
-    """The ordered ari-seat pipeline (the house order, verbatim gates).
+    """The ordered ari-seat pipeline (a COPY of the house order).
 
-    The order mirrors ``notify_user._resolve_gate_and_send``: the
-    kill-switch, then the size gate, then the resolution, then the
-    source gates, then the ledger gates (commit-before-count), then the
-    transport.
+    This is a FAITHFUL COPY of ``notify_user``'s gate SEQUENCE — see the
+    module docstring, THE GATE SEQUENCE IS A FAITHFUL COPY: the
+    kill-switch, then the size gate, then the N4 orphan sweep (BEFORE
+    the gates, exactly as ``notify_user`` does it), then the resolution,
+    then the source gates, then the transport-availability gate (the
+    divergence point), then the interval proxy, then the ledger gates
+    (commit-before-count), then the transport.
     """
     from daemon.repositories.notify_audit.models import (
         OUTCOME_DELIVERY_FAILED,
@@ -803,6 +931,22 @@ async def _ari_seat_pipeline(
             f"refused: {notify_user.NOTIFY_CODE_SIZE_EXCEEDED} — the "
             f"message is {len(message)} chars (cap {max_chars})",
             message,
+        )
+
+    # ── N4 orphan sweep (defensive, BEFORE the gates) ───────────────
+    # notify_user's ORDER: the sweep is the FIRST statement inside
+    # ``_resolve_gate_and_send`` (``notify_user.py``) — cheap and
+    # defensive, BEFORE the resolution and BEFORE the source gates (a
+    # crash orphan reads as unknown; only rows STILL STANDING as
+    # ``accepted`` are swept). The copy keeps that position exactly.
+    try:
+        await asyncio.to_thread(
+            audit_repo.sweep_stale_accepted,
+            older_than_seconds=notify_user._orphan_sweep_seconds(bounds),
+        )
+    except Exception as exc:  # noqa: BLE001 — the sweep is a backstop
+        logger.warning(
+            "[rag-health] the orphan sweep failed: %s", type(exc).__name__
         )
 
     # ── D1 resolution (the notify tool's own resolver, verbatim) ─────
@@ -944,17 +1088,6 @@ async def _ari_seat_pipeline(
             f"refused: {notify_user.NOTIFY_CODE_SOURCE_NOT_REGISTERED} — "
             f"no headless transport for source_type={source_type!r}",
             message,
-        )
-
-    # ── the N4 orphan sweep (defensive, before the gates) ───────────
-    try:
-        await asyncio.to_thread(
-            audit_repo.sweep_stale_accepted,
-            older_than_seconds=notify_user._orphan_sweep_seconds(bounds),
-        )
-    except Exception as exc:  # noqa: BLE001 — the sweep is a backstop
-        logger.warning(
-            "[rag-health] the orphan sweep failed: %s", type(exc).__name__
         )
 
     # ── the interval gate (the N=1-per-turn proxy, fail-closed) ──────
@@ -1099,7 +1232,7 @@ async def _ari_seat_pipeline(
 
     # ── the transport (the ONLY divergence) ─────────────────────────
     try:
-        credentials = _decrypt_credentials(
+        credentials, credential_detail = _decrypt_credentials(
             getattr(source_row, "credentials", None)
         )
     except Exception as exc:  # noqa: BLE001 — no credentials, no send
@@ -1107,21 +1240,27 @@ async def _ari_seat_pipeline(
             "[rag-health] the credentials could not be read: %s",
             type(exc).__name__,
         )
-        credentials = {}
+        credentials, credential_detail = {}, (
+            "the source row's credentials could not be read "
+            f"({type(exc).__name__})"
+        )
     token = str(credentials.get("bot_token") or "")
     if not token:
+        # The reason is HONEST: an UNREADABLE (encrypted) credential row
+        # is NOT the same thing as a row without a bot token.
+        reason = credential_detail or "the source row carries no bot_token"
         await _settle(
             audit_repo,
             row_id,
             OUTCOME_DELIVERY_FAILED,
             error_code=notify_user.NOTIFY_CODE_DISPATCH_FAILED,
-            detail="the source row carries no bot_token",
+            detail=reason,
         )
         return DeliveryOutcome(
             SURFACE_ARI_SEAT,
             False,
             False,
-            "failed: the source row carries no bot_token",
+            f"failed: {reason}",
             message,
         )
 
