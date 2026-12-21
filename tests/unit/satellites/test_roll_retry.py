@@ -12,6 +12,7 @@ from daemon.repositories.satellites.models import (
     OUTCOME_ENSURE_EXCEPTION,
     OUTCOME_START_FAILED_UNIT_BUSY,
     OUTCOME_START_PENDING,
+    OUTCOME_START_PENDING_WRITE_FAILED,
     OUTCOME_STARTED_LOST_RACE,
     OUTCOME_STARTED_OK,
     OUTCOME_STARTED_UNHEALTHY,
@@ -317,7 +318,9 @@ async def test_start_pending_write_failure_start_proceeds_with_alarm_and_flag():
     assert result.outcome == OUTCOME_STARTED_OK
     assert "alarm" in rec.names()
     alarm_outcomes = [payload[0] for name, payload in rec.events if name == "alarm"]
-    assert OUTCOME_START_PENDING in alarm_outcomes
+    # The alarm NAMES the write failure — not the successful row's own outcome.
+    assert OUTCOME_START_PENDING_WRITE_FAILED in alarm_outcomes
+    assert OUTCOME_START_PENDING not in alarm_outcomes
     detail = json.loads(frepo.only(OUTCOME_STARTED_OK).detail)
     assert detail.get("start_pending_committed") is False
 def test_done_callback_normal_logs(caplog):

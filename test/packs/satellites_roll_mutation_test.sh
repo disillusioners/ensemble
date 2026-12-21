@@ -15,6 +15,11 @@
 #       benign peer  (silent END)
 #   M3  remove the done-callback registration in api.py
 #   M4  retry cap ignored (backoff never exhausts / never returns None)
+#   M20 drop the emitter's outcome LOG LINE (G1's LOG half — the audit row
+#       survives, the log line does not)
+#   M21 drop the DD6 UNIT half of the `started:ok` gate on the ROLL path
+#       (the roll trusts the release half alone)
+#   M22 restore the "an absent `replacement_verified` key IS a proof" default
 #
 # Prints `MUTATION <id>: RED (rc=N)` / `MUTATION <id>: GREEN` lines.
 #
@@ -42,7 +47,7 @@ run_pin() {
 }
 
 expect_red() {
-  local mid="$1" log="$EVID/M${1}.red.log"
+  local mid="$1" log="$EVID/M${1}.red.txt"
   local out rc
   out="$(run_pin)"; rc=$?
   printf '%s\n' "$out" > "$log"
@@ -56,7 +61,7 @@ expect_red() {
 }
 
 expect_green() {
-  local mid="$1" log="$EVID/M${1}.green.log"
+  local mid="$1" log="$EVID/M${1}.green.txt"
   local out rc
   out="$(run_pin)"; rc=$?
   printf '%s\n' "$out" > "$log"
@@ -156,6 +161,64 @@ PY
 expect_red 4 || FAIL=1
 restore_overlay
 expect_green 4 || FAIL=1
+
+# ── M20: the emitter's outcome LOG LINE dropped (G1's LOG half) ────────────
+restore_overlay
+python3 - "$MUT/daemon/satellites/ensure.py" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+old = '''        try:
+            logger.log(
+                resolved_level,
+                "satellite ensure outcome=%s detail=%s",
+                outcome,
+                _json(payload),
+            )
+        except Exception:  # pragma: no cover — logging never breaks the ensure
+            pass'''
+new = '''        # MUTATION M20: the outcome LOG LINE is dropped (the audit row stays)
+        pass'''
+assert old in s, "M20 anchor missing"
+open(p, "w").write(s.replace(old, new, 1))
+PY
+expect_red 20 || FAIL=1
+restore_overlay
+expect_green 20 || FAIL=1
+
+# ── M21: the DD6 unit half dropped on the roll path ───────────────────────
+restore_overlay
+python3 - "$MUT/daemon/satellites/ensure.py" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+old = '''                verified = unit_ok and replacement_verified'''
+new = '''                # MUTATION M21: the DD6 UNIT half is dropped — the roll trusts
+                # the release half alone
+                verified = replacement_verified'''
+assert old in s, "M21 anchor missing"
+open(p, "w").write(s.replace(old, new, 1))
+PY
+expect_red 21 || FAIL=1
+restore_overlay
+expect_green 21 || FAIL=1
+
+# ── M22: an absent replacement_verified key read as a PROOF ───────────────
+restore_overlay
+python3 - "$MUT/daemon/satellites/ensure.py" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+old = '''                replacement_verified = bool(extra.get("replacement_verified", False))'''
+new = '''                # MUTATION M22: an absent replacement_verified key is read as a
+                # PROOF (the old default)
+                replacement_verified = bool(extra.get("replacement_verified", True))'''
+assert old in s, "M22 anchor missing"
+open(p, "w").write(s.replace(old, new, 1))
+PY
+expect_red 22 || FAIL=1
+restore_overlay
+expect_green 22 || FAIL=1
 
 echo "EVIDENCE: $EVID"
 if [ "$FAIL" -eq 0 ]; then

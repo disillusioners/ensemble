@@ -52,13 +52,20 @@ OUTCOME VOCABULARY (documented here, single source):
                                         NOT be committed, so NO signal followed
                                         (DB failure ⇒ no kill; the run ends here).
 * ``started:ok``                      — the transient unit answered health within
-                                        the bound AND the replacement is verified
-                                        (``replacement_verified: true``; DD6 —
-                                        the E13 roll path requires the
-                                        ``_verify_new_release`` verdict; an
-                                        unverified post-start path never lands
-                                        here, it lands on
-                                        ``started:unhealthy-after-bound``).
+                                        the bound AND the DD6 tuple held:
+                                        unit ACTIVE + live MainPID + listener +
+                                        ``/views/livez`` (the unit half is read
+                                        on the same tick as the probe; the
+                                        listener/livez half is the probe's own
+                                        verdict) AND — on the E13 roll path —
+                                        the ``_verify_new_release`` verdict
+                                        (``replacement_verified: true``). An
+                                        ABSENT ``replacement_verified`` key is
+                                        NOT a proof. Any post-start path that
+                                        cannot prove the tuple never lands
+                                        here: it lands on
+                                        ``started:unhealthy-after-bound``
+                                        (DD6).
 * ``start-pending``                   — DD5 write-ahead committed immediately
                                         BEFORE every start attempt (cold START
                                         and the E13 replace tail alike);
@@ -81,10 +88,13 @@ OUTCOME VOCABULARY (documented here, single source):
 * ``started:replacement-unverified``  — ALARM-ONLY vocabulary (never a row
                                         outcome): the E13 re-verify failed
                                         AFTER the unit answered health. The
-                                        audit ROW stays ``started:ok`` with
+                                        audit ROW lands
+                                        ``started:unhealthy-after-bound`` with
                                         ``replacement_verified: False`` in its
-                                        detail; this string is only the alarm
-                                        raised alongside it.
+                                        detail (DD6 — an unverified post-start
+                                        path is never ``started:ok``); this
+                                        string names the alarm raised
+                                        alongside it.
 * ``started:lost-race``               — DD2 RECLASSIFIED: the colliding unit is a
                                         VERIFIED healthy-serving peer (unit ACTIVE
                                         + live MainPID + listener + livez;
@@ -92,7 +102,22 @@ OUTCOME VOCABULARY (documented here, single source):
                                         ghost / inactive collider or a raised state
                                         query is NOT benign — it goes to the DD3
                                         in-roll retry instead of ending here.
-* ``started:unhealthy-after-bound``   — unit active at the bound but not living.
+* ``started:unhealthy-after-bound``   — the post-start bound expired WITHOUT
+                                        the DD6 tuple: either the unit was not
+                                        ACTIVE / had no live MainPID while the
+                                        probe said living, or the E13 re-verify
+                                        could not prove the replacement. ERROR
+                                        + alarm; the unit is LEFT RUNNING.
+* ``start-pending-write-failed``      — ALARM-ONLY vocabulary (never a row
+                                        outcome): the DD5 ``start-pending``
+                                        write-ahead could NOT be committed.
+                                        The start STILL proceeds (a
+                                        constructive act is never blocked by an
+                                        audit write); the failure is LOUD
+                                        (ERROR log + alarm) and rides the
+                                        terminal row's detail as
+                                        ``start_pending_committed: false``.
+                                        This string names the alarm.
 * ``started:exited:<code>``           — the unit EXITED inside the wait window.
 * ``start-refused:<reason>``          — the start itself failed (polkit / bus /
                                         binary / unit creation) — the deadliest
@@ -179,9 +204,15 @@ OUTCOME_ENSURE_EXCEPTION = "ensure:exception"
 # The static-unit misconfiguration shape hiding behind the collision string
 # (B1): a real FragmentPath under our unit name — loud, unlike lost-race.
 OUTCOME_START_REFUSED_UNIT_FRAGMENT = "start-refused:unit-fragment-exists"
-# ALARM-ONLY (never a row outcome): the audit row stays ``started:ok`` with
-# ``replacement_verified: False`` in its detail — this string names the alarm.
+# ALARM-ONLY (never a row outcome): the E13 re-verify failed AFTER the unit
+# answered health — the audit ROW lands ``started:unhealthy-after-bound`` with
+# ``replacement_verified: False`` in its detail (DD6: an unverified post-start
+# path is never ``started:ok``); this string names the alarm.
 OUTCOME_STARTED_REPLACEMENT_UNVERIFIED = "started:replacement-unverified"
+# ALARM-ONLY (never a row outcome): the DD5 ``start-pending`` write-ahead
+# could NOT be committed. The start proceeds anyway (loud, not blocking); this
+# string names the alarm.
+OUTCOME_START_PENDING_WRITE_FAILED = "start-pending-write-failed"
 OUTCOME_ENSURE_INTERRUPTED = "ensure:interrupted"
 OUTCOME_SKIPPED_GATE = "skipped-gate"
 # DD9 — the default-ON re-ensure monitor's rows (one per attempt, one on a
@@ -331,6 +362,7 @@ __all__ = [
     "OUTCOME_START_FAILED_UNIT_BUSY",
     "OUTCOME_START_PENDING",
     "OUTCOME_ENSURE_EXCEPTION",
+    "OUTCOME_START_PENDING_WRITE_FAILED",
     "OUTCOME_REENSURE_ATTEMPT",
     "OUTCOME_REENSURE_EXHAUSTED",
     "OUTCOME_REENSURE_RECOVERED",

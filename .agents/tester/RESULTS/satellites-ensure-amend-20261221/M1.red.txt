@@ -1,0 +1,80 @@
+F......                                                                  [100%]
+=================================== FAILURES ===================================
+___________________________ test_m1_emitter_present ____________________________
+
+caplog = <_pytest.logging.LogCaptureFixture object at 0x701019151fd0>
+
+    def test_m1_emitter_present(caplog):
+        import asyncio
+        rec = _Rec()
+        alarms = []
+    
+        async def start_fn(plan):
+            rec.add("start", plan.argv)
+            return SU.StartCall(ok=False, refused_reason="already-exists", returncode=1, stderr="collision")
+    
+        async def q(unit_name):
+            return SU.UnitState(found=True, active_state="active", main_pid=7777, fragment_path=None, transient=None)
+    
+        deps = _make_deps(rec, start_fn=start_fn, query_state_fn=q, alarm_sink=alarms)
+        # make occupants return holder with pid 7777
+        holder = _snapshot(7777)
+        deps.occupants_fn = lambda proc_root="/proc", port=0, exclude_pid=None: _occupancy(holder)
+        deps.probe_fn = lambda bind_host, bind_port, **kw: _probe(True)
+        # force version different
+        deps.version_fn = lambda pid, **kw: __import__("daemon.satellites.version", fromlist=["x"]).VersionVerdict(state="different", release="v-old", satellite_exe="x", corroboration="consistent", detail="fake")
+    
+        async def main():
+            repo = None
+            # use a recording repo
+            return None
+    
+        # Use EN's RecordingRepo equivalent: a minimal list-based repo
+        class RRepo:
+            def __init__(self):
+                self.rows = []
+    
+            def commit(self, row):
+                self.rows.append(row)
+                return 1
+    
+            def commit_kill_pending(self, row):
+                assert row.outcome == "kill-pending"
+                return self.commit(row)
+    
+            def outcomes(self):
+                return [r.outcome for r in self.rows]
+    
+        repo = RRepo()
+        from daemon.repositories.satellites.models import SatelliteAuditEvent
+        # monkeypatch EN._Auditor? It uses repo.commit. Fine.
+    
+        lg = logging.getLogger("daemon.satellites.ensure")
+        with caplog.at_level(logging.WARNING, logger="daemon.satellites.ensure"):
+            res = asyncio.get_event_loop().run_until_complete(
+                EN.satellite_ensure(
+                    repo=repo, manifest=__import__("daemon.satellites.manifest", fromlist=["x"]).fenced_rig_manifest()
+                    if hasattr(__import__("daemon.satellites.manifest", fromlist=["x"]), "fenced_rig_manifest")
+                    else None,
+                    env_name="dev-fenced-rig", main_port=18080, install_dir="/r",
+                    execstart=("/r/ensemble-prod", "satellite-exec"), env_token="dev-fenced-rig",
+                    platform="linux", deps=deps,
+                )
+            )
+>       assert any(getattr(r, "outcome", None) == OUTCOME_STARTED_LOST_RACE for r in repo.rows), "emitter row missing (M1)"
+E       AssertionError: emitter row missing (M1)
+E       assert False
+E        +  where False = any(<generator object test_m1_emitter_present.<locals>.<genexpr> at 0x7010191b0ac0>)
+
+satellites_roll_mutation_pin.py:201: AssertionError
+------------------------------ Captured log call -------------------------------
+ERROR    daemon.satellites.ensure:ensure.py:2084 satellite ensure: start-pending write FAILED (start proceeds): 'RRepo' object has no attribute 'commit_start_pending'
+=============================== warnings summary ===============================
+satellites_roll_mutation_pin.py::test_m1_emitter_present
+  /tmp/satellites-roll-mut-2164909/satellites_roll_mutation_pin.py:191: DeprecationWarning: There is no current event loop
+    res = asyncio.get_event_loop().run_until_complete(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED satellites_roll_mutation_pin.py::test_m1_emitter_present - AssertionEr...
+1 failed, 6 passed, 1 warning in 4.69s

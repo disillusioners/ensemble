@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 
 import pytest
 
@@ -232,11 +233,19 @@ def test_m2_raising_query_loud():
     import daemon.satellites.manifest as M
     manifest = M.fenced_rig_manifest() if hasattr(M, "fenced_rig_manifest") else None
 
+    # A tight in-roll retry budget: the collision NEVER clears, so the verdict
+    # is the same — but the DEFAULT budget would sleep ~20s per run and this
+    # pin file is executed ~15 times by the mutation pack.
+    params = BK.RollRetryParams(
+        base_delay_s=0.01, per_wait_cap_s=0.02, total_cap_s=0.05, max_attempts=3
+    )
+
     res = asyncio.get_event_loop().run_until_complete(
         EN.satellite_ensure(
             repo=repo, manifest=manifest, env_name="dev-fenced-rig", main_port=18080,
             install_dir="/r", execstart=("/r/ensemble-prod", "satellite-exec"),
             env_token="dev-fenced-rig", platform="linux", deps=deps,
+            roll_retry=params,
         )
     )
     assert res.outcome == OUTCOME_START_FAILED_UNIT_BUSY, f"expected unit-busy, got {res.outcome}"
@@ -318,3 +327,282 @@ def test_m4_retry_cap_honored():
     assert starts["n"] <= params.max_attempts, (
         f"start attempts {starts['n']} exceeded max_attempts={params.max_attempts} (M4)"
     )
+
+
+# ───────────────────────────────────────────────────────────────────────────
+# G1 LOG-HALF (M20) + DD6 (M21/M22) — the pins this amendment adds.
+#
+# G1's contract is "every exit emits an outcome LOG LINE **and** an audit
+# row". The audit half was pinned by M1-M4; the LOG half was NOT — a mutant
+# that dropped the emitter's log call still passed every audit pin. M20
+# drops that log call; M21 drops the DD6 unit half of the `started:ok` gate
+# on the ROLL path; M22 restores the "an absent `replacement_verified` key
+# IS a proof" default.
+# ───────────────────────────────────────────────────────────────────────────
+class _RRepo:
+    """A recording repo (rows only) — the same shape the M1-M4 pins use."""
+
+    def __init__(self):
+        self.rows = []
+
+    def commit(self, row):
+        self.rows.append(row)
+        return 1
+
+    def commit_kill_pending(self, row):
+        return self.commit(row)
+
+    def commit_start_pending(self, row):
+        return self.commit(row)
+
+    def outcomes(self):
+        return [r.outcome for r in self.rows]
+
+
+def _manifest():
+    import daemon.satellites.manifest as M
+
+    return M.fenced_rig_manifest() if hasattr(M, "fenced_rig_manifest") else None
+
+
+def _outcome_log_lines(caplog):
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if "satellite ensure outcome=" in r.getMessage()
+    ]
+
+
+def _assert_outcome_log_line(caplog, outcome):
+    prefix = f"satellite ensure outcome={outcome}"
+    hits = [m for m in _outcome_log_lines(caplog) if m.startswith(prefix)]
+    assert hits, (
+        f"no outcome LOG LINE for {outcome!r}; emitted: {_outcome_log_lines(caplog)!r}"
+    )
+    return hits[0]
+
+
+def _run_ensure(deps, repo, roll_retry=None):
+    import daemon.satellites.manifest as M
+
+    manifest = _manifest()
+    return asyncio.get_event_loop().run_until_complete(
+        EN.satellite_ensure(
+            repo=repo,
+            manifest=manifest,
+            env_name="dev-fenced-rig",
+            main_port=18080,
+            install_dir="/r",
+            execstart=("/r/ensemble-prod", "satellite-exec"),
+            env_token="dev-fenced-rig",
+            platform="linux",
+            deps=deps,
+            roll_retry=roll_retry,
+        )
+    )
+
+
+def _fast_roll_retry():
+    """A tight in-roll retry budget — the mutation pack runs this pin many
+    times; the DEFAULT budget would sleep ~20s per collision leg."""
+    from daemon.satellites import backoff as BK
+
+    return BK.RollRetryParams(
+        base_delay_s=0.01, per_wait_cap_s=0.02, total_cap_s=0.05, max_attempts=3
+    )
+
+
+def test_m20_outcome_log_line_emitted_for_terminal_outcomes(caplog):
+    """G1 LOG-HALF: a terminal SUCCESS, a terminal FAILURE and a REFUSAL each
+    emit the OUTCOME LOG LINE (not only the audit row)."""
+    from daemon.satellites import start_unit as SU
+
+    # --- terminal success: `started:ok` (cold path, no port holder) ---
+    rec = _Rec()
+    alarms = []
+
+    async def start_ok(plan):
+        rec.add("start", plan.argv)
+        return SU.StartCall(ok=True, returncode=0)
+
+    async def q_active(unit_name):
+        return SU.UnitState(found=True, active_state="active", main_pid=7777)
+
+    deps = _make_deps(rec, start_fn=start_ok, query_state_fn=q_active, alarm_sink=alarms)
+    deps.occupants_fn = lambda proc_root="/proc", port=0, exclude_pid=None: _occupancy(())
+    # the FIRST probe says "not living" (⇒ the cold start branch), the wait
+    # loop's probe says "living" (⇒ the terminal).
+    probes = [False, True]
+
+    def probe_seq(bind_host, bind_port, **kw):
+        living = probes.pop(0) if len(probes) > 1 else probes[0]
+        return _probe(living)
+
+    deps.probe_fn = probe_seq
+    repo = _RRepo()
+    with caplog.at_level(logging.DEBUG, logger="daemon.satellites"):
+        res = _run_ensure(deps, repo)
+    assert res.outcome == "started:ok", f"expected started:ok, got {res.outcome}"
+    _assert_outcome_log_line(caplog, "started:ok")
+
+    # --- terminal failure: `start-failed:unit-busy` (the ghost collision) ---
+    rec2 = _Rec()
+    alarms2 = []
+
+    async def start_busy(plan):
+        rec2.add("start", plan.argv)
+        return SU.StartCall(ok=False, refused_reason="already-exists", returncode=1, stderr="collision")
+
+    async def q_never_unloads(unit_name):
+        return SU.UnitState(found=True, active_state="active", main_pid=None)
+
+    deps2 = _make_deps(rec2, start_fn=start_busy, query_state_fn=q_never_unloads, alarm_sink=alarms2)
+    deps2.occupants_fn = lambda proc_root="/proc", port=0, exclude_pid=None: _occupancy(())
+    probes2 = [False, True]
+
+    def probe_seq2(bind_host, bind_port, **kw):
+        living = probes2.pop(0) if len(probes2) > 1 else probes2[0]
+        return _probe(living)
+
+    deps2.probe_fn = probe_seq2
+    repo2 = _RRepo()
+    caplog.clear()
+    with caplog.at_level(logging.DEBUG, logger="daemon.satellites"):
+        res2 = _run_ensure(deps2, repo2, roll_retry=_fast_roll_retry())
+    assert res2.outcome == "start-failed:unit-busy", f"expected unit-busy, got {res2.outcome}"
+    _assert_outcome_log_line(caplog, "start-failed:unit-busy")
+
+    # --- refusal: `refused-version-unestablished` (unresolvable occupancy) ---
+    rec3 = _Rec()
+    alarms3 = []
+
+    async def start_ok3(plan):
+        rec3.add("start", plan.argv)
+        return SU.StartCall(ok=True, returncode=0)
+
+    deps3 = _make_deps(rec3, start_fn=start_ok3, query_state_fn=q_active, alarm_sink=alarms3)
+    from daemon.satellites import port_ops as PO
+
+    deps3.occupants_fn = lambda proc_root="/proc", port=0, exclude_pid=None: PO.OccupancyResult(
+        tables_state="ok", inodes=frozenset(), holders=(), holders_unresolvable=True, detail="fake unreadable"
+    )
+    repo3 = _RRepo()
+    caplog.clear()
+    with caplog.at_level(logging.DEBUG, logger="daemon.satellites"):
+        res3 = _run_ensure(deps3, repo3)
+    assert res3.outcome == "refused-version-unestablished", f"expected refusal, got {res3.outcome}"
+    _assert_outcome_log_line(caplog, "refused-version-unestablished")
+
+
+def test_m21_dd6_roll_started_ok_requires_the_unit_half():
+    """DD6: the ROLL path may only land `started:ok` when the unit half of
+    the tuple holds (unit ACTIVE + live MainPID) AND the E13 re-verify PROVED
+    the replacement. A roll whose unit has no live MainPID lands
+    `started:unhealthy-after-bound` — never `started:ok`."""
+    from daemon.satellites import start_unit as SU
+    from daemon.satellites import version as V
+
+    rec = _Rec()
+    alarms = []
+
+    async def start_ok(plan):
+        rec.add("start", plan.argv)
+        return SU.StartCall(ok=True, returncode=0)
+
+    async def q_no_mainpid(unit_name):
+        return SU.UnitState(found=True, active_state="active", main_pid=0)
+
+    deps = _make_deps(rec, start_fn=start_ok, query_state_fn=q_no_mainpid, alarm_sink=alarms)
+    old = _snapshot(8888)
+    fresh = _snapshot(9998)
+    occs = [_occupancy(old), _occupancy(fresh)]
+    deps.occupants_fn = lambda proc_root="/proc", port=0, exclude_pid=None: (
+        occs.pop(0) if len(occs) > 1 else occs[0]
+    )
+
+    def version_fn(pid, **kw):
+        old_side = int(pid) == 8888
+        return V.VersionVerdict(
+            state="different" if old_side else "same",
+            release="v-old" if old_side else "v-new",
+            satellite_exe="x",
+            corroboration="consistent",
+            detail="fake",
+        )
+
+    deps.version_fn = version_fn
+    repo = _RRepo()
+    res = _run_ensure(deps, repo)
+    assert res.outcome != "started:ok", (
+        "the roll landed started:ok with an UNVERIFIED unit half (DD6)"
+    )
+    assert res.outcome == "started:unhealthy-after-bound", f"got {res.outcome}"
+    detail = json.loads(repo.rows[-1].detail)
+    assert detail["dd6"]["unit_active"] is False
+    assert detail["replacement_verified"] is True
+
+
+def test_m22_absent_replacement_verified_key_is_not_a_proof():
+    """DD6: an `ok_extra` hook that returns NO `replacement_verified` key has
+    proven NOTHING — the row may never claim a verification that did not
+    happen."""
+    from daemon.satellites import manifest as M
+    from daemon.satellites import start_unit as SU
+
+    rec = _Rec()
+    alarms = []
+    repo = _RRepo()
+
+    async def start_ok(plan):
+        rec.add("start", plan.argv)
+        return SU.StartCall(ok=True, returncode=0)
+
+    async def q_active(unit_name):
+        return SU.UnitState(found=True, active_state="active", main_pid=7777)
+
+    deps = _make_deps(rec, start_fn=start_ok, query_state_fn=q_active, alarm_sink=alarms)
+    manifest = _manifest()
+    auditor = EN._Auditor(
+        repo,
+        manifest=manifest,
+        env_name="dev-fenced-rig",
+        env_source="explicit",
+        install_root="/r",
+    )
+    alarm_calls = []
+
+    async def alarm(outcome, **detail):
+        alarm_calls.append((outcome, detail))
+
+    async def ok_extra():
+        return {"new_listener_release": "v-new"}  # NO replacement_verified key
+
+    outcome, detail = asyncio.get_event_loop().run_until_complete(
+        EN._start_and_wait(
+            auditor=auditor,
+            deps=deps,
+            deployment=M.FENCED_DEPLOYMENT,
+            env_token="dev-fenced-rig",
+            unit_name="ensemble-satellite-views@dev-fenced-rig.service",
+            execstart=("/r/ensemble-prod", "satellite-exec"),
+            install_dir="/r",
+            manifest=manifest,
+            health=manifest.health,
+            wait_s=3.0,
+            interval_s=1.0,
+            clock=time.monotonic,
+            sleep=asyncio.sleep,
+            probe_detail="living",
+            alarm=alarm,
+            ok_extra=ok_extra,
+            proc_root="/proc",
+            exclude_pid=0,
+            roll_generation=None,
+            roll_retry=None,
+        )
+    )
+    assert outcome != "started:ok", (
+        "an absent `replacement_verified` key was read as a PROOF (DD6)"
+    )
+    assert outcome == "started:unhealthy-after-bound", f"got {outcome}"
+    assert detail["replacement_verified"] is False

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 
 import pytest
@@ -1450,3 +1451,173 @@ async def test_legacy_absent_live_arms_normally_to_started_ok():
     assert ("legacy-check", "live") in rec.events
     assert not any(o.startswith("refused") for o in repo.outcomes())
     assert len(repo.rows) == 2 and repo.rows[-1][1].outcome == OUTCOME_STARTED_OK
+
+
+# ── G1 LOG-HALF: the OUTCOME LOG LINE, not only the audit row ─────────────
+# DD1's contract is "every exit emits an outcome LOG LINE **and** an audit
+# row". The audit half was pinned (M1-M4); the LOG half was NOT — a mutant
+# that dropped the emitter's log call still passed every audit pin. These
+# pins close that half: the LOG LINE is asserted for a terminal success, a
+# terminal failure and a refusal.
+def _outcome_log_lines(caplog) -> list[str]:
+    """The emitter's outcome lines (``satellite ensure outcome=<outcome>``)."""
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if "satellite ensure outcome=" in r.getMessage()
+    ]
+
+
+def _assert_outcome_log_line(caplog, outcome: str) -> str:
+    prefix = f"satellite ensure outcome={outcome}"
+    hits = [m for m in _outcome_log_lines(caplog) if m.startswith(prefix)]
+    assert hits, (
+        f"no outcome LOG LINE for {outcome!r}; emitted: {_outcome_log_lines(caplog)!r}"
+    )
+    return hits[0]
+
+
+async def test_g1_log_half_terminal_success_emits_outcome_log_line(caplog):
+    """G1 LOG-HALF: a terminal SUCCESS emits the outcome LOG LINE (INFO)."""
+    repo, rec = RecordingRepo(), Recorder()
+    deps = make_deps(rec, living_flags=(False, True))
+    with caplog.at_level(logging.DEBUG, logger="daemon.satellites"):
+        result = await run_ensure(repo, rec, deps=deps)
+    assert result.outcome == OUTCOME_STARTED_OK
+    _assert_outcome_log_line(caplog, OUTCOME_STARTED_OK)
+
+
+async def test_g1_log_half_terminal_failure_emits_outcome_log_line(caplog):
+    """G1 LOG-HALF: a terminal FAILURE emits the outcome LOG LINE (ERROR)."""
+    repo, rec = RecordingRepo(), Recorder()
+    deps = make_deps(
+        rec, start_call=SU.StartCall(ok=False, refused_reason="already-exists")
+    )
+    with caplog.at_level(logging.DEBUG, logger="daemon.satellites"):
+        result = await run_ensure(repo, rec, deps=deps)
+    assert result.outcome == OUTCOME_START_FAILED_UNIT_BUSY
+    _assert_outcome_log_line(caplog, OUTCOME_START_FAILED_UNIT_BUSY)
+    levels = [
+        r.levelno
+        for r in caplog.records
+        if f"satellite ensure outcome={OUTCOME_START_FAILED_UNIT_BUSY}" in r.getMessage()
+    ]
+    assert logging.ERROR in levels
+
+
+async def test_g1_log_half_refusal_emits_outcome_log_line(caplog):
+    """G1 LOG-HALF: a REFUSAL emits the outcome LOG LINE (WARNING)."""
+    repo, rec = RecordingRepo(), Recorder()
+    deps = make_deps(
+        rec, living_flags=(True,), occupancy=_occupancy(unresolvable=True)
+    )
+    with caplog.at_level(logging.DEBUG, logger="daemon.satellites"):
+        result = await run_ensure(repo, rec, deps=deps)
+    assert result.outcome == OUTCOME_REFUSED_VERSION_UNESTABLISHED
+    _assert_outcome_log_line(caplog, OUTCOME_REFUSED_VERSION_UNESTABLISHED)
+
+
+# ── DD6 (W6): the FULL tuple gates ``started:ok`` on the ROLL path ───────
+async def test_dd6_roll_started_ok_requires_the_unit_half():
+    """DD6 (W6): the ROLL path may only land ``started:ok`` when the DD6
+    tuple holds — unit ACTIVE + live MainPID (the unit half) AND the E13
+    re-verify PROVED the replacement (the release half). A roll whose unit
+    has no live MainPID lands ``started:unhealthy-after-bound`` + alarm —
+    NEVER ``started:ok``."""
+    repo, rec = RecordingRepo(), Recorder()
+    old = _snapshot(
+        pid=8888, attribution=SELF_ROOT, exe=f"{SELF_ROOT}/releases/v-old/ensemble-prod"
+    )
+    fresh = _snapshot(
+        pid=9998, attribution=SELF_ROOT, exe=f"{SELF_ROOT}/releases/v-new/ensemble-prod"
+    )
+    deps = make_deps(
+        rec,
+        living_flags=(True, True),
+        occupancy=[_occupancy((old,)), _occupancy((fresh,))],
+        kingdom_release="v-new",
+        version_by_pid={8888: ("different", "v-old"), 9998: ("same", "v-new")},
+        unit_states=(SU.UnitState(found=True, active_state="active", main_pid=0),),
+    )
+    result = await run_ensure(repo, rec, deps=deps)
+    assert result.outcome == OUTCOME_STARTED_UNHEALTHY
+    assert OUTCOME_STARTED_OK not in repo.outcomes()
+    assert "alarm" in rec.names()
+    detail = json.loads(repo.only(OUTCOME_STARTED_UNHEALTHY).detail)
+    # the RELEASE half WAS proven ...
+    assert detail["replacement_verified"] is True
+    # ... but the UNIT half was not ⇒ the tuple did not hold ⇒ never started:ok.
+    assert detail["dd6"]["unit_active"] is False
+    assert detail["dd6"]["verified"] is False
+
+
+async def _start_and_wait_with_ok_extra(rec, repo, *, ok_extra, unit_states=None):
+    """Drive the shared start + bounded wait with a CUSTOM ``ok_extra`` hook.
+
+    White-box on purpose: the E13 roll path's hook is a closure inside
+    ``_handle_living``, so the only way to exercise "a hook that proves
+    NOTHING" is to hand the shared start path a hook of our own.
+    """
+    deps = make_deps(
+        rec,
+        living_flags=(True,),
+        unit_states=unit_states
+        or (SU.UnitState(found=True, active_state="active", main_pid=9999),),
+    )
+    auditor = EN._Auditor(
+        repo,
+        manifest=FENCED,
+        env_name=TOKEN,
+        env_source="explicit",
+        install_root=SELF_ROOT,
+    )
+    ticker = Ticker()
+    alarms: list[tuple[str, dict]] = []
+
+    async def alarm(outcome, **detail):
+        alarms.append((outcome, detail))
+
+    outcome, detail = await EN._start_and_wait(
+        auditor=auditor,
+        deps=deps,
+        deployment=M.FENCED_DEPLOYMENT,
+        env_token=TOKEN,
+        unit_name=UNIT,
+        execstart=(f"{RELEASE_DIR}/ensemble-prod", "satellite-exec"),
+        install_dir=SELF_ROOT,
+        manifest=FENCED,
+        health=FENCED.health,
+        wait_s=3.0,
+        interval_s=1.0,
+        clock=ticker.clock,
+        sleep=ticker.sleep,
+        probe_detail="living",
+        alarm=alarm,
+        ok_extra=ok_extra,
+        proc_root="/proc",
+        exclude_pid=0,
+        roll_generation=None,
+        roll_retry=None,
+    )
+    return outcome, detail, alarms
+
+
+async def test_dd6_absent_replacement_verified_key_is_not_a_proof():
+    """DD6 (W6): an ``ok_extra`` hook that returns NO ``replacement_verified``
+    key has proven NOTHING — the row may never claim a verification that did
+    not happen (the old ``get(..., True)`` default claimed exactly that). The
+    verdict is ``started:unhealthy-after-bound`` + alarm, never
+    ``started:ok``."""
+    repo, rec = RecordingRepo(), Recorder()
+
+    async def ok_extra():
+        return {"new_listener_release": "v-new"}  # NO replacement_verified key
+
+    outcome, detail, alarms = await _start_and_wait_with_ok_extra(
+        rec, repo, ok_extra=ok_extra
+    )
+    assert outcome == OUTCOME_STARTED_UNHEALTHY
+    assert OUTCOME_STARTED_OK not in repo.outcomes()
+    assert alarms, "an unverifiable replacement must ALARM"
+    assert detail["replacement_verified"] is False
+    assert detail["dd6"]["replacement_verified"] is False

@@ -91,6 +91,7 @@ from daemon.repositories.satellites.models import (
     OUTCOME_STARTED_UNHEALTHY,
     OUTCOME_START_FAILED_UNIT_BUSY,
     OUTCOME_START_PENDING,
+    OUTCOME_START_PENDING_WRITE_FAILED,
     OUTCOME_START_REFUSED_UNIT_FRAGMENT,
     OUTCOME_UNATTRIBUTABLE,
     REFUSED_PREDICATE_PREFIX,
@@ -138,6 +139,13 @@ _UNIT_DEAD_STATES = ("inactive", "failed", "dead")
 #: same bound for EVERY informational handler commit (never a synchronous DB
 #: write on the lifespan event loop that readyz shares).
 _TERMINAL_COMMIT_TIMEOUT_S = 5.0
+
+#: Reviewer item #13: the port-occupancy read is a ``/proc`` walk on the
+#: injected ``to_thread`` seam — a wedged walk must never hang the ensure
+#: with no trace. EVERY occupancy read is bounded by this timeout; a timeout
+#: surfaces as an UNREADABLE occupancy (the same shape a failed read has),
+#: so the branch refuses loudly instead of continuing on an unknown state.
+_OCCUPANCY_READ_TIMEOUT_S = 5.0
 
 #: N11 (NC8 clause b): main-lane env markers that must never leak into the
 #: satellite's unit-owned child env. Presence in the kingdom env is a WARNING
@@ -384,6 +392,59 @@ def _first_snapshot(occupancy: Any) -> Optional[Any]:
         return sorted(holders, key=lambda h: int(_get(h, "pid", 0) or 0))[0]
     except Exception:  # pragma: no cover - defensive
         return holders[0]
+
+
+@dataclass(frozen=True)
+class _OccupancyTimeout:
+    """The occupancy read did not answer within the bound (reviewer item #13).
+
+    Carries the SAME shape a failed occupancy read has, so every call site
+    treats a timeout exactly like an unreadable occupancy: the not-living and
+    the living branch REFUSE (loudly, with the alarm), the peer check
+    declines to call a collider a VERIFIED peer, and the E13 re-verify
+    reports UNVERIFIED. Never a silent success.
+    """
+
+    tables_state: str = "unreadable"
+    holders: Tuple[Any, ...] = ()
+    holders_unresolvable: bool = True
+    inodes: frozenset = frozenset()
+    unresolved_inodes: frozenset = frozenset()
+    detail: str = field(
+        default_factory=lambda: (
+            f"occupancy read timed out after {_OCCUPANCY_READ_TIMEOUT_S}s"
+        )
+    )
+
+
+async def _bounded_occupancy_read(
+    deps: SatelliteEnsureDeps,
+    proc_root: str,
+    port: int,
+    exclude_pid: int,
+) -> Any:
+    """Read the port occupancy with an EXPLICIT bound (reviewer item #13).
+
+    The read rides the injected ``to_thread`` seam; a wedged ``/proc`` walk
+    must never hang the ensure with no trace. On timeout the caller gets an
+    UNREADABLE occupancy (:class:`_OccupancyTimeout`) — the same shape a
+    failed read has — so the branch refuses loudly / declines to call a peer
+    verified instead of continuing on an unknown state.
+    """
+    call = deps.to_thread(
+        deps.occupants_fn, proc_root, port=port, exclude_pid=exclude_pid
+    )
+    try:
+        return await asyncio.wait_for(
+            _maybe_await(call), timeout=_OCCUPANCY_READ_TIMEOUT_S
+        )
+    except asyncio.TimeoutError:
+        logger.warning(
+            "satellite ensure: occupancy read TIMED OUT after %ss (port=%s)",
+            _OCCUPANCY_READ_TIMEOUT_S,
+            port,
+        )
+        return _OccupancyTimeout()
 
 
 def _execstart_from_manifest(
@@ -1038,8 +1099,8 @@ async def _handle_not_living(
     declared_port = deployment.bind_port
 
     # ── occupancy (tri-state) ────────────────────────────────────────────
-    occupancy = await _maybe_await(
-        deps.to_thread(deps.occupants_fn, proc_root, port=declared_port, exclude_pid=exclude_pid)
+    occupancy = await _bounded_occupancy_read(
+        deps, proc_root, declared_port, exclude_pid
     )
     tables_state = str(_get(occupancy, "tables_state", "ok"))
     if tables_state != "ok":
@@ -1231,10 +1292,8 @@ async def _handle_living(
     declared_port = deployment.bind_port
 
     # ── resolve the listener pid ─────────────────────────────────────────
-    occupancy = await _maybe_await(
-        deps.to_thread(
-            deps.occupants_fn, proc_root, port=declared_port, exclude_pid=exclude_pid
-        )
+    occupancy = await _bounded_occupancy_read(
+        deps, proc_root, declared_port, exclude_pid
     )
     tables_state = str(_get(occupancy, "tables_state", "ok"))
     holders = tuple(_get(occupancy, "holders", ()) or ())
@@ -1443,10 +1502,8 @@ async def _handle_living(
         listener) plus ``ok_extra_error`` (see the caller).
         """
         try:
-            fresh = await _maybe_await(
-                deps.to_thread(
-                    deps.occupants_fn, proc_root, port=declared_port, exclude_pid=exclude_pid
-                )
+            fresh = await _bounded_occupancy_read(
+                deps, proc_root, declared_port, exclude_pid
             )
             fresh_snapshot = _first_snapshot(fresh)
             verified = False
@@ -1470,6 +1527,9 @@ async def _handle_living(
                 "new_listener_release": new_release,
                 **version_detail,
             }
+            if isinstance(fresh, _OccupancyTimeout):
+                # #13: the re-verify could not even READ the new listener.
+                extra["occupancy_read"] = "timed-out"
             if not verified:
                 await alarm(
                     OUTCOME_STARTED_REPLACEMENT_UNVERIFIED,
@@ -1871,16 +1931,19 @@ async def _peer_serving(
 
     declared_port = deployment.bind_port
     try:
-        occupancy = await _maybe_await(
-            deps.to_thread(
-                deps.occupants_fn, proc_root, port=declared_port, exclude_pid=exclude_pid
-            )
+        occupancy = await _bounded_occupancy_read(
+            deps, proc_root, declared_port, exclude_pid
         )
     except Exception as exc:  # noqa: BLE001 — an error means not a verified peer
         detail["reason"] = f"occupancy-raised: {type(exc).__name__}: {exc}"
         return False, detail
     tables_state = str(_get(occupancy, "tables_state", "ok"))
     detail["tables_state"] = tables_state
+    if isinstance(occupancy, _OccupancyTimeout):
+        # #13: the occupancy read did not answer within the bound — an unknown
+        # state is NEVER a verified peer.
+        detail["reason"] = "occupancy-timeout"
+        return False, detail
     holders = tuple(_get(occupancy, "holders", ()) or ())
     unresolved = _get(occupancy, "unresolved_inodes", frozenset()) or frozenset()
     if tables_state != "ok" or not holders or unresolved:
@@ -1953,7 +2016,14 @@ async def _start_and_wait(
     DD3: an ``already-exists`` collision routes through the in-roll bounded
     retry (wait for unload + retry ``systemd-run``) — see
     :func:`_handle_start_collision`.
-    DD6: ``started:ok`` is committed only when the replacement is verified.
+    DD6: ``started:ok`` is committed only when the FULL tuple holds — unit
+    ACTIVE + a LIVE MainPID (the unit half, read on the same tick as the
+    probe) + listener + ``/views/livez`` (the probe's own verdict) — AND, on
+    the E13 roll path, the ``ok_extra`` hook PROVED the replacement
+    (``replacement_verified: true``). An absent ``replacement_verified`` key
+    is NOT a proof: the row may never claim a verification that did not
+    happen. A path that cannot prove the tuple lands
+    ``started:unhealthy-after-bound`` + alarm, never ``started:ok``.
     """
     retry_params = roll_retry if roll_retry is not None else RollRetryParams()
 
@@ -2024,14 +2094,17 @@ async def _start_and_wait(
             exc,
         )
         try:
-            await _maybe_await(deps.alarm_fn(OUTCOME_START_PENDING, {
+            # The alarm NAMES the failure (``start-pending-write-failed``), not
+            # the successful row's own outcome — the two are different events.
+            await _maybe_await(deps.alarm_fn(OUTCOME_START_PENDING_WRITE_FAILED, {
                 "error": f"start-pending commit failed: {exc}",
                 "suspected_cause": "audit-write-failed",
                 "roll_generation": roll_generation,
                 "unit_name": unit_name,
             }))
-        except Exception:  # noqa: BLE001 — alarm best-effort
-            logger.warning("satellite ensure alarm_fn failed: %s", exc)
+        except Exception as alarm_exc:  # noqa: BLE001 — alarm best-effort
+            # The ALARM's own failure is logged — never the outer write exc.
+            logger.warning("satellite ensure alarm_fn failed: %s", alarm_exc)
     rg_detail: Dict[str, Any] = {
         "roll_generation": roll_generation,
         "start_pending_committed": start_pending_committed,
@@ -2116,24 +2189,45 @@ async def _start_and_wait(
 
         if bool(_get(last_living, "living", False)):
             extra: Dict[str, Any] = {}
-            verified = True
+            # ── DD6 — the FULL tuple, on EVERY path ───────────────────────
+            # `started:ok` requires: unit ACTIVE + a LIVE MainPID (the unit
+            # half — computable on every path, from the SAME tick's unit
+            # query) + listener + `/views/livez` (the health half — the
+            # probe's own verdict, which is what gated this branch).
+            unit_ok = bool(
+                found
+                and active_state in _UNIT_ACTIVE_STATES
+                and int(_get(last_state, "main_pid") or 0) > 0
+            )
             if ok_extra is not None:
                 try:
                     extra = dict(await ok_extra() or {})
                 except Exception as exc:  # noqa: BLE001 — verification never blocks the report
-                    extra = {"ok_extra_error": f"{type(exc).__name__}: {exc}"}
+                    extra = {
+                        "ok_extra_error": f"{type(exc).__name__}: {exc}",
+                        "replacement_verified": False,
+                    }
                     verified = False
-                if verified:
-                    verified = bool(extra.get("replacement_verified", True))
+                # DD6: the roll path must PROVE the replacement. An ABSENT
+                # `replacement_verified` key is NOT a proof — the old
+                # `get(..., True)` default CLAIMED a verification that never
+                # happened, so a hook that returned no verdict could land
+                # `started:ok` with an UNVERIFIED replacement.
+                replacement_verified = bool(extra.get("replacement_verified", False))
+                extra["replacement_verified"] = replacement_verified
+                verified = unit_ok and replacement_verified
             else:
-                verified = bool(
-                    found
-                    and active_state in _UNIT_ACTIVE_STATES
-                    and int(_get(last_state, "main_pid") or 0) > 0
-                )
+                verified = unit_ok
                 extra = {"replacement_verified": verified}
             detail = {
                 **extra,
+                "dd6": {
+                    "listener_livez": True,
+                    "unit_active": unit_ok,
+                    "unit_main_pid": _get(last_state, "main_pid"),
+                    "replacement_verified": bool(extra.get("replacement_verified", False)),
+                    "verified": verified,
+                },
                 "probe": str(_get(last_living, "detail", "")),
                 "unit": {
                     "found": found,
@@ -2148,7 +2242,9 @@ async def _start_and_wait(
             if not verified:
                 detail["summary"] = (
                     "satellite not verified after the post-start bound "
-                    "(replacement_verified=false) — left running, alarm raised"
+                    "(DD6: replacement_verified="
+                    f"{detail['dd6']['replacement_verified']}, unit_active="
+                    f"{detail['dd6']['unit_active']}) — left running, alarm raised"
                 )
                 await auditor.finish(
                     OUTCOME_STARTED_UNHEALTHY,

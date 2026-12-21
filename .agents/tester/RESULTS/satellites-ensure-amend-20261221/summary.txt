@@ -1,0 +1,168 @@
+# satellites-ensure-amend-20261221 — evidence summary
+
+Lane: feature/satellites-roll-silent-exit @ /home/nea/ensemble-src-wt-satellites-roll-silent-exit
+HEAD: eff0c96b5 (bump 0.32.117) → working tree (uncommitted)
+Scope: daemon/satellites/ensure.py · daemon/repositories/satellites/models.py ·
+       tests/unit/satellites/test_ensure.py · tests/unit/satellites/test_roll_retry.py ·
+       test/packs/satellites_roll_mutation_test.sh · test/packs/satellites_roll_mutation_pin.py ·
+       test/packs/satellites_roll_rehearsal_test.sh
+
+## Items closed (per item: file:line + rule + what changed)
+
+### W6 — DD6 conformance on the ROLL path
+File: daemon/satellites/ensure.py :: _start_and_wait (living branch, ~2189-2285)
+Rule: `started:ok` requires the FULL DD6 tuple on EVERY path — unit ACTIVE + a
+      LIVE MainPID (the unit half, read on the same tick as the probe) + listener
+      + /views/livez (the probe's own verdict) AND, on the E13 roll path, the
+      `_verify_new_release` verdict (`replacement_verified: true`).
+Change: the roll path no longer trusts `extra.get("replacement_verified", True)`.
+       An ABSENT `replacement_verified` key is now NOT a proof (default False), and
+       the unit half is ANDed into the verdict on the roll path too. A path that
+       cannot prove the tuple lands `started:unhealthy-after-bound` + alarm, never
+       `started:ok`. Detail carries a `dd6` sub-dict naming which leg failed.
+Real-world proof: the S2-FULL rehearsal roll landed `started:ok` with
+       `dd6 = {listener_livez: true, unit_active: true, unit_main_pid: 2175936,
+       replacement_verified: true, verified: true}` — no false negative.
+
+### W4 — stale audit vocabulary
+File: daemon/repositories/satellites/models.py (docstring ~54-105; constant
+      comment ~186-195; OUTCOME_STARTED_REPLACEMENT_UNVERIFIED comment ~182-184)
+Change: the three stale paragraphs now state the single source of truth:
+       `started:ok` = the FULL DD6 tuple (unit ACTIVE + live MainPID + listener +
+       livez) + the E13 re-verify verdict;
+       `started:replacement-unverified` is ALARM-ONLY and the ROW lands
+       `started:unhealthy-after-bound` with `replacement_verified: False`;
+       `started:unhealthy-after-bound` covers both "unit active but not living"
+       and "living but not verified" shapes.
+
+### G1 LOG-HALF pin
+Files: tests/unit/satellites/test_ensure.py (3 new pins:
+       test_g1_log_half_terminal_success_emits_outcome_log_line,
+       test_g1_log_half_terminal_failure_emits_outcome_log_line,
+       test_g1_log_half_refusal_emits_outcome_log_line)
+       test/packs/satellites_roll_mutation_pin.py (test_m20_...)
+       test/packs/satellites_roll_mutation_test.sh (M20 leg)
+Change: the OUTCOME LOG LINE (not only the audit row) is now pinned for a
+       terminal success (`started:ok`), a terminal failure (`start-failed:unit-busy`)
+       and a refusal (`refused-version-unestablished`), via `caplog` on the
+       `daemon.satellites` logger. Dropping the emitter's log call (M20) turns
+       the pin RED.
+
+### #13 — bounded occupancy reads
+File: daemon/satellites/ensure.py (new `_OCCUPANCY_READ_TIMEOUT_S` = 5.0,
+      `_OccupancyTimeout` sentinel, `_bounded_occupancy_read` helper; the four
+      sites: _handle_not_living, _handle_living, _verify_new_release, _peer_serving)
+Change: every occupancy read rides `asyncio.wait_for(..., timeout=5.0)`. A timeout
+      surfaces as an UNREADABLE occupancy (the same shape a failed read has) so
+      the branch refuses loudly / declines to call a collider a verified peer —
+      never a silent success.
+
+### Nits
+File: daemon/satellites/ensure.py (start-pending write-failure alarm ~2090-2110)
+Change: the alarm NAMES the failure (`start-pending-write-failed`, a new
+      ALARM-ONLY vocabulary entry in models.py) instead of reusing
+      `start-pending`, and the inner handler logs its OWN exception — never the
+      outer write exc.
+File: test/packs/satellites_roll_rehearsal_test.sh (~24-33)
+Change: the scratch dir uses `mktemp -d /tmp/satellites-roll-repro-rehearsal-XXXXXX`
+      (fence-compatible template) instead of a `$$` PID template + `mkdir -p`,
+      which could silently reuse a stale scratch dir.
+
+### New DD6 pins
+Files: tests/unit/satellites/test_ensure.py
+       (test_dd6_roll_started_ok_requires_the_unit_half,
+        test_dd6_absent_replacement_verified_key_is_not_a_proof)
+       test/packs/satellites_roll_mutation_pin.py
+       (test_m21_dd6_roll_started_ok_requires_the_unit_half,
+        test_m22_absent_replacement_verified_key_is_not_a_proof)
+       test/packs/satellites_roll_mutation_test.sh (M21, M22 legs)
+Change: pins that `started:ok` on the roll path requires the unit half AND a
+       proven replacement, and that an absent `replacement_verified` key is NOT
+       a proof.
+
+## Gate results
+
+- `timeout 300 bash test/packs/satellites_unit_test.sh` → RESULT: PASS
+  459 passed, 1 warning, 16.12s wall.
+- `timeout 300 bash test/packs/satellites_roll_mutation_test.sh` → RESULT: PASS
+  BASELINE + M1, M2, M3, M4, M20, M21, M22 all RED→GREEN, 114.05s wall.
+- `timeout 300 bash test/packs/satellites_roll_rehearsal_test.sh` → RESULT: PASS
+  S4-FULL: 7 daemon.satellites lines, terminal=start-failed:unit-busy, 1 alarm
+  S2-FULL: terminal=started:ok replacement_verified=True (DD6 tuple verified:
+           unit_active=true, unit_main_pid=2175936, listener_livez=true,
+           replacement_verified=true, verified=true)
+  S3-FULL: terminal=started:ok
+  S1: terminal=refused-version-unestablished alarm_lines=1
+- Pre-flight (daemon import from worktree): PASS.
+- Direct pytest: tests/unit/satellites/test_ensure.py + test_roll_retry.py:
+  92 passed (post-amendment).
+
+## MUTATION PROOF lines (RED → GREEN, all mutations)
+
+- MUTATION 1: RED (rc=1) → GREEN — silent lost-race return
+- MUTATION 2: RED (rc=1) → GREEN — raising query_state_fn swallowed
+- MUTATION 3: RED (rc=1) → GREEN — done-callback removed
+- MUTATION 4: RED (rc=1) → GREEN — retry cap ignored
+- MUTATION 20: RED (rc=1) → GREEN — emitter's outcome LOG LINE dropped
+  (also turns M1 RED, as expected)
+- MUTATION 21: RED (rc=1) → GREEN — DD6 unit half dropped on the roll path
+- MUTATION 22: RED (rc=1) → GREEN — absent replacement_verified key read as a proof
+
+Evidence files: *.txt (NOT *.log — *.log is gitignored) under this directory.
+
+## Deviations
+
+1. Rehearsal scratch-dir nit — the literal template requested
+   (`mktemp -d /tmp/satellites-roll-rehearsal-XXXXXX`) does NOT satisfy the rig's
+   own fence, which requires `--rig-dir` to start with `/tmp/satellites-roll-repro-`
+   (rig_roll_repro.py:1236). The literal requested template would have produced
+   `--rig-dir /tmp/satellites-roll-rehearsal-XXXXXX`, which the rig refuses.
+   Implemented instead: `mktemp -d /tmp/satellites-roll-repro-rehearsal-XXXXXX`,
+   which keeps the `mktemp -d` + unique-suffix intent (no PID collision, no reuse
+   of a stale scratch dir) AND the rig's fence. The defect fixed is the same:
+   a `$$`-PID template + `mkdir -p` could silently reuse a stale scratch dir.
+
+2. Plan DD6 amendment (the tuple IS computable on the roll path, so no deviation
+   is required — the conformance is implemented). Optional sharpening text for
+   the dispatcher to land in roll-silent-exit-fix-plan.md §DD6 (verbatim):
+
+   "DD6 — Verified before done. `started:ok` requires the FULL tuple on EVERY
+   path: unit ACTIVE + a LIVE MainPID (the unit half, read on the same tick as
+   the probe) + listener + `/views/livez` (the health half, the probe's own
+   verdict) AND — on the E13 roll path — the `_verify_new_release` verdict
+   (`replacement_verified: true`). An ABSENT `replacement_verified` key is NOT a
+   proof: the row may never claim a verification that did not happen. A path
+   that cannot prove the tuple lands `started:unhealthy-after-bound` + alarm —
+   never `started:ok`."
+
+3. Runbook replacement text for docs/runbooks/satellites-cutover.md (verbatim,
+   for the single-owner runbook step; I did NOT edit the file):
+
+   Line 488 (the `started:ok` row):
+   BEFORE: `| `started:ok` | Transient unit answered health within the bound (`replacement_verified: false` when the E13 re-verify could not confirm the new listener's release) |`
+   AFTER:  `| `started:ok` | Transient unit answered health within the bound AND the FULL DD6 tuple held: unit ACTIVE + live MainPID + listener + `/views/livez` (the unit half is read on the same tick as the probe; the listener/livez half is the probe's own verdict) AND — on the E13 roll path — the `_verify_new_release` verdict (`replacement_verified: true`). An ABSENT `replacement_verified` key is NOT a proof. A path that cannot prove the tuple never lands here — it lands on `started:unhealthy-after-bound`. |`
+
+   Line 496 (the `started:replacement-unverified` row):
+   BEFORE: `| `started:replacement-unverified` | **ALARM-ONLY** — never a row outcome: the row stays `started:ok` with `replacement_verified: false` in detail; this string only names the alarm |`
+   AFTER:  `| `started:replacement-unverified` | **ALARM-ONLY** — never a row outcome: the E13 re-verify failed AFTER the unit answered health. The audit ROW lands `started:unhealthy-after-bound` with `replacement_verified: False` in its detail (DD6 — an unverified post-start path is never `started:ok`); this string names the alarm raised alongside it. |`
+
+4. `refused-version-unestablishable` vs the plan's `refused-version-unestablishable`:
+   the plan (§0, DD4) spells it `refused-version-unestablishable`, but the
+   code's vocabulary (models.py:163) is `refused-version-unestablished`. I did
+   NOT rename the constant (that would ripple through the whole vocabulary +
+   the monitor's trigger list, which belongs to the monitor sibling). Reported
+   for the dispatcher to reconcile in the plan/doc wording.
+
+5. The rehearsal pack reports "CLEANUP: DIRTY" because the LIVE satellite unit
+   `ensemble-satellite-views@live.service` is loaded/active on this host. The rig
+   never touched it (satellite_unit_stop = "not loaded" for the fenced unit);
+   the census flags it as a pre-existing host condition. No live acts were
+   performed.
+
+## Files NOT touched (siblings' paths)
+daemon/satellites/monitor.py, daemon/api.py, scripts/upgrade/*, docs/runbooks/*,
+tests/unit/satellites/test_monitor.py, test/packs/satellites_monitor_pins_test.sh,
+test/packs/satellites_unit_test.sh, test/packs/satellites_roll_rehearsal_test.sh's
+rig (test/packs/satellites_roll_rig/*) — all left untouched.
+PYEOF
+echo written

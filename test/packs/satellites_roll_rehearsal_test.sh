@@ -21,8 +21,15 @@ set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || { echo "RESULT: FAIL"; exit 1; }
 cd "$ROOT" || { echo "RESULT: FAIL"; exit 1; }
 
-RIG_DIR="/tmp/satellites-roll-repro-rehearsal-$$"
-mkdir -p "$RIG_DIR" || { echo "RESULT: FAIL"; echo "reason: mktemp"; exit 1; }
+# The scratch dir MUST satisfy the rig's own fence: `--rig-dir` has to start
+# with `/tmp/satellites-roll-repro-` (rig_roll_repro.py:1236). `mktemp -d`
+# (not a `$$` PID template + `mkdir -p`, which can silently REUSE a stale
+# scratch dir from an earlier run) keeps the unique suffix AND the fence.
+RIG_DIR="$(mktemp -d /tmp/satellites-roll-repro-rehearsal-XXXXXX)" || {
+  echo "RESULT: FAIL"
+  echo "reason: mktemp -d failed"
+  exit 1
+}
 trap 'rm -rf "$RIG_DIR"' EXIT
 
 PY="${SATELLITES_TEST_PYTHON:-/home/nea/ensemble-src/.venv/bin/python}"
