@@ -248,6 +248,49 @@ class TestAmbientKvToolHeld:
         )
         assert ambient_kv_tool_held(meta) is False
 
+    def test_empty_allow_with_deny_matches_the_tool_layer(self) -> None:
+        """The empty-allow + non-empty-deny shape — the DEFAULT-UNIVERSE
+        branch of ``resolve_tool_filter`` — agrees with the real tool
+        surface.
+
+        This is the ONE shape whose answer depends on the tool registry's
+        scan state (the default universe is built from the registered
+        categories). The production daemon is always WARM at assembly time
+        (the instance's tools were built at spawn, which scans the
+        registry), so the pin below warms it explicitly and asserts
+        parity with ``create_instance_tools``.
+        """
+        from unittest.mock import MagicMock
+
+        from daemon.tools.instance import create_instance_tools
+
+        manager = MagicMock(name="InstanceManager")
+        manager.config.llm.allowed_models = []
+        manager.config.daemon.port = 0
+        # Warm the registry the way the spawn path does.
+        create_instance_tools(manager, "iid-warm", "leader")
+
+        meta = SimpleNamespace(
+            tools=SimpleNamespace(allow=[], deny=["edit_file"]),
+            innate_skills=[],
+        )
+        assert ambient_kv_tool_held(meta) is True
+
+    def test_deny_wins_in_every_registry_state(self) -> None:
+        """Deny beats allow regardless of the registry scan state.
+
+        The category name and the tool name are BOTH ``shared_meta_kv``,
+        so the deny entry removes the tool whether it is resolved as a
+        category or as a literal name.
+        """
+        meta = SimpleNamespace(
+            tools=SimpleNamespace(
+                allow=["shared_meta_kv"], deny=["shared_meta_kv"]
+            ),
+            innate_skills=[],
+        )
+        assert ambient_kv_tool_held(meta) is False
+
 
 # ─── B. seam, holder ────────────────────────────────────────────────────────
 
