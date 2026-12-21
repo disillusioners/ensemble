@@ -1,0 +1,60 @@
+# ── REPO SOURCE OF TRUTH — mirror of deployed host artifact ─────────────
+# Host path: ~/.config/systemd/user/ensemble-rag-health-probe.service
+# Commission: RAG-dependency health probe (out-of-daemon runner), 2026-12-21
+# Companion unit: ensemble-rag-health-probe.timer (same directory).
+#
+# WHAT IT RUNS: scripts/maintenance/rag_health_probe.py — a STANDALONE CLI
+# that runs ONE probe cycle against the LightRAG host and writes the
+# machine-readable receipt to stdout (the journal).  It needs no daemon, no
+# Manager and no daemon event loop: the daemon was DOWN for essentially the
+# whole 2026-12-21 outage (4 h 10 min, 336 failed boots), so a probe that
+# lived inside it would never have fired.
+#
+# WHY THE REPO'S OWN VENV: the script imports the daemon package
+# (daemon.rag.health_probe, daemon.services.rag_health_delivery) and needs
+# httpx + sqlalchemy, so it runs under the checkout's own virtualenv — NOT
+# under the frozen release bundle and NOT under the system python.
+#
+# PATHS: the ExecStart below assumes the ensemble source checkout at
+# /home/nea/ensemble-src (the checkout that owns both the .venv and the
+# daemon package).  Adjust BOTH paths together if the checkout lives
+# elsewhere.  The runner reads its env file from <repo-root>/.env by default
+# (LIGHTRAG_HOST / LIGHTRAG_API_KEY / LIGHTRAG_WORKSPACE / DATABASE_URL).
+#
+# COVERAGE HONESTY: this is a USER-bus unit.  It keeps running while the
+# DAEMON is dead — the point of the placement — but it dies with the user
+# session (no login -> no user bus -> no timer -> no probe).  The SYSTEM bus
+# is the operator's alternative: install the same two unit files under
+# /etc/systemd/system/ and use `systemctl enable --now` (root) instead of
+# `systemctl --user enable --now`.
+#
+# INSTALL (user bus) — the unit files are a REPO ARTIFACT; this lane never
+# installs, enables or starts them:
+#     install -m 0644 scripts/maintenance/ensemble-rag-health-probe.service \
+#         ~/.config/systemd/user/ensemble-rag-health-probe.service
+#     install -m 0644 scripts/maintenance/ensemble-rag-health-probe.timer \
+#         ~/.config/systemd/user/ensemble-rag-health-probe.timer
+#     systemctl --user daemon-reload
+#     systemctl --user enable --now ensemble-rag-health-probe.timer
+#
+# EXIT CODES (the runner's): 0 = a cycle completed — INCLUDING an alert or
+# recovery transition (a detected outage is a SUCCESSFUL probe, not a tool
+# failure) | 1 = unexpected internal error | 2 = usage error | 3 =
+# configuration error (no LIGHTRAG_HOST and no --host).  A non-zero exit
+# therefore means "the probe did not run", never "the RAG host is down".
+#
+# The probe is READ-ONLY against the RAG host: one health GET plus the
+# auto-test POST (1 cycle in 3).  No notification is ever sent from this
+# unit unless the runner is invoked without --capture-only.
+# ────────────────────────────────────────────────────────────────────────
+[Unit]
+Description=Out-of-daemon RAG-dependency health probe (one cycle)
+
+[Service]
+Type=oneshot
+ExecStart=/home/nea/ensemble-src/.venv/bin/python /home/nea/ensemble-src/scripts/maintenance/rag_health_probe.py --once
+# The fidelity probe's worst case is the configured RAG timeout (120 s
+# default); the systemd default (90 s) would cut a slow cycle short.
+TimeoutStartSec=180
+StandardOutput=journal
+StandardError=journal
