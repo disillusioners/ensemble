@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [v0.32.119] — 2026-12-21
+
+### Blueprint token-cost round 2 SECOND RE-CUT at the next free slot (stage-only, no promote)
+
+- **This is the SECOND RE-CUT of the round-2 blueprint-token-cost release**, again at the next free slot (v0.32.118 → v0.32.119) for the same structural reason the v0.32.118 section records: the integration tip moved under a CONCURRENT, UNRELATED lane while v0.32.118 was being staged, and a pushed tag can never be re-cut. The v0.32.117 and v0.32.118 tags are immutable: never re-cut, never deleted, never moved.
+- **What changed relative to v0.32.118** (the review fixes only):
+  - **The `## Knowledge Base` holder/non-holder figure is corrected to 34 holders / 21 non-holders**, measured with the WARM metadata registry (production warms the registry at boot) over the 55 `agents/*/meta.json` files. `project-manager` and `wanderer` are the two agents whose resolution FLIPS between a warm and a cold registry (they name the literal `explore` tool rather than the `knowledge` category); the earlier 32/23 figure and the unconditional "registry-state-independent" claim are corrected accordingly.
+  - **The KV render budget's DEAD sort is deleted** and the policy it actually implements is NAMED: the keys are shed in DESCENDING KEY-NAME order (the greatest key name first) until the escaped body fits `KV_RENDER_SECTION_CAP_CHARS`, counted in `_omitted_kv_keys`. Behaviour is proven identical: the committed measurement receipts reproduce unchanged.
+- The content is otherwise IDENTICAL to the v0.32.117 / v0.32.118 sections — see the `## [v0.32.117]` section below for the full change list and every measured token figure (none is restated here).
+- **Release pin:** stage only, NO promote, no live restart, no live config change; the ceremony is the Emperor's. ZERO migrations.
+
 ## [v0.32.118] — 2026-12-21
 
 ### Blueprint token-cost round 2 RE-CUT at the next free slot (stage-only, no promote)
