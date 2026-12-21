@@ -79,12 +79,46 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 # ───────────────────────────────────────────────────────────────────────────
 # Constants (fenced)
 # ───────────────────────────────────────────────────────────────────────────
-WT = "/home/nea/ensemble-src-wt-satellites-build"
+# The tree under proof.
+#
+# DEFAULT = the tree THIS SCRIPT LIVES IN. The harness sits at
+# <repo>/test/packs/satellites_phase1_proof.py, so the repo root is
+# Path(__file__).resolve().parents[2] — the SAME derivation the thin wrappers
+# use (ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"). The old
+# hard-coded sibling worktree made every OTHER worktree die at import
+# (ModuleNotFoundError: No module named 'daemon') and would silently certify
+# the WRONG tree if that path ever reappeared.
+#
+# SATELLITES_PROOF_WT is the deliberate cross-tree override. The wrappers
+# export their own BASH_SOURCE-derived ROOT under that name (ONE source of
+# truth); a caller may point it elsewhere on purpose. An override that differs
+# from the script's own tree is ANNOUNCED and recorded in the evidence — a
+# wrong tree is never certified silently.
+_SCRIPT_ROOT = Path(__file__).resolve().parents[2]
+_WT_OVERRIDE = (os.environ.get("SATELLITES_PROOF_WT") or "").strip()
+WT = os.path.realpath(_WT_OVERRIDE) if _WT_OVERRIDE else str(_SCRIPT_ROOT)
+if not _WT_OVERRIDE:
+    WT_SOURCE = "script-location"
+elif WT == str(_SCRIPT_ROOT):
+    WT_SOURCE = "env:SATELLITES_PROOF_WT(=script-location)"
+else:
+    WT_SOURCE = "env:SATELLITES_PROOF_WT(cross-tree)"
+WT_CROSS_TREE = WT != str(_SCRIPT_ROOT)
+if not os.path.isfile(os.path.join(WT, "daemon", "__init__.py")):
+    raise SystemExit(
+        f"proof target {WT!r} has no daemon package (resolved via {WT_SOURCE}) — "
+        f"the harness must live in the tree it proves"
+    )
+if WT_CROSS_TREE:
+    print(f"[satellites-proof] CROSS-TREE RUN: proving {WT} "
+          f"(script tree {_SCRIPT_ROOT}; source {WT_SOURCE})", file=sys.stderr)
+
 INTERP = "/home/nea/ensemble-src/.venv/bin/python"
 SANCTIONED_BASE = "/home/nea/ensemble-src"
 
@@ -564,6 +598,8 @@ class Rig:
         self.product_changed: List[str] = []
         self.fragment_path: Optional[str] = None
         self.footprints: List[Dict[str, Any]] = []
+        self.db_tier_created = False
+        self.db_tier_state = "not-touched"
         self.env_db: Dict[str, str] = {}
         self.king_root = os.path.join(self.rig_root, "king")
         self.gate_root = os.path.join(self.rig_root, "gate-root")
@@ -690,7 +726,83 @@ class Rig:
             "forbidden": list(FORBIDDEN_PORTS), "self_system": SELF_SYSTEM_PORT,
             "worktree": real_wt, "interpreter": INTERP, "daemon_file": self.daemon_file,
             "rig_root": self.rig_root, "rigid": self.rigid,
+            "wt_source": WT_SOURCE, "wt_script_root": str(_SCRIPT_ROOT),
+            "wt_cross_tree": WT_CROSS_TREE,
         }
+
+    # ── DB-tier runtime file (the rogue-containment gate) ────────────────
+    # The satellite children boot with --install-dir <WT>, so the PRODUCT's
+    # DB-resolution fence (daemon/ensemble_config.py:300-327) sees
+    # tier=ambient whenever <WT>/data/ensemble.json is ABSENT (POSTGRES_*
+    # arrive from <WT>/.env) and refuses the boot (exit 78 / status=78/CONFIG).
+    # Every other satellite rig in this repo solves it the same way — write the
+    # GITIGNORED file as a literal "{}" at setup and remove it at cleanup:
+    #   test/packs/satellites_nc12_joint_test.sh:287-295 (write) / :140-142 (rm)
+    #   test/packs/satellites_roll_rig/rig_roll_repro.py:811-825
+    # This harness had NO handling at all — it only passed because the
+    # build-lane tree carried a leftover file.
+    def _db_tier_path(self) -> str:
+        """The ONE permitted path: <derived WT>/data/ensemble.json.
+
+        Escape guard (mirrors the nc12 pack's case-guard): the path is derived
+        ONLY from the derived WT — never from $HOME — the WT must be a
+        SANCTIONED worktree, and it must NOT be the live install root.
+        Returns "" when the guard refuses (the caller then refuses the run).
+        """
+        real_wt = os.path.realpath(WT)
+        if real_wt == os.path.realpath(SANCTIONED_BASE):
+            return ""          # never the live install root
+        if not real_wt.startswith("/home/nea/ensemble-src-wt-"):
+            return ""          # never an unsanctioned tree
+        data_dir = os.path.join(real_wt, "data")
+        path = os.path.join(data_dir, "ensemble.json")
+        if os.path.realpath(os.path.dirname(path)) != data_dir:
+            return ""          # data/ is a symlink out of the tree — refuse
+        return path
+
+    def enable_db_tier_file(self) -> str:
+        """Create <WT>/data/ensemble.json ("{}") if ABSENT; never overwrite.
+
+        Returns "pre-existing" (left untouched) or "rig-created" (the cleanup
+        owns the removal). Mirrors satellites_nc12_joint_test.sh:287-295.
+        """
+        path = self._db_tier_path()
+        if not path:
+            raise RigRefusal(
+                f"db-tier file refused: WT={WT} is not a sanctioned worktree "
+                f"(or resolves to the live install root)"
+            )
+        if os.path.exists(path):
+            self.db_tier_created = False
+            self.db_tier_state = "pre-existing"
+            return self.db_tier_state
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("{}\n")
+        except OSError as exc:
+            raise RigRefusal(f"cannot create the tier-1 runtime json {path}: {exc}")
+        self.db_tier_created = True
+        self.db_tier_state = "rig-created"
+        print(f"DB-TIER-FILE: rig-created {path} "
+              f"(gitignored data/; removed by cleanup)", flush=True)
+        return self.db_tier_state
+
+    def disable_db_tier_file(self) -> dict:
+        """Remove <WT>/data/ensemble.json ONLY if THIS rig created it."""
+        path = self._db_tier_path()
+        if not path:
+            return {"removed": False, "reason": "refused: path guard (unsanctioned WT)"}
+        if not self.db_tier_created:
+            return {"removed": False, "reason": "pre-existing file — not rig-created, left untouched"}
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            return {"removed": False, "reason": "already absent"}
+        except OSError as exc:
+            return {"removed": False, "reason": f"{type(exc).__name__}: {exc}"}
+        self.db_tier_created = False
+        return {"removed": True, "path": path}
 
     def acquire_lock(self, timeout_s: float = 60.0) -> None:
         import fcntl
@@ -1435,6 +1547,7 @@ class Rig:
             "targets": {
                 "wt": WT, "interpreter": INTERP, "sat_port": SAT_PORT,
                 "main_port": MAIN_PORT, "mock_port": self.mock_port,
+                "db_tier_file": self.db_tier_state,
                 "king_root": self.king_root, "gate_root": self.gate_root,
                 "foreign_root": self.foreign_root, "fake_home": self.fake_home,
             },
@@ -1525,6 +1638,8 @@ class Rig:
         details["port_free"] = free
         # 4b. the ONE real-HOME file (G3-FRAGMENT): exact-filename allow-list
         details["fragment_cleanup"] = self.remove_fragment()
+        # 4c. the tier-1 runtime json THIS rig created (never a pre-existing one)
+        details["db_tier_file_cleanup"] = self.disable_db_tier_file()
         # 5. census
         sat_units = unit_list("ensemble-satellite-*")
         proof_units = unit_list("satellites-proof-*")
@@ -2875,6 +2990,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     started = time.monotonic()
     try:
         info = rig.fences()
+        # the tier-1 runtime json BEFORE any satellite child is planted/started
+        # (the rogue-containment gate refuses the boot without it)
+        info["db_tier_file"] = rig.enable_db_tier_file()
         print("RIG " + json.dumps(info, default=str, sort_keys=True), flush=True)
         rig.product_before = product_fingerprint()
         preflight = rig.product_preflight()

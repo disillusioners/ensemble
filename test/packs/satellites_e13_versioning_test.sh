@@ -75,6 +75,11 @@ cd "$ROOT" || {
     echo "reason: cannot cd to $ROOT"
     exit 1
 }
+# ONE source of truth for the harness: the tree THIS wrapper lives in — the
+# same root the daemon-import guard below checks, and the same root the
+# harness derives from its own location (<repo>/test/packs/<harness> → parents[2]).
+# A caller's deliberate cross-tree SATELLITES_PROOF_WT override is preserved.
+export SATELLITES_PROOF_WT="${SATELLITES_PROOF_WT:-$ROOT}"
 
 PY="${SATELLITES_TEST_PYTHON:-/home/nea/ensemble-src/.venv/bin/python}"
 if [ ! -x "$PY" ]; then
@@ -99,7 +104,7 @@ if [ ! -f "$HARNESS" ]; then
     exit 1
 fi
 
-echo "[$PACK_NAME] group=$GROUP interpreter=$PY timeout=280s"
+echo "[$PACK_NAME] group=$GROUP interpreter=$PY timeout=280s proof_wt=$SATELLITES_PROOF_WT"
 timeout --kill-after=10 280 "$PY" "$HARNESS" --group "$GROUP" "$@"
 RC=$?
 
