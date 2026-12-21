@@ -1,0 +1,32 @@
+..F.                                                                     [100%]
+=================================== FAILURES ===================================
+_______________________ test_m3_done_callback_registered _______________________
+
+    def test_m3_done_callback_registered():
+        import importlib.util
+        import os
+        # The pin runs with cwd=overlay and PYTHONPATH=overlay. Read the overlay's
+        # api.py SOURCE without importing daemon.api (its module level builds the app).
+        spec = importlib.util.find_spec("daemon")
+        pkg_dir = os.path.dirname(os.path.abspath(spec.origin))
+        src = open(os.path.join(pkg_dir, "api.py")).read()
+        # The registration must be a REAL statement, not commented/guarded away:
+        # a line that starts (after indentation) with the call itself.
+        real_calls = [
+            ln for ln in src.splitlines()
+            if ln.strip().startswith("_sat_task.add_done_callback(")
+        ]
+>       assert real_calls, "done-callback registration removed (M3)"
+E       AssertionError: done-callback registration removed (M3)
+E       assert []
+
+satellites_roll_mutation_pin.py:261: AssertionError
+=============================== warnings summary ===============================
+satellites_roll_mutation_pin.py::test_m1_emitter_present
+  /tmp/satellites-roll-mut-1820771/satellites_roll_mutation_pin.py:190: DeprecationWarning: There is no current event loop
+    res = asyncio.get_event_loop().run_until_complete(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED satellites_roll_mutation_pin.py::test_m3_done_callback_registered - As...
+1 failed, 3 passed, 1 warning in 16.95s

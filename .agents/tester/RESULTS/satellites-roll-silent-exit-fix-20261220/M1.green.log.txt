@@ -1,0 +1,8 @@
+....                                                                     [100%]
+=============================== warnings summary ===============================
+satellites_roll_mutation_pin.py::test_m1_emitter_present
+  /tmp/satellites-roll-mut-1820771/satellites_roll_mutation_pin.py:190: DeprecationWarning: There is no current event loop
+    res = asyncio.get_event_loop().run_until_complete(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+4 passed, 1 warning in 16.72s

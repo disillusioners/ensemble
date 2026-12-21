@@ -1,0 +1,75 @@
+...F                                                                     [100%]
+=================================== FAILURES ===================================
+__________________________ test_m4_retry_cap_honored ___________________________
+
+    def test_m4_retry_cap_honored():
+        import asyncio
+        rec = _Rec()
+        alarms = []
+        starts = {"n": 0}
+    
+        class _CapBreach(RuntimeError):
+            pass
+    
+        async def start_fn(plan):
+            starts["n"] += 1
+            rec.add("start", plan.argv)
+            if starts["n"] > 50:
+                # The pin's OWN hard stop: an uncapped retry loop would otherwise
+                # grow the ensure's attempt ledger without bound (OOM).
+                raise _CapBreach(f"start called {starts['n']} times - retry loop is unbounded")
+            return SU.StartCall(ok=False, refused_reason="already-exists", returncode=1, stderr="collision")
+    
+        async def q(unit_name):
+            # never unloads
+            return SU.UnitState(found=True, active_state="active", main_pid=None)
+    
+        deps = _make_deps(rec, start_fn=start_fn, query_state_fn=q, alarm_sink=alarms)
+        deps.occupants_fn = lambda proc_root="/proc", port=0, exclude_pid=None: _occupancy()
+    
+        class RRepo:
+            def __init__(self):
+                self.rows = []
+    
+            def commit(self, row):
+                self.rows.append(row)
+                return 1
+    
+            def commit_kill_pending(self, row):
+                return self.commit(row)
+    
+        repo = RRepo()
+        import daemon.satellites.manifest as M
+        manifest = M.fenced_rig_manifest() if hasattr(M, "fenced_rig_manifest") else None
+        params = BK.RollRetryParams(
+            base_delay_s=0.01, per_wait_cap_s=0.02, total_cap_s=0.05, max_attempts=3
+        )
+    
+        res = asyncio.get_event_loop().run_until_complete(
+            EN.satellite_ensure(
+                repo=repo, manifest=manifest, env_name="dev-fenced-rig", main_port=18080,
+                install_dir="/r", execstart=("/r/ensemble-prod", "satellite-exec"),
+                env_token="dev-fenced-rig", platform="linux", deps=deps,
+                roll_retry=params,
+            )
+        )
+        assert res.outcome == OUTCOME_START_FAILED_UNIT_BUSY, f"expected unit-busy, got {getattr(res,'outcome',None)}"
+>       assert starts["n"] <= params.max_attempts, (
+            f"start attempts {starts['n']} exceeded max_attempts={params.max_attempts} (M4)"
+        )
+E       AssertionError: start attempts 4 exceeded max_attempts=3 (M4)
+E       assert 4 <= 3
+E        +  where 3 = RollRetryParams(max_attempts=3, base_delay_s=0.01, factor=2.0, per_wait_cap_s=0.02, total_cap_s=0.05).max_attempts
+
+satellites_roll_mutation_pin.py:318: AssertionError
+------------------------------ Captured log call -------------------------------
+ERROR    daemon.satellites.ensure:ensure.py:563 satellite ensure outcome=start-failed:unit-busy detail={"attempts": [{"attempt": 1, "refused_reason": "already-exists", "returncode": 1, "stderr": "collision"}, {"attempt": 2, "refused_reason": "already-exists", "returncode": 1, "stderr": "collision"}, {"attempt": 3, "refused_reason": "already-exists", "returncode": 1, "stderr": "collision"}, {"attempt": 4, "refused_reason": "already-exists", "returncode": 1, "stderr": "collision"}], "collider_state_pre": [{"active_state": "active", "before_attempt": 2, "found": true, "fragment_path": null, "main_pid": null, "transient": null}, {"active_state": "active", "before_attempt": 3, "found": true, "fragment_path": null, "main_pid": null, "transient": null}, {"active_state": "active", "before_attempt": 4, "found": true, "fragment_path": null, "main_pid": null, "transient": null}, {"active_state": "active", "before_attempt": 5, "found": true, "fragment_path": null, "main_pid": null, "transient": null}], "delays": [0.01, 0.02, 0.04], "disclosure": {"unit_name": "u"}, "last_collider_state_pre": {"active_state": "active", "before_attempt": 5, "found": true, "fragment_path": null, "main_pid": null, "transient": null}, "linger": "yes", "refused_reason": "already-exists", "roll_generation": "ecfd2a9b-856f-4114-9200-0d431c0cce62", "summary": "ghost collision (already-exists) survived every in-roll bounded retry \u2014 occupant killed, replacement NOT started", "suspected_cause": "unit-busy"}
+=============================== warnings summary ===============================
+satellites_roll_mutation_pin.py::test_m1_emitter_present
+  /tmp/satellites-roll-mut-1820771/satellites_roll_mutation_pin.py:190: DeprecationWarning: There is no current event loop
+    res = asyncio.get_event_loop().run_until_complete(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED satellites_roll_mutation_pin.py::test_m4_retry_cap_honored - Assertion...
+1 failed, 3 passed, 1 warning in 24.13s
