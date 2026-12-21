@@ -75,36 +75,16 @@ def create_shared_meta_kv_tools(manager: "InstanceManager", current_instance_id:
     ) -> str:
         """Manage the shared meta KV store for the calling instance.
 
-        The metadata store is partitioned by ``context_key`` (the tree-root
-        instance id of the caller). The ``context_key`` is auto-resolved
-        from your instance, so you do NOT pass it.
+        Partitioned by auto-resolved `context_key` (tree-root instance id); you do NOT pass it.
 
         Args:
-            set_kv: Dict of ``meta_key → meta_value`` to upsert. Existing
-                keys are updated; new keys are inserted. Values may be any
-                JSON-serializable type (str, int, float, bool, list, dict,
-                None). Pass an empty dict or ``None`` to skip.
-            delete_keys: List of ``meta_key`` strings to delete. Missing
-                keys are ignored. Pass an empty list or ``None`` to skip.
-            clear_all: When ``True``, deletes EVERY metadata entry for this
-                ``context_key``. Wins over ``set_kv`` / ``delete_keys`` if
-                both are provided.
+            set_kv: dict meta_key→meta_value to upsert; any JSON value. Empty/None skips.
+            delete_keys: meta_keys to delete; missing ignored. Empty/None skips.
+            clear_all: delete all entries for this context_key; wins over others.
 
-        Operations order when multiple are provided:
-            1. ``delete_keys`` (apply first so it cannot remove rows just
-               inserted by ``set_kv``).
-            2. ``set_kv`` (upsert).
-            3. ``clear_all`` (final state — wins if ``True``, the other
-               two become no-ops).
+        Order: delete_keys, set_kv, clear_all. No args returns current state as JSON.
 
-        Calling with no arguments (all ``None`` / ``False``) returns the
-        current state as JSON without mutating anything — useful as a
-        read-only ``list``.
-
-        Returns:
-            JSON string of ``{meta_key: meta_value}`` representing the
-            current state after the requested operations. On error, a
-            JSON object ``{"_error": "..."}``.
+        Returns: JSON {meta_key: meta_value} or {"_error": "..."}.
         """
         # Resolve context_key lazily inside the tool body — never at
         # factory time, so an unfilled manager does not break import
@@ -155,5 +135,40 @@ def create_shared_meta_kv_tools(manager: "InstanceManager", current_instance_id:
                 e,
             )
             return json.dumps({"_error": "metadata operation failed; see server logs"})
+
+    shared_meta_kv._full_doc_ = """Manage the shared meta KV store for the calling instance.
+
+The metadata store is partitioned by ``context_key`` (the tree-root
+instance id of the caller). The ``context_key`` is auto-resolved
+from your instance, so you do NOT pass it.
+
+Args:
+    set_kv: Dict of ``meta_key → meta_value`` to upsert. Existing
+        keys are updated; new keys are inserted. Values may be any
+        JSON-serializable type (str, int, float, bool, list, dict,
+        None). Pass an empty dict or ``None`` to skip.
+    delete_keys: List of ``meta_key`` strings to delete. Missing
+        keys are ignored. Pass an empty list or ``None`` to skip.
+    clear_all: When ``True``, deletes EVERY metadata entry for this
+        ``context_key``. Wins over ``set_kv`` / ``delete_keys`` if
+        both are provided.
+
+Operations order when multiple are provided:
+    1. ``delete_keys`` (apply first so it cannot remove rows just
+       inserted by ``set_kv``).
+    2. ``set_kv`` (upsert).
+    3. ``clear_all`` (final state — wins if ``True``, the other
+       two become no-ops).
+
+Calling with no arguments (all ``None`` / ``False``) returns the
+current state as JSON without mutating anything — useful as a
+read-only ``list``.
+
+Returns:
+    JSON string of ``{meta_key: meta_value}`` representing the
+    current state after the requested operations. On error, a
+    JSON object ``{"_error": "..."}``.
+"""
+    shared_meta_kv._slim_doc_target = True
 
     return [shared_meta_kv]
