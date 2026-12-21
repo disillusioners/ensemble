@@ -95,7 +95,7 @@ Caps (as shipped):
 - KV_RENDER_OMITTED_TAIL_KEY = "_omitted_kv_keys"
 - KV_RENDER_TRUNCATION_MARKER = "…[truncated +{omitted}c]"
 
-Overflow policy: per-key cap at 2,000 chars (oversize values truncated on their serialized form with an explicit remainder marker; values that fit pass through unchanged). Section cap at 4,096 escaped chars: lowest-priority keys are dropped (counted in the synthetic `_omitted_kv_keys` tail key — never stubbed, no dead pointers). Byte-stability verified against the stable-id supersede tests.
+Overflow policy: per-key cap at 2,000 chars (oversize values truncated on their serialized form with an explicit remainder marker; values that fit pass through unchanged). Section cap at 4,096 escaped chars: keys are shed in DESCENDING KEY-NAME order until the escaped body fits (counted in the synthetic `_omitted_kv_keys` tail key — never stubbed, no dead pointers). **[CORRECTED 2026-12-21, review residual R3: this line previously read "lowest-priority keys are dropped" — a policy that NEVER EXISTED. The value-length sort it described was dead code (immediately overwritten by `sorted(shed_order, reverse=True)`) and was deleted in the review-fix round; the real policy is named above. No figure in this document was touched by the correction.]** Byte-stability verified against the stable-id supersede tests.
 
 Measurement: ari per_call cl100k 64,620 (round-1 base, new harness) -> 58,622 (round-2 tip), -5,998 (-9.3%); explorer 17,956 -> 15,521 (-2,435, -13.6%); sonic-coder 18,845 -> 16,815 (-2,030, -10.8%). Tool-schema totals unchanged (27,449 ari et al.).
 
