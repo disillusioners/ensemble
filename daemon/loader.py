@@ -988,13 +988,41 @@ def load_agent_prompts(agent_dir: Path) -> dict[str, str]:
     return prompts
 
 
+def _kb_block_allowed(agent_meta: Any) -> bool:
+    """Should the ``## Knowledge Base`` block be injected for this agent?
+
+    Fail-open (block injected) on any ambiguity — the block is a content
+    change, never a capability change, and we never under-inject an
+    ambiguous role.
+    """
+    try:
+        from daemon.services.context_messages import kb_block_require_tool_enabled
+    except Exception:  # pragma: no cover — defensive
+        return True
+    try:
+        if not kb_block_require_tool_enabled():
+            return True  # kill switch OFF -> today's unconditional injection
+    except Exception:  # pragma: no cover — defensive
+        return True
+    try:
+        from daemon.tools._category_gate import agent_holds_tool_category
+    except Exception:  # pragma: no cover — defensive
+        return True
+    try:
+        return agent_holds_tool_category(agent_meta, "knowledge")
+    except Exception:  # pragma: no cover — defensive
+        return True
+
+
 def compose_system_prompt(
     prompts: dict[str, str], 
     skills: dict[str, str] | None = None,
     dynamic_tools: str = "",
     project_experience: str = "",
     recent_memories: str = "",
-    shared_knowledge: str = ""
+    shared_knowledge: str = "",
+    *,
+    agent_meta: Any = None,
 ) -> str:
     """Compose system prompt from prompts dict and optional skills.
     
@@ -1073,7 +1101,8 @@ def compose_system_prompt(
         sections.append(f"## Recent Memories\n\n{recent_memories}")
     
     # 10. Add shared knowledge section (from _prompt_system/knowledge.md)
-    if shared_knowledge.strip():
+    #     GATED on the agent's effective tool allow-list.
+    if shared_knowledge.strip() and _kb_block_allowed(agent_meta):
         # Strip leading H1 heading from knowledge content (file has its own, we add section heading)
         content = shared_knowledge.strip()
         content = re.sub(r'^#\s+.*\n*', '', content, count=1)
@@ -1915,7 +1944,7 @@ def load_and_cache_prompt(
     project_experience = load_project_experience()
     recent_memories = load_recent_memories(agent_dir)
     shared_knowledge = load_shared_knowledge(no_force_explore=no_force_explore)
-    system_prompt = compose_system_prompt(prompts, skills, dynamic_tools, project_experience, recent_memories, shared_knowledge)
+    system_prompt = compose_system_prompt(prompts, skills, dynamic_tools, project_experience, recent_memories, shared_knowledge, agent_meta=meta)
     tokens = estimate_tokens(system_prompt)
 
     # Update cache (include mcp_tool_names and version_tag in cache key).

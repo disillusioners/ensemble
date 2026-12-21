@@ -477,7 +477,7 @@ class TestChildFirstTurnKVPartition:
         # json.dumps'd verbatim — proves the actual KV payload
         # (not a coincidental substring) landed in the rendered
         # block.
-        assert '"chair": "alpha"' in serialized_content, (
+        assert '"chair":"alpha"' in serialized_content, (
             f"shared_meta_kv block must carry the sentinel KV payload "
             f"(rendered from the tree-root partition) — the child's "
             f"first-turn persistent context was built from the "
