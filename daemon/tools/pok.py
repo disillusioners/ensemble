@@ -2263,68 +2263,9 @@ def create_pok_tools(
     ) -> dict:
         """Write one operating-knowledge fact for THIS project.
 
-        Use tool_help() for details. Behavior:
-        - ``slug``: kebab-case [a-z0-9-], <=44 chars. Family-ordered
-          slugs follow ``<family>-<NN>-<tail>`` (e.g.
-          ``pipeline-01-merge-master`` or ``prompt-assent-01-x``); the
-          family head may be multi-token (e.g. ``prompt-assent``); members
-          of a family render adjacently.
-        - ``body``: ONE paragraph, <=240 chars measured AFTER
-          escaping. Newlines, leading '#', '[SYSTEM CONTEXT:' and
-          triple-backticks are REFUSED at write (the content fence, R0).
-        - ``reason``: REQUIRED field (the tool schema enforces presence).
-          The OPERATIONAL CLAIM — why this fact belongs in POK (the
-          gate's primary input). Empty/whitespace is refused
-          (``pok_reason_required``). Be specific: state the operational
-          invariant, not "because" or boilerplate.
-        - ``audience`` (stated at capture, default 'operation'):
-          operation → {ari, leader, devops, sonic-leader,
-          sonic-developer}; implementation → {leader, developer,
-          sonic-developer}; both → every agent on the project.
-          Curator-narrow override is pok_curate's ``audience_agents``.
-        - ``source_tier`` (default 'agent'): omit for agent-captured
-          facts. ``'curated'`` marks a dev-curated immutable
-          reference (a guideline) and is LEADER / PROJECT-MANAGER
-          ONLY — one call captures a curated guideline. Non-curators
-          passing 'curated' are refused (pok_tier_requires_curator).
-          On a supersede, an omitted tier INHERITS the target's tier
-          (content refresh never reclassifies authority); tier flips
-          on a live row are pok_curate's ``source_tier``.
-        - Same slug + same content = no-op echo. Same slug + changed
-          content = SUPERSEDE (the prior row flips superseded with
-          its lineage wire; the successor starts unpinned).
-          Superseding a PINNED or CURATED entry requires leader /
-          project-manager.
-        - The WRITE GATE may ask: a write that needs a confirmation
-          returns {"action": "confirmation_required", "gate_id": ...,
-          "question": ...} and NOTHING is written. Answer it with
-          pok_gate_answer(gate_id, answer); a missing or unclassifiable
-          answer never defaults to accept.
-        - If the LLM judge is UNAVAILABLE (timeout | truncated |
-          unparsable | llm_error), the write is decided by the
-          DETERMINISTIC admissibility checks instead of failing closed;
-          the response then carries {"admission": "heuristic-fallback",
-          "unavailable_reason": ..., "family": ..., "route": ...,
-          "route_fired": false, "store": "pok"} — it is NOT an LLM
-          acceptance, and the ledger records the same marker.
-        - The fallback takes the FAMILY FROM THE WRITE (the slug's own
-          family key). An operating family is admitted into POK; a
-          board/KV family is ROUTED — the fact lands on the board (or
-          in the park receipt) and NEVER in POK, and the response says
-          {"action": "routed", ..., "store": "board"|"park"}; a slug
-          with no family, or an unmapped family, is refused with a
-          typed code and nothing is written.
-        - Admission is refuse-never-evict: at <active_cap> active
-          entries the call refuses naming the archive cure; a family
-          member beyond ``limits.pok_family_max`` active entries
-          refuses (pok_family_full).
-        - ``project_id`` (optional): the TARGET project for a
-          NON-SCOPED caller (the front door) — an existing,
-          non-default project id. Omit it when your instance is
-          project-linked (the scope is then your own project; naming a
-          DIFFERENT project refuses with ``pok_scope_conflict``). The
-          system-default project refuses either way
-          (``pok_default_project``).
+        Use tool_help() for details. ``slug``: kebab-case [a-z0-9-], <=44 chars; ``body``: ONE paragraph, <=240 chars after escaping -- newlines, leading '#', '[SYSTEM CONTEXT:' and triple-backticks are REFUSED (content fence); ``reason``: REQUIRED operational claim (empty refuses, ``pok_reason_required``); ``domain`` (default other) / ``provenance`` (default observed); ``audience``: operation | implementation | both (default operation); ``source_tier``: agent | curated ('curated' is LEADER / PROJECT-MANAGER ONLY, non-curators refused; an omitted tier on supersede INHERITS the target's); ``project_id``: optional TARGET project for a NON-SCOPED caller -- omit when project-linked (a DIFFERENT project refuses ``pok_scope_conflict``, the system-default ``pok_default_project``).
+
+        Same slug + same content = no-op echo; changed content = SUPERSEDE (a PINNED / CURATED supersede is leader / project-manager only). The WRITE GATE may ask: confirmation_required + ``gate_id``, NOTHING written -- answer with pok_gate_answer(gate_id, answer); an unclassifiable answer never defaults to accept. An UNAVAILABLE judge decides deterministically instead (heuristic-fallback, never an LLM acceptance): operating families are admitted, board/KV families are ROUTED to the board (or parked) and never stored in POK, unmapped families are refused. Admission is refuse-never-evict: at <active_cap> active entries the call refuses naming the archive cure; a family beyond ``limits.pok_family_max`` refuses (pok_family_full).
         """
         svc = _service()
         if svc is None:
@@ -2562,34 +2503,81 @@ def create_pok_tools(
                 else {}
             ),
         }
+    pok_upsert._full_doc_ = """Write one operating-knowledge fact for THIS project.
+
+Use tool_help() for details. Behavior:
+- ``slug``: kebab-case [a-z0-9-], <=44 chars. Family-ordered
+  slugs follow ``<family>-<NN>-<tail>`` (e.g.
+  ``pipeline-01-merge-master`` or ``prompt-assent-01-x``); the
+  family head may be multi-token (e.g. ``prompt-assent``); members
+  of a family render adjacently.
+- ``body``: ONE paragraph, <=240 chars measured AFTER
+  escaping. Newlines, leading '#', '[SYSTEM CONTEXT:' and
+  triple-backticks are REFUSED at write (the content fence, R0).
+- ``reason``: REQUIRED field (the tool schema enforces presence).
+  The OPERATIONAL CLAIM — why this fact belongs in POK (the
+  gate's primary input). Empty/whitespace is refused
+  (``pok_reason_required``). Be specific: state the operational
+  invariant, not "because" or boilerplate.
+- ``audience`` (stated at capture, default 'operation'):
+  operation → {ari, leader, devops, sonic-leader,
+  sonic-developer}; implementation → {leader, developer,
+  sonic-developer}; both → every agent on the project.
+  Curator-narrow override is pok_curate's ``audience_agents``.
+- ``source_tier`` (default 'agent'): omit for agent-captured
+  facts. ``'curated'`` marks a dev-curated immutable
+  reference (a guideline) and is LEADER / PROJECT-MANAGER
+  ONLY — one call captures a curated guideline. Non-curators
+  passing 'curated' are refused (pok_tier_requires_curator).
+  On a supersede, an omitted tier INHERITS the target's tier
+  (content refresh never reclassifies authority); tier flips
+  on a live row are pok_curate's ``source_tier``.
+- Same slug + same content = no-op echo. Same slug + changed
+  content = SUPERSEDE (the prior row flips superseded with
+  its lineage wire; the successor starts unpinned).
+  Superseding a PINNED or CURATED entry requires leader /
+  project-manager.
+- The WRITE GATE may ask: a write that needs a confirmation
+  returns {"action": "confirmation_required", "gate_id": ...,
+  "question": ...} and NOTHING is written. Answer it with
+  pok_gate_answer(gate_id, answer); a missing or unclassifiable
+  answer never defaults to accept.
+- If the LLM judge is UNAVAILABLE (timeout | truncated |
+  unparsable | llm_error), the write is decided by the
+  DETERMINISTIC admissibility checks instead of failing closed;
+  the response then carries {"admission": "heuristic-fallback",
+  "unavailable_reason": ..., "family": ..., "route": ...,
+  "route_fired": false, "store": "pok"} — it is NOT an LLM
+  acceptance, and the ledger records the same marker.
+- The fallback takes the FAMILY FROM THE WRITE (the slug's own
+  family key). An operating family is admitted into POK; a
+  board/KV family is ROUTED — the fact lands on the board (or
+  in the park receipt) and NEVER in POK, and the response says
+  {"action": "routed", ..., "store": "board"|"park"}; a slug
+  with no family, or an unmapped family, is refused with a
+  typed code and nothing is written.
+- Admission is refuse-never-evict: at <active_cap> active
+  entries the call refuses naming the archive cure; a family
+  member beyond ``limits.pok_family_max`` active entries
+  refuses (pok_family_full).
+- ``project_id`` (optional): the TARGET project for a
+  NON-SCOPED caller (the front door) — an existing,
+  non-default project id. Omit it when your instance is
+  project-linked (the scope is then your own project; naming a
+  DIFFERENT project refuses with ``pok_scope_conflict``). The
+  system-default project refuses either way
+  (``pok_default_project``).
+""".replace("<active_cap>", str(active_cap))
+    pok_upsert._slim_doc_target = True
 
     @register_tool_category(CATEGORY_NAME)
     @tool
     def pok_query(query: str = "", domain: str | None = None, project_id: str | None = None) -> dict:
         """Read THIS project's operating knowledge (one step).
 
-        Use tool_help() for details. UNIVERSAL READ: returns entries
-        of ALL audiences to any agent on the project — the audience
-        tags gate ACTIVE injection only, never a read (injection is
-        curated; reading is free).
+        Use tool_help() for details. UNIVERSAL READ: ``audience`` tags gate ACTIVE injection only, never a read -- every agent on the project reads every entry.
 
-        Behavior:
-        - ``query``: natural-language ranking (BM25→vector fusion on
-          the shared selector; pinned rows bypass the threshold and
-          always load). Empty query = the ranked baseline (pinned +
-          floor).
-        - ``domain``: optional filter (artifact | deploy | verify |
-          environment | catalog | other).
-        - Superseded lineages ride along per entry (``lineage``);
-          ``embedding_lag`` names entries ranked BM25-only this call
-          (their vector is still minting — never fatal).
-        - ``project_id`` (optional): the TARGET project for a
-          NON-SCOPED caller (the front door) — an existing,
-          non-default project id. Omit it when your instance is
-          project-linked (the scope is then your own project; naming a
-          DIFFERENT project refuses with ``pok_scope_conflict``). The
-          system-default project refuses either way
-          (``pok_default_project``).
+        ``query``: natural-language ranking (BM25->vector fusion; ``pinned`` rows bypass the threshold and always load; empty = the pinned + floor baseline). ``domain``: optional filter (artifact | deploy | verify | environment | catalog | other). ``project_id``: optional TARGET project for a NON-SCOPED caller -- omit when project-linked (a DIFFERENT project refuses ``pok_scope_conflict``, the system-default ``pok_default_project``).
         """
         svc = _service()
         if svc is None:
@@ -2673,59 +2661,39 @@ def create_pok_tools(
         if outcome.embedding_lag_entries:
             result["embedding_lag"] = outcome.embedding_lag_entries
         return result
+    pok_query._full_doc_ = """Read THIS project's operating knowledge (one step).
+
+Use tool_help() for details. UNIVERSAL READ: returns entries
+of ALL audiences to any agent on the project — the audience
+tags gate ACTIVE injection only, never a read (injection is
+curated; reading is free).
+
+Behavior:
+- ``query``: natural-language ranking (BM25→vector fusion on
+  the shared selector; pinned rows bypass the threshold and
+  always load). Empty query = the ranked baseline (pinned +
+  floor).
+- ``domain``: optional filter (artifact | deploy | verify |
+  environment | catalog | other).
+- Superseded lineages ride along per entry (``lineage``);
+  ``embedding_lag`` names entries ranked BM25-only this call
+  (their vector is still minting — never fatal).
+- ``project_id`` (optional): the TARGET project for a
+  NON-SCOPED caller (the front door) — an existing,
+  non-default project id. Omit it when your instance is
+  project-linked (the scope is then your own project; naming a
+  DIFFERENT project refuses with ``pok_scope_conflict``). The
+  system-default project refuses either way
+  (``pok_default_project``).
+"""
+    pok_query._slim_doc_target = True
 
     @register_tool_category(CATEGORY_NAME)
     @tool
     def pok_gate_answer(gate_id: str, answer: str, project_id: str | None = None) -> dict:
         """Answer a pending POK write-gate confirmation.
 
-        Use tool_help() for details. A write the gate could not settle
-        on its own returns a "confirmation required" payload carrying a
-        ``gate_id``; pass that id here with your answer.
-
-        Behavior:
-        - ``gate_id``: the id from the confirmation-required payload.
-        - ``answer``: your answer IN WORDS (the answer carries NO body
-          — the pending entry already stores the adjudicated body and
-          every write input, and the write is re-checked at answer
-          time: scope, fence, budget, no-op and the admission caps).
-          The accepted vocabulary is FROZEN (case-insensitive, shared
-          with the gate's classifier):
-
-          * the LEADING VERB decides, and everything AFTER it is
-            IGNORED (one optional leading "I " is skipped first) — a
-            quoted negation later in the sentence never flips it.
-            CONFIRM verbs: confirm / confirms / confirmed / confirming,
-            approve / approves / approved, accept / accepts / accepted,
-            agree / agrees / agreed, proceed, merge / merged.
-            DECLINE verbs: decline / declines / declined / declining,
-            reject / rejects / rejected, cancel / cancels / cancelled /
-            canceled, abort / aborts / aborted, stop / stops / stopped,
-            refuse / refuses / refused, disagree / disagrees /
-            disagreed.
-          * VERBLESS forms match the FIRST TOKEN ONLY: yes / y / ok /
-            okay / approve / approved → CONFIRM; no / n → DECLINE.
-          * anything else is UNRECOGNIZED
-            (``pok_gate_answer_unrecognized``) — it NEVER defaults to
-            accept.
-        - A CONFIRMING answer executes the pending write; a DECLINING
-          answer writes nothing.
-        - MISSING or UNCLASSIFIABLE answers NEVER default to accept:
-          they refuse with a typed code (``pok_gate_answer_required`` /
-          ``pok_gate_answer_unrecognized``) and NOTHING is written.
-        - The gate is OWNER-SCOPED (the agent that made the pending
-          write answers it) and expires (``pok_gate_expired``); a
-          second answer is an audited no-op
-          (``pok_gate_already_answered``).
-        - A merge whose target is PINNED or CURATED is routed to a
-          curator (leader / project-manager).
-        - ``project_id`` (optional): the TARGET project for a
-          NON-SCOPED caller (the front door) — an existing,
-          non-default project id. Omit it when your instance is
-          project-linked (the scope is then your own project; naming a
-          DIFFERENT project refuses with ``pok_scope_conflict``). The
-          system-default project refuses either way
-          (``pok_default_project``).
+        Use tool_help() for details. A write the gate could not settle returns a "confirmation required" payload carrying a ``gate_id``; pass it here with your ``answer`` IN WORDS -- it carries NO body (the pending entry stores the adjudicated body + inputs; the write is re-checked at answer time: scope, fence, budget, no-op, caps). The vocabulary is FROZEN: the LEADING VERB decides (confirm / approve / accept / agree / proceed / merge vs decline / reject / cancel / abort / stop / refuse / disagree; one optional leading "I " is skipped) and everything after it is ignored; verbless yes / ok confirms, no declines. Anything else is UNRECOGNIZED (``pok_gate_answer_unrecognized``) and never defaults to accept; a MISSING answer refuses (``pok_gate_answer_required``) and NOTHING is written. A CONFIRMING answer executes the pending write; a DECLINING answer writes nothing. The gate is OWNER-SCOPED and expires (``pok_gate_expired``; a second answer is an audited no-op ``pok_gate_already_answered``); a merge whose target is PINNED or CURATED is routed to a curator (leader / project-manager). ``project_id``: optional TARGET project for a NON-SCOPED caller -- omit when project-linked (a DIFFERENT project refuses ``pok_scope_conflict``, the system-default ``pok_default_project``).
         """
         svc = _service()
         if svc is None:
@@ -2924,6 +2892,57 @@ def create_pok_tools(
             "created_by_agent": entry.created_by_agent if entry is not None else None,
             "superseded_id": getattr(outcome, "superseded_id", None),
         }
+    pok_gate_answer._full_doc_ = """Answer a pending POK write-gate confirmation.
+
+Use tool_help() for details. A write the gate could not settle
+on its own returns a "confirmation required" payload carrying a
+``gate_id``; pass that id here with your answer.
+
+Behavior:
+- ``gate_id``: the id from the confirmation-required payload.
+- ``answer``: your answer IN WORDS (the answer carries NO body
+  — the pending entry already stores the adjudicated body and
+  every write input, and the write is re-checked at answer
+  time: scope, fence, budget, no-op and the admission caps).
+  The accepted vocabulary is FROZEN (case-insensitive, shared
+  with the gate's classifier):
+
+  * the LEADING VERB decides, and everything AFTER it is
+    IGNORED (one optional leading "I " is skipped first) — a
+    quoted negation later in the sentence never flips it.
+    CONFIRM verbs: confirm / confirms / confirmed / confirming,
+    approve / approves / approved, accept / accepts / accepted,
+    agree / agrees / agreed, proceed, merge / merged.
+    DECLINE verbs: decline / declines / declined / declining,
+    reject / rejects / rejected, cancel / cancels / cancelled /
+    canceled, abort / aborts / aborted, stop / stops / stopped,
+    refuse / refuses / refused, disagree / disagrees /
+    disagreed.
+  * VERBLESS forms match the FIRST TOKEN ONLY: yes / y / ok /
+    okay / approve / approved → CONFIRM; no / n → DECLINE.
+  * anything else is UNRECOGNIZED
+    (``pok_gate_answer_unrecognized``) — it NEVER defaults to
+    accept.
+- A CONFIRMING answer executes the pending write; a DECLINING
+  answer writes nothing.
+- MISSING or UNCLASSIFIABLE answers NEVER default to accept:
+  they refuse with a typed code (``pok_gate_answer_required`` /
+  ``pok_gate_answer_unrecognized``) and NOTHING is written.
+- The gate is OWNER-SCOPED (the agent that made the pending
+  write answers it) and expires (``pok_gate_expired``); a
+  second answer is an audited no-op
+  (``pok_gate_already_answered``).
+- A merge whose target is PINNED or CURATED is routed to a
+  curator (leader / project-manager).
+- ``project_id`` (optional): the TARGET project for a
+  NON-SCOPED caller (the front door) — an existing,
+  non-default project id. Omit it when your instance is
+  project-linked (the scope is then your own project; naming a
+  DIFFERENT project refuses with ``pok_scope_conflict``). The
+  system-default project refuses either way
+  (``pok_default_project``).
+"""
+    pok_gate_answer._slim_doc_target = True
 
     @register_tool_category(CATEGORY_NAME)
     @tool
@@ -2938,53 +2957,9 @@ def create_pok_tools(
         basis: str | None = None,
         project_id: str | None = None,
     ) -> dict:
-        """Curate THIS project's operating knowledge (leader /
-        project-manager ONLY).
+        """Curate THIS project's operating knowledge (leader / project-manager ONLY).
 
-        The slug resolves to THE ROW THAT OWNS IT — the active row if
-        present, else the most recent archived row, else the most
-        recent superseded row (a dead ancestor the service layer then
-        refuses); a successor-generation slug still carries its
-        superseded ancestors under the same slug, but the ancestors
-        are never the curation target and are never mutated.
-
-        Use tool_help() for details. Flips (all optional, combinable):
-        - ``pinned``: core tier (ALWAYS injected first). Cap 2 per
-          project — the 3rd pin refuses naming the current pins.
-        - ``disputed``: TRUE suppresses ACTIVE injection and marks
-          the entry; it stays READABLE via pok_query. Re-adding the
-          same content under a new slug while disputed is refused
-          (laundering guard).
-        - ``archived``: TRUE retires the entry. FORWARD-ONLY — an
-          archived entry cannot return (write a successor instead).
-          **Archiving REQUIRES a ``basis``** — the ruled ground on
-          which the row was retired (see below).
-        - ``audience`` / ``audience_agents``: reclassification /
-          curator narrowing. ``audience_agents`` REPLACES the
-          audience's default set when non-empty; pass [] to clear
-          back to the default set.
-        - ``source_tier``: trust-tier reclassification, both
-          directions ('agent' ↔ 'curated'). 'curated' marks a
-          dev-curated immutable reference — it renders in the
-          dedicated curated band (cap 2 per view) and requires
-          curator authority to supersede.
-        - ``basis``: THE RULED ARCHIVE BASIS. REQUIRED whenever
-          ``archived`` is TRUE, and it MUST be one of:
-          ``covered-by-surviving-row`` (a surviving row already
-          carries the fact), ``relocated-to-routed-home`` (the fact
-          moved to another home), ``NOW-FALSE`` (the rule no longer
-          holds), ``gate-rejection`` (the write gate rejected the
-          row and the curator cites that rejection). An archive with
-          a missing or unknown basis is REFUSED: consolidation
-          happens ONLY under a ruled basis — NEVER on age, NEVER on
-          access counts alone.
-        - ``project_id`` (optional): the TARGET project for a
-          NON-SCOPED caller (the front door) — an existing,
-          non-default project id. Omit it when your instance is
-          project-linked (the scope is then your own project; naming a
-          DIFFERENT project refuses with ``pok_scope_conflict``). The
-          system-default project refuses either way
-          (``pok_default_project``).
+        Use tool_help() for details. ``slug`` resolves to THE ROW THAT OWNS IT (the active row, else the most recent archived, else the most recent superseded row -- which the service refuses). Flips (optional, combinable): ``pinned``: core tier, ALWAYS injected first, cap 2 per project (the 3rd pin refuses); ``disputed``: TRUE suppresses ACTIVE injection but stays READABLE via pok_query (re-adding the content under a new slug while disputed is refused); ``archived``: TRUE retires FORWARD-ONLY and REQUIRES a ruled ``basis``; ``audience`` / ``audience_agents``: reclassification (``audience_agents`` REPLACES the default set when non-empty); ``source_tier``: trust-tier reclassification both ways ('curated' = dev-curated immutable reference, rendered in the curated band, cap 2 per view). ``basis`` MUST be one of ``covered-by-surviving-row`` | ``relocated-to-routed-home`` | ``NOW-FALSE`` | ``gate-rejection``: a missing or unknown basis is REFUSED (consolidation happens ONLY under a ruled basis -- never on age, never on access counts alone). ``project_id``: optional TARGET project for a NON-SCOPED caller -- omit when project-linked (a DIFFERENT project refuses ``pok_scope_conflict``, the system-default ``pok_default_project``).
         """
         svc = _service()
         if svc is None:
@@ -3111,36 +3086,62 @@ def create_pok_tools(
             "source_tier": row.source_tier,
             "basis": basis if archived is True else None,
         }
+    pok_curate._full_doc_ = """Curate THIS project's operating knowledge (leader /
+project-manager ONLY).
+
+The slug resolves to THE ROW THAT OWNS IT — the active row if
+present, else the most recent archived row, else the most
+recent superseded row (a dead ancestor the service layer then
+refuses); a successor-generation slug still carries its
+superseded ancestors under the same slug, but the ancestors
+are never the curation target and are never mutated.
+
+Use tool_help() for details. Flips (all optional, combinable):
+- ``pinned``: core tier (ALWAYS injected first). Cap 2 per
+  project — the 3rd pin refuses naming the current pins.
+- ``disputed``: TRUE suppresses ACTIVE injection and marks
+  the entry; it stays READABLE via pok_query. Re-adding the
+  same content under a new slug while disputed is refused
+  (laundering guard).
+- ``archived``: TRUE retires the entry. FORWARD-ONLY — an
+  archived entry cannot return (write a successor instead).
+  **Archiving REQUIRES a ``basis``** — the ruled ground on
+  which the row was retired (see below).
+- ``audience`` / ``audience_agents``: reclassification /
+  curator narrowing. ``audience_agents`` REPLACES the
+  audience's default set when non-empty; pass [] to clear
+  back to the default set.
+- ``source_tier``: trust-tier reclassification, both
+  directions ('agent' ↔ 'curated'). 'curated' marks a
+  dev-curated immutable reference — it renders in the
+  dedicated curated band (cap 2 per view) and requires
+  curator authority to supersede.
+- ``basis``: THE RULED ARCHIVE BASIS. REQUIRED whenever
+  ``archived`` is TRUE, and it MUST be one of:
+  ``covered-by-surviving-row`` (a surviving row already
+  carries the fact), ``relocated-to-routed-home`` (the fact
+  moved to another home), ``NOW-FALSE`` (the rule no longer
+  holds), ``gate-rejection`` (the write gate rejected the
+  row and the curator cites that rejection). An archive with
+  a missing or unknown basis is REFUSED: consolidation
+  happens ONLY under a ruled basis — NEVER on age, NEVER on
+  access counts alone.
+- ``project_id`` (optional): the TARGET project for a
+  NON-SCOPED caller (the front door) — an existing,
+  non-default project id. Omit it when your instance is
+  project-linked (the scope is then your own project; naming a
+  DIFFERENT project refuses with ``pok_scope_conflict``). The
+  system-default project refuses either way
+  (``pok_default_project``).
+"""
+    pok_curate._slim_doc_target = True
 
     @register_tool_category(CATEGORY_NAME)
     @tool
     def pok_census(project_id: str | None = None) -> dict:
-        """Census THIS project's operating knowledge (leader /
-        project-manager ONLY).
+        """Census THIS project's operating knowledge (leader / project-manager ONLY).
 
-        Use tool_help() for details. The census is the READ surface
-        the POK librarian maintains the store from: the per-store
-        metrics (shape, families, authors, tiers), the retrieval legs
-        the librarian TRUSTS (the ledger's retrieval counts, split
-        query-vs-injection), the never-retrieved / never-verified
-        populations, the soft max the librarian derives and its drift.
-
-        Behavior:
-        - Read-only: the census NEVER writes a row.
-        - ``snapshot_at``: the measurement time — every count is tied
-          to it (cite the snapshot, never a bare count).
-        - ``soft_max``: the derived ceiling (or null when the
-          librarian has not run yet) + ``tightening``: whether
-          admission is currently tightened.
-        - The metric legs are labelled per-store (telemetry); the
-          per-row metrics live in the ledger, not here.
-        - ``project_id`` (optional): the TARGET project for a
-          NON-SCOPED caller (the front door) — an existing,
-          non-default project id. Omit it when your instance is
-          project-linked (the scope is then your own project; naming a
-          DIFFERENT project refuses with ``pok_scope_conflict``). The
-          system-default project refuses either way
-          (``pok_default_project``).
+        Use tool_help() for details. Read-only -- the census NEVER writes a row: the per-store metrics, the retrieval legs the librarian trusts, the never-retrieved / never-verified populations, and the ``soft_max`` ceiling it derives with its drift and ``tightening`` state. ``snapshot_at`` is the measurement time every count is tied to (cite the snapshot, never a bare count). ``project_id``: optional TARGET project for a NON-SCOPED caller -- omit when project-linked (a DIFFERENT project refuses ``pok_scope_conflict``, the system-default ``pok_default_project``).
         """
         svc = _service()
         if svc is None:
@@ -3218,6 +3219,34 @@ def create_pok_tools(
             store.measured_at,
         )
         return census
+    pok_census._full_doc_ = """Census THIS project's operating knowledge (leader /
+project-manager ONLY).
+
+Use tool_help() for details. The census is the READ surface
+the POK librarian maintains the store from: the per-store
+metrics (shape, families, authors, tiers), the retrieval legs
+the librarian TRUSTS (the ledger's retrieval counts, split
+query-vs-injection), the never-retrieved / never-verified
+populations, the soft max the librarian derives and its drift.
+
+Behavior:
+- Read-only: the census NEVER writes a row.
+- ``snapshot_at``: the measurement time — every count is tied
+  to it (cite the snapshot, never a bare count).
+- ``soft_max``: the derived ceiling (or null when the
+  librarian has not run yet) + ``tightening``: whether
+  admission is currently tightened.
+- The metric legs are labelled per-store (telemetry); the
+  per-row metrics live in the ledger, not here.
+- ``project_id`` (optional): the TARGET project for a
+  NON-SCOPED caller (the front door) — an existing,
+  non-default project id. Omit it when your instance is
+  project-linked (the scope is then your own project; naming a
+  DIFFERENT project refuses with ``pok_scope_conflict``). The
+  system-default project refuses either way
+  (``pok_default_project``).
+"""
+    pok_census._slim_doc_target = True
 
     @register_tool_category(CATEGORY_NAME)
     @tool
@@ -3227,50 +3256,9 @@ def create_pok_tools(
         reason: str,
         project_id: str | None = None,
     ) -> dict:
-        """Rename one ACTIVE POK entry's slug IN PLACE (leader /
-        project-manager ONLY).
+        """Rename one ACTIVE POK entry's slug IN PLACE (leader / project-manager ONLY).
 
-        Use tool_help() for details. The row keeps its identity — id,
-        body, content digest, status, trust tier, pin and every lineage
-        counter are untouched; only its address changes, in ONE
-        transaction that also appends an append-only audit note
-        (``EXECUTION`` ledger row: old slug → new slug + your reason,
-        attributed to you, carrying the unchanged body digest as proof).
-
-        Behavior:
-        - ``old_slug``: the slug to rename. It must resolve to an ACTIVE
-          row; an archived row (forward-only) or a superseded ancestor
-          (curated through its successor) is refused with
-          ``pok_reslug_not_active`` naming the status.
-        - ``new_slug``: kebab-case ``[a-z0-9-]+``, <=44 chars
-          (``pok_slug_invalid`` / ``pok_slug_oversize``). Identical to
-          ``old_slug`` → ``pok_reslug_noop``. Carried by ANY other row
-          (active, archived or superseded) → ``pok_slug_collision``
-          naming the slug: two lineages under one slug would make the
-          owner ambiguous.
-        - ``reason``: REQUIRED (``pok_reason_required``) — the
-          operational claim that justifies the rename; it is stored in
-          the audit note.
-        - The rename must not breach admission: if ``new_slug`` belongs
-          to a DIFFERENT family and that family is at/over
-          ``limits.pok_family_max`` active entries, the call refuses with
-          ``pok_family_full`` naming the bound and the family's members.
-        - OLD SLUG AFTER THE RENAME: the entry is findable by the NEW
-          slug and NEVER by the old one. A curator lookup (pok_curate /
-          pok_reslug) on the old slug raises ``pok_slug_renamed`` naming
-          the new slug (chained renames are followed; a bare
-          ``pok_not_found`` is the fallback when no rename note exists).
-          The old slug is FREE: a pok_upsert under it creates a FRESH
-          row, it does not revive the renamed one.
-        - ``project_id`` (optional): the TARGET project for a
-          NON-SCOPED caller (the front door) — an existing, non-default
-          project id. Omit it when your instance is project-linked (the
-          scope is then your own project; naming a DIFFERENT project
-          refuses with ``pok_scope_conflict``). The system-default
-          project refuses either way (``pok_default_project``).
-
-        Success payload: {"action": "reslugged", "old_slug", "new_slug",
-        "id", "slug", "status": "active"}.
+        Use tool_help() for details. ``old_slug`` must resolve to an ACTIVE row (an archived row or a superseded ancestor is refused ``pok_reslug_not_active``); ``new_slug``: kebab-case [a-z0-9-]+, <=44 chars (``pok_slug_invalid`` / ``pok_slug_oversize``; identical to old_slug = ``pok_reslug_noop``; carried by ANY other row = ``pok_slug_collision``); ``reason``: REQUIRED (``pok_reason_required``), stored in the audit note. The row keeps its identity (id, body, digest, status, tier, pin, lineage counters): ONE transaction renames it and appends an EXECUTION ledger row. The rename must not breach admission -- a DIFFERENT family at/over ``limits.pok_family_max`` refuses ``pok_family_full``. After it the entry is findable by the NEW slug only, never by the old one (a curator lookup on the old slug raises ``pok_slug_renamed``, a bare ``pok_not_found`` when no rename note exists; the old slug is FREE for a fresh upsert). ``project_id``: optional TARGET project for a NON-SCOPED caller -- omit when project-linked (a DIFFERENT project refuses ``pok_scope_conflict``, the system-default ``pok_default_project``).
         """
         svc = _service()
         if svc is None:
@@ -3332,6 +3320,52 @@ def create_pok_tools(
             "slug": row.slug,
             "status": row.status,
         }
+    pok_reslug._full_doc_ = """Rename one ACTIVE POK entry's slug IN PLACE (leader /
+project-manager ONLY).
+
+Use tool_help() for details. The row keeps its identity — id,
+body, content digest, status, trust tier, pin and every lineage
+counter are untouched; only its address changes, in ONE
+transaction that also appends an append-only audit note
+(``EXECUTION`` ledger row: old slug → new slug + your reason,
+attributed to you, carrying the unchanged body digest as proof).
+
+Behavior:
+- ``old_slug``: the slug to rename. It must resolve to an ACTIVE
+  row; an archived row (forward-only) or a superseded ancestor
+  (curated through its successor) is refused with
+  ``pok_reslug_not_active`` naming the status.
+- ``new_slug``: kebab-case ``[a-z0-9-]+``, <=44 chars
+  (``pok_slug_invalid`` / ``pok_slug_oversize``). Identical to
+  ``old_slug`` → ``pok_reslug_noop``. Carried by ANY other row
+  (active, archived or superseded) → ``pok_slug_collision``
+  naming the slug: two lineages under one slug would make the
+  owner ambiguous.
+- ``reason``: REQUIRED (``pok_reason_required``) — the
+  operational claim that justifies the rename; it is stored in
+  the audit note.
+- The rename must not breach admission: if ``new_slug`` belongs
+  to a DIFFERENT family and that family is at/over
+  ``limits.pok_family_max`` active entries, the call refuses with
+  ``pok_family_full`` naming the bound and the family's members.
+- OLD SLUG AFTER THE RENAME: the entry is findable by the NEW
+  slug and NEVER by the old one. A curator lookup (pok_curate /
+  pok_reslug) on the old slug raises ``pok_slug_renamed`` naming
+  the new slug (chained renames are followed; a bare
+  ``pok_not_found`` is the fallback when no rename note exists).
+  The old slug is FREE: a pok_upsert under it creates a FRESH
+  row, it does not revive the renamed one.
+- ``project_id`` (optional): the TARGET project for a
+  NON-SCOPED caller (the front door) — an existing, non-default
+  project id. Omit it when your instance is project-linked (the
+  scope is then your own project; naming a DIFFERENT project
+  refuses with ``pok_scope_conflict``). The system-default
+  project refuses either way (``pok_default_project``).
+
+Success payload: {"action": "reslugged", "old_slug", "new_slug",
+"id", "slug", "status": "active"}.
+"""
+    pok_reslug._slim_doc_target = True
 
     return [
         pok_upsert,
