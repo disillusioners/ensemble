@@ -71,6 +71,50 @@ inspection.
   did not touch it) and the fidelity streak is what climbs.  The two streaks
   are independent: each is reset only by its own probe's success, and a failure
   on one never leaks into the other.
+- LEG 7 — partial-outage anti-oscillation (the F1 leg): against a PARTIAL
+  outage — the local stub answers `GET /health` with 200 and fails
+  `POST /query/data` — the alert fires ONCE and then HOLDS for 12 more cycles:
+  no second alert, no recovery, `alert_active` stays true, the still-failing
+  fidelity streak never resets to 0 and the notification count does not grow.
+  Only when the host is fully healthy again does exactly ONE recovery fire,
+  and the cycle after it is silent.  This leg is the F1 discriminator: it
+  FAILS against the pre-fix core and PASSES against the fixed one (see
+  "Reproducing the pre-fix failure" below).
+
+## The min-gap and the exit code
+
+Every runner invocation carries `--interval 0`, `--capture-only`, an explicit
+`--env-file`, a throwaway `--state-file` and a throwaway `--capture-file`.
+`--interval 0` defeats the runner's own min-gap guard
+(`min_gap = max(0, interval * (1 - 0.1))`), which otherwise skips every cycle
+that follows a probe inside the interval — without it only the FIRST cycle of
+each burst probes and no streak ever climbs.  The min-gap itself is untouched
+in the instrument: it is a feature (a systemd timer firing early, or a
+catch-up burst, must never hammer the RAG host); the harness only defeats it
+for the proof.
+
+The runner exits 4 when a notice was due, the capture is OFF and no surface
+delivered it.  With `--capture-only` that can never happen, so every
+invocation must exit 0 — and the harness asserts it (per leg and in the
+safety audit), so a silent exit-code change cannot mask a dead surface.
+
+## Reproducing the pre-fix failure (the F1 discriminator)
+
+LEG 7 is only meaningful if it FAILS against the pre-fix core.  To reproduce
+that, check out the pre-fix core in a throwaway tree and run the harness
+there (the tree is disposable — restore the core afterwards):
+
+    git checkout 29d7845e4 -- daemon/rag/health_probe.py     # the pre-fix core
+    /home/nea/ensemble-src/.venv/bin/python scripts/maintenance/rag_health_probe_proof.py \
+      --evidence-dir /tmp/proof-evidence-prefix
+    git checkout HEAD -- daemon/rag/health_probe.py           # restore the fixed core
+
+Against the pre-fix core LEG 7 reports 23/41 checks and FAILS with exactly
+the F1 symptom: the alert fires, the very next health-OK cycle fires a
+`recovery` (disarming the alert and wiping the still-failing fidelity
+streak), the fidelity streak restarts from 0 and a SECOND alert fires nine
+cycles later — the alert -> recovery -> alert oscillation.  LEGs 1-6 pass in
+BOTH trees, so LEG 7 is the discriminator.
 
 ## LIVE vs SIMULATED
 
@@ -92,6 +136,9 @@ Per-leg classification, as recorded in the receipts:
   recovery and silence cycles are LIVE (real RAG host).
 - LEG 5 — SIMULATED (closed local port, two processes).
 - LEG 6 — SIMULATED (closed local port + local loopback stub).
+- LEG 7 — MIXED: the stub cycles (the partial outage) are SIMULATED against a
+  local loopback stub; the healthy-host cycles are LIVE against the real RAG
+  host.
 
 The receipts state the classification per leg (`proof:` line in
 `mutation-proof.md`, `proof` object in `mutation-proof.json`), together with
@@ -124,7 +171,10 @@ still works.  If the runner exposes none of the required flags (`--capture-only`
 guess — that is the safe behaviour.
 
 The harness was developed and exercised against a local stand-in runner (now
-deleted from the worktree) and passed all six legs with zero failures.  When
+deleted from the worktree) and passed all six legs with zero failures.  LEG 7
+was then added and the whole harness re-run against the CORRECTED tree (core
+fix1 + runner fix1 + delivery fix1 + docs fix1 merged into a disposable test
+tree): 7/7 legs, zero failures.  When
 the sibling modules land, re-run the regeneration command above against the
 merged tree and commit the produced `mutation-proof.json` + `mutation-proof.md`.
 If a leg comes back `not_proven` or `fail`, the receipt says so explicitly —
