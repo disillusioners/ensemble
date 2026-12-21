@@ -44,6 +44,7 @@ The following agents are available:
 | `giter` | Giter | 🔀 | Git operations — commits, branches, version control | — | bash, filesystem, time, self, help, knowledge, mcp |
 | `jober` | Job Orchestrator | 📋 | Creates and monitors jobs, never does tasks directly | job-orchestration | job, help, self, time, project, knowledge, mcp |
 | `gaia` | Gaia | 🌍 | Environment terraformer — provisions, configures, upgrades, healthchecks, and repairs machine infrastructure; first scope: mcps_client lifecycle | — | bash, proc, filesystem, help, system |
+| `ba` | Business Analyst (BA) | 📐 | Business analyst — elicits and analyses requirements, maps business processes, writes user stories with acceptance criteria, assesses feasibility / impact / risk, and delivers stakeholder-ready requirement documents; analyses and specifies only, never implements product code | todo, chart | filesystem, explore, todo, context, self, help, time, pok, nest-report |
 | `kb-importer` | KB Importer | 📥 | Prepares and imports documents into RAG knowledge base | — | rag, help, time, mcp |
 | `experiencer` | Experiencer | 🧠 | Extracts entities/relationships from text, records to RAG | — | rag, help, time, mcp |
 | `_mother` | Mother | 🧬 | Creates, modifies, and manages other agents (system agent) | — | instance, self, help, mother, knowledge, mcp |

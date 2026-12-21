@@ -2627,7 +2627,12 @@ class TestAegisDoctrinePins:
 
 #: MERGE 2026-11-13 (video-team -> latest): 201 (latest) + 16 video-team
 #: artifacts = 217.
-EXPECTED_BASELINE_ROWS = 217
+#: 2026-12-22 (BA agent lane — the ``ba`` agent dir): +4 BA prompt
+#: artifacts = 221 (the baseline is re-stamped by the integration lane;
+#: until then this count pin is RED BY DESIGN — the manifest still
+#: carries the pre-BA 217 rows).
+#: (Prior value before this change: 217.)
+EXPECTED_BASELINE_ROWS = 221
 
 
 class TestBaselineArithmetic:
