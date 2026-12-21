@@ -683,3 +683,128 @@ describe('QuestionCardComponent — hydration of saved answers (qa-shell-hydrati
     expect(ci.value).toBe('my custom');
   });
 });
+
+
+describe('QuestionCardComponent — hydration — synchronous derivation (N5)', () => {
+  let fixture: ComponentFixture<QuestionCardComponent>;
+
+  beforeEach(async () => {
+    await TestBed.configureTestingModule({
+      imports: [QuestionCardComponent],
+      providers: [{ provide: QA_BOOTSTRAP, useValue: { viewId: 'viewqaspatest', token: 'tok-a1b2' } }],
+    }).compileComponents();
+    fixture = TestBed.createComponent(QuestionCardComponent);
+  });
+
+  it('single: draft derives synchronously from saved answer before detectChanges', () => {
+    const q = normalizeQuestion(
+      {
+        id: 'q-n5-single',
+        ordinal: 1,
+        text: 'Pick one',
+        answer_type: 'single',
+        required: false,
+        recommended_option: null,
+        options: ['Arm', 'Leg'],
+        answer: 'Leg',
+        saved_at: '2026-01-01T00:00:00Z',
+        has_detail: false,
+        detail_short: null,
+        detail_visibility: null,
+      },
+      0,
+    );
+    fixture.componentRef.setInput('question', q);
+    const comp = fixture.componentInstance as any;
+    expect(comp.singleDraft()).toBe('Leg');
+    expect(comp.customMode()).toBe(false);
+    fixture.detectChanges();
+    const checked = fixture.nativeElement.querySelector('input[type="radio"][value="Leg"]') as HTMLInputElement;
+    expect(checked.checked).toBe(true);
+  });
+
+  it('multi: draft derives synchronously from saved answer before detectChanges', () => {
+    const q = normalizeQuestion(
+      {
+        id: 'q-n5-multi',
+        ordinal: 2,
+        text: 'Pick many',
+        answer_type: 'multi',
+        required: false,
+        recommended_option: null,
+        options: ['A', 'B', 'C'],
+        answer: ['A', 'C'],
+        saved_at: '2026-01-01T00:00:00Z',
+        has_detail: false,
+        detail_short: null,
+        detail_visibility: null,
+      },
+      0,
+    );
+    fixture.componentRef.setInput('question', q);
+    const comp = fixture.componentInstance as any;
+    expect(Array.from(comp.multiDraft()).sort()).toEqual(['A', 'C']);
+    fixture.detectChanges();
+    const checks = Array.from(fixture.nativeElement.querySelectorAll('input[type="checkbox"]')) as HTMLInputElement[];
+    const byValue = Object.fromEntries(checks.map((c) => [c.value, c.checked]));
+    expect(byValue['A']).toBe(true);
+    expect(byValue['B']).toBe(false);
+    expect(byValue['C']).toBe(true);
+  });
+
+  it('text: draft derives synchronously from saved answer before detectChanges', () => {
+    const q = normalizeQuestion(
+      {
+        id: 'q-n5-text',
+        ordinal: 3,
+        text: 'Free text',
+        answer_type: 'text',
+        required: false,
+        recommended_option: null,
+        options: [],
+        answer: 'saved text',
+        saved_at: '2026-01-01T00:00:00Z',
+        has_detail: false,
+        detail_short: null,
+        detail_visibility: null,
+      },
+      0,
+    );
+    fixture.componentRef.setInput('question', q);
+    const comp = fixture.componentInstance as any;
+    expect(comp.textDraft()).toBe('saved text');
+    fixture.detectChanges();
+    const ta = fixture.nativeElement.querySelector('textarea[data-testid="text-input"]') as HTMLTextAreaElement;
+    expect(ta.value).toBe('saved text');
+  });
+
+  it('custom: draft derives synchronously from saved answer before detectChanges', () => {
+    const q = normalizeQuestion(
+      {
+        id: 'q-n5-custom',
+        ordinal: 4,
+        text: 'Custom',
+        answer_type: 'single',
+        required: false,
+        recommended_option: null,
+        options: ['A', 'B'],
+        answer: { mode: 'custom', text: 'my custom' },
+        saved_at: '2026-01-01T00:00:00Z',
+        has_detail: false,
+        detail_short: null,
+        detail_visibility: null,
+      },
+      0,
+    );
+    fixture.componentRef.setInput('question', q);
+    const comp = fixture.componentInstance as any;
+    expect(comp.customMode()).toBe(true);
+    expect(comp.customText()).toBe('my custom');
+    expect(comp.singleDraft()).toBeNull();
+    fixture.detectChanges();
+    const toggle = fixture.nativeElement.querySelector('[data-testid="custom-toggle"]') as HTMLButtonElement;
+    expect(toggle.textContent).toContain('Use a listed option');
+    const ci = fixture.nativeElement.querySelector('[data-testid="custom-input"]') as HTMLTextAreaElement;
+    expect(ci.value).toBe('my custom');
+  });
+});

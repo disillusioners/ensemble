@@ -325,27 +325,4 @@ export class QuestionCardComponent {
     this.dirty = next;
     this.editing.emit(next);
   }
-
-  private seed(answer: AnswerValue | null): void {
-    if (isCustomAnswer(answer)) {
-      this.customMode.set(true);
-      this.customText.set(answer.text);
-      this.singleDraft.set(null);
-      this.multiDraft.set(new Set());
-      this.textDraft.set('');
-      return;
-    }
-    this.customMode.set(false);
-    this.customText.set('');
-    const type = this.question().answer_type;
-    if (type === 'text') {
-      this.textDraft.set(typeof answer === 'string' ? answer : '');
-      return;
-    }
-    if (type === 'multi') {
-      this.multiDraft.set(new Set(Array.isArray(answer) ? answer : []));
-      return;
-    }
-    this.singleDraft.set(typeof answer === 'string' ? answer : null);
-  }
 }
