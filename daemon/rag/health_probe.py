@@ -128,6 +128,10 @@ _SENSITIVE_KV_RE = re.compile(
 #: A bare ``Bearer <token>`` / ``Basic <token>``.
 _BEARER_RE = re.compile(r"(?i)\b(bearer|basic)\s+([A-Za-z0-9._\-+/=]{6,})")
 
+#: A credential-SHAPED token (``sk-...``), redacted even when the exact
+#: secret is unknown to the caller (e.g. ``evaluate`` folding a raw reason).
+_CREDENTIAL_TOKEN_RE = re.compile(r"\b(sk-[A-Za-z0-9\-_]{6,})")
+
 #: HTTP status shapes, in priority order.
 _HTTP_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(?i)lightrag error (\d{3})(?:\s*:\s*)?(.*)"),
@@ -144,9 +148,6 @@ _TRANSPORT_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 
 #: A generic ``SomeError: message`` transport shape.
 _EXCEPTION_TYPE_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*(?:Error|Exception|Timeout))(?::\s*(.*))?$")
-
-#: The state dataclass fields (the durable JSON keys).
-_STATE_FIELDS = tuple(RagHealthState.__dataclass_fields__.keys()) if "RagHealthState" in globals() else ()
 
 
 # ── the data shapes ─────────────────────────────────────────────────────
@@ -355,6 +356,7 @@ def sanitize_reason(raw: str, secrets: Sequence[str] = ()) -> str:
     text = _redact_bearer(text)
     text = _redact_sensitive_pairs(text)
     text = _redact_url_userinfo(text)
+    text = _redact_credential_shapes(text)
 
     code, detail = _split_http(text)
     if code:
@@ -396,6 +398,16 @@ def _redact_sensitive_pairs(text: str) -> str:
 def _redact_url_userinfo(text: str) -> str:
     """``scheme://user:pass@host`` -> ``scheme://[REDACTED]@host``."""
     return _URL_USERINFO_RE.sub(lambda m: f"{m.group(1)}{_REDACTED}@", text)
+
+
+def _redact_credential_shapes(text: str) -> str:
+    """Redact a credential-SHAPED token (``sk-...``) whose exact value is unknown.
+
+    The exact-secret redaction (the API key) needs the secret; this pass is
+    the backstop for every other path (e.g. ``evaluate`` folding a reason
+    that was not produced by a probe).
+    """
+    return _CREDENTIAL_TOKEN_RE.sub(_REDACTED, text)
 
 
 def _split_http(text: str) -> tuple[str, str]:
