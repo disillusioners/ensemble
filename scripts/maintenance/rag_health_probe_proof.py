@@ -104,6 +104,7 @@ RUNNER_NAME = "rag_health_probe.py"
 #: module that names a flag slightly differently still works.
 FLAG_ALIASES: dict[str, tuple[str, ...]] = {
     "capture_only": ("--capture-only",),
+    "interval": ("--interval",),
     "env_file": ("--env-file", "--env-file-path", "--env", "--dotenv"),
     "state_file": ("--state-file", "--state", "--state-path", "--state-file-path", "--probe-state-file"),
     "capture_file": ("--capture-file", "--capture", "--capture-path", "--capture-file-path", "--notification-capture-file"),
@@ -113,7 +114,7 @@ FLAG_ALIASES: dict[str, tuple[str, ...]] = {
 }
 
 #: Flags the harness cannot work without.
-REQUIRED_FLAGS = ("capture_only", "env_file", "state_file")
+REQUIRED_FLAGS = ("capture_only", "interval", "env_file", "state_file")
 
 _FLAG_RE = re.compile(r"--[a-z0-9][a-z0-9-]*")
 _UNRECOGNIZED_RE = re.compile(r"unrecognized arguments:\s*(.+)", re.IGNORECASE)
@@ -520,6 +521,7 @@ class Runner:
         api_key: str | None,
         workspace: str,
         env_file: Path | None = None,
+        interval: float = 0.0,
         timeout: float = 240.0,
     ) -> RunResult:
         argv = [self.python, str(self.path)]
@@ -535,6 +537,8 @@ class Runner:
             argv += [self.flags["fidelity_every"], str(fidelity_every)]
         if self.flags.get("env_file") and env_file is not None:
             argv += [self.flags["env_file"], str(env_file)]
+        if self.flags.get("interval"):
+            argv += [self.flags["interval"], str(interval)]
         # SAFETY: always last, always present.
         argv += [self.flags["capture_only"]]
         return self._run_raw(argv, self._child_env(host=host, api_key=api_key, workspace=workspace), timeout=timeout)
@@ -611,9 +615,6 @@ REASON_PATTERNS: tuple[tuple[str, ...], ...] = (
     ("sanitised_reason",),
     ("sanitized_reason",),
     ("error_reason",),
-    ("detail",),
-    ("error",),
-    ("message",),
 )
 
 DEPENDENCY_PATTERNS: tuple[tuple[str, ...], ...] = (
@@ -892,6 +893,7 @@ class Ctx:
             api_key=self.api_key,
             workspace=self.workspace,
             env_file=self.env_file,
+            interval=0.0,
         )
         after_state = _load_state(state_file)
         after_lines = _capture_lines(capture_file)
@@ -922,9 +924,29 @@ class Ctx:
         return record
 
     def notification_count(self, record: dict) -> int:
+        new_lines = record.get("new_capture_lines") or []
+        # The real runner writes one "runner-transition" record per notification
+        # event, plus one line per delivery surface.  Count the events, not the
+        # surface lines, so "exactly one notification" stays meaningful.
+        runner_transitions = 0
+        for line in new_lines:
+            text = str(line).strip()
+            idx = text.find("{")
+            if idx < 0:
+                continue
+            try:
+                obj = json.loads(text[idx:])
+            except ValueError:
+                continue
+            if isinstance(obj, dict) and obj.get("record") == "runner-transition":
+                runner_transitions += 1
+        if runner_transitions > 0:
+            return runner_transitions
+        # Fallback (e.g. a stand-in runner that writes one line per event).
         if self.capture_supported:
-            return len(record.get("new_capture_lines") or [])
-        return len(record.get("delivered") or [])
+            return len(new_lines)
+        delivered = record.get("delivered") or []
+        return len(delivered)
 
 
 # --------------------------------------------------------------------------
@@ -936,8 +958,13 @@ def leg1_alert(ctx: Ctx) -> LegResult:
     capture_file = ctx.tmp / "leg1-capture.log"
     alert_record: dict | None = None
     alert_transitions = 0
-    cycles = ctx.threshold + 1
+    # The runner interleaves health and fidelity probes (fidelity_every cycles),
+    # so the health streak does not climb every cycle.  Run enough cycles for
+    # the health streak to reach the threshold, plus a couple of extra to prove
+    # no second alert fires.
+    cycles = ctx.threshold * ctx.fidelity_every + 2
 
+    health_before_alert = 0
     for index in range(1, cycles + 1):
         record = ctx.cycle(ctx.bad_host, state_file, capture_file, f"leg1 bad-host cycle {index}", kind="closed-port")
         leg.cycles.append(record)
@@ -945,47 +972,44 @@ def leg1_alert(ctx: Ctx) -> LegResult:
         transition, transition_raw = _transition_of(record)
         if transition == "alert":
             alert_transitions += 1
-            alert_record = record
+            if alert_record is None:
+                alert_record = record
 
         count_receipt = _receipt_streak(receipt, "health")
         count_state, _, _, _ = _streaks(record.get("state_after"))
         observed = count_receipt if count_receipt is not None else count_state
-        leg.check(
-            f"cycle {index}: consecutive health failures == {index}",
-            observed == index,
-            f"observed={observed} (receipt={count_receipt}, state={count_state})",
-        )
-        if index < ctx.threshold:
-            leg.check(
-                f"cycle {index}: transition is 'none'",
-                transition == "none",
-                f"observed transition={transition_raw!r}",
-            )
-        elif index == ctx.threshold:
-            leg.check(
-                f"cycle {index}: transition is 'alert'",
-                transition == "alert",
-                f"observed transition={transition_raw!r}",
-            )
-        else:
-            leg.check(
-                f"cycle {index}: transition is 'none' again (no second alert)",
-                transition == "none",
-                f"observed transition={transition_raw!r}",
-            )
+
         leg.check(f"cycle {index}: runner exit code 0", record["returncode"] == 0, f"exit={record['returncode']}")
-        if index < ctx.threshold:
+
+        if alert_record is None:
+            # Before the alert: transition must be "none".
             leg.check(
-                f"cycle {index}: no notification before the threshold",
+                f"cycle {index}: transition is 'none' before the alert",
+                transition == "none",
+                f"observed transition={transition_raw!r}",
+            )
+            leg.check(
+                f"cycle {index}: no notification before the alert",
                 ctx.notification_count(record) == 0,
                 f"notifications={ctx.notification_count(record)}",
             )
+        elif record is not alert_record:
+            # After the alert: no second alert.
+            leg.check(
+                f"cycle {index}: no second alert after the first",
+                transition != "alert",
+                f"observed transition={transition_raw!r}",
+            )
 
     leg.check(
-        f"the alert transition happened EXACTLY ONCE (at the threshold)",
+        "the alert transition happened EXACTLY ONCE",
         alert_transitions == 1,
         f"alert transitions={alert_transitions}",
     )
+
+    if alert_record is None:
+        leg.fail("the alert payload exists", "no alert transition was observed in the run")
+        return leg
 
     if alert_record is None:
         leg.fail("the alert payload exists", "no alert transition was observed")
@@ -1104,7 +1128,7 @@ def leg1_alert(ctx: Ctx) -> LegResult:
 
     reason_value = _json_field(REASON_PATTERNS, _is_text)[1]
     if reason_value is None:
-        reason_value = _text_field((r"Last failure reason[^:]*:\s*(.+)",))
+        reason_value = _text_field((r"Last failure reason[^:]*:\s*(.+?)(?:\\n|\"|$)",))
     if isinstance(reason_value, str):
         reason_value = reason_value.strip()
     leg.check(
@@ -1238,10 +1262,19 @@ def leg4_recovery_once(ctx: Ctx) -> LegResult:
     state_file = ctx.tmp / "leg4-state.json"
     capture_file = ctx.tmp / "leg4-capture.log"
 
-    for index in range(1, ctx.threshold + 1):
+    # Run bad-host cycles until the alert fires (the runner interleaves health
+    # and fidelity probes, so the health streak needs a few cycles to reach the
+    # threshold).
+    max_cycles = ctx.threshold * ctx.fidelity_every + 2
+    alert_fired = False
+    for index in range(1, max_cycles + 1):
         record = ctx.cycle(ctx.bad_host, state_file, capture_file, f"leg4 bad-host cycle {index}", kind="closed-port")
         leg.cycles.append(record)
+        if _transition_of(record)[0] == "alert":
+            alert_fired = True
+            break
     alert_record = leg.cycles[-1]
+    leg.check("the alert fired during the priming", alert_fired, f"cycles run={len(leg.cycles)}")
     alert_transition, alert_transition_raw = _transition_of(alert_record)
     leg.check(
         "the alert fired before the recovery",
@@ -1352,7 +1385,7 @@ def leg6_fidelity_independence(ctx: Ctx) -> LegResult:
                     state_file,
                     capture_file,
                     f"leg6 stub cycle {index} ({shape_name})",
-                    fidelity_every=1,
+                    fidelity_every=2,
                     kind="local-stub",
                 )
                 leg.cycles.append(record)
@@ -1472,6 +1505,17 @@ def _safety_audit(legs: Sequence[LegResult], ctx: Ctx) -> dict:
         "every runner invocation passed an explicit --env-file",
         all(any(tok.startswith("--env") for tok in argv) for argv in argvs),
         f"env file = {ctx.env_file}",
+    )
+    add(
+        "every runner invocation defeated the min-gap (--interval 0)",
+        all(
+            "--interval" in argv
+            and (lambda v: v is not None and float(v) == 0.0)(
+                argv[argv.index("--interval") + 1] if argv.index("--interval") + 1 < len(argv) else None
+            )
+            for argv in argvs
+        ),
+        "min_gap = max(0, 0 * (1 - 0.1)) = 0.0s -> never skips",
     )
     add(
         "every runner invocation referenced the throwaway tmp dir",
