@@ -745,8 +745,11 @@ def _systemd_run_unit_value_violation(value: str | None) -> str | None:
     OPTION VALUE and the tail analysis never sees it, so an agent could mint
     a transient unit under the kingdom's own name
     (``systemd-run --unit=ensemble-main-rogue.service …``): the next ensure
-    then hits ``AlreadyExists`` and audits ``started:lost-race``. Naming OUR
-    unit is refused exactly like any other live-name violation
+    then hits ``AlreadyExists`` and audits ``started:lost-race`` — but ONLY
+    when the colliding unit is verified healthy-serving (peer_verified=true);
+    ghost/deactivating/unknown cases are transient (the monitor ACTS), and
+    EVERY terminal outcome is logged AND audited (one emitter; no silent END).
+    Naming OUR unit is refused exactly like any other live-name violation
     (``kill_leg_violation`` returns the matched name; the unit-operand scan
     returns the unit base) ⇒ return the matched live name, else None.
 

@@ -129,8 +129,12 @@ OUTCOME VOCABULARY (documented here, single source):
                                         collision with a real ``FragmentPath``);
                                         loud misconfiguration — alarm. The
                                         fragment-less sibling of the same
-                                        collision string is the benign
-                                        ``started:lost-race``.
+                                        collision string is ``started:lost-race``,
+                                        recorded ONLY when the colliding unit is
+                                        verified healthy-serving (peer_verified=true);
+                                        ghost/deactivating/unknown cases are transient
+                                        (the monitor ACTS), and EVERY terminal outcome
+                                        is logged AND audited (one emitter; no silent END).
 * ``ensure:interrupted``              — task cancellation between kill and start
                                         (terminal row — no run ends on a bare
                                         ``kill-pending``/``killed``).

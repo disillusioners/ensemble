@@ -1053,6 +1053,15 @@ class Rig:
         alarm_lines = [ln for ln in (err or "").splitlines()
                        if "satellite ensure ALARM" in ln]
         alarm_outcomes = [m.group(1) for ln in alarm_lines for m in [alarm_re.search(ln)] if m]
+        # DD1 outcome LOG (one emitter, no silent END): the daemon's own
+        # "satellite ensure outcome=<outcome> detail=<json>" line. Captured
+        # separately so G3 can prove the lost-race outcome was LOGGED (not
+        # just audited).
+        outcome_log_re = re.compile(r"satellite ensure outcome=(\S+)")
+        outcome_log_lines = [ln for ln in (err or "").splitlines()
+                             if "satellite ensure outcome=" in ln]
+        outcome_log_outcomes = [m.group(1).rstrip() for ln in outcome_log_lines
+                                for m in [outcome_log_re.search(ln)] if m]
         result = {
             "via": via, "fenced": fenced, "db": db, "main_port": main_port,
             "rc": rc, "outcome": outcome, "detail": detail, "elapsed_s": elapsed,
@@ -1060,6 +1069,8 @@ class Rig:
             "stderr_tail": (err or "").strip().splitlines()[-8:],
             "alarm_lines": [ln[:400] for ln in alarm_lines],
             "alarm_outcomes": alarm_outcomes,
+            "outcome_log_lines": [ln[:400] for ln in outcome_log_lines],
+            "outcome_log_outcomes": outcome_log_outcomes,
             "rows": self.audit_rows(db),
         }
         if rc != 0 or not outcome:
@@ -2512,6 +2523,7 @@ def group_gate(rig: Rig) -> None:
         loser_detail = loser_rows[-1].get("detail") if loser_rows else {}
         if not isinstance(loser_detail, dict):
             loser_detail = {}
+        livez_code, livez_body, livez_living = rig.livez()
         alarm_ev = {
             "observable": "stderr line 'satellite ensure ALARM: <outcome>' "
                           "(make_default_alarm(None) is a log-only WARNING on stderr)",
@@ -2529,6 +2541,11 @@ def group_gate(rig: Rig) -> None:
             "exactly_one_started_ok": ok_count == 1,
             "loser_is_lost_race": lost == 1,
             "loser_no_alarm": bool(loser) and not loser.get("alarm_lines"),
+            "loser_peer_verified_true": bool(loser) and loser_detail.get("peer_verified") is True,
+            "loser_outcome_logged": bool(loser) and any(
+                "started:lost-race" in str(o) for o in loser.get("outcome_log_outcomes", [])
+            ),
+            "satellite_serves_livez": bool(livez_living),
             "single_holder_pid": len(holders) == 1,
             "holder_is_unit_mainpid": len(holders) == 1 and (
                 holders[0].get("pid") == main_pid_now if main_pid_now else True),

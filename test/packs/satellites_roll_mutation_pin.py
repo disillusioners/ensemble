@@ -188,7 +188,7 @@ def test_m1_emitter_present(caplog):
 
     lg = logging.getLogger("daemon.satellites.ensure")
     with caplog.at_level(logging.WARNING, logger="daemon.satellites.ensure"):
-        res = asyncio.get_event_loop().run_until_complete(
+        res = asyncio.run(
             EN.satellite_ensure(
                 repo=repo, manifest=__import__("daemon.satellites.manifest", fromlist=["x"]).fenced_rig_manifest()
                 if hasattr(__import__("daemon.satellites.manifest", fromlist=["x"]), "fenced_rig_manifest")
@@ -240,7 +240,7 @@ def test_m2_raising_query_loud():
         base_delay_s=0.01, per_wait_cap_s=0.02, total_cap_s=0.05, max_attempts=3
     )
 
-    res = asyncio.get_event_loop().run_until_complete(
+    res = asyncio.run(
         EN.satellite_ensure(
             repo=repo, manifest=manifest, env_name="dev-fenced-rig", main_port=18080,
             install_dir="/r", execstart=("/r/ensemble-prod", "satellite-exec"),
@@ -315,7 +315,7 @@ def test_m4_retry_cap_honored():
         base_delay_s=0.01, per_wait_cap_s=0.02, total_cap_s=0.05, max_attempts=3
     )
 
-    res = asyncio.get_event_loop().run_until_complete(
+    res = asyncio.run(
         EN.satellite_ensure(
             repo=repo, manifest=manifest, env_name="dev-fenced-rig", main_port=18080,
             install_dir="/r", execstart=("/r/ensemble-prod", "satellite-exec"),
@@ -386,7 +386,7 @@ def _run_ensure(deps, repo, roll_retry=None):
     import daemon.satellites.manifest as M
 
     manifest = _manifest()
-    return asyncio.get_event_loop().run_until_complete(
+    return asyncio.run(
         EN.satellite_ensure(
             repo=repo,
             manifest=manifest,
@@ -577,7 +577,7 @@ def test_m22_absent_replacement_verified_key_is_not_a_proof():
     async def ok_extra():
         return {"new_listener_release": "v-new"}  # NO replacement_verified key
 
-    outcome, detail = asyncio.get_event_loop().run_until_complete(
+    outcome, detail = asyncio.run(
         EN._start_and_wait(
             auditor=auditor,
             deps=deps,

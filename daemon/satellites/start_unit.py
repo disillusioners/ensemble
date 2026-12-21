@@ -48,7 +48,7 @@ failed start is a first-class outcome (``start-refused:<reason>`` + alarm).
 Because one string covers two different facts, the caller disambiguates by
 fact, not by string: it reads ``UnitState.fragment_path`` (the
 ``FragmentPath`` property) — a real fragment ⇒ ``start-refused:unit-fragment-exists``
-(loud misconfiguration), no fragment ⇒ ``started:lost-race`` (benign race).
+(loud misconfiguration), no fragment ⇒ ``started:lost-race`` (benign race — recorded ONLY when the colliding unit is verified healthy-serving, peer_verified=true; ghost/deactivating/unknown cases are transient and the monitor ACTS; every terminal outcome is logged AND audited, one emitter, no silent END).
 """
 
 from __future__ import annotations
@@ -196,7 +196,7 @@ class UnitState:
     path (other than ``/dev/null``) means a UNIT FILE with our name exists on
     disk — the static-unit misconfiguration shape behind the "was already
     loaded or has a fragment file" collision string. Empty / ``/dev/null`` /
-    absent ⇒ ``None`` (a transient-only name ⇒ the benign lost race).
+    absent ⇒ ``None`` (a transient-only name ⇒ the benign lost race — recorded ONLY when the colliding unit is verified healthy-serving, peer_verified=true; ghost/deactivating/unknown cases are transient and the monitor ACTS).
 
     ``transient`` (G3, fix round 5) carries the ``Transient`` property, read in
     the SAME ``show --property=…`` call: ``yes`` ⇒ ``True`` (systemd-managed
