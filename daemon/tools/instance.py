@@ -1914,11 +1914,15 @@ async def _resolve_instance_id(
 # these — losing them makes the downstream metadata scan infer the wrong
 # category (e.g. ``list_directory`` ends up under ``"list"`` instead of
 # ``"filesystem"``), which silently breaks the ``tools.allow`` category
-# filter. See instance.py:_make_workdir_aware.
+# filter. ``_slim_doc_target`` (the QW1 slim-docstring swap marker consumed
+# by ``_schema_registry._full_doc_for``) rides the same inheritance so a
+# rebuilt tool keeps its kill-switch restore. See
+# instance.py:_make_workdir_aware.
 _TOOL_INHERITED_ATTRS = (
     "_tool_category",
     "_tool_category_first_party",
     "_full_doc_",
+    "_slim_doc_target",
 )
 
 
