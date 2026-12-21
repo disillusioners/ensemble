@@ -11,6 +11,13 @@ WHAT THIS FILE PROVES
   size gate, the D1 binding resolution, the source gates, the
   commit-before-count hourly cap, the >=60s interval proxy) and the
   transport is the Discord REST API over the SAME ``source_configs`` row;
+* the CREDENTIAL SHAPE — the PRODUCTION shape (a Fernet blob keyed by
+  ``SYSTEM_ENCRYPTION_KEY``) is decrypted and reaches the bot token; the
+  keyless daemon's plain-JSON row still delivers; a Fernet blob with NO
+  key degrades to a typed outcome (never a raise, never a pretend
+  success);
+* the GATE ORDER — the N4 orphan sweep runs BEFORE the source gates,
+  exactly as ``notify_user`` runs it;
 * the ari-room leg — ONE post lands in the system ari room with the
   house's system-author identity; a missing room degrades to a typed
   outcome;
@@ -36,6 +43,7 @@ house per-variable scrub rule — a glob-style scrub is a silent NO-OP).
 from __future__ import annotations
 
 import json
+import os
 
 import pytest
 from sqlmodel import Session, select
@@ -87,8 +95,22 @@ def _seed_source(
     source_type: str = "discord",
     enabled: bool = True,
     credentials: dict | None = None,
+    credentials_raw: str | None = None,
 ) -> None:
-    """The ``source_configs`` row (the bot token lives here)."""
+    """The ``source_configs`` row (the bot token lives here).
+
+    ``credentials_raw`` writes the credential column VERBATIM — that is
+    how the PRODUCTION shape (a Fernet blob keyed by
+    ``SYSTEM_ENCRYPTION_KEY``) is seeded.
+    """
+    if credentials_raw is not None:
+        blob = credentials_raw
+    else:
+        blob = json.dumps(
+            credentials
+            if credentials is not None
+            else {"bot_token": "fake-token"}
+        )
     with Session(engine) as session:
         session.add(
             SourceConfig(
@@ -96,15 +118,28 @@ def _seed_source(
                 source_type=source_type,
                 name="discord-main",
                 config={},
-                credentials=json.dumps(
-                    credentials
-                    if credentials is not None
-                    else {"bot_token": "fake-token"}
-                ),
+                credentials=blob,
                 enabled=enabled,
             )
         )
         session.commit()
+
+
+def _fernet_blob(credentials: dict, key: bytes) -> str:
+    """The PRODUCTION credential shape — a Fernet blob."""
+    from cryptography.fernet import Fernet
+
+    return Fernet(key).encrypt(json.dumps(credentials).encode()).decode()
+
+
+@pytest.fixture()
+def encryption_key(monkeypatch) -> bytes:
+    """A TEST encryption key in the env (never the live one)."""
+    from cryptography.fernet import Fernet
+
+    key = Fernet.generate_key()
+    monkeypatch.setenv("SYSTEM_ENCRYPTION_KEY", key.decode())
+    return key
 
 
 def _seed_mapping(engine) -> None:
@@ -179,6 +214,11 @@ def _scrub_env(monkeypatch):
         "ENSEMBLE_NOTIFY_USER_MAX_CHARS",
         "RAG_HEALTH_CAPTURE_ONLY",
         "RAG_HEALTH_CAPTURE_FILE",
+        # The credential key (and its deprecated alias) — a test must
+        # never read the AMBIENT key; the Fernet tests set their OWN
+        # test key explicitly.
+        "SYSTEM_ENCRYPTION_KEY",
+        "SOURCE_CREDENTIAL_KEY",
     ):
         monkeypatch.delenv(key, raising=False)
 
@@ -364,10 +404,23 @@ async def test_ari_room_without_a_system_room_degrades(engine):
 # ── the ari seat leg ────────────────────────────────────────────────────
 
 
-async def test_ari_seat_sends_over_rest_and_ledgers(engine, http):
-    """The happy path: the REST send lands and the ledger records it."""
+async def test_ari_seat_sends_over_rest_and_ledgers(
+    engine, http, encryption_key
+):
+    """The happy path — in the PRODUCTION credential shape.
+
+    The live ``source_configs.credentials`` is a FERNET blob keyed by
+    ``SYSTEM_ENCRYPTION_KEY``. A plain-JSON-only test could never prove
+    that the delivery path DECRYPTS that blob and reaches the bot token
+    — so the production shape is the primary case here.
+    """
     _seed_seat(engine)
-    _seed_source(engine)
+    _seed_source(
+        engine,
+        credentials_raw=_fernet_blob(
+            {"bot_token": "fake-token"}, encryption_key
+        ),
+    )
     _seed_mapping(engine)
 
     outcomes = await delivery.deliver_rag_health_notice(
@@ -402,6 +455,138 @@ async def test_ari_seat_sends_over_rest_and_ledgers(engine, http):
     assert row.body_length == len(MESSAGE)
     assert MESSAGE not in (row.detail or "")
     assert row.body_sha256 == notify_user._body_digest(MESSAGE)[1]
+
+
+async def test_ari_seat_sends_with_a_plain_json_credential_row(
+    engine, http
+):
+    """A keyless daemon writes PLAIN JSON — that row still delivers.
+
+    The plain-JSON shape is the fallback, not the production shape, but
+    it must keep working (a daemon that never had an encryption key
+    wrote its rows that way).
+    """
+    _seed_seat(engine)
+    _seed_source(engine)  # the plain-JSON credential row
+    _seed_mapping(engine)
+
+    outcomes = await delivery.deliver_rag_health_notice(
+        message=MESSAGE, notice_kind="alert", engine=engine
+    )
+    seat = _outcomes_by_surface(outcomes)["ari-seat"]
+    assert seat.delivered is True
+    assert http.calls[0]["headers"]["Authorization"] == "Bot fake-token"
+
+
+async def test_ari_seat_fernet_blob_without_a_key_degrades(
+    engine, http
+):
+    """WITHOUT the key, a Fernet blob degrades to a TYPED outcome.
+
+    It must NOT raise, must NOT pretend to have delivered, and must NOT
+    read the blob as an empty-but-valid credential object (the house
+    registry raises in that case; this module degrades).
+    """
+    from cryptography.fernet import Fernet
+
+    key = Fernet.generate_key()
+    blob = Fernet(key).encrypt(
+        json.dumps({"bot_token": "fake-token"}).encode()
+    ).decode()
+    # The autouse scrub left NO key in the environment.
+    assert "SYSTEM_ENCRYPTION_KEY" not in os.environ
+    assert "SOURCE_CREDENTIAL_KEY" not in os.environ
+
+    _seed_seat(engine)
+    _seed_source(engine, credentials_raw=blob)
+    _seed_mapping(engine)
+
+    outcomes = await delivery.deliver_rag_health_notice(
+        message=MESSAGE, notice_kind="alert", engine=engine
+    )
+    seat = _outcomes_by_surface(outcomes)["ari-seat"]
+    assert seat.delivered is False
+    assert seat.captured is False
+    assert "ENCRYPTED blob" in seat.detail
+    assert http.calls == []
+    # The ledger records the failure (the row never dispatched).
+    with Session(engine) as session:
+        rows = session.exec(select(NotifyAudit)).all()
+    assert len(rows) == 1
+    assert rows[0].outcome == "delivery_failed"
+    assert rows[0].error_code == notify_user.NOTIFY_CODE_DISPATCH_FAILED
+
+
+async def test_the_orphan_sweep_runs_before_the_source_gates(
+    engine, http, monkeypatch
+):
+    """The N4 sweep runs BEFORE the source gates (notify_user's order).
+
+    ``notify_user._resolve_gate_and_send`` runs the sweep as its FIRST
+    statement — cheap and defensive, before the resolution and before
+    the source gates. The copy keeps that position, so a crash orphan
+    is swept before the source row is read.
+    """
+    _seed_seat(engine)
+    _seed_source(engine)
+    _seed_mapping(engine)
+
+    order: list[str] = []
+    real_audit_repo = delivery._audit_repo
+    real_source_repo = delivery._source_repo
+
+    class _AuditProxy:
+        """The ledger repository, with the sweep ORDER recorded."""
+
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __getattr__(self, name):
+            attr = getattr(self._inner, name)
+            if name != "sweep_stale_accepted":
+                return attr
+
+            def _sweep(*args, **kwargs):
+                order.append("sweep")
+                return attr(*args, **kwargs)
+
+            return _sweep
+
+    class _SourceProxy:
+        """The source repository, with the gate ORDER recorded."""
+
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __getattr__(self, name):
+            attr = getattr(self._inner, name)
+            if name != "get_source_config":
+                return attr
+
+            def _get(*args, **kwargs):
+                order.append("source")
+                return attr(*args, **kwargs)
+
+            return _get
+
+    monkeypatch.setattr(
+        delivery,
+        "_audit_repo",
+        lambda eng: _AuditProxy(real_audit_repo(eng)),
+    )
+    monkeypatch.setattr(
+        delivery,
+        "_source_repo",
+        lambda eng: _SourceProxy(real_source_repo(eng)),
+    )
+
+    outcomes = await delivery.deliver_rag_health_notice(
+        message=MESSAGE, notice_kind="alert", engine=engine
+    )
+    assert _outcomes_by_surface(outcomes)["ari-seat"].delivered is True
+    assert "sweep" in order
+    assert "source" in order
+    assert order.index("sweep") < order.index("source")
 
 
 async def test_ari_seat_kill_switch_refuses(engine, http, monkeypatch):
@@ -684,6 +869,24 @@ def test_the_module_docstring_states_the_divergence():
         "REST",
         "Discord REST API",
         "STRUCTURALLY UNAVAILABLE",
+    ):
+        assert needle in text, needle
+
+
+def test_the_module_docstring_pins_the_gate_copy_and_the_attribution():
+    """The COPY and the ATTRIBUTION divergence must be STATED, not implicit.
+
+    The gate sequence is a copy of ``notify_user``'s own order — the
+    module says so plainly — and the ledger's attribution (a system send
+    ledgered under the ari agent id) is named as an explicit divergence.
+    """
+    text = delivery.__doc__ or ""
+    for needle in (
+        "THE GATE SEQUENCE IS A FAITHFUL COPY",
+        "REIMPLEMENTS the GATE SEQUENCE",
+        "_notify_user_impl",
+        "ATTRIBUTION: a system send is ledgered under the ari agent id",
+        "FERNET blob",
     ):
         assert needle in text, needle
 
