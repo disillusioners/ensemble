@@ -366,6 +366,30 @@ def _kv_fixture_serialized_bytes() -> int:
     return len(json.dumps(_kv_fixture(), sort_keys=True, indent=2).encode("utf-8"))
 
 
+def _kv_populated_10kb_fixture() -> dict[str, Any]:
+    """LIVE-SHAPE populated shared-meta-KV fixture: ~45 ``fd.<NN>.status``
+    day-note keys whose serialized sorted-indent JSON is ~10,000 chars.
+
+    Mirrors the front door's live Ari-root partition before ari lost the
+    ``shared_meta_kv`` tool (front-door order 2026-12-21): ~45 ``fd.*``
+    keys ≈ 10 KB. Each value carries a day-note string so the partition
+    looks like the real day-note shape rather than a synthetic stub.
+    """
+    note = (
+        "day-note: slot ok; disjoint files; module branch landed; "
+        "receipt regenerated on this tip (populated)"
+    )
+    kv: dict[str, Any] = {}
+    for index in range(1, 46):
+        kv[f"fd.{index:02d}.status"] = {
+            "state": "done" if index % 3 else "active",
+            "task": "sonic/blueprint-token-cost",
+            "attempts": 1 + (index % 4),
+            "note": note,
+        }
+    return kv
+
+
 def _pok_stub_entries(count: int = 8) -> list[Any]:
     """8 stub POK entries — ``render()`` lines of ~250 chars each."""
     entries: list[Any] = []
@@ -826,6 +850,15 @@ def measure_context_rows(
     kv_msg = build_shared_meta_kv_message(_kv_fixture(), stable_id=FIXTURE_KV_STABLE_ID)
     kv_text = (getattr(kv_msg, "content", "") or "") if kv_msg is not None else ""
 
+    kv_populated_msg = build_shared_meta_kv_message(
+        _kv_populated_10kb_fixture(), stable_id=FIXTURE_KV_STABLE_ID
+    )
+    kv_populated_text = (
+        (getattr(kv_populated_msg, "content", "") or "")
+        if kv_populated_msg is not None
+        else ""
+    )
+
     pok_msg = build_pok_context_message(
         _pok_stub_entries(), FIXTURE_POK_PROJECT_ID, omitted=0
     )
@@ -864,6 +897,17 @@ def measure_context_rows(
             "45 keys fd.<NN>.status; serialized sorted-indent JSON = "
             f"{_kv_fixture_serialized_bytes()} bytes (~7.1 KB; the front door "
             "reported ~10 KB on a live Ari root — OFFLINE FIXTURE)"
+        )),
+        _row("context:shared_meta_kv_populated_10kb", kv_populated_text, (
+            "every turn (stable id kv:{context_key} in-place supersede; stays in "
+            "history) — ONLY for agents holding shared_meta_kv since the "
+            "tool-gate (front-door order 2026-12-21)"
+        ), note=(
+            "45 keys fd.<NN>.status with a ~100-char day-note per key; "
+            "serialized sorted-indent JSON = "
+            f"{len(json.dumps(_kv_populated_10kb_fixture(), sort_keys=True, indent=2))} "
+            "bytes (~10 KB; the front door's live Ari-root shape before ari "
+            "lost the tool: ~45 fd.* keys ≈ 10 KB — OFFLINE FIXTURE)"
         )),
         _row(
             "context:pok",
@@ -957,11 +1001,54 @@ def _git_head() -> str | None:
         return None
 
 
+
+def _rich_agent_meta_for(agent_id: str) -> SimpleNamespace:
+    """Build an agent_meta carrying allow/deny/innate_skills from the REAL
+    meta.json, so ``ambient_kv_tool_held`` resolves exactly as the daemon.
+    """
+    meta_path = AGENTS_DIR / agent_id / "meta.json"
+    allow: Any = None
+    deny: Any = None
+    innate_skills: Any = None
+    if meta_path.exists():
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        tools = meta.get("tools")
+        if isinstance(tools, dict):
+            allow = tools.get("allow")
+            deny = tools.get("deny")
+        elif isinstance(tools, list):
+            allow = tools
+        innate_skills = meta.get("innate_skills")
+    if not isinstance(allow, (list, tuple, set, frozenset, type(None))):
+        allow = None
+    if not isinstance(deny, (list, tuple, set, frozenset, type(None))):
+        deny = None
+    if not isinstance(innate_skills, (list, tuple, set, frozenset, type(None))):
+        innate_skills = None
+    return SimpleNamespace(
+        tools=SimpleNamespace(
+            allow=list(allow) if isinstance(allow, (list, tuple, set, frozenset)) else allow,
+            deny=list(deny) if isinstance(deny, (list, tuple, set, frozenset)) else deny,
+        ),
+        innate_skills=(
+            list(innate_skills)
+            if isinstance(innate_skills, (list, tuple, set, frozenset))
+            else innate_skills
+        ),
+    )
+
+
+
 def build_snapshot(agent_ids: list[str], label: str) -> dict[str, Any]:
     """Build the full receipt payload for ``agent_ids`` (no writes)."""
     # Import guard FIRST — the same fence main() runs, so programmatic calls
     # (the unit tests) are fenced identically.
     resolved_context_messages = assert_import_guard(_REPO_ROOT, STALE_TREE_PREFIXES)
+
+    from daemon.services.context_messages import (
+        ambient_kv_tool_held,
+        kv_ambient_require_tool_enabled,
+    )
 
     # PIN the tool-metadata state to the production COLD-BOOT shape:
     # daemon.manager._warm_loader_caches_sync runs
@@ -991,6 +1078,9 @@ def build_snapshot(agent_ids: list[str], label: str) -> dict[str, Any]:
             "role": agent_id,
             "capability": receivers[agent_id]["capability"],
             "tools_allow_count": receivers[agent_id]["tools_allow_count"],
+            "kv_ambient_tool_held": bool(
+                ambient_kv_tool_held(_rich_agent_meta_for(agent_id))
+            ),
             "system": system,
             "post_cache": post_cache,
         }
@@ -1036,6 +1126,12 @@ def build_snapshot(agent_ids: list[str], label: str) -> dict[str, Any]:
             row = next(r for r in context_rows if r["name"] == row_name)
             return {"cl100k_base": row["cl100k_base"], "o200k_base": row["o200k_base"]}
 
+        _held = bool(agents[agent_id].get("kv_ambient_tool_held", False))
+        _kv_component = (
+            _context_row_value("context:shared_meta_kv")
+            if _held
+            else {"cl100k_base": 0, "o200k_base": 0}
+        )
         component_values = {
             "system_prompt_total": system["system_prompt_total"],
             "tool_schema_total": tools["tool_schema_total"],
@@ -1043,7 +1139,7 @@ def build_snapshot(agent_ids: list[str], label: str) -> dict[str, Any]:
             "context:project_json": _context_row_value("context:project_json"),
             "context:critical_notes": _context_row_value("context:critical_notes"),
             "context:history": _context_row_value("context:history"),
-            "context:shared_meta_kv": _context_row_value("context:shared_meta_kv"),
+            "context:shared_meta_kv": _kv_component,
             "context:pok": _context_row_value("context:pok"),
         }
         per_call = {
@@ -1051,6 +1147,12 @@ def build_snapshot(agent_ids: list[str], label: str) -> dict[str, Any]:
             "o200k_base": sum(v["o200k_base"] for v in component_values.values()),
             "components": list(PER_CALL_TOTAL_COMPONENTS),
             "component_values": component_values,
+            "kv_ambient_tool_held": _held,
+            "kv_ambient_state": (
+                "injected"
+                if _held
+                else "suppressed by ENSEMBLE_KV_AMBIENT_REQUIRE_TOOL gate"
+            ),
         }
         per_spawn = {
             "cl100k_base": (
@@ -1074,6 +1176,7 @@ def build_snapshot(agent_ids: list[str], label: str) -> dict[str, Any]:
             "role": agent_id,
             "capability": receivers[agent_id]["capability"],
             "tools_allow_count": receivers[agent_id]["tools_allow_count"],
+            "kv_ambient_tool_held": bool(agents[agent_id].get("kv_ambient_tool_held", False)),
             "rows": rows,
             "reconciliation": system["reconciliation"],
             "tool_count": tools["tool_count"],
@@ -1123,6 +1226,11 @@ def build_snapshot(agent_ids: list[str], label: str) -> dict[str, Any]:
         f"sorted-indent JSON = {kv_bytes} bytes (~7.1 KB; the front door "
         "reported ~10 KB on a live Ari root — offline fixture, NOT a live "
         "measurement)",
+        "context:shared_meta_kv_populated_10kb fixture: 45 keys fd.<NN>.status "
+        "with a ~100-char day-note per key, serialized sorted-indent JSON = "
+        f"{len(json.dumps(_kv_populated_10kb_fixture(), sort_keys=True, indent=2))} "
+        "bytes (~10 KB; the front door's live Ari-root shape before ari lost "
+        "the tool — OFFLINE FIXTURE)",
         "context:pok fixture: 8 stub entries ~250 chars each, "
         "wrapper-inclusive; cap POK_BLOCK_MAX_CHARS=2900",
         "context:room_block_ceiling / context:task_context_cap: prose "
@@ -1178,6 +1286,8 @@ def build_snapshot(agent_ids: list[str], label: str) -> dict[str, Any]:
             "import_guard_passed": True,
             "rag_enabled": rag_enabled,
             "forced_switches": {**FORCED_SWITCHES, _SCOPE_SWITCH: "per-leg"},
+            "kv_ambient_require_tool": True,
+            "kv_ambient_gate_helper": "daemon.services.context_messages.ambient_kv_tool_held",
             "fixture_notes": fixture_notes,
         },
         "agents": agents,

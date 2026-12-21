@@ -1,5 +1,5 @@
-=== injected-context tokens — label=current date=2026-12-21 git_head=5b1fa7e19f12 ===
-import guard: PASS module=daemon/services/context_messages.py sha256=327a36452cdd worktree=True rag_enabled=False
+=== injected-context tokens — label=current date=2026-12-21 git_head=c99e85626fa6 ===
+import guard: PASS module=daemon/services/context_messages.py sha256=13b2033d97a6 worktree=True rag_enabled=False
 encodings: cl100k_base + o200k_base (tiktoken 0.12.0) — every figure states its basis
 
 --- agent: ari (capability=tool_less, tools_allow_count=45) ---
@@ -18,8 +18,8 @@ encodings: cl100k_base + o200k_base (tiktoken 0.12.0) — every figure states it
   system_prompt_total                      125055    30385    30189  per-spawn (re-paid every LLM call)
   post_cache_appends                          563      134      137  per-spawn (system message)
   tool_count                                    -        -        -  every LLM call
-  tool_schema_total                        118384    27440    28010  every LLM call
-  tool_schema_descriptions                  42079     9975     9952  every LLM call
+  tool_schema_total                        118414    27449    28019  every LLM call
+  tool_schema_descriptions                  42081     9976     9953  every LLM call
   dynamic_tools_doc_post_create_ref          6399     1448     1458  reference (broadened tool-metadata state)
   context:blueprint                          9092     2213     2224  once per instance (checkpointed; re-paid every LLM call via history)
   context:blueprint_scope_off_ref           27494     6862     6903  reference (pre-1a full block)
@@ -27,6 +27,7 @@ encodings: cl100k_base + o200k_base (tiktoken 0.12.0) — every figure states it
   context:critical_notes                      855      231      237  every turn (inside Related Project block)
   context:history                             683      190      193  every turn (inside Related Project block)
   context:shared_meta_kv                     7266     2305     2396  every turn (stable id kv:{context_key} in-place supersede; stays in history)
+  context:shared_meta_kv_populated_10kb     10056     2890     2981  every turn (stable id kv:{context_key} in-place supersede; stays in history) — ONLY for agents holding shared_meta_kv since the tool-gate (front-door order 2026-12-21)
   context:pok                                2925      693      686  every turn (stable id pok:{project_id} in-place supersede)
   context:scope_guide                        1418      311      311  every turn under the system default project only
   context:skills_bm25                        5948     1249     1247  per turn with BM25 skill matches (typically turn-1)
@@ -36,10 +37,10 @@ encodings: cl100k_base + o200k_base (tiktoken 0.12.0) — every figure states it
   context:snapshot_digest_ceiling               -    25000    25000  turn-1 only when snapshot_digest metadata present
   context:task_context_cap                   4000      753      752  per send_message carrying context
   reconciliation: reconciled=True reconstruction_byte_identical=True section_sum=30373 + separators=12 = composed=30385 (cl100k_base)
-  per_call_total: cl100k=65714 o200k=66194  components=system_prompt_total + tool_schema_total + context:blueprint (scope_on) + context:project_json + context:critical_notes + context:history + context:shared_meta_kv + context:pok
+  per_call_total: cl100k=63418 o200k=63807  components=system_prompt_total + tool_schema_total + context:blueprint (scope_on) + context:project_json + context:critical_notes + context:history + context:shared_meta_kv + context:pok
   per_spawn_total (system + post-cache appends): cl100k=30519 o200k=30326
   top tools (cl100k_base total tokens):
-    view_qa_publish                 683  (desc 359)
+    view_qa_publish                 692  (desc 360)
     view_link                       545  (desc 439)
     job_create                      516  (desc 75)
     pok_curate                      513  (desc 315)
@@ -69,6 +70,7 @@ encodings: cl100k_base + o200k_base (tiktoken 0.12.0) — every figure states it
   context:critical_notes                      855      231      237  every turn (inside Related Project block)
   context:history                             683      190      193  every turn (inside Related Project block)
   context:shared_meta_kv                     7266     2305     2396  every turn (stable id kv:{context_key} in-place supersede; stays in history)
+  context:shared_meta_kv_populated_10kb     10056     2890     2981  every turn (stable id kv:{context_key} in-place supersede; stays in history) — ONLY for agents holding shared_meta_kv since the tool-gate (front-door order 2026-12-21)
   context:pok                                2925      693      686  every turn (stable id pok:{project_id} in-place supersede)
   context:scope_guide                        1418      311      311  every turn under the system default project only
   context:skills_bm25                        5948     1249     1247  per turn with BM25 skill matches (typically turn-1)
@@ -109,6 +111,7 @@ encodings: cl100k_base + o200k_base (tiktoken 0.12.0) — every figure states it
   context:critical_notes                      855      231      237  every turn (inside Related Project block)
   context:history                             683      190      193  every turn (inside Related Project block)
   context:shared_meta_kv                     7266     2305     2396  every turn (stable id kv:{context_key} in-place supersede; stays in history)
+  context:shared_meta_kv_populated_10kb     10056     2890     2981  every turn (stable id kv:{context_key} in-place supersede; stays in history) — ONLY for agents holding shared_meta_kv since the tool-gate (front-door order 2026-12-21)
   context:pok                                2925      693      686  every turn (stable id pok:{project_id} in-place supersede)
   context:scope_guide                        1418      311      311  every turn under the system default project only
   context:skills_bm25                        5948     1249     1247  per turn with BM25 skill matches (typically turn-1)
@@ -151,6 +154,7 @@ encodings: cl100k_base + o200k_base (tiktoken 0.12.0) — every figure states it
   context:critical_notes                      855      231      237  every turn (inside Related Project block)
   context:history                             683      190      193  every turn (inside Related Project block)
   context:shared_meta_kv                     7266     2305     2396  every turn (stable id kv:{context_key} in-place supersede; stays in history)
+  context:shared_meta_kv_populated_10kb     10056     2890     2981  every turn (stable id kv:{context_key} in-place supersede; stays in history) — ONLY for agents holding shared_meta_kv since the tool-gate (front-door order 2026-12-21)
   context:pok                                2925      693      686  every turn (stable id pok:{project_id} in-place supersede)
   context:scope_guide                        1418      311      311  every turn under the system default project only
   context:skills_bm25                        5948     1249     1247  per turn with BM25 skill matches (typically turn-1)
@@ -192,6 +196,7 @@ encodings: cl100k_base + o200k_base (tiktoken 0.12.0) — every figure states it
   context:critical_notes                      855      231      237  every turn (inside Related Project block)
   context:history                             683      190      193  every turn (inside Related Project block)
   context:shared_meta_kv                     7266     2305     2396  every turn (stable id kv:{context_key} in-place supersede; stays in history)
+  context:shared_meta_kv_populated_10kb     10056     2890     2981  every turn (stable id kv:{context_key} in-place supersede; stays in history) — ONLY for agents holding shared_meta_kv since the tool-gate (front-door order 2026-12-21)
   context:pok                                2925      693      686  every turn (stable id pok:{project_id} in-place supersede)
   context:scope_guide                        1418      311      311  every turn under the system default project only
   context:skills_bm25                        5948     1249     1247  per turn with BM25 skill matches (typically turn-1)
@@ -234,6 +239,7 @@ encodings: cl100k_base + o200k_base (tiktoken 0.12.0) — every figure states it
   context:critical_notes                      855      231      237  every turn (inside Related Project block)
   context:history                             683      190      193  every turn (inside Related Project block)
   context:shared_meta_kv                     7266     2305     2396  every turn (stable id kv:{context_key} in-place supersede; stays in history)
+  context:shared_meta_kv_populated_10kb     10056     2890     2981  every turn (stable id kv:{context_key} in-place supersede; stays in history) — ONLY for agents holding shared_meta_kv since the tool-gate (front-door order 2026-12-21)
   context:pok                                2925      693      686  every turn (stable id pok:{project_id} in-place supersede)
   context:scope_guide                        1418      311      311  every turn under the system default project only
   context:skills_bm25                        5948     1249     1247  per turn with BM25 skill matches (typically turn-1)
@@ -273,6 +279,7 @@ encodings: cl100k_base + o200k_base (tiktoken 0.12.0) — every figure states it
   context:critical_notes                      855      231      237  every turn (inside Related Project block)
   context:history                             683      190      193  every turn (inside Related Project block)
   context:shared_meta_kv                     7266     2305     2396  every turn (stable id kv:{context_key} in-place supersede; stays in history)
+  context:shared_meta_kv_populated_10kb     10056     2890     2981  every turn (stable id kv:{context_key} in-place supersede; stays in history) — ONLY for agents holding shared_meta_kv since the tool-gate (front-door order 2026-12-21)
   context:pok                                2925      693      686  every turn (stable id pok:{project_id} in-place supersede)
   context:scope_guide                        1418      311      311  every turn under the system default project only
   context:skills_bm25                        5948     1249     1247  per turn with BM25 skill matches (typically turn-1)
@@ -313,6 +320,7 @@ encodings: cl100k_base + o200k_base (tiktoken 0.12.0) — every figure states it
   context:critical_notes                      855      231      237  every turn (inside Related Project block)
   context:history                             683      190      193  every turn (inside Related Project block)
   context:shared_meta_kv                     7266     2305     2396  every turn (stable id kv:{context_key} in-place supersede; stays in history)
+  context:shared_meta_kv_populated_10kb     10056     2890     2981  every turn (stable id kv:{context_key} in-place supersede; stays in history) — ONLY for agents holding shared_meta_kv since the tool-gate (front-door order 2026-12-21)
   context:pok                                2925      693      686  every turn (stable id pok:{project_id} in-place supersede)
   context:scope_guide                        1418      311      311  every turn under the system default project only
   context:skills_bm25                        5948     1249     1247  per turn with BM25 skill matches (typically turn-1)
