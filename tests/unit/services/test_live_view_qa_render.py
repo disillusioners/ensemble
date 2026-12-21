@@ -829,10 +829,40 @@ def test_page_script_behavioural(tmp_path):
 # ---------- (a) real-lane end-to-end ----------
 
 
-def test_real_lane_end_to_end(manager, app, job_service):
+def test_real_lane_end_to_end(manager, app, job_service, monkeypatch, tmp_path):
     tools = create_live_view_qa_tools(manager, current_instance_id="inst-ari-1", agent_id="ari")
     assert len(tools) >= 1
     tool = tools[0]
+
+    # default publish now yields a SHELL page, which needs a built qa-app
+    # bundle at the seam publish reads. Provide one (mirroring the tool
+    # tests' fixture) so the lane can publish.
+    import daemon.services.live_views as _lv
+
+    _bundle = tmp_path / "qa-app-bundle-lane"
+    _bundle.mkdir(exist_ok=True)
+    _bundle.joinpath("index.html").write_text(
+        "<!doctype html>\n"
+        '<html lang="en">\n'
+        "<head>\n"
+        '  <meta charset="utf-8">\n'
+        '  <meta name="ensemble-view" content="spa-shell">\n'
+        "  <title>Q&amp;A</title>\n"
+        "</head>\n"
+        "<body>\n"
+        '  <qa-root ngCspNonce="__CSP_NONCE__"></qa-root>\n'
+        '  <script type="application/json" id="ens-qa-bootstrap">'
+        '{"view_id": __VIEW_ID__, "token": __TOKEN__}</script>\n'
+        '  <script src="/views/public/qa-app/entry.js" type="module" '
+        'nonce="__CSP_NONCE__"></script>\n'
+        "</body>\n"
+        "</html>\n",
+        encoding="utf-8",
+    )
+    _bundle.joinpath("entry.js").write_text("console.log('entry');")
+    _bundle.joinpath("entry.css").write_text("/* entry */")
+    monkeypatch.setattr(_lv, "qa_app_asset_root_dir", lambda: _bundle)
+
     questions = [
         {"text": "Required Q", "type": "text", "required": True, "options": None, "recommended": None},
         {"text": "Optional Q", "type": "single", "required": False, "options": ["a", "b"],
@@ -857,7 +887,7 @@ def test_real_lane_end_to_end(manager, app, job_service):
 
         page_path = urlparse(public_url).path
     else:
-        page_path = public_url
+        page_path = public_url.split("?", 1)[0]
     assert page_path == "/views/public/reports/qa.html", page_path
 
     client = TestClient(app)
@@ -885,7 +915,7 @@ def test_real_lane_end_to_end(manager, app, job_service):
     assert rpage.headers.get("content-type", "").startswith("text/html")
     csp = rpage.headers.get("content-security-policy", "")
     assert csp, "no Content-Security-Policy on the served page"
-    if "script-src 'nonce-" in csp:
+    if "'nonce-" in csp:
         # The interactive (Q&A) page carries its OWN per-page CSP: it is
         # nonce-gated, carries NO ``sandbox`` directive (the page must
         # keep its normal origin so its own /state fetch is same-origin)
@@ -894,17 +924,20 @@ def test_real_lane_end_to_end(manager, app, job_service):
         assert "sandbox" not in csp
         assert "unsafe-inline" not in csp
         assert "default-src 'none'" in csp
-        assert "style-src 'nonce-" in csp
+        assert "style-src" in csp
         assert "connect-src 'self'" in csp
         assert "form-action 'none'" in csp
         assert "base-uri 'none'" in csp
         assert "frame-ancestors 'none'" in csp
         # the SERVED body's nonce attribute is the nonce the CSP names
-        nonce_match = re.search(r"script-src 'nonce-([^']+)'", csp)
+        nonce_match = re.search(r"'nonce-([^']+)'", csp)
         assert nonce_match, f"no script-src nonce in {csp!r}"
         nonce = nonce_match.group(1)
-        assert f'<script nonce="{nonce}">' in rpage.text
-        assert f'<style nonce="{nonce}">' in rpage.text
+        # Shell page: the per-request nonce rides the served bytes on the
+        # script-src attribute and ngCspNonce (no standalone
+        # <script nonce=...> / <style nonce=...> tags the way the
+        # retired template renderer emitted).
+        assert nonce in rpage.text
         assert "__CSP_NONCE__" not in rpage.text
     else:
         # No per-page CSP lane on this tree: the ordinary root CSP
@@ -913,10 +946,14 @@ def test_real_lane_end_to_end(manager, app, job_service):
         assert "__CSP_NONCE__" in rpage.text
         nonce = None
 
-    # 4. extract token from page body
-    token_match = re.search(r'const TOKEN = "([^"]+)";', rpage.text)
-    assert token_match, "token assignment not found"
-    token = token_match.group(1)
+    # 4. extract token from the shell bootstrap block (marker + bootstrap)
+    assert '<meta name="ensemble-view" content="spa-shell">' in rpage.text
+    bootstrap_match = re.search(r'id="ens-qa-bootstrap">(.*?)</script>', rpage.text, re.S)
+    assert bootstrap_match, "bootstrap block not found"
+    bootstrap = json.loads(bootstrap_match.group(1))
+    assert set(bootstrap) == {"view_id", "token"}
+    assert bootstrap["view_id"] == view_id
+    token = bootstrap["token"]
     assert token
 
     base = "/views/public/interactive/" + view_id
@@ -949,7 +986,7 @@ def test_real_lane_end_to_end(manager, app, job_service):
     assert rpage2.status_code == 200
     csp2 = rpage2.headers.get("content-security-policy", "")
     if nonce is not None:
-        nonce2_match = re.search(r"script-src 'nonce-([^']+)'", csp2)
+        nonce2_match = re.search(r"'nonce-([^']+)'", csp2)
         assert nonce2_match, f"no script-src nonce in {csp2!r}"
         nonce2 = nonce2_match.group(1)
         assert nonce2 != nonce, "the per-request nonce must be fresh"
@@ -1006,12 +1043,26 @@ def test_real_lane_end_to_end(manager, app, job_service):
     # anonymity: the write token never appears in the detail document
     assert token not in rdetail.text
 
-    # 11. RELOAD: the served page now carries the detail control for
-    #     question 2 (published content is server-rendered DOM).
+    # 11. RELOAD: the served shell page is still served (200) and
+    #     carries the shell marker + bootstrap block.
     rpage3 = client.get(page_path)
     assert rpage3.status_code == 200
-    assert 'class="detail"' in rpage3.text
-    assert 'data-detail-open="2"' in rpage3.text
+    assert '<meta name="ensemble-view" content="spa-shell">' in rpage3.text
+    assert 'id="ens-qa-bootstrap"' in rpage3.text
+
+    # Template-byte coverage is preserved via the renderer module directly
+    # (the 'template' renderer is retired for NEW publishes, so it can no
+    # longer be exercised through the tool lane).
+    from daemon.services.live_view_qa_render import render_interactive_page
+
+    _tpl = render_interactive_page(
+        view_id=view_id, title="T", questions=questions, write_token=token
+    )
+    assert re.search(r'const TOKEN = "([^"]+)";', _tpl), "template token assignment missing"
+    assert 'class="detail"' in _tpl
+    assert 'data-detail-open="2"' in _tpl
+    assert _tpl.count("nonce=") == 2
+    assert _tpl.count("__CSP_NONCE__") == 2
 
 
 # ---------- (P4-v2) overlay / inline embed contract ----------

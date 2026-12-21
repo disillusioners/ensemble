@@ -770,9 +770,9 @@ class TestRotateSameRendererRule:
 
 
 class TestRendererSelector:
-    """D5/D5a — publish-time selection; soak default = ``template``."""
+    """D5/D5a — publish-time selection; default = ``shell``."""
 
-    def test_default_is_template_during_soak(self):
+    def test_default_is_shell(self):
         from daemon.tools.live_view_qa import (
             RENDERER_SELECTOR_DEFAULT,
             RENDERER_SHELL,
@@ -783,14 +783,14 @@ class TestRendererSelector:
         assert RENDERER_TEMPLATE == "template"
         assert RENDERER_SHELL == "shell"
         assert _RENDERER_CHOICES == ("template", "shell")
-        assert RENDERER_SELECTOR_DEFAULT == RENDERER_TEMPLATE
+        assert RENDERER_SELECTOR_DEFAULT == RENDERER_SHELL
 
-    def test_publish_input_schema_default_is_template(self):
+    def test_publish_input_schema_default_is_shell(self):
         from daemon.tools.live_view_qa import ViewQaPublishInput
 
         assert ViewQaPublishInput(
             path="qa/x.html", title="t", questions=[]
-        ).renderer == "template"
+        ).renderer == "shell"
 
     def test_no_spa_query_param_anywhere_in_the_daemon(self):
         """R-DUAL-TOKEN ruling (a): ``?spa`` is REMOVED — add nothing."""
