@@ -53,14 +53,39 @@ HOW IT IS WIRED
   * ``daemon.rag.config.RAGConfig.from_env()`` — the ONE source of truth
     for parsing the RAG configuration (never re-parsed here).
 
+ENV ALLOWLIST (what reaches the process environment)
+====================================================
+``_apply_env`` copies ONLY this allowlist from the env file into
+``os.environ`` (the env file wins; the ambient value is the fallback):
+
+  * the four ``LIGHTRAG_*`` names (host, api key, workspace, timeout) —
+    ``RAGConfig.from_env()`` is the ONE parser;
+  * ``SYSTEM_ENCRYPTION_KEY`` — ``daemon.services.rag_health_delivery``
+    decrypts the LIVE Fernet ``source_configs.credentials`` with
+    ``CredentialManager``; a missing key makes
+    ``is_encryption_available()`` False, the Fernet blob falls through to
+    ``json.loads`` (which raises and is swallowed), and the ari-seat leg
+    ALWAYS reports "no bot_token" — one of the two surfaces dead;
+  * EVERY variable of the ``ENSEMBLE_NOTIFY_USER_*`` family (matched by
+    prefix, never a hardcoded subset) — ``notify_user._resolve_bounds``
+    reads them, so a missing family makes the documented kill-switch
+    (``ENSEMBLE_NOTIFY_USER_ENABLED=false``) INERT for the probe.
+
+Nothing else is copied (e.g. ``POSTGRES_*`` is read from the env dict by
+``_build_engine`` directly and never exported).  No value is ever logged.
+
 EXIT CODES
 ==========
-  0  a cycle completed — INCLUDING an alert or recovery transition (a
-     detected outage is a SUCCESSFUL probe, not a tool failure)
+  0  a cycle completed AND either no notice was due, at least one surface
+     delivered it, or capture-only captured it (a detected outage is a
+     SUCCESSFUL probe, not a tool failure)
   1  unexpected internal error (e.g. a sibling module is not deployed yet)
   2  usage error (argparse)
   3  configuration error — no ``LIGHTRAG_HOST`` in the env file and no
      ``--host``
+  4  a notice was DUE (alert/recovery), capture is OFF, and NO surface
+     delivered it — a dead surface is VISIBLE in the journal instead of
+     silently exiting 0
 """
 
 from __future__ import annotations
@@ -90,6 +115,20 @@ EXIT_OK = 0
 EXIT_INTERNAL = 1
 EXIT_USAGE = 2
 EXIT_CONFIG = 3
+#: A notice was DUE, capture is OFF, and NO surface delivered it.
+EXIT_UNDELIVERED = 4
+
+#: The env-file names ``_apply_env`` copies into ``os.environ`` (see the
+#: module docstring).  ``ENSEMBLE_NOTIFY_USER_`` is a PREFIX: the whole
+#: family is applied, never a hardcoded subset.
+ENV_ALLOWLIST = (
+    "LIGHTRAG_HOST",
+    "LIGHTRAG_API_KEY",
+    "LIGHTRAG_WORKSPACE",
+    "LIGHTRAG_TIMEOUT",
+    "SYSTEM_ENCRYPTION_KEY",
+)
+ENV_ALLOWLIST_PREFIXES = ("ENSEMBLE_NOTIFY_USER_",)
 
 #: The probe interval floor is ``interval - 10% jitter``: a cycle whose last
 #: probe is MORE RECENT than this is skipped (the receipt says ``skipped``).
@@ -217,17 +256,23 @@ def _load_env(path: str) -> dict[str, str]:
         raise _ConfigError(str(exc)) from exc
 
 
+def _env_allowlisted(name: str) -> bool:
+    """True when ``name`` is one of the copies ``_apply_env`` makes."""
+    return name in ENV_ALLOWLIST or name.startswith(ENV_ALLOWLIST_PREFIXES)
+
+
 def _apply_env(env: dict[str, str]) -> None:
-    """Copy the RAG configuration into ``os.environ`` (``.env`` wins; ambient
-    is the fallback) so ``RAGConfig.from_env()`` stays the ONE parser."""
-    for name in (
-        "LIGHTRAG_HOST",
-        "LIGHTRAG_API_KEY",
-        "LIGHTRAG_WORKSPACE",
-        "LIGHTRAG_TIMEOUT",
-    ):
-        value = env.get(name)
-        if value:
+    """Copy the ALLOWLISTED configuration into ``os.environ`` (``.env`` wins;
+    ambient is the fallback).
+
+    The allowlist is what the downstream consumers actually read:
+    ``RAGConfig.from_env()`` (the four ``LIGHTRAG_*`` names),
+    ``CredentialManager`` (``SYSTEM_ENCRYPTION_KEY``) and
+    ``notify_user._resolve_bounds`` (the ``ENSEMBLE_NOTIFY_USER_*`` family).
+    Anything else in the env file is NOT exported.  No value is logged.
+    """
+    for name, value in env.items():
+        if value and _env_allowlisted(name):
             os.environ[name] = value
 
 
@@ -454,8 +499,10 @@ async def _run_cycle(
         except Exception as exc:  # noqa: BLE001
             # The state was already saved (crash-safe order: save, then
             # notify — a crash between the two must not re-fire a duplicate
-            # alert), so this transition IS consumed.  The failure is still
-            # surfaced: a non-zero exit puts it in the journal.
+            # alert), so this transition IS consumed.  ``deliver_rag_health_
+            # notice`` is documented NEVER to raise, so an exception here is
+            # an unexpected internal error (exit 1) — an UNDELIVERED notice
+            # is the normal return path below (exit 4), not this branch.
             raise _DeliveryError(
                 f"delivery of the {transition} notice failed: "
                 f"{type(exc).__name__}: {exc}"
@@ -496,9 +543,11 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         epilog=(
             "The receipt is ALWAYS the last line of stdout; with --json, stdout "
             "carries the receipt and nothing else.\n"
-            "Exit codes: 0 = a cycle completed (an alert/recovery transition is a "
-            "SUCCESSFUL probe) | 1 = unexpected internal error | 2 = usage error | "
-            "3 = configuration error (no LIGHTRAG_HOST and no --host)."
+            "Exit codes: 0 = a cycle completed and (no notice was due OR at least "
+            "one surface delivered it OR capture-only captured it) | 1 = unexpected "
+            "internal error | 2 = usage error | 3 = configuration error (no "
+            "LIGHTRAG_HOST and no --host) | 4 = a notice was due, capture is OFF and "
+            "NO surface delivered it."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -511,8 +560,9 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--env-file",
         default=str(REPO_ROOT / ".env"),
-        help="env file to read LIGHTRAG_HOST / LIGHTRAG_API_KEY / "
-        "LIGHTRAG_WORKSPACE / DATABASE_URL from (default: %(default)s)",
+        help="env file to read the allowlisted configuration from "
+        "(LIGHTRAG_*, SYSTEM_ENCRYPTION_KEY, ENSEMBLE_NOTIFY_USER_*; "
+        "DATABASE_URL / POSTGRES_* feed the delivery engine) (default: %(default)s)",
     )
     parser.add_argument(
         "--state-file",
@@ -590,6 +640,25 @@ def _print_human(receipt: dict[str, Any]) -> None:
         )
 
 
+def _notice_undelivered(receipt: dict[str, Any], *, capture_only: bool) -> bool:
+    """The exit-4 projection: a notice was DUE, capture is OFF and NO surface
+    delivered it.
+
+    Capture-only is never "undelivered" (the notice was captured, and the
+    mutation proof depends on exit 0).  The receipt keeps the per-surface
+    outcomes either way; this only decides the exit code.
+    """
+    if capture_only:
+        return False
+    if receipt.get("transition") not in ("alert", "recovery"):
+        return False
+    outcomes = receipt.get("delivered") or []
+    return not any(
+        bool(entry.get("delivered")) or bool(entry.get("captured"))
+        for entry in outcomes
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
 
@@ -641,6 +710,8 @@ def main(argv: list[str] | None = None) -> int:
     if not args.json:
         _print_human(receipt)
     print(json.dumps(receipt, ensure_ascii=False, sort_keys=True))
+    if _notice_undelivered(receipt, capture_only=bool(args.capture_only)):
+        return EXIT_UNDELIVERED
     return EXIT_OK
 
 

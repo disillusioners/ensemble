@@ -48,11 +48,22 @@
 #     systemctl --user daemon-reload
 #     systemctl --user enable --now ensemble-rag-health-probe.timer
 #
-# EXIT CODES (the runner's): 0 = a cycle completed — INCLUDING an alert or
-# recovery transition (a detected outage is a SUCCESSFUL probe, not a tool
-# failure) | 1 = unexpected internal error | 2 = usage error | 3 =
-# configuration error (no LIGHTRAG_HOST and no --host).  A non-zero exit
-# therefore means "the probe did not run", never "the RAG host is down".
+# EXIT CODES (the runner's): 0 = a cycle completed and (no notice was due OR
+# at least one surface delivered it OR capture-only captured it) | 1 =
+# unexpected internal error | 2 = usage error | 3 = configuration error (no
+# LIGHTRAG_HOST and no --host) | 4 = a notice was due, capture is OFF and NO
+# surface delivered it.  A non-zero exit therefore means "the probe did not
+# run (or a due notice reached no surface)", never "the RAG host is down".
+#
+# WHY THE EnvironmentFile BELOW: the runner does NOT export the whole env
+# file into its process environment — it applies an ALLOWLIST (the four
+# LIGHTRAG_* names, SYSTEM_ENCRYPTION_KEY, and the ENSEMBLE_NOTIFY_USER_*
+# family).  The EnvironmentFile is DEFENSE IN DEPTH: it puts the env file's
+# variables into the unit's OWN environment as well, so the key and the
+# notify bounds are still present even if that allowlist is ever narrowed.
+# The leading `-` keeps a missing file non-fatal (the runner's --env-file
+# argument would report the same problem itself).  The path is the same live
+# env file named in ExecStart's --env-file.
 #
 # The probe is READ-ONLY against the RAG host: one health GET plus the
 # auto-test POST (1 cycle in 3).  No notification is ever sent from this
@@ -63,6 +74,7 @@ Description=Out-of-daemon RAG-dependency health probe (one cycle)
 
 [Service]
 Type=oneshot
+EnvironmentFile=-/home/nea/agents-ensemble/.env
 ExecStart=/home/nea/ensemble-src/.venv/bin/python /home/nea/ensemble-src/scripts/maintenance/rag_health_probe.py --once --env-file /home/nea/agents-ensemble/.env
 # The fidelity probe's worst case is the configured RAG timeout (120 s
 # default); the systemd default (90 s) would cut a slow cycle short.
