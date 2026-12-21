@@ -705,49 +705,18 @@ def create_image_gen_tools(
     ) -> str:
         """Generate images from a text prompt via the ensemble LLM lane.
 
-        Sends ONE POST to the image_generation endpoint (MiniMax upstream
-        via llmproxy — no retries; upstream is 10 RPM), immediately fetches
-        each returned OSS image (~24h TTL), saves every blob to the
-        daemon-side tmp_images substrate with ``feature="image-gen"``, and
-        returns view URLs plus one paste-ready
-        ``<!-- ens-img:image-gen:<32hex> -->`` marker per saved image.
-
-        Paste each returned marker line VERBATIM on its own line where the
-        image should appear in your reply — never wrap, strip, or reformat
-        markers. Cost ≈ $0.0035 per image (n ≤ 4).
-
-        Sizing: pass ``aspect_ratio`` (e.g. "16:9"; upstream default "1:1")
-        OR the ``width``/``height`` pair (each 512-2048, divisible by 8) —
-        never both.
+        One POST to the image_generation endpoint (no retries); each returned image is saved to the tmp_images substrate (feature="image-gen"), and the reply carries view URLs plus one paste-ready <!-- ens-img:image-gen:<32hex> --> marker per saved image. Paste each marker line VERBATIM on its own line — never wrap, strip, or reformat it.
 
         Args:
-            prompt: What to generate. Required; ≤ 1500 characters.
-            aspect_ratio: Optional aspect ratio (e.g. "1:1", "16:9").
-                Mutually exclusive with width/height.
-            width: Optional width in px (512-2048, divisible by 8). Must be
-                given together with ``height``.
-            height: Optional height in px (512-2048, divisible by 8). Must
-                be given together with ``width``.
-            n: Number of images (1-4). Each image costs ≈ $0.0035.
-            seed: Optional int64 random seed for reproducibility.
-            prompt_optimizer: Let the upstream rewrite the prompt for better
-                results. Default False.
+            prompt: What to generate. Required; <= 1500 characters.
+            aspect_ratio: Aspect ratio (e.g. "1:1", "16:9"); not with width/height.
+            width: Width in px (512-2048, divisible by 8); needs height.
+            height: Height in px (512-2048, divisible by 8); needs width.
+            n: Number of images (1-4); about $0.0035 each.
+            seed: Optional int64 seed for reproducibility.
+            prompt_optimizer: Let the upstream rewrite the prompt. Default False.
 
-        Returns:
-            JSON payload on success::
-
-                {"ok": true,
-                 "images": [{"image_id": "<32hex>", "content_type": "...",
-                             "size_bytes": N, "sha256_hex": "...",
-                             "view_url": "/views/tmp-images/<32hex>"}, ...],
-                 "markers": ["<!-- ens-img:image-gen:<32hex> -->", ...],
-                 "usage_note": "Paste each marker line VERBATIM ..."}
-
-            One marker per successfully saved image; marker id == image id.
-            On failure a short ``"Error: ..."`` string carrying a single-line
-            JSON envelope (codes: image_gen_not_configured,
-            image_gen_invalid_args, image_gen_upstream_error,
-            image_gen_timeout, image_gen_fetch_failed). Never raises.
+        Returns JSON with images, markers and usage_note; on failure a short "Error: ..." string with a one-line JSON envelope (codes image_gen_not_configured, image_gen_invalid_args, image_gen_upstream_error, image_gen_timeout, image_gen_fetch_failed). Never raises.
         """
         # 1. Resolve env — fail closed WITHOUT any network attempt when
         #    unconfigured (D4).
@@ -988,6 +957,56 @@ LIVE-by-default so the model env var alone never trips this code;
 Partial success (some upstream generations failed) is delivered with a
 disclosure in ``usage_note``; an upstream success with zero URLs is
 ``ok:true`` with an explicit disclosure.
+
+Previous model-facing description (preserved verbatim):
+
+Generate images from a text prompt via the ensemble LLM lane.
+
+Sends ONE POST to the image_generation endpoint (MiniMax upstream
+via llmproxy — no retries; upstream is 10 RPM), immediately fetches
+each returned OSS image (~24h TTL), saves every blob to the
+daemon-side tmp_images substrate with ``feature="image-gen"``, and
+returns view URLs plus one paste-ready
+``<!-- ens-img:image-gen:<32hex> -->`` marker per saved image.
+
+Paste each returned marker line VERBATIM on its own line where the
+image should appear in your reply — never wrap, strip, or reformat
+markers. Cost ≈ $0.0035 per image (n ≤ 4).
+
+Sizing: pass ``aspect_ratio`` (e.g. "16:9"; upstream default "1:1")
+OR the ``width``/``height`` pair (each 512-2048, divisible by 8) —
+never both.
+
+Args:
+    prompt: What to generate. Required; ≤ 1500 characters.
+    aspect_ratio: Optional aspect ratio (e.g. "1:1", "16:9").
+        Mutually exclusive with width/height.
+    width: Optional width in px (512-2048, divisible by 8). Must be
+        given together with ``height``.
+    height: Optional height in px (512-2048, divisible by 8). Must
+        be given together with ``width``.
+    n: Number of images (1-4). Each image costs ≈ $0.0035.
+    seed: Optional int64 random seed for reproducibility.
+    prompt_optimizer: Let the upstream rewrite the prompt for better
+        results. Default False.
+
+Returns:
+    JSON payload on success::
+
+        {"ok": true,
+         "images": [{"image_id": "<32hex>", "content_type": "...",
+                     "size_bytes": N, "sha256_hex": "...",
+                     "view_url": "/views/tmp-images/<32hex>"}, ...],
+         "markers": ["<!-- ens-img:image-gen:<32hex> -->", ...],
+         "usage_note": "Paste each marker line VERBATIM ..."}
+
+    One marker per successfully saved image; marker id == image id.
+    On failure a short ``"Error: ..."`` string carrying a single-line
+    JSON envelope (codes: image_gen_not_configured,
+    image_gen_invalid_args, image_gen_upstream_error,
+    image_gen_timeout, image_gen_fetch_failed). Never raises.
+
 """
+    generate_image._slim_doc_target = True
 
     return [generate_image]

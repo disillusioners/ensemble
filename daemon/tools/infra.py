@@ -1000,55 +1000,18 @@ def create_kms_tools(
     ) -> str:
         """Bind a KMS handle OR an env-ref to an MCP server's env key. Use tool_help("kms_attach") for details.
 
-        Two mutually-exclusive modes share this entry point. Exactly one
-        of ``handle`` / ``env_source`` MUST be supplied — passing both
-        or neither returns ``ERROR: INVALID_ARGUMENT``.
+        Two mutually-exclusive modes share this entry point. Exactly one of handle / env_source MUST be supplied — passing both or neither returns ERROR: INVALID_ARGUMENT.
 
-        LANE-1 (handle mode — minted KMS handle):
+        LANE-1 (minted KMS handle): writes config.env[<env_key>] <- __KMS_REF__<handle>__ and records the binding in instance_metadata.bound_handles.
+        LANE-2 (daemon-process env var): checks that the named env_source var EXISTS in the daemon's os.environ (presence check only — the value is never read or returned), then writes config.env[<env_key>] <- __KMS_ENV__<env_source>__ and records it in instance_metadata.env_refs.
 
-            Reads the ``mcp_servers`` row fresh from the DB, then
-            writes:
+        Plaintext NEVER appears in any write — only markers (__KMS_REF__ or __KMS_ENV__); the resolver substitutes the marker to the plaintext value at spawn time, in RAM only. This tool is the ONLY way a secret-shaped env_key gets written in the new flow; mcp_set_env stays UNCHANGED and keeps rejecting secret-shaped keys.
 
-            * ``config.env[<env_key>]`` ← ``__KMS_REF__<handle>__`` marker
-            * ``instance_metadata.bound_handles`` ← ``{handle, env_key,
-              fingerprint, actor}``
-
-        LANE-2 (env-ref mode — daemon-process env var):
-
-            Validates that the named ``env_source`` var EXISTS in the
-            daemon's ``os.environ`` (presence check only — value is never
-            read or returned), then writes:
-
-            * ``config.env[<env_key>]`` ← ``__KMS_ENV__<env_source>__`` marker
-            * ``instance_metadata.env_refs`` ← ``{env_key, env_source,
-              actor}``
-
-            This is the bridge for the self-provisioning BYOK chain:
-            the daemon reuses the existing ``OPENAI_API_KEY`` from its
-            own ``.env`` (no new key material, per user directive
-            2026-10-02) by writing a pointer into the MCP server's
-            ``config.env``. The resolver at
-            ``daemon/services/kms_resolver.py`` substitutes the marker
-            to the plaintext value at spawn time — plaintext is in-RAM
-            ONLY and never stored.
-
-        The read-then-write pattern is load-bearing for both modes: any
-        code path that re-serialises ``mcp_servers.config`` MUST re-read
-        the row to avoid overwriting a stored marker with cached
-        plaintext (R1). Plaintext NEVER appears in any write — only
-        markers (``__KMS_REF__`` or ``__KMS_ENV__``).
-
-        This tool is the ONLY way a secret-shaped ``env_key`` gets
-        written going forward in the new flow (LANE-2 env-ref mode).
-        ``mcp_set_env`` stays UNCHANGED and keeps rejecting
-        secret-shaped keys — its regression is pinned by the existing
-        ``tests/unit/tools/test_mcp_set_env_tools.py`` pack.
-
-        LANE-2 env-ref markers are restart-DURABLE (resolved fresh
-        from the daemon env every spawn — no in-memory drain).
-        LANE-1 minted handles are NOT (the day-1 KMS-Lite store is
-        in-memory and drains on daemon restart; install skills that
-        use LANE-1 rely on a restart-drain self-heal path).
+        Args:
+            server_id: The MCP server ID (UUID4), resolved fresh from the DB.
+            env_key: The config.env[<key>] slot to populate.
+            handle: LANE-1 — the KMS_HANDLE_<uuid> to bind.
+            env_source: LANE-2 — the daemon-process env var name (e.g. OPENAI_API_KEY).
         """
         try:
             # ── Mode arbitration (exactly one of handle/env_source) ──
@@ -1359,7 +1322,63 @@ Co-ownership contract (load-bearing):
     older snapshot. The marker-clobber trap is documented at the
     ``mcp_set_env`` long doc — agent-lane writers must re-apply env
     (and re-attach handles / re-bind env-refs) after a reconfigure.
+
+Previous model-facing description (preserved verbatim):
+
+Bind a KMS handle OR an env-ref to an MCP server's env key. Use tool_help("kms_attach") for details.
+
+Two mutually-exclusive modes share this entry point. Exactly one
+of ``handle`` / ``env_source`` MUST be supplied — passing both
+or neither returns ``ERROR: INVALID_ARGUMENT``.
+
+LANE-1 (handle mode — minted KMS handle):
+
+    Reads the ``mcp_servers`` row fresh from the DB, then
+    writes:
+
+    * ``config.env[<env_key>]`` ← ``__KMS_REF__<handle>__`` marker
+    * ``instance_metadata.bound_handles`` ← ``{handle, env_key,
+      fingerprint, actor}``
+
+LANE-2 (env-ref mode — daemon-process env var):
+
+    Validates that the named ``env_source`` var EXISTS in the
+    daemon's ``os.environ`` (presence check only — value is never
+    read or returned), then writes:
+
+    * ``config.env[<env_key>]`` ← ``__KMS_ENV__<env_source>__`` marker
+    * ``instance_metadata.env_refs`` ← ``{env_key, env_source,
+      actor}``
+
+    This is the bridge for the self-provisioning BYOK chain:
+    the daemon reuses the existing ``OPENAI_API_KEY`` from its
+    own ``.env`` (no new key material, per user directive
+    2026-10-02) by writing a pointer into the MCP server's
+    ``config.env``. The resolver at
+    ``daemon/services/kms_resolver.py`` substitutes the marker
+    to the plaintext value at spawn time — plaintext is in-RAM
+    ONLY and never stored.
+
+The read-then-write pattern is load-bearing for both modes: any
+code path that re-serialises ``mcp_servers.config`` MUST re-read
+the row to avoid overwriting a stored marker with cached
+plaintext (R1). Plaintext NEVER appears in any write — only
+markers (``__KMS_REF__`` or ``__KMS_ENV__``).
+
+This tool is the ONLY way a secret-shaped ``env_key`` gets
+written going forward in the new flow (LANE-2 env-ref mode).
+``mcp_set_env`` stays UNCHANGED and keeps rejecting
+secret-shaped keys — its regression is pinned by the existing
+``tests/unit/tools/test_mcp_set_env_tools.py`` pack.
+
+LANE-2 env-ref markers are restart-DURABLE (resolved fresh
+from the daemon env every spawn — no in-memory drain).
+LANE-1 minted handles are NOT (the day-1 KMS-Lite store is
+in-memory and drains on daemon restart; install skills that
+use LANE-1 rely on a restart-drain self-heal path).
+
 """
+    kms_attach._slim_doc_target = True
 
     return [
         kms_request,
