@@ -28,15 +28,32 @@ THE LEGS
   5. durability across a restart: two bad-host cycles in TWO processes
      against the SAME state file leave the counter at 2 — the streak is on
      disk, not in memory.
-  6. fidelity-streak independence: a health-OK / fidelity-FAIL cycle must
-     NOT reset the health streak, and the fidelity streak is what climbs.
+  6. fidelity-streak independence: a health-OK / fidelity-FAIL cycle resets
+     the health streak (the health probe passed) while the fidelity streak
+     is what climbs — the two streaks never leak into each other.
      When that leg cannot be driven without a live server the harness says
      NOT PROVEN — it never fakes it.
+  7. partial-outage anti-oscillation: against a PARTIAL outage (the stub
+     answers GET /health with 200 and fails POST /query/data) the alert fires
+     ONCE and then HOLDS: no second alert, no recovery, ``alert_active``
+     stays true, the still-failing fidelity streak never resets to 0 and the
+     notification count does not grow.  Only when the host is fully healthy
+     again does exactly one recovery fire, and the cycle after it is silent.
+     This leg is the F1 discriminator: it FAILS against the pre-fix core
+     (a recovery on every health-OK cycle) and PASSES against the fixed one.
 
 SAFETY RULES (hard, and enforced by construction)
 --------------------------------------------------
 * ``--capture-only`` is passed to the runner on EVERY invocation, so the
-  real user is never paged.
+  real user is never paged.  The runner exits 4 when a notice was due, the
+  capture is OFF and no surface delivered it — with capture-only that can
+  never happen, so EVERY invocation must exit 0, and the harness asserts it
+  (a silent exit-code change must not be able to mask a dead surface).
+* ``--interval 0`` is passed to the runner on EVERY invocation so the
+  runner's own min-gap guard (interval minus a 10% jitter allowance) never
+  skips a cycle — without it only the FIRST cycle of each burst would probe
+  and no streak would ever climb.  The min-gap itself is untouched: it is a
+  feature of the instrument, the harness only defeats it for the proof.
 * Every state file and every capture file lives under a THROWAWAY tmp dir
   (``tempfile.mkdtemp``); the live state file and the live capture file are
   never read and never written.
@@ -949,6 +966,44 @@ class Ctx:
         return len(delivered)
 
 
+def _streak_of(record: dict, which: str) -> int | None:
+    """One streak (health|fidelity) after a cycle — the receipt first."""
+    value = _receipt_streak(record.get("receipt") or {}, which)
+    if value is not None:
+        return value
+    health, fidelity, _, _ = _streaks(record.get("state_after") or {})
+    return health if which == "health" else fidelity
+
+
+def _notification_total(capture_file: Path) -> int:
+    """The number of NOTIFICATIONS ever captured in a capture file.
+
+    The runner writes one ``runner-transition`` record per notification event
+    plus one line per delivery surface, so the record count is the event
+    count.  A stand-in runner that writes one line per event is counted by
+    lines instead.
+    """
+    lines = _capture_lines(capture_file)
+    records = 0
+    plain = 0
+    for line in lines:
+        text = str(line).strip()
+        idx = text.find("{")
+        if idx < 0:
+            plain += 1
+            continue
+        try:
+            obj = json.loads(text[idx:])
+        except ValueError:
+            plain += 1
+            continue
+        if isinstance(obj, dict) and obj.get("record") == "runner-transition":
+            records += 1
+        else:
+            plain += 1
+    return records if records else plain
+
+
 # --------------------------------------------------------------------------
 # LEG 1 — bad host -> the alert fires
 # --------------------------------------------------------------------------
@@ -1282,12 +1337,30 @@ def leg4_recovery_once(ctx: Ctx) -> LegResult:
         f"transition={alert_transition_raw!r}",
     )
 
-    recovery = ctx.cycle(ctx.good_host, state_file, capture_file, "leg4 good-host cycle 1 (LIVE)")
-    leg.cycles.append(recovery)
+    # A recovery fires ONLY when BOTH streaks are healthy (the fixed core):
+    # the outage took both checks down, so the good host must be probed until
+    # a health-OK AND a fidelity-OK have both landed.
+    recovery: dict | None = None
+    for index in range(1, 2 * ctx.fidelity_every + 4):
+        record = ctx.cycle(ctx.good_host, state_file, capture_file, f"leg4 good-host cycle {index} (LIVE)")
+        leg.cycles.append(record)
+        leg.check(
+            f"good-host cycle {index}: runner exit code 0 (capture-only)",
+            record["returncode"] == 0,
+            f"exit={record['returncode']}",
+        )
+        if _transition_of(record)[0] == "recovery":
+            recovery = record
+            break
+    leg.check(
+        "the transition is 'recovery' once both streaks are healthy",
+        recovery is not None,
+        f"recovery seen={recovery is not None}",
+    )
+    if recovery is None:
+        leg.fail("recovery_at is set", "no recovery transition was observed against the good host")
+        return leg
     receipt = recovery.get("receipt") or {}
-    transition, transition_raw = _transition_of(recovery)
-    leg.check("runner exit code 0", recovery["returncode"] == 0, f"exit={recovery['returncode']}")
-    leg.check("the transition is 'recovery'", transition == "recovery", f"observed transition={transition_raw!r}")
     rec_path, rec_value = _find_value(receipt, RECOVERY_PATTERNS, _is_text)
     if rec_value is None:
         rec_path, rec_value = _find_value(recovery.get("state_after"), RECOVERY_PATTERNS, _is_text)
@@ -1305,7 +1378,7 @@ def leg4_recovery_once(ctx: Ctx) -> LegResult:
         else:
             leg.note("the recovery capture line identifies itself as a recovery")
 
-    silence = ctx.cycle(ctx.good_host, state_file, capture_file, "leg4 good-host cycle 2 (LIVE)")
+    silence = ctx.cycle(ctx.good_host, state_file, capture_file, "leg4 good-host silence cycle (LIVE)")
     leg.cycles.append(silence)
     leg.check(
         "the NEXT good-host cycle produces NO new capture line (silence after recovery)",
@@ -1460,19 +1533,30 @@ def _leg_proof(leg: LegResult) -> dict:
     kinds = [str(c.get("host_kind") or ("live" if c.get("host") else "simulated")) for c in leg.cycles]
     live_cycles = [c.get("label") for c in leg.cycles if c.get("host_kind") == "live"]
     simulated_cycles = [c.get("label") for c in leg.cycles if c.get("host_kind") != "live"]
+    sim_kinds = {
+        str(c.get("host_kind"))
+        for c in leg.cycles
+        if c.get("host_kind") and c.get("host_kind") != "live"
+    }
+    if "local-stub" in sim_kinds and "closed-port" in sim_kinds:
+        where = "a closed local port (127.0.0.1:9) and a local loopback stub"
+    elif "local-stub" in sim_kinds:
+        where = "a local loopback stub"
+    else:
+        where = "a closed local port (127.0.0.1:9)"
     if live_cycles and not simulated_cycles:
         kind = "LIVE"
         statement = "Proved LIVE: every cycle in this leg ran against the real RAG host."
     elif simulated_cycles and not live_cycles:
         kind = "SIMULATED"
         statement = (
-            "Proved SIMULATED: every cycle in this leg ran against a closed local port "
-            "(127.0.0.1:9) or a local loopback stub. The real RAG host was not used."
+            f"Proved SIMULATED: every cycle in this leg ran against {where}. "
+            "The real RAG host was not used."
         )
     else:
         kind = "MIXED"
         statement = (
-            "MIXED: the priming cycle(s) ran SIMULATED against a closed local port, "
+            f"MIXED: the simulated cycle(s) ran against {where}, "
             "and the good-host cycle(s) ran LIVE against the real RAG host."
         )
     return {
@@ -1494,7 +1578,15 @@ def _safety_audit(legs: Sequence[LegResult], ctx: Ctx) -> dict:
         checks.append({"name": name, "ok": bool(ok), "detail": detail})
 
     argvs = [c.get("argv") or [] for leg in legs for c in leg.cycles]
+    returncodes = [c.get("returncode") for leg in legs for c in leg.cycles]
     n = len(argvs)
+
+    add(
+        "every runner invocation exited 0 (capture-only: the notice was CAPTURED, never undelivered)",
+        all(code == 0 for code in returncodes),
+        f"{sum(1 for code in returncodes if code == 0)}/{len(returncodes)} invocations exited 0 "
+        f"(exit 4 = a notice was due and no surface delivered it)",
+    )
 
     add(
         "every runner invocation carried --capture-only",
@@ -1544,6 +1636,207 @@ def _safety_audit(legs: Sequence[LegResult], ctx: Ctx) -> dict:
         f"{len(receipt_state_files)} receipt(s); tmp={ctx.tmp}",
     )
     return {"checks": checks, "ok": all(c["ok"] for c in checks)}
+
+# --------------------------------------------------------------------------
+# LEG 7 — partial outage: NO alert/recovery oscillation
+# --------------------------------------------------------------------------
+def leg7_partial_outage_anti_oscillation(ctx: Ctx) -> LegResult:
+    """The F1 leg: a PARTIAL outage must not oscillate.
+
+    The stub host answers ``GET /health`` with 200 and fails
+    ``POST /query/data`` — a PARTIAL outage (the health endpoint needs no API
+    key, the retrieval path does).  The runner folds ONE outcome per cycle
+    (alternating health / fidelity), so a health-OK cycle lands while the
+    fidelity probe keeps failing.
+
+    Against the PRE-FIX core a recovery fired on ANY single OK outcome and
+    reset BOTH streaks, so the instrument oscillated
+    alert -> recovery -> alert forever.  Against the FIXED core a recovery
+    fires only when BOTH streaks are healthy, a still-failing streak is never
+    reset, and no second alert fires while ``alert_active`` holds.
+    """
+    leg = LegResult(
+        leg=7,
+        name="partial outage: the alert holds and never oscillates while one check stays down",
+    )
+    state_file = ctx.tmp / "leg7-state.json"
+    capture_file = ctx.tmp / "leg7-capture.log"
+    fidelity_every = ctx.fidelity_every
+    hold_cycles = 12
+
+    with _StubHost({}, failure_status=500) as stub_host:
+        # -- step 1: prime against the partial outage until the alert fires --
+        alert_record: dict | None = None
+        for index in range(1, ctx.threshold * fidelity_every + 6):
+            record = ctx.cycle(
+                stub_host,
+                state_file,
+                capture_file,
+                f"leg7 stub priming cycle {index}",
+                fidelity_every=fidelity_every,
+                kind="local-stub",
+            )
+            leg.cycles.append(record)
+            if _transition_of(record)[0] == "alert":
+                alert_record = record
+                break
+        leg.check(
+            "the alert fires against the partial outage (health OK, fidelity down)",
+            alert_record is not None,
+            f"stub cycles run={len(leg.cycles)}",
+        )
+        if alert_record is None:
+            leg.fail("the partial outage holds the alert", "the alert never fired against the stub")
+            return leg
+        leg.check(
+            "the alert cycle exited 0 (capture-only, notice captured)",
+            alert_record["returncode"] == 0,
+            f"exit={alert_record['returncode']}",
+        )
+        notifications_at_alert = _notification_total(capture_file)
+        fidelity_before = _streak_of(alert_record, "fidelity")
+
+        # -- step 2: KEEP running against the SAME partial outage --
+        second_alerts = 0
+        recoveries = 0
+        fidelity_previous = fidelity_before
+        fidelity_dips: list[str] = []
+        fidelity_resets: list[str] = []
+        for index in range(1, hold_cycles + 1):
+            record = ctx.cycle(
+                stub_host,
+                state_file,
+                capture_file,
+                f"leg7 stub hold cycle {index}",
+                fidelity_every=fidelity_every,
+                kind="local-stub",
+            )
+            leg.cycles.append(record)
+            transition, transition_raw = _transition_of(record)
+            if transition == "alert":
+                second_alerts += 1
+            if transition == "recovery":
+                recoveries += 1
+            receipt = record.get("receipt") or {}
+            alert_active = receipt.get("alert_active")
+            if alert_active is not True:
+                leg.fail(
+                    "alert_active stays true for the whole partial outage",
+                    f"hold cycle {index}: alert_active={alert_active!r}",
+                )
+            fidelity_now = _streak_of(record, "fidelity")
+            if fidelity_now is not None and fidelity_previous is not None:
+                if fidelity_now < fidelity_previous:
+                    fidelity_dips.append(f"cycle {index}: {fidelity_previous} -> {fidelity_now}")
+                if fidelity_now == 0:
+                    fidelity_resets.append(f"cycle {index}: fidelity streak reset to 0")
+                fidelity_previous = fidelity_now
+            leg.check(
+                f"hold cycle {index}: runner exit code 0 (capture-only)",
+                record["returncode"] == 0,
+                f"exit={record['returncode']}",
+            )
+        leg.check(
+            f"NO second alert across the {hold_cycles} hold cycles",
+            second_alerts == 0,
+            f"second alerts={second_alerts}",
+        )
+        leg.check(
+            f"NO recovery across the {hold_cycles} hold cycles",
+            recoveries == 0,
+            f"recoveries={recoveries}",
+        )
+        leg.check(
+            "the fidelity streak never decreased while it was still failing",
+            not fidelity_dips,
+            f"dips={fidelity_dips!r}",
+        )
+        leg.check(
+            "the fidelity streak NEVER reset to 0 while it was still failing",
+            not fidelity_resets,
+            f"resets={fidelity_resets!r}",
+        )
+        notifications_after = _notification_total(capture_file)
+        leg.check(
+            "the notification count did not grow during the partial outage",
+            notifications_after == notifications_at_alert,
+            f"at alert={notifications_at_alert} after={notifications_after}",
+        )
+
+    # -- step 3: switch to a fully healthy host --
+    recovery_record: dict | None = None
+    for index in range(1, 2 * fidelity_every + 4):
+        record = ctx.cycle(
+            ctx.good_host,
+            state_file,
+            capture_file,
+            f"leg7 good-host cycle {index} (LIVE)",
+            fidelity_every=fidelity_every,
+        )
+        leg.cycles.append(record)
+        leg.check(
+            f"good-host cycle {index}: runner exit code 0 (capture-only)",
+            record["returncode"] == 0,
+            f"exit={record['returncode']}",
+        )
+        if _transition_of(record)[0] == "recovery":
+            recovery_record = record
+            break
+    leg.check(
+        "EXACTLY ONE recovery transition once both streaks are healthy",
+        recovery_record is not None,
+        f"recovery seen={recovery_record is not None}",
+    )
+    if recovery_record is None:
+        leg.fail(
+            "the recovery fires when both streaks are healthy",
+            "no recovery transition was observed against the healthy host",
+        )
+        return leg
+    health_after = _streak_of(recovery_record, "health")
+    fidelity_after = _streak_of(recovery_record, "fidelity")
+    leg.check(
+        "both streaks are 0 at the recovery",
+        health_after == 0 and fidelity_after == 0,
+        f"health={health_after} fidelity={fidelity_after}",
+    )
+    notifications_at_recovery = _notification_total(capture_file)
+
+    # -- step 4: silence after the recovery --
+    extra_recoveries = 0
+    for index in range(1, 2):
+        record = ctx.cycle(
+            ctx.good_host,
+            state_file,
+            capture_file,
+            f"leg7 good-host silence cycle {index} (LIVE)",
+            fidelity_every=fidelity_every,
+        )
+        leg.cycles.append(record)
+        if _transition_of(record)[0] == "recovery":
+            extra_recoveries += 1
+        leg.check(
+            f"silence cycle {index}: runner exit code 0 (capture-only)",
+            record["returncode"] == 0,
+            f"exit={record['returncode']}",
+        )
+    leg.check(
+        "no SECOND recovery transition after the recovery",
+        extra_recoveries == 0,
+        f"extra recoveries={extra_recoveries}",
+    )
+    notifications_final = _notification_total(capture_file)
+    leg.check(
+        "no new notification after the recovery (silence)",
+        notifications_final == notifications_at_recovery,
+        f"at recovery={notifications_at_recovery} final={notifications_final}",
+    )
+    leg.note(
+        f"the partial outage held the alert for {hold_cycles} cycles with "
+        f"{second_alerts} second alerts and {recoveries} recoveries"
+    )
+    return leg
+
 
 # --------------------------------------------------------------------------
 # evidence
@@ -1709,7 +2002,7 @@ def run_proof(args: argparse.Namespace, repo_root: Path, argv: Sequence[str]) ->
         )
 
         legs: list[LegResult] = []
-        for leg_fn in (leg1_alert, leg2_negative_control, leg3_good_host_silence, leg4_recovery_once, leg5_durability, leg6_fidelity_independence):
+        for leg_fn in (leg1_alert, leg2_negative_control, leg3_good_host_silence, leg4_recovery_once, leg5_durability, leg6_fidelity_independence, leg7_partial_outage_anti_oscillation):
             leg = leg_fn(ctx)
             legs.append(leg)
             print(f"rag-health-probe-proof: LEG {leg.leg} {leg.name} -> {_leg_summary(leg)}")

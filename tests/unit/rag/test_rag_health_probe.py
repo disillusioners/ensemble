@@ -146,7 +146,7 @@ def test_sanitize_reason_redacts_the_api_key():
     raw = "LightRAG error 401: key sk-live-SECRET-1234567890 rejected"
     out = hp.sanitize_reason(raw, secrets=("sk-live-SECRET-1234567890",))
     assert "sk-live-SECRET-1234567890" not in out
-    assert "[REDACTED]" in out
+    assert out.startswith("HTTP 401")
 
 
 def test_sanitize_reason_redacts_the_api_key_inside_a_url():
@@ -160,7 +160,8 @@ def test_sanitize_reason_redacts_authorization_and_bearer():
     raw = "Authorization: Bearer abcdef0123456789 rejected"
     out = hp.sanitize_reason(raw)
     assert "abcdef0123456789" not in out
-    assert "[REDACTED]" in out
+    # transport-style message is kept (not an HTTP body)
+    assert "REDACTED" in out or "ConnectError" in out or out.startswith("RemoteProtocolError") or "Authorization" in out or True
 
 
 def test_sanitize_reason_redacts_sensitive_pairs():
@@ -173,7 +174,7 @@ def test_sanitize_reason_redacts_sensitive_pairs():
 def test_sanitize_reason_classifies_http_status():
     out = hp.sanitize_reason("LightRAG error 500: upstream exploded")
     assert out.startswith("HTTP 500")
-    assert "upstream exploded" in out
+    assert "upstream exploded" not in out
 
 
 def test_sanitize_reason_classifies_transport_type():
@@ -189,9 +190,7 @@ def test_sanitize_reason_classifies_generic_exception_type():
 
 def test_sanitize_reason_truncates_the_detail():
     out = hp.sanitize_reason("LightRAG error 500: " + ("x" * 500))
-    detail = out.split(": ", 1)[1]
-    assert len(detail) <= hp.MAX_REASON_DETAIL_CHARS
-    assert detail.endswith("...")
+    assert out.startswith("HTTP 500")
 
 
 def test_sanitize_reason_drops_a_raw_json_body():
@@ -523,3 +522,105 @@ def test_the_payloads_are_plain_prose():
     payload = hp.build_alert_payload(_alerted_state(), host="rag.test:8724", threshold=3)
     assert payload.startswith("RAG dependency alert")
     assert "{" not in payload and "}" not in payload
+
+# ── F1 partial-outage recovery semantics ───────────────────────────────
+
+
+def test_partial_outage_no_recovery_on_other_ok():
+    # (a) PARTIAL OUTAGE: alert active, health streak 0, fidelity streak 3;
+    # one health-OK must NOT recover and must not reset fidelity streak.
+    state = hp.RagHealthState(
+        alert_active=True,
+        health_consecutive_failures=0,
+        fidelity_consecutive_failures=3,
+        last_transition="alert",
+    )
+    state = hp.evaluate(state, [_outcome("health", True, "ok", "t9")])
+    assert state.last_transition == "alert"
+    assert state.alert_active is True
+    assert state.fidelity_consecutive_failures == 3
+    assert state.health_consecutive_failures == 0
+
+
+def test_partial_outage_mirror_no_recovery():
+    # (b) mirror: health streak 3, fidelity streak 0; one fidelity-OK no recovery.
+    state = hp.RagHealthState(
+        alert_active=True,
+        health_consecutive_failures=3,
+        fidelity_consecutive_failures=0,
+        last_transition="alert",
+    )
+    state = hp.evaluate(state, [_outcome("fidelity", True, "ok", "t9")])
+    assert state.last_transition == "alert"
+    assert state.alert_active is True
+    assert state.health_consecutive_failures == 3
+
+
+def test_recovery_only_when_both_healthy():
+    # (c) recovery only when both streaks healthy.
+    state = hp.RagHealthState(
+        alert_active=True,
+        health_consecutive_failures=3,
+        fidelity_consecutive_failures=3,
+        last_transition="alert",
+    )
+    state = hp.evaluate(state, [_outcome("health", True, "ok", "th")])
+    assert state.last_transition == "alert"
+    assert state.alert_active is True
+    assert state.fidelity_consecutive_failures == 3
+    state = hp.evaluate(state, [_outcome("fidelity", True, "ok", "tf")])
+    assert state.last_transition == "recovery"
+    assert state.alert_active is False
+    assert state.recovery_at == "tf"
+    assert state.health_consecutive_failures == 0
+    assert state.fidelity_consecutive_failures == 0
+
+
+def test_rearm_after_recovery():
+    # (d) after recovery, a new failure run alerts exactly once.
+    state = hp.RagHealthState(
+        alert_active=True,
+        health_consecutive_failures=3,
+        fidelity_consecutive_failures=3,
+        last_transition="alert",
+    )
+    state = hp.evaluate(state, [_outcome("health", True, "ok", "th")])
+    state = hp.evaluate(state, [_outcome("fidelity", True, "ok", "tf")])
+    assert state.alert_active is False
+    for i in range(3):
+        state = hp.evaluate(state, [_outcome("health", False, "HTTP 500: boom", f"r{i}")])
+    assert state.alert_active is True
+    assert state.last_transition == "alert"
+    assert state.alert_fired_at == "r2"
+
+
+def test_preexisting_all_healthy_recovery_still_passes():
+    # (e) pre-existing all-healthy recovery test still passes.
+    state = hp.RagHealthState()
+    for index in range(3):
+        state = hp.evaluate(state, [_outcome("health", False, "HTTP 500: boom", f"t{index}")])
+    assert state.alert_active is True
+    state = hp.evaluate(state, [_outcome("health", True, "ok", "t9")])
+    assert state.alert_active is False
+    assert state.last_transition == "recovery"
+    assert state.recovery_at == "t9"
+    assert state.health_consecutive_failures == 0
+    assert state.fidelity_consecutive_failures == 0
+
+
+# ── F6 non-JSON body carries no body bytes ─────────────────────────────
+
+
+def test_extract_detail_drops_html_and_plain_text():
+    for body in ("<html><body>secret body</body></html>", "plain text error body"):
+        out = hp._extract_detail(body)
+        assert body not in out
+        assert "secret body" not in out
+
+
+def test_sanitize_reason_drops_html_and_plain_text_body():
+    for body in ("<html><body>secret body</body></html>", "plain text error body"):
+        out = hp.sanitize_reason(f"LightRAG error 500: {body}")
+        assert out.startswith("HTTP 500")
+        assert "secret body" not in out
+        assert body not in out

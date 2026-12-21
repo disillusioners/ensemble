@@ -40,7 +40,8 @@ the threshold.
 * one alert per outage: the streak may keep climbing while ``alert_active``
   stays true, but NO second alert fires (no alarm storm);
 * recovery: an OK outcome while ``alert_active`` is true transitions to
-  ``"recovery"`` (both streaks reset, so a NEW outage has to re-arm);
+  ``"recovery"`` ONLY when BOTH streaks are healthy (a partial outage does
+  not recover and does not re-alert);
 * a single failure never transitions (``last_transition`` stays ``""``).
 
 The state is DURABLE because the probe must work with the daemon DEAD: an
@@ -364,7 +365,9 @@ def sanitize_reason(raw: str, secrets: Sequence[str] = ()) -> str:
 
     kind, message = _split_transport(text)
     if kind:
-        trimmed = _trim_detail(message)
+        trimmed = _collapse_ws(message).strip()
+        if len(trimmed) > MAX_REASON_DETAIL_CHARS:
+            trimmed = trimmed[: MAX_REASON_DETAIL_CHARS - 3].rstrip() + "..."
         return f"{kind}: {trimmed}" if trimmed else kind
 
     return _trim_detail(text)
@@ -462,7 +465,8 @@ def _extract_detail(text: str) -> str:
         return "response body omitted"
     if stripped.startswith("[") and stripped.endswith("]"):
         return "response body omitted"
-    return stripped
+    # A non-JSON body (HTML or plain text) carries NO body content at all.
+    return ""
 
 
 # ── the probes ─────────────────────────────────────────────────────────
@@ -586,7 +590,9 @@ def _http_reason(exc: httpx.HTTPStatusError) -> str:
             detail = inner
     if not detail:
         try:
-            detail = exc.response.text or ""
+            # Non-JSON body: carry NO body content (F6). Content type is
+            # optional and not included here; only the status is kept.
+            detail = ""
         except Exception:  # noqa: BLE001
             detail = ""
     return f"LightRAG error {status}: {detail}" if detail else f"LightRAG error {status}"
@@ -608,7 +614,9 @@ def evaluate(
     resets ONLY the health streak and vice versa.  The alert fires when
     EITHER streak reaches ``threshold`` and no alert is active; while an
     alert is active the streak keeps climbing but NO second alert fires.  An
-    OK outcome while an alert is active transitions to ``"recovery"``.
+    OK outcome while an alert is active transitions to ``"recovery"`` ONLY
+    when BOTH streaks are healthy (a partial outage does not recover and
+    does not re-alert).
     """
     new_state = replace(state)
     new_state.cycles = int(state.cycles or 0) + 1
@@ -624,7 +632,9 @@ def evaluate(
                 new_state.fidelity_consecutive_failures = 0
             else:
                 new_state.health_consecutive_failures = 0
-            if new_state.alert_active:
+            if (new_state.alert_active
+                    and new_state.health_consecutive_failures == 0
+                    and new_state.fidelity_consecutive_failures == 0):
                 _apply_recovery(new_state, stamp)
             continue
 
@@ -660,11 +670,16 @@ def _outcome_kind(check: str) -> str:
 
 
 def _apply_recovery(state: RagHealthState, stamp: str) -> None:
-    """The recovery transition: disarm, stamp, reset both streaks."""
+    """The recovery transition: disarm + stamp.
+
+    Streaks are already 0 by construction (recovery fires only when BOTH
+    streaks are healthy); this function does NOT reset a still-failing
+    streak.
+    """
+    assert state.health_consecutive_failures == 0, "recovery requires health streak 0"
+    assert state.fidelity_consecutive_failures == 0, "recovery requires fidelity streak 0"
     state.alert_active = False
     state.recovery_at = stamp
-    state.health_consecutive_failures = 0
-    state.fidelity_consecutive_failures = 0
     state.last_transition = "recovery"
 
 
@@ -705,7 +720,7 @@ def build_alert_payload(state: RagHealthState, *, host: str, threshold: int) -> 
 
 
 def build_recovery_payload(state: RagHealthState, *, host: str) -> str:
-    """The RECOVERY body — the same identity fields plus the recovery stamp."""
+    """The RECOVERY body — both checks healthy again; recovery_at stamp."""
     health_streak = int(state.health_consecutive_failures or 0)
     fidelity_streak = int(state.fidelity_consecutive_failures or 0)
 
