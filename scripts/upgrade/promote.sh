@@ -1245,6 +1245,18 @@ if [ -z "$gate_fail_reason" ]; then
     # pointer's files, <6 h mtime, foreign-live-owner hand-off).
     _run_log_retention
     lock_release
+    # ── G7 / DD10 (roll-silent-exit fix plan): satellites promote hand-back
+    # check — runs AFTER the main is readyz-green and committed (the only
+    # site that proves the promote succeeded) and BEFORE the final
+    # "promote complete" line, so the promote journal the next operator
+    # reads carries the satellites verdict (`satellite rolled: ok` /
+    # `satellite rolled: FAILED <reason>` — lib.sh satellite_handback_check).
+    # NON-FATAL by contract: the function always returns 0 and never exits,
+    # so the promote's exit code (0 committed · 1 rolled back · 78 refusal)
+    # is UNCHANGED by a FAILED verdict — the default-ON re-ensure monitor
+    # (decisions §0b ruling 9) owns the retry; this check is the operator's
+    # LOUD signal in the hand-back output (_warn) + the promote journal.
+    satellite_handback_check || true
     _log "promote complete — $UP_TARGET serves $BIN_VERSION on :$PORT"
     exit 0
 fi

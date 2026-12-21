@@ -311,6 +311,7 @@ Expected: graceful restart carrying in-flight turns; the new main's ensure finds
   ```
   Expected: conforming (no DUAL_FIGHT).
 - External (DevOps/front-door) promote-time parity probe contract: treat the six documented shapes incl. 503 `stale-version` as LIVING; do NOT gate the commit on `stale:false` until the Q1 fix ships; evaluate-until-LIVING with an explicit bound (e.g. 60 s) and log `stale-version` as WARN.
+- **After the cutover promote commits**, the promote itself verifies the satellite and journals the verdict (`satellite rolled: ok` / `FAILED <reason>`) — read §9 for the line meanings, the audit tail, the re-ensure monitor and the escalation ladder.
 
 ### 4a.4 ROLLBACK (satellite-first, written)
 
@@ -484,8 +485,12 @@ The restored unit brings the static system-bus path back; the ensure task will t
 | `refused-foreign-deployment` | Occupant attributes to ANOTHER root; no signal |
 | `refused-version-unestablished` | E13: occupant's release could not be learned locally; fail safe, kill nothing |
 | `unattributable` | Resolvable pid, attribution None — killed under E8(d); row names it |
-| `started:ok` | Transient unit answered health within the bound (`replacement_verified: False` when the E13 re-verify could not confirm the new listener's release) |
-| `started:lost-race` | Double start (`AlreadyExists` / `EADDRINUSE`) |
+| `started:ok` | Transient unit answered health within the bound (`replacement_verified: false` when the E13 re-verify could not confirm the new listener's release) |
+| `started:lost-race` | **RECLASSIFIED 2026-12-20 (roll-silent-exit fix):** only when the colliding unit is VERIFIED healthy-serving — unit ACTIVE + live MainPID + listener + `/views/livez` (`peer_verified: true` in detail). A deactivating / ghost / inactive / unknown collider is NOT a benign lost race: it goes to the in-roll bounded retry and ends `started:ok` (verified) or `start-failed:unit-busy` — never a silent END |
+| `start-pending` | **NEW (write-ahead):** committed BEFORE every start attempt; carries `roll_generation` (= the preceding `kill-pending` row id; `null` for a cold START); terminal rows carry the same linkage |
+| `start-failed:unit-busy` | **NEW:** the ghost-window collision survived the in-roll bounded retry (`systemd-run` still refused) — ERROR + alarm; detail carries the last `collider_state_pre`, every failed `systemd-run` rc/stderr and the attempt count |
+| `ensure:exception` | **NEW:** the boot ensure task raised at its boundary — ERROR + alarm; no run ends silently |
+| `reensure:attempt` / `reensure:recovered` / `reensure:exhausted` | **NEW (default-ON re-ensure monitor):** each bounded retry logged + audited; `exhausted` at the attempt cap = the LOUD terminal (ERROR + alarm); healthy ticks reset the counter (§9) |
 | `started:exited:<code>` | Unit EXITED inside the wait window |
 | `started:unhealthy-after-bound` | Unit not living at the 60 s bound; alarm raised; **unit LEFT RUNNING** (not stopped) |
 | `started:replacement-unverified` | **ALARM-ONLY** — never a row outcome: the row stays `started:ok` with `replacement_verified: false` in detail; this string only names the alarm |
@@ -503,3 +508,108 @@ The restored unit brings the static system-bus path back; the ensure task will t
 - **Bakes into the audit table:** the occupant surface is secret-free by construction — stores `exe`, `argv0`, `cwd`, cgroup leaf and a sha256 of the raw cmdline; never raw argv, never env values.
 - **Wrapper retirement:** the wrapper's bounded exit-75 boot-tempfail ladder is retired with the wrapper (decision D11, flagged, not redesigned).
 - **Docs updated in this dispatch:** `docs/runbooks/ensemble-views-standalone.md` (the satellite-model addendum + the dated `PartOf=` supersession note) and the `docs/deployment.md` §14.6 pointer to this runbook.
+
+---
+
+## 9. Verify satellites after commit (the promote hand-back check)
+
+**Where this comes from:** the roll-silent-exit fix (2026-12-20) — plan
+`.agents/shared/planning/satellites/roll-silent-exit-fix-plan.md` (goals G7/G9, design
+DD10/DD11; decisions.md §0b rulings 10–11). The live incident (promote run
+`r-20261220-200341-094a`) left the views satellite down ≈12m41s with NO journal line —
+the boot-time roll could end silently. The promote now VERIFIES the outcome itself and
+says so in the promote journal the next operator reads. Companion runbook:
+`promote-handback-serving-green-closer.md` §11.
+
+### 9.1 The promote-journal line (`satellite rolled: …`)
+
+After every successful promote — post-commit, with the main readyz-green — the promote
+executor runs a bounded wait (default **90 s** per managed deployment; the v1 armed
+deployment is live: unit `ensemble-satellite-views@live.service`, port 9850,
+`/views/livez`) asserting the roll's end-state: unit ACTIVE with a live MainPID
+(`systemctl --user show`), exactly ONE listening socket on the declared port, and
+`/views/livez` answering 200. The verdict is journaled (event `satellite_rolled`) and
+written to the ceremony narrative log (`_log`/`_warn`):
+
+| Journal line | Meaning | Operator action |
+|---|---|---|
+| `satellite rolled: ok (unit=… port=… pid=… elapsed=…s)` | the roll's end-state verified: unit active + live pid + exactly ONE listener + livez 200 | none |
+| `satellite rolled: FAILED unit-inactive (… last_state=<state> …)` | the unit is NOT active (the observed state is named) — the roll did not end in a serving satellite (`Restart=no` means it will not self-heal) | read the audit tail (§9.2); the monitor is retrying (§9.3) |
+| `satellite rolled: FAILED no-mainpid (…)` | unit active but MainPID=0 — the main process exited and stays down | read the audit tail; check `journalctl --user -u 'ensemble-satellite-views@live.service'` |
+| `satellite rolled: FAILED listener-count=<n> (…)` | the declared port has `n` LISTEN sockets: 0 = the satellite never bound; 2+ = a collision (a ghost of the old unit or a foreign occupant) | `ss -ltnp \| grep ':9850'` — identify the holders; do NOT pattern-kill (§4a.1(c) is the guarded form) |
+| `satellite rolled: FAILED livez=<code> (…)` | a listener exists but the edge answers non-200 (`000` = transport failure / timeout) | `curl -sS http://192.168.1.151:9850/views/livez`; a 503 body is the stale-version shape (§4a.3) |
+| `satellite rolled: FAILED timeout (… waited=90s)` | the budget expired with NO readable satellite state — **NOT evidence the satellite is down**; the check could not SEE (the user bus / `systemctl` unreachable from the executor's context) | probe manually: `systemctl --user show 'ensemble-satellite-views@live.service' -p ActiveState -p MainPID` |
+
+Two skip lines exist (event `satellite_handback`):
+`satellite handback: skipped (manager disabled)` — `ENSEMBLE_SATELLITES_ENSURE` is a
+false token (the install `.env` is read WITHOUT printing any value; §2.7) — and
+`satellite handback: skipped (check disabled)` — the check's own escape hatch
+`ENSEMBLE_SATELLITES_HANDBACK_CHECK=0`.
+
+**The check is NON-FATAL for the promote** (a FAILED verdict never flips the promote's
+exit code — the promote stays committed) **and LOUD** (FAILED lines ride the ceremony
+log at WARN). The grep token for the ceremony log / journal:
+
+```bash
+grep 'satellite rolled' <promote-journal-or-log>
+```
+
+### 9.2 The audit tail (`satellite_audit_events`)
+
+The journal line says the promote's VIEW; the audit tail says the manager's. Newest
+row per env:
+
+```sql
+SELECT ts, outcome, occupant_pid, probe_outcome, detail
+FROM satellite_audit_events
+WHERE deployment_name = 'live'
+ORDER BY ts DESC
+LIMIT 10;
+```
+
+| Newest row | Reading |
+|---|---|
+| `started:ok` with `replacement_verified: true` | the roll ended in a VERIFIED replacement (unit + MainPID + listener + livez) — the healthy terminal |
+| `started:lost-race` | benign ONLY with `peer_verified: true` in the detail (a genuine peer was already serving). Any other lost-race shape is a fix-plan defect (DD2) |
+| `start-failed:unit-busy` | the ghost-window collision survived the in-roll bounded retry — the roll FAILED with an alarm; the monitor takes over |
+| `start-pending` (no later terminal row) | a write-ahead row with no terminal after it = a run that died mid-start (task boundary exception ⇒ `ensure:exception`); treat as a down satellite |
+| `refused-*` / `start-refused:<reason>` | the manager refused (or the start itself failed) — always alarmed; the deadliest shape is `start-refused:*` (occupant killed, replacement NOT started) |
+| `reensure:attempt` / `reensure:recovered` / `reensure:exhausted` | the monitor's rows (§9.3) |
+
+### 9.3 The default-ON re-ensure monitor
+
+The boot ensure is no longer the only chance a satellite gets. A monitor loop in the
+main daemon (alongside the ensure; cancelled at shutdown) re-runs the ensure with
+BOUNDED backoff when a managed satellite's unit is inactive while the main is up, or
+the newest audit row for the env is a non-verified terminal with no later `started:ok`.
+Every attempt is logged + audited (`reensure:attempt` → `reensure:recovered` on
+success); it never touches a healthy satellite or one mid-roll (stand-down guards).
+At the attempt cap it goes LOUD: `reensure:exhausted` audit row + alarm, and stops
+acting until the state changes. A healthy tick (or a new boot) resets the counter.
+
+### 9.4 Kill switches
+
+| Switch | Side | Effect of `=0` |
+|---|---|---|
+| `ENSEMBLE_SATELLITES_ENSURE` (house false tokens `0`/`false`/`no`/`off`) | the manager (§2.7) | the ensure never arms (one `skipped-gate` row per start) AND the promote's hand-back check skips (`satellite handback: skipped (manager disabled)`) |
+| `ENSEMBLE_SATELLITES_REENSURE` | the monitor | the monitor loop never starts (one INFO log at boot; no rows) |
+
+`ENSEMBLE_SATELLITES_HANDBACK_CHECK=0` (check only): the post-commit satellites
+verdict is skipped — the promote journal carries
+`satellite handback: skipped (check disabled)`; the manager and the monitor are
+unaffected. Escape hatch, never a steady state — the same doctrine as §4's
+kill switches.
+
+### 9.5 When to escalate
+
+- **`reensure:exhausted` in the audit tail** — the monitor burned its bounded retries
+  without a verified satellite: the satellite is down and automatic recovery gave up.
+  Escalate to the cutover runbook's manual forms (§4a verification; the §4a.1(c)
+  guarded process form is the ONLY sanctioned way to touch a port holder).
+- **A `satellite rolled: FAILED …` hand-back line that persists across two promotes**
+  (or any `start-refused:*` / `ensure:exception` row) — investigate the audit tail's
+  `detail` before the next promote, not after.
+- **`satellite rolled: FAILED timeout`** — not evidence of a down satellite; verify
+  the user bus (`loginctl show-user <user> -p Linger`, `systemctl --user show …`)
+  before treating it as an outage.
+

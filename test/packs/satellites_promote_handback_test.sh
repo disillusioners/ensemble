@@ -1,0 +1,552 @@
+#!/usr/bin/env bash
+# test/packs/satellites_promote_handback_test.sh
+#
+# Pack:    satellites_promote_handback_test  (group: handback)
+# Type:    unit / fence-pack (pure-shell; NO daemon boot, NO DB, NO live acts)
+# Limit:   Layer-2 `timeout 240 --kill-after=10` around the inner body; the
+#          caller wraps `timeout 300`. rc map: 0 PASS · 1 FAIL · 124 TIMEOUT.
+# Scope:   G7 / DD10 — the promote hand-back check (`satellite_handback_check`,
+#          scripts/upgrade/lib.sh): the seven verdict shapes + the NON-FATAL
+#          exit-code contract + the .env secret-hygiene fence.
+#
+# ---------------------------------------------------------------- FENCE FACTS
+# * NO live acts: promote.sh / stage.sh / restart.sh / rollback.sh are NEVER
+#   executed; no daemon boots; no DB access; no live ports. The check under
+#   test is exercised by SOURCING scripts/upgrade/lib.sh into this pack shell.
+# * The REAL systemctl is NEVER invoked: the check is pointed at an ABSOLUTE
+#   stub path (ENSEMBLE_SATELLITES_HANDBACK_SYSTEMCTL) AND the stub dir
+#   shadows PATH; the stub TRIPWIRES (exit 99 + a TRIPWIRE log line) on any
+#   verb other than `--user show` and on any unit other than the pack's fake
+#   unit (`ensemble-satellite-views@handback-pack.service`) — the live unit
+#   name is unreachable by construction and the pack asserts the tripwire
+#   stayed silent.
+# * Ports: ONE scratch port picked from 10000–19999 (asserted free, asserted
+#   outside the forbidden set 9850/9851/9852/8088/9797/9799/7979/8079/8080);
+#   the fake listener is a scratch python http.server bound to 127.0.0.1 —
+#   NEVER a live port. `ss` is the host's real binary (the check's own
+#   listener-census path) — read-only usage.
+# * Fake HOME (mktemp); INSTALL_DIR = <scratch>/install-<case> (NOT the fake
+#   live-install root <fakehome>/agents-ensemble, so the journal splice's
+#   live-install refusal never fires); per-variable `env -u` POSTGRES scrub
+#   on every child (never `env -u POSTGRES_*` — a silent no-op); both sweep
+#   pins exported on the pack and inherited by every child:
+#   ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 ENSEMBLE_RAM_GUARD=0.
+# * The install .env fixture carries a FAKE sentinel secret; the pack asserts
+#   the sentinel NEVER appears in the check's output (read-without-printing).
+# * Cleanup trap: kills the fake listeners, rm -rf the scratch root (guarded:
+#   only the /tmp/satellites_handback_pack_* dir this run created).
+# * `set -e` is deliberately NOT used (an unguarded EXIT_CODE=$? would make
+#   the RESULT line unreachable on a non-zero rc).
+#
+# ------------------------------------------------------------ DUAL-LAYER TIMEOUT
+#   Layer 2 (this script): the outer shell re-invokes itself under
+#     `timeout --kill-after=10 240` (SATHB_INNER=1) and maps 124/137 →
+#     "RESULT: TIMEOUT" (exit 124).
+#   Layer 1 (caller): wrap this script with `timeout 300`.
+#
+# Exactly ONE `RESULT: PASS|FAIL|TIMEOUT` line is always printed (the inner
+# prints it on any completed run; the outer prints TIMEOUT when the inner was
+# killed before it could).
+#
+# Usage:
+#   bash test/packs/satellites_promote_handback_test.sh [--help]
+#   timeout 300 bash test/packs/satellites_promote_handback_test.sh
+
+set -u
+
+PACK_NAME="satellites_promote_handback_test"
+
+usage() {
+    cat <<'EOF'
+Usage: satellites_promote_handback_test.sh [--help]
+
+Runs the SATELLITES promote hand-back check pack (G7 / DD10 of the
+roll-silent-exit fix plan): seven verdict cases against a stubbed systemctl
+and a scratch fake listener, plus the non-fatal exit-code contract and the
+.env secret-hygiene fence.
+
+Environment:
+  SATHB_KEEP      keep the scratch dir (default: removed by the cleanup trap).
+
+Timeouts: Layer-2 240s (kill-after 10s); caller should wrap `timeout 300`.
+Exit codes: 0 PASS, 1 FAIL, 124 TIMEOUT.
+EOF
+}
+
+case "${1:-}" in
+    --help|-h)
+        usage
+        exit 0
+        ;;
+esac
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || {
+    echo "RESULT: FAIL"
+    echo "reason: cannot resolve repo root from script location"
+    exit 1
+}
+
+# Fence pins — exported BEFORE the re-exec so every layer and every child
+# carries them.
+export ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0
+export ENSEMBLE_RAM_GUARD=0
+
+# ── Layer 2: run the body under `timeout 240` ────────────────────────────────
+if [ "${SATHB_INNER:-}" != "1" ]; then
+    OUT_RC=0
+    SATHB_INNER=1 timeout --kill-after=10 240 bash "$0" "$@" || OUT_RC=$?
+    if [ "$OUT_RC" -eq 124 ] || [ "$OUT_RC" -eq 137 ]; then
+        echo "RESULT: TIMEOUT"
+        exit 124
+    fi
+    # the inner already printed its single RESULT line — propagate its rc
+    exit "$OUT_RC"
+fi
+
+# ═══════════════════════════ INNER BODY ══════════════════════════════════════
+
+FAIL=0
+PASS_COUNT=0
+SCRATCH="$(mktemp -d /tmp/satellites_handback_pack_XXXXXX)" || SCRATCH=""
+if [ -z "$SCRATCH" ]; then
+    echo "RESULT: FAIL"
+    echo "reason: cannot create the scratch root"
+    exit 1
+fi
+LISTENER_PIDS=""
+LISTEN_PORT=""
+
+cleanup() {
+    if [ -n "$LISTENER_PIDS" ]; then
+        # kill our own recorded child pids ONLY (no pattern kill)
+        for _p in $LISTENER_PIDS; do
+            kill "$_p" 2>/dev/null || true
+        done
+        wait 2>/dev/null || true
+    fi
+    if [ -n "$SCRATCH" ] && [ "${SATHB_KEEP:-0}" != "1" ]; then
+        case "$SCRATCH" in
+            /tmp/satellites_handback_pack_*) rm -rf "$SCRATCH" && echo "[cleanup] scratch removed: $SCRATCH" ;;
+            *) echo "[cleanup] SCRATCH ESCAPE-GUARD: '$SCRATCH' not a pack scratch dir — NOT removed" ;;
+        esac
+    fi
+}
+trap cleanup EXIT
+
+echo "[$PACK_NAME] scratch=$SCRATCH root=$ROOT"
+
+# ── fences ───────────────────────────────────────────────────────────────────
+# Fake HOME: the journal splice's live-install refusal resolves the live root
+# from Path.home() — under the fake HOME the pack's INSTALL_DIR
+# (<scratch>/install-<case>) is never under it.
+HOME="$SCRATCH/home"
+export HOME
+mkdir -p "$HOME"
+
+# Scrubbed python invoker: per-variable POSTGRES unset (never `env -u
+# POSTGRES_*` — a silent no-op), sweep pins are already exported above.
+PYSCRUB=(env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT)
+
+# ── scratch port pick: 10000–19999, free, outside the forbidden set ─────────
+pick_port() {
+    local cand i=0
+    while [ "$i" -lt 50 ]; do
+        cand="$(( ( ( $$ + i * 7919 + RANDOM ) % 9000 ) + 10500 ))"
+        case " $cand " in
+            *" 9850 "*|*" 9851 "*|*" 9852 "*|*" 8088 "*|*" 9797 "*|*" 9799 "*|*" 7979 "*|*" 8079 "*|*" 8080 "*)
+                i=$((i+1)); continue ;;
+        esac
+        if [ "$cand" -lt 10000 ] || [ "$cand" -gt 19999 ]; then
+            i=$((i+1)); continue
+        fi
+        if [ "$("${PYSCRUB[@]}" ss -H -ltn 2>/dev/null | awk -v p=":$cand" '$1 == "LISTEN" && $4 ~ p"$" {c++} END {printf "%d", c+0}')" = "0" ]; then
+            printf '%s' "$cand"
+            return 0
+        fi
+        i=$((i+1))
+    done
+    return 1
+}
+LISTEN_PORT="$(pick_port)" || {
+    echo "RESULT: FAIL"
+    echo "reason: no free scratch port in 10000-19999"
+    exit 1
+}
+echo "[fence] scratch port: $LISTEN_PORT (10000-19999, free, outside the forbidden set)"
+
+# ── the fake satellite listener (scratch; 200/503 by mode file; reuseport
+#    variant for the two-listener case) ──────────────────────────────────────
+cat > "$SCRATCH/fake_sat.py" <<'PY'
+import sys, socket, http.server, socketserver
+port=int(sys.argv[1]); modef=sys.argv[2]
+variant = sys.argv[3] if len(sys.argv)>3 else ""
+reuse = variant=="reuseport"
+wildcard = variant=="wildcard"
+class H(http.server.BaseHTTPRequestHandler):
+    protocol_version="HTTP/1.0"
+    def do_GET(self):
+        code=200
+        try: code=int(open(modef).read().strip())
+        except Exception: pass
+        body=b'{"status":"ok","role":"public-surface","enabled":true,"serving":true}'
+        self.send_response(code)
+        self.send_header("Content-Type","application/json")
+        self.send_header("Content-Length",str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self,*a): pass
+if wildcard:
+    # TWO wildcard sockets on the same port (0.0.0.0:P + [::]:P, v6only=1) —
+    # the deterministic two-row shape on every kernel: ss prints BOTH rows.
+    # Semantically ONE logical listener, so the collapse must count it as 1.
+    import threading
+    class Srv4(socketserver.ThreadingTCPServer):
+        allow_reuse_address=True
+        daemon_threads=True
+    class Srv6(socketserver.ThreadingTCPServer):
+        address_family=socket.AF_INET6
+        allow_reuse_address=True
+        daemon_threads=True
+        def server_bind(self):
+            self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+            super().server_bind()
+    s4 = Srv4(("0.0.0.0",port),H)
+    s6 = Srv6(("::",port),H)
+    threading.Thread(target=s4.serve_forever, daemon=True).start()
+    s6.serve_forever()
+else:
+    class Srv(socketserver.ThreadingTCPServer):
+        allow_reuse_address=True
+        daemon_threads=True
+        def server_bind(self):
+            if reuse:
+                self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+            super().server_bind()
+    Srv(("127.0.0.1",port),H).serve_forever()
+PY
+
+start_listener() {   # $1 = mode ("200"/"503"), $2 = "" | "reuseport" | "wildcard"
+    local mode="$1" variant="${2:-}"
+    echo "$mode" > "$SCRATCH/livez_mode"
+    "${PYSCRUB[@]}" python3 "$SCRATCH/fake_sat.py" "$LISTEN_PORT" "$SCRATCH/livez_mode" "$variant" &
+    LISTENER_PIDS="$LISTENER_PIDS $!"
+}
+
+stop_listeners() {
+    local _p
+    for _p in $LISTENER_PIDS; do
+        kill "$_p" 2>/dev/null || true
+    done
+    LISTENER_PIDS=""
+    local waited=0
+    while [ "$waited" -lt 20 ]; do
+        if [ "$("${PYSCRUB[@]}" ss -H -ltn 2>/dev/null | awk -v p=":$LISTEN_PORT" '$1 == "LISTEN" && $4 ~ p"$" {c++} END {printf "%d", c+0}')" = "0" ]; then
+            return 0
+        fi
+        sleep 0.2; waited=$((waited+1))
+    done
+    echo "[fence] WARN: scratch port $LISTEN_PORT still shows listeners after cleanup wait"
+    return 1
+}
+
+# ── the systemctl stub (absolute path; TRIPWIRE on any foreign verb/unit) ────
+mkdir -p "$SCRATCH/bin"
+FAKE_UNIT="ensemble-satellite-views@handback-pack.service"
+cat > "$SCRATCH/bin/systemctl" <<'STUB'
+#!/bin/bash
+# pack systemctl stub — the ONLY thing the hand-back check may talk to.
+# TRIPWIRE: any verb other than `--user show`, or any unit other than the
+# pack's fake unit (esp. the live unit) → exit 99 + a TRIPWIRE log line.
+LOG="${SATHB_STUB_LOG:?SATHB_STUB_LOG unset}"
+printf '%s\n' "$*" >> "$LOG"
+case " $* " in
+    *" --user "*) : ;;
+    *) printf 'TRIPWIRE stub: non-user-bus invocation: %s\n' "$*" >> "$LOG"; exit 99 ;;
+esac
+case " $* " in
+    *" show "*) : ;;
+    *) printf 'TRIPWIRE stub: non-show verb: %s\n' "$*" >> "$LOG"; exit 99 ;;
+esac
+prev=""; unit=""
+for a in "$@"; do
+    if [ "$prev" = "show" ]; then unit="$a"; break; fi
+    prev="$a"
+done
+allowed="$(cat "${SATHB_STUB_UNIT:?SATHB_STUB_UNIT unset}" 2>/dev/null)"
+if [ "$unit" != "$allowed" ]; then
+    printf 'TRIPWIRE stub: foreign unit shown: %s\n' "$unit" >> "$LOG"
+    exit 99
+fi
+mode="$(cat "${SATHB_STUB_MODE:?SATHB_STUB_MODE unset}" 2>/dev/null || printf 'unreadable')"
+case "$mode" in
+    active)     printf 'ActiveState=active\nMainPID=%s\n' "${SATHB_STUB_PID:-4242}" ;;
+    inactive)   printf 'ActiveState=inactive\nMainPID=0\n' ;;
+    activating) printf 'ActiveState=activating\nMainPID=0\n' ;;
+    pid0)       printf 'ActiveState=active\nMainPID=0\n' ;;
+    unreadable) exit 1 ;;
+    *)          printf 'ActiveState=failed\nMainPID=0\n' ;;
+esac
+STUB
+chmod +x "$SCRATCH/bin/systemctl"
+FAKE_UNIT="ensemble-satellite-views@handback-pack.service"
+echo active > "$SCRATCH/mode"
+echo 200 > "$SCRATCH/livez_mode"
+SATHB_STUB_MODE="$SCRATCH/mode"
+SATHB_STUB_UNIT="$SCRATCH/unit_allowed"
+printf '%s\n' "$FAKE_UNIT" > "$SATHB_STUB_UNIT"
+SATHB_STUB_LOG="$SCRATCH/stub.log"
+: > "$SATHB_STUB_LOG"
+export SATHB_STUB_MODE SATHB_STUB_UNIT SATHB_STUB_LOG
+
+# ── the check's env: exported ONCE here (array-expanded assignment prefixes
+#    before a function name are NOT reliable in bash — a quoted `V=x` word is
+#    not treated as an assignment — so the pack exports instead). Every
+#    invocation of satellite_handback_check in this pack therefore runs with:
+#      - the short-wait overrides (pack speed),
+#      - the ABSOLUTE stub systemctl path,
+#      - the target pinned to the pack's FAKE unit + scratch port (the live
+#        default target is never in play; the stub's TRIPWIRE would refuse it
+#        anyway).
+#    Per-case overrides use the classic direct `VAR=val satellite_handback_check`
+#    prefix form (single assignments, no array expansion).
+ENSEMBLE_SATELLITES_HANDBACK_WAIT_S=2
+ENSEMBLE_SATELLITES_HANDBACK_POLL_S=1
+ENSEMBLE_SATELLITES_HANDBACK_LIVEZ_TIMEOUT_S=3
+ENSEMBLE_SATELLITES_HANDBACK_SYSTEMCTL="$SCRATCH/bin/systemctl"
+ENSEMBLE_SATELLITES_HANDBACK_TARGETS="$FAKE_UNIT|$LISTEN_PORT|/views/livez"
+export ENSEMBLE_SATELLITES_HANDBACK_WAIT_S ENSEMBLE_SATELLITES_HANDBACK_POLL_S \
+       ENSEMBLE_SATELLITES_HANDBACK_LIVEZ_TIMEOUT_S ENSEMBLE_SATELLITES_HANDBACK_SYSTEMCTL \
+       ENSEMBLE_SATELLITES_HANDBACK_TARGETS
+
+# PATH shadowing (belt-and-braces on top of the absolute SYSTEMCTL override):
+PATH="$SCRATCH/bin:$PATH"
+export PATH
+if [ "$(command -v systemctl)" != "$SCRATCH/bin/systemctl" ]; then
+    echo "RESULT: FAIL"
+    echo "reason: PATH shadowing failed — systemctl does not resolve to the stub"
+    exit 1
+fi
+
+# ── source the library under test (INSTALL_DIR set first: journal_path) ──────
+fresh_install() {   # $1 = case tag
+    INSTALL_DIR="$SCRATCH/install-$1"
+    export INSTALL_DIR
+    rm -rf "$INSTALL_DIR"
+    mkdir -p "$INSTALL_DIR"
+    journal_init || { echo "[fence] journal_init FAILED for $INSTALL_DIR"; FAIL=1; }
+}
+INSTALL_DIR="$SCRATCH/install-bootstrap"
+export INSTALL_DIR
+# shellcheck source=scripts/upgrade/lib.sh
+. "$ROOT/scripts/upgrade/lib.sh" >/dev/null 2>&1
+if ! command -v satellite_handback_check >/dev/null 2>&1; then
+    echo "RESULT: FAIL"
+    echo "reason: lib.sh does not define satellite_handback_check"
+    exit 1
+fi
+
+# ── case harness ─────────────────────────────────────────────────────────────
+OUT=""
+RC=0
+run_check() {   # $1 = case tag (uses fresh INSTALL_DIR; env is exported above)
+    fresh_install "$1"
+    OUT="$(satellite_handback_check 2>&1)"
+    RC=$?
+}
+
+assert_contains() {   # $1 = case tag, $2 = haystack, $3 = needle
+    case "$2" in
+        *"$3"*)
+            PASS_COUNT=$((PASS_COUNT+1))
+            echo "[$1] OK: '$3'"
+            ;;
+        *)
+            echo "[$1] FAIL: missing '$3'"
+            echo "[$1] ---- output ----"
+            printf '%s\n' "$2"
+            echo "[$1] ----------------"
+            FAIL=1
+            ;;
+    esac
+}
+
+assert_absent() {   # $1 = case tag, $2 = haystack, $3 = needle
+    case "$2" in
+        *"$3"*)
+            echo "[$1] FAIL: FORBIDDEN string present: '$3'"
+            FAIL=1
+            ;;
+        *)
+            PASS_COUNT=$((PASS_COUNT+1))
+            echo "[$1] OK: absent '$3'"
+            ;;
+    esac
+}
+
+journal_last_detail() {   # $1 = event name; prints the LAST matching detail
+    "${PYSCRUB[@]}" python3 - "$INSTALL_DIR/releases/state.json" "$1" <<'PY'
+import json, sys
+try:
+    j = json.load(open(sys.argv[1]))
+except Exception:
+    print("")
+    raise SystemExit(0)
+rows = [e for e in j.get("history", []) if e.get("event") == sys.argv[2]]
+print(rows[-1].get("detail", "") if rows else "")
+PY
+}
+
+assert_journal() {   # $1 = case tag, $2 = event, $3 = expected detail prefix
+    local got
+    got="$(journal_last_detail "$2")"
+    case "$got" in
+        "$3"*)
+            PASS_COUNT=$((PASS_COUNT+1))
+            echo "[$1] OK journal [$2]: $got"
+            ;;
+        *)
+            echo "[$1] FAIL journal [$2]: expected prefix '$3' got '$got'"
+            FAIL=1
+            ;;
+    esac
+}
+
+echo "=== case 1: active + one listener + 200 => satellite rolled: ok ==="
+start_listener 200
+sleep 0.5
+run_check "case1"
+assert_contains "case1" "$OUT" "satellite rolled: ok (unit=$FAKE_UNIT port=$LISTEN_PORT pid=4242"
+assert_contains "case1" "$OUT" "elapsed="
+assert_journal "case1" "satellite_rolled" "satellite rolled: ok (unit=$FAKE_UNIT port=$LISTEN_PORT"
+if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[case1] OK: rc=0 (non-fatal contract)"; else echo "[case1] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
+stop_listeners || FAIL=1
+
+echo "=== case 1b: dual-stack WILDCARD bind => ONE listener => satellite rolled: ok (F4) ==="
+start_listener 200 wildcard
+sleep 0.5
+RAW_ROWS="$("${PYSCRUB[@]}" ss -H -ltn 2>/dev/null | awk -v p=":$LISTEN_PORT" '$1 == "LISTEN" && substr($4, length($4) - length(p) + 1) == p {c++} END {printf "%d", c+0}')"
+echo "[case1b] raw ss rows for the wildcard pair: $RAW_ROWS (2 = the two wildcard rows; the collapse must count it as 1)"
+if [ "$RAW_ROWS" -lt 2 ]; then echo "[case1b] FAIL: the two-row wildcard shape was not exercised (raw rows=$RAW_ROWS)"; FAIL=1; fi
+run_check "case1b"
+assert_contains "case1b" "$OUT" "satellite rolled: ok (unit=$FAKE_UNIT port=$LISTEN_PORT"
+assert_journal "case1b" "satellite_rolled" "satellite rolled: ok (unit=$FAKE_UNIT port=$LISTEN_PORT"
+if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[case1b] OK: rc=0 (non-fatal contract)"; else echo "[case1b] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
+stop_listeners || FAIL=1
+
+echo "=== case 2: unit inactive => FAILED unit-inactive ==="
+echo inactive > "$SCRATCH/mode"
+run_check "case2"
+assert_contains "case2" "$OUT" "satellite rolled: FAILED unit-inactive (unit=$FAKE_UNIT port=$LISTEN_PORT"
+assert_contains "case2" "$OUT" "last_state=inactive"
+assert_journal "case2" "satellite_rolled" "satellite rolled: FAILED unit-inactive (unit=$FAKE_UNIT port=$LISTEN_PORT"
+if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[case2] OK: rc=0 (non-fatal contract)"; else echo "[case2] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
+
+echo "=== case 3: active with MainPID=0 => FAILED no-mainpid ==="
+echo pid0 > "$SCRATCH/mode"
+run_check "case3"
+assert_contains "case3" "$OUT" "satellite rolled: FAILED no-mainpid (unit=$FAKE_UNIT port=$LISTEN_PORT"
+assert_contains "case3" "$OUT" "last_state=active"
+assert_journal "case3" "satellite_rolled" "satellite rolled: FAILED no-mainpid (unit=$FAKE_UNIT port=$LISTEN_PORT"
+if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[case3] OK: rc=0 (non-fatal contract)"; else echo "[case3] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
+
+echo "=== case 4: two listeners => FAILED listener-count=2 ==="
+echo active > "$SCRATCH/mode"
+start_listener 200 reuseport
+sleep 0.3
+start_listener 200 reuseport
+sleep 0.5
+run_check "case4"
+assert_contains "case4" "$OUT" "satellite rolled: FAILED listener-count=2 (unit=$FAKE_UNIT port=$LISTEN_PORT"
+assert_journal "case4" "satellite_rolled" "satellite rolled: FAILED listener-count=2 (unit=$FAKE_UNIT port=$LISTEN_PORT"
+if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[case4] OK: rc=0 (non-fatal contract)"; else echo "[case4] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
+stop_listeners || FAIL=1
+
+echo "=== case 5: listener answering 503 => FAILED livez=503 ==="
+start_listener 503
+sleep 0.5
+run_check "case5"
+assert_contains "case5" "$OUT" "satellite rolled: FAILED livez=503 (unit=$FAKE_UNIT port=$LISTEN_PORT"
+assert_journal "case5" "satellite_rolled" "satellite rolled: FAILED livez=503 (unit=$FAKE_UNIT port=$LISTEN_PORT"
+if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[case5] OK: rc=0 (non-fatal contract)"; else echo "[case5] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
+stop_listeners || FAIL=1
+
+echo "=== case 6: state never readable within the budget => FAILED timeout ==="
+echo unreadable > "$SCRATCH/mode"
+run_check "case6"
+assert_contains "case6" "$OUT" "satellite rolled: FAILED timeout (unit=$FAKE_UNIT port=$LISTEN_PORT"
+assert_contains "case6" "$OUT" "waited=2s"
+assert_journal "case6" "satellite_rolled" "satellite rolled: FAILED timeout (unit=$FAKE_UNIT port=$LISTEN_PORT"
+if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[case6] OK: rc=0 (non-fatal contract)"; else echo "[case6] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
+
+echo "=== case 7: manager disabled => satellite handback: skipped (manager disabled) ==="
+fresh_install "case7"
+# .env fixture: the kill switch + a FAKE sentinel secret that must NEVER leak
+printf 'ENSEMBLE_SATELLITES_ENSURE=0\nFAKE_SENTINEL_SECRET=pack-sentinel-x9f2\n' > "$INSTALL_DIR/.env"
+OUT="$(satellite_handback_check 2>&1)"
+RC=$?
+assert_contains "case7" "$OUT" "satellite handback: skipped (manager disabled"
+assert_absent "case7" "$OUT" "pack-sentinel-x9f2"
+assert_absent "case7" "$OUT" "FAKE_SENTINEL_SECRET"
+assert_journal "case7" "satellite_handback" "satellite handback: skipped (manager disabled)"
+if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[case7] OK: rc=0"; else echo "[case7] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
+# ambient-env precedence: a false token in the AMBIENT env wins over a
+# non-false .env value
+fresh_install "case7b"
+printf 'ENSEMBLE_SATELLITES_ENSURE=1\n' > "$INSTALL_DIR/.env"
+OUT="$(ENSEMBLE_SATELLITES_ENSURE=false satellite_handback_check 2>&1)"
+assert_contains "case7b" "$OUT" "satellite handback: skipped (manager disabled"
+# and a NON-false .env value with no ambient override ⇒ the check RUNS (the
+# disabled skip is NOT taken) — active stub + live listener ⇒ ok
+fresh_install "case7c"
+printf 'ENSEMBLE_SATELLITES_ENSURE=1\n' > "$INSTALL_DIR/.env"
+echo active > "$SCRATCH/mode"
+start_listener 200
+sleep 0.5
+OUT="$(satellite_handback_check 2>&1)"
+assert_contains "case7c" "$OUT" "satellite rolled: ok"
+stop_listeners || FAIL=1
+
+echo "=== case 8: check-disabled escape hatch => skipped (check disabled) ==="
+fresh_install "case8"
+OUT="$(ENSEMBLE_SATELLITES_HANDBACK_CHECK=0 satellite_handback_check 2>&1)"
+assert_contains "case8" "$OUT" "satellite handback: skipped (check disabled"
+assert_journal "case8" "satellite_handback" "satellite handback: skipped (check disabled)"
+
+echo "=== case 9: non-fatal exit-code contract (static + dynamic) ==="
+# static: promote.sh's call site must be the `|| true` form (exactly once)
+HB_CALLS="$(grep -c 'satellite_handback_check || true' "$ROOT/scripts/upgrade/promote.sh")"
+if [ "$HB_CALLS" = "1" ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[case9] OK: promote.sh carries 'satellite_handback_check || true' exactly once"; else echo "[case9] FAIL: promote.sh call-site count=$HB_CALLS (expected 1)"; FAIL=1; fi
+# dynamic: the FAILED verdict leaves the CALLING shell alive and rc 0 (this is
+# a BARE call in the pack shell — a function that exited would kill the pack)
+fresh_install "case9"
+echo inactive > "$SCRATCH/mode"
+satellite_handback_check >/dev/null 2>&1
+BARE_RC=$?
+if [ "$BARE_RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[case9] OK: bare FAILED call returned 0 and the pack shell survived"; else echo "[case9] FAIL: bare call rc=$BARE_RC"; FAIL=1; fi
+
+echo "=== case 10: malformed target spec => skipped, non-fatal ==="
+fresh_install "case10"
+OUT="$(ENSEMBLE_SATELLITES_HANDBACK_TARGETS='just-a-unit-name' satellite_handback_check 2>&1)"
+assert_contains "case10" "$OUT" "malformed target"
+OUT="$(ENSEMBLE_SATELLITES_HANDBACK_TARGETS='u|notaport|/x' satellite_handback_check 2>&1)"
+assert_contains "case10" "$OUT" "malformed target"
+
+echo "=== tripwire + syntax legs ==="
+TRIP="$(grep -c 'TRIPWIRE' "$SATHB_STUB_LOG" 2>/dev/null || true)"
+if [ "${TRIP:-1}" = "0" ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[tripwire] OK: stub log clean (the real systemctl was never reachable)"; else echo "[tripwire] FAIL: $TRIP TRIPWIRE line(s) in the stub log"; FAIL=1; fi
+SHOWS="$(grep -c '^--user show' "$SATHB_STUB_LOG" 2>/dev/null || true)"
+if [ "${SHOWS:-0}" -gt 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[tripwire] OK: stub saw $SHOWS '--user show' invocation(s) only"; else echo "[tripwire] FAIL: stub saw no show calls (check never probed the unit state?)"; FAIL=1; fi
+if bash -n "$ROOT/scripts/upgrade/lib.sh" && bash -n "$ROOT/scripts/upgrade/promote.sh"; then
+    PASS_COUNT=$((PASS_COUNT+1)); echo "[syntax] OK: bash -n clean on lib.sh + promote.sh"
+else
+    echo "[syntax] FAIL: bash -n reported an error"
+    FAIL=1
+fi
+
+echo "[pack] assertions passed: $PASS_COUNT; listeners: $(echo "$LISTENER_PIDS" | wc -w | tr -d ' ')"
+if [ "$FAIL" -eq 0 ]; then
+    echo "RESULT: PASS"
+    exit 0
+fi
+echo "RESULT: FAIL"
+exit 1

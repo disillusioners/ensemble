@@ -82,6 +82,8 @@ OPEN; no quarantine, no counter, no cooldown, no rollback).
 | `serving_unhealthy` | the daemon judged the target **not serving** (outside grace) | the launcher executes the rollback at its next boot |
 | `rollback_requested` | the daemon's rollback **request** (a request, never an execution) | the launcher executes it at its next boot; a **request** never pages "auto-rollback happened" (the alert kind is `upgrade_serving_unhealthy_requested`) |
 | `sweep_rollback` | a rollback was **EXECUTED** (the existing chain) | the anti-flapping counter moved; at 3/24h promotes are refused |
+| `satellite_rolled` | the post-commit **satellites hand-back verdict** (`satellite rolled: ok` / `satellite rolled: FAILED <reason>` — unit active + one listener + livez per managed satellite; NON-FATAL for the promote's exit code) | `ok` ⇒ none; `FAILED` ⇒ read §11 and the satellites-cutover runbook §9 (audit tail, monitor, escalation) |
+| `satellite_handback` | the satellites check's SKIP rows (`manager disabled` / `check disabled` / a malformed target) | none unless the skip was unintended (`ENSEMBLE_SATELLITES_ENSURE=0` in the install `.env` skips the manager AND this check) |
 
 **Alert kinds** (SSE): `upgrade_serving_unhealthy_requested` (a request),
 `upgrade_auto_rollback` (an executed rollback or a quarantine),
@@ -387,3 +389,63 @@ _executor_detach_self`, `promote.sh` detach block) so the executor survives
 the launchd bootout of the daemon job. The daemon itself stays launchd-
 supervised. See the incident's §7b (the proven pattern) and
 `docs/incidents/2026-09-28-promote-cgroup-teardown.md` (the VM mirror).
+
+---
+
+## 11. Verify satellites after commit — the satellites hand-back check
+
+**Where this comes from:** the roll-silent-exit fix (2026-12-20) — plan
+`.agents/shared/planning/satellites/roll-silent-exit-fix-plan.md` (goals G7/G9,
+design DD10/DD11; decisions.md §0b rulings 10–11). The promote hand-back now
+carries a SECOND verdict besides the main's serving-green one: the managed
+satellites'.
+
+**What runs.** After the commit (8a) — i.e. AFTER the main is readyz-green —
+and before the final `promote complete` line, `promote.sh` calls
+`satellite_handback_check` (`scripts/upgrade/lib.sh`). For each managed
+satellite deployment (v1 armed: unit `ensemble-satellite-views@live.service`,
+port 9850, livez `/views/livez`) it runs a bounded wait (default 90 s,
+env-overridable) asserting: unit ACTIVE with a live MainPID
+(`systemctl --user show`), exactly ONE listening socket on the declared port
+(`ss`, documented `lsof` fallback), and `/views/livez` answering 200.
+The listener count is **wildcard-collapsed**: a dual-stack wildcard bind
+(`0.0.0.0:P` + `[::]:P`, one logical listener) counts as ONE, each specific
+address counts individually, and a wildcard plus a specific address on the
+same port is genuinely two sockets (`listener-count=2`).
+
+**What the journal says** (event `satellite_rolled`, plus the ceremony log —
+`_warn` for the FAILED shapes):
+
+- `satellite rolled: ok (unit=… port=… pid=… elapsed=…s)` — the roll ended in
+  a verified, serving satellite.
+- `satellite rolled: FAILED unit-inactive | no-mainpid | listener-count=<n> |
+  livez=<code> | timeout` — each named reason is the LAST concrete failing
+  observation at the deadline; `timeout` means the state was never READABLE
+  (not evidence of a down satellite — check the user bus / `systemctl` from
+  the executor's context first).
+- Skip rows (event `satellite_handback`): `satellite handback: skipped
+  (manager disabled)` (`ENSEMBLE_SATELLITES_ENSURE` a false token in the
+  ambient env or the install `.env` — read WITHOUT printing any value) and
+  `satellite handback: skipped (check disabled)` (`ENSEMBLE_SATELLITES_HANDBACK_CHECK=0`).
+
+**Exit-code contract.** The check is NON-FATAL by construction: the function
+always returns 0, never exits, and the call site is
+`satellite_handback_check || true` — the promote's exit codes (0 committed ·
+1 rolled back · 78 refusal) are UNCHANGED by a FAILED verdict. The default-ON
+re-ensure monitor owns the retry; this check is the operator's LOUD signal.
+
+**Kill switches** (full table in the satellites-cutover runbook §9.4):
+`ENSEMBLE_SATELLITES_ENSURE=0` (the manager's §2.7 switch — the hand-back
+check skips with it), `ENSEMBLE_SATELLITES_REENSURE=0` (the monitor loop),
+`ENSEMBLE_SATELLITES_HANDBACK_CHECK=0` (this check only — escape hatch,
+never a steady state).
+
+**Escalate when:** the audit tail shows `reensure:exhausted` (the monitor
+burned its bounded retries — the satellite is down and automatic recovery
+gave up), a `start-refused:*` / `ensure:exception` / `start-failed:unit-busy`
+row is the newest terminal, or a `satellite rolled: FAILED` line persists
+across two promotes. The full reading — the audit tail per env, the monitor's
+`reensure:attempt|recovered|exhausted` rows and the escalation ladder — lives
+in `docs/runbooks/satellites-cutover.md` §9 (the authoritative operator
+procedure for the satellite side).
+

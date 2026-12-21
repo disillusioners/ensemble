@@ -14938,6 +14938,382 @@ _watchdog_rt_main() {
     return 0
 }
 
+# ═════════════════════════════════════════════════════════════════════════════
+# SATELLITES PROMOTE HAND-BACK CHECK (G7 / DD10 — roll-silent-exit fix plan)
+#
+#   Plan: .agents/shared/planning/satellites/roll-silent-exit-fix-plan.md
+#   (DD10; decisions.md §0b rulings 10–11). Wired in promote.sh at the
+#   post-commit hand-back site — AFTER the main is readyz-green and committed
+#   (8a), before the final "promote complete" line.
+#
+# WHY: the live incident (promote r-20261220-200341-094a) left the views
+#   satellite down ~12m41s with NO journal line — the boot-time roll could end
+#   silently (silent-exit defect). The promote itself now VERIFIES the
+#   outcome and says so in the promote journal the next operator reads.
+#
+# WHAT IT DOES: for each managed satellite deployment, a bounded wait
+#   (default 90 s) asserting the roll's end-state:
+#     (a) unit ACTIVE with a live MainPID
+#         (`systemctl --user show <unit> -p ActiveState -p MainPID`);
+#     (b) exactly ONE listening socket on the declared port;
+#     (c) /views/livez answering 200 (curl, short timeout).
+#   Verdict per target (journaled, event `satellite_rolled`, + narrative log):
+#     satellite rolled: ok              — all three green (unit/port/pid/elapsed)
+#     satellite rolled: FAILED <reason> — reason ∈ {unit-inactive, no-mainpid,
+#                                         listener-count=<n>, livez=<code>, timeout}
+#
+# REASON SEMANTICS: every non-timeout reason is the LAST concrete failing
+#   observation at the deadline (each poll re-evaluates (a)→(b)→(c) and keeps
+#   polling until the budget expires — a transient mid-roll window is waited
+#   out, a persisting failure is reported with its name). `timeout` = the
+#   budget expired with NO concrete failing observation ever readable (e.g.
+#   the unit state was never queryable from the executor's context — check
+#   the user bus / the systemctl binary; it is NOT evidence the satellite is
+#   down, it is evidence the check could not see).
+#
+# NON-FATAL BY CONTRACT: the check NEVER flips the promote's exit code —
+#   `satellite_handback_check` always returns 0 and never exits, and the
+#   promote.sh call site carries `|| true`. The default-ON re-ensure monitor
+#   (decisions §0b ruling 9) owns the retry; this check is the operator's
+#   loud signal. FAILED verdicts ride _warn (LOUD in the hand-back output).
+#
+# MANAGER DISABLED: `ENSEMBLE_SATELLITES_ENSURE` a house false token
+#   (0/false/no/off, case-insensitive — satellites-cutover.md §2.7; ambient
+#   env wins over the install .env, pydantic BaseSettings precedence) ⇒
+#   `satellite handback: skipped (manager disabled)` (event
+#   `satellite_handback`). The install .env is READ, never printed — only
+#   the verdict is emitted, never any file content.
+#
+# TUNABLES (all env-overridable — the pack runs with a PATH-stubbed
+#   systemctl and a fake listener on a fenced scratch port):
+#   ENSEMBLE_SATELLITES_HANDBACK_CHECK            default 1; a false token
+#                                                 skips the whole check
+#                                                 (per-check escape hatch,
+#                                                 same doctrine as the two
+#                                                 satellite kill switches)
+#   ENSEMBLE_SATELLITES_HANDBACK_TARGETS          semicolon-separated
+#                                                 `unit|port|livez-path-or-url`
+#                                                 triples; default = the armed
+#                                                 live row
+#                                                 (ensemble-satellite-views@live
+#                                                 .service|9850|/views/livez —
+#                                                 the manifest's v1 armed
+#                                                 deployment, satellites-
+#                                                 cutover.md §2.2)
+#   ENSEMBLE_SATELLITES_HANDBACK_WAIT_S           bounded wait per target (90)
+#   ENSEMBLE_SATELLITES_HANDBACK_POLL_S           poll cadence (2)
+#   ENSEMBLE_SATELLITES_HANDBACK_LIVEZ_TIMEOUT_S  per-curl max-time (5)
+#   ENSEMBLE_SATELLITES_HANDBACK_SYSTEMCTL        systemctl binary (default
+#                                                 PATH lookup; a PATH stub or
+#                                                 an absolute override
+#                                                 shadows the real one)
+#   ENSEMBLE_SATELLITES_HANDBACK_CURL             curl binary (PATH lookup)
+#   ENSEMBLE_SATELLITES_HANDBACK_SS               ss binary (PATH lookup)
+#   ENSEMBLE_SATELLITES_HANDBACK_LSOF             lsof binary (PATH lookup)
+#
+# LISTENER CENSUS: primary `ss -H -ltn` (socket-precise, no privileges — the
+#   declared-port LISTEN socket count), documented fallback `lsof -nP
+#   -iTCP:<port> -sTCP:LISTEN -t` (the repo's `_supervision_port_holders`
+#   census shape, pid-deduped: one pid holding two sockets on the port reads
+#   1 there, 2 via ss — ss wins for the exactly-ONE assertion). Neither tool
+#   present/working ⇒ that stage is UNDETERMINABLE for the poll (never a
+#   fabricated count); a budget spent with no determinable observation
+#   reports `FAILED timeout`.
+# ═════════════════════════════════════════════════════════════════════════════
+
+# _satellite_handback_false_token <value> — the house satellite false-token
+# set (satellites-cutover.md §2.7: 0/false/no/off, case-insensitive,
+# whitespace-trimmed). Empty is NOT a false token here (absent/empty ⇒
+# unchanged behaviour — §2.7); callers needing empty-means-absent guard it
+# themselves before calling.
+_satellite_handback_false_token() {
+    local v
+    v="$(printf '%s' "${1:-}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+    case "$v" in
+        0|false|no|off) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# _satellite_handback_ensure_disabled — the manager's operator kill switch
+# (`ENSEMBLE_SATELLITES_ENSURE`), read from the AMBIENT env first (pydantic
+# BaseSettings precedence: real env beats the install .env), then from
+# `<INSTALL_DIR>/.env` (the launcher-exported file the daemon's arming gate
+# reads). The .env is read with a sed that extracts ONLY this variable's
+# value into a local — the file is never printed, no other line is read,
+# no value is echoed. Absent / empty value ⇒ NOT disabled (§2.7: unchanged
+# behaviour), so a blank `ENSEMBLE_SATELLITES_ENSURE=` line never silently
+# disarms the check.
+_satellite_handback_ensure_disabled() {
+    local v env_file
+    if [ -n "${ENSEMBLE_SATELLITES_ENSURE:-}" ]; then
+        if _satellite_handback_false_token "$ENSEMBLE_SATELLITES_ENSURE"; then
+            return 0
+        fi
+        return 1
+    fi
+    env_file="${INSTALL_DIR:-}/.env"
+    if [ -z "${INSTALL_DIR:-}" ] || [ ! -f "$env_file" ]; then
+        return 1
+    fi
+    v="$(sed -n -E 's/^[[:space:]]*(export[[:space:]]+)?ENSEMBLE_SATELLITES_ENSURE=[[:space:]]*//p' "$env_file" 2>/dev/null | tail -n 1)"
+    v="${v%$'\r'}"
+    v="${v%\"}"; v="${v#\"}"
+    v="${v%\'}"; v="${v#\'}"
+    if [ -z "$v" ]; then
+        return 1
+    fi
+    if _satellite_handback_false_token "$v"; then
+        return 0
+    fi
+    return 1
+}
+
+# _satellite_handback_unit_state <unit> — ONE `systemctl --user show` read.
+# Prints NOTHING on stdout; sets _SAT_HB_STATE / _SAT_HB_PID; returns 0 ONLY
+# when the read is CONCRETE (tool resolvable, rc 0, an ActiveState line
+# present AND non-empty) — anything else returns 1 and the caller treats the
+# poll as UNDETERMINED (never as a failure verdict).
+_satellite_handback_unit_state() {
+    _SAT_HB_STATE=""; _SAT_HB_PID=""
+    local sctl out
+    sctl="${ENSEMBLE_SATELLITES_HANDBACK_SYSTEMCTL:-systemctl}"
+    if ! command -v "$sctl" >/dev/null 2>&1; then
+        return 1
+    fi
+    out="$(command "$sctl" --user show "$1" -p ActiveState -p MainPID 2>/dev/null)" || return 1
+    if ! printf '%s\n' "$out" | grep -q '^ActiveState='; then
+        return 1
+    fi
+    _SAT_HB_STATE="$(printf '%s\n' "$out" | sed -n 's/^ActiveState=//p' | head -n 1)"
+    _SAT_HB_PID="$(printf '%s\n' "$out" | sed -n 's/^MainPID=//p' | head -n 1)"
+    if [ -z "$_SAT_HB_STATE" ]; then
+        return 1
+    fi
+    return 0
+}
+
+# _satellite_handback_listener_count <port> — the declared-port LISTEN count,
+# WILDCARD-COLLAPSED (F4, review 2026-12-21): a dual-stack wildcard bind shows
+# as TWO ss rows (`0.0.0.0:P` + `[::]:P`) for ONE logical listener, so the raw
+# row count would false-fail `listener-count=2`. Rule (both tools):
+#   - the wildcard addresses `0.0.0.0:P`, `*:P`, `[::]:P`, `[::ffff:0.0.0.0]:P`
+#     collapse into ONE wildcard entry (counted once if any is present);
+#   - every SPECIFIC address (`192.168.1.151:P`, `127.0.0.1:P`, `[::1]:P`, …)
+#     counts individually;
+#   - a wildcard AND a specific address on the same port = 2 (that IS two
+#     sockets).
+# Specific addresses count BY ROW (two SO_REUSEPORT listeners on the SAME
+# address stay 2); only the wildcard rows collapse. lsof counts the same way
+# (-F n machine output: one NAME line per socket; wildcard NAME forms `*:P` /
+# `[::]:P` / `::` collapse to one, every specific NAME counts by row).
+# Prints the count; returns 1 ONLY when
+# the count is UNDETERMINABLE (neither tool resolvable, or both errored) —
+# never a fabricated number.
+_satellite_handback_listener_count() {
+    local port="$1" ss_bin lsof_bin out rc n
+    ss_bin="${ENSEMBLE_SATELLITES_HANDBACK_SS:-ss}"
+    if command -v "$ss_bin" >/dev/null 2>&1; then
+        if out="$(command "$ss_bin" -H -ltn 2>/dev/null)"; then
+            n="$(printf '%s\n' "$out" | awk -v p=":${port}" '
+                $1 == "LISTEN" && substr($4, length($4) - length(p) + 1) == p {
+                    a = substr($4, 1, length($4) - length(p))
+                    if (a == "0.0.0.0" || a == "*" || a == "[::]" || a == "[::ffff:0.0.0.0]") {
+                        wild = 1
+                    } else {
+                        c++
+                    }
+                }
+                END {
+                    if (wild) c++
+                    printf "%d", c + 0
+                }')"
+            printf '%s' "$n"
+            return 0
+        fi
+        # ss errored — fall through to the documented lsof fallback
+    fi
+    lsof_bin="${ENSEMBLE_SATELLITES_HANDBACK_LSOF:-lsof}"
+    if command -v "$lsof_bin" >/dev/null 2>&1; then
+        # -F n: machine output, one `n<ADDR:P>` NAME line per socket (no pid
+        # dedupe) so the SAME wildcard-collapse rule applies to the addresses.
+        out="$(command "$lsof_bin" -nP -F n -iTCP:"$port" -sTCP:LISTEN 2>/dev/null)"
+        rc=$?
+        case "$rc" in
+            0|1)
+                # 0 = rows printed, 1 = no match (a valid count of 0);
+                # anything else (bad flag / permissions) is NOT evidence.
+                n="$(printf '%s\n' "$out" | awk '
+                    /^n/ {
+                        a = substr($0, 2); sub(/:[0-9]+$/, "", a)
+                        if (a == "0.0.0.0" || a == "*" || a == "[::]" || a == "[::ffff:0.0.0.0]" || a == "::") {
+                            wild = 1
+                        } else {
+                            c++
+                        }
+                    }
+                    END {
+                        if (wild) c++
+                        printf "%d", c + 0
+                    }')"
+                printf '%s' "$n"
+                return 0
+                ;;
+            *)
+                return 1
+                ;;
+        esac
+    fi
+    return 1
+}
+
+# _satellite_handback_livez_code <url> — ONE curl probe; prints the HTTP
+# status code ("000" = transport failure / timeout — a CONCRETE observation,
+# reported as livez=000); returns 1 ONLY when the curl binary is absent.
+_satellite_handback_livez_code() {
+    local url="$1" curl_bin code tmo
+    curl_bin="${ENSEMBLE_SATELLITES_HANDBACK_CURL:-curl}"
+    if ! command -v "$curl_bin" >/dev/null 2>&1; then
+        return 1
+    fi
+    tmo="$(_numeric_knob ENSEMBLE_SATELLITES_HANDBACK_LIVEZ_TIMEOUT_S "${ENSEMBLE_SATELLITES_HANDBACK_LIVEZ_TIMEOUT_S:-}" 5)"
+    code="$(command "$curl_bin" -s -o /dev/null -w '%{http_code}' --max-time "$tmo" "$url" 2>/dev/null)"
+    if [ -z "$code" ]; then
+        code="000"
+    fi
+    printf '%s' "$code"
+    return 0
+}
+
+# _satellite_handback_check_target <unit> <port> <livez> — ONE target's
+# bounded wait + verdict. Stdout-clean (the verdict rides _log/_warn + the
+# journal). ALWAYS returns 0 (non-fatal by contract).
+_satellite_handback_check_target() {
+    local unit="$1" port="$2" livez="$3"
+    local wait_s poll_s start_s now elapsed url
+    local state pid nlisten code last_fail=""
+    wait_s="$(_numeric_knob ENSEMBLE_SATELLITES_HANDBACK_WAIT_S "${ENSEMBLE_SATELLITES_HANDBACK_WAIT_S:-}" 90)"
+    poll_s="$(_numeric_knob ENSEMBLE_SATELLITES_HANDBACK_POLL_S "${ENSEMBLE_SATELLITES_HANDBACK_POLL_S:-}" 2)"
+    case "$poll_s" in
+        0) poll_s=1 ;;
+    esac
+    url="$livez"
+    case "$url" in
+        http://*|https://*) : ;;
+        *) url="http://127.0.0.1:${port}${livez}" ;;
+    esac
+    start_s="$(_now_epoch)"
+    while :; do
+        now="$(_now_epoch)"
+        if [ "$now" -ge "$(( start_s + wait_s ))" ]; then
+            break
+        fi
+        if _satellite_handback_unit_state "$unit"; then
+            state="$_SAT_HB_STATE"
+            pid="$_SAT_HB_PID"
+            if [ "$state" = "active" ]; then
+                if [ -n "$pid" ] && [ "$pid" != "0" ]; then
+                    if nlisten="$(_satellite_handback_listener_count "$port")"; then
+                        if [ "$nlisten" = "1" ]; then
+                            if code="$(_satellite_handback_livez_code "$url")"; then
+                                if [ "$code" = "200" ]; then
+                                    elapsed=$(( $(_now_epoch) - start_s ))
+                                    _log "satellite rolled: ok (unit=$unit port=$port pid=$pid elapsed=${elapsed}s)"
+                                    journal_history_append satellite_rolled "satellite rolled: ok (unit=$unit port=$port pid=$pid elapsed=${elapsed}s)" || true
+                                    return 0
+                                fi
+                                last_fail="livez=$code"
+                            fi
+                            # curl absent ⇒ livez stage undetermined this poll
+                        else
+                            last_fail="listener-count=$nlisten"
+                        fi
+                    fi
+                    # listener census undeterminable ⇒ stage undetermined this poll
+                else
+                    last_fail="no-mainpid"
+                fi
+            else
+                last_fail="unit-inactive"
+            fi
+        fi
+        # state read undetermined ⇒ no verdict this poll; sleep and re-poll
+        # until the budget expires (a transient mid-roll window is waited out)
+        sleep "$poll_s"
+    done
+    elapsed=$(( $(_now_epoch) - start_s ))
+    local reason extra
+    reason="${last_fail:-timeout}"
+    extra=""
+    case "$reason" in
+        unit-inactive) extra=" last_state=$state" ;;
+        no-mainpid)    extra=" last_state=active" ;;
+        timeout)       extra=" waited=${wait_s}s" ;;
+    esac
+    local detail
+    detail="satellite rolled: FAILED $reason (unit=$unit port=$port${extra} elapsed=${elapsed}s)"
+    _warn "$detail — NON-FATAL for this promote; the default-ON re-ensure monitor retries (satellite_audit_events rows reensure:attempt|recovered|exhausted); escalate on reensure:exhausted or a persisting FAILED (docs/runbooks/satellites-cutover.md)"
+    journal_history_append satellite_rolled "$detail" || true
+    return 0
+}
+
+# satellite_handback_check — the promote's post-commit satellites verdict.
+# NON-FATAL BY CONTRACT: ALWAYS returns 0; never exits; never flips the
+# promote's exit code (promote.sh EXIT CODES 0 committed · 1 rolled back ·
+# 78 refusal stay untouched — the call site carries `|| true`).
+satellite_handback_check() {
+    local master
+    master="${ENSEMBLE_SATELLITES_HANDBACK_CHECK:-1}"
+    if _satellite_handback_false_token "$master"; then
+        _log "satellite handback: skipped (check disabled — ENSEMBLE_SATELLITES_HANDBACK_CHECK is a false token)"
+        journal_history_append satellite_handback "satellite handback: skipped (check disabled)" || true
+        return 0
+    fi
+    if _satellite_handback_ensure_disabled; then
+        _log "satellite handback: skipped (manager disabled — ENSEMBLE_SATELLITES_ENSURE is a false token; the install .env was read without printing any value)"
+        journal_history_append satellite_handback "satellite handback: skipped (manager disabled)" || true
+        return 0
+    fi
+    local spec t unit rest port livez
+    spec="${ENSEMBLE_SATELLITES_HANDBACK_TARGETS:-ensemble-satellite-views@live.service|9850|/views/livez}"
+    spec="$(printf '%s' "$spec" | tr ';' '\n')"
+    while IFS= read -r t; do
+        if [ -z "$t" ]; then
+            continue
+        fi
+        unit="${t%%|*}"
+        rest="${t#*|}"
+        if [ -z "$unit" ] || [ "$rest" = "$t" ]; then
+            _warn "satellite handback: malformed target '$t' (expected unit|port|livez) — target skipped"
+            journal_history_append satellite_handback "satellite handback: skipped (malformed target)" || true
+            continue
+        fi
+        port="${rest%%|*}"
+        livez="${rest#*|}"
+        case "$port" in
+            ''|*[!0-9]*)
+                _warn "satellite handback: malformed target '$t' (port must be decimal 1..65535) — target skipped"
+                journal_history_append satellite_handback "satellite handback: skipped (malformed target)" || true
+                continue
+                ;;
+        esac
+        if [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
+            _warn "satellite handback: malformed target '$t' (port out of range 1..65535) — target skipped"
+            journal_history_append satellite_handback "satellite handback: skipped (malformed target)" || true
+            continue
+        fi
+        if [ -z "$livez" ] || [ "$livez" = "$rest" ]; then
+            _warn "satellite handback: malformed target '$t' (livez path missing) — target skipped"
+            journal_history_append satellite_handback "satellite handback: skipped (malformed target)" || true
+            continue
+        fi
+        _satellite_handback_check_target "$unit" "$port" "$livez" || true
+    done <<EOF_SAT_HB_TARGETS
+$spec
+EOF_SAT_HB_TARGETS
+    return 0
+}
+
 # ── D2 RT entry point (the LAST statement of this file) ─────────────────────
 # The restore transient runs `bash <lib.sh> --watchdog-restore` with
 # _LIB_WATCHDOG_RT_ENTRY=1 — the guard below is the ONLY path that reaches
