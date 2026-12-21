@@ -711,7 +711,7 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
         if renderer not in _RENDERER_CHOICES:
             return _error(
                 f"unknown renderer {renderer!r} (expected one of "
-                f"{list(_RENDERER_CHOICES)})"
+                f"['shell'])"
             )
 
         # lazy import
@@ -989,11 +989,12 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
             _emitted_host = urlparse(public_url).netloc
             out = out + "\n" + f"Renderer: shell"
             import daemon.services.standalone_mode as _sm
-            if _sm.read_role_from_env() is None:
+            if not _sm.resolve_standalone_mode().public_surface:
                 out = out + "\n" + (
                     f"WARNING: emitted URL origin is {_emitted_host}; "
                     f"the shell page boots only on the views origin (the "
-                    f"standalone public surface serving /views/public/qa-app); "
+                    f"standalone public surface serving /views/public/qa-app) "
+                    f"\u2014 if {_emitted_host} is not the views origin, "
                     f"share the SAME path on the views origin instead"
                 )
         if _validation_note:

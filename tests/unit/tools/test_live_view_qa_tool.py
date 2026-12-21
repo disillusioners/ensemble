@@ -2282,15 +2282,11 @@ def test_publish_refuses_an_unknown_renderer(manager):
     )
     assert out.startswith("Error")
     assert "unknown renderer" in out
+    assert "['shell']" in out
 
 def test_publish_explicit_template_renderer_is_refused_as_retired(manager):
     publish, _answers, _notify, _rotate = _tools(manager)
     root = manager.live_views_service.root_path("reports")
-    before_views = 0
-    try:
-        from sqlmodel import Session, select
-    except Exception:
-        pass
     out = _call(
         publish, path="qa/retired.html", title="t",
         questions=[dict(_QA_QUESTION)], renderer="template",
@@ -2302,6 +2298,8 @@ def test_publish_explicit_template_renderer_is_refused_as_retired(manager):
     # no rows/file on refusal
     page = root / "qa" / "retired.html"
     assert not page.exists()
+    # interactive view store stays empty on refusal
+    assert not manager.live_view_interactive_service._views
 
 
 def test_publish_warning_present_in_default_process(manager, tmp_path, monkeypatch):
@@ -2324,6 +2322,16 @@ def test_publish_warning_present_in_default_process(manager, tmp_path, monkeypat
     m = re.search(r"WARNING: emitted URL origin is ([^;]+);", out)
     assert m, out
     assert m.group(1).strip()
+    # N7: exact warning string with the netloc substituted
+    _host = "www.ensem.dev"
+    _expected = (
+        "WARNING: emitted URL origin is " + _host + "; "
+        "the shell page boots only on the views origin (the standalone "
+        "public surface serving /views/public/qa-app) \u2014 if " + _host +
+        " is not the views origin, share the SAME path on the views origin "
+        "instead"
+    )
+    assert _expected in out, out
 
 
 def test_publish_warning_absent_on_public_surface(manager, tmp_path, monkeypatch):
@@ -2338,6 +2346,51 @@ def test_publish_warning_absent_on_public_surface(manager, tmp_path, monkeypatch
     assert "Error" not in out.splitlines()[0], out
     assert "Renderer: shell" in out
     assert "WARNING:" not in out
+
+
+def test_publish_warning_present_on_main_fenced(manager, tmp_path, monkeypatch):
+    _install_shell_bundle(tmp_path, monkeypatch)
+    from daemon.services import standalone_mode as sm
+    monkeypatch.setenv(sm.STANDALONE_ROLE_ENV_VAR, "main-fenced")
+    monkeypatch.setattr(manager.live_views_service, "build_public_url", lambda rn, rp: "https://www.ensem.dev/views/public/reports/qa/warn.html")
+    publish, _answers, _notify, _rotate = _tools(manager)
+    out = _call(
+        publish, path="qa/mf.html", title="t",
+        questions=[dict(_QA_QUESTION)],
+    )
+    assert "Error" not in out.splitlines()[0], out
+    assert "Renderer: shell" in out
+    assert "WARNING:" in out
+
+
+def test_publish_warning_present_on_blank_role(manager, tmp_path, monkeypatch):
+    _install_shell_bundle(tmp_path, monkeypatch)
+    from daemon.services import standalone_mode as sm
+    monkeypatch.setenv(sm.STANDALONE_ROLE_ENV_VAR, "")
+    monkeypatch.setattr(manager.live_views_service, "build_public_url", lambda rn, rp: "https://www.ensem.dev/views/public/reports/qa/warn.html")
+    publish, _answers, _notify, _rotate = _tools(manager)
+    out = _call(
+        publish, path="qa/blank.html", title="t",
+        questions=[dict(_QA_QUESTION)],
+    )
+    assert "Error" not in out.splitlines()[0], out
+    assert "Renderer: shell" in out
+    assert "WARNING:" in out
+
+
+def test_publish_warning_present_on_unknown_role(manager, tmp_path, monkeypatch):
+    _install_shell_bundle(tmp_path, monkeypatch)
+    from daemon.services import standalone_mode as sm
+    monkeypatch.setenv(sm.STANDALONE_ROLE_ENV_VAR, "public-surface-typo")
+    monkeypatch.setattr(manager.live_views_service, "build_public_url", lambda rn, rp: "https://www.ensem.dev/views/public/reports/qa/warn.html")
+    publish, _answers, _notify, _rotate = _tools(manager)
+    out = _call(
+        publish, path="qa/typo.html", title="t",
+        questions=[dict(_QA_QUESTION)],
+    )
+    assert "Error" not in out.splitlines()[0], out
+    assert "Renderer: shell" in out
+    assert "WARNING:" in out
 
 # ─────────────────────────────────────────────────────────────────
 # detail_short tool-layer validation (qa-daemon-tests module)
