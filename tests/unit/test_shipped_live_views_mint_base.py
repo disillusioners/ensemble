@@ -203,7 +203,36 @@ def test_view_write(manager):
     assert auth == "Authenticated URL: https://www.ensem.dev/views/reports/page.html"
 
 
-def test_view_qa_publish(manager):
+def test_view_qa_publish(manager, tmp_path, monkeypatch):
+    # The default renderer is `shell`, so the default-path test needs a
+    # built shell bundle on disk (hermetic: install a minimal bundle at
+    # the same seam the tool tests use instead of relying on a real build).
+    from daemon.services import live_views as _lv
+
+    _template = (
+        "<!doctype html>\n"
+        '<html lang="en">\n'
+        "<head>\n"
+        '  <meta charset="utf-8">\n'
+        '  <meta name="ensemble-view" content="spa-shell">\n'
+        "  <title>Q&amp;A</title>\n"
+        "</head>\n"
+        "<body>\n"
+        '  <qa-root ngCspNonce="__CSP_NONCE__"></qa-root>\n'
+        '  <script type="application/json" id="ens-qa-bootstrap">'
+        '{"view_id": __VIEW_ID__, "token": __TOKEN__}</script>\n'
+        '  <script src="/views/public/qa-app/entry.js" type="module" '
+        'nonce="__CSP_NONCE__"></script>\n'
+        "</body>\n"
+        "</html>\n"
+    )
+    payload = tmp_path / "qa-app-bundle"
+    payload.mkdir()
+    (payload / "index.html").write_text(_template, encoding="utf-8")
+    (payload / "entry.js").write_text("console.log('entry');")
+    (payload / "entry.css").write_text("/* entry */")
+    monkeypatch.setattr(_lv, "qa_app_asset_root_dir", lambda: payload)
+
     tool = create_live_view_qa_tools(
         manager, current_instance_id="inst-1", agent_id="ari"
     )[0]
