@@ -366,8 +366,8 @@ def sanitize_reason(raw: str, secrets: Sequence[str] = ()) -> str:
     kind, message = _split_transport(text)
     if kind:
         trimmed = _collapse_ws(message).strip()
-        if len(trimmed) > limit:
-            trimmed = trimmed[: limit - 3].rstrip() + "..."
+        if len(trimmed) > MAX_REASON_DETAIL_CHARS:
+            trimmed = trimmed[: MAX_REASON_DETAIL_CHARS - 3].rstrip() + "..."
         return f"{kind}: {trimmed}" if trimmed else kind
 
     return _trim_detail(text)
