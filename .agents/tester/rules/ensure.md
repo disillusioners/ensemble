@@ -167,6 +167,20 @@ rulings 1–9 / D13.
 - [ ] **Hand-back mutation coverage (re-pass X11)** — M-D env-scope skip deleted ⇒ P3 RED; M-E
   livez URL forced to loopback ⇒ P1 RED; control GREEN
   - Validation: pack `satellites_promote_handback_mutation_test` (6 of 6 legs)
+- [ ] **The deterministic predicate set is DERIVED, not enumerated (cycle-3 R1)** — `refusals.py` exports
+  the closed `PREDICATE_TAILS`; the monitor's deterministic set = that list MINUS the two runtime-READ
+  `occupant-*` codes, so a new predicate is deterministic BY DEFAULT and the static-config tails
+  (`own-main-listener`, `own-metrics-listener`, `other-deployment-port`) stand down (no monitor thrash
+  on a static fact)
+  - Validation: pack `satellites_monitor_pins_test` (R1 stand-down pins; M24 ⇒ RED)
+- [ ] **The kill-pending row carries its OWN id as `roll_generation` (cycle-3 W7 residual)** — stamped
+  before the insert, so a kill ladder longer than `3 × post_start_wait_s` cannot let the monitor act
+  mid-roll; the write-ahead contract (no kill without the row) is unchanged
+  - Validation: `satellites_unit_test` (the kill-pending self-linkage pin + the monitor's age-independent open-roll pin)
+- [ ] **Hand-back read failures name themselves (cycle-3 R2)** — the listener census and the unit
+  state report `listener-undetermined` / `state-undetermined` instead of a stale earlier observation
+  (e.g. `unit-inactive` contradicting `last_state=active`)
+  - Validation: pack `satellites_promote_handback_test` (P6, P7) · `satellites_promote_handback_mutation_test` (M-R2)
 - [ ] **Deterministic refusals are classified by REASON, never by outcome prefix (re-pass X2)** —
   ONLY the enumerated gate reasons (`platform-unsupported`, `disabled-by-operator`, the not-armed
   shapes), `legacy-views-unit-present` and the `port-*` family stand down; `gate-error`,
@@ -184,7 +198,7 @@ rulings 1–9 / D13.
   - Validation: pack `satellites_monitor_pins_test` (X7 pins)
 - [ ] **Monitor wiring failure alarms (re-pass X14)** — `api.py` alarms via `make_default_alarm`
   on a monitor that fails to wire (`reensure:monitor-wiring-failed`); boot stays non-fatal
-  - Validation: `satellites_unit_test` (api wiring pins)
+  - Validation: `satellites_unit_test` (X14 pins: test_module_under_test_is_the_expected_source_file, test_x14_case1_wiring_failure_warns_and_alarms_once_no_escape, test_x14_case3_alarm_scheduling_raises_logs_error_no_escape, test_x14_case3b_real_alarm_absorbs_service_failure_no_escape)
 - [ ] **port_holder summary is WARN only when unresolved (re-pass X6)** — resolved ⇒ DEBUG
   - Validation: `satellites_unit_test` (`test_roll_retry.py` port_holder pins)
 - [ ] **Mutant registry — M23**: `daemon/satellites/monitor.py` `_is_deterministic_refusal` — the
