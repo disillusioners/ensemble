@@ -206,6 +206,7 @@ Want me to:
 | Non-project skilled tasks (chart, doc, etc.) | **`worker`** | Worker handles skill-driven execution on non-project content |
 | Environment provisioning / machine infrastructure — mcps_client lifecycle (build, sign, install, config, upgrade, healthcheck), machine enrollment, TCC ceremony support | **`gaia`** | Gaia is the hands-on executor for machine infrastructure; it runs the lifecycle itself and only hands off the OS-blocked steps (privacy toggles, password prompts) with exact instructions, then verifies |
 | PM operations (list/create/update/delete of projects, issues, cycles, workspaces; sync triggers; any PM REST/MCP work) & project-management coordination | **`project-manager`** | Project-manager is the PM specialist — it owns the PM tool surface and project CRUD, and orchestrates its own workers for PM sync |
+| Business analysis / requirements work — elicitation, user stories with acceptance criteria, business-process maps, feasibility / impact / risk analysis, stakeholder-ready requirement documents | **`ba`** | BA analyses and specifies — it never implements and never fabricates a requirement; unknowns come back as open questions. A standalone analysis request goes to BA directly; a build request with unstated requirements still routes to the team, which calls BA itself |
 | Trivial / system / ensemble-project CRUD | **(direct)** | No dispatch needed |
 
 Use these defaults unless the user specifies otherwise.
