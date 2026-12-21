@@ -19,7 +19,7 @@ unit is an operator step — this module installs, enables and starts nothing.
 | Need | Lever |
 |---|---|
 | Stop the probe entirely | `systemctl --user disable --now ensemble-rag-health-probe.timer` |
-| Silence the ari-seat leg only | `ENSEMBLE_NOTIFY_USER_ENABLED=false` (ari-room leg continues) |
+| Silence the ari-seat (chat) leg only | `ENSEMBLE_NOTIFY_USER_ENABLED=false` (the ari-room leg continues; to silence both, stop the probe) |
 | Dry run | `--capture-only` (or `RAG_HEALTH_CAPTURE_ONLY=1`) |
 | State file | `$XDG_STATE_HOME/ensemble/rag-health-state.json` (else `~/.local/state/ensemble/rag-health-state.json`) |
 | Full-outage detection bound | ~3–4 minutes |
@@ -67,6 +67,23 @@ hardcoded**.
 | `LIGHTRAG_HOST` | Base URL of the RAG host. Observed live default: `https://rag.mtri.app`. |
 | `LIGHTRAG_API_KEY` | API key for the fidelity POST. **The probe never prints the api key** — not on stdout, not in `--json` output, not in alerts or the capture file. |
 | `LIGHTRAG_WORKSPACE` | Workspace id used by the fidelity POST body. |
+| `LIGHTRAG_TIMEOUT` | Per-request timeout for the probes (default `120` s). |
+
+### The env allowlist the runner applies
+
+The runner does **not** hand the whole `.env` to the process. It copies an
+explicit allowlist into the probe's environment:
+
+| Var(s) | Applied for | What breaks if it is missing |
+|---|---|---|
+| `LIGHTRAG_HOST`, `LIGHTRAG_API_KEY`, `LIGHTRAG_WORKSPACE`, `LIGHTRAG_TIMEOUT` | the two probe shapes | No host ⇒ exit 3 (configuration error). No api key / workspace ⇒ the fidelity POST runs unauthenticated (a `401` on the auth-gated host) — the probe reports a fidelity failure it cannot distinguish from a real outage cause. |
+| `SYSTEM_ENCRYPTION_KEY` | decrypting the chat source's stored credentials (the ari-seat leg) | The ari-seat leg cannot decrypt the live Fernet credentials of the `my-discord-bot` source row ⇒ it degrades to a typed "unavailable" outcome and the chat leg never sends. |
+| the whole `ENSEMBLE_NOTIFY_USER_*` family (`_ENABLED`, `_MAX_PER_HOUR`, `_MIN_INTERVAL_SECONDS`, `_TIMEOUT_SECONDS`, `_MAX_CHARS`) | the house `notify_user` gates on the ari-seat leg | With none of them applied the kill-switch is **inert**: `ENSEMBLE_NOTIFY_USER_ENABLED=false` would have no effect, and the hourly budget / size cap would silently fall back to defaults instead of the configured ones. |
+
+The systemd unit additionally declares `EnvironmentFile=` for the same file as
+**defense in depth** — if the runner's allowlist ever loses a name, the unit's
+environment still carries it. The allowlist is the primary path; the unit is the
+belt.
 
 ### Which `.env` — live vs dev (measured against the live prod DB, `ensemble_prod` @ 10.44.0.2)
 
@@ -135,6 +152,17 @@ Per 3 cycles the probe issues **2 health GETs + 1 fidelity POST** — that is
    auth/workspace break (a `401`) or a query-path `500` while `/health` still
    answers `200`.
 
+### Recovery (edge-triggered — BOTH streaks must be healthy)
+
+The alert is edge-triggered and so is the recovery: while an alert is active, a
+recovery notice is emitted **only when BOTH streaks are healthy** (health and
+fidelity). A **PARTIAL** outage therefore does **not** oscillate: if `/health`
+answers `200` again while the fidelity POST is still failing, no recovery fires
+(and no fresh alert has to re-arm afterwards). That matters because the ari room
+is the house's ALWAYS surface and is **uncapped** per alert episode boundary — a
+flapping alert → recovery → alert sequence would spam it. After a recovery both
+streaks reset, so a NEW outage must re-arm from zero.
+
 ### Justification against the measured 2026-12-21 outage
 
 The 2026-12-21 incident was an external RAG outage at `rag.mtri.app`. With
@@ -181,15 +209,31 @@ Exactly **two**:
    delivery stack of its own.
 2. **ONE post in the system ari room** — via `RoomChatService.append_message`.
    One post per alert episode: the state file's alert flag suppresses repeats
-   until the check recovers (or the state file is removed, §7).
+   until the check recovers (or the state file is removed, §7). Recovery is
+   edge-triggered on **BOTH** streaks being healthy (§4), so a partial outage
+   cannot oscillate alert → recovery → alert against the uncapped room.
 
-**Both surfaces resolve on the live database today (measured, read-only, against
-`ensemble_prod` @ 10.44.0.2):** the system ari room is active (`kind=ari_room`,
-room_id `70212319-32b5-4562-9ce4-de16f96805d7`) and the chat source
-`my-discord-bot` is registered, with 14 chat-bound ari instances. The
-`notify_user` kill-switch resolves to `enabled=true` and `max_chars=2000`. Both
-front-door surfaces are therefore **live-reachable** — with the delivery caveat
-below.
+**What is verified, and what is not (read this before trusting the surfaces):**
+
+- **(i) Resolution — verified (read-only).** Against the live database
+  (`ensemble_prod` @ 10.44.0.2): the system ari room is active
+  (`kind=ari_room`, room_id `70212319-32b5-4562-9ce4-de16f96805d7`), the chat
+  source `my-discord-bot` is registered, and 14 chat-bound ari instances are
+  present. The `notify_user` bounds resolve to `enabled=true`,
+  `max_chars=2000`. This is a **DB-read** claim: both legs can RESOLVE their
+  destination.
+- **(ii) Credential decrypt — works when `SYSTEM_ENCRYPTION_KEY` is present.**
+  The ari-seat leg decrypts the source row's stored credentials with the house
+  Fernet path. The runner now applies `SYSTEM_ENCRYPTION_KEY` from the env file
+  (§3), and the delivery module is covered by a production-shaped Fernet unit
+  test. Without the key the leg cannot decrypt and degrades to a typed
+  "unavailable" outcome.
+- **(iii) The actual SEND is NOT exercised end-to-end by this lane.** Every run
+  made here was **capture-only** (`--capture-only`, §6 capture seam): the
+  payload was recorded, never delivered to Discord or appended to the room.
+  Neither leg has been proven to deliver a message to a real destination.
+  Treat the surfaces as **resolved and decrypt-capable, not send-proven**.
+
 
 **Delivery caveat (the outage case):** the ari-**SEAT** leg is delivered by the
 **probe process itself over Discord REST**, because the daemon — which owns the
@@ -217,17 +261,31 @@ Three levers, broadest first:
    systemctl --user disable --now ensemble-rag-health-probe.timer
    ```
 
-2. **The notify_user kill-switch** — silences the ari-seat leg only:
+2. **The notify_user kill-switch** — silences the ari-seat (chat) leg only:
 
    ```bash
    ENSEMBLE_NOTIFY_USER_ENABLED=false
    ```
 
    The ari-seat leg stops. The **ari-room leg continues** — the room is the
-   house's ALWAYS surface.
+   house's ALWAYS surface. To silence BOTH, stop the probe (§7 lever 1).
+
+   This lever **genuinely reaches the probe** because the runner applies the
+   whole `ENSEMBLE_NOTIFY_USER_*` family from the env file (§3). If the family
+   were not applied the switch would be inert.
 
 3. **`--capture-only`** — a dry run: the probe evaluates and persists state but
    delivers into the capture seam.
+
+### Exit codes (the runner's)
+
+| Code | Meaning |
+|---|---|
+| `0` | A cycle completed — **including** an alert or recovery transition (a detected outage is a SUCCESSFUL probe, not a tool failure). |
+| `1` | Unexpected internal error (a sibling module missing, or a delivery error). |
+| `2` | Usage error (argparse). |
+| `3` | Configuration error — no `LIGHTRAG_HOST` in the env file and no `--host`. |
+| `4` | A notice was due, capture is off, and **NO surface delivered it** — every surface refused or failed. |
 
 **Re-arming, stated plainly:** removing the state file **re-arms the alert** —
 the next failure starts a fresh streak. Deleting the state file is not a durable
