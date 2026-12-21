@@ -11,9 +11,15 @@ the page from the typed questions you publish.
 
 ## THE RULE
 
-**Never write HTML for a Q&A view — the template renders it.** Do not author a
-page, do not paste markup, do not write a page into the reports root yourself.
-Publish typed questions and the template does the rendering.
+**Never write HTML for a Q&A view — the Angular shell renders it.** Do not author
+a page, do not paste markup, do not write a page into the reports root yourself.
+Publish typed questions and the shell does the rendering.
+
+Default renderer = shell; 'template' is retired for new publishes; existing
+template views continue to serve. The shell page renders on the VIEWS origin
+— on the live install `https://view.ensem.dev` — so when the returned Public
+URL's host is not the views origin, replace the host before sharing (keep
+path + `?passcode=`).
 
 ## When to use a Q&A view
 

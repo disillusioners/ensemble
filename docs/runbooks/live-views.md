@@ -338,3 +338,12 @@ P2 of `view_link` (architecture-recommendation.md D10):
 - **Deployment-note doc** (operator-facing — the migration script + decision points) — **DELIVERED (P3): `docs/runbooks/live-view-passcode-deployment.md`.**
 
 See `.agents/shared/planning/live-view-passcode/architecture-recommendation.md` §📌 DEPLOYMENT NOTE for the exact contract that must hold across the two-state migration.
+
+## 10. Interactive Q&A views — renderer (default flip 2026-12-20)
+
+- Publish-time renderer default is the Angular SHELL: omitting `renderer` at publish yields a shell page.
+- `renderer="template"` is a typed refusal (`renderer_retired`) for NEW publishes.
+- Existing template-published views keep serving byte-for-byte: the serve-side marker discriminator in `daemon/routers/live_views.py` `_interactive_page_response` is unchanged. Their deletion/conversion is a tracked follow-up (plan §7.3 step 5; rulings R1–R4), NOT done here.
+- The shell page's app script is served ONLY by the standalone public surface (views origin). On an origin where `/views/public/qa-app/entry.js` is 404 the page cannot boot (today); share views-origin URLs (live: https://view.ensem.dev).
+- Rollback = RELEASE rollback (deploy the previous release). A code-only rollback must change TWO things together — `RENDERER_SELECTOR_DEFAULT` back to `'template'` AND remove/gate the `renderer_retired` guard in `daemon/tools/live_view_qa.py` (`view_qa_publish`) — because the guard refuses `'template'` regardless of whether the value was passed explicitly or arrived through the default; flipping only the default makes every omitted-renderer publish hit the refusal (publish dead). No schema change either way (D6=0).
+- Cross-ref: `.agents/shared/planning/qna-angular-spa/` (plan §7.3, decisions D5/D5a), `.agents/shared/planning/sonic-team/qa-more-detail-shell-default/HANDOFF.md`.
