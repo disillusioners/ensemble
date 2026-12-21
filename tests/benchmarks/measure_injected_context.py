@@ -1259,7 +1259,8 @@ def build_snapshot(agent_ids: list[str], label: str) -> dict[str, Any]:
         "context:shared_meta_kv is now rendered COMPACT (separators=(',', ':')) "
         "with a NAMED per-key cap (KV_RENDER_KEY_CAP_CHARS=2000, truncate + "
         "POK-style marker) and a NAMED per-section cap (KV_RENDER_SECTION_CAP_CHARS"
-        "=4096, drop lowest-priority keys, count in _omitted_kv_keys); see the "
+        "=4096, shed keys in DESCENDING KEY-NAME order until the escaped "
+        "body fits, count in _omitted_kv_keys); see the "
         "kv_render_caps entry in this receipt's basis",
         "context:shared_knowledge row is now GATE-AWARE (item 3): measured "
         "through the NEW loader gate — injected only for agents holding the "
