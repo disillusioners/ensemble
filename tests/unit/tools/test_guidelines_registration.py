@@ -332,6 +332,10 @@ class TestTheFourAgentAllowList:
         # RELATIVE to the guidelines entry (not a negative index) so a
         # later legitimate append cannot stale it — the trailing
         # discipline is unchanged.
+        # shared_meta_kv removal (2026-12-21, Emperor ruling; commission
+        # ari-shared-meta-kv-removal) REMOVED the mid-array entry after
+        # "context" — the array length shrank 46 -> 45; the relative
+        # pins are unaffected (the removed entry sat before guidelines).
         i = allow.index(CATEGORY)
         assert allow[i + 1] == "instance_read", (
             f"ari: guidelines must sit immediately before the "
@@ -344,7 +348,7 @@ class TestTheFourAgentAllowList:
         assert allow[i + 6] == "supersession-census"
         assert allow[i + 7] == "disk-watchdog"
         assert i == len(allow) - 8
-        assert len(allow) == 46
+        assert len(allow) == 45
 
     def test_sonic_leader_deny_array_is_untouched(self) -> None:
         """The sonic-leader deny array carries exactly its three

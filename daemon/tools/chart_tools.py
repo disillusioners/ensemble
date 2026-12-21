@@ -793,46 +793,16 @@ def create_chart_tools(manager: "InstanceManager", current_instance_id: str) -> 
     ) -> str:
         """Generate a validated Mermaid diagram by delegating to the Charter agent.
 
-        Sends a structured request to the Charter agent, which produces
-        syntax-validated Mermaid diagrams and returns them in a fenced
-        ```` ```mermaid ```` code block with a brief explanation. Use this for
-        any structural artifact: architectures, process flows, state machines,
-        data models, timelines.
-
-        By default the request REUSES the caller's most recent charter
-        instance, so refinements are grounded in the prior diagram's
-        checkpoint history; pass ``fresh=True`` to always spawn a new one.
+        The Charter agent returns a validated ```mermaid fenced block plus a brief explanation; the caller's most recent charter instance is REUSED by default.
 
         Args:
-            description: What the diagram should show — the subject, scope,
-                and structure to visualize. Be specific: name the nodes /
-                actors / entities and the relationships between them.
-            diagram_type: Type of Mermaid diagram to produce — one of
-                "flowchart", "sequence", "class", "er", "state", "gantt".
-                Defaults to "flowchart".
-            project_id: Optional project ID. Auto-detected from context
-                if not provided.
-            fresh: Skip discovery and ALWAYS spawn a new charter instance.
-                Defaults to False — successive calls refine the caller's
-                most recent charter child (reuse is the default). Pass
-                True for a parallel/independent chart or to start over.
-            render_image: When True, the charter agent ALSO renders the
-                diagram to a PNG and emits the ``<!-- ens-img:chart-render:<id> -->``
-                marker so chat-source dispatchers can attach the image to
-                the same message. Default False — the validated Mermaid
-                block is the entire deliverable; no render, no marker, no
-                tmp_images write. Pass True ONLY when the caller (a chat
-                source or an explicit user image request) needs the image
-                — the render budget extends the wait timeout from 600s to
-                1200s so a cold chromium/puppeteer bootstrap fits inside
-                the call. Web/UI contexts never need it.
+            description: What to show — subject, scope, structure; name the nodes and their relationships.
+            diagram_type: "flowchart" (default), "sequence", "class", "er", "state" or "gantt".
+            project_id: Optional project ID; auto-detected from context if omitted.
+            fresh: Skip discovery and ALWAYS spawn a new charter (default False — calls refine the caller's most recent charter child).
+            render_image: Also render a PNG and emit the <!-- ens-img:chart-render:<id> --> marker for chat dispatchers (default False — Mermaid only; True ONLY for a chat source or an explicit user image request; wait budget 600s -> 1200s).
 
-        Returns:
-            The Charter agent's response containing a validated ```` ```mermaid ````
-            fenced code block and a brief explanation. On
-            ``render_image=True`` the response also carries a trailing
-            ``<!-- ens-img:chart-render:<id> -->`` marker line so chat
-            dispatchers can attach the PNG.
+        Refusal or failure returns "Error: ..." (e.g. "Error: Charter busy; pass fresh=True for parallel charts.").
         """
         pid = project_id or _get_project_id()
 
@@ -1083,6 +1053,51 @@ refinement, the tool returns
 "Error: Charter busy; pass fresh=True for parallel charts."; if it is
 paused: "Error: Charter is paused; resume it or pass fresh=True for a new
 charter."
+
+Previous model-facing description (preserved verbatim):
+
+Sends a structured request to the Charter agent, which produces
+syntax-validated Mermaid diagrams and returns them in a fenced
+```` ```mermaid ```` code block with a brief explanation. Use this for
+any structural artifact: architectures, process flows, state machines,
+data models, timelines.
+
+By default the request REUSES the caller's most recent charter
+instance, so refinements are grounded in the prior diagram's
+checkpoint history; pass ``fresh=True`` to always spawn a new one.
+
+Args:
+    description: What the diagram should show — the subject, scope,
+        and structure to visualize. Be specific: name the nodes /
+        actors / entities and the relationships between them.
+    diagram_type: Type of Mermaid diagram to produce — one of
+        "flowchart", "sequence", "class", "er", "state", "gantt".
+        Defaults to "flowchart".
+    project_id: Optional project ID. Auto-detected from context
+        if not provided.
+    fresh: Skip discovery and ALWAYS spawn a new charter instance.
+        Defaults to False — successive calls refine the caller's
+        most recent charter child (reuse is the default). Pass
+        True for a parallel/independent chart or to start over.
+    render_image: When True, the charter agent ALSO renders the
+        diagram to a PNG and emits the ``<!-- ens-img:chart-render:<id> -->``
+        marker so chat-source dispatchers can attach the image to
+        the same message. Default False — the validated Mermaid
+        block is the entire deliverable; no render, no marker, no
+        tmp_images write. Pass True ONLY when the caller (a chat
+        source or an explicit user image request) needs the image
+        — the render budget extends the wait timeout from 600s to
+        1200s so a cold chromium/puppeteer bootstrap fits inside
+        the call. Web/UI contexts never need it.
+
+Returns:
+    The Charter agent's response containing a validated ```` ```mermaid ````
+    fenced code block and a brief explanation. On
+    ``render_image=True`` the response also carries a trailing
+    ``<!-- ens-img:chart-render:<id> -->`` marker line so chat
+    dispatchers can attach the PNG.
+
 """
+    generate_chart._slim_doc_target = True
 
     return [generate_chart]

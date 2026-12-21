@@ -434,43 +434,20 @@ def create_critical_notes_tools(
         entry_id: str | None = None,
         detail_ref: str | None = None,
     ) -> dict:
-        """Add or update a critical notes entry for a project. Use tool_help() for details.
+        """Add or update a critical notes entry for a project.
 
-        Behavior:
-        - If entry_id is provided, the target row is resolved by
-          REPRESENTATION (exact bytes → normalized form → strict 32-hex
-          fingerprint), then updated in place
-          (summary/priority/reference/detail_ref/category/source_agent).
-          No fuzzy matching. LIMITATION: structurally malformed ids
-          (wrong hex count) are NOT auto-resolved — the not-found error
-          names the stored form (repr()-escaped) for an exact-bytes
-          retry; when several rows share the requested representation
-          the call REFUSES as ambiguous and nothing changes. Category is
-          forwarded on update, so a recategorize is visible on the
-          returned dict — never silent.
-        - Otherwise, if a near-duplicate summary already exists among the
-          project's ACTIVE notes, the call REJECTS with an error naming
-          the colliding entry's id and summary — caller decides next
-          step. Collision detection is CROSS-CATEGORY by design
-          (normalized-summary equality ignores category), so passing
-          entry_id on the conflicting entry's id is the supported
-          recategorize path. Superseded rows are invisible to the
-          collision scan (R20).
-        - Otherwise, a new entry is appended. If the project holds
-          _MAX_ENTRIES=200 ACTIVE entries, the call REJECTS (no silent
-          data loss) and states the sanctioned cure ladder: (a) supersede
-          a FIXED row (fixing sha + test/measurement) or a SUPERSEDED row
-          (carrier id) via project_cn_supersede; (b) never evict or close
-          an OPEN or UNKNOWN defect to make room; (c) otherwise request a
-          curator pass; (d) pins have their own cap. The refusal names NO
-          stored row (no id, no summary). Superseded rows occupy no slot.
-        - ``reference`` is bounded at 500 chars: the call REJECTS on a
-          longer reference (reject-first — put overflow detail in
-          detail_ref instead). Truncation never substitutes for this
-          rejection.
-        - A ``priority=critical`` write returns a ``pin_suggestion``
-          field — curation is still the leader's explicit call (pin via
-          project_cn_pin); nothing is ever auto-pinned (D2).
+        With entry_id the row is updated in place (summary / priority / reference / detail_ref / category / source_agent). Without entry_id a near-duplicate summary among the project's ACTIVE notes REJECTS the call (naming the colliding id and summary), and at the 200-entry cap the call REJECTS with the cure ladder (supersede a FIXED row via project_cn_supersede; never evict an OPEN or UNKNOWN defect). An ambiguous or malformed entry_id REFUSES the call with nothing changed. reference is bounded at 500 chars (overflow belongs in detail_ref); a priority=critical write returns a pin_suggestion (curation stays the leader's explicit call).
+
+        Args:
+            project_id: The project to add the note to.
+            category: One of convention, pattern, risk, decision, constraint.
+            priority: One of critical, high, medium.
+            summary: Brief description (max 200 chars).
+            reference: Optional reference URL or path (max 500 chars).
+            entry_id: Optional — the entry to update in place.
+            detail_ref: Optional unbounded detail text (list-read only).
+
+        Returns an error dict on validation failure, collision, or cap hit.
         """
         # Step 1: Validate inputs
         if not _is_valid_category(category):
@@ -647,7 +624,50 @@ Args:
 
 Returns:
     The created or updated entry as a dict, or an error dict on
-    validation failure, collision, or cap hit."""
+    validation failure, collision, or cap hit.
+
+Previous model-facing description (preserved verbatim):
+
+Add or update a critical notes entry for a project. Use tool_help() for details.
+
+Behavior:
+- If entry_id is provided, the target row is resolved by
+  REPRESENTATION (exact bytes → normalized form → strict 32-hex
+  fingerprint), then updated in place
+  (summary/priority/reference/detail_ref/category/source_agent).
+  No fuzzy matching. LIMITATION: structurally malformed ids
+  (wrong hex count) are NOT auto-resolved — the not-found error
+  names the stored form (repr()-escaped) for an exact-bytes
+  retry; when several rows share the requested representation
+  the call REFUSES as ambiguous and nothing changes. Category is
+  forwarded on update, so a recategorize is visible on the
+  returned dict — never silent.
+- Otherwise, if a near-duplicate summary already exists among the
+  project's ACTIVE notes, the call REJECTS with an error naming
+  the colliding entry's id and summary — caller decides next
+  step. Collision detection is CROSS-CATEGORY by design
+  (normalized-summary equality ignores category), so passing
+  entry_id on the conflicting entry's id is the supported
+  recategorize path. Superseded rows are invisible to the
+  collision scan (R20).
+- Otherwise, a new entry is appended. If the project holds
+  _MAX_ENTRIES=200 ACTIVE entries, the call REJECTS (no silent
+  data loss) and states the sanctioned cure ladder: (a) supersede
+  a FIXED row (fixing sha + test/measurement) or a SUPERSEDED row
+  (carrier id) via project_cn_supersede; (b) never evict or close
+  an OPEN or UNKNOWN defect to make room; (c) otherwise request a
+  curator pass; (d) pins have their own cap. The refusal names NO
+  stored row (no id, no summary). Superseded rows occupy no slot.
+- ``reference`` is bounded at 500 chars: the call REJECTS on a
+  longer reference (reject-first — put overflow detail in
+  detail_ref instead). Truncation never substitutes for this
+  rejection.
+- A ``priority=critical`` write returns a ``pin_suggestion``
+  field — curation is still the leader's explicit call (pin via
+  project_cn_pin); nothing is ever auto-pinned (D2).
+
+"""
+    project_cn_add._slim_doc_target = True
 
     @register_tool_category(CATEGORY_NAME)
     @tool

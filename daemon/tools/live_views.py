@@ -210,127 +210,39 @@ def create_live_view_tools(manager: "InstanceManager", current_instance_id: str)
     ) -> str:
         """Mint (or re-display) a passcode-gated public URL for a view.
 
-        P2 of live-view-passcode (2026-10-17). The tool is the
-        agent-facing minting surface for the public passcode
-        lane (architecture-recommendation.md D8 + D10;
-        phase2-plan.md T2.8). It mints (or re-displays) the
-        passcode row for ``(root_name, path)`` and returns the
-        ADR D10 labeled-line shape with FIVE fields:
+        Mints (or re-displays) the passcode row for ``(root_name, path)`` and
+        returns a labeled-line string with FIVE fields:
 
-        * ``Public URL`` — the URL the customer opens without
-          any ensemble credential. Path is
-          ``/views/public/<root>/<path>`` (FROZEN prefix;
-          architecture-recommendation.md D11:128). Fully
-          qualified when ``live_views.external_base_url`` is
-          configured. Shared AS RETURNED: the URL carries the
-          passcode as a ``?passcode=...`` query param, so the
-          reader is not prompted for the code; a link without the
-          param still shows the gate form.
-        * ``Passcode`` — the 6-character code from the FROZEN
-          D4 alphabet (architecture-recommendation.md D4).
-          ALWAYS returned on every call (first-mint /
-          idempotent / locked — the owner must see why
-          ``refresh=True`` is needed).
-        * ``Authenticated URL`` — the legacy direct URL
-          (``/views/<root>/<path>``). Unchanged by this
-          feature; preserved so an agent that needs the
-          behind-OAuth-proxy URL still has it in one call.
-        * ``Generation`` — the passcode row's generation
-          counter; incremented by ``refresh=True`` (silently
-          revokes ALL outstanding grant cookies — ADR D3).
-        * ``Locked`` — ``yes`` iff the row is currently
-          locked (10+ wrong verify attempts). When locked,
-          the result includes a ``refresh=True`` hint line
-          (the only recovery path).
+        * ``Public URL`` — the customer-facing URL
+          (``/views/public/<root>/<path>``), carrying the passcode as a
+          ``?passcode=...`` query param.
+        * ``Passcode`` — the 6-character code; ALWAYS returned on every call.
+        * ``Authenticated URL`` — the direct behind-OAuth URL
+          (``/views/<root>/<path>``).
+        * ``Generation`` — the passcode row's generation counter.
+        * ``Locked`` — ``yes`` iff the row is locked (10+ wrong verify
+          attempts); the result then includes a ``refresh=True`` hint line.
 
-        Always-passcode contract (ADR D10): ``Passcode`` is
-        present on every call. The tool does NOT return a URL
-        without a passcode — the public lane is the whole
-        point of this feature.
-
-        Default ``refresh=False`` is IDEMPOTENT (ADR D5
-        sharpening — does NOT clear an active lock; the
-        owner decides). Two consecutive calls return the
-        SAME passcode + generation + locked status. Use
-        ``refresh=True`` to bump the generation + clear the
-        lock + emit a new passcode.
-
-        Side effects (DOC DEBT — ADR D10:118):
-
-        * ``refresh=False`` first call — INSERT passcode row
-          + ``mint`` audit row in one transaction.
-        * ``refresh=False`` repeat — no DB writes; the row is
-          re-read and the plaintext is decrypted for
-          re-display (D6 deviation — plaintext-at-mint is
-          forced by the always-re-display contract).
-        * ``refresh=True`` — UPDATE passcode (new code +
-          generation+1 + counters reset + locked cleared) +
-          ``regenerate`` audit row in one transaction.
-
-        URL bases (mirrors ``build_url`` + the new
-        :meth:`LiveViewsService.build_public_url`):
-
-        * Path-relative ``/views/<root>/<path>`` +
-          ``/views/public/<root>/<path>`` when
-          ``live_views.external_base_url`` is unset.
-        * Fully-qualified ``<base>/...`` when configured.
-
-        Roots available (config-driven; operator may add or
-        disable via ``live_views.roots`` in config.yaml +
-        restart). Reserved: ``public`` is reserved for the
-        passcode lane (architecture-recommendation.md D1:27)
-        and is rejected at config load — the tool returns an
-        ``Error: ...`` envelope if a future drift lets one
-        slip through.
-
-        * ``designer-artifact`` — the canonical
-          ``<project_workdir>/.agents/shared/planning/<feature>/design/mockups/``
-          subtree of the project the URL names. URL shape:
-          ``/views/designer-artifact/<project_shortname>/<feature>/design/mockups/<file>``.
-        * ``planning`` — every project's
-          ``.agents/shared/planning/`` tree. URL shape:
-          ``/views/planning/<project_shortname>/<path>``.
-        * ``tmp-images`` — the daemon tmp-image substrate
-          (sidecar-MIME; blobs are extensionless). URL
-          shape: ``/views/tmp-images/<32hex>``.
-
-        Visibility (REWORK 2026-10-07, M1). The
-        ``view-views`` category is RESTRICTED at the gate
-        (privileged entry; empty-allow agents do NOT get
-        this tool). The commissioned users are ari, leader,
-        and designer — they carry ``view-views`` in their
-        ``tools.allow``. Other agents calling this tool get
-        a typed ``"Error: tool not in this agent's allow
-        list"`` envelope from the tool-resolver layer
-        (returned upstream of this function — by the time
-        the code below runs, the agent is already one of
-        the three).
+        Default ``refresh=False`` is IDEMPOTENT (same passcode + generation +
+        locked status; does NOT clear a lock). ``refresh=True`` regenerates
+        the passcode (generation+1, counters reset, lock cleared — silently
+        revokes all outstanding grant cookies). Roots: ``designer-artifact``
+        (per-project design mockups), ``planning`` (``.agents/shared/planning/``),
+        ``tmp-images`` (daemon tmp-image substrate). Unknown / disabled roots,
+        malformed paths, reserved root names, or a disabled subsystem return
+        a typed ``"Error: ..."`` string — never a partial URL, never a raise.
 
         Args:
-            root_name: The registered root name (e.g.
-                ``"designer-artifact"``, ``"planning"``,
-                ``"tmp-images"``).
-            path: The relative path under the root. Shape
-                depends on the root (see the per-root bullets
-                above).
-            refresh: When ``True``, regenerate the passcode
-                (new code, generation+1, counters reset,
-                lock cleared). When ``False`` (the default),
-                the call is idempotent — existing rows return
-                the current plaintext + locked status without
-                clearing the lock (ADR D5 sharpening).
+            root_name: The registered root name (e.g. ``"designer-artifact"``,
+                ``"planning"``, ``"tmp-images"``).
+            path: The relative path under the root (shape depends on the root).
+            refresh: When ``True``, regenerate the passcode (new code,
+                generation+1, counters reset, lock cleared); ``False`` (default)
+                is idempotent.
 
         Returns:
-            A stable labeled-line string with the five
-            ``Public URL`` / ``Passcode`` / ``Authenticated
-            URL`` / ``Generation`` / ``Locked`` fields (+ a
-            ``refresh=True`` hint line when locked). On any
-            rejection (unknown / disabled / malformed /
-            subsystem-off / cipher unavailable) the tool
-            returns a typed ``"Error: ..."`` string the
-            caller can surface to the user. The plaintext
-            passcode NEVER crosses any log line (architecture-
-            recommendation.md D11:131 — logging hygiene).
+            The labeled-line string above (+ a ``refresh=True`` hint line when
+            locked); on any rejection a typed ``"Error: ..."`` string.
         """
         service = manager.live_views_service
         if service is None:
@@ -504,5 +416,134 @@ def create_live_view_tools(manager: "InstanceManager", current_instance_id: str)
             f"Locked: {locked_yes}"
             f"{hint}"
         )
+
+    view_link._full_doc_ = """\
+Mint (or re-display) a passcode-gated public URL for a view.
+
+P2 of live-view-passcode (2026-10-17). The tool is the
+agent-facing minting surface for the public passcode
+lane (architecture-recommendation.md D8 + D10;
+phase2-plan.md T2.8). It mints (or re-displays) the
+passcode row for ``(root_name, path)`` and returns the
+ADR D10 labeled-line shape with FIVE fields:
+
+* ``Public URL`` — the URL the customer opens without
+  any ensemble credential. Path is
+  ``/views/public/<root>/<path>`` (FROZEN prefix;
+  architecture-recommendation.md D11:128). Fully
+  qualified when ``live_views.external_base_url`` is
+  configured. Shared AS RETURNED: the URL carries the
+  passcode as a ``?passcode=...`` query param, so the
+  reader is not prompted for the code; a link without the
+  param still shows the gate form.
+* ``Passcode`` — the 6-character code from the FROZEN
+  D4 alphabet (architecture-recommendation.md D4).
+  ALWAYS returned on every call (first-mint /
+  idempotent / locked — the owner must see why
+  ``refresh=True`` is needed).
+* ``Authenticated URL`` — the direct (behind-OAuth) URL
+  (``/views/<root>/<path>``). Its base is
+  ``live_views.authenticated_base_url`` (fallback:
+  ``external_base_url``); carries no passcode param. Preserved
+  so an agent that needs the behind-OAuth-proxy URL still has it
+  in one call.
+* ``Generation`` — the passcode row's generation
+  counter; incremented by ``refresh=True`` (silently
+  revokes ALL outstanding grant cookies — ADR D3).
+* ``Locked`` — ``yes`` iff the row is currently
+  locked (10+ wrong verify attempts). When locked,
+  the result includes a ``refresh=True`` hint line
+  (the only recovery path).
+
+Always-passcode contract (ADR D10): ``Passcode`` is
+present on every call. The tool does NOT return a URL
+without a passcode — the public lane is the whole
+point of this feature.
+
+Default ``refresh=False`` is IDEMPOTENT (ADR D5
+sharpening — does NOT clear an active lock; the
+owner decides). Two consecutive calls return the
+SAME passcode + generation + locked status. Use
+``refresh=True`` to bump the generation + clear the
+lock + emit a new passcode.
+
+Side effects (DOC DEBT — ADR D10:118):
+
+* ``refresh=False`` first call — INSERT passcode row
+  + ``mint`` audit row in one transaction.
+* ``refresh=False`` repeat — no DB writes; the row is
+  re-read and the plaintext is decrypted for
+  re-display (D6 deviation — plaintext-at-mint is
+  forced by the always-re-display contract).
+* ``refresh=True`` — UPDATE passcode (new code +
+  generation+1 + counters reset + locked cleared) +
+  ``regenerate`` audit row in one transaction.
+
+URL bases (mirrors ``build_url`` + the new
+:meth:`LiveViewsService.build_public_url`):
+
+* Path-relative ``/views/<root>/<path>`` +
+  ``/views/public/<root>/<path>`` when
+  ``live_views.external_base_url`` is unset.
+* Fully-qualified ``<base>/...`` when configured.
+
+Roots available (config-driven; operator may add or
+disable via ``live_views.roots`` in config.yaml +
+restart). Reserved: ``public`` is reserved for the
+passcode lane (architecture-recommendation.md D1:27)
+and is rejected at config load — the tool returns an
+``Error: ...`` envelope if a future drift lets one
+slip through.
+
+* ``designer-artifact`` — the canonical
+  ``<project_workdir>/.agents/shared/planning/<feature>/design/mockups/``
+  subtree of the project the URL names. URL shape:
+  ``/views/designer-artifact/<project_shortname>/<feature>/design/mockups/<file>``.
+* ``planning`` — every project's
+  ``.agents/shared/planning/`` tree. URL shape:
+  ``/views/planning/<project_shortname>/<path>``.
+* ``tmp-images`` — the daemon tmp-image substrate
+  (sidecar-MIME; blobs are extensionless). URL
+  shape: ``/views/tmp-images/<32hex>``.
+
+Visibility (REWORK 2026-10-07, M1). The
+``view-views`` category is RESTRICTED at the gate
+(privileged entry; empty-allow agents do NOT get
+this tool). The commissioned users are ari, leader,
+and designer — they carry ``view-views`` in their
+``tools.allow``. Other agents calling this tool get
+a typed ``"Error: tool not in this agent's allow
+list"`` envelope from the tool-resolver layer
+(returned upstream of this function — by the time
+the code below runs, the agent is already one of
+the three).
+
+Args:
+    root_name: The registered root name (e.g.
+        ``"designer-artifact"``, ``"planning"``,
+        ``"tmp-images"``).
+    path: The relative path under the root. Shape
+        depends on the root (see the per-root bullets
+        above).
+    refresh: When ``True``, regenerate the passcode
+        (new code, generation+1, counters reset,
+        lock cleared). When ``False`` (the default),
+        the call is idempotent — existing rows return
+        the current plaintext + locked status without
+        clearing the lock (ADR D5 sharpening).
+
+Returns:
+    A stable labeled-line string with the five
+    ``Public URL`` / ``Passcode`` / ``Authenticated
+    URL`` / ``Generation`` / ``Locked`` fields (+ a
+    ``refresh=True`` hint line when locked). On any
+    rejection (unknown / disabled / malformed /
+    subsystem-off / cipher unavailable) the tool
+    returns a typed ``"Error: ..."`` string the
+    caller can surface to the user. The plaintext
+    passcode NEVER crosses any log line (architecture-
+    recommendation.md D11:131 — logging hygiene).
+"""
+    view_link._slim_doc_target = True
 
     return [view_link]

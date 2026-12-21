@@ -100,6 +100,17 @@ When the public surface runs as its OWN process (the same promoted binary under
 
 ## 1. State A — external middle OAuth2 door (SHIP-TIME)
 
+> **ANNOTATION (2026-12-20, ENSEMBLE-53 step 4 — current state).** The topology paragraph
+> below is the STATE-A record and is kept verbatim. Measured 2026-12-20 (HEAD-only): the
+> public passcode lane answers on **`view.ensem.dev`** (`PathPrefix /views/public` →
+> `ensemble-views:9850`; every other path there — the direct lane `/views/<root>/<path>`,
+> `/views/livez`, `/api/*` — is 404), and `www.ensem.dev` serves the private chain whose
+> direct lane answers **302 → `/api/auth/login?return_to=…`** — the daemon's OWN auth module
+> (auth ON) fronts it, i.e. the live front has moved past the external middle door this
+> section describes. `www.ensem.dev` remains the AUTHENTICATED lane's origin (the
+> `authenticated_base_url` of the 2026-12-20 flip); the public SHARE entry point is
+> `view.ensem.dev` (§1.7).
+
 Today's topology: k8s Envoy Gateway + oauth2-proxy v7.6.0 (Casdoor OIDC) at
 `door.ensem.dev` in front of `www.ensem.dev`. The daemon sits behind
 Service `ensemble-live:9797`; oauth2-proxy already upstreams to it
@@ -142,9 +153,14 @@ origin could self-match and mint a full view grant). The current model:
 
 **Host preservation is still REQUIRED** — not as a raw comparison any more, but as
 a precondition of the vouch: the `Host` the daemon receives must be the
-**client-visible** host (`www.ensem.dev`), because that is the name the audience /
+**client-visible** host — the customer-facing public name, **`view.ensem.dev`** since the
+2026-12-20 base flip (before the flip the lane answered on `www.ensem.dev`) — because that
+is the name the audience /
 declared-base vouch is keyed on. A Host rewrite to an internal name makes the
-vouch fail → **every legit verify 403s**.
+vouch fail → **every legit verify 403s**. **Flip consequence:** after the flip the declared
+anchor set carries `view.ensem.dev` (the one-shot auth copy + the declared base) and `www`
+leaves it — a verify POST presenting `Host`/`Origin: https://www.ensem.dev` is UNVOUCHED
+(403) unless the operator keeps `www` in `auth.allowed_origins`.
 
 > ⚠️ **This property is NOT stated by Envoy Gateway defaults in the operator notes**
 > (`state-a-proxy-apply.md` does not pin Envoy's Host behavior) — it is therefore a
@@ -233,6 +249,16 @@ index 59335b2..3611932 100644
            port: 4180
 ```
 
+> **ANNOTATION (2026-12-20, ENSEMBLE-53 step 4).** The header comment inside the diff
+> above is the State-A design-time record ("all paths guarded by oauth2-proxy") and stays
+> as written. Measured 2026-12-20 (HEAD-only): the `/views/public` prefix answers on
+> **`view.ensem.dev`** → `ensemble-views:9850`, and `www.ensem.dev` is the private
+> authenticated chain behind the daemon's own auth (its direct lane 302s to
+> `/api/auth/login?return_to=…`). The repo manifest's `www` `/views/public` → 9850 rule
+> (`httproute.yaml:43-53`, data-center-scripts) is committed but is NOT what is live —
+> reported to the edge lane as an observation; this runbook prescribes and applies no edge
+> change.
+
 **Verbatim new rule** (the single load-bearing addition, `rules[0]`, ordered BEFORE
 the catch-all):
 
@@ -310,12 +336,21 @@ kubectl get httproute ensemble-ensem-dev-route -n ensemble -o yaml \
 
 ```bash
 # unauthenticated public path → reaches daemon directly (interstitial / uniform-404), NO redirect to door.ensem.dev
-curl -sSI https://www.ensem.dev/views/public/<root>/<file> | head -20
+curl -sSI https://view.ensem.dev/views/public/<root>/<file> | head -20
 
 # every other path still redirects to the OAuth door
 curl -sSI https://www.ensem.dev/views/<root>/<file> | head -20   # → 302 to door.ensem.dev
 curl -sSI https://www.ensem.dev/api/instances | head -20          # → 302 to door.ensem.dev
 ```
+
+> **ANNOTATION (2026-12-20, ENSEMBLE-53 step 4).** The PUBLIC-lane probe above runs on
+> **`view.ensem.dev`** — the public name forwards ONLY `PathPrefix /views/public` (the
+> direct lane, `/views/livez` and `/api/*` are 404 there, measured). The DIRECT-lane and
+> `/api` probes STAY on **`www.ensem.dev`**: that is the private/authenticated chain and
+> the only host where those paths answer (measured 2026-12-20: `www`'s direct lane →
+> **302 → `/api/auth/login?return_to=…`**, behind the daemon's own auth — the live front is
+> the in-house module, not the State-A door; `door.ensem.dev` above is the State-A
+> expectation, kept as written).
 
 Acceptance: `/views/public/...` answers **200 (interstitial) / 404 (uniform) from the
 daemon** — NOT a 302 to `door.ensem.dev`. Every other path **302s to the OAuth door**.
@@ -353,9 +388,10 @@ The exemption is **exactly** `PathPrefix /views/public` — **nothing wider, eve
 
 ### 1.7 State A secure-context note (folded VERBATIM from `state-a-proxy-apply.md` §6)
 
-- **Correct public entry point:** `https://www.ensem.dev/views/public/<root>/<path>` —
+- **Correct public entry point:** `https://view.ensem.dev/views/public/<root>/<path>` —
   HTTPS at the edge, so the grant cookie (`HttpOnly; Secure; SameSite=Lax`, 24h) is
-  stored normally.
+  stored normally. (The public name since the 2026-12-20 base flip; before the flip the
+  lane was shared on `www.ensem.dev`, which is now the private/authenticated chain.)
 - **Caveat — direct plain-HTTP LAN access:** hitting the serving process directly at
   `http://192.168.1.151:9797/views/public/...` (the main, single-port placement) or
   `http://192.168.1.151:9850/views/public/...` (the standalone placement) is a
@@ -367,8 +403,9 @@ The exemption is **exactly** `PathPrefix /views/public` — **nothing wider, eve
     case (`_render_secure_context_page`, `daemon/routers/live_views.py:671`; ADR D6:79)
     — it **NEVER** issues a redirect loop.
   - LAN direct access is a diagnostics/ops path only; end users must use the
-    `https://www.ensem.dev/...` URL. When State B lands, the same HTTPS-at-edge
-    requirement holds.
+    `https://view.ensem.dev/...` URL. When State B lands, the same HTTPS-at-edge
+    requirement holds. (Measured 2026-12-20: the private chain's front IS the in-house
+    module — `www.ensem.dev`'s direct lane answers 302 → `/api/auth/login?return_to=…`.)
 
 ---
 
@@ -432,8 +469,10 @@ acceptance checklist.
 
 Execute after §1.3 step 2, as part of step 3:
 
-1. `curl -sS https://www.ensem.dev/views/public/<root>/<file> -D - -o /dev/null`
+1. `curl -sS https://view.ensem.dev/views/public/<root>/<file> -D - -o /dev/null`
    → interstitial renders (HTTP 200, zero-JS HTML), **no OAuth redirect**.
+   (Host moved to `view.ensem.dev` by the 2026-12-20 base flip — the public name; the
+   probe shape is unchanged.)
 2. Wrong code ×10 (POST the form field to the same URL) → **locked page** (HTTP 200
    with the locked notice — locked-page semantics are HTTP 200 by DECISION, ADR V3;
    NOT 423/404. Pre-lock, unminted/garbage paths stay uniform 404).
@@ -445,6 +484,11 @@ Execute after §1.3 step 2, as part of step 3:
 `curl -sSI https://www.ensem.dev/views/<root>/<file>` → **302 to `door.ensem.dev`**
 (requirement 5 at the proxy layer: the direct lane still demands OAuth).
 Also spot-check `/api/instances` → 302 to the door. (AC14.)
+**These DIRECT-lane probes STAY on `www.ensem.dev`** (measured 2026-12-20: the direct lane
+is alive there — 302 → `/api/auth/login?return_to=…` behind the daemon's own auth), because
+`view.ensem.dev` forwards ONLY `PathPrefix /views/public` and 404s the direct lane — running
+this probe on the public name would prove nothing. The `door.ensem.dev` expectation is the
+State-A shape, kept as written; the live front on the private chain is the in-house module.
 
 ### 3.3 Drill (iii) — State B dry-run (EXECUTED LOCALLY 2026-10-17 — evidence archived)
 
@@ -515,14 +559,18 @@ in the operator notes):
 # should receive, and that host must be vouched (audience / declared base /
 # loopback carve).
 # Mint a view first (view_link), then:
-curl -sS 'https://www.ensem.dev/views/public/<root>/<file>' \
+curl -sS 'https://view.ensem.dev/views/public/<root>/<file>' \
   -X POST -d 'passcode=wrong-on-purpose' \
-  -H 'Origin: https://www.ensem.dev' -D - -o /dev/null
+  -H 'Origin: https://view.ensem.dev' -D - -o /dev/null
 # EXPECT: NOT 403 — a 200 (interstitial/locked re-render) or the deny path
 # (strike/bucket). A 403 here = the vouch FAILED — the Host was rewritten in
 # flight (internal name), or the audience / declared base does not cover this
 # host → STOP and fix at the proxy (preserve Host) or declare the front
 # (§1.1.1); do NOT loosen the daemon gate.
+# (Hosts moved to view.ensem.dev by the 2026-12-20 base flip: the public lane
+# answers there and post-flip the declared anchor set carries view.ensem.dev —
+# an Origin of https://www.ensem.dev is UNVOUCHED unless the operator keeps www
+# in auth.allowed_origins, so run H against the name the customer actually uses.)
 ```
 
 **H2 — `X-Forwarded-Host` emission pin (REQUIRED BEFORE DECLARING THE FRONT —
@@ -536,8 +584,8 @@ Pin it BEFORE declaring:
 ```bash
 # What does Envoy actually send as X-Forwarded-Host on the /views/public rule?
 # (read-only probe — the passcode gate is not the subject here)
-curl -sS 'https://www.ensem.dev/views/public/<root>/<file>' \
-  -H 'Origin: https://www.ensem.dev' -D - -o /dev/null | grep -i 'x-forwarded-host'
+curl -sS 'https://view.ensem.dev/views/public/<root>/<file>' \
+  -H 'Origin: https://view.ensem.dev' -D - -o /dev/null | grep -i 'x-forwarded-host'
 # EXPECT: exactly ONE client-facing host, spelling AND port form matching the
 # declaration you are about to make. Absent header, an internal name, a
 # rewritten port, or a comma-list whose FIRST value is not the client-facing
@@ -557,7 +605,7 @@ ADR V4 / D7 rightmost-XFF keying, `daemon/routers/live_views.py:690-711`):
 ```bash
 # 1. Send a request with an attacker-supplied leftmost XFF through the public lane.
 #    Public lane is daemon-reachable — a strike/limiter probe on a minted view exposes the key.
-curl -sS https://www.ensem.dev/views/public/<root>/<file> \
+curl -sS https://view.ensem.dev/views/public/<root>/<file> \
   -H 'X-Forwarded-For: 10.0.0.1' -D - -o /dev/null
 
 # 2. From the daemon side (live :9797), read what the app actually received:

@@ -19,7 +19,6 @@
       "image",
       "image-gen",
       "context",
-      "shared_meta_kv",
       "project",
       "job_messages",
       "job_tree",

@@ -6724,6 +6724,9 @@ class LiveViewsConfig(BaseSettings):
       instead of path-relative (``/views/<root>/<rel>``). Path-relative
       is the safe default because the daemon has no canonical
       public hostname.
+    * ``authenticated_base_url`` — optional direct (behind-OAuth) lane
+      mint base for the ``Authenticated URL`` line. Falls back to
+      ``external_base_url`` when unset or malformed (neutral).
     * ``roots`` — name → :class:`LiveViewsRootConfig` mapping. Seeded
       with the three Phase-1 roots (``designer-artifact``,
       ``planning``, ``tmp-images``) but every entry is operator-editable
@@ -6748,6 +6751,17 @@ class LiveViewsConfig(BaseSettings):
             "When set, view_link mints fully-qualified URLs against this "
             "base. When unset, mints path-relative /views/<root>/<rel> "
             "URLs (recommended for behind-OAuth-proxy deployments)."
+        ),
+    )
+    authenticated_base_url: str | None = Field(
+        default=None,
+        description=(
+            "DIRECT (behind-OAuth) lane mint base for the Authenticated "
+            "URL line. Env: "
+            "ENSEMBLE_LIVE_VIEWS_AUTHENTICATED_BASE_URL. ABSENT => "
+            "NEUTRAL: the Authenticated URL line mints against "
+            "external_base_url (today's behaviour). A set-but-malformed "
+            "value falls back to the public base at mint time."
         ),
     )
     # ── ENSEMBLE-53: the STANDALONE PUBLIC-SURFACE ROLE (phase A) ───────

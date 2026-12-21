@@ -203,6 +203,26 @@ _METADATA_CAP_ENV = "ENSEMBLE_METADATA_ABSOLUTE_CAP"
 def metadata_absolute_cap_enabled() -> bool:
     """Return whether the absolute 16,384-char metadata cap is active."""
     return env_flag_enabled(_METADATA_CAP_ENV)
+
+
+# ── Ambient Shared-Meta-KV tool gate (kv-tool-gate, 2026-12-21) ─────────────
+#: Default ON. ``ENSEMBLE_KV_AMBIENT_REQUIRE_TOOL=0`` restores the
+#: pre-change UNCONDITIONAL ambient KV injection (the incident-revert
+#: path): the ``[SYSTEM CONTEXT: Shared Meta KV]`` block is emitted
+#: whenever the tree-root partition is non-empty, regardless of the
+#: agent's effective tool allow-list. With the switch ON (default) the
+#: block is suppressed for an agent that does not hold the
+#: ``shared_meta_kv`` tool category (see :func:`ambient_kv_tool_held`) —
+#: an agent with no tool left to read or clear the partition must not
+#: keep paying the block every turn (front-door order 2026-12-21).
+_KV_AMBIENT_REQUIRE_TOOL_ENV = "ENSEMBLE_KV_AMBIENT_REQUIRE_TOOL"
+
+
+def kv_ambient_require_tool_enabled() -> bool:
+    """Return whether the ambient KV block requires the tool (default: True)."""
+    return env_flag_enabled(_KV_AMBIENT_REQUIRE_TOOL_ENV)
+
+
 # Hallucination-recovery ladder phase 1 (A-4/T-11): the durable loop
 # repair doc ("what was attempted" summary emitted by
 # ``daemon/services/symptom_repair_engine.py``). Stamping the doc with
@@ -1634,6 +1654,103 @@ def build_project_scope_guide_message() -> HumanMessage:
 # ─── Shared Meta KV (standalone ambient host, kv-ambient C2) ─────────────────
 
 
+def ambient_kv_tool_held(agent_meta: Any) -> bool:
+    """Does the agent hold the ``shared_meta_kv`` tool category?
+
+    The ambient ``[SYSTEM CONTEXT: Shared Meta KV]`` block is only useful
+    to an agent that can actually read or clear the partition. This helper
+    answers "does it hold the category" the ONLY way the daemon defines
+    tool access: through the tool layer's own resolution chain
+    (:func:`daemon.tools.instance.expand_allow_for_innate_skills` →
+    :func:`daemon.tools.instance.resolve_tool_filter`) — the exact pair
+    ``_apply_tool_filter`` calls at assembly time. It is deliberately NOT
+    a second allow-list parser.
+
+    The category name and the tool name are BOTH ``shared_meta_kv``
+    (``daemon/tools/shared_meta_kv_tools.py`` registers the single
+    first-party tool ``shared_meta_kv`` under the category of the same
+    name), so one membership test answers both. The MCP / dynamic-toolset
+    expansion argument (``all_tool_names``) is IRRELEVANT for this
+    first-party tool: its category is static, and no dynamic prefix
+    (``mcp_`` / ``plane_``) can sweep it in, so the resolver is called
+    with ``all_tool_names=None``.
+
+    Fail-open on the shapes the seam cannot read (never under-inject an
+    ambiguous role): ``agent_meta`` ``None``, a missing/``None`` ``tools``
+    attribute, or a resolver answer of ``None`` (no config, or empty
+    allow+deny ⇒ the all-tools universe, mirroring ``_apply_tool_filter``'s
+    no-config path) all count as HELD.
+
+    Args:
+        agent_meta: Duck-typed agent metadata carrying ``tools``
+            (a ``ToolFilter``-like object with ``.allow``/``.deny``, or a
+            dict with ``"allow"``/``"deny"``) and ``innate_skills``.
+
+    Returns:
+        ``True`` when the effective allow-list admits the
+        ``shared_meta_kv`` tool (or the filter is unrestricted).
+    """
+    if agent_meta is None:
+        return True
+    tools = getattr(agent_meta, "tools", None)
+    if tools is None:
+        # Mirrors ``_apply_tool_filter``: no tools config ⇒ all tools
+        # allowed (the empty-allow inherit universe).
+        return True
+    if isinstance(tools, dict):
+        allow = tools.get("allow")
+        deny = tools.get("deny")
+    else:
+        allow = getattr(tools, "allow", None)
+        deny = getattr(tools, "deny", None)
+    innate_skills = getattr(agent_meta, "innate_skills", None)
+
+    if allow is not None and not isinstance(
+        allow, (list, tuple, set, frozenset)
+    ):
+        # An unreadable allow-list shape (never produced by the registry)
+        # — fail OPEN rather than guess a holder/non-holder.
+        return True
+
+    # Lazy import: services → tools is import-time circular (the tool tree
+    # imports this module lazily in turn, e.g. ``daemon/tools/pok.py``);
+    # inside the function the cycle is resolved.
+    from daemon.tools.instance import (
+        expand_allow_for_innate_skills,
+        resolve_tool_filter,
+    )
+
+    try:
+        effective_allow = expand_allow_for_innate_skills(allow, innate_skills)
+        allowed = resolve_tool_filter(
+            allow=effective_allow,
+            deny=deny,
+            all_tool_names=None,
+        )
+    except Exception as exc:  # noqa: BLE001 — fail OPEN (never under-inject)
+        logger.warning(
+            "[ContextMessages] ambient KV tool-gate resolution failed "
+            "(%s) — treating the agent as a holder",
+            type(exc).__name__,
+        )
+        return True
+    return allowed is None or "shared_meta_kv" in allowed
+
+
+def _ambient_kv_gate(agent_meta: Any) -> bool:
+    """Should the ambient KV block be considered for this agent?
+
+    The kill switch wins: ``ENSEMBLE_KV_AMBIENT_REQUIRE_TOOL=0`` restores
+    the pre-change unconditional injection. With the switch ON (default)
+    the block is considered only when the agent holds the
+    ``shared_meta_kv`` tool category (:func:`ambient_kv_tool_held`).
+    """
+    return (
+        kv_ambient_require_tool_enabled() is False
+        or ambient_kv_tool_held(agent_meta)
+    )
+
+
 def build_shared_meta_kv_message(
     kv_metadata: dict[str, Any] | None,
     *,
@@ -2756,6 +2873,13 @@ async def assemble_context_messages(
     # import paths where the test mocks the repos directly.
     from .context_injection import get_shared_context
 
+    # Ambient shared-meta-KV tool gate (kv-tool-gate, 2026-12-21): the
+    # agent's effective allow-list is resolved ONCE per assembly; every
+    # emission site below (refresh branch + both turn-1 paths) consults
+    # this local. A non-holder pays neither the block nor the DB read
+    # (the fetched metadata feeds ONLY this block).
+    _ambient_kv_allowed = _ambient_kv_gate(agent_meta)
+
     # Hybrid split — when persistent context was already injected on
     # a previous turn, skip the project + shared_context builders
     # entirely (no DB / RAG I/O) and only emit skills. This is the
@@ -2782,12 +2906,15 @@ async def assemble_context_messages(
         # Refresh ambient KV on non-retry turns when enabled
         # (D4 composition: non-default trees always refresh;
         # default-project trees refresh only when D3 flag is ON).
+        # kv-tool-gate (2026-12-21): a non-holder of the
+        # ``shared_meta_kv`` category skips the fetch too — the block is
+        # the only consumer of the fetched metadata.
         if _resolve_ambient_kv_fresh():
             context_key = _resolve_tree_root_id(instance_id, parent_id, instance_repository)
             kv_enabled = _resolve_kv_ambient_system_default_enabled()
             project = await asyncio.to_thread(_fetch_project_payload, project_id, manager)
             is_default = project[0] is not None and getattr(project[0], "name", None) == SYSTEM_DEFAULT_PROJECT_NAME
-            if not is_default or kv_enabled:
+            if _ambient_kv_allowed and (not is_default or kv_enabled):
                 kv_msg = build_shared_meta_kv_message(
                     await asyncio.to_thread(_fetch_kv_metadata, context_key, manager),
                     stable_id=_stable_id_for("shared_meta_kv", context_key=context_key),
@@ -2939,7 +3066,7 @@ async def assemble_context_messages(
     kv_ambient_enabled = _resolve_kv_ambient_system_default_enabled()
 
     kv_metadata: dict[str, Any] | None = None
-    if not is_system_default or kv_ambient_enabled:
+    if _ambient_kv_allowed and (not is_system_default or kv_ambient_enabled):
         kv_metadata = await asyncio.to_thread(
             _fetch_kv_metadata, context_key, manager
         )
@@ -2958,7 +3085,7 @@ async def assemble_context_messages(
         # tree-root partition key (D3 canonical table; split-
         # extraction is a WRONG-ID hazard, S19) so a C3 refresh
         # supersedes this entry in place instead of appending.
-        if kv_ambient_enabled:
+        if kv_ambient_enabled and _ambient_kv_allowed:
             kv_msg = build_shared_meta_kv_message(
                 kv_metadata,
                 stable_id=_stable_id_for(
@@ -3010,7 +3137,7 @@ async def assemble_context_messages(
         )
         if project_msg is not None:
             persistent_msgs.append(project_msg)
-        if kv_metadata:
+        if kv_metadata and _ambient_kv_allowed:
             kv_msg = build_shared_meta_kv_message(kv_metadata, stable_id=_stable_id_for("shared_meta_kv", context_key=context_key))
             if kv_msg is not None:
                 persistent_msgs.append(kv_msg)
@@ -3361,6 +3488,9 @@ __all__ = [
     # Phase 0 quick-win switches
     "blueprint_progressive_enabled",
     "metadata_absolute_cap_enabled",
+    # Ambient Shared-Meta-KV tool gate (kv-tool-gate)
+    "ambient_kv_tool_held",
+    "kv_ambient_require_tool_enabled",
     # Phase 1a switch
     "blueprint_scope_trim_enabled",
     # Phase 1a M4 — per-rule fail-open counters

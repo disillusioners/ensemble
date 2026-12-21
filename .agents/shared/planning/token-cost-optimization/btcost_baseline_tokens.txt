@@ -1,0 +1,333 @@
+=== injected-context tokens — label=baseline date=2026-12-20 git_head=6fd1a34fe954 ===
+import guard: PASS module=daemon/services/context_messages.py sha256=327a36452cdd worktree=True rag_enabled=False
+encodings: cl100k_base + o200k_base (tiktoken 0.12.0) — every figure states its basis
+
+--- agent: ari (capability=tool_less, tools_allow_count=45) ---
+  section                                   chars   cl100k    o200k  cadence
+  soul                                       9852     2395     2354  per-spawn (re-paid every LLM call)
+  rule                                      15558     3711     3680  per-spawn (re-paid every LLM call)
+  skills/chart                              10082     2323     2307  per-spawn (re-paid every LLM call)
+  skills/job-orchestration                  13310     3188     3171  per-spawn (re-paid every LLM call)
+  skills/question                            3336      734      734  per-spawn (re-paid every LLM call)
+  skills/todo                                 700      178      178  per-spawn (re-paid every LLM call)
+  dynamic_tools_doc                          1791      374      376  per-spawn (re-paid every LLM call)
+  tools_note                                49390    12370    12320  per-spawn (re-paid every LLM call)
+  workflow                                  20250     4916     4868  per-spawn (re-paid every LLM call)
+  shared_knowledge                           5767     1200     1208  per-spawn (re-paid every LLM call)
+  project_experience                         1261      294      299  per-spawn (re-paid every LLM call)
+  system_prompt_total                      125593    30495    30299  per-spawn (re-paid every LLM call)
+  post_cache_appends                          563      134      137  per-spawn (system message)
+  tool_count                                    -        -        -  every LLM call
+  tool_schema_total                        139338    33013    33569  every LLM call
+  tool_schema_descriptions                  61842    14974    14935  every LLM call
+  dynamic_tools_doc_post_create_ref          8449     1866     1876  reference (broadened tool-metadata state)
+  context:blueprint                          9092     2213     2224  once per instance (checkpointed; re-paid every LLM call via history)
+  context:blueprint_scope_off_ref           27494     6862     6903  reference (pre-1a full block)
+  context:project_json                      13840     2257     2259  every turn (persistent Related Project block; checkpointed)
+  context:critical_notes                      855      231      237  every turn (inside Related Project block)
+  context:history                             683      190      193  every turn (inside Related Project block)
+  context:shared_meta_kv                     7266     2305     2396  every turn (stable id kv:{context_key} in-place supersede; stays in history)
+  context:pok                                2925      693      686  every turn (stable id pok:{project_id} in-place supersede)
+  context:scope_guide                        1418      311      311  every turn under the system default project only
+  context:skills_bm25                        5948     1249     1247  per turn with BM25 skill matches (typically turn-1)
+  context:auto_load_skills                      -        -        -  turn-1 + on dynamic-skill change
+  context:room_block_ceiling                 4000      753      752  every turn when a member
+  context:memoir_budget_ceiling                 -     9000     9000  once per instance (briefing) + scheduler-wake refresh
+  context:snapshot_digest_ceiling               -    25000    25000  turn-1 only when snapshot_digest metadata present
+  context:task_context_cap                   4000      753      752  per send_message carrying context
+  reconciliation: reconciled=True reconstruction_byte_identical=True section_sum=30483 + separators=12 = composed=30495 (cl100k_base)
+  per_call_total: cl100k=71397 o200k=71863  components=system_prompt_total + tool_schema_total + context:blueprint (scope_on) + context:project_json + context:critical_notes + context:history + context:shared_meta_kv + context:pok
+  per_spawn_total (system + post-cache appends): cl100k=30629 o200k=30436
+  top tools (cl100k_base total tokens):
+    view_link                      1558  (desc 1368)
+    pok_upsert                     1101  (desc 917)
+    image_save                      983  (desc 769)
+    pok_curate                      828  (desc 592)
+    skill_feedback                  756  (desc 614)
+
+--- agent: leader (capability=tool_less, tools_allow_count=29) ---
+  section                                   chars   cl100k    o200k  cadence
+  soul                                       7297     1585     1570  per-spawn (re-paid every LLM call)
+  rule                                      13673     3117     3113  per-spawn (re-paid every LLM call)
+  skills/chart                              10082     2323     2307  per-spawn (re-paid every LLM call)
+  skills/coordination                        2654      514      517  per-spawn (re-paid every LLM call)
+  skills/todo                                 700      178      178  per-spawn (re-paid every LLM call)
+  dynamic_tools_doc                          1258      261      263  per-spawn (re-paid every LLM call)
+  tools_note                                10510     2475     2461  per-spawn (re-paid every LLM call)
+  workflow                                  44662    10371    10278  per-spawn (re-paid every LLM call)
+  shared_knowledge                           3809      795      802  per-spawn (re-paid every LLM call)
+  project_experience                         1261      294      299  per-spawn (re-paid every LLM call)
+  system_prompt_total                       92153    21128    20996  per-spawn (re-paid every LLM call)
+  post_cache_appends                          563      134      137  per-spawn (system message)
+  tool_count                                    -        -        -  every LLM call
+  tool_schema_total                         93045    22287    22628  every LLM call
+  tool_schema_descriptions                  46817    11403    11361  every LLM call
+  dynamic_tools_doc_post_create_ref          6112     1280     1286  reference (broadened tool-metadata state)
+  context:blueprint                          9092     2213     2224  once per instance (checkpointed; re-paid every LLM call via history)
+  context:blueprint_scope_off_ref           27494     6862     6903  reference (pre-1a full block)
+  context:project_json                      13840     2257     2259  every turn (persistent Related Project block; checkpointed)
+  context:critical_notes                      855      231      237  every turn (inside Related Project block)
+  context:history                             683      190      193  every turn (inside Related Project block)
+  context:shared_meta_kv                     7266     2305     2396  every turn (stable id kv:{context_key} in-place supersede; stays in history)
+  context:pok                                2925      693      686  every turn (stable id pok:{project_id} in-place supersede)
+  context:scope_guide                        1418      311      311  every turn under the system default project only
+  context:skills_bm25                        5948     1249     1247  per turn with BM25 skill matches (typically turn-1)
+  context:auto_load_skills                      -        -        -  turn-1 + on dynamic-skill change
+  context:room_block_ceiling                 4000      753      752  every turn when a member
+  context:memoir_budget_ceiling                 -     9000     9000  once per instance (briefing) + scheduler-wake refresh
+  context:snapshot_digest_ceiling               -    25000    25000  turn-1 only when snapshot_digest metadata present
+  context:task_context_cap                   4000      753      752  per send_message carrying context
+  reconciliation: reconciled=True reconstruction_byte_identical=True section_sum=21118 + separators=10 = composed=21128 (cl100k_base)
+  per_call_total: cl100k=51304 o200k=51619  components=system_prompt_total + tool_schema_total + context:blueprint (scope_on) + context:project_json + context:critical_notes + context:history + context:shared_meta_kv + context:pok
+  per_spawn_total (system + post-cache appends): cl100k=21262 o200k=21133
+  top tools (cl100k_base total tokens):
+    view_link                      1558  (desc 1368)
+    spawn_instance                 1365  (desc 109)
+    pok_upsert                     1101  (desc 917)
+    image_save                      983  (desc 769)
+    pok_curate                      828  (desc 592)
+
+--- agent: sonic-leader (capability=tool_less, tools_allow_count=17) ---
+  section                                   chars   cl100k    o200k  cadence
+  soul                                       5381     1224     1218  per-spawn (re-paid every LLM call)
+  rule                                      13290     3106     3089  per-spawn (re-paid every LLM call)
+  skills/todo                                 700      178      178  per-spawn (re-paid every LLM call)
+  dynamic_tools_doc                          1071      231      233  per-spawn (re-paid every LLM call)
+  tools_note                                 8294     1938     1940  per-spawn (re-paid every LLM call)
+  workflow                                  19088     4621     4598  per-spawn (re-paid every LLM call)
+  shared_knowledge                           3809      795      802  per-spawn (re-paid every LLM call)
+  project_experience                         1261      294      299  per-spawn (re-paid every LLM call)
+  system_prompt_total                       49127    11599    11562  per-spawn (re-paid every LLM call)
+  post_cache_appends                          563      134      137  per-spawn (system message)
+  tool_count                                    -        -        -  every LLM call
+  tool_schema_total                         53349    12873    13053  every LLM call
+  tool_schema_descriptions                  27834     6842     6820  every LLM call
+  dynamic_tools_doc_post_create_ref          3437      744      750  reference (broadened tool-metadata state)
+  context:blueprint                          9092     2213     2224  once per instance (checkpointed; re-paid every LLM call via history)
+  context:blueprint_scope_off_ref           27494     6862     6903  reference (pre-1a full block)
+  context:project_json                      13840     2257     2259  every turn (persistent Related Project block; checkpointed)
+  context:critical_notes                      855      231      237  every turn (inside Related Project block)
+  context:history                             683      190      193  every turn (inside Related Project block)
+  context:shared_meta_kv                     7266     2305     2396  every turn (stable id kv:{context_key} in-place supersede; stays in history)
+  context:pok                                2925      693      686  every turn (stable id pok:{project_id} in-place supersede)
+  context:scope_guide                        1418      311      311  every turn under the system default project only
+  context:skills_bm25                        5948     1249     1247  per turn with BM25 skill matches (typically turn-1)
+  context:auto_load_skills                      -        -        -  turn-1 + on dynamic-skill change
+  context:room_block_ceiling                 4000      753      752  every turn when a member
+  context:memoir_budget_ceiling                 -     9000     9000  once per instance (briefing) + scheduler-wake refresh
+  context:snapshot_digest_ceiling               -    25000    25000  turn-1 only when snapshot_digest metadata present
+  context:task_context_cap                   4000      753      752  per send_message carrying context
+  reconciliation: reconciled=True reconstruction_byte_identical=True section_sum=11592 + separators=7 = composed=11599 (cl100k_base)
+  per_call_total: cl100k=32361 o200k=32610  components=system_prompt_total + tool_schema_total + context:blueprint (scope_on) + context:project_json + context:critical_notes + context:history + context:shared_meta_kv + context:pok
+  per_spawn_total (system + post-cache appends): cl100k=11733 o200k=11699
+  top tools (cl100k_base total tokens):
+    spawn_instance                 1365  (desc 109)
+    pok_upsert                     1101  (desc 917)
+    pok_curate                      828  (desc 592)
+    pok_reslug                      716  (desc 599)
+    pok_gate_answer                 706  (desc 594)
+
+--- agent: developer (capability=tool_less, tools_allow_count=17) ---
+  section                                   chars   cl100k    o200k  cadence
+  soul                                       8303     1957     1947  per-spawn (re-paid every LLM call)
+  rule                                      11372     2650     2649  per-spawn (re-paid every LLM call)
+  skills/chart                              10082     2323     2307  per-spawn (re-paid every LLM call)
+  skills/dynamic-skill                       3111      723      718  per-spawn (re-paid every LLM call)
+  skills/todo                                 700      178      178  per-spawn (re-paid every LLM call)
+  dynamic_tools_doc                           944      203      203  per-spawn (re-paid every LLM call)
+  tools_note                                 8508     2005     2007  per-spawn (re-paid every LLM call)
+  workflow                                  21534     5170     5165  per-spawn (re-paid every LLM call)
+  shared_knowledge                           3809      795      802  per-spawn (re-paid every LLM call)
+  project_experience                         1261      294      299  per-spawn (re-paid every LLM call)
+  system_prompt_total                       65871    15513    15483  per-spawn (re-paid every LLM call)
+  post_cache_appends                          563      134      137  per-spawn (system message)
+  tool_count                                    -        -        -  every LLM call
+  tool_schema_total                         74246    18079    18313  every LLM call
+  tool_schema_descriptions                  43859    10687    10659  every LLM call
+  dynamic_tools_doc_post_create_ref          3744      790      792  reference (broadened tool-metadata state)
+  context:blueprint                          9092     2213     2224  once per instance (checkpointed; re-paid every LLM call via history)
+  context:blueprint_scope_off_ref           27494     6862     6903  reference (pre-1a full block)
+  context:project_json                      13840     2257     2259  every turn (persistent Related Project block; checkpointed)
+  context:critical_notes                      855      231      237  every turn (inside Related Project block)
+  context:history                             683      190      193  every turn (inside Related Project block)
+  context:shared_meta_kv                     7266     2305     2396  every turn (stable id kv:{context_key} in-place supersede; stays in history)
+  context:pok                                2925      693      686  every turn (stable id pok:{project_id} in-place supersede)
+  context:scope_guide                        1418      311      311  every turn under the system default project only
+  context:skills_bm25                        5948     1249     1247  per turn with BM25 skill matches (typically turn-1)
+  context:auto_load_skills                      -        -        -  turn-1 + on dynamic-skill change
+  context:room_block_ceiling                 4000      753      752  every turn when a member
+  context:memoir_budget_ceiling                 -     9000     9000  once per instance (briefing) + scheduler-wake refresh
+  context:snapshot_digest_ceiling               -    25000    25000  turn-1 only when snapshot_digest metadata present
+  context:task_context_cap                   4000      753      752  per send_message carrying context
+  reconciliation: reconciled=True reconstruction_byte_identical=True section_sum=15503 + separators=10 = composed=15513 (cl100k_base)
+  per_call_total: cl100k=41481 o200k=41791  components=system_prompt_total + tool_schema_total + context:blueprint (scope_on) + context:project_json + context:critical_notes + context:history + context:shared_meta_kv + context:pok
+  per_spawn_total (system + post-cache appends): cl100k=15647 o200k=15620
+  top tools (cl100k_base total tokens):
+    spawn_instance                 1365  (desc 109)
+    pok_upsert                     1101  (desc 917)
+    image_save                      983  (desc 769)
+    pok_curate                      828  (desc 592)
+    skill_feedback                  756  (desc 614)
+
+--- agent: worker (capability=tool_less, tools_allow_count=24) ---
+  section                                   chars   cl100k    o200k  cadence
+  soul                                       9837     2271     2268  per-spawn (re-paid every LLM call)
+  rule                                      15715     3527     3507  per-spawn (re-paid every LLM call)
+  skills/dynamic-skill                       3111      723      718  per-spawn (re-paid every LLM call)
+  skills/todo                                 700      178      178  per-spawn (re-paid every LLM call)
+  dynamic_tools_doc                          3661      842      846  per-spawn (re-paid every LLM call)
+  tools_note                                 2582      618      619  per-spawn (re-paid every LLM call)
+  workflow                                  12999     3124     3110  per-spawn (re-paid every LLM call)
+  shared_knowledge                           3809      795      802  per-spawn (re-paid every LLM call)
+  project_experience                         1261      294      299  per-spawn (re-paid every LLM call)
+  system_prompt_total                       49915    11584    11552  per-spawn (re-paid every LLM call)
+  post_cache_appends                          563      134      137  per-spawn (system message)
+  tool_count                                    -        -        -  every LLM call
+  tool_schema_total                         82606    20190    20479  every LLM call
+  tool_schema_descriptions                  49201    12046    12013  every LLM call
+  dynamic_tools_doc_post_create_ref          6314     1408     1415  reference (broadened tool-metadata state)
+  context:blueprint                          9092     2213     2224  once per instance (checkpointed; re-paid every LLM call via history)
+  context:blueprint_scope_off_ref           27494     6862     6903  reference (pre-1a full block)
+  context:project_json                      13840     2257     2259  every turn (persistent Related Project block; checkpointed)
+  context:critical_notes                      855      231      237  every turn (inside Related Project block)
+  context:history                             683      190      193  every turn (inside Related Project block)
+  context:shared_meta_kv                     7266     2305     2396  every turn (stable id kv:{context_key} in-place supersede; stays in history)
+  context:pok                                2925      693      686  every turn (stable id pok:{project_id} in-place supersede)
+  context:scope_guide                        1418      311      311  every turn under the system default project only
+  context:skills_bm25                        5948     1249     1247  per turn with BM25 skill matches (typically turn-1)
+  context:auto_load_skills                      -        -        -  turn-1 + on dynamic-skill change
+  context:room_block_ceiling                 4000      753      752  every turn when a member
+  context:memoir_budget_ceiling                 -     9000     9000  once per instance (briefing) + scheduler-wake refresh
+  context:snapshot_digest_ceiling               -    25000    25000  turn-1 only when snapshot_digest metadata present
+  context:task_context_cap                   4000      753      752  per send_message carrying context
+  reconciliation: reconciled=True reconstruction_byte_identical=True section_sum=11577 + separators=7 = composed=11584 (cl100k_base)
+  per_call_total: cl100k=39663 o200k=40026  components=system_prompt_total + tool_schema_total + context:blueprint (scope_on) + context:project_json + context:critical_notes + context:history + context:shared_meta_kv + context:pok
+  per_spawn_total (system + post-cache appends): cl100k=11718 o200k=11689
+  top tools (cl100k_base total tokens):
+    pok_upsert                     1101  (desc 917)
+    image_save                      983  (desc 769)
+    pok_curate                      828  (desc 592)
+    skill_feedback                  756  (desc 614)
+    kms_attach                      730  (desc 581)
+
+--- agent: tester (capability=tool_bearing, tools_allow_count=25) ---
+  section                                   chars   cl100k    o200k  cadence
+  soul                                       6910     1572     1578  per-spawn (re-paid every LLM call)
+  rule                                      23464     5363     5387  per-spawn (re-paid every LLM call)
+  skills/dynamic-skill                       3111      723      718  per-spawn (re-paid every LLM call)
+  skills/test-pack                           3818      959      964  per-spawn (re-paid every LLM call)
+  skills/todo                                 700      178      178  per-spawn (re-paid every LLM call)
+  dynamic_tools_doc                          3467      801      803  per-spawn (re-paid every LLM call)
+  tools_note                                 4181     1006     1002  per-spawn (re-paid every LLM call)
+  workflow                                  56435    13700    13736  per-spawn (re-paid every LLM call)
+  shared_knowledge                           5767     1200     1208  per-spawn (re-paid every LLM call)
+  project_experience                         1261      294      299  per-spawn (re-paid every LLM call)
+  system_prompt_total                      103403    24605    24674  per-spawn (re-paid every LLM call)
+  post_cache_appends                          563      134      137  per-spawn (system message)
+  tool_count                                    -        -        -  every LLM call
+  tool_schema_total                         89264    21479    21795  every LLM call
+  tool_schema_descriptions                  50104    12051    12031  every LLM call
+  dynamic_tools_doc_post_create_ref          7219     1591     1599  reference (broadened tool-metadata state)
+  context:blueprint                          1571      424      417  once per instance (checkpointed; re-paid every LLM call via history)
+  context:blueprint_scope_off_ref            1571      424      417  reference (pre-1a full block)
+  context:project_json                      13840     2257     2259  every turn (persistent Related Project block; checkpointed)
+  context:critical_notes                      855      231      237  every turn (inside Related Project block)
+  context:history                             683      190      193  every turn (inside Related Project block)
+  context:shared_meta_kv                     7266     2305     2396  every turn (stable id kv:{context_key} in-place supersede; stays in history)
+  context:pok                                2925      693      686  every turn (stable id pok:{project_id} in-place supersede)
+  context:scope_guide                        1418      311      311  every turn under the system default project only
+  context:skills_bm25                        5948     1249     1247  per turn with BM25 skill matches (typically turn-1)
+  context:auto_load_skills                      -        -        -  turn-1 + on dynamic-skill change
+  context:room_block_ceiling                 4000      753      752  every turn when a member
+  context:memoir_budget_ceiling                 -     9000     9000  once per instance (briefing) + scheduler-wake refresh
+  context:snapshot_digest_ceiling               -    25000    25000  turn-1 only when snapshot_digest metadata present
+  context:task_context_cap                   4000      753      752  per send_message carrying context
+  reconciliation: reconciled=True reconstruction_byte_identical=True section_sum=24596 + separators=9 = composed=24605 (cl100k_base)
+  per_call_total: cl100k=52184 o200k=52657  components=system_prompt_total + tool_schema_total + context:blueprint (scope_on) + context:project_json + context:critical_notes + context:history + context:shared_meta_kv + context:pok
+  per_spawn_total (system + post-cache appends): cl100k=24739 o200k=24811
+  top tools (cl100k_base total tokens):
+    spawn_instance                 1365  (desc 109)
+    pok_upsert                     1101  (desc 917)
+    image_save                      983  (desc 769)
+    pok_curate                      828  (desc 592)
+    skill_feedback                  756  (desc 614)
+
+--- agent: explorer (capability=tool_bearing, tools_allow_count=10) ---
+  section                                   chars   cl100k    o200k  cadence
+  soul                                       3238      734      731  per-spawn (re-paid every LLM call)
+  rule                                       3056      710      706  per-spawn (re-paid every LLM call)
+  dynamic_tools_doc                           459      101      101  per-spawn (re-paid every LLM call)
+  tools_note                                 2902      645      646  per-spawn (re-paid every LLM call)
+  workflow                                  11459     2845     2814  per-spawn (re-paid every LLM call)
+  shared_knowledge                           5767     1200     1208  per-spawn (re-paid every LLM call)
+  project_experience                         1261      294      299  per-spawn (re-paid every LLM call)
+  system_prompt_total                       22410     5335     5303  per-spawn (re-paid every LLM call)
+  post_cache_appends                          563      134      137  per-spawn (system message)
+  tool_count                                    -        -        -  every LLM call
+  tool_schema_total                         34300     8377     8482  every LLM call
+  tool_schema_descriptions                  23289     5585     5562  every LLM call
+  dynamic_tools_doc_post_create_ref          1766      371      374  reference (broadened tool-metadata state)
+  context:blueprint                          1571      424      417  once per instance (checkpointed; re-paid every LLM call via history)
+  context:blueprint_scope_off_ref            1571      424      417  reference (pre-1a full block)
+  context:project_json                      13840     2257     2259  every turn (persistent Related Project block; checkpointed)
+  context:critical_notes                      855      231      237  every turn (inside Related Project block)
+  context:history                             683      190      193  every turn (inside Related Project block)
+  context:shared_meta_kv                     7266     2305     2396  every turn (stable id kv:{context_key} in-place supersede; stays in history)
+  context:pok                                2925      693      686  every turn (stable id pok:{project_id} in-place supersede)
+  context:scope_guide                        1418      311      311  every turn under the system default project only
+  context:skills_bm25                        5948     1249     1247  per turn with BM25 skill matches (typically turn-1)
+  context:auto_load_skills                      -        -        -  turn-1 + on dynamic-skill change
+  context:room_block_ceiling                 4000      753      752  every turn when a member
+  context:memoir_budget_ceiling                 -     9000     9000  once per instance (briefing) + scheduler-wake refresh
+  context:snapshot_digest_ceiling               -    25000    25000  turn-1 only when snapshot_digest metadata present
+  context:task_context_cap                   4000      753      752  per send_message carrying context
+  reconciliation: reconciled=True reconstruction_byte_identical=True section_sum=5329 + separators=6 = composed=5335 (cl100k_base)
+  per_call_total: cl100k=19812 o200k=19973  components=system_prompt_total + tool_schema_total + context:blueprint (scope_on) + context:project_json + context:critical_notes + context:history + context:shared_meta_kv + context:pok
+  per_spawn_total (system + post-cache appends): cl100k=5469 o200k=5440
+  top tools (cl100k_base total tokens):
+    pok_upsert                     1101  (desc 917)
+    pok_curate                      828  (desc 592)
+    pok_reslug                      716  (desc 599)
+    pok_gate_answer                 706  (desc 594)
+    shared_meta_kv                  459  (desc 344)
+
+--- agent: sonic-coder (capability=tool_less, tools_allow_count=11) ---
+  section                                   chars   cl100k    o200k  cadence
+  soul                                       1233      295      294  per-spawn (re-paid every LLM call)
+  rule                                       3298      770      768  per-spawn (re-paid every LLM call)
+  skills/todo                                 700      178      178  per-spawn (re-paid every LLM call)
+  dynamic_tools_doc                           674      148      148  per-spawn (re-paid every LLM call)
+  tools_note                                 1690      413      413  per-spawn (re-paid every LLM call)
+  workflow                                   3683      883      883  per-spawn (re-paid every LLM call)
+  shared_knowledge                           3809      795      802  per-spawn (re-paid every LLM call)
+  project_experience                         1261      294      299  per-spawn (re-paid every LLM call)
+  system_prompt_total                       12581     2987     2989  per-spawn (re-paid every LLM call)
+  post_cache_appends                          563      134      137  per-spawn (system message)
+  tool_count                                    -        -        -  every LLM call
+  tool_schema_total                         40763    10137    10266  every LLM call
+  tool_schema_descriptions                  26700     6595     6568  every LLM call
+  dynamic_tools_doc_post_create_ref          2272      493      495  reference (broadened tool-metadata state)
+  context:blueprint                          9092     2213     2224  once per instance (checkpointed; re-paid every LLM call via history)
+  context:blueprint_scope_off_ref           27494     6862     6903  reference (pre-1a full block)
+  context:project_json                      13840     2257     2259  every turn (persistent Related Project block; checkpointed)
+  context:critical_notes                      855      231      237  every turn (inside Related Project block)
+  context:history                             683      190      193  every turn (inside Related Project block)
+  context:shared_meta_kv                     7266     2305     2396  every turn (stable id kv:{context_key} in-place supersede; stays in history)
+  context:pok                                2925      693      686  every turn (stable id pok:{project_id} in-place supersede)
+  context:scope_guide                        1418      311      311  every turn under the system default project only
+  context:skills_bm25                        5948     1249     1247  per turn with BM25 skill matches (typically turn-1)
+  context:auto_load_skills                      -        -        -  turn-1 + on dynamic-skill change
+  context:room_block_ceiling                 4000      753      752  every turn when a member
+  context:memoir_budget_ceiling                 -     9000     9000  once per instance (briefing) + scheduler-wake refresh
+  context:snapshot_digest_ceiling               -    25000    25000  turn-1 only when snapshot_digest metadata present
+  context:task_context_cap                   4000      753      752  per send_message carrying context
+  reconciliation: reconciled=True reconstruction_byte_identical=True section_sum=2981 + separators=6 = composed=2987 (cl100k_base)
+  per_call_total: cl100k=21013 o200k=21250  components=system_prompt_total + tool_schema_total + context:blueprint (scope_on) + context:project_json + context:critical_notes + context:history + context:shared_meta_kv + context:pok
+  per_spawn_total (system + post-cache appends): cl100k=3121 o200k=3126
+  top tools (cl100k_base total tokens):
+    pok_upsert                     1101  (desc 917)
+    pok_curate                      828  (desc 592)
+    pok_reslug                      716  (desc 599)
+    pok_gate_answer                 706  (desc 594)
+    image_list                      529  (desc 359)
+

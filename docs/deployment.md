@@ -207,15 +207,17 @@ flowchart LR
         demoUnit --> daemon3
     end
 
-    %% ============ Public access chain — the ONLY guarded path ============
-    subgraph PublicChain["Public access chain · only guarded path"]
+    %% ============ Public paths — the live-views prefix + the guarded private chain ============
+    subgraph PublicChain["Public paths · live-views prefix (view) + guarded private chain (www)"]
         user["User (VPN)"]
-        www["www.ensem.dev"]
+        viewhost["view.ensem.dev · PathPrefix /views/public only"]
+        views["svc ensemble-views :9850"]
+        www["www.ensem.dev · private / authenticated chain"]
         envoy["envoy 10.44.0.1"]
-        oauth["oauth2-proxy (OIDC)"]
-        casdoor["casdoor door.ensem.dev"]
+        auth["auth (in-house module — 302 /api/auth/login)"]
         live["svc ensemble-live"]
-        user --> www --> envoy --> oauth --> casdoor --> live
+        user -->|"PathPrefix /views/public"| viewhost --> views
+        user --> www --> envoy --> auth --> live
     end
     live -->|"ALL paths guarded — daemon API has NO native auth"| daemon2
 
@@ -238,7 +240,7 @@ flowchart LR
 | **Supervisor** | manual (Terminal) | launchd gui `com.ensemble.demo` (currently booted-out; plist on disk per rehearsal-a/c end-state) | launchd gui `com.ensemble.prod` + `com.ensemble.watchdog`; root LaunchDaemons snapshot/treecheck (+ optional R1 health timer) at Stage 2 | systemd `ensemble-main.service` (nea) + snapshot/treecheck timers | systemd `ensemble-demo.service` (nea) |
 | **Process owner** | operator | operator | operator (**NEVER root**) | nea (never root) | nea |
 | **Who may touch live** | n/a (dev) | operator (drill env, first-use protocol) | Today: any operator-uid process incl. agent lanes. Post-Stage-2: tree writes gated to `data/`+`releases/`; promote root-gated (human password); gui bootout still possible — detected ≤60 s | root (unit) / nea (tree) / polkit root-transient promote (nonce) | nea |
-| **Exposure** | 127.0.0.1 | 127.0.0.1 | **127.0.0.1 only**; public path = www.ensem.dev → envoy → oauth2-proxy → casdoor → svc ensemble-live → 192.168.1.151:9797; Mac↔VM via SSH tunnel (below) | binds 0.0.0.0 but **ufw allows 9797/tcp from the 5 k8s node IPs only** | 127.0.0.1 |
+| **Exposure** | 127.0.0.1 | 127.0.0.1 | **127.0.0.1 only**; public path = view.ensem.dev → envoy (`PathPrefix /views/public`) → ensemble-views:9850; www.ensem.dev = the private guarded chain (→ auth → ensemble-live → 192.168.1.151:9797); Mac↔VM via SSH tunnel (below) | binds 0.0.0.0 but **ufw allows 9797/tcp from the 5 k8s node IPs only** | 127.0.0.1 |
 | **DB (name + location)** | local PG `ensemble_dev` | local PG `ensemble_demo` (⚠️ rehearsal note: the demo-era checkpointer connects to `…/ensemble` while the app DB is `ensemble_demo` — flagged for topology survey `[RA §9 S10]`) | local PG (brew postgres@14) `ensemble_prod` — **outside the tree, NOT covered by tree snapshots** (§12) | k8s psql18 (PG 18.4.0) via LB `10.44.0.2:5432`, user `ensemble`; daily pgdumpall CronJob cluster-side `[VM-README §Rollback]` | k8s psql18 `ensemble_demo` |
 | **Tooling / PATH** | full interactive shell | as live | homebrew `/opt/homebrew` (**no node in brew**), nvm `~/.nvm` alias default `22`→`v22.21.1` (rot-prone version dir), uv/uvx `~/.local/bin`, local Postgres | uv 0.12.5 (Py3.13.15), system Node 22.23.2 + npm 10.9.8, binutils, postgresql-client, git; PATH = systemd default (`/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/snap/bin`), `npx=/usr/bin/npx` | as VM live |
 
@@ -246,12 +248,12 @@ The **"who may touch live"** column is the no-touch rule of §2 made self-eviden
 
 ### The hard rule (verbatim) `[ARCH §vi]`
 
-> The daemon API has **NO native auth** — agent-spawning endpoints are **NEVER public**. The only public path is the guarded www.ensem.dev chain; VM-side ufw is the LAN backstop; Mac live is loopback-only.
+> The daemon API has **NO native auth** — agent-spawning endpoints are **NEVER public**. There are exactly TWO public paths: the passcode-gated live-views prefix on view.ensem.dev (envoy `PathPrefix /views/public` → `ensemble-views:9850`, canonical gate daemon-side) and the guarded www.ensem.dev chain (→ auth → `ensemble-live:9797`); VM-side ufw is the LAN backstop; Mac live is loopback-only.
 
 Corollaries, all live-proven configuration `[VM-README §Public exposure]`:
 
 - **All paths** through the public chain are guarded (unlike `llm.ensem.dev`, which passes `/v1` direct) — the daemon cannot authenticate anyone by itself.
-- `www.ensem.dev` is **deliberately absent from public DNS** (VPN-only via `10.0.8.1`; operator Macs use `/etc/resolver/ensem.dev`). **Never** create a public/Cloudflare record for it.
+- `www.ensem.dev` is **deliberately absent from public DNS** (VPN-only via `10.0.8.1`; operator Macs use `/etc/resolver/ensem.dev`). **Never** create a public/Cloudflare record for it. **`view.ensem.dev` is the public name** for the live-views passcode lane (the 2026-12-20 base flip): it is the origin minted into Public URLs. DNS scope note: from THIS host only the LAN resolver is measurable — it answers `10.44.0.1` for BOTH names; public-DNS reachability beyond that is not asserted here (the deployment record of 2026-12-18 measured `view.ensem.dev` Cloudflare-proxied and `www` with no public A record).
 - VM live binds `0.0.0.0` but **ufw admits 9797/tcp only from the 5 k8s node IPs** — the guard chain cannot be bypassed over the LAN.
 - Mac live is **127.0.0.1 only** — it is not, and must never be, on the public chain.
 - Human/admin access to the VM daemons is via SSH tunnel from the Mac:

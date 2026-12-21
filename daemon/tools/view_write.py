@@ -546,33 +546,16 @@ def create_view_write_tools(
     ) -> str:
         """Publish an HTML page as a passcode-gated public link.
 
-        Writes ONE HTML document under the daemon-global ``reports``
-        root and returns the PUBLIC URL + the 6-char passcode in a
-        single call. The public URL is shared AS RETURNED: it carries
-        the passcode as a ``?passcode=`` URL param, so the reader is
-        not prompted for the code. A link WITHOUT the param still shows
-        the gate form. The ``Passcode`` line is kept separately, and
-        the ``Authenticated URL`` line carries NO param.
+        Writes ONE HTML document under the daemon-global reports live-view root and returns the PUBLIC URL + the 6-char passcode in one call; the public URL carries the passcode as a ?passcode= param.
 
         Args:
-            path: Relative path under the ``reports`` root. ``.html`` is
-                appended when the path carries no extension; any other
-                extension is refused.
-            html: The full HTML document. Served byte-for-byte — the
-                tool never wraps, mutates or sanitises it.
-            title: Human label (1-200 chars). Echoed only.
-            overwrite: Replace an existing page. Without it, an
-                existing path is an error and the original bytes stay.
-            refresh: Bump the passcode generation — new code, outstanding
-                grants revoked. The lockout-recovery path.
+            path: Relative path under the reports root; .html appended when the path has no extension, any other extension is refused.
+            html: The full HTML document — served byte-for-byte, never wrapped or sanitised.
+            title: Human label (1-200 chars); echoed only.
+            overwrite: Replace an existing page; without it the path errors and the original bytes stay.
+            refresh: New passcode (outstanding grants revoked); lockout recovery.
 
-        Returns:
-            A stable labeled-line string: ``Public URL`` / ``Passcode``
-            / ``Authenticated URL`` / ``Generation`` / ``Locked`` (the
-            five ``view_link``-compatible lines) followed by ``Title`` /
-            ``Bytes`` / ``Overwrote``. On any rejection, a typed
-            ``"Error: ..."`` string — never a partial URL, never a
-            crash.
+        Returns the view_link-compatible labeled lines (Public URL / Passcode / Authenticated URL / Generation / Locked) plus Title / Bytes / Overwrote; on rejection a typed "Error: ..." string. view_write is ARI-ONLY: the category is privileged and the tool body re-checks the calling agent, so an unauthorized caller writes NOTHING and mints NO passcode row.
         """
         # ── LAYER 3: the in-body privilege gate ──────────────────
         # FIRST statement in the body — BEFORE path validation,
@@ -1038,7 +1021,9 @@ Returns:
     a ``?passcode=`` URL param, so the reader is not prompted for the
     code; a link WITHOUT the param still shows the gate form. The
     ``Passcode`` line is kept separately, and the ``Authenticated URL``
-    line carries NO param.
+    line carries NO param. The ``Authenticated URL`` line's base is
+    ``live_views.authenticated_base_url`` (fallback:
+    ``external_base_url``).
 
     The first five lines are byte-compatible with ``view_link``'s shape.
     A ``Hint:`` line is appended when the passcode is locked; a
@@ -1062,7 +1047,42 @@ Notes:
       allow-list is ari-only, and the tool body re-checks the calling
       agent — an unauthorized caller writes NOTHING and mints NO
       passcode row.
+
+Previous model-facing description (preserved verbatim):
+
+Writes ONE HTML document under the daemon-global ``reports``
+root and returns the PUBLIC URL + the 6-char passcode in a
+single call. The public URL is shared AS RETURNED: it carries
+the passcode as a ``?passcode=`` URL param, so the reader is
+not prompted for the code. A link WITHOUT the param still shows
+the gate form. The ``Passcode`` line is kept separately, and
+the ``Authenticated URL`` line carries NO param. The
+``Authenticated URL`` line's base is
+``live_views.authenticated_base_url`` (fallback:
+``external_base_url``).
+
+Args:
+    path: Relative path under the ``reports`` root. ``.html`` is
+        appended when the path carries no extension; any other
+        extension is refused.
+    html: The full HTML document. Served byte-for-byte — the
+        tool never wraps, mutates or sanitises it.
+    title: Human label (1-200 chars). Echoed only.
+    overwrite: Replace an existing page. Without it, an
+        existing path is an error and the original bytes stay.
+    refresh: Bump the passcode generation — new code, outstanding
+        grants revoked. The lockout-recovery path.
+
+Returns:
+    A stable labeled-line string: ``Public URL`` / ``Passcode``
+    / ``Authenticated URL`` / ``Generation`` / ``Locked`` (the
+    five ``view_link``-compatible lines) followed by ``Title`` /
+    ``Bytes`` / ``Overwrote``. On any rejection, a typed
+    ``"Error: ..."`` string — never a partial URL, never a
+    crash.
+
 """
+    view_write._slim_doc_target = True
 
     return [view_write]
 
