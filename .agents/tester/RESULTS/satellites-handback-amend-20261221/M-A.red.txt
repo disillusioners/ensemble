@@ -1,37 +1,37 @@
-[satellites_promote_handback_test] scratch=/tmp/satellites_handback_pack_YHbgoo root=/home/nea/ensemble-src-wt-satellites-roll-silent-exit
-[fence] scratch port: 18542 (10000-19999, free, outside the forbidden set)
+[satellites_promote_handback_test] scratch=/tmp/satellites_handback_pack_IE1OTz root=/home/nea/ensemble-src-wt-satellites-roll-silent-exit
+[fence] scratch port: 16195 (10000-19999, free, outside the forbidden set)
 === case 1: active + one listener + 200 => satellite rolled: ok ===
-[case1] OK: 'satellite rolled: ok (unit=ensemble-satellite-views@handback-pack.service port=18542 pid=4242'
+[case1] OK: 'satellite rolled: ok (unit=ensemble-satellite-views@handback-pack.service port=16195 pid=4242'
 [case1] OK: 'elapsed='
-[case1] FAIL journal [satellite_rolled]: expected prefix 'satellite rolled: ok (unit=ensemble-satellite-views@handback-pack.service port=18542' got ''
+[case1] FAIL journal [satellite_rolled]: expected prefix 'satellite rolled: ok (unit=ensemble-satellite-views@handback-pack.service port=16195' got ''
 [case1] OK: rc=0 (non-fatal contract)
 === case 1b: dual-stack WILDCARD bind => ONE listener => satellite rolled: ok (F4) ===
 [case1b] raw ss rows for the wildcard pair: 2 (2 = the two wildcard rows; the collapse must count it as 1)
-[case1b] OK: 'satellite rolled: ok (unit=ensemble-satellite-views@handback-pack.service port=18542'
-[case1b] FAIL journal [satellite_rolled]: expected prefix 'satellite rolled: ok (unit=ensemble-satellite-views@handback-pack.service port=18542' got ''
+[case1b] OK: 'satellite rolled: ok (unit=ensemble-satellite-views@handback-pack.service port=16195'
+[case1b] FAIL journal [satellite_rolled]: expected prefix 'satellite rolled: ok (unit=ensemble-satellite-views@handback-pack.service port=16195' got ''
 [case1b] OK: rc=0 (non-fatal contract)
 === case 2: unit inactive => FAILED unit-inactive ===
-[case2] OK: 'satellite rolled: FAILED unit-inactive (unit=ensemble-satellite-views@handback-pack.service port=18542'
+[case2] OK: 'satellite rolled: FAILED unit-inactive (unit=ensemble-satellite-views@handback-pack.service port=16195'
 [case2] OK: 'last_state=inactive'
-[case2] OK journal [satellite_rolled]: satellite rolled: FAILED unit-inactive (unit=ensemble-satellite-views@handback-pack.service port=18542 last_state=inactive elapsed=2s)
+[case2] OK journal [satellite_rolled]: satellite rolled: FAILED unit-inactive (unit=ensemble-satellite-views@handback-pack.service port=16195 last_state=inactive elapsed=2s)
 [case2] OK: rc=0 (non-fatal contract)
 === case 3: active with MainPID=0 => FAILED no-mainpid ===
-[case3] OK: 'satellite rolled: FAILED no-mainpid (unit=ensemble-satellite-views@handback-pack.service port=18542'
+[case3] OK: 'satellite rolled: FAILED no-mainpid (unit=ensemble-satellite-views@handback-pack.service port=16195'
 [case3] OK: 'last_state=active'
-[case3] OK journal [satellite_rolled]: satellite rolled: FAILED no-mainpid (unit=ensemble-satellite-views@handback-pack.service port=18542 last_state=active elapsed=2s)
+[case3] OK journal [satellite_rolled]: satellite rolled: FAILED no-mainpid (unit=ensemble-satellite-views@handback-pack.service port=16195 last_state=active elapsed=2s)
 [case3] OK: rc=0 (non-fatal contract)
 === case 4: two listeners => FAILED listener-count=2 ===
-[case4] OK: 'satellite rolled: FAILED listener-count=2 (unit=ensemble-satellite-views@handback-pack.service port=18542'
-[case4] OK journal [satellite_rolled]: satellite rolled: FAILED listener-count=2 (unit=ensemble-satellite-views@handback-pack.service port=18542 elapsed=2s)
+[case4] OK: 'satellite rolled: FAILED listener-count=2 (unit=ensemble-satellite-views@handback-pack.service port=16195'
+[case4] OK journal [satellite_rolled]: satellite rolled: FAILED listener-count=2 (unit=ensemble-satellite-views@handback-pack.service port=16195 elapsed=2s)
 [case4] OK: rc=0 (non-fatal contract)
 === case 5: listener answering 503 => FAILED livez=503 ===
-[case5] OK: 'satellite rolled: FAILED livez=503 (unit=ensemble-satellite-views@handback-pack.service port=18542'
-[case5] OK journal [satellite_rolled]: satellite rolled: FAILED livez=503 (unit=ensemble-satellite-views@handback-pack.service port=18542 elapsed=2s)
+[case5] OK: 'satellite rolled: FAILED livez=503 (unit=ensemble-satellite-views@handback-pack.service port=16195'
+[case5] OK journal [satellite_rolled]: satellite rolled: FAILED livez=503 (unit=ensemble-satellite-views@handback-pack.service port=16195 elapsed=2s)
 [case5] OK: rc=0 (non-fatal contract)
 === case 6: state never readable within the budget => FAILED timeout ===
-[case6] OK: 'satellite rolled: FAILED timeout (unit=ensemble-satellite-views@handback-pack.service port=18542'
+[case6] OK: 'satellite rolled: FAILED timeout (unit=ensemble-satellite-views@handback-pack.service port=16195'
 [case6] OK: 'waited=2s'
-[case6] OK journal [satellite_rolled]: satellite rolled: FAILED timeout (unit=ensemble-satellite-views@handback-pack.service port=18542 waited=2s elapsed=2s)
+[case6] OK journal [satellite_rolled]: satellite rolled: FAILED timeout (unit=ensemble-satellite-views@handback-pack.service port=16195 waited=2s elapsed=2s)
 [case6] OK: rc=0 (non-fatal contract)
 === case 7: manager disabled => satellite handback: skipped (manager disabled) ===
 [case7] OK: 'satellite handback: skipped (manager disabled'
@@ -50,26 +50,39 @@
 === case 10: malformed target spec => skipped, non-fatal ===
 [case10] OK: 'malformed target'
 [case10] OK: 'malformed target'
-=== caseP1: DERIVED-HOST — the unit Environment host (127.0.0.2) is the livez target, NOT loopback ===
-[caseP1] OK: 'satellite rolled: ok (unit=ensemble-satellite-views@handback-pack.service port=18542'
-[caseP1] FAIL journal [satellite_rolled]: expected prefix 'satellite rolled: ok (unit=ensemble-satellite-views@handback-pack.service port=18542' got ''
+=== caseP1: DERIVED-HOST — the unit Environment host (127.0.0.2) is the livez target: a SPECIFIC bind address, not the default 127.0.0.1 ===
+[caseP1] OK: 'satellite rolled: ok (unit=ensemble-satellite-views@handback-pack.service port=16195'
+[caseP1] FAIL journal [satellite_rolled]: expected prefix 'satellite rolled: ok (unit=ensemble-satellite-views@handback-pack.service port=16195' got ''
 [caseP1] OK: 'satellite rolled: ok'
 === caseP1c: manifest fallback (tier 3) — no override, no unit Environment, @dev unit => 127.0.0.1 ===
-[caseP1c] OK: 'satellite rolled: ok (unit=ensemble-satellite-views@dev.service port=18542'
-=== caseP2: NEGATIVE — specific-bind listener + livez URL forced to loopback => FAILED livez=000, never a false ok ===
-[caseP2] OK: 'satellite rolled: FAILED livez=000 (unit=ensemble-satellite-views@handback-pack.service port=18542'
+[caseP1c] OK: 'satellite rolled: ok (unit=ensemble-satellite-views@dev.service port=16195'
+=== caseP2: NEGATIVE — specific-bind listener (127.0.0.2) + livez URL forced to a DIFFERENT address (the default 127.0.0.1) => FAILED livez=000, never a false ok ===
+[caseP2] OK: 'satellite rolled: FAILED livez=000 (unit=ensemble-satellite-views@handback-pack.service port=16195'
 [caseP2] OK: absent 'satellite rolled: ok'
-[caseP2] OK journal [satellite_rolled]: satellite rolled: FAILED livez=000 (unit=ensemble-satellite-views@handback-pack.service port=18542 elapsed=2s)
+[caseP2] OK journal [satellite_rolled]: satellite rolled: FAILED livez=000 (unit=ensemble-satellite-views@handback-pack.service port=16195 elapsed=2s)
 === caseP3: ENV-SCOPE SKIP — self-env=dev => named skip row, no wait, no FAILED ===
 [caseP3] OK: 'satellite handback: skipped (not armed for env=dev)'
 [caseP3] OK: absent 'FAILED'
 [caseP3] OK journal [satellite_handback]: satellite handback: skipped (not armed for env=dev)
 [caseP3] OK: skipped in 0s (no wait budget burned)
 [caseP3] OK: rc=0
+=== caseP4: UNRESOLVED bind host => UNDETERMINED verdict, FAIL FAST (no wait budget burned) ===
+[caseP4] OK: 'satellite rolled: UNDETERMINED host-unresolved (unit=ensemble-satellite-views@sandbox.service port=16195'
+[caseP4] OK: absent 'FAILED'
+[caseP4] OK: absent 'satellite rolled: ok'
+[caseP4] OK journal [satellite_rolled]: satellite rolled: UNDETERMINED host-unresolved (unit=ensemble-satellite-views@sandbox.service port=16195 — no bind host resolved: set ENSEMBLE_SATELLITES_HANDBACK_HOST or fix the unit Environment)
+[caseP4] OK: undetermined verdict in 0s (no wait budget burned)
+[caseP4] OK: rc=0 (non-fatal contract)
+=== caseP5: EMPTY target spec => named skip row (no targets), no probe, no wait ===
+[caseP5] OK: 'satellite handback: skipped (no targets)'
+[caseP5] OK: absent 'satellite rolled'
+[caseP5] OK journal [satellite_handback]: satellite handback: skipped (no targets)
+[caseP5] OK: skipped in 0s (no wait budget burned)
+[caseP5] OK: rc=0
 === tripwire + syntax legs ===
 [tripwire] OK: stub log clean (the real systemctl was never reachable)
-[tripwire] OK: stub saw 31 '--user show' invocation(s) only
+[tripwire] OK: stub saw 32 '--user show' invocation(s) only
 [syntax] OK: bash -n clean on lib.sh + promote.sh
-[pack] assertions passed: 50; listeners: 0
+[pack] assertions passed: 61; listeners: 0
 RESULT: FAIL
-[cleanup] scratch removed: /tmp/satellites_handback_pack_YHbgoo
+[cleanup] scratch removed: /tmp/satellites_handback_pack_IE1OTz

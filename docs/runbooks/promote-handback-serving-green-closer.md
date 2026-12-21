@@ -408,9 +408,9 @@ port 9850, livez `/views/livez`) it runs a bounded wait (default 90 s,
 env-overridable) asserting: unit ACTIVE with a live MainPID
 (`systemctl --user show`), exactly ONE listening socket on the declared port
 (`ss`, documented `lsof` fallback), and `/views/livez` answering 200 —
-**probed at the deployment's BIND HOST, never loopback** (the live views
-satellite binds `192.168.1.151:9850`, so a `127.0.0.1` probe can never
-go green on the live host). Host precedence (first that resolves wins):
+**probed at the deployment's own BIND HOST** (the live views satellite binds
+`192.168.1.151:9850`, so a probe at any OTHER address — `127.0.0.1` included —
+can never go green on the live host). Host precedence (first that resolves wins):
 (1) the literal `ENSEMBLE_SATELLITES_HANDBACK_HOST` override; (2) the
 running unit's `ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST` (from
 `systemctl --user show <unit> -p Environment`); (3) the satellite manifest
@@ -418,9 +418,10 @@ default for that deployment (`daemon/satellites/manifest.py`
 `LIVE_BIND_HOST` = `192.168.1.151` for live/demo, `127.0.0.1` for dev —
 mirrored in the shell, the daemon module is never imported). The third
 target field (a full `http(s)://` URL) still WINS over every host
-derivation. When no host resolves the livez stage is UNDETERMINED (never
-a fabricated loopback probe) and the target reports `FAILED timeout` with
-a `host=unresolved` suffix + a one-line `_warn`.
+derivation. When NO host resolves, the livez stage is UNDETERMINED (never a
+fabricated loopback probe): the target reports the DISTINCT verdict
+`satellite rolled: UNDETERMINED host-unresolved (…)`, FAILS FAST (no wait
+budget burned, no probe) and stays non-fatal — see §11.1.
 The listener count is **wildcard-collapsed**: a dual-stack wildcard bind
 (`0.0.0.0:P` + `[::]:P`, one logical listener) counts as ONE, each specific
 address counts individually, and a wildcard plus a specific address on the
@@ -445,23 +446,74 @@ doctrine covers the manager-disabled row
 `.env`, read WITHOUT printing any value) and the check-disabled escape hatch
 (`satellite handback: skipped (check disabled)`).
 
+**The empty-target skip (X8).** A target spec that yields NO checkable target
+— an all-empty `ENSEMBLE_SATELLITES_HANDBACK_TARGETS` (a spec of separators
+only, e.g. `;;`), or a spec whose every entry is malformed — used to return 0
+with NEITHER a log line NOR a journal row (the only hand-back exit lacking
+both). It now emits the NAMED skip row
+`satellite handback: skipped (no targets)` (event `satellite_handback`) plus a
+one-line `_warn`: nothing was probed, nothing was waited on, and the promote is
+untouched. (An EMPTY value of the variable is NOT an empty spec — it falls
+back to the default live target.)
+
 **What the journal says** (event `satellite_rolled`, plus the ceremony log —
 `_warn` for the FAILED shapes):
 
 - `satellite rolled: ok (unit=… port=… pid=… elapsed=…s)` — the roll ended in
   a verified, serving satellite.
 - `satellite rolled: FAILED unit-inactive | no-mainpid | listener-count=<n> |
-  livez=<code> | timeout` — each named reason is the LAST concrete failing
-  observation at the deadline; `timeout` means the state was never READABLE
-  (not evidence of a down satellite — check the user bus / `systemctl` from
-  the executor's context first).
+  livez=<code> | livez-undetermined | timeout` — each named reason is the LAST
+  concrete failing observation at the deadline; `timeout` means the state was
+  never READABLE (not evidence of a down satellite — check the user bus /
+  `systemctl` from the executor's context first); `livez-undetermined` means
+  the livez stage could not be READ at all (no probe result — e.g. the curl
+  binary was absent), NOT that the satellite answered badly.
+- `satellite rolled: UNDETERMINED host-unresolved (unit=… port=… — no bind
+  host resolved: set ENSEMBLE_SATELLITES_HANDBACK_HOST or fix the unit
+  Environment)` — the satellite was NEVER probed (no bind host resolved): this
+  is neither an ok nor a FAILED verdict, and it costs no wait budget. See
+  §11.1.
 - Skip rows (event `satellite_handback`): `satellite handback: skipped
   (manager disabled)` (`ENSEMBLE_SATELLITES_ENSURE` a false token in the
   ambient env or the install `.env` — read WITHOUT printing any value),
   `satellite handback: skipped (check disabled)`
   (`ENSEMBLE_SATELLITES_HANDBACK_CHECK=0`), and
   `satellite handback: skipped (not armed for env=<env>)` (W5 — the env is
-  not an armed satellite deployment).
+  not an armed satellite deployment), and
+  `satellite handback: skipped (no targets)` (X8 — the target spec yielded no
+  checkable target).
+
+### 11.1 The UNDETERMINED verdict — no bind host resolved
+
+When NONE of the three host sources resolves, the livez stage cannot be
+probed at all. That is NOT a failure verdict and NOT a timeout — the check
+emits a DISTINCT verdict, fails fast and says so loudly:
+
+```
+satellite rolled: UNDETERMINED host-unresolved (unit=… port=… — no bind host resolved: set ENSEMBLE_SATELLITES_HANDBACK_HOST or fix the unit Environment)
+```
+
+* **What it means.** The satellite was NEVER probed: the verdict says NOTHING
+  about the satellite's health (it may be perfectly serving). It is the
+  operator's cue that the CHECK could not see — the mirror image of
+  `FAILED timeout` (where the check could not READ the unit state).
+* **Fail fast.** No wait budget is burned — no 90 s poll and no livez probe;
+  the target returns immediately. The verdict stays NON-FATAL: the check
+  returns 0 and the promote's exit codes (0 committed · 1 rolled back ·
+  78 refusal) are untouched.
+* **The two ways to fix it.**
+  1. **The operator override** — set `ENSEMBLE_SATELLITES_HANDBACK_HOST=<bind
+     host>` for the promote (it wins over every host derivation).
+  2. **The unit's own Environment** — fix
+     `ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST` in the satellite unit's
+     systemd `Environment=` so the running unit reports its real bind address.
+     (The manifest default for an unknown `@env` is deliberately ABSENT — the
+     shell never fabricates a host.)
+* A full-URL target (the third target field, `http(s)://…`) bypasses the host
+  derivation entirely and is therefore never UNDETERMINED.
+* **Loudness.** The verdict rides the ceremony log at WARN level (`_warn`)
+  and the journal (event `satellite_rolled`) — grep
+  `satellite rolled: UNDETERMINED` in the promote log.
 
 **Placement — after `lock_release`, non-fatal.** The hand-back runs AFTER
 `lock_release` (outside the pipeline lock) and is non-fatal by contract:
@@ -484,7 +536,9 @@ never a steady state).
 burned its bounded retries — the satellite is down and automatic recovery
 gave up), a `start-refused:*` / `ensure:exception` / `start-failed:unit-busy`
 row is the newest terminal, or a `satellite rolled: FAILED` line persists
-across two promotes. The full reading — the audit tail per env, the monitor's
+across two promotes. A `satellite rolled: UNDETERMINED host-unresolved` line
+is a DIFFERENT signal: the check could not see the satellite at all — fix the
+host resolution (§11.1) before reading anything into the satellite's health. The full reading — the audit tail per env, the monitor's
 `reensure:attempt|recovered|exhausted` rows and the escalation ladder — lives
 in `docs/runbooks/satellites-cutover.md` §9 (the authoritative operator
 procedure for the satellite side).

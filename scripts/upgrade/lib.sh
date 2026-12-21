@@ -15308,8 +15308,20 @@ _satellite_handback_check_target() {
             fi
             ;;
     esac
+    # X4: NO bind host resolved ⇒ the livez stage is UNDETERMINED — never a
+    # timeout, never a fabricated loopback probe, and never an ok/FAILED
+    # verdict. A DISTINCT verdict line, LOUD (_warn), FAIL FAST (no wait
+    # budget burned, no polling) and NON-FATAL (rc 0 — the promote's exit
+    # code is untouched). The two ways out: set the operator override
+    # (ENSEMBLE_SATELLITES_HANDBACK_HOST) or fix the unit's own
+    # ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST Environment.
     if [ -z "$url" ]; then
-        _warn "satellite handback: livez host UNRESOLVED for unit=$unit (no ENSEMBLE_SATELLITES_HANDBACK_HOST override, no ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST in the unit Environment, no manifest row for its @env) — the livez stage is undeterminable (never probed at loopback)"
+        start_s="$(_now_epoch)"
+        elapsed=$(( $(_now_epoch) - start_s ))
+        detail="satellite rolled: UNDETERMINED host-unresolved (unit=$unit port=$port — no bind host resolved: set ENSEMBLE_SATELLITES_HANDBACK_HOST or fix the unit Environment)"
+        _warn "$detail — NON-FATAL for this promote; the satellite was NOT probed (no bind host resolved ⇒ the livez stage is UNDETERMINED, elapsed=${elapsed}s) — set ENSEMBLE_SATELLITES_HANDBACK_HOST or fix the unit's ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST (docs/runbooks/promote-handback-serving-green-closer.md §11)"
+        journal_history_append satellite_rolled "$detail" || true
+        return 0
     fi
     start_s="$(_now_epoch)"
     while :; do
@@ -15333,10 +15345,18 @@ _satellite_handback_check_target() {
                                         return 0
                                     fi
                                     last_fail="livez=$code"
+                                else
+                                    # X9: curl absent ⇒ the livez stage was
+                                    # UNDETERMINED this poll — a NAMED reason,
+                                    # never a masquerading timeout.
+                                    last_fail="livez-undetermined"
                                 fi
-                                # curl absent ⇒ livez stage undetermined this poll
+                            else
+                                # X9: no URL ⇒ the livez stage is UNDETERMINED
+                                # (defensive: the unresolved-host case returns
+                                # above with its own verdict).
+                                last_fail="livez-undetermined"
                             fi
-                            # url unresolved ⇒ livez stage undetermined this poll
                         else
                             last_fail="listener-count=$nlisten"
                         fi
@@ -15360,10 +15380,11 @@ _satellite_handback_check_target() {
         unit-inactive) extra=" last_state=$state" ;;
         no-mainpid)    extra=" last_state=active" ;;
         timeout)       extra=" waited=${wait_s}s" ;;
+        livez-undetermined) extra=" the livez stage could not be READ (no probe result)" ;;
     esac
-    if [ -z "$url" ]; then
-        extra="${extra} host=unresolved"
-    fi
+    # X4: the unresolved-host case never reaches this deadline (it returns its
+    # own UNDETERMINED verdict above), so there is no `host=unresolved` suffix
+    # here any more.
     detail="satellite rolled: FAILED $reason (unit=$unit port=$port${extra} elapsed=${elapsed}s)"
     _warn "$detail — NON-FATAL for this promote; the default-ON re-ensure monitor retries (satellite_audit_events rows reensure:attempt|recovered|exhausted); escalate on reensure:exhausted or a persisting FAILED (docs/runbooks/satellites-cutover.md)"
     journal_history_append satellite_rolled "$detail" || true
@@ -15402,6 +15423,7 @@ satellite_handback_check() {
         fi
     fi
     local spec t unit rest port livez
+    local targets_parsed=0
     spec="${ENSEMBLE_SATELLITES_HANDBACK_TARGETS:-ensemble-satellite-views@live.service|9850|/views/livez}"
     spec="$(printf '%s' "$spec" | tr ';' '\n')"
     while IFS= read -r t; do
@@ -15434,10 +15456,20 @@ satellite_handback_check() {
             journal_history_append satellite_handback "satellite handback: skipped (malformed target)" || true
             continue
         fi
+        targets_parsed=$((targets_parsed+1))
         _satellite_handback_check_target "$unit" "$port" "$livez" || true
     done <<EOF_SAT_HB_TARGETS
 $spec
 EOF_SAT_HB_TARGETS
+    # X8: an all-empty target spec (or a spec whose every entry was rejected)
+    # used to return 0 with NO log and NO journal row — the only hand-back
+    # exit lacking both. A NAMED skip row now says so out loud: nothing was
+    # probed, nothing was waited on, and the promote is untouched.
+    if [ "$targets_parsed" -eq 0 ]; then
+        _warn "satellite handback: skipped (no targets) — no target was checked (the target spec yielded no checkable target)"
+        journal_history_append satellite_handback "satellite handback: skipped (no targets)" || true
+        return 0
+    fi
     return 0
 }
 

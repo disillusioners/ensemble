@@ -6,8 +6,11 @@
 # Limit:   Layer-2 `timeout 240 --kill-after=10` around the inner body; the
 #          caller wraps `timeout 300`. rc map: 0 PASS · 1 FAIL · 124 TIMEOUT.
 # Scope:   G7 / DD10 — the promote hand-back check (`satellite_handback_check`,
-#          scripts/upgrade/lib.sh): the seven verdict shapes + the NON-FATAL
-#          exit-code contract + the .env secret-hygiene fence.
+#          scripts/upgrade/lib.sh): the verdict shapes (ok / the named FAILED
+#          reasons / the UNDETERMINED host-unresolved verdict) + the named
+#          skip rows (manager disabled / check disabled / not armed for env /
+#          no targets) + the NON-FATAL exit-code contract + the .env
+#          secret-hygiene fence.
 #
 # ---------------------------------------------------------------- FENCE FACTS
 # * NO live acts: promote.sh / stage.sh / restart.sh / rollback.sh are NEVER
@@ -61,9 +64,10 @@ usage() {
 Usage: satellites_promote_handback_test.sh [--help]
 
 Runs the SATELLITES promote hand-back check pack (G7 / DD10 of the
-roll-silent-exit fix plan): seven verdict cases against a stubbed systemctl
-and a scratch fake listener, plus the non-fatal exit-code contract and the
-.env secret-hygiene fence.
+roll-silent-exit fix plan): the verdict cases against a stubbed systemctl
+and a scratch fake listener, the UNDETERMINED host-unresolved verdict, the
+named skip rows, the non-fatal exit-code contract and the .env
+secret-hygiene fence.
 
 Environment:
   SATHB_KEEP      keep the scratch dir (default: removed by the cleanup trap).
@@ -579,14 +583,17 @@ run_check_reset() {   # $1 = case tag; the caller pre-sets per-case env files
     RC=$?
 }
 
-echo "=== caseP1: DERIVED-HOST — the unit Environment host (127.0.0.2) is the livez target, NOT loopback ==="
+echo "=== caseP1: DERIVED-HOST — the unit Environment host (127.0.0.2) is the livez target: a SPECIFIC bind address, not the default 127.0.0.1 ==="
 echo active > "$SCRATCH/mode"
 printf 'ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST=127.0.0.2\n' > "$SATHB_STUB_ENV"
 start_listener 200 "host:127.0.0.2"
 sleep 0.5
 run_check_reset "caseP1"
-# the listener answers ONLY on 127.0.0.2: a loopback probe can never be 200,
-# so `ok` proves the URL was built from the derived host
+# the listener answers ONLY on 127.0.0.2 — a DIFFERENT address than the
+# default 127.0.0.1: a probe at any other address can never be 200, so `ok`
+# proves the URL was built from the derived host. (127.0.0.2 IS loopback —
+# the mechanism pinned here is "the derived SPECIFIC bind address vs a
+# different address", never "non-loopback".)
 assert_contains "caseP1" "$OUT" "satellite rolled: ok (unit=$FAKE_UNIT port=$LISTEN_PORT"
 assert_journal "caseP1" "satellite_rolled" "satellite rolled: ok (unit=$FAKE_UNIT port=$LISTEN_PORT"
 # precedence tier 1: a literal ENSEMBLE_SATELLITES_HANDBACK_HOST wins over the
@@ -610,7 +617,7 @@ stop_listeners || FAIL=1
 printf '%s\n' "$FAKE_UNIT" > "$SATHB_STUB_UNIT"
 printf 'ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST=127.0.0.1\n' > "$SATHB_STUB_ENV"
 
-echo "=== caseP2: NEGATIVE — specific-bind listener + livez URL forced to loopback => FAILED livez=000, never a false ok ==="
+echo "=== caseP2: NEGATIVE — specific-bind listener (127.0.0.2) + livez URL forced to a DIFFERENT address (the default 127.0.0.1) => FAILED livez=000, never a false ok ==="
 echo active > "$SCRATCH/mode"
 start_listener 200 "host:127.0.0.2"
 sleep 0.5
@@ -637,6 +644,41 @@ if [ "$P3_WALL" -lt 5 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseP3] OK: s
 if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseP3] OK: rc=0"; else echo "[caseP3] FAIL: rc=$RC"; FAIL=1; fi
 echo active > "$SCRATCH/mode"
 unset _SAT_SELF_ENV_DONE _SAT_SELF_ENV
+
+echo "=== caseP4: UNRESOLVED bind host => UNDETERMINED verdict, FAIL FAST (no wait budget burned) ==="
+# No ENSEMBLE_SATELLITES_HANDBACK_HOST override, no
+# ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST in the unit Environment, and no
+# manifest row for the unit's @env (sandbox) ⇒ NO bind host resolves at all.
+printf '%s\n' "ensemble-satellite-views@sandbox.service" > "$SATHB_STUB_UNIT"
+: > "$SATHB_STUB_ENV"
+fresh_install "caseP4"
+unset _SAT_SELF_ENV_DONE _SAT_SELF_ENV
+P4_START="$(_now_epoch 2>/dev/null || date +%s)"
+OUT="$(ENSEMBLE_SATELLITES_HANDBACK_TARGETS="ensemble-satellite-views@sandbox.service|$LISTEN_PORT|/views/livez" satellite_handback_check 2>&1)"
+RC=$?
+P4_WALL="$(( $(_now_epoch 2>/dev/null || date +%s) - P4_START ))"
+assert_contains "caseP4" "$OUT" "satellite rolled: UNDETERMINED host-unresolved (unit=ensemble-satellite-views@sandbox.service port=$LISTEN_PORT"
+assert_absent "caseP4" "$OUT" "FAILED"
+assert_absent "caseP4" "$OUT" "satellite rolled: ok"
+assert_journal "caseP4" "satellite_rolled" "satellite rolled: UNDETERMINED host-unresolved (unit=ensemble-satellite-views@sandbox.service port=$LISTEN_PORT"
+if [ "$P4_WALL" -lt 5 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseP4] OK: undetermined verdict in ${P4_WALL}s (no wait budget burned)"; else echo "[caseP4] FAIL: took ${P4_WALL}s (the wait budget was polled)"; FAIL=1; fi
+if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseP4] OK: rc=0 (non-fatal contract)"; else echo "[caseP4] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
+# restore the pack's default stub shape for the legs that follow
+printf '%s\n' "$FAKE_UNIT" > "$SATHB_STUB_UNIT"
+printf 'ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST=127.0.0.1\n' > "$SATHB_STUB_ENV"
+
+echo "=== caseP5: EMPTY target spec => named skip row (no targets), no probe, no wait ==="
+fresh_install "caseP5"
+unset _SAT_SELF_ENV_DONE _SAT_SELF_ENV
+P5_START="$(_now_epoch 2>/dev/null || date +%s)"
+OUT="$(ENSEMBLE_SATELLITES_HANDBACK_TARGETS=';;' satellite_handback_check 2>&1)"
+RC=$?
+P5_WALL="$(( $(_now_epoch 2>/dev/null || date +%s) - P5_START ))"
+assert_contains "caseP5" "$OUT" "satellite handback: skipped (no targets)"
+assert_absent "caseP5" "$OUT" "satellite rolled"
+assert_journal "caseP5" "satellite_handback" "satellite handback: skipped (no targets)"
+if [ "$P5_WALL" -lt 5 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseP5] OK: skipped in ${P5_WALL}s (no wait budget burned)"; else echo "[caseP5] FAIL: skip took ${P5_WALL}s"; FAIL=1; fi
+if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseP5] OK: rc=0"; else echo "[caseP5] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
 
 echo "=== tripwire + syntax legs ==="
 TRIP="$(grep -c 'TRIPWIRE' "$SATHB_STUB_LOG" 2>/dev/null || true)"

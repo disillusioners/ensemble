@@ -19,6 +19,12 @@
 #            M-C  the listener-count check neutered (any count accepted as
 #                 one) ⇒ case4's two-listener assertion goes RED (the two
 #                 reuseport listeners then answer 200 and the check says ok)
+#            M-D  the env-scope skip deleted (the W5 gate) ⇒ caseP3's
+#                 "skipped (not armed for env=dev)" assertion goes RED (the
+#                 check then polls and journals a FAILED row for a dev env)
+#            M-E  the livez URL forced to loopback (127.0.0.1) ⇒ caseP1's
+#                 `satellite rolled: ok` assertion goes RED (the derived
+#                 SPECIFIC bind address is never honoured ⇒ livez=000)
 #          Plus a CONTROL run on a pristine COPY: it must stay GREEN (proves
 #          the copy mechanism itself does not cause the reds).
 #
@@ -39,8 +45,11 @@
 #     `timeout --kill-after=10 280` (SATHM_INNER=1) and maps 124/137 →
 #     "RESULT: TIMEOUT" (exit 124).
 #   Layer 1 (caller): wrap this script with `timeout 300`.
-#   Each inner pack run is itself capped at SATHM_RUN_TIMEOUT (60 s) so four
-#   runs fit the Layer-2 budget (a hang reports INCONCLUSIVE, never RED).
+#   Each inner pack run is itself capped at SATHM_RUN_TIMEOUT (60 s) so six
+#   runs fit the Layer-2 budget (the M-B leg is the slow one — every livez
+#   probe misses and waits out the curl timeout ⇒ ~45 s; the realistic total
+#   is ≈2 min and the 280 s Layer-2 is the backstop — a hang reports
+#   INCONCLUSIVE, never RED).
 #
 # Exactly ONE `RESULT: PASS|FAIL|TIMEOUT` line is always printed.
 #
@@ -56,16 +65,18 @@ usage() {
     cat <<'EOF'
 Usage: satellites_promote_handback_mutation_test.sh [--help]
 
-PIN COVERAGE for the promote hand-back check (G7/DD10): plants three defects
+PIN COVERAGE for the promote hand-back check (G7/DD10): plants five defects
 one at a time in a /tmp COPY of scripts/upgrade/lib.sh and asserts the hand-back
 pack goes RED for each (M-A journal emit removed, M-B wrong livez port,
-M-C listener-count neutered), plus a pristine-copy CONTROL that must stay GREEN.
+M-C listener-count neutered, M-D env-scope skip deleted, M-E livez URL forced
+to loopback), plus a pristine-copy CONTROL that must stay GREEN.
 
 Environment:
   SATHM_KEEP          keep the scratch dir (default: removed by the trap).
   SATHM_EVIDENCE_DIR  evidence output dir (default:
                       .agents/tester/RESULTS/satellites-handback-amend-20261221).
-  SATHM_RUN_TIMEOUT   per inner-pack-run cap in seconds (default 60).
+  SATHM_RUN_TIMEOUT   per inner-pack-run cap in seconds (default 60; the M-B
+                      leg needs ~45 s because every livez probe misses).
 
 Timeouts: Layer-2 280s (kill-after 10s); caller should wrap `timeout 300`.
 Exit codes: 0 PASS, 1 FAIL, 124 TIMEOUT.
@@ -235,10 +246,23 @@ mutate_and_check "M-C" \
     's|if \[ "$nlisten" = "1" \]; then|if [ -n "$nlisten" ]; then|' \
     "[case4] FAIL: missing 'satellite rolled: FAILED listener-count=2"
 
+# M-D: the W5 env-scope skip DELETED ⇒ caseP3 RED (the check then runs for a
+# dev env and journals a FAILED row instead of the named skip row).
+mutate_and_check "M-D" \
+    's|if \[ "$self_env" != "live" \]; then|if false; then|' \
+    "[caseP3] FAIL: missing 'satellite handback: skipped (not armed for env=dev)"
+
+# M-E: the livez URL forced to LOOPBACK (127.0.0.1) instead of the derived
+# host ⇒ caseP1 RED (the derived SPECIFIC bind address is never honoured ⇒
+# livez=000 against a listener bound to 127.0.0.2 only).
+mutate_and_check "M-E" \
+    's|url="http://${host}:${port}${livez}"|url="http://127.0.0.1:${port}${livez}"|' \
+    "[caseP1] FAIL: missing 'satellite rolled: ok"
+
 echo "[pack] mutation legs passed: $PASS_COUNT"
 {
     echo "----------------------------------------"
-    echo "legs passed: $PASS_COUNT of 4 (control + M-A + M-B + M-C)"
+    echo "legs passed: $PASS_COUNT of 6 (control + M-A + M-B + M-C + M-D + M-E)"
 } >> "$SUMMARY"
 if [ "$FAIL" -eq 0 ]; then
     echo "RESULT: PASS"
