@@ -485,7 +485,7 @@ The restored unit brings the static system-bus path back; the ensure task will t
 | `refused-foreign-deployment` | Occupant attributes to ANOTHER root; no signal |
 | `refused-version-unestablished` | E13: occupant's release could not be learned locally; fail safe, kill nothing |
 | `unattributable` | Resolvable pid, attribution None — killed under E8(d); row names it |
-| `started:ok` | Transient unit answered health within the bound (`replacement_verified: false` when the E13 re-verify could not confirm the new listener's release) |
+| `started:ok` | Transient unit answered health within the bound AND the FULL DD6 tuple held: unit ACTIVE + live MainPID + listener + `/views/livez` (the unit half is read on the same tick as the probe; the listener/livez half is the probe's own verdict) AND — on the E13 roll path — the `_verify_new_release` verdict (`replacement_verified: true`). An ABSENT `replacement_verified` key is NOT a proof. A path that cannot prove the tuple never lands here — it lands on `started:unhealthy-after-bound`. |
 | `started:lost-race` | **RECLASSIFIED 2026-12-20 (roll-silent-exit fix):** only when the colliding unit is VERIFIED healthy-serving — unit ACTIVE + live MainPID + listener + `/views/livez` (`peer_verified: true` in detail). A deactivating / ghost / inactive / unknown collider is NOT a benign lost race: it goes to the in-roll bounded retry and ends `started:ok` (verified) or `start-failed:unit-busy` — never a silent END |
 | `start-pending` | **NEW (write-ahead):** committed BEFORE every start attempt; carries `roll_generation` (= the preceding `kill-pending` row id; `null` for a cold START); terminal rows carry the same linkage |
 | `start-failed:unit-busy` | **NEW:** the ghost-window collision survived the in-roll bounded retry (`systemd-run` still refused) — ERROR + alarm; detail carries the last `collider_state_pre`, every failed `systemd-run` rc/stderr and the attempt count |
@@ -493,7 +493,7 @@ The restored unit brings the static system-bus path back; the ensure task will t
 | `reensure:attempt` / `reensure:recovered` / `reensure:exhausted` | **NEW (default-ON re-ensure monitor):** each bounded retry logged + audited; `exhausted` at the attempt cap = the LOUD terminal (ERROR + alarm); healthy ticks reset the counter (§9) |
 | `started:exited:<code>` | Unit EXITED inside the wait window |
 | `started:unhealthy-after-bound` | Unit not living at the 60 s bound; alarm raised; **unit LEFT RUNNING** (not stopped) |
-| `started:replacement-unverified` | **ALARM-ONLY** — never a row outcome: the row stays `started:ok` with `replacement_verified: false` in detail; this string only names the alarm |
+| `started:replacement-unverified` | **ALARM-ONLY** — never a row outcome: the E13 re-verify failed AFTER the unit answered health. The audit ROW lands `started:unhealthy-after-bound` with `replacement_verified: False` in its detail (DD6 — an unverified post-start path is never `started:ok`); this string names the alarm raised alongside it. |
 | `start-refused:<reason>` | The start itself failed (polkit / bus / binary / unit creation) — the deadliest outcome (occupant killed, replacement NOT started); always alarms |
 | `ensure:interrupted` | Task cancelled between kill and start — terminal row; no run ends on a bare `kill-pending` |
 | `skipped-gate` | An arming gate leg failed; nothing ran. Reason `disabled-by-operator` = the operator kill switch `ENSEMBLE_SATELLITES_ENSURE=0` (§2.7) |
@@ -540,11 +540,39 @@ written to the ceremony narrative log (`_log`/`_warn`):
 | `satellite rolled: FAILED livez=<code> (…)` | a listener exists but the edge answers non-200 (`000` = transport failure / timeout) | `curl -sS http://192.168.1.151:9850/views/livez`; a 503 body is the stale-version shape (§4a.3) |
 | `satellite rolled: FAILED timeout (… waited=90s)` | the budget expired with NO readable satellite state — **NOT evidence the satellite is down**; the check could not SEE (the user bus / `systemctl` unreachable from the executor's context) | probe manually: `systemctl --user show 'ensemble-satellite-views@live.service' -p ActiveState -p MainPID` |
 
-Two skip lines exist (event `satellite_handback`):
+Three skip lines exist (event `satellite_handback`):
 `satellite handback: skipped (manager disabled)` — `ENSEMBLE_SATELLITES_ENSURE` is a
 false token (the install `.env` is read WITHOUT printing any value; §2.7) — and
 `satellite handback: skipped (check disabled)` — the check's own escape hatch
-`ENSEMBLE_SATELLITES_HANDBACK_CHECK=0`.
+`ENSEMBLE_SATELLITES_HANDBACK_CHECK=0` — and
+`satellite handback: skipped (not armed for env=<env>)` — the deployment's own env
+(`_supervision_self_env`: `ENSEMBLE_SELF_ENV`, then `INSTALL_DIR/.env`, then
+auto-derive; dev|demo|live|sandbox) is not armed for the satellite (v1 arms LIVE
+only — `daemon/satellites/manifest.py` `load_manifest` `armed_deployments ==
+("live",)`), so a dev/demo/sandbox promote does NOT burn the 90 s wait or journal a
+false `FAILED unit-inactive`; returns 0 WITHOUT polling. An UNRESOLVED self-env
+does NOT skip (fail-open to the check).
+
+**Host derivation (C1).** The livez probe targets the deployment's BIND HOST — never
+loopback by default (the live satellite binds `192.168.1.151:9850`, so a `127.0.0.1`
+probe can never go green on the live host). Precedence (first that resolves wins):
+(1) the literal `ENSEMBLE_SATELLITES_HANDBACK_HOST` override; (2) the running unit's
+`ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST` (from `systemctl --user show <unit>
+-p Environment`); (3) the satellite manifest default for that deployment
+(`daemon/satellites/manifest.py` `LIVE_BIND_HOST` = `192.168.1.151` for live/demo,
+`127.0.0.1` for dev — mirrored in the shell, the daemon module is never imported).
+The third target field (a full `http(s)://` URL) still WINS over every host
+derivation. When no host resolves the livez stage is UNDETERMINED (never a
+fabricated loopback probe) and the target reports `FAILED timeout` with a
+`host=unresolved` suffix + a one-line `_warn`.
+
+**Placement (non-fatal).** The hand-back runs AFTER `lock_release` (outside the
+pipeline lock) and is non-fatal by contract: the function always returns 0, never
+exits, and the call site is `satellite_handback_check || true` — the promote's exit
+codes (0 committed · 1 rolled back · 78 refusal) are UNCHANGED by a FAILED verdict.
+The placement is deliberate: the hand-back verifies a COMMITTED promote (it must not
+hold the pipeline lock for its bounded wait — concurrent promotes are already
+serialized by the commit itself) and it probes the live deployment's bind host.
 
 **The check is NON-FATAL for the promote** (a FAILED verdict never flips the promote's
 exit code — the promote stays committed) **and LOUD** (FAILED lines ride the ceremony
@@ -628,11 +656,35 @@ satellite is not serving while the kingdom-node is up.
 The attempt waits are the shared DD8 schedule (`daemon/satellites/backoff.py`):
 the wait for attempt *n* is `base × 2^(n-1)`, capped at `max_backoff_s`.
 
+**Amendment (2026-12-21) — the monitor may never retry a deterministic refusal.**
+The stand-down set above is now explicit and complete:
+* `skipped-gate` and `refused-predicate:*` are DETERMINISTIC refusals (the arming
+  gate refused; a pre-probe predicate refused). The newest such row ⇒ the tick
+  stands down — NO attempt consumed, NO `reensure:attempt` row, NO
+  `reensure:exhausted` alarm. If the ensure itself RETURNS such an outcome, the
+  attempt it just consumed is rolled back.
+* `ENSEMBLE_SATELLITES_ENSURE=0` STOPS the monitor (§9.4) — the operator's
+  "no satellites" switch now reaches the monitor too.
+* A gate reporting `armed=False` ⇒ stand down (the gate's `armed` verdict is the
+  authority — not the presence of an `env_name`).
+* A unit state that carries an `error` (bus/polkit/binary failure — "cannot see
+  the unit") is UNKNOWN, not "unit is gone": the tick stands down instead of
+  re-ensuring on a guess.
+* The mid-roll guard keys on the ROLL-GENERATION LINKAGE (a roll-progress row
+  with no newer terminal row of the same generation = an OPEN roll), so a long
+  kill ladder or a retry window can no longer outlive the guard; the
+  `3 × post_start_wait_s` age window is only a backstop for a progress row
+  without linkage.
+* The monitor's audit WRITE is timeout-bounded and its audit READ is off the
+  event loop — a wedged database can no longer stall readyz or make the safety
+  net vanish without a trace. The monitor task also carries a done-callback: an
+  unexpected death logs ERROR and alarms; a clean cancel is silent.
+
 ### 9.4 Kill switches
 
 | Switch | Side | Effect of `=0` |
 |---|---|---|
-| `ENSEMBLE_SATELLITES_ENSURE` (house false tokens `0`/`false`/`no`/`off`) | the manager (§2.7) | the ensure never arms (one `skipped-gate` row per start) AND the promote's hand-back check skips (`satellite handback: skipped (manager disabled)`) |
+| `ENSEMBLE_SATELLITES_ENSURE` (house false tokens `0`/`false`/`no`/`off`) | the manager (§2.7) AND the re-ensure monitor | the ensure never arms (one `skipped-gate` row per start) AND the promote's hand-back check skips (`satellite handback: skipped (manager disabled)`) AND the re-ensure monitor NEVER starts (one INFO log at boot, no audit rows, no ensure call) |
 | `ENSEMBLE_SATELLITES_REENSURE` (house false tokens `0`/`false`/`no`/`off`; the same rule as `ENSEMBLE_SATELLITES_ENSURE`) | the monitor | the monitor loop NEVER starts — one INFO log at boot, NO audit rows, no ensure call ever |
 
 `ENSEMBLE_SATELLITES_HANDBACK_CHECK=0` (check only): the post-commit satellites

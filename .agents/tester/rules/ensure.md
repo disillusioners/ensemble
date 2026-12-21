@@ -119,6 +119,40 @@ rulings 1–9 / D13.
   boot, no audit rows)
   - Validation: `satellites_unit_test` (the monitor pins + the real-`satellite_ensure` leg); `satellites_monitor_pins_test` mutation leg (M8 main-up guard dropped ⇒ RED)
 
+- [ ] **The monitor never retries a deterministic refusal (amendment C3)** — `skipped-gate`
+  and `refused-predicate:*` ⇒ stand down with NO attempt consumed and NO exhausted alarm;
+  `ENSEMBLE_SATELLITES_ENSURE=0` stops the monitor at `start()`; a gate reporting
+  `armed=False` ⇒ stand down
+  - Validation: pack `satellites_monitor_pins_test` (M12 skipped-gate stand-down disabled ⇒ RED; M13 refused-predicate stand-down disabled ⇒ RED; M14 the `ENSEMBLE_SATELLITES_ENSURE=0` kill switch disabled ⇒ RED)
+- [ ] **"Cannot see the unit" is not "unit is gone" (amendment W1)** — a unit state carrying
+  `error` ⇒ UNKNOWN ⇒ stand down, ZERO ensure calls
+  - Validation: pack `satellites_monitor_pins_test` (M15: the error-shape guard disabled ⇒ RED)
+- [ ] **The monitor may never die silently (amendment W3)** — both sleeps inside the `try`;
+  a monitor done-callback logs ERROR + alarms on unexpected termination; a clean cancel is silent
+  - Validation: pack `satellites_monitor_pins_test` (M16: the initial sleep moved outside the try ⇒ RED; M19: the done-callback alarm dropped ⇒ RED)
+- [ ] **The monitor's audit I/O is bounded and off the event loop (amendment W2)** — the audit
+  write is timeout-bounded; the audit read goes through the injected `to_thread`
+  - Validation: pack `satellites_monitor_pins_test` (M18: the failed-`reensure:*`-row alarm dropped ⇒ RED)
+- [ ] **The mid-roll guard keys on the roll-generation linkage (amendment W7)** — an OPEN roll
+  (a roll-progress row with no newer terminal row of the same generation) stands down
+  regardless of age; the age window is a backstop only
+  - Validation: pack `satellites_monitor_pins_test` (M17: the linkage ignored ⇒ RED)
+- [ ] **The monitor's own rows are mutation-proven (amendment)** — `reensure:attempt` and
+  `reensure:recovered` each have a mutant
+  - Validation: pack `satellites_monitor_pins_test` (M10: the attempt row dropped ⇒ RED; M11: the recovered row mislabelled ⇒ RED)
+- [ ] **DD6 conformance on the roll path (amendment W6)** — `started:ok` requires unit ACTIVE +
+  live MainPID + listener + `/views/livez` (+ the `_verify_new_release` verdict on the E13
+  roll path); an ABSENT `replacement_verified` key is NOT a proof; a path that cannot prove
+  the tuple lands `started:unhealthy-after-bound` + alarm
+  - Validation: pack `satellites_roll_mutation_test` (M21: the DD6 unit half dropped ⇒ RED; M22: the absent-key proof ⇒ RED); `satellites_roll_rehearsal_test` S2-FULL still lands `started:ok`
+- [ ] **The G1 LOG half is pinned (amendment)** — every terminal outcome emits the
+  `daemon.satellites` outcome LOG LINE, not only the audit row
+  - Validation: pack `satellites_roll_mutation_test` (M20: the emitter's log call dropped ⇒ RED)
+- [ ] **Occupancy reads are bounded (reviewer item #13)** — every occupancy `to_thread` read
+  is timeout-bounded; a timeout surfaces as an unreadable occupancy (loud refusal), never a
+  silent success
+  - Validation: `satellites_unit_test` (the bounded occupancy read pins)
+
 ## Release Gate (slow — big/critical/architecture changes ONLY)
 Run ONLY when blast-radius determines the change is big/critical (cross-module, architecture refactor, release). Each item must still run under a `timeout` wrapper; prefer converting each to a mock-test pack (daemon mocked) so it runs under the 5-min cap without `./dev.sh`.
 

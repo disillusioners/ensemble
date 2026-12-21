@@ -8,7 +8,7 @@
 ## 0. Root cause (confirmed — two silent paths, not one)
 
 - **(A) Ghost collision → "benign lost race".** Roll: `kill-pending` → `killed` → START leg `systemd-run --user --unit=<same name>` hits the still-registered dying transient unit (`already-exists`; tester S4-FULL = lingering cgroup member, `Transient=true` rule 1; live incident = collected ghost, `fragment_path=null/transient=false` rule 2). G3 reads collider state AFTER the collision → `started:lost-race` → END with **no log, no alarm, no replacement** (`ensure.py` @672022fc :1527-1546). The boot task is fire-and-forget (`api.py:1308-1325`, no done-callback).
-- **(B) Occupancy unresolvable.** Listener pid cannot be resolved (non-dumpable / unreadable fd dir) → `refused-version-unestablishable` / `listener-pid-unresolvable` → no kill, **no alarm, no log** (tester S1).
+- **(B) Occupancy unresolvable.** Listener pid cannot be resolved (non-dumpable / unreadable fd dir) → `refused-version-unestablished` / `listener-pid-unresolvable` → no kill, **no alarm, no log** (tester S1).
 - `port_holder` fd-dir warnings (`(permission)` hard-coded for any OSError) are incidental scan noise — defect, not cause.
 
 ## 1. Goals (binding — from the commission; HOW is the lane's)
@@ -33,11 +33,11 @@
 
 **DD3 — In-roll bounded retry.** Capture collider state BEFORE the start attempt (one `query_unit_state` per attempt, stored in detail as `collider_state_pre`). Loop: wait for unload (`query_unit_state` ⇒ not-found/inactive) under exponential backoff, then retry `systemd-run`. Defaults: `max_attempts=6`, `base_delay_s=0.5`, `factor=2.0`, `per_wait_cap_s=5.0`, `total_cap_s=20.0` (knobs §4). Each attempt: log INFO/Warning + audit `start:retry` row? — **No new row per retry** (avoid noise); retries are logged and summarized in the terminal row's detail (`attempts`, `delays`). Exhausted ⇒ `start-failed:unit-busy` (ERROR + alarm; detail: last `collider_state_pre`, every failed `systemd-run` `rc`/`stderr[:800]`, attempts). Success ⇒ continue to the existing bounded wait + DD6 verify.
 
-**DD4 — Occupancy-unresolvable is loud.** The living-branch refusals `refused-version-unestablishable` / `listener-pid-unresolvable` (and the sibling `listener-pid-unresolvable` shapes) get WARNING/ERROR log + alarm via DD1; the row already exists — keep its outcome name (monitor keys on it). `port_holder.find_listener_holders`: per-pid unreadable-dir → DEBUG; ONE summary WARNING per scan carrying `port=`, `unresolved_fd_dirs=N`, `inode_resolved=bool`, and an accurate reason (`PermissionError` / `FileNotFound` / `OSError:<errno>`), not a hard-coded `(permission)`.
+**DD4 — Occupancy-unresolvable is loud.** The living-branch refusals `refused-version-unestablished` / `listener-pid-unresolvable` (and the sibling `listener-pid-unresolvable` shapes) get WARNING/ERROR log + alarm via DD1; the row already exists — keep its outcome name (monitor keys on it). `port_holder.find_listener_holders`: per-pid unreadable-dir → DEBUG; ONE summary WARNING per scan carrying `port=`, `unresolved_fd_dirs=N`, `inode_resolved=bool`, and an accurate reason (`PermissionError` / `FileNotFound` / `OSError:<errno>`), not a hard-coded `(permission)`.
 
 **DD5 — `start-pending` write-ahead + roll generation.** New constant `OUTCOME_START_PENDING = "start-pending"` beside `models.py:109-135`; `SatelliteAuditRepository.commit_start_pending` mirroring `commit_kill_pending` (`repository.py:60-75`); committed in `_start_and_wait` immediately BEFORE `deps.start_fn` (today :1456) **via the primitive**. Contract asymmetry (decided 2026-12-21, review finding 1): unlike kill-pending (a destructive act is REFUSED without its row), a start-pending write failure is **loud but non-blocking** — the start proceeds (constructive act; never re-create the outage shape over an audit write), ERROR log + alarm fire, and `start_pending_committed=false` rides in the terminal row's detail. Detail carries `roll_generation` = the `kill-pending` row id when the start follows a kill (thread the id from `_handle_living` :1245-1261 → `_start_and_wait`), `null` for a cold START. Terminal rows (`started:ok`, `started:lost-race`, `start-failed:*`, `start-refused:*`, `started:exited:*`) carry the same `roll_generation`. `outcome` is a TEXT column — **no migration**.
 
-**DD6 — Verified before done.** `started:ok` requires `_verify_new_release` (`ensure.py:1302-1366`) ⇒ `replacement_verified=true` (unit ACTIVE + live MainPID + listener + livez). Any post-start path that returns without that verification uses `started:unhealthy-after-bound` (or the existing exited shape) with alarm — never `started:ok`.
+**DD6 — Verified before done.** `started:ok` requires the FULL tuple on EVERY path: unit ACTIVE + a LIVE MainPID (the unit half, read on the same tick as the probe) + listener + `/views/livez` (the health half = the probe's own verdict) AND — on the E13 roll path — the `_verify_new_release` verdict (`replacement_verified: true`). An ABSENT `replacement_verified` key is NOT a proof: the row may never claim a verification that did not happen. A path that cannot prove the tuple lands `started:unhealthy-after-bound` + alarm — never `started:ok`. (Implemented 2026-12-21 in the amendment pass: the roll path previously trusted `extra.get("replacement_verified", True)` alone, so a missing key read as a proof; the default is now False and the unit half is ANDed in. The real S2 rehearsal roll still lands `started:ok` — the tuple holds in the rig, so the conformance costs no false `unhealthy`.)
 
 **DD7 — Done-callback.** `api.py:1308-1325`: `task.add_done_callback(_on_satellite_ensure_done)`; callback per DD1 task-boundary rules; must not raise (swallow-and-log its own errors). Pattern: `_bash_reconcile_task.add_done_callback(...)` (`api.py:1616-1618`).
 
@@ -62,7 +62,7 @@
 | `reensure:attempt` / `reensure:recovered` / `reensure:exhausted` | NEW | INFO / INFO / **ERROR** | no / no / **yes** | monitor rows |
 | `started:lost-race` | reclassified | WARNING | no | peer genuinely serving (DD2) |
 | `started:ok` | unchanged + linkage | INFO | no | requires `replacement_verified=true` |
-| `refused-version-unestablishable`, `listener-pid-unresolvable` | unchanged name, now LOUD | WARNING/ERROR | **yes** | DD4 |
+| `refused-version-unestablished`, `listener-pid-unresolvable` | unchanged name, now LOUD | WARNING/ERROR | **yes** | DD4 |
 | `kill-pending`, `killed`, `start-refused:*`, `started:exited:*`, `started:unhealthy-after-bound`, `left-alone` | unchanged (+ linkage) | — | per class | — |
 
 ## 4. Config knobs (`daemon/config.py`, `services.*`, beside `stale_pause_sweep_enabled` :3243)
@@ -109,3 +109,38 @@ Parallelism: 1a ∥ 1b (disjoint paths). Phase 2 is SEQUENTIAL after 1a lands (s
 | G7 | handback pack: fake active+listener+200 ⇒ `satellite rolled: ok`; each failure mode ⇒ named FAILED line |
 | G8 | monitor pins (a)/(b) GREEN, mutation RED; healthy ⇒ zero ensure calls |
 | G9 | runbook diffs |
+
+---
+
+## 8. AMENDMENT PASS (2026-12-21) — plan addendum
+
+Binding rulings: decisions.md **§0c** (C1–C3 / W1–W7 + the verified cutover fact + the slot record). The lane was re-synced onto `origin/latest` (merge `579d543ae`; one CHANGELOG conflict resolved by keeping both entries) and re-cut to **0.32.117** (bump `eff0c96b5`; ≥ .117 because .115/.116 are the token-cost lane's).
+
+### 8.1 Amendment matrix — blocker/warning → implementation → pin → evidence
+
+| # | Fix | Pin (mutation-proven) | Evidence dir |
+|---|---|---|---|
+| C1 | hand-back livez URL → deployment bind host (override → unit `Environment` → manifest default; full-URL field still wins) | P1 derived-host ⇒ `ok`; **P2 NEGATIVE** loopback URL vs specific-bind listener ⇒ `livez=000`; M-A/M-B/M-C (journal emit / wrong port / neutered listener count) | `.agents/tester/RESULTS/satellites-handback-amend-20261221/` |
+| C2 | slot ≥ 0.32.117, re-derived at finalize | re-derivation evidence in the lane report | — |
+| C3 | `skipped-gate` + `refused-predicate:*` stand down (no attempt consumed, no exhausted alarm); `ENSEMBLE_SATELLITES_ENSURE=0` stops the monitor at `start()`; `armed=False` ⇒ stand down | one mutant per stand-down | `.agents/tester/RESULTS/satellites-monitor-amend-20261221/` |
+| W1 | unit state with `error` ⇒ UNKNOWN ⇒ stand down | pin: `UnitState(found=False, error=…)` ⇒ TICK_STAND_DOWN, 0 ensure calls (production-shaped fixture) | idem |
+| W2 | audit write `wait_for`-bounded; audit read via injected `to_thread`; `_newest_row` async | (covered by the C3/monitor mutant set) | idem |
+| W3 | sleeps inside the `try`; monitor done-callback (ERROR + best-effort alarm); config-error stand-down logged | mutant: sleep outside the try ⇒ the monitor-death pin RED | idem |
+| W4 | vocabulary single source of truth (models.py) | (doc-only; no behavioural pin) | — |
+| W5 | hand-back target env-scoped ⇒ named SKIP row | P3 env-scope skip ⇒ skip row, no 90 s poll | handback dir |
+| W6 | DD6 tuple ANDed into the roll `ok_extra` branch | unit pin: unverified roll ⇒ `started:unhealthy-after-bound` + alarm | ensure dir |
+| W7 | mid-roll guard keyed on the roll-generation linkage (open roll = progress row with no later terminal row); age = backstop | mutant/pin for the open-roll guard | monitor dir |
+| G1 log half | the outcome LOG LINE is asserted, not only the audit row | new mutant: drop the emitter's log call ⇒ RED | `.agents/tester/RESULTS/satellites-ensure-amend-20261221/` |
+| #13 | occupancy `to_thread` reads `wait_for`-bounded | (or disclosed as a follow-up nit) | — |
+
+### 8.2 Verification + gate verdict (front-door shape)
+
+- Scoped packs re-run on the AMENDED tree: `satellites_unit_test` · `satellites_roll_rehearsal_test` · `satellites_roll_mutation_test` · `satellites_monitor_pins_test` · `satellites_promote_handback_test` · the new hand-back mutation pack. Each pack ≤ 5 min, worktree-pinned interpreter, per-variable POSTGRES scrub, both boot-sweep pins.
+- **Gate verdict** = counts: packs PASS/FAIL · unit pins · mutants RED→GREEN · refusals (environment vs code, verbatim + timestamp).
+- **Approver verdict** = the lane's independent `code-review` verdict over the amendment diff (the front door additionally orchestrates its reviewer re-pass + a fresh approver + the certifying gate run).
+- **Tag + source sha** = the HANDOFF commit the tag points at (ADR-009: the tag exists before `stage.sh`; the leader orchestrates tag + stage).
+- **Not-verifiables** = anything this lane may not touch: the live promote ceremony, the Tier-2 whole-tree regression leg, the rig-level monitor leg (S3-MONITOR), the G3 concurrent-start real-rig leg.
+
+### 8.3 Environment discipline (2026-12-21)
+
+Fleet RAM budget saturated (anomaly `a237c684`): `bash.exec` refusals (`budget-reservation-saturated` → `budget-exhausted`) are ENVIRONMENT refusals, never reds — re-run when the budget clears and report the refusal string + timestamp verbatim alongside the real results. Keep pack runs lean; never hold a long exec unit open while other lanes need the budget.
