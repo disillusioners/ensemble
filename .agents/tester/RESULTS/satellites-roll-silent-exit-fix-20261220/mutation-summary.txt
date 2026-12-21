@@ -1,0 +1,15 @@
+MUTATION BASELINE: GREEN
+MUTATION 1: RED (rc=1)
+  FAILED satellites_roll_mutation_pin.py::test_m1_emitter_present - AssertionEr...
+MUTATION 1: GREEN
+MUTATION 2: RED (rc=1)
+  FAILED satellites_roll_mutation_pin.py::test_m2_raising_query_loud - Assertio...
+MUTATION 2: GREEN
+MUTATION 3: RED (rc=1)
+  FAILED satellites_roll_mutation_pin.py::test_m3_done_callback_registered - As...
+MUTATION 3: GREEN
+MUTATION 4: RED (rc=1)
+  FAILED satellites_roll_mutation_pin.py::test_m4_retry_cap_honored - Assertion...
+MUTATION 4: GREEN
+EVIDENCE: /tmp/satellites-roll-mutation-evidence-1820771
+RESULT: PASS

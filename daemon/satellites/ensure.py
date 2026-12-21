@@ -67,23 +67,30 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass, field, replace
-from typing import Any, Awaitable, Callable, Dict, Mapping, Optional, Sequence, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from daemon.repositories.satellites.models import (
+    OUTCOME_ENSURE_EXCEPTION,
     OUTCOME_ENSURE_INTERRUPTED,
     OUTCOME_KILLED,
     OUTCOME_KILL_PENDING,
     OUTCOME_KILL_PENDING_WRITE_FAILED,
     OUTCOME_LEFT_ALONE,
+    OUTCOME_NO_OCCUPANT,
     OUTCOME_PORT_STILL_OCCUPIED,
     OUTCOME_REFUSED_FOREIGN,
     OUTCOME_REFUSED_LEGACY_VIEWS_UNIT,
+    OUTCOME_REFUSED_OCCUPANT,
     OUTCOME_REFUSED_VERSION_UNESTABLISHED,
+    OUTCOME_REVERIFY_FAILED,
+    OUTCOME_SIGNAL_FAILED,
     OUTCOME_SKIPPED_GATE,
     OUTCOME_STARTED_LOST_RACE,
     OUTCOME_STARTED_OK,
     OUTCOME_STARTED_REPLACEMENT_UNVERIFIED,
     OUTCOME_STARTED_UNHEALTHY,
+    OUTCOME_START_FAILED_UNIT_BUSY,
+    OUTCOME_START_PENDING,
     OUTCOME_START_REFUSED_UNIT_FRAGMENT,
     OUTCOME_UNATTRIBUTABLE,
     REFUSED_PREDICATE_PREFIX,
@@ -98,15 +105,19 @@ from daemon.satellites import probe as PR
 from daemon.satellites import refusals as RF
 from daemon.satellites import start_unit as SU
 from daemon.satellites import version as V
+from daemon.satellites.backoff import BoundedBackoff, RollRetryParams
 from daemon.satellites.platform import arm_supported
 
 logger = logging.getLogger(__name__)
 
 __all__ = [
     "EnsureResult",
+    "RollRetryParams",
     "SatelliteEnsureDeps",
     "default_deps",
+    "ensure_task_done_callback",
     "make_default_alarm",
+    "outcome_log_level",
     "satellite_ensure",
     "main",
 ]
@@ -133,6 +144,47 @@ _TERMINAL_COMMIT_TIMEOUT_S = 5.0
 #: (never a refusal): the env is assembled in-process by ``satellite-exec`` from
 #: the allow-list, so a hit here is a hygiene signal, not a failure.
 _MAIN_ENV_MARKER_PREFIX = "ENSEMBLE_LIVE_VIEWS_"
+
+# ── DD1: terminal-outcome level classes ─────────────────────────────────────
+# "INFO ok · WARNING refusals/left-alone · ERROR failures" (roll-silent-exit
+# fix plan DD1). The emitter derives the log level from the OUTCOME so the
+# mechanical sweep cannot drift a level away from its class.
+_OUTCOME_INFO_EXACT = frozenset({
+    OUTCOME_STARTED_OK,
+    OUTCOME_START_PENDING,
+    OUTCOME_SKIPPED_GATE,
+    OUTCOME_NO_OCCUPANT,
+})
+_OUTCOME_ERROR_EXACT = frozenset({
+    OUTCOME_STARTED_UNHEALTHY,
+    OUTCOME_ENSURE_INTERRUPTED,
+    OUTCOME_ENSURE_EXCEPTION,
+    OUTCOME_SIGNAL_FAILED,
+    OUTCOME_REFUSED_OCCUPANT,
+    OUTCOME_REVERIFY_FAILED,
+    OUTCOME_PORT_STILL_OCCUPIED,
+    OUTCOME_KILL_PENDING_WRITE_FAILED,
+    OUTCOME_START_FAILED_UNIT_BUSY,
+})
+_OUTCOME_ERROR_PREFIXES = ("start-failed:", "start-refused:", "started:exited:")
+
+
+def outcome_log_level(outcome: str) -> int:
+    """DD1: the ``daemon.satellites`` log level for a terminal outcome.
+
+    INFO for the healthy/started shapes, ERROR for the failure family
+    (start-failed / start-refused / exited / unhealthy / interrupted /
+    exception), WARNING for everything else (refusals, ``left-alone``,
+    ``started:lost-race``, informational mid-run rows). Unknown outcomes
+    default to WARNING — a non-ok terminal is at least notable.
+    """
+    if outcome in _OUTCOME_INFO_EXACT:
+        return logging.INFO
+    if outcome in _OUTCOME_ERROR_EXACT:
+        return logging.ERROR
+    if str(outcome).startswith(_OUTCOME_ERROR_PREFIXES):
+        return logging.ERROR
+    return logging.WARNING
 
 
 def _default_linger_probe() -> Optional[str]:
@@ -478,6 +530,58 @@ class _Auditor:
             )
             return False
 
+    async def finish(
+        self,
+        outcome: str,
+        *,
+        to_thread: Callable[..., Any],
+        deployment: Optional[M.DeploymentRow] = None,
+        probe_outcome: Optional[str] = None,
+        snapshot: Optional[Any] = None,
+        detail: Optional[Dict[str, Any]] = None,
+        level: Optional[int] = None,
+        alarm: Optional[Callable[..., Awaitable[None]]] = None,
+        fire_alarm: bool = False,
+    ) -> None:
+        """DD1 — the ONE terminal emitter: ``daemon.satellites`` log + audit row.
+
+        Every terminal return of :func:`satellite_ensure` /
+        :func:`_handle_living` / :func:`_handle_not_living` /
+        :func:`_start_and_wait` routes through this method — the audit row the
+        old branches committed inline is committed HERE, and the outcome log
+        line (level by class via :func:`outcome_log_level`, override with
+        ``level``) is emitted here too, so no exit can land one without the
+        other. ``fire_alarm=True`` additionally fires the caller's ``alarm``
+        closure (kwargs-form) with the same detail — the emitter never decides
+        alarm-worthiness itself; the branch does, mechanically, at the call
+        site. Commit failures are best-effort (never raise) exactly like
+        :meth:`commit_async`.
+        """
+        resolved_level = level if level is not None else outcome_log_level(outcome)
+        payload = dict(detail or {})
+        try:
+            logger.log(
+                resolved_level,
+                "satellite ensure outcome=%s detail=%s",
+                outcome,
+                _json(payload),
+            )
+        except Exception:  # pragma: no cover — logging never breaks the ensure
+            pass
+        await self.commit_async(
+            outcome,
+            to_thread=to_thread,
+            deployment=deployment,
+            probe_outcome=probe_outcome,
+            snapshot=snapshot,
+            detail=payload,
+        )
+        if fire_alarm and alarm is not None:
+            try:
+                await alarm(outcome, **payload)
+            except Exception as exc:  # noqa: BLE001 — an alarm never breaks the ensure
+                logger.warning("satellite ensure alarm_fn failed: %s", exc)
+
 
 # ───────────────────────────────────────────────────────────────────────────
 # The ensure
@@ -500,6 +604,7 @@ async def satellite_ensure(
     verify_s: float = 5.0,
     post_start_wait_s: Optional[float] = None,
     poll_interval_s: Optional[float] = None,
+    roll_retry: Optional[RollRetryParams] = None,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
     anomaly_service: Any = None,
@@ -530,6 +635,8 @@ async def satellite_ensure(
         grace_s / verify_s: The kill ladder bounds (D5).
         post_start_wait_s / poll_interval_s: The bounded post-start wait (D6);
             default from ``manifest.health``.
+        roll_retry: DD3/DD8 knob bundle for the in-roll collision retry;
+            ``None`` ⇒ :class:`RollRetryParams` plan defaults.
         clock / sleep: Injectable timers (bounded-wait determinism in tests).
         anomaly_service: The house ``AnomalyService`` for the default alarm.
         deps / **dep_overrides: The dependency bundle (+ per-field overrides).
@@ -541,6 +648,9 @@ async def satellite_ensure(
         poll_interval_s if poll_interval_s is not None else health.poll_interval_s
     )
     exclude = exclude_pid if exclude_pid is not None else os.getpid()
+    # DD3/DD8: the in-roll retry knob bundle — ``None`` ⇒ the plan defaults
+    # (config.services.satellites_roll_retry_* is wired by the api call site).
+    retry_params = roll_retry if roll_retry is not None else RollRetryParams()
 
     if deps is None:
         deps = default_deps(
@@ -588,7 +698,7 @@ async def satellite_ensure(
         phase = "platform"
         if not deps.arm_supported_fn(platform_name):
             detail = {"platform": platform_name, "reason": "platform-unsupported"}
-            await auditor.commit_async(
+            await auditor.finish(
                 OUTCOME_SKIPPED_GATE, to_thread=deps.to_thread, detail=detail
             )
             return EnsureResult(OUTCOME_SKIPPED_GATE, armed=False, detail=detail)
@@ -599,7 +709,7 @@ async def satellite_ensure(
             gate = await _maybe_await(deps.gate_fn())
         except Exception as exc:  # noqa: BLE001 — fail closed, never a crash
             detail = {"error": f"gate raised: {type(exc).__name__}: {exc}", "reason": "gate-error"}
-            await auditor.commit_async(
+            await auditor.finish(
                 OUTCOME_SKIPPED_GATE, to_thread=deps.to_thread, detail=detail
             )
             return EnsureResult(OUTCOME_SKIPPED_GATE, armed=False, detail=detail)
@@ -615,7 +725,7 @@ async def satellite_ensure(
             auditor.env_name = env_name or _get(gate, "env_name")
             auditor.env_source = _get(gate, "env_source")
             auditor.install_root = install_dir or _get(gate, "install_root")
-            await auditor.commit_async(
+            await auditor.finish(
                 OUTCOME_SKIPPED_GATE, to_thread=deps.to_thread, detail=detail
             )
             # NC10: no probe, no signal, no unit.
@@ -631,13 +741,13 @@ async def satellite_ensure(
         auditor.install_root = resolved_install
         if not resolved_env or not token:
             detail = {"reason": "env-unresolved-after-gate"}
-            await auditor.commit_async(
+            await auditor.finish(
                 OUTCOME_SKIPPED_GATE, to_thread=deps.to_thread, detail=detail
             )
             return EnsureResult(OUTCOME_SKIPPED_GATE, armed=False, detail=detail)
         if not resolved_install:
             detail = {"reason": "install-root-unresolved-after-gate"}
-            await auditor.commit_async(
+            await auditor.finish(
                 OUTCOME_SKIPPED_GATE, to_thread=deps.to_thread, detail=detail
             )
             return EnsureResult(OUTCOME_SKIPPED_GATE, armed=False, detail=detail)
@@ -647,7 +757,7 @@ async def satellite_ensure(
             deployment = M.resolve_armed_deployment(manifest, resolved_env)
         except M.ManifestError as exc:
             detail = {"reason": str(exc)}
-            await auditor.commit_async(
+            await auditor.finish(
                 OUTCOME_SKIPPED_GATE, to_thread=deps.to_thread, detail=detail
             )
             return EnsureResult(OUTCOME_SKIPPED_GATE, armed=False, detail=detail)
@@ -668,14 +778,17 @@ async def satellite_ensure(
         legacy = await _maybe_await(deps.legacy_check_fn(self_env=resolved_env))
         if bool(_get(legacy, "refused", False)):
             code = _get(legacy, "code") or OUTCOME_REFUSED_LEGACY_VIEWS_UNIT
-            detail = {"refusal_detail": _get(legacy, "detail", "")}
-            await auditor.commit_async(
-                code, to_thread=deps.to_thread, deployment=deployment, detail=detail
-            )
-            await alarm(
+            detail = {
+                "refusal_detail": _get(legacy, "detail", ""),
+                "summary": "legacy ensemble-views.service present — pre-cutover refusal",
+            }
+            await auditor.finish(
                 code,
-                summary="legacy ensemble-views.service present — pre-cutover refusal",
-                **detail,
+                to_thread=deps.to_thread,
+                deployment=deployment,
+                detail=detail,
+                alarm=alarm,
+                fire_alarm=True,
             )
             return EnsureResult(code, detail=detail)
 
@@ -693,7 +806,7 @@ async def satellite_ensure(
         if bool(_get(refusal, "refused", False)):
             code = _get(refusal, "code") or f"{REFUSED_PREDICATE_PREFIX}unknown"
             detail = {"refusal_detail": _get(refusal, "detail", "")}
-            await auditor.commit_async(
+            await auditor.finish(
                 code, to_thread=deps.to_thread, deployment=deployment, detail=detail
             )
             return EnsureResult(code, detail=detail)
@@ -741,6 +854,7 @@ async def satellite_ensure(
                 probe_detail=probe_detail,
                 started_at=started_at,
                 alarm=alarm,
+                roll_retry=retry_params,
             )
 
         # ── 5. NOT living ⇒ the approved path (extracted handler) ────────
@@ -770,6 +884,7 @@ async def satellite_ensure(
             probe_detail=probe_detail,
             started_at=started_at,
             alarm=alarm,
+            roll_retry=retry_params,
         )
 
     except asyncio.CancelledError:
@@ -777,6 +892,12 @@ async def satellite_ensure(
         # S8: the terminal-row commit rides the same ``to_thread`` path as the
         # rest of the ensure I/O, BOUNDED by a ``wait_for`` so a wedged DB
         # write can never hang shutdown (best effort — a timeout is swallowed).
+        # DD1: the exit is LOGGED here (WARNING) — the api.py done-callback
+        # logs the boundary side; the row carries the phase.
+        logger.warning(
+            "satellite ensure CANCELLED at phase=%s — terminal ensure:interrupted row",
+            phase,
+        )
         try:
             await asyncio.wait_for(
                 deps.to_thread(
@@ -798,22 +919,16 @@ async def satellite_ensure(
             "error": f"{type(exc).__name__}: {exc}",
             "suspected_cause": "unexpected-error",
         }
-        # S8: same bounded to_thread commit as the cancellation handler.
-        try:
-            await asyncio.wait_for(
-                deps.to_thread(
-                    auditor.commit,
-                    OUTCOME_ENSURE_INTERRUPTED,
-                    deployment=deployment,
-                    detail=detail,
-                ),
-                timeout=_TERMINAL_COMMIT_TIMEOUT_S,
-            )
-        except (asyncio.TimeoutError, asyncio.CancelledError):
-            pass
-        except Exception:  # noqa: BLE001
-            pass
-        await alarm(OUTCOME_ENSURE_INTERRUPTED, summary=detail["error"], **detail)
+        # DD1: the catch-all routes through the emitter (log + row), then the
+        # alarm — an unexpected error is never silent.
+        await auditor.finish(
+            OUTCOME_ENSURE_INTERRUPTED,
+            to_thread=deps.to_thread,
+            deployment=deployment,
+            detail=detail,
+            alarm=alarm,
+            fire_alarm=True,
+        )
         return EnsureResult(OUTCOME_ENSURE_INTERRUPTED, detail=detail)
 
 
@@ -830,7 +945,7 @@ async def _commit_kill_pending_or_fail(
     pending_detail: Dict[str, Any],
     fail_extra: Optional[Dict[str, Any]] = None,
     alarm: Callable[..., Awaitable[None]],
-) -> Optional[EnsureResult]:
+) -> Tuple[Optional[EnsureResult], Optional[str]]:
     """Commit the write-ahead ``kill-pending`` row; on failure audit + alarm + return.
 
     THE audit-before-signal primitive (plan §3): if the row cannot be COMMITTED
@@ -843,6 +958,10 @@ async def _commit_kill_pending_or_fail(
 
     B2: the blocking write rides the injected bounded ``to_thread`` seam and is
     AWAITED — the ladder cannot start until the commit resolves.
+
+    DD5: on success the SECOND tuple element carries the committed row's id —
+    the ``roll_generation`` the start tail links its ``start-pending`` and
+    terminal rows with (``None`` on the failure path).
     """
     try:
         pending_row = auditor.build(
@@ -872,17 +991,18 @@ async def _commit_kill_pending_or_fail(
         }
         # N3: the terminal row's OUTCOME names the failure itself (the constant
         # exists in models.py) — never a generic ``ensure:interrupted``.
-        await auditor.commit_async(
+        await auditor.finish(
             OUTCOME_KILL_PENDING_WRITE_FAILED,
             to_thread=deps.to_thread,
             deployment=deployment,
             probe_outcome=probe_outcome,
             snapshot=snapshot,
             detail=detail,
+            alarm=alarm,
+            fire_alarm=True,
         )
-        await alarm(OUTCOME_KILL_PENDING_WRITE_FAILED, summary=detail["error"], **detail)
-        return EnsureResult(OUTCOME_KILL_PENDING_WRITE_FAILED, detail=detail)
-    return None
+        return EnsureResult(OUTCOME_KILL_PENDING_WRITE_FAILED, detail=detail), None
+    return None, str(getattr(pending_row, "id", "") or "")
 
 
 async def _handle_not_living(
@@ -907,6 +1027,7 @@ async def _handle_not_living(
     probe_detail: str,
     started_at: float,
     alarm: Callable[..., Awaitable[None]],
+    roll_retry: RollRetryParams = RollRetryParams(),
 ) -> EnsureResult:
     """A NOT-living satellite: tri-state occupancy → kill-pending → ladder → start.
 
@@ -924,12 +1045,14 @@ async def _handle_not_living(
     if tables_state != "ok":
         code = f"{REFUSED_PREDICATE_PREFIX}occupant-tables-unreadable"
         detail = {"occupancy_detail": str(_get(occupancy, "detail", ""))}
-        await auditor.commit_async(
+        await auditor.finish(
             code,
             to_thread=deps.to_thread,
             deployment=deployment,
             probe_outcome=probe_detail,
             detail=detail,
+            alarm=alarm,
+            fire_alarm=True,
         )
         return EnsureResult(code, detail=detail)
     # W1: "ANY LISTEN inode without a resolved holder" is the refusal signal.
@@ -944,12 +1067,14 @@ async def _handle_not_living(
         detail = {"occupancy_detail": str(_get(occupancy, "detail", ""))}
         if unresolved_inodes:
             detail["unresolved_inodes"] = sorted(str(i) for i in unresolved_inodes)
-        await auditor.commit_async(
+        await auditor.finish(
             code,
             to_thread=deps.to_thread,
             deployment=deployment,
             probe_outcome=probe_detail,
             detail=detail,
+            alarm=alarm,
+            fire_alarm=True,
         )
         return EnsureResult(code, detail=detail)
 
@@ -961,7 +1086,7 @@ async def _handle_not_living(
         classifications.append({"pid": _get(holder, "pid"), "class": klasse})
     if any(item["class"] == "foreign" for item in classifications):
         detail = {"classifications": classifications}
-        await auditor.commit_async(
+        await auditor.finish(
             OUTCOME_REFUSED_FOREIGN,
             to_thread=deps.to_thread,
             deployment=deployment,
@@ -973,6 +1098,7 @@ async def _handle_not_living(
 
     inodes = tuple(_get(occupancy, "inodes", ()) or ())
     need_kill = bool(inodes) or bool(holders)
+    kill_pending_id: Optional[str] = None
     occupant_snapshot = _first_snapshot(occupancy)
 
     if need_kill:
@@ -988,7 +1114,7 @@ async def _handle_not_living(
             )
 
         # ── audit BEFORE signal (write-ahead; failure ⇒ NO kill) ─────────
-        fail = await _commit_kill_pending_or_fail(
+        fail, kill_pending_id = await _commit_kill_pending_or_fail(
             auditor=auditor,
             deps=deps,
             deployment=deployment,
@@ -1034,20 +1160,18 @@ async def _handle_not_living(
                 "termination_detail": str(_get(termination, "detail", "")),
                 "signal_log": signal_log,
             }
-            await auditor.commit_async(
+            if term_outcome == OUTCOME_PORT_STILL_OCCUPIED:
+                detail["summary"] = "port still occupied after SIGKILL — not starting"
+            await auditor.finish(
                 term_outcome,
                 to_thread=deps.to_thread,
                 deployment=deployment,
                 probe_outcome=probe_detail,
                 snapshot=occupant_snapshot,
                 detail=detail,
+                alarm=alarm,
+                fire_alarm=(term_outcome == OUTCOME_PORT_STILL_OCCUPIED),
             )
-            if term_outcome == OUTCOME_PORT_STILL_OCCUPIED:
-                await alarm(
-                    OUTCOME_PORT_STILL_OCCUPIED,
-                    summary="port still occupied after SIGKILL — not starting",
-                    **detail,
-                )
             return EnsureResult(term_outcome, detail=detail)
 
     # ── start + bounded wait ─────────────────────────────────────────────
@@ -1067,6 +1191,10 @@ async def _handle_not_living(
         sleep=sleep,
         probe_detail=probe_detail,
         alarm=alarm,
+        proc_root=proc_root,
+        exclude_pid=exclude_pid,
+        roll_generation=kill_pending_id,
+        roll_retry=roll_retry,
     )
     detail.setdefault("elapsed_s", round(clock() - started_at, 3))
     return EnsureResult(outcome, detail=detail)
@@ -1097,6 +1225,7 @@ async def _handle_living(
     probe_detail: str,
     started_at: float,
     alarm: Callable[..., Awaitable[None]],
+    roll_retry: RollRetryParams = RollRetryParams(),
 ) -> EnsureResult:
     """A LIVING satellite answered — decide same / unestablishable / different."""
     declared_port = deployment.bind_port
@@ -1129,12 +1258,14 @@ async def _handle_living(
         }
         if unresolved_inodes:
             detail["unresolved_inodes"] = sorted(str(i) for i in unresolved_inodes)
-        await auditor.commit_async(
+        await auditor.finish(
             OUTCOME_REFUSED_VERSION_UNESTABLISHED,
             to_thread=deps.to_thread,
             deployment=deployment,
             probe_outcome=probe_detail,
             detail=detail,
+            alarm=alarm,
+            fire_alarm=True,
         )
         return EnsureResult(OUTCOME_REFUSED_VERSION_UNESTABLISHED, detail=detail)
 
@@ -1156,7 +1287,7 @@ async def _handle_living(
                 "attribution": _get(holder, "attribution_root_normalised"),
                 "classifications": classifications,
             }
-            await auditor.commit_async(
+            await auditor.finish(
                 OUTCOME_REFUSED_FOREIGN,
                 to_thread=deps.to_thread,
                 deployment=deployment,
@@ -1208,31 +1339,31 @@ async def _handle_living(
     if state == "same":
         detail = dict(version_detail)
         detail["elapsed_s"] = round(clock() - started_at, 3)
-        await auditor.commit_async(
+        await auditor.finish(
             OUTCOME_LEFT_ALONE,
             to_thread=deps.to_thread,
             deployment=deployment,
             probe_outcome=probe_detail,
             snapshot=snapshot,
             detail=detail,
+            alarm=alarm,
+            fire_alarm=False,
         )
         return EnsureResult(OUTCOME_LEFT_ALONE, detail=detail)
 
     if state != "different":
         detail = dict(version_detail)
         detail["reason"] = "version-unestablishable"
-        await auditor.commit_async(
+        detail["summary"] = "satellite release unestablishable — refused, nothing killed"
+        await auditor.finish(
             OUTCOME_REFUSED_VERSION_UNESTABLISHED,
             to_thread=deps.to_thread,
             deployment=deployment,
             probe_outcome=probe_detail,
             snapshot=snapshot,
             detail=detail,
-        )
-        await alarm(
-            OUTCOME_REFUSED_VERSION_UNESTABLISHED,
-            summary="satellite release unestablishable — refused, nothing killed",
-            **detail,
+            alarm=alarm,
+            fire_alarm=True,
         )
         return EnsureResult(OUTCOME_REFUSED_VERSION_UNESTABLISHED, detail=detail)
 
@@ -1242,7 +1373,7 @@ async def _handle_living(
     # `_commit_kill_pending_or_fail` (one shape: commit fails ⇒ terminal
     # ensure:interrupted row + alarm + this result, NO signal). `version_detail`
     # rides the failure detail (fail_extra) so the row keeps the version context.
-    fail = await _commit_kill_pending_or_fail(
+    fail, kill_pending_id = await _commit_kill_pending_or_fail(
         auditor=auditor,
         deps=deps,
         deployment=deployment,
@@ -1279,13 +1410,15 @@ async def _handle_living(
             "signal_log": signal_log,
             **version_detail,
         }
-        await auditor.commit_async(
+        await auditor.finish(
             term_outcome,
             to_thread=deps.to_thread,
             deployment=deployment,
             probe_outcome=probe_detail,
             snapshot=snapshot,
             detail=detail,
+            alarm=alarm,
+            fire_alarm=False,
         )
         return EnsureResult(term_outcome, detail=detail)
 
@@ -1382,6 +1515,10 @@ async def _handle_living(
         probe_detail=probe_detail,
         alarm=alarm,
         ok_extra=_verify_new_release,
+        proc_root=proc_root,
+        exclude_pid=exclude_pid,
+        roll_generation=kill_pending_id,
+        roll_retry=roll_retry,
     )
     detail.update(version_detail)
     detail.setdefault("replaced", f"{old_release} -> {kingdom_release}")
@@ -1392,6 +1529,396 @@ async def _handle_living(
 # ───────────────────────────────────────────────────────────────────────────
 # Start + bounded wait (shared by both branches)
 # ───────────────────────────────────────────────────────────────────────────
+async def _handle_start_collision(
+    *,
+    auditor: _Auditor,
+    deps: SatelliteEnsureDeps,
+    deployment: M.DeploymentRow,
+    unit_name: str,
+    plan: Any,
+    health: M.HealthParams,
+    proc_root: str,
+    exclude_pid: int,
+    first_call: Any,
+    uid: Callable[[], int],
+    linger_detail: Dict[str, Any],
+    disclosure: Dict[str, Any],
+    probe_detail: str,
+    alarm: Callable[..., Awaitable[None]],
+    clock: Callable[[], float],
+    sleep: Callable[[float], Awaitable[Any]],
+    roll_retry: RollRetryParams,
+    roll_generation: Optional[str],
+) -> "_CollisionOutcome":
+    """DD2 + DD3: the in-roll bounded retry for the ``already-exists`` collision.
+
+    Returns a :class:`_CollisionOutcome` — either ``retry_ok=True`` (a retry
+    created the unit, proceed to the bounded post-start wait) or a terminal
+    outcome the caller returns verbatim.
+    """
+    failed_attempts: List[Dict[str, Any]] = []
+    collider_pre: List[Dict[str, Any]] = []
+    delays: List[float] = []
+    backoff = BoundedBackoff(roll_retry, clock=clock)
+    call = first_call
+    attempt = 1
+    uid_value = -1
+    try:
+        uid_value = int(uid())
+    except Exception:  # noqa: BLE001 — a uid probe failure must not crash ensure
+        uid_value = -1
+    transient_root = _transient_root(uid_value)
+
+    failed_attempts.append(
+        {
+            "attempt": 1,
+            "refused_reason": _get(call, "refused_reason") or "already-exists",
+            "returncode": _get(call, "returncode"),
+            "stderr": str(_get(call, "stderr", ""))[:800],
+        }
+    )
+
+    while True:
+        # DD3: capture collider state BEFORE the next start attempt.
+        state, state_error = await _read_collider_state(deps, unit_name)
+        entry: Dict[str, Any] = {
+            "before_attempt": attempt + 1,
+            "found": bool(_get(state, "found", False)) if state is not None else False,
+            "active_state": _get(state, "active_state") if state is not None else None,
+            "main_pid": _get(state, "main_pid") if state is not None else None,
+            "fragment_path": _get(state, "fragment_path") if state is not None else None,
+            "transient": _get(state, "transient") if state is not None else None,
+        }
+        if state_error:
+            entry["query_error"] = state_error
+        collider_pre.append(entry)
+
+        # ── static-fragment rule (fail-closed, unchanged) ──────────────
+        fragment_path = _get(state, "fragment_path") if state is not None else None
+        transient_flag = _get(state, "transient") if state is not None else None
+        under_our_transient_root = bool(fragment_path) and str(fragment_path).startswith(
+            transient_root
+        )
+        if fragment_path and not (
+            transient_flag is True or under_our_transient_root
+        ):
+            detail = {
+                "refused_reason": "already-exists",
+                "fragment_path": fragment_path,
+                "transient": transient_flag,
+                "transient_root": transient_root,
+                "disclosure": disclosure,
+                **linger_detail,
+                "collider_state_pre": collider_pre,
+                "attempts": failed_attempts,
+                **({"roll_generation": roll_generation} if roll_generation is not None else {}),
+                "summary": (
+                    "a STATIC unit file exists under our unit name "
+                    f"({fragment_path}) — the transient start cannot own the name"
+                ),
+                "suspected_cause": "unit-fragment-exists",
+            }
+            if state_error:
+                detail["fragment_query_error"] = state_error
+            await auditor.finish(
+                OUTCOME_START_REFUSED_UNIT_FRAGMENT,
+                to_thread=deps.to_thread,
+                deployment=deployment,
+                probe_outcome=probe_detail,
+                detail=detail,
+                alarm=alarm,
+                fire_alarm=True,
+            )
+            return _CollisionOutcome(False, OUTCOME_START_REFUSED_UNIT_FRAGMENT, detail)
+
+        # ── DD2: peer only when genuinely serving ──────────────────────
+        peer_ok, peer_detail = await _peer_serving(
+            deps=deps,
+            deployment=deployment,
+            health=health,
+            proc_root=proc_root,
+            exclude_pid=exclude_pid,
+            state=state,
+        )
+        if peer_ok:
+            detail = {
+                "refused_reason": "already-exists",
+                "fragment_path": fragment_path,
+                "transient": transient_flag,
+                "transient_root": transient_root,
+                "disclosure": disclosure,
+                **linger_detail,
+                "peer_verified": True,
+                "peer": peer_detail,
+                "collider_state_pre": collider_pre,
+                "attempts": failed_attempts,
+                **({"roll_generation": roll_generation} if roll_generation is not None else {}),
+            }
+            if state_error:
+                detail["fragment_query_error"] = state_error
+            await auditor.finish(
+                OUTCOME_STARTED_LOST_RACE,
+                to_thread=deps.to_thread,
+                deployment=deployment,
+                probe_outcome=probe_detail,
+                detail=detail,
+                alarm=alarm,
+                fire_alarm=False,
+            )
+            return _CollisionOutcome(False, OUTCOME_STARTED_LOST_RACE, detail)
+
+        # ── DD3: wait for unload, then retry (bounded) ─────────────────
+        if attempt >= int(roll_retry.max_attempts):
+            break
+        wait = backoff.grant()
+        if wait is None:
+            break
+        logger.warning(
+            "satellite ensure: unit %s still registered (%s) before retry %d/%d "
+            "— waiting up to %.2fs for unload",
+            unit_name,
+            entry.get("active_state"),
+            attempt + 1,
+            int(roll_retry.max_attempts),
+            wait,
+        )
+        _unloaded, unload_detail = await _wait_for_unload(
+            deps=deps,
+            unit_name=unit_name,
+            budget_s=wait,
+            sleep=sleep,
+            clock=clock,
+        )
+        delays.append(float(unload_detail.get("waited_s", wait)))
+        backoff.record_wait(unload_detail.get("waited_s", wait))
+
+        attempt += 1
+        call = await _maybe_await(deps.start_fn(plan))
+        if bool(_get(call, "ok", False)):
+            return _CollisionOutcome(True, None, {
+                "collider_state_pre": collider_pre,
+                "attempts": failed_attempts,
+                "retry_ok": True,
+                "retry_attempt": attempt,
+                "unloaded_before_retry": _unloaded,
+                "unload_detail": unload_detail,
+            })
+        new_reason = _get(call, "refused_reason") or "other"
+        failed_attempts.append(
+            {
+                "attempt": attempt,
+                "refused_reason": new_reason,
+                "returncode": _get(call, "returncode"),
+                "stderr": str(_get(call, "stderr", ""))[:800],
+            }
+        )
+        if new_reason != "already-exists":
+            detail = {
+                "refused_reason": new_reason,
+                "returncode": _get(call, "returncode"),
+                "stderr": str(_get(call, "stderr", ""))[:800],
+                "disclosure": disclosure,
+                **linger_detail,
+                "collider_state_pre": collider_pre,
+                "attempts": failed_attempts,
+                **({"roll_generation": roll_generation} if roll_generation is not None else {}),
+                "summary": f"start refused ({new_reason}) — occupant may have been killed and NOT replaced",
+                "suspected_cause": "start-refused",
+            }
+            await auditor.finish(
+                f"{START_REFUSED_PREFIX}{new_reason}",
+                to_thread=deps.to_thread,
+                deployment=deployment,
+                probe_outcome=probe_detail,
+                detail=detail,
+                alarm=alarm,
+                fire_alarm=True,
+            )
+            return _CollisionOutcome(False, f"{START_REFUSED_PREFIX}{new_reason}", detail)
+
+    # ── exhausted ───────────────────────────────────────────────────────
+    last_state = collider_pre[-1] if collider_pre else {}
+    detail = {
+        "refused_reason": "already-exists",
+        "attempts": failed_attempts,
+        "collider_state_pre": collider_pre,
+        "last_collider_state_pre": last_state,
+        "delays": delays,
+        "disclosure": disclosure,
+        **linger_detail,
+        **({"roll_generation": roll_generation} if roll_generation is not None else {}),
+        "summary": (
+            "ghost collision (already-exists) survived every in-roll bounded retry — "
+            "occupant killed, replacement NOT started"
+        ),
+        "suspected_cause": "unit-busy",
+    }
+    await auditor.finish(
+        OUTCOME_START_FAILED_UNIT_BUSY,
+        to_thread=deps.to_thread,
+        deployment=deployment,
+        probe_outcome=probe_detail,
+        detail=detail,
+        alarm=alarm,
+        fire_alarm=True,
+    )
+    return _CollisionOutcome(False, OUTCOME_START_FAILED_UNIT_BUSY, detail)
+
+
+@dataclass
+class _CollisionOutcome:
+    retry_ok: bool
+    outcome: Optional[str]
+    detail: Dict[str, Any] = field(default_factory=dict)
+
+
+async def _read_collider_state(
+    deps: SatelliteEnsureDeps, unit_name: str
+) -> Tuple[Optional[Any], Optional[str]]:
+    """Tolerant ``query_state_fn`` read — a raise is reported, never swallowed
+    into a 'not-found' (DD2: a raised state query is NOT benign)."""
+    try:
+        state = await _maybe_await(deps.query_state_fn(unit_name))
+        return state, None
+    except Exception as exc:  # noqa: BLE001 — surface the failure
+        return None, f"{type(exc).__name__}: {exc}"
+
+
+def _is_unloaded(state: Any) -> bool:
+    if state is None:
+        return False
+    if _get(state, "error") is not None:
+        return False
+    found = bool(_get(state, "found", False))
+    if not found:
+        return True
+    active_state = _get(state, "active_state")
+    return active_state in ("inactive", "failed", "dead")
+
+
+async def _wait_for_unload(
+    *,
+    deps: SatelliteEnsureDeps,
+    unit_name: str,
+    budget_s: float,
+    sleep: Callable[[float], Awaitable[Any]],
+    clock: Callable[[], float],
+) -> Tuple[bool, Dict[str, Any]]:
+    """Poll ``query_state_fn`` until the unit is unloaded or the budget runs out."""
+    deadline = clock() + max(0.0, budget_s)
+    polls = 0
+    unloaded = False
+    last_error: Optional[str] = None
+    started = clock()
+    while True:
+        state, err = await _read_collider_state(deps, unit_name)
+        polls += 1
+        if err:
+            last_error = err
+        if _is_unloaded(state):
+            unloaded = True
+            break
+        remaining = deadline - clock()
+        if remaining <= 0:
+            break
+        # Bounded poll cadence: fast enough to catch a quick teardown, slow
+        # enough not to hammer systemctl for the whole wait budget.
+        await sleep(min(0.5, remaining))
+    return unloaded, {
+        "waited_s": round(clock() - started, 3),
+        "polls": polls,
+        "unloaded": unloaded,
+        "last_error": last_error,
+    }
+
+
+async def _peer_serving(
+    *,
+    deps: SatelliteEnsureDeps,
+    deployment: M.DeploymentRow,
+    health: M.HealthParams,
+    proc_root: str,
+    exclude_pid: int,
+    state: Any,
+) -> Tuple[bool, Dict[str, Any]]:
+    """DD2: the colliding unit counts as a peer only if it is genuinely
+    healthy-serving (unit ACTIVE + live MainPID + listener + livez)."""
+    detail: Dict[str, Any] = {
+        "active_state": _get(state, "active_state") if state is not None else None,
+        "main_pid": _get(state, "main_pid") if state is not None else None,
+        "listener": False,
+        "livez": False,
+        "tables_state": None,
+    }
+    if state is None or _get(state, "error") is not None:
+        detail["reason"] = "state-unavailable-or-error"
+        return False, detail
+    if not bool(_get(state, "found", False)):
+        detail["reason"] = "unit-not-found"
+        return False, detail
+    active_state = _get(state, "active_state")
+    if active_state != "active":
+        detail["reason"] = f"active_state={active_state!r} (not active)"
+        return False, detail
+    main_pid = _get(state, "main_pid")
+    try:
+        main_pid = int(main_pid)
+    except (TypeError, ValueError):
+        main_pid = 0
+    if main_pid <= 0:
+        detail["reason"] = "no-live-mainpid"
+        return False, detail
+
+    declared_port = deployment.bind_port
+    try:
+        occupancy = await _maybe_await(
+            deps.to_thread(
+                deps.occupants_fn, proc_root, port=declared_port, exclude_pid=exclude_pid
+            )
+        )
+    except Exception as exc:  # noqa: BLE001 — an error means not a verified peer
+        detail["reason"] = f"occupancy-raised: {type(exc).__name__}: {exc}"
+        return False, detail
+    tables_state = str(_get(occupancy, "tables_state", "ok"))
+    detail["tables_state"] = tables_state
+    holders = tuple(_get(occupancy, "holders", ()) or ())
+    unresolved = _get(occupancy, "unresolved_inodes", frozenset()) or frozenset()
+    if tables_state != "ok" or not holders or unresolved:
+        detail["reason"] = "occupancy-unresolvable-or-empty"
+        return False, detail
+    listener = any(
+        int(_get(h, "pid", 0) or 0) == main_pid for h in holders
+    )
+    detail["listener"] = listener
+    if not listener:
+        detail["reason"] = "mainpid-not-a-listener"
+        return False, detail
+
+    host = deployment.bind_host
+    try:
+        probe = await _maybe_await(
+            deps.probe_fn(
+                host,
+                declared_port,
+                path=health.path,
+                timeout_s=health.timeout_s,
+                attempts=1,
+                gap_s=0.0,
+            )
+        )
+    except Exception as exc:  # noqa: BLE001 — probe failure ⇒ not serving
+        detail["reason"] = f"probe-raised: {type(exc).__name__}: {exc}"
+        return False, detail
+    living = bool(_get(probe, "living", False))
+    detail["livez"] = living
+    if not living:
+        detail["reason"] = "livez-not-ok"
+        return False, detail
+    detail["reason"] = "peer-verified"
+    return True, detail
+
+
+
 async def _start_and_wait(
     *,
     auditor: _Auditor,
@@ -1410,13 +1937,26 @@ async def _start_and_wait(
     probe_detail: str,
     alarm: Callable[..., Awaitable[None]],
     ok_extra: Optional[Callable[[], Awaitable[Dict[str, Any]]]] = None,
+    proc_root: str = "/proc",
+    exclude_pid: int = 0,
+    roll_generation: Optional[str] = None,
+    roll_retry: Optional[RollRetryParams] = None,
 ) -> Tuple[str, Dict[str, Any]]:
     """reset-failed → build argv → start → bounded wait. Returns (outcome, detail).
 
     ``ok_extra`` runs ONCE the new satellite is LIVING, just before the
     ``started:ok`` row is committed, and returns extra detail for that row
     (the E13 replacement re-verification rides this hook).
+
+    DD5: a ``start-pending`` row is committed BEFORE the start attempt, carrying
+    ``roll_generation``; terminal rows carry the same linkage.
+    DD3: an ``already-exists`` collision routes through the in-roll bounded
+    retry (wait for unload + retry ``systemd-run``) — see
+    :func:`_handle_start_collision`.
+    DD6: ``started:ok`` is committed only when the replacement is verified.
     """
+    retry_params = roll_retry if roll_retry is not None else RollRetryParams()
+
     # Best-effort reset-failed (D6) — a failure never blocks the start.
     try:
         await _maybe_await(deps.reset_fn(unit_name))
@@ -1453,115 +1993,101 @@ async def _start_and_wait(
     )
     disclosure = dict(_get(plan, "disclosure", {}) or {})
 
+    # ── DD5 write-ahead: start-pending BEFORE the start attempt ─────────
+    # Primitive (repo.commit_start_pending) — refuses a non-start-pending row.
+    # CONTRACT (review decision 2026-12-21): a start-pending write FAILURE is
+    # LOUD BUT NON-BLOCKING — the start STILL proceeds (constructive act; never
+    # re-create the outage shape over an audit write). ERROR log + alarm fire,
+    # and `start_pending_committed=false` rides the terminal row's detail
+    # (`true` on success).
+    start_pending_committed = False
+    try:
+        pending_row = auditor.build(
+            OUTCOME_START_PENDING,
+            deployment=deployment,
+            probe_outcome=probe_detail,
+            detail={"roll_generation": roll_generation, "unit_name": unit_name},
+        )
+        committed = await asyncio.wait_for(
+            _maybe_await(deps.to_thread(auditor.repo.commit_start_pending, pending_row)),
+            timeout=_TERMINAL_COMMIT_TIMEOUT_S,
+        )
+        if committed == 1:
+            start_pending_committed = True
+        else:
+            raise RuntimeError(
+                f"start-pending commit returned {committed!r} (expected 1)"
+            )
+    except Exception as exc:  # noqa: BLE001 — LOUD but non-blocking
+        logger.error(
+            "satellite ensure: start-pending write FAILED (start proceeds): %s",
+            exc,
+        )
+        try:
+            await _maybe_await(deps.alarm_fn(OUTCOME_START_PENDING, {
+                "error": f"start-pending commit failed: {exc}",
+                "suspected_cause": "audit-write-failed",
+                "roll_generation": roll_generation,
+                "unit_name": unit_name,
+            }))
+        except Exception:  # noqa: BLE001 — alarm best-effort
+            logger.warning("satellite ensure alarm_fn failed: %s", exc)
+    rg_detail: Dict[str, Any] = {
+        "roll_generation": roll_generation,
+        "start_pending_committed": start_pending_committed,
+    }
+
     start_call = await _maybe_await(deps.start_fn(plan))
     if not bool(_get(start_call, "ok", False)):
         reason = _get(start_call, "refused_reason") or "other"
         if reason == "already-exists":
-            # B1: the REAL systemd 255 collision string ("Unit ... was already
-            # loaded or has a fragment file.") covers BOTH the benign double
-            # start AND a STATIC unit file installed under our name. Decide by
-            # FACT, not by string: read the unit's FragmentPath + Transient
-            # through the injectable seam (same show call).
-            #
-            # G3 (fix round 5) — TRANSIENT FRAGMENTS ARE NOT STATIC. systemd 255
-            # gives the WINNER's TRANSIENT unit a FragmentPath: its snapshot
-            # lives under the transient root (/run/user/<uid>/systemd/transient/).
-            # Rule (fail-closed):
-            #   1. Transient=yes on the SAME show read ⇒ the name is owned by a
-            #      transient unit ⇒ benign lost race (END, no alarm), regardless
-            #      of where the fragment points — including under ANOTHER user's
-            #      transient root.
-            #   2. Transient unknown/no: a FragmentPath under OUR OWN transient
-            #      root (derived from the injected uid — never a hardcoded
-            #      /run/user/1000) is systemd's own transient snapshot ⇒ benign
-            #      lost race (path-rule defense in depth).
-            #   3. Otherwise ⇒ a STATIC unit file ⇒ loud misconfiguration
-            #      (start-refused:unit-fragment-exists + alarm). In particular
-            #      Transient-UNKNOWN + a fragment under a DIFFERENT user's
-            #      transient root (or any other path, e.g. /etc/systemd/user/…)
-            #      is treated as static — fail-closed, never silent.
-            fragment_path: Optional[str] = None
-            fragment_query_error: Optional[str] = None
-            transient_flag: Optional[bool] = None
-            try:
-                collision_state = await _maybe_await(deps.query_state_fn(unit_name))
-                fragment_path = _get(collision_state, "fragment_path")
-                transient_flag = _get(collision_state, "transient")
-            except Exception as exc:  # noqa: BLE001 — a failed read proves no fragment
-                fragment_query_error = f"{type(exc).__name__}: {exc}"
-            try:
-                uid = int(deps.uid_fn())
-            except Exception:  # noqa: BLE001 — a uid probe failure must not crash ensure
-                uid = -1
-            transient_root = _transient_root(uid)
-            under_our_transient_root = bool(fragment_path) and str(
-                fragment_path
-            ).startswith(transient_root)
-            if fragment_path and not (
-                transient_flag is True or under_our_transient_root
-            ):
-                detail = {
-                    "refused_reason": reason,
-                    "fragment_path": fragment_path,
-                    "transient": transient_flag,
-                    "transient_root": transient_root,
-                    "disclosure": disclosure,
-                    **linger_detail,
-                    "summary": (
-                        "a STATIC unit file exists under our unit name "
-                        f"({fragment_path}) — the transient start cannot own the name"
-                    ),
-                    "suspected_cause": "unit-fragment-exists",
-                }
-                if fragment_query_error:
-                    detail["fragment_query_error"] = fragment_query_error
-                await auditor.commit_async(
-                    OUTCOME_START_REFUSED_UNIT_FRAGMENT,
-                    to_thread=deps.to_thread,
-                    deployment=deployment,
-                    probe_outcome=probe_detail,
-                    detail=detail,
-                )
-                await alarm(OUTCOME_START_REFUSED_UNIT_FRAGMENT, **detail)
-                return OUTCOME_START_REFUSED_UNIT_FRAGMENT, detail
-            # Benign lost race: no fragment at all, OR a transient-shaped
-            # fragment (rule 1/2 above) — END, no alarm.
+            collision = await _handle_start_collision(
+                auditor=auditor,
+                deps=deps,
+                deployment=deployment,
+                unit_name=unit_name,
+                plan=plan,
+                health=health,
+                proc_root=proc_root,
+                exclude_pid=exclude_pid,
+                first_call=start_call,
+                uid=deps.uid_fn,
+                linger_detail=linger_detail,
+                disclosure=disclosure,
+                probe_detail=probe_detail,
+                alarm=alarm,
+                clock=clock,
+                sleep=sleep,
+                roll_retry=retry_params,
+                roll_generation=roll_generation,
+            )
+            if collision.retry_ok:
+                pass  # fall through to the bounded post-start wait
+            else:
+                detail = dict(collision.detail)
+                detail.update(rg_detail)
+                return collision.outcome, detail
+        else:
             detail = {
                 "refused_reason": reason,
-                "fragment_path": fragment_path,
-                "transient": transient_flag,
-                "transient_root": transient_root,
+                "returncode": _get(start_call, "returncode"),
+                "stderr": str(_get(start_call, "stderr", ""))[:800],
                 "disclosure": disclosure,
                 **linger_detail,
+                **rg_detail,
+                "summary": f"start refused ({reason}) — occupant may have been killed and NOT replaced",
+                "suspected_cause": "start-refused",
             }
-            if fragment_query_error:
-                detail["fragment_query_error"] = fragment_query_error
-            await auditor.commit_async(
-                OUTCOME_STARTED_LOST_RACE,
+            await auditor.finish(
+                f"{START_REFUSED_PREFIX}{reason}",
                 to_thread=deps.to_thread,
                 deployment=deployment,
                 probe_outcome=probe_detail,
                 detail=detail,
+                alarm=alarm,
+                fire_alarm=True,
             )
-            return OUTCOME_STARTED_LOST_RACE, detail
-        detail = {
-            "refused_reason": reason,
-            "returncode": _get(start_call, "returncode"),
-            "stderr": str(_get(start_call, "stderr", ""))[:800],
-            "disclosure": disclosure,
-            **linger_detail,
-            "summary": f"start refused ({reason}) — occupant may have been killed and NOT replaced",
-            "suspected_cause": "start-refused",
-        }
-        await auditor.commit_async(
-            f"{START_REFUSED_PREFIX}{reason}",
-            to_thread=deps.to_thread,
-            deployment=deployment,
-            probe_outcome=probe_detail,
-            detail=detail,
-        )
-        await alarm(f"{START_REFUSED_PREFIX}{reason}", **detail)
-        return f"{START_REFUSED_PREFIX}{reason}", detail
+            return f"{START_REFUSED_PREFIX}{reason}", detail
 
     # ── bounded post-start wait: probe + unit state each tick ────────────
     deadline = clock() + max(0.0, wait_s)
@@ -1590,11 +2116,22 @@ async def _start_and_wait(
 
         if bool(_get(last_living, "living", False)):
             extra: Dict[str, Any] = {}
+            verified = True
             if ok_extra is not None:
                 try:
                     extra = dict(await ok_extra() or {})
                 except Exception as exc:  # noqa: BLE001 — verification never blocks the report
                     extra = {"ok_extra_error": f"{type(exc).__name__}: {exc}"}
+                    verified = False
+                if verified:
+                    verified = bool(extra.get("replacement_verified", True))
+            else:
+                verified = bool(
+                    found
+                    and active_state in _UNIT_ACTIVE_STATES
+                    and int(_get(last_state, "main_pid") or 0) > 0
+                )
+                extra = {"replacement_verified": verified}
             detail = {
                 **extra,
                 "probe": str(_get(last_living, "detail", "")),
@@ -1606,22 +2143,35 @@ async def _start_and_wait(
                 },
                 "disclosure": disclosure,
                 **linger_detail,
+                **rg_detail,
             }
-            await auditor.commit_async(
+            if not verified:
+                detail["summary"] = (
+                    "satellite not verified after the post-start bound "
+                    "(replacement_verified=false) — left running, alarm raised"
+                )
+                await auditor.finish(
+                    OUTCOME_STARTED_UNHEALTHY,
+                    to_thread=deps.to_thread,
+                    deployment=deployment,
+                    probe_outcome=str(_get(last_living, "detail", "")),
+                    detail=detail,
+                    alarm=alarm,
+                    fire_alarm=True,
+                )
+                return OUTCOME_STARTED_UNHEALTHY, detail
+            await auditor.finish(
                 OUTCOME_STARTED_OK,
                 to_thread=deps.to_thread,
                 deployment=deployment,
                 probe_outcome=str(_get(last_living, "detail", "")),
                 detail=detail,
+                alarm=alarm,
+                fire_alarm=False,
             )
             return OUTCOME_STARTED_OK, detail
 
         exited = False
-        # A `--collect` unit unloads on exit, so `found=False` is normal AFTER
-        # a start — but it is ALSO the shape of the first tick before the unit
-        # is visible. Require corroboration (the unit was seen loaded, or the
-        # query returned an ExecMainStatus) so a start-race never reads as an
-        # exit.
         if found and active_state in _UNIT_DEAD_STATES:
             exited = True
         elif not found and (saw_found or exec_main_status is not None):
@@ -1634,18 +2184,19 @@ async def _start_and_wait(
                 "unit_found": found,
                 "summary": f"satellite unit EXITED inside the wait window (code={code})",
                 "suspected_cause": "unit-exited",
-                # N2: the start call's disclosure rides the exit row too.
                 "disclosure": disclosure,
                 **linger_detail,
+                **rg_detail,
             }
-            await auditor.commit_async(
+            await auditor.finish(
                 f"{STARTED_EXITED_PREFIX}{code}",
                 to_thread=deps.to_thread,
                 deployment=deployment,
                 probe_outcome=str(_get(last_living, "detail", "")),
                 detail=detail,
+                alarm=alarm,
+                fire_alarm=True,
             )
-            await alarm(f"{STARTED_EXITED_PREFIX}{code}", **detail)
             return f"{STARTED_EXITED_PREFIX}{code}", detail
 
         remaining = deadline - clock()
@@ -1658,28 +2209,152 @@ async def _start_and_wait(
                 "probe": str(_get(last_living, "detail", "")),
                 "summary": "satellite not living within the post-start bound (left running)",
                 "suspected_cause": "slow-or-unhealthy-start",
-                # N2: the start call's disclosure rides the unhealthy row too.
                 "disclosure": disclosure,
                 **linger_detail,
+                **rg_detail,
             }
-            await auditor.commit_async(
+            await auditor.finish(
                 OUTCOME_STARTED_UNHEALTHY,
                 to_thread=deps.to_thread,
                 deployment=deployment,
                 probe_outcome=str(_get(last_living, "detail", "")),
                 detail=detail,
+                alarm=alarm,
+                fire_alarm=True,
             )
-            # W5 (reviewer ruling): an ACTIVE-but-not-living unit after the
-            # bound is a FAILED START too — alarm in BOTH shapes. `unit_active`
-            # stays in the row as the distinguishing evidence, and the unit is
-            # left running either way (never stop a start we cannot judge).
-            await alarm(OUTCOME_STARTED_UNHEALTHY, **detail)
             return OUTCOME_STARTED_UNHEALTHY, detail
 
         await sleep(min(interval, remaining))
 
 
+
 # ───────────────────────────────────────────────────────────────────────────
+# DD7 — task-boundary done-callback (registered on the satellite-ensure task
+# in daemon/api.py). Lives here so the audit/alarm logic is unit-testable
+# without importing the FastAPI app.
+# ───────────────────────────────────────────────────────────────────────────
+def _schedule_ensure_exception_row(
+    repo: Any,
+    alarm_fn: Optional[Callable[[str, Dict[str, Any]], Any]],
+    detail: Dict[str, Any],
+    logger_obj: logging.Logger,
+) -> None:
+    """Best-effort: commit the ``ensure:exception`` row + alarm, off the loop."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        logger_obj.warning(
+            "[Satellites] no running loop — ensure:exception row not committed: %s",
+            detail.get("error"),
+        )
+        return
+
+    async def _write() -> None:
+        if repo is not None:
+            try:
+                from daemon.repositories.satellites.models import SatelliteAuditEvent
+
+                row = SatelliteAuditEvent(
+                    verb="ensure",
+                    outcome=OUTCOME_ENSURE_EXCEPTION,
+                    deployment_name=str(detail.get("deployment_name") or "views"),
+                    declared_port=detail.get("declared_port"),
+                    env_name=None,
+                    env_source=None,
+                    install_root=None,
+                    detail=_json(detail),
+                )
+                commit = getattr(repo, "commit", None)
+                if commit is not None:
+                    await asyncio.wait_for(
+                        _maybe_await(asyncio.to_thread(commit, row)),
+                        timeout=_TERMINAL_COMMIT_TIMEOUT_S,
+                    )
+            except Exception as exc:  # noqa: BLE001 — best effort
+                logger_obj.warning(
+                    "[Satellites] ensure:exception commit failed: %s", exc
+                )
+        if alarm_fn is not None:
+            try:
+                await _maybe_await(alarm_fn(OUTCOME_ENSURE_EXCEPTION, dict(detail)))
+            except Exception as exc:  # noqa: BLE001 — alarm is best-effort
+                logger_obj.warning(
+                    "[Satellites] ensure:exception alarm failed: %s", exc
+                )
+
+    try:
+        loop.create_task(_write())
+    except Exception as exc:  # noqa: BLE001 — never raises out of the callback
+        logger_obj.warning(
+            "[Satellites] ensure done-callback could not schedule the row: %s", exc
+        )
+
+
+def ensure_task_done_callback(
+    task: Any,
+    *,
+    repo: Any = None,
+    alarm_fn: Optional[Callable[[str, Dict[str, Any]], Any]] = None,
+    logger: Optional[logging.Logger] = None,
+    deployment_name: str = "views",
+) -> None:
+    """DD7 — the satellite-ensure task's done-callback (never raises)."""
+    lg = logger or logging.getLogger(__name__)
+    try:
+        exc = task.exception()
+    except asyncio.CancelledError:
+        lg.warning(
+            "[Satellites] ensure task CANCELLED at the task boundary — terminal "
+            "ensure:interrupted row committed by the ensure body"
+        )
+        return
+    except Exception as probe_exc:  # noqa: BLE001
+        lg.warning(
+            "[Satellites] ensure done-callback could not read the task result: %s",
+            probe_exc,
+        )
+        return
+    if exc is not None:
+        import traceback as _tb
+
+        tb_head = "".join(
+            _tb.format_exception(type(exc), exc, exc.__traceback__)
+        )[-1200:]
+        detail: Dict[str, Any] = {
+            "deployment_name": deployment_name,
+            "phase": "task-boundary",
+            "error": f"{type(exc).__name__}: {exc}",
+            "traceback_head": tb_head,
+            "suspected_cause": "unexpected-error",
+        }
+        lg.error("[Satellites] ensure task RAISED: %s", detail["error"])
+        _schedule_ensure_exception_row(repo, alarm_fn, detail, lg)
+        return
+    try:
+        result = task.result()
+    except Exception as res_exc:  # noqa: BLE001
+        lg.warning(
+            "[Satellites] ensure done-callback could not read the task result: %s",
+            res_exc,
+        )
+        return
+    outcome = getattr(result, "outcome", None)
+    detail = getattr(result, "detail", None) or {}
+    if outcome is None:
+        lg.warning(
+            "[Satellites] ensure task finished without an EnsureResult (result=%r)",
+            result,
+        )
+        return
+    # DD1: log only — the row was already committed by the ensure (dedupe).
+    lg.log(
+        outcome_log_level(str(outcome)),
+        "[Satellites] ensure terminal outcome=%s detail=%s (audit row committed by the ensure)",
+        outcome,
+        _json(detail),
+    )
+
+
 # CLI — `python -m daemon.satellites.ensure --once [--fenced-rig]`
 # ───────────────────────────────────────────────────────────────────────────
 _FENCED_TOKEN = "dev-fenced-rig"

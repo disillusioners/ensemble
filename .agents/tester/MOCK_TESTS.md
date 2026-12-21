@@ -986,3 +986,47 @@ The recovered promote hand-back false-halt mechanism, driven against the **REAL*
 - **Result**: RED at M (C1 defect repro), RED at base (cure repro) — see
   `RESULTS/2026-11-25-promote-handback-full-house-gates.md`
 - **Quick Fixes**: none to production code (frozen); the harness is test-code only
+
+
+---
+
+## Mock Test: Satellites ROLL silent-exit repro rig (scratch)
+
+### Metadata
+- **Created**: 2026-12-20
+- **Script**: `/tmp/satellites-roll-repro-csdPj5/rig_roll_repro.py` (+ `drop_satellite.py`, `fake_listener.py`, `delayed_fake.py`, `spec.md`) — scratch, NOT committed
+- **Language**: Python 3 (imports the Phase-1 harness read-only: `test/packs/satellites_phase1_proof.py` with `WT` override)
+- **Status**: IMPLEMENTED (scratch /tmp) — used for the 2026-12-20 roll silent-exit repro
+
+### Configuration
+- **Timeout**: each scenario ≤ 5 min (wall-clock 13–35 s); flock `/tmp/satellites_proof_rig.lock`
+- **Service Port**: 19872 (fenced manifest row `dev-fenced-rig`); `--main-port` 18080 (placeholder, no daemon booted); `--port` overridable (10000–19999 only)
+- **Scratch unit**: `ensemble-satellite-views@dev-fenced-rig.service` (user-bus transient; NEVER the live `@live` unit); `--unit`/`--env-token` overridable
+- **Cleanup**: stop scratch unit, SIGKILL lingering cgroup child (starttime-verified), remove `<WT>/data/ensemble.json`, `cleanup()` → `CLEANUP: CLEAN`
+
+### What It Tests
+- Satellites promote-time ROLL (version mismatch A→B) via the ensure CLI (`--once --fenced-rig`), with the old satellite planted as the real user-bus transient unit (the incident shape) or as a bare Popen.
+
+### Scenarios
+1. `S4-FULL` — real satellite @A as scratch unit + lingering SIGTERM-ignoring cgroup child → ensure @B → EXPECT `kill-pending → killed → started:lost-race`, no alarm, no new satellite. (REPRODUCED)
+2. `S2-FULL` — real satellite @A as bare Popen → ensure @B → `kill-pending → killed → started:ok`. (PASS)
+3. `S3-FULL` — port free → `started:ok` + livez. (PASS)
+4. `S4c` — unit, no linger child, 3× → all `started:ok` (0/3 silent).
+5. `S4d` — fake via king-A exe, `--linger-ms` {0,300,800,1500} → all `started:ok` (0/4 silent).
+6. `S1` — non-dumpable fake listener (`PR_SET_DUMPABLE=0`) → `refused-version-unestablished`/`listener-pid-unresolvable`, no kill, no alarm.
+
+### Success Criteria
+- [x] S4-FULL reproduces the silent exit (no `daemon.satellites.*` line, no alarm, audit stops at `started:lost-race`, no listener after)
+- [x] controls pass (S2-FULL/S3-FULL `started:ok`)
+- [x] port free + scratch unit unloaded after; live `@live.service` untouched; git tracked status clean
+- [x] rig parameterized (`--release-a/--release-b --port --unit --env-token --db --main-port --scenario`) + `drop_satellite.py` for the re-ensure monitor legs
+
+### Implementation Notes
+- A real `satellite_exec` satellite on the worktree needs gitignored `<WT>/data/ensemble.json` `{}` (NC12 precedent) to pass the rogue-containment DB gate (`manifest.py:84-104`); otherwise it boot-refuses → loud `started:exited:0` + alarm (artifact, not the defect).
+- Evidence: `results/*.evidence.json`, `results/*.ensure.{stdout,stderr}.txt`, `results/*.journal.txt`, `audit/*.db`.
+
+### Last Run
+- **Date**: 2026-12-20
+- **Worker Instance**: ce394995-bd4f-43ce-8978-14c44bfff8cf (mock-test)
+- **Result**: REPRODUCED (S4-FULL) — report `RESULTS/2026-12-20-satellites-roll-silent-exit-repro.md`
+- **Quick Fixes**: none (investigation only)

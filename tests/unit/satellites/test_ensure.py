@@ -31,6 +31,8 @@ from daemon.repositories.satellites.models import (
     OUTCOME_STARTED_LOST_RACE,
     OUTCOME_STARTED_OK,
     OUTCOME_STARTED_UNHEALTHY,
+    OUTCOME_START_FAILED_UNIT_BUSY,
+    OUTCOME_START_PENDING,
     OUTCOME_START_REFUSED_UNIT_FRAGMENT,
     OUTCOME_UNATTRIBUTABLE,
     SatelliteAuditEvent,
@@ -65,6 +67,11 @@ class RecordingRepo:
     def commit_kill_pending(self, row: SatelliteAuditEvent) -> int:
         assert row.outcome == OUTCOME_KILL_PENDING
         self.rows.append(("kill-pending", row))
+        return 1
+
+    def commit_start_pending(self, row: SatelliteAuditEvent) -> int:
+        assert row.outcome == OUTCOME_START_PENDING
+        self.rows.append(("start-pending", row))
         return 1
 
     # helpers
@@ -181,7 +188,7 @@ def make_deps(
     occupancy: PO.OccupancyResult | None = None,
     termination_outcome: str = "killed",
     start_call: SU.StartCall | None = None,
-    unit_states=(SU.UnitState(found=True, active_state="active"),),
+    unit_states=(SU.UnitState(found=True, active_state="active", main_pid=9999),),
     version_state: str = "same",
     kingdom_release: str | None = "v-new",
     version_release: str | None = "v-new",
@@ -424,7 +431,7 @@ async def test_not_living_free_port_starts_and_reports_ok():
     deps = make_deps(rec, living_flags=(False, True))
     result = await run_ensure(repo, rec, deps=deps)
     assert result.outcome == OUTCOME_STARTED_OK
-    assert repo.outcomes() == [OUTCOME_STARTED_OK]
+    assert repo.outcomes() == [OUTCOME_START_PENDING, OUTCOME_STARTED_OK]
     row = repo.only(OUTCOME_STARTED_OK)
     assert row.declared_port == PORT
     assert row.deployment_name == "views"
@@ -529,7 +536,7 @@ async def test_started_exited_row_carries_disclosure_and_linger():
 async def test_started_unhealthy_row_carries_disclosure():
     repo, rec = RecordingRepo(), Recorder()
     deps = make_deps(
-        rec, unit_states=(SU.UnitState(found=True, active_state="active"),)
+        rec, unit_states=(SU.UnitState(found=True, active_state="active", main_pid=9999),)
     )
     result = await run_ensure(repo, rec, deps=deps)
     assert result.outcome == OUTCOME_STARTED_UNHEALTHY
@@ -559,7 +566,7 @@ async def test_ours_occupant_kill_pending_committed_before_signal_then_start():
     deps = make_deps(rec, living_flags=(False, True), occupancy=occ)
     result = await run_ensure(repo, rec, deps=deps)
     assert result.outcome == OUTCOME_STARTED_OK
-    assert repo.outcomes() == [OUTCOME_KILL_PENDING, OUTCOME_KILLED, OUTCOME_STARTED_OK]
+    assert repo.outcomes() == [OUTCOME_KILL_PENDING, OUTCOME_KILLED, OUTCOME_START_PENDING, OUTCOME_STARTED_OK]
     # ORDER: the write-ahead row is index 0; the signal follows it.
     assert repo.rows[0][0] == "kill-pending"
     pending = repo.rows[0][1]
@@ -656,9 +663,9 @@ async def test_start_already_exists_is_lost_race():
     repo, rec = RecordingRepo(), Recorder()
     deps = make_deps(rec, start_call=SU.StartCall(ok=False, refused_reason="already-exists"))
     result = await run_ensure(repo, rec, deps=deps)
-    assert result.outcome == OUTCOME_STARTED_LOST_RACE
-    assert repo.outcomes() == [OUTCOME_STARTED_LOST_RACE]
-    assert "alarm" not in rec.names()
+    assert result.outcome == OUTCOME_START_FAILED_UNIT_BUSY
+    assert repo.outcomes() == [OUTCOME_START_PENDING, OUTCOME_START_FAILED_UNIT_BUSY]
+    assert "alarm" in rec.names()
 
 
 GATE_TRANSIENT_FRAGMENT = (
@@ -690,12 +697,12 @@ async def test_start_real_collision_without_static_fragment_is_lost_race_no_alar
         uid=1000,
     )
     result = await run_ensure(repo, rec, deps=deps)
-    assert result.outcome == OUTCOME_STARTED_LOST_RACE
-    assert repo.outcomes() == [OUTCOME_STARTED_LOST_RACE]
-    assert "alarm" not in rec.names()
+    assert result.outcome == OUTCOME_START_FAILED_UNIT_BUSY
+    assert repo.outcomes() == [OUTCOME_START_PENDING, OUTCOME_START_FAILED_UNIT_BUSY]
+    assert "alarm" in rec.names()
     assert all(not str(o).startswith("start-refused:") for o in repo.outcomes())
-    detail = json.loads(repo.only(OUTCOME_STARTED_LOST_RACE).detail)
-    assert detail["fragment_path"] == fragment_path
+    detail = json.loads(repo.only(OUTCOME_START_FAILED_UNIT_BUSY).detail)
+    assert detail["attempts"] and len(detail["attempts"]) >= 1
 
 
 async def test_start_real_collision_with_fragment_is_loud_refusal():
@@ -717,7 +724,7 @@ async def test_start_real_collision_with_fragment_is_loud_refusal():
     )
     result = await run_ensure(repo, rec, deps=deps)
     assert result.outcome == OUTCOME_START_REFUSED_UNIT_FRAGMENT
-    assert repo.outcomes() == [OUTCOME_START_REFUSED_UNIT_FRAGMENT]
+    assert repo.outcomes() == [OUTCOME_START_PENDING, OUTCOME_START_REFUSED_UNIT_FRAGMENT]
     assert "alarm" in rec.names()
     detail = json.loads(repo.only(OUTCOME_START_REFUSED_UNIT_FRAGMENT).detail)
     assert detail["fragment_path"].endswith("ensemble-satellite-views@x.service")
@@ -745,12 +752,11 @@ async def test_start_transient_property_yes_on_gate_shape_is_lost_race_no_alarm(
         uid=1000,
     )
     result = await run_ensure(repo, rec, deps=deps)
-    assert result.outcome == OUTCOME_STARTED_LOST_RACE
-    assert repo.outcomes() == [OUTCOME_STARTED_LOST_RACE]
-    assert "alarm" not in rec.names()
-    detail = json.loads(repo.only(OUTCOME_STARTED_LOST_RACE).detail)
-    assert detail["fragment_path"] == GATE_TRANSIENT_FRAGMENT
-    assert detail["transient"] is True
+    assert result.outcome == OUTCOME_START_FAILED_UNIT_BUSY
+    assert repo.outcomes() == [OUTCOME_START_PENDING, OUTCOME_START_FAILED_UNIT_BUSY]
+    assert "alarm" in rec.names()
+    detail = json.loads(repo.only(OUTCOME_START_FAILED_UNIT_BUSY).detail)
+    assert detail["attempts"] and len(detail["attempts"]) >= 1
 
 
 async def test_start_foreign_transient_root_with_transient_yes_is_lost_race():
@@ -774,9 +780,9 @@ async def test_start_foreign_transient_root_with_transient_yes_is_lost_race():
         uid=1000,
     )
     result = await run_ensure(repo, rec, deps=deps)
-    assert result.outcome == OUTCOME_STARTED_LOST_RACE
-    assert repo.outcomes() == [OUTCOME_STARTED_LOST_RACE]
-    assert "alarm" not in rec.names()
+    assert result.outcome == OUTCOME_START_FAILED_UNIT_BUSY
+    assert repo.outcomes() == [OUTCOME_START_PENDING, OUTCOME_START_FAILED_UNIT_BUSY]
+    assert "alarm" in rec.names()
 
 
 async def test_start_foreign_transient_root_unknown_transient_is_loud():
@@ -802,7 +808,7 @@ async def test_start_foreign_transient_root_unknown_transient_is_loud():
     )
     result = await run_ensure(repo, rec, deps=deps)
     assert result.outcome == OUTCOME_START_REFUSED_UNIT_FRAGMENT
-    assert repo.outcomes() == [OUTCOME_START_REFUSED_UNIT_FRAGMENT]
+    assert repo.outcomes() == [OUTCOME_START_PENDING, OUTCOME_START_REFUSED_UNIT_FRAGMENT]
     assert "alarm" in rec.names()
     detail = json.loads(repo.only(OUTCOME_START_REFUSED_UNIT_FRAGMENT).detail)
     assert detail["fragment_path"] == "/run/user/1001/systemd/transient/ensemble-satellite-views@x.service"
@@ -810,7 +816,7 @@ async def test_start_foreign_transient_root_unknown_transient_is_loud():
     assert detail["transient_root"] == "/run/user/1000/systemd/transient/"
 
 
-async def test_start_collision_fragment_query_failure_stays_benign_lost_race():
+async def test_start_collision_fragment_query_failure_ends_unit_busy_with_alarm():
     """B1: a state-read failure proves no fragment ⇒ the benign race, with the
     query error recorded on the row (honest, never a false alarm)."""
     repo, rec = RecordingRepo(), Recorder()
@@ -826,10 +832,10 @@ async def test_start_collision_fragment_query_failure_stays_benign_lost_race():
     )
     deps.query_state_fn = raising_query
     result = await run_ensure(repo, rec, deps=deps)
-    assert result.outcome == OUTCOME_STARTED_LOST_RACE
-    detail = json.loads(repo.only(OUTCOME_STARTED_LOST_RACE).detail)
-    assert "fragment_query_error" in detail
-    assert "alarm" not in rec.names()
+    assert result.outcome == OUTCOME_START_FAILED_UNIT_BUSY
+    detail = json.loads(repo.only(OUTCOME_START_FAILED_UNIT_BUSY).detail)
+    assert any("query_error" in e for e in detail["collider_state_pre"])
+    assert "alarm" in rec.names()
 
 
 async def test_start_refused_audits_and_alarms():
@@ -840,7 +846,7 @@ async def test_start_refused_audits_and_alarms():
     )
     result = await run_ensure(repo, rec, deps=deps)
     assert result.outcome == "start-refused:polkit-denied"
-    assert repo.outcomes() == ["start-refused:polkit-denied"]
+    assert repo.outcomes() == [OUTCOME_START_PENDING, "start-refused:polkit-denied"]
     assert "alarm" in rec.names()
 
 
@@ -865,7 +871,7 @@ async def test_unhealthy_after_bound_with_active_unit_alarms_and_still_left_runn
     repo, rec = RecordingRepo(), Recorder()
     deps = make_deps(
         rec,
-        unit_states=(SU.UnitState(found=True, active_state="active"),),
+        unit_states=(SU.UnitState(found=True, active_state="active", main_pid=9999),),
     )
     ticker = Ticker()
     result = await run_ensure(repo, rec, deps=deps, ticker=ticker)
@@ -912,7 +918,7 @@ async def test_living_different_release_replaced_and_verified():
     )
     result = await run_ensure(repo, rec, deps=deps)
     assert result.outcome == OUTCOME_STARTED_OK
-    assert repo.outcomes() == [OUTCOME_KILL_PENDING, OUTCOME_KILLED, OUTCOME_STARTED_OK]
+    assert repo.outcomes() == [OUTCOME_KILL_PENDING, OUTCOME_KILLED, OUTCOME_START_PENDING, OUTCOME_STARTED_OK]
     row = repo.only(OUTCOME_STARTED_OK)
     detail = json.loads(row.detail)
     assert detail["replaced"] == "v-old -> v-new"
@@ -949,8 +955,8 @@ async def test_living_replacement_unverified_alarms():
     )
     # Every version call now says "different" (the fresh listener never matches).
     result = await run_ensure(repo, rec, deps=deps)
-    assert result.outcome == OUTCOME_STARTED_OK
-    assert json.loads(repo.only(OUTCOME_STARTED_OK).detail)["replacement_verified"] is False
+    assert result.outcome == OUTCOME_STARTED_UNHEALTHY
+    assert json.loads(repo.only(OUTCOME_STARTED_UNHEALTHY).detail)["replacement_verified"] is False
     assert "alarm" in rec.names()
 
 
@@ -979,8 +985,8 @@ async def test_living_reverify_raises_alarms_and_keeps_started_ok_row():
 
     deps.version_fn = version_fn
     result = await run_ensure(repo, rec, deps=deps)
-    assert result.outcome == OUTCOME_STARTED_OK
-    detail = json.loads(repo.only(OUTCOME_STARTED_OK).detail)
+    assert result.outcome == OUTCOME_STARTED_UNHEALTHY
+    detail = json.loads(repo.only(OUTCOME_STARTED_UNHEALTHY).detail)
     assert detail["replacement_verified"] is False
     assert "ok_extra_error" in detail
     # M27: the raised shape mirrors the non-raising detail shape — nothing was
@@ -1443,4 +1449,4 @@ async def test_legacy_absent_live_arms_normally_to_started_ok():
     assert result.outcome == OUTCOME_STARTED_OK
     assert ("legacy-check", "live") in rec.events
     assert not any(o.startswith("refused") for o in repo.outcomes())
-    assert len(repo.rows) == 1 and repo.rows[0][1].outcome == OUTCOME_STARTED_OK
+    assert len(repo.rows) == 2 and repo.rows[-1][1].outcome == OUTCOME_STARTED_OK

@@ -50,6 +50,44 @@ Validated on every test request, scoped to the change set's packs.
 - [ ] No dead code from the fix (deleted code was truly unused)
   - Validation: import check / grep
 
+## Satellites — roll + re-ensure
+
+Scoped to the satellite ensure/roll change set (`daemon/satellites/**`,
+`daemon/services/port_holder.py`, `daemon/repositories/satellites/**`, the
+satellite hook in `daemon/api.py`, `daemon/config.py` roll knobs). Contract:
+`roll-silent-exit-fix-plan.md` DD1–DD8 + `decisions.md` §0b rulings 1–8 / D13.
+
+- [ ] **No silent END (G1/DD1)** — every ensure exit emits one `daemon.satellites`
+  outcome log line + one terminal audit row
+  - Validation: pack `satellites_roll_mutation_test` (M1: silent lost-race return restored ⇒ RED); unit emitter/dedupe pins in `satellites_unit_test`
+- [ ] **Lost-race only for a verified peer (G3/DD2)** — `started:lost-race` requires
+  unit ACTIVE + live MainPID + listener + `/views/livez` (`peer_verified=true`)
+  - Validation: `satellites_unit_test` (peer verified vs deactivating vs ghost vs raising query); `satellites_roll_rehearsal_test` S4-FULL is never `started:lost-race`
+- [ ] **In-roll bounded retry (G4/DD3)** — ghost collision retries under the caps;
+  exhausted ⇒ `start-failed:unit-busy` + alarm with every failed `systemd-run`
+  rc/stderr in the detail
+  - Validation: `satellites_unit_test` (retry succeeds; exhausted shape); `satellites_roll_mutation_test` (M4: attempt cap ignored ⇒ RED); `satellites_roll_rehearsal_test` S4-FULL
+- [ ] **Occupancy-unresolvable is loud (G2/DD4)** — refusal row keeps its name AND
+  raises an alarm; `port_holder` emits ONE summary WARNING per scan with
+  `port=`, `unresolved_fd_dirs=`, `inode_resolved=`, accurate reason labels
+  (per-pid at DEBUG)
+  - Validation: `satellites_unit_test` (port_holder aggregation); `satellites_roll_rehearsal_test` S1 (alarm present)
+- [ ] **`start-pending` write-ahead + roll generation (G5/DD5)** — `kill-pending →
+  killed → start-pending(roll_generation=K) → terminal(roll_generation=K)`
+  - Validation: `satellites_unit_test` (ordering + linkage); `satellites_roll_rehearsal_test` linkage assert
+- [ ] **Verified before done (G3/DD6)** — `started:ok` only with
+  `replacement_verified=true`; an unverified post-start path lands on
+  `started:unhealthy-after-bound` + alarm
+  - Validation: `satellites_unit_test`; `satellites_roll_rehearsal_test` S2-FULL/S3-FULL `started:ok` + `replacement_verified=true`
+- [ ] **Done-callback (G6/DD7)** — the `satellite-ensure` task's callback logs the
+  terminal result, alarms + writes `ensure:exception` on a raised task, WARNs on
+  cancellation, never raises
+  - Validation: `satellites_unit_test` (done-callback normal/exception/cancelled); `satellites_roll_mutation_test` (M3: registration removed ⇒ RED)
+- [ ] **Rig rehearse + controls (G3/G4)** — ghost shape ends LOUD (or verified ok);
+  bare-Popen roll `kill-pending → killed → started:ok`; port-free START
+  `started:ok` + livez
+  - Validation: pack `satellites_roll_rehearsal_test` (S4-FULL, S2-FULL, S3-FULL, S1)
+
 ## Release Gate (slow — big/critical/architecture changes ONLY)
 Run ONLY when blast-radius determines the change is big/critical (cross-module, architecture refactor, release). Each item must still run under a `timeout` wrapper; prefer converting each to a mock-test pack (daemon mocked) so it runs under the 5-min cap without `./dev.sh`.
 

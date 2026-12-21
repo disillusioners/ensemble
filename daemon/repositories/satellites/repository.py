@@ -15,6 +15,9 @@ The two commit primitives:
   outcome is not ``kill-pending`` — the primitive cannot be repurposed — and
   otherwise delegates to :meth:`commit`. The caller MUST abort the kill path
   if this raises.
+* :meth:`SatelliteAuditRepository.commit_start_pending` — the DD5
+  write-ahead-before-start primitive (same refusal contract for
+  ``start-pending``).
 
 Reads: :meth:`SatelliteAuditRepository.list_recent` — the operator-facing
 tail (most recent first). It RAISES on failure (honest diagnostics — a
@@ -28,6 +31,7 @@ from sqlmodel import Session, select
 
 from daemon.repositories.satellites.models import (
     OUTCOME_KILL_PENDING,
+    OUTCOME_START_PENDING,
     SatelliteAuditEvent,
 )
 
@@ -52,7 +56,7 @@ class SatelliteAuditRepository:
         """
         if not isinstance(row, SatelliteAuditEvent):
             raise TypeError("commit() expects a SatelliteAuditEvent row")
-        with Session(self._engine) as session:
+        with Session(self._engine, expire_on_commit=False) as session:
             session.add(row)
             session.commit()
         return 1
@@ -74,6 +78,25 @@ class SatelliteAuditRepository:
             )
         return self.commit(row)
 
+    def commit_start_pending(self, row: SatelliteAuditEvent) -> int:
+        """The DD5 write-ahead primitive: commit a ``start-pending`` row.
+
+        Mirrors :meth:`commit_kill_pending` — the row is committed BEFORE the
+        start attempt so a crash between kill and start leaves an auditable
+        "a start was about to happen" marker (the re-ensure monitor keys on
+        the mid-roll window). A row that is not ``start-pending`` is a
+        programming error (:class:`ValueError`) — use :meth:`commit` for
+        every other outcome.
+        """
+        if not isinstance(row, SatelliteAuditEvent):
+            raise TypeError("commit_start_pending() expects a SatelliteAuditEvent row")
+        if row.outcome != OUTCOME_START_PENDING:
+            raise ValueError(
+                f"commit_start_pending() requires outcome={OUTCOME_START_PENDING!r}, "
+                f"got {row.outcome!r} — use commit() for other outcomes"
+            )
+        return self.commit(row)
+
     # ── readers ───────────────────────────────────────────────────────────
 
     def list_recent(self, limit: int = 50) -> list[SatelliteAuditEvent]:
@@ -82,7 +105,7 @@ class SatelliteAuditRepository:
         Raises on read failure (see the module docstring).
         """
         safe_limit = int(limit) if limit and int(limit) > 0 else 50
-        with Session(self._engine) as session:
+        with Session(self._engine, expire_on_commit=False) as session:
             statement = (
                 select(SatelliteAuditEvent)
                 .order_by(SatelliteAuditEvent.created_at.desc())

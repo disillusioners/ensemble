@@ -1305,7 +1305,30 @@ async def lifespan(app: FastAPI):
         SatelliteAuditEvent.__table__.create(manager.engine, checkfirst=True)
         _satellite_audit_repo = SatelliteAuditRepository(manager.engine)
         app.state.satellite_audit_repository = _satellite_audit_repo
-        app.state.satellite_ensure_task = asyncio.create_task(
+        # DD7: task-boundary done-callback (never raises) — logs the terminal
+        # result / alarms + writes ``ensure:exception`` on a raised task.
+        # DD3: roll-retry knobs from config.services (env overrides apply).
+        try:
+            from daemon.satellites.backoff import RollRetryParams
+            from daemon.satellites.ensure import ensure_task_done_callback
+            from daemon.satellites.ensure import make_default_alarm
+
+            _svc = getattr(config, "services", None)
+            _roll_retry = RollRetryParams(
+                max_attempts=getattr(_svc, "satellites_roll_retry_max_attempts", 6),
+                base_delay_s=getattr(_svc, "satellites_roll_retry_base_delay_s", 0.5),
+                factor=getattr(_svc, "satellites_roll_retry_factor", 2.0),
+                per_wait_cap_s=getattr(_svc, "satellites_roll_retry_per_wait_cap_s", 5.0),
+                total_cap_s=getattr(_svc, "satellites_roll_retry_total_cap_s", 20.0),
+            )
+        except Exception:  # noqa: BLE001 — never wedge boot on a config hiccup
+            from daemon.satellites.backoff import RollRetryParams
+            from daemon.satellites.ensure import ensure_task_done_callback
+            from daemon.satellites.ensure import make_default_alarm
+
+            _roll_retry = RollRetryParams()
+
+        _sat_task = asyncio.create_task(
             satellite_ensure(
                 repo=_satellite_audit_repo,
                 manifest=load_manifest(),
@@ -1320,8 +1343,20 @@ async def lifespan(app: FastAPI):
                 # only manufacture a spurious fail-closed refusal.
                 main_port_raw=os.environ.get("PORT"),
                 anomaly_service=getattr(manager, "anomaly_service", None),
+                # DD3: in-roll collision retry bounds (config.services knobs).
+                roll_retry=_roll_retry,
             ),
             name="satellite-ensure",
+        )
+        app.state.satellite_ensure_task = _sat_task
+        _sat_task.add_done_callback(
+            __import__("functools").partial(
+                ensure_task_done_callback,
+                repo=_satellite_audit_repo,
+                alarm_fn=make_default_alarm(getattr(manager, "anomaly_service", None)),
+                logger=daemon_logger,
+                deployment_name="views",
+            )
         )
         daemon_logger.info(
             "[Satellites] ensure scheduled (post-initialize, pre-boot-epoch)"

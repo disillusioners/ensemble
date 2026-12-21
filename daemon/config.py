@@ -3234,12 +3234,59 @@ class ServicesConfig(BaseSettings):
             "the default, never raising)."
         ),
     )
-    # Stale-pause backstop (feature/fix/question-pause-resume-asymmetry,
-    # R3). The question pause parks the asker's whole tree; a parked
-    # instance with no live turn and no outstanding question holds its
-    # parent in ``waiting_children`` forever. This sweep releases the
-    # stranded ones (un-pause + natural resume) — the safety net under
-    # the symmetric un-pause (R2).
+    # Satellites promote-time ROLL retry (roll-silent-exit fix plan §4,
+    # DD3/DD8). The in-roll collision retry (ghost-window ``already-exists``)
+    # uses these bounds; the defaults live in
+    # ``daemon.satellites.backoff.RollRetryParams`` as well — keep them in sync.
+    satellites_roll_retry_max_attempts: int = Field(
+        default=6,
+        ge=1,
+        le=64,
+        validation_alias=AliasChoices(
+            "satellites_roll_retry_max_attempts",
+            "ENSEMBLE_SATELLITES_ROLL_RETRY_MAX_ATTEMPTS",
+        ),
+        description=(
+            "Total start attempts for ONE in-roll collision "
+            "(the first attempt included; 1 = no retry). Default 6."
+        ),
+    )
+    satellites_roll_retry_base_delay_s: float = Field(
+        default=0.5,
+        ge=0.0,
+        validation_alias=AliasChoices(
+            "satellites_roll_retry_base_delay_s",
+            "ENSEMBLE_SATELLITES_ROLL_RETRY_BASE_DELAY_S",
+        ),
+        description="First wait (seconds) before the second attempt. Default 0.5.",
+    )
+    satellites_roll_retry_factor: float = Field(
+        default=2.0,
+        ge=1.0,
+        validation_alias=AliasChoices(
+            "satellites_roll_retry_factor",
+            "ENSEMBLE_SATELLITES_ROLL_RETRY_FACTOR",
+        ),
+        description="Wait growth factor (exponential). Default 2.0.",
+    )
+    satellites_roll_retry_per_wait_cap_s: float = Field(
+        default=5.0,
+        ge=0.0,
+        validation_alias=AliasChoices(
+            "satellites_roll_retry_per_wait_cap_s",
+            "ENSEMBLE_SATELLITES_ROLL_RETRY_PER_WAIT_CAP_S",
+        ),
+        description="Per-wait ceiling (seconds). Default 5.0.",
+    )
+    satellites_roll_retry_total_cap_s: float = Field(
+        default=20.0,
+        ge=0.0,
+        validation_alias=AliasChoices(
+            "satellites_roll_retry_total_cap_s",
+            "ENSEMBLE_SATELLITES_ROLL_RETRY_TOTAL_CAP_S",
+        ),
+        description="Cumulative wait ceiling (seconds) per collision. Default 20.0.",
+    )
     stale_pause_sweep_enabled: bool = Field(
         default=True,
         description=(

@@ -52,9 +52,32 @@ OUTCOME VOCABULARY (documented here, single source):
                                         NOT be committed, so NO signal followed
                                         (DB failure ⇒ no kill; the run ends here).
 * ``started:ok``                      — the transient unit answered health within
-                                        the bound (``replacement_verified:
-                                        False`` when the E13 re-verify could not
-                                        confirm the new listener's release).
+                                        the bound AND the replacement is verified
+                                        (``replacement_verified: true``; DD6 —
+                                        the E13 roll path requires the
+                                        ``_verify_new_release`` verdict; an
+                                        unverified post-start path never lands
+                                        here, it lands on
+                                        ``started:unhealthy-after-bound``).
+* ``start-pending``                   — DD5 write-ahead committed immediately
+                                        BEFORE every start attempt (cold START
+                                        and the E13 replace tail alike);
+                                        ``detail`` carries ``roll_generation``
+                                        (= the ``kill-pending`` row id when the
+                                        start follows a kill, ``null`` for a
+                                        cold START); terminal rows carry the
+                                        same linkage.
+* ``start-failed:unit-busy``          — DD3 terminal: the ``already-exists``
+                                        collision survived every in-roll bounded
+                                        retry (``attempts``, per-attempt
+                                        ``collider_state_pre`` and every failed
+                                        ``systemd-run`` rc/stderr in ``detail``).
+                                        ERROR + alarm.
+* ``ensure:exception``                — DD1 task boundary: the fire-and-forget
+                                        boot task RAISED (the ensure body's own
+                                        catch-all did not produce a terminal
+                                        row). Committed by the done-callback;
+                                        ERROR + alarm.
 * ``started:replacement-unverified``  — ALARM-ONLY vocabulary (never a row
                                         outcome): the E13 re-verify failed
                                         AFTER the unit answered health. The
@@ -62,7 +85,13 @@ OUTCOME VOCABULARY (documented here, single source):
                                         ``replacement_verified: False`` in its
                                         detail; this string is only the alarm
                                         raised alongside it.
-* ``started:lost-race``               — double start (AlreadyExists/EADDRINUSE).
+* ``started:lost-race``               — DD2 RECLASSIFIED: the colliding unit is a
+                                        VERIFIED healthy-serving peer (unit ACTIVE
+                                        + live MainPID + listener + livez;
+                                        ``peer_verified: true``). A deactivating /
+                                        ghost / inactive collider or a raised state
+                                        query is NOT benign — it goes to the DD3
+                                        in-roll retry instead of ending here.
 * ``started:unhealthy-after-bound``   — unit active at the bound but not living.
 * ``started:exited:<code>``           — the unit EXITED inside the wait window.
 * ``start-refused:<reason>``          — the start itself failed (polkit / bus /
@@ -125,6 +154,15 @@ OUTCOME_KILL_PENDING_WRITE_FAILED = "kill-pending-write-failed"
 OUTCOME_STARTED_OK = "started:ok"
 OUTCOME_STARTED_LOST_RACE = "started:lost-race"
 OUTCOME_STARTED_UNHEALTHY = "started:unhealthy-after-bound"
+# DD5 write-ahead: committed immediately BEFORE every start attempt (cold START
+# and the E13 replace tail alike); carries ``roll_generation`` in its detail.
+OUTCOME_START_PENDING = "start-pending"
+# DD3 terminal: the ghost-window collision (``already-exists``) survived every
+# in-roll bounded retry — ERROR + alarm (occupant killed, replacement NOT up).
+OUTCOME_START_FAILED_UNIT_BUSY = "start-failed:unit-busy"
+# DD1 task boundary: the fire-and-forget boot task RAISED (never audited by the
+# ensure body itself) — committed by the done-callback; ERROR + alarm.
+OUTCOME_ENSURE_EXCEPTION = "ensure:exception"
 # The static-unit misconfiguration shape hiding behind the collision string
 # (B1): a real FragmentPath under our unit name — loud, unlike lost-race.
 OUTCOME_START_REFUSED_UNIT_FRAGMENT = "start-refused:unit-fragment-exists"
@@ -272,6 +310,9 @@ __all__ = [
     "OUTCOME_STARTED_OK",
     "OUTCOME_STARTED_REPLACEMENT_UNVERIFIED",
     "OUTCOME_STARTED_UNHEALTHY",
+    "OUTCOME_START_FAILED_UNIT_BUSY",
+    "OUTCOME_START_PENDING",
+    "OUTCOME_ENSURE_EXCEPTION",
     "OUTCOME_START_REFUSED_UNIT_FRAGMENT",
     "OUTCOME_UNATTRIBUTABLE",
     "REFUSED_PREDICATE_PREFIX",

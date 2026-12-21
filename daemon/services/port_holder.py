@@ -84,6 +84,20 @@ def _read_cmdline_head(pid: Optional[int], proc_root: str) -> Optional[str]:
     return _cmdline_head(proc_root, pid)
 
 
+def _oserror_label(exc: BaseException) -> str:
+    """Accurate OSError label (DD4/ruling 8 — never a hard-coded '(permission)')."""
+    if isinstance(exc, PermissionError):
+        return "PermissionError"
+    if isinstance(exc, FileNotFoundError):
+        return "FileNotFound"
+    if isinstance(exc, OSError):
+        errno = getattr(exc, "errno", None)
+        if errno is not None:
+            return f"OSError:{errno}"
+        return f"OSError:{type(exc).__name__}"
+    return type(exc).__name__
+
+
 def _read_fd_links(pid: int, proc_root: str) -> List[str]:
     """Return readlink targets of /proc/<pid>/fd/*.
 
@@ -189,6 +203,7 @@ def find_listener_holders(proc_root: str | Path = "/proc", port: int = 0, exclud
 
     holders: Dict[int, HolderRef] = {}
     matched_inodes: Set[str] = set()
+    unresolved: List[Dict[str, Any]] = []
 
     for pid in pids:
         if pid == exclude_pid:
@@ -197,9 +212,11 @@ def find_listener_holders(proc_root: str | Path = "/proc", port: int = 0, exclud
             break
         try:
             fd_links = _read_fd_links(pid, proc_root)
-        except (OSError, IOError):
-            logger.warning(
-                "port-holder: fd dir for pid %s unreadable — inode unresolved to pid (permission)", pid
+        except (OSError, IOError) as exc:
+            unresolved.append({"pid": pid, "reason": _oserror_label(exc)})
+            logger.debug(
+                "port-holder: fd dir for pid %s unreadable (%s) — skipped (scan port=%s)",
+                pid, _oserror_label(exc), port_int,
             )
             continue
         for inode in list(listener_inodes - matched_inodes):
@@ -223,6 +240,19 @@ def find_listener_holders(proc_root: str | Path = "/proc", port: int = 0, exclud
 
     for hr in holders.values():
         hr.install_dir = _str_or_none_path(attribute_install_dir(hr, proc_root))
+
+    if unresolved:
+        distinct = sorted({u["reason"] for u in unresolved})
+        inode_resolved = matched_inodes == listener_inodes and bool(listener_inodes)
+        logger.warning(
+            "port-holder: port=%s scan summary: unresolved_fd_dirs=%d "
+            "inode_resolved=%s distinct_reasons=%s unresolved_pids=%s",
+            port_int,
+            len(unresolved),
+            inode_resolved,
+            distinct,
+            [u["pid"] for u in unresolved[:8]],
+        )
 
     return list(holders.values())
 
