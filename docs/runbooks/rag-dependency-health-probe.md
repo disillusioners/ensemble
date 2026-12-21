@@ -48,12 +48,25 @@ the **blindness**.
 | `daemon/rag/health_probe.py` | Probe core: config load, the two probe shapes, streak counters, state file. |
 | `daemon/services/rag_health_delivery.py` | Delivery: the ari-seat leg (house `notify_user`) and the ari-room leg (`RoomChatService.append_message`), plus the capture seam. |
 | `scripts/maintenance/rag_health_probe.py` | Runner: thin CLI over the probe core (flags in §3). |
-| `scripts/maintenance/ensemble-rag-health-probe.service` | systemd user unit (one probe run). |
-| `scripts/maintenance/ensemble-rag-health-probe.timer` | systemd user timer (60 s cadence). |
+| `tests/manual/rag-health-probe/ensemble-rag-health-probe.service` | systemd user unit (one probe run) — NON-SHIPPING repo artifact. |
+| `tests/manual/rag-health-probe/ensemble-rag-health-probe.timer` | systemd user timer (60 s cadence) — NON-SHIPPING repo artifact. |
 | `docs/runbooks/rag-dependency-health-probe.md` | This runbook. |
 
-The unit files ship under `scripts/maintenance/`; installing or enabling them on
-a host is an **operator action**.
+The unit files are **NON-SHIPPING** repo artifacts at
+`tests/manual/rag-health-probe/` — they are **NOT** part of the release
+payload. Installing or enabling them on a host is an **operator action**, run
+from the SOURCE CHECKOUT:
+
+```bash
+install -m 0644 tests/manual/rag-health-probe/ensemble-rag-health-probe.service \
+    ~/.config/systemd/user/ensemble-rag-health-probe.service
+install -m 0644 tests/manual/rag-health-probe/ensemble-rag-health-probe.timer \
+    ~/.config/systemd/user/ensemble-rag-health-probe.timer
+systemctl --user daemon-reload
+systemctl --user enable --now ensemble-rag-health-probe.timer
+```
+
+The proof harness is dev-only at `tests/manual/rag-health-probe/rag_health_probe_proof.py` and runs via `test/packs/rag_health_probe_reverify.sh`.
 
 ## 3. Config
 
