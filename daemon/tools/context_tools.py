@@ -57,23 +57,14 @@ def create_context_tools(manager: "InstanceManager", current_instance_id: str) -
     async def list_context(context_key: str, query: str = "") -> str:
         """List all .md files in the shared context directory for `context_key`.
 
-        Each entry includes a multi-line `concise_preview` (up to ~300 chars)
-        that combines the title heading (if any) with a few content lines, so
-        you can see what the file is about without reading it in full.
+        Each entry includes a multi-line `concise_preview` (up to ~300 chars).
 
         Args:
-            context_key: The context key (CONTEXT_KEY from your system prompt,
-                or the tree-root instance id). Required.
-            query: Optional case-insensitive filter. When non-empty, only files
-                whose filename, slug, concise_preview, or full content contains
-                the query are returned. When empty (default), all files are
-                returned. Use this to narrow down a long list to the files
-                relevant to your task.
+            context_key: context key (CONTEXT_KEY or tree-root instance id). Required.
+            query: optional case-insensitive filter on filename/slug/preview/content; empty returns all.
 
         Returns:
-            JSON string: list of {filename, slug, size_bytes, modified_at,
-            concise_preview}. Returns "[]" if no files exist or the filter
-            matches nothing.
+            JSON list of {filename, slug, size_bytes, modified_at, concise_preview}; "[]" if none; error string if context_key empty.
         """
         if not context_key or not context_key.strip():
             return "Error: context_key is required."
@@ -89,13 +80,11 @@ def create_context_tools(manager: "InstanceManager", current_instance_id: str) -
     async def read_context(context_key: str, filename: str) -> str:
         """Read a specific context file by filename.
 
-        Use this to fetch the full body of a file you found via
-        :func:`list_context` — pass the exact `filename` from that listing.
+        Fetches the full body; pass the exact `filename` from list_context.
 
         Args:
-            context_key: The context key. Required.
-            filename: The bare filename returned by list_context. No path
-                separators allowed.
+            context_key: context key. Required.
+            filename: bare filename from list_context; no path separators.
 
         Returns:
             File contents (utf-8) or an error string.
@@ -111,5 +100,42 @@ def create_context_tools(manager: "InstanceManager", current_instance_id: str) -
                 "The file may not exist, the filename may be invalid, or it failed a security check."
             )
         return content
+
+    list_context._full_doc_ = """List all .md files in the shared context directory for `context_key`.
+
+Each entry includes a multi-line `concise_preview` (up to ~300 chars)
+that combines the title heading (if any) with a few content lines, so
+you can see what the file is about without reading it in full.
+
+Args:
+    context_key: The context key (CONTEXT_KEY from your system prompt,
+        or the tree-root instance id). Required.
+    query: Optional case-insensitive filter. When non-empty, only files
+        whose filename, slug, concise_preview, or full content contains
+        the query are returned. When empty (default), all files are
+        returned. Use this to narrow down a long list to the files
+        relevant to your task.
+
+Returns:
+    JSON string: list of {filename, slug, size_bytes, modified_at,
+    concise_preview}. Returns "[]" if no files exist or the filter
+    matches nothing.
+"""
+    list_context._slim_doc_target = True
+
+    read_context._full_doc_ = """Read a specific context file by filename.
+
+Use this to fetch the full body of a file you found via
+:func:`list_context` — pass the exact `filename` from that listing.
+
+Args:
+    context_key: The context key. Required.
+    filename: The bare filename returned by list_context. No path
+        separators allowed.
+
+Returns:
+    File contents (utf-8) or an error string.
+"""
+    read_context._slim_doc_target = True
 
     return [list_context, read_context]

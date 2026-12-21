@@ -281,16 +281,10 @@ def create_system_log_tools(
     @register_tool_category("system-log")
     @tool
     def ens_system_log_list() -> str:
-        """List all available daemon log files with metadata.
-
-        Returns a tabular listing of all ``ensemble.log*`` files in the log
-        directory (configured via ``DAEMON_LOG_DIR``) with each file's size
-        and last-modified timestamp. Useful for discovering rotated backups
-        before reading them with ``ens_system_log_read``.
+        """List daemon log files (size, mtime) in log dir (DAEMON_LOG_DIR); use a filename with ens_system_log_read.
 
         Returns:
-            Tabular listing with File, Size, Last Modified columns, or an
-            error message if the log directory is missing or empty.
+            Tabular listing (File, Size, Last Modified) or error if dir missing/empty.
         """
         log_dir = _resolve_log_dir()
         if not log_dir.exists():
@@ -338,23 +332,15 @@ def create_system_log_tools(
         offset: int = 0,
         limit: int = 200,
     ) -> str:
-        """Read lines from a daemon log file with paging support.
-
-        Returns lines with line numbers (1-indexed). Use offset/limit to
-        page through large log files.
+        """Read lines from a daemon log file with paging.
 
         Args:
-            filename: Log file name (e.g., "ensemble.log" for current,
-                "ensemble.log.1" for the most recent rotated backup).
-                Defaults to "ensemble.log". Must not contain path separators
-                or ".." sequences.
-            offset: Starting line number (0-indexed). Defaults to 0 (first line).
-            limit: Maximum number of lines to return. Capped at 500.
-                Defaults to 200.
+            filename: log file (e.g. ensemble.log). Default ensemble.log; no separators/..
+            offset: 0-based start line. Default 0.
+            limit: max lines, cap 500. Default 200.
 
         Returns:
-            Numbered log lines (e.g., "    42: 2026-08-08 08:41:48 - daemon.api - INFO - ..."),
-            or an error message if the file is missing/empty or filename is invalid.
+            Numbered lines or error if missing/empty/invalid filename.
         """
         limit = min(limit, MAX_LINES_READ)
         try:
@@ -426,36 +412,20 @@ def create_system_log_tools(
     ) -> str:
         """Search daemon log lines matching a regex pattern.
 
-        Returns matching lines with optional context (lines before and
-        after each match, equal count controlled by ``context``).
-        Optionally filter by log level (e.g., "ERROR", "WARNING", "INFO").
+        Returns matching lines with optional context (lines before and after
+        each match, equal count via `context`). Optionally filter by log
+        level (e.g., "ERROR", "WARNING", "INFO").
 
         Args:
             pattern: Regular expression to search for (Python re syntax).
             filename: Log file to search. Defaults to "ensemble.log".
-            level: Optional log level filter (e.g., "ERROR", "WARNING",
-                "INFO", "DEBUG"). Only matching lines are returned. Case-
-                insensitive. Defaults to None (no level filter).
-            context: Number of context lines to show both before and after
-                each match. Defaults to 0.
-            limit: Maximum number of matches to return. Capped at 50.
-                Defaults to 50.
-            start_line: Optional 1-based absolute line number naming the
-                FIRST line to examine. When omitted or None, the search uses
-                the default tail window (the last MAX_LINES_SCAN lines) and
-                the output is byte-identical to the legacy behaviour. When
-                provided, the search window becomes the forward window
-                [start_line, min(total_lines, start_line + MAX_LINES_SCAN - 1)]
-                (at most MAX_LINES_SCAN lines) and REPLACES the tail window
-                (it never extends or merges). A line number printed by either
-                system-log tool is valid VERBATIM as a start_line argument;
-                the sibling ens_system_log_read uses a 0-based skip count, so
-                pass offset = N - 1 there for printed line N. Must be >= 1;
-                0 and negatives are rejected. Defaults to None.
+            level: Optional log level filter (e.g., "ERROR", "WARNING", "INFO", "DEBUG"). Case-insensitive. Defaults to None.
+            context: Number of context lines before and after each match. Defaults to 0.
+            limit: Maximum matches to return, capped at 50. Defaults to 50.
+            start_line: Optional 1-based absolute line number naming the first line to examine; None uses the default tail window. Must be >= 1. (sibling ens_system_log_read uses a 0-based skip count, so pass offset = N - 1 there for printed line N.)
 
         Returns:
-            Matching lines with line numbers and context, grouped by match,
-            or an error message if the pattern is invalid or file is missing.
+            Matching lines with line numbers and context, or an error message if the pattern is invalid or file is missing.
         """
         limit = min(limit, 50)
         try:
@@ -711,19 +681,14 @@ def create_system_log_tools(
         filename: str = "ensemble.log",
         lines: int = 50,
     ) -> str:
-        """Read the last N lines of a daemon log file (tail equivalent).
-
-        Returns recent log lines with line numbers. Uses seek-from-end
-        to avoid loading multi-MB files into memory.
+        """Tail a daemon log file's last N lines.
 
         Args:
-            filename: Log file name. Defaults to "ensemble.log".
-            lines: Number of lines to return from the end of the file.
-                Capped at 200. Defaults to 50.
+            filename: log file. Default ensemble.log.
+            lines: count from end (limit 200). Default 50.
 
         Returns:
-            Last N lines with line numbers, or an error message if the
-            file is missing/empty.
+            Numbered lines or error if missing/empty.
         """
         lines = min(lines, MAX_LINES_TAIL)
         try:
@@ -794,5 +759,89 @@ def create_system_log_tools(
 
         header = f"File: {filename} | Last {len(result_lines)} of {total} lines\n"
         return header + "\n".join(result_lines)
+
+    ens_system_log_list._full_doc_ = """List all available daemon log files with metadata.
+
+Returns a tabular listing of all ``ensemble.log*`` files in the log
+directory (configured via ``DAEMON_LOG_DIR``) with each file's size
+and last-modified timestamp. Useful for discovering rotated backups
+before reading them with ``ens_system_log_read``.
+
+Returns:
+    Tabular listing with File, Size, Last Modified columns, or an
+    error message if the log directory is missing or empty.
+"""
+    ens_system_log_list._slim_doc_target = True
+
+    ens_system_log_read._full_doc_ = """Read lines from a daemon log file with paging support.
+
+Returns lines with line numbers (1-indexed). Use offset/limit to
+page through large log files.
+
+Args:
+    filename: Log file name (e.g., "ensemble.log" for current,
+        "ensemble.log.1" for the most recent rotated backup).
+        Defaults to "ensemble.log". Must not contain path separators
+        or ".." sequences.
+    offset: Starting line number (0-indexed). Defaults to 0 (first line).
+    limit: Maximum number of lines to return. Capped at 500.
+        Defaults to 200.
+
+Returns:
+    Numbered log lines (e.g., "    42: 2026-08-08 08:41:48 - daemon.api - INFO - ..."),
+    or an error message if the file is missing/empty or filename is invalid.
+"""
+    ens_system_log_read._slim_doc_target = True
+
+    ens_system_log_search._full_doc_ = """Search daemon log lines matching a regex pattern.
+
+Returns matching lines with optional context (lines before and
+after each match, equal count controlled by ``context``).
+Optionally filter by log level (e.g., "ERROR", "WARNING", "INFO").
+
+Args:
+    pattern: Regular expression to search for (Python re syntax).
+    filename: Log file to search. Defaults to "ensemble.log".
+    level: Optional log level filter (e.g., "ERROR", "WARNING",
+        "INFO", "DEBUG"). Only matching lines are returned. Case-
+        insensitive. Defaults to None (no level filter).
+    context: Number of context lines to show both before and after
+        each match. Defaults to 0.
+    limit: Maximum number of matches to return. Capped at 50.
+        Defaults to 50.
+    start_line: Optional 1-based absolute line number naming the
+        FIRST line to examine. When omitted or None, the search uses
+        the default tail window (the last MAX_LINES_SCAN lines) and
+        the output is byte-identical to the legacy behaviour. When
+        provided, the search window becomes the forward window
+        [start_line, min(total_lines, start_line + MAX_LINES_SCAN - 1)]
+        (at most MAX_LINES_SCAN lines) and REPLACES the tail window
+        (it never extends or merges). A line number printed by either
+        system-log tool is valid VERBATIM as a start_line argument;
+        the sibling ens_system_log_read uses a 0-based skip count, so
+        pass offset = N - 1 there for printed line N. Must be >= 1;
+        0 and negatives are rejected. Defaults to None.
+
+Returns:
+    Matching lines with line numbers and context, grouped by match,
+    or an error message if the pattern is invalid or file is missing.
+"""
+    ens_system_log_search._slim_doc_target = True
+
+    ens_system_log_tail._full_doc_ = """Read the last N lines of a daemon log file (tail equivalent).
+
+Returns recent log lines with line numbers. Uses seek-from-end
+to avoid loading multi-MB files into memory.
+
+Args:
+    filename: Log file name. Defaults to "ensemble.log".
+    lines: Number of lines to return from the end of the file.
+        Capped at 200. Defaults to 50.
+
+Returns:
+    Last N lines with line numbers, or an error message if the
+    file is missing/empty.
+"""
+    ens_system_log_tail._slim_doc_target = True
 
     return [ens_system_log_list, ens_system_log_read, ens_system_log_search, ens_system_log_tail]
