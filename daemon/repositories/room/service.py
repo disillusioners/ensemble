@@ -22,6 +22,17 @@ Two jobs, both P1:
 P1 surface: room birth, append, cursor advance, fail-closed
 reads, roster, purge, boot-regen derivation.
 
+ROOM LIVENESS CORE (the "Ari Room delivery truthfulness v1"
+foundation): the off-loop wrappers over the durable seat reads —
+``get_instance_liveness`` / ``list_instance_liveness`` (the seat's
+status + last-turn age + superseded flag, ONE query for N ids),
+``derive_pending_for_member`` (the durable "waiting for me"
+derivation) and ``unread_count_excluding_self`` (the unread count
+without the member's own posts). These are the substrate the delivery
+router, the ``[TEAM ROOM]`` block and the room tool all read, so the
+three never disagree about a seat. The POLICY that consumes them lives
+in ``daemon/services/room_revive.py``.
+
 P2 surface (membership/spawn/naming): ``validate_room_join`` (the
 pinned 5-conjunct spawn-time admission), ``join_room`` (the member-add
 surface under the per-room lock — suffix registry), ``leave_room``
@@ -48,7 +59,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import OrderedDict
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from typing import Any
 
 from sqlalchemy.engine import Engine
@@ -722,6 +733,56 @@ class RoomChatService:
         """``{instance_id: {"status", "parent_id"}}`` — liveness inputs."""
         return await asyncio.to_thread(
             self._repo.get_instance_records, instance_ids
+        )
+
+    # ── the liveness reads (off-loop wrappers) ─────────────────────────
+    #
+    # The durable substrate the delivery router, the ``[TEAM ROOM]``
+    # block and the room tool all read, so the three never disagree
+    # about a seat. Every wrapper is off-loop (``asyncio.to_thread``)
+    # like its neighbours (the v0.27.14 event-loop discipline).
+
+    async def get_instance_liveness(
+        self, instance_id: str
+    ) -> dict[str, Any] | None:
+        """ONE seat's liveness row (off-loop) — ``None`` when unproven."""
+        return await asyncio.to_thread(
+            self._repo.get_instance_liveness, instance_id
+        )
+
+    async def list_instance_liveness(
+        self, instance_ids: Sequence[str]
+    ) -> dict[str, dict[str, Any]]:
+        """BULK liveness read — ONE query for N ids (off-loop)."""
+        return await asyncio.to_thread(
+            self._repo.list_instance_liveness, instance_ids
+        )
+
+    async def derive_pending_for_member(
+        self,
+        room_id: str,
+        *,
+        instance_id: str,
+        member_name: str,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """THE durable "waiting for me" derivation (off-loop)."""
+        return await asyncio.to_thread(
+            self._repo.derive_pending_for_member,
+            room_id,
+            instance_id=instance_id,
+            member_name=member_name,
+            limit=limit,
+        )
+
+    async def unread_count_excluding_self(
+        self, room_id: str, *, instance_id: str
+    ) -> int:
+        """The member's unread count WITHOUT the member's own posts."""
+        return await asyncio.to_thread(
+            self._repo.unread_count_excluding_self,
+            room_id,
+            instance_id=instance_id,
         )
 
     async def rooms_with_undelivered_tagged(

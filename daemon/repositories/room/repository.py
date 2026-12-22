@@ -42,6 +42,17 @@ What lives here (mechanics only, no policy):
   INCLUDING THE OWNER, across rooms in ``active | closed`` (purged
   rooms have no rows). PURE re-derivation — it routes, wakes, and
   revives NOTHING (the pinned pair, architecture §10).
+* ``list_instance_liveness`` / ``get_instance_liveness`` — the SEAT
+  LIVENESS read: the instance status + the age of the seat's last turn
+  (``instances.last_activity_at``) + the superseded flag, in ONE
+  statement for N ids (the ``[TEAM ROOM]`` block must never issue N
+  queries). The seat's liveness is NOT the roster's opinion — an
+  ACTIVE membership row means "member", not "live".
+* ``derive_pending_for_member`` — the DURABLE "waiting for me"
+  derivation: the rows addressed OR tagged to THIS member, above THIS
+  member's cursor PAIR, with the member's own posts excluded.
+* ``unread_count_excluding_self`` — the unread count WITHOUT the
+  member's own posts (the baseline count includes them).
 * ``cas_instance_status_to_running`` — the P3 lane-(b) CAS over the
   ``instances`` table (NOT a room table): atomically flips status to
   ``running`` iff it is in the caller-derived allowed set, returning
@@ -71,7 +82,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from datetime import datetime, timezone
 from typing import Any, Literal
 
@@ -365,6 +376,185 @@ _APPEND_MESSAGE_STMT = sql_text(
 )
 
 
+# ── The room liveness reads (the "ONE truth about a seat" substrate) ──────
+#
+# Four READ-ONLY surfaces over the EXISTING room + instance substrate.
+# They are the durable substrate the delivery router, the ``[TEAM
+# ROOM]`` block and the room tool all read, so the three can never
+# disagree about a seat.
+#
+# There is NO new table and NO new queue here: every statement reads
+# the tables that already carry the truth (``instances``,
+# ``chatroom_members``, ``room_messages``, ``instance_supersessions``).
+
+#: THE bulk liveness read — ONE statement for N instance ids.
+#:
+#: The supersession predicate is ROW EXISTENCE against the PREDECESSOR
+#: column — the house fence semantics (``daemon/services/supersession.py``
+#: ``predecessor_is_fenced``): a row fences the predecessor whatever its
+#: status (``pending`` / ``committed`` / ``error`` ALL fence).
+_LIVENESS_SELECT_SQL = (
+    "SELECT i.instance_id AS instance_id,"
+    " i.status AS status,"
+    " i.last_activity_at AS last_activity_at,"
+    " EXISTS (SELECT 1 FROM instance_supersessions s"
+    "  WHERE s.predecessor_instance_id = i.instance_id) AS superseded"
+    " FROM instances i"
+    " WHERE i.instance_id IN :ids"
+)
+
+#: The SAME read WITHOUT the supersession predicate — the fallback for
+#: a database that does not carry the ``instance_supersessions`` table
+#: (a pre-migration database). The seat is then reported as NOT
+#: superseded: the flag is ADDITIVE, and its absence never invents a
+#: supersession.
+_LIVENESS_SELECT_SQL_NO_SUPERSESSION = (
+    "SELECT i.instance_id AS instance_id,"
+    " i.status AS status,"
+    " i.last_activity_at AS last_activity_at,"
+    " 0 AS superseded"
+    " FROM instances i"
+    " WHERE i.instance_id IN :ids"
+)
+
+#: THE durable "waiting for me" derivation (invariant I3).
+#:
+#: The conjuncts, in the statement:
+#:
+#:   * the member's OWN membership row, ACTIVE (``m.state``);
+#:   * ``seq > BOTH`` cursors — ``(seq > last_read_seq AND seq >
+#:     last_delivered_seq)``; exceeding BOTH = exceeding the MAX. An
+#:     ``OR`` here would degrade the predicate to exceed-the-MIN and
+#:     resurrect already-delivered rows (the pinned re-derivation
+#:     predicate's own rule);
+#:   * ``author_instance_id != :instance_id`` — THE MEMBER'S OWN POSTS
+#:     NEVER COUNT (invariant I4);
+#:   * the row is in the room.
+#:
+#: The TAGGED / ADDRESSED containment filter is applied in PYTHON (the
+#: JSON emptiness + containment predicate differs across drivers — JSONB
+#: arrives native on PG, TEXT on SQLite; the same discipline as
+#: :meth:`derive_undelivered_tagged`).
+_DERIVE_PENDING_FOR_MEMBER_SQL = (
+    "SELECT msg.id AS message_id,"
+    " msg.seq AS seq,"
+    " msg.kind AS kind,"
+    " msg.author_name AS author_name,"
+    " msg.author_instance_id AS author_instance_id,"
+    " msg.text AS text,"
+    " msg.tagged_members AS tagged_members,"
+    " msg.addressed_members AS addressed_members"
+    " FROM chatroom_members m"
+    " JOIN room_messages msg ON msg.room_id = m.room_id"
+    " WHERE m.room_id = :room_id"
+    "  AND m.instance_id = :instance_id"
+    "  AND m.state = :member_active"
+    "  AND (msg.seq > m.last_read_seq AND msg.seq > m.last_delivered_seq)"
+    "  AND msg.author_instance_id != :instance_id"
+    " ORDER BY msg.seq ASC"
+)
+
+#: THE own-post-free unread count (invariant I4): the same cursor
+#: (``last_read_seq``) the existing unread count uses, MINUS the
+#: member's own posts.
+_UNREAD_EXCLUDING_SELF_SQL = (
+    "SELECT COUNT(*)"
+    " FROM chatroom_members m"
+    " JOIN room_messages msg ON msg.room_id = m.room_id"
+    " WHERE m.room_id = :room_id"
+    "  AND m.instance_id = :instance_id"
+    "  AND m.state = :member_active"
+    "  AND msg.seq > m.last_read_seq"
+    "  AND msg.author_instance_id != :instance_id"
+)
+
+#: The pending-row text cap — the excerpt a waiting-for-me projection
+#: carries per row (the full text stays in the room log).
+_PENDING_TEXT_MAX_CHARS = 200
+
+
+def _liveness_timestamp(raw: Any) -> datetime | None:
+    """Parse a ``last_activity_at`` value into an aware UTC datetime.
+
+    Accepts a ``datetime`` (the ORM / PG shape), an ISO-8601 string
+    (SQLite's DATETIME storage shape — ``YYYY-MM-DD HH:MM:SS[.ffffff]``,
+    the space-separated ISO variant) and a ``Z``-suffixed string.
+    A NAIVE value is read as UTC (the house policy — see
+    ``daemon/services/timestamps.to_utc_iso``); anything unparseable
+    returns ``None`` (an UNKNOWN age, which the classifier treats as
+    fail-closed).
+    """
+    if raw is None:
+        return None
+    if isinstance(raw, datetime):
+        parsed = raw
+    elif isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return None
+        if text.endswith(("Z", "z")):
+            text = text[:-1] + "+00:00"
+        try:
+            parsed = datetime.fromisoformat(text)
+        except ValueError:
+            return None
+    else:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _liveness_payload(
+    instance_id: Any,
+    status: Any,
+    last_activity_raw: Any,
+    superseded: Any,
+    *,
+    now: datetime,
+) -> dict[str, Any]:
+    """Build ONE liveness row (the shared payload shape).
+
+    ``age_seconds`` is ``now - last_turn_at`` and is ``None`` when the
+    seat never ran a turn (``last_activity_at IS NULL``) — the shape
+    the pure classifier consumes. A clock-skewed FUTURE stamp is
+    clamped to age 0 (the seat is at least not old).
+    """
+    parsed = _liveness_timestamp(last_activity_raw)
+    if parsed is None:
+        last_turn_at = (
+            None if last_activity_raw is None else str(last_activity_raw)
+        )
+        age_seconds: int | None = None
+    else:
+        last_turn_at = parsed.isoformat()
+        age_seconds = int(max(0, (now - parsed).total_seconds()))
+    return {
+        "instance_id": str(instance_id),
+        "status": None if status is None else str(status),
+        "last_turn_at": last_turn_at,
+        "age_seconds": age_seconds,
+        "superseded": bool(superseded),
+    }
+
+
+def _is_missing_table_error(exc: BaseException) -> bool:
+    """Is this a "the table does not exist" fault?
+
+    SQLite says ``no such table``; PostgreSQL says ``relation ... does
+    not exist`` / ``UndefinedTable``. Only a MISSING TABLE earns the
+    supersession-less fallback — any other fault (a DB outage, a
+    permission problem) must NOT trigger a second, differently-shaped
+    read.
+    """
+    text = str(exc).lower()
+    return (
+        "no such table" in text
+        or "does not exist" in text
+        or "undefinedtable" in text
+    )
+
+
 # ── Detached payload shapes ────────────────────────────────────────────────
 
 
@@ -436,6 +626,47 @@ def _message_payload(message: RoomMessage) -> dict[str, Any]:
     }
 
 
+def _decode_member_list(
+    raw: Any,
+    *,
+    source: str,
+    column: str,
+    room_id: Any,
+    message_id: Any,
+    seq: Any,
+) -> list[str]:
+    """Decode a JSON member-list column into a list of member names.
+
+    JSONB arrives NATIVE (list) on PG via psycopg3; JSON (TEXT) on
+    SQLite. Handle both — json.loads on a native list would TypeError
+    into the except and SILENTLY DROP the row (under-delivery).
+
+    ``source`` names the calling query so the corrupt-JSON warning
+    carries the right provenance; ``column`` names the column being
+    decoded (``tagged_members`` / ``addressed_members``) so the two
+    are distinguishable in the log. Corrupt JSON in a
+    delivery-critical column is a data-integrity signal, NOT expected
+    noise: the only writer (append_message) always binds valid JSON via
+    JSONBType, so corruption means external mutation. WARN with the row
+    identity so it neither raises nor silently vanishes (A-P3-9); the
+    row is still excluded from the pending set — it cannot be
+    tagged-delivered.
+    """
+    if isinstance(raw, (list, tuple)):
+        return [str(t) for t in raw]
+    if isinstance(raw, (str, bytes, bytearray)):
+        try:
+            return [str(t) for t in json.loads(raw or "[]")]
+        except (TypeError, ValueError):
+            logger.warning(
+                "%s: corrupt %s JSON for room=%s message_id=%s "
+                "seq=%s — row excluded from the pending set",
+                source, column, room_id, message_id, seq,
+            )
+            return []
+    return []
+
+
 def _decode_tagged_members(
     raw: Any,
     *,
@@ -446,31 +677,17 @@ def _decode_tagged_members(
 ) -> list[str]:
     """Decode a ``tagged_members`` column into a list of member names.
 
-    JSONB arrives NATIVE (list) on PG via psycopg3; JSON (TEXT) on
-    SQLite. Handle both — json.loads on a native list would TypeError
-    into the except and SILENTLY DROP the row (under-delivery).
-
-    ``source`` names the calling query so the corrupt-JSON warning
-    carries the right provenance. Corrupt JSON in a delivery-critical
-    column is a data-integrity signal, NOT expected noise: the only
-    writer (append_message) always binds valid JSON via JSONBType, so
-    corruption means external mutation. WARN with the row identity so
-    it neither raises nor silently vanishes (A-P3-9); the row is still
-    excluded from the pending set — it cannot be tagged-delivered.
+    Thin wrapper over :func:`_decode_member_list` (the ONE decode
+    discipline for the JSON member-list columns).
     """
-    if isinstance(raw, (list, tuple)):
-        return [str(t) for t in raw]
-    if isinstance(raw, (str, bytes, bytearray)):
-        try:
-            return [str(t) for t in json.loads(raw or "[]")]
-        except (TypeError, ValueError):
-            logger.warning(
-                "%s: corrupt tagged_members JSON for room=%s message_id=%s "
-                "seq=%s — row excluded from the pending set",
-                source, room_id, message_id, seq,
-            )
-            return []
-    return []
+    return _decode_member_list(
+        raw,
+        source=source,
+        column="tagged_members",
+        room_id=room_id,
+        message_id=message_id,
+        seq=seq,
+    )
 
 
 
@@ -1978,6 +2195,291 @@ class RoomRepository:
                     "parent_id": getattr(row, "parent_id", None),
                 }
             return out
+
+    # ── the liveness reads (the ONE truth about a seat) ────────────────
+    #
+    # READ-ONLY over the existing substrate. Every method here NEVER
+    # raises: a store fault degrades to an EMPTY result plus a
+    # server-side log (the house "typed envelope + server-side log"
+    # pattern) so a room-store blip can never wedge a turn.
+
+    def list_instance_liveness(
+        self, instance_ids: Sequence[str]
+    ) -> dict[str, dict[str, Any]]:
+        """BULK liveness read — ONE statement for N instance ids.
+
+        The BLOCK-SAFE read: the ``[TEAM ROOM]`` builder needs the
+        liveness of every seat in a roster and MUST NOT issue N
+        queries (an existing pin bounds the block's query count), so
+        the whole roster is read in ONE round trip.
+
+        Args:
+            instance_ids: The seats to read. An empty sequence reads
+                nothing.
+
+        Returns:
+            ``{instance_id: <liveness row>}`` for the ids that have an
+            ``instances`` row. A seat WITHOUT a row is ABSENT from the
+            mapping (the caller reads "no row" as ``status is None`` →
+            GONE — the fail-closed reading). The liveness row is::
+
+                {"instance_id": str,
+                 "status": str | None,
+                 "last_turn_at": str | None,   # ISO-8601 of last_activity_at
+                 "age_seconds": int | None,    # now - last_turn_at
+                 "superseded": bool}           # a supersession row fences it
+
+            ``age_seconds`` is ``None`` when the seat NEVER ran a turn
+            (``last_activity_at IS NULL``) — an UNKNOWN age, which the
+            pure classifier treats as fail-closed (GONE for a terminal
+            seat).
+        """
+        ids = [str(i) for i in (instance_ids or []) if i]
+        if not ids:
+            return {}
+        rows = self._execute_liveness(ids)
+        if rows is None:
+            return {}
+        now = datetime.now(timezone.utc)
+        out: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            try:
+                payload = _liveness_payload(
+                    row.instance_id,
+                    row.status,
+                    row.last_activity_at,
+                    row.superseded,
+                    now=now,
+                )
+            except Exception as exc:  # noqa: BLE001 — never raise out of a read
+                logger.warning(
+                    "[RoomRepo] liveness row unrenderable (%s): %s — skipped",
+                    type(exc).__name__, exc,
+                )
+                continue
+            out[payload["instance_id"]] = payload
+        return out
+
+    def _execute_liveness(self, ids: list[str]) -> Any:
+        """Run the liveness statement — the supersession-less fallback.
+
+        Returns the result rows, or ``None`` when the read failed
+        outright (the caller degrades to "no liveness" — never raises).
+        """
+        try:
+            stmt = sql_text(_LIVENESS_SELECT_SQL).bindparams(
+                bindparam("ids", value=ids, expanding=True)
+            )
+            with Session(self._engine) as session:
+                return session.execute(stmt).all()
+        except Exception as exc:  # noqa: BLE001 — never raise out of a read
+            if not _is_missing_table_error(exc):
+                logger.warning(
+                    "[RoomRepo] instance liveness read failed: %s: %s "
+                    "— no liveness",
+                    type(exc).__name__, exc,
+                )
+                return None
+            # A database without the supersession table (a pre-migration
+            # one): read WITHOUT the predicate — the seat is reported as
+            # NOT superseded (the flag is additive).
+            logger.warning(
+                "[RoomRepo] instance_supersessions unavailable (%s) — "
+                "liveness read without the superseded flag",
+                type(exc).__name__,
+            )
+        try:
+            stmt = sql_text(_LIVENESS_SELECT_SQL_NO_SUPERSESSION).bindparams(
+                bindparam("ids", value=ids, expanding=True)
+            )
+            with Session(self._engine) as session:
+                return session.execute(stmt).all()
+        except Exception as exc:  # noqa: BLE001 — never raise out of a read
+            logger.warning(
+                "[RoomRepo] instance liveness read failed: %s: %s "
+                "— no liveness",
+                type(exc).__name__, exc,
+            )
+            return None
+
+    def get_instance_liveness(
+        self, instance_id: str
+    ) -> dict[str, Any] | None:
+        """ONE seat's liveness row (the single-id convenience read).
+
+        Same shape as :meth:`list_instance_liveness`'s rows.
+
+        Returns:
+            The liveness row, or ``None`` when there is NO
+            ``instances`` row for that id (and ``None`` when the read
+            itself failed — both readings are "this seat proves
+            nothing", which the classifier treats as GONE).
+        """
+        if not instance_id:
+            return None
+        return self.list_instance_liveness([instance_id]).get(str(instance_id))
+
+    def derive_pending_for_member(
+        self,
+        room_id: str,
+        *,
+        instance_id: str,
+        member_name: str,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """THE DURABLE "WAITING FOR ME" DERIVATION (invariant I3).
+
+        A room row is PENDING for this member iff ALL of:
+
+        (a) the row's ``tagged_members`` OR ``addressed_members``
+            CONTAINS ``member_name`` (both are JSON columns — decoded
+            with the module's shared decode discipline, never
+            ``json.loads``-ed twice);
+        (b) ``msg.seq`` exceeds BOTH of the member's cursors
+            (``last_read_seq`` AND ``last_delivered_seq``) — exceeding
+            BOTH = exceeding the MAX; an ``OR`` would resurrect
+            already-delivered rows;
+        (c) ``msg.author_instance_id != instance_id`` — THE MEMBER'S
+            OWN POSTS NEVER COUNT;
+        (d) the member's membership row is ACTIVE (a ``left``
+            membership is a DROP, not a purge — and it is not a
+            waiting seat either).
+
+        This is the COMPOSED projection of the SAME substrate the boot
+        re-derivation reads (same tables, same cursor pair) — NOT a new
+        queue and NOT a new scheduler. The difference is the ADDRESSED
+        dimension: the existing boot substrate derives TAGGED rows
+        only, so an addressed-only row never enters the delivery set;
+        this projection covers both dimensions and marks which one a
+        row carried (``is_interrupt``).
+
+        Args:
+            room_id: The room to derive in.
+            instance_id: The member's instance id (the membership row
+                is ``(room_id, instance_id)``).
+            member_name: The member's per-room name — the value looked
+                for in the row's tagged / addressed member lists.
+            limit: How many rows to return. When there are MORE
+                pending rows than the limit, the NEWEST ``limit`` are
+                kept (a waiting-for-me projection shows what is
+                waiting NOW, not the oldest backlog).
+
+        Returns:
+            The pending rows, OLDEST FIRST (``seq`` ascending), each::
+
+                {"seq": int, "id": int, "kind": str, "author_name": str,
+                 "author_instance_id": str, "text": str (≤200 chars),
+                 "is_interrupt": bool}
+
+            ``is_interrupt`` is ``True`` when the row carried the
+            member in its TAGGED list (an escalation — it interrupts)
+            and ``False`` when the row carried the member in its
+            ADDRESSED list only (a route — it does not interrupt).
+        """
+        if not room_id or not instance_id or not member_name:
+            return []
+        try:
+            cap = int(limit)
+        except (TypeError, ValueError):
+            cap = 0
+        if cap <= 0:
+            return []
+        try:
+            stmt = sql_text(_DERIVE_PENDING_FOR_MEMBER_SQL).bindparams(
+                room_id=room_id,
+                instance_id=instance_id,
+                member_active=RoomMemberState.ACTIVE.value,
+            )
+            with Session(self._engine) as session:
+                rows = session.execute(stmt).all()
+        except Exception as exc:  # noqa: BLE001 — never raise out of a read
+            logger.warning(
+                "[RoomRepo] pending-for-member derivation failed "
+                "(room=%s instance=%s): %s: %s — no pending rows",
+                room_id, instance_id, type(exc).__name__, exc,
+            )
+            return []
+        pending: list[dict[str, Any]] = []
+        for row in rows:
+            try:
+                tagged = _decode_member_list(
+                    row.tagged_members,
+                    source="derive_pending_for_member:tagged",
+                    column="tagged_members",
+                    room_id=room_id,
+                    message_id=row.message_id,
+                    seq=row.seq,
+                )
+                addressed = _decode_member_list(
+                    row.addressed_members,
+                    source="derive_pending_for_member:addressed",
+                    column="addressed_members",
+                    room_id=room_id,
+                    message_id=row.message_id,
+                    seq=row.seq,
+                )
+                is_interrupt = member_name in tagged
+                if not is_interrupt and member_name not in addressed:
+                    continue
+                body = row.text or ""
+                pending.append(
+                    {
+                        "seq": int(row.seq),
+                        "id": int(row.message_id),
+                        "kind": str(row.kind or ""),
+                        "author_name": str(row.author_name or ""),
+                        "author_instance_id": str(row.author_instance_id or ""),
+                        "text": body[:_PENDING_TEXT_MAX_CHARS],
+                        "is_interrupt": is_interrupt,
+                    }
+                )
+            except Exception as exc:  # noqa: BLE001 — never raise out of a read
+                logger.warning(
+                    "[RoomRepo] pending row unrenderable (room=%s seq=%s): "
+                    "%s: %s — row skipped",
+                    room_id, getattr(row, "seq", None),
+                    type(exc).__name__, exc,
+                )
+                continue
+        if len(pending) > cap:
+            # Keep the NEWEST ``limit`` rows (still seq-ascending).
+            pending = pending[-cap:]
+        return pending
+
+    def unread_count_excluding_self(
+        self, room_id: str, *, instance_id: str
+    ) -> int:
+        """The member's unread count WITHOUT the member's own posts.
+
+        The existing :meth:`unread_count` counts every row above the
+        member's read cursor — INCLUDING the member's own posts. That
+        is wrong for a "waiting for me" projection: a member must
+        never see their own post as unread work (invariant I4).
+
+        The count uses the SAME cursor the existing unread count uses
+        (``last_read_seq``), over the SAME ACTIVE membership row.
+
+        Returns:
+            The number of unread rows authored by SOMEONE ELSE. ``0``
+            for a non-member, a ``left`` member, or a failed read.
+        """
+        if not room_id or not instance_id:
+            return 0
+        try:
+            stmt = sql_text(_UNREAD_EXCLUDING_SELF_SQL).bindparams(
+                room_id=room_id,
+                instance_id=instance_id,
+                member_active=RoomMemberState.ACTIVE.value,
+            )
+            with Session(self._engine) as session:
+                return int(session.execute(stmt).scalar() or 0)
+        except Exception as exc:  # noqa: BLE001 — never raise out of a read
+            logger.warning(
+                "[RoomRepo] unread-excluding-self count failed "
+                "(room=%s instance=%s): %s: %s — 0",
+                room_id, instance_id, type(exc).__name__, exc,
+            )
+            return 0
 
     def rooms_with_undelivered_tagged(
         self, room_ids: list[str]
