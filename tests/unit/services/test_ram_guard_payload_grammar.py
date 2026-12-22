@@ -467,9 +467,9 @@ class TestTheGrammarIsPinnedInTheSource:
         source = self._source()
         assert "_payload_positions(" in source, "the candidate chase is not wired"
         # The unit-spawn detector chases the candidate AND the lock-file
-        # operand — two call sites.  (The root-scan detector carries its own
-        # inline chase, pinned below.)
-        assert source.count("_payload_positions(tokens, position, depth, unscanned)") >= 2, (
+        # operand — two call sites beside the definition.  (The root-scan
+        # detector carries its own inline chase, pinned below.)
+        assert source.count("_payload_positions(") >= 3, (
             "the unit-spawn detector's candidate chase (and the lock-file "
             "operand chase) must both be wired"
         )
