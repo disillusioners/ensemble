@@ -188,6 +188,54 @@ else:
 FRONTEND_DIST = BASE_DIR / "frontend" / "dist" / "frontend" / "browser"
 
 
+def _resolve_spa_asset(path: str) -> tuple[Path | None, bool]:
+    """Resolve a SPA catch-all asset path under the (current) FRONTEND_DIST.
+
+    Returns (candidate, refused):
+      - candidate: resolved, contained file path, or None
+      - refused: True -> answer 404, do NOT fall through to SPA fallback
+                  (unsafe shape, resolve error, escaped root, or directory)
+      - refused False with candidate None -> in-dist miss -> SPA fallback
+    """
+    # 2. Unsafe shape checks.
+    if "\\" in path:
+        return (None, True)
+    if path.startswith("/"):
+        return (None, True)
+    if len(path) >= 2 and path[0].isalpha() and path[1] == ":":
+        return (None, True)
+    for seg in path.replace("\\", "/").split("/"):
+        if seg == "..":
+            return (None, True)
+
+    # 3. Containment.
+    try:
+        root = FRONTEND_DIST.resolve()
+        candidate = (FRONTEND_DIST / path).resolve()
+    except (OSError, RuntimeError, ValueError):
+        return (None, True)
+    try:
+        contained = candidate.is_relative_to(root)
+    except (OSError, RuntimeError, ValueError):
+        return (None, True)
+    if not contained:
+        return (None, True)
+    # 5. Never serve a directory.
+    try:
+        if candidate.is_dir():
+            return (None, True)
+    except (OSError, RuntimeError, ValueError):
+        return (None, True)
+    # 4. Contained file.
+    try:
+        if candidate.is_file():
+            return (candidate, False)
+    except (OSError, RuntimeError, ValueError):
+        return (None, True)
+    # 6. In-dist miss -> SPA fallback.
+    return (None, False)
+
+
 def _register_upgrade_alert_sink(notification_broadcaster) -> None:
     """P2.3 B3 (T8a) + M3 (tidier, P2.3 final batch): wire the terminal-class
     upgrade-journal alert sink to the SSE broadcaster. The sync→async hop
@@ -8798,9 +8846,14 @@ def create_app(auth_config: "AuthConfig | None" = None) -> FastAPI:
                 content={"error": "Not found"}
             )
         
-        asset_path = FRONTEND_DIST / path
-        if asset_path.exists():
-            return FileResponse(str(asset_path))
+        candidate, refused = _resolve_spa_asset(path)
+        if refused:
+            return JSONResponse(
+                status_code=404,
+                content={"error": "Asset not found"}
+            )
+        if candidate is not None:
+            return FileResponse(str(candidate))
         # For SPA routing, serve index.html
         index_path = FRONTEND_DIST / "index.html"
         if index_path.exists():
