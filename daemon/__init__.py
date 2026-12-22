@@ -1,6 +1,6 @@
 """Persistent Multi-Session Agent Daemon"""
 
-__version__ = "0.32.128"
+__version__ = "0.32.129"
 
 # ---------------------------------------------------------------------------
 # P3-WP10 — KMS logging redaction filter
