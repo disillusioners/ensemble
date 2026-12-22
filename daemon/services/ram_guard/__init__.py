@@ -13,7 +13,7 @@ interface), §15 B15 (the phase ownership), phase2-plan.md T1.
     daemon/services/ram_guard/
       __init__.py     facade: get_ram_guard(), register/read_verdict/release
       tree_reader.py  scan_proc / resolve_members / read_tree_rss / read_tree_pss / exceeds  (pure, injectable)
-      ceiling.py      detect_effective_total_bytes + the 70% resolution (pure, injectable roots)
+      ceiling.py      derive_ceiling_bytes + resolve_execution_ceiling — the DERIVED per-command ceiling clamp(0.50 × MemAvailable-at-spawn, 256 MiB floor, 4 GiB hard cap), re-derived per spawn; the EXPLICIT RAM_GUARD_CEILING_MIB path is NOT clamped (pure, injectable roots)
       verdict.py      SpawnRecord, PeakRecord, breach predicate, OVERCOUNTED re-arm
       ladder.py       ram_kill_ladder + P0–P7 + the P8 post-kill probe + the grace slice constant
       guard.py        the TWO threads (tick + execution lane) + registry + pending set + GuardCounters + liveness sweep + the emitter call site

@@ -236,7 +236,7 @@ grep -rn -E 'ram-guard-and-unit-bounds\.md:(22-24|38-49|65-70|99-104)' .agents/s
 # 5 — the fence proof: the scoped unit suites
 /home/nea/ensemble-src/.venv/bin/python -m pytest tests/unit/services/test_ram_guard_ceiling.py tests/unit/test_ram_guard_config.py -q   # 90 passed
 # 6 — landing proof
-git ls-remote --heads origin latest          # at the round-3 tip `49ec0ae1b` this resolved to the ROUND-3 addendum's commit; FROM ROUND 4 ON the tip is the ROUND-4 addendum's commit — see the round-4 landing receipt (:402-:404)
+git ls-remote --heads origin latest          # at the round-3 tip `49ec0ae1b` this resolved to the ROUND-3 addendum's commit; FROM ROUND 4 ON the tip is the LATEST addendum's commit; each round's landing receipt names its own commit
 git tag --points-at "$(git rev-parse origin/latest)"   # prints nothing — no tag at the tip (the leader fenced the tag)
 ```
 
@@ -318,12 +318,12 @@ Post-edit sweep on the merged tree: **0** hits for all four sentences in `daemon
 - **No markdown render** — the runbook's structure was checked mechanically (the `:646` row still carries 6 pipes; the file is 2210 lines; the changed-line set against `c4df79491` is the same 11 lines), not rendered.
 - **The HANDOFF's own receipts are measured ON THE MERGED TREE and scoped so they do not count themselves** — the round-3-addendum receipts are scoped to `sed -n '118,262p'`, which excludes this addendum (and therefore excludes the recipe lines themselves). A receipt that reads another file (the runbook, the two daemon files) is not self-referential at all.
 - **The `0.49` low-end unit stays UNVERIFIED at the point of use** (fence D) — round 4 labels nothing and invents nothing; the label at `:79`/`:1800-1801` is byte-intact (2 occurrences, measured).
-- **`daemon/services/ram_guard/__init__.py:16` was NOT corrected** — it still describes `ceiling.py` as "detect_effective_total_bytes + the 70% resolution", naming a function that no longer exists and the pre-D2 70 % form. It is OUTSIDE this commission's named three sites ⇒ REPORTED to the leader, deliberately NOT edited (see Known risks).
+- **`daemon/services/ram_guard/__init__.py:16` — FIXED in round 6 (text-only)**: at this round's tip it was NOT corrected — it described `ceiling.py` as "detect_effective_total_bytes + the 70% resolution", naming a function that no longer exists and the pre-D2 70 % form (OUTSIDE the round-4 commission's named three sites ⇒ REPORTED to the leader). Round 6 rewrote the line to the measured shape, line-neutral (see the round-6 addendum).
 
 ## Known risks
 
-- **The tip carries a merged foreign base** (`2ac4002ba`, 8 files, +435 / −210 — the `ba-agent` lane's fix round + the v0.32.122 bump): `agents/ba/meta.json` · `daemon/__init__.py` · `pyproject.toml` · `uv.lock` · `tests/test_api.py` · `tests/unit/agents/test_ba_agent.py` · `.agents/tester/PACKS.md` · `.agents/shared/planning/sonic-team/ba-agent/HANDOFF.md` — DISJOINT from this lane's four (measured), so no line citation moved and no receipt changed; this lane's own diff remains 3 files, +12 / −12. The base move is also why the first push was rejected (non-fast-forward) instead of fast-forwarded.
-- **A FOURTH live false statement about the ceiling remains, outside the named fence:** `daemon/services/ram_guard/__init__.py:16` — "ceiling.py      detect_effective_total_bytes + the 70% resolution (pure, injectable roots)". `detect_effective_total_bytes` does not exist in the current `ceiling.py` (the module exposes `derive_ceiling_bytes` / `resolve_execution_ceiling`), and the 70 % form is the superseded pre-D2 derivation. NOT edited (not among the three commissioned sites); flagged for the leader's call.
+- **The tip carries TWO merged foreign bases** — the FIRST `2ac4002ba` (8 files, +435 / −210 — the `ba-agent` lane's fix round + the v0.32.122 bump: `agents/ba/meta.json` · `daemon/__init__.py` · `pyproject.toml` · `uv.lock` · `tests/test_api.py` · `tests/unit/agents/test_ba_agent.py` · `.agents/tester/PACKS.md` · `.agents/shared/planning/sonic-team/ba-agent/HANDOFF.md`, merged `318b77592`) and the SECOND `c03e89cd` (the `ba-agent` v0.32.123 re-cut — its merge `df79688c6` = 5 files, +38 / −20, measured `git diff --shortstat df79688c6^1 df79688c6`: `.agents/shared/planning/sonic-team/ba-agent/HANDOFF.md` · `daemon/__init__.py` · `pyproject.toml` · `tests/test_api.py` · `uv.lock`) — BOTH DISJOINT from this lane's four (measured), so no line citation moved and no receipt changed; this lane's own diff remains 3 files, +12 / −12. The base moves are also why the first push was rejected (non-fast-forward) instead of fast-forwarded.
+- **`daemon/services/ram_guard/__init__.py:16` — FIXED in round 6 (text-only)**: at this round's tip it remained a live false statement outside the named fence — "ceiling.py      detect_effective_total_bytes + the 70% resolution (pure, injectable roots)" (`detect_effective_total_bytes` does not exist in the current `ceiling.py`; the module exposes `derive_ceiling_bytes` / `resolve_execution_ceiling`; the 70 % form is the superseded pre-D2 derivation). Round 6 rewrote the line to the measured shape (see the round-6 addendum).
 - `daemon/config.py:1662` still calls the knob "the per-command absolute ceiling in MiB" — consistent with the Field description at `:1750` ("Absolute per-command RAM ceiling in MiB") and true of the REQUEST; "absolute" there is about the requested ceiling, not the granted `MemoryMax` (`min(requested, lane_remaining, fleet_remaining)`). Not one of the three sentences; reported, not edited.
 - **Line-number pins hold only because every edit is line-count-neutral** (2210 / 12523 / 176, measured). The NEXT edit to any of the three files drifts every citation that points into it.
 - **The `:217` receipt counts diff lines against `origin/latest`** — it is scoped to the two daemon files (never the HANDOFF), so it is not self-referential, but it will change on the next edit to either file.
@@ -347,7 +347,7 @@ git show origin/latest:$C | wc -l                                               
 git show origin/latest:$G | wc -l                                                  # 176
 # 1 — B1 (config.py :1666-1669). TRAP: the phrase STRADDLES :1666/:1667 — a line-based grep returns a FALSE 0. Flatten the span and match [[:space:]]+.
 git show origin/latest:$C | sed -n '1666,1669p' | tr '\n' ' ' | grep -cE 'the clamp binds[[:space:]]+the DERIVED value ONLY'          # 1
-git show origin/latest:$C | sed -n '1666,1669p' | tr '\n' ' ' | grep -cE 'the clamp applies to[[:space:]]+the EXPLICIT values ONLY'      # 0
+git show origin/latest:$C | sed -n '1666,1669p' | tr '\n' ' ' | grep -cE 'the clamp applies to[[:space:]]+EXPLICIT[[:space:]]+values ONLY'      # 0  (round 6: both gaps [[:space:]]+ — the old sentence wraps between EXPLICIT and values)
 git show origin/latest:$C | sed -n '1666,1669p' | grep -c 'ceiling.py:137-143'                                                    # 1
 # 2 — B2 (config.py :1682-1683)
 git show origin/latest:$C | sed -n '1682,1683p' | tr '\n' ' ' | grep -cE 'HARD CAP on the[[:space:]]+DERIVED ceiling'                # 1
@@ -388,7 +388,7 @@ chk $T/config.py  'HARD CAP on the[[:space:]]+DERIVED ceiling'           B2-real
 chk $T/ceiling.py 'caps the DERIVED value'                              B3-real
 chk $T/runbook.md 'hard cap on the DERIVED ceiling'                      C-real
 sed -i 's/the clamp binds/the clamp applies to/' $T/config.py
-sed -i 's/the DERIVED value ONLY/the EXPLICIT values ONLY/' $T/config.py
+sed -i 's/the DERIVED value ONLY/EXPLICIT values ONLY/' $T/config.py
 chk $T/config.py  'the clamp binds[[:space:]]+the DERIVED value ONLY'   B1-mutant
 sed -i 's/HARD CAP on the/per-execution absolute cap/' $T/config.py
 chk $T/config.py  'HARD CAP on the[[:space:]]+DERIVED ceiling'           B2-mutant
@@ -417,3 +417,130 @@ git tag --points-at "$(git rev-parse origin/latest)"    # prints nothing
 Reasons, from the plan: (1) text-only by construction — comments, one docstring body, one class-docstring bullet pair and runbook prose; no logic, no constant/default/field name, no `description=` literal touched, no new code path, no live surface; (2) every anchor was pre-verified by sonic-developer at a FIXED base (`49ec0ae1b`) BEFORE dispatch, and the copy sweep for each of the four sentences was run tree-wide before any edit; (3) a two-way DISJOINT file partition (code · runbook) — both merges `--no-ff` clean, zero conflicts; (4) every edit is line-count-NEUTRAL by construction (2210 / 12523 / 176), so no citation in the corpus drifts; (5) no irreversible step — no tag, no staging, no promote; the push is an explicit-refspec fast-forward of `latest`, never a force. It was **not** medium: no re-derivation of the probe figures, no live measurement, no editorial restructuring, and the leader supplied the ceiling's measured shape.
 
 *Round-3 record (unchanged):* **low** · *Round-2 record (unchanged):* **low** · *Round-1 record (unchanged):* **medium**.
+
+
+---
+
+# ROUND 6 ADDENDUM — SONIC-HANDOFF-v2 (text-only: `__init__.py:16` + record fixes + legacy-tree retirement)
+
+Round 6 of the SAME commission (`ram-guard-runbook-measured-values`): TEXT ONLY + the sanctioned retirement of this lineage's three legacy scratch trees. Rounds 1–5 are accepted and unchanged except where this addendum names them. **Zero behavior change** (one docstring line); no live change, no restart, no tag cut, no staging, no promote (rides the NEXT tag).
+
+Task: `ram-guard-runbook-measured-values` · Lane: sonic-developer · Branch: `sonic/ram-guard-runbook-r6` · Base: `dbd3b64a9` (origin/latest at plan-open; **unmoved at the FINALIZE fetch 2026-12-22T04:54Z** — every citation holds at the base tree)
+Module commit: `901541c4a` (the one-line docstring edit) · Merge commit (`--no-ff`, slot 1): `1a90553e1`
+Integrated tip: the round-6 HANDOFF commit on top of `1a90553e1` — resolve it with `git rev-parse origin/latest`
+Diff range: `dbd3b64a9..1a90553e1` = **1 file, +1 / −1** (`daemon/services/ram_guard/__init__.py` line 16); the landing adds only this HANDOFF as a second file
+Authored: 2026-12-22 (sonic-developer; the ONE file write of this lane)
+
+## Files touched across modules
+
+**Module `ramguard-r6-init-line16`** (1 file, +1 / −1 — docstring line 16 only):
+- `daemon/services/ram_guard/__init__.py` — `:16` rewritten, line-neutral (**123 → 123** lines): the dead symbol `detect_effective_total_bytes` + the pre-D2 "70% resolution" replaced by `derive_ceiling_bytes + resolve_execution_ceiling` and the DERIVED per-command ceiling `clamp(0.50 × MemAvailable-at-spawn, 256 MiB floor, 4 GiB hard cap)`, re-derived per spawn; the EXPLICIT `RAM_GUARD_CEILING_MIB` path is NOT clamped; "(pure, injectable roots)" kept — verified true (the functions take injected values only; the module docstring :41-48 states it reads nothing)
+
+**Integration (this lane, the one file write):** this HANDOFF — `:239`, `:321`, `:325`, `:326`, `:350`, `:391` restated IN PLACE (one line in, one line out — the frozen round-2 body `:1-114` and the round-3/4 numbering `:118-419` do not move), plus this addendum appended after `:419` (**546 lines total**).
+
+**Retired (this lane, git worktree machinery — NOT a file edit):** the three legacy scratch trees of this lineage, detached (`git worktree remove`, no `--force`; no branch to delete): `/home/nea/.ens-scratch/ramguard-units-review/tip` (`c4df79491`) · `/home/nea/.ens-scratch/ramguard-rv-test/tip` (`45376a676`) · `/home/nea/.ens-scratch/ramguard-r3-test/tip` (`f411f1ee6`) — receipts under `How to verify` item 6.
+
+**NOT touched (scope fence held):** no other source/config/test/runbook file, no constant/default/logic edit, no `description=` literal, no live surface, no release tag, no staging, no promote. The two DO-NOT-TOUCH trees (`/home/nea/.ens-scratch/ramguard-final/final`, `/home/nea/ensemble-src-wt-ramguard-cancel-unit-stop`) were NOT touched.
+
+## What changed
+
+| # | Site | Before (stale / false) | After (the measured shape) |
+|---|---|---|---|
+| 1 | `daemon/services/ram_guard/__init__.py:16` | `ceiling.py      detect_effective_total_bytes + the 70% resolution (pure, injectable roots)` | `ceiling.py      derive_ceiling_bytes + resolve_execution_ceiling — the DERIVED per-command ceiling clamp(0.50 × MemAvailable-at-spawn, 256 MiB floor, 4 GiB hard cap), re-derived per spawn; the EXPLICIT RAM_GUARD_CEILING_MIB path is NOT clamped (pure, injectable roots)` |
+| 2a | HANDOFF `:350` | `'the clamp applies to[[:space:]]+the EXPLICIT values ONLY'` — vacuous (a stray `the `; returns 0 at the BASE too) | `'the clamp applies to[[:space:]]+EXPLICIT[[:space:]]+values ONLY'`. **MEASURED**: the single-space form `…to[[:space:]]+EXPLICIT values ONLY` ALSO returns 0 on the REAL old text (the old sentence wraps `EXPLICIT` / `values`); the wrap-tolerant form returns 1 on `49ec0ae1b:1666-1669` flattened, 0 on the tip, 1 on the planted mutant |
+| 2b | HANDOFF `:390-391` (mutant) | planted `the clamp applies to` + `the EXPLICIT values ONLY` (the same stray `the` — the required proof was impossible) | plants the REAL old sentence: `s/the clamp binds/the clamp applies to/` then `s/the DERIVED value ONLY/EXPLICIT values ONLY/` |
+| 2c | HANDOFF `:325` | named only the FIRST foreign base (`2ac4002ba`, 8 files, +435 / −210) | names BOTH: the FIRST `2ac4002ba` (merged `318b77592`) and the SECOND `c03e89cd` (the `ba-agent` v0.32.123 re-cut — its merge `df79688c6` = 5 files, +38 / −20, measured `git diff --shortstat df79688c6^1 df79688c6`) |
+| 2d | HANDOFF `:321`, `:326` | "`__init__.py:16` was NOT corrected / remains …" | **FIXED in round 6 (text-only)** — both restated; the line is corrected (item 1) |
+| 2e | HANDOFF `:239` | "FROM ROUND 4 ON the tip is the ROUND-4 addendum's commit" | durable: "FROM ROUND 4 ON the tip is the LATEST addendum's commit; each round's landing receipt names its own commit" |
+
+**Out-of-fence omission recorded (NOT edited — the §7 table is line-neutral and outside the commissioned single line):** the §7 module table has NO `budget.py` row (pre-D2 omission). The fleet-budget formula lives in `budget.py`, NOT `ceiling.py`: defaults `budget.py:360-362` = `0.60` / `536870912` (512 MiB) / `6442450944` (6 GiB); computation `budget.py:502-509` = `max(0, min(fraction_term, headroom_term, fleet_hard_cap_bytes))` with `fraction_term = int(0.60 × A)`, `headroom_term = A − D − 512 MiB` (D = daemon cgroup anon; unknown ⇒ 0); lane cap `0.75 ×` fleet limit (`budget.py:363`, `:512-514`); `config.py:1684-1692` states the same → `max(0, min(0.60 × A, A − D − 512 MiB, 6 GiB))`.
+
+**Dead-symbol sweep (tree-wide at base):** `detect_effective_total_bytes` occurred ONLY in `__init__.py:16`, the HANDOFF quotes (`:321`, `:326`) and 7 historical planning records (`.agents/shared/planning/ram-auto-termination/architecture-recommendation.md:355/:417/:722/:831`, `phase2-plan.md:97`, `plan-overview.md:660`, `ram-guard-tool-level/investigation.md:41`) — dated history, LEFT. Post-landing: 0 hits in code.
+
+## What is UNTESTED
+
+- **No pytest run** — one docstring line (text only); the import render is the receipt (item 0). No test pins the line.
+- **No live behaviour was exercised** — no daemon restart, no boot, no config reload (fence).
+- **The earlier addenda's receipts were not re-run** — their fixed text is untouched except the six in-place lines; the scoped ranges (`:1-114`, `:118-262`, `:266-419`) did not move.
+- **The retired trees are gone — the receipts are the record** — nothing uncommitted existed (porcelain 0 at removal), so no archive was needed. The previous lane's census/claim rows live under ITS context_key — not visible from this lane's KV (`{}` read-back at plan-open), not deletable here.
+
+## Known risks
+
+- The `:16` rewrite is line-neutral (123 → 123); the line-number pins into `__init__.py` ALL HOLD: `.agents/shared/planning/ram-guard-tool-level/investigation.md:361` → `:49-86` (the facade) · `.agents/shared/planning/ram-guard-fleet-reservation/anchor-divergences.md:49` → `:81-86` (A-09 — the `release` alias import at `bash.py:119`) · `.agents/shared/planning/central-polling-engine-study/census-events.md:72` → `:9` (EV-54 — the injection seam) — (round 7: this line previously claimed ONE pin; corrected per the round-6 review; all three pre-date the lane and resolve at the line-neutral tip).
+- The §7 table still lacks a `budget.py` row (recorded above as an out-of-fence omission, not edited).
+- The "(pure, injectable roots)" suffix is kept verbatim; "roots" is the pre-D2 word (the module takes no host roots — the functions take injected values; no host reads).
+- The `:350`/mutant receipts are coupled to the exact old sentence at `49ec0ae1b:1666-1669` (a git object — immutable); the tip-side `# 0` moves if `config.py:1666-1669` is reworded.
+- Historical planning records still name the dead symbol (dated history, LEFT); the HANDOFF quotes of the old line remain inside `:321`/`:326` (as quotations of what was corrected).
+
+## How to verify
+
+Run on the **merged tree** (`origin/latest` after the push). Literal paths (the bash guard refuses unexpanded variables in git operands).
+
+```bash
+git fetch origin latest
+# 0 — the :16 rewrite (text-only, line-neutral) + import render
+git show origin/latest:daemon/services/ram_guard/__init__.py | sed -n '16p'
+git show origin/latest:daemon/services/ram_guard/__init__.py | wc -l                                         # 123
+git show origin/latest:daemon/services/ram_guard/__init__.py | grep -c detect_effective_total_bytes          # 0
+/home/nea/ensemble-src/.venv/bin/python -c "import daemon.services.ram_guard as m; print(m.__doc__)" | grep -c 'derive_ceiling_bytes + resolve_execution_ceiling'   # 1  (run from the repo root)
+/home/nea/ensemble-src/.venv/bin/python -c "import daemon.services.ram_guard as m; print(m.__doc__)" | grep -c detect_effective_total_bytes                          # 0
+# 1 — the :350 proof: old text = 1, tip = 0, planted mutant = 1, B1-real RED on the mutant
+git show 49ec0ae1b:daemon/config.py | sed -n '1666,1669p' | tr '\n' ' ' | grep -cE 'the clamp applies to[[:space:]]+EXPLICIT[[:space:]]+values ONLY'   # 1  (the REAL old sentence)
+git show origin/latest:daemon/config.py | sed -n '1666,1669p' | tr '\n' ' ' | grep -cE 'the clamp applies to[[:space:]]+EXPLICIT[[:space:]]+values ONLY'   # 0  (the tip)
+git show 49ec0ae1b:daemon/config.py | sed -n '1666,1669p' | tr '\n' ' ' | grep -cE 'the clamp applies to[[:space:]]+EXPLICIT values ONLY'                 # 0  (single-space form is vacuous on the old text too)
+T=$(mktemp -d)
+git show origin/latest:daemon/config.py > $T/config.py
+sed -i 's/the clamp binds/the clamp applies to/' $T/config.py
+sed -i 's/the DERIVED value ONLY/EXPLICIT values ONLY/' $T/config.py
+tr '\n' ' ' < $T/config.py | grep -cE 'the clamp applies to[[:space:]]+EXPLICIT[[:space:]]+values ONLY'     # 1
+tr '\n' ' ' < $T/config.py | grep -cE 'the clamp binds[[:space:]]+the DERIVED value ONLY'                    # 0  (B1-real goes RED)
+rm -rf $T
+# 2 — fleet formula (budget.py, NOT ceiling.py) + the §7-table omission
+git show origin/latest:daemon/services/ram_guard/budget.py | sed -n '360,362p'     # 0.60 / 536870912 / 6442450944
+git show origin/latest:daemon/services/ram_guard/budget.py | sed -n '502,509p'     # max(0, min(fraction_term, headroom_term, fleet_hard_cap_bytes))
+git show origin/latest:daemon/config.py | sed -n '1684,1692p'                      # the same formula in the RamGuardConfig docstring
+git show origin/latest:daemon/services/ram_guard/__init__.py | grep -c 'budget.py'  # 0  (no budget.py row in the §7 table)
+# 3 — the six in-place HANDOFF restatements (scoped single lines — never count the addendum)
+git show origin/latest:.agents/shared/planning/sonic-team/ram-guard-runbook-measured-values/HANDOFF.md | sed -n '239p' | grep -c "LATEST addendum's commit; each round's landing receipt names its own commit"   # 1
+git show origin/latest:.agents/shared/planning/sonic-team/ram-guard-runbook-measured-values/HANDOFF.md | sed -n '321p' | grep -c 'FIXED in round 6 (text-only)'   # 1
+git show origin/latest:.agents/shared/planning/sonic-team/ram-guard-runbook-measured-values/HANDOFF.md | sed -n '325p' | grep -c 'c03e89cd'                       # 1
+git show origin/latest:.agents/shared/planning/sonic-team/ram-guard-runbook-measured-values/HANDOFF.md | sed -n '325p' | grep -c '2ac4002ba'                      # 1
+git show origin/latest:.agents/shared/planning/sonic-team/ram-guard-runbook-measured-values/HANDOFF.md | sed -n '326p' | grep -c 'FIXED in round 6 (text-only)'   # 1
+git show origin/latest:.agents/shared/planning/sonic-team/ram-guard-runbook-measured-values/HANDOFF.md | sed -n '350p' | grep -cE 'EXPLICIT\[\[:space:\]\]\+values ONLY'   # 1
+git show origin/latest:.agents/shared/planning/sonic-team/ram-guard-runbook-measured-values/HANDOFF.md | sed -n '391p' | grep -c 's/the DERIVED value ONLY/EXPLICIT values ONLY/'   # 1
+# 4 — line counts + the frozen round-2 body md5 (unchanged)
+git show origin/latest:docs/runbooks/ram-guard-and-unit-bounds.md | wc -l   # 2210
+git show origin/latest:daemon/config.py | wc -l                              # 12523
+git show origin/latest:daemon/services/ram_guard/ceiling.py | wc -l         # 176
+git show origin/latest:daemon/services/ram_guard/__init__.py | wc -l        # 123
+git show origin/latest:.agents/shared/planning/sonic-team/ram-guard-runbook-measured-values/HANDOFF.md | wc -l   # 546
+git show origin/latest:.agents/shared/planning/sonic-team/ram-guard-runbook-measured-values/HANDOFF.md | sed -n '1,114p' | md5sum   # 9f45c16905ab69a1324553e6a3198d51
+# 5 — landing proof (no tag: the leader fenced it)
+git ls-remote --heads origin latest
+git tag --points-at "$(git rev-parse origin/latest)"    # prints nothing
+```
+
+**The three retirement receipts (round 6; removal-time re-verify per tree — clean / ancestor-of-origin-latest / size / occupancy all checked before `git worktree remove`, no `--force`):**
+
+```
+wt-close: path=/home/nea/.ens-scratch/ramguard-units-review/tip branch=none tip=c4df79491 guards=G2,G1,G3,G4 rc=0 kv=none
+wt-close: path=/home/nea/.ens-scratch/ramguard-rv-test/tip branch=none tip=45376a676 guards=G2,G1,G3,G4 rc=0 kv=none
+wt-close: path=/home/nea/.ens-scratch/ramguard-r3-test/tip branch=none tip=f411f1ee6 guards=G2,G1,G3,G4 rc=0 kv=none
+registry: before=5 after=2  (git worktree list | grep -c 'ramguard-' — the two DO-NOT-TOUCH trees remain)
+bytes: 417444867 + 433125788 + 417464924 = 1268035579 B (du -sb before removal)
+df avail: 24890707968 -> 26312679424 B (+1421971456)
+```
+
+## Bash-raises used
+
+**none** — no raise was consumed; every command ran inside the default ≤600 s budget. No `proc` background run was needed.
+
+**Environment refusals absorbed (NOT test reds, per `ram-02-budget-refusal-is-not-a-test-red`):** `ram_limit_exceeded` / `reason=budget-reservation-saturated` refused 1 read-only leg of sonic-developer at 2026-12-22T04:49Z (fleet_remaining_bytes 45,912,883; 7 holders) — re-issued unchanged. The three tree removals returned rc=0.
+
+## Complexity self-assessment
+
+**low** — assessed after the explore + plan, before dispatch, and never softened.
+
+Reasons, from the plan: (1) text-only — ONE docstring line + HANDOFF record edits; no logic, no constant/default/field name, no behavior change; (2) every anchor pre-verified by sonic-developer at a FIXED base (`dbd3b64a9`) before the brief; (3) a single-module partition (one file, line-neutral); (4) no irreversible step (no tag, no staging, no promote; explicit-refspec fast-forward push, never a force); (5) the retirement ran the documented guard set and returned rc=0. It was not medium: no re-derivation, no live measurement, no editorial restructuring.
+
+*Round-4/5 record (unchanged):* **low** · *Round-3 record (unchanged):* **low** · *Round-2 record (unchanged):* **low** · *Round-1 record (unchanged):* **medium**.
