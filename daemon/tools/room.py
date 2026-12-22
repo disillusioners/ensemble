@@ -16,8 +16,12 @@ The seven verbs
   row); P1-P3 landed the persistence but NO daemon-side creator, so
   without this verb the whole substrate is unreachable. (A-P5-1.)
 * ``room_post`` — post a message, optionally ``@tagging`` members
-  (ESCALATION — interrupts) and/or ``addressed_to`` members (ROUTING
-  — never interrupts; architecture §4.4).
+  (ESCALATION — interrupts; it may REVIVE a seat that just finished a
+  turn) and/or ``addressed_to`` members (ROUTING — never interrupts,
+  never wakes; architecture §4.4). Its answer carries the ADDITIVE
+  ``delivery`` block — what ACTUALLY happened to each target
+  (delivered / revived / bounced-with-options, plus a WARNING for a
+  route to a sleeping or gone seat).
 * ``room_read`` — read the room log (the full history lives BEHIND
   this tool; the system message carries only a short digest).
 * ``room_task_decision`` — the PARENT's answer to a task proposal:
@@ -92,10 +96,14 @@ House rules honored here:
 * Every message-path DB touch is OFF-LOOP (``asyncio.to_thread`` via
   the room service — the v0.27.14 event-loop discipline).
 
-**Why this file is large (~1,421 lines).** The 1,000–3,000-line band
+**Why this file is large (~2,150 lines).** The 1,000–3,000-line band
 requires a why-large note: the seven room verbs share ONE
 authorization gate + refusal envelope — splitting them puts the gate
 ordering across a module boundary where the compiler cannot hold it.
+The room_post DELIVERY SUMMARY (the author-facing rendering of what
+actually happened to each target) lives here too: it is the RENDERING
+of the router's outcome dicts, and the router's own decision layer
+lives in ``daemon.services.room_revive`` (one home for the vocabulary).
 """
 
 from __future__ import annotations
@@ -114,6 +122,13 @@ from daemon.repositories.room.models import (
     ROOM_READ_DEFAULT_LIMIT,
     ROOM_READ_MAX_LIMIT,
     is_global_system_room,
+)
+from daemon.services.room_revive import (
+    LIVENESS_GONE,
+    LIVENESS_SLEEPING,
+    OUTCOME_BOUNCED,
+    OUTCOME_INJECTED,
+    OUTCOME_REVIVED,
 )
 
 if TYPE_CHECKING:
@@ -139,7 +154,7 @@ Tools in this category:
 
 Working rules (the guidelines text, mirrored in the joined-room system-message block):
 - Report MILESTONES, not a stream of consciousness. One post per milestone; the digest carries the recent ones.
-- ``@name`` is for "this needs you now" (it interrupts). ``to: name`` is for "this is for your attention" (it never interrupts).
+- ``@name`` is for "this needs you now" (it interrupts, and revives a seat that just finished a turn). ``to: name`` is for "this is for your attention" (it never interrupts and never wakes).
 - Address teammates by their ROOM NAME — the roster is injected with your own name so you can recognise it.
 - Reading is cheap; pulling the whole history into a prompt is not — use room_read with a cursor.
 """
@@ -499,6 +514,270 @@ def _post_cap(manager: Any) -> RoomPostTurnCap | None:
     return None
 
 
+# ── the DELIVERY SUMMARY (what actually happened, for the AUTHOR) ──────
+#
+# WHY THIS BLOCK EXISTS
+# ---------------------
+# ``room_post`` returned a bare outcome list (``member_name`` /
+# ``instance_id`` / ``outcome``). That told the AUTHOR almost nothing:
+# ``proposal`` did not say whether the seat was ASLEEP, GONE, or already
+# up. The measured cost (live nest, 2026-12-21): a sender whose ``@``
+# bounced could not tell a sleeping seat from a gone one, so it ran its
+# OWN claim-guarded lane on the addressee's files ~50 minutes later —
+# duplicate work that the room already knows how to avoid.
+#
+# THE CONTRACT
+# ------------
+# * ADDITIVE: the existing response keys (``seq`` / ``room_id`` /
+#   ``author`` / ``tagged`` / ``addressed_to`` / ``warnings`` /
+#   ``tag_outcomes`` / ``addressed_outcomes`` / ``routing_error`` /
+#   ``routing_reason``) stay byte-identical; this block ADDS ONE
+#   top-level key — ``delivery``.
+# * GRACEFUL: every field of the router's outcome dict is read with
+#   ``.get()``. The router's OLD shape (no liveness / age / reason)
+#   degrades to ``None`` — it never raises and never crashes the tool.
+# * ONE VOCABULARY: the outcome + liveness spellings are NOT re-spelled
+#   here — they come from ``daemon.services.room_revive`` (the ONE home
+#   the router also reads), so the tool and the router can never spell
+#   the same outcome two different ways.
+# * A ROUTE IS NEVER AN ERROR: a route to a sleeping or gone seat is a
+#   WARNING inside a normal, successful response — the post still
+#   landed and the tool still answers with its normal JSON.
+
+#: The BOUNCE OPTIONS — what the author may do about a target whose
+#: message bounced. A bounce is not a dead end: it is a CHOICE.
+DELIVERY_BOUNCE_OPTIONS: tuple[str, ...] = (
+    "revive",
+    "reroute",
+    "answer-in-room",
+)
+
+#: The addressed-lane outcome that means "the tag dominated" — a target
+#: that was BOTH tagged and addressed is an INTERRUPT, never a route.
+_DELIVERY_TAG_DOMINATES = "tag_dominates"
+
+
+def _human_age(age_seconds: Any) -> str | None:
+    """Render an age in seconds as a human duration ("17 minutes ago").
+
+    ONE small helper for the author-facing prose (the machine-readable
+    ``age_seconds`` stays an int right beside it). Bounded and simple:
+    four units, no clock read (the caller owns the age), no
+    localization. ``None`` for an absent / unusable age — the caller
+    then says "not on record" instead of inventing a number.
+    """
+    if isinstance(age_seconds, bool) or not isinstance(age_seconds, (int, float)):
+        return None
+    seconds = int(age_seconds)
+    if seconds < 0:
+        seconds = 0
+    if seconds < 60:
+        return "just now"
+    minutes = seconds // 60
+    if minutes < 60:
+        return f"{minutes} minute{'' if minutes == 1 else 's'} ago"
+    hours = minutes // 60
+    if hours < 24:
+        return f"{hours} hour{'' if hours == 1 else 's'} ago"
+    days = hours // 24
+    return f"{days} day{'' if days == 1 else 's'} ago"
+
+
+def _seat_label(member: str, instance_id: str) -> str:
+    """The seat's human label — its ROOM NAME plus its short instance id.
+
+    The author knows the room name (they addressed it); the id is the
+    disambiguator that makes the line readable as an ADDRESS.
+    """
+    short = str(instance_id or "")[:8]
+    if short and short != member:
+        return f"{member} ({short})"
+    return member
+
+
+def _outcome_member(outcome: dict[str, Any]) -> str:
+    """The target's member name (the router's ``member_name``)."""
+    for key in ("member_name", "member"):
+        value = outcome.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return ""
+
+
+def _outcome_str(outcome: dict[str, Any], key: str) -> str | None:
+    """One optional string field of an outcome dict (``None`` when absent)."""
+    value = outcome.get(key)
+    if isinstance(value, str) and value:
+        return value
+    return None
+
+
+def _outcome_age(outcome: dict[str, Any]) -> int | None:
+    """The target's ``age_seconds`` (``None`` when the router did not say)."""
+    value = outcome.get("age_seconds")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return int(value)
+
+
+def _interrupt_detail(
+    member_label: str,
+    outcome_name: str,
+    age_phrase: str | None,
+) -> str:
+    """One short human line describing what an INTERRUPT did.
+
+    The three shapes the author must be able to tell apart AT ONCE:
+    delivered (it is up), revived (it was woken), bounced (it did not
+    reach it — and the bounce list carries the options).
+    """
+    if outcome_name == OUTCOME_REVIVED:
+        detail = f"revived {member_label}"
+        if age_phrase:
+            detail += f" (last turn ended {age_phrase})"
+        return detail + " — the seat was woken and the message was handed to it"
+    if outcome_name == OUTCOME_INJECTED:
+        return f"delivered to {member_label} now"
+    if outcome_name == OUTCOME_BOUNCED:
+        detail = f"did not reach {member_label}"
+        if age_phrase:
+            detail += f" (last turn ended {age_phrase})"
+        else:
+            detail += " (no last turn on record)"
+        return detail + " — it came back as a notice (see the bounce options)"
+    detail = f"not delivered to {member_label}"
+    if outcome_name:
+        detail += f" (outcome={outcome_name})"
+    return detail
+
+
+def _interrupt_entry(outcome: dict[str, Any]) -> dict[str, Any]:
+    """One INTERRUPT (a tagged target) as the author sees it."""
+    member = _outcome_member(outcome)
+    label = _seat_label(member, str(outcome.get("instance_id") or ""))
+    outcome_name = _outcome_str(outcome, "outcome") or ""
+    age = _outcome_age(outcome)
+    return {
+        "member": member,
+        "outcome": outcome_name,
+        "liveness": _outcome_str(outcome, "liveness"),
+        "last_turn_at": _outcome_str(outcome, "last_turn_at"),
+        "age_seconds": age,
+        "detail": _interrupt_detail(label, outcome_name, _human_age(age)),
+    }
+
+
+def _route_warning(
+    member_label: str,
+    liveness: str | None,
+    age_phrase: str | None,
+) -> str:
+    """One short human line WARNING that a route found a seat asleep/gone.
+
+    A route NEVER wakes anybody — so the author is told WHERE the
+    message is parked and WHEN that seat last ran, so they can decide
+    whether to wait, reroute, or answer in the room. An empty string
+    means "nothing to warn about" (a live seat, or a router that did
+    not report the liveness at all).
+    """
+    if liveness == LIVENESS_SLEEPING:
+        warning = f"routed to {member_label} — that seat is asleep"
+        if age_phrase:
+            warning += f" (last turn ended {age_phrase})"
+        return warning + "; it will see this when it next starts a turn"
+    if liveness == LIVENESS_GONE:
+        if age_phrase:
+            warning = f"routed to {member_label} — that seat's last turn ended {age_phrase}"
+        else:
+            warning = f"routed to {member_label} — no last turn on record"
+        return warning + "; it will see this when it next starts a turn"
+    return ""
+
+
+def _route_entry(outcome: dict[str, Any]) -> dict[str, Any]:
+    """One ROUTE (an addressed-only target) as the author sees it."""
+    member = _outcome_member(outcome)
+    label = _seat_label(member, str(outcome.get("instance_id") or ""))
+    liveness = _outcome_str(outcome, "liveness")
+    age = _outcome_age(outcome)
+    return {
+        "member": member,
+        "outcome": _outcome_str(outcome, "outcome") or "",
+        "liveness": liveness,
+        "last_turn_at": _outcome_str(outcome, "last_turn_at"),
+        "age_seconds": age,
+        "warning": _route_warning(label, liveness, _human_age(age)),
+    }
+
+
+def _bounce_entry(outcome: dict[str, Any]) -> dict[str, Any] | None:
+    """One BOUNCE — the target the message did NOT reach.
+
+    The bounce list is where the OPTIONS live: the author can revive
+    the seat, reroute the message, or answer it in the room. ``None``
+    for every outcome that is not a bounce.
+    """
+    if (_outcome_str(outcome, "outcome") or "") != OUTCOME_BOUNCED:
+        return None
+    return {
+        "member": _outcome_member(outcome),
+        "liveness": _outcome_str(outcome, "liveness"),
+        "age_seconds": _outcome_age(outcome),
+        "reason": _outcome_str(outcome, "reason"),
+        "options": list(DELIVERY_BOUNCE_OPTIONS),
+    }
+
+
+def _delivery_summary(routing: Any) -> dict[str, Any] | None:
+    """The author-facing DELIVERY SUMMARY — what actually happened.
+
+    Returns the ``delivery`` block, or ``None`` when there is nothing
+    to report: the router never ran (or it failed), in which case the
+    ``routing_error`` / ``routing_reason`` keys keep carrying that —
+    a summary there would be a lie.
+
+    The router's outcome dicts are read with ``.get()`` throughout: the
+    OLD shape (no liveness / age / reason) degrades gracefully to
+    ``None`` fields, never a raise.
+    """
+    if not isinstance(routing, dict):
+        return None
+    if routing.get("routing_error"):
+        return None
+    tag_outcomes = routing.get("tag_outcomes") or []
+    addressed_outcomes = routing.get("addressed_outcomes") or []
+    interrupts: list[dict[str, Any]] = []
+    routes: list[dict[str, Any]] = []
+    bounces: list[dict[str, Any]] = []
+    seen_bounces: set[str] = set()
+    for raw in tag_outcomes or ():
+        if not isinstance(raw, dict):
+            continue
+        interrupts.append(_interrupt_entry(raw))
+        bounce = _bounce_entry(raw)
+        if bounce is not None and bounce["member"] not in seen_bounces:
+            seen_bounces.add(bounce["member"])
+            bounces.append(bounce)
+    for raw in addressed_outcomes or ():
+        if not isinstance(raw, dict):
+            continue
+        if (_outcome_str(raw, "outcome") or "") == _DELIVERY_TAG_DOMINATES:
+            # The target was BOTH tagged and addressed: the tag
+            # dominates, so it is an INTERRUPT (already listed above),
+            # never a route.
+            continue
+        routes.append(_route_entry(raw))
+        bounce = _bounce_entry(raw)
+        if bounce is not None and bounce["member"] not in seen_bounces:
+            seen_bounces.add(bounce["member"])
+            bounces.append(bounce)
+    return {
+        "interrupts": interrupts,
+        "routes": routes,
+        "bounces": bounces,
+    }
+
+
 def _tree_root_id(manager: Any, instance_id: str) -> str | None:
     """Resolve the caller's tree root (the room's scope anchor).
 
@@ -584,8 +863,10 @@ class RoomPostInput(BaseModel):
         Field(
             default=[],
             description=(
-                "Member names to INTERRUPT (``@name`` semantics) — "
-                "use sparingly; an interrupt stops their current work."
+                "Member names to INTERRUPT (``@name``) — delivered NOW "
+                "to a live seat; a seat that just finished a turn is "
+                "REVIVED (within a recent-window budget); a gone seat "
+                "answers with a notice carrying that seat's state."
             ),
         ),
     ]
@@ -594,9 +875,10 @@ class RoomPostInput(BaseModel):
         Field(
             default=[],
             description=(
-                "Member names to ROUTE to (``to: name`` semantics) — "
-                "they see it in their next digest; it never "
-                "interrupts them."
+                "Member names to ROUTE to (``to: name``) — the row is "
+                "held for that seat and shown when it next starts a "
+                "turn; it NEVER interrupts and NEVER wakes, and a route "
+                "to an asleep or gone seat is not an error."
             ),
         ),
     ]
@@ -1132,21 +1414,30 @@ def create_room_tools(
                     "routing_error": True,
                     "routing_reason": TOKEN_NO_DELIVERY_SERVICE,
                 }
-            return json.dumps(
-                {
-                    "seq": appended.get("seq"),
-                    "room_id": room_id,
-                    "author": member["member_name"],
-                    "tagged": [m["member_name"] for m in resolved_tags],
-                    "addressed_to": [m["member_name"] for m in resolved_addressed],
-                    "warnings": warnings,
-                    "tag_outcomes": routing.get("tag_outcomes", []),
-                    "addressed_outcomes": routing.get("addressed_outcomes", []),
-                    "routing_error": bool(routing.get("routing_error")),
-                    "routing_reason": routing.get("routing_reason") or "",
-                },
-                indent=2,
-            )
+            # The ADDITIVE delivery summary — what ACTUALLY happened to
+            # each target, in the author's own words (delivered /
+            # revived / bounced-with-options, plus a WARNING for a
+            # route to a sleeping or gone seat). It is ONE added
+            # top-level key: every key above stays byte-identical.
+            # A router that never ran (or that failed) yields NO
+            # summary — the routing_error / routing_reason keys keep
+            # carrying that, and a summary there would be a lie.
+            payload: dict[str, Any] = {
+                "seq": appended.get("seq"),
+                "room_id": room_id,
+                "author": member["member_name"],
+                "tagged": [m["member_name"] for m in resolved_tags],
+                "addressed_to": [m["member_name"] for m in resolved_addressed],
+                "warnings": warnings,
+                "tag_outcomes": routing.get("tag_outcomes", []),
+                "addressed_outcomes": routing.get("addressed_outcomes", []),
+                "routing_error": bool(routing.get("routing_error")),
+                "routing_reason": routing.get("routing_reason") or "",
+            }
+            delivery = _delivery_summary(routing)
+            if delivery is not None:
+                payload["delivery"] = delivery
+            return json.dumps(payload, indent=2)
         except Exception:  # noqa: BLE001 — house pattern: error string, never raise
             logger.exception("room_post failed")
             return _internal_error_refusal("room_post")
@@ -1844,9 +2135,11 @@ def _build_full_doc(label: str) -> str:
         "milestone; the injected digest carries the recent ones and the "
         "full history stays behind room_read.\n"
         "@name INTERRUPTS a member (they stop what they are doing) — "
-        "use it when the work genuinely needs them now.\n"
+        "use it when the work genuinely needs them now; a seat that "
+        "just finished a turn is revived, a gone seat answers with a "
+        "notice.\n"
         "to: name ROUTES to a member (they see it in their next digest) "
-        "and never interrupts.\n"
+        "and never interrupts and never wakes.\n"
         "Address teammates by their ROOM NAME — the roster (and your "
         "own name) arrive in the joined-room system-message block.\n\n"
         "Access\n"
