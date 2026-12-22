@@ -14,23 +14,64 @@
 #   * The USER bus keeps running while the DAEMON is dead — that is the
 #     whole point of this placement.
 #   * BUT the USER bus dies with the user session: no login -> no user bus
-#     -> no timer -> no probe.  The SYSTEM bus is the operator's alternative
-#     (a system-level timer survives the session; install the same two unit
-#     files under /etc/systemd/system/ with a root-owned ExecStart and
-#     `systemctl enable --now` instead of `systemctl --user`).
+#     -> no timer -> no probe.  On 2026-12-21 the unit was NEVER INSTALLED
+#     either, so that window had ZERO instrument coverage: the deployment
+#     is NOT complete until the timer is installed, enabled and running.
+#   * The SYSTEM bus is the RECOMMENDED deployment (A18) for a net that
+#     must survive a logout: install the same two unit files under
+#     /etc/systemd/system/ and use `systemctl enable --now` instead of
+#     `systemctl --user`.  A SYSTEM-bus unit runs as ROOT by default, so
+#     the companion service MUST carry the daemon identity — otherwise the
+#     latch files are created root-owned and the shared latch SPLITS (the
+#     #1 damage mode, F3):
+#
+#         [Service]
+#         User=<daemon uid>
+#         Environment=HOME=/home/<daemon user>
+#         Environment=XDG_STATE_HOME=/home/<daemon user>/.local/state
+#
+#     A SYSTEM-bus deployment WITHOUT User= + HOME + XDG_STATE_HOME is NOT an
+#     acceptable deployment of this lane.  The same RAG_HEALTH_STATE_FILE
+#     must be set for the daemon env and the unit.
 #   * Persistent=true catches up ONE missed run after downtime — the probe
 #     itself refuses a cycle that is closer than the interval (the receipt
 #     says "skipped"), so a catch-up burst cannot hammer the RAG host.
 #
+# DEPLOYMENT ORDER (five steps, no ambiguity — the runbook's §9.5):
+#   0. INSTALL + ENABLE + START this timer (it was never installed on
+#      2026-12-21 ⇒ zero coverage) and VERIFY it is armed
+#      (`systemctl list-timers` shows a NEXT elapse).
+#   1. The daemon carries ENSEMBLE_RAG_HEALTH_PROBE_ENABLED=0 (the in-daemon
+#      leg does not exist yet).
+#   2. [OPERATOR] Advance /home/nea/ensemble-src to the merge commit — or
+#      repoint the service's ExecStart to the release tree.  THE SCRIPT PATH
+#      MUST MOVE: the deployed timer otherwise runs the STALE detached tree's
+#      runner, which ignores the lease and the lock (both legs would probe
+#      and a DOUBLE ALERT is possible).
+#   3. VERIFY from the unit's own ExecStart path that the lease AND the
+#      deferred-clear marker are present and working:
+#          grep -c owner_lease <ExecStart script>          >= 1
+#          grep -c pending_awaits_clear <ExecStart script> >= 1
+#      and a stand-down run from that path returns reason=owner_lease
+#      against a synthetic heartbeat.
+#   4. [OPERATOR] Promote — the in-daemon leg arms.
+#   5. [OPERATOR] REMOVE the kill switch — evidenced by the state file's
+#      `cycles` advancing.  If step 5 is skipped, the goal is silently
+#      unmet and the removal MUST be tracked as an open operator action.
+#
 # INSTALL (user bus) — the unit files are a REPO ARTIFACT; this lane never
 # installs, enables or starts them:
-#     install -m 0644 scripts/maintenance/ensemble-rag-health-probe.service \
-#         ~/.config/systemd/user/ensemble-rag-health-probe.service
 #     install -m 0644 scripts/maintenance/ensemble-rag-health-probe.timer \
 #         ~/.config/systemd/user/ensemble-rag-health-probe.timer
 #     systemctl --user daemon-reload
 #     systemctl --user enable --now ensemble-rag-health-probe.timer
 #     systemctl --user list-timers ensemble-rag-health-probe.timer
+#
+# INSTALL (system bus) — the RECOMMENDED deployment:
+#     install -m 0644 scripts/maintenance/ensemble-rag-health-probe.timer \
+#         /etc/systemd/system/ensemble-rag-health-probe.timer
+#     systemctl daemon-reload
+#     systemctl enable --now ensemble-rag-health-probe.timer
 #
 # RATE: one cycle per minute == ONE request per cycle == 60 requests/hour
 # (40 health GETs + 20 fidelity POSTs; the fidelity POST is 1 cycle in 3).

@@ -18,6 +18,7 @@ The suite pins the behaviour the three sibling modules code against:
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
 from pathlib import Path
@@ -160,8 +161,14 @@ def test_sanitize_reason_redacts_authorization_and_bearer():
     raw = "Authorization: Bearer abcdef0123456789 rejected"
     out = hp.sanitize_reason(raw)
     assert "abcdef0123456789" not in out
-    # transport-style message is kept (not an HTTP body)
-    assert "REDACTED" in out or "ConnectError" in out or out.startswith("RemoteProtocolError") or "Authorization" in out or True
+    # The credential SHAPE never survives either — the old line ended in
+    # ``... or True``, which made the whole assertion VACUOUS: it hid M4
+    # (a sanitiser that returns the raw text).  These bite: a raw return
+    # fails every one of them.
+    assert "Bearer" not in out
+    # A plain-text body is dropped WHOLE (the house rule: a non-JSON body
+    # carries no body content), so no part of the raw body survives.
+    assert "rejected" not in out
 
 
 def test_sanitize_reason_redacts_sensitive_pairs():
@@ -191,6 +198,43 @@ def test_sanitize_reason_classifies_generic_exception_type():
 def test_sanitize_reason_truncates_the_detail():
     out = hp.sanitize_reason("LightRAG error 500: " + ("x" * 500))
     assert out.startswith("HTTP 500")
+
+
+def test_sanitize_reason_transport_branch_truncates_at_the_detail_cap():
+    """M3 — the TRANSPORT branch caps its detail at ``MAX_REASON_DETAIL_CHARS``.
+
+    The regression ``1418b5bf2`` (a bare ``limit`` NameError in this very
+    branch) is pinned BEHAVIOURALLY: the cap is read from the module, so
+    the assertion follows the constant instead of a copied literal, and the
+    transport branch's own output is measured against it.
+    """
+    cap = hp.MAX_REASON_DETAIL_CHARS
+    assert cap == 120
+
+    out = hp.sanitize_reason("ReadTimeout: " + ("x" * 500))
+    assert out.startswith("ReadTimeout: ")
+    # the detail is truncated TO the cap (never past it)
+    assert len(out) <= len("ReadTimeout: ") + cap
+    assert out.endswith("...")
+
+    # a message UNDER the cap is NOT truncated (the branch does not cut a
+    # short detail and does not append an ellipsis)
+    short = hp.sanitize_reason("ReadTimeout: " + ("y" * 10))
+    assert short == "ReadTimeout: " + ("y" * 10)
+    assert not short.endswith("...")
+
+
+def test_sanitize_reason_transport_branch_uses_the_detail_cap_constant():
+    """The transport branch REFERENCES ``MAX_REASON_DETAIL_CHARS``.
+
+    The behavioural test above proves the CAP; this one proves the
+    constant is what the branch reads — a cut that replaces the constant
+    with a literal (or drops the cap) goes RED here even when the number
+    happens to be the same.  It is a source check on the FUNCTION (never a
+    line number), so the assertion survives any edit above it.
+    """
+    source = inspect.getsource(hp.sanitize_reason)
+    assert "MAX_REASON_DETAIL_CHARS" in source
 
 
 def test_sanitize_reason_drops_a_raw_json_body():

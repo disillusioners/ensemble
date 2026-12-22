@@ -11,14 +11,72 @@
 # lived inside it would never have fired.
 #
 # WHY THE REPO'S OWN VENV: the script imports the daemon package
-# (daemon.rag.health_probe, daemon.services.rag_health_delivery) and needs
-# httpx + sqlalchemy, so it runs under the checkout's own virtualenv — NOT
-# under the frozen release bundle and NOT under the system python.
+# (daemon.rag.health_probe, daemon.rag.health_probe_ownership,
+# daemon.services.rag_health_delivery) and needs httpx + sqlalchemy, so it
+# runs under the checkout's own virtualenv — NOT under the frozen release
+# bundle and NOT under the system python.
 #
 # PATHS: the ExecStart below assumes the ensemble source checkout at
 # /home/nea/ensemble-src (the checkout that owns both the .venv and the
 # daemon package).  Adjust BOTH paths together if the checkout lives
 # elsewhere.
+#
+# Repointing rules (A16) — THE SCRIPT PATH MUST MOVE with the merge:
+#   * the INTERPRETER path (/home/nea/ensemble-src/.venv/bin/python) may
+#     stay while the dependencies are unchanged;
+#   * the SCRIPT path MUST point at the tree that carries the merge, and
+#     the moved runner MUST import the core/delivery/ownership from THAT
+#     SAME tree — the runner puts its own repo root first on sys.path, so
+#     a moved script with a stale daemon package earlier on the path would
+#     import the OLD core (and the shared latch would split);
+#   * VERIFY from the unit's own environment:
+#       python -c "import daemon.rag.health_probe as m, \
+#                  daemon.rag.health_probe_ownership as o, \
+#                  daemon.services.rag_health_delivery as d; \
+#                  print(m.__file__, o.__file__, d.__file__)"
+#     must print paths INSIDE the intended tree.
+#
+# RAG_HEALTH_STATE_FILE IS MANDATORY (the #1 damage mode — F3):
+#   Both legs (this runner and the in-daemon job) resolve ONE shared latch
+#   file.  A split path splits the latch ⇒ the daemon leg and the timer leg
+#   write two different state files ⇒ a DOUBLE ALERT on every new outage.
+#   The unit therefore passes the state file EXPLICITLY:
+#       --state-file "${RAG_HEALTH_STATE_FILE}"
+#   Set the SAME value in the daemon's env AND in this unit's
+#   EnvironmentFile (the same live env file), so both legs read the same
+#   path by construction.  An unset/empty value falls back to the shared
+#   resolution (the same env name → else the core's default path).
+#
+# THE TRANSITIONAL KILL SWITCH — deployment step 1 (see the runbook's
+# §9.5 deployment order, five steps, no ambiguity):
+#   While the in-daemon leg (Leg A) does not exist yet, the daemon MUST
+#   carry
+#       ENSEMBLE_RAG_HEALTH_PROBE_ENABLED=0
+#   in ITS environment.  That unregisters Leg A (no owner heartbeat ⇒ this
+#   runner probes).  The switch is REMOVED as step 5 — after the checkout
+#   has been advanced (step 2) and this unit's ExecStart path has been
+#   verified (step 3).  Removing it BEFORE step 2/3 is the one ordering
+#   mistake that turns a rate overrun into a DOUBLE ALERT: a stale runner
+#   ignores the lease and the lock, so both legs probe and both may alert.
+#   The removal is a TRACKED operator action, evidenced by the state
+#   file's `cycles` advancing.
+#
+# THE SYSTEM-BUS VARIANT (the RECOMMENDED deployment — A18):
+#   A SYSTEM-bus timer survives the user session; the USER bus dies at
+#   logout, which is exactly the 2026-12-21 window (the daemon was
+#   crash-looping AND the net was blind — the unit was never installed
+#   either).  A SYSTEM-bus unit runs as ROOT by default, so the variant
+#   MUST carry the daemon identity — otherwise the latch files are created
+#   root-owned and the shared latch SPLITS (F3 again, the #1 damage mode):
+#
+#       [Service]
+#       User=<daemon uid>
+#       Environment=HOME=/home/<daemon user>
+#       Environment=XDG_STATE_HOME=/home/<daemon user>/.local/state
+#
+#   A SYSTEM-bus deployment WITHOUT User= + HOME + XDG_STATE_HOME is NOT an
+#   acceptable deployment of this lane.  The same
+#   RAG_HEALTH_STATE_FILE must be set for the daemon env and the unit.
 #
 # WHY --env-file IS NAMED EXPLICITLY: the checkout's own .env
 # (/home/nea/ensemble-src/.env) is the DEVELOPMENT environment on this host
@@ -35,9 +93,8 @@
 # COVERAGE HONESTY: this is a USER-bus unit.  It keeps running while the
 # DAEMON is dead — the point of the placement — but it dies with the user
 # session (no login -> no user bus -> no timer -> no probe).  The SYSTEM bus
-# is the operator's alternative: install the same two unit files under
-# /etc/systemd/system/ and use `systemctl enable --now` (root) instead of
-# `systemctl --user enable --now`.
+# is the RECOMMENDED deployment for a net that must survive a logout — see
+# the SYSTEM-BUS VARIANT block above.
 #
 # INSTALL (user bus) — the unit files are a REPO ARTIFACT; this lane never
 # installs, enables or starts them:
@@ -48,12 +105,22 @@
 #     systemctl --user daemon-reload
 #     systemctl --user enable --now ensemble-rag-health-probe.timer
 #
+# INSTALL (system bus) — the same two files under /etc/systemd/system/, the
+# service carrying the User=/HOME/XDG_STATE_HOME block above:
+#     install -m 0644 scripts/maintenance/ensemble-rag-health-probe.service \
+#         /etc/systemd/system/ensemble-rag-health-probe.service
+#     install -m 0644 scripts/maintenance/ensemble-rag-health-probe.timer \
+#         /etc/systemd/system/ensemble-rag-health-probe.timer
+#     systemctl daemon-reload
+#     systemctl enable --now ensemble-rag-health-probe.timer
+#
 # EXIT CODES (the runner's): 0 = a cycle completed and (no notice was due OR
 # at least one surface delivered it OR capture-only captured it) | 1 =
 # unexpected internal error | 2 = usage error | 3 = configuration error (no
 # LIGHTRAG_HOST and no --host) | 4 = a notice was due, capture is OFF and NO
-# surface delivered it.  A non-zero exit therefore means "the probe did not
-# run (or a due notice reached no surface)", never "the RAG host is down".
+# surface delivered it | 5 = --check-surfaces: at least one surface did not
+# resolve.  A non-zero exit therefore means "the probe did not run (or a due
+# notice reached no surface)", never "the RAG host is down".
 #
 # WHY THE EnvironmentFile BELOW: the runner does NOT export the whole env
 # file into its process environment — it applies an ALLOWLIST (the four
@@ -63,7 +130,8 @@
 # notify bounds are still present even if that allowlist is ever narrowed.
 # The leading `-` keeps a missing file non-fatal (the runner's --env-file
 # argument would report the same problem itself).  The path is the same live
-# env file named in ExecStart's --env-file.
+# env file named in ExecStart's --env-file — the ONE place the state file,
+# the notify knobs and the DSN are configured for both legs.
 #
 # The probe is READ-ONLY against the RAG host: one health GET plus the
 # auto-test POST (1 cycle in 3).  No notification is ever sent from this
@@ -75,7 +143,9 @@ Description=Out-of-daemon RAG-dependency health probe (one cycle)
 [Service]
 Type=oneshot
 EnvironmentFile=-/home/nea/agents-ensemble/.env
-ExecStart=/home/nea/ensemble-src/.venv/bin/python /home/nea/ensemble-src/scripts/maintenance/rag_health_probe.py --once --env-file /home/nea/agents-ensemble/.env
+# --state-file is passed EXPLICITLY: both legs must resolve ONE latch file
+# (a split path splits the latch -> a double alert on every new outage).
+ExecStart=/home/nea/ensemble-src/.venv/bin/python /home/nea/ensemble-src/scripts/maintenance/rag_health_probe.py --once --env-file /home/nea/agents-ensemble/.env --state-file "${RAG_HEALTH_STATE_FILE}"
 # The fidelity probe's worst case is the configured RAG timeout (120 s
 # default); the systemd default (90 s) would cut a slow cycle short.
 TimeoutStartSec=180

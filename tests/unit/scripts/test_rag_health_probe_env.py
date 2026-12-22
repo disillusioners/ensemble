@@ -27,6 +27,23 @@ LIGHTRAG_NAMES = (
     "LIGHTRAG_TIMEOUT",
 )
 
+#: The names the fixture scrubs from the AMBIENT environment.
+#:
+#: The whole ``POSTGRES_*`` family AND ``DATABASE_URL`` — the runner's
+#: PRIMARY DSN (the engine builder reads it straight out of the env dict
+#: and never exports it).  Scrubbed PER VARIABLE: the ``env -u
+#: POSTGRES_*`` glob form is a SILENT NO-OP (bash does not glob env
+#: names), so an ambient POSTGRES_HOST would otherwise reach the test and
+#: make the "not exported" assertion below false-FAIL.
+SCRUBBED_NAMES = (
+    "POSTGRES_HOST",
+    "POSTGRES_DB",
+    "POSTGRES_USER",
+    "POSTGRES_PORT",
+    "POSTGRES_PASSWORD",
+    "DATABASE_URL",
+)
+
 
 @pytest.fixture(scope="module")
 def runner():
@@ -44,7 +61,8 @@ def clean_env(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     for name in ("ENSEMBLE_NOTIFY_USER_ENABLED", "ENSEMBLE_NOTIFY_USER_CUSTOM_KNOB"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.delenv("POSTGRES_PASSWORD", raising=False)
+    for name in SCRUBBED_NAMES:
+        monkeypatch.delenv(name, raising=False)
     return monkeypatch
 
 
@@ -60,6 +78,7 @@ def _env_file() -> dict[str, str]:
         # Not allowlisted: must never be exported by _apply_env.
         "POSTGRES_PASSWORD": "must-not-leak",
         "POSTGRES_HOST": "127.0.0.1",
+        "DATABASE_URL": "postgresql://probe:must-not-leak@127.0.0.1:5432/ensemble_dev",
         "UNRELATED_VAR": "nope",
     }
 
@@ -89,12 +108,20 @@ def test_apply_env_exports_the_whole_notify_family_by_prefix(runner, clean_env):
 
 
 def test_apply_env_does_not_export_unrelated_vars(runner, clean_env):
+    """The env file's values never reach the process environment.
+
+    The assertion is on the VALUE, not on the name's ABSENCE: an ambient
+    ``POSTGRES_HOST`` (or ``DATABASE_URL``) in the test environment must
+    not false-FAIL here — only the env file's own value being exported
+    would be a defect.
+    """
     import os
 
-    runner._apply_env(_env_file())
-    assert "POSTGRES_PASSWORD" not in os.environ
-    assert "POSTGRES_HOST" not in os.environ
-    assert "UNRELATED_VAR" not in os.environ
+    env = _env_file()
+    runner._apply_env(env)
+    for name in ("POSTGRES_PASSWORD", "POSTGRES_HOST", "DATABASE_URL"):
+        assert os.environ.get(name) != env[name], name
+    assert os.environ.get("UNRELATED_VAR") != env["UNRELATED_VAR"]
 
 
 def test_apply_env_keeps_ambient_as_fallback(runner, clean_env):

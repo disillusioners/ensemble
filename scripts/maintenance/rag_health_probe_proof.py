@@ -65,6 +65,12 @@ SAFETY RULES (hard, and enforced by construction)
   leg, plus the second good-host cycle that LEG 4 explicitly asks for.
 * No secret is ever printed: the api key is compared in memory and only
   its sha256 prefix is ever rendered.
+* ``--env-file`` is REQUIRED and has NO live default (fold-in f): the
+  capture flag must not be the only fence.  The operator names a FENCED
+  env file (mktemp FAKE_HOME; a DSN naming a nonexistent host) for a
+  capture run, and the dev DB only for the real-send leg.  A proof run
+  that silently read the live env would write the PRODUCTION
+  ``notify_audit`` ledger and post to the PRODUCTION ari room.
 
 The harness FAILS LOUD: a leg whose assertion fails makes the process exit
 non-zero.  A leg that cannot be driven is reported as ``not_proven`` — it is
@@ -299,18 +305,13 @@ class LegResult:
 # --------------------------------------------------------------------------
 # the daemon .env
 # --------------------------------------------------------------------------
-def _candidate_env_files(repo_root: Path) -> list[Path]:
-    candidates: list[Path] = []
-    override = os.environ.get("RAG_HEALTH_PROOF_ENV_FILE", "").strip()
-    if override:
-        candidates.append(Path(override))
-    candidates.append(repo_root / ".env")
-    # The live daemon checkout's .env (the worktree usually has none).
-    candidates.append(repo_root.parent / "ensemble-src" / ".env")
-    candidates.append(Path.home() / "agents-ensemble" / ".env")
-    return candidates
-
-
+# There used to be a candidate list here (the repo's own ``.env``, the live
+# checkout's ``.env`` and ``~/agents-ensemble/.env``) plus a resolver that
+# picked the first candidate carrying ``LIGHTRAG_HOST``.  That was a
+# LIVE-ENV DEFAULT by another name: a proof run could silently read the
+# production env — and write the production ``notify_audit`` ledger and post
+# to the production ari room.  ``--env-file`` is now REQUIRED (fold-in f)
+# and is the ONLY source.
 def _parse_env_file(path: Path) -> dict[str, str]:
     values: dict[str, str] = {}
     try:
@@ -336,20 +337,17 @@ def _parse_env_file(path: Path) -> dict[str, str]:
 
 
 def _load_daemon_env(repo_root: Path) -> tuple[dict[str, str], Path | None]:
-    """Read the daemon .env (first candidate that carries LIGHTRAG_HOST)."""
-    fallback: dict[str, str] = {}
-    fallback_path: Path | None = None
-    for candidate in _candidate_env_files(repo_root):
-        if not candidate.is_file():
-            continue
-        values = _parse_env_file(candidate)
-        if not values:
-            continue
-        if values.get("LIGHTRAG_HOST"):
-            return values, candidate
-        if not fallback:
-            fallback, fallback_path = values, candidate
-    return fallback, fallback_path
+    """REMOVED — the harness no longer SEARCHES for a daemon env.
+
+    See the note above ``_parse_env_file``: the candidate list (and this
+    resolver) were a LIVE-ENV DEFAULT by another name.  ``--env-file`` is
+    now REQUIRED and is the ONLY source.  The function is kept as a
+    RAISING STUB so that any future caller fails loudly instead of
+    silently reading a live env.
+    """
+    raise NotImplementedError(
+        "the harness no longer resolves a daemon env — pass --env-file"
+    )
 
 
 # --------------------------------------------------------------------------
@@ -1934,8 +1932,15 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--env-file",
-        default="/home/nea/agents-ensemble/.env",
-        help="the daemon .env to read (default: /home/nea/agents-ensemble/.env, the LIVE env)",
+        required=True,
+        help=(
+            "the daemon .env to read — REQUIRED, with NO live default: the "
+            "harness must never silently read the production env (it would "
+            "write the production notify_audit ledger and post to the "
+            "production ari room). Pass a FENCED env file (mktemp FAKE_HOME; "
+            "a DSN naming a nonexistent host) for a capture run, and the dev "
+            "DB only for the real-send leg"
+        ),
     )
     parser.add_argument(
         "--host",
