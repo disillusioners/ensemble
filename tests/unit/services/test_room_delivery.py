@@ -135,12 +135,14 @@ def test_addressed_to_running_no_injection(stack):
             room_id=room_id, post=post,
         )
     res = asyncio.run(run())
-    # addressed to running → digest only, NO set_injection call for the member
+    # addressed to running → the ROUTE outcome, NO set_injection call for
+    # the member. (The outcome spelling moved from "digest_only" to the
+    # vocabulary's ROUTE token — the 2026-12-21 truthfulness ruling.)
     member_calls = [c for c in manager.set_injection.call_args_list
                     if c.args and c.args[0] == "child-1"]
     assert member_calls == [], "addressing alone must never inject"
     addr_outcomes = [o["outcome"] for o in res["addressed_outcomes"]]
-    assert "digest_only" in addr_outcomes
+    assert "routed" in addr_outcomes
 
 
 def test_co_presence_tag_dominates(stack):
@@ -343,7 +345,15 @@ def test_lane_map_branch_for_paused_member(stack):
     assert "parked_paused" in outcomes
 
 
-def test_addressed_terminal_parent_notice_shape(stack):
+def test_addressed_terminal_route_is_held_not_bounced(stack):
+    """2026-12-21 truthfulness — a ``to:`` route to a TERMINAL seat is NOT
+    an error: it is HELD for the addressee and REPORTED.
+
+    The OLD shape (which this pin used to assert) minted an
+    ``addressed_terminal`` ``task_proposal`` row and routed a parent
+    notice — i.e. it treated a route as a failure. The Emperor's ruling
+    removed that: NO proposal row, NO parent notice, NO wake.
+    """
     engine, repo, svc, room_id, caller = stack
     with Session(engine) as s:
         inst = s.get(Instance, "child-1")
@@ -359,10 +369,17 @@ def test_addressed_terminal_parent_notice_shape(stack):
         return await delivery.route_post(room_id=room_id, post=post)
     res = asyncio.run(run())
     addr_outcomes = [o["outcome"] for o in res["addressed_outcomes"]]
-    assert "parent_notice" in addr_outcomes
-    # a proposal row minted with trigger addressed_terminal
-    proposals = _proposal_rows(engine, room_id)
-    assert any(p.trigger == "addressed_terminal" for p in proposals)
+    assert addr_outcomes == ["routed"], addr_outcomes
+    # NO proposal row — a route is not a bounce.
+    assert _proposal_rows(engine, room_id) == []
+    # NO wake, NO parent notice.
+    assert manager.enqueue_message.await_count == 0
+    assert manager.set_injection.call_count == 0
+    # The outcome tells the AUTHOR the addressee's state (and the age).
+    entry = res["addressed_outcomes"][0]
+    assert entry["liveness"] == "gone", entry
+    assert entry["revived"] is False, entry
+    assert entry["warning"], entry
 
 
 # ---------------------------------------------------------------------------
@@ -535,10 +552,15 @@ def test_tagged_terminal_graphless_running_parent_gets_enqueue(stack):
     assert manager.set_injection.call_count == 0
 
 
-def test_addressed_terminal_graphless_running_parent_gets_enqueue(stack):
-    """Finding 4 / A-P3-19: same downgrade for the ADDRESSED lane's
-    parent-target matrix — graphless-running parent enqueued, not
-    silently durable-pending."""
+def test_addressed_terminal_route_never_touches_the_parent(stack):
+    """2026-12-21 truthfulness — the ADDRESSED lane no longer routes the
+    parent AT ALL.
+
+    The OLD shape (which this pin used to assert) enqueued the
+    graphless-running parent with the proposal notice. A route is now
+    HELD for the addressee: no parent enqueue, no parent injection, no
+    proposal row.
+    """
     engine, repo, svc, room_id, caller = stack
     with Session(engine) as s:
         inst = s.get(Instance, "child-1")
@@ -554,19 +576,18 @@ def test_addressed_terminal_graphless_running_parent_gets_enqueue(stack):
             room_id=room_id, author_instance_id=caller, author_name="lead",
             text_body="please revive", tagged_members=[], addressed_members=["worker"],
         )
-        return await delivery.route_post(
-            room_id=room_id, post=post,
-        )
+        return await delivery.route_post(room_id=room_id, post=post)
 
     res = asyncio.run(run())
     addr_outcomes = [o["outcome"] for o in res["addressed_outcomes"]]
-    assert "parent_notice" in addr_outcomes
+    assert addr_outcomes == ["routed"], addr_outcomes
     parent_enqueues = [c for c in manager.enqueue_message.await_args_list
                        if c.args and c.args[0] == caller]
-    assert len(parent_enqueues) == 1, (
-        "graphless-running parent must get the lane-(b) enqueue downgrade"
+    assert parent_enqueues == [], (
+        "a `to:` route must NEVER route the parent"
     )
-    assert parent_enqueues[0].kwargs.get("metadata", {}).get("kind") == "task_proposal"
+    assert manager.set_injection.call_count == 0
+    assert _proposal_rows(engine, room_id) == []
 
 
 def test_boot_deliver_counts_reflect_outcomes(stack):
@@ -855,10 +876,16 @@ def test_boot_terminal_race_never_routes_parent(stack):
     )
 
 
-def test_addressed_alive_not_running_is_digest_only_no_wake(stack):
-    """F3 — §4.4's doc-promised pin #2: an addressed-to ALIVE-NOT-RUNNING
-    addressee gets digest-only with NO wake — no MessageQueue write, no
-    injection call (addressing alone never interrupts)."""
+def test_addressed_alive_not_running_is_routed_no_wake(stack):
+    """F3 / 2026-12-21 — §4.4's doc-promised pin #2: an addressed-to
+    ALIVE-NOT-RUNNING addressee gets a ROUTE with NO wake — no
+    MessageQueue write, no injection call (addressing alone never
+    interrupts).
+
+    The outcome SPELLING moved: the lane's "digest_only" label is
+    replaced by the vocabulary's ROUTE token ("routed") — the route is
+    now REPORTED with the addressee's state, not silently digested.
+    """
     engine, repo, svc, room_id, caller = stack
     with Session(engine) as s:
         inst = s.get(Instance, "child-1")
@@ -878,9 +905,10 @@ def test_addressed_alive_not_running_is_digest_only_no_wake(stack):
 
     res = asyncio.run(run())
     addr_outcomes = [o["outcome"] for o in res["addressed_outcomes"]]
-    assert addr_outcomes == ["digest_only"]
+    assert addr_outcomes == ["routed"], addr_outcomes
     assert manager.enqueue_message.await_count == 0, "alive addressee: no wake"
     assert manager.set_injection.call_count == 0, "alive addressee: no injection"
+    assert res["addressed_outcomes"][0]["liveness"] == "live"
 
 
 def test_boot_two_hop_race_never_routes_parent(stack):
@@ -1195,14 +1223,25 @@ def test_tagged_terminal_notice_at_cas_miss_reroute(engine):
 
 
 def test_tagged_terminal_notice_at_addressed_terminal(engine):
-    """SITE 3 — the ADDRESSED terminal lane (room_delivery.py:909).
+    """SITE 3 — the CO-PRESENCE case (tagged AND addressed to the SAME
+    member).
 
-    The addressed member's notice reaches the TARGET MEMBER'S OWN TREE
-    ROOT, never the sentinel.
+    2026-12-21 truthfulness: the TAG dominates — the row is bounced ONCE
+    (the ``tag_terminal`` proposal) and the addressed lane adds NOTHING
+    ("tag_dominates"). The old shape of this pin covered the ADDRESSED
+    lane's own terminal branch (the mint + the parent notice) — that
+    branch is GONE (a route is held, never bounced), so the case the pin
+    can still carry is the co-presence one.
+
+    The target is an explicitly GONE seat (a terminal seat with NO
+    measurable last turn), so this is a BOUNCE case — never accidentally
+    a revive case.
     """
     from daemon.repositories.room.models import SYSTEM_ROOM_TREE_SCOPE_ID
 
     engine, repo, svc, room_id = _system_room_stack(engine)
+    # The target is GONE: a terminal seat with no measurable last turn
+    # (the liveness read reports an UNKNOWN age ⇒ GONE ⇒ the bounce).
     manager = _make_manager(engine, svc, live_graph=True)
     delivery = RoomDeliveryService(manager, svc)
     spy = _install_resolver_spy(delivery)
@@ -1210,13 +1249,24 @@ def test_tagged_terminal_notice_at_addressed_terminal(engine):
     async def run():
         post = await svc.append_message(
             room_id=room_id, author_instance_id="author-1", author_name="author",
-            text_body="please revive", tagged_members=[], addressed_members=["worker"],
+            text_body="please revive", tagged_members=["worker"],
+            addressed_members=["worker"],
         )
         return await delivery.route_post(room_id=room_id, post=post)
 
     res = asyncio.run(run())
+    outcomes = [o["outcome"] for o in res["tag_outcomes"]]
+    assert outcomes == ["proposal"], res
+    # The bounce minted ONCE — the ``tag_terminal`` row (the addressed
+    # lane minted nothing: a route is never a bounce).
+    proposals = _proposal_rows(engine, room_id)
+    assert len(proposals) == 1, proposals
+    assert proposals[0].trigger == "tag_terminal", proposals[0]
+    # The addressed lane adds NOTHING (the tag dominates).
     addr_outcomes = [o["outcome"] for o in res["addressed_outcomes"]]
-    assert "parent_notice" in addr_outcomes, res
+    assert addr_outcomes == ["tag_dominates"], res
+    # The tagged lane's bounce still resolves its notice target through
+    # the ONE resolver (the member's own tree root — never the sentinel).
     inject, enqueue = _notice_targets(manager)
     assert "root-1" in inject, inject
     assert SYSTEM_ROOM_TREE_SCOPE_ID not in inject, inject
@@ -1325,8 +1375,11 @@ def test_cross_tree_tag_wakes_a_foreign_tree_member(engine):
        agent-to-agent dispatch.
 
     WHAT STAYS PROTECTED (status-derived, tree-blind): ``paused`` ⇒ the
-    parked lane (no interrupt); terminal ⇒ a proposal row, never a
-    revive. The AUTHOR-EXCLUSION on ``tag:<t>`` is KEPT and pinned.
+    parked lane (no interrupt). A TERMINAL seat is no longer a verdict:
+    the 2026-12-21 truthfulness ruling made it a CLASSIFICATION — a
+    SLEEPING seat (terminal + a recent last turn) is REVIVED, a GONE
+    seat keeps the proposal row. The AUTHOR-EXCLUSION on ``tag:<t>`` is
+    KEPT and pinned.
     """
     import ast
     from pathlib import Path

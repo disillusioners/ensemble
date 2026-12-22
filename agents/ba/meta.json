@@ -4,9 +4,9 @@
   "description": "Business analyst — elicits and analyses requirements, maps business processes, writes user stories with acceptance criteria, assesses feasibility / impact / risk, and delivers stakeholder-ready requirement documents; analyses and specifies only — never implements product code and never fabricates a requirement (unknowns are listed as open questions); runs standalone or as a member under a leader",
   "icon": "📐",
   "color": "accent-indigo",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "llm_model": "agentic",
-  "innate_skills": ["todo", "chart"],
+  "innate_skills": ["todo"],
   "skill_injection": false,
   "no_force_explore": true,
   "context_injection": {
@@ -14,8 +14,8 @@
   },
   "default_queue": "system_parallel_queue",
   "tools": {
-    "allow": ["filesystem", "explore", "todo", "context", "self", "help", "time", "pok", "nest-report"],
-    "deny": ["edit_file"]
+    "allow": ["filesystem", "explore", "todo", "context", "db", "self", "help", "time", "pok", "nest-report"],
+    "deny": ["edit_file", "db_conn_add", "db_conn_delete"]
   },
   "team_members": [],
   "tags": ["analysis", "requirements", "business"]

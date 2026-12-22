@@ -5,15 +5,24 @@ D-S4), the R1 addressing predicate (§4.4), the Ruling-A proposal
 machinery (§7), and the §10 boot delivery wiring.
 
 The router is PURE machinery: it does NOT mint work (no room verb mints
-work — D-S6) and it never auto-revives a member (Ruling A). It reads
-instance status, applies the lane map, mints durable proposal rows, and
-advances cursors. All DB I/O goes through the room repository / service
+work — D-S6). It reads instance status, applies the lane map, and mints
+durable proposal rows for the seats that CANNOT be woken — and it DOES
+wake a SLEEPING seat (the 2026-12-21 truthfulness ruling: an ``@`` to a
+seat whose last turn ended inside the revive window must REACH the seat,
+not bounce). All DB I/O goes through the room repository / service
 (engine-passed, off-loop); all instance-lifecycle calls go through the
 manager facade.
 
 Lane map (total over the 10-member ``InstanceStatus`` enum):
 
-  terminal {completed, error, terminated, failed}  → (c) parent proposal
+  terminal {completed, error, terminated, failed}  → (c) CLASSIFY: a SLEEPING
+                                                       seat (terminal + a last
+                                                       turn inside the revive
+                                                       window) is REVIVED and
+                                                       the row is delivered to
+                                                       it; a GONE seat keeps
+                                                       today's bounce (parent
+                                                       proposal)
   paused                                            → (d) park + audit
   running                                           → (a) injection (DEFECT-A
                                                        guard; race → retry →
@@ -22,9 +31,25 @@ Lane map (total over the 10-member ``InstanceStatus`` enum):
                                                        the status CAS
 
 Addressing (§4.4) is ORTHOGONAL and non-escalating: tagged members get
-the lanes above; addressed-to (not also tagged) members get the
-addressed predicate (terminal → parent notice; running/alive/paused →
-digest_only (no delivery action); left → skip+warning).
+the lanes above; addressed-to (not also tagged) members get the ROUTE
+lane — a ``to:`` NEVER wakes anybody and NEVER mints a proposal row (the
+Emperor's 2026-12-21 ruling: a route is NOT an error — it is HELD for
+the addressee and REPORTED with the addressee's state + age); left →
+skip+warning.
+
+THE TWO TRUTHS THIS ROUTER NOW TELLS
+-------------------------------------
+* an ``@`` (an interrupt) REACHES a sleeping seat: the seat is woken and
+  the row is delivered to it (the delivered cursor advances, so the
+  completion gate never re-derives the row and the wake cannot loop);
+* a ``to:`` (a route) reaches NOTHING by itself: it is held, and the
+  author is told WHO the route was for and what state that seat is in.
+
+Both facts are ONE read: the seat's liveness (``status`` + the age of
+its last turn + the supersession flag) — see
+``daemon/services/room_revive.py`` (the POLICY: the window, the budget,
+the kill-switch, the classifier) and
+``RoomChatService.get_instance_liveness`` (the durable read).
 
 This module is the service the P5 room tools will call; it is also the
 boot-delivery entry point.
@@ -58,6 +83,22 @@ from daemon.repositories.room.repository import (
 )
 from daemon.repositories.room.service import RoomChatService
 from daemon.services.event_registry import record as _event_registry_record
+from daemon.services.room_revive import (
+    LIVENESS_GONE,
+    LIVENESS_LIVE,
+    LIVENESS_SLEEPING,
+    OUTCOME_BOUNCED,
+    OUTCOME_REVIVED,
+    OUTCOME_ROUTED,
+    REASON_REVIVE_BUDGET,
+    REASON_REVIVE_DISABLED,
+    REASON_REVIVE_NO_AGE,
+    REASON_REVIVE_SUPERSEDED,
+    REASON_ROUTE_HELD,
+    ReviveBudget,
+    classify_member,
+    resolve_room_revive_enabled,
+)
 
 if TYPE_CHECKING:
     from ..manager import InstanceManager
@@ -65,7 +106,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "BOUNCE_OPTIONS",
     "LANE_B_CAS_ALLOWED",
+    "REASON_REVIVE_FAILED",
     "RESOLUTION_WARNING_UNRESOLVABLE",
     "ROUTING_WARNING_KIND_POST",
     "ROUTING_WARNING_KIND_ROOM",
@@ -100,14 +143,17 @@ _PARENT_NOTICE_MAX_CHARS = 400
 _EXCERPT_MAX_CHARS = 120
 # Trigger values feed the dedup UNIQUE(source_message_id, trigger,
 # member) key — never free-text.
+#:
+# ⚠️ The ADDRESSED trigger ("addressed_terminal") is GONE: the 2026-12-21
+# truthfulness ruling removed the addressed lane's proposal mint (a
+# `to:` route is HELD, never bounced), so the router mints ONE trigger
+# only — the tagged terminal branch's.
 _TRIGGER_TAG_TERMINAL = "tag_terminal"
-_TRIGGER_ADDRESSED_TERMINAL = "addressed_terminal"
 # P5: the parent-decision row's trigger. A decision row points at the
 # PROPOSAL row (``source_message_id`` = the proposal's own id), so its
 # (source_message_id, trigger, member) triple never collides with the
-# proposal's own (post_id, "tag_terminal"|"addressed_terminal",
-# member) triple — the UNIQUE backstop therefore allows exactly ONE
-# decision per (proposal, member).
+# proposal's own (post_id, "tag_terminal", member) triple — the UNIQUE
+# backstop therefore allows exactly ONE decision per (proposal, member).
 _TRIGGER_DECISION = "decision"
 
 #: The resolution-warning reason vocabulary (A-P3-16). A closed set:
@@ -124,6 +170,26 @@ ROUTING_WARNING_KIND_POST = "post"
 #: The ROUTER-warning REASON vocabulary (closed).
 ROUTING_WARNING_ROOM_NOT_FOUND = "room-not-found"
 ROUTING_WARNING_NO_AUTHOR = "no-author"
+
+#: THE BOUNCE OPTIONS — what the author may do with a row that could not
+#: be delivered (the durable ``task_proposal`` row carries the same three
+#: options in its text). Offered on a BOUNCE only.
+BOUNCE_OPTIONS: tuple[str, ...] = ("revive", "reroute", "answer-in-room")
+
+#: The revive was ATTEMPTED and the WAKE FAILED (the enqueue raised) —
+#: the row falls back to the bounce, because a failed wake must never
+#: silently drop the notification.
+#:
+#: NOTE: this token lives HERE (not in ``daemon/services/room_revive.py``)
+#: because the foundation module is FROZEN for this lane and carries only
+#: the four GUARD refusals (disabled / superseded / no-age / budget). The
+#: enqueue failure is a DELIVERY-side outcome, not a policy verdict.
+REASON_REVIVE_FAILED = "revive-failed"
+
+#: The revive notification's EXCERPT cap (the post text a woken seat is
+#: shown) and the whole-text cap.
+_REVIVE_EXCERPT_MAX_CHARS = 200
+_REVIVE_TEXT_MAX_CHARS = 500
 
 
 def _is_uuid_like(name: str) -> bool:
@@ -249,6 +315,63 @@ def resolve_room_targets(
     return resolved, warnings
 
 
+def _lane_outcome(
+    outcome: str,
+    *,
+    liveness: str | None = None,
+    last_turn_at: str | None = None,
+    age_seconds: int | None = None,
+    revived: bool = False,
+    reason: str | None = None,
+    options: list[str] | None = None,
+    warning: str | None = None,
+) -> dict[str, Any]:
+    """Build ONE lane outcome (the outcome + the additive seat facts).
+
+    The house shape for every lane return: the OUTCOME string (the
+    pre-existing vocabulary — "injected" / "enqueued" / "parked_paused" /
+    "proposal" / "deferred_cursor" / "revived" / "routed") plus the
+    ADDITIVE facts about the seat the row was addressed to.
+    """
+    return {
+        "outcome": outcome,
+        "liveness": liveness,
+        "last_turn_at": last_turn_at,
+        "age_seconds": age_seconds,
+        "revived": bool(revived),
+        "reason": reason,
+        "options": list(options or []),
+        "warning": warning,
+    }
+
+
+def _outcome_entry(
+    *,
+    member_name: str,
+    instance_id: str,
+    lane: dict[str, Any],
+) -> dict[str, Any]:
+    """Build ONE ``tag_outcomes`` / ``addressed_outcomes`` entry.
+
+    The pre-existing keys keep their names AND their order
+    (``member_name``, ``instance_id``, ``outcome``); the additive seat
+    facts follow. Every entry carries the SAME key set — a consumer can
+    read ``entry["liveness"]`` without asking which branch produced it.
+    """
+    return {
+        "member_name": member_name,
+        "instance_id": instance_id,
+        "outcome": lane.get("outcome"),
+        "liveness": lane.get("liveness"),
+        "last_turn_at": lane.get("last_turn_at"),
+        "age_seconds": lane.get("age_seconds"),
+        "revived": bool(lane.get("revived")),
+        "reason": lane.get("reason"),
+        "options": list(lane.get("options") or []),
+        "warning": lane.get("warning"),
+    }
+
+
 class RoomDeliveryService:
     """The P3 delivery router."""
 
@@ -261,6 +384,11 @@ class RoomDeliveryService:
         self._manager = manager
         self._room = room_service
         self._logger = logger or logging.getLogger(__name__)
+        # The PER-DAEMON revive budget (one ledger for every seat). The
+        # manager holds exactly ONE RoomDeliveryService, so this ledger
+        # is the daemon's single budget — not a per-call one (a per-call
+        # budget would never refuse anything).
+        self._revive_budget = ReviveBudget()
 
     # ── public entry ─────────────────────────────────────────────────────
 
@@ -291,6 +419,21 @@ class RoomDeliveryService:
             "addressed_outcomes": [{"member_name", "instance_id", "outcome"}, ...],
             "warnings": [{"kind", "name", "reason"}, ...],
           }
+
+        EVERY outcome entry also carries the ADDITIVE seat facts, so the
+        author is told WHO the row actually reached (the tool module
+        renders them)::
+
+            "liveness": "live" | "sleeping" | "gone" | None,
+            "last_turn_at": ISO-8601 of the seat's last turn | None,
+            "age_seconds": seconds since that turn | None,
+            "revived": True iff THIS post woke the seat,
+            "reason": the refusal token (why a revive did not happen),
+            "options": ["revive", "reroute", "answer-in-room"] on a BOUNCE,
+            "warning": one human-readable line for the AUTHOR,
+
+        The pre-existing keys keep their EXACT names and spellings — the
+        additive fields never rename or replace one of them.
 
         EVERY branch mints the SAME warning shape — the router's own
         branches (no-author / room-not-found) and the resolver's
@@ -354,7 +497,7 @@ class RoomDeliveryService:
         tag_outcomes: list[dict[str, Any]] = []
         # Tagged lane: per resolved tagged member.
         for m in tagged_resolved:
-            outcome = await self._tagged_lane(
+            lane = await self._tagged_lane(
                 room_id=room_id,
                 post=post,
                 member=m,
@@ -363,7 +506,11 @@ class RoomDeliveryService:
                 room=room,
             )
             tag_outcomes.append(
-                {"member_name": m["member_name"], "instance_id": m["instance_id"], "outcome": outcome}
+                _outcome_entry(
+                    member_name=m["member_name"],
+                    instance_id=m["instance_id"],
+                    lane=lane,
+                )
             )
 
         # Addressed lane: per resolved addressee NOT also tagged.
@@ -371,15 +518,47 @@ class RoomDeliveryService:
         for m in addressed_resolved:
             if m["member_name"] in tagged_names or m["instance_id"] in tagged_iids:
                 # Co-presence: tag dominates; addressing adds nothing.
+                # The seat's liveness is the TAG lane's reading (the same
+                # seat) — reporting it here keeps the two entries telling
+                # ONE story about the seat.
+                tagged_entry = next(
+                    (
+                        o
+                        for o in tag_outcomes
+                        if o["instance_id"] == m["instance_id"]
+                    ),
+                    None,
+                )
                 addressed_outcomes.append(
-                    {
-                        "member_name": m["member_name"],
-                        "instance_id": m["instance_id"],
-                        "outcome": "tag_dominates",
-                    }
+                    _outcome_entry(
+                        member_name=m["member_name"],
+                        instance_id=m["instance_id"],
+                        lane={
+                            "outcome": "tag_dominates",
+                            "liveness": (
+                                tagged_entry.get("liveness")
+                                if tagged_entry
+                                else None
+                            ),
+                            "last_turn_at": (
+                                tagged_entry.get("last_turn_at")
+                                if tagged_entry
+                                else None
+                            ),
+                            "age_seconds": (
+                                tagged_entry.get("age_seconds")
+                                if tagged_entry
+                                else None
+                            ),
+                            "revived": False,
+                            "reason": None,
+                            "options": [],
+                            "warning": None,
+                        },
+                    )
                 )
                 continue
-            outcome = await self._addressed_lane(
+            lane = await self._addressed_lane(
                 room_id=room_id,
                 post=post,
                 member=m,
@@ -388,7 +567,11 @@ class RoomDeliveryService:
                 room=room,
             )
             addressed_outcomes.append(
-                {"member_name": m["member_name"], "instance_id": m["instance_id"], "outcome": outcome}
+                _outcome_entry(
+                    member_name=m["member_name"],
+                    instance_id=m["instance_id"],
+                    lane=lane,
+                )
             )
 
         # Emit content-free audit for tag-delivery outcomes.
@@ -449,7 +632,7 @@ class RoomDeliveryService:
 
         Returns:
             The ``_tagged_lane`` outcome string ("injected" /
-            "enqueued" / "parked_paused" / "proposal" /
+            "enqueued" / "parked_paused" / "proposal" / "revived" /
             "deferred_cursor") — the caller treats any non-delivered
             outcome as leave-durable (the row re-derives next turn).
         """
@@ -457,7 +640,7 @@ class RoomDeliveryService:
         if room is None:
             # Purged mid-gate (A-P3-25 class): nothing to deliver.
             return "deferred_cursor"
-        return await self._tagged_lane(
+        lane = await self._tagged_lane(
             room_id=room_id,
             post=post,
             member=member,
@@ -466,6 +649,7 @@ class RoomDeliveryService:
             room=room,
             at_boot=False,
         )
+        return str(lane.get("outcome") or "deferred_cursor")
 
     # ── tagged lane (10-state map) ────────────────────────────────────────
 
@@ -479,7 +663,19 @@ class RoomDeliveryService:
         sender_member_name: str,
         room: dict[str, Any],
         at_boot: bool = False,
-    ) -> str:
+    ) -> dict[str, Any]:
+        """The TAGGED lane — the interrupt.
+
+        The lane map, with ONE change: the TERMINAL branch is no longer a
+        verdict — it is a CLASSIFICATION. A TERMINAL seat whose last turn
+        ended inside the revive window is SLEEPING (it can be woken) and
+        the row is DELIVERED to it; a seat that is GONE (too old, or with
+        no measurable last turn) keeps today's bounce (the durable
+        ``task_proposal`` row + the parent notice).
+
+        Returns the lane outcome dict (the outcome string + the additive
+        seat facts — see :func:`_lane_outcome`).
+        """
         member_iid = member["instance_id"]
         member_name = member["member_name"]
         seq = int(post["seq"])
@@ -492,21 +688,71 @@ class RoomDeliveryService:
                 "instance row gone mid-route (room=%s seq=%s member=%s)",
                 room_id, seq, member_iid,
             )
-            return "deferred_cursor"
+            return _lane_outcome("deferred_cursor")
 
-        # Terminal → (c) parent proposal (Ruling A).
+        # The seat's LIVENESS — ONE read, ONE truth (the age of its last
+        # turn + the supersession flag ride it). It is what the terminal
+        # branch decides on, and what the additive fields report.
+        seat = await self._classify_seat(member_iid)
+
+        # Terminal → (c) the CLASSIFICATION branch (revive / bounce).
         if status in TERMINAL_INSTANCE_STATUSES_FOR_ROOMS:
-            parent_iid = await self._notice_target_instance_id(
-                room, member["instance_id"]
-            )
-            return await self._terminal_outcome(
+            return await self._terminal_lane(
                 room_id=room_id,
                 post=post,
                 member=member,
-                trigger=_TRIGGER_TAG_TERMINAL,
-                parent_iid=parent_iid,
+                room=room,
+                seat=seat,
                 at_boot=at_boot,
             )
+
+        # Non-terminal → the rest of the total map (unchanged).
+        outcome = await self._dispatch_non_terminal(
+            status=status,
+            room_id=room_id,
+            post=post,
+            member=member,
+            sender_instance_id=sender_instance_id,
+            sender_member_name=sender_member_name,
+            room=room,
+            at_boot=at_boot,
+        )
+        return _lane_outcome(
+            outcome,
+            liveness=LIVENESS_LIVE,
+            last_turn_at=(seat or {}).get("last_turn_at"),
+            age_seconds=(seat or {}).get("age_seconds"),
+        )
+
+    async def _dispatch_non_terminal(
+        self,
+        *,
+        status: str,
+        room_id: str,
+        post: dict[str, Any],
+        member: dict[str, Any],
+        sender_instance_id: str,
+        sender_member_name: str,
+        room: dict[str, Any],
+        at_boot: bool = False,
+        allow_classification: bool = True,
+    ) -> str:
+        """The NON-TERMINAL part of the total map (paused / running /
+        lane-(b)) — ONE implementation, shared by the tagged lane and by
+        the terminal branch's "the seat is not terminal any more" seam.
+
+        The BEHAVIOUR here is unchanged: it is the same code the tagged
+        lane ran before the terminal branch became a classification.
+
+        ``allow_classification`` bounds the RECURSION: the terminal
+        branch re-enters this dispatcher when the seat turned out to be
+        live, and that re-entry must NOT classify again (one level of
+        classification is enough — the seam below it keeps today's
+        bounce).
+        """
+        member_iid = member["instance_id"]
+        member_name = member["member_name"]
+        seq = int(post["seq"])
 
         # Paused → (d) park + audit.
         if status == "paused":
@@ -534,6 +780,7 @@ class RoomDeliveryService:
                     graphless=True,
                     at_boot=at_boot,
                     room=room,
+                    allow_classification=allow_classification,
                 )
             # Race retry: bounded retry.
             for attempt in range(_INJECTION_MAX_ATTEMPTS):
@@ -572,10 +819,256 @@ class RoomDeliveryService:
                 graphless=False,
                 at_boot=at_boot,
                 room=room,
+                allow_classification=allow_classification,
             )
 
         # Fallback (shouldn't happen — total map covers all 10).
         return "deferred_cursor"
+
+    # ── the seat classification (the truthfulness core) ───────────────────
+    #
+    # ONE read, ONE truth: the seat's ``instances.status`` + the age of
+    # its LAST TURN (``instances.last_activity_at``) + the supersession
+    # flag. The POLICY (the window, the vocabulary, the classifier) lives
+    # in ``daemon/services/room_revive.py``; this is only the read.
+
+    async def _classify_seat(self, instance_id: str) -> dict[str, Any] | None:
+        """Read ONE seat's liveness and CLASSIFY it (off-loop, one read).
+
+        Returns:
+            ``{"status", "liveness", "last_turn_at", "age_seconds",
+            "superseded"}`` — or ``None`` when the seat proves NOTHING
+            (no instance row, or the read failed). Both readings mean
+            "this seat is gone": the classifier treats a missing row as
+            GONE, and the caller treats an unreadable seat as "leave the
+            row durable" (never bounce on an unreadable seat).
+        """
+        row = await self._room.get_instance_liveness(instance_id)
+        if row is None:
+            return None
+        status = row.get("status")
+        age_seconds = row.get("age_seconds")
+        return {
+            "status": status,
+            "liveness": classify_member(
+                status=status, age_seconds=age_seconds
+            ),
+            "last_turn_at": row.get("last_turn_at"),
+            "age_seconds": age_seconds,
+            "superseded": bool(row.get("superseded")),
+        }
+
+    # ── the TERMINAL branch as a CLASSIFICATION ───────────────────────────
+
+    async def _terminal_lane(
+        self,
+        *,
+        room_id: str,
+        post: dict[str, Any],
+        member: dict[str, Any],
+        room: dict[str, Any] | None,
+        seat: dict[str, Any] | None,
+        at_boot: bool = False,
+    ) -> dict[str, Any]:
+        """The TERMINAL branch — classify, then REVIVE or BOUNCE.
+
+        The three verdicts:
+
+        * SLEEPING (terminal + a last turn inside the revive window) —
+          REVIVE the seat and deliver the row to it (the four guards in
+          :meth:`_try_revive` decide). A refused revive falls through to
+          the bounce, so a guard refusal is never a silent drop.
+        * GONE (terminal + an old turn, or a terminal seat with no
+          measurable last turn) — TODAY'S BOUNCE, unchanged: the durable
+          ``task_proposal`` row + the parent notice.
+        * LIVE (the seat is not terminal any more) — deliver to it as the
+          live seat it now is. NEVER bounce a live seat.
+
+        A seat that proves NOTHING (no row / unreadable) keeps the
+        existing ``deferred_cursor`` posture: the row stays durable and
+        re-derives.
+
+        BOOT NEVER REVIVES: at boot the terminal branch stays MINT-ONLY
+        (pinned pair #2 — the proposal is durable, the parent is never
+        routed, and NO seat is woken). A daemon restart must never wake a
+        fleet of seats.
+        """
+        member_iid = member["instance_id"]
+        member_name = member["member_name"]
+        seq = int(post["seq"])
+
+        if seat is None:
+            # The seat proves nothing — leave durable (deferred_cursor).
+            self._logger.debug(
+                "instance row gone mid-route (room=%s seq=%s member=%s)",
+                room_id, seq, member_iid,
+            )
+            return _lane_outcome("deferred_cursor")
+
+        liveness = seat["liveness"]
+        seat_status = seat.get("status")
+        last_turn_at = seat.get("last_turn_at")
+        age_seconds = seat.get("age_seconds")
+
+        if seat_status == "paused":
+            # The seat is PAUSED (it flipped between the two reads) — park
+            # it. A paused seat is NEVER woken: the lane map's parked
+            # branch is the truth for it.
+            outcome = await self._park_paused(
+                member_iid=member_iid,
+                room_id=room_id,
+                seq=seq,
+                member_name=member_name,
+            )
+            return _lane_outcome(
+                outcome,
+                liveness=LIVENESS_SLEEPING,
+                last_turn_at=last_turn_at,
+                age_seconds=age_seconds,
+            )
+
+        if liveness == LIVENESS_LIVE:
+            # The seat is NOT terminal any more (it flipped between the
+            # lane's status read and this one) — deliver to it. NEVER
+            # bounce a seat that is awake.
+            outcome = await self._dispatch_non_terminal(
+                status=seat.get("status") or "",
+                room_id=room_id,
+                post=post,
+                member=member,
+                sender_instance_id=str(post.get("author_instance_id") or ""),
+                sender_member_name=str(post.get("author_name") or ""),
+                room=room or {},
+                at_boot=at_boot,
+                allow_classification=False,
+            )
+            return _lane_outcome(
+                outcome,
+                liveness=LIVENESS_LIVE,
+                last_turn_at=last_turn_at,
+                age_seconds=age_seconds,
+            )
+
+        reason: str | None = None
+        if (
+            liveness == LIVENESS_SLEEPING
+            and not at_boot
+            and seat_status in TERMINAL_INSTANCE_STATUSES_FOR_ROOMS
+        ):
+            revived, reason = await self._try_revive(
+                room_id=room_id, post=post, member=member, seat=seat
+            )
+            if revived:
+                return _lane_outcome(
+                    OUTCOME_REVIVED,
+                    liveness=liveness,
+                    last_turn_at=last_turn_at,
+                    age_seconds=age_seconds,
+                    revived=True,
+                    warning=self._revive_warning(member_name, age_seconds),
+                )
+
+        # GONE — or a revive the guards refused — → today's bounce.
+        parent_iid = await self._notice_target_instance_id(
+            room or {}, member_iid
+        )
+        outcome = await self._terminal_outcome(
+            room_id=room_id,
+            post=post,
+            member=member,
+            trigger=_TRIGGER_TAG_TERMINAL,
+            parent_iid=parent_iid,
+            at_boot=at_boot,
+        )
+        return _lane_outcome(
+            outcome,
+            liveness=liveness,
+            last_turn_at=last_turn_at,
+            age_seconds=age_seconds,
+            reason=reason,
+            options=(
+                list(BOUNCE_OPTIONS) if outcome == OUTCOME_BOUNCED else []
+            ),
+            warning=self._bounce_warning(
+                member_name, liveness, age_seconds, reason, outcome
+            ),
+        )
+
+    async def _try_revive(
+        self,
+        *,
+        room_id: str,
+        post: dict[str, Any],
+        member: dict[str, Any],
+        seat: dict[str, Any],
+    ) -> tuple[bool, str | None]:
+        """REVIVE a sleeping seat and deliver the row to it.
+
+        The FOUR GUARDS, in order (the first refusal wins):
+
+        a. the kill-switch (``resolve_room_revive_enabled``) is ON;
+        b. the seat is NOT superseded (its chat binding moved on);
+        c. the age of the seat's last turn is KNOWN;
+        d. the seat's rolling-hour revive budget still has room.
+
+        A refusal returns ``(False, reason)`` — the caller falls through
+        to the bounce, so the row is never lost.
+
+        On success: the seat is WOKEN through the manager's
+        ``enqueue_message`` (NOT through ``_lane_b_enqueue`` — that CAS
+        only accepts the NON-TERMINAL idle family, so a terminal seat
+        would miss it and fall straight back into the bounce) and the
+        DELIVERED CURSOR advances — the advance is what makes the
+        completion gate's re-attempt safe: without it the gate would
+        re-derive this row after the seat finishes and wake it again,
+        forever.
+        """
+        member_iid = member["instance_id"]
+        seq = int(post["seq"])
+
+        if not resolve_room_revive_enabled():
+            return False, REASON_REVIVE_DISABLED
+        if seat.get("superseded"):
+            return False, REASON_REVIVE_SUPERSEDED
+        if seat.get("age_seconds") is None:
+            return False, REASON_REVIVE_NO_AGE
+        if not self._revive_budget.consume(member_iid):
+            return False, REASON_REVIVE_BUDGET
+
+        text = self._revive_notification_text(
+            room_id=room_id,
+            sender_name=str(post.get("author_name") or ""),
+            seq=seq,
+            excerpt=str(post.get("text") or ""),
+        )
+        try:
+            await self._manager.enqueue_message(
+                member_iid,
+                text,
+                source=f"internal_agent:{post['author_instance_id']}",
+                metadata={"room_id": room_id, "seq": seq},
+            )
+        except Exception as exc:  # noqa: BLE001 — a failed wake never
+            # drops the notification: the row falls back to the bounce.
+            self._logger.warning(
+                "room revive enqueue failed (room=%s seq=%s member=%s): %r",
+                room_id, seq, member_iid, exc,
+            )
+            return False, REASON_REVIVE_FAILED
+
+        try:
+            await self._room.advance_delivered_cursor(
+                room_id, member_iid, seq
+            )
+        except Exception as exc:  # noqa: BLE001 — the wake already
+            # happened; the row may re-derive, but the revive BUDGET
+            # caps the repeats.
+            self._logger.warning(
+                "room revive cursor advance failed (room=%s seq=%s "
+                "member=%s): %r",
+                room_id, seq, member_iid, exc,
+            )
+        return True, None
 
     # ── the extracted lane helpers (P5 tidier H1/H2) ─────────────────────
     #
@@ -670,6 +1163,7 @@ class RoomDeliveryService:
         graphless: bool,
         at_boot: bool = False,
         room: dict[str, Any] | None = None,
+        allow_classification: bool = True,
     ) -> str:
         """Lane (b) — the enqueue family, under the status CAS.
 
@@ -695,6 +1189,7 @@ class RoomDeliveryService:
                 member_iid=member_iid,
                 at_boot=at_boot,
                 room=room,
+                allow_classification=allow_classification,
             )
         return await self._deliver_after_cas_success(
             room_id=room_id,
@@ -714,6 +1209,7 @@ class RoomDeliveryService:
         member_iid: str,
         at_boot: bool,
         room: dict[str, Any] | None,
+        allow_classification: bool = True,
     ) -> str:
         """The CAS-MISS seam — the member's status changed under us.
 
@@ -725,6 +1221,12 @@ class RoomDeliveryService:
         the two-hop boot race reaches this branch — for a running-graphless
         member the CAS-miss is UNCONDITIONAL, so the fresh-terminal
         transit is GUARANTEED, not ms-luck).
+
+        The fresh-terminal branch is a CLASSIFICATION too (a sleeping
+        seat is revived, a gone seat keeps the bounce) — unless the
+        caller already spent the one level of classification (the
+        terminal branch's "the seat is not terminal any more" re-entry),
+        in which case today's bounce stands.
         """
         member_name = member["member_name"]
         fresh = await self._room.get_instance_status(member_iid)
@@ -743,7 +1245,19 @@ class RoomDeliveryService:
             # `str` (empty-string fallback); the resolver returns
             # `str | None` ⇒ without the coercion a room-less re-route
             # would hand `None` into `_terminal_outcome(parent_iid=…)` —
-            # a TYPE DRIFT against the base.
+            # a TYPE DRIFT against the base. (The notice-target resolver
+            # itself normalizes to `""` — see its own docstring.)
+            if allow_classification:
+                seat = await self._classify_seat(member_iid)
+                lane = await self._terminal_lane(
+                    room_id=room_id,
+                    post=post,
+                    member=member,
+                    room=room or {},
+                    seat=seat,
+                    at_boot=at_boot,
+                )
+                return str(lane.get("outcome") or "deferred_cursor")
             parent_iid = (await self._notice_target_instance_id(
                 room or {}, member_iid
             )) or ""
@@ -891,117 +1405,45 @@ class RoomDeliveryService:
         sender_instance_id: str,
         sender_member_name: str,
         room: dict[str, Any],
-    ) -> str:
+    ) -> dict[str, Any]:
+        """The ADDRESSED lane — a ``to:`` route is HELD, never delivered.
+
+        THE INVARIANT: a route NEVER wakes anybody and NEVER mints a
+        ``task_proposal`` row. The Emperor's 2026-12-21 ruling made the
+        old behaviour (a route to a terminal seat minting a proposal row
+        + a parent notice) WRONG: a route is not an error, it is a
+        pointer. The row is held for the addressee and REPORTED — with
+        the addressee's state and age, so the author can be warned
+        ("routed to X — X has been gone 11d").
+
+        The old terminal branch (the mint + the parent-notice matrix) is
+        GONE: there is no proposal row, no parent notice, no injection
+        and no enqueue on this lane. An UNRESOLVABLE name never reaches
+        this method at all (the resolver records a warning and skips it).
+
+        Returns the lane outcome dict — ``outcome`` is always
+        ``"routed"`` (the vocabulary's ROUTE token).
+        """
         member_iid = member["instance_id"]
         member_name = member["member_name"]
-        seq = int(post["seq"])
 
-        status = await self._room.get_instance_status(member_iid)
-        if status is None:
-            self._logger.debug(
-                "instance row gone mid-route (room=%s seq=%s member=%s)",
-                room_id, seq, member_iid,
-            )
-            return "digest_only"
+        # The addressee's state + age — ONE read (the same truth the
+        # tagged lane reads, so the two lanes never disagree).
+        seat = await self._classify_seat(member_iid)
+        liveness = seat["liveness"] if seat else LIVENESS_GONE
+        last_turn_at = seat.get("last_turn_at") if seat else None
+        age_seconds = seat.get("age_seconds") if seat else None
 
-        # terminal → (c′) parent notice.
-        if status in TERMINAL_INSTANCE_STATUSES_FOR_ROOMS:
-            admitted = await self._mint_proposal(
-                room_id=room_id,
-                post=post,
-                member=member,
-                trigger=_TRIGGER_ADDRESSED_TERMINAL,
-                sender_instance_id=sender_instance_id,
-                sender_member_name=sender_member_name,
-            )
-            if not admitted:
-                # F1/A-P3-22: no durable proposal row — leave durable.
-                return "deferred_cursor"
-            await self._room.advance_delivered_cursor(room_id, member_iid, seq)
-            parent_iid = await self._notice_target_instance_id(
-                room, member_iid
-            )
-            # parent-target matrix for the notice delivery.
-            parent_status = await self._room.get_instance_status(parent_iid)
-            notice_text = self._notice_text(
-                room_id=room_id,
-                sender_name=sender_member_name,
-                member_name=member_name,
-                member_iid=member_iid,
-                prior_status=status,
-                seq=seq,
-                excerpt=(post.get("text") or "")[:_EXCERPT_MAX_CHARS],
-            )
-            if parent_status == "running" and self._manager.has_live_graph_task(parent_iid):
-                self._manager.set_injection(
-                    parent_iid, notice_text[:_PARENT_NOTICE_MAX_CHARS],
-                    source=f"room:{room_id}:{sender_member_name}:{seq}:author={sender_instance_id}",
-                )
-                await self._room.emit_room_event(
-                    parent_iid, EventKind.ROOM_TAG_DELIVERY.value,
-                    {"room_id": room_id, "seq": seq, "member_name": member_name,
-                     "outcome": "proposal"},
-                )
-                # Phase 5 event registry — class-2 bridge (T5.4/L-10).
-                _event_registry_record("event_bus:room_tag_delivery",
-                                       instance_id=parent_iid,
-                                       room_id=room_id, seq=seq,
-                                       outcome="proposal")
-            # LANE_B_CAS_ALLOWED (non-terminal − {running, paused}) matches
-            # this lane-(b) tuple today.
-            elif parent_status == "running" or parent_status in LANE_B_CAS_ALLOWED:
-                # DEFECT-A downgrade: a graphless-running parent (running,
-                # no live graph task) takes the lane-(b) shape — enqueue —
-                # instead of silently leaving the notice durable-pending.
-                try:
-                    await self._manager.enqueue_message(
-                        parent_iid, notice_text[:_PARENT_NOTICE_MAX_CHARS],
-                        source=f"internal_agent:{sender_instance_id}",
-                        metadata={"room_id": room_id, "seq": seq, "kind": "task_proposal"},
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    self._logger.warning(
-                        "parent enqueue failed (parent=%s room=%s seq=%s): %r",
-                        parent_iid, room_id, seq, exc,
-                    )
-            elif parent_status == "paused":
-                await self._room.emit_room_event(
-                    parent_iid, EventKind.ROOM_TAG_DELIVERY.value,
-                    {"room_id": room_id, "seq": seq, "member_name": member_name,
-                     "outcome": "parked_paused"},
-                )
-                # Phase 5 event registry — class-2 bridge (T5.4/L-10).
-                _event_registry_record("event_bus:room_tag_delivery",
-                                       instance_id=parent_iid,
-                                       room_id=room_id, seq=seq,
-                                       outcome="parked_paused")
-            # parent terminal → one-hop durable pending (no routing).
-            await self._room.emit_room_event(
-                parent_iid, EventKind.ROOM_PROPOSAL.value,
-                {"room_id": room_id, "seq": seq, "member_name": member_name,
-                 "trigger": "addressed_terminal", "outcome": "pending"},
-            )
-            # Phase 5 event registry — class-2 bridge (T5.4/L-10).
-            _event_registry_record("event_bus:room_proposal",
-                                   instance_id=parent_iid,
-                                   room_id=room_id, seq=seq,
-                                   outcome="pending")
-            return "parent_notice"
-
-        # running → no delivery action.
-        if status == "running":
-            return "digest_only"
-
-        # alive-not-running → digest, no wake. LANE_B_CAS_ALLOWED
-        # (non-terminal − {running, paused}) matches this tuple today.
-        if status in LANE_B_CAS_ALLOWED:
-            return "digest_only"
-
-        # paused → digest at resume, no lane action.
-        if status == "paused":
-            return "digest_only"
-
-        return "digest_only"
+        return _lane_outcome(
+            OUTCOME_ROUTED,
+            liveness=liveness,
+            last_turn_at=last_turn_at,
+            age_seconds=age_seconds,
+            reason=REASON_ROUTE_HELD,
+            warning=self._route_warning(
+                member_name, liveness, age_seconds
+            ),
+        )
 
     # ── proposal minting ──────────────────────────────────────────────────
 
@@ -1365,24 +1807,108 @@ class RoomDeliveryService:
             text = text[:297] + "..."
         return text
 
-    def _notice_text(
+    def _revive_notification_text(
         self,
         *,
         room_id: str,
         sender_name: str,
-        member_name: str,
-        member_iid: str,
-        prior_status: str,
         seq: int,
         excerpt: str,
     ) -> str:
+        """The REVIVE notification — it carries the ROW.
+
+        The plain ``_notification_text`` ("new tagged message from X (seq
+        N)") is too thin for a WAKE: a woken seat must know WHAT it was
+        interrupted for. So the revive text carries the seq, the author
+        and a bounded excerpt of the post (≤200 chars; the whole text is
+        capped too).
+        """
+        bounded = (excerpt or "").strip()[:_REVIVE_EXCERPT_MAX_CHARS]
+        text = (
+            f"[ROOM INTERRUPT — you were woken] room={room_id} · "
+            f"{sender_name} tagged you (seq {seq}) · "
+            f"excerpt: \"{bounded}\""
+        )
+        if len(text) > _REVIVE_TEXT_MAX_CHARS:
+            text = text[: _REVIVE_TEXT_MAX_CHARS - 3] + "..."
+        return text
+
+    # ── the author-facing lines ───────────────────────────────────────────
+    #
+    # ONE line per outcome — the AUTHOR is told what happened to the row
+    # they wrote. The lines carry NO content beyond the state and the age
+    # (the excerpt stays in the durable rows).
+
+    @staticmethod
+    def _humanize_age(age_seconds: int | None) -> str:
+        """``11d`` / ``3h`` / ``17m`` / ``45s`` — the seat's last-turn age."""
+        if age_seconds is None:
+            return "an unknown time ago"
+        seconds = int(age_seconds)
+        if seconds < 60:
+            return f"{seconds}s ago"
+        if seconds < 3600:
+            return f"{seconds // 60}m ago"
+        if seconds < 86400:
+            return f"{seconds // 3600}h ago"
+        return f"{seconds // 86400}d ago"
+
+    def _seat_state_phrase(
+        self, liveness: str | None, age_seconds: int | None
+    ) -> str:
+        """The seat's state in one phrase ("has been gone 11d")."""
+        if liveness == LIVENESS_SLEEPING:
+            return (
+                f"is sleeping (its last turn ended "
+                f"{self._humanize_age(age_seconds)})"
+            )
+        if liveness == LIVENESS_GONE:
+            if age_seconds is None:
+                return "has no measurable last turn (it is gone)"
+            return f"has been gone {self._humanize_age(age_seconds)}"
+        if liveness == LIVENESS_LIVE:
+            return "is live"
+        return "is in an unknown state"
+
+    def _route_warning(
+        self, member_name: str, liveness: str | None, age_seconds: int | None
+    ) -> str:
+        """The route line — the author is told the route was HELD."""
         return (
-            f"[ROOM NOTICE — addressed to a completed member] room={room_id} · "
-            f"{sender_name}'s untagged post is addressed to {member_name} "
-            f"({member_iid}, prior_status={prior_status}) · "
-            f"excerpt: \"{excerpt}\" (seq {seq})\n"
-            f"options: revive {member_name} | reroute | answer in-room · "
-            f"full context: room_read(room={room_id}, after_seq={seq})"
+            f"routed to {member_name} — {member_name} "
+            f"{self._seat_state_phrase(liveness, age_seconds)} "
+            f"(a `to:` route never wakes the addressee)"
+        )
+
+    def _bounce_warning(
+        self,
+        member_name: str,
+        liveness: str | None,
+        age_seconds: int | None,
+        reason: str | None,
+        outcome: str,
+    ) -> str:
+        """The bounce line — the author is told the row did NOT arrive."""
+        if outcome != OUTCOME_BOUNCED:
+            return (
+                f"{member_name} {self._seat_state_phrase(liveness, age_seconds)} "
+                f"— the row was NOT delivered and stays durable"
+            )
+        refusal = f" (the revive was refused: {reason})" if reason else ""
+        return (
+            f"{member_name} {self._seat_state_phrase(liveness, age_seconds)}"
+            f"{refusal} — the row was NOT delivered; a durable proposal was "
+            f"minted instead (options: revive | reroute | answer in-room)"
+        )
+
+    def _revive_warning(
+        self, member_name: str, age_seconds: int | None
+    ) -> str:
+        """The revive line — the author is told the seat was woken."""
+        return (
+            f"{member_name} was sleeping (its last turn ended "
+            f"{self._humanize_age(age_seconds)}) — it was woken and the row "
+            f"was delivered to it"
         )
 
     # ── boot delivery ─────────────────────────────────────────────────────
@@ -1531,6 +2057,7 @@ class RoomDeliveryService:
                 # advanced this pass (injected / enqueued / proposal);
                 # deferred = the row stays above the cursor and will be
                 # re-derived next boot (deferred_cursor / parked_paused).
+                outcome = str(outcome.get("outcome") or "deferred_cursor")
                 if outcome in ("deferred_cursor", "parked_paused"):
                     deferred += 1
                 else:

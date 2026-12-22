@@ -24,8 +24,8 @@ BOTH roles, not inspection of config):
     main's origin is NOT a sidecar anchor);
   - NO ``Access-Control-*`` header on any sidecar response (the
     foreign-origin deny posture is structural — no CORS stack);
-  - the TEMPLATE page CSP (``_interactive_csp_value``) names
-    ``https://view.ensem.dev`` in ``connect-src``;
+  - the declared origin NEVER widens a served page's ``connect-src``
+    (the S2 shell CSP stays ``connect-src 'self'``);
   - the SHELL CSP stays ``connect-src 'self'`` (no declared origin).
 * **Main regression** (the main resolves the shared yaml ``www``):
   - passcode POST ``Origin: https://www.ensem.dev`` → **303**;
@@ -46,7 +46,6 @@ from __future__ import annotations
 import logging
 import pathlib
 from types import SimpleNamespace
-from typing import Optional
 
 import pytest
 from fastapi import FastAPI
@@ -98,15 +97,34 @@ _INTERACTIVE_BODY = (
 
 #: The canonical shell template (the publish-side input; the bake
 #: replaces __VIEW_ID__ / __TOKEN__, the serve path the nonce).
+#: The BUILT shell shape (S2): marker + boot guard + bootstrap + the
+#: entry script. The L4 check is built-payload-scoped, so a
+#: source-shaped fixture is refused.
 _CANONICAL_SHELL_TEMPLATE = (
     "<!DOCTYPE html>\n"
     '<html lang="en">\n<head>\n'
     f"{SHELL_MARKER}\n"
-    '<script id="ens-qa-bootstrap" type="application/json">'
-    '{"viewId": __VIEW_ID__, "token": __TOKEN__}'
+    '  <script nonce="__CSP_NONCE__" data-ens-boot-guard>\n'
+    "    var ORIGIN = __VIEWS_ORIGIN__;\n"
+    "  </script>\n"
+    '<qa-root ngCspNonce="__CSP_NONCE__"></qa-root>\n'
+    '<script id="ens-qa-bootstrap" type="application/json" '
+    'nonce="__CSP_NONCE__">'
+    '{"view_id": __VIEW_ID__, "token": __TOKEN__}'
     "</script>\n"
-    '<script ngCspNonce="__CSP_NONCE__">bootstrap();</script>\n'
-    "</head>\n<body></body>\n</html>\n"
+    '<script src="/views/public/qa-app/entry.js" type="module" '
+    'nonce="__CSP_NONCE__"></script>\n'
+    "</head>\n"
+    "<body>\n"
+    '  <div id="ens-qa-boot-fallback" data-testid="qa-boot-fallback" hidden>\n'
+    '    <h1 data-testid="qa-boot-fallback-title">This Q&amp;A page could not load</h1>\n'
+    '    <p data-testid="qa-boot-fallback-body">The interactive view could not be displayed on this host.</p>\n'
+    '    <p data-testid="qa-boot-fallback-link-row" hidden>Open the same page on the other host:\n'
+    '      <a id="ens-qa-boot-fallback-link" data-testid="qa-boot-fallback-link" rel="noopener noreferrer"></a>\n'
+    "      (you will be asked for the passcode again)</p>\n"
+    '    <p data-testid="qa-boot-fallback-nolink" hidden>Ask the creator for a link that opens this page on the views origin.</p>\n'
+    "  </div>\n"
+    "</body>\n</html>\n"
 )
 
 
@@ -538,13 +556,19 @@ class TestSidecarCspSurfaces:
         client.cookies.set(GRANT_COOKIE_NAME, token.decode("ascii"))
         return client
 
-    def test_template_page_csp_names_the_declared_origin(
+    def test_the_declared_origin_never_reaches_a_page_csp(
         self, sidecar_client
     ):
+        """S2: the TEMPLATE page CSP is gone (the renderer is retired).
+
+        The interactive lane now serves the SHELL (whose CSP is
+        ``connect-src 'self'``) or the typed notice; the declared
+        origin is NEVER widened into a page's connect-src.
+        """
         resp = sidecar_client.get(f"/views/public/{_ROOT}/{_VIEW_REL}")
         assert resp.status_code == 200
         csp = resp.headers["content-security-policy"]
-        assert f"connect-src 'self' {_VIEW_BASE}" in csp
+        assert _VIEW_BASE not in csp
 
     def test_shell_page_csp_stays_connect_src_self(
         self, tmp_path, monkeypatch, sidecar_client, reports_dir, store,

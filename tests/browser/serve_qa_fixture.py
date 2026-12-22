@@ -21,8 +21,9 @@ WHAT IS REAL HERE
 * ``daemon.services.view_passcode_service.ViewPasscodeService`` — the
   passcode rows, the grant cookie and the audit rows, on the same
   file-backed SQLite engine.
-* ``daemon.services.live_view_qa_render.render_interactive_page`` —
-  the page renderer (the exact bytes the ``view_qa_publish`` tool ships).
+* ``daemon.services.live_view_qa_render.render_qa_shell_page`` —
+  the page renderer (loads the REAL built payload and bakes identity
+  via the shell page), then nonce + origin are substituted per response.
 * ``daemon.standalone_public_lifespan.BoardServiceShim`` — the REAL
   sidecar manager shim, over doubled collaborators only (see
   ``build_fixture_manager``; a stand-in manager once masked a real
@@ -79,6 +80,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import secrets
 import sys
 import tempfile
@@ -261,6 +263,125 @@ class _SqliteEngineGuard:
         if self._installed:
             self._sweep_module_bindings()
 
+
+#: Serve-time placeholder substitution (S2). The publish bake replaces
+#: ``__VIEW_ID__`` / ``__TOKEN__``; the nonce and the views origin are
+#: substituted PER RESPONSE, exactly like the daemon's serve path
+#: (``_SERVE_PLACEHOLDER_RE`` boundary-aware, exact standalone tokens,
+#: ONE pass). A prefix-extended placeholder (``__VIEWS_ORIGIN__X``) is
+#: NOT a standalone token and must survive the pass so the residual
+#: scan below refuses to serve it (the hydration proof's 500 rule).
+_SERVE_PLACEHOLDER_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(?:__CSP_NONCE__|__VIEWS_ORIGIN__)(?![A-Za-z0-9_])"
+)
+
+#: The S2 boot-guard script element (the inline guard that arms the
+#: boot clock and renders the fallback) — removed whole for the A/B
+#: arm that proves the guard is NOT the cause of a browser-leg
+#: failure. Non-greedy DOTALL: the element's body is inline JS.
+_BOOT_GUARD_RE = re.compile(
+    r"\s*<script\b[^>]*\bdata-ens-boot-guard\b[^>]*>.*?</script>", re.DOTALL
+)
+
+#: The ``#ens-qa-boot-fallback`` container (the guard's fallback UI) —
+#: removed whole for the same A/B arm. The container holds no nested
+#: ``<div>``, so the first ``</div>`` closes it.
+_BOOT_FALLBACK_RE = re.compile(
+    r'\s*<div\b[^>]*\bid="ens-qa-boot-fallback"[^>]*>.*?</div>', re.DOTALL
+)
+
+
+def _strip_boot_guard(html: str) -> str:
+    """Return ``html`` WITHOUT the S2 boot guard + its fallback container.
+
+    The pre-S2 body shape: identical page, minus the two S2 elements.
+    Used ONLY by the A/B arm of the browser harness (the "is this
+    failure S2-caused?" experiment) — never by the shipped fixture page.
+    """
+    return _BOOT_FALLBACK_RE.sub("", _BOOT_GUARD_RE.sub("", html))
+
+
+def _bake_served_shell(
+    shell_template: str, *, view_id: str, write_token: str, views_origin: str
+) -> tuple[str, str]:
+    """Bake the shell page and substitute the per-response placeholders.
+
+    Returns ``(served_html, nonce)``. The publish bake
+    (``render_qa_shell_page``) replaces the identity placeholders; the
+    nonce + views origin are substituted PER RESPONSE (boundary-aware,
+    exact standalone tokens, one pass — the same semantics the daemon's
+    serve path uses).
+
+    The nonce comes back with the page so the caller can put the SAME
+    nonce in the CSP header — an inline script whose nonce does not
+    match the header is blocked, and a blocked boot guard is a DEAD
+    guard.
+
+    NO residue check here: each caller keeps its own refusal wording
+    (the A/B arm page vs the served page).
+    """
+    from daemon.services.live_view_qa_render import (
+        _bake_json_literal,
+        render_qa_shell_page,
+    )
+
+    baked = render_qa_shell_page(
+        shell_template, view_id=view_id, write_token=write_token
+    )
+    nonce = secrets.token_urlsafe(16)
+    values = {
+        "__CSP_NONCE__": nonce,
+        "__VIEWS_ORIGIN__": _bake_json_literal(views_origin),
+    }
+    served = _SERVE_PLACEHOLDER_RE.sub(lambda m: values[m.group(0)], baked)
+    return served, nonce
+
+
+def _bake_arm_page(
+    shell_template: str,
+    *,
+    view_id: str,
+    write_token: str,
+    views_origin: str,
+    strip_guard: bool,
+) -> tuple[bytes, str]:
+    """Bake ONE A/B arm page: ``(body_bytes, nonce)``.
+
+    ``strip_guard`` removes the S2 boot guard + its fallback container
+    (the pre-S2 body shape) — the ONLY difference between the arms.
+    """
+    served, nonce = _bake_served_shell(
+        shell_template,
+        view_id=view_id,
+        write_token=write_token,
+        views_origin=views_origin,
+    )
+    if "__CSP_NONCE" in served or "__VIEWS_ORIGIN" in served:
+        raise SystemExit(
+            "fixture: placeholder residue in the A/B arm page (refused)"
+        )
+    if strip_guard:
+        served = _strip_boot_guard(served)
+    return served.encode("utf-8"), nonce
+
+
+def _render_served_shell(
+    shell_template: str, *, view_id: str, write_token: str, views_origin: str
+) -> str:
+    """Bake identity, then substitute nonce + origin; refuse on residue."""
+    served, _nonce = _bake_served_shell(
+        shell_template,
+        view_id=view_id,
+        write_token=write_token,
+        views_origin=views_origin,
+    )
+    if "__CSP_NONCE" in served or "__VIEWS_ORIGIN" in served:
+        raise SystemExit(
+            "fixture: placeholder residue in served HTML (refused) — "
+            "a prefix-extended or unsubstituted __CSP_NONCE/__VIEWS_ORIGIN "
+            "token survived the single-pass substitution"
+        )
+    return served
 
 #: The process-wide guard (the fixture serves ONE lane; the guard stays
 #: installed for the process lifetime so a LATE engine is caught too).
@@ -963,7 +1084,7 @@ def build_fixture(
     from daemon.services.live_view_interactive_service import (
         LiveViewInteractiveService,
     )
-    from daemon.services.live_view_qa_render import render_interactive_page
+    from daemon.tools.live_view_qa import _load_shell_template
     from daemon.services.live_views import LiveViewsService
     from daemon.services.view_passcode_service import (
         ViewPasscodeCipher,
@@ -1115,6 +1236,52 @@ def build_fixture(
     _double = FIXTURE_NOTIFY_DOUBLE
     _engine = engine
     _instance_repository = instance_repository_for_double
+
+    from fastapi import Response as _Response
+
+    #: The A/B arms (filled in after the SPA view exists — the route
+    #: closures read them at REQUEST time).
+    arm_state: dict = {}
+
+    async def _arm_response(strip_guard: bool) -> _Response:
+        from daemon.routers.live_views import _shell_csp_value
+
+        body, nonce = _bake_arm_page(
+            arm_state["template"],
+            view_id=arm_state["view_id"],
+            write_token=arm_state["write_token"],
+            views_origin=arm_state["origin"],
+            strip_guard=strip_guard,
+        )
+        return _Response(
+            content=body,
+            media_type="text/html; charset=utf-8",
+            status_code=200,
+            headers={
+                "Cache-Control": "no-store",
+                "Content-Security-Policy": _shell_csp_value(nonce),
+                "Cross-Origin-Opener-Policy": "same-origin",
+                "Referrer-Policy": "no-referrer",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    @app.get("/__fixture__/spa-arm-a.html")
+    async def _fx_spa_arm_a():
+        """ARM A: the shell page AS SHIPPED (guard + fallback container)."""
+        return await _arm_response(False)
+
+    @app.get("/__fixture__/spa-arm-b.html")
+    async def _fx_spa_arm_b():
+        """ARM B: the SAME page, S2-stripped (guard + fallback removed).
+
+        The pre-S2 body shape. Served DIRECTLY by the fixture (the
+        daemon's public lane re-renders from the shipped template, so it
+        cannot serve a stripped variant) with the shell's own CSP shape
+        and a MATCHING nonce — the ONLY difference between the arms is
+        the guard itself.
+        """
+        return await _arm_response(True)
 
     @app.get("/__fixture__/notify-lane")
     async def _fx_notify_lane():
@@ -1297,21 +1464,10 @@ def build_fixture(
         creator_agent_id="qa-fixture",
         creator_instance_id="qa-fixture",
     )
-    question_ids = interactive_service.define_questions(view_id, ALL_QUESTIONS)
-    specs = []
-    for qid, question in zip(question_ids, ALL_QUESTIONS):
-        specs.append(
-            {
-                "id": qid,
-                "text": question["text"],
-                "type": question["type"],
-                "required": bool(question["required"]),
-                "options": question["options"],
-                "recommended": question["recommended"],
-                "detail": question.get("detail"),
-                "detail_visibility": question.get("detail_visibility", "collapsed"),
-            }
-        )
+    # The questions are seeded as ROWS (the shell page reads them over
+    # the API). The per-question render spec went with the retired
+    # template renderer — the shell bakes only the identity.
+    interactive_service.define_questions(view_id, ALL_QUESTIONS)
 
     # ── P5 materialization (the publish tool's step, replayed here) ──
     # The publish lane rewrites every iframe detail AFTER the page is
@@ -1348,15 +1504,16 @@ def build_fixture(
             "foreign/oversize/non-self-contained must all be link "
             f"cards — summary={materialize_summary}"
         )
-    html_doc = render_interactive_page(
-        view_id=view_id,
-        title="QA fixture questions",
-        questions=specs,
-        write_token=write_token,
+    _shell_tmpl = _load_shell_template()
+    if _shell_tmpl is None:
+        raise SystemExit("fixture: shell template missing")
+    html_doc = _render_served_shell(
+        _shell_tmpl, view_id=view_id, write_token=write_token,
+        views_origin=f"http://{host}:{port}",
     )
-    # NO nonce injection: the fixture serves the REAL page bytes. The
-    # real router's CSP applies (sandbox allow-scripts pre-fix; the
-    # nonce-gated CSP post-fix, once iqa-csp lands).
+    # The nonce + the views origin ARE substituted per response (the
+    # serve path's own boundary-aware pass) — the fixture serves the
+    # REAL page bytes, and the CSP the router applies is the daemon's.
 
     target = reports_dir / REL_PATH
     staged = _stage_page(target, html_doc.encode("utf-8"))
@@ -1411,21 +1568,6 @@ def build_fixture(
     spa_question_ids = interactive_service.define_questions(
         spa_view_id, SPA_QUESTIONS
     )
-    spa_specs = []
-    for qid, question in zip(spa_question_ids, SPA_QUESTIONS):
-        spa_specs.append(
-            {
-                "id": qid,
-                "text": question["text"],
-                "type": question["type"],
-                "required": bool(question["required"]),
-                "options": question["options"],
-                "recommended": question["recommended"],
-                "detail": question.get("detail"),
-                "detail_visibility": question.get("detail_visibility", "collapsed"),
-                "detail_short": question.get("detail_short"),
-            }
-        )
     # materialize (no iframe details in SPA seeds, but replay the step
     # for parity with the publish lane).
     materialize_spa = getattr(interactive_service, "materialize_question_embeds", None)
@@ -1436,10 +1578,21 @@ def build_fixture(
             passcode_service=passcode_service,
             project_shortnames=[PROJECT_SHORTNAME],
         )
-
-    from daemon.services.live_view_qa_render import render_qa_shell_page
-    spa_html_doc = render_qa_shell_page(
-        shell_template, view_id=spa_view_id, write_token=spa_write_token
+    spa_html_doc = _render_served_shell(
+        shell_template, view_id=spa_view_id, write_token=spa_write_token,
+        views_origin=f"http://{host}:{port}",
+    )
+    # The A/B arms (browser-harness experiment): the SAME shell page,
+    # served by the fixture itself so the guard can be REMOVED (the
+    # daemon's public lane re-renders from the shipped template, so it
+    # cannot serve a stripped variant).
+    arm_state.update(
+        {
+            "template": shell_template,
+            "view_id": spa_view_id,
+            "write_token": spa_write_token,
+            "origin": f"http://{host}:{port}",
+        }
     )
 
     spa_target = reports_dir / SPA_REL_PATH
@@ -1467,15 +1620,15 @@ def build_fixture(
         )
     if public_url.startswith("/"):
         public_url = f"http://{host}:{port}{public_url}"
-    url = public_url
+    url = spa_public_url
     ordinary_url = f"http://{host}:{port}/views/{ROOT_NAME}/{ordinary_rel}"
     info = {
         "url": url,
-        "passcode": mint.passcode,
-        "view_id": view_id,
-        "write_token": write_token,
+        "passcode": spa_mint.passcode,
+        "view_id": spa_view_id,
+        "write_token": spa_write_token,
         "root": ROOT_NAME,
-        "rel_path": REL_PATH,
+        "rel_path": SPA_REL_PATH,
         "ordinary_rel": ordinary_rel,
         "ordinary_url": ordinary_url,
         "reports_dir": str(reports_dir),
@@ -1483,12 +1636,12 @@ def build_fixture(
         # MA-9: the backend the fixture serves on (asserted sqlite).
         "db_backend": db_backend,
         "db_backends_observed": list(_SQLITE_ENGINE_GUARD.backends),
-        "question_ids": list(question_ids),
-        "detail_base": f"/views/public/interactive/{view_id}/detail/",
-        "embed_base": f"/views/public/interactive/{view_id}/embed/",
+        "question_ids": list(spa_question_ids),
+        "detail_base": f"/views/public/interactive/{spa_view_id}/detail/",
+        "embed_base": f"/views/public/interactive/{spa_view_id}/embed/",
         "materialize_summary": dict(materialize_summary),
         "mockup_rels": dict(mockup_rels),
-        "question_texts": [q["text"] for q in ALL_QUESTIONS],
+        "question_texts": [q["text"] for q in SPA_QUESTIONS],
         "spa_url": spa_public_url,
         "spa_passcode": spa_mint.passcode,
         "spa_view_id": spa_view_id,

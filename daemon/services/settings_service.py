@@ -293,23 +293,18 @@ class ManagedKeySpec:
         return ",".join(parts) if parts else "none"
 
 
-#: The managed-key registry. v1.1 union (2026-10-19) carried SIX
-#: entries — ``limits.llm_concurrency`` (db-backed-settings v1) plus
-#: the two worker-pool sizes (settings-worker-slots, 2026-10-18) plus
-#: the two instance-graph cache bounding keys (resource-cost-control
-#: O3, 2026-10-18) plus ``limits.chart_render_concurrency`` (resource-
-#: cost-control O2, 2026-10-18). Landed since, without a prose census
-#: bump: the checkpoint A4 pair (soak-gate-mcp-warmup),
-#: ``limits.manager_pool_size`` (devops incident fix item #7), the
-#: SEVEN metrics-collection knobs (metrics-collection P0, 2026-10-29)
-#: and the THREE decision-module switches (decision-module P1,
-#: 2026-11-09) — the registry now carries TWENTY-SEVEN entries (rogue-containment rider (d) retired limits.metrics_listener_port; the wedge-notice emission kill-switch (wake-path S4) is the 19th and is DB/ENV-ONLY — config_path is None, no backing Config field; the background-admission bound (bg-claim-gate-parity, 2026-12-08) is the 27th and is DB/ENV-ONLY too). Adding keys
-#: later is a registry entry + nothing else (the ladder, CRUD, API and
-#: FE render generically off the registry); ``len(MANAGED_KEYS)`` is
-#: the authoritative census.
-#: The registry default MUST mirror the backing pydantic Field default —
-#: chain: ``daemon.constants`` → ``LimitsConfig`` Field → this registry
-#: default (ONE truth).
+def _raw_services_section() -> Any:
+    """The SERVICES yaml section accessor (SEC-N6).
+
+    Returns whatever ``daemon.config.raw_yaml_services()`` captured for
+    the ``services:`` section (or ``None``). Lazy import; may raise —
+    :func:`_raw_yaml_leaf` fails soft around it.
+    """
+    from daemon.config import raw_yaml_services
+
+    return raw_yaml_services()
+
+
 def _raw_decision_section() -> Any:
     """The DECISION yaml section accessor — the per-key hook (f).
 
@@ -330,6 +325,23 @@ def _raw_decision_section() -> Any:
 # only, NEVER live):
 #   DELETE FROM app_settings WHERE key = 'limits.metrics_listener_port';
 # (idempotent, no migration, no schema change).
+#: The managed-key registry. v1.1 union (2026-10-19) carried SIX
+#: entries — ``limits.llm_concurrency`` (db-backed-settings v1) plus
+#: the two worker-pool sizes (settings-worker-slots, 2026-10-18) plus
+#: the two instance-graph cache bounding keys (resource-cost-control
+#: O3, 2026-10-18) plus ``limits.chart_render_concurrency`` (resource-
+#: cost-control O2, 2026-10-18). Landed since, without a prose census
+#: bump: the checkpoint A4 pair (soak-gate-mcp-warmup),
+#: ``limits.manager_pool_size`` (devops incident fix item #7), the
+#: SEVEN metrics-collection knobs (metrics-collection P0, 2026-10-29)
+#: and the THREE decision-module switches (decision-module P1,
+#: 2026-11-09) — the registry now carries TWENTY-SEVEN entries (rogue-containment rider (d) retired limits.metrics_listener_port; the wedge-notice emission kill-switch (wake-path S4) is the 19th and is DB/ENV-ONLY — config_path is None, no backing Config field; the background-admission bound (bg-claim-gate-parity, 2026-12-08) is the 27th and is DB/ENV-ONLY too). Adding keys
+#: later is a registry entry + nothing else (the ladder, CRUD, API and
+#: FE render generically off the registry); ``len(MANAGED_KEYS)`` is
+#: the authoritative census.
+#: The registry default MUST mirror the backing pydantic Field default —
+#: chain: ``daemon.constants`` → ``LimitsConfig`` Field → this registry
+#: default (ONE truth).
 MANAGED_KEYS: dict[str, ManagedKeySpec] = {
     # ── v1 (db-backed-settings, 2026-10-15) — the original semaphore knob ──
     "limits.llm_concurrency": ManagedKeySpec(
@@ -1419,6 +1431,30 @@ MANAGED_KEYS: dict[str, ManagedKeySpec] = {
             "threshold line. Boot-applied. Effective precedence: DB "
             "override > env var "
             "LIMITS_DISK_WATCHDOG_DELETED_OPEN_ALERT_BYTES > config.yaml "
+            "literal > default."
+        ),
+    ),
+    "services.legacy_qa_template_conversion_enabled": ManagedKeySpec(
+        key="services.legacy_qa_template_conversion_enabled",
+        config_path="services.legacy_qa_template_conversion_enabled",
+        raw_yaml_section=_raw_services_section,
+        env_var="SERVICES_LEGACY_QA_TEMPLATE_CONVERSION_ENABLED",
+        value_type="bool",
+        default=True,
+        requires_restart=True,
+        sensitive=False,
+        description=(
+            "Legacy Q&A template conversion kill-switch (S2). When False "
+            "every stored-template view on the public lane serves the typed "
+            "notice `legacy_view_unconvertible` (reason "
+            "`conversion_disabled`) — never raw template bytes, never a "
+            "crash. F1/F1' (shell pages) are unaffected. Boot-applied; "
+            "requires_restart is a REPORTED flag (the PUT persists the DB "
+            "override immediately, but the running seam keeps the BOOT "
+            "value until restart — the settings router reports it as "
+            "the entry's own `requires_restart` flag). "
+            "Effective precedence: DB override > env var "
+            "SERVICES_LEGACY_QA_TEMPLATE_CONVERSION_ENABLED > config.yaml "
             "literal > default."
         ),
     ),

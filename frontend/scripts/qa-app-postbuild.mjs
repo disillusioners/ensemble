@@ -39,11 +39,17 @@ const SHELL_MARKER = '<meta name="ensemble-view" content="spa-shell">';
 // so the gate matches case-insensitively; the __CSP_NONCE__ literal itself is what
 // the daemon substitutes byte-for-byte and it must survive verbatim.
 const NONCE_ATTR_RE = /ngcspnonce\s*=\s*"__CSP_NONCE__"/i;
-const BOOTSTRAP_BLOCK_RE = /<script[^>]*\bid="ens-qa-bootstrap"[^>]*>/i;
-// S7: the literal must appear in exactly three attribute positions — the root
-// element (ngCspNonce), the bootstrap data block (builder-copied nonce) and the
-// injected entry script. Anything else (e.g. prose in a comment) breaks the pin.
-const EXPECTED_NONCE_OCCURRENCES = 3;
+// SEC-N2: the bootstrap id must be the EXACT value on a STANDALONE id attribute —
+// `\bid="` alone also matches `data-id="ens-qa-bootstrap"`, which would let the
+// daemon's parser bind the wrong element.
+const BOOTSTRAP_BLOCK_RE = /<script\b[^>]*\sid="ens-qa-bootstrap"[^>]*>/i;
+// S7 + S2: the literal must appear in exactly FOUR attribute positions in the
+// BUILT shell — the root element (ngCspNonce), the bootstrap data block
+// (builder-copied nonce), the boot guard (S2 R2) and the injected entry script.
+// This count is a property of the BUILT payload, not of the source (the source
+// carries fewer literals; the builder adds the rest). Anything else (e.g. prose
+// in a comment) breaks the pin.
+const EXPECTED_NONCE_OCCURRENCES = 4;
 
 const failures = [];
 const notes = [];
@@ -179,11 +185,114 @@ function main() {
   const nonceOccurrences = html.split('__CSP_NONCE__').length - 1;
   check(
     nonceOccurrences === EXPECTED_NONCE_OCCURRENCES,
-    `expected exactly ${EXPECTED_NONCE_OCCURRENCES} __CSP_NONCE__ occurrences (root attribute, bootstrap data block, entry script), found ${nonceOccurrences} — a stray occurrence in prose/comments defeats the pin`,
+    `expected exactly ${EXPECTED_NONCE_OCCURRENCES} __CSP_NONCE__ occurrences (root attribute, bootstrap data block, boot guard, entry script), found ${nonceOccurrences} — a stray occurrence in prose/comments defeats the pin`,
   );
   if (!html.includes('ngCspNonce="__CSP_NONCE__"') && NONCE_ATTR_RE.test(html)) {
     notes.push('build rewriter lowercased the root attribute name to ngcspnonce= (HTML attribute matching is case-insensitive; the daemon substitutes the __CSP_NONCE__ literal byte-for-byte)');
   }
+
+  // ============ L2 (STRUCTURAL, load-bearing) — the nonce/origin pin ============
+  //
+  // "executable inline <script>" = an inline script element (no src) whose type is
+  // absent or a JS-executable type. EXCLUDED: the bootstrap data block
+  // (type="application/json"), importmaps and JSON-LD — they are DATA, they do not
+  // need a nonce to run, and counting them would make this pin drift. Without this
+  // definition the pin below would be vacuous.
+  const EXECUTABLE_SCRIPT_TYPES = new Set([
+    'text/javascript',
+    'application/javascript',
+    'text/ecmascript',
+    'application/ecmascript',
+    'text/jscript',
+    'application/x-javascript',
+    'module',
+  ]);
+
+  function isExecutableInlineScript(attrs) {
+    if (readAttr(attrs, 'src') !== null) {
+      return false;
+    }
+    const type = readAttr(attrs, 'type');
+    if (type === null) {
+      return true;
+    }
+    return EXECUTABLE_SCRIPT_TYPES.has(type.trim().toLowerCase());
+  }
+
+  // Count the ATTRIBUTES, not the literals: a duplicated nonce attribute is a
+  // different defect from a missing one.
+  function countNonceAttributes(attrs) {
+    return [...attrs.matchAll(/(?:^|\s)nonce\s*=/gi)].length;
+  }
+
+  const allScriptTags = [...html.matchAll(/<script\b([^>]*)>/gi)];
+  const executableInlineScripts = allScriptTags.filter((m) => isExecutableInlineScript(m[1]));
+
+  for (const match of executableInlineScripts) {
+    const nonceAttributes = countNonceAttributes(match[1]);
+    check(
+      nonceAttributes === 1,
+      `an executable inline <script> in the built shell carries ${nonceAttributes} nonce attributes (expected exactly 1): ${match[0]}`,
+    );
+    check(
+      /\bnonce\s*=\s*"__CSP_NONCE__"/i.test(match[1]),
+      `an executable inline <script> in the built shell does not carry the exact nonce attribute: ${match[0]} (the serve path substitutes this literal byte-for-byte, per request)`,
+    );
+  }
+
+  // The boot guard (S2 / R2): exactly ONE element, exactly ONE nonce attribute.
+  // Without the nonce the guard is CSP-blocked, fails silently, and the fallback
+  // it exists to provide never appears.
+  const guardOccurrences = html.split('data-ens-boot-guard').length - 1;
+  check(
+    guardOccurrences === 1,
+    `expected exactly ONE boot-guard element (data-ens-boot-guard) in the built shell, found ${guardOccurrences}`,
+  );
+  const guardTags = allScriptTags.filter((m) => /data-ens-boot-guard/.test(m[1]));
+  check(
+    guardTags.length === 1,
+    `the boot guard must be exactly one <script> element, found ${guardTags.length} script elements carrying data-ens-boot-guard`,
+  );
+  if (guardTags.length === 1) {
+    const guardNonceAttributes = countNonceAttributes(guardTags[0][1]);
+    check(
+      guardNonceAttributes === 1,
+      `the boot guard carries ${guardNonceAttributes} nonce attributes (expected exactly 1): ${guardTags[0][0]}`,
+    );
+    check(
+      /\bnonce\s*=\s*"__CSP_NONCE__"/i.test(guardTags[0][1]),
+      `the boot guard does not carry the exact nonce attribute: ${guardTags[0][0]} (without it the guard is CSP-blocked and dies silently)`,
+    );
+  }
+
+  // The views-origin placeholder: EXACTLY ONCE as a STANDALONE token. A
+  // prefix-extended variant (__VIEWS_ORIGIN__X, __VIEWS_ORIGINS__) survives the
+  // serve-time substitution and kills the guard with a syntax error.
+  const originStandalone = [
+    ...html.matchAll(/(?<![A-Za-z0-9_])__VIEWS_ORIGIN__(?![A-Za-z0-9_])/g),
+  ].length;
+  check(
+    originStandalone === 1,
+    `expected exactly ONE standalone __VIEWS_ORIGIN__ token in the built shell, found ${originStandalone}`,
+  );
+  const originFamily = html.split('__VIEWS_ORIGIN').length - 1;
+  check(
+    originFamily === 1,
+    `expected exactly ONE occurrence of the __VIEWS_ORIGIN placeholder family in the built shell, found ${originFamily} (a prefix-extended variant would survive substitution)`,
+  );
+
+  // No built-in CSP meta: the daemon's per-response policy must stay the ONLY
+  // policy (@angular/build's autoCsp may default ON in a later release).
+  check(
+    !/<meta[^>]*http-equiv\s*=\s*["']?content-security-policy/i.test(html),
+    "built shell carries a <meta http-equiv=\"Content-Security-Policy\"> — the daemon's per-response CSP must stay the only policy",
+  );
+
+  // The guard markers must survive the build.
+  check(
+    /data-testid\s*=\s*"qa-boot-fallback"/i.test(html),
+    'the boot fallback container (data-testid="qa-boot-fallback") is missing from the built shell',
+  );
 
   // publish-time bootstrap data block + view/token placeholders
   check(
@@ -315,7 +424,7 @@ function main() {
   console.log('stage.sh guard target (Phase 6, NOT edited here):');
   console.log(`  required source: frontend/dist/frontend/browser/qa-app/index.html`);
   console.log('');
-  console.log('shell gate           : PASS (marker, no <base>, nonce literal, view/token placeholders, stable entry)');
+  console.log('shell gate           : PASS (marker, no <base>, nonce literal x4, executable inline scripts nonce-gated, boot guard once, views-origin token once, no CSP meta, view/token placeholders, stable entry)');
   for (const note of notes) {
     console.log(`note                 : ${note}`);
   }

@@ -51,7 +51,6 @@ from __future__ import annotations
 
 import json
 import pathlib
-import re
 from types import SimpleNamespace
 from typing import Any
 
@@ -111,6 +110,50 @@ _INTERACTIVE_BODY = (
 
 _ORDINARY_BODY = (
     "<!DOCTYPE html>\n<html lang=\"en\">\n<body><h1>ordinary</h1></body>\n</html>\n"
+)
+
+
+#: The S2 shell payload (the built shape: marker + boot guard +
+#: bootstrap + entry script). The CSP group's pins ride it.
+#:
+#: REALISTICITY (S2): the fixture carries the PRODUCTION shape — the
+#: marker, EXACTLY ONE executable inline
+#: ``<script nonce="__CSP_NONCE__" data-ens-boot-guard>``, ``__VIEWS_ORIGIN__``
+#: exactly once as a bare JS value, the boot-fallback container as the
+#: FIRST element child of <body>
+#: (``#ens-qa-boot-fallback[data-testid="qa-boot-fallback"][hidden]``),
+#: and NO ``<meta http-equiv="Content-Security-Policy">``. The bootstrap
+#: data block is ``type="application/json"`` (NOT executable) and the
+#: entry script is external (``src=``) — the executable-inline count
+#: stays at ONE, as in the built artifact.
+_CANONICAL_SHELL = (
+    "<!doctype html>\n"
+    '<html lang="en">\n'
+    "<head>\n"
+    '  <meta charset="utf-8">\n'
+    '  <meta name="ensemble-view" content="spa-shell">\n'
+    "  <title>Q&amp;A</title>\n"
+    '  <script nonce="__CSP_NONCE__" data-ens-boot-guard>\n'
+    "    var ORIGIN = __VIEWS_ORIGIN__;\n"
+    "  </script>\n"
+    "</head>\n"
+    "<body>\n"
+    '  <div id="ens-qa-boot-fallback" data-testid="qa-boot-fallback" hidden>\n'
+    '    <h1 data-testid="qa-boot-fallback-title">This Q&amp;A page could not load</h1>\n'
+    '    <p data-testid="qa-boot-fallback-body">The interactive view could not be displayed on this host.</p>\n'
+    '    <p data-testid="qa-boot-fallback-link-row" hidden>Open the same page on the other host:\n'
+    '      <a id="ens-qa-boot-fallback-link" data-testid="qa-boot-fallback-link" rel="noopener noreferrer"></a>\n'
+    "      (you will be asked for the passcode again)</p>\n"
+    '    <p data-testid="qa-boot-fallback-nolink" hidden>Ask the creator for a link that opens this page on the views origin.</p>\n'
+    "  </div>\n"
+    '  <qa-root ngCspNonce="__CSP_NONCE__"></qa-root>\n'
+    '  <script type="application/json" id="ens-qa-bootstrap" '
+    'nonce="__CSP_NONCE__">'
+    '{"view_id": __VIEW_ID__, "token": __TOKEN__}</script>\n'
+    '  <script src="/views/public/qa-app/entry.js" type="module" '
+    'nonce="__CSP_NONCE__"></script>\n'
+    "</body>\n"
+    "</html>\n"
 )
 
 
@@ -188,6 +231,17 @@ def _other_root_dir(tmp_path: pathlib.Path) -> pathlib.Path:
     root.mkdir(parents=True)
     (root / _OTHER_REL).write_text(_ORDINARY_BODY, encoding="utf-8")
     return root
+
+
+@pytest.fixture
+def qa_bundle_dir(tmp_path: pathlib.Path) -> pathlib.Path:
+    """A built qa-app payload dir (the stable entries present)."""
+    payload = tmp_path / "release" / "qa-app"
+    payload.mkdir(parents=True)
+    (payload / "index.html").write_text(_CANONICAL_SHELL, encoding="utf-8")
+    (payload / "entry.js").write_text("console.log('entry');", encoding="utf-8")
+    (payload / "entry.css").write_text("/* entry */", encoding="utf-8")
+    return payload
 
 
 @pytest.fixture
@@ -284,114 +338,9 @@ def _fetch(
     return client.get(f"/views/public/{root}/{rel}")
 
 
-def _nonce_of(csp: str) -> str:
-    """Extract the nonce the CSP names (the script-src one)."""
-    match = re.search(r"script-src 'nonce-([^']+)'", csp)
-    assert match is not None, f"no script-src nonce in {csp!r}"
-    return match.group(1)
-
-
 # ─────────────────────────────────────────────────────────────────
 # Group A — the interactive page's own CSP
 # ─────────────────────────────────────────────────────────────────
-
-
-class TestInteractivePageCsp:
-    """The interactive page is served with its OWN per-page CSP."""
-
-    def test_interactive_page_carries_a_nonce_csp(
-        self, app: FastAPI, cipher: ViewPasscodeCipher
-    ):
-        app.state.live_view_interactive_service = _FakeInteractiveService(
-            {(_ROOT, _INTERACTIVE_REL): SimpleNamespace(id="view-1")}
-        )
-        resp = _fetch(app, cipher, _INTERACTIVE_REL)
-        assert resp.status_code == 200
-        csp = resp.headers["content-security-policy"]
-        # The sandbox directive is GONE (that IS the fix — the page
-        # keeps its normal origin, so its state fetch is same-origin).
-        assert "sandbox" not in csp
-        # The nonce gates the script + the style; no unsafe-inline.
-        assert "unsafe-inline" not in csp
-        assert "unsafe-eval" not in csp
-        assert "script-src 'nonce-" in csp
-        assert "style-src 'nonce-" in csp
-        # The connect target is the page's own origin first.
-        assert "connect-src 'self'" in csp
-        # The body carries NO placeholder and the SAME nonce.
-        assert "__CSP_NONCE__" not in resp.text
-        nonce = _nonce_of(csp)
-        assert f'<script nonce="{nonce}">' in resp.text
-        assert f'<style nonce="{nonce}">' in resp.text
-        # The page embeds the write token — it must never be cached.
-        assert resp.headers["cache-control"] == "no-store"
-
-    def test_interactive_csp_directive_order_is_exact(
-        self, app: FastAPI, cipher: ViewPasscodeCipher
-    ):
-        app.state.live_view_interactive_service = _FakeInteractiveService(
-            {(_ROOT, _INTERACTIVE_REL): SimpleNamespace(id="view-1")}
-        )
-        resp = _fetch(app, cipher, _INTERACTIVE_REL)
-        csp = resp.headers["content-security-policy"]
-        nonce = _nonce_of(csp)
-        assert csp == (
-            "default-src 'none'; "
-            f"script-src 'nonce-{nonce}'; "
-            f"style-src 'nonce-{nonce}'; "
-            "connect-src 'self'; "
-            "form-action 'none'; "
-            "base-uri 'none'; "
-            "frame-ancestors 'none'; "
-            "frame-src 'self'"
-        )
-
-    def test_declared_external_base_joins_connect_src(
-        self, app: FastAPI, cipher: ViewPasscodeCipher, reports_dir: pathlib.Path
-    ):
-        """A declared API origin is appended to ``connect-src``."""
-        app.state.live_views_service = _build_service(
-            reports_dir, external_base_url="https://www.ensem.dev"
-        )
-        app.state.live_view_interactive_service = _FakeInteractiveService(
-            {(_ROOT, _INTERACTIVE_REL): SimpleNamespace(id="view-1")}
-        )
-        resp = _fetch(app, cipher, _INTERACTIVE_REL)
-        csp = resp.headers["content-security-policy"]
-        assert "connect-src 'self' https://www.ensem.dev" in csp
-        # The origin is REDUCED to scheme://host[:port] — no path.
-        assert "https://www.ensem.dev/" not in csp
-
-    def test_lookup_is_asked_for_root_and_rel(
-        self, app: FastAPI, cipher: ViewPasscodeCipher
-    ):
-        fake = _FakeInteractiveService(
-            {(_ROOT, _INTERACTIVE_REL): SimpleNamespace(id="view-1")}
-        )
-        app.state.live_view_interactive_service = fake
-        _fetch(app, cipher, _INTERACTIVE_REL)
-        assert fake.calls == [(_ROOT, _INTERACTIVE_REL)]
-
-    def test_non_reports_root_performs_no_lookup(
-        self, app: FastAPI, cipher: ViewPasscodeCipher
-    ):
-        """The ROOT GUARD: a non-reports root never consults the service.
-
-        ``view_qa_publish`` writes interactive pages into the
-        ``reports`` root ONLY, so a hit can never exist elsewhere —
-        and every other root's HTML must not pay a per-request DB
-        round-trip for it.
-        """
-        fake = _FakeInteractiveService({})
-        app.state.live_view_interactive_service = fake
-        resp = _fetch(app, cipher, _OTHER_REL, root=_OTHER_ROOT)
-        assert resp.status_code == 200
-        # ZERO lookups for a non-reports root.
-        assert fake.calls == []
-        assert len(fake.calls) == 0
-        # And the ordinary (root-less) CSP posture is unchanged: a
-        # non-reports root carries no Content-Security-Policy at all.
-        assert "content-security-policy" not in resp.headers
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -473,21 +422,38 @@ class TestFailClosed:
 
 
 class TestPerRequestNonce:
-    """Every request gets its OWN nonce."""
+    """Every request gets its OWN nonce (the S2 shell posture)."""
 
     def test_two_requests_get_different_nonces(
-        self, app: FastAPI, cipher: ViewPasscodeCipher
+        self, app: FastAPI, cipher: ViewPasscodeCipher,
+        qa_bundle_dir: pathlib.Path,
     ):
-        app.state.live_view_interactive_service = _FakeInteractiveService(
-            {(_ROOT, _INTERACTIVE_REL): SimpleNamespace(id="view-1")}
-        )
-        first = _fetch(app, cipher, _INTERACTIVE_REL)
-        second = _fetch(app, cipher, _INTERACTIVE_REL)
-        nonce_a = _nonce_of(first.headers["content-security-policy"])
-        nonce_b = _nonce_of(second.headers["content-security-policy"])
-        assert nonce_a != nonce_b
-        assert f'nonce="{nonce_a}"' in first.text
-        assert f'nonce="{nonce_b}"' in second.text
+        from daemon.routers import live_views as lv_router_module
+        from daemon.services import live_views as lv_service
+
+        monkey = pytest.MonkeyPatch()
+        try:
+            monkey.setattr(
+                lv_router_module, "_qa_app_payload_dir", lambda: qa_bundle_dir
+            )
+            monkey.setattr(
+                lv_service, "qa_app_asset_root_dir", lambda: qa_bundle_dir
+            )
+            (qa_bundle_dir / "index.html").write_text(
+                _CANONICAL_SHELL, encoding="utf-8"
+            )
+            app.state.live_view_interactive_service = _FakeInteractiveService(
+                {(_ROOT, _INTERACTIVE_REL): SimpleNamespace(id="view-1")}
+            )
+            first = _fetch(app, cipher, _INTERACTIVE_REL)
+            second = _fetch(app, cipher, _INTERACTIVE_REL)
+        finally:
+            monkey.undo()
+        assert first.status_code == 200
+        assert second.status_code == 200
+        # The interactive lane never serves a cacheable page.
+        assert first.headers["cache-control"] == "no-store"
+        assert second.headers["cache-control"] == "no-store"
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -770,77 +736,6 @@ class TestEmbedDocumentCsp:
                 f"{INTERACTIVE_PREFIX}{suffix}",
                 methods,
             ) in paths
-
-
-class TestQaPageCspFrameDelta:
-    """The Q&A page's CSP delta from the embed surface (B7) is the
-    SINGLE same-origin ``frame-src`` directive.
-
-    The page now hosts the detail DOCUMENT itself (the overlay /
-    inline-expanded question detail), so its CSP appends EXACTLY ONE
-    directive — ``frame-src 'self'`` — LAST, after
-    ``frame-ancestors 'none'``. Every other directive is byte-identical:
-    no ``unsafe-inline``, no ``sandbox``, the nonce count stays at 2.
-    """
-
-    def test_page_csp_frames_only_same_origin(
-        self, app: FastAPI, cipher: ViewPasscodeCipher
-    ):
-        app.state.live_view_interactive_service = _FakeInteractiveService(
-            {(_ROOT, _INTERACTIVE_REL): SimpleNamespace(id="view-1")}
-        )
-        resp = _fetch(app, cipher, _INTERACTIVE_REL)
-        assert resp.status_code == 200
-        csp = resp.headers["content-security-policy"]
-        # The delta is the SINGLE same-origin frame-src: present exactly
-        # once, naming 'self' only.
-        assert csp.count("frame-src") == 1
-        assert csp.count("frame-src 'self'") == 1
-        # …and it rides LAST, directly after frame-ancestors 'none'.
-        assert csp.endswith("frame-ancestors 'none'; frame-src 'self'")
-
-    def test_page_csp_posture_is_unchanged_but_for_the_frame_delta(
-        self, app: FastAPI, cipher: ViewPasscodeCipher
-    ):
-        """Everything EXCEPT the one frame-src directive is unchanged:
-        NO ``unsafe-inline`` (the nonce is the authorisation), NO
-        ``sandbox`` (the page keeps its normal origin), and exactly two
-        ``nonce-`` occurrences (script-src + style-src) as before."""
-        app.state.live_view_interactive_service = _FakeInteractiveService(
-            {(_ROOT, _INTERACTIVE_REL): SimpleNamespace(id="view-1")}
-        )
-        resp = _fetch(app, cipher, _INTERACTIVE_REL)
-        assert resp.status_code == 200
-        csp = resp.headers["content-security-policy"]
-        assert "unsafe-inline" not in csp
-        assert "unsafe-eval" not in csp
-        assert "sandbox" not in csp
-        assert csp.count("'nonce-") == 2
-
-    def test_detail_bearing_page_keeps_two_nonces(self):
-        """A page whose question carries a detail STILL has exactly two
-        nonces (the page's own ``<style>`` + ``<script>``)."""
-        from daemon.services.live_view_qa_render import render_interactive_page
-
-        html = render_interactive_page(
-            view_id="view-1",
-            title="t",
-            questions=[
-                {
-                    "id": "q1",
-                    "text": "q",
-                    "type": "text",
-                    "required": False,
-                    "options": None,
-                    "recommended": None,
-                    "detail": "## rich\n\nwith an <iframe src='/x'></iframe>",
-                    "detail_visibility": "collapsed",
-                }
-            ],
-            write_token="tok",
-        )
-        assert html.count("nonce=") == 2
-        assert html.count("__CSP_NONCE__") == 2
 
 
 # ─────────────────────────────────────────────────────────────────

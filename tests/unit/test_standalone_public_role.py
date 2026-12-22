@@ -40,6 +40,19 @@ The scratch root is a ``tmp_path_factory`` directory (mktemp-style, outside
 the repo); the fixture below ASSERTS that it is neither inside the repo nor
 inside ``$HOME`` — two live installs were deleted by an unfenced HOME-shaped
 fixture, so the shape is asserted, not assumed.
+
+WHY THIS FILE IS LARGE (house threshold >3000 lines ⇒ a REFACTOR FLAG plus
+a rationale): this module is the public-surface role's SINGLE regression
+home — the role resolution, the route allowlist, the health matrix, the
+grant/passcode semantics, the passcode-service double and the boot-wiring
+contract all live here, and the plan's §13.1 node names are a CONTRACT
+(a downstream PACKS.md row and the tester's leg cite them verbatim), so a
+node cannot be renamed or moved into a second file without breaking that
+citation. S2 adds to the breadth (the DB-override kill switch applied at
+the public-surface boot). FOLLOW-UP (NOT done here — a split would break
+the §13.1 node-name contract): extract the grant/passcode-semantics group
+and the boot-wiring group into sibling modules and keep this file as the
+role + route-set home.
 """
 
 from __future__ import annotations
@@ -102,7 +115,8 @@ NEW_STANDALONE_MODULES = (
 )
 
 #: AC13's forbidden targets — the module-level ``app = create_app()`` runs
-#: TWICE (``daemon/api.py:8308``, ``:8311``) and the instance plane.
+#: TWICE (``daemon/api.py`` — the two module-level ``app = create_app()``
+#: calls) and the instance plane.
 FORBIDDEN_IMPORTS = ("daemon.api", "daemon.manager")
 
 
@@ -141,7 +155,7 @@ def _stub_config(*, enabled: bool = True, db_path: str | None = None):
             roots={},
         ),
         auth=_ns(enabled=False),
-        services=_ns(tmp_image_store_max_bytes=1024 * 1024),
+        services=_ns(tmp_image_store_max_bytes=1024 * 1024, legacy_qa_template_conversion_enabled=True),
         persistence=_ns(db_path=db_path or "./data/instances.db"),
         job_system=None,
     )
@@ -199,7 +213,8 @@ class _StubPasscodeService(ViewPasscodeService):
 
     It SUBCLASSES the real service because the router's resolver does
     ``isinstance(svc, ViewPasscodeService)`` before it hands the service to
-    the verify handler (``daemon/routers/live_views.py:1894``). The real
+    the verify handler (``daemon/routers/live_views.py`` — the
+    ``_resolve_passcode_service`` isinstance check). The real
     ``__init__`` is deliberately not called: this double owns no engine.
 
     ``outcome=None`` means COMPARE FOR REAL (the default): the double
@@ -272,10 +287,6 @@ def _install_stub_services(app) -> None:
     )
     app.state.live_view_interactive_service = _StubInteractiveService()
     app.state.job_queue_service = None
-
-
-def _app_paths(app) -> list[str]:
-    return [str(getattr(route, "path", "")) for route in app.routes]
 
 
 def _mounted_paths(app) -> list[str]:
@@ -1004,7 +1015,8 @@ def test_new_modules_have_no_static_import_of_daemon_api_or_manager():
        Python imports a package's ``__init__`` before its submodule). This
        is the scope AC13's rationale describes: a module-level import of
        ``daemon.api`` would run ``app = create_app()`` TWICE
-       (``daemon/api.py:8308``, ``:8311``) and build the FULL main app
+       (``daemon/api.py`` — the two module-level ``app = create_app()``
+       calls) and build the FULL main app
        inside the public process.
 
     **THE CLOSURE TIER IS EXPLICIT — MODULE-SCOPE ONLY.** The plan says
@@ -1630,7 +1642,8 @@ def test_grant_semantics_field_is_code(client):
     """CLAUSE 4 + AC5 — THE FORM FIELD IS ``code``.
 
     NOT ``passcode``: the field name is ``code`` (the interstitial
-    template emits it — ``daemon/routers/live_views.py:3010-3011``).
+    template emits it — ``daemon/services/view_passcode_pages.py``, the
+    ``name="code"`` input).
     """
     response = client.post(
         "/views/public/planning/index.md",
@@ -1678,7 +1691,7 @@ def test_grant_semantics_empty_code_consumes_no_strike(client):
     # (b) a NON-STRING code — a multipart file part under ``code`` (an
     #     ``UploadFile`` reaches the handler, not a ``str``). The router's
     #     ``isinstance(presented, str)`` guard
-    #     (``daemon/routers/live_views.py:3021-3031``) maps it to the
+    #     (``daemon/routers/live_views.py``) maps it to the
     #     failure page BEFORE the compare, so no strike is consumed.
     #     (A ``data=`` payload is url-encoded and httpx STRINGIFIES
     #     non-str values — the artifact would encode a string and consume
@@ -1709,7 +1722,7 @@ def test_grant_semantics_empty_code_consumes_one_strike_per_the_measured_tree(cl
           passes the ``isinstance(presented, str)`` guard,
           ``codes_match("", plaintext)`` is False, and it returns
           ``VerifyOutcome.WRONG``.
-        * ``daemon/routers/live_views.py:3021-3031`` — the
+        * ``daemon/routers/live_views.py`` — the
           ``isinstance`` guard maps ONLY MISSING / non-string to the
           failure page BEFORE ``verify()``; an empty string IS a ``str``,
           so it reaches the compare, the compare fails, and
@@ -1754,7 +1767,7 @@ def test_grant_semantics_empty_code_consumes_one_strike_per_the_measured_tree(cl
         f"an EMPTY code consumed {service.failures} strikes — the measured "
         "tree consumes EXACTLY ONE (the empty string is a real compare "
         "attempt: view_passcode_service.py:1287-1307 has no empty-string "
-        "short-circuit; live_views.py:3021-3031 maps only MISSING / "
+        "short-circuit; daemon/routers/live_views.py maps only MISSING / "
         "non-string to the no-strike failure page)"
     )
 
@@ -1812,7 +1825,8 @@ def test_write_token_never_travels_in_a_url(client):
     """CLAUSE 3 — THE WRITE TOKEN NEVER TRAVELS IN A URL.
 
     The per-view bearer token travels in the ``X-View-Write-Token``
-    HEADER (``daemon/routers/live_view_interactive.py:120``) — never in a
+    HEADER (``daemon/routers/live_view_interactive.py`` — the
+    ``WRITE_TOKEN_HEADER`` constant) — never in a
     query, never in a path, never in a cookie.
     """
     from daemon.routers.live_view_interactive import WRITE_TOKEN_HEADER
@@ -2228,7 +2242,6 @@ def test_view_link_envelope_names_the_actual_cause(monkeypatch):
         _passcode_absence_reason,
         create_live_view_tools,
     )
-    from daemon.services.view_passcode_service import ViewPasscodeCipherUnavailable
 
     manager = _StubToolManager(_StubToolService(enabled=True))
     service = manager.live_views_service
@@ -3408,3 +3421,73 @@ def test_serve_qa_fixture_manager_is_the_real_shim():
         name for name in vars(manager) if not name.startswith("_")
     } == set(BOARD_SERVICE_SHIM_ATTRIBUTE_SET)
     assert callable(getattr(manager, "enqueue_message_job", None))
+
+# ─────────────────────────────────────────────────────────────────────
+# C1-2 boot-wiring pin: DB override reflected through factory + lifespan
+# ─────────────────────────────────────────────────────────────────────
+def test_public_surface_boot_wiring_db_override_reflected(tmp_path, monkeypatch):
+    """A DB override for services.legacy_qa_template_conversion_enabled
+    must be reflected in app.state.config after the REAL factory +
+    lifespan run (not a faked app.state.config). Mutant: skip the apply
+    in the lifespan -> this test goes RED.
+    """
+    import uuid
+    from sqlalchemy import create_engine
+    from sqlmodel import Session, SQLModel
+    from cryptography.fernet import Fernet
+    from fastapi.testclient import TestClient
+
+    from daemon.models.app_settings import AppSetting
+    from daemon.standalone_public_app import create_public_surface_app
+
+    root = tmp_path / "bootwiring"
+    root.mkdir(parents=True, exist_ok=True)
+    db_path = root / "instances.db"
+
+    # fence (mirror _boot_real_public_surface)
+    monkeypatch.setenv("SYSTEM_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
+    monkeypatch.setattr(
+        __import__("daemon.standalone_public_lifespan", fromlist=["x"]),
+        "_resolve_install_dir",
+        lambda: None,
+    )
+    monkeypatch.setenv("ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES", "0")
+    monkeypatch.setenv("ENSEMBLE_RAM_GUARD", "0")
+    for _pg in ("POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_DB",
+                "POSTGRES_USER", "POSTGRES_PASSWORD"):
+        monkeypatch.delenv(_pg, raising=False)
+    monkeypatch.delenv("ENSEMBLE_DATA_DIR", raising=False)
+    monkeypatch.delenv("DATA_DIR", raising=False)
+
+    # provision schema (reuse helper)
+    _provision_scratch_schema(db_path)
+
+    # seed DB override -> False
+    eng = create_engine(f"sqlite:///{db_path}")
+    try:
+        with Session(eng) as session:
+            session.add(
+                AppSetting(
+                    key="services.legacy_qa_template_conversion_enabled",
+                    value_json="false",
+                    value_type="bool",
+                    updated_by=None,
+                    updated_at="2026-12-21T00:00:00+00:00",
+                )
+            )
+            session.commit()
+    finally:
+        eng.dispose()
+
+    cfg = _stub_config(db_path=str(db_path))
+    app = create_public_surface_app(cfg, data_dir=root)
+    with TestClient(app) as client:
+        assert client is not None
+        assert (
+            app.state.config.services.legacy_qa_template_conversion_enabled
+            is False
+        ), (
+            "DB override not reflected on public surface: "
+            f"{app.state.config.services.legacy_qa_template_conversion_enabled!r}"
+        )
+

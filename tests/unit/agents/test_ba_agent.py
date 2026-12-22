@@ -41,6 +41,16 @@ This file is the BA's CONTRACT PACK.  It pins, in the established house style
      seal file is READ-ONLY here (module 3 owns those rows); the table is
      parsed by AST — never imported, because the chart e2e module drags the
      whole rendering stack.
+  9. **The RUNTIME grant path** — the EFFECTIVE allow-list is the meta's
+     ``tools.allow`` AFTER ``expand_allow_for_innate_skills`` (the loader
+     ``daemon/loader.py`` and the instance build ``daemon/tools/instance.py``
+     both expand it) and the RESOLUTION runs against the REAL category map.
+     The chart category must not survive that resolution — and the
+     expansion must be proven LIVE inside the same leg (re-adding the
+     'chart' innate skill DOES yield the chart tool), so the green is
+     informative and not vacuous.  This leg exists because the ABSENCE pins
+     read the allow-LIST only: an innate skill is a grant that never
+     appears in that list.
 
 MUTATION MATRIX (POK ``mutation-01-guards-need-counter-mutation``)
 ------------------------------------------------------------------
@@ -56,7 +66,7 @@ instead of being a one-off lane ritual.
   ==================  ========================================  ===========
   M1                  drop ``ba`` from the LEADER roster         roster
   M2                  drop the ari delegation row (rule.md)      front-door
-  M3                  plant ``db`` in the allow-list             absence
+  M3                  plant ``ens-db`` in the allow-list        absence
   M4                  corrupt one BA baseline row                baseline
   M5                  swap ``pok`` / ``nest-report`` order        allow-order
   M6                  strip the duty block from ba/rule.md       duty
@@ -65,6 +75,10 @@ instead of being a one-off lane ritual.
   M9                  drop ``ba`` from the SONIC-LEADER roster   roster
   M10                 drop the ari triage row (workflow.md)      front-door
   M11                 add a write-capable ``instance`` grant     absence
+  M12                 a spawn-capable allow is a live control    negative-control
+  M13                 re-add the innate ``chart`` skill          runtime-path
+  M14                 grant ``db_conn_add`` (not denied)        db-grant
+  M15                 drop the ``db`` category                  db-grant
   ==================  ========================================  ===========
 
 PREDICTIONS are recorded in each leg's docstring (BEFORE the leg runs); the
@@ -120,6 +134,7 @@ BA_TOOLS_ALLOW: list[str] = [
     "explore",
     "todo",
     "context",
+    "db",
     "self",
     "help",
     "time",
@@ -129,16 +144,12 @@ BA_TOOLS_ALLOW: list[str] = [
 
 #: The deny-list.  ``edit_file`` is withheld explicitly: BA CREATES its one
 #: document and never MODIFIES one (rule.md Cardinal 3 + Guideline 7).
-BA_TOOLS_DENY: list[str] = ["edit_file"]
+BA_TOOLS_DENY: list[str] = ["edit_file", "db_conn_add", "db_conn_delete"]
 
 #: The DELIBERATE absences — the categories BA does NOT hold, each with the
 #: reason it is withheld.  A grant that is not deliberate is a defect, so
 #: the WHY is pinned next to the WHAT.
 WITHHELD_CATEGORIES: dict[str, str] = {
-    "db": (
-        "the credential-bearing table hazard — raw rows would put BA in the "
-        "position of designing against data it was never asked to interpret"
-    ),
     "ens-db": (
         "the credential-bearing table hazard — same reason as 'db', plus it "
         "carries the external-connection registry"
@@ -149,9 +160,15 @@ WITHHELD_CATEGORIES: dict[str, str] = {
         "questions instead"
     ),
     "chart": (
-        "carries the charter spawn right (chart -> charter) — BA's diagrams "
-        "are inline diagram syntax inside the document; the innate 'chart' "
-        "skill covers the diagram rendering"
+        "the chart category carries the charter spawn right — "
+        "generate_chart() delegates to the 'charter' agent via "
+        "invoke_agent_and_wait() with NO team gate inside the tool — and "
+        "the innate 'chart' skill IS that grant: "
+        "INNATE_SKILL_TOOL_CATEGORIES maps 'chart' to the 'chart' "
+        "category, and the loader / instance-build expansion appends that "
+        "category to the allow list.  So neither the category nor the "
+        "innate skill is held: BA's diagrams are drawn inline in diagram "
+        "syntax by the agent itself"
     ),
     "knowledge": (
         "no knowledge WRITE grant — BA reads the stored knowledge ONCE at "
@@ -202,42 +219,16 @@ _BACKING_NOTE_TOKEN = "backed by Plane"
 
 _PLANE_RE = re.compile(r"plane", re.IGNORECASE)
 
-#: The synthetic tool-category map used by the filter-resolution leg.  It
-#: mirrors the real category shapes for the grants BA holds (plus the
-#: ``instance`` category, used by the NEGATIVE CONTROL).
-TOOL_CATEGORIES: dict[str, list[str]] = {
-    "filesystem": [
-        "list_directory",
-        "read_file",
-        "write_file",
-        "glob_files",
-        "grep_files",
-        "edit_file",
-    ],
-    "context": ["context_read", "context_write"],
-    "self": ["inner_soul", "access_memory"],
-    "todo": ["todo_add", "todo_list"],
-    "time": ["time"],
-    "explore": ["explore"],
-    "help": ["tool_help"],
-    "pok": ["pok_query", "pok_upsert"],
-    "nest-report": ["report_anomaly"],
-    "instance": [
-        "spawn_instance",
-        "send_message",
-        "terminate_instance",
-        "list_instances",
-        "get_instance_info",
-    ],
-    "knowledge": ["explore", "knowledge_write"],
-    "chart": ["chart_render"],
-    "db": ["db_query"],
-    "ens-db": ["ens_db_query"],
-    "question": ["ask_questions"],
-    "bash": ["bash"],
-    "proc": ["proc_run"],
-    "mcp": ["mcp_call"],
-}
+#: The REAL tool-category map is NOT a hand-written constant: it is read
+#: from the registry's own sources by :func:`_real_tool_categories` below.
+#: The synthetic map this file used to carry (``"chart": ["chart_render"]``,
+#: ``"db": ["db_query"]``, ``"ens-db": ["ens_db_query"]`` — none of which is
+#: a real tool name) let the resolution legs run against an INVENTED
+#: universe, so the pin could never see the real grant path.  The real
+#: chart tool is ``generate_chart``; the real db readers are
+#: ``db_conn_list`` / ``db_postgres_dml_select``; the real ens-db reader
+#: is ``ens_db_postgres_select``; the real question tool is
+#: ``ask_questions``.
 
 
 # ---------------------------------------------------------------------------
@@ -262,6 +253,50 @@ def _load_meta() -> dict:
 def _load_meta_at(path: Path) -> dict:
     with open(path, "r", encoding="utf-8") as f:
         return json.load(f)
+
+
+#: The REAL category map, cached per process (the AST scan is pure but not
+#: free; the map is read-only for every leg).
+_REAL_CATEGORIES_CACHE: dict[str, list[str]] = {}
+
+
+def _real_tool_categories() -> dict[str, list[str]]:
+    """The REAL category → tool-name map (the runtime's ownership map).
+
+    ``daemon.tools._tool_registry.list_tools_by_category()`` reads
+    ``_tool_metadata``, which the RUNTIME populates at INSTANCE BUILD time
+    (``scan_tools_for_full_docs`` over the built tool objects, ``daemon/
+    tools/instance.py``).  In a unit environment nothing has built an
+    instance, so that map is EMPTY — a pin built on it resolves no category
+    at all and is VACUOUS (this file's synthetic map was exactly that
+    failure: it invented tool names and hid the real grant path).
+
+    The registry's OWN source scan (``scan_category_module_sources_by_category``)
+    walks every ``CATEGORY_MODULES`` source and attributes each
+    ``@tool``-decorated function — at ANY nesting depth, i.e. the
+    FACTORY-created tools (``generate_chart`` lives inside
+    ``create_chart_tools``) — to its REAL category.  That is the same
+    ownership map the runtime builds, derived without booting the daemon:
+    a pure AST scan, no DB, no network.
+
+    The live registry map is merged ON TOP, so a tool registered at import
+    time wins over the source scan.
+    """
+    if _REAL_CATEGORIES_CACHE:
+        return {k: list(v) for k, v in _REAL_CATEGORIES_CACHE.items()}
+    from daemon.tools._tool_registry import (
+        list_tools_by_category,
+        scan_category_module_sources_by_category,
+    )
+
+    merged: dict[str, list[str]] = {
+        category: sorted(tools)
+        for category, tools in scan_category_module_sources_by_category().items()
+    }
+    for category, tools in list_tools_by_category().items():
+        merged[category] = sorted(set(merged.get(category, [])) | set(tools))
+    _REAL_CATEGORIES_CACHE.update(merged)
+    return {k: list(v) for k, v in merged.items()}
 
 
 #: The canonical duty block — IMPORTED, never re-typed (cached per process).
@@ -402,14 +437,17 @@ def _check_meta_shape(fx: BaFixture) -> None:
     assert meta.get("name") == "Business Analyst (BA)", (
         f"agent name must be 'Business Analyst (BA)', got {meta.get('name')!r}"
     )
-    assert meta.get("version") == "1.0.0", (
-        f"version must be '1.0.0', got {meta.get('version')!r}"
+    assert meta.get("version") == "1.1.0", (
+        f"version must be '1.0.1', got {meta.get('version')!r}"
     )
     assert meta.get("llm_model") == "agentic", (
         f"llm_model must be 'agentic', got {meta.get('llm_model')!r}"
     )
-    assert meta.get("innate_skills") == ["todo", "chart"], (
-        f"innate_skills must be ['todo', 'chart'], got {meta.get('innate_skills')!r}"
+    assert meta.get("innate_skills") == ["todo"], (
+        "innate_skills must be ['todo'] — the innate 'chart' skill IS a tool "
+        "grant (INNATE_SKILL_TOOL_CATEGORIES maps it to the 'chart' "
+        "category, which the loader / instance-build expansion appends to "
+        f"the allow list), so BA must not carry it; got {meta.get('innate_skills')!r}"
     )
     tools = meta.get("tools")
     assert isinstance(tools, dict), (
@@ -466,6 +504,86 @@ def _check_absence(fx: BaFixture) -> None:
     assert "edit_file" in deny, (
         f"tools.deny must withhold 'edit_file' explicitly, got {sorted(deny)!r}"
     )
+
+
+def _check_db_grant(fx: BaFixture) -> None:
+    """The ``db`` grant resolves to EXACTLY the three read tools.
+
+    ``db_conn_add`` / ``db_conn_delete`` are denied by name (deny wins),
+    so the resolved db surface is the three read tools and nothing else.
+    """
+    from daemon.tools.instance import resolve_tool_filter
+
+    categories = _real_tool_categories()
+    resolved = resolve_tool_filter(
+        allow=fx.meta.get("tools", {}).get("allow"),
+        deny=fx.meta.get("tools", {}).get("deny"),
+        tool_categories=categories,
+    )
+    assert resolved is not None, "BA's allow-list must resolve to a tool set"
+    db_tools = set(categories.get("db", []))
+    db_resolved = resolved & db_tools
+    assert db_resolved == {"db_conn_list", "db_conn_test", "db_postgres_dml_select"}, (
+        "the resolved db surface must be exactly the three read tools; got "
+        f"{sorted(db_resolved)!r}"
+    )
+    for write_tool in ("db_conn_add", "db_conn_delete"):
+        assert write_tool not in resolved, (
+            f"{write_tool} must NOT resolve for BA (deny wins); got "
+            f"{sorted(resolved)!r}"
+        )
+
+
+def _runtime_path_chart_grant(fx: BaFixture) -> bool:
+    """Does the RUNTIME grant path hand a chart tool to this fixture?
+
+    PURE over the fixture: it reads the fixture's ``tools.allow`` and
+    ``innate_skills``, expands the allow-list the way the loader
+    (``daemon/loader.py``) and the instance build (``daemon/tools/instance.py``)
+    do, and resolves it against the REAL category map.  Returns True when
+    any tool of the ``chart`` category survives the resolution — i.e. the
+    chart grant is LIVE for this fixture.
+
+    This is a FUNCTION (not a file read) on purpose: the M13 leg plants a
+    defect into an in-memory COPY of the fixture and proves this function
+    flips, so no repo byte is ever written.
+    """
+    from daemon.tools.instance import (
+        expand_allow_for_innate_skills,
+        resolve_tool_filter,
+    )
+
+    tools = fx.meta.get("tools", {})
+    categories = _real_tool_categories()
+    effective = expand_allow_for_innate_skills(
+        tools.get("allow"), fx.meta.get("innate_skills")
+    )
+    resolved = resolve_tool_filter(
+        allow=effective,
+        deny=tools.get("deny"),
+        tool_categories=categories,
+    )
+    if resolved is None:
+        # No allow-list at all → the default universe (every non-privileged
+        # category) — the chart tool IS in it.  Fail CLOSED (a grant).
+        return True
+    chart_tools = set(categories.get("chart", []))
+    return bool(chart_tools & set(resolved))
+
+
+def _check_runtime_path_no_chart_grant(fx: BaFixture) -> None:
+    """The RUNTIME grant path must not hand BA a chart tool.
+
+    The absence pins read the allow-LIST; an innate skill is a grant that
+    never appears in that list — the loader and the instance build expand
+    it INTO the list at runtime.  This checker sees the EFFECTIVE grant.
+    """
+    if _runtime_path_chart_grant(fx):
+        raise AssertionError(
+            "the runtime path grants a chart tool to BA — the 'chart' "
+            "category (generate_chart -> charter, no team gate in the tool) "
+            "must not survive the innate-skill expansion + resolution"
+        )
 
 
 def _check_rosters(fx: BaFixture) -> None:
@@ -605,6 +723,8 @@ CHECKERS = {
     "meta": _check_meta_shape,
     "allow-order": _check_allow_order,
     "absence": _check_absence,
+    "db-grant": _check_db_grant,
+    "runtime-path": _check_runtime_path_no_chart_grant,
     "roster": _check_rosters,
     "front-door": _check_front_door,
     "terminology": _check_terminology,
@@ -642,8 +762,8 @@ class TestBaMetaContract:
 
     def test_deny_list_withholds_the_edit_lane_by_name(self) -> None:
         deny = _load_meta()["tools"]["deny"]
-        assert deny == ["edit_file"], (
-            f"tools.deny must be ['edit_file'], got {deny!r}"
+        assert deny == ["edit_file", "db_conn_add", "db_conn_delete"], (
+            f"tools.deny must be ['edit_file', 'db_conn_add', 'db_conn_delete'], got {deny!r}"
         )
 
     def test_team_members_is_empty_the_agent_is_a_leaf(self) -> None:
@@ -688,7 +808,7 @@ class TestBaRegistration:
         meta = registry.get_resolved("ba")
         assert meta is not None, "registry.get_resolved('ba') must return metadata"
         assert meta.id == "ba", f"id mismatch: {meta.id}"
-        assert meta.version == "1.0.0", f"version mismatch: {meta.version}"
+        assert meta.version == "1.1.0", f"version mismatch: {meta.version}"
 
     def test_registry_scans_THIS_worktrees_agents_dir(self) -> None:
         """The registry the real resolver uses must point at THIS tree.
@@ -725,28 +845,68 @@ class TestBaRegistration:
         assert ba.tools.deny == BA_TOOLS_DENY
 
     def test_filter_resolution_grants_the_held_surface_only(self) -> None:
-        """Resolving BA's allow-list yields the sanctioned tools and nothing else."""
+        """Resolving BA's allow-list yields the sanctioned tools and nothing else.
+
+        The resolution runs against the REAL category map (the registry's own
+        category ownership, read from the tool sources) — never a hand-written
+        stand-in: a synthetic map hid the real grant path and made this leg
+        prove nothing.
+        """
         from daemon.tools.instance import resolve_tool_filter
 
         resolved = resolve_tool_filter(
             allow=BA_TOOLS_ALLOW,
             deny=BA_TOOLS_DENY,
-            tool_categories=TOOL_CATEGORIES,
+            tool_categories=_real_tool_categories(),
         )
         assert resolved is not None
-        for tool in ("read_file", "write_file", "explore", "todo_add", "time",
-                     "tool_help", "pok_query", "report_anomaly"):
+        for tool in ("read_file", "write_file", "list_directory", "glob_files",
+                     "grep_files", "explore", "todo_list_create", "todo_view",
+                     "list_context", "read_context", "inner_soul",
+                     "access_memory", "tool_help", "time", "pok_query",
+                     "pok_upsert", "report_anomaly", "db_conn_list",
+                     "db_conn_test", "db_postgres_dml_select"):
             assert tool in resolved, f"{tool} should resolve for BA"
         # The edit lane is withheld BY NAME (deny wins over the category).
         assert "edit_file" not in resolved, (
             "edit_file is denied by name — it must NOT resolve for BA"
         )
-        # The negative space stays negative.
-        for tool in ("spawn_instance", "send_message", "bash", "proc_run",
-                     "db_query", "ens_db_query", "ask_questions",
-                     "chart_render", "knowledge_write", "mcp_call"):
+        # The negative space stays negative — REAL tool names only.
+        for tool in ("spawn_instance", "send_message", "terminate_instance",
+                     "bash", "proc_run", "db_conn_add",
+                     "db_conn_delete", "ens_db_postgres_select",
+                     "ask_questions", "generate_chart", "experience",
+                     "mcp_rpc_command"):
             assert tool not in resolved, (
                 f"{tool} must NOT resolve for BA — the grant is withheld"
+            )
+        # The dynamic MCP surface (resolved at runtime from the live tool
+        # names) must not appear either.
+        assert not any(tool.startswith("mcp_") for tool in resolved), (
+            f"no MCP tool may resolve for BA; got {sorted(resolved)!r}"
+        )
+
+    def test_db_grant_resolves_the_read_surface_only(self) -> None:
+        """The ``db`` grant resolves to exactly the three read tools."""
+        from daemon.tools.instance import resolve_tool_filter
+
+        resolved = resolve_tool_filter(
+            allow=BA_TOOLS_ALLOW,
+            deny=BA_TOOLS_DENY,
+            tool_categories=_real_tool_categories(),
+        )
+        assert resolved is not None
+        categories = _real_tool_categories()
+        db_tools = set(categories.get("db", []))
+        assert (resolved & db_tools) == {
+            "db_conn_list", "db_conn_test", "db_postgres_dml_select"
+        }, (
+            "the resolved db surface must be exactly the three read tools; "
+            f"got {sorted(resolved & db_tools)!r}"
+        )
+        for write_tool in ("db_conn_add", "db_conn_delete"):
+            assert write_tool not in resolved, (
+                f"{write_tool} must NOT resolve for BA (deny wins)"
             )
 
     def test_filter_resolution_negative_control_is_live(self) -> None:
@@ -759,7 +919,7 @@ class TestBaRegistration:
         resolved = resolve_tool_filter(
             allow=["instance"],
             deny=None,
-            tool_categories=TOOL_CATEGORIES,
+            tool_categories=_real_tool_categories(),
         )
         assert resolved is not None
         assert "spawn_instance" in resolved, (
@@ -799,6 +959,80 @@ class TestBaRegistration:
         assert tokens > 0
         assert "Business Analyst" in prompt
         assert _cached_is_fresh(cache, prompt)
+
+
+# =============================================================================
+# 2b. The RUNTIME grant path (the innate-skill expansion)
+# =============================================================================
+
+
+class TestBaRuntimeGrantPath:
+    """The EFFECTIVE grant — the allow-list AFTER the innate-skill expansion.
+
+    The absence pins read the allow-LIST.  An innate skill is a grant that
+    never appears in that list: the loader (``daemon/loader.py``) and the
+    instance build (``daemon/tools/instance.py``) expand
+    ``INNATE_SKILL_TOOL_CATEGORIES`` INTO the allow list before resolving
+    it.  This class pins the EFFECTIVE surface, on the REAL category map.
+    """
+
+    def test_runtime_path_no_chart_grant_through_innate_expansion(self) -> None:
+        """BA's effective grant carries NO chart tool — and the expansion is LIVE."""
+        from daemon.tools.instance import (
+            expand_allow_for_innate_skills,
+            resolve_tool_filter,
+        )
+
+        meta = _load_meta()
+        categories = _real_tool_categories()
+        assert "chart" in categories, (
+            "the REAL category map must carry the 'chart' category — without "
+            "it this leg could not see the grant path at all"
+        )
+        assert "generate_chart" in categories["chart"], (
+            "the 'chart' category must own the REAL chart tool "
+            f"(generate_chart); got {categories['chart']!r}"
+        )
+
+        effective = expand_allow_for_innate_skills(
+            meta["tools"]["allow"], meta.get("innate_skills")
+        )
+        resolved = resolve_tool_filter(
+            allow=effective,
+            deny=meta["tools"].get("deny"),
+            tool_categories=categories,
+        )
+        assert resolved is not None
+        assert "generate_chart" not in resolved, (
+            "the chart tool must NOT resolve for BA — the 'chart' category "
+            "carries the charter spawn right (generate_chart -> charter, no "
+            "team gate inside the tool)"
+        )
+        assert not any(t in resolved for t in categories.get("chart", [])), (
+            f"no chart-category tool may resolve for BA; got {sorted(resolved)!r}"
+        )
+
+        # POSITIVE CONTROL (same leg): the expansion is LIVE — re-adding the
+        # innate 'chart' skill DOES yield the chart tool.  Without this, the
+        # green above could be an inert resolver.
+        with_chart = expand_allow_for_innate_skills(
+            meta["tools"]["allow"], ["todo", "chart"]
+        )
+        assert "chart" in with_chart, (
+            "the innate-skill expansion must append the 'chart' category to "
+            f"the allow list; got {with_chart!r}"
+        )
+        assert any(
+            t in resolve_tool_filter(
+                allow=with_chart,
+                deny=meta["tools"].get("deny"),
+                tool_categories=categories,
+            )
+            for t in categories.get("chart", [])
+        ), (
+            "the positive control must stay live: re-adding the innate "
+            "'chart' skill DOES resolve the chart tool"
+        )
 
 
 def cached_is_fresh(cache, prompt: str) -> bool:
@@ -1020,10 +1254,10 @@ class TestBaMutationMatrix:
         self._expect_red("front-door", fx)
 
     # -- M3 ------------------------------------------------------------------
-    def test_M3_planting_db_in_the_allow_goes_red(self) -> None:
-        """PREDICTION: RED — the absence leg must fail once 'db' is granted."""
+    def test_M3_planting_ens_db_in_the_allow_goes_red(self) -> None:
+        """PREDICTION: RED — the absence leg must fail once 'ens-db' is granted."""
         fx = self._mutated()
-        fx.meta["tools"]["allow"] = [*fx.meta["tools"]["allow"], "db"]
+        fx.meta["tools"]["allow"] = [*fx.meta["tools"]["allow"], "ens-db"]
         self._expect_red("absence", fx)
 
     # -- M4 ------------------------------------------------------------------
@@ -1113,13 +1347,50 @@ class TestBaMutationMatrix:
         resolved = resolve_tool_filter(
             allow=[*BA_TOOLS_ALLOW, "instance"],
             deny=BA_TOOLS_DENY,
-            tool_categories=TOOL_CATEGORIES,
+            tool_categories=_real_tool_categories(),
         )
         assert resolved is not None
         assert "spawn_instance" in resolved, (
             "the negative control must stay live: an 'instance' grant DOES "
             "resolve spawn tools"
         )
+
+    # -- M13 -----------------------------------------------------------------
+    def test_M13_reinstating_the_innate_chart_skill_goes_red(self) -> None:
+        """PREDICTION: RED — the runtime-path leg must fail once the innate
+        'chart' skill is back in the fixture's ``innate_skills``.
+
+        The innate 'chart' skill IS a tool grant: ``INNATE_SKILL_TOOL_CATEGORIES``
+        maps it to the 'chart' category and the loader / instance-build
+        expansion appends that category to the allow list — and the 'chart'
+        category owns ``generate_chart`` (the charter spawn right).  The
+        defect is planted in the in-memory fixture only; no repo byte moves.
+        """
+        fx = self._mutated()
+        fx.meta["innate_skills"] = [*fx.meta.get("innate_skills", []), "chart"]
+        self._expect_red("runtime-path", fx)
+
+
+    # -- M14 -----------------------------------------------------------------
+    def test_M14_adding_db_conn_add_to_allow_goes_red(self) -> None:
+        """PREDICTION: RED — the db-grant leg must fail once 'db_conn_add'
+        is granted (added to ALLOW, not denied)."""
+        fx = self._mutated()
+        fx.meta["tools"]["allow"] = [*fx.meta["tools"]["allow"], "db_conn_add"]
+        fx.meta["tools"]["deny"] = [
+            d for d in fx.meta["tools"]["deny"] if d != "db_conn_add"
+        ]
+        self._expect_red("db-grant", fx)
+
+    # -- M15 -----------------------------------------------------------------
+    def test_M15_dropping_db_from_allow_goes_red(self) -> None:
+        """PREDICTION: RED — the db-grant leg must fail once the 'db'
+        category is no longer granted."""
+        fx = self._mutated()
+        fx.meta["tools"]["allow"] = [
+            a for a in fx.meta["tools"]["allow"] if a != "db"
+        ]
+        self._expect_red("db-grant", fx)
 
 
 if __name__ == "__main__":  # pragma: no cover

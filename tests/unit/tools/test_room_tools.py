@@ -432,11 +432,20 @@ def test_room_task_decision_records_the_decision_on_the_room(stack):
         inst = s.get(Instance, "child-1")
         inst.status = "completed"
         s.commit()
-    _call(
+    posted = _call(
         tools["room_post"].ainvoke(
             {"room_id": room_id, "text": "who can finish scene 4?", "tagged": ["worker"]}
         )
     )
+    # PIN 7 (the bounce-shaped site, strengthened): a terminal target
+    # with NO last-turn age is GONE (fail-closed on evidence) and
+    # still BOUNCES — the outcome keeps the bounce spelling and the
+    # author's answer carries the bounce options.
+    post_payload = json.loads(posted)
+    assert post_payload["tag_outcomes"][0]["outcome"] == "proposal", post_payload
+    bounces = post_payload["delivery"]["bounces"]
+    assert [b["member"] for b in bounces] == ["worker"], post_payload
+    assert bounces[0]["options"] == ["revive", "reroute", "answer-in-room"], bounces
     proposals = [
         m for m in repo.list_messages(
             room_id, caller_instance_id=owner, after_seq=0, limit=50
