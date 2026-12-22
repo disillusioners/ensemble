@@ -115,6 +115,45 @@ def is_living_body(status_code: int, body: object) -> bool:
     return True
 
 
+def main_listener_live(
+    host: Any = None, port: Any = None, timeout_s: float = 0.25
+) -> bool:
+    """True iff a listener accepts a TCP connection on ``host:port``.
+
+    The satellites re-ensure lane asks "is the MAIN SERVING?", NOT "is every
+    dependency green?" — the readiness composite flaps degraded (the
+    checkpoint-saver pool probe, ``pool_busy`` and the DB ``SELECT 1`` probe
+    all time out under load) and a degraded composite stood the lane down for
+    hours while the main was live: the monitor logged "the main is not up"
+    and never once acted, so a stale satellite was never replaced.
+
+    A bounded TCP connect is the cheap, honest signal — the main's own socket
+    accepting a connection. A wildcard bind is not a connectable address — the
+    loopback is probed instead (the same rule the live-views main probe uses).
+
+    Never raises: a probe failure is "not live", never an exception out of the
+    monitor tick.
+    """
+    import socket
+
+    if not host or not port:
+        return False
+    try:
+        port_int = int(port)
+    except (TypeError, ValueError):
+        return False
+    if port_int <= 0 or port_int > 65535:
+        return False
+    target = str(host)
+    if target in ("0.0.0.0", "::", "[::]", "*"):
+        target = "127.0.0.1"
+    try:
+        with socket.create_connection((target, port_int), timeout=timeout_s):
+            return True
+    except OSError:
+        return False
+
+
 def _probe_host(bind_host: str) -> tuple[str, str]:
     """Return ``(connect_host, url_host)``; wildcard binds probe loopback."""
     h = (bind_host or "").strip()

@@ -470,6 +470,28 @@ async def _boot_rehydrate_question_packs(manager) -> None:
         )
 
 
+def _sat_main_listener_live(host: Any = None, port: Any = None, timeout_s: float = 0.25) -> bool:
+    """True iff the MAIN's own listener accepts a TCP connection.
+
+    The satellites re-ensure lane asks "is the main SERVING?", not "is every
+    dependency green?" — the readiness composite flaps degraded (the
+    checkpoint-saver pool probe, ``pool_busy`` and the DB ``SELECT 1`` probe
+    all time out under load) and a degraded composite stood the lane down for
+    hours while the main was live: the monitor logged "the main is not up"
+    and never once acted. The probe itself lives in
+    ``daemon.satellites.probe`` (the satellites package owns its probes); it
+    is delegated here so the boot wiring keeps ONE seam.
+
+    Never raises: a probe failure is "not live", never an exception out of
+    the monitor tick.
+    """
+    try:
+        from daemon.satellites.probe import main_listener_live
+    except Exception:  # noqa: BLE001 — never wedge the boot on an import
+        return False
+    return main_listener_live(host, port, timeout_s=timeout_s)
+
+
 def _readyz_still_green(readiness_composite) -> bool:
     """Cheap still-green check for the +1 s arm (C5, council
     2026-10-12): the CALLER polls app.state.readiness_composite fresh
@@ -1465,7 +1487,19 @@ async def lifespan(app: FastAPI):
                 )
 
             def _sat_main_up() -> bool:
-                """The main is up: the boot epoch is set AND readiness is green."""
+                """The main is up: the boot epoch is set AND the main is SERVING.
+
+                The readiness composite alone is NOT a sufficient signal: it
+                flaps degraded (the checkpoint-saver pool probe, ``pool_busy``
+                and the DB ``SELECT 1`` probe all time out under load) and a
+                degraded composite stood the re-ensure lane down for hours
+                while the main was live and serving — the lane logged "the
+                main is not up" and never once acted, so a stale satellite
+                was never replaced. The satellites lane needs "the main is
+                SERVING"; the satellite's OWN health is checked by the
+                ensure's probe, so a degraded-but-serving main must not
+                starve the lane.
+                """
                 try:
                     from daemon.services.boot_epoch import get_boot_epoch
 
@@ -1474,7 +1508,12 @@ async def lifespan(app: FastAPI):
                 except Exception:  # noqa: BLE001 — never act on a guess
                     return False
                 composite = getattr(app.state, "readiness_composite", None)
-                return bool(getattr(composite, "ready", False))
+                if bool(getattr(composite, "ready", False)):
+                    return True
+                return _sat_main_listener_live(
+                    getattr(getattr(config, "daemon", None), "host", None),
+                    getattr(getattr(config, "daemon", None), "port", None),
+                )
 
             def _sat_ensure_in_flight() -> bool:
                 """True while the boot ensure task is still running."""

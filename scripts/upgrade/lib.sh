@@ -4871,6 +4871,12 @@ lock_acquire() {
         if mkdir "$lock" 2>/dev/null; then
             printf '%s\n' "$$" > "$lock/owner" 2>/dev/null
             printf '%s\n' "$lock_run_id" > "$lock/run_id" 2>/dev/null
+            # The CEREMONY identity is exported (2026-12-22 roll-repair): the
+            # journal splice's C4 waiver accepts a lock that names THIS
+            # ceremony (the run id), not only a lock whose owner pid is still
+            # alive — the pid-only rule lost the satellites hand-back rows in
+            # the live .131 promote.
+            export ENSEMBLE_PIPELINE_RUN_ID="$lock_run_id"
             printf '%s\n' "$(_now_epoch)" > "$lock/heartbeat" 2>/dev/null
             if [ -n "$_broke_reason" ]; then
                 # ONE row per reclaim, all five fields (AC2): reclaimed
@@ -14973,7 +14979,7 @@ _watchdog_rt_main() {
 #         one-line _warn naming the unresolved host.
 #   Verdict per target (journaled, event `satellite_rolled`, + narrative log):
 #     satellite rolled: ok              — all three green (unit/port/pid/elapsed)
-#     satellite rolled: FAILED <reason> — reason ∈ {unit-inactive, no-mainpid,
+#     satellite rolled: FAILED <reason> — reason ∈ {stale-release, unit-inactive, no-mainpid,
 #                                         listener-count=<n>, livez=<code>, timeout}
 #
 # REASON SEMANTICS: every non-timeout reason is the LAST concrete failing
@@ -15283,8 +15289,28 @@ _satellite_handback_bind_host() {
 # _satellite_handback_check_target <unit> <port> <livez> — ONE target's
 # bounded wait + verdict. Stdout-clean (the verdict rides _log/_warn + the
 # journal). ALWAYS returns 0 (non-fatal by contract).
+# _satellite_handback_release_of_pid <pid> — the RELEASE the running
+# satellite actually executes (its release DIR NAME), or rc 1 when it cannot
+# be read. The release-blind hand-back check called a satellite on a DIFFERENT
+# release "ok" (the live incident: the .114 satellite was still serving after
+# the .131 promote and the hand-back wrote "satellite rolled: ok" against the
+# pre-existing pid). The verdict MUST name the running release: a stale
+# satellite can never pass an "ok".
+_satellite_handback_release_of_pid() {
+    local pid="${1:-}" exe dir base
+    [ -n "$pid" ] && [ "$pid" != "0" ] || return 1
+    exe="$(readlink -f "/proc/$pid/exe" 2>/dev/null)" || return 1
+    [ -n "$exe" ] || return 1
+    dir="$(dirname "$exe")"
+    base="$(basename "$dir")"
+    case "$base" in
+        v[0-9]*) printf '%s\n' "$base"; return 0 ;;
+    esac
+    return 1
+}
+
 _satellite_handback_check_target() {
-    local unit="$1" port="$2" livez="$3"
+    local unit="$1" port="$2" livez="$3" promoted="${4:-}"
     local wait_s poll_s start_s now elapsed url host
     local state="" pid="" nlisten="" code="" last_fail=""
     local reason extra detail
@@ -15340,8 +15366,29 @@ _satellite_handback_check_target() {
                                 if code="$(_satellite_handback_livez_code "$url")"; then
                                     if [ "$code" = "200" ]; then
                                         elapsed=$(( $(_now_epoch) - start_s ))
-                                        _log "satellite rolled: ok (unit=$unit port=$port pid=$pid elapsed=${elapsed}s)"
-                                        journal_history_append satellite_rolled "satellite rolled: ok (unit=$unit port=$port pid=$pid elapsed=${elapsed}s)" || true
+                                        running_release=""
+                                        running_release="$(_satellite_handback_release_of_pid "$pid" 2>/dev/null || true)"
+                                        if [ -z "$promoted" ]; then
+                                            detail="satellite rolled: UNDETERMINED release-unknown (unit=$unit port=$port pid=$pid — the PROMOTED version is unknown: set ENSEMBLE_SATELLITES_HANDBACK_PROMOTED)"
+                                            _warn "$detail — NON-FATAL for this promote; the satellite was NOT release-verified (a release-blind ok is NEVER written) — set ENSEMBLE_SATELLITES_HANDBACK_PROMOTED (docs/runbooks/satellites-cutover.md)"
+                                            journal_history_append satellite_rolled "$detail" || true
+                                            return 0
+                                        fi
+                                        if [ -z "$running_release" ]; then
+                                            detail="satellite rolled: UNDETERMINED release-unresolved (unit=$unit port=$port pid=$pid — the running satellite's release could not be read from /proc/$pid/exe)"
+                                            _warn "$detail — NON-FATAL for this promote; the satellite was NOT release-verified (a release-blind ok is NEVER written) — the default-ON re-ensure monitor owns the retry (docs/runbooks/satellites-cutover.md)"
+                                            journal_history_append satellite_rolled "$detail" || true
+                                            return 0
+                                        fi
+                                        if [ "$running_release" != "$promoted" ]; then
+                                            detail="satellite rolled: FAILED stale-release (running=$running_release promoted=$promoted unit=$unit port=$port pid=$pid elapsed=${elapsed}s)"
+                                            _warn "$detail — NON-FATAL for this promote; the satellite is serving a DIFFERENT release than the promoted one — the default-ON re-ensure monitor retries (reensure:attempt|recovered|exhausted); escalate on reensure:exhausted (docs/runbooks/satellites-cutover.md)"
+                                            journal_history_append satellite_rolled "$detail" || true
+                                            return 0
+                                        fi
+                                        detail="satellite rolled: ok (unit=$unit port=$port pid=$pid release=$running_release elapsed=${elapsed}s)"
+                                        _log "$detail"
+                                        journal_history_append satellite_rolled "$detail" || true
                                         return 0
                                     fi
                                     last_fail="livez=$code"
@@ -15440,8 +15487,14 @@ satellite_handback_check() {
             return 0
         fi
     fi
-    local spec t unit rest port livez
+    local spec t unit rest port livez promoted
     local targets_parsed=0
+    # The PROMOTED release — the hand-back verdict is release-aware: a
+    # satellite still serving an OLDER release is a NAMED FAILED verdict
+    # ("stale-release"), never a release-blind "ok". The promote passes it
+    # explicitly (ENSEMBLE_SATELLITES_HANDBACK_PROMOTED); $VERSION is the
+    # fallback for a sourced-lib caller that has it.
+    promoted="${ENSEMBLE_SATELLITES_HANDBACK_PROMOTED:-${VERSION:-}}"
     spec="${ENSEMBLE_SATELLITES_HANDBACK_TARGETS:-ensemble-satellite-views@live.service|9850|/views/livez}"
     spec="$(printf '%s' "$spec" | tr ';' '\n')"
     while IFS= read -r t; do
@@ -15475,7 +15528,7 @@ satellite_handback_check() {
             continue
         fi
         targets_parsed=$((targets_parsed+1))
-        _satellite_handback_check_target "$unit" "$port" "$livez" || true
+        _satellite_handback_check_target "$unit" "$port" "$livez" "$promoted" || true
     done <<EOF_SAT_HB_TARGETS
 $spec
 EOF_SAT_HB_TARGETS

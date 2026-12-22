@@ -258,7 +258,8 @@ def _pipeline_lock_held(jp: Path) -> bool:
     twin): the lock is the DIRECTORY
     ``<install>/releases/rollback.lock.d``; contents: ``owner`` (pid),
     ``run_id``, ``heartbeat`` (epoch, refreshed ~30s). HELD := the dir
-    exists AND the owner pid is alive. Heartbeat age is advisory — a
+    exists AND (the owner pid is alive OR the lock names THIS ceremony's
+    run_id — the 2026-12-22 roll-repair rule). Heartbeat age is advisory — a
     live owner is trusted even mid-un-heartbeated long ops (the stop
     span runs un-heartbeated up to 600s; lib.sh never breaks a live
     owner's lock on heartbeat age alone). A crashed owner leaves a
@@ -310,6 +311,27 @@ def _pipeline_lock_held(jp: Path) -> bool:
     lock_dir = releases / "rollback.lock.d"
     if not lock_dir.is_dir():
         return False
+    # The CEREMONY identity (2026-12-22 roll-repair): the lock dir carries the
+    # run_id of the pipeline that owns it. "HELD" means EITHER a live owner pid
+    # OR a lock dir that names THIS ceremony (the run_id the caller exported as
+    # ENSEMBLE_PIPELINE_RUN_ID). The pid-only rule produced a self-contradicting
+    # pair in the live .131 promote ("lock_release: lock owned by pid 4191394,
+    # not us — leaving it" while the splice, milliseconds later, refused with
+    # "not held"), and the satellites hand-back rows were lost to that refusal.
+    # The ceremony rule removes the ambiguity: a lock THIS run took is HELD
+    # even if the owning pid has already exited.
+    try:
+        run_raw = (lock_dir / "run_id").read_text(encoding="utf-8").strip()
+    except OSError:
+        run_raw = ""
+    try:
+        import os as _os
+
+        expected = (_os.environ.get("ENSEMBLE_PIPELINE_RUN_ID") or "").strip()
+    except Exception:  # noqa: BLE001 — a missing env never grants the waiver
+        expected = ""
+    if expected and run_raw and run_raw == expected:
+        return True
     try:
         owner_raw = (lock_dir / "owner").read_text(encoding="utf-8").strip()
     except OSError:

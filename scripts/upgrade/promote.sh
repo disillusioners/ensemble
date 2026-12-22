@@ -1244,26 +1244,38 @@ if [ -z "$gate_fail_reason" ]; then
     # fences (its own narrative, an in_flight run's files, the last
     # pointer's files, <6 h mtime, foreign-live-owner hand-off).
     _run_log_retention
-    lock_release
     # ── G7 / DD10 (roll-silent-exit fix plan): satellites promote hand-back
     # check — runs AFTER the main is readyz-green and committed (the only
     # site that proves the promote succeeded) and BEFORE the final
     # "promote complete" line, so the promote journal the next operator
     # reads carries the satellites verdict (`satellite rolled: ok` /
-    # `satellite rolled: FAILED <reason>` / `satellite handback: skipped
+    # `satellite rolled: FAILED <reason>` — incl. the release-aware
+    # `stale-release` verdict / `satellite handback: skipped
     # (<why>)` — lib.sh satellite_handback_check).
-    # PLACEMENT: AFTER lock_release (the lock above is already gone) — the
-    # hand-back verifies a COMMITTED promote and must not hold the pipeline
-    # lock for its bounded wait; concurrent promotes are already serialized
-    # by the commit itself. The livez probe targets the deployment's BIND
-    # HOST (derived from the unit Environment / manifest default), never
+    # PLACEMENT: BEFORE lock_release (the lock is released AFTER this check)
+    # — 2026-12-22 roll-repair. The C4 fence
+    # (scripts/upgrade/journal_splice.py:_pipeline_lock_held) waives the
+    # live-install journal refusal ONLY while the pipeline lock for the
+    # journal's OWN install is HELD. Releasing the lock first made EVERY
+    # satellite_rolled / satellite_handback row REFUSED (exit 78) and left
+    # the promote journal with NO satellites verdict at all (the live .131
+    # incident). The check is NON-FATAL (always rc 0) and its wait is
+    # bounded (ENSEMBLE_SATELLITES_HANDBACK_WAIT_S, default 90s), so the
+    # promote's exit code (0 committed · 1 rolled back · 78 refusal) is
+    # UNCHANGED. The livez probe targets the deployment's BIND HOST
+    # (derived from the unit Environment / manifest default), never
     # loopback.
-    # NON-FATAL by contract: the function always returns 0 and never exits,
-    # so the promote's exit code (0 committed · 1 rolled back · 78 refusal)
-    # is UNCHANGED by a FAILED verdict — the default-ON re-ensure monitor
-    # (decisions §0b ruling 9) owns the retry; this check is the operator's
-    # LOUD signal in the hand-back output (_warn) + the promote journal.
+    # The PROMOTED release is passed EXPLICITLY: the verdict is release-aware
+    # (a satellite still serving an older release is a NAMED FAILED verdict,
+    # never a release-blind "ok"). This ceremony's run id is exported too, so
+    # the journal splice's C4 waiver can match THIS ceremony's lock even if
+    # the owning pid has already exited.
+    ENSEMBLE_PIPELINE_RUN_ID="${ENSEMBLE_PIPELINE_RUN_ID:-$(cat "$(lock_dir_path)/run_id" 2>/dev/null || true)}"
+    export ENSEMBLE_PIPELINE_RUN_ID
+    ENSEMBLE_SATELLITES_HANDBACK_PROMOTED="${VERSION:-}"
+    export ENSEMBLE_SATELLITES_HANDBACK_PROMOTED
     satellite_handback_check || true
+    lock_release
     _log "promote complete — $UP_TARGET serves $BIN_VERSION on :$PORT"
     exit 0
 fi
