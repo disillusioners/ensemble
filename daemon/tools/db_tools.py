@@ -108,7 +108,116 @@ _REPLACE_STATEMENT_RE = re.compile(r"\bREPLACE\b(?!\s*\()", re.IGNORECASE)
 # with :mod:`daemon.services.db_pool_manager`).
 
 
-def _validate_select_only(query: str) -> None:
+class DenylistedTableError(ValueError):
+    """A query references a denylisted table or indirect-read SQL function.
+
+    Subclass of :class:`ValueError` so every existing ``except
+    ValueError`` call site of :func:`_validate_select_only` keeps
+    catching it and returns its structured error string unchanged.
+    """
+
+
+# Table-level denylist for the shared SELECT guard. These relations are
+# NOT reachable through the agent-facing SQL read surface. The sanctioned
+# read path for infrastructure data is the separate ``infra`` tool
+# category (repository-backed), which does not go through this guard.
+DENYLISTED_TABLES: frozenset[str] = frozenset({"infra_assets"})
+
+# SQL read functions that can read a table indirectly (the table name is
+# passed as a STRING argument, so the table-token scan above cannot see
+# it). The name list is documentation of the known members; the scan
+# below matches each family STEM plus a ``\w*`` suffix, so an unknown
+# future member is refused too (fail closed).
+DENYLISTED_SQL_READ_FUNCTIONS: frozenset[str] = frozenset({
+    # XML-export family (query_to_xml* runs an arbitrary query string).
+    "query_to_xml",
+    "query_to_xmlschema",
+    "query_to_xml_and_xmlschema",
+    "table_to_xml",
+    "table_to_xmlschema",
+    "table_to_xml_and_xmlschema",
+    # dblink family (a remote query string is executed server-side).
+    "dblink",
+    "dblink_exec",
+    "dblink_connect",
+    "dblink_connect_u",
+    "dblink_disconnect",
+    "dblink_open",
+    "dblink_fetch",
+    "dblink_close",
+    "dblink_get_result",
+    "dblink_get_connections",
+    "dblink_cancel_query",
+    "dblink_error_message",
+    "dblink_get_notify",
+    "dblink_get_pkey",
+    "dblink_build_sql_insert",
+    "dblink_build_sql_delete",
+    "dblink_build_sql_update",
+})
+
+# Family stems scanned with a ``\w*`` suffix. Every name in
+# ``DENYLISTED_SQL_READ_FUNCTIONS`` begins with one of these stems.
+# Consequence (accepted, fail closed): a COLUMN literally named
+# ``dblink_url`` is refused too — a false refusal is preferable to
+# missing an indirect read.
+_DENYLISTED_FUNCTION_STEMS: tuple[str, ...] = (
+    "dblink",
+    "query_to_xml",
+    "table_to_xml",
+)
+
+# Explicit, named exemption list for the table denylist. EMPTY by default
+# = fail closed: every caller enforces the denylist.
+#
+# Census (2026-12-22, commission wi-25d0d3c5): NO legitimate agent-facing
+# reader of ``infra_assets`` exists through the SQL surface — no
+# tools_note / skill / runbook / skill-bank mention. The sanctioned infra
+# read path is the separate ``infra`` category (repository-backed).
+# Add an agent id here ONLY together with a comment naming the documented
+# reader (tool note / skill / runbook) that needs it.
+TABLE_DENYLIST_EXEMPT_AGENTS: frozenset[str] = frozenset()
+
+
+def _normalize_for_identifier_scan(query: str) -> str:
+    """Normalize SQL text for the identifier-level denylist scan.
+
+    Defense-in-depth, not a SQL parser; the trust boundary stays the
+    database account. Steps, in order:
+
+    1. Strip ``--`` single-line and ``/* */`` multi-line comments (the
+       shared regexes) so ``infra_assets/*x*/`` and ``infra_assets --x``
+       still expose the bare token.
+    2. Strip single-quoted string literals (shared regex, replaced with
+       ``''``): an identifier never lives inside a string literal, and
+       the indirect SQL-string vectors are refused BY FUNCTION NAME
+       below, so dropping literal content avoids false refusals on data
+       (``WHERE x = 'infra_assets'`` is not a reference).
+    3. Strip identifier quoting: ``"``, ``[`` and ``]`` become a space,
+       so ``"infra_assets"`` and ``[infra_assets]`` reduce to the bare
+       token.
+    4. Case-fold (lower) so ``Infra_Assets`` matches.
+    5. Collapse whitespace (``\\s+`` → one space) so boundaries are
+       stable.
+
+    Args:
+        query: The raw SQL text.
+
+    Returns:
+        The normalized text for word-boundary matching.
+    """
+    text = _RE_SINGLE_LINE_COMMENT.sub("", query)
+    text = _RE_MULTI_LINE_COMMENT.sub("", text)
+    text = _RE_STRING_LITERAL.sub("''", text)
+    text = text.replace('"', " ").replace("[", " ").replace("]", " ")
+    text = text.lower()
+    text = re.sub(r"\s+", " ", text)
+    return text
+
+
+def _validate_select_only(
+    query: str, *, enforce_table_denylist: bool = True
+) -> None:
     """Validate that a SQL query is SELECT-only.
 
     Defense-in-depth guard. Not a complete SQL parser — it cannot catch
@@ -139,14 +248,28 @@ def _validate_select_only(query: str) -> None:
        ``REPLACE`` is matched only in its statement form (``REPLACE
        INTO``) — the read-only ``replace(s, from, to)`` scalar function
        is allowed.
+    7. Table-level denylist (when ``enforce_table_denylist``): normalize
+       the query (:func:`_normalize_for_identifier_scan`) and refuse any
+       identifier-boundary reference to a table in
+       :data:`DENYLISTED_TABLES` or to an indirect-read SQL function
+       family (:data:`DENYLISTED_SQL_READ_FUNCTIONS`), raising
+       :class:`DenylistedTableError` naming the table/function. This
+       check is NAME-BASED: it cannot see through a VIEW over the table
+       (a view is a different identifier) and it does not resolve
+       schemas or aliases.
 
     Args:
         query: The SQL query text to validate.
+        enforce_table_denylist: Apply check 7. Defaults to ``True`` so a
+            caller that passes nothing is refused (fail closed). Only
+            agent ids in :data:`TABLE_DENYLIST_EXEMPT_AGENTS` skip it.
 
     Raises:
         ValueError: If the query is empty, does not start with
             ``SELECT``/``WITH``, contains multiple statements, or
             contains a forbidden keyword.
+        DenylistedTableError: (a ``ValueError``) If the query references
+            a denylisted table or indirect-read SQL function.
     """
     if not query or not query.strip():
         raise ValueError("Query cannot be empty")
@@ -202,6 +325,27 @@ def _validate_select_only(query: str) -> None:
                 f"Only SELECT queries are allowed."
             )
 
+    # 7: Table-level denylist (identifier scan on normalized text).
+    # Runs AFTER the keyword checks so a DML/DDL query keeps its
+    # existing error message; this step only narrows what a SELECT may
+    # read. NAME-BASED (see docstring): a VIEW over the table is a
+    # different identifier and is not caught here.
+    if enforce_table_denylist:
+        normalized = _normalize_for_identifier_scan(query)
+        for table in DENYLISTED_TABLES:
+            if re.search(rf"\b{re.escape(table)}\b", normalized):
+                raise DenylistedTableError(
+                    f"Table '{table}' is denylisted: it is not reachable "
+                    f"through the SQL read surface."
+                )
+        for stem in _DENYLISTED_FUNCTION_STEMS:
+            match = re.search(rf"\b({stem})\w*\b", normalized)
+            if match:
+                raise DenylistedTableError(
+                    f"SQL function '{match.group(0)}' is denylisted: it can "
+                    f"read a denylisted table indirectly."
+                )
+
 
 def _format_conn_row(row: dict[str, Any]) -> str:
     """Format a single public-dict connection row as a markdown table row.
@@ -230,6 +374,7 @@ def create_db_tools(
     current_instance_id: str,
     repository: "DbConnectionRepository",
     pool_manager: "ConnectionPoolManager",
+    agent_id: str = "",
 ) -> list:
     """Create database tools with injected shared services.
 
@@ -257,6 +402,10 @@ def create_db_tools(
             ``manager.db_connection_repository``.
         pool_manager: Shared :class:`ConnectionPoolManager` from
             ``manager.db_pool_manager``.
+        agent_id: Caller agent id. Used ONLY to consult
+            :data:`TABLE_DENYLIST_EXEMPT_AGENTS` (empty by default =
+            fail closed, every caller enforces the table denylist).
+            Keyword-compatible with existing callers/tests.
 
     Returns:
         A list of 5 tool functions:
@@ -520,8 +669,15 @@ Returns:
         """Run a read-only SELECT query against a PostgreSQL connection. Use tool_help("db_postgres_dml_select") for details."""
         try:
             # SELECT-only guard runs BEFORE any network I/O so that a
-            # forbidden query never reaches the database.
-            _validate_select_only(query)
+            # forbidden query never reaches the database. The table
+            # denylist is enforced unless this agent is explicitly
+            # exempt (TABLE_DENYLIST_EXEMPT_AGENTS is empty by default).
+            _validate_select_only(
+                query,
+                enforce_table_denylist=(
+                    agent_id not in TABLE_DENYLIST_EXEMPT_AGENTS
+                ),
+            )
         except ValueError as exc:
             # The guard raises ValueError with a sanitized message (no
             # user-supplied data is echoed), but the convention is to
@@ -623,16 +779,18 @@ Returns:
 
 The query is first passed through a SELECT-only guard that strips
 comments and string literals, then checks for forbidden DML/DDL
-keywords. Allowed queries are dispatched through the shared
-:class:`ConnectionPoolManager` which fetches rows as dicts and
-truncates to ``max_rows``.
+keywords, then refuses any reference to a denylisted table (or to an
+SQL function that could read one indirectly). Allowed queries are
+dispatched through the shared :class:`ConnectionPoolManager` which
+fetches rows as dicts and truncates to ``max_rows``.
 
 Args:
     connection_name: Name of a connection registered via ``db_conn_add``.
     query: A SQL query. Must start with ``SELECT`` or ``WITH`` (CTE).
         DML/DDL keywords (``INSERT``, ``UPDATE``, ``DELETE``, ``DROP``,
         ``CREATE``, ``SELECT ... INTO``, etc.) are rejected before the
-        query is sent to the database.
+        query is sent to the database, as are denylisted tables and
+        indirect-read functions.
     timeout: Maximum wall-clock seconds to wait for the query
         (default 30).
     max_rows: Maximum number of rows to return (default 1000). The

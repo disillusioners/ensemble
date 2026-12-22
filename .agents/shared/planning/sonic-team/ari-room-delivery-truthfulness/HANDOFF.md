@@ -4,20 +4,35 @@ Lane: sonic-developer · Task: ari-room-delivery-truthfulness · Commissioned by
 (c0bf0f34) for the Emperor, 2026-12-21. Board: wi-24f01aa2. Anomaly: a5a7364f.
 
 Branch `feature/ari-room-delivery-truthfulness` · base `45376a676877011bf06fffaa61e252ae08e8897f`
-(origin/latest at plan-open) · merged tip `a6a813c69f6b3d8b263a3a2227fedf16a1183a2a` (the handoff commit and the final version bump sit on
-top of it). Release slot **v0.32.124**; version 0.32.123 -> 0.32.124 by the house
+(origin/latest at plan-open) · merged tip `55ce1def8c004cb037d84f3111d701373c57eda5` (the handoff commit and the final version bump sit on
+top of it). Release slot **v0.32.126**; version 0.32.125 -> 0.32.126 by the house
 `scripts/bump_version.py patch` (4-file version fileset).
 
-THE SLOT MOVED TWICE UNDER THIS LANE (a release-slot race with the ba-agent
-lane, recorded here rather than hidden). v0.32.122 was free when the plan was cut
-and this lane's first bump took it — but the ba-agent lane's fix round then
-bumped and PUSHED v0.32.122; `origin/latest` moved twice under this lane
-(49ec0ae1b -> 04337ad8d -> df79688c6), and the ba-agent lane then took and
-pushed v0.32.123 as well. Every move was handled the house way: `git fetch
-origin latest`, verify the moved commits touch none of this lane's files, merge
---no-ff, re-run the gates, re-cut the version, never a force-push, never a
-force-updated tag. This lane's slot is therefore v0.32.124 (verified free on
-origin immediately before the push).
+THE SLOT MOVED UNDER THIS LANE, TWICE OVER (a release-slot race with the ba-agent
+lane, recorded here rather than hidden). This lane's FIRST cut was v0.32.122,
+taken by the ba-agent lane's fix round before it could be pushed; v0.32.123 was
+then taken the same way, and `origin/latest` moved under the lane FOUR times
+(49ec0ae1b -> 04337ad8d -> df79688c6 -> 502e7eac6). Every move was handled the
+house way: `git fetch origin latest`, verify the moved commits touch none of
+this lane's files, merge --no-ff, re-run the gates, re-cut the version, never a
+force-push, never a force-updated tag. v0.32.124 was this lane's first PUSHED
+cut (staged).
+
+The THIRD race landed mid-push: while this lane's `latest` push was in flight,
+the ba-db-grant lane bumped and PUSHED v0.32.125 (their commit 43371f73 is NOT
+in `origin/latest`), so this lane's own `git tag -a v0.32.125` was REFUSED with
+"tag already exists". A pushed tag is never force-updated: the version was
+re-cut to 0.32.126 and the tag re-cut as v0.32.126. The commissioner's two
+amendments (the decided-proposal filter and the PostgreSQL leg) are therefore
+released as **v0.32.126**, also staged, also NOT promoted. The v0.32.124 cut
+remains staged and pushed; the ceremony owns which cut it promotes, and
+v0.32.126 is the one that carries the amendments.
+
+KNOWN CONFLICT FOR THE MERGER (named, not hidden): this lane's history contains
+a 0.32.125 version bump and the ba-db-grant lane's branch carries its own
+0.32.125 bump, so the two branches touch the SAME version fileset from different
+bases. Merging their branches will need an explicit resolution of the four
+version files (this lane's tip says 0.32.126).
 
 STAGE ONLY. No live promote, no daemon restart, no config flip — the Emperor's 3-factor nonce
 ceremony owns the flip.
@@ -42,6 +57,8 @@ owner (one writer per file; no file is owned by two modules):
   `tests/unit/tools/test_room_post_author_feedback.py` (NEW),
   `tests/unit/tools/test_room_tools.py`,
   `tests/unit/tools/fixtures/module_level_inputs_c_base.json` (the "room" entry only)
+- **room-pg-leg** (the commissioner's PG amendment) — `tests/unit/repositories/test_room_pg_leg.py`
+  (NEW), `tests/helpers/room_pg_harness.py` (NEW)
 - **release version fileset** (not a module) — `daemon/__init__.py`, `pyproject.toml`,
   `tests/test_api.py`, `uv.lock`
 
@@ -152,11 +169,47 @@ still works on them.
   byte-identical by sha256); inside it the tool count stayed 7, the names and key order are
   unchanged, and only the two description strings moved — no hoist drift.
 
+**THE COMMISSIONER'S TWO AMENDMENTS (v0.32.126).**
+- **A DECIDED bounce is no longer "waiting".** The author-scoped proposal scan now
+  collects the decided proposal ids from the SAME scan window (a `task_decision` row
+  back-links its proposal via `source_message_id`) and excludes those proposals
+  BEFORE the FOR-YOU section renders — so a decided bounce leaves BOTH the FOR-YOU
+  lines AND the header's counts (it cannot inflate "n routed"). No new query, no new
+  read, no schema change; the block can only shrink (measured: 1253 chars / 313
+  est-tokens, unchanged). The new pin is MUTATION-PROVEN: the mutant withholds ONLY
+  the decision filter — the author-scope exclusion and the rest stay intact — and
+  under it the decided proposal returns as a line AND a count ("2 routed"), so the
+  pin discriminates on the decision filter alone.
+- **THE NEW SQL IS PROVEN ON REAL POSTGRESQL.** The house's disposable PostgreSQL
+  16.16 (127.0.0.1:5432) now carries the leg: a throwaway `room_pg_<hex>` scratch
+  schema in `ensemble_test` (the authenticating role cannot CREATE DATABASE, so the
+  disposable unit is a SCHEMA), `search_path` pointed at it, dropped in a `finally`
+  under a statement_timeout. Covered: `derive_pending_for_member` (addressed/tagged,
+  the cursor PAIR, the own-post exclusion, newest-limit), `advance_delivered_cursor`
+  (the monotonic MAX guard), `unread_count_excluding_self`, `get_instance_liveness`
+  and the BULK `list_instance_liveness` (the supersession flag, one statement for N
+  ids), RESTART SURVIVAL (a fresh engine still derives the same pending rows), and
+  the rolling-hour `ReviveBudget` (3 allowed, the 4th refused, per-seat, pruned after
+  an hour, and EMPTY after a restart — the documented in-memory trade). The PG
+  columns are JSONB there (NATIVE lists) versus JSON/TEXT on SQLite, so the leg
+  proves the native-list decode path. The harness FAILS LOUD on an unreachable
+  server — never a skip.
+  The gate command (run by the developer on the MERGED tree, not only by the module):
+  `cd <worktree> && set -a && . /home/nea/ensemble-src/.env && set +a && PG_TEST_HOST=127.0.0.1 PG_TEST_PORT=5432 PG_TEST_USER="$POSTGRES_USER" PG_TEST_PASSWORD="$POSTGRES_PASSWORD" PG_TEST_DB=ensemble_test .venv/bin/python -m pytest tests/unit/repositories/test_room_pg_leg.py -q -m postgres`
+  -> **`9 passed, 3 deselected in 10.73s`**. The hygiene probe after it: zero
+  `room_pg_*` schemas left, and `public.chatrooms/room_messages/chatroom_members/
+  instances/instance_supersessions` all ABSENT (never touched). Fail-loud proven:
+  the same command with `PG_TEST_PORT=5599` -> 9 errors, ZERO skips. The nine
+  PG-requiring tests carry the house's `@pytest.mark.postgres`, so the default
+  suite is NOT coloured (default run: `3 passed, 9 deselected`, 0 errors) and the
+  gate selects them with `-m postgres`.
+
 ## What is UNTESTED
 
-- **PostgreSQL.** Every new statement was exercised on SQLite only (the house room harness). The
-  PG dialect of the three new reads is unproven; `daemon/repositories/room/repository.py` compiles
-  for both, but no PG execution happened in this lane (no PG reachable from this host).
+- **PostgreSQL IS NOW PROVEN** for every new statement (the PG leg above: 9 passed on the house's
+  disposable PostgreSQL 16.16, fail-loud proven, hygiene proven). What remains UNPROVEN: the LIVE
+  nest's own PostgreSQL (10.44.0.2 — never contacted for a write; the leg ran against the local
+  disposable cluster), and the PG leg covers the NEW statements only, not the whole room suite.
 - **The live room and the live daemon.** No live daemon or DB was touched beyond the read-only
   reproduction at the top of this document. No live boot, and no daemon-restart proof that the
   FOR-YOU rows survive a restart — the durability claim rests on `derive_pending_for_member`
@@ -191,14 +244,14 @@ still works on them.
 - **The author-scoped proposal scan covers only the room's NEWEST 50 rows**: an older unread bounce
   authored by the member is silently not counted, and the digest's lookback of 6 means a run of
   more than 6 consecutive proposals leaves the shared digest short of 3 rows.
-- **A DECIDED bounce proposal can still read as "waiting"** in the author's FOR YOU. The scan
-  selects by kind + author + cursor and I could find no filter excluding a proposal that already
-  has a `task_decision` row. I raised this with the module's owner; the question was not answered
-  before the release window closed, so it is carried here as an open residual. Mitigations that
-  hold today: the decision row is visible in the shared digest, the proposal row is immutable, and
-  the author's read cursor retires it when they read the room. The fix, when taken, is free — the
-  decision rows are already inside the same scan window (filter by `source_message_id`, no new
-  query, no block growth).
+- **CLOSED IN v0.32.126 — a DECIDED bounce proposal no longer reads as "waiting".** This was the
+  residual I raised in the v0.32.124 handoff: the scan selected by kind + author + cursor with no
+  filter for a proposal that already had a `task_decision` row. The commissioner's ruling made it
+  a pre-gate amendment; it is fixed and pinned (the exclusion happens before the counts, and the
+  mutant withholds ONLY the decision filter). One narrow residue stays NAMED: the decision filter
+  reads the SAME 50-row scan window, so a decision whose own row has aged out of that window
+  would not be seen — but a decision is always appended AFTER the proposal it answers, so a
+  proposal still inside the window has its decision inside it too.
 - **The FOR-YOU section is FIXED content in the budget**: 5 rows x ~150 chars can empty the digest
   body in a multi-room share. The section is kept and the digest body is not — the tight-budget pin
   stays true, but a reviewer should accept "RECENT (last 3 · unread N):" with nothing under it.

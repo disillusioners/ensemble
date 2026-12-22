@@ -66,7 +66,7 @@ instead of being a one-off lane ritual.
   ==================  ========================================  ===========
   M1                  drop ``ba`` from the LEADER roster         roster
   M2                  drop the ari delegation row (rule.md)      front-door
-  M3                  plant ``db`` in the allow-list             absence
+  M3                  plant ``ens-db`` in the allow-list        absence
   M4                  corrupt one BA baseline row                baseline
   M5                  swap ``pok`` / ``nest-report`` order        allow-order
   M6                  strip the duty block from ba/rule.md       duty
@@ -77,6 +77,8 @@ instead of being a one-off lane ritual.
   M11                 add a write-capable ``instance`` grant     absence
   M12                 a spawn-capable allow is a live control    negative-control
   M13                 re-add the innate ``chart`` skill          runtime-path
+  M14                 grant ``db_conn_add`` (not denied)        db-grant
+  M15                 drop the ``db`` category                  db-grant
   ==================  ========================================  ===========
 
 PREDICTIONS are recorded in each leg's docstring (BEFORE the leg runs); the
@@ -132,6 +134,7 @@ BA_TOOLS_ALLOW: list[str] = [
     "explore",
     "todo",
     "context",
+    "db",
     "self",
     "help",
     "time",
@@ -141,16 +144,12 @@ BA_TOOLS_ALLOW: list[str] = [
 
 #: The deny-list.  ``edit_file`` is withheld explicitly: BA CREATES its one
 #: document and never MODIFIES one (rule.md Cardinal 3 + Guideline 7).
-BA_TOOLS_DENY: list[str] = ["edit_file"]
+BA_TOOLS_DENY: list[str] = ["edit_file", "db_conn_add", "db_conn_delete"]
 
 #: The DELIBERATE absences — the categories BA does NOT hold, each with the
 #: reason it is withheld.  A grant that is not deliberate is a defect, so
 #: the WHY is pinned next to the WHAT.
 WITHHELD_CATEGORIES: dict[str, str] = {
-    "db": (
-        "the credential-bearing table hazard — raw rows would put BA in the "
-        "position of designing against data it was never asked to interpret"
-    ),
     "ens-db": (
         "the credential-bearing table hazard — same reason as 'db', plus it "
         "carries the external-connection registry"
@@ -438,7 +437,7 @@ def _check_meta_shape(fx: BaFixture) -> None:
     assert meta.get("name") == "Business Analyst (BA)", (
         f"agent name must be 'Business Analyst (BA)', got {meta.get('name')!r}"
     )
-    assert meta.get("version") == "1.0.1", (
+    assert meta.get("version") == "1.1.0", (
         f"version must be '1.0.1', got {meta.get('version')!r}"
     )
     assert meta.get("llm_model") == "agentic", (
@@ -505,6 +504,34 @@ def _check_absence(fx: BaFixture) -> None:
     assert "edit_file" in deny, (
         f"tools.deny must withhold 'edit_file' explicitly, got {sorted(deny)!r}"
     )
+
+
+def _check_db_grant(fx: BaFixture) -> None:
+    """The ``db`` grant resolves to EXACTLY the three read tools.
+
+    ``db_conn_add`` / ``db_conn_delete`` are denied by name (deny wins),
+    so the resolved db surface is the three read tools and nothing else.
+    """
+    from daemon.tools.instance import resolve_tool_filter
+
+    categories = _real_tool_categories()
+    resolved = resolve_tool_filter(
+        allow=fx.meta.get("tools", {}).get("allow"),
+        deny=fx.meta.get("tools", {}).get("deny"),
+        tool_categories=categories,
+    )
+    assert resolved is not None, "BA's allow-list must resolve to a tool set"
+    db_tools = set(categories.get("db", []))
+    db_resolved = resolved & db_tools
+    assert db_resolved == {"db_conn_list", "db_conn_test", "db_postgres_dml_select"}, (
+        "the resolved db surface must be exactly the three read tools; got "
+        f"{sorted(db_resolved)!r}"
+    )
+    for write_tool in ("db_conn_add", "db_conn_delete"):
+        assert write_tool not in resolved, (
+            f"{write_tool} must NOT resolve for BA (deny wins); got "
+            f"{sorted(resolved)!r}"
+        )
 
 
 def _runtime_path_chart_grant(fx: BaFixture) -> bool:
@@ -696,6 +723,7 @@ CHECKERS = {
     "meta": _check_meta_shape,
     "allow-order": _check_allow_order,
     "absence": _check_absence,
+    "db-grant": _check_db_grant,
     "runtime-path": _check_runtime_path_no_chart_grant,
     "roster": _check_rosters,
     "front-door": _check_front_door,
@@ -734,8 +762,8 @@ class TestBaMetaContract:
 
     def test_deny_list_withholds_the_edit_lane_by_name(self) -> None:
         deny = _load_meta()["tools"]["deny"]
-        assert deny == ["edit_file"], (
-            f"tools.deny must be ['edit_file'], got {deny!r}"
+        assert deny == ["edit_file", "db_conn_add", "db_conn_delete"], (
+            f"tools.deny must be ['edit_file', 'db_conn_add', 'db_conn_delete'], got {deny!r}"
         )
 
     def test_team_members_is_empty_the_agent_is_a_leaf(self) -> None:
@@ -780,7 +808,7 @@ class TestBaRegistration:
         meta = registry.get_resolved("ba")
         assert meta is not None, "registry.get_resolved('ba') must return metadata"
         assert meta.id == "ba", f"id mismatch: {meta.id}"
-        assert meta.version == "1.0.1", f"version mismatch: {meta.version}"
+        assert meta.version == "1.1.0", f"version mismatch: {meta.version}"
 
     def test_registry_scans_THIS_worktrees_agents_dir(self) -> None:
         """The registry the real resolver uses must point at THIS tree.
@@ -836,7 +864,8 @@ class TestBaRegistration:
                      "grep_files", "explore", "todo_list_create", "todo_view",
                      "list_context", "read_context", "inner_soul",
                      "access_memory", "tool_help", "time", "pok_query",
-                     "pok_upsert", "report_anomaly"):
+                     "pok_upsert", "report_anomaly", "db_conn_list",
+                     "db_conn_test", "db_postgres_dml_select"):
             assert tool in resolved, f"{tool} should resolve for BA"
         # The edit lane is withheld BY NAME (deny wins over the category).
         assert "edit_file" not in resolved, (
@@ -844,8 +873,8 @@ class TestBaRegistration:
         )
         # The negative space stays negative — REAL tool names only.
         for tool in ("spawn_instance", "send_message", "terminate_instance",
-                     "bash", "proc_run", "db_conn_list",
-                     "db_postgres_dml_select", "ens_db_postgres_select",
+                     "bash", "proc_run", "db_conn_add",
+                     "db_conn_delete", "ens_db_postgres_select",
                      "ask_questions", "generate_chart", "experience",
                      "mcp_rpc_command"):
             assert tool not in resolved, (
@@ -856,6 +885,29 @@ class TestBaRegistration:
         assert not any(tool.startswith("mcp_") for tool in resolved), (
             f"no MCP tool may resolve for BA; got {sorted(resolved)!r}"
         )
+
+    def test_db_grant_resolves_the_read_surface_only(self) -> None:
+        """The ``db`` grant resolves to exactly the three read tools."""
+        from daemon.tools.instance import resolve_tool_filter
+
+        resolved = resolve_tool_filter(
+            allow=BA_TOOLS_ALLOW,
+            deny=BA_TOOLS_DENY,
+            tool_categories=_real_tool_categories(),
+        )
+        assert resolved is not None
+        categories = _real_tool_categories()
+        db_tools = set(categories.get("db", []))
+        assert (resolved & db_tools) == {
+            "db_conn_list", "db_conn_test", "db_postgres_dml_select"
+        }, (
+            "the resolved db surface must be exactly the three read tools; "
+            f"got {sorted(resolved & db_tools)!r}"
+        )
+        for write_tool in ("db_conn_add", "db_conn_delete"):
+            assert write_tool not in resolved, (
+                f"{write_tool} must NOT resolve for BA (deny wins)"
+            )
 
     def test_filter_resolution_negative_control_is_live(self) -> None:
         """The negative control: a spawn-capable allow DOES resolve spawn tools.
@@ -1202,10 +1254,10 @@ class TestBaMutationMatrix:
         self._expect_red("front-door", fx)
 
     # -- M3 ------------------------------------------------------------------
-    def test_M3_planting_db_in_the_allow_goes_red(self) -> None:
-        """PREDICTION: RED — the absence leg must fail once 'db' is granted."""
+    def test_M3_planting_ens_db_in_the_allow_goes_red(self) -> None:
+        """PREDICTION: RED — the absence leg must fail once 'ens-db' is granted."""
         fx = self._mutated()
-        fx.meta["tools"]["allow"] = [*fx.meta["tools"]["allow"], "db"]
+        fx.meta["tools"]["allow"] = [*fx.meta["tools"]["allow"], "ens-db"]
         self._expect_red("absence", fx)
 
     # -- M4 ------------------------------------------------------------------
@@ -1317,6 +1369,28 @@ class TestBaMutationMatrix:
         fx = self._mutated()
         fx.meta["innate_skills"] = [*fx.meta.get("innate_skills", []), "chart"]
         self._expect_red("runtime-path", fx)
+
+
+    # -- M14 -----------------------------------------------------------------
+    def test_M14_adding_db_conn_add_to_allow_goes_red(self) -> None:
+        """PREDICTION: RED — the db-grant leg must fail once 'db_conn_add'
+        is granted (added to ALLOW, not denied)."""
+        fx = self._mutated()
+        fx.meta["tools"]["allow"] = [*fx.meta["tools"]["allow"], "db_conn_add"]
+        fx.meta["tools"]["deny"] = [
+            d for d in fx.meta["tools"]["deny"] if d != "db_conn_add"
+        ]
+        self._expect_red("db-grant", fx)
+
+    # -- M15 -----------------------------------------------------------------
+    def test_M15_dropping_db_from_allow_goes_red(self) -> None:
+        """PREDICTION: RED — the db-grant leg must fail once the 'db'
+        category is no longer granted."""
+        fx = self._mutated()
+        fx.meta["tools"]["allow"] = [
+            a for a in fx.meta["tools"]["allow"] if a != "db"
+        ]
+        self._expect_red("db-grant", fx)
 
 
 if __name__ == "__main__":  # pragma: no cover
