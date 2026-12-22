@@ -83,8 +83,10 @@
 #   - F11: the PYTEST scratch root is pinned to a fresh mktemp OUTSIDE the
 #     worktree (ENSEMBLE_PYTEST_SCRATCH_ROOT) and pytest's cache provider is
 #     disabled (-p no:cacheprovider), so the pack leaves NO gitignored
-#     scratch inside the tree (`git status --porcelain --ignored` must show
-#     no .pytest-scratch / .pytest_cache after a run).
+#     scratch inside the tree.  The residue leg at the end is EXECUTED, not
+#     asserted by comment: it diffs `git status --porcelain --ignored`
+#     against a baseline taken before the pack's own work (the default
+#     porcelain view cannot see a gitignored artefact).
 #   - SLICING PROOF: every declared file must collect >=1 node.
 #   - VACUOUS-VERDICT GUARD: zero passed tests or no summary line = FAIL.
 #   - Output: header, the legs, `RESULT: PASS|FAIL|TIMEOUT`.
@@ -154,6 +156,13 @@ mkdir -p "$SCRATCH_ROOT/mutations" "$SCRATCH_ROOT/backup" || {
   echo "RESULT: FAIL (cannot create $SCRATCH_ROOT)"; exit 1; }
 FAKE_HOME="$SCRATCH_ROOT/fake-home"
 mkdir -p "$FAKE_HOME" && chmod 700 "$FAKE_HOME"
+
+# ── the F11 baseline (BEFORE the pack's own work starts) ─────────────────
+# The EXECUTED residue leg at the end diffs against this: `git status
+# --porcelain --ignored` is the only view that sees a GITIGNORED artefact, and
+# a baseline taken now means the leg blames only what THIS run leaves behind.
+F11_BASELINE="$SCRATCH_ROOT/f11-status-baseline.txt"
+git status --porcelain --ignored > "$F11_BASELINE" 2>&1
 
 # ── the PYTEST scratch root (F11): OUTSIDE the worktree, VOLATILE ────────
 # WHY (F11 — the fresh-tester's Class-3 fence failure): the repo's root
@@ -328,7 +337,11 @@ import tempfile
 from pathlib import Path
 
 repo = Path(sys.argv[1]).resolve()
-harness = repo / "scripts" / "maintenance" / "rag_health_probe_proof.py"
+# The census rule (front door ruling): ONLY the runner stays declared under
+# scripts/maintenance/; the proof harness lives at tests/manual/rag-health-probe/
+# and is referenced BY PATH.  Built as components (never a concatenated
+# string) so a future relocation is a one-line change here.
+harness = repo / "tests" / "manual" / "rag-health-probe" / "rag_health_probe_proof.py"
 
 spec = importlib.util.spec_from_file_location("rag_proof", harness)
 mod = importlib.util.module_from_spec(spec)
@@ -917,6 +930,34 @@ restore_all
 MUTATED_FILES=()
 CREATED_FILES=()
 
+# ══════════════════════════════════════════════════════════════════════════
+# F11 (EXECUTED) — the pack leaves NOTHING inside the worktree
+# ══════════════════════════════════════════════════════════════════════════
+# The out-of-tree scratch mechanism above is asserted here by RUNNING it, not
+# by a comment: the verification view is `git status --porcelain --ignored`
+# (the default porcelain view CANNOT see a GITIGNORED artefact — exactly why
+# the earlier in-tree pytest scratch was invisible).  The baseline was taken
+# BEFORE the pack's own work started, so this leg blames only what THIS run
+# leaves behind: a mutated file not restored, a `.packbak` stray, a pytest
+# cache/scratch dir, anything.
+if ! git rev-parse --is-inside-work-tree > /dev/null 2>&1; then
+  echo "F11: not inside a git worktree — the residue check cannot run  [FAIL]"
+  echo "RESULT: FAIL"
+  exit 1
+fi
+F11_AFTER="$SCRATCH_ROOT/f11-status-after.txt"
+git status --porcelain --ignored > "$F11_AFTER" 2>&1
+if ! diff -u "$F11_BASELINE" "$F11_AFTER" > "$SCRATCH_ROOT/f11-status-diff.txt"; then
+  echo ""
+  echo "F11: THE PACK LEFT RESIDUE INSIDE THE WORKTREE  [FAIL]" >&2
+  echo "     (git status --porcelain --ignored changed during the run)" >&2
+  cat "$SCRATCH_ROOT/f11-status-diff.txt" >&2
+  echo "RESULT: FAIL"
+  exit 1
+fi
+echo ""
+echo "--- F11: no residue inside the worktree (git status --porcelain --ignored unchanged) ---"
+
 if [ "$MUTATION_FAILURES" -ne 0 ]; then
   echo ""
   echo "MUTATION CEREMONY: ${MUTATION_FAILURES} leg(s) FAILED — a pin that is not mutation-proven proves nothing"
@@ -926,7 +967,7 @@ fi
 
 echo ""
 echo "MUTATION CEREMONY: all 17 legs turned RED when planted and GREEN when restored"
-echo "SUMMARY: the GREEN baseline + the committed enumerator gate + the LEG 8 harness leg + the mutation ceremony"
+echo "SUMMARY: the GREEN baseline + the committed enumerator gate + the LEG 8 harness leg + the mutation ceremony + the F11 residue leg"
 echo "NOTE: LEG 9 (the REAL send to a TEST room + the operator's ari-seat DM) stays OPERATOR-GATED"
 echo "      and is NOT discharged by this pack — THE GATE MUST NEVER CLOSE ON LEG 1–8 ALONE."
 echo "RESULT: PASS"
