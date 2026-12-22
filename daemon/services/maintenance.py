@@ -141,6 +141,7 @@ exposes it as an env-tunable; the leader adjudicates the aggressiveness.
 
 import asyncio
 import logging
+import math
 import os
 import time
 from dataclasses import dataclass, field
@@ -487,6 +488,21 @@ BLOB_BYTES_ALERT_THRESHOLD_ENV = "ENSEMBLE_CHECKPOINT_BLOB_BYTES_ALERT"
 #: The default alert threshold in bytes (32 GiB).
 DEFAULT_BLOB_BYTES_ALERT_THRESHOLD = 32 * 1024 * 1024 * 1024
 
+#: The MINIMUM legal fast-tick interval, in seconds (design §3.1 step 2).
+#: A per-job ``check_interval_seconds`` below this would busy-loop the
+#: event loop. The comparison sites READ THIS GLOBAL AT CALL TIME
+#: (``register()``) and at construction time (``MaintenanceJob.__post_init__``)
+#: — never a captured default — so a test can monkeypatch it (mutation M1)
+#: and the very next registration honours the patched floor.
+MIN_CHECK_INTERVAL_SECONDS = 1.0
+
+#: The fast-tick lane's INITIAL delay (A2): a fast job sleeps this long
+#: BEFORE its first cycle, so its first run does not land seconds after
+#: the boot auto-test against a strained dependency (measured RAG-host
+#: outages, 2026-12-21). Module-level so the injectable-clock tests
+#: (§6 A8 — "no wall-clock sleeps beyond the patched floor") can patch it.
+FAST_TICK_INITIAL_DELAY_SECONDS = 30.0
+
 
 
 @dataclass
@@ -517,6 +533,49 @@ class MaintenanceJob:
     last_attempt_ts: datetime | None = None
     #: The current idle-gate skip streak — reset on every success.
     consecutive_skips: int = 0
+    # ── FAST-TICK LANE (design §3.1 step 1) ────────────────────────
+    #: An OPTIONAL per-job own tick, in seconds. ``None`` (the default
+    #: for EVERY existing job) keeps the job on the main maintenance
+    #: loop exactly as before; a value ≥ :data:`MIN_CHECK_INTERVAL_SECONDS`
+    #: gives the job a DEDICATED task (spawned by :meth:`MaintenanceService.start`)
+    #: and EXCLUDES it from the main loop entirely. TRAILING by contract:
+    #: ``last_run``/``execute_fn`` above are non-default fields, so a
+    #: defaulted field placed before them would be a ``TypeError`` at import.
+    check_interval_seconds: float | None = None
+
+    def __post_init__(self) -> None:
+        # ── A8 — construction-time validation (§3.1 step 3) ─────────
+        # The dataclass is constructible OUTSIDE ``register()``; without
+        # this guard a direct ``MaintenanceJob(check_interval_seconds=0)``
+        # would busy-loop the event loop. Reads the module global
+        # :data:`MIN_CHECK_INTERVAL_SECONDS` AT CONSTRUCTION TIME.
+        if self.check_interval_seconds is None:
+            return
+        try:
+            interval = float(self.check_interval_seconds)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"job '{self.name}': check_interval_seconds must be a number, "
+                f"got {self.check_interval_seconds!r}"
+            ) from exc
+        if not math.isfinite(interval):
+            raise ValueError(
+                f"job '{self.name}': check_interval_seconds must be finite, "
+                f"got {interval!r}"
+            )
+        if interval < MIN_CHECK_INTERVAL_SECONDS:
+            raise ValueError(
+                f"job '{self.name}': check_interval_seconds={interval}s is below "
+                f"MIN_CHECK_INTERVAL_SECONDS={MIN_CHECK_INTERVAL_SECONDS}s — "
+                "a sub-second fast tick would busy-loop the event loop"
+            )
+        if self.min_interval_hours <= 0:
+            raise ValueError(
+                f"job '{self.name}': check_interval_seconds={interval}s requires "
+                f"min_interval_hours > 0 (got {self.min_interval_hours}) — an "
+                "interval <= 0 DISABLES the job in _is_due, so a fast tick on "
+                "a disabled job would never run"
+            )
 
 
 class MaintenanceService:
@@ -581,7 +640,8 @@ class MaintenanceService:
         last_run: datetime | None = None,
         idle_policy: str | None = None,
         max_staleness_hours: float | None = None,
-    ) -> None:
+        check_interval_seconds: float | None = None,
+    ) -> bool:
         """Register a maintenance job.
 
         Args:
@@ -603,7 +663,70 @@ class MaintenanceService:
             max_staleness_hours: Optional explicit anti-starvation
                 guarantee (hours). ``None`` (the default) resolves the
                 value from :data:`JOB_MAX_STALENESS_HOURS` by job name.
+            check_interval_seconds: FAST-TICK LANE (§3.1 step 2) — an
+                optional per-job own tick in seconds. ``None`` (the
+                default for EVERY existing job) keeps the job on the
+                main loop; a value ≥ :data:`MIN_CHECK_INTERVAL_SECONDS`
+                gives the job a dedicated task spawned by :meth:`start`
+                and excludes it from the main loop. Must be paired with
+                ``min_interval_hours > 0`` (an interval <= 0 disables a
+                job in ``_is_due``, so a fast tick on a disabled job
+                could never run).
+
+        Returns:
+            ``True`` when the job was registered; ``False`` when the
+            registration was REFUSED (a fast-interval job offered after
+            :meth:`start` — its dedicated task can no longer be spawned,
+            §3.1 step 9). The refusal is never silent: it logs ERROR
+            with the job name and the reason. The 15 pre-existing call
+            sites ignore the return, so their behaviour is unchanged.
         """
+        # ── FAST-TICK VALIDATION (A1) ─────────────────────────────────
+        # Reads the module global AT CALL TIME (never a captured
+        # default) so a monkeypatched MIN_CHECK_INTERVAL_SECONDS is
+        # honoured by the very next registration.
+        if check_interval_seconds is not None:
+            try:
+                interval = float(check_interval_seconds)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    f"job '{name}': check_interval_seconds must be a number, "
+                    f"got {check_interval_seconds!r}"
+                ) from exc
+            if not math.isfinite(interval):
+                raise ValueError(
+                    f"job '{name}': check_interval_seconds must be finite, "
+                    f"got {interval!r}"
+                )
+            if interval < MIN_CHECK_INTERVAL_SECONDS:
+                raise ValueError(
+                    f"job '{name}': check_interval_seconds={interval}s is below "
+                    f"MIN_CHECK_INTERVAL_SECONDS={MIN_CHECK_INTERVAL_SECONDS}s — "
+                    "a sub-second fast tick would busy-loop the event loop"
+                )
+            if min_interval_hours <= 0:
+                raise ValueError(
+                    f"job '{name}': check_interval_seconds={interval}s requires "
+                    f"min_interval_hours > 0 (got {min_interval_hours}) — an "
+                    "interval <= 0 DISABLES the job in _is_due"
+                )
+
+        # ── A4 — post-start registration of a fast job is REFUSED
+        # VISIBLY (§3.1 step 9). The dedicated task is spawned ONLY in
+        # start(); a fast job registered after start() would be skipped
+        # by the main loop AND have no owning task — a job that could
+        # never run. No job is registered; the caller may check False.
+        if check_interval_seconds is not None and self._running:
+            logger.error(
+                "Maintenance registration REFUSED: job '%s' declares "
+                "check_interval_seconds=%s but the service is already "
+                "running — a post-start fast job has no owning task. "
+                "Register fast jobs BEFORE start() (the manager does).",
+                name,
+                check_interval_seconds,
+            )
+            return False
+
         job = MaintenanceJob(
             name=name,
             min_interval_hours=min_interval_hours,
@@ -619,9 +742,11 @@ class MaintenanceService:
                 if max_staleness_hours is not None
                 else JOB_MAX_STALENESS_HOURS.get(name)
             ),
+            check_interval_seconds=check_interval_seconds,
         )
         self._jobs.append(job)
         logger.debug(f"Registered maintenance job: {name} (interval={min_interval_hours}h)")
+        return True
 
     def set_state_store(self, store: "MaintenanceStateStore | None") -> None:
         """Wire the persisted-state seam (the restart-clock invariant).
@@ -697,6 +822,46 @@ class MaintenanceService:
             logger.warning(f"Maintenance state hydration failed: {e}")
 
         self._task = asyncio.create_task(self._loop())
+
+        # ── FAST-TICK LANE (§3.1 step 7) ─────────────────────────────
+        # One dedicated task per job that declared ``check_interval_seconds``.
+        # Created AFTER the main-loop task above (unchanged, created FIRST).
+        # NOTE: ``__init__`` is intentionally NOT touched (protected) — the
+        # dict lives here, so a never-started service has no attribute and
+        # ``stop()``/``job_metrics()`` read it through ``getattr``.
+        self._job_tasks: dict[str, asyncio.Task] = {}
+        self._job_spawn_errors: dict[str, str] = {}
+        for fast_job in self._jobs:
+            if fast_job.check_interval_seconds is None:
+                continue
+            try:
+                self._job_tasks[fast_job.name] = asyncio.create_task(
+                    self._job_loop(fast_job)
+                )
+                logger.info(
+                    "Maintenance fast-tick task started for '%s' "
+                    "(check_interval_seconds=%ss, initial delay=%ss)",
+                    fast_job.name,
+                    fast_job.check_interval_seconds,
+                    FAST_TICK_INITIAL_DELAY_SECONDS,
+                )
+            except Exception as e:  # noqa: BLE001 — A3: a spawn failure is LOUD, never boot-fatal
+                # ``manager.py`` awaits ``start()`` UNGUARDED: an exception
+                # escaping here would abort boot for ALL 15 existing jobs.
+                # A3: the failure is LOUD (this ERROR log + the ``spawn_error``
+                # entry in ``job_metrics()``) and the job stays UNOWNED for
+                # the process lifetime — it is skipped by the main loop and
+                # retried only on the next start(); Leg B covers it as
+                # redundant probing meanwhile.
+                logger.error(
+                    "Maintenance fast-tick task spawn FAILED for '%s': %s — "
+                    "the job is UNOWNED for this process lifetime (no task "
+                    "owns it; it is excluded from the main loop)",
+                    fast_job.name,
+                    e,
+                )
+                self._job_spawn_errors[fast_job.name] = str(e)
+
         logger.info("Maintenance service started")
 
     async def stop(self) -> None:
@@ -705,6 +870,23 @@ class MaintenanceService:
             return
 
         self._running = False
+
+        # ── FAST-TICK LANE (§3.1 step 8 / B3, M5) ─────────────────────
+        # Cancel the per-job fast-tick tasks BEFORE the main ``_task``
+        # handling below (which is unchanged). The house swallow is
+        # LOAD-BEARING: ``manager.stop()`` runs its shutdown steps in a
+        # loop that catches ``Exception`` only — a stray
+        # ``CancelledError`` escaping this method would skip
+        # ``dispose_db_pools`` and every later shutdown step (a
+        # stop-semantics change for EVERY job).
+        for task in (getattr(self, "_job_tasks", None) or {}).values():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        if getattr(self, "_job_tasks", None) is not None:
+            self._job_tasks = {}
 
         if self._task:
             self._task.cancel()
@@ -735,6 +917,35 @@ class MaintenanceService:
 
             await asyncio.sleep(self._check_interval)
 
+    async def _job_loop(self, job: MaintenanceJob) -> None:
+        """FAST-TICK LANE (§3.1 step 6): the dedicated loop for ONE job
+        that declared ``check_interval_seconds``.
+
+        Discipline (A9): ``_is_due`` and ``_run_one`` live INSIDE the
+        try; ``asyncio.sleep`` lives OUTSIDE it — a ``CancelledError``
+        raised at the sleep await must never be swallowed by the
+        ``except Exception`` (``stop()`` depends on its propagation,
+        mutation M5). ``except Exception`` ONLY — CancelledError
+        propagates. The tick reuses the SAME ``_is_due``/``_run_one``
+        pair as the main loop (one service, one contract — not a
+        second scheduler).
+        """
+        # A2 — the 30 s initial delay: the fast job's FIRST run must not
+        # land seconds after the boot auto-test against a strained
+        # dependency. Module-level constant (injectable clock, §6 A8).
+        await asyncio.sleep(FAST_TICK_INITIAL_DELAY_SECONDS)
+
+        while self._running:
+            try:
+                if self._is_due(job):
+                    await self._run_one(job)
+            except Exception as e:
+                logger.error(
+                    f"Maintenance fast-tick job '{job.name}' cycle failed: {e}"
+                )
+
+            await asyncio.sleep(job.check_interval_seconds)
+
     async def _run_pending_jobs(self) -> None:
         """Check each job and run those that are due, subject to the job's own idle policy.
 
@@ -750,53 +961,73 @@ class MaintenanceService:
           VACUUM), whose contention with live traffic is real.
         """
         for job in self._jobs:
+            # ── FAST-TICK EXCLUSION (§3.1 step 5) ─────────────────────
+            # A job with its own ``check_interval_seconds`` is owned by
+            # its dedicated task (spawned in ``start()``) and NEVER runs
+            # from the main loop. For every pre-existing job the field
+            # is ``None``, so this branch is a no-op today.
+            if job.check_interval_seconds is not None:
+                continue
+
             if not self._is_due(job):
                 continue
 
-            # ITEM 2 (review cycle 1): ``forced`` is computed ONLY for
-            # idle-gated jobs. An override on an UN_GATED job is inert
-            # (set_max_staleness_hours refuses it, and hydration skips
-            # it) — but even if a stale attribute ever survived, the
-            # policy conjunction below keeps the "despite a busy
-            # system" line TRUTHFUL: it must never print for a job
-            # that was never waiting on the gate.
-            gated = job.idle_policy == IdlePolicy.IDLE_GATED
-            forced = gated and self._is_stale(job)
-            if gated and not forced:
-                # ``_is_idle`` is async because it wraps a sync ``list_all_pending``
-                # DB call in ``asyncio.to_thread`` to keep the event loop responsive
-                # under SQLite WAL write contention.
-                if not await self._is_idle():
-                    self._record_skip(job, "system not idle")
-                    continue
-            elif forced:
-                logger.warning(
-                    "Maintenance job '%s' running despite a busy system: "
-                    "max_staleness_hours=%s exceeded (last_success_ts=%s) "
-                    "— the guaranteed-execution override fired",
-                    job.name,
-                    job.max_staleness_hours,
-                    (
-                        job.last_success_ts.isoformat()
-                        if job.last_success_ts is not None
-                        else "never"
-                    ),
-                )
+            await self._run_one(job)
 
-            try:
-                # Stamp the ATTEMPT before the call: a job that keeps
-                # attempting (even failing) is not starved, so the
-                # staleness escape hatch must not turn a persistently
-                # failing job into an every-tick runner.
-                job.last_attempt_ts = utcnow()
-                await job.execute_fn()
-                job.last_run = utcnow()
-                job.last_success_ts = job.last_run
-                job.consecutive_skips = 0
-                logger.info(f"Maintenance job '{job.name}' completed successfully")
-            except Exception as e:
-                logger.error(f"Maintenance job '{job.name}' failed: {e}")
-                # Don't update last_run — will retry next cycle
+    async def _run_one(self, job: MaintenanceJob) -> None:
+        """Run ONE due job — the per-job body extracted from
+        ``_run_pending_jobs`` (§3.1 step 4).
+
+        The statements are the original per-job block with EXACTLY ONE
+        token changed: the idle-gate ``continue`` became ``return``
+        (inside a per-job helper, skipping THIS job means returning, not
+        continuing the caller's loop). The invariance test (I1b,
+        Stage 2) pins the substitution.
+        """
+        # ITEM 2 (review cycle 1): ``forced`` is computed ONLY for
+        # idle-gated jobs. An override on an UN_GATED job is inert
+        # (set_max_staleness_hours refuses it, and hydration skips
+        # it) — but even if a stale attribute ever survived, the
+        # policy conjunction below keeps the "despite a busy
+        # system" line TRUTHFUL: it must never print for a job
+        # that was never waiting on the gate.
+        gated = job.idle_policy == IdlePolicy.IDLE_GATED
+        forced = gated and self._is_stale(job)
+        if gated and not forced:
+            # ``_is_idle`` is async because it wraps a sync ``list_all_pending``
+            # DB call in ``asyncio.to_thread`` to keep the event loop responsive
+            # under SQLite WAL write contention.
+            if not await self._is_idle():
+                self._record_skip(job, "system not idle")
+                return
+        elif forced:
+            logger.warning(
+                "Maintenance job '%s' running despite a busy system: "
+                "max_staleness_hours=%s exceeded (last_success_ts=%s) "
+                "— the guaranteed-execution override fired",
+                job.name,
+                job.max_staleness_hours,
+                (
+                    job.last_success_ts.isoformat()
+                    if job.last_success_ts is not None
+                    else "never"
+                ),
+            )
+
+        try:
+            # Stamp the ATTEMPT before the call: a job that keeps
+            # attempting (even failing) is not starved, so the
+            # staleness escape hatch must not turn a persistently
+            # failing job into an every-tick runner.
+            job.last_attempt_ts = utcnow()
+            await job.execute_fn()
+            job.last_run = utcnow()
+            job.last_success_ts = job.last_run
+            job.consecutive_skips = 0
+            logger.info(f"Maintenance job '{job.name}' completed successfully")
+        except Exception as e:
+            logger.error(f"Maintenance job '{job.name}' failed: {e}")
+            # Don't update last_run — will retry next cycle
 
     def _is_stale(self, job: MaintenanceJob) -> bool:
         """Has this job exceeded its ``max_staleness_hours`` guarantee?
@@ -871,9 +1102,17 @@ class MaintenanceService:
         skip streak). This is the standing observability surface for
         the starvation class: a job whose ``consecutive_skips`` keeps
         climbing while ``last_success_ts`` stays old is starving.
+
+        FAST-TICK (A3): a fast job whose dedicated task FAILED to spawn
+        carries an extra ``spawn_error`` key (the exception text) — the
+        job is unowned for the process lifetime and must be visible to
+        the operator. Jobs without a spawn error keep the exact
+        two-key block shape they always had.
         """
-        return {
-            job.name: {
+        spawn_errors = getattr(self, "_job_spawn_errors", None) or {}
+        metrics: dict[str, dict[str, Any]] = {}
+        for job in self._jobs:
+            block: dict[str, Any] = {
                 "last_success_ts": (
                     job.last_success_ts.isoformat()
                     if job.last_success_ts is not None
@@ -881,8 +1120,11 @@ class MaintenanceService:
                 ),
                 "consecutive_skips": job.consecutive_skips,
             }
-            for job in self._jobs
-        }
+            spawn_error = spawn_errors.get(job.name)
+            if spawn_error is not None:
+                block["spawn_error"] = spawn_error
+            metrics[job.name] = block
+        return metrics
 
     async def hydrate_persisted_state(self) -> None:
         """Hydrate the per-job clock + staleness override from storage.

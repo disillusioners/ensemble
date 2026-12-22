@@ -1,0 +1,466 @@
+"""The in-daemon RAG health-probe ADAPTER (Leg A, §2.5/§9.1 order 4).
+
+``build_rag_health_probe_executor`` produces the ``execute_fn`` that the
+``rag_health_probe`` maintenance job runs on the fast-tick lane of
+``MaintenanceService``. ONE cycle:
+
+    lock → load → ONE request (health via ``to_thread`` — the thread
+    carries HTTP only, A6; fidelity 1-in-3 awaited) → evaluate → save
+    (+ ``pending_notice``/``pending_since`` on a transition edge) →
+    heartbeat → unlock → deliver → re-lock → re-load → clear the pending
+    ONLY IF it still matches the payload just delivered (N1a) → save +
+    heartbeat.
+
+Contracts honoured here:
+
+- NEVER raises (a cycle failure is an ERROR log; the job's ``last_run``
+  handling and the retry semantics belong to the maintenance service).
+- The shared latch/lease contract lives in
+  :mod:`daemon.rag.health_probe_ownership`; the receipt-reason
+  vocabulary is ``owner_lease`` / ``lease_unreadable`` / ``lease_stale``
+  / ``owner_dead`` / ``lease_degraded`` (the last one is OURS — a
+  heartbeat-WRITE failure is LOUD, A11, and leaves the lease absent so
+  Leg B probes fail-open) / ``pending_clear_deferred`` (the post-delivery
+  re-lock failed, so the pending was NOT cleared — F-05) / ``busy`` (the
+  peer holds the state lock).
+- Delivery REUSES the runner's transport:
+  :func:`daemon.services.rag_health_delivery.deliver_rag_health_notice`
+  with the daemon's sync ``engine`` (the module bridges its DB calls
+  with ``to_thread`` itself).
+- AT-LEAST-ONCE delivery of an EDGE (N1c): one ``alert_fired_at`` per
+  outage; a failed delivery leaves the pending set (retry is intended),
+  bounded by the grace window + the lease + the room-post cap.
+- EVENTS (3) + METRICS (5) are a STAGE-3 SEAM: the call points are
+  marked and the payloads documented, but the emitters are no-ops in
+  this stage by explicit dispatch (the metric family is sequenced LAST
+  per ruling E13; do NOT build it here).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import time
+from typing import Any, Callable, Coroutine
+
+from daemon.rag import health_probe
+from daemon.rag import health_probe_ownership as ownership
+from daemon.rag.config import RAGConfig
+from daemon.services import rag_health_delivery
+
+logger = logging.getLogger(__name__)
+
+#: The 1-in-N fidelity cadence (2 health GETs + 1 fidelity POST per 3
+#: cycles) — the runner's ``--fidelity-every`` default.
+DEFAULT_FIDELITY_EVERY = 3
+
+#: The grace window (N1b): while ``now - pending_since < grace`` the PEER
+#: does not re-deliver a pending it did not create — this protects the
+#: writer's delivery window and bounds duplicate deliveries.
+PENDING_GRACE_ENV = "RAG_HEALTH_PENDING_GRACE_SECONDS"
+PENDING_GRACE_SECONDS_DEFAULT = 300
+
+#: The capture seam env — when set in the DAEMON env every delivery is
+#: captured instead of sent (a SILENT DEAD ALERT on both legs) — warned
+#: about loudly at executor build time.
+CAPTURE_ONLY_ENV = "RAG_HEALTH_CAPTURE_ONLY"
+
+
+def _strip_userinfo(url: str) -> str:
+    """Strip ``user:pass@`` from a URL for logs/payloads (no credentials)."""
+    try:
+        from urllib.parse import urlsplit, urlunsplit  # noqa: PLC0415 — stdlib, lazy
+        parts = urlsplit(url)
+        if parts.username or parts.password:
+            netloc = parts.hostname or ""
+            if parts.port:
+                netloc = f"{netloc}:{parts.port}"
+            return urlunsplit(
+                (parts.scheme, netloc, parts.path, parts.query, parts.fragment)
+            )
+    except ValueError:
+        pass
+    return url
+
+
+def _now_epoch_seconds() -> int:
+    """The WHOLE-SECOND epoch clock (INT) — the grace-window clock.
+
+    THE TYPE CONTRACT (R3 / N-04): this returns an INT and
+    ``pending_since`` is an INT, so the grace comparison is
+    ``int - int`` and can never raise ``TypeError`` (the exact N-04
+    failure mode: a float field reloads as a STRING and the comparison
+    dies). The A8 injectable clock MUST return the same type and the
+    same units (a whole-second epoch int) — a float there would
+    reintroduce the failure.
+    """
+    return int(time.time())
+
+
+def _pending_since_int(state: Any) -> int:
+    """The pending's age reference as an INT (defensive, never raises).
+
+    The shared loader coerces a corrupt ``pending_since`` to the
+    declared default ``0`` (the int branch skips unparseable values),
+    so a corrupt state file yields ``0`` — "no grace elapsed". That is
+    CORRECT here (the pending is then treated as immediately
+    expiring) and must never crash the cycle: this helper coerces
+    defensively on top of that.
+    """
+    raw = getattr(state, "pending_since", 0)
+    try:
+        return int(raw or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _pending_grace_seconds() -> float:
+    """Read the grace window (default 300 s); malformed env ⇒ default."""
+    raw = os.environ.get(PENDING_GRACE_ENV)
+    if raw is None or raw.strip() == "":
+        return PENDING_GRACE_SECONDS_DEFAULT
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        logger.warning(
+            "[rag-health] %s=%r is not a number — using the default %ss",
+            PENDING_GRACE_ENV,
+            raw,
+            PENDING_GRACE_SECONDS_DEFAULT,
+        )
+        return PENDING_GRACE_SECONDS_DEFAULT
+    return value if value > 0 else PENDING_GRACE_SECONDS_DEFAULT
+
+
+# ── STAGE-3 SEAM (no-op by explicit dispatch) ──────────────────────────
+#
+# EVENTS (§2.4) — three kinds, recorded via the event registry
+# (``daemon/services/event_registry/``, catalog-first, never affects the
+# alert). KindSpecs land in Stage 3:
+#
+#   rag_health_alert_fired      dims: host, check, health_streak,
+#                               fidelity_streak, threshold, owner,
+#                               seat_delivered, room_delivered, reason
+#   rag_health_recovered        dims: host, outage_seconds, owner,
+#                               seat_delivered, room_delivered
+#   rag_health_notice_undelivered dims: transition, surface, owner, reason
+#
+# METRICS (§2.3, ruling E13: sequenced LAST) — the 5-metric family with
+# ``service_tag="rag_health_probe"`` + ``category="dependency_health"``:
+#
+#   ensemble_rag_health_probe_cycles_total (counter; outcome, check)
+#   ensemble_rag_health_failure_streak (gauge; check)
+#   ensemble_rag_health_last_success_timestamp_seconds (gauge)
+#   ensemble_rag_health_last_alert_timestamp_seconds (gauge)
+#   ensemble_rag_health_last_recovery_timestamp_seconds (gauge)
+
+
+def _emit_event(kind_id: str, **dims: Any) -> None:
+    """STAGE-3 SEAM — the event emit point (no-op in Stage 1).
+
+    Wired in Stage 3 to ``event_registry.record(kind_id, **dims)`` with
+    ``service_tag="rag_health_probe"`` and
+    ``module_info="daemon/services/rag_health_job.py"``. ``record()``
+    returning False must never affect the alert.
+    """
+    logger.debug("[rag-health] event seam (Stage 3): %s %s", kind_id, sorted(dims))
+
+
+def _record_metrics(outcome: str, check: str, state: Any) -> None:
+    """STAGE-3 SEAM — the metric emission point (no-op in Stage 1).
+
+    Wired in Stage 3 to the 5-metric family above (or deferred with an
+    explicit statement per ruling E13 if the door owner or the family
+    count pin blocks).
+    """
+    logger.debug(
+        "[rag-health] metric seam (Stage 3): outcome=%s check=%s cycles=%s",
+        outcome,
+        check,
+        getattr(state, "cycles", None),
+    )
+
+
+def build_rag_health_probe_executor(
+    manager_getter: Callable[[], Any],
+    interval_s: float,
+    *,
+    threshold: int = health_probe.DEFAULT_FAILURE_THRESHOLD,
+    fidelity_every: int = DEFAULT_FIDELITY_EVERY,
+) -> Callable[[], Coroutine[Any, Any, None]]:
+    """Build the maintenance job's ``execute_fn`` (one probe cycle).
+
+    Args:
+        manager_getter: Zero-arg callable returning the Manager (used
+            for ``manager.engine`` — the delivery transport's DB handle).
+        interval_s: The probe's own tick, in seconds (recorded for logs;
+            the tick itself is enforced by the fast-tick lane).
+        threshold: The failure threshold (the runner's default 3).
+        fidelity_every: The 1-in-N fidelity cadence (default 3).
+
+    Returns:
+        An ``async def`` taking no arguments and returning ``None`` —
+        the exact contract ``MaintenanceService`` awaits (:499/:580).
+        NEVER raises.
+    """
+    if os.environ.get(CAPTURE_ONLY_ENV):
+        # A silent dead alert on BOTH legs — the daemon would "deliver"
+        # only into the capture file. The operator must see this at boot.
+        logger.warning(
+            "[rag-health] %s is set in the daemon env — Leg A will CAPTURE "
+            "every notice instead of delivering it (no chat, no room post, "
+            "no ledger row). Unset it to arm real delivery.",
+            CAPTURE_ONLY_ENV,
+        )
+
+    # Cross-cycle in-memory record of a deferred pending-clear (F-05):
+    # the state field could not be written in the failing cycle (no
+    # lock), so the flag is stamped into the state at the next
+    # successfully-locked save.
+    deferred_clear = False
+
+    async def executor() -> None:
+        """ONE probe cycle. Never raises; CancelledError propagates."""
+        nonlocal deferred_clear
+        try:
+            await _run_cycle(
+                manager_getter,
+                interval_s,
+                threshold=threshold,
+                fidelity_every=fidelity_every,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — the never-raises contract
+            logger.error(
+                "[rag-health] probe cycle failed (never-raises contract): "
+                "%s: %s",
+                type(exc).__name__,
+                exc,
+                exc_info=True,
+            )
+
+    async def _run_cycle(
+        manager_getter: Callable[[], Any],
+        interval_s: float,
+        *,
+        threshold: int,
+        fidelity_every: int,
+    ) -> None:
+        nonlocal deferred_clear
+        manager = manager_getter() if manager_getter is not None else None
+        engine = getattr(manager, "engine", None) if manager is not None else None
+
+        state_path = ownership.resolve_state_path()
+        grace = _pending_grace_seconds()
+        logger.debug(
+            "[rag-health] cycle start (interval=%ss, threshold=%s, "
+            "fidelity_every=%s, grace=%ss)",
+            interval_s,
+            threshold,
+            fidelity_every,
+            grace,
+        )
+
+        # ── LOCK → LOAD → ONE REQUEST → EVALUATE → SAVE → HEARTBEAT ──
+        with ownership.state_lock(state_path) as acquired:
+            if not acquired:
+                # The peer holds the lock — skip the cycle (§5.3 item 4).
+                logger.info(
+                    "[rag-health] state lock busy — cycle skipped (next tick)"
+                )
+                return
+
+            config = RAGConfig.from_env()
+            state = health_probe.load_state(state_path)
+
+            # ONE request per cycle: fidelity on 1 cycle in N (awaited
+            # natively), health on the others (offloaded — its thread
+            # carries HTTP ONLY, no DB handle, A6).
+            check = health_probe.select_check(
+                int(state.cycles or 0), fidelity_every
+            )
+            if check == "fidelity":
+                outcome = await health_probe.probe_fidelity(config)
+            else:
+                outcome = await asyncio.to_thread(
+                    health_probe.probe_health, config
+                )
+
+            new_state = health_probe.evaluate(
+                state, [outcome], threshold=int(threshold)
+            )
+            transition = health_probe._detect_transition(state, new_state)
+            host = _strip_userinfo(config.base_url)
+
+            # STAGE-3 SEAM call points (no-op now, §2.3/§2.4 above).
+            _record_metrics(
+                "ok" if outcome.ok else "failed",
+                check,
+                new_state,
+            )
+            if transition == "alert":
+                _emit_event(
+                    "rag_health_alert_fired",
+                    host=host,
+                    check=check,
+                    health_streak=int(new_state.health_consecutive_failures or 0),
+                    fidelity_streak=int(new_state.fidelity_consecutive_failures or 0),
+                    threshold=int(threshold),
+                    owner="daemon",
+                    seat_delivered=False,
+                    room_delivered=False,
+                    reason=str(new_state.last_failure_reason or ""),
+                )
+            elif transition == "recovery":
+                _emit_event(
+                    "rag_health_recovered",
+                    host=host,
+                    outage_seconds=0,  # Stage 3 computes it from alert_fired_at
+                    owner="daemon",
+                    seat_delivered=False,
+                    room_delivered=False,
+                )
+
+            # E8 — the pending notice is set AT THE SAME SAVE that
+            # records the transition edge (a daemon death between the
+            # save and the delivery loses the CURRENT alert otherwise).
+            delivered_pending_kind = ""
+            delivered_pending_since = 0
+            if transition in ("alert", "recovery"):
+                new_state.pending_notice = transition
+                new_state.pending_since = _now_epoch_seconds()
+            # An inherited pending (set by a previous cycle/process) is
+            # re-delivered only OUTSIDE the grace window (N1b) — inside
+            # it, the writer's delivery window is protected.
+
+            # Stamp the F-05 deferral flag recorded by a previous cycle
+            # that could not re-take the lock (it could not write the
+            # state file then, so it lands here — at the next locked
+            # save).
+            if deferred_clear:
+                new_state.pending_clear_deferred = True
+
+            health_probe.save_state_atomic(state_path, new_state)
+            await _write_heartbeat(state_path)
+
+        # ── DELIVERY (outside the lock — §5.3 item 4) ─────────────────
+        pending = getattr(new_state, "pending_notice", "") or ""
+        pending_since = _pending_since_int(new_state)
+        # int - int (R3): the clock and the field are the same type.
+        pending_age = max(0, _now_epoch_seconds() - pending_since)
+        should_deliver = bool(pending) and (
+            transition in ("alert", "recovery") or pending_age >= grace
+        )
+        if should_deliver:
+            if pending == "alert":
+                payload = health_probe.build_alert_payload(
+                    new_state, host=host, threshold=int(threshold)
+                )
+            else:
+                payload = health_probe.build_recovery_payload(
+                    new_state, host=host
+                )
+            delivered_pending_kind = pending
+            delivered_pending_since = int(new_state.pending_since or 0)
+
+            outcomes = await rag_health_delivery.deliver_rag_health_notice(
+                message=payload,
+                notice_kind=pending,
+                engine=engine,
+                capture_only=False,
+            )
+            ok_to_clear = any(
+                bool(getattr(o, "delivered", False))
+                or bool(getattr(o, "captured", False))
+                for o in outcomes or ()
+            )  # N3 — capture is the evidence sink
+            if not ok_to_clear:
+                # A FAILED delivery leaves the pending set (retry is
+                # intended behaviour, not a storm — N1c).
+                logger.error(
+                    "[rag-health] %s notice delivery FAILED on every surface "
+                    "(%s) — pending_notice stays set; the next cycle retries",
+                    pending,
+                    ", ".join(
+                        f"{getattr(o, 'surface', '?')}="
+                        f"{getattr(o, 'detail', '')}"
+                        for o in outcomes or ()
+                    ),
+                )
+                _emit_event(
+                    "rag_health_notice_undelivered",
+                    transition=pending,
+                    surface="all",
+                    owner="daemon",
+                    reason="delivery_failed",
+                )
+        else:
+            ok_to_clear = False
+            if pending and transition not in ("alert", "recovery"):
+                logger.info(
+                    "[rag-health] inherited pending '%s' is inside the grace "
+                    "window (age %ss < %ss) — delivery deferred",
+                    pending,
+                    pending_age,
+                    grace,
+                )
+
+        # ── RE-LOCK → RE-LOAD → CLEAR IF STILL OURS (N1a/F-05) ────────
+        if delivered_pending_kind and ok_to_clear:
+            with ownership.state_lock(state_path) as reacquired:
+                if not reacquired:
+                    # F-05 — DEFINED: do NOT clear (a clear without the
+                    # lock would race the peer); record the deferral
+                    # (the state field ``pending_clear_deferred`` + the
+                    # receipt reason ``pending_clear_deferred``); retry
+                    # the clear on the next cycle. The delivery is NOT
+                    # rolled back; the cycle is NOT an error. Leg B is
+                    # not cap-bounded (E9/N2), so a sustained outage can
+                    # still re-post until a clear succeeds — stated as
+                    # F23. The flag is written into the state file at
+                    # the next successfully-locked save (this cycle
+                    # holds no lock, so it MUST NOT write here).
+                    deferred_clear = True
+                    logger.warning(
+                        "[rag-health] pending_clear_deferred: the post-delivery "
+                        "re-lock failed (%s stays set) — the clear is retried "
+                        "on the next cycle",
+                        delivered_pending_kind,
+                    )
+                    return
+                current = health_probe.load_state(state_path)
+                if (
+                    getattr(current, "pending_notice", "") == delivered_pending_kind
+                    and _pending_since_int(current) == delivered_pending_since
+                ):
+                    current.pending_notice = ""
+                    current.pending_since = 0
+                    current.pending_clear_deferred = False
+                    deferred_clear = False
+                    health_probe.save_state_atomic(state_path, current)
+                    await _write_heartbeat(state_path)
+                else:
+                    # A peer already re-delivered and cleared it — do not
+                    # resurrect a pending we did not win.
+                    logger.info(
+                        "[rag-health] pending '%s' already handled by the peer "
+                        "— clear skipped",
+                        delivered_pending_kind,
+                    )
+
+    async def _write_heartbeat(state_path: str) -> None:
+        """Heartbeat after each state save (§5.3 item 2). LOUD on failure."""
+        try:
+            ownership.write_owner_heartbeat(state_path)
+        except Exception as exc:  # noqa: BLE001 — lease_degraded (A11)
+            logger.error(
+                "[rag-health] lease_degraded: the owner heartbeat could not "
+                "be written (%s: %s) — Leg B will read the lease as absent "
+                "and probe fail-open",
+                type(exc).__name__,
+                exc,
+            )
+
+    return executor

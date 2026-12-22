@@ -2970,7 +2970,24 @@ class ServicesConfig(BaseSettings):
         default=60,
         description="How often to check for stale tasks and recover them (seconds)."
     )
-    
+
+    # ── RAG dependency health probe (Leg A — the in-daemon job) ──────
+    # The probe's OWN tick, in seconds, on the maintenance fast-tick
+    # lane (design §2.2/E3). This is the per-job ``check_interval_seconds``
+    # AND the ``min_interval_hours`` floor source (interval/3600) for the
+    # ``rag_health_probe`` registration in ``daemon/manager.py``. The
+    # kill switch is separate: ENSEMBLE_RAG_HEALTH_PROBE_ENABLED=0
+    # unregisters the job entirely (the boot gate RAG_IS_REQUIRED is
+    # UNTOUCHED by this job — it keeps its strict preflight semantics).
+    rag_health_probe_interval_seconds: float = Field(
+        default=60.0,
+        description=(
+            "Seconds between RAG dependency health-probe cycles (the "
+            "in-daemon Leg A job on the maintenance fast-tick lane). "
+            "Default 60. Env override: SERVICES_RAG_HEALTH_PROBE_INTERVAL_SECONDS."
+        ),
+    )
+
     # Task timeout and retry configuration
     task_timeout_minutes: float = Field(
         default=125.0,

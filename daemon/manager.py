@@ -5549,6 +5549,69 @@ class InstanceManager:
             execute_fn=self._anomaly_service.run_retention_sweep,
         )
 
+        # ── RAG dependency health probe — LEG A (the in-daemon job) ────
+        # The FAST-TICK lane (design §3.1): this job declares its OWN
+        # ``check_interval_seconds``, so the maintenance service gives it
+        # a dedicated task (spawned in ``start()``) and EXCLUDES it from
+        # the 15-minute main loop. Every other job is untouched.
+        #
+        # * ``idle_policy=UN_GATED`` is EXPLICIT: a name absent from
+        #   ``JOB_IDLE_POLICIES`` defaults to IDLE_GATED, and the probe
+        #   must never wait for system idleness (a dependency-health
+        #   probe that sleeps until the nest is idle is no probe).
+        # * ``min_interval_hours`` MUST be > 0 — an interval <= 0
+        #   DISABLES a job in ``_is_due`` (the documented emergency-stop
+        #   knob), so a fast tick on a disabled job could never run.
+        # * The boot gate (RAG_IS_REQUIRED) is UNTOUCHED by this job: it
+        #   keeps its strict preflight semantics; this probe only reports.
+        # * Kill switch: ENSEMBLE_RAG_HEALTH_PROBE_ENABLED=0 unregisters
+        #   the job (the daemon then boots exactly as today).
+        # * The registration MUST precede ``start()`` (below): a fast
+        #   job offered after ``start()`` is REFUSED (its dedicated task
+        #   could never be spawned) — the refusal is logged and visible.
+        # LOCAL imports (house boot-pass pattern): they cost nothing when
+        # the kill switch is off, and they keep this file's registration
+        # LINE NUMBERS stable — the Phase-1 cadence enumerator pins the
+        # ``line`` of every baseline row, so an import edit at the top of
+        # this file would shift all 15 existing registrations (a false
+        # RED).
+        from .services.maintenance import IdlePolicy, _env_flag  # noqa: PLC0415
+
+        if _env_flag("ENSEMBLE_RAG_HEALTH_PROBE_ENABLED", default=True):
+            from .services.rag_health_job import (  # noqa: PLC0415
+                build_rag_health_probe_executor,
+            )
+
+            interval_s = float(
+                self.config.services.rag_health_probe_interval_seconds
+            )
+            probe_registered = self._maintenance_service.register(
+                name="rag_health_probe",
+                min_interval_hours=interval_s / 3600.0,
+                execute_fn=build_rag_health_probe_executor(
+                    manager_getter=lambda: self,
+                    interval_s=interval_s,
+                ),
+                idle_policy=IdlePolicy.UN_GATED,
+                check_interval_seconds=interval_s,
+            )
+            if not probe_registered:
+                logger.error(
+                    "rag_health_probe registration REFUSED — a fast job "
+                    "registered after start() has no owning task; the "
+                    "probe will NOT run"
+                )
+            else:
+                logger.info(
+                    "rag_health_probe registered (own tick=%ss, un-gated)",
+                    interval_s,
+                )
+        else:
+            logger.info(
+                "rag_health_probe NOT registered (kill switch "
+                "ENSEMBLE_RAG_HEALTH_PROBE_ENABLED=0)"
+            )
+
         # Section 1 / T8 + W1 + W2 (v3 fix pass) — boot sweep of
         # orphaned ``running`` rows (AM-7): unconditional
         # rowcount-guarded CAS ``running → interrupted``, WITH bounded
