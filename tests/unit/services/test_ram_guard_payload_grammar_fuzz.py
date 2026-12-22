@@ -24,6 +24,7 @@ import re
 import pytest
 
 from daemon.services.ram_guard.spawn import (
+    TRIPWIRE_OPERAND_PREFIX_WRAPPERS,
     TRIPWIRE_TRANSPARENT_TOKENS,
     WRAPPER_VALUE_FLAGS,
     command_is_root_fs_scan,
@@ -34,6 +35,10 @@ from daemon.services.ram_guard.spawn import (
 #: VALUE — only the token STRUCTURE — so one sample value per flag
 #: proves the grammar.
 SAMPLE_VALUE = "5"
+
+#: The sample OPERAND of a wrapper whose first operand is data
+#: (``flock <file> <cmd>`` — the lock FILE).
+OPERAND_SAMPLE = "/tmp/l"
 
 #: The payload shapes the detectors' OWN recursion helpers model.
 PAYLOAD_SHAPES = [
@@ -96,6 +101,11 @@ def attached_forms() -> list:
             else:
                 attached = "%s %s%s" % (wrapper, flag, SAMPLE_VALUE)
             spaced = "%s %s %s" % (wrapper, flag, SAMPLE_VALUE)
+            if wrapper in TRIPWIRE_OPERAND_PREFIX_WRAPPERS:
+                # `flock <file> <cmd>` — the FIRST operand is the lock
+                # FILE, so the payload follows the file.
+                attached = "%s %s" % (attached, OPERAND_SAMPLE)
+                spaced = "%s %s" % (spaced, OPERAND_SAMPLE)
             forms.append((wrapper, flag, attached, spaced))
     return forms
 

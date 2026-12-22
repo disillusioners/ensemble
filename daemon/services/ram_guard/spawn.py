@@ -180,6 +180,30 @@ WRAPPER_NON_VALUE_FLAGS = {
     "flock": frozenset({"-n", "-x", "-s", "--shared", "--exclusive"}),
 }
 
+#: The RUNNERS whose ``-c`` payload is a COMMAND STRING — a string
+#: interpreted by a shell (as the target user): ``su -c '<cmd>'``,
+#: ``runuser -u root -c '<cmd>'``.
+#:
+#: **This MIRRORS the house's own model.**  The bash lane's
+#: ``daemon/tools/_systemctl_guard.py`` carries ``_COMMAND_STRING_RUNNERS
+#: = {"su", "runuser"}`` (the pure matcher the bash AND proc lanes share)
+#: and recurses into their ``-c`` payload; a guard must not hold two
+#: disagreeing notions of "a command that carries a payload".  Before
+#: this the tripwire STOPPED at ``su`` (it is not a transparent wrapper)
+#: and swallowed ``runuser``'s ``-c`` value as an unknown flag's, so
+#: ``su -c 'systemd-run --unit=escape true'`` minted a unit OUTSIDE the
+#: capped cgroup unrefused.  getopt accepts the ATTACHED form
+#: (``su -c<cmd>``) too, so both forms are read.
+TRIPWIRE_COMMAND_STRING_RUNNERS = frozenset({"su", "runuser"})
+
+#: The wrappers whose FIRST NON-OPTION OPERAND is DATA and the REST is the
+#: command: ``flock <file> <cmd>`` — the lock FILE is not the payload.
+#: (Before this the lock file was taken for the command position, so the
+#: scan stopped on it and ``flock /tmp/l systemd-run --unit=escape true``
+#: was allowed.)  The wrapper's own flags — including the value-taking
+#: ``-w``/``--wait``, attached or separated — are consumed first.
+TRIPWIRE_OPERAND_PREFIX_WRAPPERS = frozenset({"flock"})
+
 #: The commands whose ARGUMENTS ARE DATA — they do not execute the next
 #: token.  Everything ELSE that is unrecognised is treated as a WRAPPER
 #: (fix cluster F1, row 16: the closed allowlist let `setsid`,
@@ -512,8 +536,13 @@ def _skip_wrapper_args_with_positions(tokens: List[str], index: int, base: str) 
     Returns the POSITIONS (not the tokens) of the tokens that may be a
     hidden command position, so a caller that needs to know what FOLLOWS
     a candidate (the root-scan detector needs the candidate's own argv)
-    can look it up.  :func:`_skip_wrapper_args` is the token-returning
-    wrapper over this.
+    can look it up.
+
+    **The POSITIONS view is the ONLY view — there is deliberately no
+    token-returning twin.**  A caller that only wants the tokens derives
+    them (``tokens[position]``); a token-only view silently drops the argv
+    that follows a candidate, which is exactly the defect that let a
+    candidate hide a payload.  Do not re-add one.
 
     **M1 (fix cluster B).**  A KNOWN value-taking flag consumes its value
     and nothing more (``sudo -u``/``-g``, ``nice -n``, ``timeout
@@ -579,24 +608,6 @@ def _skip_wrapper_args_with_positions(tokens: List[str], index: int, base: str) 
     return index, extra
 
 
-def _skip_wrapper_args(
-    tokens: List[str], index: int, base: str
-) -> tuple:
-    """``(next_index, extra_candidates)`` — never its payload.
-
-    The token-returning view of
-    :func:`_skip_wrapper_args_with_positions` (same decisions, same
-    order): the token after an UNKNOWN flag is consumed AND returned as
-    a CANDIDATE command position.
-
-    The DETECTORS use the positions view directly (a candidate's own argv
-    is the tokens that FOLLOW it); this view is kept for callers that
-    only need the tokens.
-    """
-    next_index, positions = _skip_wrapper_args_with_positions(tokens, index, base)
-    return next_index, [tokens[position] for position in positions]
-
-
 def _interpreter_script(tokens: List[str], index: int) -> Optional[str]:
     """The script of ``<interpreter> <flags> <script>``.
 
@@ -618,6 +629,46 @@ def _interpreter_script(tokens: List[str], index: int) -> Optional[str]:
             index += 1
             continue
         return None
+    return None
+
+
+def _command_string_runner_script(
+    tokens: List[str], index: int
+) -> Optional[str]:
+    """The COMMAND STRING a ``su``/``runuser`` runner carries — or ``None``.
+
+    **Mirrors the house's own model** (``daemon/tools/_systemctl_guard.py``
+    ``_COMMAND_STRING_RUNNERS``): the ``-c``/``--command`` value is a
+    COMMAND STRING run by a shell as the target user, and getopt accepts
+    the ATTACHED form (``su -c<cmd>``) too, so both are read.
+
+    The EFFECTIVE command string is the option's value PLUS the words that
+    follow it — the ``=``-form carries only the first word of the command
+    line, and the shell sees the whole line.
+
+    A runner WITHOUT a ``-c``/``--command`` carries NO command position
+    here: ``su -`` / ``su -l root`` / ``runuser -u root`` open an
+    interactive shell and their bare words are a USER, not a command.
+    """
+    total = len(tokens)
+    cursor = index
+    while cursor < total:
+        token = tokens[cursor]
+        if token.startswith("--command="):
+            value = token[len("--command=") :]
+            if not value:
+                return None
+            return " ".join([value] + tokens[cursor + 1 :])
+        if token.startswith("-c") and not token.startswith("--") and len(token) > 2:
+            value = token[2:]
+            if not value:
+                return None
+            return " ".join([value] + tokens[cursor + 1 :])
+        if token in ("-c", "--command"):
+            if cursor + 1 >= total:
+                return None
+            return " ".join(tokens[cursor + 1 :])
+        cursor += 1
     return None
 
 
@@ -707,6 +758,28 @@ def _segment_positions(
             # NOT chased — made visible.
             unscanned.add("shell-keyword")
             break
+        if base in TRIPWIRE_COMMAND_STRING_RUNNERS:
+            # `su -c '<cmd>'` / `runuser -u root -c '<cmd>'` — the payload is
+            # a COMMAND STRING run by a shell: recurse into it (the bash
+            # lane's `_systemctl_guard` does the same for the same runners).
+            script = (
+                _command_string_runner_script(tokens, index + 1)
+                if depth < TRIPWIRE_MAX_DEPTH
+                else None
+            )
+            if script:
+                for piece in shell_segments(script):
+                    positions.extend(
+                        _segment_positions(
+                            piece, _shell_tokens(piece), depth + 1, unscanned
+                        )
+                    )
+                break
+            # NO `-c`: the runner's TAIL is an ARGV (``runuser -u root
+            # systemd-run …``) — FALL THROUGH, so its command position is
+            # scanned exactly as it was before this branch existed.  (`su`
+            # is not a transparent wrapper, so its tail — a USER, not a
+            # command — stops the scan below.)
         if base in TRIPWIRE_TRANSPARENT_TOKENS:
             index, extra_positions = _skip_wrapper_args_with_positions(
                 tokens, index + 1, base
@@ -719,6 +792,14 @@ def _segment_positions(
                 positions.extend(
                     _payload_positions(tokens, position, depth, unscanned)
                 )
+            if (
+                base in TRIPWIRE_OPERAND_PREFIX_WRAPPERS
+                and index < len(tokens)
+                and not tokens[index].startswith("-")
+            ):
+                # `flock <file> <cmd>` — the FIRST operand is the lock FILE;
+                # the REST is the command.
+                index += 1
             continue
         if base == "eval":
             # `eval '<script>'` — the ARGUMENT is a script (rows 9-11).
@@ -1243,8 +1324,23 @@ def _segment_root_fs_scan(tokens: List[str], depth: int = 0) -> tuple:
     candidates: List[tuple] = []
     while i < n and _tripwire_basename(tokens[i]) in TRIPWIRE_TRANSPARENT_TOKENS:
         base = _tripwire_basename(tokens[i])
+        if (
+            base in TRIPWIRE_COMMAND_STRING_RUNNERS
+            and _command_string_runner_script(tokens, i + 1)
+        ):
+            # The runner carries a `-c` COMMAND STRING — handled on the main
+            # path below.  WITHOUT one its tail is an ARGV and the wrapper
+            # run continues, so its command position is still scanned.
+            break
         i, extra_positions = _skip_wrapper_args_with_positions(tokens, i + 1, base)
         candidates.extend((position, tokens[position]) for position in extra_positions)
+        if (
+            base in TRIPWIRE_OPERAND_PREFIX_WRAPPERS
+            and i < n
+            and not tokens[i].startswith("-")
+        ):
+            # `flock <file> <cmd>` — the FIRST operand is the lock FILE.
+            i += 1
     for position, token in candidates:
         candidate_base = _tripwire_basename(token)
         if candidate_base not in _ROOT_FS_SCAN_TOOLS:
@@ -1268,12 +1364,14 @@ def _segment_root_fs_scan(tokens: List[str], depth: int = 0) -> tuple:
     if i >= n:
         return "", ""
     base = _tripwire_basename(tokens[i])
-    # Interpreter -c scripts / eval arguments: recurse into the script's
-    # segments.
+    # Interpreter -c scripts / eval arguments / a `su`/`runuser` command
+    # string: recurse into the script's segments.
     if base in TRIPWIRE_INTERPRETER_TOKENS:
         script = _interpreter_script(tokens, i + 1)
     elif base == "eval":
         script = tokens[i + 1] if i + 1 < n else None
+    elif base in TRIPWIRE_COMMAND_STRING_RUNNERS:
+        script = _command_string_runner_script(tokens, i + 1)
     else:
         script = None
     if script and depth < TRIPWIRE_MAX_DEPTH:

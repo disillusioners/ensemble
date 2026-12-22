@@ -40,6 +40,7 @@ import pytest
 
 from daemon.services.ram_guard import spawn as spawn_module
 from daemon.services.ram_guard.spawn import (
+    TRIPWIRE_OPERAND_PREFIX_WRAPPERS,
     TRIPWIRE_TRANSPARENT_TOKENS,
     WRAPPER_VALUE_FLAGS,
     command_is_root_fs_scan,
@@ -50,6 +51,10 @@ from daemon.services.ram_guard.spawn import (
 #: VALUE — only the token STRUCTURE — so one sample value per flag
 #: proves the grammar.
 SAMPLE_VALUE = "5"
+
+#: The sample OPERAND of a wrapper whose first operand is data
+#: (``flock <file> <cmd>`` — the lock FILE).
+OPERAND_SAMPLE = "/tmp/l"
 
 
 def enumerated_attached_forms() -> list:
@@ -68,6 +73,11 @@ def enumerated_attached_forms() -> list:
             else:
                 attached = "%s %s%s" % (wrapper, flag, SAMPLE_VALUE)
             spaced = "%s %s %s" % (wrapper, flag, SAMPLE_VALUE)
+            if wrapper in TRIPWIRE_OPERAND_PREFIX_WRAPPERS:
+                # `flock <file> <cmd>` — the FIRST operand is the lock
+                # FILE, so the payload follows the file.
+                attached = "%s %s" % (attached, OPERAND_SAMPLE)
+                spaced = "%s %s" % (spaced, OPERAND_SAMPLE)
             forms.append((wrapper, flag, attached, spaced))
     return forms
 
@@ -285,6 +295,154 @@ class TestTheCandidateIsAPayloadPosition:
             assert command_is_root_fs_scan(command) == "", command
 
 
+class TestTheCommandStringRunnersCarryAPayload:
+    """RULING 1(a) — ``su``/``runuser`` are PAYLOAD-CARRYING wrappers.
+
+    **Aligned with the house's own model, by file:line.**  The bash lane's
+    pure matcher — ``daemon/tools/_systemctl_guard.py``, which the bash AND
+    proc lanes share — carries ``_COMMAND_STRING_RUNNERS = {"su",
+    "runuser"}`` (``_systemctl_guard.py:450``) and recurses into their
+    ``-c`` payload (``_systemctl_guard.py:2200``), reading the ATTACHED
+    form too.  A guard must not hold two disagreeing notions of "a command
+    that carries a payload".
+
+    **THE DEFECT.**  ``su`` was an UNKNOWN leading token (the CLOSED wrapper
+    set stopped the scan at it) and ``runuser`` — though transparent — had
+    its ``-c`` value swallowed as an unknown flag's, so
+    ``su -c 'systemd-run --unit=escape true'`` minted a unit OUTSIDE the
+    capped cgroup unrefused.
+    """
+
+    #: ``(refuse, the same command in the twin form)`` — the unit-spawn
+    #: detector.  Both the ATTACHED ``-c<payload>`` and the spaced twin are
+    #: refused, and so are the ``--command=`` / ``--command`` long forms.
+    UNIT_PAIRS = [
+        (
+            "su -c 'systemd-run --unit=escape true'",
+            "su -c'systemd-run --unit=escape true'",
+        ),
+        (
+            "su root -c 'systemd-run --unit=escape true'",
+            "su root --command='systemd-run --unit=escape true'",
+        ),
+        (
+            "runuser -c 'systemd-run --unit=escape true'",
+            "runuser -c'systemd-run --unit=escape true'",
+        ),
+        (
+            "runuser -u root -c 'systemd-run --unit=escape true'",
+            "runuser -u root --command='systemd-run --unit=escape true'",
+        ),
+    ]
+
+    #: The same shapes over the ROOT-NAMING script — the root-scan detector.
+    ROOT_PAIRS = [
+        ("su -c 'du -sh /'", "su -c'du -sh /'"),
+        ("runuser -u root -c 'du -sh /'", "runuser -u root --command='du -sh /'"),
+        ("su root -c 'find / -name x'", "su root --command='find / -name x'"),
+    ]
+
+    @pytest.mark.parametrize("spaced,attached", UNIT_PAIRS)
+    def test_the_unit_mint_is_refused_in_both_forms(self, spaced, attached):
+        assert command_mints_unit(spaced) != "", spaced
+        assert command_mints_unit(attached) != "", (
+            "the attached -c form slipped past the refusal: %r" % attached
+        )
+
+    @pytest.mark.parametrize("spaced,attached", ROOT_PAIRS)
+    def test_the_root_scan_is_refused_in_both_forms(self, spaced, attached):
+        assert command_is_root_fs_scan(spaced) != "", spaced
+        assert command_is_root_fs_scan(attached) != "", (
+            "the attached -c form slipped past the refusal: %r" % attached
+        )
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "su -c 'echo hi'",
+            "su -c 'ls /var/log'",
+            "su -c 'du -sh /var/log'",
+            "su -c 'grep -rl needle /var/log'",
+            "runuser -u root -c 'echo hi'",
+            "runuser -u root -c 'ls /var/log'",
+            "su - root",
+            "su -l root",
+            "su root",
+            "runuser -u root",
+            "runuser -u root -- echo hi",
+            "runuser -u root -- ls /var/log",
+        ],
+    )
+    def test_the_non_mint_and_no_c_forms_stay_allowed(self, command):
+        """A runner that mints NOTHING and names NO root is not a refusal."""
+        assert command_mints_unit(command) == "", command
+        assert command_is_root_fs_scan(command) == "", command
+
+    def test_the_runner_set_mirrors_the_bash_lanes_own_matcher(self):
+        """The two guards agree on WHICH runners carry a command string."""
+        from daemon.tools import _systemctl_guard
+
+        assert spawn_module.TRIPWIRE_COMMAND_STRING_RUNNERS == (
+            _systemctl_guard._COMMAND_STRING_RUNNERS
+        )
+
+
+class TestTheFlockOperandIsAFileNotThePayload:
+    """RULING 1(b) — ``flock <file> <cmd>``: the FIRST operand is DATA.
+
+    ``flock`` is NOT a transparent prefix: its first non-option operand is
+    the lock FILE and the REST is the command.  Before this the lock file
+    was taken for the command position, so the scan stopped on it and
+    ``flock /tmp/l systemd-run --unit=escape true`` was ALLOWED.
+
+    The ``-w``/``--wait`` value handling stays correct in BOTH forms
+    (attached ``-w5`` / ``--wait=5`` and separated ``-w 5`` / ``--wait 5``).
+    """
+
+    UNIT_COMMANDS = [
+        "flock /tmp/l systemd-run --unit=escape true",
+        "flock -w5 /tmp/l systemd-run --unit=escape true",
+        "flock -w 5 /tmp/l systemd-run --unit=escape true",
+        "flock --wait=5 /tmp/l systemd-run --unit=escape true",
+        "flock --wait 5 /tmp/l systemd-run --unit=escape true",
+        "flock -n /tmp/l systemd-run --unit=escape true",
+        "flock -x -s /tmp/l systemd-run --unit=escape true",
+        "flock -w5 -n /tmp/l systemd-run --unit=escape true",
+    ]
+
+    ROOT_COMMANDS = [
+        "flock /tmp/l du -sh /",
+        "flock -w5 /tmp/l du -sh /",
+        "flock -w 5 /tmp/l du -sh /",
+        "flock --wait=5 /tmp/l du -sh /",
+        "flock -n /tmp/l find / -name x",
+        "flock -w5 /tmp/l grep -rl needle /",
+    ]
+
+    CONTROLS = [
+        "flock /tmp/l echo hi",
+        "flock /tmp/l ls /var/log",
+        "flock /tmp/l true",
+        "flock -w5 /tmp/l du -sh /var/log",
+        "flock -w 5 /tmp/l echo hi",
+        "flock --wait=5 /tmp/l find /proc -name x",
+        "flock -n /tmp/l grep -rl needle /var/log",
+    ]
+
+    @pytest.mark.parametrize("command", UNIT_COMMANDS)
+    def test_the_unit_mint_behind_the_lock_file_is_refused(self, command):
+        assert command_mints_unit(command) != "", command
+
+    @pytest.mark.parametrize("command", ROOT_COMMANDS)
+    def test_the_root_scan_behind_the_lock_file_is_refused(self, command):
+        assert command_is_root_fs_scan(command) != "", command
+
+    @pytest.mark.parametrize("command", CONTROLS)
+    def test_the_benign_flock_forms_stay_allowed(self, command):
+        assert command_mints_unit(command) == "", command
+        assert command_is_root_fs_scan(command) == "", command
+
+
 class TestTheGrammarIsPinnedInTheSource:
     """The SECONDARY, NARROW source-level pin.
 
@@ -310,4 +468,28 @@ class TestTheGrammarIsPinnedInTheSource:
         assert "_payload_positions(" in source, "the candidate chase is not wired"
         assert source.count("_payload_positions(") >= 2, (
             "the candidate chase must be wired in BOTH detectors"
+        )
+
+    def test_the_dead_token_view_is_gone(self):
+        """RULING 2 — NO token-returning twin beside the positions helper.
+
+        A token-only view silently drops the argv that follows a candidate
+        — exactly the defect that let a candidate hide a payload.  It was
+        deleted; a re-introduction must fail here.
+        """
+        assert not hasattr(spawn_module, "_skip_wrapper_args"), (
+            "a token-returning wrapper view was re-added next to "
+            "_skip_wrapper_args_with_positions"
+        )
+
+    def test_the_runner_and_operand_tables_are_present(self):
+        source = self._source()
+        assert "TRIPWIRE_COMMAND_STRING_RUNNERS" in source
+        assert "TRIPWIRE_OPERAND_PREFIX_WRAPPERS" in source
+        # The definition plus BOTH detectors' call sites.
+        assert source.count("_command_string_runner_script(") >= 3, (
+            "the `su`/`runuser` recursion must be wired in BOTH detectors"
+        )
+        assert source.count("TRIPWIRE_OPERAND_PREFIX_WRAPPERS") >= 3, (
+            "the `flock` operand skip must be wired in BOTH detectors"
         )
