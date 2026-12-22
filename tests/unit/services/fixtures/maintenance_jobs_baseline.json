@@ -152,22 +152,22 @@
     {
       "arg": "_spec",
       "file": "daemon/api.py",
-      "line": 4571
+      "line": 4838
     },
     {
       "arg": "_spec",
       "file": "daemon/api.py",
-      "line": 4628
+      "line": 4895
     },
     {
       "arg": "_spec",
       "file": "daemon/api.py",
-      "line": 4706
+      "line": 4973
     },
     {
       "arg": "spec",
       "file": "daemon/api.py",
-      "line": 8676
+      "line": 8964
     }
   ],
   "engine_spec_factory_sites": [
@@ -534,10 +534,12 @@
     "daemon/routers/workspace.py",
     "daemon/routers/workspace_schemas.py",
     "daemon/satellites/__init__.py",
+    "daemon/satellites/backoff.py",
     "daemon/satellites/ensure.py",
     "daemon/satellites/env_assembly.py",
     "daemon/satellites/identity.py",
     "daemon/satellites/manifest.py",
+    "daemon/satellites/monitor.py",
     "daemon/satellites/platform.py",
     "daemon/satellites/port_ops.py",
     "daemon/satellites/probe.py",
@@ -875,6 +877,7 @@
     "daemon/services/room_naming.py",
     "daemon/services/room_nudge.py",
     "daemon/services/room_post_cap.py",
+    "daemon/services/room_revive.py",
     "daemon/services/schedule_condition.py",
     "daemon/services/schedule_fire_notify.py",
     "daemon/services/schedule_fire_notify_metrics.py",
@@ -1137,8 +1140,8 @@
     "scripts/maintenance/one_time_tasks.py",
     "scripts/maintenance/promote_outcome.py",
     "scripts/maintenance/rag_health_probe.py",
-    "scripts/maintenance/rag_health_probe_proof.py",
     "scripts/maintenance/skill_store_consolidate.py",
+    "scripts/maintenance/stage_tree_retention.py",
     "scripts/maintenance/worktree_retire.py",
     "scripts/migrate_agent_id.py",
     "scripts/migrate_memory_to_rag.py",
@@ -1158,10 +1161,11 @@
     "scripts/upgrade/journal_read.py",
     "scripts/upgrade/journal_splice.py",
     "scripts/upgrade/ledger_check.py",
-    "scripts/wedge_capture.py"
+    "scripts/wedge_capture.py",
+    "tests/manual/rag-health-probe/rag_health_probe_proof.py"
   ],
-  "files_scanned_sha256": "86f83c538d7e2105548713a4b0e145c3e5f2ecfa1f0208dbbc6791469d0c916a",
-  "generated_at_tip": "e877d238db9ee364bb9648ec357afbb6abe89371",
+  "files_scanned_sha256": "68423d5612b224711f6b2a841e64358c28f5829f12c29e2e483ac20f3e3412ec",
+  "generated_at_tip": "b8967e2e4b4cd23d61613533fb083d27a4aada45",
   "generator": "phase0-enumerator/3",
   "maintenance_jobs": [
     {

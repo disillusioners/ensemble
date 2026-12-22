@@ -67,6 +67,49 @@ RAG_HEALTH_OWNER_HARD_STALE_SECONDS = 300
 #: ages — the normal case — are never clamped by this bound.
 OWNER_LEASE_AGE_CLAMP_SECONDS = 5
 
+# ── the RECEIPT-REASON vocabulary (shared by BOTH legs — one protocol) ──
+# The reasons are a CONTRACT: the operator's journal reads Leg B's receipt
+# ``reason`` field, and the daemon leg's log lines speak the same tokens.
+# They are DEFINED HERE so the two legs can never drift into two spellings
+# of one condition.
+#
+# NOTE: the tokens this module RETURNS are still spelled as literals in the
+# functions below (the pack's mutation legs anchor on those exact source
+# lines) — these constants are the shared vocabulary the LEGS import.
+REASON_OWNER_LEASE = "owner_lease"
+REASON_LEASE_UNREADABLE = "lease_unreadable"
+REASON_LEASE_STALE = "lease_stale"
+REASON_OWNER_DEAD = "owner_dead"
+REASON_LEASE_DEGRADED = "lease_degraded"
+#: The peer holds the state lock (the cycle is skipped — a TRANSIENT state).
+REASON_LOCK_BUSY = "busy"
+#: NP1 — the state lock FILE could not be opened: the lock is DEGRADED (no
+#: cross-process protection at all).  DISTINCT from ``busy`` (the peer holds
+#: it — the peer would be able to open it) and from ``lease_degraded`` (the
+#: heartbeat could not be WRITTEN).
+REASON_LOCK_DEGRADED = "lock_degraded"
+#: The post-delivery re-lock failed, so the pending was NOT cleared (F-05).
+REASON_PENDING_CLEAR_DEFERRED = "pending_clear_deferred"
+
+# ── NP1: the DEGRADED-lock observability ───────────────────────────────
+#: The rate limit of the degraded-lock WARNING (seconds): a PERMANENTLY
+#: degraded lock would otherwise print one line per cycle (every 60 s)
+#: forever; a sustained degradation must be OPERATOR-VISIBLE without
+#: flooding the journal.
+LOCK_DEGRADED_WARN_INTERVAL_SECONDS = 300.0
+
+#: The env override for the rate limit ("0" silences the WARNING).
+LOCK_DEGRADED_WARN_INTERVAL_ENV = "RAG_HEALTH_LOCK_DEGRADED_WARN_SECONDS"
+
+#: The sidecar that carries the last-warning stamp ACROSS processes: the
+#: runner leg is one process PER CYCLE, so an in-process limiter alone
+#: would fire on EVERY cycle.
+LOCK_DEGRADED_SIDECAR_SUFFIX = ".lock-degraded"
+
+#: The in-process fallback stamp (used when the sidecar cannot be written —
+#: e.g. the very directory whose lock file could not be opened).
+_LAST_LOCK_DEGRADED_WARN: dict[str, float] = {}
+
 # ── the DEFERRED-CLEAR protocol (F-05 / N1 / N2 / N5) ──────────────────
 # The marker ``RagHealthState.pending_clear_deferred`` is a STR carrying
 # the DELIVERED payload as ``"<kind>:<pending_since>"`` ("" = none). It is
@@ -376,6 +419,77 @@ def state_lock(state_path: str) -> Iterator[bool | None]:
             except OSError:  # pragma: no cover — best-effort release
                 pass
         os.close(fd)
+
+
+# ── NP1: the DEGRADED-lock observability (the rate-limited WARNING) ────
+def lock_degraded_warning_interval() -> float:
+    """The degraded-lock WARNING's rate limit (seconds; ``0`` = silent)."""
+    raw = os.environ.get(LOCK_DEGRADED_WARN_INTERVAL_ENV)
+    if raw is None or not raw.strip():
+        return LOCK_DEGRADED_WARN_INTERVAL_SECONDS
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return LOCK_DEGRADED_WARN_INTERVAL_SECONDS
+    return max(0.0, value)
+
+
+def _lock_degraded_sidecar_path(state_path: str) -> Path | None:
+    """The sidecar carrying the last-warning stamp (next to the state file)."""
+    try:
+        return Path(state_path).with_suffix(LOCK_DEGRADED_SIDECAR_SUFFIX)
+    except ValueError:  # pragma: no cover — an exotic state-file name
+        return None
+
+
+def claim_lock_degraded_warning(state_path: str) -> bool:
+    """Claim the RATE-LIMITED degraded-lock WARNING (NP1).
+
+    Returns ``True`` when the caller SHOULD emit the WARNING (the claim was
+    recorded) and ``False`` when the rate limit suppresses it.
+
+    WHY (NP1): under a PERMANENTLY degraded lock — the lock FILE cannot be
+    opened, so there is NO cross-process protection — the deferred-clear is
+    REFUSED (never an unlocked write: that would re-open the LOST-ALERT
+    direction).  The pending therefore NEVER clears and the notice
+    RE-DELIVERS on every cycle: the bounded duplicate becomes an UNBOUNDED
+    one, and the in-process room cap does not bind the out-of-daemon leg.
+    The cure is OBSERVABILITY, not a cleared marker: a distinct
+    ``lock_degraded`` reason plus a WARNING that repeats at most once per
+    rate-limit window, so a sustained degradation is operator-visible.
+
+    The rate limit is CROSS-PROCESS (the stamp lives in a tiny sidecar next
+    to the state file): the runner is one process per cycle, so an
+    in-process limiter alone would fire on EVERY cycle.  When the sidecar
+    cannot be written the in-process stamp applies — a missing stamp must
+    never silence the signal, and it must never flood it either.
+    """
+    interval = lock_degraded_warning_interval()
+    if interval <= 0:
+        return False
+    now = time.time()
+    sidecar = _lock_degraded_sidecar_path(state_path)
+    last: float | None = None
+    if sidecar is not None:
+        try:
+            last = sidecar.stat().st_mtime
+        except OSError:
+            last = None
+    if last is None:
+        # No cross-process stamp available — fall back to the in-process one.
+        last = _LAST_LOCK_DEGRADED_WARN.get(state_path)
+    if last is not None and (now - last) < interval:
+        return False
+    _LAST_LOCK_DEGRADED_WARN[state_path] = now
+    if sidecar is not None:
+        try:
+            sidecar.parent.mkdir(parents=True, exist_ok=True)
+            with open(sidecar, "a", encoding="utf-8"):
+                pass
+            os.utime(sidecar, (now, now))
+        except OSError:
+            pass  # the in-process stamp already carries the rate limit
+    return True
 
 
 # ── the shared pending/grace/capture protocol (hoisted from both legs) ──

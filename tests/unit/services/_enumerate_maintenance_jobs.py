@@ -9,8 +9,12 @@ at any tip.  Design of record:
 
 CONTRACT (§4.1)
 ---------------
-* FILES are discovered by GLOB (``daemon/**/*.py`` + ``scripts/**/*.py``), never
-  a hand-written list, so a registration added in a NEW file is seen.
+* FILES are discovered by GLOB (``daemon/**/*.py`` + ``scripts/**/*.py`` +
+  ``tests/manual/rag-health-probe/**/*.py``), never a hand-written list, so a
+  registration added in a NEW file is seen.  The THIRD root is the probe's
+  relocated declared home (the census rule: only the RUNNER stays declared
+  under ``scripts/maintenance/``) — it pins the proof harness AT ITS NEW PATH,
+  so the relocation does not read as "files_scanned lost 1 baseline file(s)".
 * The EFFECTIVE idle policy / staleness of every MAINT-CORE registration is
   resolved per registration, in this order:
     1. the call-site keyword argument, when it is not ``None``
@@ -191,7 +195,19 @@ from pathlib import Path
 GENERATOR_VERSION = "phase0-enumerator/3"
 SCHEMA_VERSION = 3
 
-GLOB_ROOTS = ("daemon", "scripts")
+#: The GLOB roots (the file discovery is a GLOB, never a hand-written list).
+#:
+#: ``daemon`` + ``scripts`` are the two CORES.  The THIRD root is the probe's
+#: declared home (``tests/manual/rag-health-probe/``): per the census rule only
+#: the RUNNER stays declared under ``scripts/maintenance/`` — the probe's unit
+#: pair and its proof harness are DECLARED at ``tests/manual/rag-health-probe/``
+#: and are referenced BY PATH.  The scan therefore names that ONE relocated
+#: home (never the whole of ``tests/``) so the proof harness is pinned AT ITS
+#: NEW PATH: without it the ``i1_files_scanned`` superset check would go RED
+#: with "files_scanned lost 1 baseline file(s)" the moment the harness's old
+#: ``scripts/maintenance/`` path disappeared.  The root is NARROW on purpose:
+#: a broader root would sweep unrelated manual scripts into the job census.
+GLOB_ROOTS = ("daemon", "scripts", "tests/manual/rag-health-probe")
 SKIP_DIRS = {"__pycache__", ".venv", "node_modules", ".git", "site-packages"}
 MAINT_PATH = "daemon/services/maintenance.py"
 CONFIG_PATH = "daemon/config.py"

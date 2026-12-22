@@ -69,6 +69,14 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 #: ``return``).  It is the baseline of the I1b invariance pin: the live
 #: ``_run_one`` must be AST-identical to this.
 #:
+#: RE-POINTED at the v2 base: the lane was re-derived onto the pristine tip
+#: ``b8967e2e4b4cd23d61613533fb083d27a4aada45`` (the tip this lane lands on
+#: — the SAME sha the regenerated baseline fixture's ``generated_at_tip``
+#: names).  The frozen TEXT is UNCHANGED: it was MEASURED AST-identical to
+#: the live ``_run_one`` at that base (a Phase-1 addition ABOVE the body
+#: moves its line numbers, never its tokens), so only the NAMED TIP moved —
+#: the pin's MEANING is unchanged.
+#:
 #: The text is FROZEN (never regenerated from the live source — that would
 #: make the pin a tautology): a change to the live ``_run_one`` that is not
 #: the documented extraction REDs the pin.
@@ -617,7 +625,7 @@ def test_the_committed_baseline_fixture_is_unchanged():
         / "maintenance_jobs_baseline.json"
     )
     digest = hashlib.sha256(fixture.read_bytes()).hexdigest()
-    assert digest == "5ffb297e239966269340d546a35ab5aa38588a460e1ab5b0fc717e8d1e343b8c", (
+    assert digest == "13248d8cfeb2eab93518312e2303c1df27ab45bbd9018e7e2a9dfa585486d7c8", (
         "the committed baseline fixture changed — the gate's SSOT moved"
     )
 

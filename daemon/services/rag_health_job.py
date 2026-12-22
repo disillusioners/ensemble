@@ -22,7 +22,11 @@ Contracts honoured here:
   heartbeat-WRITE failure is LOUD, A11, and leaves the lease absent so
   Leg B probes fail-open) / ``pending_clear_deferred`` (the post-delivery
   re-lock failed, so the pending was NOT cleared — F-05) / ``busy`` (the
-  peer holds the state lock).
+  peer holds the state lock) / ``lock_degraded`` (NP1 — the state lock
+  FILE could not be opened, so the lock is DEGRADED: the deferred-clear
+  is REFUSED and a pending can re-deliver on every cycle).  The tokens are
+  DEFINED in the shared module (``ownership.REASON_*``) — one protocol,
+  one spelling.
 - Delivery REUSES the runner's transport:
   :func:`daemon.services.rag_health_delivery.deliver_rag_health_notice`
   with the daemon's sync ``engine`` (the module bridges its DB calls
@@ -316,6 +320,26 @@ def build_rag_health_probe_executor(
                     extra={"event": "rag_health_probe_lock_busy"},
                 )
                 return
+            if acquired is None:
+                # NP1 — the lock FILE could not be opened: the lock is
+                # DEGRADED (there is NO cross-process protection at all).
+                # The cycle still runs (the state write is atomic) and the
+                # deferred-clear is REFUSED below — but the pending can then
+                # NEVER clear, so the notice RE-DELIVERS on every cycle.
+                # The cure is OBSERVABILITY, not a cleared marker: a distinct
+                # ``lock_degraded`` reason plus a RATE-LIMITED WARNING, so a
+                # sustained degradation is operator-visible without flooding
+                # the journal.  NEVER clear unlocked: that would re-open the
+                # lost-alert direction.
+                if ownership.claim_lock_degraded_warning(state_path):
+                    logger.warning(
+                        "[rag-health] %s: the state lock is UNAVAILABLE — the "
+                        "cycle runs WITHOUT the cross-process lock; the "
+                        "deferred-clear is REFUSED, so a pending can "
+                        "re-deliver on every cycle",
+                        ownership.REASON_LOCK_DEGRADED,
+                        extra={"event": "rag_health_probe_lock_degraded"},
+                    )
 
             config = RAGConfig.from_env()
             state = health_probe.load_state(state_path)
@@ -338,7 +362,7 @@ def build_rag_health_probe_executor(
                 # delivered payload (the N1a predicate, shared with the
                 # post-delivery clear). A peer's fresh pending is left
                 # untouched and delivered normally.
-                if acquired is True and ownership.clear_delivered_pending(state, payload):
+                if ownership.clear_delivered_pending(state, payload):
                     health_probe.save_state_atomic(state_path, state)
                     await _write_heartbeat(state_path)
                     deferred_clear = None
@@ -550,12 +574,33 @@ def build_rag_health_probe_executor(
                         delivered_pending_kind,
                         delivered_pending_since,
                     )
-                    logger.warning(
-                        "[rag-health] pending_clear_deferred: the post-delivery "
-                        "re-lock failed (%s stays set) — the clear is retried "
-                        "on the next cycle",
-                        delivered_pending_kind,
-                    )
+                    if reacquired is None:
+                        # NP1 — the lock FILE is UNAVAILABLE (DEGRADED), not
+                        # merely busy: the clear can NEVER succeed while the
+                        # degradation lasts, so the pending RE-DELIVERS on
+                        # every cycle after the grace (an UNBOUNDED duplicate —
+                        # the in-process room cap does not bind the peer leg).
+                        # The cure is OBSERVABILITY, not a cleared marker: the
+                        # distinct ``lock_degraded`` reason plus a RATE-LIMITED
+                        # WARNING.  NEVER an unlocked write (that would
+                        # re-open the lost-alert direction).
+                        if ownership.claim_lock_degraded_warning(state_path):
+                            logger.warning(
+                                "[rag-health] %s: the post-delivery re-lock "
+                                "could not take the UNAVAILABLE state lock "
+                                "(%s stays set) — the clear is REFUSED and the "
+                                "pending will re-deliver on every cycle",
+                                ownership.REASON_LOCK_DEGRADED,
+                                delivered_pending_kind,
+                                extra={"event": "rag_health_probe_lock_degraded"},
+                            )
+                    else:
+                        logger.warning(
+                            "[rag-health] pending_clear_deferred: the post-delivery "
+                            "re-lock failed (%s stays set) — the clear is retried "
+                            "on the next cycle",
+                            delivered_pending_kind,
+                        )
                     return
                 current = health_probe.load_state(state_path)
                 if ownership.clear_delivered_pending(

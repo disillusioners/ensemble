@@ -74,6 +74,15 @@ re-alert the same outage after a takeover.
      holds it ⇒ this cycle is SKIPPED (``reason="busy"``, exit 0).  The
      lock is RELEASED for the delivery window (delivery can take seconds;
      holding it would stall the peer).
+     **DEGRADED (NP1):** if the lock FILE cannot be OPENED, the lock is
+     UNAVAILABLE — not merely busy — and the cycle still runs WITHOUT the
+     cross-process protection.  The deferred-clear is then REFUSED (never
+     an unlocked write: that would re-open the lost-alert direction), so
+     under a PERMANENT degradation the pending can never clear and the
+     notice re-delivers on EVERY cycle (the in-process room cap does not
+     bind this leg).  The cure is OBSERVABILITY, not a cleared marker: the
+     receipt carries the distinct ``lock_degraded`` reason (every cycle)
+     and the stderr WARNING is RATE-LIMITED.
   3. **PENDING NOTICE + the deferred-clear marker.**  The transition edge
      sets ``pending_notice``/``pending_since`` (a whole-second epoch
      INT) in the SAME save that records the edge.  A pending that was
@@ -569,7 +578,7 @@ async def _run_cycle(
             checked_at=now.isoformat(),
             state=state,
             state_file=state_file,
-            reason="owner_lease",
+            reason=ownership.REASON_OWNER_LEASE,
             delivered=[],
         )
 
@@ -578,6 +587,12 @@ async def _run_cycle(
     capture_only = bool(args.capture_only) or _truthy(
         os.environ.get(ownership.CAPTURE_ONLY_ENV)
     )
+
+    # NP1 — the DEGRADED-lock flag: the state lock FILE could not be opened,
+    # so this cycle ran WITHOUT the cross-process lock (the deferred-clear is
+    # REFUSED and the pending can re-deliver on every cycle).  It rides the
+    # receipt's ``reason`` — the machine-readable, every-cycle channel.
+    lock_degraded = False
 
     with ownership.state_lock(state_file) as acquired:
         if acquired is False:
@@ -591,9 +606,29 @@ async def _run_cycle(
                 checked_at=now.isoformat(),
                 state=state,
                 state_file=state_file,
-                reason="busy",
+                reason=ownership.REASON_LOCK_BUSY,
                 delivered=[],
             )
+        if acquired is None:
+            # NP1 — the lock FILE could not be opened: the lock is DEGRADED
+            # (NO cross-process protection).  The cycle still runs (the state
+            # write is atomic) but the deferred-clear is REFUSED — so the
+            # pending can NEVER clear and the notice RE-DELIVERS on every
+            # cycle (the in-process room cap does not bind this leg).  The
+            # cure is OBSERVABILITY, not a cleared marker: the distinct
+            # ``lock_degraded`` reason in the receipt plus a RATE-LIMITED
+            # WARNING on stderr.  NEVER an unlocked write (that would
+            # re-open the lost-alert direction).
+            lock_degraded = True
+            if ownership.claim_lock_degraded_warning(state_file):
+                print(
+                    "rag-health-probe: lock_degraded: the state lock is "
+                    "UNAVAILABLE (the lock FILE could not be opened) — this "
+                    "cycle runs WITHOUT the cross-process lock; the "
+                    "deferred-clear is REFUSED, so a pending can re-deliver "
+                    "on every cycle",
+                    file=sys.stderr,
+                )
 
         state = health_probe.load_state(state_file)
 
@@ -620,6 +655,11 @@ async def _run_cycle(
                     f"skipped: last probe {elapsed:.1f}s ago "
                     f"(min gap {min_gap:.1f}s)"
                 )
+                if lock_degraded:
+                    # NP1 — the degradation rides EVERY receipt of a degraded
+                    # cycle (this one skipped on the probe's own floor), so
+                    # the operator sees it in the journal either way.
+                    reason = f"{ownership.REASON_LOCK_DEGRADED}: {reason}"
                 return _receipt(
                     skipped=True,
                     transition="none",
@@ -755,9 +795,10 @@ async def _run_cycle(
     # the next process re-delivers it ONCE after the grace — a bounded
     # duplicate, which is the acceptable trade (a lost peer edge is not).
     deferred = False
+    relock_degraded = False
     relock_waited = 0.0
     if delivered_payload is not None and ok_to_clear:
-        cleared, relock_waited = await _relock_and_clear(
+        cleared, relock_waited, relock_degraded = await _relock_and_clear(
             state_file, delivered_payload, ownership, health_probe
         )
         deferred = not cleared
@@ -768,6 +809,23 @@ async def _run_cycle(
                 "cleared under the lock",
                 file=sys.stderr,
             )
+        elif relock_degraded:
+            # NP1 — the lock is UNAVAILABLE, not busy: the clear can NEVER
+            # succeed while the degradation lasts, so the pending will
+            # RE-DELIVER on every cycle after the grace (the in-process room
+            # cap does not bind this leg).  The cure is OBSERVABILITY: the
+            # distinct ``lock_degraded`` reason in the receipt plus a
+            # RATE-LIMITED WARNING here.  NEVER an unlocked write.
+            if ownership.claim_lock_degraded_warning(state_file):
+                print(
+                    "rag-health-probe: lock_degraded: the post-delivery "
+                    "re-lock could not take the UNAVAILABLE state lock (the "
+                    f"lock FILE could not be opened; waited {relock_waited:.1f}s)"
+                    " — the durable stamp was SKIPPED (no unlocked write): the "
+                    "pending survives and is re-delivered on every cycle after "
+                    "the grace",
+                    file=sys.stderr,
+                )
         else:
             print(
                 "rag-health-probe: the post-delivery re-lock stayed busy for "
@@ -782,12 +840,33 @@ async def _run_cycle(
     )
     if delivered_payload is not None and not ok_to_clear:
         reason = f"delivery failed: {reason}"
-    if deferred:
+    if relock_degraded:
+        # NP1 — the state lock is UNAVAILABLE (DEGRADED), not merely busy:
+        # the clear can NEVER succeed while the degradation lasts, so the
+        # pending RE-DELIVERS on every cycle after the grace — the bounded
+        # duplicate has become an UNBOUNDED one, and the in-process room cap
+        # does not bind this leg.  The cure is OBSERVABILITY, not a cleared
+        # marker: this distinct reason plus a RATE-LIMITED WARNING.  NEVER an
+        # unlocked write (that would re-open the lost-alert direction).
         reason = (
-            "pending_clear_deferred: the state lock stayed busy for "
-            f"{relock_waited:.1f}s — the durable stamp was SKIPPED (no "
-            "unlocked write); the pending survives and is re-delivered once "
+            f"{ownership.REASON_LOCK_DEGRADED}: the post-delivery re-lock "
+            "could not take the UNAVAILABLE state lock (the lock FILE could "
+            "not be opened) — the durable stamp was SKIPPED (no unlocked "
+            "write); the pending survives and is re-delivered on every cycle "
             "after the grace"
+        )
+    elif deferred:
+        reason = (
+            f"{ownership.REASON_PENDING_CLEAR_DEFERRED}: the state lock "
+            f"stayed busy for {relock_waited:.1f}s — the durable stamp was "
+            "SKIPPED (no unlocked write); the pending survives and is "
+            "re-delivered once after the grace"
+        )
+    elif lock_degraded:
+        reason = (
+            f"{ownership.REASON_LOCK_DEGRADED}: the state lock FILE could not "
+            "be opened — this cycle ran WITHOUT the cross-process lock; the "
+            f"deferred-clear is REFUSED ({reason})"
         )
     return _receipt(
         skipped=False,
@@ -819,7 +898,7 @@ async def _relock_and_clear(
     payload: tuple[str, int],
     ownership: Any,
     health_probe: Any,
-) -> tuple[bool, float]:
+) -> tuple[bool, float, bool]:
     """Re-take the state lock (BOUNDED retry) and clear the delivered pending.
 
     The peer holds the flock across its own load -> probe -> evaluate ->
@@ -836,19 +915,32 @@ async def _relock_and_clear(
     duplicate.  A bounded duplicate is the acceptable trade; a lost alert
     is not.
 
-    Returns ``(cleared, waited_seconds)``.
+    Returns ``(cleared, waited_seconds, degraded)``.  ``degraded`` is True
+    when the lock FILE could not be opened (NP1 — the lock is UNAVAILABLE,
+    not merely busy: the clear can NEVER succeed while the degradation
+    lasts, so the pending re-delivers on every cycle and the receipt must
+    say WHY).
     """
     deadline = time.monotonic() + RELOCK_RETRY_TOTAL_WAIT_SECONDS
     waited = 0.0
+    degraded = False
     while True:
         with ownership.state_lock(state_file) as acquired:
             if acquired is True:
                 return _clear_delivered_pending_locked(
                     state_file, payload, ownership, health_probe
-                ), waited
+                ), waited, degraded
+            if acquired is None:
+                # NP1 — the lock FILE is UNAVAILABLE (DEGRADED), not merely
+                # busy: no peer can hold a lock it cannot open, so the retry
+                # cannot succeed while the degradation lasts.  The retry
+                # still runs (a transient FS error may heal) — only the
+                # OUTCOME is classified, so the receipt says WHY the clear
+                # did not happen.
+                degraded = True
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            return False, waited
+            return False, waited, degraded
         nap = min(RELOCK_RETRY_INTERVAL_SECONDS, remaining)
         await asyncio.sleep(nap)
         waited += nap
