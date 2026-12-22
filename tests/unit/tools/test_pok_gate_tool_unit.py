@@ -3029,3 +3029,46 @@ class TestIntentionalSupersedeFold:
         rows = _active_rows(tool_env)
         assert rows[0].body == TARGET_BODY + " and a new fact lands here"
         assert len(_all_rows(tool_env)) == 1
+
+    def test_c1b_missing_mint_baseline_fails_closed(self, tool_env, monkeypatch):
+        """C1b — a marker gate whose mint-time baseline is missing
+        (fold_target_body is None) refuses at answer time and writes
+        nothing (fail-closed)."""
+        _enforce(monkeypatch)
+        _fold_target(tool_env)
+        self._marker_judge(monkeypatch)
+        tools = _tools(tool_env)
+        out = tools[0].invoke(
+            {
+                "slug": "fold-01",
+                "body": CANDIDATE_BODY,
+                "reason": "the invariant",
+                "intentional_supersede": True,
+                "carries": [CARRY_CLAUSE],
+            }
+        )
+        assert out["action"] == "confirmation_required"
+        # Simulate a marker pending that lost its mint-time baseline.
+        pending = pok_tools._PENDING_GATES.get(out["gate_id"])
+        assert pending is not None
+        assert pending.intentional_supersede is True
+        pending.fold_target_body = None
+        answer = tools[3].invoke(
+            {"gate_id": out["gate_id"], "answer": "yes, confirmed"}
+        )
+        assert answer["code"] == "pok_fold_baseline_missing"
+        # NOTHING was written: the active-row set and the target body
+        # are unchanged.
+        rows = _active_rows(tool_env)
+        assert [r.slug for r in rows] == ["fold-01"]
+        assert rows[0].body == TARGET_BODY
+        assert len(_all_rows(tool_env)) == 1
+        # A refusal ledger row exists.
+        refusals = _fold_refusal_rows(tool_env)
+        assert any(
+            "pok_fold_baseline_missing" in (r.judge_explanation or "")
+            and r.verdict == "REJECT"
+            and r.phase == "ASK_ANSWERED"
+            and r.executed is False
+            for r in refusals
+        )

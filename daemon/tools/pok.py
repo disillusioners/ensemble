@@ -3030,6 +3030,43 @@ Behavior:
                 "note": "the pending write was declined — nothing was written",
             }
         # ── CONFIRMED — execute the pending write ──
+        # Tool-layer guard (answer path only): an intentional-supersede
+        # (fold) gate that carries NO mint-time target baseline
+        # (fold_target_body is None) cannot prove the fold is lossless
+        # — the service's divergence check is guarded by
+        # ``expected_target_body is not None`` and would be skipped
+        # (fail-open). Mint time legitimately has no baseline yet, so
+        # the guard lives HERE, where we KNOW we are answering, not in
+        # the service precedence chain. Fail closed: refuse.
+        if pending.intentional_supersede and pending.fold_target_body is None:
+            _baseline_msg = (
+                "the intentional-supersede gate has no mint-time target "
+                "baseline, so losslessness cannot be proven — the pending "
+                "gate is now spent; a fresh pok_upsert re-mints a new gate"
+            )
+            append_ledger_row_best_effort(
+                engine,
+                POKWriteGateLedger(
+                    project_id=project_id,
+                    gate_id=f"{pending.gate_id}#pok_fold_baseline_missing",
+                    phase="ASK_ANSWERED",
+                    candidate_slug=pending.slug,
+                    target_slug=pending.merge_target_slug or pending.slug,
+                    verdict="REJECT",
+                    reason=(pending.reason or "")[:200] or None,
+                    judge_explanation=(
+                        "the write was refused (pok_fold_baseline_missing) "
+                        "- nothing was written: %s" % _baseline_msg
+                    ),
+                    executed=False,
+                    agent_id=captured_agent_id or "unknown",
+                ),
+            )
+            return _err(
+                "pok_fold_baseline_missing",
+                _baseline_msg,
+                gate_id=gate_id,
+            )
         execution_audit = {
             "phase": "ASK_EXECUTED",
             "gate_id": pending.gate_id,
@@ -3208,6 +3245,10 @@ Behavior:
     persists the JUDGE'S PROPOSAL). This legacy default is
     disclosed, not accidental. An intentional-supersede gate
     NEVER substitutes: it writes the curator's verbatim body.
+  - An intentional-supersede (fold) gate whose mint-time target
+    baseline is missing (``fold_target_body is None``) refuses with
+    ``pok_fold_baseline_missing``: losslessness cannot be proven
+    without a mint-time baseline, and the pending gate is spent.
   NOTE: ``body_choice="candidate"`` on an UNMARKED cross-slug
   merge REPLACES the target's body — the target's own facts leave
   the active set unless the candidate carries them.
