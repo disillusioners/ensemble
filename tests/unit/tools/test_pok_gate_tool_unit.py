@@ -2405,8 +2405,14 @@ LOSSY_BODY = "the deploy gate runs first and the promotion waits for the soak"
 JUDGE_PROPOSAL = "JUDGE REWRITE: drop the ledger clause and invert the outcome"
 
 
-def _fold_target(tool_env, slug: str = "fold-01", body: str = TARGET_BODY):
-    """Seed the ACTIVE fold-from row (the TARGET of the fold)."""
+def _fold_target(
+    tool_env, slug: str = "fold-01", body: str = TARGET_BODY, *, pinned: bool = False
+):
+    """Seed the ACTIVE fold-from row (the TARGET of the fold).
+
+    ``pinned=True`` seeds an UNTOUCHABLE fold-from row so the tier
+    pre-check routes the confirmation to the curator (GAP-1).
+    """
     repo = POKRepository(tool_env.engine)
     row = ProjectOperatingKnowledge(
         project_id="p1",
@@ -2422,7 +2428,7 @@ def _fold_target(tool_env, slug: str = "fold-01", body: str = TARGET_BODY):
         content_sha256="x",
         created_by_agent="developer",
         source_tier="agent",
-        pinned=False,
+        pinned=pinned,
     )
     repo.insert(row)
     return row
@@ -2875,3 +2881,125 @@ class TestIntentionalSupersedeFold:
         assert admission
         assert "verify_count" in admission[0].judge_explanation
         assert "gate corroboration" in admission[0].judge_explanation
+
+    # ── GAP-1 — the CURATOR-ROUTED marker path threads the marker ──────
+    #
+    # Pins the F1 fix: ``_mint_pending`` has four call sites; the
+    # curator-routed one used to DROP ``intentional_supersede`` and
+    # ``fold_carries``. The protection there came only from the TIER gate
+    # (``pok_pinned_requires_curator``) — the lossless guard could never
+    # fire because the minted pending carried no marker. Re-dropping the
+    # marker at that site turns this leg RED.
+
+    def test_gap1_the_curator_routed_marker_pending_carries_the_marker(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """GAP-1 — a marker fold onto a PINNED row routes to the curator
+        AND the minted pending carries the marker + carries."""
+        _enforce(monkeypatch)
+        # The fold-from row is PINNED, so the tier pre-check (target =
+        # the candidate's OWN slug under the marker) refuses it for the
+        # non-curator ``developer`` and routes the ASK to the curator.
+        _fold_target(tool_env, pinned=True)
+        _install_judge(
+            monkeypatch,
+            GateVerdict(
+                verdict="MERGE",
+                family="redundancy",
+                gate_id="g-gap1",
+                target_slug="fold-01",
+                merge_kind="delta",
+                proposed_body=JUDGE_PROPOSAL,
+                proposed_body_sha256="deadbeef",
+            ),
+        )
+        tools = _tools(tool_env)
+        out = tools[0].invoke(
+            {
+                "slug": "fold-01",
+                "body": CANDIDATE_BODY,
+                "reason": "the invariant",
+                "intentional_supersede": True,
+                "carries": [CARRY_CLAUSE],
+            }
+        )
+        # The ASK still routes to the curator — behaviour unchanged.
+        assert out["action"] == "confirmation_required"
+        assert out["routed_to"] == "curator"
+        assert out["curator_agents"] == ["leader", "project-manager"]
+        # NOTHING was written (the pending is process memory only).
+        rows = _active_rows(tool_env)
+        assert [r.slug for r in rows] == ["fold-01"]
+        assert rows[0].body == TARGET_BODY
+        # THE ASSERTION THAT PINS F1 — the minted pending's OWN fields.
+        pending = pok_tools._PENDING_GATES.get(out["gate_id"])
+        assert pending is not None
+        assert pending.routed_to_curator is True
+        assert pending.intentional_supersede is True
+        assert pending.fold_carries == (CARRY_CLAUSE,)
+
+    # ── GAP-2 — the ANSWER-TIME guard RE-RUN (fails closed) ────────────
+    #
+    # Pins criterion #3: the lossless guard runs at ANSWER time, not only
+    # at mint, and it runs OUTSIDE the ``gate_fn=None`` bypass. If the
+    # guard were ever moved inside the gate slot, this leg would go RED.
+
+    def test_gap2_the_answer_path_re_runs_the_guard_and_fails_closed(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """GAP-2 — the target row's body changes between mint and answer;
+        the answer REFUSES and writes nothing."""
+        from sqlmodel import Session
+
+        _enforce(monkeypatch)
+        target = _fold_target(tool_env)
+        _install_judge(
+            monkeypatch,
+            GateVerdict(
+                verdict="MERGE",
+                family="redundancy",
+                gate_id="g-gap2",
+                target_slug="fold-01",
+                merge_kind="delta",
+                proposed_body=JUDGE_PROPOSAL,
+                proposed_body_sha256="deadbeef",
+            ),
+        )
+        tools = _tools(tool_env)
+        out = tools[0].invoke(
+            {
+                "slug": "fold-01",
+                "body": CANDIDATE_BODY,
+                "reason": "the invariant",
+                "intentional_supersede": True,
+                "carries": [CARRY_CLAUSE],
+            }
+        )
+        assert out["action"] == "confirmation_required"
+        # The guard PASSED at mint (the carry was a clause of the target).
+        # Now MUTATE the target row so the declared carry clause is GONE.
+        with Session(tool_env.engine) as session:
+            row = session.get(ProjectOperatingKnowledge, target.id)
+            assert row is not None
+            row.body = LOSSY_BODY  # drops CARRY_CLAUSE
+            session.add(row)
+            session.commit()
+        # The answer re-runs the guard against the CURRENT target body and
+        # FAILS CLOSED: the carry is no longer a clause of the target.
+        answer = tools[3].invoke(
+            {"gate_id": out["gate_id"], "answer": "yes, confirmed"}
+        )
+        assert answer["code"] == "pok_fold_carry_not_in_target"
+        # NOTHING was written: the target keeps its (mutated) body and no
+        # new/superseded row was inserted.
+        rows = _active_rows(tool_env)
+        assert [r.slug for r in rows] == ["fold-01"]
+        assert rows[0].body == LOSSY_BODY
+        assert len(_all_rows(tool_env)) == 1
+        # The refusal is LEDGERED (executed=False).
+        refusals = _fold_refusal_rows(tool_env)
+        assert any(
+            "pok_fold_carry_not_in_target" in (r.judge_explanation or "")
+            and r.executed is False
+            for r in refusals
+        )

@@ -2114,9 +2114,6 @@ def create_pok_tools(
             _append_verdict_row(
                 engine, project_id=project_id, verdict=verdict, reason=reason, phase="ASK_MINTED"
             )
-            _append_verdict_row(
-                engine, project_id=project_id, verdict=verdict, reason=reason, phase="ASK_MINTED"
-            )
             return {
                 "action": "confirmation_required",
                 "gate_id": pending.gate_id,
@@ -2186,6 +2183,8 @@ def create_pok_tools(
                 merge_target_body=target_body,
                 merge_kind=merge_kind,
                 proposed_body=proposal,
+                intentional_supersede=intentional_supersede,
+                fold_carries=carries,
                 routed_to_curator=True,
             )
             _append_verdict_row(
@@ -2344,7 +2343,7 @@ def create_pok_tools(
     ) -> dict:
         """Write one operating-knowledge fact for THIS project.
 
-        Use tool_help() for details. ``slug``: kebab-case [a-z0-9-], <=44 chars; ``body``: ONE paragraph, <=240 chars after escaping -- newlines, leading '#', '[SYSTEM CONTEXT:' and triple-backticks are REFUSED (content fence); ``reason``: REQUIRED operational claim (empty refuses, ``pok_reason_required``); ``domain`` (default other) / ``provenance`` (default observed); ``audience``: operation | implementation | both (default operation); ``source_tier``: agent | curated ('curated' is LEADER / PROJECT-MANAGER ONLY, non-curators refused; an omitted tier on supersede INHERITS the target's); ``intentional_supersede`` + ``carries``: opt-in LOSSLESS fold of the ACTIVE same-slug row -- each carry clause (verbatim, whitespace-normalized, case-insensitive) must survive into ``body`` or the write refuses (``pok_fold_fact_loss``); a marker merge never persists the judge's rewrite; ``project_id``: optional TARGET project for a NON-SCOPED caller -- omit when project-linked (a DIFFERENT project refuses ``pok_scope_conflict``, the system-default ``pok_default_project``).
+        Use tool_help() for details. ``slug``: kebab-case [a-z0-9-], <=44 chars; ``body``: ONE paragraph, <=240 chars after escaping -- newlines, leading '#', '[SYSTEM CONTEXT:' and triple-backticks are REFUSED (content fence); ``reason``: REQUIRED operational claim (empty refuses, ``pok_reason_required``); ``domain`` (default other) / ``provenance`` (default observed); ``audience``: operation | implementation | both (default operation); ``source_tier``: agent | curated ('curated' is LEADER / PROJECT-MANAGER ONLY, non-curators refused; an omitted tier on supersede INHERITS the target's); ``intentional_supersede`` + ``carries``: opt-in lossless fold -- each declared carry MUST survive into ``body`` (full semantics in tool_help); ``project_id``: optional TARGET project for a NON-SCOPED caller -- omit when project-linked (a DIFFERENT project refuses ``pok_scope_conflict``, the system-default ``pok_default_project``).
 
         Same slug + same content = no-op echo; changed content = SUPERSEDE (a PINNED / CURATED supersede is leader / project-manager only). The WRITE GATE may ask: confirmation_required + ``gate_id``, NOTHING written -- answer with pok_gate_answer(gate_id, answer); an unclassifiable answer never defaults to accept. An UNAVAILABLE judge decides deterministically instead (heuristic-fallback, never an LLM acceptance): operating families are admitted, board/KV families are ROUTED to the board (or parked) and never stored in POK, unmapped families are refused. Admission is refuse-never-evict: at <active_cap> active entries the call refuses naming the archive cure; a family beyond ``limits.pok_family_max`` refuses (pok_family_full).
         """
@@ -2821,7 +2820,7 @@ Behavior:
     ) -> dict:
         """Answer a pending POK write-gate confirmation.
 
-        Use tool_help() for details. A write the gate could not settle returns a "confirmation required" payload carrying a ``gate_id``; pass it here with your ``answer`` IN WORDS -- it carries NO body (the pending entry stores the adjudicated body + inputs; the write is re-checked at answer time: scope, fence, budget, no-op, caps). The vocabulary is FROZEN: the LEADING VERB decides (confirm / approve / accept / agree / proceed / merge vs decline / reject / cancel / abort / stop / refuse / disagree; one optional leading "I " is skipped) and everything after it is ignored; verbless yes / ok confirms, no declines. ``body_choice`` (None | candidate | proposed) picks the body persisted on a confirm: the default is the pending body, EXCEPT an ordinary merge ASK keeps the LEGACY judge-proposal preference (``proposed_body`` when present); a marker gate always writes the candidate verbatim and refuses 'proposed' (``pok_fold_body_choice_forbidden``); an invalid value refuses (``pok_gate_body_choice_invalid``) without consuming the gate. Anything else is UNRECOGNIZED (``pok_gate_answer_unrecognized``) and never defaults to accept; a MISSING answer refuses (``pok_gate_answer_required``) and NOTHING is written. A CONFIRMING answer executes the pending write; a DECLINING answer writes nothing. The gate is OWNER-SCOPED and expires (``pok_gate_expired``; a second answer is an audited no-op ``pok_gate_already_answered``); a merge whose target is PINNED or CURATED is routed to a curator (leader / project-manager). ``project_id``: optional TARGET project for a NON-SCOPED caller -- omit when project-linked (a DIFFERENT project refuses ``pok_scope_conflict``, the system-default ``pok_default_project``).
+        Use tool_help() for details. A write the gate could not settle returns a "confirmation required" payload carrying a ``gate_id``; pass it here with your ``answer`` IN WORDS -- it carries NO body (the pending entry stores the adjudicated body + inputs; the write is re-checked at answer time: scope, fence, budget, no-op, caps). The vocabulary is FROZEN: the LEADING VERB decides (confirm / approve / accept / agree / proceed / merge vs decline / reject / cancel / abort / stop / refuse / disagree; one optional leading "I " is skipped) and everything after it is ignored; verbless yes / ok confirms, no declines. ``body_choice`` (None | candidate | proposed) picks the confirmed body (full semantics in tool_help). Anything else is UNRECOGNIZED (``pok_gate_answer_unrecognized``) and never defaults to accept; a MISSING answer refuses (``pok_gate_answer_required``) and NOTHING is written. A CONFIRMING answer executes the pending write; a DECLINING answer writes nothing. The gate is OWNER-SCOPED and expires (``pok_gate_expired``; a second answer is an audited no-op ``pok_gate_already_answered``); a merge whose target is PINNED or CURATED is routed to a curator (leader / project-manager). ``project_id``: optional TARGET project for a NON-SCOPED caller -- omit when project-linked (a DIFFERENT project refuses ``pok_scope_conflict``, the system-default ``pok_default_project``).
         """
         svc = _service()
         if svc is None:

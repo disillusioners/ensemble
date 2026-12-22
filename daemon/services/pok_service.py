@@ -218,7 +218,6 @@ def normalize_body(body: str) -> str:
 def content_hash(body: str) -> str:
     """SHA-256 over the VERBATIM body (the stored digest)."""
     return hashlib.sha256((body or "").encode("utf-8")).hexdigest()
-    return hashlib.sha256((body or "").encode("utf-8")).hexdigest()
 
 
 # ── the intentional-supersede (fold) guard ────────────────────────────────
