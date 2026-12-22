@@ -248,9 +248,10 @@ DENY_FN_ALLOWED: list[tuple[str, str]] = [
     ("links_to_db-column", "SELECT links_to_db FROM t"),
 ]
 
-#: 4. The EXACT agent-facing refusal strings of the two call sites.  The
-#:    db tool NAMES the object (F6 front-door exception to N9); the ens-db
-#:    surface keeps the class-name-only N9 shape.
+#: 4. The agent-facing refusal strings of the two call sites.  The
+#:    DENYLIST / FAIL-CLOSED refusals NAME their object or cause (F6, the
+#:    documented N9 exception) at both seams; every OTHER guard refusal
+#:    keeps the class-name-only N9 shape.
 DB_TOOL_REFUSAL = "query refused: table 'infra_assets' is denylisted for this agent"
 ENS_TOOL_REFUSAL = (
     "ERROR: ens_db_postgres_select: select-only-guard (SelectOnlyViolation)."
@@ -407,9 +408,9 @@ async def _assert_call_sites_refuse_infra_assets() -> None:
     ens_tools = create_ens_db_tools(manager, "inst-denylist-pins", agent_id="ba")
     ens_select = next(t for t in ens_tools if t.name == "ens_db_postgres_select")
     out_ens = await ens_select.ainvoke({"query": "SELECT * FROM infra_assets"})
-    if out_ens != ENS_TOOL_REFUSAL:
+    if "infra_assets" not in out_ens or "DenylistedTableError" not in out_ens:
         failures.append(
-            f"ens_db_postgres_select returned {out_ens!r}, expected {ENS_TOOL_REFUSAL!r}"
+            f"ens_db_postgres_select refusal does not name the table: {out_ens!r}"
         )
     if spy.calls:
         failures.append(
@@ -795,6 +796,79 @@ class TestCallSites:
         )
         assert "'dblink_exec'" in out, f"refusal does not name the function: {out!r}"
         assert pool.calls == []
+
+    @pytest.mark.asyncio
+    async def test_ens_db_seam_refusal_names_the_table(self) -> None:
+        """F6 at the ens-db seam: the agent-facing refusal NAMES the table
+        and the seam still never reaches the engine.
+
+        (Before this fix the seam wrapped a ``DenylistedTableError`` as
+        ``SelectOnlyViolation`` and rendered the class name only, dropping
+        the message.)"""
+        spy = _RecordingEngineSpy()
+        manager = MagicMock(name="instance_manager")
+        manager.engine = spy.engine
+        ens_tools = create_ens_db_tools(manager, "inst-denylist-pins", agent_id="ba")
+        ens_select = next(t for t in ens_tools if t.name == "ens_db_postgres_select")
+        out = await ens_select.ainvoke({"query": "SELECT * FROM infra_assets"})
+        assert "infra_assets" in out, f"refusal does not name the table: {out!r}"
+        assert "DenylistedTableError" in out, out
+        assert "SelectOnlyViolation" not in out, (
+            f"the seam still masks the typed refusal as SelectOnlyViolation: {out!r}"
+        )
+        assert spy.calls == [], "the refusal must precede the engine"
+
+    @pytest.mark.asyncio
+    async def test_ens_db_seam_unterminated_literal_refusal(self) -> None:
+        """F6 at the ens-db seam: an unterminated literal returns the
+        SQLScanError refusal string (no exception escapes, no query)."""
+        spy = _RecordingEngineSpy()
+        manager = MagicMock(name="instance_manager")
+        manager.engine = spy.engine
+        ens_tools = create_ens_db_tools(manager, "inst-denylist-pins", agent_id="ba")
+        ens_select = next(t for t in ens_tools if t.name == "ens_db_postgres_select")
+        out = await ens_select.ainvoke({"query": "SELECT ' FROM infra_assets"})
+        assert "SQLScanError" in out, out
+        assert "unterminated string literal" in out, out
+        assert spy.calls == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "label,query,cause",
+        [
+            ("unterminated-literal", "SELECT ' FROM infra_assets", "unterminated string literal"),
+            ("unterminated-block", "SELECT 1 /* FROM infra_assets", "unterminated block comment"),
+        ],
+        ids=["unterminated-literal", "unterminated-block"],
+    )
+    async def test_db_seam_scan_refusal_names_the_cause(
+        self, label: str, query: str, cause: str
+    ) -> None:
+        """The db seam's SQLScanError refusal string names the cause."""
+        pool = _SpyPool(fail_on_call=True)
+        tools = create_db_tools(
+            _stub_manager(),
+            "inst-denylist-pins",
+            repository=MagicMock(name="db_connection_repository"),
+            pool_manager=pool,
+            agent_id="ba",
+        )
+        db_select = next(t for t in tools if t.name == "db_postgres_dml_select")
+        out = await db_select.ainvoke({"connection_name": "conn1", "query": query})
+        assert cause in out, f"[{label}] refusal does not name the cause: {out!r}"
+        assert pool.calls == []
+
+    @pytest.mark.asyncio
+    async def test_ens_db_seam_other_value_errors_stay_class_name_only(self) -> None:
+        """N9 is unchanged for the OTHER guard refusals at this seam."""
+        spy = _RecordingEngineSpy()
+        manager = MagicMock(name="instance_manager")
+        manager.engine = spy.engine
+        ens_tools = create_ens_db_tools(manager, "inst-denylist-pins", agent_id="ba")
+        ens_select = next(t for t in ens_tools if t.name == "ens_db_postgres_select")
+        out = await ens_select.ainvoke({"query": "DROP TABLE x"})
+        assert out == ENS_TOOL_REFUSAL, out
+        assert spy.calls == []
 
     @pytest.mark.asyncio
     async def test_benign_selects_still_reach_both_executors(self) -> None:

@@ -28,9 +28,11 @@ Architecture boundaries (do not cross):
   error string instead of raising (N9). The pool manager's
   ``_sanitize_error`` strips credentials from any messages that bubble
   out of asyncpg. N9's class-name-only rule has ONE deliberate
-  exception: the table/function denylist refusal (``query refused:
-  ...``) names the refused object, because its message carries no
-  user-supplied SQL text and the agent must know what it may not read.
+  exception: the table/function denylist refusal and the fail-closed
+  scan refusal (``query refused: ...``) name the refused object or the
+  cause, because their messages carry no user-supplied SQL text and the
+  agent must know what it may not read (or why the query was
+  unparsable).
 
 Tool functions created by this module:
 
@@ -804,16 +806,17 @@ Returns:
                     agent_id not in TABLE_DENYLIST_EXEMPT_AGENTS
                 ),
             )
-        except DenylistedTableError as exc:
+        except (DenylistedTableError, SQLScanError) as exc:
             # F6 front-door exception to N9: this refusal NAMES the
-            # object it refused. N9 returns the exception class name
-            # only because error text can echo credentials or bound
-            # parameters; here the message carries no user-supplied SQL
-            # text at all (the table name is a static denylist constant,
-            # the function name is matched from the fixed stem family),
-            # and a bare class name leaves the agent unable to tell WHAT
-            # it may not read. ``logger.warning`` keeps the operator
-            # trail.
+            # object it refused (denylist) or the cause (an unparsable
+            # query). N9 returns the exception class name only because
+            # error text can echo credentials or bound parameters; here
+            # the message carries no user-supplied SQL text at all (the
+            # table name is a static denylist constant, the function name
+            # is matched from the fixed stem family, the scan cause is a
+            # fixed phrase), and a bare class name leaves the agent
+            # unable to tell WHAT it may not read or WHY the query could
+            # not be parsed. ``logger.warning`` keeps the operator trail.
             logger.warning(
                 "db_postgres_dml_select guard rejected query on '%s': %s",
                 connection_name,
@@ -822,10 +825,9 @@ Returns:
             return f"query refused: {exc}"
         except ValueError as exc:
             # N9: every other guard refusal (forbidden keyword,
-            # multi-statement, unterminated literal/comment) is
-            # class-name-only. The message is sanitized (no
-            # user-supplied data is echoed), and ``logger.warning``
-            # keeps the full text for operators.
+            # multi-statement) keeps the class-name-only shape. The
+            # scan's fail-closed cause and the denylist object were
+            # already handled above.
             logger.warning(
                 "db_postgres_dml_select guard rejected query on '%s': %s",
                 connection_name,
