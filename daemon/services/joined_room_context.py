@@ -159,6 +159,11 @@ ROOM_DIGEST_PROPOSAL_LOOKBACK = 6
 #: The message kind of a bounce-proposal row (the Ruling-A proposal
 #: machinery row) — it is NOT shared, it is addressed to its author.
 ROOM_TASK_PROPOSAL_KIND = "task_proposal"
+#: The message kind of a DECISION row (the parent's answer to a
+#: proposal, minted by ``record_task_decision``): its
+#: ``source_message_id`` is the PROPOSAL row's own id — the back-link
+#: the FOR-YOU scan reads to know a proposal is no longer waiting.
+ROOM_TASK_DECISION_KIND = "task_decision"
 
 #: THE WORKING GUIDELINES — a STATIC CONSTANT, never an agents/*.md file.
 #:
@@ -2153,12 +2158,28 @@ async def build_joined_room_context_message(
                 after_seq=scan_from,
                 limit=ROOM_PROPOSAL_SCAN_LIMIT,
             )
+            # A DECIDED proposal is NOT waiting (invariant I4): the
+            # decision rows ride the SAME scan window — a decision is
+            # appended AFTER the proposal it answers, so a proposal in
+            # the scan always has its decision (if any) in it too — and
+            # each one back-links its proposal via ``source_message_id``.
+            # Collect the decided proposal ids FIRST, then exclude those
+            # proposals below: the exclusion happens BEFORE the section
+            # renders, so a decided bounce leaves BOTH the FOR-YOU lines
+            # AND the header's counts (a decided bounce must not inflate
+            # "n routed").
+            decided_ids = {
+                int(m.get("source_message_id") or 0)
+                for m in scan
+                if str(m.get("kind") or "") == ROOM_TASK_DECISION_KIND
+            }
             own_proposals = [
                 m
                 for m in scan
                 if str(m.get("kind") or "") == ROOM_TASK_PROPOSAL_KIND
                 and str(m.get("author_instance_id") or "") == str(instance_id)
                 and int(m.get("seq") or 0) > binding_cursor
+                and int(m.get("id") or 0) not in decided_ids
             ]
             # The roster's liveness — ONE BULK read for the whole roster
             # (never one query per member).
@@ -2289,6 +2310,7 @@ __all__ = [
     "ROOM_PROPOSAL_SCAN_LIMIT",
     "ROOM_DIGEST_PROPOSAL_LOOKBACK",
     "ROOM_TASK_PROPOSAL_KIND",
+    "ROOM_TASK_DECISION_KIND",
     "build_joined_room_context_message",
     "ARI_ROOM_NAME",
     "SYSTEM_ROOM_KIND_ARI",
