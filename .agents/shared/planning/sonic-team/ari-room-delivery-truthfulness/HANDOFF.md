@@ -4,16 +4,20 @@ Lane: sonic-developer · Task: ari-room-delivery-truthfulness · Commissioned by
 (c0bf0f34) for the Emperor, 2026-12-21. Board: wi-24f01aa2. Anomaly: a5a7364f.
 
 Branch `feature/ari-room-delivery-truthfulness` · base `45376a676877011bf06fffaa61e252ae08e8897f`
-(origin/latest at plan-open) · merged tip `5d2dbe5b3d51da26fc79a776b135540ca7dbe50c` (the handoff commit and the final version bump sit on
-top of it). Release slot **v0.32.123**; version 0.32.122 -> 0.32.123 by the house
+(origin/latest at plan-open) · merged tip `a6a813c69f6b3d8b263a3a2227fedf16a1183a2a` (the handoff commit and the final version bump sit on
+top of it). Release slot **v0.32.124**; version 0.32.123 -> 0.32.124 by the house
 `scripts/bump_version.py patch` (4-file version fileset).
 
-THE SLOT MOVED UNDER THIS LANE: v0.32.122 was free when the plan was cut and this
-lane's first bump took it — but the ba-agent lane's fix round then bumped and
-PUSHED v0.32.122, and `origin/latest` moved twice under the lane (49ec0ae1b ->
-04337ad8d). Both moves were handled the house way: `git fetch origin latest`,
-merge --no-ff, re-run the gates, never a force-push. This lane's slot is
-therefore v0.32.123 (verified free on origin before the push).
+THE SLOT MOVED TWICE UNDER THIS LANE (a release-slot race with the ba-agent
+lane, recorded here rather than hidden). v0.32.122 was free when the plan was cut
+and this lane's first bump took it — but the ba-agent lane's fix round then
+bumped and PUSHED v0.32.122; `origin/latest` moved twice under this lane
+(49ec0ae1b -> 04337ad8d -> df79688c6), and the ba-agent lane then took and
+pushed v0.32.123 as well. Every move was handled the house way: `git fetch
+origin latest`, verify the moved commits touch none of this lane's files, merge
+--no-ff, re-run the gates, re-cut the version, never a force-push, never a
+force-updated tag. This lane's slot is therefore v0.32.124 (verified free on
+origin immediately before the push).
 
 STAGE ONLY. No live promote, no daemon restart, no config flip — the Emperor's 3-factor nonce
 ceremony owns the flip.
