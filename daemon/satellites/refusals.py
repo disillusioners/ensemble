@@ -41,6 +41,18 @@ The CALLER's fallback tail — ``refused-predicate:unknown``
 (:data:`PREDICATE_TAILS`) and is classified TRANSIENT by the monitor (a "no
 code returned" condition is not a static fact — fail toward action).
 
+The CALLER also emits two RUNTIME-READ refusals of its own on an occupancy
+read failure — ``refused-predicate:occupant-tables-unreadable`` (the proc
+tables could not be walked) and ``refused-predicate:occupant-unresolvable``
+(a LISTEN inode with no resolvable holder). Both are members of
+:data:`PREDICATE_TAILS` (so the vocabulary is closed over the WHOLE surface
+the ensure path can emit) and are classified TRANSIENT by the monitor
+(runtime-READ refusals; fail toward action). They are NOT legs of this module
+— they are the CALLER's occupancy refusals — but they live in the same
+closed list so the monitor's deterministic set
+(:data:`~daemon.satellites.monitor.DETERMINISTIC_PREDICATE_TAILS`) is derived
+from a truly closed vocabulary.
+
 The metrics leg uses :func:`daemon.services.metrics_listener.derive_metrics_port`
 (the RESOLVED inventory value — the explicit ``LIMITS_METRICS_LISTENER_PORT``
 escape hatch wins over ``main+1``), NEVER local "main+1" arithmetic. When the
@@ -148,10 +160,16 @@ UNCLASSIFIED_PREDICATE = "unknown"
 #: runtime-READ refusal must be declared transient explicitly, never by
 #: omission.
 #:
-#: The list is CLOSED over the WHOLE ``refused-predicate:*`` surface — it
-#: includes the CALLER's fallback tail (:data:`UNCLASSIFIED_PREDICATE`), so an
-#: undeclared tail can never reappear silently (the vocabulary pin asserts
-#: the membership).
+#: The list is CLOSED over the WHOLE ``refused-predicate:*`` surface the ENSURE
+#: path can emit — it includes the CALLER's fallback tail
+#: (:data:`UNCLASSIFIED_PREDICATE`) AND the two RUNTIME-READ tails the CALLER
+#: (``daemon/satellites/ensure.py``) emits itself when its occupancy read is
+#: unreadable or its holder is unresolvable
+#: (``occupant-tables-unreadable`` / ``occupant-unresolvable`` — a "no code
+#: returned"-class runtime read, so the monitor classifies them TRANSIENT).
+#: Without those two an undeclared tail could reappear silently; with them the
+#: closure claim below is TRUE (the vocabulary pin asserts the membership, and
+#: it derives the emitted set from the ensure module's own emit sites).
 PREDICATE_TAILS: tuple[str, ...] = (
     "legacy-views-unit-present",
     "port-unset",
@@ -163,6 +181,9 @@ PREDICATE_TAILS: tuple[str, ...] = (
     "other-deployment-port",
     "main-port-ephemeral",
     UNCLASSIFIED_PREDICATE,
+    # The CALLER's two runtime-READ refusals (ensure.py's occupancy read).
+    "occupant-tables-unreadable",
+    "occupant-unresolvable",
 )
 
 

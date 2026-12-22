@@ -671,3 +671,17 @@ def test_x14_reload_daemon_api_under_a_counting_alarm_factory(monkeypatch):
     )
     # the counter is still empty before the region is driven
     assert counter.calls == []
+
+
+# ── ITEM 2: in-block alarm carries phase="monitor-block" ──────────────────
+def test_x14_inblock_alarm_carries_monitor_block_phase(monkeypatch):
+    """The in-block wiring alarm's detail must carry phase="monitor-block"."""
+    counter = _CountingAlarmFactory()
+    escaped, capture = _run_case(
+        monkeypatch, alarm_factory=counter, anomaly_service=None
+    )
+    assert escaped is None
+    assert len(counter.calls) == 1, counter.calls
+    outcome, detail = counter.calls[0]
+    assert outcome == "reensure:monitor-wiring-failed", outcome
+    assert detail.get("phase") == "monitor-block", detail

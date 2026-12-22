@@ -4,10 +4,20 @@
 # Pack:    satellites_unit_test
 # Type:    unit
 # Limit:   2 minutes  (script-internal `timeout 110`; caller wraps `timeout 300`)
-# Scope:   SATELLITES Phase-1 pure-unit suites (388 nodes expected):
+# Scope:   SATELLITES Phase-1 pure-unit suites:
 #            - tests/unit/satellites/                    (8 test modules)
 #            - tests/unit/test_satellites_env_assembly.py
 #          Pure unit only: no DB, no network, no daemon, no systemctl.
+#
+#          NODE COUNT — the AUTHORITATIVE command (this pack's own
+#          collect-only mode; it prints "COLLECT: <n> tests collected"):
+#            SATELLITES_TEST_COLLECT_ONLY=1 \
+#              SATELLITES_TEST_PYTHON=/home/nea/ensemble-src/.venv/bin/python \
+#              bash test/packs/satellites_unit_test.sh
+#          MEASURED 2026-12-22 at the final tree: 512 nodes (the previous "510
+#          nodes" line was a stale snapshot of an earlier tree — do NOT write
+#          another bare snapshot; re-measure with the command above and cite
+#          the date).
 #
 # Registered in .agents/tester/PACKS.md by the tester.
 #

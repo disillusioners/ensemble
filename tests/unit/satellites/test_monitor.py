@@ -32,6 +32,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, List
 
 from daemon.repositories.satellites.models import (
+    OUTCOME_KILL_PENDING,
+    OUTCOME_KILLED,
     OUTCOME_REENSURE_ATTEMPT,
     OUTCOME_REENSURE_EXHAUSTED,
     OUTCOME_REENSURE_RECOVERED,
@@ -1310,3 +1312,19 @@ async def test_x22_not_armed_gate_stays_quiet(caplog):
     assert "alarm" not in rec.names()
     detail = json.loads(repo.only(OUTCOME_SKIPPED_GATE).detail)
     assert detail["reasons"] == ["disabled-by-operator"]
+
+
+# ── ITEM 1 equality pin: monitor names == models.py constants ─────────────
+def test_midroll_outcomes_equal_models_constants():
+    """The monitor's MID_ROLL_OUTCOMES must equal the models.py constants.
+
+    A rename on either side (the constant's VALUE) must turn this RED, so a
+    future drift cannot silently break the mid-roll guard.
+    """
+    from daemon.repositories.satellites import models as _models
+
+    assert MO.MID_ROLL_OUTCOMES == {
+        _models.OUTCOME_KILL_PENDING,
+        _models.OUTCOME_KILLED,
+        _models.OUTCOME_START_PENDING,
+    }

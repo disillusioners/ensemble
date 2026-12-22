@@ -481,21 +481,21 @@ The restored unit brings the static system-bus path back; the ensure task will t
 | `killed` | Port freed by the ladder (SIGTERM → grace → SIGKILL → verify) |
 | `kill-pending-write-failed` | The write-ahead row could not be committed → **no signal**; run ends |
 | `port-still-occupied` | Port still held after SIGKILL + verify window; caller must NOT start |
+| `no-occupant` | **PATH-DEPENDENT:** the COLD path treats it as a benign pass-through to start (INFO, no alarm); the ROLL path (the old satellite was already killed) is a LOUD down-leaving refusal — ERROR + alarm + summary "old satellite gone — replacement NOT started" (approver iteration 002) |
 | `refused-predicate:<code>` | Pre-probe refusal (`refusals.py` codes); `legacy-views-unit-present` = the pre-cutover guard — the EXPECTED outcome before cutover (§2.7) |
-| `refused-foreign-deployment` | unchanged name; DETERMINISTIC for the monitor (approver finding d) | WARNING | no | the occupant attributes to ANOTHER root — a static fact; an explicit `DETERMINISTIC_REFUSAL_OUTCOMES` set ⇒ the monitor stands down instead of burning a cycle to `reensure:exhausted` every ~11 min |
+| `refused-foreign-deployment` | Occupant attributes to ANOTHER root; no signal. DETERMINISTIC for the monitor (approver finding d): a static fact no retry changes ⇒ the monitor stands down instead of burning a cycle to `reensure:exhausted` every ~11 min |
 | `refused-version-unestablished` | E13: occupant's release could not be learned locally; fail safe, kill nothing |
 | `unattributable` | Resolvable pid, attribution None — killed under E8(d); row names it |
 | `started:ok` | Transient unit answered health within the bound AND the FULL DD6 tuple held: unit ACTIVE + live MainPID + listener + `/views/livez` (the unit half is read on the same tick as the probe; the listener/livez half is the probe's own verdict) AND — on the E13 roll path — the `_verify_new_release` verdict (`replacement_verified: true`). An ABSENT `replacement_verified` key is NOT a proof. A path that cannot prove the tuple never lands here — it lands on `started:unhealthy-after-bound`. |
 | `started:lost-race` | **RECLASSIFIED 2026-12-20 (roll-silent-exit fix):** only when the colliding unit is VERIFIED healthy-serving — unit ACTIVE + live MainPID + listener + `/views/livez` (`peer_verified: true` in detail). A deactivating / ghost / inactive / unknown collider is NOT a benign lost race: it goes to the in-roll bounded retry and ends `started:ok` (verified) or `start-failed:unit-busy` — never a silent END |
 | `start-pending` | **NEW (write-ahead):** committed BEFORE every start attempt; carries `roll_generation` (= the preceding `kill-pending` row id; `null` for a cold START); terminal rows carry the same linkage |
 | `start-failed:unit-busy` | **NEW:** the ghost-window collision survived the in-roll bounded retry (`systemd-run` still refused) — ERROR + alarm; detail carries the last `collider_state_pre`, every failed `systemd-run` rc/stderr and the attempt count |
-| `ensure:exception` | **NEW:** the boot ensure task raised at its boundary — ERROR + alarm; no run ends silently |
+| `ensure:exception` | A generic ensure FAILURE — committed by the ensure BODY's own catch-all (which returns the result, so the done-callback does NOT double-write) OR by the task-boundary done-callback when the task RAISED; exactly ONE row per failed run; ERROR + alarm — no run ends silently (M27 — `ensure:interrupted` is reserved for cancellation) |
 | `reensure:attempt` / `reensure:recovered` / `reensure:exhausted` | **NEW (default-ON re-ensure monitor):** each bounded retry logged + audited; `exhausted` at the attempt cap = the LOUD terminal (ERROR + alarm); healthy ticks reset the counter (§9) |
 | `started:exited:<code>` | Unit EXITED inside the wait window |
 | `started:unhealthy-after-bound` | Unit not living at the 60 s bound; alarm raised; **unit LEFT RUNNING** (not stopped) |
 | `started:replacement-unverified` | **ALARM-ONLY** — never a row outcome: the E13 re-verify failed AFTER the unit answered health. The audit ROW lands `started:unhealthy-after-bound` with `replacement_verified: False` in its detail (DD6 — an unverified post-start path is never `started:ok`); this string names the alarm raised alongside it. |
 | `start-refused:<reason>` | The start itself failed (polkit / bus / binary / unit creation) — the deadliest outcome (occupant killed, replacement NOT started); always alarms |
-| `ensure:exception` | A generic ensure FAILURE — committed by the ensure BODY's own catch-all (which returns the result, so the done-callback does NOT double-write) OR by the task-boundary done-callback when the task RAISED; exactly ONE row per failed run; ERROR + alarm (M27 — `ensure:interrupted` is reserved for cancellation) |
 | `refused-predicate:unknown` | The refusal module answered `refused=True` with NO code — a DECLARED tail (`UNCLASSIFIED_PREDICATE`, a member of the closed `PREDICATE_TAILS`), classified TRANSIENT by the monitor (a "no code returned" condition is not a static fact — fail toward action); the outcome string is unchanged |
 | `ensure:interrupted` | Task CANCELLED between kill and start (`CancelledError`) — terminal row; no run ends on a bare `kill-pending`; never used for a generic exception |
 | `skipped-gate` | An arming gate leg failed; nothing ran. Reason `disabled-by-operator` = the operator kill switch `ENSEMBLE_SATELLITES_ENSURE=0` (§2.7) |
@@ -618,6 +618,7 @@ LIMIT 10;
 | `start-failed:unit-busy` | the ghost-window collision survived the in-roll bounded retry — the roll FAILED with an alarm; the monitor takes over |
 | `start-pending` (no later terminal row) | a write-ahead row with no terminal after it = a run that died mid-start (task boundary exception ⇒ `ensure:exception`); treat as a down satellite |
 | `refused-*` / `start-refused:<reason>` | the manager refused (or the start itself failed) — always alarmed; the deadliest shape is `start-refused:*` (occupant killed, replacement NOT started) |
+| `no-occupant` (ROLL path only) | the old satellite was killed and the replacement was NOT started — LOUD (ERROR + alarm + summary). The COLD path's `no-occupant` is a benign pass-through (INFO, no alarm) |
 | `reensure:attempt` / `reensure:recovered` / `reensure:exhausted` | the monitor's rows (§9.3) |
 
 ### 9.3 The default-ON re-ensure monitor

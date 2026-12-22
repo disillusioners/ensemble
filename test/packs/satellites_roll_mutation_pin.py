@@ -1,9 +1,15 @@
-"""Mutation pin for satellites roll silent-exit (M1-M4).
+"""Mutation pin for satellites roll silent-exit (M1-M4, M20-M22).
 
 Self-contained: builds a minimal SatelliteEnsureDeps fake bundle inline so it
 runs under PYTHONPATH=/tmp/mut (overlay copy of daemon/) without the worktree's
 test helpers. Each test asserts the FIXED behavior; a mutation that restores
 the old silent shape makes the corresponding test RED.
+
+NOTE (2026-12-22): the M28-M30 legs of the iteration-002 pass do NOT live
+here — they run the IN-TREE unit pins (tests/unit/satellites/test_ensure.py
+and test_refusals.py) against the overlay, because the behaviours they pin
+(the roll path's loudness, the shared alarm set, the refusal-vocabulary
+closure) are asserted in the unit suite, not in this self-contained file.
 """
 
 from __future__ import annotations

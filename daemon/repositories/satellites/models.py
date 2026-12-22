@@ -25,8 +25,20 @@ OUTCOME VOCABULARY (documented here, single source):
                                         (DB failure ⇒ no kill; §8).
 * ``killed``                          — the port was freed by the ladder.
 * ``no-occupant``                     — the ladder found the holder gone (raced
-                                        away between occupancy read and signal);
-                                        the run proceeds to start.
+                                        away between occupancy read and signal).
+                                        TWO path-dependent meanings, one
+                                        outcome string:
+                                        - COLD path (the satellite was NOT
+                                          running): a BENIGN pass-through —
+                                          nothing was killed, so the run
+                                          proceeds to START (INFO level).
+                                        - ROLL path (the satellite WAS running
+                                          and is being replaced): a LOUD
+                                          down-leaving refusal — the old
+                                          satellite is gone and the replacement
+                                          was NEVER started, so the satellite is
+                                          DOWN and UNREPLACED (ERROR level + an
+                                          alarm).
 * ``refused-occupant``                — the ladder refused to signal (a
                                         legitimacy guard tripped); terminal row.
 * ``reverify-failed``                 — the pre-signal re-verify could not

@@ -214,12 +214,49 @@ rulings 1–9 / D13.
   - Validation: `satellites_unit_test` (X14 pins: test_module_under_test_is_the_expected_source_file, test_x14_case1_wiring_failure_warns_and_alarms_once_no_escape, test_x14_case3_alarm_scheduling_raises_logs_error_no_escape, test_x14_case3b_real_alarm_absorbs_service_failure_no_escape)
 - [ ] **port_holder summary is WARN only when unresolved (re-pass X6)** — resolved ⇒ DEBUG
   - Validation: `satellites_unit_test` (`test_roll_retry.py` port_holder pins)
+- [ ] **R1 — the ROLL path's `no-occupant` is a LOUD down-leaving refusal** — ERROR-or-worse log +
+  alarm + a summary; the COLD path's `no-occupant` stays a benign INFO pass-through (the two paths
+  differ deliberately: the roll is LEAVING a known-good deployment)
+  - Validation: `satellites_unit_test` (P1) · `satellites_roll_mutation_test` (M28 ⇒ RED)
+- [ ] **R2 — the ROLL path's ladder failures carry the SAME alarm set as the cold path** — a
+  `port-still-occupied` (or any ladder outcome) on the roll path alarms exactly what the cold path
+  alarms for the same outcome
+  - Validation: `satellites_unit_test` (P2) · `satellites_roll_mutation_test` (M29 ⇒ RED)
+- [ ] **R3 — the refusal vocabulary is CLOSED over the codes ensure emits** —
+  `refusals.PREDICATE_TAILS ∪ monitor.TRANSIENT_PREDICATE_TAILS ⊇` every emitted
+  `refused-predicate:*` (the closure is DERIVED from the code, not hand-listed); the two
+  `occupant-*` runtime-READ tails are transient BY DECLARATION
+  - Validation: `satellites_unit_test` (P3) · `satellites_roll_mutation_test` (M30 ⇒ RED)
+- [ ] **R4 — the monitor's mid-roll outcome set comes from `models.py`'s constants** — a rename in
+  the models vocabulary may not silently stop the guard
+  - Validation: `satellites_unit_test` (the equality pin) · `satellites_monitor_pins_test` (M31 ⇒ RED)
+- [ ] **R5 — the in-block wiring alarm carries `phase="monitor-block"`** — the OUTER-block alarm
+  carries `phase="outer-block"`; the two are distinct phases
+  - Validation: `satellites_unit_test` (the phase pin) · `satellites_monitor_pins_test` (M32 ⇒ RED)
+
 - [ ] **Mutant registry — M23**: `daemon/satellites/monitor.py` `_is_deterministic_refusal` — the
   reason-based classification replaced by the old outcome-prefix rule. RED:
   `test_x2_gate_error_skipped_gate_row_acts`, `test_x2_occupant_tables_unreadable_predicate_acts`,
   `test_x2_occupant_unresolvable_predicate_acts`, `test_x2_unknown_reason_acts`,
   `test_x2_reason_less_refusal_acts`, `test_x2_transient_ensure_refusal_counts_the_attempt`
   - Validation: pack `satellites_monitor_pins_test` (M23 ⇒ RED → GREEN)
+
+- [ ] **Mutant registry — M28**: `daemon/satellites/ensure.py` — the ROLL path's `no-occupant`
+  loudness reverted (the log level back to the global INFO class + the alarm dropped).
+  - Validation: pack `satellites_roll_mutation_test` (M28 ⇒ RED → GREEN)
+- [ ] **Mutant registry — M29**: `daemon/satellites/ensure.py` — the ROLL path's
+  `port-still-occupied` ladder outcome left QUIET (the cold path still alarms).
+  - Validation: pack `satellites_roll_mutation_test` (M29 ⇒ RED → GREEN)
+- [ ] **Mutant registry — M30**: `daemon/satellites/refusals.py` — the two runtime-READ
+  `occupant-*` tails dropped from the CLOSED `PREDICATE_TAILS` vocabulary.
+  - Validation: pack `satellites_roll_mutation_test` (M30 ⇒ RED → GREEN)
+- [ ] **Mutant registry — M31**: `daemon/satellites/monitor.py` — `MID_ROLL_OUTCOMES` re-spelled
+  instead of imported from `daemon/repositories/satellites/models.py` (a rename in the models
+  vocabulary would silently stop the guard).
+  - Validation: pack `satellites_monitor_pins_test` (M31 ⇒ RED → GREEN)
+- [ ] **Mutant registry — M32**: `daemon/api.py` — the IN-BLOCK wiring alarm's `phase` re-spelled
+  (`phase="monitor-block"` → another value; the outer-block alarm keeps `phase="outer-block"`).
+  - Validation: pack `satellites_monitor_pins_test` (M32 ⇒ RED → GREEN)
 
 ## Release Gate (slow — big/critical/architecture changes ONLY)
 Run ONLY when blast-radius determines the change is big/critical (cross-module, architecture refactor, release). Each item must still run under a `timeout` wrapper; prefer converting each to a mock-test pack (daemon mocked) so it runs under the 5-min cap without `./dev.sh`.

@@ -47,9 +47,9 @@
 #   Layer 1 (caller): wrap this script with `timeout 300`.
 #   Each inner pack run is itself capped at SATHM_RUN_TIMEOUT (60 s) so six
 #   runs fit the Layer-2 budget (the M-B leg is the slow one — every livez
-#   probe misses and waits out the curl timeout ⇒ ~45 s; the realistic total
-#   is ≈2 min and the 280 s Layer-2 is the backstop — a hang reports
-#   INCONCLUSIVE, never RED).
+#   probe misses and waits out the curl timeout ⇒ ~45 s; MEASURED 2026-12-22
+#   with SATHM_RUN_TIMEOUT=120: 234 s total; the 280 s Layer-2 is the
+#   backstop — a hang reports INCONCLUSIVE, never RED).
 #
 # Exactly ONE `RESULT: PASS|FAIL|TIMEOUT` line is always printed.
 #
@@ -74,7 +74,10 @@ to loopback), plus a pristine-copy CONTROL that must stay GREEN.
 Environment:
   SATHM_KEEP          keep the scratch dir (default: removed by the trap).
   SATHM_EVIDENCE_DIR  evidence output dir (default:
-                      .agents/tester/RESULTS/satellites-handback-amend-20261221).
+                      ${TMPDIR:-/tmp}/ensemble-satellites-evidence/satellites_promote_handback_mutation_test
+                      — OUTSIDE the repo; `.agents/tester/RESULTS/` is NOT
+                      gitignored, so an in-repo default dirties a stage
+                      checkout).
   SATHM_RUN_TIMEOUT   per inner-pack-run cap in seconds (default 60; the M-B
                       leg needs ~45 s because every livez probe misses).
 
@@ -134,7 +137,7 @@ trap cleanup EXIT
 
 HANDBACK_PACK="$ROOT/test/packs/satellites_promote_handback_test.sh"
 SRC_LIB="$ROOT/scripts/upgrade/lib.sh"
-EVIDENCE_DIR="${SATHM_EVIDENCE_DIR:-$ROOT/.agents/tester/RESULTS/satellites-handback-amend-20261221}"
+EVIDENCE_DIR="${SATHM_EVIDENCE_DIR:-${TMPDIR:-/tmp}/ensemble-satellites-evidence/satellites_promote_handback_mutation_test}"
 RUN_TIMEOUT="${SATHM_RUN_TIMEOUT:-60}"
 SUMMARY="$EVIDENCE_DIR/summary.txt"
 

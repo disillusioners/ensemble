@@ -25,6 +25,7 @@ from daemon.repositories.satellites.models import (
     OUTCOME_KILL_PENDING,
     OUTCOME_KILL_PENDING_WRITE_FAILED,
     OUTCOME_LEFT_ALONE,
+    OUTCOME_NO_OCCUPANT,
     OUTCOME_PORT_STILL_OCCUPIED,
     OUTCOME_REFUSED_FOREIGN,
     OUTCOME_REFUSED_LEGACY_VIEWS_UNIT,
@@ -1702,3 +1703,87 @@ async def test_dd6_absent_replacement_verified_key_is_not_a_proof():
     assert alarms, "an unverifiable replacement must ALARM"
     assert detail["replacement_verified"] is False
     assert detail["dd6"]["replacement_verified"] is False
+
+
+# ── ROLL-path ladder failures: the same outcome ⇒ the same loudness ────────
+# (approver iteration 002 — blockers 1 & 2). On the ROLL path (a LIVING
+# satellite with a DIFFERENT release being replaced) a ladder failure is a
+# terminal refusal that leaves the satellite DOWN and UNREPLACED. The COLD
+# path's `no-occupant` is a benign pass-through to start (INFO, no alarm); the
+# ROLL path's `no-occupant` is a LOUD down-leaving refusal (ERROR + an alarm +
+# a summary). For every OTHER ladder outcome the two paths share the SAME alarm
+# set — the same outcome can never be loud on one path and quiet on the other.
+
+async def test_roll_path_no_occupant_is_a_loud_down_leaving_refusal(caplog):
+    """P1 (iteration 002): the ROLL-path `no-occupant` logs at ERROR-or-worse,
+    fires an alarm and carries a summary."""
+    repo, rec = RecordingRepo(), Recorder()
+    old = _snapshot(pid=8888, attribution=SELF_ROOT, exe=f"{SELF_ROOT}/releases/v-old/ensemble-prod")
+    deps = make_deps(
+        rec,
+        living_flags=(True,),
+        occupancy=_occupancy((old,)),
+        version_state="different",
+        version_release="v-old",
+        kingdom_release="v-new",
+        termination_outcome="no-occupant",
+    )
+    with caplog.at_level(logging.DEBUG, logger="daemon.satellites"):
+        result = await run_ensure(repo, rec, deps=deps)
+    assert result.outcome == OUTCOME_NO_OCCUPANT
+    # the row IS present (a terminal refusal is audited, not swallowed)
+    assert OUTCOME_NO_OCCUPANT in repo.outcomes()
+    # ERROR-or-worse on the roll path (the global INFO class is the cold path's)
+    lines = [
+        r for r in caplog.records
+        if f"satellite ensure outcome={OUTCOME_NO_OCCUPANT}" in r.getMessage()
+    ]
+    assert lines, "no outcome log line for the roll-path no-occupant"
+    assert all(r.levelno >= logging.ERROR for r in lines), [r.levelno for r in lines]
+    # the alarm fired with the down-leaving summary
+    alarm_outcomes = [payload[0] for name, payload in rec.events if name == "alarm"]
+    assert alarm_outcomes == [OUTCOME_NO_OCCUPANT]
+    detail = json.loads(repo.only(OUTCOME_NO_OCCUPANT).detail)
+    assert "replacement NOT started" in detail["summary"]
+    # the run ENDED without starting a replacement
+    assert "start" not in rec.names()
+
+
+async def test_roll_path_port_still_occupied_alarms_like_the_cold_path():
+    """P2 (iteration 002): the roll-path `port-still-occupied` fires an alarm
+    whose alarm set EQUALS the cold path's (the same outcome ⇒ the same alarm
+    set, where the satellite was already SIGKILLed and NOT replaced)."""
+    # cold path: a not-living satellite, port still occupied after SIGKILL
+    cold_repo, cold_rec = RecordingRepo(), Recorder()
+    holder = _snapshot(pid=4242, attribution=SELF_ROOT)
+    cold = await run_ensure(
+        cold_repo,
+        cold_rec,
+        deps=make_deps(
+            cold_rec,
+            occupancy=_occupancy((holder,)),
+            termination_outcome=OUTCOME_PORT_STILL_OCCUPIED,
+        ),
+    )
+    cold_alarms = [payload[0] for name, payload in cold_rec.events if name == "alarm"]
+
+    # roll path: a living satellite being replaced, port still occupied
+    roll_repo, roll_rec = RecordingRepo(), Recorder()
+    old = _snapshot(pid=8888, attribution=SELF_ROOT, exe=f"{SELF_ROOT}/releases/v-old/ensemble-prod")
+    roll = await run_ensure(
+        roll_repo,
+        roll_rec,
+        deps=make_deps(
+            roll_rec,
+            living_flags=(True,),
+            occupancy=_occupancy((old,)),
+            version_state="different",
+            version_release="v-old",
+            kingdom_release="v-new",
+            termination_outcome=OUTCOME_PORT_STILL_OCCUPIED,
+        ),
+    )
+    roll_alarms = [payload[0] for name, payload in roll_rec.events if name == "alarm"]
+
+    assert cold_alarms == roll_alarms == [OUTCOME_PORT_STILL_OCCUPIED], (cold_alarms, roll_alarms)
+    assert cold.outcome == roll.outcome == OUTCOME_PORT_STILL_OCCUPIED

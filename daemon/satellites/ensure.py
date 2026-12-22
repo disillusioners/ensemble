@@ -123,6 +123,8 @@ __all__ = [
     "ensure_task_done_callback",
     "make_default_alarm",
     "outcome_log_level",
+    "ladder_failure_fires_alarm",
+    "ladder_failure_log_level",
     "satellite_ensure",
     "main",
 ]
@@ -185,6 +187,55 @@ _OUTCOME_ERROR_EXACT = frozenset({
     OUTCOME_START_FAILED_UNIT_BUSY,
 })
 _OUTCOME_ERROR_PREFIXES = ("start-failed:", "start-refused:", "started:exited:")
+
+
+#: The ladder outcomes that MUST alarm on the COLD path (the port is still
+#: held after the SIGKILL ladder ⇒ the satellite stays DOWN and UNREPLACED).
+#:
+#: The ROLL path uses the SAME set — the same outcome ⇒ the same alarm set
+#: (approver iteration 002, blocker 2: the identical ladder outcome used to
+#: alarm on the cold path and to stay QUIET on the roll path, where the
+#: satellite was already SIGKILLed and NOT replaced — the WORSE case and the
+#: QUIETER one) — and ADDS the down-leaving ``no-occupant`` refusal
+#: (ruling 12: on the roll path the old satellite raced away mid-ladder and
+#: the replacement was NEVER started ⇒ the satellite is DOWN and UNREPLACED ⇒
+#: that must be loud).
+_LADDER_ALARM_OUTCOMES: frozenset[str] = frozenset({OUTCOME_PORT_STILL_OCCUPIED})
+
+
+def ladder_failure_fires_alarm(term_outcome: str, *, roll_path: bool) -> bool:
+    """Whether a ladder failure must fire the alarm — ONE decision, both paths.
+
+    The COLD path (the satellite was NOT running) and the ROLL path (the
+    satellite WAS running and is being replaced) share this decision, so the
+    same outcome can never be loud on one path and quiet on the other.
+
+    * ``port-still-occupied`` — the port is still held after SIGKILL ⇒ the
+      satellite stays DOWN ⇒ LOUD on BOTH paths.
+    * ``no-occupant`` — the holder raced away between the occupancy read and
+      the signal. On the COLD path nothing was killed, so the run proceeds to
+      START (a benign pass-through — that path never reaches a terminal row
+      for it). On the ROLL path the old satellite is GONE and the replacement
+      was NEVER started ⇒ DOWN and UNREPLACED ⇒ LOUD (ruling 12).
+    """
+    if term_outcome == OUTCOME_NO_OCCUPANT:
+        return bool(roll_path)
+    return term_outcome in _LADDER_ALARM_OUTCOMES
+
+
+def ladder_failure_log_level(term_outcome: str, *, roll_path: bool) -> Optional[int]:
+    """The ``level=`` override for a ladder failure row (``None`` = the class).
+
+    ``no-occupant`` is classified INFO by :func:`outcome_log_level` — that is
+    the COLD path's benign pass-through semantics and it stays EXACTLY as it
+    is. On the ROLL path the same outcome is a terminal down-leaving refusal
+    (the satellite is DOWN and UNREPLACED), so the row is logged at ERROR via
+    the emitter's ``level=`` override instead of a global class change
+    (approver iteration 002, blocker 1).
+    """
+    if roll_path and term_outcome == OUTCOME_NO_OCCUPANT:
+        return logging.ERROR
+    return None
 
 
 def outcome_log_level(outcome: str) -> int:
@@ -1287,7 +1338,9 @@ async def _handle_not_living(
                 snapshot=occupant_snapshot,
                 detail=detail,
                 alarm=alarm,
-                fire_alarm=(term_outcome == OUTCOME_PORT_STILL_OCCUPIED),
+                # The SAME outcome ⇒ the SAME alarm set as the ROLL path
+                # (approver iteration 002, blocker 2) — one shared decision.
+                fire_alarm=ladder_failure_fires_alarm(term_outcome, roll_path=False),
             )
             return EnsureResult(term_outcome, detail=detail)
 
@@ -1527,6 +1580,15 @@ async def _handle_living(
             "signal_log": signal_log,
             **version_detail,
         }
+        if term_outcome == OUTCOME_PORT_STILL_OCCUPIED:
+            detail["summary"] = "port still occupied after SIGKILL — not starting"
+        elif term_outcome == OUTCOME_NO_OCCUPANT:
+            # Ruling 12 (approver iteration 002, blocker 1): on the ROLL path
+            # `no-occupant` is NOT the COLD path's benign pass-through — the
+            # old satellite raced away mid-ladder, so the replacement was
+            # NEVER started: the satellite is DOWN and UNREPLACED. A terminal
+            # refusal that leaves the satellite down MUST be loud.
+            detail["summary"] = "old satellite gone — replacement NOT started"
         await auditor.finish(
             term_outcome,
             to_thread=deps.to_thread,
@@ -1534,8 +1596,15 @@ async def _handle_living(
             probe_outcome=probe_detail,
             snapshot=snapshot,
             detail=detail,
+            # The ROLL path's own level: `no-occupant` is a down-leaving
+            # refusal here (ERROR), while the COLD path's INFO pass-through
+            # semantics stay EXACTLY as they are.
+            level=ladder_failure_log_level(term_outcome, roll_path=True),
             alarm=alarm,
-            fire_alarm=False,
+            # The SAME outcome ⇒ the SAME alarm set as the COLD path
+            # (approver iteration 002, blocker 2) — plus the roll-only
+            # down-leaving `no-occupant` refusal.
+            fire_alarm=ladder_failure_fires_alarm(term_outcome, roll_path=True),
         )
         return EnsureResult(term_outcome, detail=detail)
 

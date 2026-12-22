@@ -52,12 +52,15 @@ from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from daemon.repositories.satellites.models import (
+    OUTCOME_KILL_PENDING,
+    OUTCOME_KILLED,
     OUTCOME_LEFT_ALONE,
     OUTCOME_REENSURE_ATTEMPT,
     OUTCOME_REENSURE_EXHAUSTED,
     OUTCOME_REENSURE_RECOVERED,
     OUTCOME_REFUSED_FOREIGN,
     OUTCOME_SKIPPED_GATE,
+    OUTCOME_START_PENDING,
     OUTCOME_STARTED_OK,
     REFUSED_PREDICATE_PREFIX,
     SatelliteAuditEvent,
@@ -186,7 +189,7 @@ __all__ = [
 #: Rows that mean "a roll is IN FLIGHT". While the newest row for the
 #: deployment is one of these AND it is young, the monitor stands down (the
 #: mid-roll window — never act on a satellite that is being rolled).
-MID_ROLL_OUTCOMES = frozenset({"kill-pending", "killed", "start-pending"})
+MID_ROLL_OUTCOMES = frozenset({OUTCOME_KILL_PENDING, OUTCOME_KILLED, OUTCOME_START_PENDING})
 
 #: Terminal outcomes that mean "the last roll did NOT end in a verified
 #: satellite" (the monitor's trigger when the unit looks alive but is not

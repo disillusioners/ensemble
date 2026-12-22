@@ -1493,6 +1493,7 @@ async def lifespan(app: FastAPI):
                 await make_default_alarm(getattr(manager, "anomaly_service", None))(
                     "reensure:monitor-wiring-failed",
                     {
+                        "phase": "monitor-block",
                         "summary": (
                             "the satellites re-ensure monitor FAILED to wire — the "
                             "default-ON re-ensure safety net is NOT running "

@@ -287,3 +287,169 @@ def test_legacy_guard_default_paths_cover_unit_dirs_and_markers():
         "/etc/systemd/system/multi-user.target.wants/ensemble-views.service"
         in LEGACY_VIEWS_UNIT_PATHS
     )
+
+
+# ── VOCABULARY CLOSURE (approver iteration 002, blocker 3) ────────────────
+# The closed refusal vocabulary must be closed over the WHOLE
+# `refused-predicate:*` surface the ENSURE path can emit — and the emitted set
+# is DERIVED FROM THE CODE (the ensure module's own emit sites + the refusal
+# module's `_refuse(...)` call sites), NEVER a hardcoded list. A NEW
+# undeclared emit site in either module turns this pin RED.
+import ast
+
+_MISSING = object()
+
+
+def _resolve_obj(node: ast.AST, ns: dict):
+    """Resolve a small AST expression to a value (or _MISSING). Only Name and
+    Attribute chains are supported — no calls, no arithmetic."""
+    if isinstance(node, ast.Constant):
+        return node.value
+    if isinstance(node, ast.Name):
+        return ns.get(node.id, _MISSING)
+    if isinstance(node, ast.Attribute):
+        base = _resolve_obj(node.value, ns)
+        if base is _MISSING:
+            return _MISSING
+        try:
+            return getattr(base, node.attr)
+        except Exception:
+            return _MISSING
+    return _MISSING
+
+
+def _emitted_refused_predicate_tails() -> set[str]:
+    """Every ``refused-predicate:<tail>`` the ensure path can emit — DERIVED from the code.
+
+    Sources (both scanned; nothing hardcoded):
+     * ``daemon/satellites/ensure.py`` — the codes the CALLER constructs itself
+       (f-strings over ``REFUSED_PREDICATE_PREFIX`` plus constants it references
+       whose value is a ``refused-predicate:*`` code);
+     * ``daemon/satellites/refusals.py`` — the codes the refusal module can
+       produce (every ``_refuse("<tail>", ...)`` call site), which the ensure
+       path audits verbatim via its refusal / legacy seams.
+    """
+    import daemon.repositories.satellites.models as M
+    from daemon.satellites import ensure as EN
+    from daemon.satellites import refusals as RF
+
+    tails: set[str] = set()
+
+    # ── refusals.py: every `_refuse("<tail>", ...)` call site ───────────
+    refusals_src = open(RF.__file__).read()
+    rt = ast.parse(refusals_src)
+    for node in ast.walk(rt):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_refuse":
+            first = node.args[0] if node.args else None
+            if isinstance(first, ast.Constant) and isinstance(first.value, str):
+                tails.add(first.value)
+
+    # ── ensure.py: its own emit sites ────────────────────────────────────
+    ensure_src = open(EN.__file__).read()
+    et = ast.parse(ensure_src)
+    # namespace used to resolve names/attributes found in the ensure module:
+    # REFUSED_PREDICATE_PREFIX, RF.UNCLASSIFIED_PREDICATE, models constants...
+    ns: dict = {
+        "REFUSED_PREDICATE_PREFIX": M.REFUSED_PREDICATE_PREFIX,
+        "RF": RF,
+        "M": M,
+    }
+    for k, v in vars(M).items():
+        if isinstance(v, str):
+            ns[k] = v
+    for k, v in vars(RF).items():
+        if isinstance(v, str):
+            ns[k] = v
+
+    # (a) plain string constants in ensure.py starting with the prefix
+    for node in ast.walk(et):
+        if (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and node.value.startswith("refused-predicate:")
+            and node.value != "refused-predicate:"
+        ):
+            tails.add(node.value[len("refused-predicate:"):])
+
+    # (b) f-strings that build a refused-predicate code
+    for node in ast.walk(et):
+        if isinstance(node, ast.JoinedStr):
+            parts: list[str] = []
+            ok = True
+            for v in node.values:
+                if isinstance(v, ast.Constant) and isinstance(v.value, str):
+                    parts.append(v.value)
+                elif isinstance(v, ast.FormattedValue):
+                    val = _resolve_obj(v.value, ns)
+                    if isinstance(val, str):
+                        parts.append(val)
+                    else:
+                        ok = False
+                        break
+                else:
+                    ok = False
+                    break
+            if ok:
+                rendered = "".join(parts)
+                if rendered.startswith("refused-predicate:") and rendered != "refused-predicate:":
+                    tails.add(rendered[len("refused-predicate:"):])
+
+    # (c) names/attributes in ensure.py that resolve to a refused-predicate code
+    for node in ast.walk(et):
+        if isinstance(node, (ast.Name, ast.Attribute)):
+            val = _resolve_obj(node, ns)
+            if (
+                isinstance(val, str)
+                and val.startswith("refused-predicate:")
+                and val != "refused-predicate:"
+            ):
+                tails.add(val[len("refused-predicate:"):])
+
+    return tails
+
+
+def test_refused_predicate_vocabulary_is_closed_over_the_emitted_codes():
+    """P3 (iteration 002, blocker 3): the CLOSED refusal vocabulary must cover
+    every ``refused-predicate:*`` code the ensure module can emit — and the
+    emitted set is DERIVED FROM THE CODE (the ensure module's own emit sites +
+    the refusal module's ``_refuse(...)`` call sites), never a hardcoded list.
+
+    Blocker 3 (the approver-iteration-002 fix) added the two runtime-READ
+    occupancy tails (``occupant-tables-unreadable`` /
+    ``occupant-unresolvable``) to ``refusals.PREDICATE_TAILS`` so the docstring's
+    closure claim becomes TRUE. Without that fix this pin is RED.
+    """
+    import daemon.repositories.satellites.models as M
+    from daemon.satellites import monitor as MO
+    from daemon.satellites import refusals as RF
+
+    derived = _emitted_refused_predicate_tails()
+    # the derivation must not be vacuous — it must have found real emit sites
+    assert derived, "the derivation found no refused-predicate emit site"
+    assert any(t.startswith("occupant-") for t in derived), (
+        "the derivation missed the ensure module's occupancy emit sites: " + repr(sorted(derived))
+    )
+    assert any(t.startswith("port-") for t in derived), (
+        "the derivation missed the refusal module's port legs: " + repr(sorted(derived))
+    )
+
+    declared = set(RF.PREDICATE_TAILS)
+    transient = set(MO.TRANSIENT_PREDICATE_TAILS)
+
+    # (a) the union coverage the brief specifies:
+    #     refusals.PREDICATE_TAILS ∪ monitor.TRANSIENT_PREDICATE_TAILS ⊇ emitted
+    assert derived <= declared | transient, (
+        "undeclared emitted tail(s): " + repr(sorted(derived - (declared | transient)))
+    )
+
+    # (b) the closure claim refusals.py's docstring makes (this is what blocker 3
+    #     broke and what the fix restores): every emitted code is a member of
+    #     the CLOSED list itself, so the transient set is a partition of it.
+    assert derived <= declared, (
+        "emitted tail(s) not in the CLOSED list: "
+        + repr(sorted(derived - declared))
+    )
+    assert transient <= declared, (
+        "the monitor's transient set is not a subset of the closed list: "
+        + repr(sorted(transient - declared))
+    )

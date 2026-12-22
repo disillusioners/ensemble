@@ -109,3 +109,16 @@ e2e-shots/
 
 # ephemeral-split: per-repository opt-in switch AND activation gate for the ephemeral router (design §2.2 condition (ii)). Tight leaf — never broaden to .agents/ (would hide planning artifacts).
 /.ephemeral/
+
+# Satellite-lane PACK EVIDENCE subtree (.agents/tester/RESULTS/satellites-*/).
+# Generated evidence, not source: the satellites packs' DEFAULT evidence dirs
+# now point OUTSIDE the repo (${TMPDIR:-/tmp}/ensemble-satellites-evidence/),
+# but a stray/older run — or the tester's own untracked `satellites-cert-*`
+# dirs — must not dirty `git status` and fail a stage checkout's
+# dirty-build gate. A gitignore entry NEVER affects already-TRACKED files:
+# the committed evidence under satellites-monitor-amend-20261221/,
+# satellites-handback-amend-20261221/, satellites-ensure-amend-20261221/,
+# satellites-reensure-monitor-20261220/ and
+# satellites-roll-silent-exit-fix-20261220/ stays tracked byte-identical
+# (history stays as committed). Tight leaf: only the satellites-* subtree.
+/.agents/tester/RESULTS/satellites-*/

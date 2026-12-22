@@ -3,7 +3,10 @@
 #
 # Pack:    satellites_monitor_pins_test
 # Type:    unit + mutation
-# Limit:   5 minutes internal (caller wraps timeout 300)
+# Limit:   measured 313 s on 2026-12-22 (the post-renumber tree; the pre-renumber
+#          measurement was 296 s); the caller MUST wrap `timeout 420`
+#          (there is no internal timeout — `timeout 300` leaves a 4 s margin
+#          and turns a slow run into a false red).
 #
 # Proves the DD9/G8 re-ensure monitor's contract is LOAD-BEARING:
 #
@@ -42,12 +45,19 @@
 #       OUTCOME set (the static foreign holder)  => the d2 stand-down pin RED
 #   M27 revert the ensure BODY's generic catch-all to `ensure:interrupted`
 #       (the reserved `ensure:exception` code)  => the M27 body pins RED
+#   M31 monitor MID_ROLL_OUTCOMES drifted from models constants (ITEM 1)
+#       (the mid-roll guard equality pin)       => the equality pin RED
+#   M32 in-block wiring alarm phase key removed (ITEM 2)
+#       (phase="monitor-block")                => the X14 in-block pin RED
 #
-# (M20-M22 live in the roll-retry pack — this pack's legs are M5-M19 + M23 +
-# M24 + M25-OUTER + M26 + M27.)
+# (M20-M22 live in the roll-retry pack — this pack's legs are M5-M19, M23,
+# M24, M25-OUTER, M26, M27, M31, M32 = 23 legs.)
 #
 # Prints `MUTATION <id>: RED (rc=N)` / `MUTATION <id>: GREEN` lines.
-# Evidence lands in .agents/tester/RESULTS/satellites-monitor-amend-20261221/
+# Evidence lands OUTSIDE the repo by default
+# (${TMPDIR:-/tmp}/ensemble-satellites-evidence/satellites_monitor_pins_test);
+# SATELLITES_MONITOR_EVIDENCE overrides it. The committed evidence under
+# .agents/tester/RESULTS/satellites-monitor-amend-20261221/ stays as history.
 # as *.txt (NOT *.log — the repo ignores *.log).
 #
 # FENCES: no live acts (no daemon boot, no DB, no live port, no systemctl
@@ -67,7 +77,10 @@ PY="${SATELLITES_TEST_PYTHON:-/home/nea/ensemble-src/.venv/bin/python}"
 MUT="$(mktemp -d /tmp/satellites-monitor-mut-XXXXXX)" || { echo "RESULT: FAIL"; exit 1; }
 PIN_SRC="$ROOT/tests/unit/satellites/test_monitor.py"
 WIRING_SRC="$ROOT/tests/unit/satellites/test_monitor_wiring_alarm.py"
-EVID="${SATELLITES_MONITOR_EVIDENCE:-$ROOT/.agents/tester/RESULTS/satellites-monitor-amend-20261221}"
+# The evidence dir defaults OUTSIDE the repo: `.agents/tester/RESULTS/` is NOT
+# gitignored, so an in-repo default makes a stage checkout go dirty-build.
+# The env override is intact — a caller (the tester) may still pin a dir.
+EVID="${SATELLITES_MONITOR_EVIDENCE:-${TMPDIR:-/tmp}/ensemble-satellites-evidence/satellites_monitor_pins_test}"
 SUMMARY="$EVID/monitor-mutation-summary.txt"
 mkdir -p "$EVID" || { echo "RESULT: FAIL"; exit 1; }
 trap 'rm -rf "$MUT"' EXIT
@@ -488,6 +501,31 @@ expect_red 27 tests/unit/satellites/test_ensure.py -k "exception or phase_living
 restore_overlay
 expect_green 27 tests/unit/satellites/test_ensure.py -k "exception or phase_living" || FAIL=1
 
+# ── M31: monitor MID_ROLL_OUTCOMES drifted from models constants (ITEM 1) ──
+# The monitor's mid-roll guard set must equal the models.py constants; a drift
+# on either side must turn the equality pin RED.
+restore_overlay
+mutate "daemon/satellites/monitor.py" \
+'MID_ROLL_OUTCOMES = frozenset({OUTCOME_KILL_PENDING, OUTCOME_KILLED, OUTCOME_START_PENDING})' \
+'MID_ROLL_OUTCOMES = frozenset({"kill-pending-DRIFTED", OUTCOME_KILLED, OUTCOME_START_PENDING})' || FAIL=1
+expect_red 31 test_monitor_pin.py -k "midroll_outcomes_equal_models_constants" || FAIL=1
+restore_overlay
+expect_green 31 test_monitor_pin.py -k "midroll_outcomes_equal_models_constants" || FAIL=1
+
+# ── M32: in-block wiring alarm phase key removed (ITEM 2) ─────────────────
+# The in-block alarm's detail must carry phase="monitor-block"; removing the
+# key must turn the X14 in-block pin RED.
+restore_overlay
+mutate "daemon/api.py" \
+'                    {
+                        "phase": "monitor-block",
+                        "summary": (' \
+'                    {
+                        "summary": (' || FAIL=1
+expect_red 32 wiring_pin.py -k "inblock_alarm_carries_monitor_block_phase" || FAIL=1
+restore_overlay
+expect_green 32 wiring_pin.py -k "inblock_alarm_carries_monitor_block_phase" || FAIL=1
+
 # ── the summary ────────────────────────────────────────────────────────────
 {
   echo "MUTATION BASELINE: GREEN"
@@ -513,6 +551,8 @@ expect_green 27 tests/unit/satellites/test_ensure.py -k "exception or phase_livi
   echo "MUTATION 25-OUTER: RED -> GREEN (the outer-catch alarm removed)"
   echo "MUTATION 26: RED -> GREEN (the foreign deployment dropped from the deterministic set)"
   echo "MUTATION 27: RED -> GREEN (the body catch-all reverted to ensure:interrupted)"
+  echo "MUTATION 31: RED -> GREEN (monitor MID_ROLL_OUTCOMES drifted from models constants)"
+  echo "MUTATION 32: RED -> GREEN (in-block wiring alarm phase key removed)"
   echo "EVIDENCE: $EVID"
   if [ "$FAIL" -eq 0 ]; then
     echo "RESULT: PASS"
