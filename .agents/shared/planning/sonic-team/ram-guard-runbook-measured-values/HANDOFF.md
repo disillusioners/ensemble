@@ -267,10 +267,10 @@ Reasons, from the plan: (1) text-only by construction — comments, a docstring-
 
 Round 4 of the SAME commission (`ram-guard-runbook-measured-values`): TEXT ONLY. It closes the RECORD gap in the round-3 addendum above (which misdescribed its own fix round) and corrects the three remaining false statements about the ceiling. **Zero behavior change anywhere** — no constant/default/logic edit, no live change, no restart, no tag cut, no staging, no promote (the corrections ride the NEXT tag; v0.32.120 and v0.32.121 were tagged/staged before this work).
 
-Task: `ram-guard-runbook-measured-values` · Lane: sonic-developer · Branch: `sonic/r4-int` · Base: `49ec0ae1b` (origin/latest at plan-open; **unmoved at FINALIZE** — `git fetch origin latest` still resolved `49ec0ae1b`, so no re-merge was needed and every citation below holds at the base tree)
+Task: `ram-guard-runbook-measured-values` · Lane: sonic-developer · Branch: `sonic/r4-int` · Base: `49ec0ae1b` (origin/latest at plan-open) — **the base MOVED at FINALIZE**: the FIRST push was REJECTED as non-fast-forward because `git fetch origin latest` resolved `2ac4002ba` (the `ba-agent` lane's fix round + the v0.32.122 version bump) between the FINALIZE fetch and the push. Per the push discipline that base was merged in with `--no-ff` (`318b77592`); NEVER a force-push. The merged base's 8 files are DISJOINT from this lane's four, so every citation below still holds at the merged tree.
 Module commits: `5af8a267e` (code) · `b87232de6` (runbook) · Merge commits (`--no-ff`, slots 1–2): `607ee68ea` (slot 1) · `9378b2e42` (slot 2)
-Integrated tip: this HANDOFF commit on top of `9378b2e42` — resolve it with `git rev-parse origin/latest`
-Diff range: `49ec0ae1b..9378b2e42` = **3 files, +12 / −12** (config.py 6/6 · ceiling.py 4/4 · runbook 2/2); the landing adds only this HANDOFF as a fourth file
+Integrated tip: this HANDOFF commit on top of `318b77592` (the merged base) — resolve it with `git rev-parse origin/latest`
+Diff range: `49ec0ae1b..9378b2e42` = **3 files, +12 / −12** (config.py 6/6 · ceiling.py 4/4 · runbook 2/2) — the LANE's own range; the landing adds only this HANDOFF as a fourth file. The tip additionally carries the merged base `2ac4002ba` (8 files, +435 / −210 — the `ba-agent` lane's content, NOT this lane's work)
 Authored: 2026-12-22 (sonic-developer; the ONE file write of this lane)
 
 ## Files touched across modules
@@ -322,6 +322,7 @@ Post-edit sweep on the merged tree: **0** hits for all four sentences in `daemon
 
 ## Known risks
 
+- **The tip carries a merged foreign base** (`2ac4002ba`, 8 files, +435 / −210 — the `ba-agent` lane's fix round + the v0.32.122 bump): `agents/ba/meta.json` · `daemon/__init__.py` · `pyproject.toml` · `uv.lock` · `tests/test_api.py` · `tests/unit/agents/test_ba_agent.py` · `.agents/tester/PACKS.md` · `.agents/shared/planning/sonic-team/ba-agent/HANDOFF.md` — DISJOINT from this lane's four (measured), so no line citation moved and no receipt changed; this lane's own diff remains 3 files, +12 / −12. The base move is also why the first push was rejected (non-fast-forward) instead of fast-forwarded.
 - **A FOURTH live false statement about the ceiling remains, outside the named fence:** `daemon/services/ram_guard/__init__.py:16` — "ceiling.py      detect_effective_total_bytes + the 70% resolution (pure, injectable roots)". `detect_effective_total_bytes` does not exist in the current `ceiling.py` (the module exposes `derive_ceiling_bytes` / `resolve_execution_ceiling`), and the 70 % form is the superseded pre-D2 derivation. NOT edited (not among the three commissioned sites); flagged for the leader's call.
 - `daemon/config.py:1662` still calls the knob "the per-command absolute ceiling in MiB" — consistent with the Field description at `:1750` ("Absolute per-command RAM ceiling in MiB") and true of the REQUEST; "absolute" there is about the requested ceiling, not the granted `MemoryMax` (`min(requested, lane_remaining, fleet_remaining)`). Not one of the three sentences; reported, not edited.
 - **Line-number pins hold only because every edit is line-count-neutral** (2210 / 12523 / 176, measured). The NEXT edit to any of the three files drifts every citation that points into it.
