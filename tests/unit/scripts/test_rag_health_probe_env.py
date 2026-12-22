@@ -146,6 +146,78 @@ def test_apply_env_empty_value_does_not_override(runner, clean_env):
 
 
 # ---------------------------------------------------------------------------
+# The REQUIRED --env-file (the usage contract)
+# ---------------------------------------------------------------------------
+def test_bare_invocation_without_env_file_exits_2():
+    """A bare invocation is a USAGE ERROR: ``--env-file`` is REQUIRED.
+
+    WHY this test exists (the lane's own record claimed "a bare invocation
+    exits 2 (test added)" but the reviewer could NOT find it in the tip):
+    the CONTRACT is real and must be pinned by a test.
+
+    WHY the contract matters: the runner has NO default env file, and a
+    default would be a LIVE-ENV DEFAULT by another name — a proof run
+    would silently read the production env (and write the production
+    ``notify_audit`` ledger / post to the production ari room).  argparse
+    must refuse the invocation BEFORE any file, host or DB is touched.
+
+    The check is a REAL SUBPROCESS: the refusal path is argparse's
+    ``SystemExit(2)``, which an in-process call would turn into a raised
+    exception rather than an exit status.
+    """
+    import os
+    import subprocess
+    import sys
+
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": os.environ.get("HOME", "/tmp"),
+        "LANG": os.environ.get("LANG", "C.UTF-8"),
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
+    proc = subprocess.run(
+        [sys.executable, str(RUNNER)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env=env,
+        cwd=str(REPO_ROOT),
+    )
+    assert proc.returncode == 2, (proc.returncode, proc.stderr[-500:])
+    assert "--env-file" in proc.stderr, proc.stderr[-500:]
+    assert "required" in proc.stderr, proc.stderr[-500:]
+
+
+def test_bare_invocation_names_the_missing_argument_only():
+    """The refusal names ``--env-file`` — not some other flag.
+
+    A usage error that names the WRONG argument is a usage error the
+    operator cannot act on, so the message itself is pinned.
+    """
+    import os
+    import subprocess
+    import sys
+
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": os.environ.get("HOME", "/tmp"),
+        "LANG": os.environ.get("LANG", "C.UTF-8"),
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
+    proc = subprocess.run(
+        [sys.executable, str(RUNNER)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env=env,
+        cwd=str(REPO_ROOT),
+    )
+    assert proc.returncode == 2, (proc.returncode, proc.stderr[-500:])
+    stderr = proc.stderr
+    assert "the following arguments are required: --env-file" in stderr, stderr[-500:]
+
+
+# ---------------------------------------------------------------------------
 # The exit-4 projection (a due notice that reached no surface)
 # ---------------------------------------------------------------------------
 def _receipt(transition, outcomes):

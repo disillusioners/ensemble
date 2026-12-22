@@ -80,6 +80,11 @@
 #   - PYTHONDONTWRITEBYTECODE=1, a NON-VOLATILE scratch root, a FAKE_HOME
 #     (never a HOME-derived live-shaped path), PYTHONPATH="$PWD",
 #     PYTHON_BIN overridable, SERIAL (-p no:xdist -p no:randomly).
+#   - F11: the PYTEST scratch root is pinned to a fresh mktemp OUTSIDE the
+#     worktree (ENSEMBLE_PYTEST_SCRATCH_ROOT) and pytest's cache provider is
+#     disabled (-p no:cacheprovider), so the pack leaves NO gitignored
+#     scratch inside the tree (`git status --porcelain --ignored` must show
+#     no .pytest-scratch / .pytest_cache after a run).
 #   - SLICING PROOF: every declared file must collect >=1 node.
 #   - VACUOUS-VERDICT GUARD: zero passed tests or no summary line = FAIL.
 #   - Output: header, the legs, `RESULT: PASS|FAIL|TIMEOUT`.
@@ -150,8 +155,26 @@ mkdir -p "$SCRATCH_ROOT/mutations" "$SCRATCH_ROOT/backup" || {
 FAKE_HOME="$SCRATCH_ROOT/fake-home"
 mkdir -p "$FAKE_HOME" && chmod 700 "$FAKE_HOME"
 
+# ── the PYTEST scratch root (F11): OUTSIDE the worktree, VOLATILE ────────
+# WHY (F11 — the fresh-tester's Class-3 fence failure): the repo's root
+# conftest pins pytest's basetemp to <repo>/.pytest-scratch unless
+# ENSEMBLE_PYTEST_SCRATCH_ROOT says otherwise, and pytest's cache provider
+# writes <repo>/.pytest_cache.  Both are GITIGNORED, so `git status
+# --porcelain` stays clean — but an in-tree scratch hit attributable to the
+# run is still a no-write violation (a bounded mtime sweep found exactly
+# that: 3 scratch session dirs + the cache, inside the worktree).
+#
+# THE CURE: pin the scratch root to a fresh mktemp OUTSIDE the tree for
+# EVERY pytest invocation, export it to the children, and disable pytest's
+# cache provider so no .pytest_cache is written either.  The pack's own
+# logs stay in $SCRATCH_ROOT (also outside the tree).
+PYTEST_SCRATCH_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/rag-health-probe-pytest-XXXXXX")" || {
+  echo "RESULT: FAIL (cannot create the pytest scratch root)"; exit 1; }
+export ENSEMBLE_PYTEST_SCRATCH_ROOT="$PYTEST_SCRATCH_ROOT"
+
 echo "--- interpreter: $PYTHON_BIN"
 echo "--- scratch root: $SCRATCH_ROOT"
+echo "--- pytest scratch root (OUTSIDE the worktree): $PYTEST_SCRATCH_ROOT"
 
 # ── the FENCE SELF-TEST (the discriminating pair) ────────────────────────
 SENTINEL="SENTINEL-$$-must-not-reach-the-child"
@@ -188,10 +211,12 @@ run_pytest() {  # run_pytest <out-file> <args...>
     HOME="$FAKE_HOME" \
     PYTHONPATH="$PWD" \
     PYTEST_TIMEOUT=280 \
+    ENSEMBLE_PYTEST_SCRATCH_ROOT="$PYTEST_SCRATCH_ROOT" \
     "$PYTHON_BIN" -m pytest \
       -q \
       -p no:xdist \
       -p no:randomly \
+      -p no:cacheprovider \
       --tb=short \
       --color=no \
       --override-ini="addopts=" \
@@ -444,7 +469,16 @@ restore_all() {
     rm -f "$f" 2>/dev/null || true
   done
 }
-trap restore_all EXIT INT TERM
+# F11 — the pytest scratch root lives OUTSIDE the worktree; drop it on every
+# exit path (the trap) so the pack leaves nothing behind anywhere.
+cleanup_scratch() {
+  [ -n "${PYTEST_SCRATCH_ROOT:-}" ] || return 0
+  case "$PYTEST_SCRATCH_ROOT" in
+    /tmp/*|"${TMPDIR:-/tmp}"/*) rm -rf "$PYTEST_SCRATCH_ROOT" 2>/dev/null || true ;;
+    *) echo "WARNING: refusing to remove a scratch root outside /tmp: $PYTEST_SCRATCH_ROOT" >&2 ;;
+  esac
+}
+trap 'restore_all; cleanup_scratch' EXIT INT TERM
 
 MUTATION_FAILURES=0
 

@@ -307,6 +307,11 @@ class LegResult:
     checks: list[Check] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     cycles: list[dict] = field(default_factory=list)
+    #: True for a leg the harness is NOT responsible for discharging (LEG 9 —
+    #: the real send, which is an OPERATOR obligation).  Such a leg is
+    #: recorded LOUDLY (notes + receipt + stderr) but it does NOT decide the
+    #: process exit code: the harness's own legs (LEG 1-8) do.
+    operator_gated: bool = False
 
     def check(self, name: str, ok: bool, detail: str = "") -> bool:
         self.checks.append(Check(name=name, ok=bool(ok), detail=detail))
@@ -325,6 +330,7 @@ class LegResult:
             "leg": self.leg,
             "name": self.name,
             "status": self.status,
+            "operator_gated": self.operator_gated,
             "checks": [{"name": c.name, "ok": c.ok, "detail": c.detail} for c in self.checks],
             "notes": self.notes,
             "cycles": self.cycles,
@@ -1897,7 +1903,9 @@ UNIT_NAME = "ensemble-rag-health-probe.service"
 #: The state lock's filename (the shared latch's lock file).  The lease
 #: branch returns BEFORE the lock is taken, so a stood-down cycle leaves
 #: NO lock file behind — a second, independent witness that the cycle
-#: ended at the lease.
+#: ended at the lease.  The lock file lives in the SAME DIRECTORY as the
+#: state file, so LEG 8 runs in its OWN tmp subdirectory: a lock file
+#: there could only exist if LEG 8 itself had taken the lock (F12).
 LOCK_FILENAME = "rag-health-state.lock"
 
 
@@ -2067,11 +2075,22 @@ def leg8_unit_path_stands_down(ctx: Ctx) -> LegResult:
         )
         return leg
 
-    state_file = ctx.tmp / "leg8-state.json"
-    capture_file = ctx.tmp / "leg8-capture.log"
-    env_file = ctx.tmp / "leg8-env.env"
+    # F12 — LEG 8 gets ITS OWN tmp subdirectory.  The lock file lives in the
+    # SAME DIRECTORY as the state file (``state_lock_path`` =
+    # ``Path(state).parent / LOCK_FILENAME``), and LEGS 1-7 share ``ctx.tmp``
+    # with LEG 8 — so their cycles created ``<ctx.tmp>/rag-health-state.lock``
+    # (``O_CREAT``, never removed) BEFORE LEG 8 ran, and LEG 8's
+    # "no lock file was taken" assertion became ORDER-DEPENDENT: the full
+    # LEG 1-9 run reported LEG 8 FAIL (7/8) even though the stand-down was
+    # green.  A dedicated directory restores the assertion's MEANING: a lock
+    # file there could only exist if LEG 8 ITSELF had taken the lock.
+    leg8_dir = ctx.tmp / "leg8"
+    leg8_dir.mkdir(parents=True, exist_ok=True)
+    state_file = leg8_dir / "leg8-state.json"
+    capture_file = leg8_dir / "leg8-capture.log"
+    env_file = leg8_dir / "leg8-env.env"
     sidecar = state_file.with_suffix(".owner.json")
-    lock_file = state_file.parent / LOCK_FILENAME
+    lock_file = leg8_dir / LOCK_FILENAME
 
     counter = _CountingHost()
     with counter as counter_host:
@@ -2169,7 +2188,8 @@ def leg8_unit_path_stands_down(ctx: Ctx) -> LegResult:
     leg.check(
         "the cycle ended at the LEASE (no lock file was taken)",
         not lock_taken,
-        f"lock_file={lock_file} exists={lock_taken}",
+        f"lock_file={lock_file} exists={lock_taken} (LEG 8's own directory — "
+        "a lock file there could only come from LEG 8 itself)",
     )
     leg.check(
         "no notification was captured (nothing was delivered)",
@@ -2213,6 +2233,14 @@ def leg9_real_send_operator_gated(ctx: Ctx) -> LegResult:
         name="the real send to the TEST room + the operator's ari-seat DM (OPERATOR-GATED)",
     )
     leg.status = "not_proven"
+    #: LEG 9 is an OPERATOR obligation, not a harness obligation: it is
+    #: recorded LOUDLY (status + notes + receipt + stderr) but it does NOT
+    #: decide the harness's process exit code.  The harness's OWN legs
+    #: (LEG 1-8) do — otherwise the full LEG 1-9 run could never exit 0
+    #: while the real send is still operator-gated (and "the gate must
+    #: never close on LEG 1-8 alone" is enforced by ``proof_complete``,
+    #: which stays False while LEG 9 is undischarged).
+    leg.operator_gated = True
     leg.note(
         "NOT PROVEN (OPERATOR-GATED, by design): the real send needs the "
         "checkout the unit's ExecStart names to be ADVANCED (design §9.5 "
@@ -2424,6 +2452,21 @@ def run_proof(args: argparse.Namespace, repo_root: Path, argv: Sequence[str]) ->
                 c["name"] for c in safety_audit["checks"] if not c["ok"]
             ))
 
+        # The EXIT-CODE partition (honest, and honest about what it is NOT):
+        # the harness's OWN legs (LEG 1-8) are discharged by this run, so a
+        # ``fail`` OR a ``not_proven`` on any of them MUST produce a non-zero
+        # exit.  LEG 9 (the real send) is OPERATOR-GATED and is NEVER
+        # discharged here, so its ``not_proven`` is recorded LOUDLY
+        # (summary + receipt + stdout + stderr) but it does NOT decide the
+        # exit code — otherwise the full LEG 1-9 run could never exit 0
+        # while the real send is still an operator obligation, which would
+        # contradict the harness's own gate ("the gate must never close on
+        # LEG 1-8 alone" — that is ``proof_complete``, which stays False).
+        harness_legs = [leg for leg in legs if not leg.operator_gated]
+        operator_gated_legs = [leg for leg in legs if leg.operator_gated]
+        harness_not_proven = [leg.leg for leg in harness_legs if leg.status == "not_proven"]
+        harness_failed = [leg.leg for leg in harness_legs if leg.status == "fail"]
+
         summary = {
             "total": len(legs),
             "pass": sum(1 for leg in legs if leg.status == "pass"),
@@ -2435,6 +2478,15 @@ def run_proof(args: argparse.Namespace, repo_root: Path, argv: Sequence[str]) ->
                 and all(leg.status == "pass" for leg in legs)
                 and all(leg.status != "not_proven" for leg in legs)
             ),
+            # the harness's own legs (LEG 1-8) — these decide the exit code
+            "harness_legs": [leg.leg for leg in harness_legs],
+            "harness_leg_failed": harness_failed,
+            "harness_leg_not_proven": harness_not_proven,
+            "harness_complete": (
+                safety_audit["ok"] and not harness_failed and not harness_not_proven
+            ),
+            # the operator-gated leg(s) — recorded, never exit-deciding
+            "operator_gated_legs": [leg.leg for leg in operator_gated_legs],
         }
         evidence = {
             "schema": "rag-health-probe-mutation-proof/v1",
@@ -2487,6 +2539,34 @@ def run_proof(args: argparse.Namespace, repo_root: Path, argv: Sequence[str]) ->
             )
             print(msg)
             print(msg, file=sys.stderr)
+        if summary["harness_leg_not_proven"]:
+            msg = (
+                "rag-health-probe-proof: FAILURE — LEG "
+                + ", ".join(str(n) for n in summary["harness_leg_not_proven"])
+                + " (harness-owned) could NOT be proven"
+            )
+            print(msg)
+            print(msg, file=sys.stderr)
+        if summary["harness_leg_failed"]:
+            msg = (
+                "rag-health-probe-proof: FAILURE — LEG "
+                + ", ".join(str(n) for n in summary["harness_leg_failed"])
+                + " (harness-owned) FAILED"
+            )
+            print(msg)
+            print(msg, file=sys.stderr)
+        if summary["operator_gated_legs"]:
+            # Loud, and NOT exit-deciding: these legs are an OPERATOR
+            # obligation by design (the real send), never discharged here.
+            msg = (
+                "rag-health-probe-proof: OPERATOR-GATED — LEG "
+                + ", ".join(str(n) for n in summary["operator_gated_legs"])
+                + " is NOT DISCHARGED by this harness (the real send is an "
+                "OPERATOR obligation; the gate must not close on LEG 1-8 "
+                "alone).  This does NOT change the exit code."
+            )
+            print(msg)
+            print(msg, file=sys.stderr)
         if not safety_audit["ok"]:
             print("rag-health-probe-proof: SAFETY AUDIT FAILED", file=sys.stderr)
         evidence["_evidence_paths"] = [str(json_path), str(md_path)]
@@ -2513,7 +2593,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"rag-health-probe-proof: USAGE ERROR: {exc}", file=sys.stderr)
         return EXIT_USAGE
 
-    return EXIT_OK if evidence["summary"]["fail"] == 0 else EXIT_LEG_FAILED
+    # The HONEST exit code.  It is decided by the harness's OWN legs
+    # (LEG 1-8): a ``fail`` OR a ``not_proven`` on any of them is a
+    # non-zero exit — the harness says "I could not prove this" instead of
+    # exiting 0 on a leg it never discharged.  LEG 9 (the real send) is
+    # OPERATOR-GATED: its ``not_proven`` is recorded loudly (stdout, stderr,
+    # the receipt and ``proof_complete``) but it does NOT decide the exit
+    # code, because it is never discharged by this harness at all.  The
+    # "the gate must never close on LEG 1-8 alone" rule is enforced by
+    # ``proof_complete`` (still False while LEG 9 is undischarged), NOT by
+    # the exit code — otherwise the full LEG 1-9 run could never exit 0.
+    summary = evidence["summary"]
+    if summary["fail"] == 0 and summary.get("harness_complete", False):
+        return EXIT_OK
+    return EXIT_LEG_FAILED
 
 
 if __name__ == "__main__":  # pragma: no cover
