@@ -466,7 +466,7 @@ Authored: 2026-12-22 (sonic-developer; the ONE file write of this lane)
 
 ## Known risks
 
-- The `:16` rewrite is line-neutral (123 → 123); the only line-number pin into `__init__.py` (`.agents/shared/planning/ram-guard-tool-level/investigation.md:361`, `:49-86` the facade) holds.
+- The `:16` rewrite is line-neutral (123 → 123); the line-number pins into `__init__.py` ALL HOLD: `.agents/shared/planning/ram-guard-tool-level/investigation.md:361` → `:49-86` (the facade) · `.agents/shared/planning/ram-guard-fleet-reservation/anchor-divergences.md:49` → `:81-86` (A-09 — the `release` alias import at `bash.py:119`) · `.agents/shared/planning/central-polling-engine-study/census-events.md:72` → `:9` (EV-54 — the injection seam) — (round 7: this line previously claimed ONE pin; corrected per the round-6 review; all three pre-date the lane and resolve at the line-neutral tip).
 - The §7 table still lacks a `budget.py` row (recorded above as an out-of-fence omission, not edited).
 - The "(pure, injectable roots)" suffix is kept verbatim; "roots" is the pre-D2 word (the module takes no host roots — the functions take injected values; no host reads).
 - The `:350`/mutant receipts are coupled to the exact old sentence at `49ec0ae1b:1666-1669` (a git object — immutable); the tip-side `# 0` moves if `config.py:1666-1669` is reworded.
