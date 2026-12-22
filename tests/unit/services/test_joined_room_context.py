@@ -208,7 +208,10 @@ class _RecordingService:
             "get_room",
             "list_members",
             "unread_count",
+            "unread_count_excluding_self",
             "read_messages",
+            "derive_pending_for_member",
+            "list_instance_liveness",
         }:
             async def _recorder(*args, **kwargs):
                 self.calls.append(name)
@@ -221,16 +224,30 @@ class _RecordingService:
 def test_the_digest_issues_a_bounded_number_of_room_queries(stack):
     """D6 — the N+1 is DOCUMENTED and BOUNDED, not optimized away.
 
-    The builder reads ONE room's digest with FOUR room-scoped calls
-    (``get_room`` → ``list_members`` → ``unread_count`` →
-    ``read_messages``) plus ONE membership read for the whole
-    instance. The digest does NOT run a COUNT(*) over the log — the
-    denormalized ``message_count`` counter (bumped in the SAME
-    transaction as every append) IS the latest seq.
+    The builder reads ONE room's digest with SEVEN room-scoped calls
+    (``get_room`` → ``list_members`` → ``unread_count_excluding_self``
+    → ``read_messages`` (the shared window) →
+    ``derive_pending_for_member`` (the durable "waiting for me" read)
+    → ``read_messages`` (the author's own bounce-proposal scan) →
+    ``list_instance_liveness`` (the ONE BULK liveness read for the
+    whole roster)) plus ONE membership read for the whole instance. The
+    digest does NOT run a COUNT(*) over the log — the denormalized
+    ``message_count`` counter (bumped in the SAME transaction as every
+    append) IS the latest seq.
 
-    The bound is ``1 + 4 × rooms`` — and in v1 an instance is in ONE
+    The bound is ``1 + 7 × rooms`` — and in v1 an instance is in ONE
     room (architecture §5: "Multi-room: v1 one room/instance"), so the
-    worst case is FIVE calls per turn.
+    worst case is EIGHT calls per turn.
+
+    THE COUNT MOVED (the delivery-truthfulness lane, 2026-12-22): the
+    old bound was ``1 + 4 × rooms``. The lane added THREE bounded calls
+    — the durable pending read, the ONE BULK liveness read (never one
+    query per roster member) and the author's own proposal scan — and
+    swapped ``unread_count`` for the SELF-EXCLUDING count. The INTENT
+    is unchanged and is what the pin still enforces: the reads are
+    BOUNDED and PER ROOM — never one query per roster member. The
+    mutation-proven leg for this bound lives in
+    ``tests/unit/services/test_joined_room_for_you.py``.
     """
     engine, repo, svc, room_id, owner, manager = stack
     recorder = _RecordingService(svc)
@@ -250,11 +267,14 @@ def test_the_digest_issues_a_bounded_number_of_room_queries(stack):
         "list_member_rooms",
         "get_room",
         "list_members",
-        "unread_count",
+        "unread_count_excluding_self",
         "read_messages",
+        "derive_pending_for_member",
+        "read_messages",
+        "list_instance_liveness",
     ], recorder.calls
-    # The BOUND — one membership read + four calls per room.
-    assert len(recorder.calls) <= 1 + 4 * 1, recorder.calls
+    # The BOUND — one membership read + seven calls per room.
+    assert len(recorder.calls) <= 1 + 7 * 1, recorder.calls
     # No COUNT-style call rode along (the denormalized counter is used).
     assert all(
         name
@@ -263,10 +283,18 @@ def test_the_digest_issues_a_bounded_number_of_room_queries(stack):
             "get_room",
             "list_members",
             "unread_count",
+            "unread_count_excluding_self",
             "read_messages",
+            "derive_pending_for_member",
+            "list_instance_liveness",
         }
         for name in recorder.calls
     ), recorder.calls
+    # The N+1 the bound forbids: the liveness read is ONE BULK read,
+    # never one query per roster member.
+    assert recorder.calls.count("list_instance_liveness") == 1, (
+        recorder.calls
+    )
 
 
 # ── the caps ───────────────────────────────────────────────────────────
@@ -442,10 +470,11 @@ def test_agent_supplied_names_render_escaped_in_the_block(stack):
 # counter-mutation-sensitive (the truncation branch and the per-room
 # budget each RED a pin when removed).
 
-#: The four SECTION markers the block must always carry.
+#: The FIVE SECTION markers the block must always carry.
 SECTION_MARKERS = (
     "your name in this room:",  # the own-name banner (Ruling B)
     "How this team works",  # the guidelines (the static constant)
+    "FOR YOU:",  # the personal section (the truthfulness lane)
     "ROSTER:",  # the roster (incl. the owner)
     "RECENT (last",  # the digest header
 )
