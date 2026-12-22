@@ -157,6 +157,95 @@ class TestTheDetectorRefusesRootWideRecursiveScans:
         assert command_is_root_fs_scan(command) == ""
 
 
+class TestTheClusteredWrapperFlagIsRefusedLikeItsSpacedTwin:
+    """(iteration 002, step 2) — the ATTACHED value flag, and its twin.
+
+    **THE DEFECT.**  ``_segment_root_fs_scan`` DISCARDED the candidate
+    list the wrapper scan returns (``i, _extra = …`` — never read), while
+    the unit-spawn scan in the SAME file KEPT it (``positions.extend(extra)``).
+    A wrapper whose value flag is ATTACHED (``nice -n5``) therefore moved
+    the payload out of the refusal's reach, while its SPACE-SEPARATED twin
+    (``nice -n 5``) was refused — the same command, two verdicts, and the
+    unit-spawn detector caught the very same shape.
+
+    **THE PAIRS.**  Every wrapper is pinned as a PAIR: the clustered form
+    AND the space-separated form are BOTH refused.  A pin of one form only
+    would have passed under the pre-fix code for the clustered side.
+
+    **THE NEGATIVE CONTROLS.**  The same clustered wrappers over a
+    TARGETED path stay ALLOWED — the fix must not refuse a targeted
+    ``du`` merely because a flag was attached.
+    """
+
+    #: ``(wrapper, clustered form, space-separated form)``.
+    WRAPPER_PAIRS = [
+        ("nice", "nice -n5 du -sh /", "nice -n 5 du -sh /"),
+        ("stdbuf", "stdbuf -oL du -sh /", "stdbuf -o L du -sh /"),
+        ("timeout", "timeout -s9 5 du -sh /", "timeout -s 9 5 du -sh /"),
+        ("ionice", "ionice -c3 du -sh /", "ionice -c 3 du -sh /"),
+        ("taskset", "taskset -c0 du -sh /", "taskset -c 0 du -sh /"),
+        ("xargs", "xargs -n1 du -sh /", "xargs -n 1 du -sh /"),
+    ]
+
+    @pytest.mark.parametrize(
+        "wrapper,clustered,spaced",
+        WRAPPER_PAIRS,
+        ids=[pair[0] for pair in WRAPPER_PAIRS],
+    )
+    def test_both_forms_of_the_pair_are_refused(self, wrapper, clustered, spaced):
+        assert command_is_root_fs_scan(clustered) != "", (
+            "the clustered form slipped past the refusal: %r" % clustered
+        )
+        assert command_is_root_fs_scan(spaced) != "", (
+            "the space-separated form is no longer refused: %r" % spaced
+        )
+
+    @pytest.mark.parametrize(
+        "wrapper,clustered,spaced",
+        WRAPPER_PAIRS,
+        ids=[pair[0] for pair in WRAPPER_PAIRS],
+    )
+    def test_both_forms_of_the_pair_are_refused_over_a_targeted_path(
+        self, wrapper, clustered, spaced
+    ):
+        """The negative control — a TARGETED path stays ALLOWED, both forms."""
+        assert command_is_root_fs_scan(clustered.replace(" /", " /var/log")) == ""
+        assert command_is_root_fs_scan(spaced.replace(" /", " /var/log")) == ""
+
+    @pytest.mark.parametrize(
+        "clustered",
+        [
+            "nice -n5 grep -rl needle /",
+            "nice -n5 rg needle /",
+            "nice -n5 ag needle /",
+            "nice -n5 find / -name x",
+        ],
+    )
+    def test_the_other_search_tools_are_refused_behind_a_clustered_flag(
+        self, clustered
+    ):
+        assert command_is_root_fs_scan(clustered) != "", clustered
+
+    def test_the_refusal_names_the_tool_behind_the_clustered_flag(self):
+        """The refusal is NAMEABLE — the tool is the clustered one."""
+        off, tool = spawn_module._root_scan_offense("nice -n5 du -sh /")
+        assert off != ""
+        assert tool == "du", tool
+
+    def test_the_unit_spawn_detector_still_catches_the_clustered_form(self):
+        """The MIRROR leg — the unit-spawn detector's half of the pair.
+
+        The unit-spawn scan KEPT the candidates all along
+        (``positions.extend(extra)``) — that asymmetry is what made the
+        root-scan hole visible.  This leg pins that behaviour so the
+        shared wrapper scan cannot lose it.
+        """
+        from daemon.services.ram_guard.spawn import command_mints_unit
+
+        assert command_mints_unit("nice -n5 systemd-run --unit=x true") != ""
+        assert command_mints_unit("nice -n 5 systemd-run --unit=x true") != ""
+
+
 class TestTheRefusalIsWiredIntoPrepareSpawn:
     """The typed reason rides ``prepare_spawn`` — BEFORE the admission."""
 

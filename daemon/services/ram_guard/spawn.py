@@ -433,14 +433,16 @@ def _is_env_assignment(token: str) -> bool:
     )
 
 
-def _skip_wrapper_args(
-    tokens: List[str], index: int, base: str
-) -> tuple:
-    """Skip a transparent wrapper's own arguments — never its payload.
+def _skip_wrapper_args_with_positions(tokens: List[str], index: int, base: str) -> tuple:
+    """``(next_index, extra_positions)`` — the wrapper's own arguments.
 
-    Returns ``(next_index, extra_candidates)``.
+    Returns the POSITIONS (not the tokens) of the tokens that may be a
+    hidden command position, so a caller that needs to know what FOLLOWS
+    a candidate (the root-scan detector needs the candidate's own argv)
+    can look it up.  :func:`_skip_wrapper_args` is the token-returning
+    wrapper over this.
 
-    **M1 (fix cycle B).**  A KNOWN value-taking flag consumes its value
+    **M1 (fix cluster B).**  A KNOWN value-taking flag consumes its value
     and nothing more (``sudo -u``/``-g``, ``nice -n``, ``timeout
     -s``/``-k``, ``env -u``, ``stdbuf -o``/``-e``, ``xargs
     -n``/``-I``/``-d``/``-P``); ``timeout`` also consumes its positional
@@ -454,7 +456,7 @@ def _skip_wrapper_args(
     position** — the payload must not be able to hide behind an
     unrecognised flag.
     """
-    extra: List[str] = []
+    extra: List[int] = []
     value_flags = WRAPPER_VALUE_FLAGS.get(base, frozenset())
     non_value_flags = WRAPPER_NON_VALUE_FLAGS.get(base, frozenset())
     while index < len(tokens):
@@ -471,7 +473,7 @@ def _skip_wrapper_args(
             # UNKNOWN flag — the token after it may be its value, so it is
             # consumed, and it is ALSO a candidate position.
             if index < len(tokens):
-                extra.append(tokens[index])
+                extra.append(index)
                 index += 1
             continue
         if base == "timeout" and _DURATION_RE.match(token):
@@ -489,6 +491,20 @@ def _skip_wrapper_args(
             continue
         break
     return index, extra
+
+
+def _skip_wrapper_args(
+    tokens: List[str], index: int, base: str
+) -> tuple:
+    """``(next_index, extra_candidates)`` — never its payload.
+
+    The token-returning view of
+    :func:`_skip_wrapper_args_with_positions` (same decisions, same
+    order): the token after an UNKNOWN flag is consumed AND returned as
+    a CANDIDATE command position.
+    """
+    next_index, positions = _skip_wrapper_args_with_positions(tokens, index, base)
+    return next_index, [tokens[position] for position in positions]
 
 
 def _interpreter_script(tokens: List[str], index: int) -> Optional[str]:
@@ -1075,9 +1091,26 @@ def _segment_root_fs_scan(tokens: List[str], depth: int = 0) -> tuple:
     n = len(tokens)
     while i < n and _is_env_assignment(tokens[i]):
         i += 1
+    # ── THE WRAPPER RUN — and the CANDIDATE positions behind it ──
+    # (iteration 002) The unit-spawn scan KEEPS the candidates an
+    # UNKNOWN flag hides a payload behind (``positions.extend(extra)``);
+    # this scan used to DISCARD them, so a CLUSTERED value flag
+    # (``nice -n5``) moved the payload out of the refusal's reach while
+    # its SPACE-SEPARATED twin (``nice -n 5``) was refused — the same
+    # command, two verdicts.  The candidates are COMMAND positions, so
+    # each one is now checked as one (the candidate's own argv is the
+    # tokens that FOLLOW it).
+    candidates: List[tuple] = []
     while i < n and _tripwire_basename(tokens[i]) in TRIPWIRE_TRANSPARENT_TOKENS:
         base = _tripwire_basename(tokens[i])
-        i, _extra = _skip_wrapper_args(tokens, i + 1, base)
+        i, extra_positions = _skip_wrapper_args_with_positions(tokens, i + 1, base)
+        candidates.extend((position, tokens[position]) for position in extra_positions)
+    for position, token in candidates:
+        candidate_base = _tripwire_basename(token)
+        if candidate_base not in _ROOT_FS_SCAN_TOOLS:
+            continue
+        if _root_scan_segment_offends(candidate_base, tokens[position + 1 :]):
+            return " ".join(tokens), candidate_base
     if i >= n:
         return "", ""
     base = _tripwire_basename(tokens[i])

@@ -1319,6 +1319,16 @@ operator: the port_holder's own `/proc/*/fd` walk must stay legal), so `find /pr
 is a **targeted path**, NOT a flag. (`-x` / `--one-file-system` does **not** make the ROOT operand
 legal.)
 
+**THE WRAPPER FLAGS ARE TRANSPARENT — attached or separated (iteration 002, step 2).** A
+transparent wrapper's own arguments never hide the payload: the candidates behind an UNRECOGNISED
+flag are COMMAND POSITIONS, so each is checked as one. A value flag written **ATTACHED**
+(`nice -n5`, `stdbuf -oL`, `timeout -s9`, `ionice -c3`, `taskset -c0`, `xargs -n1`) is therefore
+refused **exactly like its SPACE-SEPARATED twin** (`nice -n 5`, `stdbuf -o L`, `timeout -s 9`,
+`ionice -c 3`, `taskset -c 0`, `xargs -n 1`) — the same command must never get two verdicts. Before
+this closure the root-scan detector DISCARDED those candidates while the unit-spawn detector in the
+same file KEPT them (`positions.extend(extra)`), so the root-scan half under-refused exactly the
+attached forms.
+
 **The refusal is LOUD AND NAMEABLE.** The typed reason is **`root-fs-scan-refused`** (it rides
 the same 38-key envelope as every other refusal), the daemon log names the offending **tool**, and
 the agent-visible message carries the **SCOPED ALTERNATIVE** — e.g. *"use a TARGETED path instead
