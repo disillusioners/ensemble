@@ -71,12 +71,12 @@ routed follow-ups, the T4 hand-off note, the persistence facts, and the negative
 | L12 | heartbeat field count | **11** (`HEARTBEAT_KEYS`) | `daemon/services/ram_guard/guard.py:269-282` | 2026-12-21T20:28Z (code) |
 | L13 | counter key count | **22** (`COUNTER_KEYS`) | `daemon/services/ram_guard/guard.py:215-249`; pin `tests/unit/services/test_ram_guard_kill_ordering.py:317` | 2026-12-21T20:28Z (code) |
 | L14 | endpoint body | 11 + 22 = **33 fields** (`{**heartbeat, **counters}`) | `daemon/routers/resources.py:1460-1476` | 2026-12-21T20:28Z (code) |
-| L15 | endpoint auth | browser → **302** `/api/auth/login?return_to=…`; machine (`Accept: application/json`) → **401** + `WWW-Authenticate: Bearer realm="ensemble"` | `daemon/middleware/auth.py:581-613` (the location is built at `:602`) | 2026-12-21T20:32:55Z–20:33:01Z (live curl) |
+| L15 | endpoint auth | browser → **302** `/api/auth/login?return_to=…`; machine (`Accept: application/json`) → **401** + `WWW-Authenticate: Bearer realm="ensemble"` | `daemon/middleware/auth.py:574-620` (the location is built at `:602`) | 2026-12-21T20:32:55Z–20:33:01Z (live curl) |
 | L16 | `state.json` — the SANCTIONED operator read surface | **12 top-level keys**: `schema_version, generated_at, boot_epoch, instance_id, fleet_limit_bytes, fleet_reserved_bytes, fleet_remaining_bytes, lane_limit_bytes, fleet_measured_bytes, fleet_unmeasured_bytes, lanes, executions` | `daemon/services/ram_guard/snapshot.py:150-167` (the JSON projection) | 2026-12-21T20:28:14Z |
 | L17 | `state.json` values at that read | `fleet_limit_bytes` 5,549,803,929 · `fleet_measured_bytes` 1,993,912,320 · `fleet_reserved_bytes` 2,866,110,464 · `fleet_remaining_bytes` 2,683,693,465 · `lane_limit_bytes` 4,162,352,946 · `fleet_unmeasured_bytes` 134,217,728 · 5 executions · 163 lanes | live file `/home/nea/agents-ensemble/.agents/shared/state/state.json` | 2026-12-21T20:28:14Z |
 | L18 | the daemon's OWN unit | `MemoryMax=infinity` · `MemoryHigh=infinity` · `MemorySwapMax=infinity` · `OOMPolicy=stop` · `KillMode=mixed` · `ControlGroup=/system.slice/ensemble-main.service` (**SYSTEM bus**) ⇒ the daemon unit carries **NO cap BY DESIGN** | `systemctl show ensemble-main.service` | 2026-12-21T20:28:22Z |
 | L19 | the EXEC units | **USER bus**, `Slice=app.slice`, `MemoryMax` = the granted ceiling, `MemoryHigh=infinity` (never set), `MemorySwapMax=0`, `OOMPolicy=stop`, `KillMode=control-group` | `daemon/services/ram_guard/platform/linux_cgroup.py:606-609`; `systemctl --user show ensemble-exec-*.service` | 2026-12-21T20:28:27Z |
-| L20 | exec-unit `MemoryMax` observed | 2,615,090,380 / 3,004,968,140 / 3,155,086,336 / 3,976,480,972 / 4,080,360,242 B (2.44–3.80 GiB); the probe measured a full observed range of **0.49–4.11 GiB** | `systemctl --user show` (the range is PROBE-sourced) | 2026-12-21T20:28:27Z |
+| L20 | exec-unit `MemoryMax` observed | 2,615,090,380 / 3,004,968,140 / 3,155,086,336 / 3,976,480,972 / 4,080,360,242 B (2.44–3.80 GiB) — the five LIVE `systemctl --user show` values, unchanged and correct; the probe measured a full observed range of **0.49–3.83 GiB (max 4,116,003,840 B)** (the probe's figures were GB, not GiB; the probe's raw bytes are PROBE-sourced and NOT independently verifiable from the repo — the probe report is not in the repo, same provenance as L29). With the units right, the true max observed grant is **3.83 GiB, UNDER the 4 GiB hard cap** ⇒ there is NO contradiction between the observed range and the "absolute ceiling". The ONE real exception: the EXPLICIT path is NOT clamped to the 4 GiB hard cap — `daemon/services/ram_guard/ceiling.py:137-138` returns `int(ceiling_mib) * MIB` directly (the explicit-bytes path `:139-143` likewise), overriding the derived value entirely (docstring `:126-127`); the knob's accepted range is **[64, 65536] MiB** (`daemon/config.py:1745-1758` — `ge=64` at `:1747`, `le=65536` at `:1748`, default `None` at `:1746` ⇒ unset ⇒ the dynamic default), and an out-of-range explicit value ABORTS boot while the guard is ON (`daemon/config.py:1753-1755`). The knob is **UNSET live**: 0 occurrences of `RAM_GUARD_CEILING_MIB` in the install `.env` (`/home/nea/agents-ensemble/.env`), the source `.env` (`/home/nea/ensemble-src/.env`), the unit's effective `Environment` (`systemctl show ensemble-main.service -p Environment`, system bus) and both drop-ins (`10-zero-env-reset.conf`, `20-core-capture.conf`) — measured 2026-12-21T23:29:15Z–23:29:25Z; and the live boot line reports `source=mem-available` (not `explicit`) — `journalctl -u ensemble-main.service`, re-read 2026-12-21T23:29:25Z — which independently proves the explicit path was not taken. | `systemctl --user show` (the range is PROBE-sourced) | 2026-12-21T20:28:27Z |
 | L21 | `systemctl list-units 'ensemble-exec-*.service'` on the **SYSTEM** bus | **0 units** — they live on the USER bus | `systemctl list-units` | 2026-12-21T20:28:35Z |
 | L22 | daemon cgroup `anon` vs `memory.current` | `anon` 1,280,876,544 B · `memory.current` 1,605,394,432 B (**1.25×** the anon) — this is the concrete proof that `D` is NEVER read from `memory.current` | `/sys/fs/cgroup/system.slice/ensemble-main.service/memory.stat` | 2026-12-21T20:28:35Z |
 | L23 | host memory | `MemTotal` 12,239,740 kB · `MemAvailable` 9,188,420 kB | `/proc/meminfo` | 2026-12-21T20:28:35Z |
@@ -369,8 +369,14 @@ by the no-upper-clamp rule). Here: **8,367 MiB = 8.171 GiB**, `ceiling_source = 
   `:859-878`), from the **ONE `MemAvailable` read per admission**
   (`daemon/services/ram_guard/guard.py:975-980`).
 * "floored at 64 MiB" → **256 MiB** (`daemon/services/ram_guard/ceiling.py:64`;
-  `daemon/config.py:1940-1949`). 64 MiB survives only as the **lower bound of the EXPLICIT
-  `RAM_GUARD_CEILING_MIB` knob** (`daemon/config.py:1745-1758`), never as the derived floor.
+  `daemon/config.py:1940-1949`). 64 MiB survives in TWO ceiling-related places: (i) the EXPLICIT
+  ceiling knob's **minimum accepted value** (`ge=64` MiB, `daemon/config.py:1747`; field
+  `daemon/config.py:1745-1758`) and (ii) the FLOOR knob's **minimum accepted value**
+  (`ge=67108864` B, `daemon/config.py:1942`; field `ceiling_floor_bytes`
+  `daemon/config.py:1940-1949`) — while the LIVE floor remains **256 MiB**
+  (`daemon/services/ram_guard/ceiling.py:64`). (A THIRD, unrelated 64 MiB constant is the
+  LEDGER's paper floor `PAPER_FLOOR_CAP_BYTES` (`daemon/services/ram_guard/budget.py:131`, used
+  at `:380` as `min(ceiling_floor, 64 MiB)`) — a per-record paper cap, not a ceiling floor.)
 * "never upper-capped" → **absolutely capped at 4 GiB**
   (`RAM_GUARD_CEILING_HARD_CAP_BYTES = 4294967296`,
   `daemon/services/ram_guard/ceiling.py:68`; `daemon/config.py:1950-1958`) — the config docstring
@@ -409,6 +415,14 @@ by the no-upper-clamp rule). Here: **8,367 MiB = 8.171 GiB**, `ceiling_source = 
    guard-vs-cap race is **lost above ≈0.5 GiB/s** (0.486 worst frame at `8700M`, knob at 3072 MiB).
    The cap's value is containing what no per-command guard sees: orphans from a previous
    incarnation, foreign workloads in the unit's cgroup, the daemon's own growth.
+
+   **SUPERSEDED (pre-D2) — live (measured 2026-12-21T20:28Z):** the pre-D2 `3072 MiB` knob
+   guidance is not live — the knob is UNSET (L20) so the derived default applies; the live
+   per-unit cap is the transient per-execution unit's `MemoryMax` = the granted ceiling
+   (`daemon/services/ram_guard/platform/linux_cgroup.py:606-609`); `RAM_GUARD_CEILING_MIB=3072`
+   remains a legal explicit override (`daemon/config.py:1745-1758`), never the default and never
+   the fallback; the live fallback is 256 MiB with `ceiling_source="floor-fallback"`
+   (`daemon/services/ram_guard/ceiling.py:144-152`).
 2. **At the 70 % default, no feasible unit cap exists on this host** — the bound is
    `T ≥ 26.5 + 2.33·R GiB`, the derived default is 8,367 MiB, and the guard **fires at-or-after
    daemon death** (demand ≈ 4.79 + 8.17 = 12.96 GiB > 11.67 physical). **Retained, disclosed and
@@ -429,6 +443,14 @@ by the no-upper-clamp rule). Here: **8,367 MiB = 8.171 GiB**, `ceiling_source = 
 3. **The levers are no-cap / lower-the-knob / resize** (see (i)); 3 GiB is guidance under lever (b)
    only. **"Raise to 4 GiB by the same formula" is void here** — floor 9.0 GiB already exceeds the
    8.88 GiB box bound.
+
+   **SUPERSEDED (pre-D2) — live (measured 2026-12-21T20:28Z):** the "raise to 4 GiB is void"
+   verdict is **REVERSED** — 4 GiB is the live absolute ceiling hard cap
+   (`RAM_GUARD_CEILING_HARD_CAP_BYTES`, `daemon/services/ram_guard/ceiling.py:68`;
+   `daemon/config.py:1950-1958`; boot line `per_exec_ceiling=4294967296`, measured
+   2026-12-21T10:09:52Z); the live aggregate bound is the fleet/lane ledger
+   (`daemon/services/ram_guard/budget.py:471-510`, `:512-514`); "3 GiB" survives only as guidance
+   under the explicit-override lever.
 
 **SUPERSEDED (pre-D2) — live (measured 2026-12-21T20:28Z):** items 1 and 3 above still carry the
 pre-D2 `3072 MiB` / `3 GiB` knob guidance and the "raise to 4 GiB is void" verdict. Live:
@@ -621,7 +643,7 @@ authority for the derivation, the config field is the operator's override.
 |---|---|---|---|---|
 | `RAM_GUARD_CEILING_FRACTION` | **`0.50`** | `gt=0`, `le=1` | `daemon/config.py:1930-1939`; `daemon/services/ram_guard/ceiling.py:60` | The fraction of **`MemAvailable`-AT-SPAWN** one execution may hold. **NOT** the fleet fraction, and **never** a fraction of `MemTotal`. |
 | `RAM_GUARD_CEILING_FLOOR_BYTES` | **`268435456`** (256 MiB) | `ge=67108864` | `daemon/config.py:1940-1949`; `daemon/services/ram_guard/ceiling.py:64` | The clamp's **LOWER BOUND** and the **admission floor**; also the **stated fallback** when `MemAvailable` is unreadable (`ceiling_source="floor-fallback"`, `daemon/services/ram_guard/ceiling.py:144-152`). |
-| `RAM_GUARD_CEILING_HARD_CAP_BYTES` | **`4294967296`** (4 GiB) | `ge=268435456` | `daemon/config.py:1950-1958`; `daemon/services/ram_guard/ceiling.py:68` | The **ABSOLUTE ceiling** one execution can ever be granted, whatever `MemAvailable` says. **Live and binding**: the boot line resolved `per_exec_ceiling=4294967296` (`daemon/api.py:6350-6356`; measured 2026-12-21T10:09:52Z). |
+| `RAM_GUARD_CEILING_HARD_CAP_BYTES` | **`4294967296`** (4 GiB) | `ge=268435456` | `daemon/config.py:1950-1958`; `daemon/services/ram_guard/ceiling.py:68` | The **ABSOLUTE ceiling** one execution can ever be granted, whatever `MemAvailable` says — the ONE exception is the EXPLICIT `RAM_GUARD_CEILING_MIB` path (row L20), which is **not** clamped to it. **Live and binding**: the boot line resolved `per_exec_ceiling=4294967296` (`daemon/api.py:6350-6356`; measured 2026-12-21T10:09:52Z). |
 | `RAM_GUARD_FLEET_FRACTION` | **`0.60`** | `gt=0`, `le=1` | `daemon/config.py:1962-1970` | The **`0.60 × A`** term of the fleet budget. **This is the FLEET fraction — it is NOT the per-command fraction (0.50).** |
 | `RAM_GUARD_FLEET_RESERVE_BYTES` | **`536870912`** (512 MiB) | `ge=0` | `daemon/config.py:1971-1981` | The safety reserve `R` in `A − D − R`. |
 | `RAM_GUARD_FLEET_HARD_CAP_BYTES` | **`6442450944`** (6 GiB) | `ge=1073741824` | `daemon/config.py:1982-1989` | The fleet budget's **absolute cap** — the third member of the `min`. |
@@ -835,10 +857,11 @@ live daemon, `ENSEMBLE_AUTH_ENABLED=true`):
 | a machine (`Accept: application/json`) | **401** + `WWW-Authenticate: Bearer realm="ensemble"` |
 | `curl` with no `Accept` (i.e. `*/*`) | **302** — `*/*` is not in the machine-path families, so it takes the browser branch |
 
-The mechanism is **FR-24** in `daemon/middleware/auth.py:581-613`; the `location` is built at
-`:602`. The machine-path families that always take the 401 contract are listed at
-`daemon/middleware/auth.py:84-90` (`/api/auth/`, `/livez`, `/readyz`, `/api/health`, `/api/info`) —
-`/api/resources/ram-guard` is **not** one of them, which is why a bare `curl` gets the 302.
+The mechanism is **FR-24** in `daemon/middleware/auth.py:574-620` — 302 return `:613`, 401 return
+`:620`; the `location` is built at `:602`. The machine-path families that always take the 401
+contract are listed at `daemon/middleware/auth.py:84-90` (`/api/auth/`, `/livez`, `/readyz`,
+`/api/health`, `/api/info`) — `/api/resources/ram-guard` is **not** one of them, which is why a
+bare `curl` gets the 302.
 
 ⇒ **THE SANCTIONED OPERATOR READ SURFACE is the durable snapshot**, not the endpoint:
 
@@ -848,7 +871,7 @@ The mechanism is **FR-24** in `daemon/middleware/auth.py:581-613`; the `location
 
 where `<install_root>` is the directory that **CONTAINS `releases/`** — on this host
 `/home/nea/agents-ensemble` (**NOT** `/home/nea/ensemble-src`, which is a source checkout and
-carries no `releases/`). The path rule is §K.9 (`daemon/services/ram_guard/publisher.py:57,145-177`).
+carries no `releases/`). The path rule is §K.9 (`daemon/services/ram_guard/publisher.py:21-26` — the DEFAULT path-rule bullet: `<install_root>/.agents/shared/state/state.json`, resolved by walking up to the ancestor that CONTAINS `releases/`; fallback = the configured data dir — and `daemon/services/ram_guard/publisher.py:166-180` (`_find_install_root`)).
 
 **Say PLAINLY what `state.json` OMITS — it is the BUDGET SNAPSHOT only.** It carries exactly
 **12 top-level keys** (`daemon/services/ram_guard/snapshot.py:150-167`):
@@ -1089,7 +1112,7 @@ stayed out. Re-entry requires a new commission; nothing here auto-expires.
 | PSS-confirm early abort (256-member trees: a sequential `smaps_rollup` walk can hold the lane ~23 s before the post-hoc deadline check) | cycle 1 | Requires a deadline parameter threaded through `read_tree_pss` + partial-read semantics; touching the confirm contract mid-cycles was ruled riskier than the bounded exposure (fail-open ⇒ kill still fires; only the lane occupancy is long). |
 | `_lane_failures` as a heartbeat/counter key | cycle 1 | Both the §15 B23 heartbeat set (11 keys) and the §15 B5 counter set (16 keys) are pinned EXACT; adding a key breaks the exact-set pins and the M12 mutation leg. The failure signal currently surfaces via the lane's restart-log only. |
 | `breach_at` staleness on a re-armed episode | cycle 1 | Cosmetic: `breach_at` keeps the FIRST breach time of the episode rather than the re-arm's re-breach. No consumer keys off it for correctness; changing it would touch the verdict-record semantics for no observable gain. |
-| MemTotal 1 kB ⇒ 64 MiB floor instead of the fallback | cycle 1 | **STALE — the pin this row cites NO LONGER EXISTS.** The §18.7/§4.7 case "sub-64 MiB effective total ⇒ the floor" was PINNED by `test_derived_value_is_floored_at_64_mib`; **that test name has no hit anywhere in this tree** (verified 2026-12-21T20:28Z by a whole-tree grep of `tests/` and `daemon/` — the ONLY occurrence of the string in the repository was this runbook line itself). **Live (2026-12-21):** `MemTotal` is **never an input** to the ceiling (`daemon/services/ram_guard/ceiling.py:95-110` derives it from `MemAvailable`); the derived floor is **256 MiB** (`daemon/services/ram_guard/ceiling.py:64`) and the detection-failure fallback is that same **256 MiB** with `ceiling_source="floor-fallback"` + ONE ERROR line (`daemon/services/ram_guard/ceiling.py:144-152`). The pre-D2 "64 MiB floor" is **superseded**; 64 MiB survives only as the lower bound of the EXPLICIT `RAM_GUARD_CEILING_MIB` knob (`daemon/config.py:1745-1758`). The row is retained as the register's record of the cycle-1 deferral, with the dead pin corrected in place. |
+| MemTotal 1 kB ⇒ 64 MiB floor instead of the fallback | cycle 1 | **STALE — the pin this row cites NO LONGER EXISTS.** The §18.7/§4.7 case "sub-64 MiB effective total ⇒ the floor" was PINNED by `test_derived_value_is_floored_at_64_mib`; **that test name has no hit anywhere in this tree** (verified 2026-12-21T20:28Z by a whole-tree grep of `tests/` and `daemon/` — the ONLY occurrence of the string in the repository was this runbook line itself). **Live (2026-12-21):** `MemTotal` is **never an input** to the ceiling (`daemon/services/ram_guard/ceiling.py:95-110` derives it from `MemAvailable`); the derived floor is **256 MiB** (`daemon/services/ram_guard/ceiling.py:64`) and the detection-failure fallback is that same **256 MiB** with `ceiling_source="floor-fallback"` + ONE ERROR line (`daemon/services/ram_guard/ceiling.py:144-152`). The pre-D2 "64 MiB floor" is **superseded**; 64 MiB survives in TWO ceiling-related places: (i) the EXPLICIT ceiling knob's **minimum accepted value** (`ge=64` MiB, `daemon/config.py:1747`; field `daemon/config.py:1745-1758`) and (ii) the FLOOR knob's **minimum accepted value** (`ge=67108864` B, `daemon/config.py:1942`; field `ceiling_floor_bytes` `daemon/config.py:1940-1949`) — while the LIVE floor remains **256 MiB** (`daemon/services/ram_guard/ceiling.py:64`). (A THIRD, unrelated 64 MiB constant is the LEDGER's paper floor `PAPER_FLOOR_CAP_BYTES` (`daemon/services/ram_guard/budget.py:131`, used at `:380` as `min(ceiling_floor, 64 MiB)`) — a per-record paper cap, not a ceiling floor.) The row is retained as the register's record of the cycle-1 deferral, with the dead pin corrected in place. |
 | No re-kill on a KILLED/tree-incomplete record (v1 scope) | cycle 3 (LEADER RULING) | Episodes are contract-scoped ONE-SHOT: a kill that could not verify death (tree-incomplete) never re-fires in v1. Survivor processes are the reaper/orphan net's domain. The record is still retained and watched; the retention bound is member-count-0 on a COMPLETE scan (real since the cycle-3 ever-members fix), at which point the sweep releases it. |
 | The KILLED-retention bound itself (no time-based max-watch) | cycle 3 (LEADER RULING) | The bound is exactly member-count-0-on-complete-scan. A time-based cap was rejected: the marginal per-tick cost of a dead-but-unverifiable record is one RSS sum, and the shared scan is O(host pids) regardless — the only forever-watched trees are trees with live members, which is what the guard should watch (disclosed per §18.1). |
 | Pending-full blind spot (content-free WARN, no counter) | cycle 3 (code 6dc38a1b3) | The pending slot is full this tick and the breach is not claimed; handled as a content-free `logger.warning` naming only the tracking id + depth + cap (no argv, no env values, no counter bump) so the §15 B5 counter set (16 keys, frozen exact) stays untouched. Code-side pending-full log landed in 6dc38a1b3; this register row is the runbook mirror. |
@@ -1774,7 +1797,8 @@ sweep's unit selector at `daemon/services/ram_guard/platform/linux_cgroup.py:133
   (`daemon/services/ram_guard/platform/linux_cgroup.py:606-609`).
 * **Observed `MemoryMax` live (2026-12-21T20:28:27Z): 2,615,090,380 · 3,004,968,140 ·
   3,155,086,336 · 3,976,480,972 · 4,080,360,242 B** (2.44–3.80 GiB); the probe measured a full
-  observed range of **0.49–4.11 GiB** (probe-sourced).
+  observed range of **0.49–3.83 GiB (max 4,116,003,840 B)** (probe-sourced — the probe's figures
+  were GB, not GiB; raw bytes not independently verifiable from the repo).
 * **There is NO template and NO drop-in for these units.** Each one is minted per execution and
   dies with it (the unit is `stop`ped + `reset-failed` after its `Result` is read). The daemon's
   own unit is the only unit with a drop-in directory
@@ -2101,7 +2125,10 @@ untouched.
   up from the running module's file (then the working directory) and stop at the first ancestor
   containing a `releases/` child. Fallbacks: the configured data dir, then *no durable location at
   all* ⇒ the publisher stays unpublished and says so.
-  `daemon/services/ram_guard/publisher.py:57,145-177`.
+  `daemon/services/ram_guard/publisher.py:21-26` (the DEFAULT path-rule bullet:
+  `<install_root>/.agents/shared/state/state.json`, resolved by walking up to the ancestor that
+  CONTAINS `releases/`; fallback = the configured data dir) and
+  `daemon/services/ram_guard/publisher.py:166-180` (`_find_install_root`).
   **On this host the resolved install root is `/home/nea/agents-ensemble`** — the directory that
   CONTAINS `releases/` (`current -> releases/v0.32.114`). It is **NOT**
   `/home/nea/ensemble-src`, which is a source checkout with no `releases/` child. The live file is
