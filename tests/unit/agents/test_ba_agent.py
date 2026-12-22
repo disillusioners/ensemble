@@ -1,0 +1,1128 @@
+"""BA (Business Analyst) agent contract pack — commission ``wi-25d0d3c5``.
+
+The ``ba`` agent is the ensemble's requirements lane: it elicits, analyses and
+SPECIFIES (never implements, never fabricates a requirement), writes one
+requirement document under a feature's planning directory, and reports the
+document path, a one-line summary and the open questions.
+
+This file is the BA's CONTRACT PACK.  It pins, in the established house style
+(``tests/unit/test_gaia_agent.py`` + ``tests/unit/agents/test_aegis_security_family.py``):
+
+  1. **meta.json shape** — id / name / version / llm_model / innate_skills,
+     the EXACT tool allow-list (order pinned), the deny-list, the empty
+     ``team_members`` (leaf), and the description's two negative clauses.
+  2. **The ABSENCE pins** — the deliberate WITHHELD grants.  Each withheld
+     category carries a comment naming WHY it is withheld; a grant that is not
+     deliberate is a defect.
+  3. **Registration / loadability** — ``AgentRegistry(...).discover()`` finds
+     ``ba``; ``get_resolved("ba")`` resolves; the ``ToolFilter`` round-trips;
+     the prompt composition loads (soul → rule → tools_note → workflow) with
+     no errors.
+  4. **The duty block** — ``agents/ba/rule.md`` ends with the byte-identical
+     ``## Reporting Anomalies`` block.  The template constant is IMPORTED
+     from ``tests/unit/test_anomaly_report_duty_prompts.py`` (never re-typed
+     here: a re-typed copy drifts silently and the byte-identity pin becomes
+     a tautology).
+  5. **BOTH teams** — ``_check_team_membership("leader", "ba")`` is ``None``
+     AND ``_check_team_membership("sonic-leader", "ba")`` is ``None``; both
+     rosters END with ``"ba"`` (append-only — the historical rows never
+     reorder); the leader's BA charter block and the sonic-leader's BA rule
+     both exist.
+  6. **Front-door routing** — ``agents/ari/rule.md`` carries a Default
+     Delegation Targets row whose agent is ``ba``; ``agents/ari/workflow.md``
+     carries a Triage Decision Matrix row for business analysis; AND the
+     terminology contract still holds (``rule.md`` EXACTLY ONE ``plane``
+     occurrence — the backing note — ``workflow.md`` ZERO).
+  7. **Baseline coverage** — the four BA artifacts are in
+     ``agents/.prompt-artifacts.sha256`` and the manifest carries 221 rows.
+  8. **The ari seal rows** — the ``agents/ari/rule.md`` and
+     ``agents/ari/workflow.md`` rows of ``tests/test_chart_image_delivery_e2e.py``
+     (``SEALED_SHA_BASELINES``) match the REAL bytes of those two files.  The
+     seal file is READ-ONLY here (module 3 owns those rows); the table is
+     parsed by AST — never imported, because the chart e2e module drags the
+     whole rendering stack.
+
+MUTATION MATRIX (POK ``mutation-01-guards-need-counter-mutation``)
+------------------------------------------------------------------
+Every check above is a PURE checker over an in-memory
+:class:`BaFixture`.  Each leg below plants ONE defect into a COPY of the
+real fixture and proves its checker REDs.  A leg that stays GREEN under its
+own counter-mutation is a FAIL — never a skip.  NO repo bytes are touched:
+the mutations live in memory only, so the legs run on every invocation
+instead of being a one-off lane ritual.
+
+  ==================  ========================================  ===========
+  leg                 defect planted                            target
+  ==================  ========================================  ===========
+  M1                  drop ``ba`` from the LEADER roster         roster
+  M2                  drop the ari delegation row (rule.md)      front-door
+  M3                  plant ``db`` in the allow-list             absence
+  M4                  corrupt one BA baseline row                baseline
+  M5                  swap ``pok`` / ``nest-report`` order        allow-order
+  M6                  strip the duty block from ba/rule.md       duty
+  M7                  a SECOND ``Plane`` in ari/rule.md          terminology
+  M8                  corrupt the ari/workflow.md seal row       seal
+  M9                  drop ``ba`` from the SONIC-LEADER roster   roster
+  M10                 drop the ari triage row (workflow.md)      front-door
+  M11                 add a write-capable ``instance`` grant     absence
+  ==================  ========================================  ===========
+
+PREDICTIONS are recorded in each leg's docstring (BEFORE the leg runs); the
+observed results are carried in the module report.
+"""
+
+from __future__ import annotations
+
+import ast
+import copy
+import hashlib
+import importlib.util
+import json
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+# ---------------------------------------------------------------------------
+# Path constants — resolved against THIS file's own location (never a
+# hard-coded host path), so the suite runs on a plain clone, inside a
+# worktree, or in a scratch copy.
+# ---------------------------------------------------------------------------
+REPO_ROOT = Path(__file__).resolve().parents[3]
+AGENTS_DIR = REPO_ROOT / "agents"
+BA_DIR = AGENTS_DIR / "ba"
+META_PATH = BA_DIR / "meta.json"
+BASELINE_PATH = AGENTS_DIR / ".prompt-artifacts.sha256"
+
+ARI_RULE_MD = AGENTS_DIR / "ari" / "rule.md"
+ARI_WORKFLOW_MD = AGENTS_DIR / "ari" / "workflow.md"
+LEADER_META_PATH = AGENTS_DIR / "leader" / "meta.json"
+LEADER_WORKFLOW_MD = AGENTS_DIR / "leader" / "workflow.md"
+SONIC_LEADER_META_PATH = AGENTS_DIR / "sonic-leader" / "meta.json"
+SONIC_LEADER_RULE_MD = AGENTS_DIR / "sonic-leader" / "rule.md"
+
+#: The seal table's own file — READ-ONLY here (module 3 owns those rows).
+SEAL_FILE = REPO_ROOT / "tests" / "test_chart_image_delivery_e2e.py"
+
+#: The duty-block template — IMPORTED from the duty-pack, never re-typed.
+DUTY_PACK = REPO_ROOT / "tests" / "unit" / "test_anomaly_report_duty_prompts.py"
+
+
+# ---------------------------------------------------------------------------
+# The contract constants
+# ---------------------------------------------------------------------------
+
+#: The EXACT tool allow-list BA carries, IN ORDER.  The order is pinned
+#: because the last two entries are a pair: ``pok`` (read-only operating
+#: rules) immediately before ``nest-report`` (the anomaly lane).  A
+#: reordering is a change to the grant, not cosmetics.
+BA_TOOLS_ALLOW: list[str] = [
+    "filesystem",
+    "explore",
+    "todo",
+    "context",
+    "self",
+    "help",
+    "time",
+    "pok",
+    "nest-report",
+]
+
+#: The deny-list.  ``edit_file`` is withheld explicitly: BA CREATES its one
+#: document and never MODIFIES one (rule.md Cardinal 3 + Guideline 7).
+BA_TOOLS_DENY: list[str] = ["edit_file"]
+
+#: The DELIBERATE absences — the categories BA does NOT hold, each with the
+#: reason it is withheld.  A grant that is not deliberate is a defect, so
+#: the WHY is pinned next to the WHAT.
+WITHHELD_CATEGORIES: dict[str, str] = {
+    "db": (
+        "the credential-bearing table hazard — raw rows would put BA in the "
+        "position of designing against data it was never asked to interpret"
+    ),
+    "ens-db": (
+        "the credential-bearing table hazard — same reason as 'db', plus it "
+        "carries the external-connection registry"
+    ),
+    "question": (
+        "unreachable for a job-dispatched root — a commission has no chat "
+        "surface to ask through, so unknowns ride the report as open "
+        "questions instead"
+    ),
+    "chart": (
+        "carries the charter spawn right (chart -> charter) — BA's diagrams "
+        "are inline diagram syntax inside the document; the innate 'chart' "
+        "skill covers the diagram rendering"
+    ),
+    "knowledge": (
+        "no knowledge WRITE grant — BA reads the stored knowledge ONCE at "
+        "intake through the flat 'explore' tool and never writes to it"
+    ),
+    "bash": (
+        "BA does not run anything — its work is reading and specifying; a "
+        "command would be reaching for an implementation it has no mandate "
+        "to touch"
+    ),
+    "proc": (
+        "BA does not run anything — no process lane, no timing of a run, no "
+        "waiting on a child"
+    ),
+    "instance": (
+        "BA is a LEAF — it spawns nobody and fans nothing in; the caller is "
+        "its only channel (rule.md Cardinal 7)"
+    ),
+    "mcp": (
+        "BA analyses and specifies — an MCP server lane is an execution "
+        "surface it has no use for"
+    ),
+}
+
+#: The two teams BA joins.
+BA_TEAMS: tuple[str, ...] = ("leader", "sonic-leader")
+
+#: The four versioned BA prompt artifacts the baseline must carry.
+BA_VERSIONED_ARTIFACTS: tuple[str, ...] = (
+    "agents/ba/rule.md",
+    "agents/ba/soul.md",
+    "agents/ba/tools_note.md",
+    "agents/ba/workflow.md",
+)
+
+#: The pinned manifest size (the house generator's output count).
+BASELINE_EXPECTED_ENTRIES = 221
+
+#: The ari rows the seal table must carry, and whose REAL bytes it pins.
+ARI_SEAL_ROWS: tuple[str, ...] = (
+    "agents/ari/rule.md",
+    "agents/ari/workflow.md",
+)
+
+#: The sanctioned backing-note token (the ONE ``plane`` occurrence in
+#: ``agents/ari/rule.md``).
+_BACKING_NOTE_TOKEN = "backed by Plane"
+
+_PLANE_RE = re.compile(r"plane", re.IGNORECASE)
+
+#: The synthetic tool-category map used by the filter-resolution leg.  It
+#: mirrors the real category shapes for the grants BA holds (plus the
+#: ``instance`` category, used by the NEGATIVE CONTROL).
+TOOL_CATEGORIES: dict[str, list[str]] = {
+    "filesystem": [
+        "list_directory",
+        "read_file",
+        "write_file",
+        "glob_files",
+        "grep_files",
+        "edit_file",
+    ],
+    "context": ["context_read", "context_write"],
+    "self": ["inner_soul", "access_memory"],
+    "todo": ["todo_add", "todo_list"],
+    "time": ["time"],
+    "explore": ["explore"],
+    "help": ["tool_help"],
+    "pok": ["pok_query", "pok_upsert"],
+    "nest-report": ["report_anomaly"],
+    "instance": [
+        "spawn_instance",
+        "send_message",
+        "terminate_instance",
+        "list_instances",
+        "get_instance_info",
+    ],
+    "knowledge": ["explore", "knowledge_write"],
+    "chart": ["chart_render"],
+    "db": ["db_query"],
+    "ens-db": ["ens_db_query"],
+    "question": ["ask_questions"],
+    "bash": ["bash"],
+    "proc": ["proc_run"],
+    "mcp": ["mcp_call"],
+}
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+def _read(path: Path) -> str:
+    """Read a UTF-8 text file."""
+    return path.read_text(encoding="utf-8")
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _load_meta() -> dict:
+    with open(META_PATH, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _load_meta_at(path: Path) -> dict:
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+#: The canonical duty block — IMPORTED, never re-typed (cached per process).
+_DUTY_BLOCK_CACHE: dict[str, str] = {}
+
+
+def _duty_block() -> str:
+    """The canonical duty block — IMPORTED, never re-typed.
+
+    The template lives in ``tests/unit/test_anomaly_report_duty_prompts.py``
+    (``DUTY_BLOCK``).  It is loaded BY PATH here: a re-typed copy in this
+    file would drift from the canonical one and the byte-identity pin would
+    compare two copies of the same typo — a tautology.
+    """
+    if "block" in _DUTY_BLOCK_CACHE:
+        return _DUTY_BLOCK_CACHE["block"]
+    spec = importlib.util.spec_from_file_location(
+        "_ba_duty_pack", DUTY_PACK
+    )
+    assert spec is not None and spec.loader is not None, (
+        f"cannot load the duty-pack template at {DUTY_PACK}"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    _DUTY_BLOCK_CACHE["block"] = module.DUTY_BLOCK
+    return _DUTY_BLOCK_CACHE["block"]
+
+
+def _duty_block_sha256() -> str:
+    return hashlib.sha256(_duty_block().encode("utf-8")).hexdigest()
+
+
+def _seal_map() -> dict[str, str]:
+    """The ``SEALED_SHA_BASELINES`` table, read from the source by AST.
+
+    The chart e2e module is NEVER imported: it drags the whole rendering
+    stack.  The table is read as a literal dict out of its AST.
+    """
+    assert SEAL_FILE.is_file(), SEAL_FILE
+    tree = ast.parse(SEAL_FILE.read_text(encoding="utf-8"))
+    for node in tree.body:
+        if not isinstance(node, ast.AnnAssign):
+            continue
+        target = node.target
+        if not isinstance(target, ast.Name):
+            continue
+        if target.id != "SEALED_SHA_BASELINES":
+            continue
+        assert isinstance(node.value, ast.Dict)
+        out: dict[str, str] = {}
+        for key, value in zip(node.value.keys, node.value.values):
+            assert isinstance(key, ast.Constant) and isinstance(value, ast.Constant)
+            out[key.value] = value.value
+        return out
+    raise AssertionError("SEALED_SHA_BASELINES was not found")
+
+
+def _baseline_rows() -> dict[str, str]:
+    """The prompt-artifact baseline, parsed to ``{repo-relative path: digest}``."""
+    rows: dict[str, str] = {}
+    for line in _read(BASELINE_PATH).splitlines():
+        if not line.strip():
+            continue
+        digest, _, rel = line.partition("  ")
+        rows[rel] = digest
+    return rows
+
+
+def _delegation_row(text: str) -> str | None:
+    """The ari Default Delegation Targets row whose agent is ``ba``."""
+    for line in text.splitlines():
+        if line.lstrip().startswith("|") and "`ba`" in line:
+            return line
+    return None
+
+
+def _triage_row(text: str) -> str | None:
+    """The ari Triage Decision Matrix row for business analysis."""
+    for line in text.splitlines():
+        if line.lstrip().startswith("|") and "Business analysis" in line:
+            return line
+    return None
+
+
+# ---------------------------------------------------------------------------
+# The in-memory fixture every checker is PURE over
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class BaFixture:
+    """Everything the contract checkers read, as an in-memory value.
+
+    The checkers below take a fixture (not the tree), which is what makes
+    the mutation matrix real: a leg plants a defect into a COPY and proves
+    the checker REDs.  No repo byte is ever written.
+    """
+
+    meta: dict = field(default_factory=dict)
+    leader_team: list[str] = field(default_factory=list)
+    sonic_leader_team: list[str] = field(default_factory=list)
+    ari_rule: str = ""
+    ari_workflow: str = ""
+    leader_workflow: str = ""
+    sonic_leader_rule: str = ""
+    ba_rule: str = ""
+    baseline: dict[str, str] = field(default_factory=dict)
+    seal: dict[str, str] = field(default_factory=dict)
+
+
+def _real_fixture() -> BaFixture:
+    """The fixture read from the REAL tree."""
+    return BaFixture(
+        meta=_load_meta(),
+        leader_team=list(_load_meta_at(LEADER_META_PATH).get("team_members", [])),
+        sonic_leader_team=list(
+            _load_meta_at(SONIC_LEADER_META_PATH).get("team_members", [])
+        ),
+        ari_rule=_read(ARI_RULE_MD),
+        ari_workflow=_read(ARI_WORKFLOW_MD),
+        leader_workflow=_read(LEADER_WORKFLOW_MD),
+        sonic_leader_rule=_read(SONIC_LEADER_RULE_MD),
+        ba_rule=_read(BA_DIR / "rule.md"),
+        baseline=_baseline_rows(),
+        seal=_seal_map(),
+    )
+
+
+# ---------------------------------------------------------------------------
+# The PURE checkers.  Each raises AssertionError with a human message.
+# ---------------------------------------------------------------------------
+
+
+def _check_meta_shape(fx: BaFixture) -> None:
+    """meta.json identity + the exact grant + the leaf posture."""
+    meta = fx.meta
+    assert meta.get("id") == "ba", f"agent id must be 'ba', got {meta.get('id')!r}"
+    assert meta.get("name") == "Business Analyst (BA)", (
+        f"agent name must be 'Business Analyst (BA)', got {meta.get('name')!r}"
+    )
+    assert meta.get("version") == "1.0.0", (
+        f"version must be '1.0.0', got {meta.get('version')!r}"
+    )
+    assert meta.get("llm_model") == "agentic", (
+        f"llm_model must be 'agentic', got {meta.get('llm_model')!r}"
+    )
+    assert meta.get("innate_skills") == ["todo", "chart"], (
+        f"innate_skills must be ['todo', 'chart'], got {meta.get('innate_skills')!r}"
+    )
+    tools = meta.get("tools")
+    assert isinstance(tools, dict), (
+        f"tools must be an object, got {type(tools).__name__}"
+    )
+    assert tools.get("allow") == BA_TOOLS_ALLOW, (
+        "tools.allow must be EXACTLY "
+        f"{BA_TOOLS_ALLOW}, got {tools.get('allow')!r}"
+    )
+    assert tools.get("deny") == BA_TOOLS_DENY, (
+        f"tools.deny must be {BA_TOOLS_DENY}, got {tools.get('deny')!r}"
+    )
+    assert meta.get("team_members") == [], (
+        "BA is a LEAF — team_members must be [], got "
+        f"{meta.get('team_members')!r}"
+    )
+    description = meta.get("description") or ""
+    assert description.strip(), "description must be non-empty"
+    assert "never implements" in description, (
+        "the description must state that BA never implements — got: "
+        f"{description[:120]!r}"
+    )
+    assert "never fabricates a requirement" in description, (
+        "the description must state that BA never fabricates a requirement — "
+        f"got: {description[:120]!r}"
+    )
+
+
+def _check_allow_order(fx: BaFixture) -> None:
+    """``pok`` sits IMMEDIATELY before ``nest-report``."""
+    allow = fx.meta.get("tools", {}).get("allow", [])
+    if "pok" not in allow or "nest-report" not in allow:
+        raise AssertionError(
+            f"the allow-list must carry both 'pok' and 'nest-report', got {allow!r}"
+        )
+    idx_pok = allow.index("pok")
+    idx_nest = allow.index("nest-report")
+    assert idx_nest == idx_pok + 1, (
+        "'pok' must sit IMMEDIATELY before 'nest-report' in the allow-list "
+        f"(pok@{idx_pok}, nest-report@{idx_nest}): {allow!r}"
+    )
+
+
+def _check_absence(fx: BaFixture) -> None:
+    """The DELIBERATE grants BA does NOT hold."""
+    allow = set(fx.meta.get("tools", {}).get("allow", []))
+    for category, why in WITHHELD_CATEGORIES.items():
+        assert category not in allow, (
+            f"'{category}' must NOT be granted to BA — {why}"
+        )
+    deny = set(fx.meta.get("tools", {}).get("deny", []))
+    # The explicit deny is part of the contract: the edit lane is withheld
+    # BY NAME, not merely by omission.
+    assert "edit_file" in deny, (
+        f"tools.deny must withhold 'edit_file' explicitly, got {sorted(deny)!r}"
+    )
+
+
+def _check_rosters(fx: BaFixture) -> None:
+    """BOTH rosters END with ``ba`` (append-only)."""
+    for team_name, team in (
+        ("leader", fx.leader_team),
+        ("sonic-leader", fx.sonic_leader_team),
+    ):
+        assert team, f"the {team_name} roster must not be empty"
+        assert "ba" in team, (
+            f"the {team_name} roster must include 'ba'; got {team!r}"
+        )
+        assert team[-1] == "ba", (
+            f"'ba' must be the LAST entry of the {team_name} roster "
+            f"(append-only — the historical rows never reorder); got {team!r}"
+        )
+
+
+def _check_front_door(fx: BaFixture) -> None:
+    """The ari front-door rows that ROUTE to BA."""
+    row = _delegation_row(fx.ari_rule)
+    assert row is not None, (
+        "agents/ari/rule.md must carry a Default Delegation Targets row "
+        "whose agent is 'ba'"
+    )
+    assert "Business analysis" in row, (
+        f"the delegation row must name the business-analysis domain; got {row!r}"
+    )
+    triage = _triage_row(fx.ari_workflow)
+    assert triage is not None, (
+        "agents/ari/workflow.md must carry a Triage Decision Matrix row for "
+        "business analysis"
+    )
+    assert "Business analysis" in triage, (
+        f"the triage row must name business analysis; got {triage!r}"
+    )
+
+
+def _check_terminology(fx: BaFixture) -> None:
+    """The PM terminology contract still holds (the BA rows must not leak it)."""
+    hits = _PLANE_RE.findall(fx.ari_rule)
+    assert len(hits) == 1, (
+        "agents/ari/rule.md must carry EXACTLY ONE case-insensitive 'plane' "
+        f"occurrence (the backing note); found {len(hits)}"
+    )
+    carrying = [
+        line for line in fx.ari_rule.splitlines() if _PLANE_RE.search(line)
+    ]
+    assert len(carrying) == 1, f"expected one carrying line, got {carrying!r}"
+    assert _BACKING_NOTE_TOKEN in carrying[0], (
+        "the surviving 'plane' occurrence must BE the backing note; got "
+        f"{carrying[0].strip()!r}"
+    )
+    assert _PLANE_RE.findall(fx.ari_workflow) == [], (
+        "agents/ari/workflow.md must be Plane-free"
+    )
+
+
+def _check_duty(fx: BaFixture) -> None:
+    """``agents/ba/rule.md`` ends with the byte-identical duty block."""
+    duty = _duty_block()
+    assert fx.ba_rule.endswith(duty), (
+        "agents/ba/rule.md must END with the canonical duty block "
+        f"(sha256 {_duty_block_sha256()[:12]}…)"
+    )
+    # The duty block is the LAST top-level section — nothing follows it.
+    headings = [
+        line for line in fx.ba_rule.splitlines() if line.startswith("## ")
+    ]
+    assert headings, "agents/ba/rule.md must carry top-level sections"
+    assert headings[-1] == "## Reporting Anomalies", (
+        "the duty block must be the LAST top-level section of "
+        f"agents/ba/rule.md; got {headings[-1]!r}"
+    )
+    assert duty.count("report_anomaly") == 1, (
+        "the duty block must name the tool exactly once"
+    )
+
+
+def _check_baseline(fx: BaFixture) -> None:
+    """The baseline manifest covers BA's four artifacts and matches the bytes."""
+    assert len(fx.baseline) == BASELINE_EXPECTED_ENTRIES, (
+        f"the baseline carries {len(fx.baseline)} rows, expected "
+        f"{BASELINE_EXPECTED_ENTRIES}"
+    )
+    for rel in BA_VERSIONED_ARTIFACTS:
+        assert rel in fx.baseline, (
+            f"{rel} is not in the prompt-artifact baseline — the ceremony's "
+            "re-stamp must cover every BA artifact"
+        )
+    for rel, digest in fx.baseline.items():
+        path = REPO_ROOT / rel
+        assert path.is_file(), f"{rel} is in the baseline but missing on disk"
+        actual = _sha256(path)
+        assert actual == digest, (
+            f"{rel}: baseline={digest[:12]}… != actual={actual[:12]}…"
+        )
+
+
+def _check_seal(fx: BaFixture) -> None:
+    """The ari seal rows match the REAL bytes of the two ari prompt files."""
+    for rel in ARI_SEAL_ROWS:
+        assert rel in fx.seal, (
+            f"{rel} is missing from the seal table (SEALED_SHA_BASELINES)"
+        )
+        path = REPO_ROOT / rel
+        assert path.is_file(), f"{rel} is missing on disk"
+        actual = _sha256(path)
+        assert actual == fx.seal[rel], (
+            f"{rel}: seal={fx.seal[rel][:12]}… != actual={actual[:12]}…"
+        )
+
+
+def _check_leader_charter(fx: BaFixture) -> None:
+    """The leader's BA charter block exists."""
+    assert "### Business Analyst Enrichment" in fx.leader_workflow, (
+        "agents/leader/workflow.md must carry the BA charter block "
+        "('### Business Analyst Enrichment (Conditional)')"
+    )
+    assert 'spawn_instance(agent="ba")' in fx.leader_workflow, (
+        "the leader's BA charter block must carry the BA dispatch contract"
+    )
+
+
+def _check_sonic_leader_rule(fx: BaFixture) -> None:
+    """The sonic-leader's BA rule exists."""
+    assert "`ba`" in fx.sonic_leader_rule, (
+        "agents/sonic-leader/rule.md must carry the BA routing rule"
+    )
+    assert "Business analysis" in fx.sonic_leader_rule, (
+        "agents/sonic-leader/rule.md must carry the BA business-analysis rule"
+    )
+
+
+#: The full checker set — the mutation matrix targets one of these per leg.
+CHECKERS = {
+    "meta": _check_meta_shape,
+    "allow-order": _check_allow_order,
+    "absence": _check_absence,
+    "roster": _check_rosters,
+    "front-door": _check_front_door,
+    "terminology": _check_terminology,
+    "duty": _check_duty,
+    "baseline": _check_baseline,
+    "seal": _check_seal,
+    "leader-charter": _check_leader_charter,
+    "sonic-leader-rule": _check_sonic_leader_rule,
+}
+
+
+# =============================================================================
+# 1. meta.json contract
+# =============================================================================
+
+
+class TestBaMetaContract:
+    """The meta.json shape — identity, the exact grant, the leaf posture."""
+
+    def test_meta_json_exists_and_parses(self) -> None:
+        assert META_PATH.exists(), f"meta.json not found at {META_PATH}"
+        assert isinstance(_load_meta(), dict)
+
+    def test_meta_shape_is_the_pinned_contract(self) -> None:
+        _check_meta_shape(_real_fixture())
+
+    def test_allow_list_is_the_exact_set_in_order(self) -> None:
+        allow = _load_meta()["tools"]["allow"]
+        assert allow == BA_TOOLS_ALLOW, (
+            f"tools.allow must be EXACTLY {BA_TOOLS_ALLOW}, got {allow!r}"
+        )
+        assert allow[-2] == "pok" and allow[-1] == "nest-report", (
+            f"'pok' must sit immediately before 'nest-report'; got {allow!r}"
+        )
+
+    def test_deny_list_withholds_the_edit_lane_by_name(self) -> None:
+        deny = _load_meta()["tools"]["deny"]
+        assert deny == ["edit_file"], (
+            f"tools.deny must be ['edit_file'], got {deny!r}"
+        )
+
+    def test_team_members_is_empty_the_agent_is_a_leaf(self) -> None:
+        assert _load_meta()["team_members"] == [], (
+            "BA is a leaf — it spawns nobody (rule.md Cardinal 7)"
+        )
+
+    def test_absence_pins_hold_with_their_reasons(self) -> None:
+        _check_absence(_real_fixture())
+        # The reasons are pinned next to the WHAT: every withheld category
+        # carries a non-empty WHY.
+        for category, why in WITHHELD_CATEGORIES.items():
+            assert why.strip(), f"the '{category}' absence carries no reason"
+
+
+# =============================================================================
+# 2. Registration / loadability
+# =============================================================================
+
+
+def _cached_is_fresh(cache, prompt: str) -> bool:
+    """The prompt cache holds the same prompt it was handed."""
+    cached = cache.get("ba")
+    return cached is not None and cached[0] == prompt
+
+
+class TestBaRegistration:
+    """``ba`` is a REAL, loadable, registered agent."""
+
+    def test_registry_discovers_ba(self) -> None:
+        from daemon.registry import AgentRegistry
+
+        registry = AgentRegistry(AGENTS_DIR)
+        registry.discover()
+        assert registry.exists("ba"), "'ba' must be discoverable via AgentRegistry"
+
+    def test_get_resolved_returns_ba(self) -> None:
+        from daemon.registry import AgentRegistry
+
+        registry = AgentRegistry(AGENTS_DIR)
+        registry.discover()
+        meta = registry.get_resolved("ba")
+        assert meta is not None, "registry.get_resolved('ba') must return metadata"
+        assert meta.id == "ba", f"id mismatch: {meta.id}"
+        assert meta.version == "1.0.0", f"version mismatch: {meta.version}"
+
+    def test_registry_scans_THIS_worktrees_agents_dir(self) -> None:
+        """The registry the real resolver uses must point at THIS tree.
+
+        ``get_registry()`` derives its agents dir from ``daemon/registry.py``'s
+        own location — so if the venv's editable install resolved ``daemon``
+        to a DIFFERENT tree, the roster legs would read the wrong files and
+        the contract would be pinned against the wrong bytes.  This guard
+        makes that failure LOUD instead of silent.
+        """
+        from daemon.registry import get_registry
+
+        registry = get_registry()
+        agents_dir = Path(getattr(registry, "_agents_dir", AGENTS_DIR)).resolve()
+        assert agents_dir == AGENTS_DIR.resolve(), (
+            f"the global registry scans {agents_dir}, but this suite's tree is "
+            f"{AGENTS_DIR.resolve()} — the wrong tree is on the path"
+        )
+
+    def test_tool_filter_round_trips(self) -> None:
+        from daemon.registry import AgentRegistry, ToolFilter
+
+        tool_filter = ToolFilter.model_validate(_load_meta()["tools"])
+        assert tool_filter.allow == BA_TOOLS_ALLOW
+        assert tool_filter.deny == BA_TOOLS_DENY
+
+        registry = AgentRegistry(AGENTS_DIR)
+        registry.discover()
+        ba = registry.get("ba")
+        assert ba is not None
+        assert ba.tools is not None
+        assert isinstance(ba.tools, ToolFilter)
+        assert ba.tools.allow == BA_TOOLS_ALLOW
+        assert ba.tools.deny == BA_TOOLS_DENY
+
+    def test_filter_resolution_grants_the_held_surface_only(self) -> None:
+        """Resolving BA's allow-list yields the sanctioned tools and nothing else."""
+        from daemon.tools.instance import resolve_tool_filter
+
+        resolved = resolve_tool_filter(
+            allow=BA_TOOLS_ALLOW,
+            deny=BA_TOOLS_DENY,
+            tool_categories=TOOL_CATEGORIES,
+        )
+        assert resolved is not None
+        for tool in ("read_file", "write_file", "explore", "todo_add", "time",
+                     "tool_help", "pok_query", "report_anomaly"):
+            assert tool in resolved, f"{tool} should resolve for BA"
+        # The edit lane is withheld BY NAME (deny wins over the category).
+        assert "edit_file" not in resolved, (
+            "edit_file is denied by name — it must NOT resolve for BA"
+        )
+        # The negative space stays negative.
+        for tool in ("spawn_instance", "send_message", "bash", "proc_run",
+                     "db_query", "ens_db_query", "ask_questions",
+                     "chart_render", "knowledge_write", "mcp_call"):
+            assert tool not in resolved, (
+                f"{tool} must NOT resolve for BA — the grant is withheld"
+            )
+
+    def test_filter_resolution_negative_control_is_live(self) -> None:
+        """The negative control: a spawn-capable allow DOES resolve spawn tools.
+
+        Without this leg the previous one could pass on an inert resolver.
+        """
+        from daemon.tools.instance import resolve_tool_filter
+
+        resolved = resolve_tool_filter(
+            allow=["instance"],
+            deny=None,
+            tool_categories=TOOL_CATEGORIES,
+        )
+        assert resolved is not None
+        assert "spawn_instance" in resolved, (
+            "the negative control must stay live: an 'instance' grant DOES "
+            "resolve spawn tools"
+        )
+
+    def test_prompt_composition_loads_in_order(self) -> None:
+        """soul → rule → tools_note → workflow, with no errors."""
+        from daemon.loader import compose_system_prompt, load_agent_prompts
+
+        prompts = load_agent_prompts(BA_DIR)
+        for key in ("soul", "rule", "tools", "workflow"):
+            assert key in prompts, f"{key}.md must load for BA"
+        system_prompt = compose_system_prompt(prompts)
+        assert system_prompt.strip(), "the composed prompt must be non-empty"
+
+        soul_pos = system_prompt.find("# Who I Am")
+        rule_pos = system_prompt.find("# Rules")
+        tools_pos = system_prompt.find("# Tool Usage Notes")
+        workflow_pos = system_prompt.find("# Workflow")
+        assert soul_pos != -1, "soul must be in the composed prompt"
+        assert rule_pos != -1, "rule must be in the composed prompt"
+        assert tools_pos != -1, "tools_note must be in the composed prompt"
+        assert workflow_pos != -1, "workflow must be in the composed prompt"
+        assert soul_pos < rule_pos < tools_pos < workflow_pos, (
+            "the composition order must be soul → rule → tools → workflow"
+        )
+
+    def test_load_and_cache_prompt_works(self) -> None:
+        from daemon.loader import PromptCache, load_and_cache_prompt
+
+        cache = PromptCache()
+        prompt, tokens = load_and_cache_prompt("ba", BA_DIR, cache)
+        assert isinstance(prompt, str)
+        assert len(prompt) > 0
+        assert tokens > 0
+        assert "Business Analyst" in prompt
+        assert _cached_is_fresh(cache, prompt)
+
+
+def cached_is_fresh(cache, prompt: str) -> bool:
+    """The cache holds the same prompt it was handed."""
+    cached = cache.get("ba")
+    return cached is not None and cached[0] == prompt
+
+
+# =============================================================================
+# 3. The duty block
+# =============================================================================
+
+
+class TestBaDutyBlock:
+    """``agents/ba/rule.md`` carries the byte-identical duty block."""
+
+    def test_duty_block_is_the_canonical_template(self) -> None:
+        """The imported constant IS the canonical one (sha256 pinned)."""
+        assert _duty_block_sha256() == (
+            "da18f1f9cf2ccda2c443e0edb5c76c13ec00c3368f8e284a65b61ae0091663e9"
+        ), (
+            "the imported duty template drifted — the canonical constant in "
+            "tests/unit/test_anomaly_report_duty_prompts.py changed"
+        )
+
+    def test_ba_rule_ends_with_the_duty_block(self) -> None:
+        _check_duty(_real_fixture())
+
+    def test_duty_block_is_the_last_top_level_section(self) -> None:
+        text = _read(BA_DIR / "rule.md")
+        duty = _duty_block()
+        assert text.endswith(duty)
+        headings = [ln for ln in text.splitlines() if ln.startswith("## ")]
+        assert headings[-1] == "## Reporting Anomalies", (
+            f"the duty block must be the LAST top-level section; got {headings[-1]!r}"
+        )
+
+
+# =============================================================================
+# 4. BOTH teams
+# =============================================================================
+
+
+class TestBaTeams:
+    """BA is reachable from BOTH leaders — and only as a roster member."""
+
+    def test_leader_can_spawn_ba(self) -> None:
+        from daemon.tools.instance import _check_team_membership
+
+        err = _check_team_membership("leader", "ba")
+        assert err is None, (
+            f"the leader must be allowed to spawn 'ba'; got: {err}"
+        )
+
+    def test_sonic_leader_can_spawn_ba(self) -> None:
+        from daemon.tools.instance import _check_team_membership
+
+        err = _check_team_membership("sonic-leader", "ba")
+        assert err is None, (
+            f"the sonic-leader must be allowed to spawn 'ba'; got: {err}"
+        )
+
+    def test_both_rosters_end_with_ba(self) -> None:
+        _check_rosters(_real_fixture())
+
+    def test_rosters_are_append_only(self) -> None:
+        """The historical rows never reorder — 'ba' is APPENDED, not inserted."""
+        leader = _load_meta_at(LEADER_META_PATH)["team_members"]
+        sonic = _load_meta_at(SONIC_LEADER_META_PATH)["team_members"]
+        assert leader[:21] == [
+            "planner", "developer", "reviewer", "tidier", "approver",
+            "architect", "tester", "giter", "devops", "explorer", "wanderer",
+            "kb-writer", "doc-writer", "maintenancer", "designer", "gaia",
+            "aegis", "video-producer", "video-capturer", "video-editor",
+            "video-verifier",
+        ], (
+            "the leader's historical 21 rows must NOT reorder — only 'ba' was "
+            f"appended; got {leader!r}"
+        )
+        assert sonic[:7] == [
+            "sonic-developer", "sonic-coder", "sonic-reviewer", "sonic-tester",
+            "giter", "devops", "maintenancer",
+        ], (
+            "the sonic-leader's historical 7 rows must NOT reorder — only 'ba' "
+            f"was appended; got {sonic!r}"
+        )
+
+    def test_leader_carries_the_ba_charter_block(self) -> None:
+        _check_leader_charter(_real_fixture())
+
+    def test_sonic_leader_carries_the_ba_rule(self) -> None:
+        _check_sonic_leader_rule(_real_fixture())
+
+
+# =============================================================================
+# 5. Front-door routing (ari)
+# =============================================================================
+
+
+class TestBaFrontDoorRouting:
+    """Ari routes business-analysis work to BA."""
+
+    def test_delegation_row_exists(self) -> None:
+        _check_front_door(_real_fixture())
+
+    def test_delegation_row_names_business_analysis(self) -> None:
+        row = _delegation_row(_read(ARI_RULE_MD))
+        assert row is not None
+        assert "Business analysis" in row
+        assert "`ba`" in row
+
+    def test_triage_row_exists(self) -> None:
+        row = _triage_row(_read(ARI_WORKFLOW_MD))
+        assert row is not None
+        assert "Business analysis" in row
+
+    def test_terminology_contract_still_holds(self) -> None:
+        _check_terminology(_real_fixture())
+
+    def test_ari_rule_carries_exactly_one_plane(self) -> None:
+        hits = _PLANE_RE.findall(_read(ARI_RULE_MD))
+        assert len(hits) == 1, (
+            f"agents/ari/rule.md must carry EXACTLY ONE 'plane' occurrence; "
+            f"found {len(hits)}"
+        )
+
+    def test_ari_workflow_is_plane_free(self) -> None:
+        assert _PLANE_RE.findall(_read(ARI_WORKFLOW_MD)) == [], (
+            "agents/ari/workflow.md must be Plane-free"
+        )
+
+
+# =============================================================================
+# 6. The prompt-artifact baseline + the ari seal rows
+# =============================================================================
+
+
+class TestBaBaselineCoverage:
+    """The baseline carries BA's four artifacts; the ari seal rows are live."""
+
+    def test_baseline_row_count_is_221(self) -> None:
+        rows = _baseline_rows()
+        assert len(rows) == BASELINE_EXPECTED_ENTRIES, (
+            f"the baseline carries {len(rows)} rows, expected "
+            f"{BASELINE_EXPECTED_ENTRIES}"
+        )
+
+    def test_baseline_covers_the_four_ba_artifacts(self) -> None:
+        rows = _baseline_rows()
+        for rel in BA_VERSIONED_ARTIFACTS:
+            assert rel in rows, f"{rel} is not in the baseline"
+
+    def test_baseline_digests_match_the_real_bytes(self) -> None:
+        _check_baseline(_real_fixture())
+
+    def test_ari_seal_rows_match_the_real_bytes(self) -> None:
+        _check_seal(_real_fixture())
+
+    def test_ari_seal_rows_are_present_in_the_seal_table(self) -> None:
+        seal = _seal_map()
+        for rel in ARI_SEAL_ROWS:
+            assert rel in seal, f"{rel} is missing from the seal table"
+
+
+# =============================================================================
+# 7. THE MUTATION MATRIX — every leg must RED under its own defect
+# =============================================================================
+
+
+class TestBaMutationMatrix:
+    """Each leg plants ONE defect into an in-memory COPY and proves its
+    checker REDs.  A leg that stays GREEN is a VACUOUS leg = a FAIL, never a
+    skip.  No repo byte is touched.
+    """
+
+    @staticmethod
+    def _mutated() -> BaFixture:
+        return copy.deepcopy(_real_fixture())
+
+    @staticmethod
+    def _expect_red(checker_name: str, fx: BaFixture) -> None:
+        checker = CHECKERS[checker_name]
+        try:
+            checker(fx)
+        except AssertionError as exc:
+            return
+        raise AssertionError(
+            f"VACUOUS LEG: the '{checker_name}' checker stayed GREEN under "
+            "its counter-mutation — a pin that cannot fail proves nothing"
+        )
+
+    def test_the_clean_fixture_passes_every_checker(self) -> None:
+        """The GREEN control — a fixture that fails here is a broken checker."""
+        fx = _real_fixture()
+        for name, checker in CHECKERS.items():
+            checker(fx)
+
+    # -- M1 ------------------------------------------------------------------
+    def test_M1_dropping_ba_from_the_leader_roster_goes_red(self) -> None:
+        """PREDICTION: RED — the roster leg must fail once 'ba' leaves the
+        leader's team_members."""
+        fx = self._mutated()
+        fx.leader_team = [t for t in fx.leader_team if t != "ba"]
+        self._expect_red("roster", fx)
+
+    # -- M2 ------------------------------------------------------------------
+    def test_M2_dropping_the_ari_delegation_row_goes_red(self) -> None:
+        """PREDICTION: RED — the front-door leg must fail once the Default
+        Delegation Targets row for 'ba' is deleted."""
+        fx = self._mutated()
+        kept = [
+            line for line in fx.ari_rule.splitlines(keepends=True)
+            if not (line.lstrip().startswith("|") and "`ba`" in line)
+        ]
+        assert len(kept) < len(fx.ari_rule.splitlines(keepends=True)), (
+            "the mutation did not remove anything — the row was never found"
+        )
+        fx.ari_rule = "".join(kept)
+        self._expect_red("front-door", fx)
+
+    # -- M3 ------------------------------------------------------------------
+    def test_M3_planting_db_in_the_allow_goes_red(self) -> None:
+        """PREDICTION: RED — the absence leg must fail once 'db' is granted."""
+        fx = self._mutated()
+        fx.meta["tools"]["allow"] = [*fx.meta["tools"]["allow"], "db"]
+        self._expect_red("absence", fx)
+
+    # -- M4 ------------------------------------------------------------------
+    def test_M4_corrupting_a_ba_baseline_row_goes_red(self) -> None:
+        """PREDICTION: RED — the baseline leg must fail once a BA digest
+        disagrees with the real bytes."""
+        fx = self._mutated()
+        fx.baseline["agents/ba/rule.md"] = "0" * 64
+        self._expect_red("baseline", fx)
+
+    # -- M5 ------------------------------------------------------------------
+    def test_M5_reordering_pok_and_nest_report_goes_red(self) -> None:
+        """PREDICTION: RED — the allow-order leg must fail once 'pok' and
+        'nest-report' swap places."""
+        fx = self._mutated()
+        allow = list(fx.meta["tools"]["allow"])
+        allow.remove("nest-report")
+        allow.remove("pok")
+        allow.extend(["nest-report", "pok"])
+        fx.meta["tools"]["allow"] = allow
+        self._expect_red("allow-order", fx)
+
+    # -- M6 ------------------------------------------------------------------
+    def test_M6_stripping_the_duty_block_goes_red(self) -> None:
+        """PREDICTION: RED — the duty leg must fail once the canonical block
+        is no longer the tail of ba/rule.md."""
+        fx = self._mutated()
+        duty = _duty_block()
+        assert fx.ba_rule.endswith(duty)
+        fx.ba_rule = fx.ba_rule[: -len(duty)]
+        self._expect_red("duty", fx)
+
+    # -- M7 ------------------------------------------------------------------
+    def test_M7_a_second_plane_in_ari_rule_goes_red(self) -> None:
+        """PREDICTION: RED — the terminology leg must fail once ari/rule.md
+        carries a second 'plane' occurrence."""
+        fx = self._mutated()
+        fx.ari_rule = fx.ari_rule + "\n<!-- Plane -->\n"
+        self._expect_red("terminology", fx)
+
+    # -- M8 ------------------------------------------------------------------
+    def test_M8_corrupting_the_ari_workflow_seal_row_goes_red(self) -> None:
+        """PREDICTION: RED — the seal leg must fail once the pinned digest
+        disagrees with the real bytes."""
+        fx = self._mutated()
+        fx.seal["agents/ari/workflow.md"] = "0" * 64
+        self._expect_red("seal", fx)
+
+    # -- M9 ------------------------------------------------------------------
+    def test_M9_dropping_ba_from_the_sonic_leader_roster_goes_red(self) -> None:
+        """PREDICTION: RED — the roster leg must fail once 'ba' leaves the
+        sonic-leader's team_members."""
+        fx = self._mutated()
+        fx.sonic_leader_team = [t for t in fx.sonic_leader_team if t != "ba"]
+        self._expect_red("roster", fx)
+
+    # -- M10 -----------------------------------------------------------------
+    def test_M10_dropping_the_ari_triage_row_goes_red(self) -> None:
+        """PREDICTION: RED — the front-door leg must fail once the Triage
+        Decision Matrix row for business analysis is deleted."""
+        fx = self._mutated()
+        kept = [
+            line for line in fx.ari_workflow.splitlines(keepends=True)
+            if not (line.lstrip().startswith("|") and "Business analysis" in line)
+        ]
+        assert len(kept) < len(fx.ari_workflow.splitlines(keepends=True)), (
+            "the mutation did not remove anything — the triage row was never found"
+        )
+        fx.ari_workflow = "".join(kept)
+        self._expect_red("front-door", fx)
+
+    # -- M11 -----------------------------------------------------------------
+    def test_M11_granting_instance_goes_red(self) -> None:
+        """PREDICTION: RED — the absence leg must fail once the leaf's
+        spawn surface ('instance') is granted."""
+        fx = self._mutated()
+        fx.meta["tools"]["allow"] = [*fx.meta["tools"]["allow"], "instance"]
+        self._expect_red("absence", fx)
+
+    # -- M12 -----------------------------------------------------------------
+    def test_M12_a_spawn_capable_allow_is_a_negative_control(self) -> None:
+        """The NEGATIVE CONTROL for the absence pins: a resolver that grants
+        spawn tools when 'instance' IS present is live — so the absence
+        leg's green is informative, not vacuous."""
+        from daemon.tools.instance import resolve_tool_filter
+
+        resolved = resolve_tool_filter(
+            allow=[*BA_TOOLS_ALLOW, "instance"],
+            deny=BA_TOOLS_DENY,
+            tool_categories=TOOL_CATEGORIES,
+        )
+        assert resolved is not None
+        assert "spawn_instance" in resolved, (
+            "the negative control must stay live: an 'instance' grant DOES "
+            "resolve spawn tools"
+        )
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(
+        __import__("pytest").main([__file__, "-q"])  # type: ignore[attr-defined]
+    )
