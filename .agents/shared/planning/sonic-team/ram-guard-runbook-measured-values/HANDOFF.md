@@ -138,7 +138,7 @@ Authored: 2026-12-22 (sonic-developer; the ONE file write of this lane)
 - `.agents/shared/planning/portability-seam-map/seam-map.md` (8 sites) · `.agents/shared/planning/portability-seam-map/inventories.md` (5 sites)
 
 **Module `ramguard-r3-handoff`** (1 file, +7 / −7 — this artifact):
-- `.agents/shared/planning/sonic-team/ram-guard-runbook-measured-values/HANDOFF.md` — `:16`, `:34`, `:45`, `:54`, `:55`, `:70`, `:91` (line numbers unchanged; 114 → 114 lines)
+- `.agents/shared/planning/sonic-team/ram-guard-runbook-measured-values/HANDOFF.md` — `:16`, `:34`, `:45`, `:54`, `:55`, `:70`, `:91` — the module's edits landed in the **FROZEN round-2 body** (lines 1–114, unchanged in length); the merged file is that 114-line body plus this addendum — **262 lines at the final tip**
 
 **Integration (this lane, the one file write):** this addendum, appended at the end — lines 16/34/45/54/55/70/91 keep their numbers.
 
@@ -217,15 +217,19 @@ git show origin/latest:daemon/config.py | sed -n '1750,1756p'      # ceiling_mib
 git diff -U0 c4df79491 origin/latest -- daemon/ | grep -E '^[+-]' | grep -vE '^(\+\+\+|---)'   # 10 lines: 2 comments + 3 literals, both sides
 # 3 — the HANDOFF corrections
 F=.agents/shared/planning/sonic-team/ram-guard-runbook-measured-values/HANDOFF.md
-git show origin/latest:$F | wc -l                                                       # 114
-git show origin/latest:$F | grep -c '2183 → 2210 lines'                                 # 1  (:16)
-git show origin/latest:$F | grep -c '2183 → 2206'                                       # 0
-git show origin/latest:$F | grep -c "grep -F '\[RamGuard\] started'"                    # 1  (:91)
-git show origin/latest:$F | grep -c 'daemon/config.py:1953-1957'                          # 1  (:54)
-git show origin/latest:$F | grep -c 'FIXED in this round (text-only)'                    # 2  (:54, :55)
-git show origin/latest:$F | grep -c '0.49 (unit UNVERIFIED)'                              # 2  (:45, :70)
-git show origin/latest:$F | grep -c 'was WRONG — that IS the'                              # 0  (the false claim is gone)
-git show origin/latest:$F | grep -c 'The round-2 disclosure was INCOMPLETE'                # 1
+# SCOPE (read this before counting): the nine receipts below count ONLY the FROZEN round-2 body
+# = lines 1-114 of this file. The round-3 addendum lives AFTER line 114, so these counts are
+# SELF-STABLE: the recipe lines below and the addendum itself are NOT counted, and no edit to
+# the addendum can change a number printed here.
+git show origin/latest:$F | sed -n '1,114p' | wc -l                                    # 114  (the frozen round-2 body)
+git show origin/latest:$F | sed -n '1,114p' | grep -c '2183 → 2210 lines'              # 1  (:16)
+git show origin/latest:$F | sed -n '1,114p' | grep -c '2183 → 2206'                    # 0
+git show origin/latest:$F | sed -n '1,114p' | grep -c "grep -F '\[RamGuard\] started'"  # 1  (:91)
+git show origin/latest:$F | sed -n '1,114p' | grep -c 'daemon/config.py:1953-1957'      # 1  (:54)
+git show origin/latest:$F | sed -n '1,114p' | grep -c 'FIXED in this round (text-only)'  # 2  (:54, :55)
+git show origin/latest:$F | sed -n '1,114p' | grep -c '0.49 (unit UNVERIFIED)'          # 2  (:45, :70)
+git show origin/latest:$F | sed -n '1,114p' | grep -c 'was WRONG — that IS the'          # 0  (the false claim is gone)
+git show origin/latest:$F | sed -n '1,114p' | grep -c 'The round-2 disclosure was INCOMPLETE'  # 1  (:54)
 # 4 — the seam-map re-pointing
 grep -rn -E 'ram-guard-and-unit-bounds\.md:(132-134|146-159|177-180|238-239)' .agents/shared/planning/portability-seam-map/*.md   # 13
 grep -rn -E 'ram-guard-and-unit-bounds\.md:(22-24|38-49|65-70|99-104)' .agents/shared/planning/portability-seam-map/*.md              # 0
@@ -247,3 +251,12 @@ git tag --points-at "$(git rev-parse origin/latest)"   # prints nothing — no t
 **low** — assessed after the explore + plan, before any dispatch, and never softened.
 
 Reasons, from the plan: (1) text-only by construction — comments, a docstring-style `description=` string and prose; no logic, no constant/default/field name touched, no new code path, no behavior change, no live surface; (2) six corrections whose anchors were fully pre-verified at a FIXED base (`c4df79491`) before the briefs were written, and the leader supplied the reviewer's wording and the underlying arithmetic; (3) a four-way DISJOINT file partition (code · runbook · seam-map · HANDOFF) — zero merge conflicts, all four merges `--no-ff` clean; (4) no irreversible step (no tag, no staging, no promote; the push is an explicit-refspec fast-forward of `latest` onto the base, never a force); (5) the only judgement calls were wording-level and were bounded by the leader's own clause. It was **not** medium: no editorial restructuring, no re-derivation of the probe figures, no live measurement — the probe's bytes were supplied, not re-measured.
+
+
+### Round-3 fix (post-review — `REVIEW: NEEDS-REVISION`) — the nine HANDOFF receipts re-scoped
+
+- **What the reviewer found:** the nine HANDOFF receipts in the "How to verify" block were measured on the **pre-append** tree (`8984960a5`, 114 lines), but each is a `grep -c` over the HANDOFF **itself** — so once this addendum landed, every count also counted its own recipe line and the addendum's fix-table row (`wc -l` 114 → 249; `'FIXED in this round (text-only)'` 2 → 4; `'0.49 (unit UNVERIFIED)'` 2 → 6). The runbook and seam-map legs were unaffected — they read OTHER files — and reproduced exactly as written.
+- **The fix:** each of the nine receipts is now SCOPED to the **frozen round-2 body** (`sed -n '1,114p'`), which this round does not edit, and the scope is stated in the recipe. The counts are therefore SELF-STABLE: the recipe lines and this addendum are not counted, and no edit to the addendum can change a number printed here.
+- **`:141`** now states that the module's edits landed in the frozen 114-line round-2 body and gives the merged file's total at the final tip.
+- **Base move:** this fix round re-based onto `7b0a37346` (another lane's ba-agent HANDOFF refresh, landed on top of `f411f1ee6`). It touched neither this HANDOFF nor the runbook — its file is in the BASE, not in this lane's diff. The round-3 landing's own range (`c4df79491..f411f1ee6`) and its records are unchanged.
+- The nine receipts were RE-MEASURED on the FINAL merged tree; the actual outputs are in the lane report. Round-1 / round-2 records are untouched.
