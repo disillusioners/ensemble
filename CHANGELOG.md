@@ -24,6 +24,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Pre-existing C7 orphan-pair defect (disclosed, NOT fixed):** one live orphan view id (`96a19721`) does not verify — its page file was overwritten by a later publish of a different view (`96a19721` has 4 answers), so the URL serves the other view. OUT of S2 scope; not caused by S2.
 - **Accepted coverage gap:** browser-level mermaid rendering inside the shell's detail iframe is unit-covered only.
 - **Release pins:** stage only, NO promote; rides the next cut after v0.32.115; ONE new migration (3 additive nullable columns).
+## [v0.32.132] — 2026-12-22
+
+### Owner-tap event-loop stall fix (disk_watchdog) + pipeline-floor re-pin — staged only, no promote
+
+- **The fix:** `daemon/services/disk_watchdog/owner_tap.py` — the owner tap runs OFF the event loop (batched ledger reads + threaded IO). Pinned by 15 owner-tap unit tests (2 parametrized proof functions) under `tests/unit/services/disk_watchdog/` (`test_owner_tap_nonblocking.py` — non-blocking; `test_owner_tap_golden.py` — pre-change golden). Commits `68a80d178`/`970cf3f04` (fix) + `af88284e1`/`824815dd5` (proofs); HANDOFF `87ced1b72` (`.agents/shared/planning/sonic-team/owner-tap-event-loop-stall/`).
+- **Carried from latest since v0.32.131:** the stage-tree-retention runner (`scripts/maintenance/stage_tree_retention.py` — build-host tool, dry-run default, archive-first) with its executor-family declaration (`scripts/upgrade/executor_family.sh` + daemon mirror `daemon/tools/upgrade_journal.py`), the SPA trailing-dot family pack, and the stage-tree retention runbooks.
+- **Pipeline floor pair re-pinned** in its own single-writer commit (`8c3f7805d`, `scripts/bump-pipeline-floor.sh`): `PIPELINE_SCRIPTS_REV` + `PIPELINE_SCRIPTS_FLOOR_COMMIT` → `31f2a63b3` — the merge that carries the retention runner into the 35-path executor family. Coverage at the new floor is EMPTY; at the previous floor `c6a99ecd7` it was one path short (the runner), which `stage.sh`'s D3 gate would have refused. D6-8: the two constants travel together.
+- **Release pins:** stage only, NO promote (the ceremony is the Emperor's); ZERO migrations (`daemon/migrations/versions/` unchanged since v0.32.131 — `ENSEMBLE_ROLLBACK_SAFE=1` is the explicit adjudication for an EMPTY tag-to-tag delta); `contains_contract_phase=true` is the expected full-history grep artifact.
+- **Not in this release:** anomaly 26e2cb0e / board wi-5d91c60d — the owner-tap coverage gap stays OPEN.
+
 ## [v0.32.131] — 2026-12-22
 
 BA holds the FULL house `db` tool set (read AND write, the same set other DB-holding agents hold), by the Emperor's ruling of 2026-12-22. With that grant BA can read `infra_assets.attributes` (cleartext infrastructure credentials) and can write to the registered databases including `ensemble_prod` — the same exposure the other DB-holding agents already carry, now extended to one more agent. This exposure is ACCEPTED for v1; role-scoped access, layered DB-tool security and the cleartext-credential hardening are a future improvement of the DB TOOLS themselves. Until then BA is bound by prompt doctrine: analysis is read-first; any write happens only within the commission's explicit scope; never against the ensemble's own operational tables without the Emperor's explicit instruction.
