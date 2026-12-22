@@ -16,6 +16,9 @@ the HONEST, PERSONAL block:
   and the gone seats collapse to a count;
 * a bounce-proposal row does NOT occupy a shared RECENT slot — it
   counts under its AUTHOR's FOR YOU;
+* a DECIDED bounce (a ``task_decision`` row back-linked to the
+  proposal via ``source_message_id``) is no longer waiting — it leaves
+  the author's FOR YOU lines AND counts;
 * the block does NOT GROW (the BEFORE baseline is the measured size of
   the same fixture before the lane), and the digest — never a section —
   is what shrinks when the FOR-YOU section needs room;
@@ -52,6 +55,7 @@ from daemon.repositories.room.models import (
     ChatRoomMember,
     RoomMessageKind,
 )
+from daemon.services.room_delivery import RoomDeliveryService
 from daemon.services.joined_room_context import (
     ROOM_BLOCK_MAX_CHARS,
     ROOM_FOR_YOU_LINE_MAX_CHARS,
@@ -186,9 +190,13 @@ def _post(
     addressed: list[str] | None = None,
     kind: str = "message",
     member: str | None = None,
-) -> None:
-    """Append one room row (the fixture's only writer)."""
-    asyncio.run(
+    source_message_id: int | None = None,
+    trigger: str | None = None,
+) -> dict[str, Any]:
+    """Append one room row (the fixture's only writer). Returns the
+    appended row (the fixtures that need the row's ``id`` / ``seq``
+    read it off the return value)."""
+    return asyncio.run(
         svc.append_message(
             room_id=room_id,
             author_instance_id=author,
@@ -198,6 +206,8 @@ def _post(
             addressed_members=addressed or [],
             kind=kind,
             member=member,
+            source_message_id=source_message_id,
+            trigger=trigger,
         )
     )
 
@@ -303,6 +313,76 @@ def own_post_stack(stack):
 
 MEASURE_CALLER = "caller-1"
 MEASURE_CALLER_NAME = "c0bf0f34"
+
+
+@pytest.fixture
+def decided_proposal_stack(stack):
+    """The DECIDED-proposal fixture (invariant I4) — one of the author's
+    own bounce proposals has ALREADY been decided.
+
+    worker's posts to a terminal member minted TWO durable proposals
+    (authored by worker, so they surface under worker's OWN FOR YOU):
+    the first was DECIDED by the room owner through the REAL
+    ``record_task_decision`` lane (the decision row is
+    ``kind="task_decision"`` and back-links the proposal via
+    ``source_message_id`` — the exact shape the FOR-YOU scan reads),
+    the second is still waiting. worker's cursors sit at seq 3, so BOTH
+    proposals and the decision are inside the author's scan window.
+    """
+    engine, repo, svc, room_id, owner, manager = stack
+    _post(svc, room_id, "other-1", "seat-other", "baseline shared post")
+    post_one = _post(
+        svc,
+        room_id,
+        "child-1",
+        "worker",
+        "worker's post addressed to a terminal member (one)",
+        addressed=["other"],
+    )
+    post_two = _post(
+        svc,
+        room_id,
+        "child-1",
+        "worker",
+        "worker's post tagged at a terminal member (two)",
+        tagged=["other"],
+    )
+    _set_cursors(engine, room_id, "child-1", 3)
+    decided = _post(
+        svc,
+        room_id,
+        "child-1",
+        "worker",
+        "[ROOM NOTICE — bounce-was-decided] worker's post is addressed "
+        "to other",
+        kind=RoomMessageKind.TASK_PROPOSAL.value,
+        member="other",
+        source_message_id=int(post_one["id"]),
+        trigger="addressed_terminal",
+    )
+    delivery = RoomDeliveryService(manager, svc)
+    asyncio.run(
+        delivery.record_task_decision(
+            room_id=room_id,
+            proposal_seq=int(decided["seq"]),
+            decision="answer in-room",
+            decider_instance_id=owner,
+            decider_member_name="lead",
+        )
+    )
+    _post(
+        svc,
+        room_id,
+        "child-1",
+        "worker",
+        "[ROOM NOTICE — bounce-still-waiting] worker's post is tagged "
+        "at other",
+        kind=RoomMessageKind.TASK_PROPOSAL.value,
+        member="other",
+        source_message_id=int(post_two["id"]),
+        trigger="tag_terminal",
+    )
+    return engine, repo, svc, room_id, owner, manager
 
 
 @pytest.fixture
@@ -472,6 +552,18 @@ def _assert_the_query_count_stays_bounded(calls: list[str]) -> None:
     assert len(calls) <= 1 + 7 * 1, calls
 
 
+def _assert_a_decided_proposal_is_neither_line_nor_count(content: str) -> None:
+    """PIN 9 (invariant I4) — a DECIDED proposal is not waiting: it
+    appears in the author's FOR YOU neither as a LINE nor as a COUNT
+    (the counts are computed from the SAME row list the lines render,
+    so one exclusion — before the section — covers both)."""
+    for_you = _for_you_text(content)
+    assert "bounce-was-decided" not in for_you, for_you
+    assert "bounce-still-waiting" in for_you, for_you
+    assert "FOR YOU: 1 routed · 0 interrupts since seq 3" in content, content
+    assert "2 routed" not in content, content
+
+
 # ── the pins ───────────────────────────────────────────────────────────
 
 
@@ -550,6 +642,22 @@ def test_the_room_reads_stay_bounded(for_you_stack):
     manager._room_chat_service = recorder
     _block(manager, "child-1")
     _assert_the_query_count_stays_bounded(recorder.calls)
+
+
+def test_a_decided_proposal_is_neither_a_for_you_line_nor_a_count(
+    decided_proposal_stack,
+):
+    """PIN 9 (invariant I4) — a DECIDED bounce is not waiting.
+
+    The author's FOR YOU carries his OWN proposals — but a proposal the
+    parent has already DECIDED (a ``task_decision`` row back-links it
+    via ``source_message_id``) must appear in it NEITHER as a line NOR
+    in the header's counts: the counts come off the SAME row list, so
+    the exclusion runs BEFORE the section renders.
+    """
+    engine, repo, svc, room_id, owner, manager = decided_proposal_stack
+    content = _block(manager, "child-1")
+    _assert_a_decided_proposal_is_neither_line_nor_count(content)
 
 
 # ── the MUTATION LEGS (the pins must have TEETH) ───────────────────────
@@ -738,6 +846,46 @@ def test_the_query_count_pin_reds_when_the_liveness_read_goes_per_member(
     _mutant_block(mutant, manager, "child-1")
     with pytest.raises(AssertionError):
         _assert_the_query_count_stays_bounded(recorder.calls)
+
+
+def test_the_decided_proposal_pin_reds_when_only_the_decision_filter_withholds(
+    tmp_path: Path,
+    decided_proposal_stack,
+    for_you_stack,
+):
+    """MUTATION LEG 9 — withholding ONLY the decision filter MUST red
+    the decided-proposal pin, and NOTHING else.
+
+    The mutation removes exactly ONE conjunct of the proposal scan (the
+    decided-id exclusion): the author filter, the cursor filter and the
+    counts logic stay intact, so the mutant is the "decided bounce
+    reads as waiting" defect and nothing more. Under the SAME mutant:
+
+    * PIN 9 goes RED (the decided proposal is back, as a line AND in
+      the counts — "2 routed");
+    * the STILL-WAITING proposal's line is untouched;
+    * the author-scope exclusion (LEG 4's pin) stays GREEN on a fixture
+      with no decisions at all (``for_you_stack``).
+    """
+    engine, repo, svc, room_id, owner, manager = decided_proposal_stack
+    mutant = _mutant_module(
+        tmp_path,
+        '                and int(m.get("id") or 0) not in decided_ids\n',
+        "",
+    )
+    mutant_content = _mutant_block(mutant, manager, "child-1")
+    mutant_for_you = _for_you_text(mutant_content)
+    # ONLY the decided proposal came back — the waiting one never moved.
+    assert "bounce-was-decided" in mutant_for_you, mutant_for_you
+    assert "bounce-still-waiting" in mutant_for_you, mutant_for_you
+    with pytest.raises(AssertionError):
+        _assert_a_decided_proposal_is_neither_line_nor_count(mutant_content)
+    # The author-scope exclusion (LEG 4's pin) stays GREEN under the
+    # same mutant: no decision rows exist there, so nothing changed.
+    other_engine, _repo2, _svc2, _room2, _owner2, other_manager = for_you_stack
+    _assert_another_members_row_is_not_in_my_for_you(
+        _mutant_block(mutant, other_manager, "child-1")
+    )
 
 
 class _RecordingService:
