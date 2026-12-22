@@ -65,7 +65,7 @@ from . import db_capture as _db_capture
 from . import writer as _writer
 from .boot_record import read_latest_boot_record
 from .config import WedgeCaptureConfig
-from .lag_probe import LoopLagProbe
+from .lag_probe import PROBE_STOPPED, LoopLagProbe
 from .sampler import CpuSampler
 from .triggers import (
     REASON_MANUAL,
@@ -765,6 +765,43 @@ class WedgeCaptureWatchdog:
         """Is the watchdog thread alive?"""
         thread = self._thread
         return bool(thread is not None and thread.is_alive())
+
+    # ── the loop-lag accessor (the readiness advisory's seam) ──────────
+    def loop_lag_snapshot(self) -> dict[str, Any] | None:
+        """The event-loop lag histogram snapshot (or ``None``).
+
+        THE PUBLIC SEAM for the readiness advisory: the readiness
+        refresher reads the loop's lag through THIS accessor instead of
+        reaching into the private ``self._lag_probe``. The snapshot
+        itself is taken under the probe's own lock
+        (``snapshot_histogram`` locks), so the accessor is thread-safe
+        and never observes a torn histogram.
+
+        ``None`` means "NO PROBE" — NEVER "a healthy loop":
+          * the probe is absent (defensive: the attribute is built in
+            ``__init__``, so this is belt-and-braces);
+          * the probe has NEVER FIRED — the loop has never executed the
+            probe callback, so there is no baseline to compare against;
+            the honest answer is "no reading", not a healthy zero;
+          * the probe has STOPPED — the loop it watched is closed, so
+            the retained samples are stale by definition;
+          * the snapshot could not be taken (defensive: an observability
+            seam must never raise into its caller).
+        """
+        probe = getattr(self, "_lag_probe", None)
+        if probe is None:
+            return None
+        try:
+            if probe.never_fired:
+                return None
+            if probe.probe_state == PROBE_STOPPED:
+                return None
+            snapshot = probe.snapshot_histogram()
+        except Exception:  # noqa: BLE001 — an observability seam never raises
+            return None
+        if not isinstance(snapshot, dict):
+            return None
+        return snapshot
 
     # ── the status surface (D37 / A-MR-a) ──────────────────────────────
     def status(self) -> dict[str, Any]:
