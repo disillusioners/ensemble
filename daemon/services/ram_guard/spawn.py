@@ -797,8 +797,17 @@ def _segment_positions(
                 and index < len(tokens)
                 and not tokens[index].startswith("-")
             ):
-                # `flock <file> <cmd>` — the FIRST operand is the lock FILE;
-                # the REST is the command.
+                # `flock <file> <cmd>` — the FIRST operand is the lock FILE
+                # and the REST is the command: the file is NOT the payload.
+                # It is STILL CHECKED as a command position, though: a TEXT
+                # tripwire cannot know what a file is named, and the house
+                # pins `flock -n systemd-run true` as refused (the file's
+                # name is the only thing that can be a mint there).
+                operand = tokens[index]
+                positions.append(operand)
+                positions.extend(
+                    _payload_positions(tokens, index, depth, unscanned)
+                )
                 index += 1
             continue
         if base == "eval":
@@ -1339,7 +1348,28 @@ def _segment_root_fs_scan(tokens: List[str], depth: int = 0) -> tuple:
             and i < n
             and not tokens[i].startswith("-")
         ):
-            # `flock <file> <cmd>` — the FIRST operand is the lock FILE.
+            # `flock <file> <cmd>` — the FIRST operand is the lock FILE and
+            # the REST is the command.  The file is STILL CHECKED as a
+            # command position (a text tripwire cannot know what a file is
+            # named), and the scan continues past it to the command.
+            operand_base = _tripwire_basename(tokens[i])
+            if operand_base in _ROOT_FS_SCAN_TOOLS:
+                if _root_scan_segment_offends(operand_base, tokens[i + 1 :]):
+                    return " ".join(tokens), operand_base
+            else:
+                if operand_base in TRIPWIRE_INTERPRETER_TOKENS:
+                    operand_script = _interpreter_script(tokens, i + 1)
+                elif operand_base == "eval":
+                    operand_script = tokens[i + 1] if i + 1 < n else None
+                else:
+                    operand_script = None
+                if operand_script and depth < TRIPWIRE_MAX_DEPTH:
+                    for piece in shell_segments(operand_script):
+                        off, tool = _segment_root_fs_scan(
+                            _shell_tokens(piece), depth + 1
+                        )
+                        if off:
+                            return off, tool
             i += 1
     for position, token in candidates:
         candidate_base = _tripwire_basename(token)

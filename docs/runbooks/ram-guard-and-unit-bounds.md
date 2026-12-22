@@ -1881,11 +1881,14 @@ visible false refusal on a read-only grep is worse than the residual it closes.
   attached-value grammar and the candidate chase are **CLOSED** (measured 2026-12-22: the pre-fix
   module missed 312 of the 416 enumerated rows, the fixed module misses **0**). The full statement is
   §K.3.d.1 **F1**.
-* a **`su`-prefixed payload** — `su -c 'systemd-run --unit=x true'` is **ALLOWED** (executed
-  2026-12-09): `su` is an UNKNOWN leading token, and the CLOSED set stops the scan at it.
-* a **bare-`flock`-prefixed payload** — `flock /tmp/l systemd-run --unit=x true` is **ALLOWED**
-  (executed 2026-12-09): `flock`'s lock-file argument is a bare non-flag token, so it is taken for
-  the payload and `systemd-run` is never a position. (`flock -n systemd-run …` IS refused.)
+* a **`su`-prefixed payload** — `su -c 'systemd-run --unit=x true'` was **ALLOWED** (executed
+  2026-12-09: `su` was an UNKNOWN leading token and the CLOSED set stopped the scan at it); it is now
+  **REFUSED** — `su`/`runuser` are payload-carrying wrappers now, aligned with the bash lane's own
+  matcher (`daemon/tools/_systemctl_guard.py:450`). The full statement is §K.3.d.1 **F1**.
+* a **bare-`flock`-prefixed payload** — `flock /tmp/l systemd-run --unit=x true` was **ALLOWED**
+  (executed 2026-12-09: `flock`'s lock-file argument was taken for the payload and `systemd-run` was
+  never a position); it is now **REFUSED** — `flock` has its own operand handling (the first operand is
+  the lock FILE, the rest is the command). The full statement is §K.3.d.1 **F1**.
 
 **⇒ WITH THE FENCE OFF, THE TRIPWIRE IS THE ONLY BARRIER AGAINST A CONTAINED PAYLOAD MINTING ITS
 OWN UNIT — AND IT IS NOT A BOUNDARY.** On this platform there is **no hard boundary** against that
@@ -1942,6 +1945,28 @@ both pinned:
 * **the CANDIDATE** — a candidate behind an **unknown** flag is a **payload position**: it is CHASED
   (`_payload_positions` in the unit-spawn detector, the candidate branch of `_segment_root_fs_scan` in
   the root-scan detector), not merely listed as one command word.
+* **the RUNNERS** — `su` and `runuser` are **payload-carrying wrappers**: their `-c`/`--command` value is
+  a COMMAND STRING run by a shell, and the scan chases it (the attached form `su -c<cmd>` too).  This
+  mirrors the house's OWN model — the bash lane's pure matcher, which the bash AND proc lanes share,
+  carries `_COMMAND_STRING_RUNNERS = {"su", "runuser"}`
+  (`daemon/tools/_systemctl_guard.py:450`, chased at `:2200`) — because a guard must not hold two
+  disagreeing notions of "a command that carries a payload".  Before this `su` was an UNKNOWN leading
+  token (the CLOSED set stopped the scan at it) and `runuser`'s `-c` value was swallowed as an unknown
+  flag's: `su -c 'systemd-run --unit=escape true'` minted a unit OUTSIDE the capped cgroup, unrefused.
+  A runner WITHOUT a `-c` carries an ARGV tail, so that form falls through and is scanned as before.
+* **the LOCK FILE** — `flock <file> <cmd>` is NOT a transparent prefix: the first non-option operand is
+  the lock FILE and the REST is the command, so `flock /tmp/l systemd-run --unit=escape true` is
+  refused (the file is not the payload).  The file is still CHECKED as a command position — a TEXT
+  tripwire cannot know what a file is named, and `flock -n systemd-run true` stays refused (the
+  house's own pin).  The wrapper's own flags — the value-taking `-w`/`--wait`, attached (`-w5`,
+  `--wait=5`) or separated — are consumed first.
+
+**THE HELPER HAS EXACTLY ONE SHAPE — THERE IS NO TOKEN VIEW.**  The wrapper-argument skipper is
+`_skip_wrapper_args_with_positions`, which returns **POSITIONS**, because a candidate's own argv is the
+tokens that FOLLOW it.  The token-returning twin (`_skip_wrapper_args`) was **DELETED** in this lane:
+a token-only view silently drops that argv — exactly the defect that let a candidate hide a payload —
+so a second shape beside the right one is a liability in a security-sensitive parser.  **Do not re-add
+a token view**; a source-level pin fails if one appears.
 
 The flag set is **ENUMERATED from the guard's own tables** (`TRIPWIRE_TRANSPARENT_TOKENS` +
 `WRAPPER_VALUE_FLAGS`) — **52 value flags over 11 wrappers (26 short, 26 long)** — never hand-picked; the
@@ -1958,6 +1983,15 @@ controls) reports **MISS COUNT 0** and **FALSE-REFUSAL COUNT 0**, and the repo c
 **IDENTICAL** to the pre-fix module's (**0 changes** of 329) — the fix takes no legitimate command
 hostage. The pre-fix module also produced **2 false refusals of its own** (`nice -n5 echo systemd-run`,
 `nice -n5 grep systemd-run docs.md`); the fixed module produces **0**.
+
+**MEASURED (iteration 004 — the runners and the lock file).** The extended fuzz (**1371 commands**: the
+416-row shape set with its twins, the **82-row ruling-1 family set** — the `su`/`runuser` runners and
+the `flock` lock file, each with its twin — the 329 repo pack commands, and 46 named non-root controls)
+reports **MISS 0 over BOTH sets** and **FALSE-REFUSAL 0** over both control corpora, with **0 verdict
+changes** over the repo corpus. The `su`/`runuser`/`flock` families were **missed in full** by the
+pre-fix module (they are the classes the runbook above listed as open residuals) and the mutation
+proofs carry one leg per class per detector (interception counter > 0 and > 0 failing pins on every
+leg).
 
 **THE CONTAINMENT HALF IS CLOSED**: `nice -n5 sh -c 'systemd-run --unit=escape true'` is now REFUSED by
 the unit-spawn tripwire (§K.3.d), exactly like its twin — a minted unit can no longer escape the capped

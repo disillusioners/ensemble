@@ -466,8 +466,15 @@ class TestTheGrammarIsPinnedInTheSource:
     def test_the_candidate_chase_is_wired_in_both_detectors(self):
         source = self._source()
         assert "_payload_positions(" in source, "the candidate chase is not wired"
-        assert source.count("_payload_positions(") >= 2, (
-            "the candidate chase must be wired in BOTH detectors"
+        # The unit-spawn detector chases the candidate AND the lock-file
+        # operand — two call sites.  (The root-scan detector carries its own
+        # inline chase, pinned below.)
+        assert source.count("_payload_positions(tokens, position, depth, unscanned)") >= 2, (
+            "the unit-spawn detector's candidate chase (and the lock-file "
+            "operand chase) must both be wired"
+        )
+        assert "candidate_script = _interpreter_script(tokens, position + 1)" in source, (
+            "the root-scan detector's own candidate chase is not wired"
         )
 
     def test_the_dead_token_view_is_gone(self):
