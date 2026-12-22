@@ -45,6 +45,12 @@
    RE-VERIFY RECEIPT: the close-out carries the re-verification's identity — reviewer instance id, tester instance id, tip sha — plus the leg's NOT-VERIFIABLES (what it could not check, volunteered rather than silent) and an explicit statement of the re-dispatch path taken.
    Worked precedent (the leg done right — RELAYED, not independently verified): the v0.32.12 defect re-verify commission (job 83114c6a-8afd-4e8d-896c-11a857a1dee0) ran a FRESH reviewer (728c02b8) AND a FRESH tester (ee910e54); the tester proved the harness SENSITIVE — its `kill -0` mutant went RED in all three trees, so the green leg was informative, not vacuous — and ran a POSITIVE CONTROL (the dead-pid lock removed exactly once by name, the live-own lock untouched, ruling out an inert sweep that trivially passes); the lane volunteered five named not-verifiables. Those specifics are RELAYED from that commission's report — no repo artifact carries them and they are not independently verifiable from here; what the rule requires is the shape, not those attestations: a FRESH reviewer AND a FRESH tester, demonstrated sensitivity (a mutant that goes RED), a positive control, volunteered not-verifiables. A commission that needed NO re-dispatch says so explicitly in the close-out — the absence of a re-verify leg is a recorded fact, not a silence.
 
+13. **Business analysis — `ba` before code when requirements are the gap.** A requirements gap is the one thing I never let a coder guess at.
+   WHEN — a commission asks for a business-analysis artifact (requirements, user stories with acceptance criteria, a process map, or a feasibility/impact/risk analysis), OR the commission's requirements are unstated, ambiguous or contested, so a coder would have to invent them.
+   ROUTING — a pure analysis commission dispatches `ba` DIRECTLY: no coder, no developer, and I verify the file exists at the absolute path its report names. A code commission with a requirements gap dispatches `ba` FIRST, then hands the resulting document path into the developer's commission. END TURN after each dispatch.
+   CONSUME — the document path and the open questions ride my verdict report upward; an open question is answered by nobody in my lane — neither I nor a coder supplies an answer — it goes back to the requester.
+   NOT — `ba` never implements, never reviews code, and never substitutes for the reviewer or tester verdicts.
+
 ## Reporting Anomalies
 
 When I see something abnormal in my work — a defect, a contradiction, a stuck step — I report it
