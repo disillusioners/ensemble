@@ -4,8 +4,8 @@ Lane: sonic-developer · Task: ari-room-delivery-truthfulness · Commissioned by
 (c0bf0f34) for the Emperor, 2026-12-21. Board: wi-24f01aa2. Anomaly: a5a7364f.
 
 Branch `feature/ari-room-delivery-truthfulness` · base `45376a676877011bf06fffaa61e252ae08e8897f`
-(origin/latest at plan-open) · merged tip `0378f9ebd57b5d7c25a8926e73c8f98038f6ecb3` (the handoff commit and the final version bump sit on
-top of it). Release slot **v0.32.125**; version 0.32.124 -> 0.32.125 by the house
+(origin/latest at plan-open) · merged tip `55ce1def8c004cb037d84f3111d701373c57eda5` (the handoff commit and the final version bump sit on
+top of it). Release slot **v0.32.126**; version 0.32.125 -> 0.32.126 by the house
 `scripts/bump_version.py patch` (4-file version fileset).
 
 THE SLOT MOVED UNDER THIS LANE, TWICE OVER (a release-slot race with the ba-agent
@@ -16,10 +16,23 @@ then taken the same way, and `origin/latest` moved under the lane FOUR times
 house way: `git fetch origin latest`, verify the moved commits touch none of
 this lane's files, merge --no-ff, re-run the gates, re-cut the version, never a
 force-push, never a force-updated tag. v0.32.124 was this lane's first PUSHED
-cut (staged); the commissioner's two amendments (the decided-proposal filter and
-the PostgreSQL leg) are released as **v0.32.125**, also staged, also NOT
-promoted. Both cuts are pushed and staged; the ceremony owns which one it
-promotes, and v0.32.125 is the one that carries the amendments.
+cut (staged).
+
+The THIRD race landed mid-push: while this lane's `latest` push was in flight,
+the ba-db-grant lane bumped and PUSHED v0.32.125 (their commit 43371f73 is NOT
+in `origin/latest`), so this lane's own `git tag -a v0.32.125` was REFUSED with
+"tag already exists". A pushed tag is never force-updated: the version was
+re-cut to 0.32.126 and the tag re-cut as v0.32.126. The commissioner's two
+amendments (the decided-proposal filter and the PostgreSQL leg) are therefore
+released as **v0.32.126**, also staged, also NOT promoted. The v0.32.124 cut
+remains staged and pushed; the ceremony owns which cut it promotes, and
+v0.32.126 is the one that carries the amendments.
+
+KNOWN CONFLICT FOR THE MERGER (named, not hidden): this lane's history contains
+a 0.32.125 version bump and the ba-db-grant lane's branch carries its own
+0.32.125 bump, so the two branches touch the SAME version fileset from different
+bases. Merging their branches will need an explicit resolution of the four
+version files (this lane's tip says 0.32.126).
 
 STAGE ONLY. No live promote, no daemon restart, no config flip — the Emperor's 3-factor nonce
 ceremony owns the flip.
@@ -156,7 +169,7 @@ still works on them.
   byte-identical by sha256); inside it the tool count stayed 7, the names and key order are
   unchanged, and only the two description strings moved — no hoist drift.
 
-**THE COMMISSIONER'S TWO AMENDMENTS (v0.32.125).**
+**THE COMMISSIONER'S TWO AMENDMENTS (v0.32.126).**
 - **A DECIDED bounce is no longer "waiting".** The author-scoped proposal scan now
   collects the decided proposal ids from the SAME scan window (a `task_decision` row
   back-links its proposal via `source_message_id`) and excludes those proposals
@@ -231,7 +244,7 @@ still works on them.
 - **The author-scoped proposal scan covers only the room's NEWEST 50 rows**: an older unread bounce
   authored by the member is silently not counted, and the digest's lookback of 6 means a run of
   more than 6 consecutive proposals leaves the shared digest short of 3 rows.
-- **CLOSED IN v0.32.125 — a DECIDED bounce proposal no longer reads as "waiting".** This was the
+- **CLOSED IN v0.32.126 — a DECIDED bounce proposal no longer reads as "waiting".** This was the
   residual I raised in the v0.32.124 handoff: the scan selected by kind + author + cursor with no
   filter for a proposal that already had a `task_decision` row. The commissioner's ruling made it
   a pre-gate amendment; it is fixed and pinned (the exclusion happens before the counts, and the
