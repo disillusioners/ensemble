@@ -101,10 +101,10 @@ def derive_ceiling_bytes(
 ) -> int:
     """``clamp(fraction × MemAvailable, floor, hard_cap)`` — the D2 derive.
 
-    ``hard_cap_bytes`` is an ABSOLUTE ceiling: it is never exceeded, on
-    a 200 GiB host or a 1 GiB host.  That is the deliberate change from
-    the legacy "never upper-capped" rule, which was the defect: on a
-    12 GiB host it handed one execution 70 % of the machine.
+    ``hard_cap_bytes`` caps the DERIVED value this function returns — never
+    exceeded on the derived path, on a 200 GiB host or a 1 GiB host (the
+    deliberate change from the legacy "never upper-capped" rule, which handed
+    one execution 70 % of a 12 GiB host).  The EXPLICIT knob path bypasses this function (NOT clamped).
     """
     raw = int(float(fraction) * int(mem_available_bytes))
     return clamp(raw, int(floor_bytes), int(hard_cap_bytes))
