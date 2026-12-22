@@ -3003,3 +3003,29 @@ class TestIntentionalSupersedeFold:
             and r.executed is False
             for r in refusals
         )
+
+
+    def test_c1_grown_target_refused_with_pok_fold_target_changed(self, tool_env, monkeypatch):
+        from sqlmodel import Session
+        _enforce(monkeypatch)
+        target = _fold_target(tool_env)
+        self._marker_judge(monkeypatch)
+        tools = _tools(tool_env)
+        out = tools[0].invoke({
+            "slug": "fold-01",
+            "body": CANDIDATE_BODY,
+            "reason": "the invariant",
+            "intentional_supersede": True,
+            "carries": [CARRY_CLAUSE],
+        })
+        assert out["action"] == "confirmation_required"
+        with Session(tool_env.engine) as session:
+            row = session.get(ProjectOperatingKnowledge, target.id)
+            row.body = TARGET_BODY + " and a new fact lands here"
+            session.add(row)
+            session.commit()
+        answer = tools[3].invoke({"gate_id": out["gate_id"], "answer": "yes, confirmed"})
+        assert answer["code"] == "pok_fold_target_changed"
+        rows = _active_rows(tool_env)
+        assert rows[0].body == TARGET_BODY + " and a new fact lands here"
+        assert len(_all_rows(tool_env)) == 1

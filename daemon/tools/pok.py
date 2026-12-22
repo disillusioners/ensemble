@@ -1889,6 +1889,7 @@ def create_pok_tools(
         routed_to_curator: bool = False,
         intentional_supersede: bool = False,
         fold_carries: list[str] | None = None,
+        fold_target_body: str | None = None,
     ) -> PendingGate:
         """Mint the IN-PROCESS pending ASK state (T8.6).
 
@@ -1927,6 +1928,7 @@ def create_pok_tools(
             prior_slug=prior_slug,
             intentional_supersede=intentional_supersede,
             fold_carries=tuple(fold_carries or ()),
+            fold_target_body=fold_target_body,
         )
         pending.routed_to_curator = routed_to_curator
         _PENDING_GATES.mint(pending)
@@ -2000,19 +2002,26 @@ def create_pok_tools(
             audience=audience,
             source_tier=source_tier,
             question=question,
-            effective_slug=proposed_slug,
-            # R-RET COUNT-NEUTRALITY (Wave-2 code review C-1): the
-            # pre-rename slug rides the pending entry, so the
-            # confirming answer supersedes the mis-slugged ACTIVE row
-            # instead of inserting a second one. None on a plain ASK
-            # (no rename proposed) — byte-unchanged behavior.
+            # C4: under intentional_supersede the candidate's OWN slug
+            # is ALWAYS the write slug — the judge's R-RET rename
+            # proposal is ADVISORY only and must never become the write
+            # slug on a marker gate. Count-neutral: the candidate's own
+            # ACTIVE row is superseded (prior_slug = candidate_slug).
+            effective_slug=(
+                None if intentional_supersede else proposed_slug
+            ),
             prior_slug=(
                 candidate_slug
-                if (proposed_slug and proposed_slug != candidate_slug)
-                else None
+                if intentional_supersede
+                else (
+                    candidate_slug
+                    if (proposed_slug and proposed_slug != candidate_slug)
+                    else None
+                )
             ),
             intentional_supersede=intentional_supersede,
             fold_carries=carries,
+            fold_target_body=getattr(outcome, "fold_target_body", None),
         )
         _append_verdict_row(
             engine,
@@ -2110,6 +2119,8 @@ def create_pok_tools(
                 question=question,
                 intentional_supersede=intentional_supersede,
                 fold_carries=carries,
+                fold_target_body=getattr(outcome, "fold_target_body", None),
+                prior_slug=(candidate_slug if intentional_supersede else None),
             )
             _append_verdict_row(
                 engine, project_id=project_id, verdict=verdict, reason=reason, phase="ASK_MINTED"
@@ -2185,6 +2196,8 @@ def create_pok_tools(
                 proposed_body=proposal,
                 intentional_supersede=intentional_supersede,
                 fold_carries=carries,
+                fold_target_body=getattr(outcome, "fold_target_body", None),
+                prior_slug=(candidate_slug if intentional_supersede else None),
                 routed_to_curator=True,
             )
             _append_verdict_row(
@@ -2248,7 +2261,8 @@ def create_pok_tools(
             "the active row %r already carries this fact — confirm the "
             "merge (the merged body below is the judge's proposal; the "
             "answer cannot carry a body, so a different body means a "
-            "plain pok_upsert instead)" % target_slug
+            "plain pok_upsert instead; body_choice=\"candidate\" writes "
+            "your own body)" % target_slug
         )
         pending = _mint_pending(
             project_id=project_id,
@@ -2267,6 +2281,8 @@ def create_pok_tools(
             proposed_body=proposal,
             intentional_supersede=intentional_supersede,
             fold_carries=carries,
+            fold_target_body=getattr(outcome, "fold_target_body", None),
+            prior_slug=(candidate_slug if intentional_supersede else None),
         )
         _append_verdict_row(
             engine, project_id=project_id, verdict=verdict, reason=reason, phase="ASK_MINTED"
@@ -2484,6 +2500,7 @@ def create_pok_tools(
                 "pok_fold_no_target",
                 "pok_fold_carry_not_in_target",
                 "pok_fold_fact_loss",
+                "pok_fold_target_changed",
             ):
                 append_ledger_row_best_effort(
                     engine,
@@ -2493,7 +2510,7 @@ def create_pok_tools(
                         phase="ADMISSION",
                         candidate_slug=slug,
                         target_slug=slug,
-                        verdict=None,
+                        verdict="REJECT",
                         reason=(reason or "")[:200] or None,
                         judge_explanation=(
                             "the write was refused (%s) - nothing was "
@@ -2648,7 +2665,11 @@ Use tool_help() for details. Behavior:
   (verbatim substrings) that the successor MUST still contain.
   The guard is deterministic: both sides are whitespace-
   normalized and casefolded, then a plain substring test runs
-  (no fuzzy matching, no tokenization, no LLM). Precedence:
+  (no fuzzy matching, no tokenization, no LLM). Matching is a
+  whitespace-normalized, case-insensitive SUBSTRING test with NO
+  word-boundary check: a carry token can match inside a larger
+  word (e.g. "app" matches "appends"), so a curator attests that
+  each carry is a clause of the target row. Precedence:
   ``pok_fold_carries_required`` (marker without a non-empty
   carries list of non-blank strings) → ``pok_fold_no_target``
   (no ACTIVE row to fold from) → ``pok_fold_carry_not_in_target``
@@ -2661,7 +2682,10 @@ Use tool_help() for details. Behavior:
   candidate's OWN slug (a judge-named different slug is
   ADVISORY only, surfaced as ``judge_target_slug``), merge_kind
   is ALWAYS 'delta', and the judge's proposed body NEVER rides
-  the pending entry.
+  the pending entry. A marker fold is ALWAYS a same-slug supersede:
+  the write slug is the candidate's own slug regardless of any
+  judge-proposed rename (R-RET rename proposals ride the payload as
+  ADVISORY only and never become the write slug on a marker gate).
 - The WRITE GATE may ask: a write that needs a confirmation
   returns {"action": "confirmation_required", "gate_id": ...,
   "question": ...} and NOTHING is written. Answer it with
@@ -3057,6 +3081,7 @@ Behavior:
                 prior_slug=pending.prior_slug,
                 intentional_supersede=pending.intentional_supersede,
                 carries=list(pending.fold_carries) or None,
+                expected_target_body=pending.fold_target_body,
             )
         except POKError as exc:
             if exc.code in (
@@ -3064,16 +3089,17 @@ Behavior:
                 "pok_fold_no_target",
                 "pok_fold_carry_not_in_target",
                 "pok_fold_fact_loss",
+                "pok_fold_target_changed",
             ):
                 append_ledger_row_best_effort(
                     engine,
                     POKWriteGateLedger(
                         project_id=project_id,
                         gate_id=f"{pending.gate_id}#{exc.code}",
-                        phase="ADMISSION",
+                        phase="ASK_ANSWERED",
                         candidate_slug=pending.slug,
                         target_slug=pending.merge_target_slug or pending.slug,
-                        verdict=None,
+                        verdict="REJECT",
                         reason=(pending.reason or "")[:200] or None,
                         judge_explanation=(
                             "the write was refused (%s) - nothing was "
@@ -3083,7 +3109,20 @@ Behavior:
                         agent_id=captured_agent_id or "unknown",
                     ),
                 )
-            return _err(exc.code, exc.message, **exc.details)
+            _fold_msg = exc.message
+            if exc.code in (
+                "pok_fold_carries_required",
+                "pok_fold_no_target",
+                "pok_fold_carry_not_in_target",
+                "pok_fold_fact_loss",
+                "pok_fold_target_changed",
+            ):
+                _fold_msg = (
+                    exc.message
+                    + " — the pending gate is now spent; a fresh "
+                    "pok_upsert re-mints a new gate"
+                )
+            return _err(exc.code, _fold_msg, **exc.details)
         except Exception as exc:  # noqa: BLE001 — M13
             logger.exception("pok_gate_answer store error")
             return _err(
@@ -3169,6 +3208,9 @@ Behavior:
     persists the JUDGE'S PROPOSAL). This legacy default is
     disclosed, not accidental. An intentional-supersede gate
     NEVER substitutes: it writes the curator's verbatim body.
+  NOTE: ``body_choice="candidate"`` on an UNMARKED cross-slug
+  merge REPLACES the target's body — the target's own facts leave
+  the active set unless the candidate carries them.
 - ``project_id`` (optional): the TARGET project for a
   NON-SCOPED caller (the front door) — an existing,
   non-default project id. Omit it when your instance is

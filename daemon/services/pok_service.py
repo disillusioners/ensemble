@@ -376,6 +376,11 @@ class AskUpsertOutcome:
     #: can check coverage before confirming.
     merge_target_body: str | None = None
     merge_target_slug: str | None = None
+    #: The mint-time target body captured from the SAME ``prior`` row the
+    #: fold guard validated. Threaded onto the pending gate so the answer
+    #: path can detect a target that changed (grown or shrunk) between
+    #: mint and answer (C1 TOCTOU fix).
+    fold_target_body: str | None = None
     merge_kind: str | None = None
     proposed_body: str | None = None
     candidate_body: str | None = None
@@ -512,6 +517,7 @@ class POKService:
         prior_slug: str | None = None,
         intentional_supersede: bool = False,
         carries: list[str] | None = None,
+        expected_target_body: str | None = None,
     ) -> UpsertOutcome:
         """The write path: fence → budgets → scope → dedup/launder →
         admission → supersede-or-insert.
@@ -706,8 +712,39 @@ class POKService:
             # calls upsert with gate_fn=None) and OUTSIDE the gate slot:
             # re-running it at answer time is deliberate — the target may
             # have changed between mint and answer, so it fails closed.
+            # The carries checks (check_fold_lossless) alone catch only a
+            # SHRUNK target (a declared carry that disappeared); a GROWN
+            # target (a new fact added while every declared carry
+            # survives) passes them. The divergence check below (LAST in
+            # the precedence order) compares the CURRENT prior body
+            # against the mint-time body captured from this same ``prior``
+            # row, so the re-run catches a target that changed in ANY way
+            # (grown or shrunk) — not just a shrunk one.
             if intentional_supersede:
                 check_fold_lossless(prior.body, body, carries or [])
+                # C1 TOCTOU: the target may have changed between mint and
+                # answer. The carries checks above only catch a SHRUNK
+                # target (a declared carry that disappeared); a GROWN
+                # target (a new fact added) passes them, so compare the
+                # CURRENT prior body against the mint-time body captured
+                # from the same ``prior`` row the guard validated. Any
+                # divergence (grown or shrunk) refuses. The comparison
+                # uses the store's own ``normalize_body`` predicate (the
+                # same one the no-op echo uses) so the divergence notion
+                # matches the store's. This check runs LAST, after
+                # pok_fold_carries_required / pok_fold_no_target /
+                # pok_fold_carry_not_in_target / pok_fold_fact_loss.
+                if (
+                    expected_target_body is not None
+                    and normalize_body(prior.body)
+                    != normalize_body(expected_target_body)
+                ):
+                    raise POKError(
+                        "pok_fold_target_changed",
+                        "intentional_supersede target row changed between "
+                        "mint and answer — the pending gate is spent; a "
+                        "fresh pok_upsert re-mints a new gate",
+                    )
             # ── THE GATE SLOT (T8.9) — strictly BETWEEN the no-op echo
             # above and the supersede below.
             #
@@ -729,6 +766,15 @@ class POKService:
                 agent_id=agent_id,
             )
             if gate_outcome is not None:
+                # C1: surface the mint-time validated prior body so the
+                # answer path can detect a target that changed between
+                # mint and answer.
+                if (
+                    intentional_supersede
+                    and prior is not None
+                    and hasattr(gate_outcome, "fold_target_body")
+                ):
+                    gate_outcome.fold_target_body = prior.body
                 return gate_outcome
             return self._supersede(
                 prior=prior,
