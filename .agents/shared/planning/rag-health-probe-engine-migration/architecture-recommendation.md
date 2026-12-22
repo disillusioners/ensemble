@@ -1,5 +1,12 @@
 # Design of Record — RAG dependency health probe on `MaintenanceService` (Engine Arc = cutover target): Leg A in-daemon + Leg B daemon-down
 
+**Line-number pins (GLOBAL):** every `file:line` cited in this document anchors the
+BASE tip `e877d238db9ee364bb9648ec357afbb6abe89371` (the tree this design was
+written against); they drift as code lands above them.  Cite the SYMBOL when
+precision matters and read the code's own docstrings for current numbers — do
+not re-derive them from this document.  (The §9.1 row-2 note says the same for
+the loader; this line makes it global.)
+
 Date: 2026-12-21 · **Revision 3** (final amendment pass, loop 3 of 3) — loop-2 verdict NEEDS-REVISION (4 document edits, no redesign); loop-1 revision 2 cured B1–B9/A1–A15; change logs for both revisions at the end · Lane: `rag-health-probe-engine-migration` · Worktree tip: `e877d238db9ee364bb9648ec357afbb6abe89371` (zero lane commits) · Branch: `feature/rag-health-probe-engine-migration`
 Status: **DESIGN — the design council's input (reviewer + fresh approver). No code is written until this clears.** Author: Architect (controller). Nothing in this document is implemented, staged, or committed.
 
@@ -251,6 +258,7 @@ Worker B wrote a small stdlib-only enumerator (the architect's draft) and ran it
                         "cadence_config_default": "24",
                         "idle_policy": "idle_gated", "idle_policy_source": "table",
                         "max_staleness_hours": "24.0", "staleness_source": "table",
+                        "check_interval_seconds": "none",
                         "file": "daemon/manager.py", "line": 5145}],
   "engine_jobs": [{"id": "watch-reconcile", "kind": "continuity",
                    "interval_expr": "300", "interval_default": "300",
@@ -268,7 +276,7 @@ Worker B wrote a small stdlib-only enumerator (the architect's draft) and ran it
 
 **I1 invariant rules** — **§4.5 is the AUTHORITATIVE compared-field list** (A-3); §4.1 is reconciled to it:
 
-- **Compared fields, A rows (§4.5):** `name`, `cadence_expr`, `cadence_config_default`, `idle_policy`, `idle_policy_source`, `max_staleness_hours`, `staleness_source`, `file`, `line`.
+- **Compared fields, A rows (§4.5):** `name`, `cadence_expr`, `cadence_config_default`, `idle_policy`, `idle_policy_source`, `max_staleness_hours`, `staleness_source`, `check_interval_seconds`, `file`, `line`.
 - **Compared fields, B rows (§4.5):** `id`, `kind`, `interval_expr`, `interval_default`, `kill_switch_key`, `file`, `line` — **with one exemption: `kill_switch_key` is exempt on the 12 engine CONTINUITY rows**, where the field is legitimately absent (the key is derived at boot from the row's service tag, `engine/boot.py:210-212`).
 
 The gate (implemented as `--check <baseline.json>` inside the committed enumerator; every rule reports GREEN/RED with its evidence):
@@ -671,7 +679,7 @@ Totals: **15 jobs — 12 UN_GATED / 3 IDLE_GATED** (14 explicit dict rows + 1 ab
 **Fresh-gate clause (F-01):** a **fresh reviewer** and a **fresh tester — NEITHER the implementer** — re-run §4.5 and §9.4 against the **FINAL TIP**, and their verdicts are recorded **together with the tip SHA**. The implementer's own green run is **not** acceptance evidence.
 
 1. Re-run the **committed** enumerator at the lane tip; I1 compares against the committed baseline fixture. **§4.5 is the AUTHORITATIVE compared-field list** (A-3) — §4.1 is reconciled to it:
-   - **A rows (9 compared fields):** `name`, `cadence_expr`, `cadence_config_default`, `idle_policy`, `idle_policy_source`, `max_staleness_hours`, `staleness_source`, `file`, `line`.
+   - **A rows (10 compared fields):** `name`, `cadence_expr`, `cadence_config_default`, `idle_policy`, `idle_policy_source`, `max_staleness_hours`, `staleness_source`, `check_interval_seconds`, `file`, `line`.
    - **B rows (7 compared fields):** `id`, `kind`, `interval_expr`, `interval_default`, `kill_switch_key`, `file`, `line` — **with one exemption: `kill_switch_key` is exempt on the 12 engine CONTINUITY rows** (the field is legitimately absent there; the key is derived at boot from the row's service tag).
    - **The baseline holds 15 A rows + 15 B rows.** After the Phase-1 registration the live A row count is **16** and the name set is exactly baseline ∪ {`rag_health_probe`}; the 15 B rows are identical; `registration_files` and `policy_tables` are identical; `files_scanned` is a **SUPERSET** check (A-2) with its sha256 digest surfaced (tamper-evidence over the list — CONTENT changes are caught by the raw comparisons); the parsed constructor defaults (**value + source expression** — the source LINE is fixture evidence, not a gate field, see F2) are identical; and every compared field that is NOT EXEMPT resolves to a VALUE (N4-b OPTION A — a compared field that is `"UNRESOLVED"`, in the baseline or live, is RED; only the exempt continuity `kill_switch_key` may stay `"UNRESOLVED"`).
    - The gate is runnable: `python3 -I tests/unit/services/_enumerate_maintenance_jobs.py <root> --check tests/unit/services/fixtures/maintenance_jobs_baseline.json [--expect-added rag_health_probe]` — machine-readable JSON on stdout (one entry per rule), exit 0 GREEN / 1 RED. The mutation recipes and their exact RED signatures are in §4.1.
@@ -694,7 +702,7 @@ On 2026-12-21 the RAG host outage (4 h 10 m) made `RAG_IS_REQUIRED=true` refuse 
 ### 5.2 Decision: **keep the existing timer + runner as-is**, plus the ownership protocol in §5.3 and the deployment order in §9.5
 
 - `scripts/maintenance/ensemble-rag-health-probe.timer` — `OnCalendar=*:0/1` (`:44`), `Persistent=true` (`:47`), `AccuracySec=5s` (`:48`), `Unit=ensemble-rag-health-probe.service` (`:49`), `WantedBy=timers.target` (`:52`). **Coverage hole, stated (A11/A18):** the user bus dies with the user session — the instrument is blind from logout to the next login; **the SYSTEM bus is the RECOMMENDED deployment** for a net that must survive a logout, not merely "the operator's alternative" (`:13-23`).
-- `scripts/maintenance/ensemble-rag-health-probe.service` — `Type=oneshot` (`:76`), `EnvironmentFile=-<live env>` (`:77`, names only), **`ExecStart=/home/nea/ensemble-src/.venv/bin/python /home/nea/ensemble-src/scripts/maintenance/rag_health_probe.py --once --env-file /home/nea/agents-ensemble/.env` (`:78`)** — the header (`:13-23`) hard-assumes that checkout; `TimeoutStartSec=180` (`:81`). (`--once` is declared `:554-559` but never read — the runner is one-shot by construction, `:694-695`; harmless; fold-in (e) DEFER.)
+- `scripts/maintenance/ensemble-rag-health-probe.service` — `Type=oneshot` (`:76`), `EnvironmentFile=-<live env>` (`:77`, names only), **`ExecStart=/home/nea/ensemble-src/.venv/bin/python /home/nea/ensemble-src/scripts/maintenance/rag_health_probe.py --once --env-file /home/nea/agents-ensemble/.env` (`:148`)** — the header (`:13-23`) hard-assumes that checkout; `TimeoutStartSec=180` (`:81`). (`--once` is declared `:554-559` but never read — the runner is one-shot by construction, `:694-695`; harmless; fold-in (e) DEFER.)
 - No daemon process required: the runner's only daemon imports are the two sibling modules (`_load_core` `:338-348`); no `Manager`, no `daemon.__main__`, no `daemon.api`. Own sync engine lazily, only when a notice is due (`:491`, `_build_engine` `:279-324`); failure → `None`, never aborts the probe.
 - Folding into an existing unit's check was rejected: no existing out-of-daemon unit owns dependency health (UNKNOWN whether the satellites manager is a candidate — not read; different lane).
 
@@ -773,7 +781,7 @@ No-regression pin: the transport branch of `sanitize_reason` references `MAX_REA
 | k | Surface precheck | runner CLI; delivery resolution `:534`, `:1405-1489` | **DO** — `--check-surfaces` (resolution-only; no send, no ledger write; exit 0/5) | A7 operator precheck, read-only |
 | l | **Seat-leg test target (A17)** | `_deliver_ari_seat` `:1387-1399`; seat resolution `:534` | **DO** — attempt the seat leg to the operator's own ari-seat DM in LEG 9; if not configurable, record "seat delivery UNPROVEN" | the seat is the human-facing channel; the room proof alone leaves it unproven |
 | m | **System-bus deployment recommendation (A18)** | timer header `:13-23` | **DO** — the runbook recommends a SYSTEM-bus timer (a user-bus unit dies at logout, leaving a crash-looping daemon with a blind net — exactly the 2026-12-21 zero-coverage window) | the instrument's whole purpose is coverage while the daemon is down |
-| n | **Deployment-order 5 steps (A15)** | `.service:78`; §9.5 | **DO** — runbook + acceptance 12 | ordering ambiguity = a possible double alert |
+| n | **Deployment-order 5 steps (A15)** | `.service:148`; §9.5 | **DO** — runbook + acceptance 12 | ordering ambiguity = a possible double alert |
 
 ---
 
@@ -886,7 +894,7 @@ Count: **9 wrong/stale handover anchors** (#1, #2, #6, #7, #8, #13, #14, #15, #1
 
 ### 9.5 DEPLOYMENT ORDER (the deployed timer runs a checkout this commission must never read) — five steps, no ambiguity (A15/A16)
 
-The deployed unit executes `/home/nea/ensemble-src/.venv/bin/python /home/nea/ensemble-src/scripts/maintenance/rag_health_probe.py` (`ensemble-rag-health-probe.service:78`); the header (`:13-23`) hard-assumes that checkout, and that checkout is the stale detached tree. Landing on `origin/latest` does **not** put the lease/flock/pending-clearing code where the timer executes. **Mandatory order:**
+The deployed unit executes `/home/nea/ensemble-src/.venv/bin/python /home/nea/ensemble-src/scripts/maintenance/rag_health_probe.py` (`ensemble-rag-health-probe.service:148`); the header (`:13-23`) hard-assumes that checkout, and that checkout is the stale detached tree. Landing on `origin/latest` does **not** put the lease/flock/pending-clearing code where the timer executes. **Mandatory order:**
 
 > **0. INSTALL + ENABLE + START the timer (N-08 / F21 — the unit was NEVER installed).** Install the unit files, **enable and start** the timer (`systemctl --user enable --now ensemble-rag-health-probe.timer`, or the SYSTEM-bus variant below), and VERIFY it is armed (`systemctl list-timers` shows a NEXT elapse). **F21, stated plainly: on 2026-12-21 the unit was never installed ⇒ ZERO instrument coverage — the deployment is NOT complete until the timer is installed, enabled and running.**
 >
@@ -985,7 +993,7 @@ and the runbook requires the **same** `RAG_HEALTH_STATE_FILE` for the daemon env
 | F11 | Engine defects bite the future cutover. | Reported by name (E10). |
 | F12 | Run-table growth is pre-existing and not worsened. | E7. |
 | F13 | "Reuse battle tested engine" could be read as the Engine Arc. | E1 recorded with both readings. |
-| F14 | The deployed timer runs the stale detached tree's runner (`.service:78`); a promote before the checkout advances leaves Leg B without the lease/flock. | §9.5's five-step order + acceptance 12; transitional damage is a possible **DOUBLE ALERT** (A15), not merely a rate overrun. |
+| F14 | The deployed timer runs the stale detached tree's runner (`.service:148`); a promote before the checkout advances leaves Leg B without the lease/flock. | §9.5's five-step order + acceptance 12; transitional damage is a possible **DOUBLE ALERT** (A15), not merely a rate overrun. |
 | F15 | New state fields (`pending_notice`, `pending_since`) vs old state files. | *Architect-verified:* `load_state` is per-field tolerant (`:276-277`); old files load with defaults; string defaults coerce via `"" if value is None else str(value)` (`:288-289`; the `str(value)` is at `:289`), and ONLY `bool` (`:281`) and `int` (`:283`) defaults are coerced numerically. **That is exactly why `pending_since` MUST be declared `int` (whole-second epoch) — not `float`, and not `str` (N-04, leader ruling 2026-12-21): a `float` default falls to the `str(value)` branch, reloads as a STRING, and the grace comparison raises TypeError, skipping the clearing write.** |
 | F16 | A wedged daemon (pid alive, job not running) silences Leg B until the hard-stale bound. | Bounded at **300 s** (A12 supersedes the earlier 900 s); the alert delay in that mode is ≤5 min + threshold; stated, accepted. |
 | **F17** | **A corrupt latch file returns DEFAULTS** (`load_state` `:256-273`: corrupt → defaults) ⇒ an ongoing outage looks NEW ⇒ a **duplicate alert** for the same outage, plus a possible spurious recovery edge. | Not fixable without a second durable store; disclosed. Mitigation: the state write is atomic (`:302-336`) so corruption is unlikely; the `alert_active` latch is re-armed from nothing ⇒ expect one duplicate alert per corruption event, bounded by the streak threshold. |

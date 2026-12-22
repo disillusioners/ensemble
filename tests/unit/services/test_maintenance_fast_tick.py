@@ -28,6 +28,9 @@ WHAT THIS FILE PINS (design §9.1 row 16 / §9.3):
   committed baseline fixture are the single source of truth for the I1
   invariance rules (I1 / I1c / I1c-sibling / I1d); this file RUNS that
   gate and asserts its GREEN verdict + the expected row counts.
+* the FAST-TICK UNIQUENESS pin — ``rag_health_probe`` is the ONLY job that
+  may carry a ``check_interval_seconds`` (the tenth compared field of the
+  committed enumerator: the legacy rows are all ``"none"``).
 
 NO WALL-CLOCK SLEEPS BEYOND THE PATCHED FLOOR (design §6, A8): the fast
 lane's initial delay and the interval are module-level constants that the
@@ -39,6 +42,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import hashlib
+import importlib.util
 import inspect
 import json
 import subprocess
@@ -613,6 +617,65 @@ def test_the_committed_baseline_fixture_is_unchanged():
         / "maintenance_jobs_baseline.json"
     )
     digest = hashlib.sha256(fixture.read_bytes()).hexdigest()
-    assert digest == "7dd090b531bc7fa98a2319b55077b1aa5d8b04c1dd3f77bda5c1e4968dd8d1e0", (
+    assert digest == "5ffb297e239966269340d546a35ab5aa38588a460e1ab5b0fc717e8d1e343b8c", (
         "the committed baseline fixture changed — the gate's SSOT moved"
+    )
+
+
+# ── the FAST-TICK UNIQUENESS pin (the tenth compared field) ───────────────
+
+
+def _load_enumerator_module():
+    """Import the COMMITTED enumerator as a module (never re-implemented)."""
+    path = REPO_ROOT / "tests" / "unit" / "services" / "_enumerate_maintenance_jobs.py"
+    spec = importlib.util.spec_from_file_location("ens_maint_enumerator", path)
+    assert spec is not None and spec.loader is not None, path
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_rag_health_probe_is_the_only_fast_tick_job():
+    """ONLY ``rag_health_probe`` may carry a ``check_interval_seconds``.
+
+    The fast-tick lane gives a job its OWN task and EXCLUDES it from the
+    15-minute main loop (design §3.1).  A SECOND fast job would be a
+    second own task — the commission's "ONE service, ONE main loop task"
+    fence reads as "the fast lane holds exactly one job" — and it would
+    move an existing row off the main loop (the blast radius the I1 gate
+    exists to keep at ZERO).
+
+    This reads the LIVE enumeration through the COMMITTED enumerator (the
+    single source of truth — never a second implementation): every A row
+    carries the RESOLVED ``check_interval_seconds`` (``"none"`` = unset),
+    and exactly ONE row may be set — the probe.
+
+    It FAILS when a legacy row gains a fast tick: that is the X-A2 blind
+    spot the tenth compared field closed (the keyword used to be parsed
+    and DISCARDED, so such an edit left every gate rule GREEN).
+    """
+    module = _load_enumerator_module()
+    document = module.enumerate_root(REPO_ROOT, generated_at_tip="LIVE")
+    rows = document.get("maintenance_jobs") or []
+    assert rows, "the live enumeration returned no A rows"
+
+    missing = [
+        str(row.get("name"))
+        for row in rows
+        if "check_interval_seconds" not in row
+    ]
+    assert not missing, (
+        "every A row must carry the resolved check_interval_seconds; "
+        f"missing from {missing}"
+    )
+
+    fast = [
+        row
+        for row in rows
+        if str(row.get("check_interval_seconds")) not in {"", "none"}
+    ]
+    names = sorted(str(row.get("name")) for row in fast)
+    assert names == ["rag_health_probe"], (
+        "exactly ONE job may carry a check_interval_seconds (the fast-tick "
+        f"lane holds one job); found {names}"
     )

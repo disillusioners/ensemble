@@ -1,3 +1,13 @@
+<!-- rag-health-probe-engine-migration-20261222-begin -->
+## RAG HEALTH PROBE ENGINE MIGRATION — fresh-tester gate (2026-12-22 — NEWEST-FIRST, supersedes NOTHING)
+
+> **What this block registers.** The lane `rag-health-probe-engine-migration` verification pack (NEW file in the lane: `test/packs/rag_health_probe_engine_migration_unit_test.sh`, 16 mutation legs + the committed Phase-0 enumerator gate). Lane worktree `/home/nea/ensemble-src-wt-rag-health-probe-engine-migration`, branch `feature/rag-health-probe-engine-migration`, tip `ae9ce51e66e969cea4ac523f0c417e2bd20da8a4`, base `e877d238d`. Registered by the tester after the fresh-tester gate (NOT by the implementer). COVERAGE BOUNDARY (verified): the pack's own `UNIT_FILES` baseline runs only 3 of the 5 lane test files — `tests/unit/rag/test_rag_health_probe.py` (the M3/M4 home) and `tests/unit/scripts/test_rag_health_probe_env.py` are NOT in the pack baseline; a pack PASS must not be read as covering them. The pack restores by `.packbak` backups + an embedded `restore.py` under `trap restore_all EXIT INT TERM` — NOT by `git checkout` — so a hard kill mid-run can leave planted mutations behind: always verify `git status --porcelain` + `find . -name '*.packbak'` after a run. Env fence is PER-VARIABLE (`env -u POSTGRES_*` is a silent NO-OP); the two sweep pins `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` and `ENSEMBLE_RAM_GUARD=0` are mandatory from a daemon-child shell.
+
+| Pack / leg | Invocation | Scope | Last run | Status |
+|---|---|---|---|---|
+| `rag_health_probe_engine_migration_unit_test` | `cd $WT && timeout 900 bash test/packs/rag_health_probe_engine_migration_unit_test.sh` (internal per-leg timeouts; prints `RESULT: PASS\|FAIL\|TIMEOUT`; exit 0/1/124) | 16 mutation legs (M1, M1b, M5, I1b, M2, M2b, M2c, M6, M6b, CORRUPT_PENDING_SINCE, DANGLING_MARKER, M3, M4, I1c, I1C_SIBLING, I1d) + the committed enumerator gate (`tests/unit/services/_enumerate_maintenance_jobs.py --check` vs the baseline fixture) | 2026-12-22 @ `ae9ce51e6` (fresh tester, independent re-run) — **runtime 5:13.21** (exceeds the 5-min standard pack cap; run under the commission's explicit `timeout 900` as instructed) | ✅ PASS (`rc=0`, `RESULT: PASS`, all 16 legs RED-when-planted / GREEN-when-restored) — pack-green does NOT cover the 2 files named above |
+<!-- rag-health-probe-engine-migration-20261222-end -->
+
 <!-- btcost-r2-m5-kv-seam-e2e-20261221-begin -->
 ## BTCOST ROUND-2 KV SEAM E2E (2026-12-21 — NEWEST-FIRST, supersedes NOTHING)
 

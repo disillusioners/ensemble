@@ -5,12 +5,14 @@
 # Lane: feature/rag-health-probe-engine-migration (PHASE 2, STAGE 2b — the
 #       mutation matrix + the metrics/events seam).
 #
-# WHAT IT PINS (the three Phase-2 test files + the lane's M3/M4 pins):
+# WHAT IT PINS (the five Phase-2 test files + the lane's M3/M4 pins):
 #   tests/unit/services/test_maintenance_fast_tick.py     (M1, M1b, P1, I1b,
 #                                                         M5, A4, A8, A1, the
 #                                                         registration-order
 #                                                         pin, the committed
-#                                                         Phase-0 gate)
+#                                                         Phase-0 gate, the
+#                                                         fast-tick
+#                                                         UNIQUENESS pin)
 #   tests/unit/services/test_rag_health_job.py            (the adapter: the
 #                                                         one-request rule, the
 #                                                         offload, the
@@ -33,21 +35,37 @@
 #   tests/unit/rag/test_rag_health_probe.py               (M3, M4 — the
 #                                                         sanitiser pins the
 #                                                         fold-ins a/b added)
+#   tests/unit/scripts/test_rag_health_probe_env.py       (the runner's env
+#                                                         file semantics: the
+#                                                         allowlist, the
+#                                                         precedence, the
+#                                                         refusal contract)
 #
 # PLUS the COMMITTED Phase-0 cadence gate (reused, never re-implemented):
 #   tests/unit/services/_enumerate_maintenance_jobs.py --check <fixture>
 #     --expect-added rag_health_probe   ⇒ exit 0, 10 rules GREEN, A = 16,
 #     B = 15, and the committed fixture's sha256 unchanged.
 #
-# THE RED/GREEN CEREMONY (design §6 + §9.4 item 3 — 16 legs)
+# THE RED/GREEN CEREMONY (design §6 + §9.4 item 3 — 17 legs)
 #   M1, M1b, M5, I1b (the maintenance seam) · M2, M2b, M2c (the lease/lock) ·
 #   M6, M6b (the clearing write + its forced re-lock arm) · the corrupt
 #   pending_since · the dangling marker · M3, M4 (the sanitiser) ·
-#   I1c, I1c-sibling, I1d (the committed enumerator's own mutation recipes).
-#   Every mutation is PLANTED IN PLACE, the pinned test (or the gate) is run
-#   and MUST go RED, the source is RESTORED, and the same check MUST go GREEN
-#   again.  A pin that is not mutation-proven proves nothing, so a leg that
-#   does not turn RED is a PACK FAILURE (not a skip).
+#   I1c, I1c-sibling, I1d, I1E (the committed enumerator's own mutation
+#   recipes).  Every mutation is PLANTED IN PLACE, the pinned test (or the
+#   gate) is run and MUST go RED, the source is RESTORED, and the same
+#   check MUST go GREEN again.  A pin that is not mutation-proven proves
+#   nothing, so a leg that does not turn RED is a PACK FAILURE (not a
+#   skip).
+#
+# PLUS the LEG 8 HARNESS LEG (leg 2 of this pack): the DEPLOYED unit's own
+#   ExecStart path, against a synthetic owner heartbeat, must return
+#   skipped=true + reason=owner_lease with ZERO RAG requests and NO state
+#   write.  A LEG 8 THAT CANNOT BE PROVEN IS A LOUD PACK FAILURE — a pack
+#   that cannot show the stand-down must not read as GREEN.
+#   LEG 9 (the REAL send to a TEST room + the operator's ari-seat DM) stays
+#   OPERATOR-GATED and is NOT discharged by this pack: it needs the
+#   checkout the unit names to be ADVANCED (§9.5 step 2), a test-room
+#   target and the dev DB.  THE GATE MUST NEVER CLOSE ON LEG 1–8 ALONE.
 #
 # ⚠️ THE PACK MUTATES THE SOURCE IN PLACE (and restores it).  Run it in an
 #    EXCLUSIVE worktree — never concurrently with another lane.
@@ -100,6 +118,8 @@ UNIT_FILES=(
   tests/unit/services/test_maintenance_fast_tick.py
   tests/unit/services/test_rag_health_job.py
   tests/unit/scripts/test_rag_health_probe_ownership.py
+  tests/unit/rag/test_rag_health_probe.py
+  tests/unit/scripts/test_rag_health_probe_env.py
 )
 
 for f in "${UNIT_FILES[@]}"; do
@@ -212,13 +232,13 @@ for f in "${UNIT_FILES[@]}"; do
     exit 1
   fi
 done
-echo "--- slicing proof OK (3 files collected) ---"
+echo "--- slicing proof OK (5 files collected) ---"
 
 # ══════════════════════════════════════════════════════════════════════════
 # LEG 0 — the GREEN baseline
 # ══════════════════════════════════════════════════════════════════════════
 echo
-echo "--- leg 0: the GREEN baseline (3 files) ---"
+echo "--- leg 0: the GREEN baseline (5 files) ---"
 OUT="$SCRATCH_ROOT/baseline.txt"
 run_pytest "$OUT" "${UNIT_FILES[@]}"
 BASE_RC=$?
@@ -256,6 +276,108 @@ if ! run_gate "$GATE_OUT"; then
   exit 1
 fi
 echo "--- leg 1: the enumerator gate is GREEN (exit 0) ---"
+
+# ══════════════════════════════════════════════════════════════════════════
+# LEG 2 — the LEG 8 HARNESS LEG (the unit's own ExecStart path stands the
+#          peer down against a synthetic owner heartbeat)
+# ══════════════════════════════════════════════════════════════════════════
+# WHY A LEG HERE: LEG 8 is the commission's hardest gate and it needs a
+# RUNNER invocation, not a unit test.  The driver below calls ONLY the
+# harness's LEG 8 — it never drives LEGS 1–7 (they probe the LIVE good
+# host) and it never touches the live RAG host (LEG 8's own host is a
+# local counting stub).
+#
+# A LEG 8 THAT CANNOT BE PROVEN IS A LOUD FAILURE, NOT A PASS: a pack
+# that cannot show the stand-down must not read as GREEN.
+echo
+echo "--- leg 2: the LEG 8 harness leg (the unit's ExecStart path) ---"
+cat > "$SCRATCH_ROOT/leg8_driver.py" <<'LEGPYEOF'
+"""Drive ONLY the harness's LEG 8 (no live RAG load, no other leg).
+
+Prints ``LEG8_STATUS=<pass|not_proven|fail>`` and the leg's checks.
+"""
+import importlib.util
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+repo = Path(sys.argv[1]).resolve()
+harness = repo / "scripts" / "maintenance" / "rag_health_probe_proof.py"
+
+spec = importlib.util.spec_from_file_location("rag_proof", harness)
+mod = importlib.util.module_from_spec(spec)
+sys.modules["rag_proof"] = mod
+spec.loader.exec_module(mod)
+
+tmp = Path(tempfile.mkdtemp(prefix="leg8-pack-"))
+env_file = tmp / "driver.env"
+env_file.write_text(
+    "LIGHTRAG_HOST=http://127.0.0.1:9\n"
+    "LIGHTRAG_API_KEY=pack-fenced-key\n"
+    "LIGHTRAG_WORKSPACE=pack\n",
+    encoding="utf-8",
+)
+
+runner = mod.Runner(
+    path=repo / "scripts" / "maintenance" / mod.RUNNER_NAME,
+    repo_root=repo,
+    python=sys.executable,
+)
+runner.resolve_flags(bad_host="http://127.0.0.1:9", tmp=tmp)
+ctx = mod.Ctx(
+    runner=runner,
+    tmp=tmp,
+    good_host="http://127.0.0.1:9",
+    bad_host="http://127.0.0.1:9",
+    threshold=3,
+    fidelity_every=3,
+    api_key="pack-fenced-key",
+    workspace="pack",
+    env_file=env_file,
+    capture_supported=bool(runner.flags.get("capture_file")),
+)
+
+leg = mod.leg8_unit_path_stands_down(ctx)
+print("LEG8_STATUS=" + str(leg.status))
+for check in leg.checks:
+    print(f"LEG8_CHECK [{'ok' if check.ok else 'FAIL'}] {check.name} :: {check.detail}")
+for note in leg.notes:
+    print("LEG8_NOTE: " + note)
+cycle = leg.cycles[0] if leg.cycles else {}
+print("LEG8_RECEIPT=" + json.dumps(cycle.get("receipt") or {}, sort_keys=True))
+print("LEG8_REQUESTS=" + str(cycle.get("requests_seen_by_the_host")))
+print("LEG8_STATE_WRITTEN=" + str(cycle.get("state_file_written")))
+print("LEG8_ARGV=" + " ".join(cycle.get("argv") or []))
+sys.exit(0 if leg.status == "pass" else 1)
+LEGPYEOF
+
+LEG8_OUT="$SCRATCH_ROOT/leg8.txt"
+timeout 300 env \
+  "${SCRUB[@]}" \
+  ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 \
+  ENSEMBLE_RAM_GUARD=0 \
+  ENSEMBLE_SELF_ENV=dev \
+  PYTHONDONTWRITEBYTECODE=1 \
+  HOME="$FAKE_HOME" \
+  PYTHONPATH="$PWD" \
+  "$PYTHON_BIN" "$SCRATCH_ROOT/leg8_driver.py" "$PROJECT_DIR" > "$LEG8_OUT" 2>&1
+LEG8_RC=$?
+cat "$LEG8_OUT"
+LEG8_STATUS="$(grep -m1 '^LEG8_STATUS=' "$LEG8_OUT" | cut -d= -f2- | tr -d '\r')"
+if [ "$LEG8_STATUS" = "pass" ]; then
+  echo "--- leg 2: LEG 8 is PROVEN (the unit's path stands the peer down) ---"
+else
+  echo "" >&2
+  echo "!!! LEG 8 NOT PROVEN (status='${LEG8_STATUS:-<none>}') !!!" >&2
+  echo "!!! The pack CANNOT read as GREEN: the commission's hardest gate" >&2
+  echo "!!! (the unit's own ExecStart path returning reason=owner_lease" >&2
+  echo "!!! against a synthetic heartbeat, with ZERO RAG requests and NO" >&2
+  echo "!!! state write) is NOT discharged.  LEG 9 (the real send) stays" >&2
+  echo "!!! OPERATOR-GATED and is NOT discharged either." >&2
+  echo "RESULT: FAIL"
+  exit 1
+fi
 
 # ══════════════════════════════════════════════════════════════════════════
 # THE MUTATION CEREMONY (design §6 + §9.4 item 3)
@@ -373,17 +495,20 @@ mutation_leg() {
   fi
 }
 
-# gate_mutation_leg <leg> <target> <rule1> <rule2> <old> <new>
+# gate_mutation_leg <leg> <target> <old-snippet-file> <new-snippet-file> [rule ...]
 #   plant → the committed enumerator's --check must go RED naming the
 #   expected rules → restore → the gate must go GREEN again.
+#   The expected rules are a VARIABLE list (a leg may turn exactly one rule
+#   RED); the snippet files are the LAST two arguments, so the rule list
+#   may be empty.
 gate_mutation_leg() {
   local leg="$1" target="$2"; shift 2
-  local want_rules=("$1" "$2")
-  shift 2
+  local old_file="$1" new_file="$2"; shift 2
+  local want_rules=("$@")
   local red_out="$SCRATCH_ROOT/${leg}-red.txt" green_out="$SCRATCH_ROOT/${leg}-green.txt"
 
   MUTATED_FILES+=("$target")
-  if ! "$PYTHON_BIN" "$SCRATCH_ROOT/mutate.py" "$target" "$1" "$2"; then
+  if ! "$PYTHON_BIN" "$SCRATCH_ROOT/mutate.py" "$target" "$old_file" "$new_file"; then
     echo "MUTATION ${leg}: REFUSED (the source drifted) — the leg is INADMISSIBLE"
     MUTATION_FAILURES=$((MUTATION_FAILURES + 1))
     "$PYTHON_BIN" "$SCRATCH_ROOT/restore.py" "$target" >/dev/null 2>&1 || true
@@ -715,8 +840,8 @@ cat > "$M/i1c.new" <<'EOF'
     "checkpoint_cleanup": IdlePolicy.UN_GATED,  # MUTATION I1c
 EOF
 gate_mutation_leg "I1c" daemon/services/maintenance.py \
-  "i1_a_rows" "i1_policy_tables" \
-  "$M/i1c.old" "$M/i1c.new"
+  "$M/i1c.old" "$M/i1c.new" \
+  "i1_a_rows" "i1_policy_tables"
 
 # ── I1c-sibling — the INVISIBLE staleness-table edit (the old norm hid it) ─
 cat > "$M/i1cs.old" <<'EOF'
@@ -726,8 +851,26 @@ cat > "$M/i1cs.new" <<'EOF'
     "checkpoint_cleanup": 48.0,  # MUTATION I1c-sibling
 EOF
 gate_mutation_leg "I1C_SIBLING" daemon/services/maintenance.py \
-  "i1_a_rows" "i1_policy_tables" \
-  "$M/i1cs.old" "$M/i1cs.new"
+  "$M/i1cs.old" "$M/i1cs.new" \
+  "i1_a_rows" "i1_policy_tables"
+
+# ── I1E — a FAST TICK planted on an EXISTING registration ────────────────
+# The X-A2 blind spot: the fast-tick keyword used to be parsed at the call
+# site and DISCARDED, so a fast tick planted on one of the 15 legacy rows
+# left EVERY rule GREEN.  The tenth compared field
+# (``check_interval_seconds``) closes it: the planted row's resolved
+# interval ("none" → "60") differs from the baseline ⇒ ``i1_a_rows`` RED.
+cat > "$M/i1e.old" <<'EOF'
+            "malloc_trim",
+            min_interval_hours=1.0,
+EOF
+cat > "$M/i1e.new" <<'EOF'
+            "malloc_trim",
+            min_interval_hours=1.0, check_interval_seconds=60,  # MUTATION I1E
+EOF
+gate_mutation_leg "I1E" daemon/manager.py \
+  "$M/i1e.old" "$M/i1e.new" \
+  "i1_a_rows"
 
 # ── I1d — a registration in a NEW file (the discovery hole) ──────────────
 new_file_gate_leg "I1D" daemon/rogue_probe.py \
@@ -748,7 +891,9 @@ if [ "$MUTATION_FAILURES" -ne 0 ]; then
 fi
 
 echo ""
-echo "MUTATION CEREMONY: all 16 legs turned RED when planted and GREEN when restored"
-echo "SUMMARY: the GREEN baseline + the committed enumerator gate + the mutation ceremony"
+echo "MUTATION CEREMONY: all 17 legs turned RED when planted and GREEN when restored"
+echo "SUMMARY: the GREEN baseline + the committed enumerator gate + the LEG 8 harness leg + the mutation ceremony"
+echo "NOTE: LEG 9 (the REAL send to a TEST room + the operator's ari-seat DM) stays OPERATOR-GATED"
+echo "      and is NOT discharged by this pack — THE GATE MUST NEVER CLOSE ON LEG 1–8 ALONE."
 echo "RESULT: PASS"
 exit 0

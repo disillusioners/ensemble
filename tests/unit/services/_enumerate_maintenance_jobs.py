@@ -95,6 +95,18 @@ ADVISORIES
                        resolver and falls back to the ``UNRESOLVED`` sentinel
                        — never a bare identifier / source text.
 
+X-A2  BLIND SPOT ... the fast-tick keyword was parsed at the call site and
+                        then DISCARDED, so the commission's centre of gravity
+                        — "all 15 existing rows keep
+                        ``check_interval_seconds = None``" — was NOT pinned: a
+                        fast tick planted on an EXISTING registration left
+                        every rule GREEN.  FIXED: ``check_interval_seconds``
+                        is the TENTH compared A-row field, resolved through
+                        the same ladder as the other policy fields (call
+                        site → the ``register()`` signature default → the
+                        constructor default → ``"none"``) and emitted as a
+                        VALUE (never a source proxy).
+
 SOURCE-PROXY GUARANTEE (covers ALL compared fields)
   No compared field — A rows (``name``, ``cadence_expr`` is a DELIBERATE
   source pin by contract, and every other field is a resolved value) or B
@@ -195,6 +207,7 @@ A_COMPARED_FIELDS = (
     "idle_policy_source",
     "max_staleness_hours",
     "staleness_source",
+    "check_interval_seconds",
     "file",
     "line",
 )
@@ -929,6 +942,61 @@ def effective_policy(call_kw: dict, tables: dict, defaults: dict, name: str, key
     return ctor_default.get("value", UNRESOLVED), "ctor-default"
 
 
+def _effective_interval(
+    src: str,
+    node,
+    module: Module,
+    scope: dict,
+    resolver: Resolver,
+    register_defaults: dict,
+    ctor: dict,
+) -> str:
+    """The EFFECTIVE ``check_interval_seconds`` of a registration.
+
+    A COMPARED field (the tenth A-row field).  The commission's centre of
+    gravity — "all 15 existing rows keep ``check_interval_seconds = None``" —
+    is only pinned when the field is RESOLVED and COMPARED; before this
+    field the keyword was parsed and DISCARDED, so a fast tick planted on an
+    existing row left every rule GREEN.
+
+    The ladder mirrors ``effective_policy``:
+
+      1. the call-site keyword, when it is not ``None``
+      2. else the ``register()`` signature default
+      3. else the ``MaintenanceJob`` constructor default
+      4. else ``"none"`` — the field does not exist at all (the pristine
+         tip), i.e. the job has NO own tick
+
+    ``"none"`` is the house-consistent spelling for "unset" (the same
+    spelling ``ctor_defaults`` uses for an absent default).  A call-site
+    value that cannot be resolved is the ``UNRESOLVED`` sentinel — NEVER a
+    source proxy — and the I1 unresolved clause then makes it RED.
+    """
+    if node is not None:
+        source = source_of(src, node)
+        if source in {"None", "null"}:
+            return "none"
+        value, reason = resolver.value(node, module, scope, 0)
+        if value is None:
+            # ``resolver.value`` returns ``(None, None)`` for a RESOLVED
+            # ``None`` and ``(None, <reason>)`` for an unresolved expression.
+            return "none" if reason is None else UNRESOLVED
+        if isinstance(value, bool):
+            return str(value)
+        if isinstance(value, (int, float)):
+            return fmt_number(value)
+        # The field is ``float | None`` — anything else is not a value.
+        return UNRESOLVED
+    default = register_defaults.get("check_interval_seconds")
+    if default:
+        if default in {"None", "null"}:
+            return "none"
+        return default
+    ctor_default = ctor.get("check_interval_seconds", {})
+    value = ctor_default.get("value")
+    return value if value else "none"
+
+
 def enumerate_root(root: Path, generated_at_tip: str | None = None) -> dict:
     resolver = Resolver(root)
     maint = resolver.module_by_rel(MAINT_PATH)
@@ -995,6 +1063,16 @@ def enumerate_root(root: Path, generated_at_tip: str | None = None) -> dict:
                 stale, stale_source = effective_policy(
                     keywords, tables, register_defaults, name, "max_staleness_hours", ctor
                 )
+                interval_node = keyword_of(node, "check_interval_seconds")
+                interval_value = _effective_interval(
+                    src,
+                    interval_node,
+                    module,
+                    scope,
+                    resolver,
+                    register_defaults,
+                    ctor,
+                )
                 maintenance_jobs.append(
                     {
                         "name": name,
@@ -1004,6 +1082,7 @@ def enumerate_root(root: Path, generated_at_tip: str | None = None) -> dict:
                         "idle_policy_source": idle_source,
                         "max_staleness_hours": stale,
                         "staleness_source": stale_source,
+                        "check_interval_seconds": interval_value,
                         "file": rel,
                         "line": node.lineno,
                     }

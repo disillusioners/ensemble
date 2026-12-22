@@ -1167,6 +1167,7 @@
     {
       "cadence_config_default": "24",
       "cadence_expr": "self.config.persistence.checkpoint_cleanup_interval",
+      "check_interval_seconds": "none",
       "file": "daemon/manager.py",
       "idle_policy": "idle_gated",
       "idle_policy_source": "table",
@@ -1178,6 +1179,7 @@
     {
       "cadence_config_default": "1.0",
       "cadence_expr": "backstop_interval_minutes / 60.0",
+      "check_interval_seconds": "none",
       "file": "daemon/manager.py",
       "idle_policy": "un_gated",
       "idle_policy_source": "table",
@@ -1189,6 +1191,7 @@
     {
       "cadence_config_default": "6.0",
       "cadence_expr": "ROOM_GC_INTERVAL_HOURS",
+      "check_interval_seconds": "none",
       "file": "daemon/manager.py",
       "idle_policy": "un_gated",
       "idle_policy_source": "table",
@@ -1200,6 +1203,7 @@
     {
       "cadence_config_default": "24",
       "cadence_expr": "self.config.persistence.vacuum_interval_hours",
+      "check_interval_seconds": "none",
       "file": "daemon/manager.py",
       "idle_policy": "idle_gated",
       "idle_policy_source": "table",
@@ -1211,6 +1215,7 @@
     {
       "cadence_config_default": "24.0",
       "cadence_expr": "POK_LIBRARIAN_INTERVAL_HOURS",
+      "check_interval_seconds": "none",
       "file": "daemon/manager.py",
       "idle_policy": "un_gated",
       "idle_policy_source": "table",
@@ -1222,6 +1227,7 @@
     {
       "cadence_config_default": "24.0",
       "cadence_expr": "self.config.skill_evolution.metric_scan_interval_hours",
+      "check_interval_seconds": "none",
       "file": "daemon/manager.py",
       "idle_policy": "un_gated",
       "idle_policy_source": "table",
@@ -1233,6 +1239,7 @@
     {
       "cadence_config_default": "24.0",
       "cadence_expr": "self.config.skill_evolution.metric_scan_interval_hours",
+      "check_interval_seconds": "none",
       "file": "daemon/manager.py",
       "idle_policy": "un_gated",
       "idle_policy_source": "table",
@@ -1244,6 +1251,7 @@
     {
       "cadence_config_default": "24.0",
       "cadence_expr": "self.config.skill_evolution.metric_scan_interval_hours",
+      "check_interval_seconds": "none",
       "file": "daemon/manager.py",
       "idle_policy": "un_gated",
       "idle_policy_source": "table",
@@ -1255,6 +1263,7 @@
     {
       "cadence_config_default": "24.0",
       "cadence_expr": "PROJECT_SKILL_GC_INTERVAL_HOURS",
+      "check_interval_seconds": "none",
       "file": "daemon/manager.py",
       "idle_policy": "un_gated",
       "idle_policy_source": "table",
@@ -1266,6 +1275,7 @@
     {
       "cadence_config_default": "5.0",
       "cadence_expr": "5.0",
+      "check_interval_seconds": "none",
       "file": "daemon/manager.py",
       "idle_policy": "un_gated",
       "idle_policy_source": "table",
@@ -1277,6 +1287,7 @@
     {
       "cadence_config_default": "0.083333333",
       "cadence_expr": "BLUEPRINT_LEASE_REAPER_INTERVAL_MINUTES / 60.0",
+      "check_interval_seconds": "none",
       "file": "daemon/manager.py",
       "idle_policy": "idle_gated",
       "idle_policy_source": "ctor-default",
@@ -1288,6 +1299,7 @@
     {
       "cadence_config_default": "0.5",
       "cadence_expr": "0.5",
+      "check_interval_seconds": "none",
       "file": "daemon/manager.py",
       "idle_policy": "un_gated",
       "idle_policy_source": "table",
@@ -1299,6 +1311,7 @@
     {
       "cadence_config_default": "1.0",
       "cadence_expr": "1.0",
+      "check_interval_seconds": "none",
       "file": "daemon/manager.py",
       "idle_policy": "un_gated",
       "idle_policy_source": "table",
@@ -1310,6 +1323,7 @@
     {
       "cadence_config_default": "1.0",
       "cadence_expr": "1.0",
+      "check_interval_seconds": "none",
       "file": "daemon/manager.py",
       "idle_policy": "un_gated",
       "idle_policy_source": "table",
@@ -1321,6 +1335,7 @@
     {
       "cadence_config_default": "24",
       "cadence_expr": "24",
+      "check_interval_seconds": "none",
       "file": "daemon/manager.py",
       "idle_policy": "un_gated",
       "idle_policy_source": "table",

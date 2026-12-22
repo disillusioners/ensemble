@@ -41,6 +41,18 @@ THE LEGS
      again does exactly one recovery fire, and the cycle after it is silent.
      This leg is the F1 discriminator: it FAILS against the pre-fix core
      (a recovery on every health-OK cycle) and PASSES against the fixed one.
+  8. the DEPLOYED unit's own path stands the peer down: the argv is READ
+     from ``scripts/maintenance/ensemble-rag-health-probe.service`` (its
+     ExecStart), re-pointed at THIS tree and at a FENCED env file, and run
+     against a SYNTHETIC owner heartbeat.  The receipt must say
+     ``skipped=true`` + ``reason=owner_lease``, a local COUNTING host must
+     see ZERO requests, and the state file must not be written (the cycle
+     ends at the lease — before the lock).
+  9. the REAL send (one real alert + one real recovery, capture OFF, to a
+     TEST room + the operator's own ari-seat DM).  This leg is
+     OPERATOR-GATED and is reported ``not_proven`` — it needs the checkout
+     the unit names to be ADVANCED, a test-room target and the dev DB.  The
+     gate must NEVER close on LEG 1–8 alone.
 
 SAFETY RULES (hard, and enforced by construction)
 --------------------------------------------------
@@ -54,6 +66,9 @@ SAFETY RULES (hard, and enforced by construction)
   skips a cycle — without it only the FIRST cycle of each burst would probe
   and no streak would ever climb.  The min-gap itself is untouched: it is a
   feature of the instrument, the harness only defeats it for the proof.
+  (The defeat is a tiny POSITIVE interval — ``MIN_GAP_DEFEAT`` = 0.01 s,
+  min-gap 9 ms — because the runner's own post-parse validation refuses a
+  non-positive ``--interval``; a usage error is not a proof.)
 * Every state file and every capture file lives under a THROWAWAY tmp dir
   (``tempfile.mkdtemp``); the live state file and the live capture file are
   never read and never written.
@@ -93,6 +108,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -121,6 +137,19 @@ DEFAULT_FIDELITY_EVERY = 3
 
 #: The runner this harness drives (sits next to this file).
 RUNNER_NAME = "rag_health_probe.py"
+
+#: The harness's min-gap DEFEAT — a tiny POSITIVE interval.
+#:
+#: Zero is the obvious spelling ("defeat the min-gap completely"), but the
+#: runner's own post-parse validation refuses a non-positive ``--interval``
+#: (the runner owns that fence), so a harness that passes ``0`` gets a
+#: usage error instead of a proof.  A tiny positive value defeats the
+#: min-gap just as well: the min-gap is ``interval * 0.9`` = 9 ms, while
+#: the elapsed time between two cycles is dominated by the runner's
+#: process start (tens of milliseconds) — the min-gap can never skip a
+#: cycle.  It is accepted by BOTH the pre-validation runner and the
+#: validating one.
+MIN_GAP_DEFEAT = 0.01
 
 #: Flag aliases, most-preferred first.  The runner's flag names are matched
 #: against the runner's own ``--help`` output at runtime, so a sibling
@@ -525,6 +554,14 @@ class Runner:
         return rejected
 
     # -- the actual invocation --------------------------------------------
+    def run_argv(self, argv: list[str], env: dict[str, str], timeout: float = 240.0) -> RunResult:
+        """Run an ARGV the harness assembled ITSELF (LEG 8's unit path).
+
+        ``run_cycle`` builds the argv from the resolved flag names; LEG 8
+        needs the DEPLOYED unit's argv instead, so it comes through here.
+        """
+        return self._run_raw(list(argv), env, timeout)
+
     def run_cycle(
         self,
         *,
@@ -908,7 +945,7 @@ class Ctx:
             api_key=self.api_key,
             workspace=self.workspace,
             env_file=self.env_file,
-            interval=0.0,
+            interval=MIN_GAP_DEFEAT,
         )
         after_state = _load_state(state_file)
         after_lines = _capture_lines(capture_file)
@@ -1536,6 +1573,19 @@ def _leg_proof(leg: LegResult) -> dict:
         for c in leg.cycles
         if c.get("host_kind") and c.get("host_kind") != "live"
     }
+    if not leg.cycles:
+        # A leg that ran NO cycle (an OPERATOR-GATED leg) proves NOTHING —
+        # it must never read as "proved" against some host.
+        return {
+            "kind": "NOT PROVEN",
+            "live_cycles": [],
+            "simulated_cycles": [],
+            "host_kinds": [],
+            "statement": (
+                "NOT PROVEN: this leg ran NO cycle — it is an OPERATOR "
+                "obligation (the real send), not a harness-driven proof."
+            ),
+        }
     if "local-stub" in sim_kinds and "closed-port" in sim_kinds:
         where = "a closed local port (127.0.0.1:9) and a local loopback stub"
     elif "local-stub" in sim_kinds:
@@ -1597,15 +1647,17 @@ def _safety_audit(legs: Sequence[LegResult], ctx: Ctx) -> dict:
         f"env file = {ctx.env_file}",
     )
     add(
-        "every runner invocation defeated the min-gap (--interval 0)",
+        "every runner invocation defeated the min-gap (a tiny POSITIVE --interval)",
         all(
             "--interval" in argv
-            and (lambda v: v is not None and float(v) == 0.0)(
+            and (lambda v: v is not None and 0.0 < float(v) <= 1.0)(
                 argv[argv.index("--interval") + 1] if argv.index("--interval") + 1 < len(argv) else None
             )
             for argv in argvs
         ),
-        "min_gap = max(0, 0 * (1 - 0.1)) = 0.0s -> never skips",
+        "min_gap = max(0, interval * 0.9) with interval = "
+        f"{MIN_GAP_DEFEAT}s -> {MIN_GAP_DEFEAT * 0.9 * 1000:.0f} ms, far below the "
+        "inter-cycle elapsed (the runner's process start) -> never skips",
     )
     add(
         "every runner invocation referenced the throwaway tmp dir",
@@ -1837,6 +1889,346 @@ def leg7_partial_outage_anti_oscillation(ctx: Ctx) -> LegResult:
 
 
 # --------------------------------------------------------------------------
+# LEG 8 — the unit's OWN ExecStart path stands the peer down
+# --------------------------------------------------------------------------
+#: The deployed unit (its ExecStart is the invocation shape LEG 8 proves).
+UNIT_NAME = "ensemble-rag-health-probe.service"
+
+#: The state lock's filename (the shared latch's lock file).  The lease
+#: branch returns BEFORE the lock is taken, so a stood-down cycle leaves
+#: NO lock file behind — a second, independent witness that the cycle
+#: ended at the lease.
+LOCK_FILENAME = "rag-health-state.lock"
+
+
+class _CountingHost:
+    """A local HTTP server that COUNTS every request it receives.
+
+    LEG 8's whole claim is "ZERO RAG requests".  A stub that merely
+    answers would prove nothing, so this one records every request (GET
+    or POST) and LEG 8 asserts the count is 0.  It refuses (500) — a
+    request must never be able to succeed, let alone be mistaken for a
+    healthy host.
+    """
+
+    def __init__(self) -> None:
+        self.requests = 0
+        self._lock = threading.Lock()
+        self._server: ThreadingHTTPServer | None = None
+        self._thread: threading.Thread | None = None
+
+    def __enter__(self) -> str:
+        counting = self
+
+        class _CountingHandler(BaseHTTPRequestHandler):
+            server_version = "rag-health-probe-counter/1.0"
+
+            def _count_and_refuse(self) -> None:
+                with counting._lock:
+                    counting.requests += 1
+                try:
+                    self.send_response(500)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                except OSError:
+                    pass
+
+            def do_GET(self) -> None:  # noqa: N802 - http.server API
+                self._count_and_refuse()
+
+            def do_POST(self) -> None:  # noqa: N802 - http.server API
+                self._count_and_refuse()
+
+            def log_message(self, *args: Any) -> None:
+                return
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), _CountingHandler)
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        self._thread.start()
+        host, port = self._server.server_address[0], self._server.server_address[1]
+        return f"http://{host}:{port}"
+
+    def __exit__(self, *exc: Any) -> None:
+        if self._server is not None:
+            self._server.shutdown()
+            self._server.server_close()
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+
+
+def _unit_execstart_tokens(ctx: Ctx) -> tuple[list[str], list[str]]:
+    """The deployed unit's ExecStart tokens + the notes that explain them.
+
+    Returns ``([], notes)`` when the unit file or its ExecStart line is
+    absent/unparsable — LEG 8 then reports NOT PROVEN.  It never guesses
+    an argv: the whole point of the leg is that the invocation comes from
+    the unit, not from the harness's imagination.
+    """
+    notes: list[str] = []
+    unit = ctx.runner.repo_root / "scripts" / "maintenance" / UNIT_NAME
+    try:
+        text = unit.read_text(encoding="utf-8")
+    except OSError as exc:
+        return [], [f"the unit file is unreadable: {unit} ({exc})"]
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line.startswith("ExecStart="):
+            continue
+        value = line[len("ExecStart="):].strip()
+        try:
+            tokens = shlex.split(value)
+        except ValueError as exc:
+            return [], [f"the unit's ExecStart does not parse: {exc}"]
+        notes.append(f"the unit's ExecStart (verbatim): {line}")
+        return tokens, notes
+    return [], [f"the unit file carries no ExecStart line: {unit}"]
+
+
+def _leg8_argv(
+    ctx: Ctx,
+    tokens: Sequence[str],
+    env_file: Path,
+    state_file: Path,
+    capture_file: Path,
+) -> list[str]:
+    """The unit's ExecStart argv, re-pointed at THIS tree + the fenced files.
+
+    The substitutions are the minimum the proof needs:
+
+    * the INTERPRETER → the interpreter this harness runs under (the unit
+      names the release checkout's venv);
+    * the SCRIPT → the runner of THIS tree (the unit names the release
+      checkout's script; the lease must be proven where it will run);
+    * ``--env-file`` → the FENCED env file (the unit names the live env —
+      a proof run must never read it);
+    * ``--state-file`` → an EXPLICIT, non-empty path (the unit's
+      ``${RAG_HEALTH_STATE_FILE}`` is systemd-expanded; here it is spelled
+      out, and the child environment carries the same value).
+
+    The harness's safety flags (``--capture-only`` and the tiny-positive
+    ``--interval``) are ADDED: the global safety audit demands them on
+    every invocation, and neither can weaken the stand-down claim (the
+    lease is checked before the probe and before the min-gap).
+    """
+    argv: list[str] = []
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if index == 0:
+            argv.append(ctx.runner.python)
+        elif index == 1:
+            argv.append(str(ctx.runner.path))
+        elif token == "--env-file" and index + 1 < len(tokens):
+            argv.append(token)
+            argv.append(str(env_file))
+            index += 1
+        elif token == "--state-file" and index + 1 < len(tokens):
+            argv.append(token)
+            argv.append(str(state_file))
+            index += 1
+        else:
+            argv.append(token.replace("${RAG_HEALTH_STATE_FILE}", str(state_file)))
+        index += 1
+    argv += [
+        "--capture-only",
+        "--capture-file",
+        str(capture_file),
+        "--interval",
+        str(MIN_GAP_DEFEAT),
+    ]
+    return argv
+
+
+def leg8_unit_path_stands_down(ctx: Ctx) -> LegResult:
+    """LEG 8 — the unit's OWN ExecStart path stands the peer down.
+
+    The commission's hardest gate: a runner invocation shaped like the
+    DEPLOYED unit's ExecStart, against a SYNTHETIC owner heartbeat, must
+    be stood down — ``skipped=true`` + ``reason=owner_lease``, ZERO RAG
+    requests and NO state write.
+
+    NO daemon, NO systemd, NO production room: the argv is READ from the
+    unit file, the env file is FENCED (its host is a local counting
+    stub, so a lease failure could never reach the live RAG host), and
+    the heartbeat is a synthetic sidecar written by the harness.
+    """
+    leg = LegResult(
+        leg=8,
+        name="the unit's ExecStart path stands the peer down (synthetic owner heartbeat)",
+    )
+    tokens, notes = _unit_execstart_tokens(ctx)
+    for note in notes:
+        leg.note(note)
+    if not tokens:
+        leg.status = "not_proven"
+        leg.note(
+            "NOT PROVEN: the unit's ExecStart could not be read — the leg "
+            "never guesses an argv."
+        )
+        return leg
+
+    state_file = ctx.tmp / "leg8-state.json"
+    capture_file = ctx.tmp / "leg8-capture.log"
+    env_file = ctx.tmp / "leg8-env.env"
+    sidecar = state_file.with_suffix(".owner.json")
+    lock_file = state_file.parent / LOCK_FILENAME
+
+    counter = _CountingHost()
+    with counter as counter_host:
+        # The FENCED env file — the unit's EnvironmentFile role, with the
+        # host pointed at the LOCAL counting stub (never the live host).
+        env_file.write_text(
+            "\n".join(
+                [
+                    f"LIGHTRAG_HOST={counter_host}",
+                    "LIGHTRAG_API_KEY=leg8-fenced-key",
+                    "LIGHTRAG_WORKSPACE=leg8-fenced-workspace",
+                    f"RAG_HEALTH_STATE_FILE={state_file}",
+                    "",
+                ]
+            ),
+            encoding="utf-8",
+        )
+        # The SYNTHETIC owner heartbeat: the daemon's sidecar, written by
+        # hand — a fresh heartbeat with a LIVE pid stands the peer down.
+        sidecar.write_text(
+            json.dumps(
+                {"owner": "daemon", "pid": os.getpid(), "ts": time.time()},
+                sort_keys=True,
+            ),
+            encoding="utf-8",
+        )
+        argv = _leg8_argv(ctx, tokens, env_file, state_file, capture_file)
+        leg.note("the invocation: " + " ".join(argv))
+
+        child_env = {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "HOME": os.environ.get("HOME", "/tmp"),
+            "LANG": os.environ.get("LANG", "C.UTF-8"),
+            "TMPDIR": os.environ.get("TMPDIR", tempfile.gettempdir()),
+            "PYTHONPATH": str(ctx.runner.repo_root),
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "RAG_HEALTH_STATE_FILE": str(state_file),
+        }
+        result = ctx.runner.run_argv(argv, env=child_env, timeout=240.0)
+        requests = counter.requests
+
+    receipt = result.receipt if isinstance(result.receipt, dict) else {}
+    state_written = state_file.exists()
+    capture_lines = _capture_lines(capture_file)
+    lock_taken = lock_file.exists()
+
+    record = {
+        "label": "leg8 unit ExecStart path against a synthetic owner heartbeat",
+        "host": counter_host,
+        "host_kind": "local-stub",
+        "argv": list(argv),
+        "returncode": result.returncode,
+        "duration_s": round(result.duration_s, 3),
+        "pid": result.pid,
+        "receipt": result.receipt,
+        "requests_seen_by_the_host": requests,
+        "state_file": str(state_file),
+        "state_file_written": state_written,
+        "lock_file_taken": lock_taken,
+        "new_capture_lines": capture_lines,
+        "stderr_tail": result.stderr[-1500:],
+    }
+    leg.cycles.append(record)
+
+    leg.check(
+        "the runner exited 0 (the stood-down cycle is not an error)",
+        result.returncode == 0,
+        f"exit={result.returncode} stderr={result.stderr.strip()[-200:]!r}",
+    )
+    leg.check(
+        "the receipt says skipped=true",
+        receipt.get("skipped") is True,
+        f"receipt={json.dumps(receipt, sort_keys=True)[:400]}",
+    )
+    leg.check(
+        "the receipt says reason=owner_lease",
+        str(receipt.get("reason") or "") == "owner_lease",
+        f"reason={receipt.get('reason')!r}",
+    )
+    leg.check(
+        "the receipt says check=none (no probe was selected)",
+        str(receipt.get("check") or "") == "none",
+        f"check={receipt.get('check')!r}",
+    )
+    leg.check(
+        "ZERO RAG requests reached the host (the counting stub saw none)",
+        requests == 0,
+        f"requests={requests}",
+    )
+    leg.check(
+        "NO state write (the state file was not created)",
+        not state_written,
+        f"state_file={state_file} exists={state_written}",
+    )
+    leg.check(
+        "the cycle ended at the LEASE (no lock file was taken)",
+        not lock_taken,
+        f"lock_file={lock_file} exists={lock_taken}",
+    )
+    leg.check(
+        "no notification was captured (nothing was delivered)",
+        not capture_lines,
+        f"capture lines={len(capture_lines)}",
+    )
+    leg.note(
+        "the stand-down is proven on the DEPLOYED invocation shape: the "
+        "unit's ExecStart argv (interpreter + script re-pointed at this "
+        "tree, --env-file re-pointed at the FENCED env file, --state-file "
+        "spelled out), against a synthetic owner heartbeat, with a local "
+        "counting host proving ZERO requests."
+    )
+    return leg
+
+
+# --------------------------------------------------------------------------
+# LEG 9 — the REAL send (OPERATOR-GATED — never discharged here)
+# --------------------------------------------------------------------------
+def leg9_real_send_operator_gated(ctx: Ctx) -> LegResult:
+    """LEG 9 — the real send is OPERATOR-GATED: it is NEVER discharged here.
+
+    The real-send leg (one real alert + one real recovery, capture OFF, a
+    synthetic transition) needs THREE preconditions this lane cannot
+    satisfy and must not fake:
+
+    1. the checkout the unit's ExecStart names must be ADVANCED to a tree
+       that carries the lease (design §9.5 step 2 — an OPERATOR action);
+    2. the delivery must target a TEST room with the seat leg aimed at the
+       operator's own ari-seat DM (a production room post is a page of a
+       real human, and the production ``notify_audit`` ledger is a
+       production write);
+    3. the dev DB / notify bounds must be reachable from that path.
+
+    So this leg reports ``not_proven`` — LOUDLY.  The gate must NEVER
+    close on LEG 1–8 alone: the real send is an OPERATOR obligation, and
+    the harness says so rather than pretending.
+    """
+    leg = LegResult(
+        leg=9,
+        name="the real send to the TEST room + the operator's ari-seat DM (OPERATOR-GATED)",
+    )
+    leg.status = "not_proven"
+    leg.note(
+        "NOT PROVEN (OPERATOR-GATED, by design): the real send needs the "
+        "checkout the unit's ExecStart names to be ADVANCED (design §9.5 "
+        "step 2), a TEST room + the operator's own ari-seat DM as the "
+        "target (never the production room), and the dev DB reachable "
+        "from that path. This lane never writes the production "
+        "notify_audit ledger and never posts to a production room."
+    )
+    leg.note(
+        "THE GATE MUST NOT CLOSE ON LEG 1–8 ALONE: the real-send proof is "
+        "a tracked OPERATOR obligation (design §9.4 item 11 + §9.5)."
+    )
+    return leg
+
+
+# --------------------------------------------------------------------------
 # evidence
 # --------------------------------------------------------------------------
 def _leg_summary(leg: LegResult) -> str:
@@ -2007,7 +2399,17 @@ def run_proof(args: argparse.Namespace, repo_root: Path, argv: Sequence[str]) ->
         )
 
         legs: list[LegResult] = []
-        for leg_fn in (leg1_alert, leg2_negative_control, leg3_good_host_silence, leg4_recovery_once, leg5_durability, leg6_fidelity_independence, leg7_partial_outage_anti_oscillation):
+        for leg_fn in (
+            leg1_alert,
+            leg2_negative_control,
+            leg3_good_host_silence,
+            leg4_recovery_once,
+            leg5_durability,
+            leg6_fidelity_independence,
+            leg7_partial_outage_anti_oscillation,
+            leg8_unit_path_stands_down,
+            leg9_real_send_operator_gated,
+        ):
             leg = leg_fn(ctx)
             legs.append(leg)
             print(f"rag-health-probe-proof: LEG {leg.leg} {leg.name} -> {_leg_summary(leg)}")
