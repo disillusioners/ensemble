@@ -591,9 +591,12 @@ BASELINE_FILE = "agents/.prompt-artifacts.sha256"
 SEAL_FILE = "tests/test_chart_image_delivery_e2e.py"
 SEAL_DICT_NAME = "SEALED_SHA_BASELINES"
 # Regenerated at v0.30.5 (was 201 at the v0.30.2 tag; agent dirs added across
-# v0.30.3/v0.30.4 grew the tree to 217).  Row COUNT is fixed by the tree, not
-# by this lane (no artifact files added/removed); edit only after a regen.
-EXPECTED_BASELINE_ROWS = 217
+# v0.30.3/v0.30.4 grew the tree to 217).  ba-agent lane (wi-25d0d3c5,
+# 2026-12-21): the BA agent dir adds FOUR versioned artifacts
+# (soul/rule/workflow/tools_note) and the house generator re-stamped the
+# manifest — 217 → 221.  Prior value: 217.  Row COUNT is fixed by the tree,
+# not by this lane (no artifact files added/removed); edit only after a regen.
+EXPECTED_BASELINE_ROWS = 221
 EXPECTED_SEAL_ROWS = 35
 SONIC_ARTIFACTS = ("soul.md", "rule.md", "workflow.md", "tools_note.md")
 SONIC_BASELINE_PATHS = tuple(
@@ -1453,7 +1456,7 @@ ASSERTIONS = (
     ("A4", a4_llm_model, "llm_model pin map + both in default set"),
     ("A5", a5_recursion, "multiplier 7 on coder + developer; absent on leader/reviewer/tester"),
     ("A6", a6_integration_surfaces, "HANDOFF-v2 headers in developer workflow + shared-planning HANDOFF_PATH three-way + coder module-report template"),
-    ("A8", a8_ari_pins, "Ari plane==1 + seal + baseline 217/20"),
+    ("A8", a8_ari_pins, "Ari plane==1 + seal + baseline 221/20"),
     ("A9", a9_steady_team, "steady/expert-team fence (union predicate vs 3f45cd6dd)"),
     ("A10", a10_dev_pause_handover, "developer pause on high/extremely-high + handover-suggestion line"),
     ("A11", a11_ari_note, "Ari sonic-team note heading + anchors + region hygiene"),
