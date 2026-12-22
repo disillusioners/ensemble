@@ -24,7 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Pre-existing C7 orphan-pair defect (disclosed, NOT fixed):** one live orphan view id (`96a19721`) does not verify — its page file was overwritten by a later publish of a different view (`96a19721` has 4 answers), so the URL serves the other view. OUT of S2 scope; not caused by S2.
 - **Accepted coverage gap:** browser-level mermaid rendering inside the shell's detail iframe is unit-covered only.
 - **Release pins:** stage only, NO promote; rides the next cut after v0.32.115; ONE new migration (3 additive nullable columns).
-## [v0.32.133] — 2026-12-22
+## [v0.32.134] — 2026-12-22
 
 ### Satellite version-corroboration defect (E13 exe-mtime fix) + PORT/HOST main-probe pass-through — staged only, no promote
 
@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The companion (B):** `PORT` and `HOST` (the MAIN's non-secret bind pair) join the satellite env allow-list (`daemon/satellites/manifest.py` + the legacy wrapper `scripts/systemd/ensemble-views`, 21 names; wrapper↔manifest parity pin) so the satellite's `main_base_url()` resolves the live main's port (`config.yaml` `${PORT:-8088}` ← the install `.env`) instead of the dead `127.0.0.1:8088` default; `/views/livez` can report `main_reachable:true` after the next roll. `main_base_url` itself is unchanged. Merge `7c2b6b9cd` (module `670623225`).
 - **Named follow-up (NOT in this release):** fence runtime writes out of `releases/<ver>/` — the writer was the maintenancer agent's disk-sweep lane (`agents/maintenancer/skills-template/lane-disk-sweep.md`, run `disk-cleanup-20261222T015331Z`) resolving its evidence dir through the `current/` symlink instead of the promote-stable install root.
 - **Release pins:** stage only, NO promote (the ceremony is the Emperor's); ZERO migrations; the running satellite (v0.32.114) keeps serving — the fix takes effect at the next main boot's ensure (roll) and the PORT/HOST pass-through at the next satellite roll (no restart in this lane). HANDOFF `.agents/shared/planning/sonic-team/satellite-version-corroboration/HANDOFF.md`.
+- **Slot re-cut:** v0.32.132 and v0.32.133 were both taken by concurrent releases (the owner-tap re-cut) while this lane was preparing its cut; this release therefore ships as v0.32.134, with the tag and the `__version__` token moved together by the house 5-file bump.
 
 ## [v0.32.132] — 2026-12-22
 
