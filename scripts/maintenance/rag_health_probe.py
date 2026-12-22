@@ -604,7 +604,7 @@ async def _run_cycle(
         # match is STALE — it is cleared, so a dangling marker can never
         # suppress the alert channel (the file is self-healing).
         marker_payload = ownership.pending_delivered_payload(state)
-        if marker_payload is not None:
+        if marker_payload is not None and acquired is True:
             if ownership.clear_delivered_pending(state, marker_payload):
                 health_probe.save_state_atomic(state_file, state)
             elif ownership.clear_stale_marker(state):
@@ -842,7 +842,7 @@ async def _relock_and_clear(
     waited = 0.0
     while True:
         with ownership.state_lock(state_file) as acquired:
-            if acquired:
+            if acquired is True:
                 return _clear_delivered_pending_locked(
                     state_file, payload, ownership, health_probe
                 ), waited

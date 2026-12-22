@@ -62,7 +62,6 @@ DEFAULT_FIDELITY_EVERY = 3
 #: Delegating wrappers over the shared ownership protocol (H1 hoist).
 #: The canonical definitions live in ``daemon.rag.health_probe_ownership``;
 #: these names are kept here so existing monkeypatch pins keep working.
-PENDING_GRACE_ENV = ownership.PENDING_GRACE_ENV
 PENDING_GRACE_SECONDS_DEFAULT = ownership.PENDING_GRACE_SECONDS_DEFAULT
 CAPTURE_ONLY_ENV = ownership.CAPTURE_ONLY_ENV
 
@@ -328,18 +327,18 @@ def build_rag_health_probe_executor(
             # HERE, under the lock, in the SAME save that may clear the
             # pending: the marker is durable and peer-visible from this
             # save on.
-            if deferred_clear is not None:
+            if deferred_clear is not None and acquired is True:
                 ownership.mark_pending_delivered(
                     state, kind=deferred_clear[0], since=deferred_clear[1]
                 )
             payload = ownership.pending_delivered_payload(state)
-            if payload is not None:
+            if payload is not None and acquired is True:
                 # The pending in the file was ALREADY DELIVERED: clear it
                 # WITHOUT re-delivering, but ONLY if it still MATCHES the
                 # delivered payload (the N1a predicate, shared with the
                 # post-delivery clear). A peer's fresh pending is left
                 # untouched and delivered normally.
-                if ownership.clear_delivered_pending(state, payload):
+                if acquired is True and ownership.clear_delivered_pending(state, payload):
                     health_probe.save_state_atomic(state_path, state)
                     await _write_heartbeat(state_path)
                     deferred_clear = None
@@ -538,7 +537,7 @@ def build_rag_health_probe_executor(
         # ── RE-LOCK → RE-LOAD → CLEAR IF STILL OURS (N1a/F-05) ────────
         if delivered_pending_kind and ok_to_clear:
             with ownership.state_lock(state_path) as reacquired:
-                if not reacquired:
+                if reacquired is not True:
                     # F-05 — DEFINED: do NOT clear (a clear without the
                     # lock would race the peer); keep the delivered
                     # payload in memory; the NEXT LOCKED cycle stamps it

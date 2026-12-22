@@ -740,6 +740,23 @@ def test_the_capture_only_env_is_warned_about(
     ), "the capture-only mode must be warned about at build time"
 
 
+@pytest.mark.parametrize("value", ["false", "0", "no", "off", "False", "NO", "OFF"])
+def test_capture_only_env_false_does_not_warn(
+    monkeypatch: pytest.MonkeyPatch, caplog, value: str
+):
+    """N1/H1 — the warning must NOT fire for false-ish values."""
+    monkeypatch.setenv("RAG_HEALTH_CAPTURE_ONLY", value)
+    with caplog.at_level("WARNING"):
+        rag_health_job.build_rag_health_probe_executor(
+            lambda: _Manager(), interval_s=60.0
+        )
+    assert not any(
+        "RAG_HEALTH_CAPTURE_ONLY" in record.getMessage()
+        and "will CAPTURE" in record.getMessage()
+        for record in caplog.records
+    ), f"no capture-only warning may fire for value {value!r}"
+
+
 # ── the never-raises contract + the lock-busy skip ───────────────────────
 
 
@@ -786,4 +803,51 @@ async def test_the_cycle_writes_nothing_when_the_lock_is_busy(
 
     assert not state_path.exists(), (
         "a skipped cycle must not create or write the state file"
+    )
+
+
+# ── N2: the DEGRADED (None) lock refuses the clear but the cycle runs ────
+
+
+async def test_n2_degraded_lock_refuses_the_clear_but_cycle_runs(
+    probes: _ProbeLog,
+    delivery: _DeliveryLog,
+    state_path: Path,
+    clock,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """N2 — a DEGRADED (None) state lock: the cycle still runs, the
+    deferred-clear is REFUSED (left for the next cycle), the pending
+    survives."""
+    grace = 300
+    _seed_pending(state_path, pending_since=clock["now"] - grace - 1)
+    probes.health_outcome = _outcome("health", False, "connection refused")
+
+    @contextmanager
+    def _degraded_lock(state_path: str):
+        yield None
+
+    monkeypatch.setattr(ownership, "state_lock", _degraded_lock)
+
+    marks: list[tuple[str, int]] = []
+    real_mark = ownership.mark_pending_delivered
+
+    def _spy_mark(state, *, kind, since):
+        marks.append((kind, int(since)))
+        return real_mark(state, kind=kind, since=since)
+
+    monkeypatch.setattr(ownership, "mark_pending_delivered", _spy_mark)
+
+    executor = _executor(threshold=1)
+    await executor()  # cycle 1 — sets deferred_clear in memory
+    await executor()  # cycle 2 — degraded: must NOT stamp/clear
+
+    assert probes.health_calls, "the cycle must still run under a degraded lock"
+    assert not marks, (
+        "a degraded lock must REFUSE the deferred-clear stamp "
+        "(pending_clear_deferred must not be recorded)"
+    )
+    after = _read_state(state_path)
+    assert after["pending_notice"] == "alert", (
+        "the pending must survive a degraded lock (clear refused)"
     )

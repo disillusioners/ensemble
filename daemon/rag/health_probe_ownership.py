@@ -324,7 +324,7 @@ def owner_lease_active(state_path: str) -> tuple[bool, str]:
 
 
 @contextmanager
-def state_lock(state_path: str) -> Iterator[bool]:
+def state_lock(state_path: str) -> Iterator[bool | None]:
     """Exclusive NON-BLOCKING flock around load → probe → save (§5.3 item 4).
 
     Yields ``True`` when the lock was ACQUIRED (the caller runs its
