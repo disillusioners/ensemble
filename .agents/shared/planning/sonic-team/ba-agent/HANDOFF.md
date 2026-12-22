@@ -1,25 +1,63 @@
-# HANDOFF — ba-agent (sonic lane) — new Business Analyst agent, both teams, front-door routing
+# HANDOFF — ba-agent (sonic lane) — FIX ROUND 1 — v0.32.122 (supersedes the v0.32.121 stage)
 
 Commission: Emperor (Discord 2026-12-21, verbatim) — "Add new BA (business analysis) agent, can work
 independently or inside 2 team as a member under leader management." Board `wi-25d0d3c5`.
 Addendum #2 (2026-12-21 ~21:20Z) applied: DB surface, repo-file prompt edits, staged-release delivery,
 release-slot coordination, ceremony gate.
 
-**Delivery: STAGED RELEASE ONLY — v0.32.121. NO PROMOTE, NO LIVE RESTART** (the front door owns the
-ceremony + the nonce). Feature branch `feature/ba-agent`; diff range **`45376a676..feature/ba-agent`**
-(base = intake `origin/latest`).
+**Delivery: STAGED RELEASE ONLY — v0.32.122. NO PROMOTE, NO LIVE RESTART** (the front door owns the
+ceremony + the nonce). Branch `feature/ba-agent`.
+**Diff ranges**: commission `45376a676..feature/ba-agent` · fix delta `7b0a37346..feature/ba-agent`.
 
-**Re-syncs before the cut** (the FINALIZE rule: `git fetch origin latest` before the push; the tip
-moved twice and was merged, never force-pushed): `c4df79491` (docs-only ram-guard runbook advance)
-and `f411f1ee6` (ram-guard round-3 text corrections: runbook + HANDOFF + `daemon/config.py` +
-`daemon/services/ram_guard/ceiling.py` COMMENTS). Neither moved an `agents/` byte, a pin, or the
-baseline, so the regenerated 221-row manifest stays valid — re-proved on the final tip by
-`generate_prompt_artifact_baseline.py --check` → `PROMPT-BASELINE: OK — 221`.
+**Fix round 1 (the max-1 code re-dispatch, now SPENT).** The one-wave verification returned
+`REVIEW: NEEDS-REVISION` (reviewer D1 blocking, D2 wording) + `TEST: PASS`. D1 was REAL: BA's
+`"innate_skills": ["todo", "chart"]` made the innate `chart` skill a TOOL GRANT in effect —
+`INNATE_SKILL_TOOL_CATEGORIES["chart"] = ["chart"]` (daemon/tools/instance.py:208) is expanded by
+`expand_allow_for_innate_skills` (instance.py:217) at loader time (daemon/loader.py:735) and at instance
+build (instance.py:8308) → `generate_chart` (daemon/tools/chart_tools.py:785-787) →
+`invoke_agent_and_wait(agent_id="charter", …)` (chart_tools.py:931-938) with NO team gate in the tool, and
+the injected skill body (agents/_prompt_system/innate-skills/chart/skill.md:3-5) tells the agent to call
+`generate_chart()` for process flows. The leaf identity ("I spawn nobody") and the previous handoff's
+"chart category deliberately NOT granted" were NOT reproducible from the merged runtime, and the old pin
+could not see it (it fed the RAW allow + a fictional stub map `"chart": ["chart_render"]` straight into
+`resolve_tool_filter`, bypassing the innate-skill expansion).
 
-**This file is committed BEFORE the tag**, so the staged tip == the pushed tip == `origin/latest`
-(the house re-cut trap — a post-stage commit would force a new version). The STAGE receipts
-(staged version, tag, binary sha256, both provenance sidecars) ride the lane's RELEASE REPORT to
-sonic-leader and the sidecars themselves in the stage tree.
+**What the fix changed (no `.md` byte moved — the 221-row baseline stays valid, re-proved):**
+- `agents/ba/meta.json`: `innate_skills` → `["todo"]`; version `1.0.0` → `1.0.1`.
+- `tests/unit/agents/test_ba_agent.py` (49 nodes, 13 mutation legs): the chart ABSENCE REASON now states
+  the truth (the category carries the charter spawn right AND the innate `chart` skill IS that grant —
+  which is why neither is held; diagrams are inline diagram syntax drawn by the agent itself); the
+  fictional stub map is replaced by the registry's REAL category ownership
+  (`scan_category_module_sources_by_category()` merged with the live map — `list_tools_by_category()` is
+  EMPTY in a unit env, it is populated at instance build; deviation from the brief's literal code,
+  anomaly `5f7bac91`); a NEW runtime-path leg `test_runtime_path_no_chart_grant_through_innate_expansion`
+  runs `expand_allow_for_innate_skills(allow, innate_skills)` → `resolve_tool_filter(...)` on the REAL
+  map and asserts `generate_chart` and every chart-category tool are ABSENT (with a live in-leg positive
+  control: re-adding `chart` yields the category); M13 `test_M13_reinstating_the_innate_chart_skill_goes_red`
+  re-plants the innate `chart` skill into the in-memory fixture and the runtime-path checker REDs
+  (predicted-RED / observed-RED).
+- `.agents/tester/PACKS.md`: the `ba_agent_unit_test` row re-worded (no false premise) and the
+  `ba-agent-contract` block header counts corrected to (49 nodes) / (13 legs).
+- Release: version `0.32.122` at the four house sites (the v0.32.121 tag is NEVER re-cut).
+
+**D2 (non-blocking, wording) — corrected in this handoff:** `edit_file` is DENIED for BA, but
+`write_file` stays granted and OVERWRITES an existing file by default (daemon/tools/filesystem.py:2258-2263).
+"Create-only" is therefore PROMPT DISCIPLINE (Cardinal 3 / Guideline 7: write only new documents under the
+planning dir; versioned suffix on collision), NOT a structural guarantee. The previous handoff overstated it.
+
+**Superseded stage:** `v0.32.121` was staged from `7b0a37346` BEFORE the fix. It carries the D1 defect and
+is SUPERSEDED by v0.32.122. Its stage tree `/home/nea/ensemble-src-wt-stage-v0.32.121` is G3-protected
+(detached at the tag + both sidecars) and is NOT touched by this lane — the ceremony lane owns its closure;
+its claim row `wt.claim.ba-agent-stage-v032121` still carries `release_version=v0.32.121` /
+`stage_tag=v0.32.121` for that close. Do NOT promote v0.32.121.
+
+**Re-syncs before each cut** (FINALIZE rule; never force-pushed): `c4df79491`, `f411f1ee6` (ram-guard
+runbook/HANDOFF + two comment-only daemon files) before the first cut; `49ec0ae1b` (ram-guard HANDOFF
+round-3, docs-only) before the fix cut. None moved an `agents/` byte, a pin, or the baseline.
+
+**This file is committed BEFORE the tag**, so the staged tip == the pushed tip == `origin/latest`. The STAGE
+receipts (binary sha256, both sidecars, manifest fields) ride the lane's RELEASE REPORT to sonic-leader and
+the sidecars in the stage tree.
 
 ## Files touched across modules
 
@@ -40,160 +78,150 @@ sonic-leader and the sidecars themselves in the stage tree.
   `tests/unit/test_blueprint_scope.py`, `tests/unit/agents/test_ba_agent.py` (NEW),
   `test/packs/ba_agent_unit_test.sh` (NEW), `.agents/tester/PACKS.md` (one registry row)
 - **Module 5 — `feature/ba-agent-bump` @ 11ee583f7**: `pyproject.toml`, `daemon/__init__.py`,
-  `tests/test_api.py`, `uv.lock` (version 0.32.120 → 0.32.121)
+  `tests/test_api.py`, `uv.lock` (0.32.120 → 0.32.121, the superseded cut)
+- **Module 6 (FIX ROUND) — `feature/ba-agent-m6-fix` @ cc46d2d18**: `agents/ba/meta.json`
+  (`innate_skills` → `["todo"]`, 1.0.1), `tests/unit/agents/test_ba_agent.py` (runtime-path leg + M13 +
+  real category map + truthful absence reason), `.agents/tester/PACKS.md` (the BA row's text)
+- **Module 7 (fix-round release) — `feature/ba-agent-m7-bump` @ 88c27f713**: `pyproject.toml`,
+  `daemon/__init__.py`, `tests/test_api.py`, `uv.lock` (0.32.121 → 0.32.122), `.agents/tester/PACKS.md`
+  (block header counts 47/12 → 49/13)
 - **Integration (this file)**: `.agents/shared/planning/sonic-team/ba-agent/HANDOFF.md`
 
 ## What changed
 
-- **New agent `ba` — "Business Analyst (BA)"** (`agents/ba/`): requirements elicitation + analysis,
-  business-process mapping, user stories with acceptance criteria, feasibility / impact / risk
-  analysis, stakeholder-ready requirement documents. It ANALYSES and SPECIFIES: never implements
-  product code, never fabricates a requirement (unknowns ride the report as open questions).
-  Canonical artifact: `requirements.md` under `.agents/shared/planning/<feature>/` (versioned suffix
-  on collision — architect precedent).
-- **Tools granted**: `filesystem` (read codebase/docs for context + `write_file` to CREATE new
-  analysis documents only; `edit_file` DENIED so no existing file can be modified), `explore` as the
-  BARE tool name (one knowledge read at intake, no research loop, no knowledge WRITE),
-  `todo`, `context`, `self`, `help`, `time`, `pok`, `nest-report` (the two house grant categories;
-  `pok` immediately before `nest-report`, `nest-report` LAST). Leaf: `team_members: []`.
-  **Deliberately NOT granted**: `chart` category (it carries the charter spawn right — diagrams are
-  inline mermaid via the innate chart skill), `question` (a job-dispatched root has no chat surface,
-  so the elicitation tool is unreachable; unknowns become open questions in the report),
-  `knowledge` (would add the write half), `bash`/`proc` (never executes anything), `instance`
-  (leaf), `mcp`/`plane` (no PM/product surface), and **`db`/`ens-db` — see Known risks**.
-- **Both teams, under leader management**: `leader.team_members` and `sonic-leader.team_members`
-  both END with `"ba"` (append-only, historical rows never reordered; leader meta 1.2.0 → 1.2.1,
-  sonic-leader 1.1.2 → 1.1.3). Doctrine: leader gains "Business Analyst Enrichment (Conditional)"
-  in the Planning Workflow (when to invoke / dispatch contract / receive contract, mirroring the
-  architect block; BA's document becomes the Planner's input); sonic-leader gains rule 13
-  (requirements-before-code: a pure-analysis commission dispatches `ba` DIRECTLY, a code commission
-  with a requirements gap dispatches `ba` FIRST and passes the document path into the developer's
-  commission; open questions go back to the requester; BA never implements, reviews code or
-  substitutes for the reviewer/tester verdicts) plus the roster line in its tools note.
-- **Front-door routing (independent mode)**: `agents/ari/rule.md` Default Delegation Targets gains
-  ONE `ba` row (business analysis → `ba`); `agents/ari/workflow.md` Triage Decision Matrix gains ONE
-  business-analysis row that bypasses the mode ladder and routes per Default Delegation Targets.
-  Terminology contract preserved: ari `rule.md` still carries EXACTLY ONE "Plane" (the backing
-  note), `workflow.md` ZERO (23/23 terminology pins green).
-- **Prompt ceremony** (Addendum #2 — ordinary repo-file edits riding the release): the two ari
-  prompt rows are re-pinned in `tests/test_chart_image_delivery_e2e.py` (seal rows) in the same
-  commit as the ari bytes; `agents/.prompt-artifacts.sha256` was REGENERATED by the house generator
-  (`python3 scripts/protection/generate_prompt_artifact_baseline.py --tree .`) — 217 → 221 rows
-  (the four new `agents/ba/*` artifacts; the five edited artifacts re-stamped with their new
-  bytes). Never hand-merged.
-- **Pins re-pointed (same commit as the change, never weakened)**: agent-population counts (pok
-  grant, anomaly grant, duty walk), leader roster length 21 → 22, blueprint receiver count 51 → 52,
-  sonic agent-defs pack A8 baseline-row count 217 → 221, sonic-leader roster/version/last-member
-  assertions, the sonic dedupe rule inventory 1..12 → 1..13.
-- **Release**: version 0.32.121 at the four house sites; slot re-resolved at push time
-  (`v0.32.120` was already tagged on origin by the blueprint lane → next free = v0.32.121);
-  tip pushed to `origin/latest`, tag pushed, release staged. NO promote.
+- **New agent `ba` — "Business Analyst (BA)"** (`agents/ba/`, meta 1.0.1): requirements elicitation +
+  analysis, business-process mapping, user stories with acceptance criteria, feasibility / impact / risk
+  analysis, stakeholder-ready requirement documents. It ANALYSES and SPECIFIES: never implements product
+  code, never fabricates a requirement (unknowns ride the report as open questions). Canonical artifact:
+  `requirements.md` under `.agents/shared/planning/<feature>/` (versioned suffix on collision).
+- **Tools granted**: `filesystem` (read for context + `write_file` to create documents — see the D2
+  correction above: create-only is discipline, `write_file` overwrites by default; `edit_file` DENIED),
+  `explore` as the BARE tool name (one knowledge read at intake, no research loop, no knowledge WRITE),
+  `todo`, `context`, `self`, `help`, `time`, `pok`, `nest-report` (`pok` immediately before `nest-report`,
+  `nest-report` LAST). Innate skills: `["todo"]` ONLY. Leaf: `team_members: []`.
+  **Deliberately NOT granted** (each pinned with its reason in the contract pack, on the REAL category map
+  and through the REAL innate-skill expansion): `chart` (carries the charter spawn right — and the innate
+  `chart` skill IS that grant, which is why the skill is withheld too; diagrams are inline diagram syntax
+  drawn by the agent), `question` (unreachable for a job-dispatched root), `knowledge` (the write half),
+  `bash`/`proc`, `instance`, `mcp`/`plane`, and **`db`/`ens-db` — see Known risks**.
+- **Both teams, under leader management**: `leader.team_members` and `sonic-leader.team_members` both END
+  with `"ba"` (append-only; leader meta 1.2.1, sonic-leader 1.1.3). Leader: "Business Analyst Enrichment
+  (Conditional)" in the Planning Workflow (when / dispatch / receive; BA's document becomes the Planner's
+  input). Sonic-leader: rule 13 (pure-analysis commission → `ba` DIRECTLY; code commission with a
+  requirements gap → `ba` FIRST, document path into the developer's commission; open questions go back to
+  the requester; BA never implements / reviews code / substitutes for verdicts) + the roster line in its
+  tools note.
+- **Front-door routing (independent mode)**: `agents/ari/rule.md` Default Delegation Targets gains ONE `ba`
+  row; `agents/ari/workflow.md` Triage Decision Matrix gains ONE business-analysis row (bypasses the mode
+  ladder). Terminology contract preserved (ari `rule.md` exactly ONE "Plane", `workflow.md` ZERO).
+- **Prompt ceremony** (Addendum #2 — ordinary repo-file edits riding the release): two ari seal rows
+  re-pinned in `tests/test_chart_image_delivery_e2e.py` in the same commit as the ari bytes;
+  `agents/.prompt-artifacts.sha256` REGENERATED by the house generator — 217 → 221 rows (unchanged by the
+  fix round: no `.md` byte moved; `--check` → `PROMPT-BASELINE: OK — 221` on the fix tip).
+- **Pins re-pointed (same commit as the change, never weakened)**: agent-population counts, leader roster
+  length 21 → 22, blueprint receiver count 51 → 52, sonic pack A8 baseline count 217 → 221, sonic-leader
+  roster/version/last-member assertions, sonic dedupe rule inventory 1..13; the BA contract pack re-pinned
+  to `["todo"]` / 1.0.1 with the runtime-path leg + M13.
+- **Release**: `0.32.122` at the four house sites; slot resolved at push time (`git ls-remote --tags origin`
+  showed v0.32.120 blueprint + v0.32.121 superseded → next free = v0.32.122); tip pushed to `origin/latest`
+  FIRST, annotated tag pushed, release staged. NO promote.
 
 ## What is UNTESTED
 
-- **No live daemon boot and no real `ba` instance was ever spawned** — this lane is offline. BA's
-  runtime behaviour (tool set as resolved, prompt composition in a live graph) is proven only at the
-  registry/composition level by the contract pack, not by an execution.
-- **`job_create(agent_id="ba")` was NOT executed.** The front-door dispatch path is proven at the
-  resolution level only (`AgentRegistry.discover()` → `ba` present; `get_resolved("ba")` non-None;
-  `ToolFilter` round-trips; prompt composition loads); the job service's own agent lookup was not
-  driven with a live job.
-- **The ari routing row's runtime effect is unverified** — it is a prompt artifact; it becomes
-  live only at the promote (front door's ceremony) and needs a real request to exercise.
-- **The leader / sonic-leader BA dispatch paths are unverified at runtime** for the same reason.
-- **No database access exists for BA to test** — the `db` / `ens-db` grant was deliberately omitted
-  (Known risks). BA's DB-backed analysis is therefore not a capability in this release.
-- **The full repository pytest suite was NOT run** (fleet RAM saturation + lane scope). What ran:
-  a 46-file pin scope on the merged tree (77 failed / 4027 passed / 31 skipped — the failure set is
-  the 75-node base-proven list plus 2 base-proven reds outside that capture), the 3
-  baseline-reading files (97 passed), and a 13-file FINAL scope on the re-synced tip
-  (24 failed / 2345 passed / 31 skipped — all 24 are base-proven). The PG-backed node
-  `test_anomaly_report_tool_registration::…::test_the_accept_path_works_on_postgresql` stayed
-  base-red (no PG credentials in this environment) — not re-verified against a live PG.
-- **The staged release was not promoted and not booted** — no promote, no live restart, by design.
-- **Not run at all**: `tests/unit/test_disk_sweep_fence.py` (22 base-red, environment-bound),
-  `tests/test_spawn_team_members.py` (21 base-red, stale expectations), the aegis family pack's
-  non-registry legs, `tests/services/test_skill_roster_manifest.py` (base-red drift class; BA is
-  NOT in `roster.md` — that manifest was left untouched).
-- **No ceremony check proves a SEAL row for the edited leader/sonic-leader files** — those files are
-  not in the seal map (only the two ari rows are, and those are re-pinned and green).
+- **No live daemon boot and no real `ba` instance was ever spawned** — this lane is offline. The D1 grant
+  proof is at the RESOLUTION SEAM (`expand_allow_for_innate_skills` + `resolve_tool_filter` against the
+  registry's category ownership), not a booted instance; the loader-time expansion (daemon/loader.py:735)
+  and the instance-build expansion (instance.py:8308) were read, not executed.
+- **`job_create(agent_id="ba")` was NOT executed** — front-door dispatch is proven at the resolution level
+  only (`AgentRegistry.discover()` → `ba`; `get_resolved("ba")`; `ToolFilter` round-trip; prompt
+  composition loads).
+- **The ari routing row's and the leaders' BA dispatch paths' runtime effect is unverified** — prompt
+  artifacts; live only after the promote, and they need a real request.
+- **No database access exists for BA to test** — the `db` / `ens-db` grant was deliberately omitted.
+- **The full repository pytest suite was NOT run** (fleet RAM saturation + lane scope). Measured: the
+  46-file pin scope at the first cut (77 failed / 4027 passed / 31 skipped — the 75-node base-proven list
+  + 2 base-proven reds outside it), the 13-file final scope (24 failed, all base-proven), and for the FIX
+  DELTA: `tests/test_api.py` + `tests/test_innate_skills_refactoring.py` at the fix base `49ec0ae1b` vs the
+  fix tip — base 12 failed (11 DB/event-loop-bound `test_api.py` nodes + `test_find_skill_checks_innate_first`)
+  → tip 11 failed: **net-new reds = 0, and the fix turned one base-red GREEN** (`test_find_skill_checks_innate_first`,
+  which had listed 14 chart-skill agents and found a 15th in BA).
+- **The staged release was not promoted and not booted** — by design.
+- **Not run at all**: `tests/unit/test_disk_sweep_fence.py` (22 base-red), `tests/test_spawn_team_members.py`
+  (21 base-red), the aegis family pack's non-registry legs, `tests/services/test_skill_roster_manifest.py`
+  (base-red drift; BA is not in `roster.md`), the full `tests/test_api.py` beyond the version node + the
+  failure-set comparison above, `uv lock --check`.
+- **No ceremony check proves a SEAL row for the edited leader/sonic-leader files** — not in the seal map.
 
 ## Known risks
 
 - **The DB read surface was OMITTED, deliberately** (Addendum #2 item A + board `wi-17f01176`).
-  `infra_assets.attributes` holds live infrastructure credentials in cleartext and is readable by
-  anything with SELECT. Neither read surface can exclude it: `db_postgres_dml_select`
-  (`daemon/tools/db_tools.py`) validates SELECT-only with a KEYWORD guard and NO table denylist,
-  and the ensemble databases ARE registered as external connections (`ensemble_prod`, `ensemble_dev`
-  are in the `db_connections` registry), so a BA with `db` could SELECT that table. `ens-db`
-  (`daemon/tools/ens_db_tools.py`) is the ensemble's own DB, privileged and maintenancer-only, with
-  the same exposure plus write tools. Per the instruction, the grant is omitted and reported rather
-  than made silently — **the Emperor's call**: (a) a table-denylist in the shared SELECT guard
-  (a daemon source change, its own commission), or (b) a BA-scoped read-only PG role with
-  `REVOKE SELECT ON infra_assets` plus a dedicated `db_connections` row (operator-side).
-  Until then BA analyses documents and code, not live tables.
-- **Prompt artifacts ride the release as repo-file edits** (Addendum #2). If a DB `prompt_versions`
-  OVERRIDE exists for `agents/ari/rule.md`, `agents/ari/workflow.md`, `agents/leader/workflow.md` or
-  `agents/sonic-leader/rule.md`, it wins over the file at runtime (the override store resolves
-  selected/approved content before the on-disk fallback). This lane did NOT query the live DB, so
-  the existence of such overrides is UNKNOWN.
-- **The seal rows and the baseline must move together.** The two ari seal rows are re-pinned in the
-  same commit as the ari bytes; a later lane that regenerates the baseline without re-pinning the
-  seal hard-reds `test_the_seal_map_is_zero_stale`.
-- **The `sonic_agent_defs_unit_test` pack is still RED (static)** on five BASE-PROVEN legs
-  (A9 / A12 / A25 / A26 / A27 — the steady-team fence's fixed base range and missing
-  sonic-leader workflow literals). This lane's A8 leg (baseline 221/20) is GREEN; the pack's
-  self-test matrix stayed fully sensitive (12 counter-mutation legs, all RED as predicted).
-- **`tests/unit/test_frontend_lane_agents_fence.py::…::test_lane_diff_touches_no_agents_path` is
-  RED** — its fixed lane base (`4bf02c122a`) already contained 53 `agents/` paths at the commission
-  base, so ANY later `agents/` edit reds it. Re-scoping `LANE_BASE` belongs to that lane's owner.
-- **`tests/unit/test_persona_neutrality.py` is RED** — pre-existing lore hits in `CHANGELOG.md` and
-  skill-template files (byte-identical multiset base vs merged).
-- **Tool-hazard note**: one coder's `edit_file` with a RELATIVE path wrote into the MAIN checkout
-  (`/home/nea/ensemble-src`); it was reverted immediately and the canonical tree was verified to
-  carry none of this lane's bytes. Any sibling lane editing by relative path may have written
-  outside its worktree.
-- **RAM pressure** repeatedly refused bash execs fleet-wide mid-lane (anomaly `816f8fd7`); every
-  refused command was retried and no verification step was silently skipped.
-- **The stage worktree is left OPEN on purpose** (a release-stage tree is closed by the ceremony
-  lane after the promote — `docs/runbooks/stage-tree-lifecycle.md`).
+  `infra_assets.attributes` holds live infrastructure credentials in cleartext, readable by anything with
+  SELECT. Neither read surface can exclude it: `db_postgres_dml_select` (daemon/tools/db_tools.py) is a
+  keyword SELECT guard with NO table denylist, and `ensemble_prod`/`ensemble_dev` ARE registered external
+  connections; `ens-db` (daemon/tools/ens_db_tools.py) is the ensemble's own DB, privileged and
+  maintenancer-only, with the same exposure plus write tools. Reported, not granted silently — **the
+  Emperor's call**: (a) a table-denylist in the shared SELECT guard (daemon source change, own commission),
+  or (b) a BA-scoped read-only PG role with `REVOKE SELECT ON infra_assets` + a dedicated `db_connections`
+  row (operator-side). Until then BA analyses documents and code, not live tables.
+- **D1 class — innate skills are grants.** `INNATE_SKILL_TOOL_CATEGORIES` (instance.py:208) maps `chart`,
+  `todo`, `dynamic-skill`, `skill-evolution`, `question` to tool categories that are APPENDED to the allow
+  list at load and at instance build. Any future agent author who adds an innate skill for its PROSE is
+  granting a tool surface; the BA pack now pins the effective (post-expansion) surface through the real
+  expansion + the real category map, with M13 as the tripwire — copy that pattern for the next agent.
+- **D2 — `write_file` overwrites.** BA's "create-only" document discipline is prompt-level (Cardinal 3 /
+  Guideline 7); `edit_file` is the only structural denial. A future hardening would be a write-scope
+  mechanism (none exists today — `read_scope` has no write twin).
+- **Prompt artifacts ride the release as repo-file edits** (Addendum #2). If a DB `prompt_versions` OVERRIDE
+  exists for `agents/ari/rule.md`, `agents/ari/workflow.md`, `agents/leader/workflow.md` or
+  `agents/sonic-leader/rule.md`, it wins over the file at runtime. This lane did NOT query the live DB.
+- **The superseded v0.32.121 stage** (`releases/v0.32.121/`, tree `ensemble-src-wt-stage-v0.32.121`,
+  claim row `wt.claim.ba-agent-stage-v032121`) carries the D1 defect — NEVER promote it; the ceremony lane
+  closes its tree after the v0.32.122 promote.
+- **The seal rows and the baseline must move together** — a later baseline regen without the ari seal
+  re-pin hard-reds `test_the_seal_map_is_zero_stale`.
+- **The `sonic_agent_defs_unit_test` pack is RED (static)** on five BASE-PROVEN legs (A9 / A12 / A25 / A26 /
+  A27); A8 green; its self-test matrix fully sensitive. `tests/unit/test_frontend_lane_agents_fence.py`
+  (fixed lane base already contained 53 `agents/` paths) and `tests/unit/test_persona_neutrality.py`
+  (CHANGELOG lore hits) are base-proven reds outside this lane.
+- **`list_tools_by_category()` is EMPTY in a unit env** (populated at instance build) — a unit pin that
+  trusts it alone is vacuous; the BA pack merges the registry's AST scan instead (anomaly `5f7bac91`).
+- **Tool-hazard note**: one coder's `edit_file` with a RELATIVE path wrote into the MAIN checkout; reverted,
+  canonical tree verified clean of this lane's bytes.
+- **RAM pressure** refused bash execs fleet-wide throughout (anomaly `816f8fd7`); the FE build needed
+  `NODE_OPTIONS=--max-old-space-size=1100` to survive the exec RAM cap; the stage's `rollback_safe`
+  derivation refuses on the whole-corpus DDL scan and needs the explicit `ENSEMBLE_ROLLBACK_SAFE=1` backed
+  by a proven EMPTY migration delta (`git diff --name-only <prev-tag>..<tag> -- daemon/migrations/` = 0).
+- **The new stage worktree is left OPEN on purpose** (closed by the ceremony lane after the promote).
 
 ## How to verify
 
 Run in the merged tree (`feature/ba-agent` tip):
 
 ```bash
-cd <repo> && .venv/bin/python -m pytest tests/unit/agents/test_ba_agent.py -q
-bash test/packs/ba_agent_unit_test.sh                      # RESULT: PASS (260 passed, 7 deselected)
-python3 scripts/protection/generate_prompt_artifact_baseline.py --check --tree .   # OK — 221
-.venv/bin/python -m pytest tests/unit/test_ari_pm_terminology_pins.py \
-  tests/unit/test_anomaly_report_duty_prompts.py tests/unit/test_anomaly_report_grant_pins.py \
-  tests/unit/test_pok_grant_pins.py tests/unit/test_sonic_leader_agent.py \
-  tests/unit/test_maintenancer_agent.py tests/unit/test_blueprint_scope.py -q
-git diff --name-only 45376a676..feature/ba-agent
+cd <repo> && PYTHONPATH="$PWD" .venv/bin/python -m pytest tests/unit/agents/test_ba_agent.py -q      # 49 nodes incl. runtime-path + M13
+bash test/packs/ba_agent_unit_test.sh                       # RESULT: PASS (262 passed, 7 deselected)
+python3 scripts/protection/generate_prompt_artifact_baseline.py --check --tree .    # OK — 221
+.venv/bin/python -m pytest tests/unit/test_ari_pm_terminology_pins.py tests/unit/test_sonic_leader_agent.py \
+  tests/unit/test_anomaly_report_duty_prompts.py tests/unit/test_anomaly_report_grant_pins.py -q
+.venv/bin/python -c "import json;from daemon.tools.instance import expand_allow_for_innate_skills as e;m=json.load(open('agents/ba/meta.json'));print(e(m['tools']['allow'],m['innate_skills']))"   # no 'chart'
+git diff --name-only 7b0a37346..feature/ba-agent             # the fix delta: meta.json, test_ba_agent.py, PACKS.md, 4 version sites, this file
 ```
 
-Front-door + roster facts to read directly: `agents/ari/rule.md` (Default Delegation Targets row for
-`ba`), `agents/ari/workflow.md` (Triage Decision Matrix row), `agents/leader/meta.json` +
-`agents/sonic-leader/meta.json` (`"ba"` last on both rosters), `agents/ba/meta.json` (exact grant +
-the denials), `agents/ba/rule.md` (duty block last), `tests/unit/agents/test_ba_agent.py` (the
-contract + its counter-mutation matrix).
+Read directly: `agents/ba/meta.json` (`innate_skills: ["todo"]`, version 1.0.1), the chart absence reason
+and `test_runtime_path_no_chart_grant_through_innate_expansion` / `test_M13_…` in
+`tests/unit/agents/test_ba_agent.py`, `agents/ari/rule.md` (the `ba` delegation row), both leader metas
+(`"ba"` last).
 
 ## Bash-raises used
 
-- NONE of the frozen bash rule's explicit-raise kind (no command exceeded the 600 s default, hard
-  cap 1800 s).
-- Long operations ran as BACKGROUND processes (`proc`), never as blocking bash: the merged-tree
-  pytest scopes, both pack wrappers, the frontend build (`_build_frontend.sh`) and the staged
-  release (`stage.sh live`). No `--allow-stale-stage` override was used; no
-  `scripts/bump-pipeline-floor.sh` was run (the pipeline floor is current at the cut).
+- NONE of the frozen bash rule's explicit-raise kind. Long operations ran as BACKGROUND processes (`proc`)
+  or under the bash tool's own unit with the tool's computed MemoryMax: the pytest scopes, both pack
+  wrappers, the FE build (`_build_frontend.sh`) and `stage.sh live`. No `--allow-stale-stage`; no
+  `scripts/bump-pipeline-floor.sh` (the floor is current; the stage validated the floor/stamp pair).
 
 ## Complexity self-assessment
 
-**medium** — as assessed at plan-open and unchanged by the execution. A pattern-copy agent addition
-(5 prompt files + meta) with precedented pin ripples, two one-line roster edits with charter
-paragraphs, two ari table rows, a generator-run baseline re-stamp, two seal re-pins, a version bump,
-one new pin pack with a self-proven mutation matrix, and a staged release. No daemon code, no
-migration, no new tool category, no privilege grant. The one judgement call that could have been
-high — the DB read surface — was resolved by OMISSION + precise report (the Emperor's decision),
-which kept the commission inside the speed lane.
+**medium** — as assessed at plan-open and unchanged by the fix round. The fix round was a one-file grant
+correction (`meta.json`) plus a re-aimed pin (real expansion + real category map + M13) and a release
+re-cut; no `.md` artifact changed. The one judgement call that could have been high — the DB read surface —
+was resolved by OMISSION + precise report (the Emperor's decision).
