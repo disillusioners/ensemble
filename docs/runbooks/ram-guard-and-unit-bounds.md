@@ -445,7 +445,7 @@ by the no-upper-clamp rule). Here: **8,367 MiB = 8.171 GiB**, `ceiling_source = 
    8.88 GiB box bound.
 
    **SUPERSEDED (pre-D2) — live (measured 2026-12-21T20:28Z):** the "raise to 4 GiB is void"
-   verdict is **REVERSED** — 4 GiB is the live absolute ceiling hard cap (the EXPLICIT `RAM_GUARD_CEILING_MIB` path is NOT clamped to the 4 GiB hard cap — `daemon/services/ram_guard/ceiling.py:137-138` returns `int(ceiling_mib) * MIB` directly).
+   verdict is **REVERSED** — 4 GiB is the live hard cap on the DERIVED ceiling (0.50 × MemAvailable-at-spawn, floor 256 MiB, re-derived per spawn); the EXPLICIT `RAM_GUARD_CEILING_MIB` path (row L20) is **not** clamped to it (`daemon/services/ram_guard/ceiling.py:137-138` returns `int(ceiling_mib) * MIB` directly).
    (`RAM_GUARD_CEILING_HARD_CAP_BYTES`, `daemon/services/ram_guard/ceiling.py:68`;
    `daemon/config.py:1950-1958`; boot line `per_exec_ceiling=4294967296`, measured
    2026-12-21T10:09:52Z); the live aggregate bound is the fleet/lane ledger
@@ -457,7 +457,7 @@ pre-D2 `3072 MiB` / `3 GiB` knob guidance and the "raise to 4 GiB is void" verdi
 `RAM_GUARD_CEILING_MIB=3072` is a legal **explicit** override (`daemon/config.py:1745-1758`) but is
 **never** the default and **never** the fallback; the live detection-failure fallback is **256 MiB**
 with `ceiling_source="floor-fallback"` (`daemon/services/ram_guard/ceiling.py:144-152`); and the
-**4 GiB** figure is now the **absolute ceiling hard cap** (the EXPLICIT `RAM_GUARD_CEILING_MIB` path is NOT clamped to the 4 GiB hard cap — `daemon/services/ram_guard/ceiling.py:137-138` returns `int(ceiling_mib) * MIB` directly).
+**4 GiB** figure is now the **hard cap on the DERIVED ceiling** (0.50 × MemAvailable-at-spawn, floor 256 MiB, re-derived per spawn); the EXPLICIT `RAM_GUARD_CEILING_MIB` path (row L20) is **not** clamped to it (`daemon/services/ram_guard/ceiling.py:137-138` returns `int(ceiling_mib) * MIB` directly).
 (`RAM_GUARD_CEILING_HARD_CAP_BYTES`, `daemon/services/ram_guard/ceiling.py:68`;
 `daemon/config.py:1950-1958`) — it is **live and binding** (the boot line resolved
 `per_exec_ceiling=4294967296`, measured 2026-12-21T10:09:52Z), so the pre-D2 "4 GiB is void"
