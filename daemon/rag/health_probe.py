@@ -186,6 +186,39 @@ class RagHealthState:
     alert_fired_at: str = ""
     recovery_at: str = ""
     last_transition: str = ""  # "" | "alert" | "recovery"
+    # ── the PENDING-NOTICE protocol (E8 adopted in-lane, §5.3 item 6) ──
+    #: The notice awaiting delivery across a crash window:
+    #: ``"alert" | "recovery" | ""`` (empty = none). Set AT THE SAME
+    #: SAVE that records the transition edge; cleared by the delivery
+    #: writer in the post-delivery re-lock/re-load step (N1a) ONLY IF
+    #: the re-loaded pending still matches the payload just delivered.
+    pending_notice: str = ""
+    #: Whole-second EPOCH (INT — NOT float, NOT str) of the moment the
+    #: pending was set; the grace-window reference (N1b). WHY INT (N-04,
+    #: leader ruling 2026-12-21): the shared loader coerces numerically
+    #: ONLY ``bool`` defaults and ``int`` defaults; every OTHER default —
+    #: ``float`` included — falls to the ``str(value)`` branch, so a float
+    #: field would RELOAD AS A STRING and ``now - pending_since`` would
+    #: raise TypeError, silently skipping the clearing write (the pending
+    #: would become immortal). The loader is NOT edited for this.
+    #: (Cited by SYMBOL on purpose: the loader's ``isinstance(default, bool)``
+    #: branch, its ``isinstance(default, int)`` branch and the
+    #: ``str(value)`` fallback — line numbers rot on every edit.)
+    pending_since: int = 0
+    #: F-05 DEFERRED-CLEAR MARKER (a MECHANISM, not a record) — the
+    #: DELIVERED payload as ``"<kind>:<pending_since>"`` ("" = none),
+    #: written ONLY under the state lock. Meaning: "this pending was
+    #: already delivered; it awaits only its clear". The next locked
+    #: cycle clears the pending WITHOUT re-delivering it, and NO leg
+    #: re-delivers a pending carrying it (the helpers live in
+    #: ``daemon/rag/health_probe_ownership.py``: ``pending_awaits_clear``,
+    #: ``pending_delivered_payload``, ``mark_pending_delivered``,
+    #: ``clear_delivered_pending``). Declared STR (never float/dict): the
+    #: shared loader's ``str(value)`` branch round-trips it exactly, and
+    #: a float would reload as a STRING anyway (the exact N-04 trap this
+    #: avoids). A marker that fails to parse is treated as ABSENT
+    #: (fail-safe: a bounded duplicate, never a stuck pending).
+    pending_clear_deferred: str = ""
 
 
 # The dataclass fields are only known after the class body — fill it in now.
@@ -681,6 +714,51 @@ def _apply_recovery(state: RagHealthState, stamp: str) -> None:
     state.alert_active = False
     state.recovery_at = stamp
     state.last_transition = "recovery"
+
+
+# ── the transition edge + the 1-in-N selector (§2.5: MOVED HERE
+#    VERBATIM from the Leg-B runner so BOTH legs share one definition;
+#    the runner imports these from this module in its own fold-in) ─────
+
+
+def _detect_transition(previous: Any, current: Any) -> str:
+    """Derive the transition: ``none`` | ``alert`` | ``recovery``.
+
+    The alert-active EDGE is the primary signal (it is exactly the
+    threshold crossing); the recorded ``last_transition`` is the fallback
+    for a core that reports transitions differently.
+    """
+    was_active = bool(getattr(previous, "alert_active", False))
+    now_active = bool(getattr(current, "alert_active", False))
+    if not was_active and now_active:
+        return "alert"
+    if was_active and not now_active:
+        return "recovery"
+    recorded = getattr(current, "last_transition", None)
+    if recorded in ("alert", "recovery") and recorded != getattr(
+        previous, "last_transition", None
+    ):
+        return str(recorded)
+    return "none"
+
+
+def select_check(cycles: int, fidelity_every: int) -> str:
+    """The 1-in-N fidelity selection — ONE request per cycle.
+
+    The fidelity POST runs on 1 cycle in N, the health GET on the
+    others (2 health GETs + 1 fidelity POST per 3 cycles at the
+    default ``fidelity_every=3``). Moved verbatim from the runner's
+    inline selection (the runner's ``state``/``args`` plumbing stays
+    in the caller) so both legs pick the SAME check for the SAME
+    cycle number (the shared state file's ``cycles`` is the counter).
+    """
+    fidelity_every = max(1, int(fidelity_every))
+    check = (
+        "fidelity"
+        if (cycles % fidelity_every) == (fidelity_every - 1)
+        else "health"
+    )
+    return check
 
 
 # ── the payloads ───────────────────────────────────────────────────────

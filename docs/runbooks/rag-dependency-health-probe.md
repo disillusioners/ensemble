@@ -21,7 +21,9 @@ unit is an operator step — this module installs, enables and starts nothing.
 | Stop the probe entirely | `systemctl --user disable --now ensemble-rag-health-probe.timer` |
 | Silence the ari-seat (chat) leg only | `ENSEMBLE_NOTIFY_USER_ENABLED=false` (the ari-room leg continues; to silence both, stop the probe) |
 | Dry run | `--capture-only` (or `RAG_HEALTH_CAPTURE_ONLY=1`) |
-| State file | `$XDG_STATE_HOME/ensemble/rag-health-state.json` (else `~/.local/state/ensemble/rag-health-state.json`) |
+| State file | `$XDG_STATE_HOME/ensemble/rag-health-state.json` (else `~/.local/state/ensemble/rag-health-state.json`) — **override it with `RAG_HEALTH_STATE_FILE`, identically for BOTH legs (§11)** |
+| Silence the IN-DAEMON leg only | `ENSEMBLE_RAG_HEALTH_PROBE_ENABLED=0` (the transitional kill switch — deployment step 1; removed as step 5, §12) |
+| Check that an alert would actually land | `--check-surfaces` — read-only, sends nothing; exit 0 = every surface resolves, exit 5 = at least one does not (§13) |
 | Full-outage detection bound | ~3–4 minutes |
 | Fidelity-only break detection bound | ~9 minutes |
 
@@ -46,6 +48,7 @@ the **blindness**.
 | Path | Role |
 |---|---|
 | `daemon/rag/health_probe.py` | Probe core: config load, the two probe shapes, streak counters, state file. |
+| `daemon/rag/health_probe_ownership.py` | The SHARED ownership protocol: the lease reader, the cross-process lock, the state-path resolution and the pending/deferred-clear helpers. **Both legs import it — neither re-implements it.** |
 | `daemon/services/rag_health_delivery.py` | Delivery: the ari-seat leg (house `notify_user`) and the ari-room leg (`RoomChatService.append_message`), plus the capture seam. |
 | `scripts/maintenance/rag_health_probe.py` | Runner: thin CLI over the probe core (flags in §3). |
 | `tests/manual/rag-health-probe/ensemble-rag-health-probe.service` | systemd user unit (one probe run) — NON-SHIPPING repo artifact. |
@@ -81,6 +84,13 @@ hardcoded**.
 | `LIGHTRAG_API_KEY` | API key for the fidelity POST. **The probe never prints the api key** — not on stdout, not in `--json` output, not in alerts or the capture file. |
 | `LIGHTRAG_WORKSPACE` | Workspace id used by the fidelity POST body. |
 | `LIGHTRAG_TIMEOUT` | Per-request timeout for the probes (default `120` s). |
+| `RAG_HEALTH_STATE_FILE` | **MANDATORY** — the shared latch file (both legs). See §11. |
+| `RAG_HEALTH_PENDING_GRACE_SECONDS` | The pending-notice grace window (default `300` s). See §11. |
+| `RAG_HEALTH_CAPTURE_ONLY` | `1` ⇒ every notice is CAPTURED, never sent. A **silent dead alert** — the runner warns on stderr when it is set. |
+| `RAG_HEALTH_CAPTURE_FILE` | Where the capture seam writes (the runner's `--capture-file` sets it). |
+| `RAG_HEALTH_TEST_ROOM_ID` | Post to THIS room instead of the active system ari room — the **test-room override** for the real-send proof. Never production. |
+| `ENSEMBLE_RAG_HEALTH_PROBE_ENABLED` | `0` ⇒ the IN-DAEMON leg does not register itself (the transitional kill switch, deployment step 1). It is **not** read by the out-of-daemon runner. |
+| `ENSEMBLE_NOTIFY_USER_*` | The house notify knobs (the whole family is applied — see the allowlist below). |
 
 ### The env allowlist the runner applies
 
@@ -126,14 +136,15 @@ runner's engine builder falls back to `POSTGRES_HOST` / `POSTGRES_DB` /
 
 | Flag | Meaning |
 |---|---|
-| `--env-file` | Path to the daemon `.env` to read (default: the daemon's own `.env`). |
-| `--state-file` | Override the durable state path (see §5). |
+| `--env-file` | Path to the daemon `.env` to read (default: the repo checkout's own `.env`). |
+| `--state-file` | Override the durable state path (see §5 and §11). The unit passes it EXPLICITLY. |
 | `--host` | Override `LIGHTRAG_HOST` for a single run (diagnostics only). |
 | `--interval` | Seconds between cycles (default `60`). |
 | `--threshold` | Consecutive failures **per check** before the alert fires (default `3`). |
 | `--fidelity-every` | Run the fidelity probe every Nth cycle (default `3`). |
 | `--capture-only` | Dry run: evaluate and persist state, deliver into the capture seam instead of the real surfaces. |
 | `--capture-file` | Capture output path (implies capture-only). |
+| `--check-surfaces` | Resolve the delivery surfaces WITHOUT sending anything (the operator precheck, §13). Exit `0` = every surface resolves, `5` = at least one does not. |
 | `--json` | Emit one JSON status line per cycle (machine-readable; scripts and evidence). |
 
 ## 4. Interval + threshold
@@ -290,15 +301,23 @@ Three levers, broadest first:
 3. **`--capture-only`** — a dry run: the probe evaluates and persists state but
    delivers into the capture seam.
 
+4. **The in-daemon leg's kill switch** — `ENSEMBLE_RAG_HEALTH_PROBE_ENABLED=0`
+   unregisters the IN-DAEMON leg only (the out-of-daemon runner keeps
+   probing). It exists for the deployment order (§12): it is the control
+   that prevents the transitional DOUBLE ALERT while the checkout is still
+   stale. **It is transitional**: it is REMOVED as deployment step 5, and
+   that removal is a TRACKED operator action — see §12.
+
 ### Exit codes (the runner's)
 
 | Code | Meaning |
 |---|---|
-| `0` | A cycle completed — **including** an alert or recovery transition (a detected outage is a SUCCESSFUL probe, not a tool failure). |
+| `0` | A cycle completed — **including** an alert or recovery transition (a detected outage is a SUCCESSFUL probe, not a tool failure). It is also the code for a skipped cycle (the lease stood the runner down, the lock was busy, or the min-gap guard fired). |
 | `1` | Unexpected internal error (a sibling module missing, or a delivery error). |
 | `2` | Usage error (argparse). |
 | `3` | Configuration error — no `LIGHTRAG_HOST` in the env file and no `--host`. |
 | `4` | A notice was due, capture is off, and **NO surface delivered it** — every surface refused or failed. |
+| `5` | `--check-surfaces` only: at least one delivery surface did **not** resolve. Nothing was sent either way. |
 
 **Re-arming, stated plainly:** removing the state file **re-arms the alert** —
 the next failure starts a fresh streak. Deleting the state file is not a durable
@@ -349,3 +368,266 @@ the **time to know**. No degrade path is proposed here.
 - Not a change to the boot gate.
 - Not a change to any daemon start-up path.
 - Not a release.
+
+---
+
+## 11. The ownership protocol (both legs, ONE latch)
+
+There are **two** probes for the same dependency:
+
+| Leg | Where it runs | When it runs |
+|---|---|---|
+| **Leg A** — the in-daemon maintenance job | inside the daemon | every 60 s, while the daemon is alive |
+| **Leg B** — the out-of-daemon runner | a systemd timer | every 60 s, **including while the daemon is dead** |
+
+They share **ONE** latch file (one `alert_active`), so a transition latched
+by one leg suppresses the other. Two separate latch files would re-alert
+the same outage after a takeover. The shared protocol lives in
+`daemon/rag/health_probe_ownership.py` and **both legs import it** —
+neither re-implements it.
+
+### 11.1 `RAG_HEALTH_STATE_FILE` is MANDATORY
+
+Both legs resolve the latch file through ONE point: the env
+`RAG_HEALTH_STATE_FILE` → else the core's default path. The unit passes it
+EXPLICITLY (`--state-file "${RAG_HEALTH_STATE_FILE}"`).
+
+> **The #1 damage mode.** If the daemon's env and the timer's env resolve
+> **different** paths, the lease never stands Leg B down (≈120 requests/hour
+> against a host with two outages today) and the latch **splits** — a
+> **DOUBLE ALERT on every new outage**. Set the SAME value in the daemon's
+> env AND in the unit's `EnvironmentFile` (the same live env file), so both
+> legs read the same path by construction.
+
+### 11.2 The lease (FAIL-OPEN) and the receipt reasons
+
+Leg A writes an owner heartbeat (a sidecar next to the state file) after
+each state save. Leg B reads it and stands down **only** for a healthy,
+fresh owner; **any doubt means no owner ⇒ Leg B probes**. A dead pid, a
+corrupt sidecar or a heartbeat beyond the hard-stale bound (300 s) all
+mean "probe".
+
+The receipt's `reason` carries the regime:
+
+| Reason | Meaning | Leg B's action |
+|---|---|---|
+| `owner_lease` | a healthy daemon owner stands this leg down | **skipped** — no request, no state write, exit 0 |
+| `lease_unreadable` | the sidecar is missing/corrupt/unparseable | probes (fail-open) |
+| `lease_stale` | the heartbeat is older than the lease but the pid is alive | probes |
+| `owner_dead` | the owning pid is not alive (takeover) | probes |
+| `busy` | the peer holds the cross-process lock | **skipped** — exit 0 |
+| `pending_clear_deferred` | the delivery succeeded but the pending could **not** be cleared under the lock (the bounded re-lock wait was exhausted) — the durable stamp was **skipped**, no unlocked write was made | the pending survives; the next process re-delivers it once after the grace |
+| *(the probe's own reason)* | a normal cycle | the probe's classification, with the lease regime in brackets: `HTTP 500: ... [lease_unreadable]` |
+
+The regime in the receipt is what tells you whether the net runs in the
+healthy regime (≈60 requests/hour) or the degraded one (≤≈120 requests/hour).
+
+**Takeover timing (D11).** A daemon death is NOT announced within a single
+tick: the soft lease is 180 s, so a dead owner is still trusted until that
+lease elapses — takeover takes **≈180–240 s** (the 180 s soft lease plus up
+to one 60 s runner tick). The earlier "≤60 s" wording was wrong; the code's
+soft-lease behaviour is the authority.
+
+**Lease knobs (D12).** `OWNER_LEASE_SECONDS` (180) and
+`RAG_HEALTH_OWNER_HARD_STALE_SECONDS` (300) are **named as env vars but
+hard-coded** in `daemon/rag/health_probe_ownership.py` — they are NOT
+operator-facing env vars today; changing them requires a code edit. The
+owner heartbeat sidecar is a separate file named
+`<state-file>.owner.json` (suffix `.owner.json`) written next to the
+shared state file; it carries its own schema and its own (float) epoch
+timestamp and never travels through the shared state loader.
+
+### 11.3 The cross-process lock
+
+Both legs take an exclusive, **non-blocking** `fcntl.flock` on
+`rag-health-state.lock` (next to the state file) around
+**load → probe → evaluate → save**. The loser skips the cycle
+(`reason="busy"`, exit 0). The lock is **released for the delivery window**
+— delivery can take seconds, and holding the lock would stall the peer.
+
+### 11.4 The pending notice, the clearing write and the grace window
+
+- The transition edge sets `pending_notice` (`"alert"`/`"recovery"`) and
+  `pending_since` (a **whole-second epoch int**) **in the same save** that
+  records the edge.
+- **The clearing write:** after a successful delivery the writer **re-takes
+  the lock, re-loads the state** and clears the pending **ONLY IF the
+  re-loaded pending still matches the payload it just delivered** (the N1a
+  predicate). The clear predicate is `delivered=True` **OR**
+  `captured=True` — capture is the evidence sink. A **failed** delivery
+  leaves the pending set (the retry is intended behaviour, not a storm).
+- **The grace window** (`RAG_HEALTH_PENDING_GRACE_SECONDS`, default 300 s):
+  an INHERITED pending (one this leg did not create) is re-delivered only
+  OUTSIDE the window — the writer's delivery window is protected and
+  duplicates are bounded.
+- **The deferred-clear marker:** if the post-delivery re-lock cannot be
+  taken, the pending is **not** cleared; the delivered payload is stamped
+  as `pending_clear_deferred = "<kind>:<pending_since>"` and the **next**
+  cycle clears it **without re-delivering** it. The gate **compares** the
+  marker with the file's pending, and a marker that does not match is
+  cleared as stale — so a dangling marker can never permanently suppress
+  the alert channel.
+  **The stamp is attempted UNDER THE LOCK, with a bounded retry** (the peer
+  holds the flock across its own probe request, so the re-lock is polled:
+  0.2 s interval, 10 s total budget). **If the lock cannot be taken
+  within that budget the stamp is SKIPPED — there is NO unlocked write:**
+  the pending survives without a marker and the next process re-delivers
+  it **once** after the grace (a bounded duplicate — the room-post cap
+  and the seat ledger bound it). An unlocked write could instead clobber
+  the peer's concurrent update, and that update is a fresh alert edge: a
+  **lost alert**. A bounded duplicate is the acceptable trade; a lost
+  alert is not.
+- **AT-LEAST-ONCE, not exactly-once.** One alert **edge** per outage (one
+  `alert_fired_at`); a *delivery* may repeat when it failed, bounded by the
+  grace window, the lease and the room-post cap. The guarantee is
+  never-zero.
+
+### 11.5 The kill switches
+
+`ENSEMBLE_RAG_HEALTH_PROBE_ENABLED=0` unregisters **Leg A only** (no
+heartbeat ⇒ Leg B probes). `ENSEMBLE_NOTIFY_USER_ENABLED=false` gates the
+chat leg on **both** legs. The room leg is the always surface.
+
+---
+
+## 12. The deployment order (five steps, no ambiguity)
+
+The deployed unit executes a **checkout** — and that checkout is a
+separate tree from the one the merge lands in. Landing on `origin/latest`
+does **not** put the lease/flock/pending-clearing code where the timer
+executes.
+
+> **0. INSTALL + ENABLE + START the timer.** The unit was **never
+> installed** on 2026-12-21 ⇒ **zero instrument coverage**. The deployment
+> is not complete until the timer is installed, enabled and running
+> (`systemctl list-timers` shows a NEXT elapse).
+>
+> **1.** Set `ENSEMBLE_RAG_HEALTH_PROBE_ENABLED=0` on the daemon (Leg A does
+> not exist yet).
+>
+> **2. [OPERATOR]** Advance the checkout the unit executes to ≥ the merge
+> commit — **or** repoint the unit's `ExecStart` to the release tree.
+>
+> **3.** Verify **from the unit's own `ExecStart` path** that the lease
+> **and** the deferred-clear marker are present and working:
+> `grep -c owner_lease <ExecStart script>` ≥ 1 and
+> `grep -c pending_awaits_clear <ExecStart script>` ≥ 1 (a Leg B shipping
+> without the marker would pass an owner-lease-only check and then re-post
+> every cycle), and a stand-down run from that path returns
+> `reason=owner_lease` against a synthetic heartbeat.
+>
+> **4. [OPERATOR]** Promote — Leg A is staged (NOT yet armed; arming
+>    happens at step 5 via the kill-switch removal).
+>
+> **5. [OPERATOR]** Remove the kill switch. **This removal is a TRACKED
+> operator action**, and it is **evidenced by the state file's `cycles`
+> advancing** — that is what proves Leg A is live. If step 5 is skipped,
+> the goal is silently unmet, and the removal must stay on the open-actions
+> list until it is evidenced.
+
+**The transitional damage, stated plainly:** if Leg A goes live while the
+runner is still stale (the kill switch removed before steps 2/3), the stale
+runner **ignores the lease and the lock** ⇒ both legs probe (≤≈120
+requests/hour) **and the boot-window race is open ⇒ a DOUBLE ALERT is
+possible** — not merely a rate overrun. Removing the kill switch before
+step 3 is the one ordering mistake that converts a rate overrun into a
+double alert.
+
+### 12.1 Repointing rules (the script path MUST move)
+
+- The **interpreter** path (`/home/nea/ensemble-src/.venv/bin/python`) may
+  stay while the dependencies are unchanged.
+- The **script path MUST move** to the tree that carries the merge, and the
+  moved runner **must import the core, the ownership module and the
+  delivery module from that SAME tree** — the runner puts its own repo root
+  first on `sys.path`, so a moved script with a stale `daemon` package
+  earlier on the path would import the OLD core and split the latch. The
+  runner refuses to run when the shared ownership module resolves outside
+  its own tree.
+- **Verify** from the unit's environment:
+
+  ```bash
+  python -c "import daemon.rag.health_probe as m, \
+             daemon.rag.health_probe_ownership as o, \
+             daemon.services.rag_health_delivery as d; \
+             print(m.__file__, o.__file__, d.__file__)"
+  ```
+
+  The paths must be **inside the intended tree**.
+
+### 12.2 The SYSTEM-bus recommendation (and the user-bus hole)
+
+The user bus **dies with the user session**: a logged-out session means no
+timer, no probe. On 2026-12-21 the daemon was crash-looping **and** the net
+was blind — exactly the window this instrument exists for. The **SYSTEM bus
+is the RECOMMENDED deployment** for a net that must survive a logout (a
+user-bus unit dies at logout, leaving a crash-looping daemon with a blind
+net — the 2026-12-21 zero-coverage window).
+
+A SYSTEM-bus unit runs as **root** by default, so the service MUST carry
+the daemon identity:
+
+```ini
+[Service]
+User=<daemon uid>
+Environment=HOME=/home/<daemon user>
+Environment=XDG_STATE_HOME=/home/<daemon user>/.local/state
+```
+
+> **A SYSTEM-bus deployment without `User=` + `HOME` + `XDG_STATE_HOME` is
+> NOT an acceptable deployment of this lane.** Without them the latch files
+> are created **root-owned** and the shared latch **splits** — the daemon leg
+> and the timer leg then write two different state files ⇒ a double alert on
+> every new outage.
+
+The same `RAG_HEALTH_STATE_FILE` must be set for the daemon env and the
+unit (§11.1).
+
+---
+
+## 13. The operator precheck, and what the surfaces really do
+
+### 13.1 `--check-surfaces` (read-only)
+
+```bash
+scripts/maintenance/rag_health_probe.py --check-surfaces --env-file <env> [--state-file <path>]
+```
+
+It resolves the surfaces and **sends nothing**: no Discord message, no room
+post, no `notify_audit` ledger row, no state-file write. Exit `0` = every
+surface resolves; exit `5` = at least one does not (the receipt's `reason`
+carries the per-surface summary).
+
+If it exits `5`, the alert would be **undelivered**: for Leg B that is
+exit-4-in-the-journal (a visible dead surface), for Leg A an unread ring
+entry. Run it **before** the daemon is down and the alert has nowhere to go.
+
+### 13.2 The surfaces, precisely
+
+- **The ari-seat leg — Discord REST ONLY.** The leg talks to the Discord
+  REST API directly; it does **not** use the daemon's Discord gateway (the
+  daemon owns the gateway, and the gateway is exactly what is down during
+  the outage this instrument exists for).
+- **`agent_id="ari"`.** The notify tool is authorised for the `ari` agent
+  (`NOTIFY_AUTHORIZED_AGENT`); the room post carries the house's
+  system-author identity.
+- **No >2000 split.** The payload body is capped at 2000 chars
+  (`MAX_PAYLOAD_CHARS`), and the notify size gate **refuses** an
+  over-length body — the alert is **never split** into several messages.
+  One notice = one message.
+- **The room-post cap** (`MAX_ROOM_POSTS_PER_HOUR`, default 4) binds **Leg A
+  only** — the long-lived process. Leg B is one process per cycle and is
+  **not** cap-bounded: it posts at most one room message per cycle. The
+  duplicate-preventers for Leg B are the lease, the pending-clearing write
+  and the grace window.
+- **The test-room override** (`RAG_HEALTH_TEST_ROOM_ID`) posts to THAT room
+  instead of the active system ari room — the real-send proof uses it so a
+  proof never touches production.
+
+### 13.3 `last_success_ts` — what it means
+
+The metric family's `last_success_ts` is the timestamp of the **last
+SUCCESSFUL probe**, not the last run and not the last failure. A gap in it
+means "no successful probe since" — which, on a RAG outage, is the signal.
+It is deliberately NOT a "last attempt" timestamp: an attempt that failed
+must never make a broken dependency look alive.
