@@ -214,11 +214,12 @@ def build_rag_health_probe_executor(
             CAPTURE_ONLY_ENV,
         )
 
-    # Cross-cycle in-memory record of a deferred pending-clear (F-05):
-    # the state field could not be written in the failing cycle (no
-    # lock), so the flag is stamped into the state at the next
-    # successfully-locked save.
-    deferred_clear = False
+    # Cross-cycle in-memory DEFERRED-CLEAR payload (F-05): the
+    # ``(kind, pending_since)`` pair whose delivery succeeded but whose
+    # clear could not be persisted (the re-lock failed). The next LOCKED
+    # cycle stamps it into the state file and clears the pending if it
+    # still matches. ``None`` = nothing deferred.
+    deferred_clear: tuple[str, int] | None = None
 
     async def executor() -> None:
         """ONE probe cycle. Never raises; CancelledError propagates."""
@@ -275,32 +276,45 @@ def build_rag_health_probe_executor(
             config = RAGConfig.from_env()
             state = health_probe.load_state(state_path)
 
-            # ── F-05 RETRY: the DEFERRED CLEAR (the flag is the
-            #    MECHANISM, not a record) ────────────────────────────
-            # A pending that was ALREADY DELIVERED but could not be
-            # cleared (the post-delivery re-lock failed) carries
-            # ``pending_clear_deferred=True``. The delivery already
-            # SUCCEEDED — the only missing step is the CLEAR, so it
-            # must NOT be delivered again: it is cleared here, under
-            # the lock, on the very next cycle. The in-memory
-            # ``deferred_clear`` covers the window where the flag could
-            # not be written yet (the failing cycle held no lock).
-            if deferred_clear or bool(
-                getattr(state, "pending_clear_deferred", False)
-            ):
-                cleared_kind = getattr(state, "pending_notice", "") or ""
-                state.pending_notice = ""
-                state.pending_since = 0
-                state.pending_clear_deferred = False
-                deferred_clear = False
-                health_probe.save_state_atomic(state_path, state)
-                await _write_heartbeat(state_path)
-                if cleared_kind:
+            # ── F-05: the DEFERRED-CLEAR retry (the marker is the
+            #    MECHANISM, shared by both legs) ──────────────────────
+            # ``deferred_clear`` is the in-memory payload the delivering
+            # leg could not persist (its re-lock failed). It is stamped
+            # HERE, under the lock, in the SAME save that may clear the
+            # pending: the marker is durable and peer-visible from this
+            # save on.
+            if deferred_clear is not None:
+                ownership.mark_pending_delivered(
+                    state, kind=deferred_clear[0], since=deferred_clear[1]
+                )
+            payload = ownership.pending_delivered_payload(state)
+            if payload is not None:
+                # The pending in the file was ALREADY DELIVERED: clear it
+                # WITHOUT re-delivering, but ONLY if it still MATCHES the
+                # delivered payload (the N1a predicate, shared with the
+                # post-delivery clear). A peer's fresh pending is left
+                # untouched and delivered normally.
+                if ownership.clear_delivered_pending(state, payload):
+                    health_probe.save_state_atomic(state_path, state)
+                    await _write_heartbeat(state_path)
+                    deferred_clear = None
                     logger.info(
                         "[rag-health] pending_clear_deferred RETRIED: cleared "
                         "the already-delivered pending '%s' WITHOUT "
                         "re-delivering it",
-                        cleared_kind,
+                        payload[0],
+                    )
+                    # The request below is this cycle's normal probe; the
+                    # cleared pending is fully handled.
+                else:
+                    logger.info(
+                        "[rag-health] pending_clear_deferred marker '%s:%s' "
+                        "no longer matches the file's pending (%s:%s) — the "
+                        "pending was replaced; it is delivered normally",
+                        payload[0],
+                        payload[1],
+                        getattr(state, "pending_notice", ""),
+                        _pending_since_int(state),
                     )
 
             # ONE request per cycle: fidelity on 1 cycle in N (awaited
@@ -363,13 +377,6 @@ def build_rag_health_probe_executor(
             # re-delivered only OUTSIDE the grace window (N1b) — inside
             # it, the writer's delivery window is protected.
 
-            # Stamp the F-05 deferral flag recorded by a previous cycle
-            # that could not re-take the lock (it could not write the
-            # state file then, so it lands here — at the next locked
-            # save).
-            if deferred_clear:
-                new_state.pending_clear_deferred = True
-
             health_probe.save_state_atomic(state_path, new_state)
             await _write_heartbeat(state_path)
 
@@ -378,16 +385,13 @@ def build_rag_health_probe_executor(
         pending_since = _pending_since_int(new_state)
         # int - int (R3): the clock and the field are the same type.
         pending_age = max(0, _now_epoch_seconds() - pending_since)
-        # F-05/F23: a pending carrying the deferral flag was ALREADY
-        # DELIVERED (it awaits only its clear, which the branch above
-        # performs on the next locked cycle). Neither this leg nor a
+        # F-05/F23: a pending carrying the deferred-clear marker was
+        # ALREADY DELIVERED (it awaits only its clear, performed by the
+        # locked branch above on the next cycle). Neither this leg nor a
         # peer may re-deliver it.
-        awaiting_clear = bool(
-            getattr(new_state, "pending_clear_deferred", False)
-        )
         should_deliver = (
             bool(pending)
-            and not awaiting_clear
+            and not ownership.pending_awaits_clear(new_state)
             and (
                 transition in ("alert", "recovery") or pending_age >= grace
             )
@@ -451,17 +455,17 @@ def build_rag_health_probe_executor(
             with ownership.state_lock(state_path) as reacquired:
                 if not reacquired:
                     # F-05 — DEFINED: do NOT clear (a clear without the
-                    # lock would race the peer); record the deferral
-                    # (the state field ``pending_clear_deferred`` + the
-                    # receipt reason ``pending_clear_deferred``); retry
-                    # the clear on the next cycle. The delivery is NOT
-                    # rolled back; the cycle is NOT an error. Leg B is
-                    # not cap-bounded (E9/N2), so a sustained outage can
-                    # still re-post until a clear succeeds — stated as
-                    # F23. The flag is written into the state file at
-                    # the next successfully-locked save (this cycle
-                    # holds no lock, so it MUST NOT write here).
-                    deferred_clear = True
+                    # lock would race the peer); keep the delivered
+                    # payload in memory; the NEXT LOCKED cycle stamps it
+                    # into the state file (durable, peer-visible) and
+                    # clears the pending if it still matches. The
+                    # WARNING + the ``pending_clear_deferred`` receipt
+                    # reason record it; the delivery is NOT rolled back;
+                    # the cycle is NOT an error.
+                    deferred_clear = (
+                        delivered_pending_kind,
+                        delivered_pending_since,
+                    )
                     logger.warning(
                         "[rag-health] pending_clear_deferred: the post-delivery "
                         "re-lock failed (%s stays set) — the clear is retried "
@@ -470,14 +474,11 @@ def build_rag_health_probe_executor(
                     )
                     return
                 current = health_probe.load_state(state_path)
-                if (
-                    getattr(current, "pending_notice", "") == delivered_pending_kind
-                    and _pending_since_int(current) == delivered_pending_since
+                if ownership.clear_delivered_pending(
+                    current,
+                    (delivered_pending_kind, delivered_pending_since),
                 ):
-                    current.pending_notice = ""
-                    current.pending_since = 0
-                    current.pending_clear_deferred = False
-                    deferred_clear = False
+                    deferred_clear = None
                     health_probe.save_state_atomic(state_path, current)
                     await _write_heartbeat(state_path)
                 else:

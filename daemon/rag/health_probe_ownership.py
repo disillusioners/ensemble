@@ -33,7 +33,7 @@ import os
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator
+from typing import Any, Iterator
 
 from daemon.rag import health_probe
 
@@ -66,6 +66,88 @@ RAG_HEALTH_OWNER_HARD_STALE_SECONDS = 300
 #: beyond it the sidecar is treated as unreadable (no owner). Positive
 #: ages — the normal case — are never clamped by this bound.
 OWNER_LEASE_AGE_CLAMP_SECONDS = 5
+
+# ── the DEFERRED-CLEAR protocol (F-05 / N1 / N2 / N5) ──────────────────
+# The marker ``RagHealthState.pending_clear_deferred`` is a STR carrying
+# the DELIVERED payload as ``"<kind>:<pending_since>"`` ("" = none). It is
+# written ONLY under the state lock, and it means: "this pending was
+# already delivered; it awaits only its clear". A reader recovers the
+# delivered ``(kind, since)`` pair from it, so the clear can be predicated
+# on the file's pending STILL MATCHING that pair (a peer's fresh pending
+# is never cleared un-delivered). Declared STR (never float): the shared
+# loader's ``str`` branch round-trips it exactly.
+PENDING_MARKER_SEPARATOR = ":"
+
+#: The marker kinds (the pending-notice vocabulary).
+_MARKER_KINDS = ("alert", "recovery")
+
+
+def pending_delivered_payload(state: Any) -> tuple[str, int] | None:
+    """The delivered ``(kind, pending_since)`` pair the marker carries.
+
+    Returns ``None`` when the marker is absent, empty, unparseable or of
+    an unknown kind. An unparseable marker is treated as ABSENT on
+    purpose: the fail-safe direction is a bounded duplicate delivery
+    (the caps), never a stuck pending that is neither delivered nor
+    cleared (a LOST alert).
+    """
+    marker = getattr(state, "pending_clear_deferred", "") or ""
+    if not isinstance(marker, str) or not marker:
+        return None
+    kind, separator, since_text = marker.partition(PENDING_MARKER_SEPARATOR)
+    if not separator or kind not in _MARKER_KINDS:
+        return None
+    try:
+        return kind, int(since_text)
+    except (TypeError, ValueError):
+        return None
+
+
+def pending_awaits_clear(state: Any) -> bool:
+    """THE DELIVERY-GATE PREDICATE: is this pending awaiting only its clear?
+
+    ``True`` ⇒ the pending was already delivered and NO leg may
+    re-deliver it; the next locked cycle clears it instead.
+    """
+    return pending_delivered_payload(state) is not None
+
+
+def mark_pending_delivered(state: Any, *, kind: str, since: int) -> None:
+    """Stamp the marker with the DELIVERED payload (call UNDER the lock).
+
+    Mutates ``state`` only; the caller saves it atomically while still
+    holding the lock (an unlocked state write would race the peer).
+    """
+    state.pending_clear_deferred = f"{kind}{PENDING_MARKER_SEPARATOR}{int(since)}"
+
+
+def clear_delivered_pending(
+    state: Any, payload: tuple[str, int]
+) -> bool:
+    """Clear the pending ONLY if the file's pending still matches.
+
+    The N1a match predicate, shared by BOTH clear paths (the
+    post-delivery clear and the deferred-clear retry): the pending's
+    kind AND its ``pending_since`` must equal the DELIVERED payload. A
+    peer's fresh pending (a new edge replaced it) is therefore never
+    cleared un-delivered.
+
+    Returns ``True`` when the clear happened (the caller must save),
+    ``False`` when the pending was replaced (nothing was mutated).
+    """
+    kind, since = payload
+    if (getattr(state, "pending_notice", "") or "") != kind:
+        return False
+    try:
+        current_since = int(getattr(state, "pending_since", 0) or 0)
+    except (TypeError, ValueError):
+        return False
+    if current_since != int(since):
+        return False
+    state.pending_notice = ""
+    state.pending_since = 0
+    state.pending_clear_deferred = ""
+    return True
 
 
 def resolve_state_path() -> str:

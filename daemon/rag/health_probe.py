@@ -196,25 +196,29 @@ class RagHealthState:
     #: Whole-second EPOCH (INT — NOT float, NOT str) of the moment the
     #: pending was set; the grace-window reference (N1b). WHY INT (N-04,
     #: leader ruling 2026-12-21): the shared loader coerces numerically
-    #: ONLY ``bool`` defaults (:306) and ``int`` defaults (:308); every
-    #: OTHER default — ``float`` included — falls to the ``str(value)``
-    #: branch (:314), so a float field would RELOAD AS A STRING and
-    #: ``now - pending_since`` would raise TypeError, silently skipping
-    #: the clearing write (the pending would become immortal). The loader
-    #: is NOT edited for this. (Line numbers are HEAD-tree; the design
-    #: document cites BASE-tree numbers, +25 apart.)
+    #: ONLY ``bool`` defaults and ``int`` defaults; every OTHER default —
+    #: ``float`` included — falls to the ``str(value)`` branch, so a float
+    #: field would RELOAD AS A STRING and ``now - pending_since`` would
+    #: raise TypeError, silently skipping the clearing write (the pending
+    #: would become immortal). The loader is NOT edited for this.
+    #: (Cited by SYMBOL on purpose: the loader's ``isinstance(default, bool)``
+    #: branch, its ``isinstance(default, int)`` branch and the
+    #: ``str(value)`` fallback — line numbers rot on every edit.)
     pending_since: int = 0
-    #: F-05 mechanism flag (NOT just a record) — TRUE means "this pending
-    #: was ALREADY DELIVERED; it awaits only its CLEAR" (the post-delivery
-    #: re-lock failed, and a clear without the lock would race the peer).
-    #: The next locked cycle CLEARS the pending from this flag WITHOUT a
-    #: new delivery, and NO leg (this one or a peer) re-delivers a pending
-    #: carrying it. The delivery itself is NOT rolled back. Declared BOOL
-    #: (never float): the loader's bool branch coerces through ``_as_bool``
-    #: (health_probe.py :306), so a stored ``true``/``false`` reloads as a
-    #: bool exactly as declared — a float would reload as a STRING via the
-    #: ``str(value)`` branch (:314) and the flag would be LOST.
-    pending_clear_deferred: bool = False
+    #: F-05 DEFERRED-CLEAR MARKER (a MECHANISM, not a record) — the
+    #: DELIVERED payload as ``"<kind>:<pending_since>"`` ("" = none),
+    #: written ONLY under the state lock. Meaning: "this pending was
+    #: already delivered; it awaits only its clear". The next locked
+    #: cycle clears the pending WITHOUT re-delivering it, and NO leg
+    #: re-delivers a pending carrying it (the helpers live in
+    #: ``daemon/rag/health_probe_ownership.py``: ``pending_awaits_clear``,
+    #: ``pending_delivered_payload``, ``mark_pending_delivered``,
+    #: ``clear_delivered_pending``). Declared STR (never float/dict): the
+    #: shared loader's ``str(value)`` branch round-trips it exactly, and
+    #: a float would reload as a STRING anyway (the exact N-04 trap this
+    #: avoids). A marker that fails to parse is treated as ABSENT
+    #: (fail-safe: a bounded duplicate, never a stuck pending).
+    pending_clear_deferred: str = ""
 
 
 # The dataclass fields are only known after the class body — fill it in now.
