@@ -15,6 +15,14 @@
 # LEG 4  mutation: revert the alias hunk => alias does not move (RED).
 # LEG 5  mutation: reintroduce a flip-site journal comparison => LEG 2 RED.
 # LEG 6  mutation: gut pointer_alias_assert_commit => LEG 3 RED.
+# LEG 7  sweep-rollback re-mirror (the alias-class pin): the launcher's
+#        _js_flip_current (the ONLY top-level flip of the boot-sweep
+#        rollback path) must leave BOTH pointers on the SAME target after a
+#        rollback-style flip over an existing current: $INSTALL_DIR/current
+#        -> releases/<prev> AND releases/current -> <prev>. LEG 8 is its
+#        mutation (revert JUST the mirror => the alias stays stranded on the
+#        quarantined target, RED).
+# LEG 8  mutation: revert the launcher's alias mirror => LEG 7 RED.
 #
 # Fences: mktemp FAKE install dirs only; per-variable POSTGRES_* scrub; no
 # live install contact; no daemon; no network.
@@ -231,6 +239,49 @@ if detect_ok "$OUT" "$FIXT/releases/state.json" "vA" "vB"; then
     _fail "L6 mutation: commit-site detection still works (pin non-discriminating)" "RED" "GREEN"
 else
     _pass "L6 mutation: gutted commit-site assert breaks L3 detection (RED proven)"
+fi
+rm -rf "$FIXT"
+
+# ── LEG 7: sweep-rollback re-mirrors the alias (launcher _js_flip_current) ─
+# The boot-sweep rollback is the launcher's ONLY top-level flip. It must
+# leave BOTH pointers on the SAME target: a rollback that repoints
+# current->prev while releases/current still names the quarantined target
+# is the STRAND this pin exists for (POK release-04-sweep-rollback-strands-alias).
+LAUNCHER="$REPO_ROOT/launcher.sh"
+FIXT="$(mktemp -d -t relcur-jssweep.XXXXXX)"
+mkdir -p "$FIXT/releases/vTarget" "$FIXT/releases/vPrev"
+ln -sfn "releases/vTarget" "$FIXT/current"     # post-flip: current names the target
+ln -sfn "vTarget" "$FIXT/releases/current"     # alias mirrors it pre-rollback
+OUT="$( ( export INSTALL_DIR="$FIXT"; . "$LAUNCHER" >/dev/null 2>&1; _js_flip_current "$FIXT" vPrev; echo "rc=$?" ) 2>&1 )"
+RC="$(printf '%s\n' "$OUT" | grep -oE 'rc=[0-9]+' | head -1 | cut -d= -f2)"
+assert_eq "L7 rollback flip rc 0" "0" "$RC"
+assert_eq "L7 top-level current -> releases/vPrev" "releases/vPrev" "$(readlink "$FIXT/current")"
+assert_eq "L7 alias releases/current -> vPrev (re-mirrored)" "vPrev" "$(readlink "$FIXT/releases/current" 2>/dev/null || echo '<absent>')"
+assert_eq "L7 BOTH pointers name the SAME target" \
+    "$(basename "$(readlink "$FIXT/current")")" "$(basename "$(readlink "$FIXT/releases/current" 2>/dev/null || echo '<absent>')")"
+rm -rf "$FIXT"
+
+# ── LEG 8: mutation — revert JUST the launcher's alias mirror => L7 RED ──
+FIXT="$(mktemp -d -t relcur-jsmut.XXXXXX)"
+mkdir -p "$FIXT/releases/vTarget" "$FIXT/releases/vPrev"
+ln -sfn "releases/vTarget" "$FIXT/current"
+ln -sfn "vTarget" "$FIXT/releases/current"
+LACOPY="$FIXT/launcher.sh"
+cp "$LAUNCHER" "$LACOPY"
+python3 - "$LACOPY" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+needle = '        if ln -sfn "$ver" "$rel/current.alias.new.$$" 2>/dev/null; then'
+assert needle in s, "anchor for launcher alias-mirror mutation not found"
+s = s.replace(needle, '        if false; then  # MUTATED: alias mirror reverted', 1)
+open(p, 'w').write(s)
+PY
+OUT="$( ( export INSTALL_DIR="$FIXT"; . "$LACOPY" >/dev/null 2>&1; _js_flip_current "$FIXT" vPrev; echo "rc=$?" ) 2>&1 )"
+ALIAS_NOW="$(readlink "$FIXT/releases/current" 2>/dev/null || echo '<absent>')"
+if [ "$ALIAS_NOW" != "vPrev" ]; then
+    _pass "L8 mutation: reverting the launcher alias mirror leaves the alias stranded (RED proven)"
+else
+    _fail "L8 mutation: alias still followed the rollback after the mirror revert" "not vPrev" "$ALIAS_NOW"
 fi
 rm -rf "$FIXT"
 

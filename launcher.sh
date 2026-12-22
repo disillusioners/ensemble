@@ -3465,6 +3465,20 @@ _js_lock_release() {
 # and GNU coreutils 9.4 (Linux). Mirrors scripts/upgrade/lib.sh's
 # atomic_flip; launcher.sh is staged standalone and cannot source lib.sh
 # (see comment at top-of-file).
+#
+# POINTER-ALIAS MIRROR (the relcur invariant): there are TWO release
+# pointers in a staged install — the install-root `current` (what
+# resolve_binary follows) and the `releases/current` alias (the
+# ceremony's fence pointer). lib.sh atomic_flip mirrors EVERY flip onto
+# the alias; this function used to repoint the top-level pointer ONLY,
+# so a boot-sweep ROLLBACK (its only caller, _js_sweep_rollback_chain)
+# STRANDED the alias on the quarantined target until the next promote's
+# atomic_flip. The same flip therefore re-mirrors the alias to the SAME
+# target with the same rename(2) discipline. Like atomic_flip's mirror
+# (and unlike the top-level flip), an alias failure is LOUD but never
+# fails the rollback: the top-level flip is already committed and the
+# boot must proceed on it; the daemon-side boot check and release_info
+# both report the strand (remedy: scripts/upgrade/pointer-alias-repair.sh).
 _js_flip_current() {
     local install_dir="$1"
     local ver="$2"
@@ -3487,6 +3501,22 @@ _js_flip_current() {
     if ! mv $mv_args "$install_dir/current.new.$$" "$install_dir/current" 2>/dev/null; then
         rm -f "$install_dir/current.new.$$" 2>/dev/null
         return 1
+    fi
+    # Mirror the committed flip onto the releases/current alias (same
+    # rename(2) discipline, same platform dispatch already resolved
+    # above). CREATE it when absent (mv creates dest when missing) —
+    # the invariant is "alias names what current names".
+    local rel="$install_dir/releases"
+    if [ -d "$rel" ]; then
+        if ln -sfn "$ver" "$rel/current.alias.new.$$" 2>/dev/null; then
+            # shellcheck disable=SC2086
+            if ! mv $mv_args "$rel/current.alias.new.$$" "$rel/current" 2>/dev/null; then
+                rm -f "$rel/current.alias.new.$$" 2>/dev/null
+                _log "WARN: _js_flip_current: releases/current alias flip FAILED for $ver — top-level current already committed; NOT rolling back (remedy: scripts/upgrade/pointer-alias-repair.sh)"
+            fi
+        else
+            _log "WARN: _js_flip_current: releases/current alias ln FAILED for $ver — top-level current already committed; NOT rolling back (remedy: scripts/upgrade/pointer-alias-repair.sh)"
+        fi
     fi
     return 0
 }
