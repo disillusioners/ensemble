@@ -47,7 +47,7 @@ Each fix is the same two-layer house pattern: a shape filter BEFORE the join (on
 
 **Does the fix need a migration or config change?** NO. No schema, no migration, no configuration key, no new dependency, no npm package, no env var.
 
-**Does it change any response shape a client depends on?** NO for the SPA route - the served-asset responses are unchanged, the skip-list 404 body stays exactly `{"error": "Not found"}`, and the containment 404 uses the route's EXISTING shape `{"error": "Asset not found"}`. The ONE deliberate behaviour change is on the OTHER two fixed surfaces: a malformed agent id / agent name now answers 400 (`{"error": "Invalid agent ID"}` on the router, `{"success": false, "error": "Invalid agent name: ..."}` on the tool) where the base answered a crash-shaped 500. That is the fix, not a regression, but it IS client-visible and is called out here deliberately.
+**Does it change any response shape a client depends on?** NO for the SPA route - the served-asset responses are unchanged, the skip-list 404 body stays exactly `{"error": "Not found"}`, and the containment 404 uses the route's EXISTING shape `{"error": "Asset not found"}`. The ONE deliberate behaviour change is on the OTHER two fixed surfaces: a malformed agent id / agent name now answers 400 (`{"detail":{"code":"INVALID_REQUEST",…}}` on the router, `{"success": false, "error": "Invalid agent name: ..."}` on the tool) where the base answered a crash-shaped 500. That is the fix, not a regression, but it IS client-visible and is called out here deliberately.
 
 ## What is UNTESTED
 
