@@ -15,11 +15,384 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0f172a">
+  <!--
+    BOOT GUARD (S2 / R2 — "no black pages"; SEC-N1 head-parse mitigation).
+
+    The Angular bundle is fetchable ONLY from the public-surface sidecar. On the main
+    host the shell HTML is served but the entry bundle 404s ⇒ a BLANK page — and the
+    server-side notice cannot see it (its bundle check is a DISK check, while the
+    bundle is not FETCHABLE). So the guard lives in the SERVED HTML, in <head>,
+    before any body resource is requested: it installs a capture-phase load-error
+    listener, a head-parse timer and a boot timeout, and reveals a plain-HTML
+    fallback when the app never boots.
+
+    Two clocks, one render:
+      * HEAD-PARSE TIMER (1500 ms) — a document whose parsing never completes fires
+        NEITHER DOMContentLoaded NOR the deferred render, so the fallback would
+        never show. This clock covers that path: it runs the same idempotent
+        render, which creates the container if it is still missing (DOM APIs only).
+      * BOOT TIMEOUT (8000 ms) — armed at DOMContentLoaded; it measures "the app
+        did not boot after the document was parsed".
+
+    Shape contract (S2 D2.3 / D2.4):
+      * ONE classic inline script — no type, no async/defer;
+      * the explicit nonce attribute is what lets it RUN under the per-response
+        policy. An inline script without a nonce is blocked SILENTLY, and a blocked
+        guard is exactly the blank page this guard exists to prevent;
+      * the views-origin placeholder below is substituted per request as a bare
+        JS value (JSON-encoded). It must appear EXACTLY ONCE and must not be
+        extended by any other token: the serve path substitutes exact standalone
+        tokens only and refuses to serve a copy that still carries a placeholder
+        family substring;
+      * the build gate (frontend/scripts/qa-app-postbuild.mjs) re-derives the
+        nonce/origin pin on the BUILT payload (never on this source).
+  -->
+  <script nonce="__CSP_NONCE__" data-ens-boot-guard>
+    (function () {
+      'use strict';
+
+      // The views origin, substituted per request as a bare JS value. It is the
+      // only origin this page is allowed to point a reader at, and it comes from
+      // the operator declaration — never from the request.
+      var ORIGIN = __VIEWS_ORIGIN__;
+
+      var BOOT_TIMEOUT_MS = 8000;
+      var HEAD_PARSE_TIMEOUT_MS = 1500;
+
+      var FALLBACK_ID = 'ens-qa-boot-fallback';
+      var LINK_ID = 'ens-qa-boot-fallback-link';
+      var LINK_ROW_TESTID = 'qa-boot-fallback-link-row';
+      var NOLINK_TESTID = 'qa-boot-fallback-nolink';
+      var ENTRY_SUFFIX = '/qa-app/entry.js';
+
+      var TITLE_TEXT = 'This Q&A page could not load';
+      var BODY_TEXT = 'The interactive view could not be displayed on this host.';
+      var LINK_ROW_TEXT = 'Open the same page on the other host:';
+      var LINK_HINT_TEXT = '(you will be asked for the passcode again)';
+      var NOLINK_TEXT = 'Ask the creator for a link that opens this page on the views origin.';
+
+      // One render flag for every path (head-parse timer, boot timeout, load
+      // error): the first resolution wins, so there is never a second render and
+      // never a second container.
+      var rendered = false;
+      var pendingError = false;
+      var headTimerFired = false;
+      var documentReady = false;
+      var bootTimer = null;
+      var headTimer = null;
+      var observer = null;
+
+      function make(tag) {
+        return document.createElement(tag);
+      }
+
+      // Built with DOM calls only (never innerHTML): the markup is fixed, but
+      // innerHTML is the one door a stray string could walk out of.
+      function buildContainer() {
+        var box = make('div');
+        box.id = FALLBACK_ID;
+        box.setAttribute('data-testid', 'qa-boot-fallback');
+        box.setAttribute('hidden', '');
+
+        var title = make('h1');
+        title.setAttribute('data-testid', 'qa-boot-fallback-title');
+        title.textContent = TITLE_TEXT;
+        box.appendChild(title);
+
+        var body = make('p');
+        body.setAttribute('data-testid', 'qa-boot-fallback-body');
+        body.textContent = BODY_TEXT;
+        box.appendChild(body);
+
+        var linkRow = make('p');
+        linkRow.setAttribute('data-testid', LINK_ROW_TESTID);
+        linkRow.setAttribute('hidden', '');
+        linkRow.appendChild(document.createTextNode(LINK_ROW_TEXT + ' '));
+        var anchor = make('a');
+        anchor.id = LINK_ID;
+        anchor.setAttribute('data-testid', 'qa-boot-fallback-link');
+        anchor.setAttribute('rel', 'noopener noreferrer');
+        linkRow.appendChild(anchor);
+        linkRow.appendChild(document.createTextNode(' ' + LINK_HINT_TEXT));
+        box.appendChild(linkRow);
+
+        var nolink = make('p');
+        nolink.setAttribute('data-testid', NOLINK_TESTID);
+        nolink.setAttribute('hidden', '');
+        nolink.textContent = NOLINK_TEXT;
+        box.appendChild(nolink);
+
+        return box;
+      }
+
+      // The container ships in the HTML as the first child of <body>; at head-parse
+      // time it does not exist yet, so the render path creates it when it is still
+      // missing. A fallback can never be skipped because of parse ordering — and
+      // a document that never finished parsing may have no <body> at all, so the
+      // created container goes to the document element in that case.
+      function container() {
+        var existing = document.getElementById(FALLBACK_ID);
+        if (existing !== null) {
+          return existing;
+        }
+        var host = document.body !== null ? document.body : document.documentElement;
+        if (host === null) {
+          return null;
+        }
+        var created = buildContainer();
+        host.appendChild(created);
+        return created;
+      }
+
+      // The shipped container can arrive AFTER the guard created its own copy (a
+      // document that finished parsing late). Keep exactly one: the revealed one.
+      function reconcile() {
+        var all = document.querySelectorAll('#' + FALLBACK_ID);
+        if (all.length <= 1) {
+          return;
+        }
+        var keep = null;
+        var i;
+        for (i = 0; i < all.length; i++) {
+          if (!all[i].hasAttribute('hidden')) {
+            keep = all[i];
+            break;
+          }
+        }
+        if (keep === null) {
+          keep = all[0];
+        }
+        for (i = 0; i < all.length; i++) {
+          if (all[i] !== keep && all[i].parentNode !== null) {
+            all[i].parentNode.removeChild(all[i]);
+          }
+        }
+      }
+
+      // Restrictive link rule: a link that 404s is worse than no link. A link is
+      // offered only for an absolute http(s) origin that is not this host and only
+      // on a path the public surface actually serves.
+      function linkTarget() {
+        if (typeof ORIGIN !== 'string' || !/^https?:\/\//i.test(ORIGIN)) {
+          return null;
+        }
+        if (ORIGIN === location.origin) {
+          return null;
+        }
+        if (location.pathname.indexOf('/views/public/') !== 0) {
+          return null;
+        }
+        return ORIGIN + location.pathname + location.search;
+      }
+
+      function stopTimers() {
+        if (bootTimer !== null) {
+          window.clearTimeout(bootTimer);
+          bootTimer = null;
+        }
+        if (headTimer !== null) {
+          window.clearTimeout(headTimer);
+          headTimer = null;
+        }
+      }
+
+      function stopObserver() {
+        if (observer !== null) {
+          observer.disconnect();
+          observer = null;
+        }
+      }
+
+      // THE single idempotent render, shared by the head-parse timer, the boot
+      // timeout and the load-error path (PENDING -> FALLBACK_SHOWN).
+      function maybeRender() {
+        if (rendered) {
+          return;
+        }
+        var box = container();
+        if (box === null) {
+          return;
+        }
+        rendered = true;
+        stopTimers();
+        reconcile();
+        box.removeAttribute('hidden');
+
+        var target = linkTarget();
+        var anchor = document.getElementById(LINK_ID);
+        var linkRow = document.querySelector('[data-testid="' + LINK_ROW_TESTID + '"]');
+        var nolink = document.querySelector('[data-testid="' + NOLINK_TESTID + '"]');
+
+        if (target !== null && anchor !== null) {
+          // The href is set as an attribute (never as built markup): the query
+          // string is not percent-encoded, so markup concatenation would let a
+          // stray quote break out of the attribute.
+          anchor.setAttribute('href', target);
+          anchor.textContent = target;
+          if (linkRow !== null) {
+            linkRow.removeAttribute('hidden');
+          }
+          if (nolink !== null) {
+            nolink.setAttribute('hidden', '');
+          }
+        } else {
+          if (linkRow !== null) {
+            linkRow.setAttribute('hidden', '');
+          }
+          if (nolink !== null) {
+            nolink.removeAttribute('hidden');
+          }
+        }
+
+        console.warn('[qa-shell] the interactive view could not be loaded on this host.');
+      }
+
+      // PENDING -> NORMAL, or the late-boot self-heal (FALLBACK_SHOWN ->
+      // FALLBACK_REMOVED): the app booted after all, so the fallback goes away.
+      function onBoot() {
+        if (rendered) {
+          var all = document.querySelectorAll('#' + FALLBACK_ID);
+          var i;
+          for (i = 0; i < all.length; i++) {
+            if (all[i].parentNode !== null) {
+              all[i].parentNode.removeChild(all[i]);
+            }
+          }
+          stopObserver();
+          return;
+        }
+        rendered = true;
+        stopTimers();
+        stopObserver();
+      }
+
+      function onMutations(records) {
+        for (var i = 0; i < records.length; i++) {
+          var node = records[i].target;
+          if (node && node.nodeType === 1 && node.tagName === 'QA-ROOT') {
+            onBoot();
+            return;
+          }
+        }
+      }
+
+      // Capture phase: resource load errors do not bubble, but they DO traverse
+      // the capture path. Only the entry bundle counts — any other failing
+      // resource (a font, an image) must never raise the fallback.
+      function onError(event) {
+        var node = event && event.target;
+        if (!node || node.nodeType !== 1 || node.tagName !== 'SCRIPT') {
+          return;
+        }
+        var src = node.getAttribute('src') || '';
+        var resolved = node.src || '';
+        var isEntry =
+          src.slice(-ENTRY_SUFFIX.length) === ENTRY_SUFFIX ||
+          resolved.slice(-ENTRY_SUFFIX.length) === ENTRY_SUFFIX;
+        if (!isEntry) {
+          return;
+        }
+        // Remember the failure first: the render may have to wait for the body.
+        pendingError = true;
+        if (document.getElementById(FALLBACK_ID) !== null) {
+          maybeRender();
+        } else if (document.readyState !== 'loading') {
+          maybeRender();
+        }
+        // Otherwise the state stays remembered and is flushed at DOMContentLoaded
+        // (or by the head-parse timer, for a document that never finishes parsing).
+      }
+
+      // The boot clock measures "the app did not boot after the document was
+      // parsed", so it is armed only once the container exists.
+      function armBootClock() {
+        if (rendered || bootTimer !== null) {
+          return;
+        }
+        if (document.getElementById(FALLBACK_ID) === null) {
+          return;
+        }
+        bootTimer = window.setTimeout(function () {
+          bootTimer = null;
+          maybeRender();
+        }, BOOT_TIMEOUT_MS);
+      }
+
+      // The head-parse clock covers "the document never finished parsing": it runs
+      // the same idempotent render, which creates the container when it is still
+      // missing. It fires only while DOMContentLoaded is still OUTSTANDING — once
+      // the document has reached DOMContentLoaded the boot clock governs (an
+      // unconditional render here would flash the fallback on a slow but
+      // perfectly normal load). Note: the parser sets readyState to 'interactive'
+      // BEFORE the deferred scripts run, so readyState is NOT a usable proxy here
+      // — the DOMContentLoaded event itself is.
+      function armHeadTimer() {
+        headTimer = window.setTimeout(function () {
+          headTimer = null;
+          headTimerFired = true;
+          if (rendered) {
+            return;
+          }
+          if (!documentReady) {
+            maybeRender();
+          }
+        }, HEAD_PARSE_TIMEOUT_MS);
+      }
+
+      // DOMContentLoaded: the document finished parsing. The head-parse clock has
+      // done its job (it is cleared), the boot clock is armed, and a remembered
+      // pre-DCL failure is flushed.
+      function onDocumentReady() {
+        documentReady = true;
+        if (headTimer !== null) {
+          window.clearTimeout(headTimer);
+          headTimer = null;
+        }
+        armBootClock();
+        if (pendingError || headTimerFired) {
+          maybeRender();
+        }
+        reconcile();
+      }
+
+      window.addEventListener('error', onError, true);
+
+      observer = new MutationObserver(onMutations);
+      observer.observe(document, {
+        attributes: true,
+        subtree: true,
+        attributeFilter: ['data-qa-booted'],
+      });
+
+      armHeadTimer();
+
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', onDocumentReady, { once: true });
+      } else {
+        onDocumentReady();
+      }
+    })();
+  </script>
   <!-- Self-hosted-only fonts: no external stylesheet/font request is permitted under
        the shell CSP (font-src 'self' data:). Icon is an inline data-URI SVG. -->
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f172a'/%3E%3Cpath d='M9 11h14M9 16h14M9 21h8' stroke='%2338bdf8' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
 </head>
 <body>
+  <!--
+    BOOT FALLBACK CONTAINER (S2 / R2). Shipped hidden as the FIRST child of <body>;
+    the guard reveals it when the app never boots. Plain HTML on purpose: the shell
+    policy forbids style attributes, style elements, inline event handlers and
+    forms, so the markup carries none of them. The wording is CAUSE-NEUTRAL: the
+    same guard also fires after a post-load crash, so it must not claim a cause.
+  -->
+  <div id="ens-qa-boot-fallback" data-testid="qa-boot-fallback" hidden>
+    <h1 data-testid="qa-boot-fallback-title">This Q&amp;A page could not load</h1>
+    <p data-testid="qa-boot-fallback-body">The interactive view could not be displayed on this host.</p>
+    <p data-testid="qa-boot-fallback-link-row" hidden>Open the same page on the other host:
+      <a id="ens-qa-boot-fallback-link" data-testid="qa-boot-fallback-link" rel="noopener noreferrer"></a>
+      (you will be asked for the passcode again)</p>
+    <p data-testid="qa-boot-fallback-nolink" hidden>Ask the creator for a link that opens this page on the views origin.</p>
+  </div>
   <!--
     BOOTSTRAP DATA BLOCK (D3=T, viewId + token baked at publish).
     The daemon's shell renderer replaces the two bare placeholders with
@@ -30,15 +403,16 @@
     to it, so it needs no nonce to run. It still CARRIES the per-request nonce attribute
     DELIBERATELY: the builder copies the root element's nonce onto it, the serve path
     substitutes the same per-request nonce everywhere, and the harmless attribute is
-    pinned (exactly three occurrences of the placeholder in the built shell). The token
+    pinned (exactly four occurrences of the placeholder in the built shell — this
+    block, the root element, the boot guard and the injected entry script). The token
     never becomes a JS global.
   -->
   <script type="application/json" id="ens-qa-bootstrap">{"view_id": __VIEW_ID__, "token": __TOKEN__}</script>
   <!--
     ngCspNonce: the serve path substitutes the CSP-nonce placeholder above per
-    request in the served copy (the literal appears in exactly three attribute
-    positions after the build: this root element, the bootstrap data block, and
-    the injected entry script).
+    request in the served copy (the literal appears in exactly four attribute
+    positions after the build: this root element, the bootstrap data block, the
+    boot guard, and the injected entry script).
   -->
   <qa-root ngCspNonce="__CSP_NONCE__"></qa-root>
 </body>

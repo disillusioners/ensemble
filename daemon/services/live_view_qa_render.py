@@ -98,11 +98,6 @@ from daemon.services.live_views import (
     new_csp_nonce as _detail_new_csp_nonce,
 )
 
-#: The placeholder the serving path substitutes with the per-request
-#: CSP nonce.  It MUST appear exactly twice in the rendered page: once
-#: on the ``<style>`` element and once on the ``<script>`` element.
-CSP_NONCE_PLACEHOLDER = "__CSP_NONCE__"
-
 # ─────────────────────────────────────────────────────────────────
 # Collapsed detail excerpt (security-design.md §2.3)
 # ─────────────────────────────────────────────────────────────────
@@ -264,921 +259,6 @@ def _flatten_detail_excerpt(detail: Any) -> str | None:
         return None
     return text
 
-#: The page stylesheet.  Served as the body of the nonced ``<style>``
-#: element.  Responsive by construction: the page body is a single
-#: max-width column, and the text answer is a full-width textarea.
-#: NOTE: no inline ``style=`` ATTRIBUTES anywhere in the page — the
-#: interactive page's per-page CSP is ``style-src 'nonce-<n>'`` (no
-#: ``unsafe-inline``), so an inline style attribute is BLOCKED.  The
-#: page drives visibility with the ``hidden`` CONTENT attribute.
-_PAGE_CSS = """
-:root { color-scheme: light dark; }
-body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; padding: 16px; line-height: 1.45; }
-main { max-width: 720px; margin: 0 auto; }
-h1 { font-size: 1.25rem; margin: 0 0 16px; }
-.question { border: 1px solid #8884; border-radius: 8px; margin: 0 0 16px; padding: 10px 14px; }
-.question > legend { font-weight: 600; padding: 0 4px; }
-.option { display: block; margin: 6px 0; }
-.rec { font-weight: 600; }
-.text-input { width: 100%; box-sizing: border-box; resize: vertical; min-height: 5em; font: inherit; padding: 8px; margin-top: 2px; }
-.save-state { font-size: 12px; color: #666; margin-top: 8px; }
-.save-state[data-save-state="saving"] { color: #8a6d00; }
-.save-state[data-save-state="saved"] { color: #1a7f37; }
-.save-state[data-save-state="error"], .save-state[data-save-state="missing"] { color: #b42318; }
-button { font: inherit; padding: 8px 14px; margin: 4px 8px 0 0; }
-button[disabled] { opacity: .55; cursor: not-allowed; }
-.error { color: #b42318; margin-top: 12px; }
-/* Detail control (P4): collapsed excerpt + "More detail" button. The
-   excerpt is server-flattened plain text; the button opens an in-page
-   overlay (no new tab, no navigation). Visibility is driven by
-   the `hidden` CONTENT attribute — no inline style attributes (the
-   page CSP is style-src 'nonce-<n>'). */
-.detail { margin-top: 8px; }
-.detail-excerpt { font-size: 12px; color: #666; display: block; margin: 0 0 2px; }
-.detail-link { font-size: 13px; }
-.detail-inline { display:block; width:100%; border:1px solid #dfe2e5; border-radius:4px; min-height:120px; background:#fff; }
-.detail-dialog { width:min(760px,94vw); max-width:94vw; height:min(86vh,900px); max-height:86vh; padding:0; border:1px solid #8884; border-radius:8px; }
-.detail-dialog::backdrop { background:rgba(0,0,0,.45); }
-.detail-dialog-head { display:flex; justify-content:flex-end; gap:8px; padding:6px 8px; }
-.detail-dialog-frame { display:block; width:100%; height:calc(100% - 48px); border:0; }
-@media (max-width:600px){ .detail-dialog{ width:100vw; max-width:100vw; height:100vh; max-height:100vh; border-radius:0; } }
-/* Custom answer control (P4): collapsed by default on choice types;
-   the textarea rides the same .text-input sizing and starts hidden. */
-.custom-answer { margin-top: 8px; }
-.custom-toggle { font: inherit; padding: 6px 10px; }
-.custom-input { margin-top: 6px; min-height: 3em; }
-/* The single primary action's reason line + timestamped feedback. */
-.notify-reason { font-size: 12px; color: #666; margin-top: 8px; }
-"""
-
-#: The page script.  Served as the body of the nonced ``<script>``
-#: element.  ``__VIEW_ID__`` / ``__TOKEN__`` are replaced with the
-#: JSON-encoded values (both are daemon-generated hex strings).
-#:
-#: Invariants the script keeps (they are asserted by the page harness):
-#:   * every fetch is RELATIVE and sends ``credentials: "omit"``;
-#:   * the write token travels in the ``X-View-Write-Token`` header
-#:     and NEVER in a URL;
-#:   * no ``<form>``, no cookies, no localStorage;
-#:   * the save state is honest — the UI never claims "Saved" before
-#:     the server confirmed the answer.
-#:
-#: The em dash / ellipsis of the user-visible strings are written as
-#: JavaScript unicode escapes (this is a RAW Python string, so the
-#: escapes reach the browser as escapes): the served bytes stay ASCII.
-_PAGE_SCRIPT = r"""
-(function () {
-  const VIEW_ID = __VIEW_ID__;
-  const TOKEN = __TOKEN__;
-  const BASE = "/views/public/interactive/" + VIEW_ID;
-
-  // Per-question client bookkeeping:
-  //   INFLIGHT[qid] — a save is on the wire for that question.
-  //   EDITED[qid]   — the generation counter of the LOCAL edits to that
-  //                   question (0 = the local control matches the
-  //                   server's copy).  A control with EDITED[qid] > 0
-  //                   holds an edit the server has NOT confirmed, so
-  //                   it is never overwritten by a re-hydration: the
-  //                   visitor's input is theirs.
-  //   CONFIRMED[qid] — the value the server last CONFIRMED for that
-  //                   question (the "what the server holds" record).
-  //   PENDING[qid]   — the debounce timer awaiting the next save.
-  const INFLIGHT = {};
-  const EDITED = {};
-  const CONFIRMED = {};
-  const PENDING = {};
-  let serverCanCommit = false;
-
-  // The FE NEVER computes a hash (contract E): both hashes arrive
-  // from the SERVER — the top-level ``answer_set_hash`` +
-  // ``last_notified_hash`` from GET /state, and the refreshed
-  // ``answer_set_hash`` from every POST /answer response.  The
-  // disable rule (security-design §8.7) compares STRINGS only.
-  let answerSetHash = null;
-  let lastNotifiedHash = null;
-
-  // The text-answer save is DEBOUNCED: a burst of typing is ONE
-  // request, sent ~400 ms after the last keystroke.  A blur
-  // ("change") FLUSHES the pending save immediately.
-  const DEBOUNCE_MS = 400;
-
-  function all(sel) {
-    return Array.prototype.slice.call(document.querySelectorAll(sel));
-  }
-
-  function findQuestion(qid) {
-    const cs = all(".question");
-    for (let i = 0; i < cs.length; i++) {
-      if (cs[i].getAttribute("data-question-id") === qid) return cs[i];
-    }
-    return null;
-  }
-
-  // HH:MM:SS from the client clock — the timestamped feedback
-  // contract (contract F).  The clock is injectable by the DOM
-  // harness (a fake Date), the browser supplies the real one.
-  function pad2(n) { return (n < 10 ? "0" : "") + n; }
-  function hhmmss(d) {
-    return pad2(d.getHours()) + ":" + pad2(d.getMinutes()) + ":" + pad2(d.getSeconds());
-  }
-  function nowStamp() { return hhmmss(new Date()); }
-  function savedStamp() { return "Saved " + nowStamp(); }
-
-  function setSaveState(container, state, text) {
-    const ss = container.querySelector("[data-save-state]");
-    if (ss) {
-      ss.setAttribute("data-save-state", state);
-      ss.textContent = text;
-    }
-  }
-
-  // ── custom answer (contract B) ─────────────────────────────────
-  // A choice question (single/multi) carries a collapsed-by-default
-  // "Other / custom answer" control.  Custom mode and a selection are
-  // MUTUALLY EXCLUSIVE in both directions: activating the custom box
-  // clears every selection; selecting an option clears the custom box.
-  // A TEXT question carries NO custom control — its textarea IS the
-  // answer.
-  function customInputOf(container) {
-    return container.querySelector("[data-custom-input]");
-  }
-
-  function customActive(container) {
-    const ta = customInputOf(container);
-    return !!(ta && !ta.hidden);
-  }
-
-  function setCustomActive(container, active) {
-    const qid = container.getAttribute("data-question-id");
-    const ta = customInputOf(container);
-    if (!ta) return;
-    ta.hidden = !active;
-    if (active) {
-      // XOR, direction 1: opening the custom box clears selections.
-      const inputs = container.querySelectorAll('input[type="radio"], input[type="checkbox"]');
-      for (let i = 0; i < inputs.length; i++) inputs[i].checked = false;
-      if (typeof ta.focus === "function") ta.focus();
-    } else {
-      // Closing discards the local custom text (the server still
-      // holds whatever was last SAVED).
-      ta.value = "";
-    }
-    EDITED[qid] = (EDITED[qid] || 0) + 1;
-    setSaveState(container, "unsaved", "Not saved");
-    updateNotify();
-  }
-
-  function readValue(container) {
-    const atype = container.getAttribute("data-answer-type");
-    if (atype === "single" || atype === "multi") {
-      if (customActive(container)) {
-        const ta = customInputOf(container);
-        return { mode: "custom", text: ta ? String(ta.value || "") : "" };
-      }
-      const sel = atype === "single" ? 'input[type="radio"]' : 'input[type="checkbox"]';
-      const inputs = container.querySelectorAll(sel);
-      const picked = [];
-      for (let i = 0; i < inputs.length; i++) {
-        if (inputs[i].checked) picked.push(inputs[i].value);
-      }
-      return atype === "single" ? (picked.length ? picked[0] : "") : picked;
-    }
-    const ta = container.querySelector("textarea");
-    return ta ? ta.value : "";
-  }
-
-  function isAnswered(container) {
-    const value = readValue(container);
-    if (value && typeof value === "object" && !Array.isArray(value)) {
-      return typeof value.text === "string" && value.text.trim() !== "";
-    }
-    const atype = container.getAttribute("data-answer-type");
-    if (atype === "multi") return Array.isArray(value) && value.length > 0;
-    return typeof value === "string" && value.trim() !== "";
-  }
-
-  // Two values are "the same answer" when they carry the same choice
-  // set (order-insensitive for the multi/checkbox lane) or the same
-  // custom text.
-  function sameAnswer(a, b) {
-    if (a && b && typeof a === "object" && typeof b === "object" &&
-        !Array.isArray(a) && !Array.isArray(b)) {
-      return a.mode === b.mode && a.text === b.text;
-    }
-    if (Array.isArray(a) && Array.isArray(b)) {
-      if (a.length !== b.length) return false;
-      const x = a.slice().sort();
-      const y = b.slice().sort();
-      for (let i = 0; i < x.length; i++) {
-        if (x[i] !== y[i]) return false;
-      }
-      return true;
-    }
-    return a === b;
-  }
-
-  // The notify-disable rule's "unsaved edits" operand (§8.7): any
-  // local edit the server has not confirmed, any pending debounced
-  // save, or any save on the wire.
-  function hasUnsavedEdits() {
-    for (const qid in EDITED) {
-      if (EDITED[qid]) return true;
-    }
-    for (const qid in PENDING) {
-      if (PENDING[qid] !== undefined) return true;
-    }
-    for (const qid in INFLIGHT) {
-      if (INFLIGHT[qid]) return true;
-    }
-    return false;
-  }
-
-  // ONE primary action (contract D): #notify-btn, disabled by the
-  // §8.7 hash rule ONLY —
-  //   disabled = (answer_set_hash !== null && answer_set_hash ===
-  //               last_notified_hash) && !unsavedEdits
-  // The reason line is ALWAYS visible: "no changes since last notify"
-  // (disabled) / "unsaved changes" (enabled with edits) /
-  // "required questions unanswered" (enabled, the server's can_commit
-  // disagrees) / "changes not yet notified" (enabled, clean, hash
-  // differs).  The button's REQUIRED gate stays server-side: a click
-  // that fails it renders a timestamped 409 failure with the missing
-  // ordinals.
-  function updateNotify() {
-    const btn = document.getElementById("notify-btn");
-    if (!btn) return;
-    const unsaved = hasUnsavedEdits();
-    const hashEqual = (answerSetHash !== null && answerSetHash !== undefined &&
-      lastNotifiedHash !== null && lastNotifiedHash !== undefined &&
-      answerSetHash === lastNotifiedHash);
-    btn.disabled = hashEqual && !unsaved;
-    const reason = document.getElementById("notify-reason");
-    if (reason) {
-      let why;
-      if (btn.disabled) {
-        why = "no changes since last notify";
-      } else if (unsaved) {
-        why = "unsaved changes";
-      } else if (!serverCanCommit) {
-        why = "required questions unanswered";
-      } else {
-        why = "changes not yet notified";
-      }
-      reason.setAttribute("data-disabled-reason", why);
-      reason.textContent = why;
-    }
-  }
-
-  function adoptServerHashes(data) {
-    if (data && typeof data.answer_set_hash !== "undefined") {
-      answerSetHash = data.answer_set_hash;
-    }
-    if (data && typeof data.last_notified_hash !== "undefined") {
-      lastNotifiedHash = data.last_notified_hash;
-    }
-  }
-
-  function hydrateOne(q) {
-    if (!q || q.id === undefined || q.id === null) return;
-    const qid = String(q.id);
-    const container = findQuestion(qid);
-    if (!container) return;
-    if (INFLIGHT[qid]) return;
-    if (EDITED[qid]) {
-      // The visitor holds an unconfirmed local edit: neither the
-      // control nor its state may be overwritten by the server view.
-      return;
-    }
-    const atype = q.answer_type || container.getAttribute("data-answer-type");
-    const answer = Object.prototype.hasOwnProperty.call(q, "answer") ? q.answer : null;
-    const hasAnswer = !(answer === null || answer === undefined ||
-      (Array.isArray(answer) && answer.length === 0) ||
-      (typeof answer === "string" && answer.trim() === ""));
-    if (hasAnswer && atype !== undefined && (atype === "single" || atype === "multi") &&
-        answer && typeof answer === "object" && !Array.isArray(answer) &&
-        answer.mode === "custom") {
-      // The server holds a CUSTOM answer for this choice question:
-      // restore the custom mode (textbox visible, options cleared).
-      const ta = customInputOf(container);
-      if (ta) {
-        ta.hidden = false;
-        ta.value = String(answer.text || "");
-      }
-      const inputs = container.querySelectorAll('input[type="radio"], input[type="checkbox"]');
-      for (let i = 0; i < inputs.length; i++) inputs[i].checked = false;
-      CONFIRMED[qid] = answer;
-      setSaveState(container, "saved", savedStamp());
-      return;
-    }
-    if (hasAnswer) {
-      // The server holds an answer: it is the truth for this control.
-      if (atype === "single" || atype === "multi") {
-        const inputs = container.querySelectorAll('input[type="radio"], input[type="checkbox"]');
-        for (let i = 0; i < inputs.length; i++) {
-          const inp = inputs[i];
-          if (Array.isArray(answer)) {
-            inp.checked = answer.indexOf(inp.value) !== -1;
-          } else {
-            inp.checked = (inp.value === answer);
-          }
-        }
-      } else {
-        const ta = container.querySelector("textarea");
-        if (ta) ta.value = String(answer);
-      }
-      CONFIRMED[qid] = answer;
-      setSaveState(container, "saved", savedStamp());
-      return;
-    }
-    // The server holds NO answer and the visitor has no local edit:
-    // the question is simply unanswered.
-    CONFIRMED[qid] = undefined;
-    setSaveState(container, "unsaved", "Not saved");
-  }
-
-  async function loadState() {
-    serverCanCommit = false;
-    try {
-      const r = await fetch(BASE + "/state", {
-        credentials: "omit",
-        headers: { "X-View-Write-Token": TOKEN }
-      });
-      if (!r.ok) throw new Error("HTTP " + r.status);
-      const data = await r.json();
-      const questions = (data && Array.isArray(data.questions)) ? data.questions : [];
-      for (let i = 0; i < questions.length; i++) {
-        hydrateOne(questions[i]);
-      }
-      serverCanCommit = !!(data && data.can_commit);
-      adoptServerHashes(data);
-    } catch (e) {
-      const err = document.getElementById("error");
-      if (err) { err.hidden = false; err.textContent = "Failed to load state"; }
-    }
-    updateNotify();
-  }
-
-  async function saveAnswer(container) {
-    const qid = container.getAttribute("data-question-id");
-    const value = readValue(container);
-    if (!isAnswered(container)) {
-      // Nothing to save (an emptied answer): the question goes back to
-      // "Not saved" and NO request is made.  The local control still
-      // differs from the server's copy, so it stays EDITED (a later
-      // re-hydration must not resurrect the old answer under the
-      // visitor's cursor).
-      EDITED[qid] = (EDITED[qid] || 0) + 1;
-      setSaveState(container, "unsaved", "Not saved");
-      updateNotify();
-      return;
-    }
-    // The server already holds exactly this answer: there is nothing
-    // to save, and NO request is made.  (This is the path a debounced
-    // keystroke burst takes once its save has landed.)
-    if (CONFIRMED[qid] !== undefined && sameAnswer(CONFIRMED[qid], value)) {
-      EDITED[qid] = 0;
-      setSaveState(container, "saved", savedStamp());
-      updateNotify();
-      return;
-    }
-    // The generation this save belongs to: a keystroke that lands
-    // WHILE this request is on the wire bumps the counter, and the
-    // stale response is then discarded (it no longer describes the
-    // visitor's current input).
-    const gen = EDITED[qid] || 0;
-    INFLIGHT[qid] = true;
-    setSaveState(container, "saving", "Saving\u2026");
-    updateNotify();
-    let ok = false;
-    try {
-      const r = await fetch(BASE + "/answer", {
-        method: "POST",
-        credentials: "omit",
-        headers: { "X-View-Write-Token": TOKEN, "Content-Type": "application/json" },
-        body: JSON.stringify({ question_id: qid, value: value })
-      });
-      let data = {};
-      try { data = await r.json(); } catch (e) { data = {}; }
-      if (r.ok) {
-        if ((EDITED[qid] || 0) === gen) {
-          // No newer edit landed while this request was on the wire.
-          EDITED[qid] = 0;
-          CONFIRMED[qid] = value;
-          setSaveState(container, "saved", savedStamp());
-        }
-        if (data && typeof data.can_commit !== "undefined") {
-          serverCanCommit = !!data.can_commit;
-        }
-        // The refreshed server-side hash arrives on every /answer
-        // response (contract E): adopt it, never recompute.
-        adoptServerHashes(data);
-        ok = true;
-      } else {
-        const reason = (data && (data.reason || data.error)) || ("HTTP " + r.status);
-        if ((EDITED[qid] || 0) === gen) {
-          setSaveState(container, "error", "Save failed " + nowStamp() + " \u2014 " + reason);
-        }
-      }
-    } catch (e) {
-      if ((EDITED[qid] || 0) === gen) {
-        setSaveState(container, "error", "Save failed " + nowStamp() + " \u2014 " + (e && e.message ? e.message : "network error"));
-      }
-    } finally {
-      delete INFLIGHT[qid];
-    }
-    if (ok) {
-      await loadState();
-    } else {
-      updateNotify();
-    }
-  }
-
-  // Debounced save: ONE request per burst of typing, sent
-  // DEBOUNCE_MS after the last keystroke.
-  function scheduleSave(container) {
-    const qid = container.getAttribute("data-question-id");
-    // The visitor's text is now NEWER than the server's copy: mark it
-    // EDITED (a re-hydration must not overwrite it) and say so
-    // honestly — the typed value is NOT saved yet.
-    EDITED[qid] = (EDITED[qid] || 0) + 1;
-    setSaveState(container, "unsaved", "Not saved");
-    updateNotify();
-    if (PENDING[qid] !== undefined) clearTimeout(PENDING[qid]);
-    PENDING[qid] = setTimeout(function () {
-      delete PENDING[qid];
-      saveAnswer(container);
-    }, DEBOUNCE_MS);
-  }
-
-  // Blur / explicit change: flush the pending debounced save NOW.
-  function flushSave(container) {
-    const qid = container.getAttribute("data-question-id");
-    if (PENDING[qid] !== undefined) {
-      clearTimeout(PENDING[qid]);
-      delete PENDING[qid];
-    }
-    saveAnswer(container);
-  }
-
-  function wireCustomControl(container) {
-    const toggle = container.querySelector("[data-custom-toggle]");
-    const ta = customInputOf(container);
-    if (toggle) {
-      toggle.addEventListener("click", function () {
-        if (customActive(container)) {
-          // Collapse: discard the local custom text.
-          setCustomActive(container, false);
-        } else {
-          // Expand: clear selections, reveal the textbox.
-          setCustomActive(container, true);
-        }
-      });
-    }
-    if (ta) {
-      ta.addEventListener("input", function () { scheduleSave(container); });
-      ta.addEventListener("change", function () { flushSave(container); });
-    }
-  }
-
-  function wireQuestion(container) {
-    const atype = container.getAttribute("data-answer-type");
-    if (atype === "single" || atype === "multi") {
-      // "change" (not "click"): a selection that does not CHANGE the
-      // value needs no save, and the recommended option is a MARKING
-      // rather than a pre-selection — so every real selection is a
-      // genuine change the visitor made.  XOR, direction 2: selecting
-      // an option closes the custom box (and clears its text).
-      const inputs = container.querySelectorAll('input[type="radio"], input[type="checkbox"]');
-      for (let i = 0; i < inputs.length; i++) {
-        inputs[i].addEventListener("change", function () {
-          if (customActive(container)) {
-            setCustomActive(container, false);
-          }
-          saveAnswer(container);
-        });
-      }
-      wireCustomControl(container);
-    } else {
-      const ta = container.querySelector("textarea");
-      if (ta) {
-        // "input" => a DEBOUNCED save (one request per typing burst,
-        // ~400 ms after the last keystroke).  "change" (blur) =>
-        // FLUSH the pending save immediately.
-        ta.addEventListener("input", function () { scheduleSave(container); });
-        ta.addEventListener("change", function () { flushSave(container); });
-      }
-    }
-  }
-
-  // ── detail links (Variant T) ───────────────────────────────────
-  // "More detail" opens an IN-PAGE <dialog> overlay; the detail
-  // document is loaded in a same-origin iframe with ?embed=overlay.
-  // No navigation.
-  let __detailDialog = null;
-  let __detailTrigger = null;
-
-  function openDetailOverlay(ord, trigger) {
-    if (!__detailDialog) {
-      __detailDialog = document.createElement("dialog");
-      __detailDialog.setAttribute("class", "detail-dialog");
-      __detailDialog.setAttribute("role", "dialog");
-      __detailDialog.setAttribute("aria-modal", "true");
-      __detailDialog.setAttribute("aria-label", "Question detail");
-      const head = document.createElement("div");
-      head.setAttribute("class", "detail-dialog-head");
-      const closeBtn = document.createElement("button");
-      closeBtn.type = "button";
-      closeBtn.setAttribute("class", "detail-dialog-close");
-      closeBtn.textContent = "Close";
-      head.appendChild(closeBtn);
-      const frame = document.createElement("iframe");
-      frame.setAttribute("class", "detail-dialog-frame");
-      frame.title = "Question detail";
-      __detailDialog.appendChild(head);
-      __detailDialog.appendChild(frame);
-      document.body.appendChild(__detailDialog);
-      closeBtn.addEventListener("click", closeDetailOverlay);
-      __detailDialog.addEventListener("click", function (ev) {
-        if (ev && ev.target === __detailDialog) closeDetailOverlay();
-      });
-      __detailDialog.addEventListener("cancel", function (ev) {
-        if (ev && typeof ev.preventDefault === "function") ev.preventDefault();
-        closeDetailOverlay();
-      });
-    }
-    __detailTrigger = trigger || null;
-    const frame = __detailDialog.querySelector("iframe.detail-dialog-frame");
-    if (frame) frame.setAttribute("src", BASE + "/detail/" + ord + "?embed=overlay");
-    if (typeof __detailDialog.showModal === "function") {
-      __detailDialog.showModal();
-    } else {
-      __detailDialog.setAttribute("open", "");
-    }
-    const closeBtn = __detailDialog.querySelector("button.detail-dialog-close");
-    if (closeBtn && typeof closeBtn.focus === "function") closeBtn.focus();
-  }
-
-  function closeDetailOverlay() {
-    if (!__detailDialog) return;
-    if (typeof __detailDialog.close === "function" && __detailDialog.hasAttribute("open")) {
-      __detailDialog.close();
-    } else {
-      __detailDialog.removeAttribute("open");
-    }
-    const frame = __detailDialog.querySelector("iframe.detail-dialog-frame");
-    if (frame) frame.removeAttribute("src");
-    if (__detailTrigger && typeof __detailTrigger.focus === "function") __detailTrigger.focus();
-    __detailTrigger = null;
-  }
-
-  // backdrop + Escape close handled above/below.
-  document.addEventListener("keydown", function (ev) {
-    if (ev && (ev.key === "Escape" || ev.key === "Esc")) {
-      if (__detailDialog && __detailDialog.hasAttribute("open")) {
-        if (typeof ev.preventDefault === "function") ev.preventDefault();
-        closeDetailOverlay();
-      }
-    }
-  });
-
-  // message handler (ALWAYS origin-check).
-  window.addEventListener("message", function (ev) {
-    if (!ev || ev.origin !== window.location.origin) return;
-    const data = ev.data;
-    if (!data || typeof data !== "object") return;
-    if (data.type === "qa-detail-close") {
-      closeDetailOverlay();
-      return;
-    }
-    if (data.type === "qa-detail-height") {
-      const frames = all("iframe.detail-inline");
-      for (let i = 0; i < frames.length; i++) {
-        const f = frames[i];
-        if (f.contentWindow === ev.source) {
-          f.style.height = Math.max(80, Math.ceil(Number(data.height) || 0)) + "px";
-          return;
-        }
-      }
-    }
-  });
-
-  function wireDetailLinks() {
-    const btns = all("button.detail-link[data-detail-open]");
-    for (let i = 0; i < btns.length; i++) {
-      const btn = btns[i];
-      btn.addEventListener("click", function () {
-        const ord = btn.getAttribute("data-detail-open");
-        openDetailOverlay(ord, btn);
-      });
-    }
-  }
-
-  const containers = all(".question");
-  for (let i = 0; i < containers.length; i++) {
-    wireQuestion(containers[i]);
-  }
-  wireDetailLinks();
-  updateNotify();
-
-  // ONE primary action (contract D): notify = commit + signal +
-  // dedup in one POST.  There is NO commit button on this page.
-  const notifyBtn = document.getElementById("notify-btn");
-  if (notifyBtn) {
-    notifyBtn.addEventListener("click", async function () {
-      const state = document.getElementById("notify-state");
-      const err = document.getElementById("error");
-      if (state) {
-        state.hidden = false;
-        state.setAttribute("data-save-state", "saving");
-        state.textContent = "Notifying\u2026";
-      }
-      try {
-        const r = await fetch(BASE + "/notify", {
-          method: "POST",
-          credentials: "omit",
-          headers: { "X-View-Write-Token": TOKEN, "Content-Type": "application/json" },
-          body: JSON.stringify({})
-        });
-        let data = {};
-        try { data = await r.json(); } catch (e) { data = {}; }
-        if (r.ok) {
-          // The server has just (re)written last_notified to the
-          // current answer_set_hash — both branches of the notify
-          // response guarantee the equality.  Adopt, never compute.
-          if (data && data.answer_set_hash) {
-            answerSetHash = data.answer_set_hash;
-            lastNotifiedHash = data.answer_set_hash;
-          }
-          if (state) {
-            state.setAttribute("data-save-state", "saved");
-            state.textContent = "Notified " + nowStamp();
-          }
-          if (err) err.hidden = true;
-        } else {
-          const reason = (data && (data.reason || data.error)) || ("HTTP " + r.status);
-          let extra = "";
-          if (r.status === 409 && data && Array.isArray(data.missing_question_ordinals)) {
-            const missing = data.missing_question_ordinals;
-            if (missing.length) {
-              extra = " (missing ordinals: " + missing.join(", ") + ")";
-            }
-            const missingIds = Array.isArray(data.missing_question_ids) ? data.missing_question_ids : [];
-            for (let i = 0; i < missingIds.length; i++) {
-              const c = findQuestion(String(missingIds[i]));
-              if (c) setSaveState(c, "missing", "Missing required answer");
-            }
-          }
-          // 2026-12-17: the creator's INSTANCE ID is never in the body
-          // (the viewer is anonymous) — the status alone is shown.
-          if (r.status === 503 && data && data.creator_instance_status) {
-            extra = " (creator: " + (data.creator_instance_status || "unknown") + ")";
-          }
-          if (state) {
-            state.setAttribute("data-save-state", "error");
-            state.textContent = "Notify failed " + nowStamp() + " \u2014 " + reason + extra;
-          }
-          if (err) { err.hidden = false; err.textContent = "Notify failed"; }
-        }
-      } catch (e) {
-        if (state) {
-          state.setAttribute("data-save-state", "error");
-          state.textContent = "Notify failed " + nowStamp() + " \u2014 network error";
-        }
-        if (err) { err.hidden = false; err.textContent = "Notify failed"; }
-      }
-      updateNotify();
-    });
-  }
-
-  const __loadPromise = loadState();
-  if (typeof globalThis !== "undefined") globalThis.__LOAD_PROMISE = __loadPromise;
-})();
-"""
-
-#: The two script placeholders, substituted in ONE pass (a value that
-#: itself contained a placeholder name cannot be re-substituted).
-_SCRIPT_PLACEHOLDERS = re.compile(r"__VIEW_ID__|__TOKEN__")
-
-
-def _as_dict(q: Any) -> dict:
-    if isinstance(q, dict):
-        return dict(q)
-    if hasattr(q, "__dict__"):
-        return dict(vars(q))
-    # Support simple objects / namedtuples
-    out = {}
-    for key in ("id", "question_id", "text", "question_text", "type",
-                "answer_type", "required", "options", "options_json",
-                "recommended", "recommended_option", "ordinal"):
-        if hasattr(q, key):
-            out[key] = getattr(q, key)
-    return out
-
-
-def _question_text(q: dict) -> str:
-    return str(q.get("text", q.get("question_text", "")))
-
-
-def _question_type(q: dict) -> str:
-    return str(q.get("type", q.get("answer_type", "text")))
-
-
-def _question_options(q: dict):
-    return q.get("options", q.get("options_json"))
-
-
-def _question_recommended(q: dict):
-    return q.get("recommended", q.get("recommended_option"))
-
-
-def _question_id(q: dict, idx: int) -> str:
-    return str(q.get("id", q.get("question_id", f"q{idx + 1}")))
-
-
-def _validate(q: dict) -> None:
-    r = _question_recommended(q)
-    opts = _question_options(q)
-    if r is not None and isinstance(opts, list) and r not in opts:
-        raise ValueError(
-            "recommended option is not in the option set: "
-            f"{r!r} not in {opts!r}"
-        )
-    # also reject if options None but recommended given
-    if r is not None and not isinstance(opts, list):
-        raise ValueError("recommended option requires an option set")
-
-
-def _render_options(qid: str, qtype: str, options, recommended) -> str:
-    """Render the radio / checkbox group for one question.
-
-    The recommended option is marked twice: VISIBLY (the literal
-    ``(recommended)`` text next to the option, inside the label, so it
-    is also part of the control's accessible name) and PROGRAMMATICALLY
-    (``data-recommended="true"`` on the input).
-
-    The recommendation is a MARKING, NOT a selection: the option is NOT
-    pre-checked.  A pre-checked option would render as "chosen" while
-    its save state honestly reads "Not saved" — the page would show a
-    chosen-but-unsaved answer, and the commit gate (every required
-    question answered AND saved) would refuse to open until the
-    visitor acted on it.
-    """
-    input_type = "radio" if qtype == "single" else "checkbox"
-    ctrl_name = f"q_{qid}"
-    rows: list[str] = []
-    for opt in options or []:
-        esc_opt = _html.escape(str(opt))
-        is_rec = recommended is not None and opt == recommended
-        data_rec = ' data-recommended="true"' if is_rec else ""
-        rec_mark = ' <span class="rec">(recommended)</span>' if is_rec else ""
-        rows.append(
-            f'<label class="option"><input type="{input_type}" name="{ctrl_name}" '
-            f'value="{esc_opt}"{data_rec}> {esc_opt}{rec_mark}</label>'
-        )
-    return "\n".join(rows)
-
-
-def _detail_block(q: dict, idx: int, view_id: str) -> str:
-    """Render the per-question detail control (collapsed excerpt + link).
-
-    * collapsed (default) → the flattened excerpt + the
-      ``More detail`` link;
-    * expanded → the link WITHOUT an excerpt line (the detail document
-      itself is identical for both visibilities);
-    * the excerpt is server-side plain text, ``html.escape``d HERE
-      (the flattener returns unescaped text by contract);
-    * absent detail → ZERO bytes (the caller gets an empty string).
-
-    There is NO inline expand: the button opens an in-page overlay
-    (iframe with ?embed=overlay).
-    """
-    detail = q.get("detail")
-    if detail is None or str(detail).strip() == "":
-        return ""
-    visibility = str(q.get("detail_visibility") or "collapsed")
-    if visibility not in ("collapsed", "expanded"):
-        visibility = "collapsed"
-    excerpt = _flatten_detail_excerpt(detail)
-    detail_url = (
-        "/views/public/interactive/"
-        + _html.escape(str(view_id), quote=True)
-        + "/detail/"
-        + str(idx + 1)
-    )
-    ord_str = str(idx + 1)
-    parts = [
-        '<div class="detail" data-detail="true" '
-        f'data-detail-visibility="{_html.escape(visibility)}">'
-    ]
-    if visibility == "collapsed":
-        if excerpt:
-            parts.append(f'<span class="detail-excerpt">{_html.escape(excerpt)}</span>')
-        parts.append(
-            f'<button type="button" class="detail-link" '
-            f'data-detail-open="{ord_str}" aria-haspopup="dialog">More detail</button>'
-        )
-    else:
-        parts.append(
-            f'<iframe class="detail-inline" data-detail-inline="{ord_str}" '
-            f'src="{detail_url}?embed=inline" title="Question detail" '
-            f'loading="lazy"></iframe>'
-        )
-    parts.append("</div>")
-    return "".join(parts)
-
-
-def _custom_answer_block(qid: str) -> str:
-    """Render the collapsed-by-default custom-answer control.
-
-    Emitted for CHOICE questions only (single / multi): a toggle
-    button plus a lazily-REVEALED textarea (the initial HTML carries
-    the textarea with the ``hidden`` content attribute — no visible
-    textbox before the visitor opens the control, and no inline style
-    attribute, which the page CSP would block).  A TEXT question gets
-    NO custom control — its textarea IS the answer.
-    """
-    ctrl = f"custom_{qid}"
-    return (
-        '<div class="custom-answer">'
-        f'<button type="button" class="custom-toggle" '
-        f'data-custom-toggle="{qid}">Other / custom answer</button>'
-        f'<textarea class="custom-input text-input" name="{ctrl}" '
-        f'data-custom-input="{qid}" rows="2" hidden '
-        f'aria-label="Custom answer" placeholder="Your own answer">'
-        "</textarea>"
-        "</div>"
-    )
-
-
-def _render_question(q: dict, idx: int, view_id: str = "") -> str:
-    qid = _question_id(q, idx)
-    qtext = _question_text(q)
-    qtype = _question_type(q)
-    required = bool(q.get("required", False))
-    options = _question_options(q)
-    recommended = _question_recommended(q)
-
-    esc_qid = _html.escape(qid)
-    esc_text = _html.escape(qtext)
-    esc_type = _html.escape(qtype)
-    ctrl_name = f"q_{esc_qid}"
-
-    if qtype in ("single", "multi"):
-        inner = _render_options(esc_qid, qtype, options, recommended)
-        custom_html = _custom_answer_block(esc_qid)
-    else:
-        inner = (
-            f'<textarea id="{ctrl_name}" name="{ctrl_name}" class="text-input" '
-            f'rows="4" aria-label="{esc_text}" placeholder="Your answer">'
-            f"</textarea>"
-        )
-        custom_html = ""
-
-    detail_html = _detail_block(q, idx, view_id)
-
-    req_attr = "true" if required else "false"
-    lines = [
-        f'<fieldset class="question" data-question-id="{esc_qid}" '
-        f'data-required="{req_attr}" data-answer-type="{esc_type}">',
-        f"  <legend class=\"question-text\">{esc_text}</legend>",
-        f"  <div class=\"options\">{inner}</div>",
-    ]
-    # Absent blocks contribute ZERO bytes — no filler line, no empty
-    # attribute, no hidden element (security-design §2.4).
-    if custom_html:
-        lines.append(f"  {custom_html}")
-    if detail_html:
-        lines.append(f"  {detail_html}")
-    lines.append('  <div class="save-state" data-save-state="unsaved">Not saved</div>')
-    lines.append("</fieldset>")
-    return "\n".join(lines) + "\n"
-
-
-# ─────────────────────────────────────────────────────────────────
-# SPA SHELL renderer (qna-angular-spa, D3 = T / D5a = publish-time)
-# ─────────────────────────────────────────────────────────────────
-#
-# The shell is the Angular build's `index.html` (produced by
-# `ng build qa-app` + the qa-app postbuild gate) with the two
-# publish-time values baked in. The TEMPLATE is not re-implemented
-# here: the build owns the markup, the daemon owns the substitution
-# contract, and the contract is exactly the one the frozen SPA lane
-# pinned (frontend/projects/qa-app/src/index.html + qa-bootstrap.ts +
-# scripts/qa-app-postbuild.mjs):
-#
-#   * `<meta name="ensemble-view" content="spa-shell">` in <head>,
-#     BEFORE any <script>  → the serve-side discriminator;
-#   * `<script type="application/json" id="ens-qa-bootstrap">`
-#     carrying `{"view_id": __VIEW_ID__, "token": __TOKEN__}` with both
-#     placeholders at bare JSON VALUE positions;
-#   * `ngCspNonce="__CSP_NONCE__"` on the root element (+ the entry
-#     script's nonce attribute) → substituted per request at serve.
-#
-# Substitution is json.dumps(str(...)) at ONE regex pass (the
-# template page's mechanism, live_view_qa_render.py:1208-1209): both
-# values are daemon-generated hex strings, and a single pass means a
-# value containing a placeholder name can never be re-substituted.
-
 #: The marker the shell carries (string form; single-sourced HERE as
 #: the renderer's contract and imported by the router's tests).
 SHELL_MARKER = '<meta name="ensemble-view" content="spa-shell">'
@@ -1189,7 +269,8 @@ SHELL_MARKER = '<meta name="ensemble-view" content="spa-shell">'
 #
 # The serve-side discriminator (`daemon/routers/live_views.py`) and the
 # publish-side classifier twin (`daemon/tools/live_view_qa.py`
-# `_renderer_of_existing_page`) BOTH import from this module: the HTTP
+# `_classify_view_for_rotate`, the S2 successor of the deleted
+# renderer-classifier) BOTH import from this module: the HTTP
 # layer may depend on services and a tool may depend on services, but a
 # TOOL must never import from the HTTP layer (the layering rule the
 # tool's own `_notify_job_message` comment states). The marker bytes are
@@ -1222,6 +303,63 @@ _SHELL_PLACEHOLDERS = re.compile(r"__VIEW_ID__|__TOKEN__")
 
 #: The per-request nonce placeholder (serve-side substitution).
 _SHELL_NONCE_PLACEHOLDER = "__CSP_NONCE__"
+
+
+# ── S2 identity regexes ──────────────────────────────────────────
+_TEMPLATE_IDENTITY_RE = re.compile(
+    rb'const VIEW_ID = "([0-9a-f]{32})";\n  const TOKEN = "([A-Za-z0-9_-]{43})";'
+)
+
+# Order-insensitive, re.S: matches the ens-qa-bootstrap script block
+# regardless of attribute order, with EXACT id value equality (SEC-N2).
+# The lookbehind refuses attribute-boundary false positives: in
+# ``data-id="ens-qa-bootstrap"`` the ``id=`` is preceded by ``-``, so
+# ``(?<![A-Za-z0-9_-])id=`` never matches there. The exact VALUE
+# equality (no prefix tolerance) refuses ``id="ens-qa-bootstrap-extra"``
+# — a different element.
+_SHELL_BOOTSTRAP_RE = re.compile(
+    rb"""<script\b[^>]*?(?<![A-Za-z0-9_-])id=["']ens-qa-bootstrap["'][^>]*>(.*?)</script>""",
+    re.DOTALL | re.IGNORECASE,
+)
+
+_SERVE_PLACEHOLDER_RE = re.compile(
+    rb"(?<![A-Za-z0-9_])(?:__CSP_NONCE__|__VIEWS_ORIGIN__)(?![A-Za-z0-9_])"
+)
+
+class _ShellSubstitutionIncomplete(Exception):
+    pass
+
+
+def _finalize_shell_bytes(shell, nonce, views_origin, *, strict=True):
+    if isinstance(shell, str):
+        shell = shell.encode("utf-8")
+    # ── Pre-substitution gate ───────────────────────────────────────
+    # (c) Prefix-family scan runs on EVERY path (F1′ and F1 fallback):
+    #     no ``__CSP_NONCE`` / ``__VIEWS_ORIGIN`` substring may survive
+    #     outside the exact tokens. This is what actually prevents a
+    #     half-substituted page from being served.
+    _stripped = _SERVE_PLACEHOLDER_RE.sub(b"", shell)
+    if b"__CSP_NONCE" in _stripped or b"__VIEWS_ORIGIN" in _stripped:
+        raise _ShellSubstitutionIncomplete()
+    # (a)(b) Fixed counts are a SHAPE assertion and are only structurally
+    #     guaranteed on the F1′ re-render (the CURRENT shipped template,
+    #     4 nonces / 1 origin). A pre-S2 stored page (3 nonces / 0 origins)
+    #     is old, not malformed, and is legal on the stored-bytes fallback.
+    if strict:
+        _nonce_exact = re.compile(rb"(?<![A-Za-z0-9_])__CSP_NONCE__(?![A-Za-z0-9_])")
+        _origin_exact = re.compile(rb"(?<![A-Za-z0-9_])__VIEWS_ORIGIN__(?![A-Za-z0-9_])")
+        if len(_nonce_exact.findall(shell)) != 4:
+            raise _ShellSubstitutionIncomplete()
+        if len(_origin_exact.findall(shell)) != 1:
+            raise _ShellSubstitutionIncomplete()
+    values = {
+        b"__CSP_NONCE__": nonce.encode("utf-8"),
+        b"__VIEWS_ORIGIN__": _bake_json_literal(views_origin or "").encode("utf-8"),
+    }
+    served = _SERVE_PLACEHOLDER_RE.sub(lambda m: values[m.group(0)], shell)
+    if b"__CSP_NONCE" in served or b"__VIEWS_ORIGIN" in served:
+        raise _ShellSubstitutionIncomplete()
+    return served
 
 
 def _bake_json_literal(value: Any) -> str:
@@ -1274,6 +412,58 @@ def render_qa_shell_page(
             "bootstrap placeholders"
         )
 
+    # ── L4: built-payload-scoped, TOLERANT conformance (D2.4) ──────
+    # (1) Built-payload test: the entry-script position must be present.
+    if (
+        "/views/public/qa-app/entry.js" not in shell_template
+        or 'nonce="__CSP_NONCE__"' not in shell_template
+    ):
+        raise ValueError(
+            "shell_payload_not_built: qa-app payload is not a built "
+            "artifact — run `npm run build:qa-app`"
+        )
+    # (2) Pre-S2 payload test: the boot guard's origin token must exist.
+    if "__VIEWS_ORIGIN__" not in shell_template:
+        raise ValueError(
+            "shell_payload_pre_s2: qa-app payload predates the S2 boot "
+            "guard — rebuild qa-app"
+        )
+    # (3) Tolerant conformance — NO fixed total. The counting universe is
+    # EXECUTABLE <script> elements only: a <script> whose type attribute
+    # is absent or JS-executable (module / text/javascript /
+    # application/javascript). type="application/json" (the bootstrap
+    # data block), importmap, ld+json and any other non-JS type are
+    # EXCLUDED; a nonce attribute on a NON-script element (the root's
+    # ngCspNonce) is not a script attribute and is excluded from BOTH
+    # sides. Every executable script must carry EXACTLY ONE nonce
+    # placeholder attribute.
+    if shell_template.count("__VIEW_ID__") != 1 or shell_template.count("__TOKEN__") != 1:
+        raise ValueError("shell_payload_malformed")
+    _executable = re.compile(
+        r"<script\b([^>]*)>", re.IGNORECASE
+    )
+    _type_attr = re.compile(r"""\btype\s*=\s*["']([^"']*)["']""", re.IGNORECASE)
+    _nonce_attr = re.compile(r"""\bnonce\s*=\s*["']__CSP_NONCE__["']""", re.IGNORECASE)
+    executable_scripts = 0
+    for _m in _executable.finditer(shell_template):
+        _attrs = _m.group(1)
+        _t = _type_attr.search(_attrs)
+        if _t is not None:
+            _kind = _t.group(1).strip().lower()
+            if _kind not in (
+                "module",
+                "text/javascript",
+                "application/javascript",
+                "text/ecmascript",
+                "application/ecmascript",
+                "text/jscript",
+            ):
+                continue
+        executable_scripts += 1
+        if len(_nonce_attr.findall(_attrs)) != 1:
+            raise ValueError("shell_payload_malformed")
+    if executable_scripts == 0:
+        raise ValueError("shell_payload_malformed")
     values = {
         "__VIEW_ID__": _bake_json_literal(view_id),
         "__TOKEN__": _bake_json_literal(write_token),
@@ -1285,150 +475,6 @@ def render_qa_shell_page(
     return shell
 
 
-def render_interactive_page(*args: Any, **kwargs: Any) -> str:
-    """Render the interactive Q&A page.
-
-    Accepts (positionally or by keyword) ``view_id``, ``title``,
-    ``questions`` and ``write_token`` (alias ``token``).
-
-    The returned document carries the CSP-nonce placeholder in exactly
-    two places — the ``<style>`` element and the ``<script>`` element —
-    so the serving path can substitute the per-request nonce.
-    """
-    # Normalize positional args.
-    view_id = kwargs.pop("view_id", kwargs.pop("view", kwargs.pop("id", None)))
-    title = kwargs.pop("title", None)
-    questions = kwargs.pop("questions", kwargs.pop("question_set", None))
-    write_token = kwargs.pop(
-        "write_token", kwargs.pop("token", kwargs.pop("writeToken", None))
-    )
-
-    positional = list(args)
-    if view_id is None and positional:
-        view_id = positional.pop(0)
-    if title is None and positional:
-        title = positional.pop(0)
-    if questions is None and positional:
-        questions = positional.pop(0)
-    if write_token is None and positional:
-        write_token = positional.pop(0)
-
-    if view_id is None:
-        view_id = ""
-    if title is None:
-        title = ""
-    if questions is None:
-        questions = []
-    if write_token is None:
-        write_token = ""
-
-    qs = [_as_dict(q) for q in questions]
-    for q in qs:
-        _validate(q)
-
-    questions_html = "\n".join(
-        _render_question(q, idx, str(view_id)) for idx, q in enumerate(qs)
-    )
-
-    esc_title = _html.escape(str(title))
-
-    # The two substitutions below are safe: BOTH values are
-    # daemon-generated hex strings (a view id and a write token), never
-    # agent prose.  One pass, so a value that itself contained a
-    # placeholder name cannot be re-substituted.
-    #
-    # F-4: the bake goes through ``_bake_json_literal`` — the SAME
-    # ``<`` hard-escape the shell lane uses (S7) — so a value carrying
-    # ``</script>`` cannot close the inline bootstrap's ``<script>``
-    # element in the TEMPLATE's baked bytes. The template lane stays
-    # live through the soak (until Phase 9), so it must carry the same
-    # escape as the shell. Legitimate values (alphanumeric ids and
-    # tokens) bake byte-identically: ``<`` never occurs in them.
-    _values = {
-        "__VIEW_ID__": _bake_json_literal(view_id),
-        "__TOKEN__": _bake_json_literal(write_token),
-    }
-    script = _SCRIPT_PLACEHOLDERS.sub(lambda m: _values[m.group(0)], _PAGE_SCRIPT)
-
-    # ONE primary action (contract D): #notify-btn — POST /notify
-    # commits + signals + dedups in ONE request.  The old
-    # "Commit answers" primary button is REMOVED (/commit survives as
-    # an API-compat endpoint; the page no longer calls it).  The
-    # notify-reason line carries the §8.7 disable reason; notify-state
-    # carries the timestamped notify feedback (role="status").
-    html_doc = (
-        "<!DOCTYPE html>\n"
-        '<html lang="en">\n'
-        "<head>\n"
-        '<meta charset="utf-8">\n'
-        '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
-        f"<title>{esc_title}</title>\n"
-        f'<style nonce="{CSP_NONCE_PLACEHOLDER}">{_PAGE_CSS}</style>\n'
-        "</head>\n"
-        "<body>\n"
-        "<main>\n"
-        f"<h1>{esc_title}</h1>\n"
-        f'<div id="questions">\n{questions_html}</div>\n'
-        '<button id="notify-btn">Notify the creator</button>\n'
-        '<div id="notify-reason" class="notify-reason" data-disabled-reason="">'
-        "</div>\n"
-        '<div id="notify-state" class="save-state" role="status" '
-        'data-save-state="idle" hidden></div>\n'
-        '<div id="error" class="error" hidden></div>\n'
-        "</main>\n"
-        f'<script nonce="{CSP_NONCE_PLACEHOLDER}">{script}</script>\n'
-        "</body>\n"
-        "</html>\n"
-    )
-    return html_doc
-
-
-# ─────────────────────────────────────────────────────────────────
-# Variant T detail document (plan §6 P4 task 4; decisions D1/D2/D3)
-# ─────────────────────────────────────────────────────────────────
-#
-# An OWNED top-level markdown/mermaid document for one question's
-# ``detail``.  The shared wrapper (``live_views.py``) is NOT reused:
-# its DOMPurify html profile strips iframes, and the contract requires
-# allow-listed iframes to render.  This template IMPORTS the shared
-# values instead (see the module-top import — ``live_views.py`` is not
-# edited): marked/DOMPurify CDN + SRI, the vendored mermaid asset URL
-# + SRI, the ``_MARKDOWN_MERMAID_CSP_TEMPLATE`` directive set, and
-# ``new_csp_nonce``.
-#
-# ANONYMITY (security-design §4.6 / A2): the render function's
-# signature STRUCTURALLY enforces it — it accepts only published
-# content (ordinal, question text, detail markdown).  No view id, no
-# write token, no cookie, no answer/state/creator data can appear in
-# this document because the template never receives them; the route is
-# the anonymous address (128-bit view_id in the URL, nothing else).
-
-# The detail document's CSP — the shared markdown+mermaid directive
-# set plus EXACTLY ONE added directive, ``frame-src 'self'``
-# (security-design §4.4; v2 addendum): the detail document hosts
-# materialized embeds, and the ONLY framable source is the owned
-# same-origin embed route.
-#
-# BACKSTOP COMMENT (mandatory, do not remove): the ``script-src`` of
-# this CSP carries NO ``'unsafe-inline'`` — the per-request nonce is
-# the only inline-script authorization.  This is the explicit BACKSTOP
-# for the insertion→sanitization gap: the raw detail is FIRST inserted
-# into the DOM as escaped text and only SECOND rewritten through
-# marked → DOMPurify.  If a ``<script>`` or an ``onerror=`` handler
-# somehow survived that pipeline, it still CANNOT EXECUTE — CSP
-# refuses every inline script/handler that does not carry the request
-# nonce.  The sanitizer is the primary control; this CSP directive is
-# what makes a sanitizer bypass inert rather than exploitable.
-#
-# STYLE-SRC COMMENT (mandatory, do not "fix" this later): this CSP is
-# deliberately NONCE-FREE on ``style-src`` — ``style-src 'self'
-# 'unsafe-inline'`` with NO nonce.  Under CSP3, adding a nonce (or a
-# hash) to a source list makes browsers IGNORE ``'unsafe-inline'`` in
-# that same list — and mermaid injects inline ``style="…"`` attributes
-# on its SVG nodes post-load (no element-level nonce exists to grant
-# them).  A nonce here would silently BLACK-FILL every mermaid
-# diagram.  This is the shared wrapper's settled posture
-# (security-design §3, decisions D3 risk 2); keep it.
 _QA_DETAIL_CSP_TEMPLATE = _DETAIL_SHARED_CSP_TEMPLATE + "; frame-src 'self'"
 
 # Embed variant: the same directive set with ``frame-ancestors 'none'``
@@ -1771,25 +817,18 @@ def render_qa_detail_document(
 
 
 # Aliases for discoverability.
-render_page = render_interactive_page
-render = render_interactive_page
-render_html = render_interactive_page
-render_interactive_view = render_interactive_page
-render_view = render_interactive_page
 
 
 __all__ = [
-    "CSP_NONCE_PLACEHOLDER",
     "SHELL_MARKER",
     "_SHELL_MARKER",
     "_SHELL_MARKER_SNIFF_BYTES",
     "_is_shell_page",
-    "render_interactive_page",
-    "render_page",
-    "render",
-    "render_html",
-    "render_interactive_view",
-    "render_view",
+    "_TEMPLATE_IDENTITY_RE",
+    "_SHELL_BOOTSTRAP_RE",
+    "_SERVE_PLACEHOLDER_RE",
+    "_finalize_shell_bytes",
+    "_bake_json_literal",
     "render_qa_detail_document",
     "render_qa_shell_page",
 ]

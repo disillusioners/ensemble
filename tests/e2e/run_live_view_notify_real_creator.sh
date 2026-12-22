@@ -9,9 +9,9 @@
 #   * it runs the harness with the worktree's OWN venv python (the mock
 #     LLM, MAIN and the sidecar all boot from it);
 #   * it maps the harness rc: 0 -> RESULT: PASS, 1 -> RESULT: FAIL,
-#     124 -> RESULT: TIMEOUT (the park phase's own expiry exit 2 surfaces
-#     as RESULT: FAIL with the park's EXPIRED line on the transcript);
-#   * the phase flags (--phase up|red|down|park, --expect, --creator-kind,
+#     124 -> RESULT: TIMEOUT (the WATCHDOG's own expiry; the harness's
+#     own phase expiry — exit 2 — surfaces as RESULT: FAIL);
+#   * the phase flags (--phase up|red|down, --expect, --creator-kind,
 #     --extra-terminal-leg, the ports, --evidence-dir, --keep) pass
 #     straight through to the harness (one physical line, "$@").
 #

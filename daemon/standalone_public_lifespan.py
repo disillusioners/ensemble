@@ -697,6 +697,28 @@ async def public_surface_lifespan(app: Any) -> AsyncIterator[None]:
 
         ensemble_config = EnsembleConfig.load_or_create(data_dir)
         app.state.ensemble_config = ensemble_config
+
+        # ── db-backed-settings P1 (parity with MAIN's lifespan) ──
+        # Apply DB-backed overrides onto the live Config BEFORE any
+        # service is constructed, so the public surface reads the SAME
+        # resolved Config MAIN does. Reuses the ONE shared
+        # ``apply_db_settings_overrides`` (identical precedence ladder:
+        # DB override > env var > yaml literal > registry default) — no
+        # second ladder, no second resolution surface. Fail-open: a dead
+        # DB / missing table leaves the lower tiers active.
+        from daemon.config import raw_yaml_limits
+        from daemon.services.settings_service import (
+            apply_db_settings_overrides,
+        )
+
+        config, settings_snapshot = apply_db_settings_overrides(
+            config,
+            ensemble_config,
+            raw_yaml_limits=raw_yaml_limits(),
+        )
+        app.state.settings_resolution_snapshot = settings_snapshot
+        app.state.config = config
+
         engine = _build_engine(ensemble_config, config)
         app.state.engine = engine
 

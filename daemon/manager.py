@@ -9867,6 +9867,18 @@ class InstanceManager:
           runner is SQLite-only). SQLite counterpart:
           daemon/migrations/versions/20261219_000001_add_live_view_interactive_question_detail_short.sql.
 
+        - live_view_interactive_views.renderer +
+          .conversion_pending_since + .converted_at (Q&A template
+          retirement, S2, 2026-12-21): the lazy-conversion state of a
+          published view — the renderer label, the instant the
+          conversion was deferred, and the instant it completed. All
+          three are NULLABLE (a pre-S2 row has no label at all).
+          Fresh PG databases get the columns from the
+          LiveViewInteractiveView model via create_all; existing PG
+          databases get the idempotent ALTERs below (the .sql runner is
+          SQLite-only). SQLite counterpart:
+          daemon/migrations/versions/20261221_000001_add_live_view_interactive_view_renderer.sql.
+
         When a new column needs this treatment: add the IF NOT EXISTS
         ALTER + (optional) CREATE INDEX here. Do NOT add raw
         "ALTER TABLE" without IF NOT EXISTS — that breaks re-runs
@@ -9928,6 +9940,15 @@ class InstanceManager:
             # SQLite-only). SQLite counterpart:
             # daemon/migrations/versions/20261219_000001_add_live_view_interactive_question_detail_short.sql.
             "ALTER TABLE live_view_interactive_question_details ADD COLUMN IF NOT EXISTS detail_short TEXT",
+            # live_view_interactive_views renderer + conversion-pending columns
+            # (S2): additive, nullable. Fresh PG databases get them from the
+            # LiveViewInteractiveView model via create_all; existing PG
+            # databases need this idempotent boot-ensure (the .sql runner is
+            # SQLite-only). SQLite counterpart:
+            # daemon/migrations/versions/20261221_000001_add_live_view_interactive_view_renderer.sql.
+            "ALTER TABLE live_view_interactive_views ADD COLUMN IF NOT EXISTS renderer TEXT",
+            "ALTER TABLE live_view_interactive_views ADD COLUMN IF NOT EXISTS conversion_pending_since TEXT",
+            "ALTER TABLE live_view_interactive_views ADD COLUMN IF NOT EXISTS converted_at TEXT",
             # schedule_executions receipt handles (fix/post-outage-recovery
             # SCOPE b3, Addendum A): durable Task/JobItem linkage + terminal
             # outcome + supervisor CAS bookkeeping. SQLite counterpart:

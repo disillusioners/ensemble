@@ -3248,6 +3248,21 @@ class ServicesConfig(BaseSettings):
             "constructed and the boot pass is skipped. Defaults to True."
         ),
     )
+    # Legacy Q&A template conversion kill switch (S2). When False every
+    # stored-template view on the public lane serves the typed notice
+    # `legacy_view_unconvertible` (reason `conversion_disabled`) — never
+    # raw template bytes, never a crash. F1/F1′ (shell pages) are
+    # unaffected.
+    legacy_qa_template_conversion_enabled: bool = Field(
+        default=True,
+        description=(
+            "Master kill-switch for the lazy legacy-Q&A-template "
+            "conversion seam (S2). When False the conversion is disabled "
+            "and stored-template views serve the typed notice "
+            "`legacy_view_unconvertible` (reason `conversion_disabled`). "
+            "Defaults to True."
+        ),
+    )
     stale_pause_sweep_interval_seconds: int = Field(
         default=300,
         ge=1,
@@ -11203,6 +11218,7 @@ _spawn_intelligence_tier_boot_warned = False
 # the db-backed-settings commission carries.
 _RAW_YAML_LIMITS: Dict[str, Any] | None = None
 _RAW_YAML_DECISION: Dict[str, Any] | None = None
+_RAW_YAML_SERVICES: Dict[str, Any] | None = None
 
 
 def raw_yaml_limits() -> Dict[str, Any] | None:
@@ -11222,6 +11238,20 @@ def raw_yaml_decision() -> Dict[str, Any] | None:
     the loaded file had no ``decision`` section (or ``load_config`` has
     not run)."""
     return _RAW_YAML_DECISION
+
+
+def raw_yaml_services() -> Dict[str, Any] | None:
+    """Return the RAW processed ``services`` section dict from the most
+    recent :func:`load_config` call in this process, or ``None`` when
+    the loaded file had no ``services`` section (or ``load_config`` has
+    not run). Values are pre-pydantic-merge literals (post env-var
+    interpolation) — consumers must validate before use. Read-only
+    evidence accessor: nobody mutates the returned dict on the
+    module's behalf (the copy is taken at capture time). Consumed by
+    the settings resolver's yaml tier for the managed keys whose
+    config_path lives under ``services`` (the S2 legacy-conversion kill
+    switch)."""
+    return _RAW_YAML_SERVICES
 
 
 def load_config(config_path: str | None = None) -> Config:
@@ -11389,6 +11419,7 @@ def load_config(config_path: str | None = None) -> Config:
     # cannot rewrite history.
     global _RAW_YAML_LIMITS
     global _RAW_YAML_DECISION
+    global _RAW_YAML_SERVICES
     raw_limits_section = processed_config.get("limits")
     _RAW_YAML_LIMITS = (
         dict(raw_limits_section) if isinstance(raw_limits_section, dict) else None
@@ -11396,6 +11427,10 @@ def load_config(config_path: str | None = None) -> Config:
     raw_decision_section = processed_config.get("decision")
     _RAW_YAML_DECISION = (
         dict(raw_decision_section) if isinstance(raw_decision_section, dict) else None
+    )
+    raw_services_section = processed_config.get("services")
+    _RAW_YAML_SERVICES = (
+        dict(raw_services_section) if isinstance(raw_services_section, dict) else None
     )
     if "limits" in processed_config:
         config_dict["limits"] = processed_config["limits"]
