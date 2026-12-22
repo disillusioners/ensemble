@@ -27,6 +27,7 @@ from __future__ import annotations
 import importlib
 import json
 import logging
+from pathlib import Path
 
 import pytest
 
@@ -45,11 +46,37 @@ from daemon.services.ram_guard.spawn import (
 )
 
 #: A NON-root search root — the negative controls' operand.
-WORKTREE = "/home/nea/ensemble-src-wt-ramguard-cancel-unit-stop"
+#:
+#: **DERIVED, NEVER HARDCODED (iteration 002, step 3a).**  This constant
+#: used to carry an ABSOLUTE LANE path
+#: (``/home/nea/ensemble-src-wt-ramguard-cancel-unit-stop``) — a pin that
+#: names one lane's checkout breaks the moment the lane is renamed, moved
+#: or run from the main tree, and it silently degrades into a pin that
+#: asserts nothing about the path it names.  It is derived from THIS
+#: FILE's own location (the repo root), so it is correct in every tree.
+#:
+#: ``parents[3]`` — the file is ``<root>/tests/unit/services/<file>``:
+#: ``[0]=services``, ``[1]=unit``, ``[2]=tests``, ``[3]=<root>``.  The
+#: depth is asserted by the pin below (a wrong depth would resolve to
+#: ``<root>/tests``, which is still a non-root path and would therefore
+#: keep the assertions GREEN while naming the wrong thing).
+WORKTREE = str(Path(__file__).resolve().parents[3])
 
 
 class TestTheDetectorRefusesRootWideRecursiveScans:
     """B4 — the mandated shapes, the incident pipeline, and F1."""
+
+    def test_the_derived_worktree_is_the_repo_root(self):
+        """(3a) — the DERIVED operand names the ROOT, and it is a root.
+
+        The negative controls use ``WORKTREE`` as a NON-root search root.
+        A wrong derivation depth would still yield a non-root path (so
+        the refusal assertions would stay green) while naming the wrong
+        thing — this pin makes the derivation itself checkable.
+        """
+        assert (Path(WORKTREE) / "daemon").is_dir(), WORKTREE
+        assert (Path(WORKTREE) / "tests").is_dir(), WORKTREE
+        assert Path(WORKTREE) != Path("/"), "the operand must not be the root"
 
     @pytest.mark.parametrize(
         "command",
@@ -244,6 +271,66 @@ class TestTheClusteredWrapperFlagIsRefusedLikeItsSpacedTwin:
 
         assert command_mints_unit("nice -n5 systemd-run --unit=x true") != ""
         assert command_mints_unit("nice -n 5 systemd-run --unit=x true") != ""
+
+
+class TestTheCandidatePositionsAreCarriedInTheSource:
+    """The SECONDARY, NARROW source-level pin (step 3c).
+
+    It re-derives TWO facts from the source of the root-scan segment scan:
+    the wrapper's candidate positions are COLLECTED (not discarded), and a
+    candidate position is TESTED against the root-scan tool set.
+
+    **It is NOT a general guard.**  An ``IfExp`` / ``if`` reintroduction of
+    the discarded shape EVADES it — it re-derives the SHAPE of the fix, not
+    its behaviour.  The BEHAVIOURAL pins above (the refusal pairs) are the
+    primary proof; this layer survives a refactor of those assertions.
+    """
+
+    def _segment_root_fs_scan_node(self):
+        import ast
+
+        source = Path(spawn_module.__file__).read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        return next(
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "_segment_root_fs_scan"
+        )
+
+    def test_the_candidate_positions_are_collected_not_discarded(self):
+        import ast
+
+        fn = self._segment_root_fs_scan_node()
+        filled = [
+            node
+            for node in ast.walk(fn)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in ("extend", "append")
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "candidates"
+        ]
+        assert filled, "the candidate positions are never filled"
+
+    def test_a_candidate_position_is_tested_against_the_tool_set(self):
+        import ast
+
+        fn = self._segment_root_fs_scan_node()
+        tested = []
+        for node in ast.walk(fn):
+            if not isinstance(node, ast.Compare):
+                continue
+            if not isinstance(node.left, ast.Name) or node.left.id != "candidate_base":
+                continue
+            if not any(isinstance(op, ast.NotIn) for op in node.ops):
+                continue
+            names = [
+                comp.id for comp in node.comparators if isinstance(comp, ast.Name)
+            ]
+            if "_ROOT_FS_SCAN_TOOLS" in names:
+                tested.append(node)
+        assert tested, "the candidate positions are never tested against the tool set"
 
 
 class TestTheRefusalIsWiredIntoPrepareSpawn:

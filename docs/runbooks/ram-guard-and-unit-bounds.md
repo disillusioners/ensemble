@@ -1329,6 +1329,19 @@ this closure the root-scan detector DISCARDED those candidates while the unit-sp
 same file KEPT them (`positions.extend(extra)`), so the root-scan half under-refused exactly the
 attached forms.
 
+**THE CONTRACT IS TEXTUAL — "a command that NAMES the ROOT (`/`)" (step 3b).** The tripwire reads
+the COMMAND TEXT. It resolves **NO** paths and follows **NO** symlinks: a command that names a
+symlink pointing at `/` is **NOT** refused (the text names the symlink, not the root), and a command
+that names `/` through a variable, a base64 blob, a shell function or a deeper `-c` nesting still
+slips past. This is a stated limitation of a TEXT tripwire, not a hidden gap.
+
+**THE AST PIN IS A SECONDARY, NARROWER LAYER (step 3c).** The source-level pin in
+`tests/unit/services/test_ram_guard_root_scan.py` re-derives ONE fact from the source — that the
+wrapper's candidate positions are carried, not discarded. It is **NOT** a general guard: an
+`IfExp` / `if` reintroduction of the discarded shape **evades** it. The BEHAVIOURAL pins (the
+refusal pairs above) are the primary proof; the AST pin is the secondary layer that survives a
+refactor of the behavioural assertions.
+
 **The refusal is LOUD AND NAMEABLE.** The typed reason is **`root-fs-scan-refused`** (it rides
 the same 38-key envelope as every other refusal), the daemon log names the offending **tool**, and
 the agent-visible message carries the **SCOPED ALTERNATIVE** — e.g. *"use a TARGETED path instead

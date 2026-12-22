@@ -41,6 +41,13 @@ secondary AST pin re-derives the same invariant from the SOURCE (the
 release confirmation is never OR-ed with anything) — the behavioural legs
 above remain the PRIMARY proof.
 
+**THE AST PIN IS A SECONDARY, NARROWER LAYER (iteration 002, step 3c).**
+It re-derives the SHAPE of the invariant, not its behaviour: an
+``IfExp`` / ``if`` reintroduction of the OR-ed confirmation **EVADES**
+it (no ``BoolOp`` node is created).  It must never be read as a general
+guard — the behavioural legs above are the proof, and this layer only
+survives a refactor of their assertions.
+
 **THE TREE.**  The module under test is asserted to live in the SAME tree
 as ``daemon`` and as ``daemon.services.ram_guard.spawn`` — a wrong-CWD
 run resolves ``sys.path[0]`` (the CWD) BEFORE ``PYTHONPATH`` and would

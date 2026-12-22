@@ -153,6 +153,12 @@ if TYPE_CHECKING:
     # every bash-tool import (and the seam must stay duck-typed for tests).
     from daemon.repositories.bash_spawn import BashSpawnRepository
 
+    # The platform enforcer's handle — the tool's route to the kill, the
+    # verdict and the release (never a raw mechanism).  Typed here only:
+    # the runtime import would pull the ram_guard platform chain into
+    # every bash-tool import.
+    from daemon.services.ram_guard.platform.base import ArmedExecution
+
 logger = logging.getLogger(__name__)
 
 
@@ -603,7 +609,10 @@ class BashProcessEntry:
 
     pid: int
     pgid: int
-    armed: Any = None
+    # RAM-guard handle for the contained execution (optional).  When
+    # present, cleanup_instance's RAM tier stops the unit THROUGH the
+    # handle instead of relying on the client pgid kill alone.
+    armed: Optional["ArmedExecution"] = None
 
 
 class BashProcessRegistry:
@@ -625,7 +634,13 @@ class BashProcessRegistry:
         """Return the injected durable writer (or None)."""
         return self._durable_writer
 
-    async def register(self, instance_id: str, pid: int, pgid: int, armed: Any = None) -> None:
+    async def register(
+        self,
+        instance_id: str,
+        pid: int,
+        pgid: int,
+        armed: Optional["ArmedExecution"] = None,
+    ) -> None:
         """Register a bash subprocess under its owning instance."""
         async with self._lock:
             self._entries.setdefault(instance_id, []).append(
