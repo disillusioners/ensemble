@@ -17,6 +17,11 @@ catch-all path containment in daemon/api.py` (content-identified, not assumed); 
 with fail-closed error handling (a message match alone was NOT accepted as proof); (4) ancestry:
 `git merge-base --is-ancestor 3d9cde7eb origin/latest` → **ANCESTOR-YES**, and after the re-derive
 `git merge-base --is-ancestor 3d9cde7eb HEAD` → **ANCESTOR-YES** (the fix is IN this cut).
+The cut was then re-derived TWICE more over DOCS-ONLY upstream landings (`c42a95268` → `a2f50962d`, a
+single file: the fix lane's own HANDOFF; 0 migrations) — the fix commit stayed an ancestor at every step
+and every gate was re-run on the final tip. The final tree of this cut carries the containment fix, the
+FULL house `db` grant for BA, the doctrine, the pins, the release note and this handoff — and NONE of the
+withdrawn guard work.
 
 Branch `feature/ba-db-full-grant` (derived from `origin/latest` `097237f4a`; the earlier fix-round branch
 `feature/ba-db-fix` is NOT an ancestor and must never be merged — see Known risks).
