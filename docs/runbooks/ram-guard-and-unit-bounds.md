@@ -1877,10 +1877,10 @@ visible false refusal on a read-only grep is worse than the residual it closes.
   is unknown has its next token consumed **and** that token treated as a candidate position, but a
   wrapper whose grammar is *wrong* could still hide the payload.
 * **F1 — an ATTACHED value flag followed by an interpreter / `eval` / substitution chain**
-  (`nice -n5 sh -c 'systemd-run --unit=escape true'`) is **ALLOWED** (measured 2026-12-22, 8/8
-  attached wrappers): the candidate after the unknown flag is checked as one command word and is
-  never chased as an interpreter, so the script is never tokenised; the **spaced twin IS refused**.
-  A known, separate-lane gap — the full statement is §K.3.d.1 **F1**.
+  (`nice -n5 sh -c 'systemd-run --unit=escape true'`) was **ALLOWED**; it is now **REFUSED** — the
+  attached-value grammar and the candidate chase are **CLOSED** (measured 2026-12-22: the pre-fix
+  module missed 312 of the 416 enumerated rows, the fixed module misses **0**). The full statement is
+  §K.3.d.1 **F1**.
 * a **`su`-prefixed payload** — `su -c 'systemd-run --unit=x true'` is **ALLOWED** (executed
   2026-12-09): `su` is an UNKNOWN leading token, and the CLOSED set stops the scan at it.
 * a **bare-`flock`-prefixed payload** — `flock /tmp/l systemd-run --unit=x true` is **ALLOWED**
@@ -1915,9 +1915,10 @@ operator: the port_holder's own `/proc/*/fd` walk must stay legal), so `find /pr
 is a **targeted path**, NOT a flag. (`-x` / `--one-file-system` does **not** make the ROOT operand
 legal.)
 
-**THE WRAPPER FLAGS ARE TRANSPARENT — attached or separated (iteration 002, step 2).** A
+**THE WRAPPER FLAGS ARE TRANSPARENT — attached or separated (iteration 002, step 2; the nested payload
+closed by the payload-grammar lane, §K.3.d.1 F1).** A
 transparent wrapper's own arguments never hide the payload: the candidates behind an UNRECOGNISED
-flag are COMMAND POSITIONS, so each is checked as one. A value flag written **ATTACHED**
+flag are COMMAND POSITIONS, so each is checked as one — and CHASED as a payload (F1 below). A value flag written **ATTACHED**
 (`nice -n5`, `stdbuf -oL`, `timeout -s9`, `ionice -c3`, `taskset -c0`, `xargs -n1`) is therefore
 refused **exactly like its SPACE-SEPARATED twin** (`nice -n 5`, `stdbuf -o L`, `timeout -s 9`,
 `ionice -c 3`, `taskset -c 0`, `xargs -n 1`) — the same command must never get two verdicts. Before
@@ -1925,27 +1926,48 @@ this closure the root-scan detector DISCARDED those candidates while the unit-sp
 same file KEPT them (`positions.extend(extra)`), so the root-scan half under-refused exactly the
 attached forms.
 
-**F1 — A KNOWN, SEPARATE-LANE GAP: A CANDIDATE POSITION IS NOT A PAYLOAD POSITION (approver note 4,
-named here, NOT fixed in this lane).** The attached-flag closure above holds for the **DIRECT**
-payload (`nice -n5 du -sh /` is refused). It does **NOT** hold when the attached value flag is
-followed by an interpreter / `eval` / substitution chain: `nice -n5 sh -c 'du -sh /'`,
-`nice -n5 eval 'du -sh /'` and `nice -n5 $(du -sh /)` are **MISSED BY BOTH DETECTORS** (this
-root-scan tripwire AND the unit-spawn tripwire of §K.3.d) while their **SPACED TWINS ARE REFUSED**
-(`nice -n 5 sh -c 'du -sh /'` → `du -sh /`). Mechanism (`_skip_wrapper_args_with_positions`,
-`spawn.py`): the attached `-n5` is an UNKNOWN flag, so the scanner consumes the next token as a
-possible flag VALUE and returns it as a bare CANDIDATE — but a candidate is checked as one command
-word only and is **never chased as a wrapper or an interpreter itself**. For `nice -n5 sh -c '…'`
-the candidates become `sh` and the raw script text `'du -sh /'` (the `-c` was swallowed as nice's
-"unknown flag"); `sh` is never treated as an interpreter, so the script is never tokenised and the
-`du` is never a position. The same shape reproduces for **every** attached value flag measured
-(`sudo -uroot`, `stdbuf -oL`, `timeout -s9`, `ionice -c3`, `taskset -c0`, `xargs -n1`, `env -uFOO`
-— 8/8 wrappers × 4/4 payload shapes missed attached, refused spaced; probe:
-`maintenancer-evidence/ramguard-cancel-unit-stop/a4-f1-breadth-probe.log`). **The containment half
-matters more:** `nice -n5 sh -c 'systemd-run --unit=escape true'` is ALLOWED by the unit-spawn
-tripwire (its spaced twin is refused). A **coverage flag is a candidate** for the interim
-(`tripwire_coverage_flags` already reports the not-modelled classes — a candidate that follows an
-unknown flag and is itself an interpreter / `eval` / a substitution could be REPORTED so the limit
-is visible rather than silent); the fix belongs to its own lane.
+**F1 — CLOSED: A CANDIDATE POSITION IS A PAYLOAD POSITION (the payload-grammar lane, 2026-12-22).** The
+attached-flag closure above holds for the **DIRECT** payload (`nice -n5 du -sh /` is refused). It now
+holds for the **NESTED** one too — the gap this paragraph named is closed, in both detectors. Two halves,
+both pinned:
+
+* **the GRAMMAR** — a wrapper's own flag whose value is GLUED to it (`nice -n5`, `stdbuf -oL`,
+  `timeout -s9`, `ionice -c3`, `taskset -c0`, `xargs -n1`) or written with an `=` (`timeout --signal=9`)
+  consumes **nothing more**: the token that follows it is the wrapper's **PAYLOAD**, so the payload
+  recursion (interpreter `-c` / `eval` / substitution) applies to it. `_wrapper_flag_kind`
+  (`daemon/services/ram_guard/spawn.py`) classifies a wrapper flag as value-next / value-attached /
+  non-value / unknown, and walks a SHORT cluster letter by letter, the GNU way. Before this the glued
+  form was an UNKNOWN flag, so the scanner swallowed the payload as a possible flag VALUE and returned
+  it as a bare CANDIDATE — and a candidate was checked as one command word and never chased.
+* **the CANDIDATE** — a candidate behind an **unknown** flag is a **payload position**: it is CHASED
+  (`_payload_positions` in the unit-spawn detector, the candidate branch of `_segment_root_fs_scan` in
+  the root-scan detector), not merely listed as one command word.
+
+The flag set is **ENUMERATED from the guard's own tables** (`TRIPWIRE_TRANSPARENT_TOKENS` +
+`WRAPPER_VALUE_FLAGS`) — **52 value flags over 11 wrappers (26 short, 26 long)** — never hand-picked; the
+payload shapes come from the detectors' own recursion helpers (interpreter `-c`, `eval`, `$( )`, a
+backtick). The matrix is 52 flags × 4 shapes × 2 scripts = **416 rows**, each with its SPACE-SEPARATED
+twin (832 commands).
+
+**MEASURED.** The pre-fix module missed **312 of the 416 attached rows** — `nice -n5 sh -c 'du -sh /'`,
+`nice -n5 eval 'du -sh /'`, `nice -n5 $(du -sh /)`, `nice -n5 sh -c 'systemd-run --unit=escape true'` and
+the same shapes behind every other enumerated flag — while **every twin was refused** (the same command,
+two verdicts). The fixed module misses **0**. The fuzz (1188 commands: the 416-row shape set with its
+twins, the **329 commands this repository's own packs wrap in `timeout N`**, and 27 named non-root
+controls) reports **MISS COUNT 0** and **FALSE-REFUSAL COUNT 0**, and the repo corpus verdicts are
+**IDENTICAL** to the pre-fix module's (**0 changes** of 329) — the fix takes no legitimate command
+hostage. The pre-fix module also produced **2 false refusals of its own** (`nice -n5 echo systemd-run`,
+`nice -n5 grep systemd-run docs.md`); the fixed module produces **0**.
+
+**THE CONTAINMENT HALF IS CLOSED**: `nice -n5 sh -c 'systemd-run --unit=escape true'` is now REFUSED by
+the unit-spawn tripwire (§K.3.d), exactly like its twin — a minted unit can no longer escape the capped
+cgroup through an attached value flag.
+
+**WHAT IS STILL A RESIDUAL** (stated, not hidden): the tripwire is a TEXT tripwire — an obfuscated
+payload (a variable, a base64 blob, a shell function, a deeper `-c` nesting) still slips past it; the
+shell-keyword classes and a substitution past the depth cap are REPORTED by `tripwire_coverage_flags`
+rather than chased; and a wrapper whose OWN grammar is wrong (`su -c …`, a bare-`flock` lock file) can
+still hide a payload. Those classes are the ones listed above and in §K.3.d's residual list.
 
 **THE CONTRACT IS TEXTUAL — "a command that NAMES the ROOT (`/`)" (step 3b).** The tripwire reads
 the COMMAND TEXT. It resolves **NO** paths and follows **NO** symlinks: a command that names a
