@@ -524,22 +524,22 @@ def test_pin_i2_budget_is_in_memory_and_resets_per_instance():
 def _assert_kill_switch_pin(mod, monkeypatch) -> None:
     """The kill-switch pin body (run against the REAL and the MUTATED module)."""
     monkeypatch.delenv(CONTRACT_KILL_SWITCH_ENV, raising=False)
-    assert mod.resolve_room_revoke_enabled() is True, (
+    assert mod.resolve_room_revive_enabled() is True, (
         "the revive behaviour is ON by default"
     )
     for off in ("0", "false", "no", "off", "disabled", "OFF", "Disabled"):
         monkeypatch.setenv(CONTRACT_KILL_SWITCH_ENV, off)
-        assert mod.resolve_room_revoke_enabled() is False, (
+        assert mod.resolve_room_revive_enabled() is False, (
             f"{off!r} must switch the revive behaviour OFF"
         )
     # an unknown value leaves the feature ON (the house env-flag policy)
     monkeypatch.setenv(CONTRACT_KILL_SWITCH_ENV, "maybe")
-    assert mod.resolve_room_revoke_enabled() is True
+    assert mod.resolve_room_revive_enabled() is True
     # the CONTRACT env var name
     assert mod.ROOM_REVIVE_ENABLED_ENV == CONTRACT_KILL_SWITCH_ENV
 
 
-def test_pin_i3_revoke_kill_switch(monkeypatch):
+def test_pin_i3_revive_kill_switch(monkeypatch):
     """I3 — the env kill-switch: off ⇒ False, unset ⇒ True."""
     _assert_kill_switch_pin(room_revive, monkeypatch)
 
@@ -942,7 +942,7 @@ def test_kill_switch_env_is_not_leaked_into_the_process(
 ):
     """The kill-switch reads the env at CALL time (never cached at import)."""
     monkeypatch.setenv(CONTRACT_KILL_SWITCH_ENV, "off")
-    assert room_revive.resolve_room_revoke_enabled() is False
+    assert room_revive.resolve_room_revive_enabled() is False
     monkeypatch.setenv(CONTRACT_KILL_SWITCH_ENV, "on")
-    assert room_revive.resolve_room_revoke_enabled() is True
+    assert room_revive.resolve_room_revive_enabled() is True
     os.environ.pop(CONTRACT_KILL_SWITCH_ENV, None)

@@ -68,12 +68,11 @@ There is deliberately NO ``daemon/config.py`` flag: the room lanes
 already carry their env kill-switches and a config flag would drag the
 seal-pinned config module into this commission.
 
-NOTE ON THE FUNCTION NAME: the resolver is spelled
-``resolve_room_revoke_enabled`` — the FROZEN contract name (a typo for
-"revive" that three sibling lanes are already briefed against). The
-ENV VAR it reads is spelled correctly
-(``ENSEMBLE_ROOM_REVIVE_ON_SEND_ENABLED``). Do not "fix" the function
-name without re-briefing every consumer.
+THE RESOLVER'S NAME
+-------------------
+``resolve_room_revive_enabled`` answers ONE question: is revive-on-send
+ENABLED? Its name and its meaning are the same fact — there is exactly
+one name for it.
 
 THE BUDGET IS IN-MEMORY
 ------------------------
@@ -108,7 +107,7 @@ __all__ = [
     "REASON_REVIVE_SUPERSEDED",
     "REASON_REVIVE_NO_AGE",
     "REASON_ROUTE_HELD",
-    "resolve_room_revoke_enabled",
+    "resolve_room_revive_enabled",
     "classify_member",
     "ReviveBudget",
 ]
@@ -185,17 +184,14 @@ REASON_REVIVE_NO_AGE = "no-age"
 REASON_ROUTE_HELD = "route-held"
 
 
-def resolve_room_revoke_enabled() -> bool:
-    """Is the revive behaviour ON? (the kill-switch)
+def resolve_room_revive_enabled() -> bool:
+    """Is the revive-on-send behaviour ENABLED? (the kill-switch)
 
     Env kill-switch ``ENSEMBLE_ROOM_REVIVE_ON_SEND_ENABLED`` — DEFAULT
     ON. The disable spellings are ``{0, false, no, off, disabled}``;
     an ABSENT or unknown value leaves the feature ON (the house
     ``daemon._env_flag.env_flag_enabled`` policy, copied from
     ``daemon/services/joined_room_context.py::resolve_working_tags_enabled``).
-
-    NOTE: the FUNCTION name is the frozen contract's spelling
-    ("revoke" for "revive"); the ENV VAR name is spelled correctly.
 
     Returns:
         ``True`` when revives are allowed, ``False`` when the switch is
