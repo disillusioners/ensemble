@@ -263,6 +263,89 @@ CHECKPOINT_SAVER_PROBE_TIMEOUT_S: float = 1.0
 # not query cost.
 QUEUE_PROBE_TIMEOUT_S: float = 2.0
 
+# ════════════════════════════════════════════════════════════════════════
+# The EVENT-LOOP lag advisory (ADVISORY ONLY — NEVER ARMED)
+# ════════════════════════════════════════════════════════════════════════
+#
+# WHY THIS SURFACE EXISTS: the readiness budget is a hardcoded 1.0 s
+# literal (:259 above) and every readiness probe is a 1 s-class
+# budget. When the EVENT LOOP stalls, those 1 s-class probes TIME OUT
+# — and the daemon then reports the COMPONENT as the fault ("database:
+# SELECT 1 probe timed out", "checkpoint_saver aget_tuple timed out
+# after 1.0 s") while the real subject is the loop that STARVED them.
+# Live evidence: 11/18 captures showed ready:true WITH stale:true
+# (composite age 22–42.5 s against a 10 s refresher) and readyz went
+# red 3× FOR THE WRONG REASON — the 1 s probes were blamed for the
+# stall that the loop caused.
+#
+# THE ADVISORY NAMES THE LOOP. It NEVER arms a readiness failure: a
+# readiness FAILURE armed before the loop fix lands would hold readyz
+# red CONTINUOUSLY and block every promote — INCLUDING the one that
+# carries the fix. Arming is a SEPARATE, LATER, EXPLICIT step; the
+# published block SAYS SO (``fail_armed: false``, ``arming:
+# "deferred-separate-step"``).
+#
+# THE READINESS BUDGET ITSELF IS NOT TOUCHED by this surface — the
+# advisory explains the loop, it never re-prices the probes.
+#
+# WHAT IS PUBLISHED: the wedge-capture watchdog's loop-lag histogram
+# (``LoopLagProbe.snapshot_histogram()``) + the refresher's OWN drift
+# (how long the served composite went un-refreshed). Both are already
+# in-process; nothing here adds a probe, a query or a threshold.
+
+#: ADVISORY band — the p95 loop lag (seconds) at/above which the
+#: refresh publishes the advisory band. 1.0 s is the same class as the
+#: readiness budget: at p95 ≈ 1 s the 1 s-class probes are already at
+#: the edge of lying (and p50 ≈ 0.99 s is the probe's own cadence, NOT
+#: a stall — hence the p95, never the p50).
+LOOP_ADVISORY_P95_S: float = 1.0
+
+#: FAIL-CANDIDATE band (REPORT ONLY — never armed) — the loop has been
+#: unresponsive for this long AT the refresh instant. 5 s because it is
+#: the wedge trigger's own line and the point where every 1 s-class
+#: probe starts lying.
+LOOP_FAIL_UNRESPONSIVE_S: float = 5.0
+
+#: FAIL-CANDIDATE band (REPORT ONLY) — the histogram's MAX sample at or
+#: above this value.
+LOOP_FAIL_HISTOGRAM_MAX_S: float = 5.0
+
+#: FAIL-CANDIDATE band (REPORT ONLY) — how many CONSECUTIVE refreshes
+#: must carry a max at/above ``LOOP_FAIL_HISTOGRAM_MAX_S`` (≥ 20 s of
+#: persistence at the 10 s cadence — one refresh is a blip, two are a
+#: stall).
+LOOP_FAIL_PERSISTENCE_REFRESHES: int = 2
+
+#: FAIL-CANDIDATE band (REPORT ONLY) — the served composite's own age
+#: as a multiple of the refresh interval (3 × 10 s = 30 s): the
+#: refresher itself was starved for three of its own cadences.
+LOOP_FAIL_COMPOSITE_AGE_FACTOR: float = 3.0
+
+#: The published bands. ``unknown`` is the honest answer when the
+#: histogram carries no samples yet — the advisory NEVER guesses.
+LOOP_BAND_OK = "ok"
+LOOP_BAND_ADVISORY = "advisory"
+LOOP_BAND_UNKNOWN = "unknown"
+
+#: The fail-candidate band NAMES (what tripped). They name the LOOP's
+#: symptom, never a component.
+LOOP_FAIL_BAND_UNRESPONSIVE = "loop_unresponsive"
+LOOP_FAIL_BAND_HISTOGRAM_MAX = "histogram_max_persistent"
+LOOP_FAIL_BAND_COMPOSITE_AGE = "composite_age"
+
+#: The block's fixed identity — the SUBJECT is the event loop, NEVER a
+#: component.
+LOOP_LAG_SUBJECT = "event_loop"
+LOOP_LAG_SOURCE = "wedge_capture.lag_probe"
+
+#: The arming posture — PUBLISHED verbatim, never acted on.
+LOOP_LAG_ARMING = "deferred-separate-step"
+
+#: The advisory WARNING's rate limit (seconds, monotonic). One warning
+#: per band at most every 60 s — the advisory must never turn a stalled
+#: loop into a log flood.
+LOOP_ADVISORY_LOG_THROTTLE_S: float = 60.0
+
 # F4-A (D-57/D-59): the manager engine's DEFAULT-TIER TOTAL CAPACITY
 # DECLARATION — the default pool tier (15 = ``pool_size``'s default,
 # ``daemon/constants.py::MANAGER_POOL_SIZE_DEFAULT``, the default tier
@@ -566,6 +649,21 @@ class ReadinessComposite:
     # (the tolerance itself is what keeps the component healthy — this
     # block only explains WHY).
     checkpoint_saver_boot_warm: Optional[dict[str, Any]] = None
+    # ``loop_lag`` — the EVENT-LOOP lag advisory block (the
+    # ``detail.grace``/``detail.leak_signal``/``detail.pool_state``
+    # precedent). It names the LOOP as the subject of a stall — never a
+    # component: a 1 s-class component probe that times out during a
+    # loop stall is a STARVATION ARTIFACT, not a component fault.
+    #
+    # ADVISORY ONLY: it NEVER touches ``status``/``components``/
+    # ``reasons``/``ready``. The block carries its own arming posture
+    # (``fail_armed: false`` / ``arming: "deferred-separate-step"``) —
+    # a readiness FAILURE armed here would hold readyz red continuously
+    # and block every promote, including the one carrying the loop fix.
+    # ``None`` (no probe / older callers) ⇒ the key is ABSENT from the
+    # payload (the OFF-state body stays byte-identical, NFR-1) — an
+    # absent block means "no probe", never "a healthy loop".
+    loop_lag: Optional[dict] = None
 
     @property
     def ready(self) -> bool:
@@ -748,7 +846,194 @@ class ReadinessComposite:
             payload["detail"]["checkpoint_saver_boot_warm"] = dict(
                 self.checkpoint_saver_boot_warm
             )
+        # ``detail.loop_lag`` — the EVENT-LOOP lag advisory. ADVISORY
+        # ONLY: it NEVER touches ``status``/``components``/
+        # ``detail.reasons`` — the loop is the SUBJECT of a stall, and
+        # the block says so. Published ONLY when the caller supplied one
+        # (``None`` = no probe ⇒ the key is absent; an absent block
+        # never reads as "a healthy loop" — it reads as "no probe").
+        if self.loop_lag is not None:
+            payload["detail"]["loop_lag"] = dict(self.loop_lag)
         return payload
+
+
+@dataclass
+class LoopAdvisoryTracker:
+    """The stateful side-car of the event-loop lag advisory.
+
+    The advisory's bands are mostly PURE, but ONE of them needs memory:
+    "the histogram's max was ≥ 5 s in TWO CONSECUTIVE refreshes" — a
+    persistence rule. The tracker carries that streak (plus the previous
+    max and the previous observation time) across the refreshes.
+
+    Attributes:
+        previous_max: the histogram max of the LAST observation (``None``
+            when the last observation saw no probe).
+        fail_streak_refreshes: how many CONSECUTIVE refreshes have
+            carried a histogram max at/above
+            ``LOOP_FAIL_HISTOGRAM_MAX_S``. Reset to 0 by any observation
+            that does not meet the bar (an absent probe included — a
+            missing measurement breaks the persistence chain; the band
+            is REPORT ONLY, so a conservative reset is the safe side).
+        previous_checked_at: the timestamp of the LAST observation. It
+            lets a caller that cannot reach the previous composite (the
+            ``app.state`` composite is gone) still derive the composite
+            age — the fallback path of ``build_loop_lag_block``.
+    """
+
+    previous_max: Optional[float] = None
+    fail_streak_refreshes: int = 0
+    previous_checked_at: Optional[datetime] = None
+
+    def observe(
+        self,
+        *,
+        histogram_max: Optional[float],
+        checked_at: Optional[datetime] = None,
+    ) -> int:
+        """Record one observation; return the persistence streak.
+
+        The streak counts CONSECUTIVE observations whose histogram max is
+        at/above ``LOOP_FAIL_HISTOGRAM_MAX_S`` — so the first such
+        refresh yields 1 (NOT yet a fail candidate) and the second
+        consecutive one yields 2 (the fail candidate).
+        """
+        if histogram_max is not None and histogram_max >= LOOP_FAIL_HISTOGRAM_MAX_S:
+            self.fail_streak_refreshes += 1
+        else:
+            self.fail_streak_refreshes = 0
+        self.previous_max = histogram_max
+        if checked_at is not None:
+            self.previous_checked_at = checked_at
+        return self.fail_streak_refreshes
+
+    def observe_missing(self) -> None:
+        """Record an observation with NO probe (the chain is broken)."""
+        self.fail_streak_refreshes = 0
+        self.previous_max = None
+
+
+def _loop_lag_float(value: Any) -> Optional[float]:
+    """Coerce a snapshot value to a float, or ``None`` when not numeric.
+
+    The histogram snapshot comes from another component (the watchdog's
+    probe) — a non-numeric value there must degrade to "unknown", never
+    raise inside the readiness refresh.
+    """
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def build_loop_lag_block(
+    snapshot: Optional[dict[str, Any]],
+    *,
+    composite_age_s: Optional[float],
+    refresh_interval_s: float,
+    tracker: "LoopAdvisoryTracker",
+    checked_at: Optional[datetime] = None,
+) -> Optional[dict[str, Any]]:
+    """Build the ADVISORY event-loop lag block (or ``None`` when no probe).
+
+    THE CONTRACT:
+      * ``snapshot is None`` ⇒ ``None`` (the block is OMITTED). There is
+        no probe (the watchdog is absent / the probe never fired) — the
+        advisory NEVER publishes a fake healthy zero. Absence means "no
+        probe", not "a healthy loop".
+      * ``samples == 0`` / no p95 ⇒ band ``"unknown"``. The advisory
+        NEVER guesses a band it cannot measure.
+      * the band is ``"advisory"`` at p95 ≥ ``LOOP_ADVISORY_P95_S``
+        (1.0 s) and ``"ok"`` below it.
+      * the FAIL-CANDIDATE bands are REPORT ONLY — they never arm
+        anything (``fail_armed`` is always ``False`` and ``arming`` is
+        always ``"deferred-separate-step"``).
+
+    ``composite_age_s`` is the age of the SERVED composite at the
+    refresh instant (how long the refresher went without refreshing);
+    ``drift_s`` is its EXCESS over one refresh interval. When the caller
+    cannot supply the age, it is derived from the tracker's previous
+    observation (``checked_at``) — an unknown age stays ``None`` (the
+    composite-age band is then simply not evaluable; it is never faked).
+    """
+    if not isinstance(snapshot, dict):
+        tracker.observe_missing()
+        return None
+
+    try:
+        samples = int(snapshot.get("samples") or 0)
+    except (TypeError, ValueError):
+        samples = 0
+    p95 = _loop_lag_float(snapshot.get("p95"))
+    max_s = _loop_lag_float(snapshot.get("max"))
+    unresponsive = _loop_lag_float(snapshot.get("loop_unresponsive_s"))
+    interval = _loop_lag_float(refresh_interval_s)
+    if interval is None or interval < 0.0:
+        interval = 0.0
+
+    age_s = _loop_lag_float(composite_age_s)
+    if age_s is None and checked_at is not None and tracker.previous_checked_at:
+        # The fallback: the caller had no previous composite to measure
+        # against, but the tracker remembers its last observation.
+        try:
+            age_s = max(
+                0.0,
+                (checked_at - tracker.previous_checked_at).total_seconds(),
+            )
+        except (TypeError, AttributeError):
+            age_s = None
+
+    drift_s = None if age_s is None else max(0.0, age_s - interval)
+
+    # The persistence streak (the "TWO consecutive refreshes" band).
+    streak = tracker.observe(histogram_max=max_s, checked_at=checked_at)
+
+    if samples <= 0 or p95 is None:
+        band = LOOP_BAND_UNKNOWN
+    elif p95 >= LOOP_ADVISORY_P95_S:
+        band = LOOP_BAND_ADVISORY
+    else:
+        band = LOOP_BAND_OK
+
+    fail_bands: list[str] = []
+    if unresponsive is not None and unresponsive >= LOOP_FAIL_UNRESPONSIVE_S:
+        fail_bands.append(LOOP_FAIL_BAND_UNRESPONSIVE)
+    if (
+        max_s is not None
+        and max_s >= LOOP_FAIL_HISTOGRAM_MAX_S
+        and streak >= LOOP_FAIL_PERSISTENCE_REFRESHES
+    ):
+        fail_bands.append(LOOP_FAIL_BAND_HISTOGRAM_MAX)
+    if (
+        age_s is not None
+        and interval > 0.0
+        and age_s >= LOOP_FAIL_COMPOSITE_AGE_FACTOR * interval
+    ):
+        fail_bands.append(LOOP_FAIL_BAND_COMPOSITE_AGE)
+
+    return {
+        "subject": LOOP_LAG_SUBJECT,
+        "source": LOOP_LAG_SOURCE,
+        "samples": samples,
+        "max": max_s,
+        "p95": p95,
+        "loop_unresponsive_s": unresponsive,
+        "composite_age_s": age_s,
+        "refresh_interval_s": interval,
+        "drift_s": drift_s,
+        "band": band,
+        "advisory_p95_s": LOOP_ADVISORY_P95_S,
+        "fail_candidate": bool(fail_bands),
+        "fail_bands": fail_bands,
+        "fail_streak_refreshes": int(streak),
+        # The arming posture — PUBLISHED, NEVER acted on (a readiness
+        # failure armed here would hold readyz red continuously and
+        # block every promote, including the one carrying the fix).
+        "fail_armed": False,
+        "arming": LOOP_LAG_ARMING,
+    }
 
 
 def evaluate_queue_freshness(
@@ -1355,6 +1640,10 @@ def compute_readiness_composite(
     # same name). ADVISORY: published as
     # ``detail.checkpoint_saver_boot_warm``; never feeds the verdict.
     checkpoint_saver_boot_warm: Optional[dict[str, Any]] = None,
+    # The EVENT-LOOP lag advisory block (see ``build_loop_lag_block``).
+    # ADVISORY ONLY: it rides the composite verbatim and NEVER enters
+    # ``ready``/``reasons``/``components``.
+    loop_lag: Optional[dict] = None,
 ) -> ReadinessComposite:
     """Assemble a composite from component outcomes.
 
@@ -1389,6 +1678,14 @@ def compute_readiness_composite(
     age is (or is not) there, so an absent age never reads as
     "fresh". It is ADVISORY — it never enters ``ready``/``reasons``/
     ``components`` (the verdict is unchanged by it).
+
+    ``loop_lag`` is the EVENT-LOOP lag advisory block (built by
+    ``build_loop_lag_block``). It is ADVISORY in exactly the same way:
+    it names the loop as the SUBJECT of a stall — a 1 s-class component
+    probe that times out during a loop stall is a starvation artifact,
+    not a component fault — and it NEVER enters ``ready``/``reasons``/
+    ``components``. Its fail-candidate bands are REPORT ONLY (the block
+    says ``fail_armed: false``); arming is a separate, later step.
     """
     reasons: list[str] = list(extra_reasons or [])
     if not database_ok:
@@ -1457,6 +1754,7 @@ def compute_readiness_composite(
         mcp_buffered_transitions=mcp_buffered_transitions,
         skill_sources=skill_sources,
         checkpoint_saver_boot_warm=checkpoint_saver_boot_warm,
+        loop_lag=loop_lag,
     )
 
 
@@ -1489,6 +1787,10 @@ _A1_COMPOSITE_FIELD_NAMES = (
     # degradation drill rebuild too: the drill must not silently drop
     # the operator's view of a tolerated checkpoint-saver transient.
     "checkpoint_saver_boot_warm",
+    # The event-loop lag advisory must survive the drill rebuild too:
+    # the drill must not silently drop the operator's view of a stalled
+    # event loop.
+    "loop_lag",
 )
 
 
@@ -1593,6 +1895,11 @@ async def refresh_readiness_composite(
     # project-skill-loader Phase 4 (A10 site 6): threaded verbatim into
     # the composite; built by api.py's ``_read_skill_sources_snapshot``.
     skill_sources: Optional[dict[str, Any]] = None,
+    # The EVENT-LOOP lag advisory block (built by api.py's refresher via
+    # ``build_loop_lag_block``). Threaded VERBATIM: it is ADVISORY ONLY
+    # and never touches the verdict (the loop is the subject of a stall,
+    # never a component).
+    loop_lag: Optional[dict] = None,
 ) -> ReadinessComposite:
     """Run one refresh cycle and return the composite.
 
@@ -1637,6 +1944,11 @@ async def refresh_readiness_composite(
     pure-seam tests) keep working unchanged: a bare ``True`` means
     healthy with the class ``ok``, a bare ``False`` means failed with
     the class ``unknown`` — which is NEVER grace-eligible (fail-closed).
+
+    ``loop_lag`` is the EVENT-LOOP lag advisory block, threaded
+    VERBATIM onto the composite (published as ``detail.loop_lag``). It
+    is ADVISORY ONLY: the orchestrator neither reads nor interprets it,
+    so a stalled event loop can never flip a readiness component here.
     """
     checked_at = (now or (lambda: datetime.now(timezone.utc)))()
 
@@ -1954,6 +2266,10 @@ async def refresh_readiness_composite(
         # ``detail.mcp_buffered_transitions`` DEAD on the live path
         # (the "true in unit, dead in production" family).
         mcp_buffered_transitions=mcp_buffered_transitions,
+        # The event-loop lag advisory — threaded VERBATIM (advisory only:
+        # it names the loop as the subject of a stall and never enters
+        # the verdict).
+        loop_lag=loop_lag,
     )
 
 
