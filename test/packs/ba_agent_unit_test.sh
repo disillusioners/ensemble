@@ -6,13 +6,13 @@
 #       modules 1-3) — the BA agent contract pack + the pin re-points.
 #
 # WHAT IT PINS
-#   tests/unit/agents/test_ba_agent.py            47 nodes — the BA contract
+#   tests/unit/agents/test_ba_agent.py            53 nodes — the BA contract
 #       pack: meta.json shape, the exact tool grant, the DELIBERATE
 #       absences, registry discovery + tool-filter round-trip + prompt
 #       composition, the byte-identical duty block, BOTH leader rosters,
 #       the ari front-door rows (delegation + triage + the PM terminology
 #       contract), the 221-row prompt-artifact baseline, the ari seal rows,
-#       and the 12-leg COUNTER-MUTATION matrix (every leg must RED under its
+#       and the 15-leg COUNTER-MUTATION matrix (every leg must RED under its
 #       own planted defect — a vacuous leg is a FAIL, never a skip).
 #   tests/unit/test_maintenancer_agent.py         — the leader roster count
 #       pin re-pointed 21 -> 22 (the 'ba' append).
