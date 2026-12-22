@@ -3,8 +3,8 @@
 **Commission:** sonic-leader → sonic-developer, 2026-12-22 — FIX THE SYSTEMD `${...}` BRACE-EXPANSION DEFECT at the exec-wrapper seam, with BOTH proof legs, a sensitivity control, a guidance-text sweep + lint recommendation, and a CONDITIONAL release-slot cut.
 **Phase:** 1 of 2 — code + gates landed on `origin/latest`; **tag + stage HELD** for sonic-leader's review+test PASS (a pushed tag is never re-cut).
 **Integration branch:** `sonic/brace-int` · **worktree:** `/home/nea/ensemble-src-wt-brace-int`
-**Base:** `0e941e6785571c34d2feccc9b79dd4bc26ec9e9c` (origin/latest = v0.32.134 at dispatch), advanced to `0268723849ae7fad5698a6035a79dbd0d75f3852` (RAG health-probe engine migration) mid-lane and merged WITHOUT conflict.
-**Tip:** `79f2ab8b0` · **Range:** `0e941e678..79f2ab8b0`
+**Base:** `0e941e6785571c34d2feccc9b79dd4bc26ec9e9c` (origin/latest = v0.32.134 at dispatch), advanced to `0268723849ae7fad5698a6035a79dbd0d75f3852` (RAG health-probe engine migration) and then to `6bc4bde7df61302ae4b6484d183d117ef7c67ecd` (the loop-starve fix + the v0.32.135 cut by job e837385a), both merged WITHOUT conflict with the gates re-run after each.
+**Tip:** `62c47ecd1` · **Range:** `0e941e678..62c47ecd1`
 
 ## Files touched across modules
 
@@ -78,7 +78,7 @@ guard=TRUE
 **SENSITIVITY CONTROL (pre-fix RED, post-fix GREEN — the same command shape asserting the CORRECT value):**
 - **BASE (pre-fix `0e941e678`): `1 failed, 1 passed` in 9.11 s, 0 skipped.** RED = LEG (a) `$${X}` / `$${#X}` ABSENT from BOTH the stored ExecStart and the client argv (both carried the raw `${X}` / `${#X}`); LEG (b) `a=[]`, `len=[]`, `dd=[$]`, `h=[the UNIT's HOME]`, **`guard=FALSE` at client rc=0** (the dangerous false-pass). GREEN at base = the `$X` POSITIVE CONTROL (`plain=[abc]`), the cgroup attribution, the capability probe. First failure line 410 (`$${X}` not in ExecStart).
 - **SCRATCH GREEN (discrimination proof):** a COPY of `daemon/` with `$`→`$$` hand-applied (import-path proven, NOTHING committed) ⇒ `2 passed`; values `a=abc len=3 plain=abc dd=[195427] h=[/tmp/brx-home] pct=[%n] guard=TRUE`.
-- **INTEGRATED GREEN (the merged tree, M1's REAL helper): `LEG 1: PASS` (23 passed, 1 skipped in 2.28 s) · `LEG 2: PASS` (2 passed in 8.93 s) · `RESULT: PASS`.** Re-run after the base advance and after the registry refresh: 23 passed/1 skipped + 2 passed in 9.03 s, `RESULT: PASS`.
+- **INTEGRATED GREEN (the merged tree, M1's REAL helper): `LEG 1: PASS` (23 passed, 1 skipped in 2.28 s) · `LEG 2: PASS` (2 passed in 8.93 s) · `RESULT: PASS`.** Re-run after the base advance and after the registry refresh: 23 passed/1 skipped + 2 passed in 9.03 s, `RESULT: PASS`. FINAL re-run after the SECOND base advance (`6bc4bde7d`, the loop-starve lane that touched `daemon/tools/bash.py`): 23 passed/1 skipped + 2 passed in 8.87 s, `RESULT: PASS`; the pure pins 203 passed/1 skipped.
 
 **SIBLING-MINT AUDIT (M3, independent of the fixer):**
 - **satellites `execstart` — NOT-AFFECTED.** `manifest.py:489` `_COMMAND_TEMPLATE=("{release}/ensemble-prod","satellite-exec")` → `ensure.py:511` `_execstart_from_manifest` → `ensure.py:2182` `execstart_builder` → `start_unit.py:337-338` (after `--`). Residual: a `$` inside an operator install/release path is still mangled and NOT refused by `_validate_unit_inputs` (non-empty strings only).
@@ -123,11 +123,11 @@ guard=TRUE
 
 **EXPECTATION-SETTING for the after-promote read (carried VERBATIM per the commission):** the tap offload's expected success signature is a PARTIAL drop in "heartbeat blocked for more than 10 seconds" — the tap scan was ~25 of 54 loop dumps — NOT elimination, because the DOMINANT contributor is the ephemeral-bash post-call reconciler (wi-1f95b3f0; offload commissioned as job e837385a). A partial drop IS the success signature; its absence would be the surprise; a partial drop does NOT mean the stall is fixed.
 
-**Release-slot risk (phase 2, HELD):** v0.32.135 was FREE at dispatch (the tagged/staged sets end at .134). If job e837385a takes it, the next free slot is used — never force a slot, never re-cut a pushed tag.
+**Release-slot risk (phase 2, HELD):** v0.32.135 was FREE at dispatch (the tagged/staged sets ended at .134) and was TAKEN mid-lane by job e837385a (its bump `beaadcb91` rode the second base advance). The next free slot (expected v0.32.136) is used — never force a slot, never re-cut a pushed tag.
 
 ## How to verify
 
-On the MERGED tree (`/home/nea/ensemble-src-wt-brace-int`, tip `79f2ab8b0`):
+On the MERGED tree (`/home/nea/ensemble-src-wt-brace-int`, tip `62c47ecd1`):
 
 ```
 # THE PACK — both legs, against M1's REAL helper (needs a reachable user systemd manager):
