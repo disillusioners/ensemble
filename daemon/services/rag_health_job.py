@@ -307,14 +307,27 @@ def build_rag_health_probe_executor(
                     # The request below is this cycle's normal probe; the
                     # cleared pending is fully handled.
                 else:
+                    # The marker refers to a pending that is GONE (it was
+                    # replaced by a new edge, or already cleared). The
+                    # marker must not survive: it would suppress the
+                    # fresh pending forever (F1). Clearing it here makes
+                    # the file self-healing; the fresh pending is then
+                    # delivered normally by the gate below.
+                    stale_cleared = ownership.clear_stale_marker(state)
+                    if stale_cleared:
+                        health_probe.save_state_atomic(state_path, state)
+                        await _write_heartbeat(state_path)
                     logger.info(
                         "[rag-health] pending_clear_deferred marker '%s:%s' "
-                        "no longer matches the file's pending (%s:%s) — the "
-                        "pending was replaced; it is delivered normally",
+                        "did not match the file's pending (%s:%s): stale "
+                        "marker %s — the pending is delivered normally",
                         payload[0],
                         payload[1],
                         getattr(state, "pending_notice", ""),
                         _pending_since_int(state),
+                        "CLEARED"
+                        if stale_cleared
+                        else "STILL PRESENT (clear refused; it still matches)",
                     )
 
             # ONE request per cycle: fidelity on 1 cycle in N (awaited

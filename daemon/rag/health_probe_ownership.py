@@ -72,9 +72,11 @@ OWNER_LEASE_AGE_CLAMP_SECONDS = 5
 # the DELIVERED payload as ``"<kind>:<pending_since>"`` ("" = none). It is
 # written ONLY under the state lock, and it means: "this pending was
 # already delivered; it awaits only its clear". A reader recovers the
-# delivered ``(kind, since)`` pair from it, so the clear can be predicated
-# on the file's pending STILL MATCHING that pair (a peer's fresh pending
-# is never cleared un-delivered). Declared STR (never float): the shared
+# delivered ``(kind, since)`` pair from it, so BOTH the suppression and
+# the clear are predicated on the file's pending STILL MATCHING that pair
+# (a peer's fresh pending is never cleared un-delivered, and a dangling
+# marker never suppresses it: the gate COMPARES, and a non-matching
+# marker is cleared as stale). Declared STR (never float): the shared
 # loader's ``str`` branch round-trips it exactly.
 PENDING_MARKER_SEPARATOR = ":"
 
@@ -108,8 +110,54 @@ def pending_awaits_clear(state: Any) -> bool:
 
     ``True`` ⇒ the pending was already delivered and NO leg may
     re-deliver it; the next locked cycle clears it instead.
+
+    THE GATE COMPARES (F1, iteration 3 fix): ``True`` ONLY when the
+    marker's payload EQUALS the file's current pending
+    ``(kind, pending_since)``. Mere marker PRESENCE must never
+    suppress delivery: a dangling marker (its pending was replaced or
+    already cleared) would otherwise permanently kill the alert
+    channel for that state file.
+
+    FAIL-SAFE: an unparseable marker (e.g. the legacy bool build's
+    ``True``, which reloads as the string ``"True"``) is treated as
+    ABSENT ⇒ it does NOT suppress delivery (a bounded duplicate is the
+    correct failure mode; a stuck pending is not).
     """
-    return pending_delivered_payload(state) is not None
+    payload = pending_delivered_payload(state)
+    if payload is None:
+        return False
+    kind, since = payload
+    if (getattr(state, "pending_notice", "") or "") != kind:
+        return False
+    try:
+        current_since = int(getattr(state, "pending_since", 0) or 0)
+    except (TypeError, ValueError):
+        return False
+    return current_since == int(since)
+
+
+def clear_stale_marker(state: Any) -> bool:
+    """Clear a marker whose payload does NOT match the file's pending.
+
+    The pending the marker referred to is GONE (replaced by a new edge,
+    or already cleared), so the marker is meaningless and must not
+    survive: the invariant is **the state file never retains a marker
+    that does not match its pending** (self-healing). The fresh pending
+    is then delivered normally.
+
+    An UNPARSEABLE marker is stale by definition (it cannot match a
+    pending) and is cleared too.
+
+    Returns ``True`` when a marker was cleared (the caller must save),
+    ``False`` when there was nothing to clear or it still matches.
+    """
+    marker = getattr(state, "pending_clear_deferred", "") or ""
+    if not marker:
+        return False
+    if pending_awaits_clear(state):
+        return False
+    state.pending_clear_deferred = ""
+    return True
 
 
 def mark_pending_delivered(state: Any, *, kind: str, since: int) -> None:
