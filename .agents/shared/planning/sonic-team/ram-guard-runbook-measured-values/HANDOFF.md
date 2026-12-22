@@ -13,7 +13,7 @@ Round 1 (the accepted rewrite, landed `995fe940a`/`45376a676`, +618/−23) is **
 ## Files touched across modules
 
 **Module `runbook-five-fixes`** (1 module, 1 file — the partition is trivially disjoint):
-- `docs/runbooks/ram-guard-and-unit-bounds.md` — the ONLY file edited by the module coder (+40 / −13); 2183 → 2206 lines
+- `docs/runbooks/ram-guard-and-unit-bounds.md` — the ONLY file edited by the module coder (+40 / −13); 2183 → 2210 lines
 
 **Integration (this lane, the one file write):**
 - `.agents/shared/planning/sonic-team/ram-guard-runbook-measured-values/HANDOFF.md` — this artifact (refreshed in place; all 7 sections)
@@ -31,7 +31,7 @@ Round 2 fixes exactly five accuracy defects in the accepted runbook; nothing was
 | (a) UNITS | L20 row `:79` · §K.3.h `:1775-1777` · knob row `:624` (consequence) | probe range `0.49–4.11 GiB` → **`0.49–3.83 GiB (max 4,116,003,840 B)`** — the probe's `4.11 / 3.71 / 4.05` were **GB**, raw bytes 4,116,003,840 / 3,708,493,824 / 4,054,474,342 = **3.83 / 3.45 / 3.78 GiB**; the five LIVE `systemctl --user show` values (2,615,090,380 / 3,004,968,140 / 3,155,086,336 / 3,976,480,972 / 4,080,360,242 B = 2.44–3.80 GiB) kept byte-identical. L20 now states: the true max observed grant **3.83 GiB is UNDER the 4 GiB cap** (no contradiction with the "absolute ceiling"), and the ONE real exception — the EXPLICIT path is **not clamped to the 4 GiB hard cap**: `ceiling.py:137-138` returns `int(ceiling_mib) * MIB` directly (explicit-bytes `:139-143` likewise), overriding the derived value entirely (docstring `:126-127`); knob range **[64, 65536] MiB** (`config.py:1745-1758`: `ge=64` `:1747`, `le=65536` `:1748`, default `None` `:1746` ⇒ unset ⇒ dynamic default); out-of-range explicit value **ABORTS boot** while ON (`config.py:1753-1755`). Knob **UNSET live** — 0 occurrences of `RAM_GUARD_CEILING_MIB` in the install `.env`, the source `.env`, the unit's effective `Environment` (system bus) and both drop-ins; boot line `source=mem-available` — measured **2026-12-21T23:29:15Z–23:29:25Z** by sonic-developer (read-only, counts only). The `:624` "ABSOLUTE ceiling … whatever MemAvailable says" row gained the minimal qualifier "— the ONE exception is the EXPLICIT `RAM_GUARD_CEILING_MIB` path (row L20), which is **not** clamped to it" so the table does not contradict the new L20. | `ceiling.py:126-127,:137-143` · `config.py:1745-1758` · `guard.py:871-877` (the knob's wiring into `resolve_execution_ceiling`) |
 | (b) PUBLISHER | `:851` (§C.4a) · `:2104` (§K.9) | `publisher.py:57,145-177` → **`publisher.py:21-26`** (the DEFAULT path-rule bullet) **and `publisher.py:166-180`** (`_find_install_root`). `:57` is the atomic-write sentence (`:55-57`), not the path rule. | `publisher.py:21-26`, `:55-57`, `:166-180` |
 | (c) AUTH SPAN | `:74` (L15) · `:838` (§C.4a) | `auth.py:581-613` → **`auth.py:574-620`** (def `_unauthenticated_action` `:574`; 302 return `:613`; 401 return `:620` `return ("401", "no_credentials", _WWW_AUTHENTICATE)`); the `:602` location anchor kept in both; `:838` names the three anchors. | `auth.py:574`, `:602`, `:613`, `:620` |
-| (d) 64 MiB | `:372-373` · `:1092` (App I row) | "64 MiB survives **only** as the lower bound of the EXPLICIT knob" (falsifiable) → **TWO ceiling-related survivors**: (i) the EXPLICIT knob's minimum accepted value (`config.py:1747` `ge=64` MiB; field `:1745-1758`) and (ii) the FLOOR knob's minimum accepted value (`config.py:1942` `ge=67108864` B; field `ceiling_floor_bytes` `:1940-1949`, default 268435456) — while the LIVE floor remains **256 MiB** (`ceiling.py:64`). Plus a parenthetical naming the THIRD, unrelated 64 MiB constant — the LEDGER paper floor `PAPER_FLOOR_CAP_BYTES` (`budget.py:131`, used `:380`) — so a reader who greps `67108864` is not misled. | `config.py:1747`, `:1940-1949`, `:1942` · `ceiling.py:64` · `budget.py:131`, `:380` |
+| (d) 64 MiB | `:372-373` · `:1092` (App I row) | "64 MiB survives **only** as the lower bound of the EXPLICIT knob" (falsifiable) → **TWO ceiling-related survivors**: (i) the EXPLICIT knob's minimum accepted value (`config.py:1747` `ge=64` MiB; field `:1745-1758`) and (ii) the FLOOR knob's minimum accepted value (`config.py:1942` `ge=67108864` B; field `ceiling_floor_bytes` `:1940-1949`, default 268435456) — while the LIVE floor remains **256 MiB** (`ceiling.py:64`). Plus a parenthetical naming the LEDGER's paper floor — the 64 MiB constant `PAPER_FLOOR_CAP_BYTES` (`budget.py:131`, used `:380` as `max(0, min(self._ceiling_floor_bytes, PAPER_FLOOR_CAP_BYTES))`) — which this round CORRECTED to derived-not-independent: the paper floor is DERIVED from the ceiling floor and CAPPED by that 64 MiB constant (NOT an unrelated third ceiling floor), so a reader who greps `67108864` is not misled. | `config.py:1747`, `:1940-1949`, `:1942` · `ceiling.py:64` · `budget.py:131`, `:380` |
 | (e) §(j) ADJACENCY | item 1 `:408-411` · item 3 `:429-431` | each gained its OWN adjacent `**SUPERSEDED (pre-D2) — live (measured 2026-12-21T20:28Z):**` stamp (blank line + 3-space indent, item 2's pattern at `:418`): item 1 — the `3072 MiB` knob guidance is pre-D2 (knob UNSET, derived default; the live cap is the transient unit's `MemoryMax` = the granted ceiling `linux_cgroup.py:606-609`; 3072 MiB is a legal explicit override only `config.py:1745-1758`; fallback 256 MiB `ceiling.py:144-152`); item 3 — the "raise to 4 GiB is void" verdict is **REVERSED** (4 GiB is the live hard cap `ceiling.py:68`, `config.py:1950-1958`, boot line `per_exec_ceiling=4294967296` at 2026-12-21T10:09:52Z; the aggregate bound is the fleet/lane ledger `budget.py:471-510`, `:512-514`). The combined "items 1 and 3" stamp (`:433-442` → now `:455`) is **unchanged**. | `linux_cgroup.py:606-609` · `ceiling.py:68`, `:144-152` · `config.py:1745-1758`, `:1950-1958` · `budget.py:471-510`, `:512-514` |
 
 **Whole-file GiB/GB sweep (done by sonic-developer at base, by grep + arithmetic cross-check of every raw-byte figure against its GiB label):** the only mislabel was the probe range (now fixed). The remaining `GB`-labelled tokens at `:352` and `:929` (→ `:952`) are the **quoted** "commissioned fixed 8 GB figure" — a commission term, deliberately untouched. Verified correct and untouched: the OOM rows `:154-159` (kB → GiB), the worked examples `:1233-1235` and `:1616-1619`, `:1360` (0.7 × MemTotal = 8.17 GiB of 11.67 GiB), `:1714` ("8 GiB swap" = `/proc/swaps` 8388604 kB), `:500` (3.86 − 3.0 = 0.86 GiB ≈ 29 %).
@@ -42,7 +42,7 @@ Round 2 fixes exactly five accuracy defects in the accepted runbook; nothing was
 
 - **No pytest was run.** Prose-only; **no test asserts on this file**; no daemon behaviour changed.
 - **The probe's raw bytes are LEADER-supplied and NOT independently verifiable from the repo** — 4,116,003,840 / 3,708,493,824 / 4,054,474,342 B come from the leader's re-verification of the probe, whose report is not in the repo (same provenance as L29). The runbook labels them PROBE-sourced. The GiB figures are arithmetic from those bytes (÷ 2³⁰ → 3.833 / 3.453 / 3.776, written 3.83 / 3.45 / 3.78) and the GB reading (÷ 10⁹ → 4.12 / 3.71 / 4.05) reproduces the probe's printed "4.11 / 3.71 / 4.05", which corroborates the GB diagnosis.
-- **The range's LOW end `0.49` is carried verbatim from the leader's instruction; its raw bytes were NOT supplied, so its unit could not be independently checked.** If the probe's low end was also GB, it would read ≈0.46 GiB (0.49 GB = 0.456 GiB). Flagged for the leader — not changed (no evidence either way).
+- **The range's LOW end `0.49` is carried verbatim from the leader's instruction; its raw bytes were NOT supplied, so its unit could not be independently checked.** If the probe's low end was also GB, it would read ≈0.46 GiB (0.49 GB = 0.456 GiB). Still flagged for the leader — no evidence either way — and **round 3 now labels the low end's unit UNVERIFIED at the point of use** (L20 `:79` and §K.3.h `:1800` read `0.49 (unit UNVERIFIED)–3.83 GiB`): the figure and its provenance are unchanged, but the runbook now carries the disclosure on the figure itself.
 - **The knob-UNSET evidence is sonic-developer's read-only measurement (2026-12-21T23:29:15Z–23:29:25Z), not the coder's** — counts only, never values: install `.env` 0, source `.env` 0, the unit's effective `Environment` (system bus) 0, both drop-ins 0; boot line `source=mem-available` (journal, this boot). The unit file itself (under `/etc/systemd/system/`, mode 600 root) is unreadable to this lane — the effective `Environment` property is the computed merged value and is the surface that was read. The user-bus lookup returned `LoadState=not-found` (the daemon is on the system bus, consistent with L18).
 - **The 28 new/changed `file:line` citations were content-verified by sonic-developer at `45376a676` before dispatch and re-asserted by the coder** (`ceiling.py:64/:68/:126-127/:137-138/:139-143/:144-152` · `config.py:1745-1758/:1746/:1747/:1748/:1753-1755/:1940-1949/:1942/:1950-1958` · `publisher.py:21-26/:55-57/:166-180` · `auth.py:574/:602/:613/:620` · `budget.py:131/:380/:471-510/:512-514` · `linux_cgroup.py:606-609` · `guard.py:871-877`). The ~96 pre-existing round-1 citations were **not re-verified this round** — the base did not move, so they hold as landed.
 - **Markdown structure was checked mechanically, not rendered**: fence parity 46 → 46; table pipe counts (L20 6, L15 6, the `:624` row 6; the second `RAM_GUARD_CEILING_HARD_CAP_BYTES` match at `:1403` is a pre-existing 5-pipe row, untouched); §(j) shows four `SUPERSEDED (pre-D2)` stamps in the item 1 → item 2 → item 3 → combined order, each adjacent to its own text.
@@ -51,8 +51,8 @@ Round 2 fixes exactly five accuracy defects in the accepted runbook; nothing was
 ## Known risks
 
 - **The `0.49` low-end unit (above)** — the one figure in the corrected range whose unit rests on the leader's instruction alone.
-- **A code-side docstring overstates exactly as the runbook's `:624` row did**: `daemon/services/ram_guard/ceiling.py:66-67` calls the 4 GiB hard cap "the absolute ceiling one execution can ever be granted" — the EXPLICIT path (`:137-143`) bypasses it. It is **outside this file's fence** and was **not** fixed; a code-docs follow-up is the leader's call. (The config description at `config.py:1750-1756` is consistent — it says the explicit value is validated, never clamped.)
-- **§K.11's boot-line field table lists `source=mem-available` and `floor-fallback` only — `explicit` is absent.** Not false, but a reader of that table alone will miss the third source; out of the five fixes — reported, untouched.
+- **A code-side docstring overstated exactly as the runbook's `:624` row did — FIXED in this round (text-only)**: `daemon/services/ram_guard/ceiling.py:66-67` called the 4 GiB hard cap "the absolute ceiling one execution can ever be granted" — the EXPLICIT path (`:137-143`) bypasses it — and the hard-cap field description at `daemon/config.py:1953-1957` carried the IDENTICAL overstatement. Both are corrected in this round as docstring/description TEXT ONLY (no behavioural change, no runtime surface touched). The round-2 disclosure was INCOMPLETE — it named only `ceiling.py:66-67` and omitted the hard-cap description at `daemon/config.py:1953-1957`; the round-2 parenthetical about `config.py:1750-1756` was CORRECT and is unchanged: that is the `ceiling_mib` (EXPLICIT-knob) description — it says the explicit value is validated and never clamped — and it was NOT touched in this round.
+- **§K.11's boot-line field table listed `source=mem-available` and `floor-fallback` only — `explicit` was absent.** Not false, but a reader of that table alone would have missed the third source; **FIXED in this round (text-only)**: the §K.11 table row now names `explicit` as the operator-knob path (NOT clamped to 4 GiB).
 - **The citations are line-number-pinned to `45376a676`.** They are correct as merged and will silently rot on the next unrelated `daemon/` change (carried from round 1 — unchanged by this round).
 - **Every edit to the runbook shifts its own line numbers** (this round +27 net lines; e.g. the combined §(j) stamp moved `:433` → `:455`, the App I row `:1092` → `:1115`, §K.9 `:2104` → `:2128`). Cross-document citations into this runbook (`portability-seam-map/inventories.md`, `seam-map.md`) drift further — out of scope for the one-file fence (carried from round 1).
 - **Live figures MOVE** (the OOM-event count, the budget snapshot, the granted `MemoryMax` values) and **the knob-UNSET posture is a point-in-time fact** (23:29Z) — an operator setting `RAM_GUARD_CEILING_MIB` later flips `source=explicit` and lifts the 4 GiB bound on the request; the runbook stamps the time.
@@ -67,7 +67,7 @@ Run on the **merged tree** (`origin/latest` after the push; the runbook content 
 ```bash
 git fetch origin latest
 F=docs/runbooks/ram-guard-and-unit-bounds.md
-git show origin/latest:$F | grep -c '0.49–3.83 GiB (max 4,116,003,840 B)'      # 2  (L20 + §K.3.h)
+git show origin/latest:$F | grep -c '0.49 (unit UNVERIFIED)–3.83 GiB (max 4,116,003,840 B)'      # 2  (L20 + §K.3.h)
 git show origin/latest:$F | grep -c '4\.11 GiB\|3\.71\|4\.05 GiB\|581-613\|publisher.py:57'   # 0  (stale tokens gone)
 git show origin/latest:$F | grep -n 'publisher.py:21-26\|publisher.py:166-180\|auth.py:574-620\|config.py:1942\|config.py:1747\|PAPER_FLOOR_CAP_BYTES'
 git show origin/latest:$F | grep -n 'SUPERSEDED (pre-D2)' | sed -n '1,12p'    # §(j): item 1, item 2, item 3, combined — each adjacent
@@ -88,7 +88,7 @@ IR=$(for d in $(find /home/nea -maxdepth 2 -type d -name releases -printf '%h\n'
 grep -c RAM_GUARD_CEILING_MIB "$IR/.env" /home/nea/ensemble-src/.env     # 0 and 0
 systemctl show 'ensemble-mai[n].service' -p Environment | grep -c RAM_GUARD_CEILING_MIB     # 0  (effective merged value)
 for f in /etc/systemd/system/ensemble-mai[n].service.d/*.conf; do echo "$f: $(grep -c RAM_GUARD_CEILING_MIB "$f")"; done   # 0 each
-journalctl -u 'ensemble-mai[n].service' -b --no-pager | grep -o 'source=[a-z-]*' | tail -1     # source=mem-available
+journalctl -u 'ensemble-mai[n].service' -b --no-pager | grep -F '[RamGuard] started' | grep -o 'source=[a-z-]*' | tail -1     # source=mem-available
 ```
 
 Read-only landing proof:
@@ -112,3 +112,138 @@ Reasons, from the plan: (1) docs-only, ONE file, no code/config/test/live surfac
 **No handover was raised and no override was applied.**
 
 *Round 1 record (unchanged):* **medium** — ~30 figures each needing an individual `file:line` re-derivation, the editorial judgement of killing unqualified pre-D2 numbers without destroying the verbatim honesty set, and cross-document line drift the one-file fence forbids fixing.
+
+---
+
+# ROUND 3 ADDENDUM — SONIC-HANDOFF-v2 (six text-only corrections)
+
+Round 3 of the SAME commission (`ram-guard-runbook-measured-values`): SIX text-only corrections, leader-verified at `c4df79491`. Rounds 1–2 are accepted and unchanged except where this addendum names them. Scope = statements ABOUT code only — **no behavior change anywhere**. No live change, no restart, no tag cut, no staging, no promote (the corrections ride the NEXT tag).
+
+Task: `ram-guard-runbook-measured-values` · Lane: sonic-developer · Branch: `sonic/ramguard-r3-int` · Base: `c4df79491` (origin/latest at plan-open; **unmoved at FINALIZE** — `git fetch origin latest` still resolved `c4df79491`, so no re-merge was needed and every citation below holds at the base tree)
+Module commits: `2e1b6202a` (code) · `0069711e4` (runbook) · `200e9e2f6` (seam-map) · `022316d4d`+`76e3063e9`+`fa05289f3` (handoff) · Merge commits (`--no-ff`, slots 1–4): `1a0f7776b` · `76079ac9d` · `2fd444509` · `8984960a5`
+Integrated tip: this HANDOFF addendum commit on top of `8984960a5` — resolve it with `git rev-parse origin/latest`
+Diff range: `c4df79491..origin/latest` — the modules: **6 files, +33 / −33**; the landing adds only this addendum as a seventh file
+Authored: 2026-12-22 (sonic-developer; the ONE file write of this lane)
+
+## Files touched across modules
+
+**Module `ramguard-r3-code`** (2 files, +5 / −5 — text only):
+- `daemon/services/ram_guard/ceiling.py` — the `#:` comment at `:66-67` ONLY (+2 / −2)
+- `daemon/config.py` — the `description=` string literals at `:1954-1956` ONLY (+3 / −3; `description=(` `:1953` and `),` `:1957` untouched)
+
+**Module `ramguard-r3-runbook`** (1 file, +8 / −8):
+- `docs/runbooks/ram-guard-and-unit-bounds.md` — `:79` (L20), `:377-379`, `:1115`, `:1800-1801`, `:2186` (§K.11); **line count 2210 → 2210 (line-neutral)**
+
+**Module `ramguard-r3-seammap`** (2 files, +13 / −13 — citation strings only):
+- `.agents/shared/planning/portability-seam-map/seam-map.md` (8 sites) · `.agents/shared/planning/portability-seam-map/inventories.md` (5 sites)
+
+**Module `ramguard-r3-handoff`** (1 file, +7 / −7 — this artifact):
+- `.agents/shared/planning/sonic-team/ram-guard-runbook-measured-values/HANDOFF.md` — `:16`, `:34`, `:45`, `:54`, `:55`, `:70`, `:91` (line numbers unchanged; 114 → 114 lines)
+
+**Integration (this lane, the one file write):** this addendum, appended at the end — lines 16/34/45/54/55/70/91 keep their numbers.
+
+**NOT touched (scope fence held):** no daemon logic, no constant/default/field name, no test file, no live surface, no release tag, no staging, no promote. The base did not move, so the diff range carries **no foreign files**.
+
+## What changed
+
+Round 3 fixes exactly six accuracy defects; nothing was re-litigated or restructured. Every anchor was re-verified by sonic-developer at `c4df79491` BEFORE dispatch and re-asserted by the owning coder in its own worktree.
+
+| Fix | Where (base lines) | Before → After | Citations (verified at `c4df79491`) |
+|---|---|---|---|
+| (1) LOW-END UNIT | runbook `:79` (L20) · `:1800-1801` (§K.3.h) | `**0.49–3.83 GiB (max 4,116,003,840 B)**` → `**0.49 (unit UNVERIFIED)–3.83 GiB (max 4,116,003,840 B)**`, plus the reviewer's clause "the probe's HIGH figures were GB, not GiB; the low end `0.49` has no raw bytes — its unit is UNVERIFIED" at BOTH sites. The high end's raw bytes (4,116,003,840 B) and every other clause are byte-intact. | `ceiling.py:60`, `:64`, `:68` · `config.py:1950-1958` · probe bytes are LEADER-supplied (not in the repo) |
+| (2) PAPER FLOOR | runbook `:377-379` · `:1115` | "A THIRD, unrelated 64 MiB constant…" → "The paper floor `PAPER_FLOOR_CAP_BYTES` (`budget.py:131`, used at `:380` as `max(0, min(self._ceiling_floor_bytes, PAPER_FLOOR_CAP_BYTES))`) is DERIVED from the ceiling floor — the 64 MiB constant CAPS it — a per-record paper cap, not an independent ceiling floor." Derived-not-independent; the constant (`:131`) and its use (`:380`) stay disambiguated. | `budget.py:131` · `budget.py:380` (verified `max(0, min(self._ceiling_floor_bytes, PAPER_FLOOR_CAP_BYTES))`) · `ceiling.py:64` |
+| (3) LINE ARITHMETIC | HANDOFF `:16` | `2183 → 2206 lines` → `2183 → 2210 lines` (2183 + 40 − 13 = 2210; the runbook measures 2210 at the base). | `wc -l` on the merged runbook = 2210 |
+| (4) VERIFY RECIPE | HANDOFF `:91` | `journalctl … | grep -o 'source=[a-z-]*' | tail -1` → `journalctl … | grep -F '[RamGuard] started' | grep -o 'source=[a-z-]*' | tail -1`. The CLAIM is unchanged (the boot line reads `source=mem-available`); only the recipe is scoped. The unscoped recipe does not reproduce (it returned `source=llm` for the leader, `source=content` for the coder — the journal tail advances; non-reproducing either way). | the scoped recipe returns `source=mem-available` (measured by the module coder, read-only) |
+| (5) OUT-OF-FENCE DISCLOSURE | HANDOFF `:54` (+ `:55`, `:34`) | the disclosure now names BOTH carriers — `daemon/services/ram_guard/ceiling.py:66-67` AND `daemon/config.py:1953-1957` (the hard-cap field description carried the IDENTICAL overstatement) — and is restated as **FIXED in this round (text-only)**. The round-2 parenthetical is corrected: it was INCOMPLETE (it named only `ceiling.py:66-67`); its claim that `config.py:1750-1756` (the `ceiling_mib` / EXPLICIT-knob description) is consistent was CORRECT and that site was not touched. `:55` (the §K.11 `explicit` gap) is restated as fixed; `:34` (the "THIRD, unrelated" parenthetical) is restated as derived-not-independent. | `config.py:1745-1758` (`ceiling_mib`, "never clamped" — untouched) · `config.py:1950-1958` (the hard-cap description — corrected) |
+| (6) OUT-OF-FENCE CODE (text only) | `ceiling.py:66-67` · `config.py:1953-1957` · runbook `:2186` · seam-map (13 citations) | the two overstating texts now state the measured shape (0.50 × MemAvailable-AT-SPAWN · 256 MiB floor · 4 GiB hard cap · re-derived PER SPAWN · the EXPLICIT `RAM_GUARD_CEILING_MIB` path is NOT clamped to 4 GiB); the §K.11 `source=` table row gains `explicit` (the operator-knob path, NOT clamped); the seam-map's 13 stale runbook citations are re-pointed to the current lines. | `ceiling.py:66-67` (comment) · `config.py:1954-1956` (literals) · `ceiling.py:137-143` (explicit path, unclamped) · `config.py:1747`/`:1748` (knob bounds) · runbook `:146-159`, `:177-180`, `:132-134`, `:238-239` (the seam-map's new targets, content-verified) |
+
+**Duplicate-copy sweep (wrap-tolerant, whole tree, both halves of the sentence):** every copy found, and what was done with it.
+
+| # | Copy (file:line) | What it is | Action |
+|---|---|---|---|
+| 1 | `daemon/services/ram_guard/ceiling.py:66-67` | the source sentence, wrapped over two lines | **FIXED** (fix 6a) |
+| 2 | `daemon/config.py:1954-1956` | the SECOND copy (the field description) | **FIXED** (fix 6b) |
+| 3 | `docs/runbooks/ram-guard-and-unit-bounds.md:646` | the knob row — "The **ABSOLUTE ceiling** one execution can ever be granted, whatever `MemAvailable` says — the ONE exception is the EXPLICIT `RAM_GUARD_CEILING_MIB` path (row L20), which is **not** clamped to it" | **LEFT** (the leader flagged it as already qualified in round 2; it names the EXPLICIT exception). It is now the last instance of the old wording in a live artifact — REPORTED for the leader's call |
+| 4 | `HANDOFF.md:54` | a QUOTE of the old wording inside the disclosure | **RESTATED** as FIXED-in-this-round (fix 5) — the quotation stays, as a quotation of what was corrected |
+| 5 | `HANDOFF.md:31` | the round-2 record quoting the old range token `0.49–3.83 GiB (max 4,116,003,840 B)` | **LEFT** — a historical record of what round 2 did (the fence forbade rewriting the round-1/2 records); the LIVE recipe at `:70` now greps the new token |
+| 6 | `daemon/services/ram_guard/ceiling.py:104-105` | the derive function's docstring — "``hard_cap_bytes`` is an ABSOLUTE ceiling: it is never exceeded" | **LEFT — OUT OF FENCE** (the leader named `:66-67` only). It is accurate for the DERIVED path (that function clamps); REPORTED |
+| 7 | `daemon/config.py:1662-1669` | the class docstring for `ceiling_mib` — "the clamp applies to EXPLICIT values ONLY" | **LEFT — OUT OF FENCE, and it CONTRADICTS `ceiling.py:137-143`** (the EXPLICIT path is NOT clamped). REPORTED — anomaly `12a91c0d` (filed by the code module); the leader's call |
+| 8 | `tests/packs/*`, `scripts/upgrade/lib.sh`, `daemon/services/ram_guard/guard.py` etc. | other "absolute ceiling" phrases (soak-gate grace, ceremony budget, holders-string cap) | **NOT the same sentence** — untouched |
+
+Also swept: the `0.49` family — `runbook:582` is a RATE (`≈0.49 GiB/s`) and was **NOT** touched (no blind find/replace); `runbook:79`/`:1800` fixed; `HANDOFF:45`/`:53`/`:70` updated; `HANDOFF:31` left as history.
+
+## What is UNTESTED
+
+- **The full test suite was NOT run.** Scoped only: `tests/unit/services/test_ram_guard_ceiling.py` + `tests/unit/test_ram_guard_config.py` → **90 passed** on the MERGED tree (the pre-edit baseline at `c4df79491` was also **90 passed**; zero delta). The code module additionally ran two more ram-guard unit files (`test_ram_guard_tree_reader.py`, `test_ram_guard_verdict.py`) → **127 passed**.
+- **The probe's raw bytes remain LEADER-supplied and NOT independently verifiable from the repo** (the probe report is not in the tree). The low end `0.49` still has NO raw bytes, so its unit stays **UNVERIFIED** — round 3 labels it, it does not resolve it.
+- **No OpenAPI / JSON-schema snapshot pins the changed strings** — checked: no `openapi` snapshot files exist in the tree; the only `app.openapi()` assertions (`tests/test_prompts_router.py:1657`, `tests/integration/test_maintenance_checkpoint_cleanup_api.py:1816`) are unrelated schemas; no test greps the description or the comment text (the only "HARD CAP" hit inside the ram-guard tests is a test docstring, `test_ram_guard_ceiling.py:97`).
+- **No live behaviour was exercised** — no daemon restart, no boot, no live config reload (text-only; the fence forbade it). The rendered field description was checked by importing the config class in the module worktree.
+- **No markdown render** — structure was checked mechanically (fence parity 46 → 46; table pipe counts unchanged; the seam-map's pipe counts identical per changed row), not rendered.
+- **The seam-map citations were verified against the BASE runbook.** The round-3 runbook edits are line-neutral (2210 → 2210), so the four target ranges do not move; re-verified ON THE MERGED TREE: 13 new citations resolve, 0 stale ranges remain.
+- **The leader's own `source=llm` observation was not reproduced** (the journal tail had advanced; the unscoped recipe returned `source=content` for the coder). The scoped recipe returned `source=mem-available` — the claim holds; the unscoped recipe is non-reproducible either way, which is why it was scoped.
+
+## Known risks
+
+- **Out-of-fence, unresolved, for the leader's call:** `daemon/config.py:1662-1669` says the clamp "applies to EXPLICIT values ONLY" while `daemon/services/ram_guard/ceiling.py:137-143` shows the EXPLICIT path is NOT clamped — a live contradiction between two docstrings in the same subsystem. `daemon/config.py:1666-1667` was **not** in this round's named fence and was **not** touched.
+- **`docs/runbooks/ram-guard-and-unit-bounds.md:646`** still carries the old "ABSOLUTE ceiling one execution can ever be granted" phrasing (qualified by its EXPLICIT exception). After fixes 6a/6b no CODE carries that wording any more, so this row is now the last live instance of it.
+- **The HANDOFF's verify recipes are coupled to exact strings**: `:70` greps the runbook's new label `0.49 (unit UNVERIFIED)–3.83 GiB (max 4,116,003,840 B)` and `:91` greps the literal tag `[RamGuard] started` — a re-wording of the runbook line or a tag change makes the recipe return 0 (a false receipt), not an error. `:34`, `:45`, `:55` quote the runbook's wording verbatim and must move with it.
+- **The two new code texts cite `ceiling.py:137-143`** (the unclamped EXPLICIT path). True at this tip; it goes stale if that function shifts.
+- **Comment lines are long** (ceiling.py `:66` = 114 chars, `:67` = 178; config.py 76/92/130). No linter enforces line length in this repo (no ruff/flake8 config; `ram_guard/__init__.py` already carries a 468-char line), and the 2-line/5-line invariant (needed so `config.py:1950-1958` and `ceiling.py:68` keep resolving) forbids wrapping to a third line.
+- **Every edit to the runbook shifts its own line numbers** — round 3 was deliberately line-NEUTRAL (2210 → 2210), so the seam-map's re-pointed citations and the runbook's own internal citations are stable at this tip. The NEXT edit to that file will drift them again.
+- **The `0.49` low-end unit** — still the one figure in the corrected range whose unit rests on the leader's instruction alone. Round 3 labels it UNVERIFIED at the point of use rather than resolving it.
+- **Live figures MOVE** (the OOM-event count, the budget snapshot, the granted `MemoryMax` values); the knob-UNSET posture remains a point-in-time fact (2026-12-21T23:29Z).
+
+## How to verify
+
+Run on the **merged tree** (`origin/latest` after the push):
+
+```bash
+git fetch origin latest
+git log --oneline c4df79491..origin/latest
+git diff --stat c4df79491 origin/latest
+# 1 — the six fixes, each receipt measured on the merged tree
+R=docs/runbooks/ram-guard-and-unit-bounds.md
+git show origin/latest:$R | wc -l                                                     # 2210 (line-neutral)
+git show origin/latest:$R | grep -c '0.49 (unit UNVERIFIED)–3.83 GiB (max 4,116,003,840 B)'   # 2  (L20 :79 + §K.3.h :1800)
+git show origin/latest:$R | grep -c '0.49–3.83 GiB (max 4,116,003,840 B)'                 # 0  (old label gone)
+git show origin/latest:$R | grep -c 'is DERIVED from the ceiling floor — the 64 MiB constant CAPS it'  # 2  (:377-379, :1115)
+git show origin/latest:$R | grep -c 'A THIRD, unrelated 64 MiB constant'                  # 0
+git show origin/latest:$R | grep -c '`explicit` means the operator knob path (NOT clamped to 4 GiB)'  # 1  (:2186)
+git show origin/latest:$R | grep -c '≈0.49 GiB/s'                                        # 1  (:582 — the RATE, untouched)
+# 2 — the code texts (text-only proof)
+git show origin/latest:daemon/services/ram_guard/ceiling.py | sed -n '66,68p'
+git show origin/latest:daemon/config.py | sed -n '1950,1958p'
+git show origin/latest:daemon/config.py | sed -n '1750,1756p'      # ceiling_mib — "never clamped", untouched
+git diff -U0 c4df79491 origin/latest -- daemon/ | grep -E '^[+-]' | grep -vE '^(\+\+\+|---)'   # 10 lines: 2 comments + 3 literals, both sides
+# 3 — the HANDOFF corrections
+F=.agents/shared/planning/sonic-team/ram-guard-runbook-measured-values/HANDOFF.md
+git show origin/latest:$F | wc -l                                                       # 114
+git show origin/latest:$F | grep -c '2183 → 2210 lines'                                 # 1  (:16)
+git show origin/latest:$F | grep -c '2183 → 2206'                                       # 0
+git show origin/latest:$F | grep -c "grep -F '\[RamGuard\] started'"                    # 1  (:91)
+git show origin/latest:$F | grep -c 'daemon/config.py:1953-1957'                          # 1  (:54)
+git show origin/latest:$F | grep -c 'FIXED in this round (text-only)'                    # 2  (:54, :55)
+git show origin/latest:$F | grep -c '0.49 (unit UNVERIFIED)'                              # 2  (:45, :70)
+git show origin/latest:$F | grep -c 'was WRONG — that IS the'                              # 0  (the false claim is gone)
+git show origin/latest:$F | grep -c 'The round-2 disclosure was INCOMPLETE'                # 1
+# 4 — the seam-map re-pointing
+grep -rn -E 'ram-guard-and-unit-bounds\.md:(132-134|146-159|177-180|238-239)' .agents/shared/planning/portability-seam-map/*.md   # 13
+grep -rn -E 'ram-guard-and-unit-bounds\.md:(22-24|38-49|65-70|99-104)' .agents/shared/planning/portability-seam-map/*.md              # 0
+# 5 — the fence proof: the scoped unit suites
+/home/nea/ensemble-src/.venv/bin/python -m pytest tests/unit/services/test_ram_guard_ceiling.py tests/unit/test_ram_guard_config.py -q   # 90 passed
+# 6 — landing proof
+git ls-remote --heads origin latest          # the tip == this addendum's commit
+git tag --points-at "$(git rev-parse origin/latest)"   # prints nothing — no tag at the tip (the leader fenced the tag)
+```
+
+## Bash-raises used
+
+**none** — no raise was consumed; every command ran inside the default ≤600 s budget (the five `git worktree add` checkouts, the four `--no-ff` merges and the scoped pytest runs were each seconds). No `proc` background run was needed.
+
+**Environment refusals absorbed (NOT test reds, per `ram-02-budget-refusal-is-not-a-test-red`):** the fleet RAM budget refused several exec calls pre-execution with `ram_limit_exceeded` / `reason=budget-reservation-saturated` (sonic-developer: 1 read leg; the code module: 4; the HANDOFF module: ~12). Every one was re-run until admitted; no command ran partially, and no refusal changed a verdict.
+
+## Complexity self-assessment
+
+**low** — assessed after the explore + plan, before any dispatch, and never softened.
+
+Reasons, from the plan: (1) text-only by construction — comments, a docstring-style `description=` string and prose; no logic, no constant/default/field name touched, no new code path, no behavior change, no live surface; (2) six corrections whose anchors were fully pre-verified at a FIXED base (`c4df79491`) before the briefs were written, and the leader supplied the reviewer's wording and the underlying arithmetic; (3) a four-way DISJOINT file partition (code · runbook · seam-map · HANDOFF) — zero merge conflicts, all four merges `--no-ff` clean; (4) no irreversible step (no tag, no staging, no promote; the push is an explicit-refspec fast-forward of `latest` onto the base, never a force); (5) the only judgement calls were wording-level and were bounded by the leader's own clause. It was **not** medium: no editorial restructuring, no re-derivation of the probe figures, no live measurement — the probe's bytes were supplied, not re-measured.
