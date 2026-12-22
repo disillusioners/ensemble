@@ -3,8 +3,8 @@
 **Commission:** sonic-leader → sonic-developer, 2026-12-22 — FIX THE SYSTEMD `${...}` BRACE-EXPANSION DEFECT at the exec-wrapper seam, with BOTH proof legs, a sensitivity control, a guidance-text sweep + lint recommendation, and a CONDITIONAL release-slot cut.
 **Phase:** 1 of 2 — code + gates landed on `origin/latest`; **tag + stage HELD** for sonic-leader's review+test PASS (a pushed tag is never re-cut).
 **Integration branch:** `sonic/brace-int` · **worktree:** `/home/nea/ensemble-src-wt-brace-int`
-**Base:** `0e941e6785571c34d2feccc9b79dd4bc26ec9e9c` (origin/latest = v0.32.134 at dispatch), advanced to `0268723849ae7fad5698a6035a79dbd0d75f3852` (RAG health-probe engine migration) and then to `6bc4bde7df61302ae4b6484d183d117ef7c67ecd` (the loop-starve fix + the v0.32.135 cut by job e837385a), both merged WITHOUT conflict with the gates re-run after each.
-**Tip:** `62c47ecd1` · **Range:** `0e941e678..62c47ecd1`
+**Base:** `0e941e6785571c34d2feccc9b79dd4bc26ec9e9c` (origin/latest = v0.32.134 at dispatch), advanced to `0268723849ae7fad5698a6035a79dbd0d75f3852` (RAG health-probe engine migration) and then to `6bc4bde7df61302ae4b6484d183d117ef7c67ecd` (the loop-starve fix + the v0.32.135 cut by job e837385a), and again to `01b9b033a447a9dd3238bafd6cf6258b0c878fa0` (that lane v0.32.135 stage-receipt addendum, docs-only) — every advance merged WITHOUT conflict with the gates re-run after each.
+**Tip:** `483c2a94e` · **Range:** `0e941e678..483c2a94e`
 
 ## Files touched across modules
 
@@ -78,7 +78,7 @@ guard=TRUE
 **SENSITIVITY CONTROL (pre-fix RED, post-fix GREEN — the same command shape asserting the CORRECT value):**
 - **BASE (pre-fix `0e941e678`): `1 failed, 1 passed` in 9.11 s, 0 skipped.** RED = LEG (a) `$${X}` / `$${#X}` ABSENT from BOTH the stored ExecStart and the client argv (both carried the raw `${X}` / `${#X}`); LEG (b) `a=[]`, `len=[]`, `dd=[$]`, `h=[the UNIT's HOME]`, **`guard=FALSE` at client rc=0** (the dangerous false-pass). GREEN at base = the `$X` POSITIVE CONTROL (`plain=[abc]`), the cgroup attribution, the capability probe. First failure line 410 (`$${X}` not in ExecStart).
 - **SCRATCH GREEN (discrimination proof):** a COPY of `daemon/` with `$`→`$$` hand-applied (import-path proven, NOTHING committed) ⇒ `2 passed`; values `a=abc len=3 plain=abc dd=[195427] h=[/tmp/brx-home] pct=[%n] guard=TRUE`.
-- **INTEGRATED GREEN (the merged tree, M1's REAL helper): `LEG 1: PASS` (23 passed, 1 skipped in 2.28 s) · `LEG 2: PASS` (2 passed in 8.93 s) · `RESULT: PASS`.** Re-run after the base advance and after the registry refresh: 23 passed/1 skipped + 2 passed in 9.03 s, `RESULT: PASS`. FINAL re-run after the SECOND base advance (`6bc4bde7d`, the loop-starve lane that touched `daemon/tools/bash.py`): 23 passed/1 skipped + 2 passed in 8.87 s, `RESULT: PASS`; the pure pins 203 passed/1 skipped.
+- **INTEGRATED GREEN (the merged tree, M1's REAL helper): `LEG 1: PASS` (23 passed, 1 skipped in 2.28 s) · `LEG 2: PASS` (2 passed in 8.93 s) · `RESULT: PASS`.** Re-run after the base advance and after the registry refresh: 23 passed/1 skipped + 2 passed in 9.03 s, `RESULT: PASS`. FINAL re-run after the SECOND base advance (`6bc4bde7d`, the loop-starve lane that touched `daemon/tools/bash.py`): 23 passed/1 skipped + 2 passed in 8.87 s, `RESULT: PASS`; the pure pins 203 passed/1 skipped. After the THIRD advance (`01b9b033a`, docs-only): 23 passed/1 skipped + 2 passed in 9.23 s, `RESULT: PASS`; pins 203 passed/1 skipped.
 
 **SIBLING-MINT AUDIT (M3, independent of the fixer):**
 - **satellites `execstart` — NOT-AFFECTED.** `manifest.py:489` `_COMMAND_TEMPLATE=("{release}/ensemble-prod","satellite-exec")` → `ensure.py:511` `_execstart_from_manifest` → `ensure.py:2182` `execstart_builder` → `start_unit.py:337-338` (after `--`). Residual: a `$` inside an operator install/release path is still mangled and NOT refused by `_validate_unit_inputs` (non-empty strings only).
@@ -127,7 +127,7 @@ guard=TRUE
 
 ## How to verify
 
-On the MERGED tree (`/home/nea/ensemble-src-wt-brace-int`, tip `62c47ecd1`):
+On the MERGED tree (`/home/nea/ensemble-src-wt-brace-int`, tip `483c2a94e`):
 
 ```
 # THE PACK — both legs, against M1's REAL helper (needs a reachable user systemd manager):
