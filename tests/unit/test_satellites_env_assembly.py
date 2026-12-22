@@ -31,8 +31,8 @@ def _manifest() -> M.SatelliteManifest:
 
 
 # ── constants ───────────────────────────────────────────────────────────
-def test_allow_list_has_nineteen_names():
-    assert len(M.ALLOWED_ENV_NAMES) == 19
+def test_allow_list_has_twenty_one_names():
+    assert len(M.ALLOWED_ENV_NAMES) == 21
 
 
 def test_unit_owned_is_subset_of_allow_list():
@@ -312,3 +312,36 @@ def test_assemble_unknown_deployment_refused(tmp_path):
     (tmp_path / ".env").write_text("")
     with pytest.raises(M.ManifestError):
         EA.assemble_child_env(str(tmp_path), _manifest(), "live")
+
+
+# ── PORT/HOST pass-through (main bind pair) ─────────────────────────────
+def test_dotenv_port_host_reach_child_env(tmp_path, monkeypatch):
+    """PORT/HOST from the install .env reach the child env and pass W6."""
+    # ambient fallback
+    monkeypatch.setenv("PORT", "8088")
+    (tmp_path / ".env").write_text("PORT=9797\nHOST=0.0.0.0\n")
+    out = EA.assemble_child_env(str(tmp_path), _manifest(), _FENCED)
+    assert out["PORT"] == "9797"
+    assert out["HOST"] == "0.0.0.0"
+    EA.assert_w6(out.keys(), M.W6_ALLOWED_UNION)
+
+    # precedence: ambient is fallback when .env lacks PORT
+    (tmp_path / ".env").write_text("HOST=0.0.0.0\n")
+    out2 = EA.assemble_child_env(str(tmp_path), _manifest(), _FENCED)
+    assert out2["PORT"] == "8088"
+    assert out2["HOST"] == "0.0.0.0"
+
+    # .env wins over ambient
+    monkeypatch.setenv("PORT", "1111")
+    (tmp_path / ".env").write_text("PORT=9797\nHOST=0.0.0.0\n")
+    out3 = EA.assemble_child_env(str(tmp_path), _manifest(), _FENCED)
+    assert out3["PORT"] == "9797"
+
+
+def test_port_host_seam_main_base_url():
+    from types import SimpleNamespace
+    from daemon.standalone_public_app import main_base_url
+
+    child_env = {"HOST": "0.0.0.0", "PORT": "9797"}
+    cfg = SimpleNamespace(daemon=SimpleNamespace(host=child_env["HOST"], port=int(child_env["PORT"])))
+    assert main_base_url(cfg) == "http://127.0.0.1:9797"
