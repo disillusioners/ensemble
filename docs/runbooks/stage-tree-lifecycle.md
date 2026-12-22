@@ -1280,11 +1280,21 @@ guards that REMAIN are the two SKIP conditions and the archiving of uncommitted 
 `releases/<v>/`, not the stage tree.
 
 **(d) REMOVAL.** A registered tree is removed with `git worktree remove --force` (one
-retry with `--force --force` when the first attempt fails), then `worktree prune` runs
-ONCE, and only when at least one registered tree was actually removed. A non-registered
-standalone clone is removed directly ONLY when no `refs/heads` tip in it is local-only
-(each tip is either a remote-ref sha or an ancestor of `origin/latest`); otherwise it is
-skipped. Nothing outside the `ensemble-src-wt-stage-*` pattern is ever touched.
+retry with `--force --force` when the first attempt fails), then
+`git worktree prune --verbose --expire=1.week.ago` runs exactly once, in apply mode only,
+and only after at least one registered tree was actually removed. The expiry exists
+because our own removal already reaps our own registration (`git worktree remove` deletes
+the admin entry), so a post-removal prune can only reach FOREIGN orphaned registrations;
+the `--expire` window (default `1.week.ago`, the module constant `PRUNE_EXPIRE`) guarantees
+that registrations younger than the window are never reaped — the protection the
+2026-12-01 house rule (no prune in reclaim lanes; silent evidence loss) demands. The
+receipt records `prune_expire=` and the prune output. A non-registered standalone clone is
+removed directly ONLY when no `refs/heads/*` tip, `HEAD`, `refs/stash` (if present), or
+any `refs/tags/*` tip (peeled to its commit) is local-only — each must be either a
+remote-ref sha or an ancestor of `origin/latest`; otherwise the clone is skipped and
+reported (`local-only-tips`). A clone holding objects `origin/latest` cannot reach is never
+removed; a detached HEAD carrying unpushed commits is caught by the same leg. Nothing
+outside the `ensemble-src-wt-stage-*` pattern is ever touched.
 
 **(e) HOW TO RUN.** The default is a DRY-RUN (it prints the plan and deletes nothing):
 
@@ -1294,9 +1304,15 @@ python3 scripts/maintenance/stage_tree_retention.py
 
 Add `--apply` to act. Flags: `--install-root` (default `/home/nea/agents-ensemble`),
 `--repo` (default `/home/nea/ensemble-src`), `--archive-root` (default
-`/home/nea/reclaim-archive`), `--json`. Fail-closed: `--apply` with an unparseable journal
-deletes nothing. Exit code 0 means the pass completed (even with nothing to delete); 1
-means a step could not complete (unparseable journal, archive failure, removal failure).
+`/home/nea/reclaim-archive`), `--json`. Fail-closed clauses: (a) the DEFAULT dry-run ALSO
+fails closed on an unparseable `state.json` (rc != 0, nothing written, nothing deleted —
+no keep-set, no honest plan); (b) an unreadable, 0-byte or unparsable
+`releases/journal-history/*.json` means the keep-set is INCOMPLETE: no deletion is planned
+or performed, every delete candidate is reported `SKIPPED reason=keep-set-incomplete`, and
+the exit code is non-zero in BOTH modes (a partial plan must never read as authoritative
+to a cron/CI consumer). `--apply` with an unparseable journal deletes nothing. Exit code 0
+means the pass completed (even with nothing to delete); 1 means a step could not complete
+(unparseable journal, archive failure, removal failure).
 
 **(f) WHERE EVIDENCE LANDS.** Under `<archive-root>/stage-tree-purge-<UTC date>/`:
 
@@ -1304,6 +1320,14 @@ means a step could not complete (unparseable journal, archive failure, removal f
 - `MANIFEST.sha256` — the digests of those copies;
 - `RECEIPT.txt` — one line per tree (deleted / kept / skipped, reason, HEAD, source age in
   hours, bytes), then `df` before/after and the bytes freed.
+
+In apply mode every per-tree line is written at decision time and fsync'd; the archive
+writes `MANIFEST.sha256` (fsync) and an `ARCHIVED <tree> files=N ...` line BEFORE the
+removal attempt, and the `DELETED`/`FAILED` verdict line right after it — an archive never
+lacks its human index even if the pass dies mid-way. The archive step reads
+`git status --porcelain -z -uall` (literal NUL-terminated paths; every untracked file
+listed individually). Dry-run plan lines read `WOULD-DELETE ... archived=0 would_archive=N`
+(never `DELETED`); apply writes `DELETED`.
 
 **(g) RELATION.** This is the BUILD-HOST sweep the ceremony close (§3) does not perform;
 the ceremony lane still closes the just-promoted tree. The cleanup skill `lane-disk-sweep`
