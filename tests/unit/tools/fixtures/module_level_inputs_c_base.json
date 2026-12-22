@@ -359,7 +359,7 @@
               },
               "tagged": {
                 "default": [],
-                "description": "Member names to INTERRUPT (``@name`` semantics) \u2014 use sparingly; an interrupt stops their current work.",
+                "description": "Member names to INTERRUPT (``@name``) \u2014 delivered NOW to a live seat; a seat that just finished a turn is REVIVED (within a recent-window budget); a gone seat answers with a notice carrying that seat's state.",
                 "items": {
                   "type": "string"
                 },
@@ -367,7 +367,7 @@
               },
               "addressed_to": {
                 "default": [],
-                "description": "Member names to ROUTE to (``to: name`` semantics) \u2014 they see it in their next digest; it never interrupts them.",
+                "description": "Member names to ROUTE to (``to: name``) \u2014 the row is held for that seat and shown when it next starts a turn; it NEVER interrupts and NEVER wakes, and a route to an asleep or gone seat is not an error.",
                 "items": {
                   "type": "string"
                 },
