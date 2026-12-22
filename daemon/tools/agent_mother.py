@@ -78,7 +78,7 @@ import json
 import shutil
 import sys
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
 
@@ -141,6 +141,52 @@ if getattr(sys, 'frozen', False):
     BASE_DIR = Path(sys.executable).parent
 else:
     BASE_DIR = Path(__file__).parent.parent.parent
+
+
+def _agent_name_is_safe(agent_name: str) -> bool:
+    """True iff ``agent_name`` names ONE directory directly under ``agents/``.
+
+    An agent name is a single path segment. This shape filter runs IN
+    FRONT of the ``agents/<agent_name>`` join: a path separator, a
+    ``..`` segment, a control char, or either dot form is refused, so
+    the join can only ever produce a direct child of the agents root.
+    """
+    if not agent_name or agent_name in (".", ".."):
+        return False
+    if "/" in agent_name or "\\" in agent_name:
+        return False
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in agent_name):
+        return False
+    if ".." in PurePosixPath(agent_name).parts:
+        return False
+    return True
+
+
+def _resolve_agent_dir(agent_name: str) -> tuple[Path | None, str | None]:
+    """Resolve ``agents/<agent_name>`` INSIDE the agents root.
+
+    The name is attacker-shaped (it arrives from the tool caller), so
+    the join is guarded twice: the shape filter runs BEFORE the join
+    and the resolved-vs-resolved containment check runs AFTER it — a
+    symlink inside ``agents/`` cannot escape the root either.
+
+    Returns ``(agent_dir, None)`` on success and ``(None, error)`` on
+    any refusal.
+    """
+    if not _agent_name_is_safe(agent_name):
+        return None, f"Invalid agent name: {agent_name!r}"
+    agents_dir = BASE_DIR / "agents"
+    agent_dir = agents_dir / agent_name
+    try:
+        agents_root = agents_dir.resolve()
+        agent_root = agent_dir.resolve()
+        agent_root.relative_to(agents_root)
+        contained = agent_root != agents_root
+    except (OSError, ValueError):
+        contained = False
+    if not contained:
+        return None, f"Invalid agent name: {agent_name!r}"
+    return agent_dir, None
 
 
 def create_mother_tools(manager: "InstanceManager", current_instance_id: str):
@@ -417,8 +463,14 @@ Returns:
                 "success": False,
                 "error": f"Invalid file. Must be one of: {', '.join(valid_files)}"
             }
-        
-        agent_dir = BASE_DIR / "agents" / agent_name
+
+        agent_dir, name_err = _resolve_agent_dir(agent_name)
+        if agent_dir is None:
+            return {
+                "success": False,
+                "error": name_err
+            }
+
         file_path = agent_dir / file
         
         if not agent_dir.exists():
@@ -488,7 +540,12 @@ Returns:
                 ),
             }
 
-        agent_dir = BASE_DIR / "agents" / agent_name
+        agent_dir, name_err = _resolve_agent_dir(agent_name)
+        if agent_dir is None:
+            return {
+                "success": False,
+                "error": name_err
+            }
 
         if not agent_dir.exists():
             return {
@@ -678,9 +735,15 @@ Returns:
             }
         
         agents_dir = BASE_DIR / "agents"
-        agent_dir = agents_dir / agent_name
         trash_dir = agents_dir / "_trash"
-        
+
+        agent_dir, name_err = _resolve_agent_dir(agent_name)
+        if agent_dir is None:
+            return {
+                "success": False,
+                "error": name_err
+            }
+
         if not agent_dir.exists():
             return {
                 "success": False,
