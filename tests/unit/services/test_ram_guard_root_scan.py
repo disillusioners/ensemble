@@ -298,6 +298,18 @@ class TestTheCandidatePositionsAreCarriedInTheSource:
             and node.name == "_segment_root_fs_scan"
         )
 
+    def _root_fs_scan_at_node(self):
+        import ast
+
+        source = Path(spawn_module.__file__).read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        return next(
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "_root_fs_scan_at"
+        )
+
     def test_the_candidate_positions_are_collected_not_discarded(self):
         import ast
 
@@ -314,16 +326,27 @@ class TestTheCandidatePositionsAreCarriedInTheSource:
         assert filled, "the candidate positions are never filled"
 
     def test_a_candidate_position_is_tested_against_the_tool_set(self):
+        """The candidate's own tool is tested — through the SHARED chase.
+
+        (Iteration 005: the candidate branch delegates to
+        :func:`_root_fs_scan_at` — ONE view of "a command that carries a
+        payload" for both detectors — so the tool test lives there.)
+        """
         import ast
 
         fn = self._segment_root_fs_scan_node()
+        delegated = [
+            node
+            for node in ast.walk(fn)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "_root_fs_scan_at"
+        ]
+        assert delegated, "the candidate branch does not call the shared chase"
+        helper = self._root_fs_scan_at_node()
         tested = []
-        for node in ast.walk(fn):
+        for node in ast.walk(helper):
             if not isinstance(node, ast.Compare):
-                continue
-            if not isinstance(node.left, ast.Name) or node.left.id != "candidate_base":
-                continue
-            if not any(isinstance(op, ast.NotIn) for op in node.ops):
                 continue
             names = [
                 comp.id for comp in node.comparators if isinstance(comp, ast.Name)

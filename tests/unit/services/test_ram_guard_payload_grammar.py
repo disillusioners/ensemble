@@ -42,6 +42,7 @@ from daemon.services.ram_guard import spawn as spawn_module
 from daemon.services.ram_guard.spawn import (
     TRIPWIRE_OPERAND_PREFIX_WRAPPERS,
     TRIPWIRE_TRANSPARENT_TOKENS,
+    WRAPPER_LONG_FLAG_TWINS,
     WRAPPER_VALUE_FLAGS,
     command_is_root_fs_scan,
     command_mints_unit,
@@ -295,6 +296,271 @@ class TestTheCandidateIsAPayloadPosition:
             assert command_is_root_fs_scan(command) == "", command
 
 
+class TestTheCandidateChasesTheRunnerAndLockFileContexts:
+    """BLOCKER 1 — the candidate chase covers EVERY payload class.
+
+    **THE DEFECT (measured 2026-12-22, iteration 005).**  A candidate
+    behind an UNKNOWN wrapper flag was chased through the interpreters
+    and the ``eval`` ONLY: ``nice --unknown su -c "systemd-run --unit=
+    escape true"`` was ALLOWED, while the SAME command behind a KNOWN
+    wrapper (``sudo -n su -c …``) was REFUSED — the same runner, one
+    word apart, two verdicts.
+
+    The contract the runbook states — "a candidate behind an unknown
+    flag is CHASED … exactly like a payload that follows a KNOWN
+    wrapper" — now HOLDS for the runners and the lock file too, in
+    BOTH detectors.
+    """
+
+    #: ``(detector, command)`` — the payload-carrying forms behind an
+    #: UNKNOWN flag.  Each has a KNOWN-wrapper twin that was already
+    #: refused (the control).
+    UNIT_COMMANDS = [
+        (
+            "nice --unknown su -c 'systemd-run --unit=escape true'",
+            "sudo -n su -c 'systemd-run --unit=escape true'",
+        ),
+        (
+            "nice --unknown runuser -c 'systemd-run --unit=escape true'",
+            "sudo -n runuser -c 'systemd-run --unit=escape true'",
+        ),
+        (
+            "nice --unknown flock /tmp/l systemd-run --unit=escape true",
+            "flock /tmp/l systemd-run --unit=escape true",
+        ),
+        (
+            "nice --unknown flock -c 'systemd-run --unit=escape true'",
+            "flock -c 'systemd-run --unit=escape true'",
+        ),
+    ]
+
+    ROOT_COMMANDS = [
+        (
+            "nice --unknown su -c 'du -sh /'",
+            "sudo -n su -c 'du -sh /'",
+        ),
+        (
+            "nice --unknown runuser -c 'du -sh /'",
+            "sudo -n runuser -c 'du -sh /'",
+        ),
+        (
+            "nice --unknown flock /tmp/l du -sh /",
+            "flock /tmp/l du -sh /",
+        ),
+        (
+            "nice --unknown flock -c 'du -sh /'",
+            "flock -c 'du -sh /'",
+        ),
+    ]
+
+    #: The benign twins — the fix must not refuse ordinary work.
+    CONTROLS = [
+        "nice --unknown su -c 'echo hi'",
+        "nice --unknown su -c 'ls /var/log'",
+        "nice --unknown runuser -c 'echo hi'",
+        "nice --unknown runuser -c 'du -sh /var/log'",
+        "nice --unknown flock /tmp/l echo hi",
+        "nice --unknown flock /tmp/l du -sh /var/log",
+        "nice --unknown flock -c 'echo hi'",
+        "nice --unknown flock -c 'du -sh /var/log'",
+    ]
+
+    @pytest.mark.parametrize("command,control", UNIT_COMMANDS)
+    def test_the_candidate_runner_and_lock_file_are_refused(self, command, control):
+        assert command_mints_unit(control) != "", "the CONTROL broke: %r" % control
+        assert command_mints_unit(command) != "", (
+            "the payload hid behind the candidate: %r (control %r)"
+            % (command, control)
+        )
+
+    @pytest.mark.parametrize("command,control", ROOT_COMMANDS)
+    def test_the_candidate_runner_and_lock_file_are_refused_by_the_root_scan(
+        self, command, control
+    ):
+        assert command_is_root_fs_scan(control) != "", "the CONTROL broke: %r" % control
+        assert command_is_root_fs_scan(command) != "", (
+            "the root scan hid behind the candidate: %r (control %r)"
+            % (command, control)
+        )
+
+    @pytest.mark.parametrize("command", CONTROLS)
+    def test_the_benign_candidate_forms_stay_allowed(self, command):
+        assert command_mints_unit(command) == "", command
+        assert command_is_root_fs_scan(command) == "", command
+
+
+class TestTheLongFlagTwinBehavesLikeItsShortTwin:
+    """BLOCKER 1 — the attached LONG flag behaves like its SHORT twin.
+
+    **THE DEFECT (measured 2026-12-22, iteration 005).**  A long option
+    the guard did not know was an UNKNOWN flag: the token after it was
+    swallowed as a possible flag VALUE and returned as a bare CANDIDATE,
+    so the payload behind it was one word further away.  So
+    ``sudo --non-interactive su -c '…'`` was ALLOWED while its short
+    twin ``sudo -n su -c '…'`` was REFUSED.
+
+    **THE CONTRACT.**  A long option that IS the GNU twin of a known
+    short option is classified EXACTLY like that short option
+    (:data:`WRAPPER_LONG_FLAG_TWINS`), so the pair can never disagree.
+    The enumeration is FROM THE SOURCE — the guard's own twin table —
+    never hand-picked.
+    """
+
+    #: The forms the approver named — each one a real GNU long option of
+    #: the binary (verified against ``sudo --help`` / ``ionice --help``).
+    NAMED = [
+        ("sudo", "--non-interactive", "-n"),
+        ("sudo", "--login", "-i"),
+        ("sudo", "--preserve-env", "-E"),
+        ("ionice", "--ignore", "-t"),
+    ]
+
+    @staticmethod
+    def enumerated_twins() -> list:
+        """``(wrapper, long flag, short twin)`` — FROM THE SOURCE."""
+        rows = []
+        for wrapper in sorted(WRAPPER_LONG_FLAG_TWINS):
+            twins = WRAPPER_LONG_FLAG_TWINS[wrapper]
+            for long_flag in sorted(twins):
+                rows.append((wrapper, long_flag, twins[long_flag]))
+        return rows
+
+    @staticmethod
+    def twin_commands(wrapper: str, flag: str, script: str) -> str:
+        """The command with ``flag`` in front of the payload.
+
+        The value-taking twins carry their value; the operand-prefix
+        wrapper (``flock``) carries its lock FILE before the command.
+        """
+        kind = spawn_module._wrapper_flag_kind(wrapper, flag)
+        value = "%s " % SAMPLE_VALUE if kind == spawn_module._FLAG_VALUE_NEXT else ""
+        operand = (
+            "%s " % OPERAND_SAMPLE
+            if wrapper in TRIPWIRE_OPERAND_PREFIX_WRAPPERS
+            else ""
+        )
+        return "%s %s %s%ssu -c '%s'" % (wrapper, flag, value, operand, script)
+
+    @pytest.mark.parametrize("wrapper,long_flag,short_twin", NAMED)
+    def test_the_named_long_forms_are_in_the_twin_table(
+        self, wrapper, long_flag, short_twin
+    ):
+        assert WRAPPER_LONG_FLAG_TWINS.get(wrapper, {}).get(long_flag) == short_twin
+
+    def test_the_twin_table_is_not_empty(self):
+        assert len(self.enumerated_twins()) >= 10, len(self.enumerated_twins())
+
+    @pytest.mark.parametrize(
+        "wrapper,long_flag,short_twin",
+        enumerated_twins(),
+        ids=[
+            "%s-%s" % (row[0], row[1].lstrip("-"))
+            for row in enumerated_twins()
+        ],
+    )
+    def test_the_long_form_is_classified_like_its_short_twin(
+        self, wrapper, long_flag, short_twin
+    ):
+        assert spawn_module._wrapper_flag_kind(
+            wrapper, long_flag
+        ) == spawn_module._wrapper_flag_kind(wrapper, short_twin), (
+            "the long form and its short twin are classified differently: "
+            "%s %s vs %s %s"
+            % (wrapper, long_flag, wrapper, short_twin)
+        )
+
+    @pytest.mark.parametrize(
+        "wrapper,long_flag,short_twin",
+        enumerated_twins(),
+        ids=[
+            "%s-%s" % (row[0], row[1].lstrip("-"))
+            for row in enumerated_twins()
+        ],
+    )
+    def test_the_long_form_is_refused_like_its_short_twin(
+        self, wrapper, long_flag, short_twin
+    ):
+        """The VERDICTS must agree — the same command, two verdicts is the
+        defect this class exists to prevent."""
+        for script, function in (
+            ("systemd-run --unit=escape true", command_mints_unit),
+            ("du -sh /", command_is_root_fs_scan),
+        ):
+            long_command = self.twin_commands(wrapper, long_flag, script)
+            short_command = self.twin_commands(wrapper, short_twin, script)
+            assert bool(function(long_command)) == bool(function(short_command)), (
+                "the long form and its short twin disagree: %r vs %r"
+                % (long_command, short_command)
+            )
+
+    @pytest.mark.parametrize(
+        "wrapper,long_flag,short_twin",
+        enumerated_twins(),
+        ids=[
+            "%s-%s" % (row[0], row[1].lstrip("-"))
+            for row in enumerated_twins()
+        ],
+    )
+    def test_the_benign_long_forms_stay_allowed(self, wrapper, long_flag, short_twin):
+        """A twin that carries NO payload is not a refusal — for EITHER
+        form of the flag."""
+        for command in (
+            self.twin_commands(wrapper, long_flag, "echo hi"),
+            self.twin_commands(wrapper, short_twin, "echo hi"),
+        ):
+            assert command_mints_unit(command) == "", command
+            assert command_is_root_fs_scan(command) == "", command
+
+
+class TestTheNamedResidualsAreClosed:
+    """BLOCKER 1 — the residuals the approver named are CLOSED.
+
+    * ``runuser root <cmd>`` — the bare USER word; the TAIL is the
+      command line the shell runs (util-linux ``runuser`` /
+      ``su`` semantics).
+    * ``flock -c '<cmd>'`` and ``flock <file> -c '<cmd>'`` — the
+      option's value is a COMMAND STRING run by a shell.
+    """
+
+    UNIT_COMMANDS = [
+        "runuser root systemd-run --unit=escape true",
+        "su root systemd-run --unit=escape true",
+        "flock -c 'systemd-run --unit=escape true'",
+        "flock /tmp/l -c 'systemd-run --unit=escape true'",
+    ]
+
+    ROOT_COMMANDS = [
+        "runuser root du -sh /",
+        "su root du -sh /",
+        "flock -c 'du -sh /'",
+        "flock /tmp/l -c 'du -sh /'",
+    ]
+
+    CONTROLS = [
+        "runuser root",
+        "su root",
+        "runuser -u root",
+        "su -l root",
+        "flock -c 'echo hi'",
+        "flock /tmp/l -c 'echo hi'",
+        "flock -c 'du -sh /var/log'",
+        "runuser root ls /var/log",
+    ]
+
+    @pytest.mark.parametrize("command", UNIT_COMMANDS)
+    def test_the_residual_form_is_refused(self, command):
+        assert command_mints_unit(command) != "", command
+
+    @pytest.mark.parametrize("command", ROOT_COMMANDS)
+    def test_the_residual_form_is_refused_by_the_root_scan(self, command):
+        assert command_is_root_fs_scan(command) != "", command
+
+    @pytest.mark.parametrize("command", CONTROLS)
+    def test_the_benign_residual_forms_stay_allowed(self, command):
+        assert command_mints_unit(command) == "", command
+        assert command_is_root_fs_scan(command) == "", command
+
+
 class TestTheCommandStringRunnersCarryAPayload:
     """RULING 1(a) — ``su``/``runuser`` are PAYLOAD-CARRYING wrappers.
 
@@ -473,9 +739,30 @@ class TestTheGrammarIsPinnedInTheSource:
             "the unit-spawn detector's candidate chase (and the lock-file "
             "operand chase) must both be wired"
         )
-        assert "candidate_script = _interpreter_script(tokens, position + 1)" in source, (
+        # The root-scan detector's candidate chase goes through the shared
+        # helper — ONE view of "a command that carries a payload" for both
+        # detectors.
+        assert "_root_fs_scan_at(" in source, (
             "the root-scan detector's own candidate chase is not wired"
         )
+        assert "off, tool = _root_fs_scan_at(tokens, position, depth)" in source, (
+            "the root-scan detector's candidate branch does not call the "
+            "shared chase"
+        )
+
+    def test_the_payload_context_is_shared_by_both_detectors(self):
+        """ONE view of "a command that carries a payload"."""
+        source = self._source()
+        assert "_payload_context(" in source
+        assert source.count("_payload_context(") >= 3, (
+            "the shared payload context must be wired into both detectors"
+        )
+
+    def test_the_long_flag_twin_table_is_present(self):
+        """The long forms are classified like their short twins."""
+        source = self._source()
+        assert "WRAPPER_LONG_FLAG_TWINS" in source
+        assert "WRAPPER_LONG_FLAG_TWINS.get(base, {})" in source
 
     def test_the_dead_token_view_is_gone(self):
         """RULING 2 — NO token-returning twin beside the positions helper.

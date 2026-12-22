@@ -159,7 +159,16 @@ WRAPPER_NON_VALUE_FLAGS = {
     "command": frozenset({"-v", "--verbose"}),
     "xargs": frozenset({"-0", "-x", "-t", "-r", "-L", "-p", "-s", "-e"}),
     "setsid": frozenset({"-f", "--fork", "-w", "--wait"}),
-    "ionice": frozenset({"-n", "--noautotask"}),
+    # `ionice -n` is NOT here: its meaning is VERSION-DEPENDENT — the
+    # deployment host's `ionice --help` reads `-n, --classdata` (it takes
+    # a class number) while the older util-linux reads `-n, --noautotask`
+    # (it takes nothing).  A flag whose value-takingness cannot be
+    # established is UNKNOWN, and UNKNOWN is the fail-toward-refusal
+    # answer: the token that follows is consumed AND returned as a
+    # CANDIDATE, so the payload behind it is still seen.  (As a NO-VALUE
+    # flag the class number was read as the COMMAND WORD and the scan
+    # STOPPED on it — the payload behind it was never seen.)
+    "ionice": frozenset({"--noautotask"}),
     "chrt": frozenset(),
     "taskset": frozenset(),
     "unshare": frozenset(
@@ -178,6 +187,165 @@ WRAPPER_NON_VALUE_FLAGS = {
     "runuser": frozenset({"--"}),
     "busybox": frozenset(),
     "flock": frozenset({"-n", "-x", "-s", "--shared", "--exclusive"}),
+}
+
+
+#: The LONG twin of a wrapper's SHORT flag — the GNU long option that
+#: means EXACTLY the same thing (``sudo -n`` IS ``--non-interactive``).
+#:
+#: **Why the table exists (iteration 005).**  A long option the guard
+#: does not know is an UNKNOWN flag: the scanner swallows the token that
+#: follows it as a possible flag VALUE and returns it as a bare
+#: CANDIDATE — and a candidate is checked as ONE command word, never
+#: chased.  So ``sudo --non-interactive su -c 'systemd-run …'`` was
+#: ALLOWED while its short-flag twin ``sudo -n su -c '…'`` was REFUSED:
+#: the same command, two verdicts.  A long option that IS a twin is
+#: classified EXACTLY like its short twin, so the pair can never
+#: disagree again.
+#:
+#: The table is DERIVED from the guard's OWN tables (the short flags
+#: above) — never hand-picked — and the long names are the GNU ones the
+#: binaries carry (verified against ``sudo --help``, ``ionice --help``,
+#: ``flock --help`` and ``xargs --help`` on the deployment host).
+#:
+#: A twin whose SHORT flag is in NEITHER table is UNKNOWN on BOTH sides
+#: (``ionice --ignore`` / ``ionice -t``): the pair agrees and neither
+#: form changes the scanner's behaviour.
+WRAPPER_LONG_FLAG_TWINS = {
+    "sudo": {
+        "--non-interactive": "-n",
+        "--set-home": "-H",
+        "--preserve-env": "-E",
+        "--stdin": "-S",
+        "--background": "-b",
+        "--reset-timestamp": "-k",
+        "--remove-timestamp": "-k",
+        "--shell": "-s",
+        "--list": "-l",
+        "--login": "-i",
+        "--validate": "-v",
+    },
+    "env": {"--null": "-0"},
+    "ionice": {"--classdata": "-n", "--ignore": "-t"},
+    "taskset": {"--pid": "-p"},
+    "flock": {"--timeout": "-w", "--nonblock": "-n"},
+    "xargs": {
+        "--null": "-0",
+        "--exit": "-x",
+        "--verbose": "-t",
+        "--no-run-if-empty": "-r",
+        "--max-lines": "-L",
+        "--interactive": "-p",
+        "--max-chars": "-s",
+        # `--eof` is NOT here: the guard's OWN table already classifies it
+        # (as the VALUE-taking `-E` twin), and an explicit entry always
+        # wins over a twin.  The pair `-e` / `--eof` is the guard's own
+        # pre-existing inconsistency (this host's `xargs --help` reads
+        # `-e, --eof` — ONE option that takes a value) — it is NAMED in
+        # the runbook's residual section, not silently re-classified:
+        # moving `-e` would move the ENUMERATED matrix the lane pins.
+    },
+}
+
+
+#: The RUNNERS' OWN flag grammar (util-linux ``su`` / ``runuser``) — the
+#: value-taking and the no-value options, per ``su --help``.
+#:
+#: It is SEPARATE from :data:`WRAPPER_VALUE_FLAGS` on purpose: the
+#: runner set is NOT part of the transparent-wrapper ENUMERATION (the
+#: runners are not transparent wrappers — ``su`` is not one at all), so
+#: the runner's grammar never moves the enumerated matrix.  It is also
+#: the only place where the runner's bare USER word can be told from a
+#: flag's value (``runuser root <cmd>`` — the USER word, then the
+#: COMMAND).
+#:
+#: The runner's ``-c``/``--command`` is NOT here: its value is a
+#: COMMAND STRING, not a plain value — see
+#: :func:`_command_string_runner_script`.
+RUNNER_VALUE_FLAGS = {
+    "su": frozenset(
+        {
+            "-g",
+            "--group",
+            "-G",
+            "--supp-group",
+            "-w",
+            "--whitelist-environment",
+            "-s",
+            "--shell",
+        }
+    ),
+    "runuser": frozenset(
+        {
+            "-u",
+            "--user",
+            "-g",
+            "--group",
+            "-G",
+            "--supp-group",
+            "-w",
+            "--whitelist-environment",
+            "-s",
+            "--shell",
+        }
+    ),
+}
+
+RUNNER_NON_VALUE_FLAGS = {
+    "su": frozenset(
+        {
+            "-m",
+            "-p",
+            "--preserve-environment",
+            "-",
+            "-l",
+            "--login",
+            "-f",
+            "--fast",
+            "-P",
+            "--pty",
+        }
+    ),
+    "runuser": frozenset(
+        {
+            "-m",
+            "-p",
+            "--preserve-environment",
+            "-",
+            "-l",
+            "--login",
+            "-f",
+            "--fast",
+            "-P",
+            "--pty",
+        }
+    ),
+}
+
+#: The runners' long twins of their own short flags — the same
+#: equivalence as :data:`WRAPPER_LONG_FLAG_TWINS`, for the runner set.
+RUNNER_LONG_FLAG_TWINS = {
+    "su": {
+        "--group": "-g",
+        "--supp-group": "-G",
+        "--whitelist-environment": "-w",
+        "--shell": "-s",
+        "--preserve-environment": "-m",
+        "--login": "-l",
+        "--fast": "-f",
+        "--pty": "-P",
+    },
+    "runuser": {
+        "--user": "-u",
+        "--group": "-g",
+        "--supp-group": "-G",
+        "--whitelist-environment": "-w",
+        "--shell": "-s",
+        "--preserve-environment": "-m",
+        "--login": "-l",
+        "--fast": "-f",
+        "--pty": "-P",
+    },
 }
 
 #: The RUNNERS whose ``-c`` payload is a COMMAND STRING — a string
@@ -472,8 +640,14 @@ _FLAG_NON_VALUE = "non-value"
 _FLAG_UNKNOWN = "unknown"
 
 
-def _wrapper_flag_kind(base: str, flag: str) -> str:
-    """How the wrapper ``base``'s OWN flag token ``flag`` takes its value.
+def _flag_kind(
+    base: str,
+    flag: str,
+    value_flags: frozenset,
+    non_value_flags: frozenset,
+    twins: dict,
+) -> str:
+    """How ``base``'s OWN flag token ``flag`` takes its value.
 
     **The ATTACHED value (the F1 grammar).**  A short option's value may
     be GLUED to it (``nice -n5``, ``stdbuf -oL``, ``timeout -s9``,
@@ -494,9 +668,14 @@ def _wrapper_flag_kind(base: str, flag: str) -> str:
     letter, the GNU way: a value-taking letter swallows the REST of the
     cluster as its value; a no-value letter is stepped over; an
     unrecognised letter makes the WHOLE cluster unknown.
+
+    **The LONG TWIN (iteration 005).**  A long option that is the GNU
+    twin of a known SHORT option is classified EXACTLY like that short
+    option (``sudo --non-interactive`` IS ``sudo -n``).  Without it the
+    long form was an UNKNOWN flag: the payload behind it was swallowed
+    as a possible flag VALUE and the command got a different verdict
+    from its own short twin.
     """
-    value_flags = WRAPPER_VALUE_FLAGS.get(base, frozenset())
-    non_value_flags = WRAPPER_NON_VALUE_FLAGS.get(base, frozenset())
     if flag in value_flags:
         return _FLAG_VALUE_NEXT
     if flag in non_value_flags:
@@ -510,6 +689,10 @@ def _wrapper_flag_kind(base: str, flag: str) -> str:
             return _FLAG_VALUE_NEXT
         if name in non_value_flags:
             return _FLAG_NON_VALUE
+        twin = twins.get(name)
+        if twin is not None:
+            # The long form IS its short twin — the same classification.
+            return _flag_kind(base, twin, value_flags, non_value_flags, twins)
         return _FLAG_UNKNOWN
     if len(flag) > 2:
         # A SHORT CLUSTER (`-n5`, `-oL`, `-c3`, `-nH`).
@@ -528,6 +711,38 @@ def _wrapper_flag_kind(base: str, flag: str) -> str:
             return _FLAG_UNKNOWN
         return _FLAG_NON_VALUE
     return _FLAG_UNKNOWN
+
+
+def _wrapper_flag_kind(base: str, flag: str) -> str:
+    """How the wrapper ``base``'s OWN flag token ``flag`` takes its value.
+
+    The transparent-wrapper grammar (:data:`WRAPPER_VALUE_FLAGS`,
+    :data:`WRAPPER_NON_VALUE_FLAGS`) and the long twins
+    (:data:`WRAPPER_LONG_FLAG_TWINS`) — the shared view of the grammar.
+    """
+    return _flag_kind(
+        base,
+        flag,
+        WRAPPER_VALUE_FLAGS.get(base, frozenset()),
+        WRAPPER_NON_VALUE_FLAGS.get(base, frozenset()),
+        WRAPPER_LONG_FLAG_TWINS.get(base, {}),
+    )
+
+
+def _runner_flag_kind(base: str, flag: str) -> str:
+    """How the runner ``base``'s OWN flag token ``flag`` takes its value.
+
+    The runner grammar (:data:`RUNNER_VALUE_FLAGS`,
+    :data:`RUNNER_NON_VALUE_FLAGS`) and the runner's long twins
+    (:data:`RUNNER_LONG_FLAG_TWINS`).
+    """
+    return _flag_kind(
+        base,
+        flag,
+        RUNNER_VALUE_FLAGS.get(base, frozenset()),
+        RUNNER_NON_VALUE_FLAGS.get(base, frozenset()),
+        RUNNER_LONG_FLAG_TWINS.get(base, {}),
+    )
 
 
 def _skip_wrapper_args_with_positions(tokens: List[str], index: int, base: str) -> tuple:
@@ -654,10 +869,151 @@ def _command_string_runner_script(
     cursor = index
     while cursor < total:
         token = tokens[cursor]
+        if token.startswith("--command=") or token.startswith("--session-command="):
+            value = token.split("=", 1)[1]
+            if not value:
+                return None
+            return " ".join([value] + tokens[cursor + 1 :])
+        if token.startswith("-c") and not token.startswith("--") and len(token) > 2:
+            value = token[2:]
+            if not value:
+                return None
+            return " ".join([value] + tokens[cursor + 1 :])
+        if token in ("-c", "--command", "--session-command"):
+            if cursor + 1 >= total:
+                return None
+            return " ".join(tokens[cursor + 1 :])
+        cursor += 1
+    return None
+
+
+def _runner_user_option_given(tokens: List[str], index: int) -> bool:
+    """Was the runner's user named by an OPTION (``runuser -u root``)?
+
+    When it was, the runner's first operand is NOT a user word — the
+    tail after the option's value is the COMMAND.  The ATTACHED forms
+    count too (``runuser -u5 …``, ``runuser --user=root …``): the value
+    rides inside the flag token, so the option still names the user.
+    """
+    cursor = index
+    while cursor < len(tokens):
+        token = tokens[cursor]
+        if token.startswith("--"):
+            if token.split("=", 1)[0] == "--user":
+                return True
+            kind = _runner_flag_kind("runuser", token)
+            if kind == _FLAG_VALUE_NEXT:
+                cursor += 1
+            cursor += 1
+            continue
+        if token.startswith("-") and token != "-":
+            # a SHORT flag or a short CLUSTER — `-u`, `-u5`: the user flag
+            # with its value glued on.
+            if token[1:].startswith("u"):
+                return True
+            kind = _runner_flag_kind("runuser", token)
+            if kind == _FLAG_VALUE_NEXT:
+                cursor += 1
+            cursor += 1
+            continue
+        if token == "-":
+            cursor += 1
+            continue
+        return False
+    return False
+
+
+def _runner_operand_index(tokens: List[str], index: int, base: str) -> int:
+    """The index of the runner's first OPERAND — its own flags skipped.
+
+    The runner's OWN grammar (:data:`RUNNER_VALUE_FLAGS` /
+    :data:`RUNNER_NON_VALUE_FLAGS`) is used, not the transparent
+    wrapper's: the runner's ``-s``/``-w``/``-G`` take values of their
+    own, and a value swallowed as an UNKNOWN flag's would make the USER
+    word look like the COMMAND.
+    """
+    value_flags = RUNNER_VALUE_FLAGS.get(base, frozenset())
+    non_value_flags = RUNNER_NON_VALUE_FLAGS.get(base, frozenset())
+    cursor = index
+    while cursor < len(tokens):
+        token = tokens[cursor]
+        if token.startswith("-"):
+            kind = _flag_kind(base, token, value_flags, non_value_flags, RUNNER_LONG_FLAG_TWINS.get(base, {}))
+            if kind == _FLAG_VALUE_NEXT and cursor + 1 < len(tokens):
+                if not tokens[cursor + 1].startswith("-"):
+                    cursor += 1
+            cursor += 1
+            continue
+        return cursor
+    return cursor
+
+
+def _runner_tail(tokens: List[str], position: int) -> Optional[List[str]]:
+    """The ARGV TAIL a runner carries behind its bare USER word — or ``None``.
+
+    ``runuser root <cmd>`` / ``su root <cmd>``: with NO ``-u``/``--user``
+    the runner's first operand is the USER and the TAIL is the command
+    line the shell runs (util-linux: ``runuser [options] [-] [<user>
+    [<argument>...]]`` — "If -u is not given, fall back to su(1)-
+    compatible semantics and execute standard shell"; ``su``: "the
+    remaining arguments are passed to the shell").
+
+    The tail is a COMMAND LINE, not one command word: ``su root sh -c
+    '…'`` hands that whole line to the shell, so the whole line is the
+    payload.
+
+    **The tail is chased as a TOKEN LIST, not re-tokenised.**  The words
+    are already known — a quoted script is ONE word (``sh -c 'du -sh /'``
+    is three words: ``sh``, ``-c`` and the script) — so re-joining and
+    re-splitting the text would lose the script's own arguments.
+
+    ``None`` when the runner carries no such tail: a ``-c`` command
+    string, a ``-u``-named user, or no operand at all (``runuser root``).
+    """
+    base = _tripwire_basename(tokens[position])
+    if base not in TRIPWIRE_COMMAND_STRING_RUNNERS:
+        return None
+    if _command_string_runner_script(tokens, position + 1):
+        # the `-c` form carries the command instead
+        return None
+    if base == "runuser" and _runner_user_option_given(tokens, position + 1):
+        # `-u root` names the user — the tail is the COMMAND already
+        return None
+    operand = _runner_operand_index(tokens, position + 1, base)
+    if operand >= len(tokens):
+        return None
+    tail = tokens[operand + 1 :]
+    if not tail:
+        return None
+    return tail
+
+
+def _operand_wrapper_command_string(
+    tokens: List[str], position: int
+) -> Optional[str]:
+    """The COMMAND STRING an operand-prefix wrapper carries — or ``None``.
+
+    ``flock [options] -c <command>`` and ``flock [options] <file> -c
+    <command>``: the option's value is a COMMAND STRING run by a shell,
+    and getopt accepts the ATTACHED form (``flock -c<cmd>``) too.
+
+    The option is read in ITS OWN position — among the wrapper's own
+    options, or right after the lock FILE — so an inner interpreter's
+    ``-c`` (``flock /tmp/l sh -c '…'``) is never mistaken for the
+    wrapper's own.
+    """
+    base = _tripwire_basename(tokens[position])
+    total = len(tokens)
+    cursor = position + 1
+    while cursor < total:
+        token = tokens[cursor]
         if token.startswith("--command="):
             value = token[len("--command=") :]
             if not value:
                 return None
+            # the house's rule: the option's VALUE plus the words that
+            # follow it (the `=`-form carries only the first word of the
+            # command line, and the shell sees the whole line).
             return " ".join([value] + tokens[cursor + 1 :])
         if token.startswith("-c") and not token.startswith("--") and len(token) > 2:
             value = token[2:]
@@ -668,8 +1024,100 @@ def _command_string_runner_script(
             if cursor + 1 >= total:
                 return None
             return " ".join(tokens[cursor + 1 :])
-        cursor += 1
+        if token.startswith("-") and token != "-":
+            # the wrapper's OWN option — the value-taking ones take a value
+            if _wrapper_flag_kind(base, token) == _FLAG_VALUE_NEXT:
+                if cursor + 1 < total and not tokens[cursor + 1].startswith("-"):
+                    cursor += 1
+            cursor += 1
+            continue
+        break  # the lock FILE — the `-c` may follow it
+    # the `flock <file> -c <command>` form — the option sits AFTER the file
+    if cursor + 1 < total:
+        token = tokens[cursor + 1]
+        if token.startswith("--command="):
+            value = token[len("--command=") :]
+            if not value:
+                return None
+            return " ".join([value] + tokens[cursor + 2 :])
+        if token.startswith("-c") and not token.startswith("--") and len(token) > 2:
+            value = token[2:]
+            if not value:
+                return None
+            return " ".join([value] + tokens[cursor + 2 :])
+        if token in ("-c", "--command"):
+            if cursor + 2 >= total:
+                return None
+            return " ".join(tokens[cursor + 2 :])
     return None
+
+
+def _operand_wrapper_tail(tokens: List[str], position: int) -> Optional[List[str]]:
+    """The ARGV an operand-prefix wrapper carries behind its FILE — or ``None``.
+
+    ``flock <file> <cmd>``: the FIRST operand is the lock FILE (DATA)
+    and the REST is the command.  ``None`` when there is no command
+    behind the file.
+    """
+    base = _tripwire_basename(tokens[position])
+    index, _extra = _skip_wrapper_args_with_positions(tokens, position + 1, base)
+    if index >= len(tokens):
+        return None
+    tail = tokens[index + 1 :]
+    if not tail:
+        return None
+    return tail
+
+
+def _argv_views(tail: List[str]) -> List[tuple]:
+    """The VIEWS of an ARGV tail — the argv AND the shell's words.
+
+    **Both are needed, and neither alone is enough.**
+
+    * the ARGV keeps a quoted script's BOUNDARIES: ``sh -c 'du -sh /'`` is
+      three words — ``sh``, ``-c`` and the script — and the script's own
+      arguments survive only in this view;
+    * the SHELL'S WORDS split a command line that was quoted as one blob:
+      ``runuser root 'systemd-run --unit=x'`` is ONE word to the runner
+      but THREE words to the shell, and the tripwire keys on the words.
+
+    The second view is added only when it DIFFERS from the first.
+    """
+    views = [(" ".join(tail), list(tail))]
+    words = _shell_tokens(" ".join(tail))
+    if words and len(words) != len(tail):
+        views.append((" ".join(words), list(words)))
+    return views
+
+
+def _payload_context(tokens: List[str], position: int) -> tuple:
+    """``(script, argv)`` — the payload a COMMAND position carries.
+
+    * ``script`` — a COMMAND STRING: an interpreter's ``-c`` script, an
+      ``eval``'s argument, a RUNNER's ``-c`` value, a ``flock -c`` value.
+    * ``argv`` — an ARGV TAIL (a TOKEN LIST): ``runuser <user> <cmd…>``,
+      ``flock <file> <cmd…>``.
+
+    ONE view for BOTH detectors — the unit-spawn detector and the
+    root-scan detector must not hold two disagreeing notions of "a
+    command that carries a payload".
+    """
+    base = _tripwire_basename(tokens[position])
+    if base in TRIPWIRE_INTERPRETER_TOKENS:
+        return (_interpreter_script(tokens, position + 1), None)
+    if base == "eval":
+        return (tokens[position + 1] if position + 1 < len(tokens) else None, None)
+    if base in TRIPWIRE_COMMAND_STRING_RUNNERS:
+        script = _command_string_runner_script(tokens, position + 1)
+        if script:
+            return (script, None)
+        return (None, _runner_tail(tokens, position))
+    if base in TRIPWIRE_OPERAND_PREFIX_WRAPPERS:
+        script = _operand_wrapper_command_string(tokens, position)
+        if script:
+            return (script, None)
+        return (None, _operand_wrapper_tail(tokens, position))
+    return (None, None)
 
 
 def _payload_positions(
@@ -688,6 +1136,15 @@ def _payload_positions(
     the script behind it was never tokenised, so the mint (or the root
     scan) inside it was never seen.
 
+    **Iteration 005 — the chase covers EVERY payload class.**  The
+    candidate is chased through the shared :func:`_payload_context`, so
+    the RUNNER's command string (``su -c '…'``) and the LOCK FILE's
+    command (``flock <file> <cmd>``, ``flock -c '…'``) are chased too —
+    the same classes the detectors chase when the payload follows a
+    KNOWN wrapper.  Before this the chase covered the interpreters and
+    the ``eval`` only, so ``nice --unknown su -c '…'`` hid the payload
+    behind the candidate.
+
     The candidate's own argv is the tokens that FOLLOW it, the same view
     the root-scan detector takes for a candidate.
     """
@@ -696,19 +1153,20 @@ def _payload_positions(
         # The depth cap is the tripwire's documented GLOBAL limit — the
         # chase stops there, exactly like every other recursion does.
         return positions
-    base = _tripwire_basename(tokens[position])
-    if base in TRIPWIRE_INTERPRETER_TOKENS:
-        script = _interpreter_script(tokens, position + 1)
-        if script:
-            for piece in shell_segments(script):
-                positions.extend(
-                    _segment_positions(piece, _shell_tokens(piece), depth + 1, unscanned)
-                )
-        return positions
-    if base == "eval" and position + 1 < len(tokens):
-        for piece in shell_segments(tokens[position + 1]):
+    script, argv = _payload_context(tokens, position)
+    if script:
+        for piece in shell_segments(script):
             positions.extend(
                 _segment_positions(piece, _shell_tokens(piece), depth + 1, unscanned)
+            )
+        return positions
+    if argv:
+        # an ARGV tail — chased in BOTH views (the argv and the shell's
+        # words): the argv keeps a quoted script's boundaries, the
+        # shell's words split a quoted command line.
+        for text, words in _argv_views(argv):
+            positions.extend(
+                _segment_positions(text, words, depth + 1, unscanned)
             )
     return positions
 
@@ -775,11 +1233,43 @@ def _segment_positions(
                         )
                     )
                 break
-            # NO `-c`: the runner's TAIL is an ARGV (``runuser -u root
-            # systemd-run …``) — FALL THROUGH, so its command position is
-            # scanned exactly as it was before this branch existed.  (`su`
-            # is not a transparent wrapper, so its tail — a USER, not a
-            # command — stops the scan below.)
+            # NO `-c`: the runner's TAIL is an ARGV — ``runuser root
+            # systemd-run …`` (the bare USER word, then the COMMAND) —
+            # so the USER word is consumed and the COMMAND is scanned as
+            # a command position.  (``su`` is not a transparent wrapper,
+            # so its tail stops the scan below — but the runner's OWN
+            # branch has already consumed the USER word by then.)
+            if depth < TRIPWIRE_MAX_DEPTH:
+                tail = _runner_tail(tokens, index)
+                if tail:
+                    for text, words in _argv_views(tail):
+                        positions.extend(
+                            _segment_positions(
+                                text, words, depth + 1, unscanned
+                            )
+                        )
+                    break
+            # NO tail at all: FALL THROUGH, so the runner's command
+            # position is scanned exactly as it was before this branch
+            # existed.
+        if base in TRIPWIRE_OPERAND_PREFIX_WRAPPERS:
+            # `flock -c '<cmd>'` / `flock <file> -c '<cmd>'` — the option's
+            # value is a COMMAND STRING run by a shell: recurse into it.
+            script = (
+                _operand_wrapper_command_string(tokens, index)
+                if depth < TRIPWIRE_MAX_DEPTH
+                else None
+            )
+            if script:
+                for piece in shell_segments(script):
+                    positions.extend(
+                        _segment_positions(
+                            piece, _shell_tokens(piece), depth + 1, unscanned
+                        )
+                    )
+                break
+            # NO `-c`: the lock FILE is the first operand and the REST is
+            # the command — handled by the transparent branch below.
         if base in TRIPWIRE_TRANSPARENT_TOKENS:
             index, extra_positions = _skip_wrapper_args_with_positions(
                 tokens, index + 1, base
@@ -1301,6 +1791,45 @@ def _root_scan_segment_offends(base: str, args: List[str]) -> bool:
     return any(_root_scan_normalise_root(t) == "/" for t in paths)
 
 
+def _root_fs_scan_at(tokens: List[str], position: int, depth: int) -> tuple:
+    """``(offending segment text, offending tool)`` for a COMMAND position.
+
+    The position's own tool is checked and the payload it carries is
+    CHASED — an interpreter's ``-c``, an ``eval``'s argument, a RUNNER's
+    ``-c`` command string, a ``flock -c`` command string and an ARGV
+    tail (``flock <file> <cmd>``, ``runuser <user> <cmd>``).
+
+    **Iteration 005.**  The candidate chase goes through THIS helper, so
+    a candidate behind an UNKNOWN flag is chased through EXACTLY the same
+    classes a payload that follows a KNOWN wrapper is chased through —
+    the runners and the lock file included.
+    """
+    base = _tripwire_basename(tokens[position])
+    if base in _ROOT_FS_SCAN_TOOLS:
+        if _root_scan_segment_offends(base, tokens[position + 1 :]):
+            return " ".join(tokens), base
+        return "", ""
+    if depth >= TRIPWIRE_MAX_DEPTH:
+        # the depth cap is the detector's documented GLOBAL limit
+        return "", ""
+    script, argv = _payload_context(tokens, position)
+    if script:
+        for piece in shell_segments(script):
+            off, tool = _segment_root_fs_scan(_shell_tokens(piece), depth + 1)
+            if off:
+                return off, tool
+        return "", ""
+    if argv:
+        # an ARGV tail — chased in BOTH views (the argv and the shell's
+        # words).
+        for _text, words in _argv_views(argv):
+            off, tool = _segment_root_fs_scan(words, depth + 1)
+            if off:
+                return off, tool
+        return "", ""
+    return "", ""
+
+
 def _segment_root_fs_scan(tokens: List[str], depth: int = 0) -> tuple:
     """``(offending segment text, offending tool)`` — ``('', '')`` if none.
 
@@ -1333,6 +1862,7 @@ def _segment_root_fs_scan(tokens: List[str], depth: int = 0) -> tuple:
     candidates: List[tuple] = []
     while i < n and _tripwire_basename(tokens[i]) in TRIPWIRE_TRANSPARENT_TOKENS:
         base = _tripwire_basename(tokens[i])
+        wrapper_index = i
         if (
             base in TRIPWIRE_COMMAND_STRING_RUNNERS
             and _command_string_runner_script(tokens, i + 1)
@@ -1341,8 +1871,36 @@ def _segment_root_fs_scan(tokens: List[str], depth: int = 0) -> tuple:
             # path below.  WITHOUT one its tail is an ARGV and the wrapper
             # run continues, so its command position is still scanned.
             break
+        if base in TRIPWIRE_OPERAND_PREFIX_WRAPPERS:
+            # `flock -c '<cmd>'` — the option's value is a COMMAND STRING
+            # run by a shell: recurse into it, exactly like the runner's
+            # `-c` is chased on the main path below.
+            script = (
+                _operand_wrapper_command_string(tokens, wrapper_index)
+                if depth < TRIPWIRE_MAX_DEPTH
+                else None
+            )
+            if script:
+                for piece in shell_segments(script):
+                    off, tool = _segment_root_fs_scan(
+                        _shell_tokens(piece), depth + 1
+                    )
+                    if off:
+                        return off, tool
+                break
         i, extra_positions = _skip_wrapper_args_with_positions(tokens, i + 1, base)
         candidates.extend((position, tokens[position]) for position in extra_positions)
+        if base in TRIPWIRE_COMMAND_STRING_RUNNERS:
+            # `runuser root <cmd>` — the bare USER word is consumed and the
+            # COMMAND LINE behind it is chased (the main path below does
+            # the same for a runner that is not behind a wrapper).
+            tail = _runner_tail(tokens, wrapper_index)
+            if tail:
+                for _text, words in _argv_views(tail):
+                    off, tool = _segment_root_fs_scan(words, depth + 1)
+                    if off:
+                        return off, tool
+                break
         if (
             base in TRIPWIRE_OPERAND_PREFIX_WRAPPERS
             and i < n
@@ -1372,36 +1930,28 @@ def _segment_root_fs_scan(tokens: List[str], depth: int = 0) -> tuple:
                             return off, tool
             i += 1
     for position, token in candidates:
-        candidate_base = _tripwire_basename(token)
-        if candidate_base not in _ROOT_FS_SCAN_TOOLS:
-            # A candidate that is an INTERPRETER or an `eval` is a PAYLOAD
-            # position: CHASE it, so a root scan hidden in its script is
-            # found (the F1 closure — a candidate is chased, not merely
-            # listed as one command word).
-            candidate_script = None
-            if candidate_base in TRIPWIRE_INTERPRETER_TOKENS:
-                candidate_script = _interpreter_script(tokens, position + 1)
-            elif candidate_base == "eval":
-                candidate_script = tokens[position + 1] if position + 1 < n else None
-            if candidate_script and depth < TRIPWIRE_MAX_DEPTH:
-                for piece in shell_segments(candidate_script):
-                    off, tool = _segment_root_fs_scan(_shell_tokens(piece), depth + 1)
-                    if off:
-                        return off, tool
-            continue
-        if _root_scan_segment_offends(candidate_base, tokens[position + 1 :]):
-            return " ".join(tokens), candidate_base
+        # A candidate is a PAYLOAD position: CHASE it — through the SAME
+        # classes a payload that follows a KNOWN wrapper is chased through
+        # (the interpreters, the `eval`, the RUNNERS' command string and
+        # the LOCK FILE's command).  The F1 closure — a candidate is
+        # chased, not merely listed as one command word.
+        off, tool = _root_fs_scan_at(tokens, position, depth)
+        if off:
+            return off, tool
     if i >= n:
         return "", ""
     base = _tripwire_basename(tokens[i])
     # Interpreter -c scripts / eval arguments / a `su`/`runuser` command
-    # string: recurse into the script's segments.
+    # string / a `flock -c` command string: recurse into the script's
+    # segments.
     if base in TRIPWIRE_INTERPRETER_TOKENS:
         script = _interpreter_script(tokens, i + 1)
     elif base == "eval":
         script = tokens[i + 1] if i + 1 < n else None
     elif base in TRIPWIRE_COMMAND_STRING_RUNNERS:
         script = _command_string_runner_script(tokens, i + 1)
+    elif base in TRIPWIRE_OPERAND_PREFIX_WRAPPERS:
+        script = _operand_wrapper_command_string(tokens, i)
     else:
         script = None
     if script and depth < TRIPWIRE_MAX_DEPTH:
@@ -1409,6 +1959,15 @@ def _segment_root_fs_scan(tokens: List[str], depth: int = 0) -> tuple:
             off, tool = _segment_root_fs_scan(_shell_tokens(piece), depth + 1)
             if off:
                 return off, tool
+    if base in TRIPWIRE_COMMAND_STRING_RUNNERS and not script:
+        # `runuser root <cmd>` / `su root <cmd>` — the bare USER word is
+        # consumed and the COMMAND LINE behind it is chased.
+        tail = _runner_tail(tokens, i)
+        if tail:
+            for _text, words in _argv_views(tail):
+                off, tool = _segment_root_fs_scan(words, depth + 1)
+                if off:
+                    return off, tool
     # Command substitutions: recurse (EVERY segment class — the
     # interpreter's own arguments included).
     if depth < TRIPWIRE_MAX_DEPTH:

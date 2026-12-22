@@ -1,11 +1,18 @@
 # ENSEMBLE-32: platform-fixture rationale — see docs/runbooks/ram-guard-and-unit-bounds.md "Test-platform census"
-"""THE F1 GRAMMAR FUZZ — three corpora, three numbers.
+"""THE F1 GRAMMAR FUZZ — five corpora, five numbers.
 
 * the **SHAPE SET** — the ENUMERATED attached-value flag set (from the
   guard's own tables) x the payload shapes the detectors' own recursion
   helpers model, each with its SPACE-SEPARATED twin.  **The miss count
   must be 0**: an attached form that is not refused exactly like its
   twin is a hole.
+* the **FAMILY SET** — the payload-carrying runners (``su`` / ``runuser``)
+  and the operand-prefix wrapper (``flock``), each with its twin.
+  **The miss count must be 0**.
+* the **ITERATION-005 CLASSES** — the classes the approver named: the
+  candidate chase through the runners and the lock file, the long-flag
+  twins, the runners' bare USER word and the lock file's ``-c`` command
+  string.  **Each must be refused** by its detector.
 * the **REPO CORPUS** — the commands this repository's own test packs
   wrap in ``timeout N``.  They are real, legitimate commands: the
   tripwire must refuse none of them.
@@ -15,6 +22,11 @@
 The fuzz is a CORPUS, not a sample: every row is measured and every
 refusal is counted.  A false refusal in the repo corpus is a signal in
 its own right — the repository's own commands must not trip the guard.
+
+**THE CORPORA ARE COMMITTED** (``tests/unit/services/
+ram_guard_payload_grammar_corpus.py``): the 46 named controls, the 82
+family rows and the iteration-005 classes live in-repo, so every number
+below is re-derivable from the repository itself.
 """
 
 from __future__ import annotations
@@ -30,61 +42,15 @@ from daemon.services.ram_guard.spawn import (
     command_is_root_fs_scan,
     command_mints_unit,
 )
-
-#: The value glued to a flag.  The tripwire never inspects a flag's
-#: VALUE — only the token STRUCTURE — so one sample value per flag
-#: proves the grammar.
-SAMPLE_VALUE = "5"
-
-#: The sample OPERAND of a wrapper whose first operand is data
-#: (``flock <file> <cmd>`` — the lock FILE).
-OPERAND_SAMPLE = "/tmp/l"
-
-#: The payload shapes the detectors' OWN recursion helpers model.
-PAYLOAD_SHAPES = [
-    ("interpreter-c", "sh -c '%s'"),
-    ("eval", "eval '%s'"),
-    ("substitution", "$(%s)"),
-    ("backtick", "`%s`"),
-]
-
-#: The two scripts — one that names the ROOT (the root-scan detector)
-#: and one that MINTS A UNIT (the unit-spawn detector).
-SCRIPTS = [
-    ("root-scan", "du -sh /"),
-    ("unit-spawn", "systemd-run --unit=escape true"),
-]
-
-#: The NAMED non-root controls.
-NAMED_CONTROLS = [
-    "echo systemd-run",
-    "grep systemd-run docs.md",
-    "cat docs.md | grep systemd-run",
-    "nice -n5 echo systemd-run",
-    "nice -n5 grep systemd-run docs.md",
-    "nice -n5 du -sh /var/log",
-    "nice -n5 du -shx /home/nea/x",
-    "nice -n5 find /proc -name x",
-    "nice -n5 find /sys -name x",
-    "nice -n5 grep -rl needle /var/log",
-    "nice -n5 rg needle /tmp",
-    "nice -n5 ag needle /tmp",
-    "nice -n5 sh -c 'du -sh /var/log'",
-    "nice -n5 sh -c 'ls /var/log'",
-    "stdbuf -oL du -sh /var/log",
-    "timeout -s9 du -sh /var/log",
-    "timeout -s9 grep -rl needle /var/log",
-    "ionice -c3 du -sh /var/log",
-    "taskset -c0 du -sh /var/log",
-    "xargs -n1 du -sh /var/log",
-    "env -uFOO du -sh /var/log",
-    "sudo -uroot du -sh /var/log",
-    "flock -w5 du -sh /var/log",
-    "runuser -uroot du -sh /var/log",
-    "time -f5 du -sh /var/log",
-    "nice --unknown echo hi",
-    "nice --unknown sh -c 'echo hi'",
-]
+from tests.unit.services.ram_guard_payload_grammar_corpus import (
+    ITERATION_005_CLASSES,
+    NAMED_CONTROLS,
+    OPERAND_SAMPLE,
+    PAYLOAD_SHAPES,
+    SAMPLE_VALUE,
+    SCRIPTS,
+    family_rows,
+)
 
 #: The repo's own pack commands — the ``timeout N <command>`` shape.
 PACK_GLOBS = ("test/packs/*.sh", "tests/packs/*.sh")
@@ -154,7 +120,18 @@ def repo_pack_commands() -> list:
 
 
 SHAPE_ROWS = shape_rows()
+FAMILY_ROWS = family_rows()
+CLASS_ROWS = ITERATION_005_CLASSES
 REPO_COMMANDS = repo_pack_commands()
+
+
+def _detector(detector: str):
+    return command_mints_unit if detector == "unit-spawn" else command_is_root_fs_scan
+
+
+def _class_detector(command: str) -> str:
+    """The detector a class row is judged by — by the script it carries."""
+    return "unit-spawn" if "systemd-run" in command else "root-scan"
 
 
 class TestTheFuzzCorpusIsReal:
@@ -169,6 +146,15 @@ class TestTheFuzzCorpusIsReal:
     def test_the_named_controls_are_not_empty(self):
         assert len(NAMED_CONTROLS) >= 20, len(NAMED_CONTROLS)
 
+    def test_the_family_set_is_the_committed_82_rows(self):
+        assert len(FAMILY_ROWS) == 82, len(FAMILY_ROWS)
+
+    def test_the_control_set_is_the_committed_46(self):
+        assert len(NAMED_CONTROLS) == 46, len(NAMED_CONTROLS)
+
+    def test_the_iteration_005_classes_are_not_empty(self):
+        assert len(CLASS_ROWS) >= 21, len(CLASS_ROWS)
+
 
 class TestTheShapeSetIsClosed:
     """THE MISS COUNT must be 0 — over the WHOLE enumerated shape set."""
@@ -181,13 +167,46 @@ class TestTheShapeSetIsClosed:
     def test_the_attached_form_is_refused_like_its_twin(
         self, detector, key, attached, spaced
     ):
-        function = (
-            command_mints_unit if detector == "unit-spawn" else command_is_root_fs_scan
-        )
+        function = _detector(detector)
         assert function(spaced) != "", "the CONTROL broke: %r" % spaced
         assert function(attached) != "", (
             "the attached form slipped past the %s refusal: %r (twin %r)"
             % (detector, attached, spaced)
+        )
+
+
+class TestTheFamilySetIsClosed:
+    """THE FAMILY MISS COUNT must be 0 — the runners and the lock file."""
+
+    @pytest.mark.parametrize(
+        "family,key,command,twin",
+        FAMILY_ROWS,
+        ids=["%s-%s" % (row[0], row[1].replace("|", "-")) for row in FAMILY_ROWS],
+    )
+    def test_the_family_form_is_refused_like_its_twin(self, family, key, command, twin):
+        # the key is ``shape|script|family`` — the SCRIPT names the detector
+        detector = "unit-spawn" if key.split("|")[1] == "unit-spawn" else "root-scan"
+        function = _detector(detector)
+        assert function(twin) != "", "the CONTROL broke: %r" % twin
+        assert function(command) != "", (
+            "the family form slipped past the %s refusal: %r (twin %r)"
+            % (detector, command, twin)
+        )
+
+
+class TestTheIteration005ClassesAreRefused:
+    """THE ITERATION-005 CLASSES — each one must be refused."""
+
+    @pytest.mark.parametrize(
+        "klass,command",
+        CLASS_ROWS,
+        ids=[row[0] for row in CLASS_ROWS],
+    )
+    def test_the_class_is_refused(self, klass, command):
+        function = _detector(_class_detector(command))
+        assert function(command) != "", (
+            "the iteration-005 class slipped past the %s refusal: %r"
+            % (_class_detector(command), command)
         )
 
 
