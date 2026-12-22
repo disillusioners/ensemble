@@ -5,7 +5,7 @@ import logging
 import shutil
 import sys
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from fastapi import APIRouter, HTTPException
 
@@ -23,6 +23,29 @@ else:
 
 # Create router with /api/agents prefix
 router = APIRouter(prefix="/agents", tags=["agents"])
+
+
+def _agent_id_is_safe(agent_id: str) -> bool:
+    """True iff ``agent_id`` names ONE directory directly under ``agents/``.
+
+    An agent id is a single path segment. This shape filter runs IN
+    FRONT of the ``agents_dir / agent_id`` join: a path separator, a
+    ``..`` segment, a control char, or either dot form is refused, so
+    the join can only ever produce a direct child of the agents root.
+
+    The resolved-vs-resolved containment check that follows the join
+    is the defense-in-depth layer behind it (a symlink inside
+    ``agents/`` cannot escape the root either).
+    """
+    if not agent_id or agent_id in (".", ".."):
+        return False
+    if "/" in agent_id or "\\" in agent_id:
+        return False
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in agent_id):
+        return False
+    if ".." in PurePosixPath(agent_id).parts:
+        return False
+    return True
 
 
 # ==================== Endpoints ====================
@@ -168,9 +191,46 @@ async def delete_agent(agent_id: str):
     ``tests/test_prompt_preserved_exceptions.py``.
     """
     agents_dir = BASE_DIR / "agents"
-    agent_dir = agents_dir / agent_id
     trash_dir = agents_dir / "_trash"
-    
+
+    # ── Path containment (the join is attacker-shaped) ──────────────
+    # The agent id comes straight off the URL. It names ONE directory
+    # under ``agents/`` — the shape filter refuses a separator, a
+    # ``..`` segment, a control char or either dot form BEFORE the
+    # join, and the resolved-vs-resolved containment check refuses
+    # anything that still lands outside the agents root (a symlink
+    # inside the root included). Without both layers an id of ``..``
+    # escapes the root and reaches the move below as a path OUTSIDE
+    # the agents tree (at base that ended as a crash-shaped 500 —
+    # shutil's own self-move guard refused the relocation — rather
+    # than a clean refusal).
+    if not _agent_id_is_safe(agent_id):
+        raise HTTPException(
+            status_code=400,
+            detail=ErrorResponse(
+                code=ErrorCodes.INVALID_REQUEST,
+                message="Invalid agent ID"
+            ).model_dump()
+        )
+
+    agent_dir = agents_dir / agent_id
+
+    try:
+        agents_root = agents_dir.resolve()
+        agent_root = agent_dir.resolve()
+        agent_root.relative_to(agents_root)
+        contained = agent_root != agents_root
+    except (OSError, ValueError):
+        contained = False
+    if not contained:
+        raise HTTPException(
+            status_code=400,
+            detail=ErrorResponse(
+                code=ErrorCodes.INVALID_REQUEST,
+                message="Invalid agent ID"
+            ).model_dump()
+        )
+
     # Check agent exists
     if not agent_dir.exists():
         raise HTTPException(
