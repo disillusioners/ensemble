@@ -1,6 +1,8 @@
 # Lessons — RAG health probe engine migration, fresh-tester gate (2026-12-22)
 
 Tip tested: `ae9ce51e66e969cea4ac523f0c417e2bd20da8a4` (branch `feature/rag-health-probe-engine-migration`, base `e877d238d`).
+Re-strike tip: `d7a5b21c86e735c51bfdaf687a76495d6a6ddaac` (the tester's RE-STRIKE — `RESULTS/2026-12-22-rag-health-probe-engine-migration-fresh-tester-restrike.md`).
+Follow-up tip: `1eb5a144e` (the implementer's FIX PASS — F12 + F11 + the exit code + the `--env-file` test; lessons 5-6 below were added by the implementer with that fix).
 
 Four reusable traps this lane exposed. Each cost real verification time; each will recur.
 
@@ -38,3 +40,21 @@ Measured 2026-12-22T06:24:31Z: `budget-reservation-saturated`, fleet_limit 4,055
 - Do **not** kill the foreign `ensemble-exec-*` holders to make room: they belong to other lanes.
 - Budget the fleet as a shared resource: a 16-leg mutation ceremony and a concurrent read-only worker compete for the same admission. Sequence tree-mutating legs strictly, one at a time.
 - When a commissioned leg is blocked this way, report it **NOT RUN with the reason** — an unproven leg is not a passing leg.
+
+## 5. A leg that asserts on a SHARED directory's artifact is ORDER-DEPENDENT (the F12 shape)
+
+The proof harness's LEG 8 asserts "the cycle ended at the LEASE — no lock file was taken", using `not lock_file.exists()`. The lock file lives in the **same directory as the state file** (`state_lock_path` = `Path(state).parent / LOCK_FILENAME`), and LEGS 1-7 shared `ctx.tmp` with LEG 8. Their runner cycles created the lock file with `O_CREAT` and **never removed it**, so LEG 8 asserted on a file LEG 1 had created: the full LEG 1-9 run reported `FAIL (7/8)` and exited 1, while the product behaviour was provably green.
+
+**Two rules**:
+- **Give every leg its OWN directory** when the leg asserts on the ABSENCE of an artifact. A per-leg directory keeps the assertion *meaningful* (the artifact could only come from that leg) instead of merely order-independent. Asserting on mtime/creation-time instead of existence is the weaker cure: it tolerates the artifact rather than removing the ambiguity.
+- **A gate that exercises a leg with a FRESH tmp cannot see an order-dependence.** The pack's LEG 8 driver passed (8/8) at the very tip where the full run failed — the fresh tmp was exactly what hid the defect. A leg's acceptance must be exercised in the SAME sequence the real invocation uses, or the defect stays invisible to the gate.
+
+## 6. A pack that runs pytest MUST pin the scratch root OUTSIDE the tree (the F11 shape)
+
+The repo's root `conftest.py` pins pytest's `basetemp` to `<repo>/.pytest-scratch` unless `ENSEMBLE_PYTEST_SCRATCH_ROOT` says otherwise, and pytest's cache provider writes `<repo>/.pytest_cache`. Both are **gitignored**, so `git status --porcelain` and `git diff --stat` stay clean — but an in-tree scratch hit attributable to the run is still a no-write violation, and only a bounded mtime sweep (or `git status --porcelain --ignored`) finds it.
+
+**Rules**:
+- Pin `ENSEMBLE_PYTEST_SCRATCH_ROOT` to a fresh `mktemp -d` **outside the worktree** for every pytest invocation and export it to the children; add `-p no:cacheprovider` so no `.pytest_cache` is written either.
+- Verify with `git status --porcelain --ignored | grep -E "pytest-scratch|pytest_cache"` — **`--ignored`, not `--porcelain`**: the default porcelain view cannot see a gitignored artifact, which is the whole reason the residue was invisible to the lane's own fence.
+- The mechanism is provable as a one-variable A/B: an unpinned pytest run creates `.pytest-scratch/session-*` inside the tree; the pinned run creates nothing inside it (its session dir lands in the `mktemp`).
+- A pack that MUTATES the source in place must run in an EXCLUSIVE worktree (the pack's own header says so): a concurrent lane editing the same file would have its edit overwritten by the pack's `.packbak` restore, and would see the planted mutation as a false RED.
