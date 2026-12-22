@@ -63,8 +63,8 @@ RAM_GUARD_CEILING_FRACTION = 0.50
 #: ``MemAvailable`` is unreadable.
 RAM_GUARD_CEILING_FLOOR_BYTES = 268435456
 
-#: The per-execution HARD CAP (4 GiB) — the absolute ceiling one
-#: execution can ever be granted, whatever ``MemAvailable`` says.
+#: The per-execution HARD CAP (4 GiB) — caps the DERIVED ceiling (0.50 × ``MemAvailable``-at-spawn,
+#: floor 256 MiB, re-derived per spawn); the EXPLICIT ``RAM_GUARD_CEILING_MIB`` path is NOT clamped to it (it returns ``ceiling_mib * MIB`` directly, ceiling.py:137-143).
 RAM_GUARD_CEILING_HARD_CAP_BYTES = 4294967296
 
 #: The ceiling sources (D2).
