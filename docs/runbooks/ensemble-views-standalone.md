@@ -344,7 +344,7 @@ both carry `ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL=https://view.ensem.dev` +
 `FORWARDED_ALLOW_IPS=192.168.1.101,…,.105`; the child additionally carries role
 `public-surface` and bind `192.168.1.151:9850`; `LISTEN 192.168.1.151:9850`. The MEASURED
 child environ carried **17 names** (FRONT-DOOR RELAY ONLY). Array size for reference: the wrapper's `ALLOWED_ENV_NAMES`
-is **19 names at v0.32.90** (counted at `origin/latest`) — the design-time runbook's
+is **21 names at 2026-12-22** (PORT/HOST added) (counted at `origin/latest`) — the design-time runbook's
 "18-name" figure is stale by the one D1b addition.
 
 **Required check — the base URL is unit-owned.** The shared `.env` carries **NO**
