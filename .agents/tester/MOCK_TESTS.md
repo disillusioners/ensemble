@@ -60,7 +60,7 @@ Update when mock tests are added/modified.
 - **Worker Instance**: 554fa39b-4016-4c45-84d5-158dce8563eb (GREEN) · 71980d24-db08-4e59-86a8-847a008d13e5 (RED)
 - **Result**: GREEN `RESULT: PASS` (rc 0) in 151 s — `--expect required --sidecar-port 19851 --extra-terminal-leg`; A `completed` → 200 `queued`, notify→running 1.71 s, →claim 34.56 s (shared-DB backlog), `consumed` + `assistant_after` ✓; E `error` → revived; census 5→5. RED `RESULT: FAIL` (rc 1) in 178 s pre-fix.
 - **Quick Fixes**: `137f943f2` (rig env: MCP builtins fenced) · `d1894c5d2` (GREEN legs: wake-latency poller, consumed/assistant_after, `--extra-terminal-leg`, `--phase park`)
-- **Browser legs**: fixture harness 28/28 PASS (43 s); parked-rig CDP driver `tests/browser/qa_notify_parked_rig_cdp.mjs` PASS (real click → 200 → real wake, +23.2 s) — see PACKS.md rows
+- **Browser legs**: fixture harness 28/28 PASS (43 s); parked-rig CDP driver DELETED (`tests/browser/qa_notify_parked_rig_cdp.mjs` removed); replacement coverage = `spaNotifyClickLeg` in `tests/browser/qa_write_path_harness.mjs` — see PACKS.md rows
 - **Report**: RESULTS/2026-12-19-sidecar-notify-real-creator-red.md (GREEN section)
 
 

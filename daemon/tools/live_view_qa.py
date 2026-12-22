@@ -363,12 +363,21 @@ def _renderer_question_specs(questions) -> list[dict]:
 
 #: Publish-time renderer selector (D5/D5a). ``shell`` is the
 #: default for NEW publishes (Emperor directive 2026-12-20); ``template``
-#: is retired for new publishes (typed refusal). Legacy published views
-#: are never converted (their file stays a template).
+#: is retired for new publishes (typed refusal). Post-S2 the template
+#: RENDERER itself is gone — a legacy published view is CONVERTED
+#: lazily on read (the S2 conversion seam), so ``RENDERER_TEMPLATE``
+#: survives only as the refusal vocabulary.
 RENDERER_TEMPLATE = "template"
 RENDERER_SHELL = "shell"
 RENDERER_SELECTOR_DEFAULT = RENDERER_SHELL
 _RENDERER_CHOICES = (RENDERER_TEMPLATE, RENDERER_SHELL)
+
+#: C1-3 pre-flight: a synthetic write token with the REAL mint shape
+#: (43 chars of ``[A-Za-z0-9_-]`` — ``secrets.token_urlsafe(32)``). The
+#: pre-flight render must not depend on a token that does not exist
+#: yet; every check the render performs is token-value-independent, so
+#: the synthetic value only needs the real shape.
+_PREFLIGHT_WRITE_TOKEN = "p" * 43
 
 
 def _load_shell_template() -> str | None:
@@ -393,14 +402,13 @@ def _render_page_for(
 ) -> str:
     """Render the published page with ``renderer`` (the ONE dispatch seam).
 
-    Publish AND rotate go through this function, so ``_rewrite_published_page``
-    (rotate) re-renders with the SAME renderer the page was published with.
-    Raises ``ValueError`` for a shell render whose template violates the
-    publish-side contract, and ``RuntimeError`` when the selector names
-    ``shell`` but the built shell is absent.
+    Publish AND rotate (publish and the rotate PRE-FLIGHT/rewrite) go
+    through this function. Post template-renderer retirement (S2) the
+    only renderer is the shell. Raises ``ValueError`` for a shell render
+    whose template violates the publish-side contract (the S2 L4 codes
+    among them), and ``RuntimeError`` when the built shell is absent.
     """
     from daemon.services.live_view_qa_render import (
-        render_interactive_page,
         render_qa_shell_page,
     )
 
@@ -411,34 +419,134 @@ def _render_page_for(
         return render_qa_shell_page(
             template, view_id=view_id, write_token=write_token
         )
-    return render_interactive_page(
-        view_id=view_id,
-        title=title,
-        questions=questions,
-        write_token=write_token,
-    )
+    raise RuntimeError("legacy template renderer retired (S2)")
 
 
-def _renderer_of_existing_page(target: Path) -> str:
-    """Classify an ALREADY published page by its content (D6 = 0).
+def _classify_view_for_rotate(
+    view, target, *, service=None, idle_predicate=None
+) -> tuple:
+    """DB-first classification for rotate (D6.3 / M2c / C3).
 
-    The serve-side discriminator's publish-side twin: the shell marker in
-    the first 64 KiB means the page was published by the shell renderer.
-    An unreadable page classifies as ``template`` (today's posture).
+    Returns ``(verdict, reason_code)`` with verdict in
+    ``{"shell","frozen","deferred","error"}``. PURE READ of the bytes;
+    the ONE permitted write is the M2c idle re-check: a
+    ``template-converting`` row that is NOW idle is converted first
+    (``service.mark_lazy_converted``) so the rotate proceeds as a shell
+    rotate instead of deadlocking on a view nobody re-reads.
 
-    The byte discriminator is imported from the SERVICES module (F1,
-    round-2 review of 2eff01759) — the same single source the router
-    imports from. A tool module must not depend on the HTTP layer
-    (the convention ``_notify_job_message`` below states); services is
-    the shared, layer-neutral home both lanes may read.
+    Classification order (DB first for the IN-FLIGHT state, then the
+    stored BYTES — the serve path's own discriminator):
+    * ``renderer == 'template-converting'``            ⇒ the SAME idle
+      predicate as D5 (``idle_predicate(view)`` when injected, else the
+      service's own): idle ⇒ ``mark_lazy_converted`` + ``shell``; else ⇒
+      ``deferred`` (the refusal quotes ``conversion_pending_since``)
+    * the stored bytes carry the shell MARKER           ⇒ ``shell``
+      (byte truth — an unknown ``renderer`` label never outranks it)
+    * bytes UNREADABLE                                  ⇒ ``shell`` on a
+      ``renderer == 'shell'`` label (the label is the only remaining
+      signal), ``error`` on a pre-column row, ``frozen`` otherwise
+    * readable bytes WITHOUT the marker                 ⇒ ``frozen`` —
+      INCLUDING a ``renderer == 'shell'`` label: a MISLABELLED row must
+      not route a legacy template page into the shell re-render (the
+      marker is what the serve path keys on)
+    * any other ``renderer`` value                      ⇒ ``frozen``
+      (unknown label: conservative refusal, never rotate)
     """
     from daemon.services.live_view_qa_render import _is_shell_page
 
+    renderer = getattr(view, "renderer", None)
+    if renderer == "template-converting":
+        try:
+            if idle_predicate is not None:
+                idle = bool(idle_predicate(view))
+            elif service is not None:
+                idle = bool(service.is_view_idle(view))
+            else:
+                idle = False
+        except Exception:  # noqa: BLE001 — fail-closed: stay deferred
+            idle = False
+        if idle:
+            try:
+                if service is not None:
+                    service.mark_lazy_converted(view.id)
+            except Exception as exc:  # noqa: BLE001
+                # The idle persist MUST NOT block the rotate (the old
+                # bare ``pass`` hid a silent state divergence: the
+                # rotate proceeds as a shell rotate while the row STAYS
+                # ``renderer='template-converting'``). Log it — the
+                # exception TYPE + the 8-char prefix ONLY (the uniform
+                # S2 log rule: no exc_info, no token, no page bytes).
+                logger.warning(
+                    "[view_qa_rotate] lazy-convert persist failed for "
+                    "view %s: %s — the rotate proceeds; the row stays "
+                    "renderer='template-converting'",
+                    _view_log_prefix(getattr(view, "id", "")),
+                    type(exc).__name__,
+                )
+            return ("shell", "")
+        return ("deferred", getattr(view, "conversion_pending_since", None) or "")
+    if renderer not in (None, "shell"):
+        # An unknown renderer value: refuse conservatively, never rotate.
+        return ("frozen", "legacy_view_rotation_frozen")
     try:
-        raw = target.read_bytes()
-    except OSError:
-        return RENDERER_TEMPLATE
-    return RENDERER_SHELL if _is_shell_page(raw) else RENDERER_TEMPLATE
+        raw = (
+            target.read_bytes()
+            if hasattr(target, "read_bytes")
+            else Path(target).read_bytes()
+        )
+        readable, marker_present = True, _is_shell_page(raw)
+    except Exception:  # noqa: BLE001 — the bytes cannot be read at all
+        readable, marker_present = False, False
+    if marker_present:
+        return ("shell", "")
+    if renderer == "shell":
+        # The label is trusted ONLY when the bytes cannot be read at
+        # all; readable bytes without the marker are a legacy template
+        # page (a mislabelled row) — frozen, never the shell re-render.
+        if not readable:
+            return ("shell", "")
+        return ("frozen", "legacy_view_rotation_frozen")
+    if not readable:
+        return ("error", "rotation_target_unreadable")
+    return ("frozen", "legacy_view_rotation_frozen")
+
+
+def _render_shell_page_payload(
+    *,
+    view_id: str,
+    title: str,
+    questions,
+    write_token: str,
+):
+    """Render the published shell page IN MEMORY (no disk write).
+
+    Returns ``(payload, None)`` on success, ``(None, reason)`` when the
+    render refused — the reason is the typed refusal text (the S2 L4
+    codes among them: ``shell_payload_not_built`` /
+    ``shell_payload_pre_s2`` / ``shell_payload_malformed``, a missing
+    built bundle, or the size cap). Publish and the rotate PRE-FLIGHT
+    both drive THIS path, so the pre-flight exercises exactly the code
+    the post-rotate re-render will run (C1-3).
+    """
+    from daemon.services.live_views import MAX_SERVED_BYTES
+
+    try:
+        html_doc = _render_page_for(
+            RENDERER_SHELL,
+            view_id=view_id,
+            title=title,
+            questions=_renderer_question_specs(questions),
+            write_token=write_token,
+        )
+    except ValueError as exc:
+        return None, str(exc)
+    except Exception as exc:  # noqa: BLE001 — reported, never raised
+        return None, f"render failed ({type(exc).__name__})"
+    payload = html_doc.encode("utf-8")
+    size = len(payload)
+    if size > MAX_SERVED_BYTES:
+        return None, f"page is {size} bytes — cap {MAX_SERVED_BYTES}"
+    return payload, None
 
 
 def _rewrite_published_page(
@@ -456,33 +564,25 @@ def _rewrite_published_page(
     else the reason the page was NOT updated (the CALLER decides what
     that means for the token it just minted).
 
-    SAME-RENDERER RULE (D3b (iv) rotate path): the page's existing bytes
-    are classified first (:func:`_renderer_of_existing_page`) and the
-    re-render uses THAT renderer — a shell page is re-rendered as a
-    shell with the NEW token baked (same view_id, same rel path, the
-    passcode row untouched), a legacy template page keeps its template
-    render. Post template-renderer retirement only shell pages reach
-    this path (legacy template views are then frozen for rotation).
+    POST TEMPLATE-RENDERER RETIREMENT (S2) the re-render is ALWAYS the
+    shell renderer — a legacy template view never reaches this path
+    (the rotate classifier freezes it before anything rotates). The
+    rotate caller PRE-FLIGHTS this render in memory
+    (:func:`_render_shell_page_payload`) BEFORE the token rotates
+    (C1-3), so a render that would fail refuses the rotate while the
+    token hash and the published bytes are still untouched; only the
+    DISK-STAGE failures (staging, ``os.replace``) can still land here
+    after a rotation, and those are reported honestly ("the token DID
+    rotate but the page was NOT updated").
     """
-    from daemon.services.live_views import MAX_SERVED_BYTES
-
-    renderer = _renderer_of_existing_page(target)
-    try:
-        html_doc = _render_page_for(
-            renderer,
-            view_id=view_id,
-            title=title,
-            questions=_renderer_question_specs(questions),
-            write_token=write_token,
-        )
-    except ValueError as exc:
-        return str(exc)
-    except Exception as exc:  # noqa: BLE001 — reported, never raised
-        return f"render failed ({type(exc).__name__})"
-    payload = html_doc.encode("utf-8")
-    size = len(payload)
-    if size > MAX_SERVED_BYTES:
-        return f"page is {size} bytes — cap {MAX_SERVED_BYTES}"
+    payload, problem = _render_shell_page_payload(
+        view_id=view_id,
+        title=title,
+        questions=questions,
+        write_token=write_token,
+    )
+    if problem is not None:
+        return problem
     try:
         tmp_name = _stage_page(target, payload)
     except OSError:
@@ -825,6 +925,7 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
                 creator_agent_id=caller_agent_id,
                 creator_instance_id=caller_instance_id,
                 project_id=project_id,
+                renderer=RENDERER_SHELL,
             )
         except Exception as exc:
             return _error(f"failed to create view: {type(exc).__name__}")
@@ -1201,6 +1302,58 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
                 return _error(f"{code} — token NOT rotated")
             return _error(f"failed: {type(exc).__name__} — token NOT rotated")
 
+        # S2: DB-first classification BEFORE rotate (D6.3). Refused rotates
+        # leave the bytes and the token hash untouched (C3).
+        try:
+            verdict, reason = _classify_view_for_rotate(
+                view, target, service=service
+            )
+        except Exception:  # noqa: BLE001
+            verdict, reason = "error", "rotation_target_unreadable"
+        if verdict == "frozen":
+            return _error(
+                f"{reason}: legacy template view is frozen "
+                "for token rotation; open it once on the views origin to "
+                "convert it (the >=24h idle gate must pass), then rotate; "
+                "re-publishing creates a new view id (C7)"
+            )
+        if verdict == "deferred":
+            pending = reason or getattr(view, "conversion_pending_since", None)
+            return _error(
+                "rotation_deferred_in_flight: view is in flight; conversion "
+                f"pending since {pending}; retry after the idle gate passes"
+            )
+        if verdict == "error":
+            return _error(
+                f"{reason}: the page bytes could not be "
+                "read/classified and the row is pre-column"
+            )
+
+        # ── C1-3: PRE-FLIGHT the re-render IN MEMORY, BEFORE rotating ──
+        # The re-render is L4-gated (a stale/unbuilt payload raises a
+        # typed shell_payload_* error). Rotating FIRST would leave the
+        # stored bytes carrying the OLD token against the NEW hash — a
+        # permanent 401 for every viewer until a re-publish. The
+        # pre-flight drives the SAME render path with a synthetic token
+        # of the real SHAPE: everything it checks (payload conformance,
+        # the question specs, the size cap) is token-value-independent,
+        # so its success is exactly the condition under which the
+        # post-rotate re-render can succeed.
+        title = getattr(view, "title", "")
+        if not isinstance(title, str):
+            title = ""
+        _preflight_payload, preflight_problem = _render_shell_page_payload(
+            view_id=view_id,
+            title=title,
+            questions=questions,
+            write_token=_PREFLIGHT_WRITE_TOKEN,
+        )
+        if preflight_problem is not None:
+            return _error(
+                f"shell_re_render_preflight_failed: {preflight_problem} — "
+                "token NOT rotated"
+            )
+
         try:
             new_token = service.rotate_token(view_id)
         except Exception as exc:
@@ -1210,11 +1363,10 @@ def create_live_view_qa_tools(manager, *, current_instance_id="", agent_id=""):
             return _error(f"failed: {type(exc).__name__}")
 
         # From here the token HAS rotated — report page state truthfully.
-        title = getattr(view, "title", "")
         problem = _rewrite_published_page(
             target,
             view_id=view_id,
-            title=title if isinstance(title, str) else "",
+            title=title,
             questions=questions,
             write_token=new_token,
         )

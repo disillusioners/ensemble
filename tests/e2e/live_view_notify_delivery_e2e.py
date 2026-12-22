@@ -2143,6 +2143,58 @@ def _safe_json(body: bytes) -> Any:
         return body.decode("utf-8", "replace")[:2000]
 
 
+#: THE CANONICAL SHELL PAYLOAD (S2). The rigs are HERMETIC — they never
+#: build the qa-app bundle — so they bake a hand-written shell page. It
+#: must carry the REAL production shape, or the L3/L4 pins are satisfied
+#: by a toy that production never serves:
+#:   * the shell MARKER in <head>, before every script element;
+#:   * exactly ONE executable inline <script nonce="__CSP_NONCE__"
+#:     data-ens-boot-guard> — the boot guard;
+#:   * ``__VIEWS_ORIGIN__`` exactly once, as a bare JS value;
+#:   * the ``#ens-qa-boot-fallback`` container (data-testid + hidden)
+#:     as the FIRST child of <body>;
+#:   * the bootstrap data block, then the root element, then the build's
+#:     entry script + stylesheet;
+#:   * FOUR ``__CSP_NONCE__`` occurrences (root attribute, bootstrap
+#:     data block, boot guard, entry script — the built-shell pin);
+#:   * NO <meta http-equiv="Content-Security-Policy">.
+#:
+#: ONE definition, handed to BOTH snippets through the environment (the
+#: snippets are f-strings — a literal inlined in each of them would
+#: drift, and the braces of the bootstrap block would have to be
+#: escaped inside the f-string).
+_CANONICAL_SHELL = (
+    "<!doctype html>\n"
+    '<html lang="en">\n'
+    "<head>\n"
+    '  <meta charset="utf-8">\n'
+    '  <meta name="ensemble-view" content="spa-shell">\n'
+    "  <title>Q&amp;A</title>\n"
+    '  <script nonce="__CSP_NONCE__" data-ens-boot-guard>\n'
+    "    var ORIGIN = __VIEWS_ORIGIN__;\n"
+    "  </script>\n"
+    "</head>\n"
+    "<body>\n"
+    '  <div id="ens-qa-boot-fallback" data-testid="qa-boot-fallback" hidden>\n'
+    '    <h1 data-testid="qa-boot-fallback-title">This Q&amp;A page could not load</h1>\n'
+    '    <p data-testid="qa-boot-fallback-body">The interactive view could not be displayed on this host.</p>\n'
+    '    <p data-testid="qa-boot-fallback-link-row" hidden>Open the same page on the other host:\n'
+    '      <a id="ens-qa-boot-fallback-link" data-testid="qa-boot-fallback-link" rel="noopener noreferrer"></a>\n'
+    "      (you will be asked for the passcode again)</p>\n"
+    '    <p data-testid="qa-boot-fallback-nolink" hidden>Ask the creator for a link that opens this page on the views origin.</p>\n'
+    "  </div>\n"
+    '  <script type="application/json" id="ens-qa-bootstrap" '
+    'nonce="__CSP_NONCE__">'
+    '{"view_id": __VIEW_ID__, "token": __TOKEN__}</script>\n'
+    '  <qa-root ngCspNonce="__CSP_NONCE__"></qa-root>\n'
+    '  <script src="/views/public/qa-app/entry.js" type="module" '
+    'nonce="__CSP_NONCE__"></script>\n'
+    '  <link rel="stylesheet" href="/views/public/qa-app/entry.css">\n'
+    "</body>\n"
+    "</html>\n"
+)
+
+
 def publish_interactive_view(
     harness: Harness,
     *,
@@ -2167,7 +2219,7 @@ from daemon.ensemble_config import EnsembleConfig
 from daemon.repositories.factory import create_postgres_engine, DatabaseConfig
 from daemon.services.live_view_interactive_service import LiveViewInteractiveService
 from daemon.services.view_passcode_service import ViewPasscodeCipher, ViewPasscodeService
-from daemon.services.live_view_qa_render import render_interactive_page
+from daemon.services.live_view_qa_render import render_qa_shell_page
 from daemon.config import load_config, LiveViewNotifyCapConfig
 
 cfg = load_config()
@@ -2187,9 +2239,8 @@ qids = svc.define_questions(view_id, _json.loads(__import__('os').environ['QUEST
 cipher = ViewPasscodeCipher()
 pcode = ViewPasscodeService(engine=engine, cipher=cipher, strike_ceiling=10)
 mint = pcode.mint("reports", {rel_path!r}, None)
-page = render_interactive_page(view_id=view_id, title={title!r}, questions=[
-    dict(q, id=qid) for qid, q in zip(qids, __import__('json').loads(__import__('os').environ['QUESTIONS_JSON']))
-], write_token=token)
+page = render_qa_shell_page(
+    __import__('os').environ['SHELL_TEMPLATE'], view_id=view_id, write_token=token)
 print(json.dumps({{"view_id": view_id, "write_token": token,
                   "passcode": mint.passcode, "question_ids": qids,
                   "page_bytes": len(page.encode())}}))
@@ -2199,6 +2250,7 @@ print(json.dumps({{"view_id": view_id, "write_token": token,
     )
     env["PYTHONPATH"] = str(harness.code_root)
     env["QUESTIONS_JSON"] = json.dumps(questions)
+    env["SHELL_TEMPLATE"] = _CANONICAL_SHELL
     proc = subprocess.run(
         [str(harness.venv_python()), "-c", snippet],
         cwd=str(harness.code_root), env=env, capture_output=True, text=True,
@@ -2211,7 +2263,7 @@ print(json.dumps({{"view_id": view_id, "write_token": token,
     payload = json.loads(proc.stdout.strip().splitlines()[-1])
     harness.created["view_ids"].append(payload["view_id"])
     # Write the published page file the serving lane reads (reports root).
-    rendered = render_interactive_page_inproc(harness, payload, questions, title)
+    rendered = render_shell_page_inproc(harness, payload, questions, title)
     for base in ("data", "sidecar-data"):
         target = harness.root / base / "reports" / rel_path  # type: ignore[operator]
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -2219,7 +2271,7 @@ print(json.dumps({{"view_id": view_id, "write_token": token,
     return payload
 
 
-def render_interactive_page_inproc(
+def render_shell_page_inproc(
     harness: Harness,
     payload: dict[str, Any],
     questions: list[dict[str, Any]],
@@ -2227,16 +2279,15 @@ def render_interactive_page_inproc(
 ) -> str:
     snippet = f'''
 import json
-from daemon.services.live_view_qa_render import render_interactive_page
-qs = [dict(q, id=qid) for qid, q in zip(__import__('json').loads(__import__('os').environ['QUESTION_IDS_JSON']), __import__('json').loads(__import__('os').environ['QUESTIONS_JSON']))]
-print(render_interactive_page(view_id={payload["view_id"]!r}, title={title!r},
-                              questions=qs, write_token={payload["write_token"]!r}))
+from daemon.services.live_view_qa_render import render_qa_shell_page
+print(render_qa_shell_page(__import__('os').environ['SHELL_TEMPLATE'], view_id={payload["view_id"]!r}, write_token={payload["write_token"]!r}))
 '''
     env = harness.base_env(
         data_dir=harness.root / "data", log_dir=harness.root / "logs"
     )
     env["PYTHONPATH"] = str(harness.code_root)
     env["QUESTIONS_JSON"] = json.dumps(questions)
+    env["SHELL_TEMPLATE"] = _CANONICAL_SHELL
     env["QUESTION_IDS_JSON"] = json.dumps(payload["question_ids"])
     proc = subprocess.run(
         [str(harness.venv_python()), "-c", snippet],
@@ -2287,11 +2338,27 @@ class Viewer:
         )
         html = body.decode("utf-8", "replace")
         bootstrap = None
-        view_id_match = re.search(r'const VIEW_ID = "([^"]+)"', html)
-        token_match = re.search(r'const TOKEN = "([^"]+)"', html)
-        view_id = view_id_match.group(1) if view_id_match else None
-        token = token_match.group(1) if token_match else None
-        bootstrap = {"view_id": view_id, "token": token} if (view_id and token) else None
+        # S2: parse the ens-qa-bootstrap JSON block (exact id value).
+        m = re.search(
+            r'<script\b[^>]*\bid=["\']ens-qa-bootstrap["\'][^>]*>(.*?)</script>',
+            html, re.DOTALL | re.IGNORECASE,
+        )
+        if m:
+            try:
+                bootstrap = json.loads(m.group(1))
+            except Exception:  # noqa: BLE001
+                bootstrap = None
+        # Require both view_id and token to be present and well-shaped.
+        if bootstrap is not None:
+            vid = bootstrap.get("view_id")
+            tok = bootstrap.get("token")
+            if not (isinstance(vid, str) and isinstance(tok, str) and vid and tok):
+                bootstrap = None
+        view_id = bootstrap.get("view_id") if isinstance(bootstrap, dict) else None
+        token = bootstrap.get("token") if isinstance(bootstrap, dict) else None
+        # PIN: bootstrap must be present — assert, do not silently succeed.
+        assert bootstrap is not None, "shell_page: ens-qa-bootstrap block missing or unparseable"
+        bootstrap_present = True
         csp = (
             headers.get("Content-Security-Policy")
             or headers.get("content-security-policy")
@@ -2299,15 +2366,10 @@ class Viewer:
         return {
             "status_code": code,
             "bytes": len(body),
-            "bootstrap_present": bootstrap is not None,
+            "bootstrap_present": bootstrap_present,
             "view_id": view_id,
             # NEVER the token itself in the report.
             "token_fingerprint": sha8(token or ""),
-            # MA-7: the CSP header is NOT status-relevant (the raw-header
-            # allow-list is content-type / retry-after / location), so it
-            # is not kept raw — its presence + a fingerprint stay as the
-            # evidence (the raw policy rides the sidecar's log copy in the
-            # evidence dir).
             "csp_present": bool(csp),
             "csp_sha8": sha8(csp or ""),
             "_bootstrap": bootstrap,

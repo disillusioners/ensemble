@@ -51,3 +51,61 @@ def test_migration_file_exists_and_mentions_the_column_in_up():
     up = match.group(1)
     assert "detail_short" in up
     assert "DROP" not in up
+
+
+# ─────────────────────────────────────────────────────────────────
+# S2 — the lazy-conversion columns (renderer / conversion_pending_since
+# / converted_at) on ``live_view_interactive_views``.
+# ─────────────────────────────────────────────────────────────────
+
+_RENDERER_MIGRATION = (
+    _REPO_ROOT
+    / "daemon"
+    / "migrations"
+    / "versions"
+    / "20261221_000001_add_live_view_interactive_view_renderer.sql"
+)
+
+_RENDERER_ENSURES = (
+    "ALTER TABLE live_view_interactive_views "
+    "ADD COLUMN IF NOT EXISTS renderer TEXT",
+    "ALTER TABLE live_view_interactive_views "
+    "ADD COLUMN IF NOT EXISTS conversion_pending_since TEXT",
+    "ALTER TABLE live_view_interactive_views "
+    "ADD COLUMN IF NOT EXISTS converted_at TEXT",
+)
+
+
+def test_manager_boot_ensure_carries_the_three_conversion_columns():
+    """Existing PG databases get the three columns from the manager."""
+    mgr = _MANAGER.read_text(encoding="utf-8")
+    for statement in _RENDERER_ENSURES:
+        assert statement in mgr, statement
+
+
+def test_the_conversion_migration_is_additive_and_nullable():
+    assert _RENDERER_MIGRATION.is_file(), (
+        f"missing migration file {_RENDERER_MIGRATION}"
+    )
+    content = _RENDERER_MIGRATION.read_text(encoding="utf-8")
+    match = re.search(r"--\s*UP\s*\n(.*?)(?=--\s*DOWN|$)", content, re.DOTALL)
+    assert match, "migration has no parseable UP section"
+    up = match.group(1)
+    for column in ("renderer", "conversion_pending_since", "converted_at"):
+        assert column in up, column
+        # ADDITIVE + NULLABLE only (no NOT NULL, no DROP in the UP half).
+        assert f"{column} TEXT" in up, column
+    assert "NOT NULL" not in up
+    assert "DROP" not in up
+
+
+def test_the_model_declares_the_three_columns_as_nullable():
+    from daemon.repositories.live_view_interactive.models import (
+        LiveViewInteractiveView,
+    )
+
+    for column in ("renderer", "conversion_pending_since", "converted_at"):
+        field = LiveViewInteractiveView.model_fields[column]
+        assert field.default is None, column
+        column_obj = LiveViewInteractiveView.__table__.columns[column]
+        assert column_obj.nullable is True, column

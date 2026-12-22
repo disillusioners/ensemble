@@ -83,16 +83,16 @@ THE RIG
 REUSE BY IMPORT (this file NEVER modifies the reference harness)
 ---------------------------------------------------------------
 ``tests/e2e/live_view_notify_delivery_e2e.py`` is imported as ``E`` and
-its helpers are used AS-IS: ``read_env_file`` (:637), ``http_call`` (:924),
-``wait_for_http`` (:967), ``Process`` (:989), ``sha8`` (:633),
-``port_free``/``listener_pid`` (:655/:665), ``free_bytes``/
-``check_disk_backstop`` (:906/:913), ``_shared_cache_dirs`` (:889),
-``SIDE_EFFECT_OVERRIDES`` (:566), ``HarnessError`` (:596),
-``publish_interactive_view`` (:2145), ``render_interactive_page_inproc``
-(:2221), ``Viewer`` (:2250), ``answer_and_notify`` (:2328),
-``db_query`` (:2367), ``lane_counts`` (:2400), ``job_rows`` (:2427),
-``message_queue_rows`` (:2438), ``notify_stamp_state`` (:2450),
-``MainApi`` (:2066).
+its helpers are used AS-IS: ``read_env_file`` (:638), ``http_call`` (:925),
+``wait_for_http`` (:968), ``Process`` (:991), ``sha8`` (:634),
+``port_free``/``listener_pid`` (:656/:666), ``free_bytes``/
+``check_disk_backstop`` (:907/:914), ``_shared_cache_dirs`` (:890),
+``SIDE_EFFECT_OVERRIDES`` (:567), ``HarnessError`` (:597),
+``publish_interactive_view`` (:2198), ``render_shell_page_inproc``
+(:2274), ``Viewer`` (:2302), ``answer_and_notify`` (:2391),
+``db_query`` (:2430), ``lane_counts`` (:2463), ``job_rows`` (:2490),
+``message_queue_rows`` (:2501), ``notify_stamp_state`` (:2513),
+``MainApi`` (:2067).
 
 THE FENCES (each one is a past incident)
 ----------------------------------------
@@ -3600,7 +3600,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
-        "--phase", choices=["all", "up", "red", "down", "park"], default="all",
+        "--phase", choices=["all", "up", "red", "down"], default="all",
         help="all (default) = up → red → down; park = the browser-worker "
              "hold (up → park writes park.json and waits for <wave>/release)",
     )

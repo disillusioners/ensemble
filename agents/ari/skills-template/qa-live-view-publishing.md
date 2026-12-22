@@ -15,11 +15,14 @@ the page from the typed questions you publish.
 a page, do not paste markup, do not write a page into the reports root yourself.
 Publish typed questions and the shell does the rendering.
 
-Default renderer = shell; 'template' is retired for new publishes; existing
-template views continue to serve. The shell page renders on the VIEWS origin
-— on the live install `https://view.ensem.dev` — so when the returned Public
-URL's host is not the views origin, replace the host before sharing (keep
-path + `?passcode=`).
+Default renderer = shell; 'template' is retired for new publishes. Legacy
+(template-era) views are no longer frozen: they CONVERT on read, on the views
+origin, without minting a new token or view id (your link and passcode keep
+working; no answer is lost). If a legacy page cannot be converted the viewer
+sees a plain notice instead of the page. The shell page renders on the VIEWS
+origin — on the live install `https://view.ensem.dev` — so when the returned
+Public URL's host is not the views origin, replace the host before sharing
+(keep path + `?passcode=`).
 
 ## When to use a Q&A view
 
@@ -64,6 +67,20 @@ free-text box. A `recommended` value outside the option set is refused.
 - `view_qa_notify` — notify the creator that the view is ready or has changed.
 - `view_qa_rotate_token` — rotate the write token; the page is re-rendered
   with the new token and the old token stops working.
+  - A legacy view that has not converted yet is REFUSED for rotation:
+    `legacy_view_rotation_frozen` (open it once on the views origin, let the
+    idle gate pass, then rotate), `rotation_deferred_in_flight` (the page shows
+    when conversion is pending; retry after the idle gate), or
+    `rotation_target_unreadable`. A refused rotate changes nothing.
+  - Legacy conversion can be turned off with the daemon setting
+    `services.legacy_qa_template_conversion_enabled` (env
+    `SERVICES_LEGACY_QA_TEMPLATE_CONVERSION_ENABLED`; default ON; OFF serves
+    the plain notice instead of converting). Who may flip it: via the
+    `settings` TOOL only ari + leader; via REST an operator session holding
+    `settings:write`. `requires_restart` is a REPORTED flag, NOT enforcement
+    — the PUT persists the DB override immediately, while the running
+    conversion keeps the boot value until the daemon restarts
+    (`applies_at: "next daemon restart"`).
 
 ## The flow
 

@@ -3038,9 +3038,11 @@ class TestExemptAssetPredicateMemoisation:
         # written — the discriminating leg).
         assert captured, "the predicate was never consulted"
         memo = getattr(
-            captured[0].state, "qa_app_exempt_asset_root", None
+            captured[0].state, "qa_app_exempt_asset_root_by_root", None
         )
-        assert memo is False, (
+        assert isinstance(memo, dict) and memo.get(
+            calls[0][0] if calls else "qa-app"
+        ) is False, (
             "the refusal was NOT memoised on request.state: "
             f"{memo!r}"
         )

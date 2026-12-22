@@ -4,10 +4,17 @@ Pins the publish path, canonical-alias refusal, fence interaction and
 row-level invariants for the interactive Q&A publishing lane.
 """
 
-# Module-band rationale:
+# Module-band rationale (house threshold >1000 lines ⇒ a rationale is
+# REQUIRED):
 # This module is intentionally large: it pins the full live_view_qa tool
 # contract (publish, alias, fence, rows) in one place for locality.
 # Splitting it would scatter the fence invariants across files.
+# S2 (2026-12-21) adds to that breadth: the renderer classifier (the
+# FOUR rotate verdicts), the rotate pre-flight (D5-h: a failed
+# re-render NEVER rotates the token) and the ``template`` renderer's
+# retirement. Each is a SEPARATE mutation target (S2-design.md §D7.2
+# names THIS file as the place those mutants land), so they stay here
+# rather than in a second module.
 
 import asyncio
 import importlib
@@ -31,7 +38,6 @@ from daemon.tools.live_view_qa import (
     _discard_view_rows,
     create_live_view_qa_tools,
 )
-from daemon.tools.views_auth import VIEW_QA_AGENTS, _is_views_authorized
 
 #: The module the tool lazily imports (``daemon/tools/live_view_qa.py``
 #: refuses to run when that import fails).
@@ -68,6 +74,7 @@ class _FakeView:
     """Stand-in for a real ``LiveViewInteractiveView`` ORM row."""
 
     def __init__(self, **kw):
+        self.id = kw.get("id", "")
         self.title = kw.get("title", "")
         self.rel_path = kw.get("rel_path", "")
         self.creator_agent_id = kw.get("creator_agent_id", "")
@@ -75,6 +82,10 @@ class _FakeView:
         self.project_id = kw.get("project_id")
         self.notified_at = None
         self.notify_count = 0
+        # S2: the lazy-conversion columns (nullable).
+        self.renderer = kw.get("renderer")
+        self.conversion_pending_since = kw.get("conversion_pending_since")
+        self.converted_at = kw.get("converted_at")
 
 
 class FakeService:
@@ -84,6 +95,10 @@ class FakeService:
         self.discard_calls = []
         self.rotate_calls = []
         self.mark_notified_calls = []
+        self.mark_lazy_converted_calls = []
+        self.mark_lazy_pending_calls = []
+        # S2: the idle predicate the rotate path re-checks (M2c).
+        self.idle = False
         self.events = events if events is not None else []
 
     def create_view(self, **kw):
@@ -99,6 +114,10 @@ class FakeService:
             "questions": [],
             "qids": [],
             "token": tok,
+            # S2: the renderer column (the publish lane passes "shell").
+            "renderer": kw.get("renderer"),
+            "conversion_pending_since": None,
+            "converted_at": None,
         }
         return vid, tok
 
@@ -120,12 +139,37 @@ class FakeService:
         if v is None:
             return None
         return _FakeView(
+            id=view_id,
             title=v["title"],
             rel_path=v["rel_path"],
             creator_agent_id=v["creator_agent_id"],
             creator_instance_id=v["creator_instance_id"],
             project_id=v["project_id"],
+            renderer=v.get("renderer"),
+            conversion_pending_since=v.get("conversion_pending_since"),
+            converted_at=v.get("converted_at"),
         )
+
+    def mark_lazy_converted(self, view_id):
+        self.mark_lazy_converted_calls.append(view_id)
+        v = self._views.get(view_id)
+        if v is None:
+            return False
+        v["renderer"] = "shell"
+        v["converted_at"] = "2026-12-21T00:00:00+00:00"
+        return True
+
+    def mark_lazy_pending(self, view_id):
+        self.mark_lazy_pending_calls.append(view_id)
+        v = self._views.get(view_id)
+        if v is None:
+            return False
+        v["renderer"] = "template-converting"
+        v["conversion_pending_since"] = "2026-12-21T00:00:00+00:00"
+        return True
+
+    def is_view_idle(self, view):
+        return bool(self.idle)
 
     def read_state(self, view_id):
         v = self._views[view_id]
@@ -2127,6 +2171,11 @@ def test_discard_view_rows_discard_raises_logs_prefix_and_type_only(caplog):
 # ─────────────────────────────────────────────────────────────────
 
 
+#: The canonical shell payload — the S2 guard block is part of the
+#: shape (the built payload carries it; the L4 pre-S2 check refuses a
+#: payload without it) AND the production boot-fallback container is the
+#: FIRST element child of <body> (realism: the fixture must not be a
+#: toy shape the L3/L4 pins would accept).
 _CANONICAL_SHELL_TEMPLATE = (
     "<!doctype html>\n"
     '<html lang="en">\n'
@@ -2134,10 +2183,22 @@ _CANONICAL_SHELL_TEMPLATE = (
     '  <meta charset="utf-8">\n'
     '  <meta name="ensemble-view" content="spa-shell">\n'
     "  <title>Q&amp;A</title>\n"
+    '  <script nonce="__CSP_NONCE__" data-ens-boot-guard>\n'
+    "    var ORIGIN = __VIEWS_ORIGIN__;\n"
+    "  </script>\n"
     "</head>\n"
     "<body>\n"
+    '  <div id="ens-qa-boot-fallback" data-testid="qa-boot-fallback" hidden>\n'
+    '    <h1 data-testid="qa-boot-fallback-title">This Q&amp;A page could not load</h1>\n'
+    '    <p data-testid="qa-boot-fallback-body">The interactive view could not be displayed on this host.</p>\n'
+    '    <p data-testid="qa-boot-fallback-link-row" hidden>Open the same page on the other host:\n'
+    '      <a id="ens-qa-boot-fallback-link" data-testid="qa-boot-fallback-link" rel="noopener noreferrer"></a>\n'
+    "      (you will be asked for the passcode again)</p>\n"
+    '    <p data-testid="qa-boot-fallback-nolink" hidden>Ask the creator for a link that opens this page on the views origin.</p>\n'
+    "  </div>\n"
     '  <qa-root ngCspNonce="__CSP_NONCE__"></qa-root>\n'
-    '  <script type="application/json" id="ens-qa-bootstrap">'
+    '  <script type="application/json" id="ens-qa-bootstrap" '
+    'nonce="__CSP_NONCE__">'
     '{"view_id": __VIEW_ID__, "token": __TOKEN__}</script>\n'
     '  <script src="/views/public/qa-app/entry.js" type="module" '
     'nonce="__CSP_NONCE__"></script>\n'
@@ -2242,11 +2303,113 @@ def test_publish_default_without_a_built_bundle_is_refused(
     assert out.startswith("Error")
     assert "shell bundle is not built" in out
 
-def test_renderer_of_existing_template_page_classifies_template(tmp_path):
-    from daemon.tools.live_view_qa import _renderer_of_existing_page
+def test_a_pre_column_template_page_is_frozen_for_rotation(tmp_path):
+    """S2: the byte classifier refuses a legacy template page."""
+    from types import SimpleNamespace
+
+    from daemon.tools.live_view_qa import _classify_view_for_rotate
+
     p = tmp_path / "t.html"
     p.write_text("<html><body>legacy template</body></html>", encoding="utf-8")
-    assert _renderer_of_existing_page(p) == "template"
+    view = SimpleNamespace(id="a" * 32, renderer=None)
+    assert _classify_view_for_rotate(view, p) == (
+        "frozen",
+        "legacy_view_rotation_frozen",
+    )
+
+
+def test_an_unreadable_page_classifies_as_an_error(tmp_path):
+    """S2: unreadable bytes + a pre-column row => the error verdict."""
+    from types import SimpleNamespace
+
+    from daemon.tools.live_view_qa import _classify_view_for_rotate
+
+    view = SimpleNamespace(id="a" * 32, renderer=None)
+    assert _classify_view_for_rotate(view, tmp_path / "missing.html") == (
+        "error",
+        "rotation_target_unreadable",
+    )
+
+
+def test_a_mislabelled_shell_row_with_template_bytes_is_frozen(tmp_path):
+    """S2 sweep (C1-3 routing guard): a row LABELLED ``shell`` whose
+    stored bytes are a legacy template page (no marker) is FROZEN —
+    the marker is what the serve path keys on, so a mislabelled row
+    must not route a template page into the shell re-render.
+
+    Mutant that must turn this RED: trusting the ``renderer=='shell'``
+    label without byte classification (the pre-fix behaviour)."""
+    from types import SimpleNamespace
+
+    from daemon.tools.live_view_qa import _classify_view_for_rotate
+
+    p = tmp_path / "m.html"
+    p.write_text(
+        "<html><body>legacy template page</body></html>", encoding="utf-8"
+    )
+    view = SimpleNamespace(id="a" * 32, renderer="shell")
+    assert _classify_view_for_rotate(view, p) == (
+        "frozen",
+        "legacy_view_rotation_frozen",
+    )
+
+
+def test_an_unreadable_page_with_a_shell_label_trusts_the_label(tmp_path):
+    """S2 sweep (the OR-the-label arm): bytes that cannot be read at
+    all + a ``shell`` label => the label is the only remaining signal
+    => ``shell`` (unchanged from the label-only behaviour)."""
+    from types import SimpleNamespace
+
+    from daemon.tools.live_view_qa import _classify_view_for_rotate
+
+    view = SimpleNamespace(id="a" * 32, renderer="shell")
+    assert _classify_view_for_rotate(view, tmp_path / "missing.html") == (
+        "shell",
+        "",
+    )
+
+
+def test_a_failed_idle_persist_still_classifies_shell_but_logs(
+    tmp_path, caplog
+):
+    """S2 (the silent-state-divergence pin): when the M2c idle persist
+    (``mark_lazy_converted``) RAISES, the classify STILL returns
+    ``("shell", "")`` — the behaviour is unchanged by ruling — but the
+    failure is now VISIBLE: a WARNING carrying the exception TYPE and
+    the 8-char view-id prefix, with NO traceback (the uniform S2 log
+    rule: no exc_info, no token, no page bytes). The rotate proceeds
+    while the row stays ``renderer='template-converting'`` — the log
+    is what makes that divergence diagnosable.
+
+    Mutant that must turn this RED: dropping the log (the old bare
+    ``pass`` swallow)."""
+    from types import SimpleNamespace
+
+    from daemon.tools.live_view_qa import _classify_view_for_rotate
+
+    class _PersistExplodes:
+        def mark_lazy_converted(self, view_id):
+            raise RuntimeError("the idle persist exploded")
+
+    view = SimpleNamespace(id="a" * 32, renderer="template-converting")
+    with caplog.at_level("WARNING", logger=_TOOL_LOGGER_NAME):
+        verdict = _classify_view_for_rotate(
+            view,
+            tmp_path / "unused.html",
+            service=_PersistExplodes(),
+            idle_predicate=lambda _view: True,
+        )
+    # The classify's BEHAVIOUR is unchanged (the leader ruling).
+    assert verdict == ("shell", "")
+    # The swallow is gone: the failure is logged — site, type, prefix.
+    records = _tool_site_records(caplog, "lazy-convert persist failed")
+    assert all(
+        "RuntimeError" in record.getMessage() for record in records
+    ), [record.getMessage() for record in records]
+    assert all(
+        record.exc_info is None for record in records
+    ), "a traceback rode the log line (the uniform S2 rule forbids it)"
+    _assert_tool_logs_carry_no_full_id(caplog, ["a" * 32])
 
 
 def test_rotate_shell_page_carries_new_token_and_marker(manager, tmp_path, monkeypatch):
@@ -2487,3 +2650,161 @@ def test_publish_docstring_mentions_detail_short():
     here = Path(__file__).resolve()
     src = (here.parents[3] / "daemon" / "tools" / "live_view_qa.py").read_text()
     assert "detail_short" in src
+
+
+# ─────────────────────────────────────────────────────────────────
+# Group S2-ROTATE — the four rotate verdicts (D6.3 / D5-d / D5-e)
+# ─────────────────────────────────────────────────────────────────
+
+
+def _publish_a_view(manager, path="qa/s2.html"):
+    publish, _answers, _notify, _rotate = _tools(manager)
+    out = _call(
+        publish, path=path, title="t", questions=[dict(_QA_QUESTION)]
+    )
+    view_id = None
+    for line in out.splitlines():
+        if line.startswith("View ID:"):
+            view_id = line.split(":", 1)[1].strip()
+    return view_id
+
+
+def test_d5_d_a_refused_rotate_leaves_the_bytes_and_the_hash_untouched(
+    manager, live_views_service, tmp_path, monkeypatch
+):
+    """D5-d (C3 PIN): a refused rotate touches NOTHING.
+
+    * the on-disk page bytes are byte-identical before and after;
+    * the token hash is unchanged (no ``rotate_token`` call);
+    * no re-render, no ``os.replace``.
+    """
+    _install_shell_bundle(tmp_path, monkeypatch)
+    view_id = _publish_a_view(manager)
+    service = manager.live_view_interactive_service
+    # A PRE-COLUMN legacy TEMPLATE view: the DB-first classifier says
+    # "frozen" and the rotate is REFUSED.
+    service._views[view_id]["renderer"] = None
+    root = live_views_service.root_path("reports")
+    page = Path(root) / "qa" / "s2.html"
+    # The stored bytes are a legacy TEMPLATE page (no shell marker).
+    page.write_text(
+        "<!DOCTYPE html><html><body><script>const TOKEN = \"x\";</script>"
+        "</body></html>",
+        encoding="utf-8",
+    )
+    before = page.read_bytes()
+    hash_before = service._views[view_id]["token"]
+
+    _publish, _answers, _notify, rotate = _tools(manager)
+    res = _call(rotate, view_id=view_id)
+
+    assert res.startswith("Error:")
+    assert "legacy_view_rotation_frozen" in res
+    # The refusal text carries the recovery instructions.
+    assert "frozen for token rotation" in res
+    assert "idle gate" in res
+    assert "new view id" in res
+    # NOTHING was touched.
+    assert page.read_bytes() == before
+    assert service.rotate_calls == []
+    assert service._views[view_id]["token"] == hash_before
+    # The orphan rotate did NOT convert the row either.
+    assert service.mark_lazy_converted_calls == []
+
+
+def test_d5_e_a_converting_view_is_deferred_until_the_idle_gate_passes(
+    manager, live_views_service, tmp_path, monkeypatch
+):
+    """D5-e: a ``template-converting`` view that is NOT idle is deferred;
+    once it IS idle the rotate proceeds (no deadlock)."""
+    _install_shell_bundle(tmp_path, monkeypatch)
+    view_id = _publish_a_view(manager)
+    service = manager.live_view_interactive_service
+    service._views[view_id]["renderer"] = "template-converting"
+    service._views[view_id]["conversion_pending_since"] = "2026-12-20T00:00:00+00:00"
+    service.idle = False
+
+    _publish, _answers, _notify, rotate = _tools(manager)
+    res = _call(rotate, view_id=view_id)
+    assert res.startswith("Error:")
+    assert "rotation_deferred_in_flight" in res
+    assert "conversion pending since 2026-12-20T00:00:00+00:00" in res
+    assert service.rotate_calls == []
+
+    # The idle gate now passes => the view converts first and the rotate
+    # proceeds as a shell rotate (NO deadlock for a view nobody re-reads).
+    service.idle = True
+    res2 = _call(rotate, view_id=view_id)
+    assert "New Token:" in res2
+    assert service.mark_lazy_converted_calls == [view_id]
+
+
+def test_a_shell_view_rotates_as_a_shell(manager, live_views_service, tmp_path, monkeypatch):
+    """The shell verdict still rotates (today's behaviour)."""
+    _install_shell_bundle(tmp_path, monkeypatch)
+    view_id = _publish_a_view(manager)
+    service = manager.live_view_interactive_service
+    assert service._views[view_id]["renderer"] == "shell"
+    _publish, _answers, _notify, rotate = _tools(manager)
+    res = _call(rotate, view_id=view_id)
+    assert "New Token:" in res
+    assert service.rotate_calls == [view_id]
+
+
+def test_the_publish_lane_stamps_the_renderer_column(manager):
+    """A NEW publish records renderer='shell' on the view row."""
+    view_id = _publish_a_view(manager)
+    service = manager.live_view_interactive_service
+    assert service._views[view_id]["renderer"] == "shell"
+
+
+def test_c1_3_a_failed_re_render_never_rotates_the_token(
+    manager, live_views_service, tmp_path, monkeypatch
+):
+    """C1-3 PIN (option (a) pre-flight): when the re-render will fail
+    (the payload is not S2-conformant — an L4 refusal), the rotate is
+    REFUSED BEFORE the token rotates: the token hash is UNCHANGED and
+    the on-disk bytes are BYTE-IDENTICAL. Rotating first would leave
+    the stored bytes carrying the OLD token against the NEW hash — a
+    permanent 401 for every viewer until a re-publish.
+
+    Mutant that must turn this RED: dropping the pre-flight (the old
+    rotate-then-render order)."""
+    _install_shell_bundle(tmp_path, monkeypatch)
+    view_id = _publish_a_view(manager)
+    service = manager.live_view_interactive_service
+    root = live_views_service.root_path("reports")
+    page = Path(root) / "qa" / "s2.html"
+    before = page.read_bytes()
+    hash_before = service._views[view_id]["token"]
+    # The payload goes STALE/unbuilt AFTER the publish: the stable
+    # entries still exist, but index.html is no longer a built artifact
+    # (no entry-script position) => the L4 shell_payload_not_built
+    # refusal on the pre-flight render.
+    from daemon.services import live_views as lv_service
+
+    stale = tmp_path / "qa-app-bundle-stale"
+    stale.mkdir()
+    (stale / "entry.js").write_text("console.log('entry');")
+    (stale / "entry.css").write_text("/* entry */")
+    (stale / "index.html").write_text(
+        _CANONICAL_SHELL_TEMPLATE.replace(
+            '  <script src="/views/public/qa-app/entry.js" type="module" '
+            'nonce="__CSP_NONCE__"></script>\n',
+            "",
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(lv_service, "qa_app_asset_root_dir", lambda: stale)
+
+    _publish, _answers, _notify, rotate = _tools(manager)
+    res = _call(rotate, view_id=view_id)
+
+    assert res.startswith("Error:")
+    assert "shell_re_render_preflight_failed" in res
+    assert "shell_payload_not_built" in res
+    assert "token NOT rotated" in res
+    # The hash is UNCHANGED and the bytes are BYTE-IDENTICAL.
+    assert service.rotate_calls == []
+    assert service._views[view_id]["token"] == hash_before
+    assert page.read_bytes() == before
