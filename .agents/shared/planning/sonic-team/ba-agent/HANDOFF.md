@@ -1,11 +1,11 @@
-# HANDOFF — ba-agent (sonic lane) — FIX ROUND 1 — v0.32.122 (supersedes the v0.32.121 stage)
+# HANDOFF — ba-agent (sonic lane) — FIX ROUND 1 — v0.32.123 (supersedes v0.32.121 AND v0.32.122)
 
 Commission: Emperor (Discord 2026-12-21, verbatim) — "Add new BA (business analysis) agent, can work
 independently or inside 2 team as a member under leader management." Board `wi-25d0d3c5`.
 Addendum #2 (2026-12-21 ~21:20Z) applied: DB surface, repo-file prompt edits, staged-release delivery,
 release-slot coordination, ceremony gate.
 
-**Delivery: STAGED RELEASE ONLY — v0.32.122. NO PROMOTE, NO LIVE RESTART** (the front door owns the
+**Delivery: STAGED RELEASE ONLY — v0.32.123. NO PROMOTE, NO LIVE RESTART** (the front door owns the
 ceremony + the nonce). Branch `feature/ba-agent`.
 **Diff ranges**: commission `45376a676..feature/ba-agent` · fix delta `7b0a37346..feature/ba-agent`.
 
@@ -45,15 +45,23 @@ could not see it (it fed the RAW allow + a fictional stub map `"chart": ["chart_
 "Create-only" is therefore PROMPT DISCIPLINE (Cardinal 3 / Guideline 7: write only new documents under the
 planning dir; versioned suffix on collision), NOT a structural guarantee. The previous handoff overstated it.
 
-**Superseded stage:** `v0.32.121` was staged from `7b0a37346` BEFORE the fix. It carries the D1 defect and
-is SUPERSEDED by v0.32.122. Its stage tree `/home/nea/ensemble-src-wt-stage-v0.32.121` is G3-protected
-(detached at the tag + both sidecars) and is NOT touched by this lane — the ceremony lane owns its closure;
-its claim row `wt.claim.ba-agent-stage-v032121` still carries `release_version=v0.32.121` /
-`stage_tag=v0.32.121` for that close. Do NOT promote v0.32.121.
+**Superseded stages (never promote either):**
+- `v0.32.121` was staged from `7b0a37346` BEFORE the fix and carries the D1 defect. Its stage tree
+  `/home/nea/ensemble-src-wt-stage-v0.32.121` is G3-protected (detached at the tag + both sidecars) and is
+  NOT touched by this lane — the ceremony lane owns its closure; its claim row
+  `wt.claim.ba-agent-stage-v032121` carries `release_version=v0.32.121` / `stage_tag=v0.32.121` for that close.
+- `v0.32.122` was tagged and pushed at `2ac4002ba` (the first fix-round cut) but the stage REFUSED with
+  exit 78 `non-tip-tree`: the ram-guard lane landed on `origin/latest` (`04337ad8d`) between the push and the
+  stage, so the tagged commit was no longer the integration tip. A pushed tag is NEVER re-cut → the release
+  re-cut as v0.32.123 from the re-synced tip. NO `releases/v0.32.122/` payload exists (the L1 guard fires
+  before any build/assembly). Its tree `/home/nea/ensemble-src-wt-stage-v0.32.122` carries only the FE
+  sidecar (glob-protected class; left in place, claim row `wt.claim.ba-agent-stage-v032122` reports it).
 
 **Re-syncs before each cut** (FINALIZE rule; never force-pushed): `c4df79491`, `f411f1ee6` (ram-guard
 runbook/HANDOFF + two comment-only daemon files) before the first cut; `49ec0ae1b` (ram-guard HANDOFF
-round-3, docs-only) before the fix cut. None moved an `agents/` byte, a pin, or the baseline.
+round-3, docs-only) before the first fix cut; `04337ad8d` (ram-guard round-4: runbook/HANDOFF + comment-only
+`daemon/config.py` description + `daemon/services/ram_guard/ceiling.py` comments) before the v0.32.123 re-cut.
+None moved an `agents/` byte, a pin, or the baseline.
 
 **This file is committed BEFORE the tag**, so the staged tip == the pushed tip == `origin/latest`. The STAGE
 receipts (binary sha256, both sidecars, manifest fields) ride the lane's RELEASE REPORT to sonic-leader and
@@ -82,9 +90,11 @@ the sidecars in the stage tree.
 - **Module 6 (FIX ROUND) — `feature/ba-agent-m6-fix` @ cc46d2d18**: `agents/ba/meta.json`
   (`innate_skills` → `["todo"]`, 1.0.1), `tests/unit/agents/test_ba_agent.py` (runtime-path leg + M13 +
   real category map + truthful absence reason), `.agents/tester/PACKS.md` (the BA row's text)
-- **Module 7 (fix-round release) — `feature/ba-agent-m7-bump` @ 88c27f713**: `pyproject.toml`,
-  `daemon/__init__.py`, `tests/test_api.py`, `uv.lock` (0.32.121 → 0.32.122), `.agents/tester/PACKS.md`
-  (block header counts 47/12 → 49/13)
+- **Module 7 (fix-round release, SUPERSEDED) — `feature/ba-agent-m7-bump` @ 88c27f713**:
+  `pyproject.toml`, `daemon/__init__.py`, `tests/test_api.py`, `uv.lock` (0.32.121 → 0.32.122),
+  `.agents/tester/PACKS.md` (block header counts 47/12 → 49/13)
+- **Module 8 (re-cut release) — `feature/ba-agent-m8-bump` @ ecfcb78ba**: `pyproject.toml`,
+  `daemon/__init__.py`, `tests/test_api.py`, `uv.lock` (0.32.122 → 0.32.123)
 - **Integration (this file)**: `.agents/shared/planning/sonic-team/ba-agent/HANDOFF.md`
 
 ## What changed
@@ -122,9 +132,9 @@ the sidecars in the stage tree.
   length 21 → 22, blueprint receiver count 51 → 52, sonic pack A8 baseline count 217 → 221, sonic-leader
   roster/version/last-member assertions, sonic dedupe rule inventory 1..13; the BA contract pack re-pinned
   to `["todo"]` / 1.0.1 with the runtime-path leg + M13.
-- **Release**: `0.32.122` at the four house sites; slot resolved at push time (`git ls-remote --tags origin`
-  showed v0.32.120 blueprint + v0.32.121 superseded → next free = v0.32.122); tip pushed to `origin/latest`
-  FIRST, annotated tag pushed, release staged. NO promote.
+- **Release**: `0.32.123` at the four house sites; slot resolved at push time (`git ls-remote --tags origin`
+  showed v0.32.120 blueprint + v0.32.121 + v0.32.122 → next free = v0.32.123); tip pushed to `origin/latest`
+  FIRST, annotated tag pushed, release staged back-to-back. NO promote.
 
 ## What is UNTESTED
 
@@ -191,7 +201,15 @@ the sidecars in the stage tree.
   `NODE_OPTIONS=--max-old-space-size=1100` to survive the exec RAM cap; the stage's `rollback_safe`
   derivation refuses on the whole-corpus DDL scan and needs the explicit `ENSEMBLE_ROLLBACK_SAFE=1` backed
   by a proven EMPTY migration delta (`git diff --name-only <prev-tag>..<tag> -- daemon/migrations/` = 0).
-- **The new stage worktree is left OPEN on purpose** (closed by the ceremony lane after the promote).
+- **Tip-identity race (it burned a slot this round).** `stage.sh`'s L1 guard requires the staged tree's
+  HEAD == `origin/latest`. Another lane landing between the push and the stage makes the just-pushed tag
+  non-tip → exit 78, and since a pushed tag is never re-cut, the only remedy is a re-sync + re-cut at the
+  NEXT slot (v0.32.122 was lost exactly this way). Push and stage back-to-back; nothing else removes the race.
+- **The FE build under the exec RAM ceiling** survives only with the esbuild worker pool bounded
+  (`taskset -c 0-3` on this 16-CPU host) plus `NODE_OPTIONS=--max-old-space-size=1024` — two earlier
+  attempts were cgroup-OOM-killed at "Building…" (ceiling 2399 MiB, summed-RSS over-counts shared pages).
+- **The new stage worktree is left OPEN on purpose** (closed by the ceremony lane after the promote); the
+  superseded `ensemble-src-wt-stage-v0.32.122` tree (FE sidecar only, no payload) is reported, not removed.
 
 ## How to verify
 
@@ -223,5 +241,5 @@ and `test_runtime_path_no_chart_grant_through_innate_expansion` / `test_M13_…`
 
 **medium** — as assessed at plan-open and unchanged by the fix round. The fix round was a one-file grant
 correction (`meta.json`) plus a re-aimed pin (real expansion + real category map + M13) and a release
-re-cut; no `.md` artifact changed. The one judgement call that could have been high — the DB read surface —
+re-cut (twice — the second forced by the tip-identity race); no `.md` artifact changed. The one judgement call that could have been high — the DB read surface —
 was resolved by OMISSION + precise report (the Emperor's decision).
