@@ -1929,10 +1929,10 @@ this closure the root-scan detector DISCARDED those candidates while the unit-sp
 same file KEPT them (`positions.extend(extra)`), so the root-scan half under-refused exactly the
 attached forms.
 
-**F1 — CLOSED: A CANDIDATE POSITION IS A PAYLOAD POSITION (the payload-grammar lane, 2026-12-22).** The
-attached-flag closure above holds for the **DIRECT** payload (`nice -n5 du -sh /` is refused). It now
-holds for the **NESTED** one too — the gap this paragraph named is closed, in both detectors. Two halves,
-both pinned:
+**F1 — CLOSED: A CANDIDATE POSITION IS A PAYLOAD POSITION (the payload-grammar lane, 2026-12-22; iteration
+005, 2026-12-22).** The attached-flag closure above holds for the **DIRECT** payload (`nice -n5 du -sh /`
+is refused). It now holds for the **NESTED** one too. Five halves, each pinned BEHAVIOURALLY and each
+wired in **BOTH** detectors unless the half says otherwise:
 
 * **the GRAMMAR** — a wrapper's own flag whose value is GLUED to it (`nice -n5`, `stdbuf -oL`,
   `timeout -s9`, `ionice -c3`, `taskset -c0`, `xargs -n1`) or written with an `=` (`timeout --signal=9`)
@@ -1943,8 +1943,21 @@ both pinned:
   form was an UNKNOWN flag, so the scanner swallowed the payload as a possible flag VALUE and returned
   it as a bare CANDIDATE — and a candidate was checked as one command word and never chased.
 * **the CANDIDATE** — a candidate behind an **unknown** flag is a **payload position**: it is CHASED
-  (`_payload_positions` in the unit-spawn detector, the candidate branch of `_segment_root_fs_scan` in
-  the root-scan detector), not merely listed as one command word.
+  (`_payload_positions` in the unit-spawn detector, `_root_fs_scan_at` in the root-scan detector) through
+  the SHARED `_payload_context` — not merely listed as one command word. **Iteration 005 closed the class
+  gap**: the chase now covers **every** payload class the detectors chase for a KNOWN wrapper — the
+  interpreters, the `eval`, the **runners' command string** (`su -c '…'`, `runuser -c '…'`) and the
+  **lock file's command** (`flock <file> <cmd>`, `flock -c '…'`). Before this the chase covered the
+  interpreters and the `eval` only, so `nice --unknown su -c "systemd-run --unit=escape true"` was
+  ALLOWED while the same command behind a KNOWN wrapper (`sudo -n su -c …`) was REFUSED — the same
+  command, two verdicts.
+* **the LONG TWIN** — a long option that is the GNU twin of a known short option is classified EXACTLY
+  like that short option (`WRAPPER_LONG_FLAG_TWINS`): `sudo --non-interactive` IS `sudo -n`,
+  `sudo --login` IS `sudo -i`, `sudo --preserve-env` IS `sudo -E`, `ionice --ignore` IS `ionice -t`. The
+  table is ENUMERATED from the guard's own flag tables (never hand-picked) and the long names are the
+  GNU ones the binaries carry (`sudo --help`, `ionice --help`, `flock --help`, `xargs --help` on the
+  deployment host). Before this the long form was an UNKNOWN flag, so the payload behind it was one
+  word further away and the same command got two verdicts.
 * **the RUNNERS** — `su` and `runuser` are **payload-carrying wrappers**: their `-c`/`--command` value is
   a COMMAND STRING run by a shell, and the scan chases it (the attached form `su -c<cmd>` too).  This
   mirrors the house's OWN model — the bash lane's pure matcher, which the bash AND proc lanes share,
@@ -1953,20 +1966,28 @@ both pinned:
   disagreeing notions of "a command that carries a payload".  Before this `su` was an UNKNOWN leading
   token (the CLOSED set stopped the scan at it) and `runuser`'s `-c` value was swallowed as an unknown
   flag's: `su -c 'systemd-run --unit=escape true'` minted a unit OUTSIDE the capped cgroup, unrefused.
-  A runner WITHOUT a `-c` carries an ARGV tail, so that form falls through and is scanned as before.
+  **Iteration 005 also closed the BARE USER word**: with no `-u`/`--user`, the runner's first operand is
+  the USER and the TAIL is the command line the shell runs (util-linux `runuser`/`su` semantics:
+  `runuser [options] [-] [<user> [<argument>...]]`), so `runuser root systemd-run --unit=escape true`
+  is REFUSED. The tail is chased in TWO views — the argv (which keeps a quoted script's boundaries) and
+  the shell's words (which split a quoted command line) — because neither view alone sees both payloads.
 * **the LOCK FILE** — `flock <file> <cmd>` is NOT a transparent prefix: the first non-option operand is
   the lock FILE and the REST is the command, so `flock /tmp/l systemd-run --unit=escape true` is
   refused (the file is not the payload).  The file is still CHECKED as a command position — a TEXT
   tripwire cannot know what a file is named, and `flock -n systemd-run true` stays refused (the
-  house's own pin).  The wrapper's own flags — the value-taking `-w`/`--wait`, attached (`-w5`,
-  `--wait=5`) or separated — are consumed first.
+  house's own pin).  The wrapper's own flags — the value-taking `-w` (its documented long form is
+  `--timeout`; BOTH are read), attached (`-w5`, `--wait=5`) or separated — are consumed first.
+  **Iteration 005 also closed the `-c` command string**: `flock -c '…'` and `flock <file> -c '…'` carry
+  a COMMAND STRING run by a shell, and it is chased exactly like the runners' `-c`.
 
 **THE HELPER HAS EXACTLY ONE SHAPE — THERE IS NO TOKEN VIEW.**  The wrapper-argument skipper is
 `_skip_wrapper_args_with_positions`, which returns **POSITIONS**, because a candidate's own argv is the
-tokens that FOLLOW it.  The token-returning twin (`_skip_wrapper_args`) was **DELETED** in this lane:
-a token-only view silently drops that argv — exactly the defect that let a candidate hide a payload —
-so a second shape beside the right one is a liability in a security-sensitive parser.  **Do not re-add
-a token view**; a source-level pin fails if one appears.
+tokens that FOLLOW it.  The token-returning twin (`_skip_wrapper_args`) was **DELETED** in this lane
+(commit `b71427670`; the lane's commit `218bce2c1` still describes it as *kept*, because that commit
+predates the deletion — the SOURCE is the record, and the helper is GONE): a token-only view silently
+drops that argv — exactly the defect that let a candidate hide a payload — so a second shape beside the
+right one is a liability in a security-sensitive parser.  **Do not re-add a token view**; a source-level
+pin fails if one appears.
 
 The flag set is **ENUMERATED from the guard's own tables** (`TRIPWIRE_TRANSPARENT_TOKENS` +
 `WRAPPER_VALUE_FLAGS`) — **52 value flags over 11 wrappers (26 short, 26 long)** — never hand-picked; the
@@ -1974,10 +1995,16 @@ payload shapes come from the detectors' own recursion helpers (interpreter `-c`,
 backtick). The matrix is 52 flags × 4 shapes × 2 scripts = **416 rows**, each with its SPACE-SEPARATED
 twin (832 commands).
 
-**MEASURED.** The pre-fix module missed **312 of the 416 attached rows** — `nice -n5 sh -c 'du -sh /'`,
+**MEASURED.** The pre-fix module missed **300 of the 416 attached rows** (the root-scan detector **200**,
+the unit-spawn detector **100**) — `nice -n5 sh -c 'du -sh /'`,
 `nice -n5 eval 'du -sh /'`, `nice -n5 $(du -sh /)`, `nice -n5 sh -c 'systemd-run --unit=escape true'` and
 the same shapes behind every other enumerated flag — while **every twin was refused** (the same command,
-two verdicts). The fixed module misses **0**. The fuzz (1188 commands: the 416-row shape set with its
+two verdicts). The fixed module misses **0**. **The pre-fix module ALSO missed 8 of the TWINS** — the
+SEPARATED lock-file value forms (`flock -w 5 /tmp/l …` and `flock --wait 5 /tmp/l …`, the `sh -c` and
+`eval` shapes over the two scripts): the separated value was swallowed and the lock FILE was taken for
+the command position, so the payload behind it was never seen. *(The pre-fix module is the carrier's
+`7b50b5f98`; the same 300/8 measurement reproduces at `fd6022a20^`, `8c269154f` and `1ccb2d2a7`; the
+older `76ccd400c` measures 308.)* The fuzz (1188 commands: the 416-row shape set with its
 twins, the **329 commands this repository's own packs wrap in `timeout N`**, and 27 named non-root
 controls) reports **MISS COUNT 0** and **FALSE-REFUSAL COUNT 0**, and the repo corpus verdicts are
 **IDENTICAL** to the pre-fix module's (**0 changes** of 329) — the fix takes no legitimate command
@@ -1993,6 +2020,30 @@ pre-fix module (they are the classes the runbook above listed as open residuals)
 proofs carry one leg per class per detector (interception counter > 0 and > 0 failing pins on every
 leg).
 
+**THE CORPORA ARE COMMITTED** (iteration 005). The 46 named controls, the 82-row family set and the
+iteration-005 class set live in-repo —
+`tests/unit/services/ram_guard_payload_grammar_corpus.py` — and the fuzz test
+(`tests/unit/services/test_ram_guard_payload_grammar_fuzz.py`) drives itself from them, so every number
+above is re-derivable from the repository and not only from a scratchpad.
+
+**MEASURED (iteration 005 — the candidate chase, the long twins, the bare USER word, the `flock -c`).**
+The extended fuzz now carries FIVE corpora (the 416-row shape set, the 82-row family set, the 21
+iteration-005 classes, the 329 repo pack commands and the 46 named controls) and reports **MISS 0** over
+the shape set, the family set AND the class set, with **FALSE-REFUSAL 0** over both control corpora and
+**0 verdict changes** over the 329-command repo corpus. The classes the approver named were **ALLOWED**
+at the iteration-004 tip and are **REFUSED** now: the candidate chase through the runners
+(`nice --unknown su -c '…'`) and through the lock file (`nice --unknown flock /tmp/l …`,
+`nice --unknown flock -c '…'`), the long-flag twins (`sudo --non-interactive su -c '…'`,
+`sudo --login …`, `sudo --preserve-env …`, `ionice --ignore …`), the runners' bare USER word
+(`runuser root …`, `su root …`) and the lock file's `-c` command string. **The mutation matrix is
+EXECUTABLE IN-REPO** — `tests/unit/services/test_ram_guard_payload_grammar_mutations.py` copies the
+module to a tmp dir, applies a NAMED textual mutation, imports the COPY (`importlib.import_module` +
+`importlib.reload` — never `import daemon.tools.bash as b`, which binds the StructuredTool and yields a
+FALSE GREEN), asserts the **interception counter > 0** BEFORE the pin run, and asserts that the
+EXPECTED legs fail while the other legs stay GREEN — **per-family discrimination**: a root-scan mutation
+does not break the unit-spawn pins and vice versa. One leg per class per detector (13 legs), registered
+in the pack `test/packs/ram_guard_fix_cycle_unit_test.sh`.
+
 **THE CONTAINMENT HALF IS CLOSED**: `nice -n5 sh -c 'systemd-run --unit=escape true'` is now REFUSED by
 the unit-spawn tripwire (§K.3.d), exactly like its twin — a minted unit can no longer escape the capped
 cgroup through an attached value flag.
@@ -2000,8 +2051,28 @@ cgroup through an attached value flag.
 **WHAT IS STILL A RESIDUAL** (stated, not hidden): the tripwire is a TEXT tripwire — an obfuscated
 payload (a variable, a base64 blob, a shell function, a deeper `-c` nesting) still slips past it; the
 shell-keyword classes and a substitution past the depth cap are REPORTED by `tripwire_coverage_flags`
-rather than chased; and a wrapper whose OWN grammar is wrong (`su -c …`, a bare-`flock` lock file) can
-still hide a payload. Those classes are the ones listed above and in §K.3.d's residual list.
+rather than chased. **The classes iteration 005 closed are NO LONGER residuals** — the runners' command
+string (`su -c …`), the runners' bare USER word (`runuser root …`), the lock FILE (`flock <file> <cmd>`),
+the lock file's `-c` command string (`flock -c …`, `flock <file> -c …`) and the long-flag twins
+(`sudo --non-interactive …`) are all CHASED, in BOTH detectors. **What remains open, each with its
+reason:**
+
+* the **shell keywords** and a substitution **past the depth cap** — REPORTED by
+  `tripwire_coverage_flags` rather than chased: the depth cap (`TRIPWIRE_MAX_DEPTH`) is the tripwire's
+  documented GLOBAL limit, and the keyword classes would need a shell grammar the guard deliberately
+  does not carry.
+* a **wrapper nobody knows** — the wrapper set is CLOSED by design (`mysterybin systemd-run` is a DATA
+  usage, not an exec): an ACCIDENT-GUARD residual, not a boundary.
+* `xargs -e` vs `xargs --eof` — the guard's own tables classify the two forms DIFFERENTLY (`--eof`
+  takes a value, `-e` does not) although this host's `xargs --help` reads them as ONE option that takes
+  a value. The pair is **NAMED, not re-classified**: moving either flag moves the ENUMERATED matrix
+  (the 416 rows this lane pins), and an explicit entry in the guard's own table always wins over a
+  twin.
+* `ionice -n` — its meaning is VERSION-DEPENDENT (this host's `ionice --help` reads `-n, --classdata`
+  and it takes a class number; the older util-linux reads `-n, --noautotask` and it takes nothing). It
+  is therefore **UNKNOWN** — the fail-toward-refusal answer: the token after it is consumed AND
+  returned as a CANDIDATE, so the payload behind it is still seen (`ionice -n 3 systemd-run …` is
+  REFUSED).
 
 **THE CONTRACT IS TEXTUAL — "a command that NAMES the ROOT (`/`)" (step 3b).** The tripwire reads
 the COMMAND TEXT. It resolves **NO** paths and follows **NO** symlinks: a command that names a
