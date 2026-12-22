@@ -749,6 +749,86 @@ class TestMergeLegs:
         assert rows[0].slug == "target-01"
         assert rows[0].body == "the target row body plus the nuance"
 
+    def test_the_merge_ask_question_is_not_self_contradictory(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """W4 (cycle 2) — the ASK question names the body_choice escape as
+        the way to write YOUR OWN body; it must not also claim that a
+        different body means a plain pok_upsert (the escape IS a
+        different body and needs no re-mint)."""
+        _enforce(monkeypatch)
+        self._seed_target(tool_env)
+        _install_judge(
+            monkeypatch,
+            GateVerdict(
+                verdict="MERGE",
+                family="redundancy",
+                gate_id="g-w4",
+                target_slug="target-01",
+                merge_kind="delta",
+                proposed_body="the target row body plus the nuance",
+                proposed_body_sha256="deadbeef",
+            ),
+        )
+        tools = _tools(tool_env)
+        out = tools[0].invoke(
+            {"slug": "new-w4", "body": "the same fact", "reason": "the invariant"}
+        )
+        assert out["action"] == "confirmation_required"
+        question = out["question"]
+        assert 'body_choice="candidate"' in question
+        assert "a different body means a plain pok_upsert" not in question
+
+    def test_the_auto_policy_fold_passes_the_target_baseline(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """MUST-DO 3 (cycle 2) — the AUTO-policy immediate-execute path runs
+        a SECOND synchronous upsert; it must carry the mint-time target
+        baseline, or ``pok_fold_target_changed`` is never evaluated there."""
+        _enforce(monkeypatch)
+        _fold_target(tool_env)
+        _install_judge(
+            monkeypatch,
+            GateVerdict(
+                verdict="MERGE",
+                family="redundancy",
+                gate_id="g-auto-fold",
+                target_slug="fold-01",
+                merge_kind="delta",
+                proposed_body=JUDGE_PROPOSAL,
+                proposed_body_sha256="deadbeef",
+            ),
+        )
+        from daemon.services.settings_service import SettingsService
+
+        SettingsService(engine=tool_env.engine).set_override(
+            "pok_gate.merge_policy", "AUTO"
+        )
+        seen: list[dict] = []
+        from daemon.services import pok_service as _ps
+
+        original = _ps.POKService.upsert
+
+        def _spy(self, **kwargs):
+            seen.append(kwargs)
+            return original(self, **kwargs)
+
+        monkeypatch.setattr(_ps.POKService, "upsert", _spy)
+        tools = _tools(tool_env)
+        out = tools[0].invoke(
+            {
+                "slug": "fold-01",
+                "body": CANDIDATE_BODY,
+                "reason": "the invariant",
+                "intentional_supersede": True,
+                "carries": [CARRY_CLAUSE],
+            }
+        )
+        assert out["action"] == "merged"
+        # The SECOND (immediate-execute) call carries the baseline.
+        assert len(seen) >= 2
+        assert seen[-1].get("expected_target_body") == TARGET_BODY
+
     def test_a_pinned_target_is_routed_to_the_curator(self, tool_env, monkeypatch) -> None:
         """T8.12 — an untouchable target is NEVER auto-merged."""
         _enforce(monkeypatch)
@@ -2507,6 +2587,7 @@ class TestIntentionalSupersedeFold:
         assert refusals[0].executed is False
         assert "pok_fold_fact_loss" in refusals[0].judge_explanation
         assert refusals[0].phase == "ADMISSION"
+        assert refusals[0].verdict == "REJECT"
 
     # ── L2 — the lossless fold is stored byte-for-byte ───────────────────
 
@@ -3029,6 +3110,14 @@ class TestIntentionalSupersedeFold:
         rows = _active_rows(tool_env)
         assert rows[0].body == TARGET_BODY + " and a new fact lands here"
         assert len(_all_rows(tool_env)) == 1
+        # The refusal is LEDGERED with its verdict + phase + executed=False
+        # (a null verdict is INVISIBLE to the census: pok_librarian skips it).
+        refusals = _fold_refusal_rows(tool_env)
+        assert len(refusals) == 1
+        assert "pok_fold_target_changed" in (refusals[0].judge_explanation or "")
+        assert refusals[0].verdict == "REJECT"
+        assert refusals[0].phase == "ASK_ANSWERED"
+        assert refusals[0].executed is False
 
     def test_c1b_missing_mint_baseline_fails_closed(self, tool_env, monkeypatch):
         """C1b — a marker gate whose mint-time baseline is missing
@@ -3065,10 +3154,8 @@ class TestIntentionalSupersedeFold:
         assert len(_all_rows(tool_env)) == 1
         # A refusal ledger row exists.
         refusals = _fold_refusal_rows(tool_env)
-        assert any(
-            "pok_fold_baseline_missing" in (r.judge_explanation or "")
-            and r.verdict == "REJECT"
-            and r.phase == "ASK_ANSWERED"
-            and r.executed is False
-            for r in refusals
-        )
+        assert len(refusals) == 1
+        assert "pok_fold_baseline_missing" in (refusals[0].judge_explanation or "")
+        assert refusals[0].verdict == "REJECT"
+        assert refusals[0].phase == "ASK_ANSWERED"
+        assert refusals[0].executed is False

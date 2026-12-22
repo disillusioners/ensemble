@@ -2236,6 +2236,7 @@ def create_pok_tools(
                     gate_fn=None,
                     intentional_supersede=intentional_supersede,
                     carries=carries,
+                    expected_target_body=outcome.fold_target_body,
                 )
             except POKError as exc:
                 return _err(exc.code, exc.message, **exc.details)
@@ -2260,9 +2261,9 @@ def create_pok_tools(
         question = (
             "the active row %r already carries this fact — confirm the "
             "merge (the merged body below is the judge's proposal; the "
-            "answer cannot carry a body, so a different body means a "
-            "plain pok_upsert instead; body_choice=\"candidate\" writes "
-            "your own body)" % target_slug
+            "answer cannot carry a body; body_choice=\"candidate\" writes "
+            "your own body instead of the judge's proposal - any other "
+            "body means a plain pok_upsert." % target_slug
         )
         pending = _mint_pending(
             project_id=project_id,
@@ -2669,7 +2670,9 @@ Use tool_help() for details. Behavior:
   whitespace-normalized, case-insensitive SUBSTRING test with NO
   word-boundary check: a carry token can match inside a larger
   word (e.g. "app" matches "appends"), so a curator attests that
-  each carry is a clause of the target row. Precedence:
+  each carry is a clause of the target row.
+  Note: a prefix-only carry is vacuous - substring survival is not meaning survival.
+  Precedence:
   ``pok_fold_carries_required`` (marker without a non-empty
   carries list of non-blank strings) → ``pok_fold_no_target``
   (no ACTIVE row to fold from) → ``pok_fold_carry_not_in_target``
@@ -3058,6 +3061,8 @@ Behavior:
                         "the write was refused (pok_fold_baseline_missing) "
                         "- nothing was written: %s" % _baseline_msg
                     ),
+                    answer_excerpt=(answer or "")[:200] or None,
+                    answered_by=captured_agent_id or "unknown",
                     executed=False,
                     agent_id=captured_agent_id or "unknown",
                 ),
@@ -3147,12 +3152,15 @@ Behavior:
                     ),
                 )
             _fold_msg = exc.message
+            # The service already appends the "gate is spent" suffix for
+            # pok_fold_target_changed (pok_service.py:743-746) — only the
+            # codes that do NOT carry it get the tool-layer suffix, so the
+            # caller sees it EXACTLY ONCE.
             if exc.code in (
                 "pok_fold_carries_required",
                 "pok_fold_no_target",
                 "pok_fold_carry_not_in_target",
                 "pok_fold_fact_loss",
-                "pok_fold_target_changed",
             ):
                 _fold_msg = (
                     exc.message

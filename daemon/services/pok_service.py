@@ -712,14 +712,9 @@ class POKService:
             # calls upsert with gate_fn=None) and OUTSIDE the gate slot:
             # re-running it at answer time is deliberate — the target may
             # have changed between mint and answer, so it fails closed.
-            # The carries checks (check_fold_lossless) alone catch only a
-            # SHRUNK target (a declared carry that disappeared); a GROWN
-            # target (a new fact added while every declared carry
-            # survives) passes them. The divergence check below (LAST in
-            # the precedence order) compares the CURRENT prior body
-            # against the mint-time body captured from this same ``prior``
-            # row, so the re-run catches a target that changed in ANY way
-            # (grown or shrunk) — not just a shrunk one.
+            # The carries checks alone catch only a SHRUNK target; the
+            # divergence check below (the C1 TOCTOU rationale) catches a
+            # target that changed in ANY way — grown or shrunk.
             if intentional_supersede:
                 check_fold_lossless(prior.body, body, carries or [])
                 # C1 TOCTOU: the target may have changed between mint and
@@ -768,12 +763,11 @@ class POKService:
             if gate_outcome is not None:
                 # C1: surface the mint-time validated prior body so the
                 # answer path can detect a target that changed between
-                # mint and answer.
-                if (
-                    intentional_supersede
-                    and prior is not None
-                    and hasattr(gate_outcome, "fold_target_body")
-                ):
+                # mint and answer. ``gate_outcome`` is an AskUpsertOutcome
+                # (the only non-None outcome the gate slot returns) and
+                # ``fold_target_body`` is a DECLARED field on it — the
+                # assignment needs no hasattr/getattr guard.
+                if intentional_supersede and prior is not None:
                     gate_outcome.fold_target_body = prior.body
                 return gate_outcome
             return self._supersede(
