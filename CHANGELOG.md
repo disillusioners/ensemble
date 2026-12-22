@@ -24,9 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Pre-existing C7 orphan-pair defect (disclosed, NOT fixed):** one live orphan view id (`96a19721`) does not verify — its page file was overwritten by a later publish of a different view (`96a19721` has 4 answers), so the URL serves the other view. OUT of S2 scope; not caused by S2.
 - **Accepted coverage gap:** browser-level mermaid rendering inside the shell's detail iframe is unit-covered only.
 - **Release pins:** stage only, NO promote; rides the next cut after v0.32.115; ONE new migration (3 additive nullable columns).
-## [v0.32.129] — 2026-12-21
+## [v0.32.130] — 2026-12-21
 
-- **Release vehicle:** v0.32.120 was claimed and cut by the upstream blueprint-token-cost lane on its own tip (75a74a257); v0.32.121 was then claimed and cut on its tip (7b0a3734); v0.32.122 (this tree's base, 252dcf580) and v0.32.123–v0.32.128 were cut since on subsequent tips; this release therefore takes the next free slot **v0.32.129** and CONTAINS upstream's .120/.121/.122 content at base, with .123–.128 carried in by the pre-tag re-sync onto origin/latest — it additionally ships the satellites promote-time ROLL silent-exit fix (loud named refusals + verified replacement) and the default-ON re-ensure monitor.
+- **Release vehicle:** v0.32.120 was claimed and cut by the upstream blueprint-token-cost lane on its own tip (75a74a257); v0.32.121 was then claimed and cut on its tip (7b0a3734); v0.32.122 (this tree's base, 252dcf580) and v0.32.123–v0.32.128 were cut since on subsequent tips, and v0.32.129 was then claimed and cut by the upstream BA read-only-db lane on its own tip (6f5857b7 — a SIBLING of this tree: its payload does NOT carry the satellites fix); this release therefore takes the next free slot **v0.32.130** and CONTAINS upstream's .120/.121/.122 content at base, with .123–.128 carried in by the pre-tag re-sync onto origin/latest — it additionally ships the satellites promote-time ROLL silent-exit fix (loud named refusals + verified replacement) and the default-ON re-ensure monitor.
 
 ### Satellites roll silent-exit fix + re-ensure monitor + promote hand-back check (stage-only, no promote)
 
