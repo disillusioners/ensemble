@@ -92,7 +92,7 @@ from sqlmodel import Session
 
 from ._schema_registry import tool
 from ._tool_registry import register_tool_category
-from .db_tools import _validate_select_only
+from .db_tools import TABLE_DENYLIST_EXEMPT_AGENTS, _validate_select_only
 from .upgrade_journal import iso_plus, mint_nonce, now_iso, parse_iso_utc
 from daemon.constants import (
     VACUUM_IDLE_IN_TXN_TIMEOUT_MS,
@@ -791,16 +791,25 @@ def create_ens_db_tools(
 
         Args:
             query: SELECT or WITH query. INSERT/UPDATE/DELETE/DDL all
-                raise ``SelectOnlyViolation`` (also a ``ValueError``).
+                raise ``SelectOnlyViolation`` (also a ``ValueError``),
+                as do references to denylisted tables / indirect-read
+                SQL functions.
             max_rows: Row cap (default 500; soft-capped at 5000).
 
         Returns:
             Markdown table of columns + rows; or structured refusal
             string on guard violation / timeout / engine error.
         """
-        # SELECT-only guard runs FIRST (architect §3.1, §7.2).
+        # SELECT-only guard runs FIRST (architect §3.1, §7.2). The table
+        # denylist is enforced unless this agent is explicitly exempt
+        # (TABLE_DENYLIST_EXEMPT_AGENTS is empty by default = fail closed).
         try:
-            _validate_select_only(query)
+            _validate_select_only(
+                query,
+                enforce_table_denylist=(
+                    agent_id not in TABLE_DENYLIST_EXEMPT_AGENTS
+                ),
+            )
         except ValueError as exc:
             return _tool_error(SelectOnlyViolation(str(exc)), "ens_db_postgres_select: select-only-guard")
 

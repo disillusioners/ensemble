@@ -7884,6 +7884,7 @@ Returns:
         current_instance_id,
         repository=manager.db_connection_repository,
         pool_manager=manager.db_pool_manager,
+        agent_id=agent_id,
     )
     tools.extend(db_tool_list)
 
