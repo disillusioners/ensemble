@@ -275,6 +275,34 @@ def build_rag_health_probe_executor(
             config = RAGConfig.from_env()
             state = health_probe.load_state(state_path)
 
+            # ── F-05 RETRY: the DEFERRED CLEAR (the flag is the
+            #    MECHANISM, not a record) ────────────────────────────
+            # A pending that was ALREADY DELIVERED but could not be
+            # cleared (the post-delivery re-lock failed) carries
+            # ``pending_clear_deferred=True``. The delivery already
+            # SUCCEEDED — the only missing step is the CLEAR, so it
+            # must NOT be delivered again: it is cleared here, under
+            # the lock, on the very next cycle. The in-memory
+            # ``deferred_clear`` covers the window where the flag could
+            # not be written yet (the failing cycle held no lock).
+            if deferred_clear or bool(
+                getattr(state, "pending_clear_deferred", False)
+            ):
+                cleared_kind = getattr(state, "pending_notice", "") or ""
+                state.pending_notice = ""
+                state.pending_since = 0
+                state.pending_clear_deferred = False
+                deferred_clear = False
+                health_probe.save_state_atomic(state_path, state)
+                await _write_heartbeat(state_path)
+                if cleared_kind:
+                    logger.info(
+                        "[rag-health] pending_clear_deferred RETRIED: cleared "
+                        "the already-delivered pending '%s' WITHOUT "
+                        "re-delivering it",
+                        cleared_kind,
+                    )
+
             # ONE request per cycle: fidelity on 1 cycle in N (awaited
             # natively), health on the others (offloaded — its thread
             # carries HTTP ONLY, no DB handle, A6).
@@ -350,8 +378,19 @@ def build_rag_health_probe_executor(
         pending_since = _pending_since_int(new_state)
         # int - int (R3): the clock and the field are the same type.
         pending_age = max(0, _now_epoch_seconds() - pending_since)
-        should_deliver = bool(pending) and (
-            transition in ("alert", "recovery") or pending_age >= grace
+        # F-05/F23: a pending carrying the deferral flag was ALREADY
+        # DELIVERED (it awaits only its clear, which the branch above
+        # performs on the next locked cycle). Neither this leg nor a
+        # peer may re-deliver it.
+        awaiting_clear = bool(
+            getattr(new_state, "pending_clear_deferred", False)
+        )
+        should_deliver = (
+            bool(pending)
+            and not awaiting_clear
+            and (
+                transition in ("alert", "recovery") or pending_age >= grace
+            )
         )
         if should_deliver:
             if pending == "alert":

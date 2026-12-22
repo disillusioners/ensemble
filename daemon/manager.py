@@ -5585,23 +5585,40 @@ class InstanceManager:
             interval_s = float(
                 self.config.services.rag_health_probe_interval_seconds
             )
-            probe_registered = self._maintenance_service.register(
-                name="rag_health_probe",
-                min_interval_hours=interval_s / 3600.0,
-                execute_fn=build_rag_health_probe_executor(
-                    manager_getter=lambda: self,
-                    interval_s=interval_s,
-                ),
-                idle_policy=IdlePolicy.UN_GATED,
-                check_interval_seconds=interval_s,
-            )
-            if not probe_registered:
+            # F3: a MISCONFIGURED interval must never abort the daemon
+            # boot. ``register()`` RAISES ValueError by design (§3.1
+            # step 2 / A1) for an interval < MIN_CHECK_INTERVAL_SECONDS,
+            # a non-finite value, or min_interval_hours <= 0; this site
+            # is the ONLY one that catches it. The probe is an OPTIONAL
+            # feature: it is skipped (visibly) and the daemon boots
+            # normally without it. The RAG boot gate is untouched.
+            try:
+                probe_registered = self._maintenance_service.register(
+                    name="rag_health_probe",
+                    min_interval_hours=interval_s / 3600.0,
+                    execute_fn=build_rag_health_probe_executor(
+                        manager_getter=lambda: self,
+                        interval_s=interval_s,
+                    ),
+                    idle_policy=IdlePolicy.UN_GATED,
+                    check_interval_seconds=interval_s,
+                )
+            except ValueError as exc:
+                logger.error(
+                    "rag_health_probe registration SKIPPED — invalid "
+                    "SERVICES_RAG_HEALTH_PROBE_INTERVAL_SECONDS=%r (%s); "
+                    "the daemon boots WITHOUT the probe",
+                    interval_s,
+                    exc,
+                )
+                probe_registered = None
+            if probe_registered is False:
                 logger.error(
                     "rag_health_probe registration REFUSED — a fast job "
                     "registered after start() has no owning task; the "
                     "probe will NOT run"
                 )
-            else:
+            elif probe_registered:
                 logger.info(
                     "rag_health_probe registered (own tick=%ss, un-gated)",
                     interval_s,
