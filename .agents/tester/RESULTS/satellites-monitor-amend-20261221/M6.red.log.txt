@@ -1,4 +1,4 @@
-F.............F..................................                        [100%]
+F
 =================================== FAILURES ===================================
 ________ test_p_a_dropped_satellite_bounded_attempts_then_loud_terminal ________
 
@@ -16,50 +16,10 @@ ________ test_p_a_dropped_satellite_bounded_attempts_then_loud_terminal ________
 >       assert repo.count(OUTCOME_REENSURE_EXHAUSTED) == 1
 E       AssertionError: assert 0 == 1
 E        +  where 0 = count('reensure:exhausted')
-E        +    where count = <test_monitor_pin.FakeRepo object at 0x77c8a0266cf0>.count
+E        +    where count = <test_monitor_pin.FakeRepo object at 0x702e456c97f0>.count
 
 test_monitor_pin.py:261: AssertionError
-___________ test_p_i_production_alarm_shape_lands_one_anomaly_report ___________
-
-    async def test_p_i_production_alarm_shape_lands_one_anomaly_report():
-        """The PRODUCTION alarm closure (``make_default_alarm``) really lands.
-    
-        The monitor's alarm leg is the house closure api.py wires
-        (``make_default_alarm(anomaly_service)``) — its signature is
-        ``alarm(outcome, detail_dict)``, ONE dict. A kwargs-style call raises
-        TypeError, the monitor's except swallows it and the nest-anomaly record
-        NEVER lands — the loud terminal would be silent. This pin drives the
-        exhausted path with the REAL closure over a fake anomaly service and
-        asserts exactly ONE report (M7 — the alarm call dropped — turns it RED).
-        """
-        from daemon.satellites.ensure import make_default_alarm
-    
-        reports: List[dict] = []
-    
-        class _FakeAnomalyService:
-            async def accept_report(self, **kwargs):
-                reports.append(kwargs)
-    
-        fixture = Fixture()
-        repo = FakeRepo()
-        clock = Clock()
-        monitor = _build(
-            fixture,
-            repo,
-            clock,
-            alarm=make_default_alarm(_FakeAnomalyService()),
-        )
-    
-        for _ in range(5):
-            await monitor.run_once()
-    
->       assert repo.count(OUTCOME_REENSURE_EXHAUSTED) == 1
-E       AssertionError: assert 0 == 1
-E        +  where 0 = count('reensure:exhausted')
-E        +    where count = <test_monitor_pin.FakeRepo object at 0x77c89ea30530>.count
-
-test_monitor_pin.py:532: AssertionError
 =========================== short test summary info ============================
 FAILED test_monitor_pin.py::test_p_a_dropped_satellite_bounded_attempts_then_loud_terminal
-FAILED test_monitor_pin.py::test_p_i_production_alarm_shape_lands_one_anomaly_report
-2 failed, 47 passed in 4.50s
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed in 3.75s

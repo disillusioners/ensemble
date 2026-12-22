@@ -1,0 +1,27 @@
+F
+=================================== FAILURES ===================================
+__________________ test_d2_foreign_deployment_row_stands_down __________________
+
+    async def test_d2_foreign_deployment_row_stands_down():
+        """``refused-foreign-deployment`` ⇒ STAND-DOWN (zero attempts).
+    
+        A STATIC foreign holder burns a full cycle (attempt → exhaust →
+        ``reensure:exhausted`` alarm → 600 s cooldown) every ~11 minutes against
+        a holder the ensure may never touch. The refusal is a static fact ⇒ the
+        monitor stands down.
+        """
+        fixture, repo, clock, monitor = _world()
+        fixture.unit_state = SU.UnitState(found=False)
+        repo.rows.append(_row("refused-foreign-deployment"))
+    
+>       assert await monitor.run_once() == MO.TICK_STAND_DOWN
+E       AssertionError: assert 'attempted' == 'stand-down'
+E         
+E         - stand-down
+E         + attempted
+
+test_monitor_pin.py:1009: AssertionError
+=========================== short test summary info ============================
+FAILED test_monitor_pin.py::test_d2_foreign_deployment_row_stands_down - Asse...
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 49 deselected in 2.77s

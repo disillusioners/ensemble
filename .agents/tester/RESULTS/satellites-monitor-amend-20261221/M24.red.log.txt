@@ -1,4 +1,4 @@
-.....................................F....F......                        [100%]
+.....................................F
 =================================== FAILURES ===================================
 ________________ test_r1_static_listener_predicates_stand_down _________________
 
@@ -24,53 +24,7 @@ E             - stand-down
 E             + attempted
 
 test_monitor_pin.py:943: AssertionError
-___________________ test_x2_deterministic_reason_vocabulary ____________________
-
-    def test_x2_deterministic_reason_vocabulary():
-        """The ENUMERATED deterministic reasons (the vocabulary pin)."""
-        from daemon.satellites import identity as ID
-    
-        for reason in (
-            ID.REASON_PLATFORM_UNSUPPORTED,
-            ID.REASON_DISABLED_BY_OPERATOR,
-            ID.REASON_ROLE_PUBLIC_SURFACE,
-            ID.REASON_ENV_UNRESOLVED,
-            ID.REASON_INSTALL_LAYOUT_MISSING,
-            ID.REASON_NOT_FROZEN,
-            ID.REASON_EXE_NOT_UNDER_RELEASES,
-            ID.REASON_MANIFEST_ROW_MISSING,
-            ID.REASON_DEPLOYMENT_NOT_ARMED,
-            ID.REASON_MAIN_PORT_EPHEMERAL,
-            ID.REASON_EXE_NOT_CURRENT_RELEASE,
-            ID.REASON_PYTEST_DEFAULT_OFF,
-        ):
-            assert reason in MO.DETERMINISTIC_GATE_REASONS, reason
-        for tail in ("legacy-views-unit-present", "port-unset", "port-invalid"):
-            assert tail in MO.DETERMINISTIC_PREDICATE_TAILS, tail
-        # R1: the DETERMINISTIC predicate set is DERIVED from the closed list in
-        # refusals.py minus the declared transient tails — a NEW predicate is
-        # deterministic by default and can never silently land in the transient
-        # bucket (attempt -> exhaust -> cooldown -> repeat forever).
-        from daemon.satellites import refusals as RF
-    
-        assert MO.TRANSIENT_PREDICATE_TAILS == {
-            "occupant-tables-unreadable",
-            "occupant-unresolvable",
-        }
->       assert MO.DETERMINISTIC_PREDICATE_TAILS == (
-            set(RF.PREDICATE_TAILS) - MO.TRANSIENT_PREDICATE_TAILS
-        )
-E       AssertionError: assert frozenset({'l...'port-unset'}) == {'legacy-view...w-floor', ...}
-E         
-E         Extra items in the right set:
-E         'other-deployment-port'
-E         'main-port-ephemeral'
-E         'own-metrics-listener'
-E         'own-main-listener'
-E         Use -v to get more diff
-
-test_monitor_pin.py:1041: AssertionError
 =========================== short test summary info ============================
 FAILED test_monitor_pin.py::test_r1_static_listener_predicates_stand_down - A...
-FAILED test_monitor_pin.py::test_x2_deterministic_reason_vocabulary - Asserti...
-2 failed, 47 passed in 4.74s
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 37 passed in 3.28s

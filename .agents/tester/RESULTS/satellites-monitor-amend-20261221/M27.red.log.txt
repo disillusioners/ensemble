@@ -1,0 +1,41 @@
+F
+=================================== FAILURES ===================================
+______________ test_living_branch_exception_reports_phase_living _______________
+
+    async def test_living_branch_exception_reports_phase_living():
+        # M26: an exception raised INSIDE `_handle_living` must be recorded under
+        # phase="living" — before the fix the outer handler inherited "probe".
+        # M27: the generic BODY catch-all commits the RESERVED `ensure:exception`
+        # code (`ensure:interrupted` stays reserved for the CANCELLATION path).
+        repo, rec = RecordingRepo(), Recorder()
+        deps = make_deps(rec, living_flags=(True,))
+    
+        def occupants_boom(*args, **kwargs):
+            raise RuntimeError("proc read exploded")
+    
+        deps.occupants_fn = occupants_boom
+        result = await run_ensure(repo, rec, deps=deps)
+        assert result.outcome == OUTCOME_ENSURE_EXCEPTION
+>       detail = json.loads(repo.only(OUTCOME_ENSURE_EXCEPTION).detail)
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/unit/satellites/test_ensure.py:1120: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <tests.unit.satellites.test_ensure.RecordingRepo object at 0x733a9a88d400>
+outcome = 'ensure:exception'
+
+    def only(self, outcome: str) -> SatelliteAuditEvent:
+        matches = [row for _, row in self.rows if row.outcome == outcome]
+>       assert len(matches) == 1, f"expected exactly one {outcome!r}, got {self.outcomes()}"
+E       AssertionError: expected exactly one 'ensure:exception', got ['ensure:interrupted']
+E       assert 0 == 1
+E        +  where 0 = len([])
+
+tests/unit/satellites/test_ensure.py:85: AssertionError
+------------------------------ Captured log call -------------------------------
+ERROR    daemon.satellites.ensure:ensure.py:634 satellite ensure outcome=ensure:interrupted detail={"error": "RuntimeError: proc read exploded", "phase": "living", "suspected_cause": "unexpected-error"}
+=========================== short test summary info ============================
+FAILED tests/unit/satellites/test_ensure.py::test_living_branch_exception_reports_phase_living
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 74 deselected in 3.00s

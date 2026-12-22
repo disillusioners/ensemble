@@ -967,6 +967,83 @@ async def test_x2_reason_less_refusal_acts():
     assert fixture.ensure_calls == 1
 
 
+# ── approver finding d(i): the UNCLASSIFIED predicate tail is DECLARED ─────
+async def test_d1_unclassified_predicate_row_acts_and_is_declared():
+    """``refused-predicate:unknown`` ⇒ ACTS, and the tail is DECLARED.
+
+    The tail used to land in the transient bucket only INCIDENTALLY (it was
+    absent from the closed vocabulary) — an undeclared tail could reappear
+    silently. It is now a NAMED constant in refusals.py, a member of the
+    CLOSED list, and an EXPLICIT member of the monitor's transient set.
+    """
+    from daemon.satellites import refusals as RF
+
+    # the vocabulary pin: the tail is declared, closed and explicitly transient
+    assert RF.UNCLASSIFIED_PREDICATE == "unknown"
+    assert RF.UNCLASSIFIED_PREDICATE in RF.PREDICATE_TAILS
+    assert RF.UNCLASSIFIED_PREDICATE in MO.TRANSIENT_PREDICATE_TAILS
+    assert RF.UNCLASSIFIED_PREDICATE not in MO.DETERMINISTIC_PREDICATE_TAILS
+
+    fixture, repo, clock, monitor = _world()
+    fixture.unit_state = SU.UnitState(found=False)
+    repo.rows.append(_row(f"refused-predicate:{RF.UNCLASSIFIED_PREDICATE}"))
+
+    assert await monitor.run_once() == MO.TICK_TRIGGERED
+    assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 1
+    assert fixture.ensure_calls == 1
+
+
+# ── approver finding d(ii): the foreign deployment is DETERMINISTIC ────────
+async def test_d2_foreign_deployment_row_stands_down():
+    """``refused-foreign-deployment`` ⇒ STAND-DOWN (zero attempts).
+
+    A STATIC foreign holder burns a full cycle (attempt → exhaust →
+    ``reensure:exhausted`` alarm → 600 s cooldown) every ~11 minutes against
+    a holder the ensure may never touch. The refusal is a static fact ⇒ the
+    monitor stands down.
+    """
+    fixture, repo, clock, monitor = _world()
+    fixture.unit_state = SU.UnitState(found=False)
+    repo.rows.append(_row("refused-foreign-deployment"))
+
+    assert await monitor.run_once() == MO.TICK_STAND_DOWN
+    assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 0
+    assert fixture.ensure_calls == 0
+    assert monitor.attempt_count() == 0
+
+
+async def test_d2_foreign_deployment_ensure_refusal_rolls_the_attempt_back():
+    """The ensure RETURNING a foreign refusal unwinds its attempt."""
+    fixture = Fixture()
+    repo = FakeRepo()
+    clock = Clock()
+    fixture.unit_state = SU.UnitState(found=False)
+
+    async def foreign_refusal():
+        fixture.ensure_calls += 1
+        return EnsureResult(
+            outcome="refused-foreign-deployment",
+            detail={"fake": True},
+        )
+
+    monitor = _build(fixture, repo, clock, ensure_fn=foreign_refusal)
+
+    assert await monitor.run_once() == MO.TICK_STAND_DOWN
+    assert fixture.ensure_calls == 1
+    # The attempt it consumed is rolled back (the counter is untouched).
+    assert monitor.attempt_count() == 0
+
+
+def test_d2_foreign_deployment_is_in_the_deterministic_outcome_set():
+    """The deterministic OUTCOME set is explicit (never prefix-derived)."""
+    assert "refused-foreign-deployment" in MO.DETERMINISTIC_REFUSAL_OUTCOMES
+    assert MO._is_deterministic_refusal("refused-foreign-deployment", None)
+    assert MO._is_deterministic_refusal("refused-foreign-deployment", {"x": 1})
+    # a refusal that is NOT in the set stays TRANSIENT (fail toward action)
+    assert not MO._is_deterministic_refusal("refused-occupant", None)
+    assert not MO._is_deterministic_refusal("no-occupant", None)
+
+
 async def test_x2_deterministic_ensure_refusal_rolls_the_attempt_back():
     """The ensure RETURNING a deterministic refusal unwinds its attempt."""
     fixture = Fixture()
@@ -1037,18 +1114,26 @@ def test_x2_deterministic_reason_vocabulary():
     assert MO.TRANSIENT_PREDICATE_TAILS == {
         "occupant-tables-unreadable",
         "occupant-unresolvable",
+        RF.UNCLASSIFIED_PREDICATE,
     }
     assert MO.DETERMINISTIC_PREDICATE_TAILS == (
         set(RF.PREDICATE_TAILS) - MO.TRANSIENT_PREDICATE_TAILS
     )
     for tail in ("own-main-listener", "own-metrics-listener", "other-deployment-port"):
         assert tail in MO.DETERMINISTIC_PREDICATE_TAILS, tail
-    # The TRANSIENT reasons are NOT in the deterministic sets.
+    # the UNCLASSIFIED tail is DECLARED (approver finding d(i)): it is in the
+    # closed vocabulary and EXPLICITLY transient — never an incidental
+    # classification, and never an undeclared tail.
+    assert RF.UNCLASSIFIED_PREDICATE in RF.PREDICATE_TAILS
+    assert RF.UNCLASSIFIED_PREDICATE in MO.TRANSIENT_PREDICATE_TAILS
+    assert RF.UNCLASSIFIED_PREDICATE not in MO.DETERMINISTIC_PREDICATE_TAILS
+    # the TRANSIENT reasons are NOT in the deterministic sets.
     for transient in (
         "gate-error",
         "occupant-tables-unreadable",
         "occupant-unresolvable",
         "some-future-reason",
+        RF.UNCLASSIFIED_PREDICATE,
     ):
         assert transient not in MO.DETERMINISTIC_GATE_REASONS, transient
         assert transient not in MO.DETERMINISTIC_PREDICATE_TAILS, transient

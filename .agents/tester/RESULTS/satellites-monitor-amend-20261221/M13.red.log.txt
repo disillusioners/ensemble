@@ -1,4 +1,4 @@
-....................F..............FFF...........                        [100%]
+....................F
 =================================== FAILURES ===================================
 ____________________ test_c3a_refused_predicate_stands_down ____________________
 
@@ -13,63 +13,7 @@ E         - stand-down
 E         + attempted
 
 test_monitor_pin.py:667: AssertionError
-________________ test_x2_legacy_views_unit_present_stands_down _________________
-
-    async def test_x2_legacy_views_unit_present_stands_down():
-        """X2(d): the pre-cutover predicate ⇒ STAND-DOWN (no attempt)."""
-        fixture, repo, clock, monitor = _world()
-        fixture.unit_state = SU.UnitState(found=False)
-        repo.rows.append(_row("refused-predicate:legacy-views-unit-present"))
-    
->       assert await monitor.run_once() == MO.TICK_STAND_DOWN
-E       AssertionError: assert 'attempted' == 'stand-down'
-E         
-E         - stand-down
-E         + attempted
-
-test_monitor_pin.py:913: AssertionError
-__________________ test_x2_port_predicate_family_stands_down ___________________
-
-    async def test_x2_port_predicate_family_stands_down():
-        """X2(d'): the ``port-*`` predicate family is deterministic ⇒ STAND-DOWN."""
-        fixture, repo, clock, monitor = _world()
-        fixture.unit_state = SU.UnitState(found=False)
-        repo.rows.append(_row("refused-predicate:port-deny-list"))
-    
->       assert await monitor.run_once() == MO.TICK_STAND_DOWN
-E       AssertionError: assert 'attempted' == 'stand-down'
-E         
-E         - stand-down
-E         + attempted
-
-test_monitor_pin.py:924: AssertionError
-________________ test_r1_static_listener_predicates_stand_down _________________
-
-    async def test_r1_static_listener_predicates_stand_down():
-        """R1: the three static listener/deployment predicates ⇒ STAND-DOWN.
-    
-        ``own-main-listener`` / ``own-metrics-listener`` / ``other-deployment-port``
-        are static config facts (the declared port can never be the satellite's):
-        retrying can never change the answer, so the monitor must NOT attempt,
-        exhaust and re-alarm every cooldown forever. Each tail is pinned
-        separately from a fresh world.
-        """
-        for tail in ("own-main-listener", "own-metrics-listener", "other-deployment-port"):
-            fixture, repo, clock, monitor = _world()
-            fixture.unit_state = SU.UnitState(found=False)
-            repo.rows.append(_row(f"refused-predicate:{tail}"))
-    
->           assert await monitor.run_once() == MO.TICK_STAND_DOWN, tail
-E           AssertionError: own-main-listener
-E           assert 'attempted' == 'stand-down'
-E             
-E             - stand-down
-E             + attempted
-
-test_monitor_pin.py:943: AssertionError
 =========================== short test summary info ============================
 FAILED test_monitor_pin.py::test_c3a_refused_predicate_stands_down - Assertio...
-FAILED test_monitor_pin.py::test_x2_legacy_views_unit_present_stands_down - A...
-FAILED test_monitor_pin.py::test_x2_port_predicate_family_stands_down - Asser...
-FAILED test_monitor_pin.py::test_r1_static_listener_predicates_stand_down - A...
-4 failed, 45 passed in 4.37s
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 20 passed in 3.20s

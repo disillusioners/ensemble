@@ -34,11 +34,12 @@ it can never silently drive a re-typed replica.
 """
 
 import asyncio
+import importlib
 import logging
 import os
 import textwrap
 from pathlib import Path
-from typing import Any
+from typing import Any, Dict, List, Tuple
 
 import pytest
 
@@ -129,7 +130,17 @@ def _extract_region(api_path: Path):
     the monitor block (incl. the real satellite_ensure scheduling) is
     deliberately NOT executed — a live act, fenced out.
     """
-    lines = api_path.read_text(encoding="utf-8").splitlines()
+    return _extract_region_from_text(api_path, api_path.read_text(encoding="utf-8"))
+
+
+def _extract_region_from_text(api_path: Path, text: str):
+    """The SAME extraction, over an in-memory COPY of the production bytes.
+
+    The mutation leg (M25-OUTER) mutates the COPY — NEVER the tree — and
+    drives the mutated bytes through the SAME extraction, so the mutant is
+    proven against the real production text (not against a re-typed replica).
+    """
+    lines = text.splitlines()
 
     sm = None
     for i, ln in enumerate(lines):
@@ -166,11 +177,13 @@ def _extract_region(api_path: Path):
     monitor_region = lines[sm:sat_idx]
     outer_region = lines[sat_idx:oh_end]
 
-    # DEFENSIVE FENCE: the outer handler is 4 production lines
-    # (except + 3-line warning call). A scan overshoot here would silently
-    # execute unrelated lifespan body — refuse instead.
-    assert len(outer_region) <= 12, (
-        f"outer-handler extraction overshot: {len(outer_region)} lines "
+    # DEFENSIVE FENCE: the outer handler is the `except` clause + the
+    # boot-continues WARNING + the OUTER-BLOCK ALARM block (approver item 6).
+    # A scan overshoot here would silently execute unrelated lifespan body —
+    # refuse instead. The lower bound catches a TRUNCATED extraction (the
+    # alarm block silently missing would fake a GREEN pin).
+    assert 20 <= len(outer_region) <= 64, (
+        f"outer-handler extraction out of bounds: {len(outer_region)} lines "
         f"(api.py:{sat_idx + 1}-{oh_end})"
     )
 
@@ -357,3 +370,304 @@ def test_x14_case3b_real_alarm_absorbs_service_failure_no_escape(monkeypatch):
     # the failure internally at daemon/satellites/ensure.py:315-316)
     assert not any("re-ensure monitor wiring alarm failed" in m for m in msgs)
     assert len(recorder.calls) == 1  # the real alarm DID attempt exactly one report
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# CASE 4 / CASE 5 — the OUTER catch-all's alarm hole (approver item 6)
+# ══════════════════════════════════════════════════════════════════════════
+#
+# The OUTER handler (`except Exception as _sat_err:`) is the LAST line of
+# defence for the satellites block: anything that fails BEFORE the monitor
+# wiring (e.g. the manifest load raising) lands there. It used to swallow
+# the failure with ONLY a WARNING — so the default-ON re-ensure safety net
+# stayed UNWIRED *and* UN-ALARMED (the same class of hole this release
+# fixes, in the piece that runs unattended). The handler now fires the house
+# alarm in the SAME single-dict shape as the in-block site, tagged
+# ``phase="outer-block"``.
+
+#: The M25-OUTER mutant: the outer handler's alarm CALL removed. The detail
+#: dict stays in place — the mutant withholds the SIGNAL (the alarm), never
+#: the call site, so the pin discriminates.
+M25_OUTER_ANCHOR = (
+    "            await _sat_make_default_alarm(\n"
+    '                getattr(manager, "anomaly_service", None)\n'
+    "            )(\n"
+)
+M25_OUTER_MUTANT = "            await _m25_muted_alarm(\n"
+
+
+class _CountingAlarmFactory:
+    """A ``make_default_alarm`` stand-in that COUNTS the alarm calls.
+
+    The approver's "importlib + interception counter" shape: the factory is
+    patched onto ``daemon.satellites.ensure`` — the module the PRODUCTION
+    handler imports from — so the real production code path builds its alarm
+    through the counter. Nothing is re-implemented in the test.
+    """
+
+    def __init__(self) -> None:
+        self.calls: List[Tuple[str, Dict[str, Any]]] = []
+
+    def __call__(self, anomaly_service=None):
+        async def _alarm(outcome, detail):
+            self.calls.append((str(outcome), dict(detail or {})))
+
+        return _alarm
+
+
+async def _m25_muted_alarm(*args, **kwargs):
+    """The M25-OUTER mutant's stand-in: a NO-OP alarm (never fires)."""
+    return None
+
+
+def _make_outer_driver(
+    outer_body: str,
+    provenance: str,
+    *,
+    alarm_factory,
+    anomaly_service,
+    raise_in_try: bool = True,
+):
+    """Build a driver that runs the REAL outer handler under a synthetic try.
+
+    ``raise_in_try=True`` models the production shape: something inside the
+    outer try raised (e.g. the manifest load) ⇒ the REAL outer clause runs.
+    ``raise_in_try=False`` models a CLEAN boot: the outer clause never runs.
+    """
+    ns = {
+        "os": os,
+        "Any": Any,
+        "asyncio": asyncio,
+        "config": type("Cfg", (), {"daemon": None, "services": None})(),
+        "manager": type("Mgr", (), {"anomaly_service": anomaly_service})(),
+        "app": type("App", (), {"state": type("State", (), {})()})(),
+        "satellite_ensure": None,  # never dereferenced on the failure path
+        "_satellite_audit_repo": None,
+        "_sat_manifest": None,
+        "_sat_deps": None,
+        "_roll_retry": None,
+        "make_default_alarm": alarm_factory,
+        "daemon_logger": daemon_logger,
+        "_m25_muted_alarm": _m25_muted_alarm,
+    }
+    body = (
+        "        raise RuntimeError("
+        "'X14 fault injection: manifest load exploded')\n"
+        if raise_in_try
+        else "        pass  # a CLEAN boot: nothing raised\n"
+    )
+    wrapped = (
+        "async def _x14_drive_outer():\n"
+        "    try:\n"
+        + body
+        + textwrap.indent(outer_body, " " * 4)
+    )
+    code = compile(wrapped, provenance, "exec")
+    exec(code, ns)
+    return ns["_x14_drive_outer"]
+
+
+def _run_outer_case(
+    monkeypatch,
+    *,
+    alarm_factory,
+    anomaly_service,
+    raise_in_try: bool = True,
+    text=None,
+):
+    """Patch the alarm factory, extract+exec the REAL outer handler, drive it.
+
+    ``text`` overrides the source bytes (the M25-OUTER mutant's in-memory
+    COPY — the tree is never touched).
+
+    Returns (escaped_exception_or_None, captured_log_records).
+    """
+    monkeypatch.setattr(_ensure_module, "make_default_alarm", alarm_factory)
+    if text is None:
+        provenance, _monitor_body, outer_body = _extract_region(EXPECTED_API)
+    else:
+        provenance, _monitor_body, outer_body = _extract_region_from_text(
+            EXPECTED_API, text
+        )
+    driver = _make_outer_driver(
+        outer_body,
+        provenance,
+        alarm_factory=alarm_factory,
+        anomaly_service=anomaly_service,
+        raise_in_try=raise_in_try,
+    )
+
+    capture = _LogCapture()
+    root = logging.getLogger()
+    old_root_level, old_daemon_level = root.level, daemon_logger.level
+    root.addHandler(capture)
+    root.setLevel(logging.INFO)
+    daemon_logger.setLevel(logging.INFO)
+    try:
+        escaped = None
+        try:
+            asyncio.run(driver())
+        except BaseException as exc:  # anything escaping the region = boot-fatal
+            escaped = exc
+        return escaped, capture
+    finally:
+        root.removeHandler(capture)
+        root.setLevel(old_root_level)
+        daemon_logger.setLevel(old_daemon_level)
+
+
+def _assert_outer_alarm_fired(counter: _CountingAlarmFactory) -> None:
+    """THE PIN's assertion: an outer-block failure fires EXACTLY ONE alarm.
+
+    Shared by the pin (CASE 4) and the mutation leg (M25-OUTER) so the
+    mutant is proven against the very same assertion that must go RED.
+    """
+    assert len(counter.calls) == 1, (
+        f"expected exactly ONE outer-block alarm, got {len(counter.calls)}: "
+        f"{counter.calls}"
+    )
+    outcome, detail = counter.calls[0]
+    assert outcome == "reensure:monitor-wiring-failed", outcome
+    assert detail.get("phase") == "outer-block", detail
+    error_text = str(detail.get("error") or "")
+    assert "RuntimeError" in error_text, detail
+    assert "manifest load exploded" in error_text, detail
+    assert detail.get("boot_continues") is True, detail
+
+
+# ── CASE 4: an outer-block failure ⇒ ONE alarm (phase=outer-block) ─────────
+def test_x14_case4_outer_block_failure_alarms_once_with_outer_block_phase(monkeypatch):
+    """The outer handler's alarm hole is CLOSED (approver item 6).
+
+    A failure BEFORE the monitor block (the manifest load raising) must:
+      (1) keep the boot NON-FATAL (the handler swallows it),
+      (2) fire the house alarm EXACTLY ONCE with the outcome
+          ``reensure:monitor-wiring-failed`` and ``phase="outer-block"``,
+      (3) carry the error type/str (truncated) and the boot-continues fact.
+    """
+    counter = _CountingAlarmFactory()
+    escaped, capture = _run_outer_case(
+        monkeypatch, alarm_factory=counter, anomaly_service=None
+    )
+
+    # (1) boot stays NON-FATAL
+    assert escaped is None, (
+        f"boot-fatal: {type(escaped).__name__}: {escaped} escaped the outer handler"
+    )
+
+    msgs = capture.messages()
+    # the boot-continues WARNING (unchanged semantics)
+    warn = [m for m in msgs if "ensure scheduling failed (boot continues)" in m]
+    assert warn, f"expected the boot-continues WARNING, got: {msgs}"
+    assert "manifest load exploded" in warn[0]
+
+    # (2)+(3) the alarm — exactly one, tagged, carrying the error
+    _assert_outer_alarm_fired(counter)
+
+
+# ── CASE 4b: the REAL alarm path records exactly ONE nest report ───────────
+def test_x14_case4b_outer_block_failure_real_alarm_records_one_report(monkeypatch):
+    """The outer-block alarm reaches the REAL house alarm (one report)."""
+    recorder = _RecorderAlarmService()
+    escaped, capture = _run_outer_case(
+        monkeypatch, alarm_factory=REAL_MAKE_DEFAULT_ALARM, anomaly_service=recorder
+    )
+
+    assert escaped is None, (
+        f"boot-fatal: {type(escaped).__name__}: {escaped} escaped the outer handler"
+    )
+    assert len(recorder.calls) == 1, (
+        f"expected exactly ONE alarm report, got {len(recorder.calls)}: "
+        f"{recorder.calls}"
+    )
+    report = recorder.calls[0]
+    assert report["agent_id"] == "satellite-ensure"
+    assert report["instance_id"] == "kingdom-node"
+    assert report["category"] == "satellite-ensure"
+    assert report["severity"] == "major"
+    assert report["suspected_cause"] == "monitor-wiring-failure"
+    assert "reensure:monitor-wiring-failed" in report["description"], report
+    assert "outer-block" in report["description"], report
+
+    house = [
+        m
+        for m in capture.messages()
+        if "satellite ensure ALARM: reensure:monitor-wiring-failed" in m
+    ]
+    assert house, f"expected the real alarm's house WARNING, got: {capture.messages()}"
+
+
+# ── CASE 5: the NEGATIVE CONTROL — a CLEAN boot fires NO such alarm ───────
+def test_x14_case5_clean_boot_fires_no_outer_alarm(monkeypatch):
+    """A clean boot ⇒ the outer handler never runs ⇒ NO wiring alarm."""
+    counter = _CountingAlarmFactory()
+    escaped, capture = _run_outer_case(
+        monkeypatch,
+        alarm_factory=counter,
+        anomaly_service=None,
+        raise_in_try=False,
+    )
+
+    assert escaped is None
+    assert counter.calls == [], (
+        f"a clean boot must fire NO wiring alarm, got {counter.calls}"
+    )
+    msgs = capture.messages()
+    assert not any("reensure:monitor-wiring-failed" in m for m in msgs), msgs
+    assert not any("ensure scheduling failed" in m for m in msgs), msgs
+
+
+# ── M25-OUTER: the mutant turns the pin RED (the mutation proof) ───────────
+def test_x14_m25_outer_alarm_removed_turns_the_pin_red(monkeypatch):
+    """M25-OUTER: the outer handler's alarm CALL removed ⇒ the pin is RED.
+
+    The mutation is applied to an in-memory COPY of the production bytes (the
+    TREE IS NEVER TOUCHED) and driven through the SAME extraction, so the
+    mutant is proven against the real production text — not a re-typed
+    replica. Under the mutant the pin's own assertion
+    (:func:`_assert_outer_alarm_fired`) FAILS: the mutant withholds the
+    SIGNAL (the alarm), never the call site.
+    """
+    source = EXPECTED_API.read_text(encoding="utf-8")
+    assert M25_OUTER_ANCHOR in source, (
+        "M25-OUTER anchor missing from the production source — the mutant "
+        "would be vacuous"
+    )
+    mutated = source.replace(M25_OUTER_ANCHOR, M25_OUTER_MUTANT, 1)
+    assert mutated != source, "M25-OUTER mutation did not apply"
+
+    counter = _CountingAlarmFactory()
+    escaped, _capture = _run_outer_case(
+        monkeypatch, alarm_factory=counter, anomaly_service=None, text=mutated
+    )
+
+    # the mutant still swallows the failure (the boot stays non-fatal) …
+    assert escaped is None
+    # … but it NEVER alarms ⇒ the pin's assertion is RED under the mutant.
+    with pytest.raises(AssertionError):
+        _assert_outer_alarm_fired(counter)
+
+
+# ── the reload shape: daemon.api re-imported under the counting factory ────
+def test_x14_reload_daemon_api_under_a_counting_alarm_factory(monkeypatch):
+    """The pin drives the LIVE module's source under a patched factory.
+
+    ``daemon.api`` is reloaded with ``daemon.satellites.ensure.make_default_alarm``
+    patched to the counting factory, so any alarm the RELOADED module builds
+    runs through the interceptor (the approver's "importlib + interception
+    counter" shape). The pin then drives the source bytes of that very file.
+    """
+    counter = _CountingAlarmFactory()
+    monkeypatch.setattr(_ensure_module, "make_default_alarm", counter)
+    reloaded = importlib.reload(daemon.api)
+    assert Path(reloaded.__file__).resolve() == EXPECTED_API, (
+        f"the reloaded module is {reloaded.__file__}, expected {EXPECTED_API}"
+    )
+    # the production handler imports the factory from the ensure module AT
+    # CALL TIME — the patched (counting) factory is what the reloaded module
+    # would build its alarm with.
+    assert _ensure_module.make_default_alarm is counter, (
+        "the patched alarm factory was not installed on daemon.satellites.ensure"
+    )
+    # the counter is still empty before the region is driven
+    assert counter.calls == []

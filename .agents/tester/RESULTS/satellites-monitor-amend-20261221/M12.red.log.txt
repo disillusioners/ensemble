@@ -1,4 +1,4 @@
-...................F....................F........                        [100%]
+...................F
 =================================== FAILURES ===================================
 ________ test_c3a_skipped_gate_with_a_deterministic_reason_stands_down _________
 
@@ -21,32 +21,7 @@ E         - stand-down
 E         + attempted
 
 test_monitor_pin.py:658: AssertionError
-_________ test_x2_deterministic_ensure_refusal_rolls_the_attempt_back __________
-
-    async def test_x2_deterministic_ensure_refusal_rolls_the_attempt_back():
-        """The ensure RETURNING a deterministic refusal unwinds its attempt."""
-        fixture = Fixture()
-        repo = FakeRepo()
-        clock = Clock()
-        fixture.unit_state = SU.UnitState(found=False)
-    
-        async def deterministic_refusal():
-            fixture.ensure_calls += 1
-            return EnsureResult(
-                outcome="skipped-gate",
-                detail={"reason": "platform-unsupported"},
-            )
-    
-        monitor = _build(fixture, repo, clock, ensure_fn=deterministic_refusal)
-    
->       assert await monitor.run_once() == MO.TICK_STAND_DOWN
-E       AssertionError: assert 'attempted' == 'stand-down'
-E         
-E         - stand-down
-E         + attempted
-
-test_monitor_pin.py:986: AssertionError
 =========================== short test summary info ============================
 FAILED test_monitor_pin.py::test_c3a_skipped_gate_with_a_deterministic_reason_stands_down
-FAILED test_monitor_pin.py::test_x2_deterministic_ensure_refusal_rolls_the_attempt_back
-2 failed, 47 passed in 4.58s
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 19 passed in 3.12s

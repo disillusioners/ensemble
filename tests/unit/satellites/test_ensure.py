@@ -19,6 +19,7 @@ import os
 import pytest
 
 from daemon.repositories.satellites.models import (
+    OUTCOME_ENSURE_EXCEPTION,
     OUTCOME_ENSURE_INTERRUPTED,
     OUTCOME_KILLED,
     OUTCOME_KILL_PENDING,
@@ -1105,6 +1106,8 @@ async def test_living_unresolvable_listener_refuses_version_unestablished():
 async def test_living_branch_exception_reports_phase_living():
     # M26: an exception raised INSIDE `_handle_living` must be recorded under
     # phase="living" — before the fix the outer handler inherited "probe".
+    # M27: the generic BODY catch-all commits the RESERVED `ensure:exception`
+    # code (`ensure:interrupted` stays reserved for the CANCELLATION path).
     repo, rec = RecordingRepo(), Recorder()
     deps = make_deps(rec, living_flags=(True,))
 
@@ -1113,10 +1116,80 @@ async def test_living_branch_exception_reports_phase_living():
 
     deps.occupants_fn = occupants_boom
     result = await run_ensure(repo, rec, deps=deps)
-    assert result.outcome == OUTCOME_ENSURE_INTERRUPTED
-    detail = json.loads(repo.only(OUTCOME_ENSURE_INTERRUPTED).detail)
+    assert result.outcome == OUTCOME_ENSURE_EXCEPTION
+    detail = json.loads(repo.only(OUTCOME_ENSURE_EXCEPTION).detail)
     assert detail["phase"] == "living"
     assert "proc read exploded" in detail["error"]
+
+
+# ── M27: the body catch-all commits the RESERVED `ensure:exception` ───────
+async def test_body_exception_commits_exactly_one_ensure_exception_row():
+    """A generic body failure ⇒ EXACTLY ONE ``ensure:exception`` row + alarm.
+
+    Not two rows, and NOT ``ensure:interrupted`` (that code is reserved for
+    the CANCELLATION path — triage must be able to read the outcome name).
+    """
+    repo, rec = RecordingRepo(), Recorder()
+    deps = make_deps(rec, living_flags=(True,))
+
+    def occupants_boom(*args, **kwargs):
+        raise RuntimeError("proc read exploded")
+
+    deps.occupants_fn = occupants_boom
+    result = await run_ensure(repo, rec, deps=deps)
+
+    assert result.outcome == OUTCOME_ENSURE_EXCEPTION
+    # EXACTLY ONE row, and it is the reserved exception code
+    assert repo.outcomes() == [OUTCOME_ENSURE_EXCEPTION]
+    assert OUTCOME_ENSURE_INTERRUPTED not in repo.outcomes()
+    # EXACTLY ONE alarm (the body's)
+    alarm_outcomes = [payload[0] for name, payload in rec.events if name == "alarm"]
+    assert alarm_outcomes == [OUTCOME_ENSURE_EXCEPTION]
+
+
+def test_done_callback_does_not_double_write_a_body_committed_exception_row():
+    """M27 (the DEDUPE): the body committed the row ⇒ NO second row.
+
+    The ensure body swallows its own errors and RETURNS the
+    ``ensure:exception`` result; the done-callback then sees a task that
+    completed normally and must NOT write an ``ensure:exception`` row of its
+    own (one run ⇒ exactly ONE row + ONE alarm).
+    """
+    repo = RecordingRepo()
+    rec = Recorder()
+    deps = make_deps(rec, living_flags=(True,))
+
+    def occupants_boom(*args, **kwargs):
+        raise RuntimeError("proc read exploded")
+
+    deps.occupants_fn = occupants_boom
+
+    async def main():
+        result = await run_ensure(repo, rec, deps=deps)
+
+        async def _returned():
+            return result
+
+        task = asyncio.ensure_future(_returned())
+        await task
+        EN.ensure_task_done_callback(
+            task,
+            repo=repo,
+            alarm_fn=None,
+            logger=logging.getLogger("daemon.satellites.ensure"),
+            deployment_name="views",
+        )
+        # let any scheduled row-write task run
+        await asyncio.sleep(0.05)
+        return result
+
+    result = asyncio.run(main())
+
+    assert result.outcome == OUTCOME_ENSURE_EXCEPTION
+    # EXACTLY ONE row — the done-callback did not add a second one
+    assert repo.outcomes() == [OUTCOME_ENSURE_EXCEPTION]
+    alarm_outcomes = [payload[0] for name, payload in rec.events if name == "alarm"]
+    assert alarm_outcomes == [OUTCOME_ENSURE_EXCEPTION]
 
 
 # ── sync to_thread seam (M9) ─────────────────────────────────────────────

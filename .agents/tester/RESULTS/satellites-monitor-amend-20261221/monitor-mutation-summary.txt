@@ -1,4 +1,6 @@
 MUTATION BASELINE: GREEN
+MUTATION BASELINE-WIRING: GREEN (the outer-block alarm pin)
+MUTATION BASELINE-ENSURE: GREEN (the ensure body pin)
 MUTATION 5: RED -> GREEN (healthy stand-down removed)
 MUTATION 6: RED -> GREEN (attempt cap ignored)
 MUTATION 7: RED -> GREEN (exhausted alarm dropped)
@@ -16,5 +18,8 @@ MUTATION 18: RED -> GREEN (failed reensure row alarm dropped)
 MUTATION 19: RED -> GREEN (monitor done-callback alarm dropped)
 MUTATION 23: RED -> GREEN (prefix-based refusal classification)
 MUTATION 24: RED -> GREEN (static listener predicates back in the transient bucket)
+MUTATION 25-OUTER: RED -> GREEN (the outer-catch alarm removed)
+MUTATION 26: RED -> GREEN (the foreign deployment dropped from the deterministic set)
+MUTATION 27: RED -> GREEN (the body catch-all reverted to ensure:interrupted)
 EVIDENCE: /home/nea/ensemble-src-wt-satellites-roll-silent-exit/.agents/tester/RESULTS/satellites-monitor-amend-20261221
 RESULT: PASS

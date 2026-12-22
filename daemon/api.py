@@ -1510,6 +1510,44 @@ async def lifespan(app: FastAPI):
         daemon_logger.warning(
             "[Satellites] ensure scheduling failed (boot continues): %s", _sat_err
         )
+        # X14 (approver item 6): a failure BEFORE the monitor block (e.g. the
+        # manifest load raising) leaves the default-ON re-ensure safety net
+        # UNWIRED — and this handler used to swallow exactly that with only a
+        # WARNING (NO alarm): the same class of hole this release fixes, in the
+        # piece that runs unattended. The house alarm fires here in the SAME
+        # single-dict shape as the in-block site above, tagged
+        # phase="outer-block" so triage can tell the two wirings apart.
+        # The alarm NEVER wedges boot (a failed alarm logs ERROR, below) and
+        # the boot-continues semantics are unchanged.
+        try:
+            from daemon.satellites.ensure import (
+                make_default_alarm as _sat_make_default_alarm,
+            )
+
+            _sat_err_text = f"{type(_sat_err).__name__}: {str(_sat_err)[:200]}"
+            await _sat_make_default_alarm(
+                getattr(manager, "anomaly_service", None)
+            )(
+                "reensure:monitor-wiring-failed",
+                {
+                    "phase": "outer-block",
+                    "summary": (
+                        "the satellites re-ensure monitor was NEVER WIRED "
+                        "(phase=outer-block) — a failure BEFORE the monitor "
+                        "block left the default-ON re-ensure safety net NOT "
+                        "running (the boot continues) "
+                        f"({_sat_err_text})"
+                    ),
+                    "error": _sat_err_text,
+                    "suspected_cause": "monitor-wiring-failure",
+                    "boot_continues": True,
+                },
+            )
+        except Exception as _alarm_err:  # noqa: BLE001 — an alarm never wedges boot
+            daemon_logger.error(
+                "[Satellites] re-ensure monitor wiring alarm failed: %s",
+                _alarm_err,
+            )
 
     # Stop-frozen heartbeat amnesty (incident r-20260929-170301-0cb2):
     # capture THIS process's boot epoch, in DB time, as the anchor for

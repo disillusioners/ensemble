@@ -1,0 +1,63 @@
+F
+=================================== FAILURES ===================================
+____ test_x14_case4_outer_block_failure_alarms_once_with_outer_block_phase _____
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7edfe1150180>
+
+    def test_x14_case4_outer_block_failure_alarms_once_with_outer_block_phase(monkeypatch):
+        """The outer handler's alarm hole is CLOSED (approver item 6).
+    
+        A failure BEFORE the monitor block (the manifest load raising) must:
+          (1) keep the boot NON-FATAL (the handler swallows it),
+          (2) fire the house alarm EXACTLY ONCE with the outcome
+              ``reensure:monitor-wiring-failed`` and ``phase="outer-block"``,
+          (3) carry the error type/str (truncated) and the boot-continues fact.
+        """
+        counter = _CountingAlarmFactory()
+        escaped, capture = _run_outer_case(
+            monkeypatch, alarm_factory=counter, anomaly_service=None
+        )
+    
+        # (1) boot stays NON-FATAL
+        assert escaped is None, (
+            f"boot-fatal: {type(escaped).__name__}: {escaped} escaped the outer handler"
+        )
+    
+        msgs = capture.messages()
+        # the boot-continues WARNING (unchanged semantics)
+        warn = [m for m in msgs if "ensure scheduling failed (boot continues)" in m]
+        assert warn, f"expected the boot-continues WARNING, got: {msgs}"
+        assert "manifest load exploded" in warn[0]
+    
+        # (2)+(3) the alarm — exactly one, tagged, carrying the error
+>       _assert_outer_alarm_fired(counter)
+
+wiring_pin.py:565: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+counter = <wiring_pin._CountingAlarmFactory object at 0x7edfe11441a0>
+
+    def _assert_outer_alarm_fired(counter: _CountingAlarmFactory) -> None:
+        """THE PIN's assertion: an outer-block failure fires EXACTLY ONE alarm.
+    
+        Shared by the pin (CASE 4) and the mutation leg (M25-OUTER) so the
+        mutant is proven against the very same assertion that must go RED.
+        """
+>       assert len(counter.calls) == 1, (
+            f"expected exactly ONE outer-block alarm, got {len(counter.calls)}: "
+            f"{counter.calls}"
+        )
+E       AssertionError: expected exactly ONE outer-block alarm, got 0: []
+E       assert 0 == 1
+E        +  where 0 = len([])
+E        +    where [] = <wiring_pin._CountingAlarmFactory object at 0x7edfe11441a0>.calls
+
+wiring_pin.py:525: AssertionError
+----------------------------- Captured stderr call -----------------------------
+23:59:15 - daemon - WARNING - [Satellites] ensure scheduling failed (boot continues): X14 fault injection: manifest load exploded
+------------------------------ Captured log call -------------------------------
+WARNING  daemon:<x14-region api.py:1389-1548 (monitor try 1389-1508 + outer handler 1509-1548)>:5 [Satellites] ensure scheduling failed (boot continues): X14 fault injection: manifest load exploded
+=========================== short test summary info ============================
+FAILED wiring_pin.py::test_x14_case4_outer_block_failure_alarms_once_with_outer_block_phase
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 5 deselected in 8.07s

@@ -1,4 +1,4 @@
-.........................F.F.....................                        [100%]
+.........................F
 =================================== FAILURES ===================================
 __________ test_w7_open_roll_linkage_stands_down_past_the_age_window ___________
 
@@ -14,25 +14,7 @@ E         - stand-down
 E         + attempted
 
 test_monitor_pin.py:762: AssertionError
-______ test_w7_kill_pending_own_id_linkage_stands_down_regardless_of_age _______
-
-    async def test_w7_kill_pending_own_id_linkage_stands_down_regardless_of_age():
-        """W7 residual: a kill-pending row whose detail carries its OWN id as
-        ``roll_generation`` (the ensure's stamp) keeps the roll OPEN past the age
-        window. Real row shape: the row id IS the generation of the later
-        start-pending/terminal rows."""
-        fixture, repo, clock, monitor = _world()
-        kill = _row_detail("kill-pending", {"roll_generation": "kp-1"}, age_s=1000.0)
-        kill.id = "kp-1"  # the row's own id == its detail linkage
-        repo.rows.append(kill)
->       assert await monitor.run_once() == MO.TICK_STAND_DOWN
-E       AssertionError: assert 'attempted' == 'stand-down'
-E         
-E         - stand-down
-E         + attempted
-
-test_monitor_pin.py:783: AssertionError
 =========================== short test summary info ============================
 FAILED test_monitor_pin.py::test_w7_open_roll_linkage_stands_down_past_the_age_window
-FAILED test_monitor_pin.py::test_w7_kill_pending_own_id_linkage_stands_down_regardless_of_age
-2 failed, 47 passed in 4.53s
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 25 passed in 3.33s

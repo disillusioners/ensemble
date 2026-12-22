@@ -36,8 +36,15 @@
 #   M24 revert the DERIVED deterministic predicate set to the old enum
 #       (own-main-listener / own-metrics-listener / other-deployment-port
 #       transient again)                         => R1 stand-down pins RED
+#   M25-OUTER remove the OUTER-catch alarm from daemon/api.py's `_sat_err`
+#       handler (the outer-block alarm hole)     => the outer-block pins RED
+#   M26 drop `refused-foreign-deployment` from the monitor's deterministic
+#       OUTCOME set (the static foreign holder)  => the d2 stand-down pin RED
+#   M27 revert the ensure BODY's generic catch-all to `ensure:interrupted`
+#       (the reserved `ensure:exception` code)  => the M27 body pins RED
 #
-# (M20-M22 live in the roll-retry pack — this pack's legs are M5-M19 + M23 + M24.)
+# (M20-M22 live in the roll-retry pack — this pack's legs are M5-M19 + M23 +
+# M24 + M25-OUTER + M26 + M27.)
 #
 # Prints `MUTATION <id>: RED (rc=N)` / `MUTATION <id>: GREEN` lines.
 # Evidence lands in .agents/tester/RESULTS/satellites-monitor-amend-20261221/
@@ -59,18 +66,22 @@ PY="${SATELLITES_TEST_PYTHON:-/home/nea/ensemble-src/.venv/bin/python}"
 # X16: a `mktemp -d` scratch dir (never a predictable /tmp path) + the EXIT trap.
 MUT="$(mktemp -d /tmp/satellites-monitor-mut-XXXXXX)" || { echo "RESULT: FAIL"; exit 1; }
 PIN_SRC="$ROOT/tests/unit/satellites/test_monitor.py"
+WIRING_SRC="$ROOT/tests/unit/satellites/test_monitor_wiring_alarm.py"
 EVID="${SATELLITES_MONITOR_EVIDENCE:-$ROOT/.agents/tester/RESULTS/satellites-monitor-amend-20261221}"
 SUMMARY="$EVID/monitor-mutation-summary.txt"
 mkdir -p "$EVID" || { echo "RESULT: FAIL"; exit 1; }
 trap 'rm -rf "$MUT"' EXIT
 
 # The child environment: per-variable POSTGRES scrub + both sweep pins.
+# ENSEMBLE_CONFIG pins the REPO's config.yaml (the overlay carries daemon/
+# only) — needed by the M25-OUTER leg, whose pin imports daemon.api.
 child_env() {
   env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD \
       -u POSTGRES_HOST -u POSTGRES_PORT -u ENSEMBLE_SELF_ENV \
       -u DATABASE_URL \
       ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 \
       ENSEMBLE_RAM_GUARD=0 \
+      ENSEMBLE_CONFIG="$ROOT/config.yaml" \
       PYTHONPATH="$ROOT" \
       "$@"
 }
@@ -108,9 +119,20 @@ fi
 
 # ── leg 2: the mutation overlay ────────────────────────────────────────────
 restore_overlay() {
-  rm -rf "$MUT/daemon" "$MUT/tests"
-  cp -r "$ROOT/daemon" "$MUT/daemon"
+  rm -rf "$MUT/tests"
+  # The daemon/ tree is re-copied IN PLACE: the .py sources are replaced
+  # byte-for-byte (the overlay's __pycache__ is KEPT — the cached bytecode is
+  # validated by (mtime, size), so a stale entry can never be served, and a
+  # WARM cache saves a full daemon re-compile on EVERY pin run: without it
+  # this pack does not fit its 5-minute budget). The mutate helper drops the
+  # cached bytecode of the file it touches, so a mutant can never be served
+  # from the cache.
+  find "$MUT/daemon" -type f -name '*.py' -delete 2>/dev/null || true
+  mkdir -p "$MUT/daemon"
+  ( cd "$ROOT/daemon" && tar --exclude='__pycache__' -cf - . ) \
+    | ( cd "$MUT/daemon" && tar -xf - )
   cp "$PIN_SRC" "$MUT/test_monitor_pin.py"
+  cp "$WIRING_SRC" "$MUT/wiring_pin.py"
   # The pin's real-ensure leg imports the house test helpers — copy JUST
   # those (the tests/ tree is 76 MB; only three empty __init__.py files and
   # test_ensure.py are needed).
@@ -121,17 +143,26 @@ restore_overlay() {
   cp "$ROOT/tests/unit/satellites/test_ensure.py" "$MUT/tests/unit/satellites/test_ensure.py"
 }
 
-run_pin() {
-  # INSIDE the overlay so the overlay's daemon shadows the worktree's.
+run_pin_file() {
+  # run ONE pin file INSIDE the overlay so the overlay's daemon shadows the
+  # worktree's. $1 = the pin file (relative to the overlay); the rest are
+  # extra pytest args.
+  local pin="$1"
+  shift
   ( cd "$MUT" && \
     env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD \
         -u POSTGRES_HOST -u POSTGRES_PORT -u ENSEMBLE_SELF_ENV \
         -u DATABASE_URL \
         ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 \
         ENSEMBLE_RAM_GUARD=0 \
+        ENSEMBLE_CONFIG="$ROOT/config.yaml" \
         PYTHONPATH="$MUT" \
-        "$PY" -m pytest test_monitor_pin.py -q -p no:cacheprovider --asyncio-mode=auto 2>&1 )
+        "$PY" -m pytest "$pin" -q -p no:cacheprovider --asyncio-mode=auto "$@" 2>&1 )
   return $?
+}
+
+run_pin() {
+  run_pin_file test_monitor_pin.py
 }
 
 overlay_preflight() {
@@ -144,12 +175,24 @@ overlay_preflight() {
 }
 
 expect_red() {
+  # expect_red <mid> [pin_file] [extra pytest args...]
+  # The RED run stops at the FIRST failure (-x): the proof is the non-zero
+  # rc, and -x keeps the pack inside its 5-minute budget (the pin run pays
+  # the daemon import every time — 3-7 s per run). The "no tests ran" case
+  # is refused loudly (a filter that matches nothing must never read as RED).
   local mid="$1" log="$EVID/M${1}.red.log.txt"
+  local pin="${2:-test_monitor_pin.py}"
+  shift 2 2>/dev/null || shift 1
   local out rc
-  out="$(run_pin)"; rc=$?
+  out="$(run_pin_file "$pin" -x "$@")"; rc=$?
   printf '%s\n' "$out" > "$log"
   if [ "$rc" -eq 0 ]; then
     echo "MUTATION $mid: FAIL (expected RED, got GREEN)"
+    return 1
+  fi
+  if ! printf '%s\n' "$out" | grep -qE "[0-9]+ (passed|failed|error)"; then
+    echo "MUTATION $mid: FAIL (the pin run collected NO test — a filter that matches nothing is not a RED)"
+    printf '%s\n' "$out" | tail -5
     return 1
   fi
   echo "MUTATION $mid: RED (rc=$rc)"
@@ -158,9 +201,12 @@ expect_red() {
 }
 
 expect_green() {
+  # expect_green <mid> [pin_file] [extra pytest args...]
   local mid="$1" log="$EVID/M${1}.green.log.txt"
+  local pin="${2:-test_monitor_pin.py}"
+  shift 2 2>/dev/null || shift 1
   local out rc
-  out="$(run_pin)"; rc=$?
+  out="$(run_pin_file "$pin" "$@")"; rc=$?
   printf '%s\n' "$out" > "$log"
   if [ "$rc" -ne 0 ]; then
     echo "MUTATION $mid: FAIL (restore not GREEN, rc=$rc)"
@@ -174,11 +220,24 @@ expect_green() {
 mutate() {
   # mutate <file> <old> <new>
   python3 - "$MUT/$1" "$2" "$3" <<'PY'
+import importlib.util
+import os
 import sys
+
 path, old, new = sys.argv[1], sys.argv[2], sys.argv[3]
 text = open(path).read()
 assert old in text, f"anchor missing in {path}: {old!r}"
 open(path, "w").write(text.replace(old, new, 1))
+# The overlay keeps a WARM __pycache__ (a full daemon re-compile per pin run
+# does not fit the pack's budget). Drop the mutated file's cached bytecode:
+# the mutant must NEVER be served from the cache (the cache is validated by
+# (mtime, size), and a same-second, same-size mutation would slip through).
+try:
+    cache = importlib.util.cache_from_source(path)
+    if os.path.exists(cache):
+        os.remove(cache)
+except Exception:
+    pass
 PY
 }
 
@@ -381,9 +440,59 @@ expect_red 24 || FAIL=1
 restore_overlay
 expect_green 24 || FAIL=1
 
+# ── M25-OUTER: the OUTER-catch alarm removed (the outer-block alarm hole) ──
+# The `_sat_err` handler in daemon/api.py swallowed a failure BEFORE the
+# monitor block with only a WARNING (no alarm) ⇒ the default-ON re-ensure
+# safety net stayed UNWIRED and UN-ALARMED. The mutant removes the alarm
+# CALL; the outer-block pins must turn RED.
+restore_overlay
+mutate "daemon/api.py" \
+'            await _sat_make_default_alarm(
+                getattr(manager, "anomaly_service", None)
+            )(' \
+'            await _m25_muted_alarm(' || FAIL=1
+expect_red 25-OUTER wiring_pin.py -k "case4 or case5 or m25_outer" || FAIL=1
+restore_overlay
+expect_green 25-OUTER wiring_pin.py -k "case4 or case5 or m25_outer" || FAIL=1
+
+# ── M26: the foreign deployment dropped from the deterministic OUTCOMES ────
+# `refused-foreign-deployment` is a STATIC fact (the holder belongs to
+# another root): retrying can never change the answer, so the monitor must
+# stand down instead of burning a full cycle every ~11 minutes.
+restore_overlay
+mutate "daemon/satellites/monitor.py" \
+'DETERMINISTIC_REFUSAL_OUTCOMES = frozenset(
+    {
+        OUTCOME_REFUSED_FOREIGN,
+    }
+)' \
+'DETERMINISTIC_REFUSAL_OUTCOMES = frozenset(
+    {
+        # MUTATION M26: the foreign deployment left the deterministic set
+    }
+)' || FAIL=1
+expect_red 26 test_monitor_pin.py -k "d2 or x2_deterministic_reason_vocabulary" || FAIL=1
+restore_overlay
+expect_green 26 test_monitor_pin.py -k "d2 or x2_deterministic_reason_vocabulary" || FAIL=1
+
+# ── M27: the ensure BODY catch-all reverted to `ensure:interrupted` ────────
+# The generic body catch-all must commit the RESERVED `ensure:exception`
+# code; `ensure:interrupted` stays reserved for the CANCELLATION path.
+restore_overlay
+mutate "daemon/satellites/ensure.py" \
+'        await auditor.finish(
+            OUTCOME_ENSURE_EXCEPTION,' \
+'        await auditor.finish(
+            OUTCOME_ENSURE_INTERRUPTED,  # MUTATION M27' || FAIL=1
+expect_red 27 tests/unit/satellites/test_ensure.py -k "exception or phase_living" || FAIL=1
+restore_overlay
+expect_green 27 tests/unit/satellites/test_ensure.py -k "exception or phase_living" || FAIL=1
+
 # ── the summary ────────────────────────────────────────────────────────────
 {
   echo "MUTATION BASELINE: GREEN"
+  echo "MUTATION BASELINE-WIRING: GREEN (the outer-block alarm pin)"
+  echo "MUTATION BASELINE-ENSURE: GREEN (the ensure body pin)"
   echo "MUTATION 5: RED -> GREEN (healthy stand-down removed)"
   echo "MUTATION 6: RED -> GREEN (attempt cap ignored)"
   echo "MUTATION 7: RED -> GREEN (exhausted alarm dropped)"
@@ -401,6 +510,9 @@ expect_green 24 || FAIL=1
   echo "MUTATION 19: RED -> GREEN (monitor done-callback alarm dropped)"
   echo "MUTATION 23: RED -> GREEN (prefix-based refusal classification)"
   echo "MUTATION 24: RED -> GREEN (static listener predicates back in the transient bucket)"
+  echo "MUTATION 25-OUTER: RED -> GREEN (the outer-catch alarm removed)"
+  echo "MUTATION 26: RED -> GREEN (the foreign deployment dropped from the deterministic set)"
+  echo "MUTATION 27: RED -> GREEN (the body catch-all reverted to ensure:interrupted)"
   echo "EVIDENCE: $EVID"
   if [ "$FAIL" -eq 0 ]; then
     echo "RESULT: PASS"

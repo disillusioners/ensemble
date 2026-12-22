@@ -1,4 +1,4 @@
-F..F.......F...FF................................                        [100%]
+F
 =================================== FAILURES ===================================
 ________ test_p_a_dropped_satellite_bounded_attempts_then_loud_terminal ________
 
@@ -27,89 +27,8 @@ E       KeyError: 'trigger'
 
 test_monitor_pin.py:269: KeyError
 ------------------------------ Captured log call -------------------------------
-ERROR    daemon.satellites:monitor.py:1274 satellite re-ensure exhausted (5/5) deployment=dev-fenced-rig ensure_outcome=start-failed:unit-busy — cooling down 600s
-____________ test_p_c_503_serving_satellite_is_not_healthy_and_acts ____________
-
-    async def test_p_c_503_serving_satellite_is_not_healthy_and_acts():
-        fixture, repo, clock, monitor = _world()
-        fixture.unit_state = SU.UnitState(found=True, active_state="active", main_pid=4242)
-        fixture.probe = PR.ProbeResult(
-            living=True, status_code=503, body={"status": "stale-version"}, attempts=1, detail="fake"
-        )
-    
-        assert await monitor.run_once() == MO.TICK_TRIGGERED
-        assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 1
-        assert fixture.ensure_calls == 1
-        detail = json.loads(repo.rows[-1].detail)
->       assert detail["trigger"] == MO.TRIGGER_UNIT_NOT_SERVING
-               ^^^^^^^^^^^^^^^^^
-E       KeyError: 'trigger'
-
-test_monitor_pin.py:336: KeyError
-______________ test_p_h_refused_version_unestablishable_row_acts _______________
-
-    async def test_p_h_refused_version_unestablishable_row_acts():
-        fixture, repo, clock, monitor = _world()
-        fixture.unit_state = SU.UnitState(found=True, active_state="active", main_pid=4242)
-        fixture.probe = PR.ProbeResult(
-            living=True, status_code=503, body={"status": "stale-version"}, attempts=1, detail="fake"
-        )
-        repo.rows.append(_row("refused-version-unestablishable"))
-    
-        assert await monitor.run_once() == MO.TICK_TRIGGERED
-        assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 1
-        detail = json.loads(repo.rows[-1].detail)
->       assert detail["trigger"] == MO.TRIGGER_UNVERIFIED_TERMINAL
-               ^^^^^^^^^^^^^^^^^
-E       KeyError: 'trigger'
-
-test_monitor_pin.py:459: KeyError
-_________ test_p_j_newest_row_must_be_attributable_to_this_deployment __________
-
-    async def test_p_j_newest_row_must_be_attributable_to_this_deployment():
-        """A NULL-identity row never shadows the newest attributable row."""
-        fixture, repo, clock, monitor = _world()
-        fixture.unit_state = SU.UnitState(found=True, active_state="active", main_pid=4242)
-        fixture.probe = PR.ProbeResult(
-            living=True, status_code=503, body={"status": "stale-version"}, attempts=1, detail="fake"
-        )
-    
-        # The unattributable row is the NEWEST one (appended last) and it is NOT
-        # a non-verified terminal; the attributable row below it IS.
-        repo.rows.append(_row("left-alone", env=None, deployment=None))
-        repo.rows.append(_row("start-failed:unit-busy"))
-    
-        assert await monitor.run_once() == MO.TICK_TRIGGERED
-        detail = json.loads(repo.rows[-1].detail)
->       assert detail["trigger"] == MO.TRIGGER_UNVERIFIED_TERMINAL
-               ^^^^^^^^^^^^^^^^^
-E       KeyError: 'trigger'
-
-test_monitor_pin.py:561: KeyError
-_________________ test_p_j_unattributable_row_alone_is_ignored _________________
-
-    async def test_p_j_unattributable_row_alone_is_ignored():
-        """With ONLY a NULL-identity row there is no attributable terminal."""
-        fixture, repo, clock, monitor = _world()
-        fixture.unit_state = SU.UnitState(found=True, active_state="active", main_pid=4242)
-        fixture.probe = PR.ProbeResult(
-            living=True, status_code=503, body={"status": "stale-version"}, attempts=1, detail="fake"
-        )
-        repo.rows.append(_row("start-refused:unit-fragment-exists", env=None, deployment=None))
-    
-        assert await monitor.run_once() == MO.TICK_TRIGGERED
-        detail = json.loads(repo.rows[-1].detail)
-        # The unattributable row is skipped ⇒ no non-verified terminal ⇒ the
-        # trigger is the plain "the unit does not serve" shape.
->       assert detail["trigger"] == MO.TRIGGER_UNIT_NOT_SERVING
-               ^^^^^^^^^^^^^^^^^
-E       KeyError: 'trigger'
-
-test_monitor_pin.py:577: KeyError
+ERROR    daemon.satellites:monitor.py:1311 satellite re-ensure exhausted (5/5) deployment=dev-fenced-rig ensure_outcome=start-failed:unit-busy — cooling down 600s
 =========================== short test summary info ============================
 FAILED test_monitor_pin.py::test_p_a_dropped_satellite_bounded_attempts_then_loud_terminal
-FAILED test_monitor_pin.py::test_p_c_503_serving_satellite_is_not_healthy_and_acts
-FAILED test_monitor_pin.py::test_p_h_refused_version_unestablishable_row_acts
-FAILED test_monitor_pin.py::test_p_j_newest_row_must_be_attributable_to_this_deployment
-FAILED test_monitor_pin.py::test_p_j_unattributable_row_alone_is_ignored - Ke...
-5 failed, 44 passed in 4.49s
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed in 2.73s

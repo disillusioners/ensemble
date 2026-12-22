@@ -56,6 +56,7 @@ from daemon.repositories.satellites.models import (
     OUTCOME_REENSURE_ATTEMPT,
     OUTCOME_REENSURE_EXHAUSTED,
     OUTCOME_REENSURE_RECOVERED,
+    OUTCOME_REFUSED_FOREIGN,
     OUTCOME_SKIPPED_GATE,
     OUTCOME_STARTED_OK,
     REFUSED_PREDICATE_PREFIX,
@@ -106,13 +107,20 @@ DETERMINISTIC_GATE_REASONS = frozenset(
 )
 
 #: The TRANSIENT predicate tails: refusals whose CAUSE is a runtime READ (the
-#: occupancy tables / the holders) that may well succeed next tick. Everything
-#: else in :data:`daemon.satellites.refusals.PREDICATE_TAILS` is DETERMINISTIC
-#: (a static config fact: retrying can never change the answer).
+#: occupancy tables / the holders) that may well succeed next tick, PLUS the
+#: CALLER's unclassified fallback tail (``unknown`` — a "no code returned"
+#: condition, which is NOT a static fact). Everything else in
+#: :data:`daemon.satellites.refusals.PREDICATE_TAILS` is DETERMINISTIC (a
+#: static config fact: retrying can never change the answer).
+#:
+#: ``unknown`` is DECLARED here (approver finding d) — it used to land in the
+#: transient bucket only INCIDENTALLY (it was simply absent from the closed
+#: vocabulary), which meant an undeclared tail could reappear silently.
 TRANSIENT_PREDICATE_TAILS = frozenset(
     {
         "occupant-tables-unreadable",
         "occupant-unresolvable",
+        R.UNCLASSIFIED_PREDICATE,
     }
 )
 
@@ -132,10 +140,30 @@ DETERMINISTIC_PREDICATE_TAILS = frozenset(
 #: deterministic without a code change here).
 DETERMINISTIC_PREDICATE_PREFIXES = ("port-",)
 
+#: The DETERMINISTIC refusal OUTCOMES (approver finding d-ii). A refusal that
+#: carries NO reason token cannot be classified by reason — but one outcome is
+#: a deterministic FACT about the deployment, not a runtime read:
+#:
+#: * ``refused-foreign-deployment`` — the occupant attributes to ANOTHER root.
+#:   That is a STATIC fact about the holder: retrying can never change the
+#:   answer, so the monitor MUST stand down instead of burning a full cycle
+#:   (attempt → exhaust → ``reensure:exhausted`` alarm → 600 s cooldown) every
+#:   ~11 minutes against a holder it may never touch.
+#:
+#: The set is explicit (never prefix-derived): a NEW refusal outcome must be
+#: added here deliberately, so the transient/deterministic split can never
+#: drift by omission.
+DETERMINISTIC_REFUSAL_OUTCOMES = frozenset(
+    {
+        OUTCOME_REFUSED_FOREIGN,
+    }
+)
+
 __all__ = [
     "DETERMINISTIC_GATE_REASONS",
     "DETERMINISTIC_PREDICATE_PREFIXES",
     "DETERMINISTIC_PREDICATE_TAILS",
+    "DETERMINISTIC_REFUSAL_OUTCOMES",
     "MID_ROLL_OUTCOMES",
     "NON_VERIFIED_TERMINALS_EXACT",
     "NON_VERIFIED_TERMINALS_PREFIXES",
@@ -306,16 +334,25 @@ def _is_deterministic_reason(token: str) -> bool:
 
 
 def _is_deterministic_refusal(outcome: Optional[str], detail: Any = None) -> bool:
-    """True iff the refusal's REASON is deterministic (X2 — NEVER the prefix).
+    """True iff the refusal is DETERMINISTIC (X2 — NEVER the prefix).
 
-    ``skipped-gate`` / ``refused-predicate:*`` are NOT deterministic BY
-    OUTCOME: only by REASON, and only for the ENUMERATED set (the arming-gate
-    reasons, ``legacy-views-unit-present`` and the ``port-*`` predicate
-    family). EVERYTHING else — ``gate-error``,
-    ``occupant-tables-unreadable``, ``occupant-unresolvable``, any unknown
-    reason, a reason-less row — is TRANSIENT ⇒ the monitor ACTS (the attempt
-    counts, the cap eventually alarms) instead of standing down blind.
+    Two shapes, in this order:
+
+    1. the refusal's OUTCOME is one of the ENUMERATED deterministic outcomes
+       (:data:`DETERMINISTIC_REFUSAL_OUTCOMES` — e.g.
+       ``refused-foreign-deployment``): a STATIC fact about the deployment,
+       which no retry can change;
+    2. otherwise the refusal's REASON is deterministic — only for the
+       ENUMERATED set (the arming-gate reasons, ``legacy-views-unit-present``
+       and the ``port-*`` predicate family).
+
+    EVERYTHING else — ``gate-error``, ``occupant-tables-unreadable``,
+    ``occupant-unresolvable``, the ``unknown`` fallback tail, any unknown
+    reason, a reason-less row — is TRANSIENT ⇒ the monitor ACTS (fail toward
+    action, never toward blindness).
     """
+    if str(outcome or "") in DETERMINISTIC_REFUSAL_OUTCOMES:
+        return True
     tokens = _refusal_reason_tokens(outcome, detail)
     if not tokens:
         return False

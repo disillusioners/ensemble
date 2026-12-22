@@ -1,4 +1,4 @@
-.....F...........................................                        [100%]
+.....F
 =================================== FAILURES ===================================
 _______________________ test_p_d_stand_down_main_not_up ________________________
 
@@ -14,4 +14,5 @@ E         + attempted
 test_monitor_pin.py:353: AssertionError
 =========================== short test summary info ============================
 FAILED test_monitor_pin.py::test_p_d_stand_down_main_not_up - AssertionError:...
-1 failed, 48 passed in 5.18s
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 5 passed in 3.49s

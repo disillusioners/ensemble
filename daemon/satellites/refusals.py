@@ -35,6 +35,12 @@ the reported code is deterministic):
    unset / 0 / ephemeral (boot-smoke hardening: a source-mode or rig boot with
    an unstable main port must never arm the kill path)
 
+The CALLER's fallback tail — ``refused-predicate:unknown``
+(:data:`UNCLASSIFIED_PREDICATE`) — is emitted when the refusal module answers
+``refused=True`` but carries NO code. It is part of the CLOSED vocabulary
+(:data:`PREDICATE_TAILS`) and is classified TRANSIENT by the monitor (a "no
+code returned" condition is not a static fact — fail toward action).
+
 The metrics leg uses :func:`daemon.services.metrics_listener.derive_metrics_port`
 (the RESOLVED inventory value — the explicit ``LIMITS_METRICS_LISTENER_PORT``
 escape hatch wins over ``main+1``), NEVER local "main+1" arithmetic. When the
@@ -122,6 +128,16 @@ MAX_PORT = 65535
 EPHEMERAL_PORT_MIN = 32768
 EPHEMERAL_PORT_MAX = 60999
 
+#: The UNCLASSIFIED predicate tail — the shape the CALLER falls back to when
+#: the refusal module answers ``refused=True`` but carries NO code (a
+#: "no code returned" condition — NOT a static fact). It is DECLARED here (not
+#: left to fall out of the vocabulary by accident) so the monitor's
+#: classification is explicit: it is TRANSIENT (fail toward action, never
+#: toward blindness) — see ``daemon.satellites.monitor.TRANSIENT_PREDICATE_TAILS``.
+#: The outcome string stays ``refused-predicate:unknown`` (vocabulary
+#: stability — a rename would break every historical row's shape).
+UNCLASSIFIED_PREDICATE = "unknown"
+
 #: The CLOSED list of every ``refused-predicate:<tail>`` this module can emit
 #: (the pre-cutover sibling first, then the port legs in the module docstring's
 #: pinned evaluation order; the TUPLE order is documentary — the SET is what
@@ -131,6 +147,11 @@ EPHEMERAL_PORT_MAX = 60999
 #: deterministic by DEFAULT (a static fact is never retried forever) and a
 #: runtime-READ refusal must be declared transient explicitly, never by
 #: omission.
+#:
+#: The list is CLOSED over the WHOLE ``refused-predicate:*`` surface — it
+#: includes the CALLER's fallback tail (:data:`UNCLASSIFIED_PREDICATE`), so an
+#: undeclared tail can never reappear silently (the vocabulary pin asserts
+#: the membership).
 PREDICATE_TAILS: tuple[str, ...] = (
     "legacy-views-unit-present",
     "port-unset",
@@ -141,6 +162,7 @@ PREDICATE_TAILS: tuple[str, ...] = (
     "own-metrics-listener",
     "other-deployment-port",
     "main-port-ephemeral",
+    UNCLASSIFIED_PREDICATE,
 )
 
 
@@ -400,6 +422,7 @@ __all__ = [
     "PORT_FLOOR",
     "PREDICATE_TAILS",
     "Refusal",
+    "UNCLASSIFIED_PREDICATE",
     "check_legacy_views_unit",
     "check_preprobe_refusals",
 ]

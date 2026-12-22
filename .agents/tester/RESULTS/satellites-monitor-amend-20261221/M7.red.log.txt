@@ -1,4 +1,4 @@
-F.............F..................................                        [100%]
+F
 =================================== FAILURES ===================================
 ________ test_p_a_dropped_satellite_bounded_attempts_then_loud_terminal ________
 
@@ -17,55 +17,12 @@ ________ test_p_a_dropped_satellite_bounded_attempts_then_loud_terminal ________
 >       assert len(fixture.alarms) == 1
 E       assert 0 == 1
 E        +  where 0 = len([])
-E        +    where [] = <test_monitor_pin.Fixture object at 0x724338d46120>.alarms
+E        +    where [] = <test_monitor_pin.Fixture object at 0x79947c043b60>.alarms
 
 test_monitor_pin.py:262: AssertionError
 ------------------------------ Captured log call -------------------------------
-ERROR    daemon.satellites:monitor.py:1274 satellite re-ensure exhausted (5/5) deployment=dev-fenced-rig ensure_outcome=start-failed:unit-busy — cooling down 600s
-___________ test_p_i_production_alarm_shape_lands_one_anomaly_report ___________
-
-    async def test_p_i_production_alarm_shape_lands_one_anomaly_report():
-        """The PRODUCTION alarm closure (``make_default_alarm``) really lands.
-    
-        The monitor's alarm leg is the house closure api.py wires
-        (``make_default_alarm(anomaly_service)``) — its signature is
-        ``alarm(outcome, detail_dict)``, ONE dict. A kwargs-style call raises
-        TypeError, the monitor's except swallows it and the nest-anomaly record
-        NEVER lands — the loud terminal would be silent. This pin drives the
-        exhausted path with the REAL closure over a fake anomaly service and
-        asserts exactly ONE report (M7 — the alarm call dropped — turns it RED).
-        """
-        from daemon.satellites.ensure import make_default_alarm
-    
-        reports: List[dict] = []
-    
-        class _FakeAnomalyService:
-            async def accept_report(self, **kwargs):
-                reports.append(kwargs)
-    
-        fixture = Fixture()
-        repo = FakeRepo()
-        clock = Clock()
-        monitor = _build(
-            fixture,
-            repo,
-            clock,
-            alarm=make_default_alarm(_FakeAnomalyService()),
-        )
-    
-        for _ in range(5):
-            await monitor.run_once()
-    
-        assert repo.count(OUTCOME_REENSURE_EXHAUSTED) == 1
->       assert len(reports) == 1, "the loud terminal must land exactly one anomaly report"
-E       AssertionError: the loud terminal must land exactly one anomaly report
-E       assert 0 == 1
-E        +  where 0 = len([])
-
-test_monitor_pin.py:533: AssertionError
------------------------------- Captured log call -------------------------------
-ERROR    daemon.satellites:monitor.py:1274 satellite re-ensure exhausted (5/5) deployment=dev-fenced-rig ensure_outcome=start-failed:unit-busy — cooling down 600s
+ERROR    daemon.satellites:monitor.py:1311 satellite re-ensure exhausted (5/5) deployment=dev-fenced-rig ensure_outcome=start-failed:unit-busy — cooling down 600s
 =========================== short test summary info ============================
 FAILED test_monitor_pin.py::test_p_a_dropped_satellite_bounded_attempts_then_loud_terminal
-FAILED test_monitor_pin.py::test_p_i_production_alarm_shape_lands_one_anomaly_report
-2 failed, 47 passed in 4.45s
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed in 2.93s

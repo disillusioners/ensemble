@@ -33,6 +33,10 @@ Sequence (design §1 + §15a + §15b), every step audited (D8):
    release answers.
 7. **cancellation** ⇒ a terminal ``ensure:interrupted`` row (never leave a run
    ending on a bare ``kill-pending``).
+7b. **an unexpected exception** ⇒ a terminal ``ensure:exception`` row (the
+   RESERVED code for a generic body failure — ``ensure:interrupted`` is
+   reserved for the CANCELLATION path above, so alert triage reads the
+   outcome name correctly).
 
 Everything is injectable (a :class:`SatelliteEnsureDeps` dataclass; keyword
 overrides on :func:`satellite_ensure`) so the whole flow is unit-testable with
@@ -127,6 +131,12 @@ __all__ = [
 #: terminal row for the same reason ``ensure:interrupted`` exists: no run may
 #: end on a bare ``kill-pending``/``killed``). The audit vocabulary stays the
 #: documented one — the error itself is carried in ``detail``.
+#:
+#: M27 (approver ruling): the generic BODY catch-all commits the RESERVED
+#: ``ensure:exception`` outcome — NOT ``ensure:interrupted``, which stays
+#: reserved for the CANCELLATION path (``CancelledError`` between kill and
+#: start). Triage must be able to read the outcome name and know whether the
+#: run was CANCELLED or RAISED.
 _ERROR_PHASE_KEY = "phase"
 
 _UNIT_ACTIVE_STATES = ("active", "activating", "reloading")
@@ -882,7 +892,15 @@ async def satellite_ensure(
             )
         )
         if bool(_get(refusal, "refused", False)):
-            code = _get(refusal, "code") or f"{REFUSED_PREDICATE_PREFIX}unknown"
+            # The refusal module answered "refused" but carried NO code ⇒ the
+            # DECLARED unclassified tail (`refused-predicate:unknown`). The
+            # outcome string is unchanged (vocabulary stability); the tail is
+            # part of the CLOSED vocabulary in refusals.py and is classified
+            # TRANSIENT by the monitor (a "no code returned" condition is not
+            # a static fact — fail toward action).
+            code = _get(refusal, "code") or (
+                f"{REFUSED_PREDICATE_PREFIX}{RF.UNCLASSIFIED_PREDICATE}"
+            )
             detail = {"refusal_detail": _get(refusal, "detail", "")}
             await auditor.finish(
                 code, to_thread=deps.to_thread, deployment=deployment, detail=detail
@@ -997,17 +1015,23 @@ async def satellite_ensure(
             "error": f"{type(exc).__name__}: {exc}",
             "suspected_cause": "unexpected-error",
         }
+        # M27 (approver ruling): the generic BODY catch-all commits the
+        # RESERVED ``ensure:exception`` code — NOT ``ensure:interrupted``
+        # (that name is reserved for the CANCELLATION path above: a
+        # ``CancelledError`` between kill and start). Alert triage must be
+        # able to read the outcome name and know whether the run was
+        # CANCELLED or RAISED.
         # DD1: the catch-all routes through the emitter (log + row), then the
         # alarm — an unexpected error is never silent.
         await auditor.finish(
-            OUTCOME_ENSURE_INTERRUPTED,
+            OUTCOME_ENSURE_EXCEPTION,
             to_thread=deps.to_thread,
             deployment=deployment,
             detail=detail,
             alarm=alarm,
             fire_alarm=True,
         )
-        return EnsureResult(OUTCOME_ENSURE_INTERRUPTED, detail=detail)
+        return EnsureResult(OUTCOME_ENSURE_EXCEPTION, detail=detail)
 
 
 # ───────────────────────────────────────────────────────────────────────────
@@ -1081,7 +1105,9 @@ async def _commit_kill_pending_or_fail(
             **(fail_extra or {}),
         }
         # N3: the terminal row's OUTCOME names the failure itself (the constant
-        # exists in models.py) — never a generic ``ensure:interrupted``.
+        # exists in models.py) — never a generic ``ensure:exception`` (the
+        # body's own catch-all code) nor ``ensure:interrupted`` (the
+        # cancellation code).
         await auditor.finish(
             OUTCOME_KILL_PENDING_WRITE_FAILED,
             to_thread=deps.to_thread,
@@ -1460,8 +1486,10 @@ async def _handle_living(
     old_release = _get(verdict, "release")
     # M18: the write-ahead tail is shared with the not-living branch via
     # `_commit_kill_pending_or_fail` (one shape: commit fails ⇒ terminal
-    # ensure:interrupted row + alarm + this result, NO signal). `version_detail`
-    # rides the failure detail (fail_extra) so the row keeps the version context.
+    # `kill-pending-write-failed` row + alarm + this result, NO signal — NOT
+    # the generic `ensure:exception` / `ensure:interrupted` codes).
+    # `version_detail` rides the failure detail (fail_extra) so the row keeps
+    # the version context.
     fail, kill_pending_id = await _commit_kill_pending_or_fail(
         auditor=auditor,
         deps=deps,
@@ -2424,7 +2452,19 @@ def ensure_task_done_callback(
     logger: Optional[logging.Logger] = None,
     deployment_name: str = "views",
 ) -> None:
-    """DD7 — the satellite-ensure task's done-callback (never raises)."""
+    """DD7 — the satellite-ensure task's done-callback (never raises).
+
+    THE DEDUPE (M27): exactly ONE ``ensure:exception`` row per failed run.
+
+    * the task was CANCELLED ⇒ the ensure BODY committed the terminal
+      ``ensure:interrupted`` row (the cancellation code is reserved for
+      cancellation) ⇒ the callback only logs;
+    * the task RAISED ⇒ the body's own catch-all never ran (it swallows the
+      error and commits ``ensure:exception`` itself) ⇒ the callback owns the
+      ONE ``ensure:exception`` row + alarm;
+    * the task RETURNED ⇒ the body committed the terminal row and returned it
+      ⇒ the callback only logs (never a second row).
+    """
     lg = logger or logging.getLogger(__name__)
     try:
         exc = task.exception()
@@ -2454,6 +2494,11 @@ def ensure_task_done_callback(
             "suspected_cause": "unexpected-error",
         }
         lg.error("[Satellites] ensure task RAISED: %s", detail["error"])
+        # M27: the task RAISED ⇒ the ensure BODY's catch-all did NOT commit a
+        # row (it swallows its own errors and returns an EnsureResult) ⇒ the
+        # callback owns the ONE `ensure:exception` row + alarm. The RESERVED
+        # code is `ensure:exception` (`ensure:interrupted` stays the
+        # cancellation code) — so triage reads the outcome name correctly.
         _schedule_ensure_exception_row(repo, alarm_fn, detail, lg)
         return
     try:
@@ -2470,6 +2515,23 @@ def ensure_task_done_callback(
         lg.warning(
             "[Satellites] ensure task finished without an EnsureResult (result=%r)",
             result,
+        )
+        return
+    # M27: the DEDUPE, made EXPLICIT — the ensure BODY committed the terminal
+    # row and returned it as the result, so the done-callback NEVER writes a
+    # second row (one run ⇒ exactly ONE row + ONE alarm). The body-committed
+    # name for a generic failure is the RESERVED `ensure:exception` (the
+    # cancellation path commits `ensure:interrupted` — the CANCELLED branch
+    # above); the check below names THAT outcome, so a future body change
+    # that renamed the committed code could not silently double-write.
+    if str(outcome) == OUTCOME_ENSURE_EXCEPTION:
+        lg.log(
+            outcome_log_level(str(outcome)),
+            "[Satellites] ensure terminal outcome=%s detail=%s (the "
+            "ensure:exception row was committed by the ensure body — the "
+            "done-callback does NOT write a second row)",
+            outcome,
+            _json(detail),
         )
         return
     # DD1: log only — the row was already committed by the ensure (dedupe).
