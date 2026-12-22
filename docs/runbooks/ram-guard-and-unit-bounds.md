@@ -1874,12 +1874,17 @@ visible false refusal on a read-only grep is worse than the residual it closes.
   guard logs the not-modelled classes so the coverage limit is observable.
 * a **substitution past the depth cap** (2 levels) — likewise reported.
 * the **wrapper grammars** are hand-written, not exhaustive: a wrapper flag whose value-takingness
-  is unknown has its next token consumed **and** that token treated as a candidate position, but a
-  wrapper whose grammar is *wrong* could still hide the payload.
+  is unknown has its next token consumed **and** that token treated as a candidate position — and since
+  iteration 005 the candidate is CHASED through every class the guard models (the interpreters, the
+  `eval`, the runners, the lock file), so a *wrong* wrapper grammar no longer hides the payload behind
+  that token.  What it can still hide is a payload in a shape the guard does **not** model at all — an
+  option whose value is a script the guard has no rule for (`wrapper --script '…'`): the candidate is a
+  string, and a string is not chased.
 * **F1 — an ATTACHED value flag followed by an interpreter / `eval` / substitution chain**
   (`nice -n5 sh -c 'systemd-run --unit=escape true'`) was **ALLOWED**; it is now **REFUSED** — the
   attached-value grammar and the candidate chase are **CLOSED** (measured 2026-12-22: the pre-fix
-  module missed 312 of the 416 enumerated rows, the fixed module misses **0**). The full statement is
+  module missed **300** of the 416 enumerated rows — 200 root-scan + 100 unit-spawn — and 8 of the
+  TWINS; the fixed module misses **0**). The full statement is
   §K.3.d.1 **F1**.
 * a **`su`-prefixed payload** — `su -c 'systemd-run --unit=x true'` was **ALLOWED** (executed
   2026-12-09: `su` was an UNKNOWN leading token and the CLOSED set stopped the scan at it); it is now
