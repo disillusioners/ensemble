@@ -178,6 +178,54 @@ def _ephemeral_post_call_reconcile(workdir: str | None) -> str | None:
         return None
 
 
+async def _ephemeral_post_call_reconcile_offloop(workdir: str | None) -> str | None:
+    """The OFF-LOOP arm of the post-call reconciler (the loop-starve fix).
+
+    The reconciler's cost is O(delta) — ONE scoped ``git status`` plus a
+    per-path classify — and it ran INLINE on the event loop: 13/22 wedge
+    captures had the loop starved 15–25 s at a time by THIS call.  With
+    the seat switch on (the default) the SAME sync function runs in a
+    default-executor worker thread (``asyncio.to_thread``), so the loop
+    stays responsive while the reconcile finishes.
+
+    The cost: one default-executor worker per CONCURRENT reconcile (≤ ~9
+    concurrent bash calls — ACCEPTED by the commission).  The durable-stamp
+    lane keeps its OWN bounded executor (see the orphan-reaper comment
+    above): a reconcile must not pin the default executor's threads for
+    the full command timeout the way a spawn burst does.
+
+    Never raises: the worker's exception is caught and logged (the
+    commit-intent guard remains the last preventive layer).  CancelledError
+    is a BaseException and propagates untouched — the sync function's
+    never-raises contract covers Exception only.
+
+    With the seat switch OFF the SYNC path runs inline — today's
+    behavior, byte-identical.
+    """
+    try:
+        from daemon.services.ephemeral_bash import (
+            reconcile_offload_enabled as _offload_enabled,
+        )
+    except Exception as exc:
+        logger.warning(
+            "bash: off-loop seat switch unavailable (%s: %s) — reconciling "
+            "inline (pre-fix behavior)",
+            type(exc).__name__, exc,
+        )
+        return _ephemeral_post_call_reconcile(workdir)
+    if not _offload_enabled():
+        return _ephemeral_post_call_reconcile(workdir)
+    try:
+        return await asyncio.to_thread(_ephemeral_post_call_reconcile, workdir)
+    except Exception as exc:
+        logger.warning(
+            "bash: off-loop ephemeral reconciler failed (%s: %s) — skipped; "
+            "the commit-intent guard remains the last preventive layer",
+            type(exc).__name__, exc,
+        )
+        return None
+
+
 def _apply_output_compaction(content: str, command=None) -> str:
     """Run the domain compactor, degrading to no compaction on failure.
 
@@ -2149,7 +2197,7 @@ async def bash(
                 # timed-out command still WROTE what it wrote before the
                 # kill (the same completion path the plain timeout takes).
                 if _ephemeral_reconcile_armed:
-                    _eph_note = _ephemeral_post_call_reconcile(workdir)
+                    _eph_note = await _ephemeral_post_call_reconcile_offloop(workdir)
                     if _eph_note:
                         output_parts.append(_eph_note)
                 # The COINCIDENCE — the timeout won the race against the
@@ -2168,7 +2216,7 @@ async def bash(
             # T2.5: a timed-out command still WROTE what it wrote before
             # the kill — the reconciler runs on this completion path too.
             if _ephemeral_reconcile_armed:
-                _eph_note = _ephemeral_post_call_reconcile(workdir)
+                _eph_note = await _ephemeral_post_call_reconcile_offloop(workdir)
                 if _eph_note:
                     content = f"{content}\n{_eph_note}"
             return content + f"ERROR: Command timed out after {timeout} seconds"
@@ -2195,7 +2243,7 @@ async def bash(
         # report-only).  Runs ONLY when the tripwire armed it; the note
         # rides AFTER every truncation surface so it is never swallowed.
         if _ephemeral_reconcile_armed:
-            _eph_note = _ephemeral_post_call_reconcile(workdir)
+            _eph_note = await _ephemeral_post_call_reconcile_offloop(workdir)
             if _eph_note:
                 result = f"{result}\n{_eph_note}"
         return result
