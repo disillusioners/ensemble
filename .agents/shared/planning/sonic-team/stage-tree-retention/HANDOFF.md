@@ -88,3 +88,35 @@ none — the longest commands were the payload suite (88 s) and the real-host dr
 
 ## Complexity self-assessment
 medium — assessed after the plan and BEFORE dispatch, and the FIX ROUND stayed inside the same band (no new architecture: two files in one module, one doc section in another, the same disjoint partition; the reviewer's findings were defect repairs inside the existing spec, not a re-design). No handover raised; no override.
+
+## GATE r2 — the commission closed FAIL (honest record; the fix belongs to a FOLLOW-UP commission)
+
+Gate r2 first lines, verbatim:
+- `SONIC-VERDICT: FAIL (rule 6: max-1 fix attempt spent; fresh re-verify still NEEDS-REVISION)`
+- `REVIEW: NEEDS-REVISION` — sonic-reviewer r2 `f178ee7d-0eb0-43e9-afe8-590532ffa2be`
+- `TEST: PASS` — sonic-tester r2 `420dcf77-8a8d-4748-83ff-b60e9d79ab6c` (narrow scope after a step-budget cut: m1/m2/m3 RED, m4 unproven)
+
+Gate r2 ran on tip `28955f23c` (the tip this lane pushed). The ONE fix attempt (rule 6) was spent in round 1; the fresh re-verify still returned NEEDS-REVISION, so the commission is closed FAIL with no third attempt and no softened wording.
+
+### BLOCKING R1 — a round-1 REGRESSION in `main()` (the skip-incomplete branch was dropped)
+The round-1 rewrite dropped the `skip-incomplete` branch in `main()`: `evaluate_tree` RETURNS that action at `:591` (wt_error) and `:610` (status-failed), but `main` only handles `delete` (`:747`) and `keep`/`skip` (`:753`) — so the action FALLS THROUGH to the delete path. Compounding it: `registered_set` is empty whenever `wt_error` is set (`:711-713`), so an apply run archives + `rmtree`s a standalone clone WITHOUT the local-only-tip proof, and a dry run prints `WOULD-DELETE … rc=0`. Round 0 HAD the branch (`01b791659:635`); the round-1 rewrite lost it. No test in either round covers `wt_error` / `status-failed` — which is exactly why the tester's leg stayed green.
+Per the leader's instruction this defect is NOT fixed in this turn: the commission is closed and the fix belongs to a FOLLOW-UP commission with a fresh fix budget. The follow-up must (a) restore the `skip-incomplete` handling in `main()` (both call sites) so an incomplete census never reaches the delete path, (b) keep `registered_set` honest when `wt_error` is set, and (c) add the missing pins: wt_error → no deletion + non-zero rc in BOTH modes; status-failed → the tree is skipped, never archived/removed.
+
+### Round-1 fix status per reviewer finding (the PARTIAL/FIXED table)
+| Finding | Status after round 1 | Note |
+|---|---|---|
+| F1 — dry-run must not claim side effects | PARTIAL (via R1) | the `WOULD-DELETE` label is in place for the ordinary path, but the dropped `skip-incomplete` branch relabels an incomplete-plan candidate as `WOULD-DELETE` |
+| F2 — incomplete keep-set must fail closed | PARTIAL (via R1) | the unreadable/0-byte `journal-history` guard fails closed, but apply still archives + removes on the `skip-incomplete` action |
+| F3 — archive-first must not lose or choke on files | FIXED | `git status --porcelain -z -uall`, NUL records, rename second-field consumed |
+| F4 — standalone-clone candidate set | FIXED | `refs/heads/*` + `HEAD` + `refs/stash` + `refs/tags/*` (peeled), each proven a remote sha or an ancestor of `origin/latest` |
+| F5 — prune expiry bound | FIXED | `git worktree prune --verbose --expire=1.week.ago`, once, apply, ≥1 registered removal |
+| F6 — receipt written at decision time with fsync | FIXED | `MANIFEST` fsync + `ARCHIVED` line fsync'd before the removal; verdict line after |
+| F7 — /proc re-scan before each removal | fixed but UNPINNED | implemented in round 1; no test covers it (a gap the follow-up commission should close) |
+
+### Non-blocking findings carried to the follow-up commission (disclosed, not fixed here)
+- R2 — a live `state.json` with NO `history` key yields an empty staged set and no problem (the current journal always carries `history`); worth a defensive pin.
+- R3 — `unreadable_procs` is reported on STDOUT only; round 0 also wrote it into RECEIPT, round 1 dropped that (the receipt now carries the per-tree lines, the df footer and `prune_expire=`, but not the /proc census count).
+- R4 — the `.agents/tester/PACKS.md` row still says "16 passed" at `db2aa2d08`; the suite is now 30 nodes, so the row's last-run stamp is stale.
+- F7 remains unpinned (see the table above).
+- Per-file archive copies are NOT fsync'd — only `MANIFEST.sha256` and the receipt lines are; the "everything is fsync'd" phrasing earlier in this file (the F6 bullet) OVERCLAIMS at that level.
+- A failed RECEIPT append sets the pass `incomplete` but does NOT abort the removal that follows it (the archive files and the manifest are already on disk, but the receipt line for the tree can be missing).
