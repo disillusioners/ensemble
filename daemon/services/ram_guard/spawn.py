@@ -588,6 +588,10 @@ def _skip_wrapper_args(
     :func:`_skip_wrapper_args_with_positions` (same decisions, same
     order): the token after an UNKNOWN flag is consumed AND returned as
     a CANDIDATE command position.
+
+    The DETECTORS use the positions view directly (a candidate's own argv
+    is the tokens that FOLLOW it); this view is kept for callers that
+    only need the tokens.
     """
     next_index, positions = _skip_wrapper_args_with_positions(tokens, index, base)
     return next_index, [tokens[position] for position in positions]
@@ -638,8 +642,8 @@ def _payload_positions(
     """
     positions: List[str] = []
     if depth >= TRIPWIRE_MAX_DEPTH:
-        # The depth cap is the documented global limit; it is reported by
-        # the coverage flags of the class that hit it.
+        # The depth cap is the tripwire's documented GLOBAL limit — the
+        # chase stops there, exactly like every other recursion does.
         return positions
     base = _tripwire_basename(tokens[position])
     if base in TRIPWIRE_INTERPRETER_TOKENS:
