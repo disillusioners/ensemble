@@ -31,7 +31,7 @@ SCRIPT = REPO_ROOT / "scripts" / "maintenance" / "stage_tree_retention.py"
 PYTHON = "/usr/bin/python3.12" if os.path.exists("/usr/bin/python3.12") else sys.executable
 GIT = shutil.which("git") or "git"
 
-VERDICTS = ("DELETED", "KEPT", "SKIPPED", "FAILED")
+VERDICTS = ("DELETED", "WOULD-DELETE", "KEPT", "SKIPPED", "FAILED")
 
 
 def git(cwd, *args, env=None, check=True):
@@ -74,6 +74,19 @@ def verdicts(stdout: str):
     return out
 
 
+def fields(stdout: str, name: str):
+    """``{key: value}`` for one tree's receipt line (``archived=``, ``head=``...)."""
+    for line in stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0] in VERDICTS and parts[1] == name:
+            out = {}
+            for token in parts[2:]:
+                key, _sep, value = token.partition("=")
+                out[key] = value
+            return out
+    raise AssertionError(f"no receipt line for {name} in:\n{stdout}")
+
+
 class Host:
     """A FAKE build host: bare remote + canonical repo + install root + trees."""
 
@@ -86,6 +99,10 @@ class Host:
         self.install = self.dir / "agents-ensemble"
         self.archive = self.tmp / "archive"
         self.trees = {}
+
+    @staticmethod
+    def now():
+        return datetime.now(timezone.utc)
 
     # -- fixture construction --------------------------------------------
     def build(self):
@@ -112,10 +129,6 @@ class Host:
         git(self.repo, "push", "origin", "latest")
         return self
 
-    @staticmethod
-    def now():
-        return datetime.now(timezone.utc)
-
     def commit(self, *, age_hours=240.0, name="c"):
         """A commit whose TIME is ``age_hours`` old; returns its sha."""
         when = self.now() - timedelta(hours=age_hours)
@@ -138,8 +151,12 @@ class Host:
             [GIT, "clone", str(self.remote), str(path)],
             check=True, capture_output=True,
         )
-        git(path, "config", "user.email", "tester@example.invalid")
-        git(path, "config", "user.name", "tester")
+        for key, value in (
+            ("user.email", "tester@example.invalid"),
+            ("user.name", "tester"),
+            ("commit.gpgsign", "false"),
+        ):
+            git(path, "config", key, value)
         self.trees[version] = path
         return path
 
@@ -151,31 +168,51 @@ class Host:
         if raw is not None:
             path.write_text(raw, encoding="utf-8")
             return path
-        events = []
-        for version in staged:
-            events.append({
-                "ts": "2026-12-20T00:00:00Z",
-                "event": "staged",
-                "detail": (
-                    f"release {version} staged at "
-                    f"/home/nea/agents-ensemble/releases/{version} "
-                    "(rollback_safe=true source=explicit=true) — awaiting ceremony"
-                ),
-            })
+        events = [{
+            "ts": "2026-12-20T00:00:00Z",
+            "event": "staged",
+            "detail": (
+                f"release {version} staged at "
+                f"/home/nea/agents-ensemble/releases/{version} "
+                "(rollback_safe=true source=explicit=true) — awaiting ceremony"
+            ),
+        } for version in staged]
         path.write_text(
             json.dumps({"current": current, "previous": previous, "history": events}),
             encoding="utf-8",
         )
         return path
 
-    def journal_history(self, events, name="2026-12-01T00:00:00Z.000000.json"):
-        """Write a ROTATED journal-history file (the evicted-events archive)."""
+    def journal_history(self, content, name="2026-12-01T00:00:00Z.000000.json"):
+        """Write a ROTATED journal-history file (``content`` verbatim)."""
         folder = self.install / "releases" / "journal-history"
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / name).write_text(json.dumps(events), encoding="utf-8")
-        return folder / name
+        path = folder / name
+        if isinstance(content, bytes):
+            path.write_bytes(content)
+        else:
+            path.write_text(content, encoding="utf-8")
+        return path
 
     # -- invocation -------------------------------------------------------
+    def shim_env(self, extra_body=""):
+        """A PATH shim: every ``git`` argv is logged, then the real git runs."""
+        shim_dir = self.tmp / "shim"
+        shim_dir.mkdir(exist_ok=True)
+        log = self.tmp / "git-argv.log"
+        shim = shim_dir / "git"
+        shim.write_text(
+            "#!/bin/sh\n"
+            f'printf "%s\\n" "$*" >> "{log}"\n'
+            + extra_body
+            + f'exec "{GIT}" "$@"\n',
+            encoding="utf-8",
+        )
+        shim.chmod(0o755)
+        env = os.environ.copy()
+        env["PATH"] = f"{shim_dir}{os.pathsep}{env.get('PATH', '')}"
+        return env, log
+
     def run(self, *extra, env=None, apply=False, json_out=False, timeout=240):
         cmd = [
             PYTHON, str(SCRIPT),
@@ -228,18 +265,23 @@ def test_not_a_build_host_without_stage_trees(host):
 def test_dry_run_deletes_nothing_and_writes_nothing(host):
     sha = host.commit(age_hours=240, name="old")
     tree = host.worktree("v0.32.100", sha)
+    (tree / "dirty.txt").write_text("dirty", encoding="utf-8")
     host.state(current="v0.32.200", previous="v0.32.199")
     proc = host.run()
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert tree.exists(), "dry-run deleted a tree"
     assert not host.archive.exists(), "dry-run wrote under the archive root"
-    assert verdicts(proc.stdout)["ensemble-src-wt-stage-v0.32.100"][0] == "DELETED"
+    name = "ensemble-src-wt-stage-v0.32.100"
+    assert verdicts(proc.stdout)[name] == ("WOULD-DELETE", "retention-24h")
+    # F1: a dry-run never claims a side effect it did not perform.
+    got = fields(proc.stdout, name)
+    assert got["archived"] == "0"
+    assert got["would_archive"] == "1"
 
 
 # -- the keep-set ------------------------------------------------------------
 
 def test_keep_set_live_staged_rollback_and_fresh(host):
-    old = host.commit(age_hours=240, name="old")
     live = host.commit(age_hours=240, name="live")
     newer = host.commit(age_hours=240, name="newer")
     older = host.commit(age_hours=240, name="older")
@@ -257,24 +299,41 @@ def test_keep_set_live_staged_rollback_and_fresh(host):
     got = verdicts(proc.stdout)
     assert got["ensemble-src-wt-stage-v0.32.200"] == ("KEPT", "live-current")
     assert got["ensemble-src-wt-stage-v0.32.201"] == ("KEPT", "staged-newer-than-live")
-    assert got["ensemble-src-wt-stage-v0.32.150"] == ("DELETED", "retention-24h")
-    assert got["ensemble-src-wt-stage-v0.32.199"] == ("DELETED", "retention-24h")
+    assert got["ensemble-src-wt-stage-v0.32.150"] == ("WOULD-DELETE", "retention-24h")
+    assert got["ensemble-src-wt-stage-v0.32.199"] == ("WOULD-DELETE", "retention-24h")
     assert got["ensemble-src-wt-stage-v0.32.202"] == ("KEPT", "under-24h")
-    assert old  # the fixture commits exist
+
+
+def test_keep_set_trees_survive_apply(host):
+    live = host.commit(age_hours=240, name="live")
+    newer = host.commit(age_hours=240, name="newer")
+    fresh = host.commit(age_hours=1, name="fresh")
+    live_tree = host.worktree("v0.32.200", live)
+    newer_tree = host.worktree("v0.32.201", newer)
+    fresh_tree = host.worktree("v0.32.202", fresh)
+    host.state(current="v0.32.200", previous="v0.32.199", staged=["v0.32.201"])
+    proc = host.run(apply=True)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    for tree in (live_tree, newer_tree, fresh_tree):
+        assert tree.exists(), f"apply removed a kept tree: {tree}"
+    got = verdicts(proc.stdout)
+    assert got["ensemble-src-wt-stage-v0.32.200"] == ("KEPT", "live-current")
+    assert got["ensemble-src-wt-stage-v0.32.201"] == ("KEPT", "staged-newer-than-live")
+    assert got["ensemble-src-wt-stage-v0.32.202"] == ("KEPT", "under-24h")
 
 
 def test_staged_event_in_rotated_journal_history_keeps_its_tree(host):
     sha = host.commit(age_hours=240, name="rot")
     host.worktree("v0.32.205", sha)
     host.state(current="v0.32.200", previous="v0.32.199")
-    host.journal_history([{
+    host.journal_history(json.dumps([{
         "ts": "2026-12-01T00:00:00Z",
         "event": "staged",
         "detail": (
             "release v0.32.205 staged at "
             "/home/nea/agents-ensemble/releases/v0.32.205 (rollback_safe=true)"
         ),
-    }])
+    }]))
     proc = host.run()
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert verdicts(proc.stdout)["ensemble-src-wt-stage-v0.32.205"] == (
@@ -295,7 +354,7 @@ def test_source_age_comes_from_the_commit_time_not_the_mtime(host):
     proc = host.run()
     assert proc.returncode == 0, proc.stdout + proc.stderr
     got = verdicts(proc.stdout)
-    assert got["ensemble-src-wt-stage-v0.32.100"][0] == "DELETED"
+    assert got["ensemble-src-wt-stage-v0.32.100"][0] == "WOULD-DELETE"
     assert got["ensemble-src-wt-stage-v0.32.101"] == ("KEPT", "under-24h")
 
 
@@ -346,11 +405,83 @@ def test_archive_first_writes_manifest_and_receipt_before_removal(host):
     assert manifest.exists(), "MANIFEST.sha256 was not written"
     digest = hashlib.sha256(b"hello").hexdigest()
     assert f"{digest}  ensemble-src-wt-stage-v0.32.100/dirty.txt" in manifest.read_text()
-    archived = day / "ensemble-src-wt-stage-v0.32.100" / "dirty.txt"
-    assert archived.exists(), "the dirty file was not archived"
+    assert (day / "ensemble-src-wt-stage-v0.32.100" / "dirty.txt").exists()
     receipt = (day / "RECEIPT.txt").read_text()
+    assert "ARCHIVED ensemble-src-wt-stage-v0.32.100 files=1" in receipt
     assert "DELETED ensemble-src-wt-stage-v0.32.100" in receipt
     assert "archived=1" in receipt
+
+
+def test_untracked_directory_is_archived_file_by_file(host):
+    sha = host.commit(age_hours=240, name="dir")
+    tree = host.worktree("v0.32.100", sha)
+    (tree / "newdir").mkdir()
+    (tree / "newdir" / "one.txt").write_text("one", encoding="utf-8")
+    (tree / "newdir" / "two.txt").write_text("two", encoding="utf-8")
+    host.state(current="v0.32.200", previous="v0.32.199")
+    proc = host.run(apply=True)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    day = host.day_dir()
+    manifest = (day / "MANIFEST.sha256").read_text()
+    for name, body in (("one.txt", b"one"), ("two.txt", b"two")):
+        rel = f"ensemble-src-wt-stage-v0.32.100/newdir/{name}"
+        assert (day / rel).exists(), f"{rel} was not archived (directory collapse?)"
+        assert f"{hashlib.sha256(body).hexdigest()}  {rel}" in manifest
+    assert "files=2" in (day / "RECEIPT.txt").read_text()
+
+
+def test_non_ascii_path_is_archived_at_its_literal_path(host):
+    sha = host.commit(age_hours=240, name="uni")
+    tree = host.worktree("v0.32.100", sha)
+    name = "\u00b5-file.txt"  # a µ byte sequence in the filename
+    (tree / name).write_text("micro", encoding="utf-8")
+    host.state(current="v0.32.200", previous="v0.32.199")
+    proc = host.run(apply=True)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    day = host.day_dir()
+    rel = f"ensemble-src-wt-stage-v0.32.100/{name}"
+    assert (day / rel).exists(), "the non-ASCII path was not archived literally"
+    digest = hashlib.sha256(b"micro").hexdigest()
+    assert f"{digest}  {rel}" in (day / "MANIFEST.sha256").read_text(encoding="utf-8")
+
+
+def test_rename_record_archives_the_destination(host):
+    sha = host.commit(age_hours=240, name="ren")
+    (host.repo / "tracked.txt").write_text("tracked\n", encoding="utf-8")
+    git(host.repo, "add", "tracked.txt")
+    git(host.repo, "commit", "-m", "track", env=dated_env(host.now() - timedelta(days=5)))
+    sha = git(host.repo, "rev-parse", "HEAD").stdout.strip()
+    tree = host.worktree("v0.32.100", sha)
+    # A STAGED rename (no commit): HEAD stays reachable, porcelain emits R.
+    git(tree, "mv", "tracked.txt", "renamed.txt")
+    host.state(current="v0.32.200", previous="v0.32.199")
+    proc = host.run(apply=True)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert verdicts(proc.stdout)["ensemble-src-wt-stage-v0.32.100"][0] == "DELETED"
+    day = host.day_dir()
+    assert (day / "ensemble-src-wt-stage-v0.32.100" / "renamed.txt").exists(), (
+        "the rename DESTINATION was not archived")
+    manifest = (day / "MANIFEST.sha256").read_text()
+    digest = hashlib.sha256(b"tracked\n").hexdigest()
+    assert f"{digest}  ensemble-src-wt-stage-v0.32.100/renamed.txt" in manifest
+    assert "tracked.txt" not in manifest.replace("renamed.txt", "")
+
+
+def test_archived_line_survives_a_failed_removal(host):
+    sha = host.commit(age_hours=240, name="stick")
+    tree = host.worktree("v0.32.100", sha)
+    (tree / "left.txt").write_text("left", encoding="utf-8")
+    host.state(current="v0.32.200", previous="v0.32.199")
+    env, _log = host.shim_env('case "$*" in *"worktree remove"*) exit 1;; esac\n')
+    proc = host.run(apply=True, env=env)
+    assert proc.returncode != 0, "a failed removal must exit non-zero"
+    assert tree.exists(), "the shimmed removal still deleted the tree"
+    day = host.day_dir()
+    receipt = (day / "RECEIPT.txt").read_text()
+    assert "ARCHIVED ensemble-src-wt-stage-v0.32.100 files=1" in receipt, (
+        "the ARCHIVED line was not on disk before the removal attempt")
+    assert "FAILED ensemble-src-wt-stage-v0.32.100" in receipt
+    assert (day / "MANIFEST.sha256").exists()
 
 
 # -- fail-closed -------------------------------------------------------------
@@ -384,7 +515,51 @@ def test_dry_run_with_an_unparseable_journal_also_fails(host):
     assert tree.exists()
 
 
-# -- standalone clones --------------------------------------------------------
+@pytest.mark.parametrize(
+    "content, reason",
+    [(b"", "0-byte"), ("this is not json at all", "unparsable")],
+    ids=["zero-byte", "garbage"],
+)
+def test_unreadable_history_archive_makes_the_keep_set_incomplete(host, content, reason):
+    sha = host.commit(age_hours=240, name="old")
+    tree = host.worktree("v0.32.100", sha)
+    host.state(current="v0.32.200", previous="v0.32.199")
+    path = host.journal_history(content)
+
+    applied = host.run(apply=True)
+    assert applied.returncode != 0, "an incomplete keep-set must exit non-zero"
+    assert tree.exists(), "an incomplete keep-set still deleted a tree"
+    assert "WOULD-DELETE" not in applied.stdout
+    assert "DELETED" not in applied.stdout
+    assert verdicts(applied.stdout)["ensemble-src-wt-stage-v0.32.100"] == (
+        "SKIPPED", "keep-set-incomplete")
+    assert f"journal-history-incomplete: {path}" in applied.stdout
+    assert reason in applied.stdout
+    receipt = (host.day_dir() / "RECEIPT.txt").read_text()
+    assert "DELETED" not in receipt
+    assert not (host.day_dir() / "MANIFEST.sha256").exists(), "apply archived anyway"
+
+    dry = host.run()
+    assert dry.returncode != 0, "dry-run must also fail on an incomplete keep-set"
+    assert verdicts(dry.stdout)["ensemble-src-wt-stage-v0.32.100"] == (
+        "SKIPPED", "keep-set-incomplete")
+
+
+def test_incomplete_keep_set_reports_json_result(host):
+    sha = host.commit(age_hours=240, name="old")
+    host.worktree("v0.32.100", sha)
+    host.state(current="v0.32.200", previous="v0.32.199")
+    host.journal_history(b"")
+    proc = host.run(json_out=True)
+    assert proc.returncode != 0
+    payload = json.loads(proc.stdout)
+    assert payload["result"] == "journal-history-incomplete"
+    assert payload["rc"] != 0
+    assert payload["trees"][0]["verdict"] == "SKIPPED"
+    assert payload["trees"][0]["reason"] == "keep-set-incomplete"
+
+
+# -- standalone clones -------------------------------------------------------
 
 def test_clone_with_a_local_only_tip_is_skipped(host):
     clone = host.clone_tree("v0.32.150")
@@ -412,6 +587,59 @@ def test_clone_without_local_only_tips_is_removed(host):
     assert not clone.exists(), "the standalone clone was not removed"
 
 
+def test_clone_with_a_detached_head_on_an_unreachable_commit_is_skipped(host):
+    clone = host.clone_tree("v0.32.152")
+    (clone / "lost.txt").write_text("lost", encoding="utf-8")
+    git(clone, "add", "lost.txt")
+    git(clone, "commit", "-m", "lost", env=dated_env(host.now() - timedelta(days=5)))
+    lost = git(clone, "rev-parse", "HEAD").stdout.strip()
+    git(clone, "checkout", "--detach", lost)
+    git(clone, "checkout", "main")  # main stays at the published tip
+    git(clone, "checkout", "--detach", lost)
+    host.state(current="v0.32.200", previous="v0.32.199")
+    proc = host.run(apply=True)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert verdicts(proc.stdout)["ensemble-src-wt-stage-v0.32.152"][0] == "SKIPPED"
+    assert clone.exists(), "a clone detached on a lost commit was removed"
+
+
+def test_clone_with_a_stash_is_skipped(host):
+    clone = host.clone_tree("v0.32.153")
+    (clone / "README.md").write_text("stashed change\n", encoding="utf-8")
+    git(clone, "stash")
+    host.state(current="v0.32.200", previous="v0.32.199")
+    proc = host.run(apply=True)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert verdicts(proc.stdout)["ensemble-src-wt-stage-v0.32.153"] == (
+        "SKIPPED", "local-only-tips")
+    assert clone.exists(), "a clone holding a stash was removed"
+
+
+def test_clone_with_a_local_tag_on_an_unreachable_commit_is_skipped(host):
+    clone = host.clone_tree("v0.32.154")
+    (clone / "tagged.txt").write_text("tagged", encoding="utf-8")
+    git(clone, "add", "tagged.txt")
+    git(clone, "commit", "-m", "tagged", env=dated_env(host.now() - timedelta(days=5)))
+    git(clone, "tag", "-a", "local-tag", "-m", "a local annotated tag")
+    git(clone, "reset", "--hard", "origin/main")  # only the TAG holds the commit
+    host.state(current="v0.32.200", previous="v0.32.199")
+    proc = host.run(apply=True)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert verdicts(proc.stdout)["ensemble-src-wt-stage-v0.32.154"] == (
+        "SKIPPED", "local-only-tips")
+    assert clone.exists(), "a clone holding a local tag was removed"
+
+
+def test_clone_with_a_local_tag_on_a_reachable_commit_is_removed(host):
+    clone = host.clone_tree("v0.32.155")
+    git(clone, "tag", "reachable-tag", "origin/main")
+    host.state(current="v0.32.200", previous="v0.32.199")
+    proc = host.run(apply=True)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert verdicts(proc.stdout)["ensemble-src-wt-stage-v0.32.155"][0] == "DELETED"
+    assert not clone.exists(), "a clone with only reachable tags was not removed"
+
+
 # -- prune -------------------------------------------------------------------
 
 def test_worktree_prune_is_called_exactly_once(host):
@@ -420,25 +648,36 @@ def test_worktree_prune_is_called_exactly_once(host):
     host.worktree("v0.32.100", sha)
     host.worktree("v0.32.101", kept_sha)
     host.state(current="v0.32.200", previous="v0.32.199")
-    shim_dir = host.tmp / "shim"
-    shim_dir.mkdir()
-    log = host.tmp / "git-argv.log"
-    shim = shim_dir / "git"
-    shim.write_text(
-        "#!/bin/sh\n"
-        f'printf "%s\\n" "$*" >> "{log}"\n'
-        f'exec "{GIT}" "$@"\n',
-        encoding="utf-8",
-    )
-    shim.chmod(0o755)
-    env = os.environ.copy()
-    env["PATH"] = f"{shim_dir}{os.pathsep}{env.get('PATH', '')}"
+    env, log = host.shim_env()
     proc = host.run(apply=True, env=env)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     lines = [line for line in log.read_text().splitlines() if line.strip()]
     prunes = [line for line in lines if "worktree prune" in line]
     assert len(prunes) == 1, f"expected exactly one prune, got {prunes}"
     assert "--verbose" in prunes[0]
+    assert "--expire=1.week.ago" in prunes[0]
+
+
+def test_no_prune_in_dry_run(host):
+    sha = host.commit(age_hours=240, name="old")
+    host.worktree("v0.32.100", sha)
+    host.state(current="v0.32.200", previous="v0.32.199")
+    env, log = host.shim_env()
+    proc = host.run(env=env)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    lines = log.read_text().splitlines() if log.exists() else []
+    assert not [line for line in lines if "worktree prune" in line]
+
+
+def test_no_prune_for_a_clone_only_pass(host):
+    host.clone_tree("v0.32.160")
+    host.state(current="v0.32.200", previous="v0.32.199")
+    env, log = host.shim_env()
+    proc = host.run(apply=True, env=env)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    lines = log.read_text().splitlines() if log.exists() else []
+    assert not [line for line in lines if "worktree prune" in line], (
+        "a clone-only pass (0 registered removals) must not prune")
 
 
 # -- machine output -----------------------------------------------------------
@@ -457,9 +696,12 @@ def test_json_output_carries_every_tree_verdict(host):
     got = {r["name"]: r for r in payload["trees"]}
     assert set(got) == {"ensemble-src-wt-stage-v0.32.100", "ensemble-src-wt-stage-v0.32.101"}
     for record in got.values():
-        for field in ("verdict", "reason", "head", "age_h", "bytes", "registered", "archived"):
+        for field in ("verdict", "reason", "head", "age_h", "bytes",
+                      "registered", "archived", "would_archive"):
             assert field in record, f"{field} missing from {record}"
-    assert got["ensemble-src-wt-stage-v0.32.100"]["verdict"] == "DELETED"
+    doomed = got["ensemble-src-wt-stage-v0.32.100"]
+    assert doomed["verdict"] == "WOULD-DELETE"
+    assert doomed["archived"] == 0
     assert got["ensemble-src-wt-stage-v0.32.101"]["verdict"] == "KEPT"
-    assert got["ensemble-src-wt-stage-v0.32.100"]["registered"] is True
-    assert got["ensemble-src-wt-stage-v0.32.100"]["bytes"] > 0
+    assert doomed["registered"] is True
+    assert doomed["bytes"] > 0
