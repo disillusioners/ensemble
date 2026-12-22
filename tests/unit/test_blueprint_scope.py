@@ -431,10 +431,10 @@ def test_ac2_tool_bearing_byte_identical(role):
 # ── AC3 / GR4 — scope OFF: every receiver == pre-1a ──────────────────────────
 
 
-def test_ac3_scope_off_all_receivers_byte_identical_and_count_51():
+def test_ac3_scope_off_all_receivers_byte_identical_and_count_52():
     matched = _load_real_rows()
     receivers = _receivers()
-    assert len(receivers) == 51, f"derived {len(receivers)} receivers, expected 51"
+    assert len(receivers) == 52, f"derived {len(receivers)} receivers, expected 52"
     assert all((AGENTS_DIR / name / "meta.json").exists() for name in RECEIVER_OPT_OUT)
     full = _expected_full_block(matched)
     compact = _expected_compact_index(matched)
@@ -452,7 +452,7 @@ def test_ac15_progressive_off_scope_on_all_receivers():
     matched = _load_real_rows()
     receivers = _receivers()
     full = _expected_full_block(matched)
-    assert len(receivers) == 51
+    assert len(receivers) == 52
     for role, allow in receivers.items():
         render = _render(matched, _meta(allow), _corpus()[3][1], scope="1", progressive="0")
         assert _sha(render) == _sha(full), f"progressive-OFF drift for role {role}"

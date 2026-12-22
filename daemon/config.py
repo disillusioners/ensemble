@@ -1951,9 +1951,9 @@ class RamGuardConfig(BaseSettings):
         default=4294967296,
         ge=268435456,
         description=(
-            "The per-execution ceiling HARD CAP (4 GiB default) — the "
-            "absolute ceiling one execution can ever be granted, whatever "
-            "MemAvailable says. Env RAM_GUARD_CEILING_HARD_CAP_BYTES."
+            "The per-execution ceiling HARD CAP (4 GiB default) — caps the DERIVED ceiling (0.50 × "
+            "MemAvailable-at-spawn, floor 256 MiB, re-derived per spawn); the EXPLICIT RAM_GUARD_CEILING_MIB "
+            "path is NOT clamped to it (it returns ceiling_mib * MIB directly, ceiling.py:137-143). Env RAM_GUARD_CEILING_HARD_CAP_BYTES."
         ),
     )
 

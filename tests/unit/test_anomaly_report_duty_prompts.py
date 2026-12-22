@@ -102,8 +102,12 @@ HOME_ORDER: tuple[str, ...] = ("rule.md", "workflow.md", "soul.md")
 #: outside the scaffold's write scope; remediation is activation-day).
 #: MERGE 2026-11-13 (video-team -> latest): 49 walk (latest) + 4 video
 #: = 53 walk + 2 specials = 55 total.
-EXPECTED_TOTAL = 55
-EXPECTED_WALK = 53
+#: 2026-12-22 (BA agent lane — the ``ba`` agent dir): the new agent
+#: carries the byte-identical duty block as the LAST top-level section
+#: of its ``rule.md`` → 54 walk + 2 specials = 56 total.
+#: (Prior values before this change: 53 walk / 55 total.)
+EXPECTED_TOTAL = 56
+EXPECTED_WALK = 54
 EXPECTED_SPECIALS = 2
 
 #: The underscore specials — the two dirs the id-collapsed walk skips.
@@ -218,10 +222,15 @@ SEAL_UNTOUCHED_BASE_VALUES: dict[str, str] = {
 #: COMBINED v1.1+v1.2 rework (2026-11-13, +4 sonic-developer artifacts).
 #: MERGE 2026-11-13 (video-team -> latest): +16 video-team artifacts
 #: = 217, recounted from the merged manifest.
+#: 2026-12-22 (BA agent lane — the ``ba`` agent dir): +4 BA prompt
+#: artifacts = 221 (the baseline is re-stamped by the integration lane;
+#: until then this count pin is RED BY DESIGN — the manifest still
+#: carries the pre-BA 217 rows).
+#: (Prior value before this change: 217.)
 #: The COUNT is pinned so a NEW versioned artifact cannot appear
 #: silently.  PIN = GENERATOR OUTPUT COUNT.
 BASELINE_FILE = AGENTS_DIR / ".prompt-artifacts.sha256"
-BASELINE_EXPECTED_ENTRIES = 217
+BASELINE_EXPECTED_ENTRIES = 221
 
 
 # ---------------------------------------------------------------------------
