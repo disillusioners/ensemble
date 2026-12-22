@@ -18,11 +18,11 @@ lives in ONE implementation (``_terminal_outcome``), plus the paused
 branch (``_park_paused``).
 
 The ADDRESSED lane's terminal branch is deliberately NOT folded into
-``_terminal_outcome``: it mints the SAME durable row but delivers the
-(c′) PARENT NOTICE with a different shape (the excerpt-bearing notice
-text + the notice event) — a different sequence, not a copy. The pin
-below proves there is exactly ONE tagged-terminal implementation and
-exactly TWO ``_mint_proposal`` call sites (one per distinct lane).
+``_terminal_outcome``: since the 2026-12-21 truthfulness ruling it does
+not exist any more — a ``to:`` route NEVER mints a proposal row and NEVER
+wakes the addressee (it is HELD for the addressee and reported). The pin
+below proves there is exactly ONE ``_mint_proposal`` call site — the
+tagged terminal branch owns the mint.
 
 The mutation leg: removing the ``if at_boot:`` guard inside
 ``_terminal_outcome`` MUST redden the boot pair-#2 pin (the
@@ -108,13 +108,20 @@ class TestTheH2Extraction:
         self,
     ) -> None:
         """The mint + admission + cursor-advance + at_boot sequence
-        exists ONCE. The addressed lane keeps its own (different)
-        sequence — so there are exactly TWO ``_mint_proposal`` call
-        sites, one per distinct lane."""
-        assert SOURCE.count("await self._mint_proposal(") == 2, (
-            "the mint must have exactly two call sites: the tagged "
-            "terminal branch (inside _terminal_outcome) and the "
-            "addressed terminal branch (the c′ notice lane)"
+        exists ONCE.
+
+        Since the 2026-12-21 truthfulness ruling there is exactly ONE
+        ``_mint_proposal`` call site: the tagged terminal branch (inside
+        ``_terminal_outcome``). The ADDRESSED lane no longer mints at all
+        — a ``to:`` route is HELD for the addressee, never bounced — so
+        the second call site is GONE (it used to carry the (c′) parent
+        notice). The pin's INTENT is preserved: one mint implementation
+        per distinct lane, and the terminal branch owns the mint.
+        """
+        assert SOURCE.count("await self._mint_proposal(") == 1, (
+            "the mint must have exactly one call site: the tagged "
+            "terminal branch (inside _terminal_outcome) — the addressed "
+            "lane no longer mints (a route is held, never bounced)"
         )
         terminal_start = SOURCE.index("    async def _terminal_outcome(")
         terminal_end = SOURCE.index("    async def _park_paused(")
@@ -134,9 +141,24 @@ class TestTheH2Extraction:
         )
 
     def test_the_parked_branch_lives_in_exactly_one_place(self) -> None:
-        assert SOURCE.count("await self._park_paused(") == 2, (
-            "both paused callers (the tagged lane + the CAS-miss "
-            "re-route) go through the ONE helper"
+        """ONE implementation of the parked branch — every caller goes
+        through it.
+
+        The count of CALL SITES grew from two to three: the 2026-12-21
+        truthfulness lane added the third caller (the terminal branch's
+        "the seat turned out to be PAUSED" seam — a paused seat is
+        parked, never woken). The pin's INTENT is unchanged and
+        SHARPENED: there is exactly ONE implementation of the parked
+        branch, and every caller routes through it (no copy of the
+        paused logic anywhere).
+        """
+        assert SOURCE.count("    async def _park_paused(") == 1, (
+            "the parked branch must have exactly ONE implementation"
+        )
+        assert SOURCE.count("await self._park_paused(") == 3, (
+            "every paused caller (the tagged lane, the CAS-miss re-route "
+            "and the terminal branch's paused seam) goes through the ONE "
+            "helper"
         )
         # The audit emission of the parked outcome lives in the helper
         # only — the other occurrences are the ADDRESSED lane's own
