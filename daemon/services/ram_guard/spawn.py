@@ -433,6 +433,79 @@ def _is_env_assignment(token: str) -> bool:
     )
 
 
+#: The four ways a wrapper's OWN flag token can take its value.
+#:
+#: * ``value-next``     — the value is the NEXT token (``nice -n 5``).
+#: * ``value-attached`` — the value is INSIDE the token (``nice -n5``,
+#:   ``timeout --signal=9``): nothing more is consumed, so the NEXT token
+#:   is the PAYLOAD — never a swallowed candidate.
+#: * ``non-value``      — the flag takes no value (``sudo -H``).
+#: * ``unknown``        — the flag is in NEITHER grammar: its
+#:   value-takingness cannot be established.
+_FLAG_VALUE_NEXT = "value-next"
+_FLAG_VALUE_ATTACHED = "value-attached"
+_FLAG_NON_VALUE = "non-value"
+_FLAG_UNKNOWN = "unknown"
+
+
+def _wrapper_flag_kind(base: str, flag: str) -> str:
+    """How the wrapper ``base``'s OWN flag token ``flag`` takes its value.
+
+    **The ATTACHED value (the F1 grammar).**  A short option's value may
+    be GLUED to it (``nice -n5``, ``stdbuf -oL``, ``timeout -s9``,
+    ``ionice -c3``, ``taskset -c0``, ``xargs -n1``) and a long option's
+    value is attached with ``=`` (``timeout --signal=9``).  Such a flag
+    takes NOTHING more from the command line: the token that follows it
+    is the wrapper's PAYLOAD, not the flag's value.
+
+    Before this the glued form was an UNKNOWN flag, so the scanner
+    swallowed the payload as a possible flag VALUE and returned it as a
+    bare CANDIDATE — a candidate is checked as ONE command word and is
+    never chased as an interpreter, so ``nice -n5 sh -c '…'`` hid the
+    whole payload behind the glued value.  The spaced twin
+    (``nice -n 5 sh -c '…'``) was refused: the same command, two
+    verdicts.
+
+    **The SHORT CLUSTER** (``-n5``, ``-nH``, ``-vk``) is walked letter by
+    letter, the GNU way: a value-taking letter swallows the REST of the
+    cluster as its value; a no-value letter is stepped over; an
+    unrecognised letter makes the WHOLE cluster unknown.
+    """
+    value_flags = WRAPPER_VALUE_FLAGS.get(base, frozenset())
+    non_value_flags = WRAPPER_NON_VALUE_FLAGS.get(base, frozenset())
+    if flag in value_flags:
+        return _FLAG_VALUE_NEXT
+    if flag in non_value_flags:
+        return _FLAG_NON_VALUE
+    if flag.startswith("--"):
+        # A LONG option: the value rides along with an `=` (`--signal=9`).
+        name, separator, _value = flag.partition("=")
+        if separator:
+            return _FLAG_VALUE_ATTACHED
+        if name in value_flags:
+            return _FLAG_VALUE_NEXT
+        if name in non_value_flags:
+            return _FLAG_NON_VALUE
+        return _FLAG_UNKNOWN
+    if len(flag) > 2:
+        # A SHORT CLUSTER (`-n5`, `-oL`, `-c3`, `-nH`).
+        cluster = flag[1:]
+        for offset, letter in enumerate(cluster):
+            short = "-" + letter
+            if short in value_flags:
+                # The REST of the cluster is the attached value; a
+                # value-taking letter at the END of the cluster takes the
+                # NEXT token instead.
+                if offset + 1 == len(cluster):
+                    return _FLAG_VALUE_NEXT
+                return _FLAG_VALUE_ATTACHED
+            if short in non_value_flags:
+                continue
+            return _FLAG_UNKNOWN
+        return _FLAG_NON_VALUE
+    return _FLAG_UNKNOWN
+
+
 def _skip_wrapper_args_with_positions(tokens: List[str], index: int, base: str) -> tuple:
     """``(next_index, extra_positions)`` — the wrapper's own arguments.
 
@@ -449,26 +522,39 @@ def _skip_wrapper_args_with_positions(tokens: List[str], index: int, base: str) 
     duration.  The PAYLOAD token is never consumed — that bug let
     ``sudo -n systemd-run ...`` through.
 
+    **The ATTACHED value (F1).**  A value flag whose value is GLUED to it
+    (``nice -n5``) or written with an ``=`` (``timeout --signal=9``)
+    consumes NOTHING more: the token that follows it is the PAYLOAD.
+    :func:`_wrapper_flag_kind` decides which of the four shapes the flag
+    is.
+
     **Fix cluster E (N1).**  A flag in NEITHER grammar is UNKNOWN: its
     value-takingness cannot be established, so the payload's position
     cannot be trusted.  The token after it is consumed (it may be the
     flag's value) **and it is also returned as a CANDIDATE command
     position** — the payload must not be able to hide behind an
-    unrecognised flag.
+    unrecognised flag.  A candidate is CHASED as a payload by the
+    detectors (see :func:`_payload_positions`), so it is not merely
+    listed as one command word.
     """
     extra: List[int] = []
-    value_flags = WRAPPER_VALUE_FLAGS.get(base, frozenset())
-    non_value_flags = WRAPPER_NON_VALUE_FLAGS.get(base, frozenset())
     while index < len(tokens):
         token = tokens[index]
         if token.startswith("-") and token != "-":
             flag = token
             index += 1
-            if flag in value_flags:
+            kind = _wrapper_flag_kind(base, flag)
+            if kind == _FLAG_VALUE_NEXT:
                 if index < len(tokens) and not tokens[index].startswith("-"):
                     index += 1
                 continue
-            if flag in non_value_flags:
+            if kind == _FLAG_VALUE_ATTACHED:
+                # THE VALUE IS INSIDE THE FLAG TOKEN (`nice -n5`,
+                # `timeout --signal=9`) — nothing more is consumed, so the
+                # NEXT token is the PAYLOAD and the recursion that chases
+                # a payload applies to it.
+                continue
+            if kind == _FLAG_NON_VALUE:
                 continue
             # UNKNOWN flag — the token after it may be its value, so it is
             # consumed, and it is ALSO a candidate position.
@@ -531,6 +617,47 @@ def _interpreter_script(tokens: List[str], index: int) -> Optional[str]:
     return None
 
 
+def _payload_positions(
+    tokens: List[str],
+    position: int,
+    depth: int,
+    unscanned: Optional[set] = None,
+) -> List[str]:
+    """The positions a PAYLOAD CANDIDATE contributes — CHASED, not listed.
+
+    **The F1 closure (the candidate half).**  A candidate that follows an
+    UNKNOWN wrapper flag is a COMMAND position, so it may be an
+    interpreter (``sh -c '…'``) or an ``eval`` — and the payload hidden
+    behind it must be chased EXACTLY like a payload that follows a KNOWN
+    wrapper.  Listing the candidate as one command word was the defect:
+    the script behind it was never tokenised, so the mint (or the root
+    scan) inside it was never seen.
+
+    The candidate's own argv is the tokens that FOLLOW it, the same view
+    the root-scan detector takes for a candidate.
+    """
+    positions: List[str] = []
+    if depth >= TRIPWIRE_MAX_DEPTH:
+        # The depth cap is the documented global limit; it is reported by
+        # the coverage flags of the class that hit it.
+        return positions
+    base = _tripwire_basename(tokens[position])
+    if base in TRIPWIRE_INTERPRETER_TOKENS:
+        script = _interpreter_script(tokens, position + 1)
+        if script:
+            for piece in shell_segments(script):
+                positions.extend(
+                    _segment_positions(piece, _shell_tokens(piece), depth + 1, unscanned)
+                )
+        return positions
+    if base == "eval" and position + 1 < len(tokens):
+        for piece in shell_segments(tokens[position + 1]):
+            positions.extend(
+                _segment_positions(piece, _shell_tokens(piece), depth + 1, unscanned)
+            )
+    return positions
+
+
 def command_segments(command: Any) -> List[List[str]]:
     """The command's SEGMENTS — each a token list.
 
@@ -577,8 +704,17 @@ def _segment_positions(
             unscanned.add("shell-keyword")
             break
         if base in TRIPWIRE_TRANSPARENT_TOKENS:
-            index, extra = _skip_wrapper_args(tokens, index + 1, base)
-            positions.extend(extra)
+            index, extra_positions = _skip_wrapper_args_with_positions(
+                tokens, index + 1, base
+            )
+            positions.extend(tokens[position] for position in extra_positions)
+            # A CANDIDATE behind an UNKNOWN flag is a PAYLOAD position: it
+            # is CHASED (interpreter / `eval` / substitution) so the
+            # payload cannot hide behind an unrecognised flag.
+            for position in extra_positions:
+                positions.extend(
+                    _payload_positions(tokens, position, depth, unscanned)
+                )
             continue
         if base == "eval":
             # `eval '<script>'` — the ARGUMENT is a script (rows 9-11).
@@ -1108,6 +1244,20 @@ def _segment_root_fs_scan(tokens: List[str], depth: int = 0) -> tuple:
     for position, token in candidates:
         candidate_base = _tripwire_basename(token)
         if candidate_base not in _ROOT_FS_SCAN_TOOLS:
+            # A candidate that is an INTERPRETER or an `eval` is a PAYLOAD
+            # position: CHASE it, so a root scan hidden in its script is
+            # found (the F1 closure — a candidate is chased, not merely
+            # listed as one command word).
+            candidate_script = None
+            if candidate_base in TRIPWIRE_INTERPRETER_TOKENS:
+                candidate_script = _interpreter_script(tokens, position + 1)
+            elif candidate_base == "eval":
+                candidate_script = tokens[position + 1] if position + 1 < n else None
+            if candidate_script and depth < TRIPWIRE_MAX_DEPTH:
+                for piece in shell_segments(candidate_script):
+                    off, tool = _segment_root_fs_scan(_shell_tokens(piece), depth + 1)
+                    if off:
+                        return off, tool
             continue
         if _root_scan_segment_offends(candidate_base, tokens[position + 1 :]):
             return " ".join(tokens), candidate_base
