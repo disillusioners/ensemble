@@ -8,6 +8,11 @@ ABSOLUTE: **(a)** the D4 protect class, and **(b)** unpushed commits.
 Retirement also carries two POSITIVE requirements that are not exceptions
 but gates: the SUCCESSOR-PROMOTED PROOF and the two CENSUS GATES below.
 
+NOTE (2026-12-21) — BUILD HOSTS AND THE 24 H RULE: on a build host, stage trees older
+than 24 h are retired by the retention rule in `docs/runbooks/stage-tree-lifecycle.md` §12
+(runner `scripts/maintenance/stage_tree_retention.py`) WITHOUT this gate's deep checks;
+this runbook's gate remains the deep-check path.
+
 ## Creation-site finding (verified)
 
 There is NO code site that creates `ensemble-src-wt-stage-*` trees.  The

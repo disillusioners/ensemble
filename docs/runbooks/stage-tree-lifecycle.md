@@ -48,6 +48,10 @@ ceremony's S1 pre-flight, then CLOSED by the ceremony lane after a successful pr
 
 The staged payload in `releases/<v>/` is the deliverable. The tree is not.
 
+(2026-12-21) On a BUILD HOST the 24 h retention rule in §12 applies to superseded stage
+trees as well: a tree whose source is older than 24 h is retired there without the deep
+checks of §3. See §12.
+
 ---
 
 ## 2. WHAT B DOES / DOES NOT DO
@@ -1238,6 +1242,72 @@ release — the artifact evidence is a separate and intact line (§7).
   the attestation capture), and the giter re-runs `sha256sum -c
   agents/.prompt-artifacts.sha256` on the MERGE COMMIT as a post-merge sanity check (217
   rows, 0 FAILED) before the lane is called landed.
+
+---
+
+## 12. BUILD-HOST RETENTION — THE 24 H RULE (2026-12-21)
+
+The ruling (2026-12-21, recorded in the receipt of the first manual passes): "we have git
+and tag, rule: 1 day/24h retention for old source only (the last version is keep). quick
+delete, don't need deep check." The Emperor then asked that the disk cleanup job itself
+know and apply the rule, on machines that BUILD ensemble only. This section documents
+that build-host sweep; it is NOT the ceremony's close (§3).
+
+**(a) SCOPE — build hosts only.** The sweep first proves it is on a build host: the gate
+is `<install-root>/releases/state.json` present AND `ensemble-src-wt-stage-*` siblings of
+the repo existing. When the gate fails the verdict is `not-a-build-host` and nothing is
+touched.
+
+**(b) WHAT IT BYPASSES.** On a build host, trees older than 24 h are retired by this rule
+WITHOUT the Close Gate's S1–S6 deep checks (§3) and without the retire gate's
+successor-promoted proof. That is the ruling's "quick delete, don't need deep check". The
+guards that REMAIN are the two SKIP conditions and the archiving of uncommitted files:
+
+- SKIP when a process has its cwd at or under the tree (it is held);
+- SKIP when the tree's HEAD is reachable from NO ref of the canonical repo (its content
+  exists nowhere else);
+- uncommitted files are ARCHIVED FIRST (see (f)), never discarded.
+
+**(c) KEEP-SET.** A tree is kept when any of these holds:
+
+- it is the live release's tree (`current`);
+- it belongs to a release with a `staged` history event NEWER than `current` (staged-pending
+  — a later promote needs its source proof);
+- its SOURCE age is under 24 h. Source age is the commit time of the tree's HEAD, never the
+  directory mtime (a checkout's mtime is the checkout time, not the source's).
+
+`previous` (the rollback target) is NOT kept: rollback uses the installed payload in
+`releases/<v>/`, not the stage tree.
+
+**(d) REMOVAL.** A registered tree is removed with `git worktree remove --force` (one
+retry with `--force --force` when the first attempt fails), then `worktree prune` runs
+ONCE, and only when at least one registered tree was actually removed. A non-registered
+standalone clone is removed directly ONLY when no `refs/heads` tip in it is local-only
+(each tip is either a remote-ref sha or an ancestor of `origin/latest`); otherwise it is
+skipped. Nothing outside the `ensemble-src-wt-stage-*` pattern is ever touched.
+
+**(e) HOW TO RUN.** The default is a DRY-RUN (it prints the plan and deletes nothing):
+
+```bash
+python3 scripts/maintenance/stage_tree_retention.py
+```
+
+Add `--apply` to act. Flags: `--install-root` (default `/home/nea/agents-ensemble`),
+`--repo` (default `/home/nea/ensemble-src`), `--archive-root` (default
+`/home/nea/reclaim-archive`), `--json`. Fail-closed: `--apply` with an unparseable journal
+deletes nothing. Exit code 0 means the pass completed (even with nothing to delete); 1
+means a step could not complete (unparseable journal, archive failure, removal failure).
+
+**(f) WHERE EVIDENCE LANDS.** Under `<archive-root>/stage-tree-purge-<UTC date>/`:
+
+- `<tree>/<relpath>` — a copy of every uncommitted file of each removed tree;
+- `MANIFEST.sha256` — the digests of those copies;
+- `RECEIPT.txt` — one line per tree (deleted / kept / skipped, reason, HEAD, source age in
+  hours, bytes), then `df` before/after and the bytes freed.
+
+**(g) RELATION.** This is the BUILD-HOST sweep the ceremony close (§3) does not perform;
+the ceremony lane still closes the just-promoted tree. The cleanup skill `lane-disk-sweep`
+receives the matching text through the skill-keeper lane (filed separately).
 
 ---
 
