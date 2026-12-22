@@ -73,7 +73,7 @@ from __future__ import annotations
 import logging
 import os
 import stat
-from typing import Dict, MutableMapping, Optional
+from typing import Dict, Iterable, MutableMapping, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -196,6 +196,46 @@ def systemd_run_argv(
 ) -> list[str]:
     """``systemd-run [--user] <args…>`` for ``bus``."""
     return [systemd_run] + bus_flag(bus) + [str(a) for a in args]
+
+
+def escape_execstart_argv(items: Iterable[str]) -> list[str]:
+    """Escape the PAYLOAD argv items that systemd turns into ``ExecStart=``.
+
+    **The rule: every ``$`` becomes ``$$``.**  ``systemd-run … -- <payload>``
+    hands ``<payload>`` to the manager, which stores it as the transient
+    unit's ``ExecStart=`` and applies ExecStart-style expansion to it BEFORE
+    the payload's ``/bin/sh`` runs.  Measured on systemd 255 (2026-12-22):
+
+    * ``$$`` renders ONE literal ``$``;
+    * ``${NAME}`` is replaced from the UNIT's environment (EMPTY when the
+      name is absent) — silently different from the shell's own value;
+      ``${#NAME}`` is eaten the same way; ``${NAME:-default}`` passes
+      through; a bare ``$NAME`` is never touched.
+
+    Doubling every ``$`` makes systemd's expansion the exact inverse of the
+    original text: the payload's shell receives the bytes the caller wrote
+    (an agent's ``${VAR}`` stays ``${VAR}``, its ``$$`` stays ``$$`` = the
+    shell's PID idiom).
+
+    **``%`` is NOT escaped.**  A measured probe (same day) ran
+    ``echo pct_n=[%n] pct_h=[%h]`` through the real unit lane: the unit's
+    ``ExecStart`` held ``%n``/``%h`` verbatim and the shell printed them
+    verbatim, so systemd does not expand specifiers at this seam.
+    Escaping ``%`` would BREAK ``date +%H`` and ``printf '%s'``.
+
+    ``;`` inside one item is safe: the payload is an argv ARRAY, so no shell
+    parses it again (measured: ``echo sc=['a;b']`` reached the shell intact).
+
+    Only argv items AFTER the ``--`` separator are ExecStart: ``--setenv=``,
+    ``--property=``, ``--working-directory=`` and ``--unit=`` values are
+    NOT expanded and must be passed through untouched.
+
+    Applied EXACTLY ONCE, inside each unit-minting builder
+    (:func:`linux_cgroup.build_service_argv` and
+    :func:`upgrade_journal.build_service_argv`) — never by a caller.  The
+    proof pack is ``ram_guard_execstart_brace_escape_unit_test``.
+    """
+    return [str(item).replace("$", "$$") for item in items]
 
 
 def resolve_spawn_bus(
@@ -388,6 +428,7 @@ __all__ = [
     "client_env",
     "configured_bus_preference",
     "ensure_user_bus_env",
+    "escape_execstart_argv",
     "leaf_matches_unit",
     "resolve_spawn_bus",
     "systemctl_argv",
