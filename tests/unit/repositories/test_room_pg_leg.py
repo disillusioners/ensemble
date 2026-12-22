@@ -32,13 +32,19 @@ THE STATEMENTS COVERED (the commissioner's list)
    restart resets it — the documented trade), the rolling-hour cap
    (3 allowed, the 4th refused), per-seat independence, and pruning.
 
-FAIL-LOUD
----------
-This leg never skips. When PostgreSQL is unconfigured, refused or
-unreachable, the PG tests FAIL with a diagnostic message (see
-``tests/helpers/room_pg_harness.py``): a skip would turn a gate into a
-disclosure. The two non-PG pins (the coordinate fence and the revive
-budget) run everywhere.
+MARKER CONTRACT + FAIL-LOUD
+--------------------------
+The nine PG-requiring tests carry ``@pytest.mark.postgres``: the
+house's ``addopts`` (``-m 'not postgres ...'``) DESELECTS them from the
+default suite, and the explicit ``pytest -m postgres`` run SELECTS them
+(the CLI ``-m`` overrides the addopts filter). The marker is selection
+only — it never changes a test body: when the leg IS selected and
+PostgreSQL is unconfigured, refused or unreachable, the PG tests FAIL
+with a diagnostic message (see ``tests/helpers/room_pg_harness.py``),
+never skip: a skip would turn a gate into a disclosure.
+
+The three non-PG pins (the two ``ReviveBudget`` ones and the coordinate
+fence) carry NO marker, so they keep running in the default suite.
 
 FENCES
 ------
@@ -319,6 +325,7 @@ def pending_room(
 # ===========================================================================
 
 
+@pytest.mark.postgres
 def test_derive_pending_full_conjunct_matrix(
     repo: RoomRepository, room_id: str, pending_room: dict
 ):
@@ -359,6 +366,7 @@ def test_derive_pending_full_conjunct_matrix(
         assert pending_room[below]["seq"] not in seqs
 
 
+@pytest.mark.postgres
 def test_derive_pending_native_jsonb_list_path(
     repo: RoomRepository,
     room_id: str,
@@ -397,6 +405,7 @@ def test_derive_pending_native_jsonb_list_path(
     assert [r["seq"] for r in rows] == [8, 9]
 
 
+@pytest.mark.postgres
 def test_derive_pending_limit_keeps_the_newest(
     repo: RoomRepository, room_id: str, pending_room: dict
 ):
@@ -407,6 +416,7 @@ def test_derive_pending_limit_keeps_the_newest(
     assert [r["seq"] for r in rows] == [9]
 
 
+@pytest.mark.postgres
 def test_derive_pending_empty_is_a_real_result(
     repo: RoomRepository,
     room_id: str,
@@ -427,6 +437,7 @@ def test_derive_pending_empty_is_a_real_result(
 # ===========================================================================
 
 
+@pytest.mark.postgres
 def test_advance_delivered_cursor_is_monotonic_and_derives_away(
     repo: RoomRepository,
     room_id: str,
@@ -474,6 +485,7 @@ def test_advance_delivered_cursor_is_monotonic_and_derives_away(
 # ===========================================================================
 
 
+@pytest.mark.postgres
 def test_unread_count_excluding_self(
     repo: RoomRepository, room_id: str, pending_room: dict
 ):
@@ -495,6 +507,7 @@ def test_unread_count_excluding_self(
 # ===========================================================================
 
 
+@pytest.mark.postgres
 def test_liveness_single_and_bulk(
     repo: RoomRepository, room_id: str, pg_scratch: RoomPGScratch
 ):
@@ -540,6 +553,7 @@ def test_liveness_single_and_bulk(
     assert bulk[OWNER]["age_seconds"] is None
 
 
+@pytest.mark.postgres
 def test_liveness_bulk_is_one_statement_for_n_ids(
     repo: RoomRepository,
     room_id: str,
@@ -564,6 +578,7 @@ def test_liveness_bulk_is_one_statement_for_n_ids(
 # ===========================================================================
 
 
+@pytest.mark.postgres
 def test_restart_survival_fresh_engine_same_derivation(
     repo: RoomRepository,
     room_id: str,
