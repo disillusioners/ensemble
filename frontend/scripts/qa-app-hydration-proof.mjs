@@ -21,6 +21,17 @@ const SHELL_ROUTE = '/views/public/reports/qa-proof.html';
 const DEPLOY_PREFIX = '/views/public/qa-app/';
 const API_BASE = '/views/public/interactive/' + VIEW_ID;
 
+/**
+ * The views origin the shell's boot guard reads (S2). It is substituted with the
+ * SAME boundary-aware semantics as qa-app-host-fallback-proof.mjs: exact
+ * standalone token only (not preceded/followed by [A-Za-z0-9_]). A prefix-extended
+ * variant (__VIEWS_ORIGIN__X, __VIEWS_ORIGINS__) MUST survive the pass — the
+ * residual assertion below then refuses to serve the page instead of handing a
+ * half-substituted shell to the browser.
+ */
+const VIEWS_ORIGIN = 'https://view.ensem.dev';
+const VIEWS_ORIGIN_PLACEHOLDER_RE = /(?<![A-Za-z0-9_])__VIEWS_ORIGIN__(?![A-Za-z0-9_])/g;
+
 function d3bShellCsp(nonce) {
   return [
     "default-src 'none'",
@@ -146,6 +157,18 @@ function buildServer() {
       html = html.split('__VIEW_ID__').join(JSON.stringify(VIEW_ID));
       html = html.split('__TOKEN__').join(JSON.stringify(TOKEN));
       html = html.split('__CSP_NONCE__').join(nonce);
+      // S2 — the boot guard reads the views origin from a placeholder. Substitute
+      // it with the same boundary-aware single-pass semantics as the R2 proof.
+      html = html.replace(VIEWS_ORIGIN_PLACEHOLDER_RE, () => JSON.stringify(VIEWS_ORIGIN));
+      // C2 BACKSTOP — the served HTML must carry NO placeholder family substring.
+      // A residual placeholder means the guard would die on a syntax error (or the
+      // page would leak a placeholder to the reader): refuse to serve it.
+      const residual = ['__CSP_NONCE', '__VIEWS_ORIGIN'].filter((family) => html.includes(family));
+      if (residual.length > 0) {
+        res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('refusing to serve: residual placeholder family in the shell: ' + residual.join(', '));
+        return;
+      }
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
         'Content-Security-Policy': d3bShellCsp(nonce),

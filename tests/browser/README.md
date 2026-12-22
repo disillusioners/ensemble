@@ -111,21 +111,24 @@ The fixture prints `QA_URL=...`, `QA_PASSCODE=...`, `db_backend=sqlite` and
 `QA_FIXTURE_SCRUBBED_ENV_VARS=...` to its log. Then:
 
 ```sh
-QA_URL="http://127.0.0.1:9899/views/public/reports/qa-fixture.html" QA_PASSCODE="<from above>" QA_EXPECT=pass QA_OUT_DIR=/tmp/iqa-shots node tests/browser/qa_write_path_harness.mjs
+QA_URL="http://127.0.0.1:9899/views/public/reports/qa-spa.html" QA_PASSCODE="<from above>" QA_EXPECT=pass QA_OUT_DIR=/tmp/iqa-shots node tests/browser/qa_write_path_harness.mjs
 ```
 
-### (ii) `csp-block` run
+### (ii) `csp-block` run — RETIRED on the SPA page
 
-```sh
-WT=/home/nea/ensemble-src-wt-sidecar-notify-fix
-cd "$WT" && env -u OPENAI_API_KEY -u SYSTEM_ENCRYPTION_KEY -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT -u POSTGRES_URL -u DATABASE_URL -u ENSEMBLE_DATA_DIR ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 ENSEMBLE_SELF_ENV=dev DAEMON_LOG_DIR=/tmp/iqa-logs PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$WT" "$WT/.venv/bin/python" tests/browser/serve_qa_fixture.py --port 9899 --workdir "$(mktemp -d)" --omit-connect-self
-QA_URL="http://127.0.0.1:9899/views/public/reports/qa-fixture.html" QA_PASSCODE="<from above>" QA_EXPECT=csp-block QA_OUT_DIR=/tmp/iqa-shots node tests/browser/qa_write_path_harness.mjs
-```
+The `csp-block` sub-leg drove the **template** page's markup and is retired
+with the template legs (F-2.1a). On the SPA page the harness records
+`cspBlockLeg = { ran: false, skipped: true, reason: "not applicable on
+the SPA page" }` and the run reports shape `unknown` (exit 1), so a
+`QA_EXPECT=csp-block` invocation against the SPA page can never pass.
+CSP enforcement on the SPA page is covered instead by the unit pins
+(`tests/unit/routers/test_live_views_spa_shell.py`) and the rendered
+check (G3). No registered command remains for this shape.
 
 ### (iii) `no-token` control (armed by default)
 
 ```sh
-QA_URL="http://127.0.0.1:9899/views/public/reports/qa-fixture.html" QA_PASSCODE="<from above>" QA_EXPECT=pass QA_CONTROL=no-token QA_OUT_DIR=/tmp/iqa-shots node tests/browser/qa_write_path_harness.mjs
+QA_URL="http://127.0.0.1:9899/views/public/reports/qa-spa.html" QA_PASSCODE="<from above>" QA_EXPECT=pass QA_CONTROL=no-token QA_OUT_DIR=/tmp/iqa-shots node tests/browser/qa_write_path_harness.mjs
 ```
 
 (`QA_CONTROL=off` disarms the browser-level write-token control.)
@@ -296,10 +299,12 @@ start with a fresh `--workdir`.
   no `sandbox`.
 ## SPA shell page (qa-detail-ux-browser)
 
-The fixture now also publishes a second page rendered with the Angular
-Q&A SPA shell at `QA_SPA_URL` (passcode `QA_SPA_PASSCODE`), in addition
-to the legacy template page (`QA_URL` / `QA_PASSCODE`). The SPA bundle
-must be built first:
+The fixture now serves the Angular Q&A SPA shell as the registered
+page (`QA_URL` / `QA_PASSCODE` == `QA_SPA_URL` / `QA_SPA_PASSCODE`).
+The legacy template page (`qa-fixture.html`) is still published under
+`/views/public/reports/qa-fixture.html` and is used only as the
+"ordinary published page" scoping control (`QA_ORDINARY_URL`). The SPA
+bundle must be built first:
 
     cd frontend && npm run build:qa-app
 
@@ -312,15 +317,12 @@ Evidence screenshots are written to `/home/nea/qa-detail-ux-evidence/`
 The SAME harness drives both pages; the verdict adapts to the page it
 loaded (detected via `[data-testid="question-card"]`):
 
-- Template page (`QA_URL`): unchanged — shape `pass` with 28 template
-  legs / 40 pass conditions, `.question` rendering, `__LOAD_PROMISE`,
-  the csp-block sub-leg and the `#notify-btn` rule all gated.
-- SPA page (`QA_SPA_URL`): the template-shaped gates do not apply and
-  are re-derived or dropped — `questionsRendered` counts
-  `[data-testid="question-card"]`; `answerSaved` is the SPA custom-answer
-  save chip (the card debounces its save and flushes on blur, so the
-  harness blurs then polls the chip); `loadPromiseSettled`,
-  `notifyEnabled` and `cspBlockLegPassed` are dropped (the csp-block
-  sub-leg is skipped on the SPA page, recorded with a reason); SPA legs
-  (8) replace the 28 template legs; `cspShape` / `foreignOriginBlocked`
-  stay gated on both pages. Exit 0 iff shape `pass`.
+- SPA page (`QA_URL`/`QA_SPA_URL`, single shell page): the 28 legacy
+  template legs are retired (D7.3); the 8 SPA legs survive
+  (spaRowPlacementLeg, spaCollapsedLeg, spaExpandedLeg, spaPopupLeg,
+  spaPublisherExpandedLeg, spaNoDetailLeg, spaCustomLeg,
+  spaDetailShortLeg) plus 3 new legs (spaNotifyClickLeg,
+  spaDetailScriptLeg, legacyConversionLeg); spaPopupLeg now also asserts
+  CLOSE. `questionsRendered` counts `[data-testid="question-card"]`;
+  `answerSaved` is the SPA custom-answer save chip; `cspShape` /
+  `foreignOriginBlocked` stay gated. Exit 0 iff shape `pass`.

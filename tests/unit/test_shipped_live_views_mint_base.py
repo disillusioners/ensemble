@@ -209,6 +209,10 @@ def test_view_qa_publish(manager, tmp_path, monkeypatch):
     # the same seam the tool tests use instead of relying on a real build).
     from daemon.services import live_views as _lv
 
+    # S2: the built payload carries the boot guard (the L4 pre-S2 check
+    # refuses a payload without it) AND the production boot-fallback
+    # container as the FIRST element child of <body> (realism: the
+    # fixture must not be a toy shape the L3/L4 pins would accept).
     _template = (
         "<!doctype html>\n"
         '<html lang="en">\n'
@@ -216,10 +220,22 @@ def test_view_qa_publish(manager, tmp_path, monkeypatch):
         '  <meta charset="utf-8">\n'
         '  <meta name="ensemble-view" content="spa-shell">\n'
         "  <title>Q&amp;A</title>\n"
+        '  <script nonce="__CSP_NONCE__" data-ens-boot-guard>\n'
+        "    var ORIGIN = __VIEWS_ORIGIN__;\n"
+        "  </script>\n"
         "</head>\n"
         "<body>\n"
+        '  <div id="ens-qa-boot-fallback" data-testid="qa-boot-fallback" hidden>\n'
+        '    <h1 data-testid="qa-boot-fallback-title">This Q&amp;A page could not load</h1>\n'
+        '    <p data-testid="qa-boot-fallback-body">The interactive view could not be displayed on this host.</p>\n'
+        '    <p data-testid="qa-boot-fallback-link-row" hidden>Open the same page on the other host:\n'
+        '      <a id="ens-qa-boot-fallback-link" data-testid="qa-boot-fallback-link" rel="noopener noreferrer"></a>\n'
+        "      (you will be asked for the passcode again)</p>\n"
+        '    <p data-testid="qa-boot-fallback-nolink" hidden>Ask the creator for a link that opens this page on the views origin.</p>\n'
+        "  </div>\n"
         '  <qa-root ngCspNonce="__CSP_NONCE__"></qa-root>\n'
-        '  <script type="application/json" id="ens-qa-bootstrap">'
+        '  <script type="application/json" id="ens-qa-bootstrap" '
+        'nonce="__CSP_NONCE__">'
         '{"view_id": __VIEW_ID__, "token": __TOKEN__}</script>\n'
         '  <script src="/views/public/qa-app/entry.js" type="module" '
         'nonce="__CSP_NONCE__"></script>\n'

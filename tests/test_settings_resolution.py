@@ -168,7 +168,7 @@ def _spy_bootstrap_engine_dispose(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
 def svc_engine(tmp_path):
     """Temp-SQLite engine with the app_settings table created
     (CRUD-lane fixture — mirrors the ``settings_engine`` fixture of
-    ``tests/test_daemon_settings_api.py:158-166``)."""
+    ``tests/test_daemon_settings_api.py``)."""
     engine = create_engine(f"sqlite:///{tmp_path}/svc.db")
     SQLModel.metadata.create_all(engine, tables=[AppSetting.__table__])
     try:
@@ -466,7 +466,8 @@ class TestBootstrapApply:
     def test_seeded_row_mutates_config_and_carries_applied_value(self, tmp_path, monkeypatch):
         """Temp SQLite seeded row → the returned Config carries the override
         at EXACTLY the attribute chain ``InstanceManager.__init__`` reads
-        (manager.py:555 — ``asyncio.Semaphore(config.limits.llm_concurrency)``)."""
+        (``daemon/manager.py`` —
+        ``asyncio.Semaphore(config.limits.llm_concurrency)``)."""
         _env(monkeypatch, None)
         db_path = str(tmp_path / "boot.db")
         _seed_rows(db_path, [_row(value_json="5")])
@@ -741,7 +742,12 @@ class TestManagedKeysConsistency:
         # RE-PINNED 43 -> 44 (commission pok-store-tooling): the POK family
         # admission bound is now a managed key (limits.pok_family_max).
         # Plain registry-tracker update.
-        assert len(MANAGED_KEYS) == 44
+        # RE-PINNED 44 -> 45 (S2, the legacy-QA-template conversion
+        # kill switch): ONE new config-backed ManagedKeySpec —
+        # services.legacy_qa_template_conversion_enabled (the S2
+        # operator kill switch; its own ``services`` raw-yaml section
+        # accessor). Plain registry-tracker update.
+        assert len(MANAGED_KEYS) == 45
         EXPECTED_MANAGED_KEYS = frozenset({
             "decision_global_enabled",
             "decision_seam_snapshot_l3_selection_enabled",
@@ -786,6 +792,7 @@ class TestManagedKeysConsistency:
             "pok_gate.merge_policy",
             "pok_gate.semantic_enforcement",
             "pok_gate.softmax_tightening",
+            "services.legacy_qa_template_conversion_enabled",
             "wedge_notice_emission_enabled",
         })
         assert set(MANAGED_KEYS) == EXPECTED_MANAGED_KEYS
@@ -1264,3 +1271,101 @@ class TestPokActiveCapManagedSetting:
         ok, _value, failure_class, _detail = parse_and_validate(POK_CAP_SPEC, bad)
         assert ok is False
         assert failure_class in ("parse", "validation")
+
+
+# ────────────────────────────────────────────────────────────────────────────
+# S2 — the legacy-QA-template conversion kill switch (KS-a)
+# ────────────────────────────────────────────────────────────────────────────
+
+
+QA_KEY = "services.legacy_qa_template_conversion_enabled"
+QA_SPEC = MANAGED_KEYS[QA_KEY]
+
+
+def _qa_snapshot(*, default=True, env_value=None, yaml_value=None):
+    return {
+        QA_KEY: {
+            "default": default,
+            "env_value": env_value,
+            "yaml_value": yaml_value,
+        }
+    }
+
+
+class TestLegacyConversionKillSwitch:
+    """KS-a: the ladder (DB override > env > yaml > default) + the
+    ``requires_restart`` REPORTED flag + the default-ON posture."""
+
+    def test_ks_a_the_registry_entry_exists_and_mirrors_the_config_field(self):
+        assert QA_SPEC.config_path == "services.legacy_qa_template_conversion_enabled"
+        assert QA_SPEC.value_type == "bool"
+        assert QA_SPEC.default is True
+        # The env var uses the section's EXISTING prefix (SEC-N6).
+        assert QA_SPEC.env_var == "SERVICES_LEGACY_QA_TEMPLATE_CONVERSION_ENABLED"
+        # requires_restart is REPORTED (the PUT persists the DB override
+        # immediately; the running seam keeps the boot value).
+        assert QA_SPEC.requires_restart is True
+
+    def test_ks_a_the_config_field_defaults_to_true(self):
+        from daemon.config import Config
+
+        config = Config()
+        assert config.services.legacy_qa_template_conversion_enabled is True
+
+    def test_ks_a_a_db_override_beats_the_env_var(self, monkeypatch):
+        """The DB row is the TOP tier — the env var cannot beat it."""
+        monkeypatch.setenv(
+            "SERVICES_LEGACY_QA_TEMPLATE_CONVERSION_ENABLED", "true"
+        )
+        snap = _qa_snapshot(default=True, env_value="true", yaml_value=None)
+        result = resolve(QA_KEY, snap, {QA_KEY: False})
+        assert result["value"] is False
+        assert result["source"] == "db"
+
+    def test_ks_a_the_env_var_beats_the_yaml_literal(self, monkeypatch):
+        monkeypatch.setenv(
+            "SERVICES_LEGACY_QA_TEMPLATE_CONVERSION_ENABLED", "false"
+        )
+        snap = _qa_snapshot(default=True, env_value="false", yaml_value=True)
+        result = resolve(QA_KEY, snap)
+        assert result["value"] is False
+        assert result["source"] == "env"
+
+    def test_ks_a_the_yaml_literal_beats_the_default(self, monkeypatch):
+        monkeypatch.delenv(
+            "SERVICES_LEGACY_QA_TEMPLATE_CONVERSION_ENABLED", raising=False
+        )
+        snap = _qa_snapshot(default=True, env_value=None, yaml_value=False)
+        result = resolve(QA_KEY, snap)
+        assert result["value"] is False
+        assert result["source"] == "yaml"
+
+    def test_ks_a_the_default_tier_is_true(self, monkeypatch):
+        monkeypatch.delenv(
+            "SERVICES_LEGACY_QA_TEMPLATE_CONVERSION_ENABLED", raising=False
+        )
+        snap = _qa_snapshot(default=True, env_value=None, yaml_value=None)
+        result = resolve(QA_KEY, snap)
+        assert result["value"] is True
+        assert result["source"] == "default"
+
+    def test_ks_a_the_yaml_tier_reads_the_services_section(self, monkeypatch):
+        """SEC-N6: the yaml tier is NOT the limits section — the key's own
+        ``services`` section accessor feeds it."""
+        from daemon.services import settings_service as ss
+
+        monkeypatch.setattr(
+            "daemon.config.raw_yaml_services",
+            lambda: {"legacy_qa_template_conversion_enabled": False},
+        )
+        assert ss._raw_yaml_leaf(None, QA_SPEC) is False
+
+    def test_ks_a_a_missing_services_section_is_an_absent_yaml_tier(
+        self, monkeypatch
+    ):
+        from daemon.services import settings_service as ss
+
+        monkeypatch.setattr(
+            "daemon.config.raw_yaml_services", lambda: None
+        )
+        assert ss._raw_yaml_leaf(None, QA_SPEC) is None

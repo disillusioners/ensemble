@@ -300,14 +300,28 @@ def _is_exempt_asset_root(service, root_name: str, *, request=None) -> bool:
     ``request.state`` — a public GET evaluates the predicate once in
     ``_public_resolve`` and reuses it in ``_serve_resolved_target`` /
     ``_public_head`` instead of re-reading the config each time.
+
+    ROOT-KEYED MEMO (S2): the memo is keyed by the ROOT NAME. The
+    seam asks about ``qa-app`` (the asset lane) while the public lane
+    asks about the SERVED root (``reports``); a single-slot memo would
+    let the first answer shadow the second and silently refuse the
+    qa-app check on every request.
     """
     if request is not None:
-        cached = getattr(request.state, "qa_app_exempt_asset_root", None)
+        memo = getattr(request.state, "qa_app_exempt_asset_root_by_root", None)
+        if memo is None:
+            memo = {}
+            request.state.qa_app_exempt_asset_root_by_root = memo
+        cached = memo.get(root_name)
         if cached is not None:
             return cached
     result = _compute_exempt_asset_root(service, root_name, request=request)
     if request is not None:
-        request.state.qa_app_exempt_asset_root = result
+        memo = getattr(request.state, "qa_app_exempt_asset_root_by_root", None)
+        if memo is None:
+            memo = {}
+            request.state.qa_app_exempt_asset_root_by_root = memo
+        memo[root_name] = result
     return result
 
 
@@ -506,93 +520,6 @@ def _if_none_match_hit(request: Request, etag: str) -> bool:
 _CSP_NONCE_PLACEHOLDER = "__CSP_NONCE__"
 
 
-def _interactive_csp_value(request: Request, nonce: str) -> str:
-    """Build the interactive page's ``Content-Security-Policy`` value.
-
-    EXACT directive order (the unit tests pin it)::
-
-        default-src 'none'; script-src 'nonce-<n>'; style-src 'nonce-<n>';
-        connect-src 'self'<origins>; form-action 'none'; base-uri 'none';
-        frame-ancestors 'none'; frame-src 'self'
-
-    WHY ``frame-src 'self'`` (the ONE added directive, appended LAST
-    after ``frame-ancestors 'none'``): the page now hosts the same-origin
-    detail document ITSELF — the overlay / inline-expanded question
-    detail — so it must be able to frame
-    ``/views/public/interactive/<id>/detail/<ordinal>``. That is the
-    single, minimal delta: one same-origin ``frame-src``; every other
-    directive is byte-identical to the pre-overlay posture.
-
-    ``<origins>`` = the operator-DECLARED API origins, each reduced to
-    ``scheme://host[:port]``, deduped, and SKIPPED when unset. The
-    declaration sources are the SAME ones the views origin gate
-    already reads (the live-views service's
-    ``declared_external_base_url`` and the auth config's
-    ``live_view_external_base_url_fallback`` — a one-shot copy of the
-    same value). Nothing here is request-derived, so a client-shaped
-    value can never widen the page's connect targets.
-
-    NO ``unsafe-inline`` anywhere (the nonce IS the authorisation) and
-    NO ``sandbox`` directive — the page MUST keep its normal origin;
-    that IS the fix.
-    """
-    raw_values: list[str] = []
-
-    auth_config = getattr(request.app.state, "auth_config", None)
-    if auth_config is not None:
-        fallback = getattr(
-            auth_config, "live_view_external_base_url_fallback", None
-        )
-        if fallback:
-            raw_values.append(str(fallback))
-
-    live_views_service = getattr(
-        request.app.state, "live_views_service", None
-    )
-    if live_views_service is not None:
-        declared = getattr(
-            live_views_service, "declared_external_base_url", None
-        )
-        if declared:
-            raw_values.append(str(declared))
-
-    origins: list[str] = []
-    for raw in raw_values:
-        try:
-            parts = urlsplit(raw.strip())
-        except ValueError:
-            continue
-        scheme = (parts.scheme or "").lower()
-        if scheme not in ("http", "https") or not parts.netloc:
-            continue
-        if "@" in parts.netloc:
-            continue
-        try:
-            host = parts.hostname
-            port = parts.port
-        except ValueError:
-            continue
-        if not host:
-            continue
-        origin = f"{scheme}://{host}"
-        if port:
-            origin = f"{origin}:{port}"
-        if origin not in origins:
-            origins.append(origin)
-
-    connect = "'self'" + "".join(f" {origin}" for origin in origins)
-    return (
-        "default-src 'none'; "
-        f"script-src 'nonce-{nonce}'; "
-        f"style-src 'nonce-{nonce}'; "
-        f"connect-src {connect}; "
-        "form-action 'none'; "
-        "base-uri 'none'; "
-        "frame-ancestors 'none'; "
-        "frame-src 'self'"
-    )
-
-
 # ─────────────────────────────────────────────────────────────────
 # The Angular SPA SHELL's CSP (qna-angular-spa, D3b = N).
 #
@@ -618,9 +545,8 @@ def _interactive_csp_value(request: Request, nonce: str) -> str:
 def _shell_csp_value(nonce: str) -> str:
     """Build the SPA shell's ``Content-Security-Policy`` value (D3b = N).
 
-    Applied ONLY when the served page carries the shell marker
-    (:data:`_SHELL_MARKER`); a template page keeps
-    :func:`_interactive_csp_value` byte-for-byte.
+    Applied ONLY on the PUBLIC interactive lane (the S2 seam); the
+    direct lane keeps its pre-existing raw posture.
     """
     return (
         "default-src 'none'; "
@@ -659,7 +585,8 @@ def _shell_csp_value(nonce: str) -> str:
 # ``daemon.services.live_view_qa_render`` (which already owns the
 # string form) and are imported HERE — the router may depend on
 # services, and the tool lane's publish-side twin
-# (``tools/live_view_qa.py::_renderer_of_existing_page``) imports the
+# (``tools/live_view_qa.py::_classify_view_for_rotate``, the S2
+# successor of the deleted renderer-classifier) imports the
 # SAME symbols so neither lane can drift.
 # ─────────────────────────────────────────────────────────────────
 
@@ -721,9 +648,100 @@ def _spa_unavailable_notice() -> Response:
             ),
             "X-Content-Type-Options": "nosniff",
             "Referrer-Policy": "no-referrer",
+            "Cross-Origin-Opener-Policy": "same-origin",
             "Content-Length": str(len(body)),
         },
     )
+
+
+def _legacy_view_unconvertible_notice() -> Response:
+    """The typed notice for an unconvertible stored-template view (S2).
+
+    ONE public code: ``legacy_view_unconvertible``. HTTP 200, static
+    HTML, no scripts, no styles, no nonce. The discriminators (the
+    reason, the view-id prefix) are LOG-ONLY. The body MUST NOT carry
+    the shell-marker byte string (``_is_shell_page`` would then
+    misclassify it on a re-read).
+    """
+    body = (
+        "<!DOCTYPE html>\n"
+        '<html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta name="ensemble-qa-notice" content="legacy_view_unconvertible">'
+        "<title>Q&amp;A page unavailable</title></head><body>"
+        "<p>This Q&amp;A page cannot be shown in the current format. "
+        "Your link and passcode are unchanged \u2014 ask the creator to "
+        "re-share it.</p>"
+        "</body></html>\n"
+    ).encode("utf-8")
+    return Response(
+        content=body,
+        media_type="text/html; charset=utf-8",
+        status_code=200,
+        headers={
+            "Cache-Control": "no-store",
+            "Content-Security-Policy": (
+                "default-src 'none'; frame-ancestors 'none'; "
+                "base-uri 'none'; form-action 'none'"
+            ),
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+            "Cross-Origin-Opener-Policy": "same-origin",
+            "Content-Length": str(len(body)),
+            "X-Ensemble-QA-Notice": "legacy_view_unconvertible",
+        },
+    )
+
+
+class _ConversionRefusal(Exception):
+    """A conversion refusal: the reason is LOG-ONLY, never rendered."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+#: Rev 7 payload/DEPLOYMENT-class conversion refusals: properties of
+#: the SHIPPED PAYLOAD (or its absence), never of the view. Each keeps
+#: its SPECIFIC log-only reason (an operator can tell WHICH payload
+#: failure occurred) but the RESPONSE is the static 'SPA unavailable'
+#: notice — ``legacy_view_unconvertible`` is reserved for view-specific
+#: failures only (parse_miss, parse_ambiguous, view_missing,
+#: path_mismatch, verify_failed, get_view_failed, conversion_disabled).
+_PAYLOAD_CLASS_REASONS: frozenset[str] = frozenset(
+    {
+        "shell_template_missing",
+        "shell_payload_not_built",
+        "shell_payload_pre_s2",
+        "shell_payload_malformed",
+    }
+)
+
+
+def _is_declared_views_origin(declared: object) -> bool:
+    """Is ``declared`` a usable operator-declared views origin?
+
+    TIER-1 OPERATOR DECLARATION ONLY (never request-derived). The
+    shape: scheme http/https, a host, NO userinfo, NO path, NO query
+    and NO fragment. Anything else is refused => the seam substitutes
+    an EMPTY origin => the client-side link rule shows the message
+    without a link (never a poisoned origin, never an open redirect).
+    """
+    if not isinstance(declared, str) or not declared.strip():
+        return False
+    try:
+        from urllib.parse import urlsplit
+
+        parts = urlsplit(declared.strip())
+    except ValueError:
+        return False
+    if parts.scheme.lower() not in ("http", "https"):
+        return False
+    if not parts.netloc or "@" in parts.netloc:
+        return False
+    if parts.path not in ("", "/") or parts.query or parts.fragment:
+        return False
+    return True
 
 
 def _interactive_page_response(
@@ -733,47 +751,41 @@ def _interactive_page_response(
     rel_path: str,
     root_name: str,
 ) -> Response | None:
-    """Serve an interactive (Q&A) page under its OWN per-page CSP.
+    """Serve an interactive (Q&A) page under its OWN per-page CSP (S2).
 
-    ``None`` means "NOT an interactive page" — no service on
-    ``app.state``, no ``find_view_by_path`` method, a MISS, or a
-    RAISING lookup. The caller then serves today's behaviour
-    byte-for-byte (the ordinary root CSP, the unmodified body). Fail
-    closed: an unknown page keeps the ordinary posture.
+    The PUBLIC-lane taxonomy (S2-design D2.5):
 
-    The lookup is DUCK-TYPED — the interactive service is read from
-    ``app.state`` and only its ``find_view_by_path`` method is
-    called. The router NEVER imports the service module (the
-    sibling-module discipline of this file — the service may be
-    absent on a parallel-module tree).
+    * **F4** non-interactive (another root / no service / lookup miss /
+      raising lookup) => ``None`` => the ordinary root CSP.
+    * **F1'** (PRIMARY shell path) marker PRESENT and the qa-app
+      payload ON DISK => re-render from the CURRENT shipped template
+      using the STORED bootstrap: parse -> ``get_view`` -> path check
+      -> ``verify_token`` -> ``render_qa_shell_page``. (C3-e, Rev 7:
+      the F1' OUTPUT always carries the boot guard, so on a surface
+      that cannot load the bundle its entry.js-404 path yields exactly
+      R2's message + link; the SURFACE half of the old conjunction
+      governs ONLY the stored-bytes fallback.)
+    * **F1** (safe fallback only) F1' failed => serve the STORED bytes
+      ONLY if they carry the boot-guard marker or the surface can
+      actually serve the qa-app bundle; otherwise F2. Never guard-less
+      stored bytes on a surface that cannot load the bundle.
+    * **F2** bundle MISSING (or this surface cannot serve it and the
+      stored bytes cannot self-guard) => :func:`_spa_unavailable_notice`.
+    * **F3** marker ABSENT => lazy conversion (the same F1' chain);
+      VIEW-SPECIFIC failures (parse_miss, parse_ambiguous,
+      view_missing, path_mismatch, verify_failed, get_view_failed,
+      conversion_disabled) => the typed notice
+      ``legacy_view_unconvertible``; PAYLOAD/DEPLOYMENT failures (the
+      bundle missing on disk, the L4 ``shell_payload_*`` codes) => the
+      static 'SPA unavailable' notice with the SPECIFIC log-only
+      reason (Rev 7). There is NO template-bytes fallback.
 
-    ROOT GUARD: the lookup runs ONLY for the ``reports`` root —
-    ``view_qa_publish`` writes interactive pages into that root and
-    nowhere else (``daemon/tools/live_view_qa.py``:
-    ``REPORTS_ROOT_NAME = "reports"``). Every other root therefore
-    pays nothing: no per-request DB round-trip for a hit that
-    cannot exist.
-
-    On a HIT: ONE fresh per-request nonce is minted, EVERY literal
-    ``__CSP_NONCE__`` occurrence in the SERVED COPY is replaced by
-    it (the file on disk is never rewritten), and the response
-    carries a per-page CSP + ``Cache-Control: no-store`` (the page
-    embeds the write token — it must never be cached).
-
-    WHICH CSP: the SHELL MARKER discriminator (qna-angular-spa
-    D3b (iv), D6 = 0). The served bytes are sniffed for the exact
-    marker byte string within the FIRST 64 KiB:
-
-    * marker PRESENT → the page was published by the SHELL renderer
-      → :func:`_shell_csp_value` (+ COOP / nosniff / no-referrer).
-      If the SPA bundle is missing from the asset root, the static
-      "SPA unavailable" notice is served instead — NEVER the
-      template render (the raw token exists only in the shell bytes;
-      the DB is hash-only, so a template re-render is impossible by
-      construction under D5a = publish-time selection).
-    * marker ABSENT (or the sniff itself fails) → the TEMPLATE
-      branch, byte-for-byte today's posture:
-      :func:`_interactive_csp_value` + ``_HARDENING_HEADERS``.
+    Bundle availability runs BEFORE F1' (N1, R2-BINDING): the DISK
+    check (``_qa_app_bundle_available()``) gates the F1' re-render
+    (there is nothing to re-render from without the payload); the
+    SURFACE check (``_is_exempt_asset_root(..., "qa-app",
+    request=request)``) governs ONLY the F1 stored-bytes fallback
+    (C3-e, Rev 7).
     """
     if root_name != _REPORTS_ROOT:
         return None
@@ -787,7 +799,7 @@ def _interactive_page_response(
         return None
     try:
         view = finder(root_name, rel_path)
-    except Exception:  # noqa: BLE001 — a raising lookup IS a miss
+    except Exception:  # noqa: BLE001
         logger.warning(
             "[LiveViews] interactive view lookup raised; serving the "
             "page with the ordinary root CSP (fail-closed)",
@@ -797,32 +809,76 @@ def _interactive_page_response(
     if view is None:
         return None
 
+    from daemon.services.live_view_qa_render import (
+        _SHELL_BOOTSTRAP_RE,
+        _ShellSubstitutionIncomplete,
+        _finalize_shell_bytes,
+        render_qa_shell_page,
+    )
     from daemon.services.live_views import new_csp_nonce
 
     nonce = new_csp_nonce()
-    served = file_bytes.replace(
-        _CSP_NONCE_PLACEHOLDER.encode("utf-8"), nonce.encode("utf-8")
-    )
+    view_prefix = (getattr(view, "id", "") or "")[:8]
 
-    if _is_shell_page(file_bytes):
-        if not _qa_app_bundle_available():
-            logger.error(
-                "[LiveViews] SPA shell published at reports/%s but the "
-                "qa-app bundle is MISSING from %s — serving the static "
-                "'SPA unavailable' notice (never the template renderer)",
-                rel_path,
-                _qa_app_payload_dir(),
+    def _views_origin() -> str:
+        """The operator-DECLARED origin, or "" (message-only) — SEC-N4.
+
+        ``declared_external_base_url`` is a ``@property`` on
+        ``LiveViewsService`` and ``_resolve_service`` may return
+        ``None`` => ``""``. NEVER request-derived.
+        """
+        try:
+            declared = getattr(
+                _resolve_service(request), "declared_external_base_url", None
             )
-            return _spa_unavailable_notice()
+        except Exception:  # noqa: BLE001
+            return ""
+        if not _is_declared_views_origin(declared):
+            return ""
+        from urllib.parse import urlsplit
+
+        parts = urlsplit(declared.strip())
+        return f"{parts.scheme.lower()}://{parts.netloc}"
+
+    def _conversion_enabled() -> bool:
+        """The RESOLVED config value (K1) — never ``os.environ`` directly.
+
+        The settings ladder (DB override > env > yaml > default) is
+        applied at BOOT into the config object; the seam reads that
+        object, so a DB override beats an env var here. When the
+        config is absent on this surface the registry default (TRUE,
+        conversion ON) applies.
+        """
+        cfg = getattr(request.app.state, "config", None)
+        if cfg is None:
+            mgr = getattr(request.app.state, "manager", None)
+            cfg = getattr(mgr, "config", None) if mgr is not None else None
+        services = getattr(cfg, "services", None) if cfg is not None else None
+        val = getattr(services, "legacy_qa_template_conversion_enabled", None)
+        if val is None:
+            return True
+        return bool(val)
+
+    bundle_on_disk = _qa_app_bundle_available()
+    surface_can_serve_bundle = False
+    if bundle_on_disk:
+        try:
+            surface_can_serve_bundle = bool(
+                _is_exempt_asset_root(
+                    _resolve_service(request), "qa-app", request=request
+                )
+            )
+        except Exception:  # noqa: BLE001
+            surface_can_serve_bundle = False
+
+    def _shell_response(served: bytes) -> Response:
+        """The ONE shell header set shared by F1', F1 and F3."""
         return Response(
             content=served,
             media_type=content_type,
             status_code=200,
             headers={
                 **_HARDENING_HEADERS,
-                # Merged AFTER the hardening set: no-store OVERRIDES
-                # its `private, max-age=60` (merge order is the
-                # contract, same discipline as the asset lane).
                 "Cache-Control": "no-store",
                 "Content-Security-Policy": _shell_csp_value(nonce),
                 "Cross-Origin-Opener-Policy": "same-origin",
@@ -831,19 +887,268 @@ def _interactive_page_response(
             },
         )
 
-    return Response(
-        content=served,
-        media_type=content_type,
-        status_code=200,
-        headers={
-            **_HARDENING_HEADERS,
-            "Content-Security-Policy": _interactive_csp_value(
-                request, nonce
-            ),
-            "Cache-Control": "no-store",
-            "Content-Length": str(len(served)),
-        },
-    )
+    def _notice(reason: str) -> Response:
+        """Log the LOG-ONLY reason (+ 8-char prefix) and return the notice."""
+        logger.warning(
+            "[LiveViews] QA conversion view=%s reason=%s", view_prefix, reason
+        )
+        return _legacy_view_unconvertible_notice()
+
+    def _payload_notice(reason: str) -> Response:
+        """The PAYLOAD/DEPLOYMENT class (Rev 7): the log-only reason
+        records the SPECIFIC cause; the RESPONSE is the deployment
+        notice — ``legacy_view_unconvertible`` is reserved for
+        view-specific failures only.
+
+        NO ``exc_info``: a traceback on this line may echo SQL bound
+        values (D4-g) — the parameter is deliberately absent.
+        """
+        logger.warning(
+            "[LiveViews] QA conversion view=%s reason=%s "
+            "(payload/deployment class — serving the static 'SPA "
+            "unavailable' notice)",
+            view_prefix,
+            reason,
+        )
+        return _spa_unavailable_notice()
+
+    def _parse_bootstrap(raw: bytes):
+        """The stored identity: shell bootstrap or legacy template pair.
+
+        SHELL bytes: the ``ens-qa-bootstrap`` JSON block (SEC-N2: EXACT
+        id value, standalone ``id=`` attribute). TEMPLATE bytes: the
+        anchored ``const VIEW_ID = "...";`` / ``const TOKEN = "...";``
+        pair (exactly ONE match; 0 => parse_miss, >1 => parse_ambiguous).
+        """
+        import json as _json
+
+        match = _SHELL_BOOTSTRAP_RE.search(raw)
+        if match is not None:
+            try:
+                data = _json.loads(match.group(1).decode("utf-8"))
+            except Exception:  # noqa: BLE001
+                raise _ConversionRefusal("parse_miss")
+            if not isinstance(data, dict):
+                raise _ConversionRefusal("parse_miss")
+            view_id = data.get("view_id")
+            token = data.get("token")
+            if not isinstance(view_id, str) or not view_id:
+                raise _ConversionRefusal("parse_miss")
+            if not isinstance(token, str) or not token:
+                raise _ConversionRefusal("parse_miss")
+            return view_id, token
+        from daemon.services.live_view_qa_render import _TEMPLATE_IDENTITY_RE
+
+        matches = list(_TEMPLATE_IDENTITY_RE.finditer(raw))
+        if len(matches) == 0:
+            raise _ConversionRefusal("parse_miss")
+        if len(matches) > 1:
+            raise _ConversionRefusal("parse_ambiguous")
+        found = matches[0]
+        return found.group(1).decode("ascii"), found.group(2).decode("ascii")
+
+    def _convert(raw: bytes):
+        """The shared F1'/F3 chain; raises :class:`_ConversionRefusal`.
+
+        Returns ``(served_bytes, verified_row)`` — the row is the one
+        ``service.get_view`` returned for the EXTRACTED id, i.e. the
+        row whose stored token was verified. The caller persists
+        against THAT row only (C1-1): the path-lookup ``view`` may be a
+        DIFFERENT row at the same path (no UNIQUE on ``(root_name,
+        rel_path)`` — the C7 orphan pair), so keying the persist on it
+        would flag the wrong row and leave the live row unconverted.
+        """
+        view_id, token = _parse_bootstrap(raw)
+        try:
+            row = service.get_view(view_id)
+        except Exception:  # noqa: BLE001
+            raise _ConversionRefusal("get_view_failed")
+        if row is None:
+            raise _ConversionRefusal("view_missing")
+        if getattr(row, "root_name", None) != root_name or getattr(
+            row, "rel_path", None
+        ) != rel_path:
+            raise _ConversionRefusal("path_mismatch")
+        try:
+            verified = bool(service.verify_token(view_id, token))
+        except Exception:  # noqa: BLE001
+            verified = False
+        if not verified:
+            raise _ConversionRefusal("verify_failed")
+        try:
+            template = (_qa_app_payload_dir() / "index.html").read_text(
+                encoding="utf-8"
+            )
+        except Exception:  # noqa: BLE001
+            raise _ConversionRefusal("shell_template_missing")
+        try:
+            shell = render_qa_shell_page(
+                template, view_id=view_id, write_token=token
+            )
+        except ValueError as exc:
+            message = str(exc)
+            for code in (
+                "shell_payload_not_built",
+                "shell_payload_pre_s2",
+                "shell_payload_malformed",
+            ):
+                if message.startswith(code):
+                    raise _ConversionRefusal(code)
+            raise _ConversionRefusal("shell_template_missing")
+        except Exception:  # noqa: BLE001
+            raise _ConversionRefusal("shell_template_missing")
+        try:
+            served = _finalize_shell_bytes(
+                shell.encode("utf-8"), nonce, _views_origin()
+            )
+        except _ShellSubstitutionIncomplete:
+            raise _ConversionRefusal("shell_payload_malformed")
+        except Exception:  # noqa: BLE001
+            raise _ConversionRefusal("shell_payload_malformed")
+        return served, row
+
+    marker_present = _is_shell_page(file_bytes)
+
+    if marker_present:
+        # ── F1' PRIMARY: the payload check ran BEFORE this ──────────
+        # C3-e (Rev 7): F1' runs whenever the PAYLOAD IS ON DISK — its
+        # output ALWAYS carries the boot guard, so on a surface that
+        # cannot load the bundle the entry.js-404 path yields exactly
+        # R2's message + link. The SURFACE half governs ONLY the
+        # stored-bytes fallback below.
+        if bundle_on_disk:
+            try:
+                served, _verified_row = _convert(file_bytes)
+            except _ConversionRefusal as refusal:
+                logger.warning(
+                    "[LiveViews] F1' failed view=%s reason=%s",
+                    view_prefix,
+                    refusal.reason,
+                )
+            except Exception as exc:  # noqa: BLE001
+                # A non-refusal escape from the conversion chain is a
+                # RENDER/payload concern, not a parse miss (sweep: the
+                # old label was wrong). R1/W1 conservative, uniform with
+                # the persist path and the F3 handler below: NO
+                # traceback rides a serve-path log line (exception TYPE
+                # ONLY).
+                logger.warning(
+                    "[LiveViews] F1' failed view=%s reason=render_error "
+                    "exc=%s",
+                    view_prefix,
+                    type(exc).__name__,
+                )
+            else:
+                # A marker-present page is already shell-rendered: no
+                # renderer persist.
+                return _shell_response(served)
+        # ── F1 safe fallback ────────────────────────────────────────
+        # The stored bytes are served ONLY when they carry the boot
+        # guard (the page can render its own fallback) or the surface
+        # can actually load the bundle. NEVER guard-less stored bytes
+        # on a surface that cannot load the bundle (the black page R2
+        # forbids).
+        if (b"data-ens-boot-guard" in file_bytes) or surface_can_serve_bundle:
+            try:
+                served = _finalize_shell_bytes(
+                    file_bytes, nonce, _views_origin(), strict=False
+                )
+                return _shell_response(served)
+            except Exception:  # noqa: BLE001
+                # The STORED bytes failed finalization — a payload-class
+                # failure (Rev 7), NOT a surface problem: falling into
+                # F2 would log the MISATTRIBUTED "surface cannot serve
+                # the qa-app bundle" reason. Route to the payload
+                # notice — the SAME unavailable response, the truthful
+                # log-only reason. (NO exc_info here: D4-g.)
+                return _payload_notice("shell_payload_malformed")
+        # ── F2: the surface cannot render this page ────────────────
+        # The bundle is missing from disk, OR it is on disk but this
+        # surface cannot fetch it (the www case: the payload exists,
+        # entry.js 404s). Either way the static notice is the answer —
+        # never the guard-less stored bytes.
+        if not bundle_on_disk:
+            logger.error(
+                "[LiveViews] SPA shell published at reports/%s but the "
+                "qa-app bundle is MISSING from %s — serving the static "
+                "'SPA unavailable' notice (never the template renderer)",
+                rel_path,
+                _qa_app_payload_dir(),
+            )
+        else:
+            logger.warning(
+                "[LiveViews] SPA shell published at reports/%s but this "
+                "surface cannot serve the qa-app bundle — serving the "
+                "static 'SPA unavailable' notice (never the guard-less "
+                "stored bytes)",
+                rel_path,
+            )
+        return _spa_unavailable_notice()
+
+    # ── F3: marker ABSENT => lazy conversion ────────────────────────
+    if not _conversion_enabled():
+        return _notice("conversion_disabled")
+    if not bundle_on_disk:
+        # Payload/deployment class (Rev 7): the bundle missing on disk
+        # is a property of the DEPLOYMENT, not of the view. The
+        # log-only reason STAYS ``shell_template_missing`` so an
+        # operator can still tell WHICH payload failure occurred; the
+        # response is the deployment notice.
+        return _payload_notice("shell_template_missing")
+    try:
+        served, verified_row = _convert(file_bytes)
+    except _ConversionRefusal as refusal:
+        if refusal.reason in _PAYLOAD_CLASS_REASONS:
+            return _payload_notice(refusal.reason)
+        return _notice(refusal.reason)
+    except Exception as exc:  # noqa: BLE001
+        # A non-refusal escape from the conversion chain is a
+        # RENDER/payload concern (every view-specific failure inside
+        # ``_convert`` is already caught and mapped) — payload class.
+        # R1/W1 conservative, uniform with the persist path below: NO
+        # traceback rides a serve-path log line (exception TYPE ONLY).
+        logger.warning(
+            "[LiveViews] QA conversion view=%s reason=render_error "
+            "(payload/deployment class exc=%s — serving the static "
+            "'SPA unavailable' notice)",
+            view_prefix,
+            type(exc).__name__,
+        )
+        return _spa_unavailable_notice()
+    response = _shell_response(served)
+    # ── Persist AFTER the Response is built (R3/R4) ────────────────
+    # C1-1: the persist keys on the ID-BOUND row ``_convert`` VERIFIED
+    # (the identity extracted from the stored bytes) — NEVER on the
+    # path-lookup row: two rows at one path are legal (no UNIQUE on
+    # ``(root_name, rel_path)``; the C7 orphan pair), so keying on the
+    # path row would flag the wrong row and leave the live row
+    # unconverted (its rotate frozen, the orphan rotatable).
+    persist_prefix = (getattr(verified_row, "id", "") or "")[:8] or view_prefix
+    try:
+        converted = getattr(service, "mark_lazy_converted", None)
+        pending = getattr(service, "mark_lazy_pending", None)
+        if converted is not None and pending is not None and verified_row is not None:
+            if getattr(verified_row, "renderer", None) == "shell":
+                pass
+            else:
+                idle = False
+                try:
+                    idle = bool(service.is_view_idle(verified_row))
+                except Exception:  # noqa: BLE001
+                    idle = False
+                if idle:
+                    converted(getattr(verified_row, "id", ""))
+                else:
+                    pending(getattr(verified_row, "id", ""))
+    except Exception as exc:  # noqa: BLE001
+        # R1/W1 conservative: log the exception TYPE ONLY — a traceback
+        # here may echo SQL bound values.
+        logger.warning(
+            "lazy-conversion persist failed view=%s exc=%s",
+            persist_prefix,
+            type(exc).__name__,
+        )
+    return response
 
 
 # Asset-endpoint response headers: the shared hardening set plus

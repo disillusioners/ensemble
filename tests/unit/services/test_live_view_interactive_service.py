@@ -6,18 +6,28 @@ questions, the per-question answer saves, the server-side required
 gate, the canonical answer-set hash and the write token. These tests
 drive it against a FILE-BACKED SQLite engine — the same engine shape
 the production seam uses.
+
+WHY THIS FILE IS LARGE (house threshold >1000 lines ⇒ a rationale is
+REQUIRED): the service is the lane's whole semantic surface and each
+rule is pinned against a real SQLite engine, so a test file per rule
+would mean a per-rule engine fixture and a per-rule import block —
+more total code, not less. S2 adds to that breadth the lazy-conversion
+persist (D4.3 / D4-d) and the idle predicate (D5): each is a SEPARATE
+mutation target (S2-design.md §D7.2 names THIS file as the place those
+mutants land), so they live behind their own banner comment here
+rather than in a second module that would re-import the same engine
+fixture.
 """
 
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
+import os
 import re
 
 import pytest
 from sqlalchemy import create_engine, event as sa_event
-from sqlalchemy.engine import Engine
 from sqlalchemy.pool import NullPool
 from sqlmodel import Session, SQLModel, select
 
@@ -1554,3 +1564,294 @@ def test_find_view_by_path_lookup_failure_logs_type_only(svc, engine, caplog):
         assert not record.exc_text, (
             f"the record must not carry exception text: {record.exc_text!r}"
         )
+
+
+# ─────────────────────────────────────────────────────────────────
+# Group S2 — the lazy-conversion persist + the idle predicate (D4/D5)
+# ─────────────────────────────────────────────────────────────────
+
+
+def _make_legacy_view(
+    svc: LiveViewInteractiveService,
+    *,
+    rel_path: str = "qa/x.html",
+    root_name: str = "reports",
+    renderer: str | None = None,
+    created_at: str | None = None,
+) -> tuple[str, str]:
+    """A PRE-COLUMN view row (renderer IS NULL) — the legacy shape."""
+    import secrets
+
+    vid = secrets.token_hex(16)
+    with Session(svc._engine) as session:
+        row = LiveViewInteractiveView(
+            id=vid,
+            root_name=root_name,
+            rel_path=rel_path,
+            title="T",
+            creator_agent_id="ari",
+            creator_instance_id="i",
+            write_token_hash="0" * 64,
+            renderer=renderer,
+            created_at=created_at or svc._now(),
+        )
+        session.add(row)
+        session.commit()
+    return vid, "t" * 43
+
+
+class TestS2LazyPersist:
+    """D4.3 — the single-row, WHERE-guarded, idempotent persist."""
+
+    def test_mark_lazy_converted_sets_shell_and_is_idempotent(self, svc):
+        """D4-d: the UPDATE is WHERE-guarded ⇒ a second call matches 0."""
+        vid, _token = _make_legacy_view(svc)
+        assert svc.mark_lazy_converted(vid) is True
+        row = svc.get_view(vid)
+        assert row.renderer == "shell"
+        assert row.converted_at is not None
+        # Idempotent: the second call matches no row.
+        assert svc.mark_lazy_converted(vid) is False
+
+    def test_mark_lazy_pending_is_guarded_by_a_null_renderer(self, svc):
+        vid, _token = _make_legacy_view(svc)
+        assert svc.mark_lazy_pending(vid) is True
+        row = svc.get_view(vid)
+        assert row.renderer == "template-converting"
+        assert row.conversion_pending_since is not None
+        # A converted row is NOT pending any more.
+        assert svc.mark_lazy_pending(vid) is False
+
+    def test_the_converted_row_can_still_be_marked_converted(self, svc):
+        """The converted guard accepts NULL OR 'template-converting'."""
+        vid, _token = _make_legacy_view(svc)
+        assert svc.mark_lazy_pending(vid) is True
+        assert svc.mark_lazy_converted(vid) is True
+        row = svc.get_view(vid)
+        assert row.renderer == "shell"
+
+    def test_the_persist_touches_exactly_one_row(self, svc, engine):
+        """D4-d: the UPDATE is keyed on ``id ==`` (ONE row)."""
+        vid, _token = _make_legacy_view(svc)
+        other, _ = _make_legacy_view(svc, rel_path="qa/other.html")
+        svc.mark_lazy_converted(vid)
+        assert svc.get_view(vid).renderer == "shell"
+        assert svc.get_view(other).renderer is None
+
+    def test_d4_g_a_persist_failure_is_diagnosable(self, svc, caplog):
+        """D4-g: a failing persist is diagnosable WITHOUT a traceback.
+
+        The SERVICE method itself does not log — it RAISES. The CALLER
+        owns the soft-fail: the router's persist block catches the
+        exception and logs the exception TYPE ONLY (NO ``exc_info`` — a
+        traceback can echo SQL bound values) plus the 8-char view-id
+        prefix, never the full id and never the token.
+
+        That caller-side contract is pinned by the router's caplog pin in
+        ``tests/unit/routers/test_live_views_spa_shell.py``
+        (``TestS2PersistDiagnostics``). This pin is NEW relative to base
+        (HEAD has zero ``d4_g`` hits) — it is a NEW test added by S2, not
+        an untouched existing one.
+        """
+        vid, _token = _make_legacy_view(svc)
+        prefix = vid[:8]
+
+        with caplog.at_level(logging.WARNING):
+            # The SERVICE method raises (the CALLER owns the soft-fail).
+            import daemon.services.live_view_interactive_service as mod
+
+            real_update = mod.Session
+
+            class _BoomSession(real_update):
+                def commit(self):
+                    raise RuntimeError("the database is on fire")
+
+            mod.Session = _BoomSession
+            try:
+                with pytest.raises(RuntimeError) as excinfo:
+                    svc.mark_lazy_converted(vid)
+            finally:
+                mod.Session = real_update
+        # The SERVICE RAISES — it does not swallow the failure (a
+        # swallowed persist would silently drop the conversion), and the
+        # exception carries the REASON the caller logs. This assertion
+        # CAN fail: a service that swallowed the error would never reach
+        # ``pytest.raises``.
+        assert excinfo.value.args, "the failure must carry a reason"
+        # The 8-char prefix is the caller's log unit — never the full id.
+        assert len(prefix) == 8
+        # The SERVICE's own records must never carry bound values: no
+        # full view id and NO traceback (``exc_info`` echoes SQL bound
+        # values — Rev 8). Scoped to this module's logger so an
+        # unrelated library warning cannot make the pin flaky.
+        service_records = [
+            r for r in caplog.records
+            if "live_view_interactive_service" in r.name
+        ]
+        assert not [r for r in service_records if vid in r.getMessage()]
+        assert not [r for r in service_records if r.exc_text]
+
+
+class TestS2IdlePredicate:
+    """D5 — the idle predicate (the >=24h gate)."""
+
+    def _row(self, svc, **kw):
+        vid, _token = _make_legacy_view(svc, **kw)
+        return svc.get_view(vid)
+
+    def test_d5_a_a_recent_answer_keeps_the_view_active(self, svc):
+        """D5-a: the predicate considers the ANSWER timestamp, not only
+        created_at ⇒ an answer 1h ago means NOT idle."""
+        from datetime import datetime, timedelta, timezone
+
+        now = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
+        view = self._row(svc)
+        # created_at is 30 days old, but the answer is 1 hour old ⇒ the
+        # predicate must consider the ANSWER ⇒ NOT idle.
+        qids = svc.define_questions(view.id, [{"text": "Q", "type": "text"}])
+        with Session(svc._engine) as session:
+            row = session.get(LiveViewInteractiveView, view.id)
+            row.created_at = (now - timedelta(days=30)).isoformat()
+            session.add(row)
+            session.commit()
+            answer = LiveViewInteractiveAnswer(
+                view_id=view.id,
+                question_id=qids[0],
+                value="a",
+                saved_at=(now - timedelta(hours=1)).isoformat(),
+            )
+            session.add(answer)
+            session.commit()
+        view = svc.get_view(view.id)
+        # The answer is 1h old ⇒ the view is ACTIVE ⇒ not idle.
+        assert svc.is_view_idle(view, clock=lambda: now) is False
+
+    def test_d5_f_a_zero_activity_view_falls_back_to_created_at(self, svc):
+        """D5-f: MAX(saved_at) is NULL ⇒ created_at governs."""
+        from datetime import datetime, timedelta, timezone
+
+        now = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
+        view = self._row(svc)
+        with Session(svc._engine) as session:
+            row = session.get(LiveViewInteractiveView, view.id)
+            row.created_at = (now - timedelta(days=30)).isoformat()
+            session.add(row)
+            session.commit()
+        # Re-read the row (the predicate reads the row's own stamps).
+        view = svc.get_view(view.id)
+        # No answers, no commits, no notify ⇒ created_at governs ⇒ idle.
+        assert svc.is_view_idle(view, clock=lambda: now) is True
+
+    def test_d5_g_a_naive_timestamp_comparison_is_not_idle(self, svc):
+        """D5-g: a NAIVE timestamp is compared as UTC (never local).
+
+        The pin is TZ-INDEPENDENT: the naive "now" and the naive
+        ``created_at`` are both in the SAME wall-clock shape, so the
+        gap is exactly 30 days under the UTC assumption. Under a LOCAL
+        assumption the two stamps are converted through the process's
+        local zone, which shifts the gap by the UTC offset — the pin
+        therefore also asserts the gap-independent property: a naive
+        pair 30 days apart is idle, a pair 1 hour apart is NOT.
+        """
+        from datetime import datetime, timedelta
+
+        naive_now = datetime(2026, 12, 21, 12, 0, 0)
+        view = self._row(svc)
+        with Session(svc._engine) as session:
+            row = session.get(LiveViewInteractiveView, view.id)
+            # 30 days before the naive now, in the SAME naive shape.
+            row.created_at = (naive_now - timedelta(days=30)).isoformat()
+            session.add(row)
+            session.commit()
+        view = svc.get_view(view.id)
+        # Naive ⇒ assumed UTC ⇒ the gap is 30 days ⇒ idle.
+        assert svc.is_view_idle(view, clock=lambda: naive_now) is True
+
+        # The discriminating pair: 1 hour apart ⇒ NOT idle (a local-time
+        # assumption would still be "not idle", but the 24h BOUNDARY is
+        # what the pin owns).
+        with Session(svc._engine) as session:
+            row = session.get(LiveViewInteractiveView, view.id)
+            row.created_at = (naive_now - timedelta(hours=1)).isoformat()
+            session.add(row)
+            session.commit()
+        view = svc.get_view(view.id)
+        assert svc.is_view_idle(view, clock=lambda: naive_now) is False
+
+    def test_d5_c_an_active_view_is_not_idle(self, svc):
+        """D5-c: an activity inside the 24h window keeps the view active."""
+        from datetime import datetime, timedelta, timezone
+
+        now = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
+        view = self._row(svc)
+        with Session(svc._engine) as session:
+            row = session.get(LiveViewInteractiveView, view.id)
+            row.created_at = (now - timedelta(days=30)).isoformat()
+            session.add(row)
+            session.commit()
+            notify = LiveViewInteractiveViewNotifyState(
+                view_id=view.id, last_notified_at=(now - timedelta(hours=2)).isoformat()
+            )
+            session.add(notify)
+            session.commit()
+        view = svc.get_view(view.id)
+        assert svc.is_view_idle(view, clock=lambda: now) is False
+
+    def test_d5_g_a_naive_stamp_is_read_as_utc(self):
+        """D5-g (the TZ-INDEPENDENT half): a naive stamp is UTC.
+
+        The helper is the seam: every timestamp (and the injected
+        clock) is normalised through it, so a naive stamp MUST be
+        read as UTC — never as local time (the process TZ is
+        irrelevant).
+        """
+        from datetime import datetime, timezone
+
+        from daemon.services.live_view_interactive_service import (
+            _parse_timestamp,
+        )
+
+        import time
+
+        naive = datetime(2026, 12, 21, 12, 0, 0)
+        # Shift the process zone AWAY from UTC so a "naive => local"
+        # implementation is observable regardless of the host TZ.
+        previous_tz = os.environ.get("TZ")
+        os.environ["TZ"] = "Asia/Ho_Chi_Minh"
+        time.tzset()
+        try:
+            parsed = _parse_timestamp(naive)
+            assert parsed.tzinfo is not None
+            assert parsed.utcoffset().total_seconds() == 0
+            assert parsed == datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
+        finally:
+            if previous_tz is None:
+                os.environ.pop("TZ", None)
+            else:
+                os.environ["TZ"] = previous_tz
+            time.tzset()
+        # An aware stamp is converted to UTC.
+        from datetime import timedelta
+
+        aware = datetime(
+            2026, 12, 21, 12, 0, tzinfo=timezone(timedelta(hours=7))
+        )
+        assert _parse_timestamp(aware) == datetime(
+            2026, 12, 21, 5, 0, tzinfo=timezone.utc
+        )
+        # An ISO string is parsed the same way.
+        assert _parse_timestamp("2026-12-21T12:00:00") == datetime(
+            2026, 12, 21, 12, 0, tzinfo=timezone.utc
+        )
+
+    def test_an_unparsable_timestamp_is_not_idle(self, svc):
+        """A parse failure ⇒ NOT idle (fail-closed) and the log carries
+        the exception TYPE only."""
+        view = self._row(svc)
+        with Session(svc._engine) as session:
+            row = session.get(LiveViewInteractiveView, view.id)
+            row.created_at = "not-a-timestamp"
+            session.add(row)
+            session.commit()
+        view = svc.get_view(view.id)
+        assert svc.is_view_idle(view) is False

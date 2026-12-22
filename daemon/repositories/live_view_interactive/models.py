@@ -89,6 +89,18 @@ class LiveViewInteractiveView(SQLModel, table=True):
     write_token_hash: str = Field(
         sa_column=Column("write_token_hash", Text, nullable=False),
     )
+    renderer: Optional[str] = Field(
+        default=None,
+        sa_column=Column("renderer", Text, nullable=True),
+    )
+    conversion_pending_since: Optional[str] = Field(
+        default=None,
+        sa_column=Column("conversion_pending_since", Text, nullable=True),
+    )
+    converted_at: Optional[str] = Field(
+        default=None,
+        sa_column=Column("converted_at", Text, nullable=True),
+    )
     notified_at: Optional[str] = Field(
         default=None,
         sa_column=Column("notified_at", Text, nullable=True),

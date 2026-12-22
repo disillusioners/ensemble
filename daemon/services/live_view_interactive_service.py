@@ -102,6 +102,22 @@ def _sha256_hex(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
+def _parse_timestamp(value: object) -> datetime:
+    """Parse an ISO-8601 stamp into an AWARE UTC datetime (D5).
+
+    A naive stamp is ASSUMED UTC (never local time) — the daemon's
+    stamps are UTC by contract, and an injected clock may hand back a
+    naive datetime. The comparison then happens in aware UTC.
+    """
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        parsed = datetime.fromisoformat(str(value))
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
 def _can_commit(required_total: int, required_answered: int) -> bool:
     """The commit gate: EVERY required question carries an answer.
 
@@ -592,6 +608,7 @@ class LiveViewInteractiveService:
         creator_agent_id: str,
         creator_instance_id: str,
         project_id=None,
+        renderer: str = "shell",
     ) -> tuple[str, str]:
         view_id = secrets.token_hex(16)
         write_token = secrets.token_urlsafe(32)
@@ -605,6 +622,7 @@ class LiveViewInteractiveService:
             creator_instance_id=creator_instance_id,
             project_id=project_id,
             write_token_hash=write_token_hash,
+            renderer=renderer,
             notified_at=None,
             notify_count=0,
             created_at=self._now(),
@@ -625,6 +643,107 @@ class LiveViewInteractiveService:
             # detach by re-reading attributes into a fresh instance? Return row (session closed) - attributes loaded.
             session.expunge(row)
             return row
+
+    def mark_lazy_converted(self, view_id: str) -> bool:
+        """Single-row, WHERE-guarded UPDATE: renderer='shell' (D4.3).
+
+        Idempotent: a second call matches 0 rows and returns False.
+        The UPDATE is keyed on ``id ==`` — exactly ONE row.
+        """
+        from sqlalchemy import update as sa_update
+
+        now = self._now()
+        with Session(self._engine) as session:
+            stmt = (
+                sa_update(LiveViewInteractiveView)
+                .where(
+                    LiveViewInteractiveView.id == view_id,
+                    (
+                        (LiveViewInteractiveView.renderer.is_(None))
+                        | (LiveViewInteractiveView.renderer == "template-converting")
+                    ),
+                )
+                .values(renderer="shell", converted_at=now)
+            )
+            result = session.execute(stmt)
+            rowcount = result.rowcount
+            session.commit()
+            return (rowcount or 0) == 1
+
+    def mark_lazy_pending(self, view_id: str) -> bool:
+        """Single-row, WHERE-guarded UPDATE: renderer='template-converting'."""
+        from sqlalchemy import update as sa_update
+
+        now = self._now()
+        with Session(self._engine) as session:
+            stmt = (
+                sa_update(LiveViewInteractiveView)
+                .where(
+                    LiveViewInteractiveView.id == view_id,
+                    LiveViewInteractiveView.renderer.is_(None),
+                )
+                .values(renderer="template-converting", conversion_pending_since=now)
+            )
+            result = session.execute(stmt)
+            rowcount = result.rowcount
+            session.commit()
+            return (rowcount or 0) == 1
+
+    def is_view_idle(self, view, *, clock=None) -> bool:
+        import logging
+        _log = logging.getLogger("live_view_interactive_service")
+        try:
+            if clock is not None:
+                now_raw = clock()
+            elif self._clock is not None:
+                now_raw = self._clock()
+            else:
+                now_raw = None
+            if now_raw is None:
+                now_raw = datetime.now(timezone.utc)
+            now_dt = _parse_timestamp(now_raw)
+            candidates = [view.created_at]
+            with Session(self._engine) as session:
+                from sqlmodel import select as _sel
+                ans_stmt = _sel(LiveViewInteractiveAnswer.saved_at).where(
+                    LiveViewInteractiveAnswer.view_id == view.id
+                )
+                for r in session.exec(ans_stmt).all():
+                    if r is not None:
+                        candidates.append(r if isinstance(r, str) else str(r))
+                com_stmt = _sel(LiveViewInteractiveCommit.committed_at).where(
+                    LiveViewInteractiveCommit.view_id == view.id
+                )
+                for r in session.exec(com_stmt).all():
+                    if r is not None:
+                        candidates.append(r if isinstance(r, str) else str(r))
+            if getattr(view, "notified_at", None):
+                candidates.append(view.notified_at)
+            with Session(self._engine) as session:
+                from sqlmodel import select as _sel
+                ns_stmt = _sel(LiveViewInteractiveViewNotifyState).where(
+                    LiveViewInteractiveViewNotifyState.view_id == view.id
+                )
+                ns = session.exec(ns_stmt).first()
+                if ns is not None and getattr(ns, "last_notified_at", None):
+                    candidates.append(ns.last_notified_at)
+            parsed = []
+            for c in candidates:
+                if c is None:
+                    continue
+                parsed.append(_parse_timestamp(c))
+            if not parsed:
+                return False
+            latest = max(parsed)
+            delta = now_dt - latest
+            return delta.total_seconds() >= 24 * 3600
+        except Exception as exc:  # noqa: BLE001
+            _log.warning(
+                "idle predicate failed view=%s exc=%s",
+                (getattr(view, "id", "") or "")[:8],
+                type(exc).__name__,
+            )
+            return False
 
     def find_view_by_path(
         self, root_name: str, rel_path: str

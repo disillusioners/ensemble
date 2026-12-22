@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, OnInit, computed, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, OnInit, computed, inject } from '@angular/core';
 import { MatDialog } from '@angular/material/dialog';
 import { DomSanitizer } from '@angular/platform-browser';
 
@@ -19,6 +19,12 @@ import { QaStateService } from './services/qa-state.service';
 })
 export class AppComponent implements OnInit {
   protected readonly state = inject(QaStateService);
+  /**
+   * S2 / R2 — the boot guard in index.html watches this host element for the
+   * "app booted" signal (the `data-qa-booted` attribute). The guard only ever
+   * reads the attribute; it never touches the app.
+   */
+  private readonly host = inject(ElementRef<HTMLElement>);
   private readonly api = inject(QaApiService);
   private readonly dialog = inject(MatDialog);
   private readonly sanitizer = inject(DomSanitizer);
@@ -71,6 +77,10 @@ export class AppComponent implements OnInit {
   });
 
   ngOnInit(): void {
+    // S2 / R2 — FIRST statement on purpose: the boot guard treats this attribute
+    // as the "the app booted" signal, so it must be set before anything can fail
+    // (the guard removes its fallback on a late boot — the self-heal path).
+    this.host.nativeElement.setAttribute('data-qa-booted', '1');
     void this.state.load();
   }
 
