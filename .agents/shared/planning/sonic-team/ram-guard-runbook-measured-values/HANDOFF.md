@@ -214,7 +214,7 @@ git show origin/latest:$R | grep -c '≈0.49 GiB/s'                             
 git show origin/latest:daemon/services/ram_guard/ceiling.py | sed -n '66,68p'
 git show origin/latest:daemon/config.py | sed -n '1950,1958p'
 git show origin/latest:daemon/config.py | sed -n '1750,1756p'      # ceiling_mib — "never clamped", untouched
-git diff -U0 c4df79491 origin/latest -- daemon/ | grep -E '^[+-]' | grep -vE '^(\+\+\+|---)'   # 10 lines: 2 comments + 3 literals, both sides
+git diff -U0 c4df79491 origin/latest -- daemon/services/ram_guard/ceiling.py daemon/config.py | grep -E '^[+-]' | grep -vE '^(\+\+\+|---)'   # 10 lines: 2 comments + 3 literals, both sides — SCOPED to this lane's two files (the base lane's daemon/__init__.py version bump is in the BASE, not in this diff)
 # 3 — the HANDOFF corrections
 F=.agents/shared/planning/sonic-team/ram-guard-runbook-measured-values/HANDOFF.md
 # SCOPE (read this before counting): the nine receipts below count ONLY the FROZEN round-2 body
@@ -258,5 +258,5 @@ Reasons, from the plan: (1) text-only by construction — comments, a docstring-
 - **What the reviewer found:** the nine HANDOFF receipts in the "How to verify" block were measured on the **pre-append** tree (`8984960a5`, 114 lines), but each is a `grep -c` over the HANDOFF **itself** — so once this addendum landed, every count also counted its own recipe line and the addendum's fix-table row (`wc -l` 114 → 249; `'FIXED in this round (text-only)'` 2 → 4; `'0.49 (unit UNVERIFIED)'` 2 → 6). The runbook and seam-map legs were unaffected — they read OTHER files — and reproduced exactly as written.
 - **The fix:** each of the nine receipts is now SCOPED to the **frozen round-2 body** (`sed -n '1,114p'`), which this round does not edit, and the scope is stated in the recipe. The counts are therefore SELF-STABLE: the recipe lines and this addendum are not counted, and no edit to the addendum can change a number printed here.
 - **`:141`** now states that the module's edits landed in the frozen 114-line round-2 body and gives the merged file's total at the final tip.
-- **Base move:** this fix round re-based onto `7b0a37346` (another lane's ba-agent HANDOFF refresh, landed on top of `f411f1ee6`). It touched neither this HANDOFF nor the runbook — its file is in the BASE, not in this lane's diff. The round-3 landing's own range (`c4df79491..f411f1ee6`) and its records are unchanged.
-- The nine receipts were RE-MEASURED on the FINAL merged tree; the actual outputs are in the lane report. Round-1 / round-2 records are untouched.
+- **Base move:** this fix round re-based onto `7b0a37346` (another lane's ba-agent HANDOFF refresh, landed on top of `f411f1ee6`). It touched neither this HANDOFF nor the runbook — its file is in the BASE, not in this lane's diff. Its ONLY `daemon/` change is the release version bump `daemon/__init__.py` (`__version__` 0.32.120 → 0.32.121), likewise in the BASE — which is why the daemon-diff receipt above is SCOPED to this lane's two files. The round-3 landing's own range (`c4df79491..f411f1ee6`) and its records are unchanged.
+- The nine receipts were RE-MEASURED on the FINAL merged tree at **2026-12-22T01:53Z** (sonic-developer), together with the runbook, seam-map and code-diff legs — the actual outputs are pasted in the lane report. Round-1 / round-2 records are untouched.
