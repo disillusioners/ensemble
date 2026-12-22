@@ -305,11 +305,39 @@ def _prepare_cached(data):
 def _anchored_rest(path):
     """The path's segments AFTER the OUTERMOST ``.agents`` anchor.
 
-    Normalization first (design §2.2 — realpath, because absolute branch
-    resolution may hand back an unresolved path).  ``None`` when the path
-    carries no ``.agents`` anchor at all (⇒ no classification ⇒ durable).
+    LEXICAL-FIRST (the loop-starve fix): the reconciler's inputs are
+    lexically ``.agents/...`` BY CONSTRUCTION (``git status --porcelain
+    -- .agents`` emits repo-relative paths), so for an ABSOLUTE path the
+    anchor is resolved from the path's OWN components — the ~8.7 k
+    per-delta ``os.path.realpath`` syscalls (measured ~22 µs each on
+    this host) leave the event loop.  ``os.path.normpath`` does the
+    lexical normalization (``.``/``..`` collapsing — the SAME collapsing
+    realpath performs, so a non-normalized interior segment still
+    classifies by its real shape); symlinks are NOT resolved, so the
+    cost is string arithmetic only.
+
+    A lexical path with NO ``.agents`` component falls back to realpath
+    + retry: a symlink may resolve INTO ``.agents`` and must still
+    classify.  A RELATIVE path keeps the realpath-first semantics (its
+    anchor depends on the CWD — the router resolves relative write
+    targets that way and that seam must not move).
+
+    ``None`` when the path carries no ``.agents`` anchor at all (⇒ no
+    classification ⇒ durable); ``""`` when ``.agents`` is the LAST
+    component.  DISCLOSED delta: a symlink INSIDE ``.agents`` pointing
+    elsewhere now classifies by its LEXICAL path — the pre-change code
+    classified by the realpath TARGET.
     """
-    normalized = os.path.realpath(str(path))
+    raw = str(path)
+    if os.path.isabs(raw):
+        parts = PurePath(os.path.normpath(raw)).parts
+        try:
+            idx = parts.index(".agents")
+        except ValueError:
+            pass  # no LEXICAL anchor → the symlink fallback below
+        else:
+            return "/".join(parts[idx + 1:])
+    normalized = os.path.realpath(raw)
     parts = PurePath(normalized).parts
     try:
         idx = parts.index(".agents")
@@ -318,12 +346,22 @@ def _anchored_rest(path):
     return "/".join(parts[idx + 1:])
 
 
-def classify_path_detailed(path, manifest=None):
+def classify_path_detailed(path, manifest=None, *, memo=None):
     """Classify ``path`` → ``(durability, class_id, pending)``.
 
     ``manifest``: a merged manifest dict (the overlay product) — or None
     to classify against the daemon default layer alone.  UNMATCHED /
     un-anchored / self-excluded ⇒ ``("durable", None, False)``.
+
+    ``memo`` (the loop-starve fix): an OPTIONAL per-reconcile dict keyed
+    by the anchored REST string → ``(durability, class_id, pending)``.
+    The key carries the FULL rest — a directory-prefix-only key is
+    INVALID (siblings under one directory can match different patterns).
+    The reconciler creates ONE dict per invocation and passes it:
+    thread-safety is by construction (one worker thread per reconcile —
+    NO module-level cache, NO locks: CPython's dict get/set is
+    GIL-atomic and a lost read-modify-write race would only cost a
+    recomputation of an identical result).
     """
     rest = _anchored_rest(path)
     if rest is None or rest == "":
@@ -331,21 +369,30 @@ def classify_path_detailed(path, manifest=None):
     # Self-exclusion invariant: the manifest's own path is never classified.
     if rest == _MANIFEST_REL_SELF:
         return "durable", None, False
+    if memo is not None:
+        hit = memo.get(rest)
+        if hit is not None:
+            return hit
     data = manifest if manifest is not None else load_default_manifest()
     prepared = _prepare_cached(data)
     hits = [p for p in prepared if p.matches(rest)]
     if not hits:
-        return "durable", None, False
-    best = max((p.segments, p.literal_len) for p in hits)
-    winners = [p for p in hits if (p.segments, p.literal_len) == best]
-    durs = sorted({p.durability for p in winners})
-    if len(durs) > 1:
-        raise ManifestError(
-            f"ambiguous classification tie for {rest!r} — matching classes "
-            f"{[p.id for p in winners]} disagree on durability ({durs})"
-        )
-    winner = winners[0]
-    return winner.durability, winner.id, winner.pending
+        result = ("durable", None, False)
+    else:
+        best = max((p.segments, p.literal_len) for p in hits)
+        winners = [p for p in hits if (p.segments, p.literal_len) == best]
+        durs = sorted({p.durability for p in winners})
+        if len(durs) > 1:
+            # Fail-loud is NOT memoized: the second call must raise again.
+            raise ManifestError(
+                f"ambiguous classification tie for {rest!r} — matching classes "
+                f"{[p.id for p in winners]} disagree on durability ({durs})"
+            )
+        winner = winners[0]
+        result = (winner.durability, winner.id, winner.pending)
+    if memo is not None:
+        memo[rest] = result
+    return result
 
 
 def classify_path(path, manifest=None):

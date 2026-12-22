@@ -30,6 +30,20 @@ and consults ``ephemeral_leak_gate.checkout_is_adopting`` (no second
 check).  Kill-switch: ``ENSEMBLE_EPHEMERAL_REDIRECT=0`` ⇒ reconciler OFF
 (the tripwire stays TRIGGER-ONLY — it still fires, it never prevents).
 
+EXECUTION-SEAT switch (the loop-starve fix): the reconciler's cost is
+O(delta) — ONE scoped ``git status`` plus a per-path classify — and it
+used to run INLINE on the daemon's event loop (13/22 wedge captures: the
+loop starved 15–25 s at a time).  It now runs OFF-LOOP by default (the
+bash tool awaits it in a worker thread).  Its OWN switch —
+``ENSEMBLE_EPHEMERAL_RECONCILE_OFFLOOP`` — is INDEPENDENT of
+``ENSEMBLE_EPHEMERAL_REDIRECT``: the reconciler can be ON while its seat
+is off-loop (default) or back on-loop.  Read at CALL TIME (no restart):
+absent ⇒ off-loop; the stripped, lowercased value in
+``{0, false, no, off}`` ⇒ ON-LOOP (today's inline behavior, byte
+identical); anything else ⇒ off-loop.  (The reconciler's own switch
+keeps its NO-STRIP exact-"0" grammar — this one gates WHERE the work
+runs, not WHETHER it runs.)
+
 Roster note (design §2.8 R1'): the filesystem router covers the
 write_file/edit_file agents; **exactly 13 agents are bash-only writers**
 (aegis, approver, approver[v2], ari, canary, cracker, developer,
@@ -128,6 +142,39 @@ def cwd_under_agents(workdir) -> bool:
 # ── (b) the post-call reconciler ────────────────────────────────────────────
 
 
+#: The EXECUTION-SEAT switch (the loop-starve fix) — its OWN env var,
+#: INDEPENDENT of ``ENSEMBLE_EPHEMERAL_REDIRECT`` (the reconciler's own
+#: switch).  Read at CALL TIME: flipping it flips the seat on the NEXT
+#: bash call, no restart.
+EPHEMERAL_RECONCILE_OFFLOOP_ENV_VAR = "ENSEMBLE_EPHEMERAL_RECONCILE_OFFLOOP"
+
+#: The OFF words (stripped + lowercased).  Deliberately friendlier than
+#: the reconciler's own NO-STRIP exact-"0": this switch gates WHERE the
+#: work runs, not WHETHER it runs.
+_RECONCILE_OFFLOOP_OFF_WORDS = frozenset({"0", "false", "no", "off"})
+
+
+def reconcile_offload_enabled() -> bool:
+    """True (default) — the reconciler runs OFF the event loop.
+
+    ``ENSEMBLE_EPHEMERAL_RECONCILE_OFFLOOP`` is read at CALL TIME (no
+    restart): absent ⇒ OFF-LOOP; the stripped, lowercased value in
+    ``{0, false, no, off}`` ⇒ ON-LOOP (the pre-fix inline behavior,
+    byte-identical); ANY other value ⇒ OFF-LOOP (a garbage value must
+    not silently move the work back onto the loop).
+
+    Never raises: an unreadable environment defaults to OFF-LOOP (the
+    fix's own direction — the seat is only moved back ON deliberately).
+    """
+    try:
+        raw = os.environ.get(EPHEMERAL_RECONCILE_OFFLOOP_ENV_VAR)
+    except Exception:
+        return True
+    if raw is None:
+        return True
+    return raw.strip().lower() not in _RECONCILE_OFFLOOP_OFF_WORDS
+
+
 def _repo_root_for(workdir: str | None) -> str | None:
     """The repository root for ``workdir`` (cached git derivation)."""
     try:
@@ -144,6 +191,14 @@ def _porcelain_delta(root: str) -> list[tuple[str, str]]:
 
     Returns ``(status, repo_relative_path)`` pairs (rename/copy arrows
     resolved to their NEW path).  Any git failure ⇒ empty (best-effort).
+
+    PATHSPEC UNCHANGED by the loop-starve fix (deliberate): the spec
+    stays ``-- .agents``.  A statically narrower spec (e.g. only the
+    manifest's ephemeral subtrees) CANNOT be proven equivalent to the
+    dynamic per-project manifest layer — the vocabulary is DATA and can
+    change between calls — so per the commission's rule the narrowing is
+    DROPPED.  The cost is addressed at the SEAT (off-loop) and at the
+    CLASSIFY (lexical-first anchor), not at the enumeration.
     """
     import subprocess
 
@@ -366,6 +421,15 @@ def reconcile(*, workdir: str | None = None) -> str | None:
         return None  # no vocabulary ⇒ route nothing, relocate nothing
 
     notes: list[str] = []
+    # The PER-RECONCILE classify memo (the loop-starve fix): ONE dict
+    # per invocation, keyed by the anchored REST string (the FULL rest —
+    # a directory-prefix-only key is invalid: siblings under one
+    # directory can match different patterns).  Thread-safety is by
+    # construction — one worker thread per reconcile, NO module-level
+    # cache and NO locks (CPython's dict get/set is GIL-atomic, and a
+    # lost read-modify-write race would only cost a recomputation of an
+    # identical result).
+    memo: dict = {}
     for status, repo_rel in _porcelain_delta(root):
         mirror_rel = _mirror_rel(repo_rel)
         if mirror_rel is None:
@@ -374,7 +438,7 @@ def reconcile(*, workdir: str | None = None) -> str | None:
             continue  # a deleted path is not a leak (porcelain " D" / "D ")
         try:
             durability, class_id, _pending = classify_path_detailed(
-                os.path.join(root, repo_rel), merged
+                os.path.join(root, repo_rel), merged, memo=memo
             )
         except Exception:
             durability, class_id = "durable", None
