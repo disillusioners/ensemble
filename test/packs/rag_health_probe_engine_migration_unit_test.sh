@@ -89,8 +89,11 @@
 #     porcelain view cannot see a gitignored artefact).
 #   - SLICING PROOF: every declared file must collect >=1 node.
 #   - VACUOUS-VERDICT GUARD: zero passed tests or no summary line = FAIL.
-#   - Output: header, the legs, `RESULT: PASS|FAIL|TIMEOUT`.
-#   - Exit: 0 PASS / 1 FAIL / 124 TIMEOUT.
+#   - Output: header, the legs, `RESULT: PASS|FAIL|TIMEOUT|INTERRUPTED`.
+#   - Exit: 0 PASS / 1 FAIL / 124 TIMEOUT / 130 INTERRUPTED.
+#     (F15: an external signal — SIGTERM/SIGINT, a timeout, an empty output
+#     — is an INTERRUPT: LOUD and NON-GREEN, never a PASS and never
+#     counted as a pin failure.  See the F15 block below the restore trap.)
 #
 # LANE: no DB, no daemon boot, no systemd action, NO live RAG load (the
 #       probes are faked; the runner leg talks to a LOCAL fake host).
@@ -248,11 +251,136 @@ run_gate() {  # run_gate <out-file>  — the committed enumerator's --check
   return $?
 }
 
+MUTATED_FILES=()
+CREATED_FILES=()
+restore_all() {
+  for f in "${MUTATED_FILES[@]:-}"; do
+    [ -n "$f" ] || continue
+    "$PYTHON_BIN" "$SCRATCH_ROOT/restore.py" "$f" >/dev/null 2>&1 || true
+  done
+  for f in "${CREATED_FILES[@]:-}"; do
+    [ -n "$f" ] || continue
+    rm -f "$f" 2>/dev/null || true
+  done
+}
+# F11 — the pytest scratch root lives OUTSIDE the worktree; drop it on every
+# exit path (the trap) so the pack leaves nothing behind anywhere.
+cleanup_scratch() {
+  [ -n "${PYTEST_SCRATCH_ROOT:-}" ] || return 0
+  case "$PYTEST_SCRATCH_ROOT" in
+    /tmp/*|"${TMPDIR:-/tmp}"/*) rm -rf "$PYTEST_SCRATCH_ROOT" 2>/dev/null || true ;;
+    *) echo "WARNING: refusing to remove a scratch root outside /tmp: $PYTEST_SCRATCH_ROOT" >&2 ;;
+  esac
+}
+
+# ══════════════════════════════════════════════════════════════════════════
+# F15 — the INTERRUPT FAMILY (an external signal is NEVER a pin failure)
+# ══════════════════════════════════════════════════════════════════════════
+# WHY (F15 — the fresh tester's D1): the pack used to install
+#     trap 'restore_all; cleanup_scratch' EXIT INT TERM
+# — the INT/TERM handler ran the restore but DID NOT EXIT, so the script
+# CONTINUED after an external SIGTERM (a foreground exec-lane teardown
+# SIGTERMs the whole cgroup).  The interrupted leg's 0-byte output was then
+# counted as "MUTATION <leg>: NOT GREEN after the restore [FAIL]" ⇒ an
+# EXTERNAL SIGNAL became a FALSE PIN FAILURE (RESULT: FAIL on a green
+# tree; the identical invocation was green everywhere else).
+#
+# THE INVARIANT THAT OUTRANKS THE CURE: **NO INTERRUPT MAY LEAVE THE TREE
+# MUTATED.**  A naive `exit` from the signal handler would skip the restore
+# and leave a PLANTED MUTATION behind; a dirty tree silently invalidates the
+# NEXT run — strictly WORSE than a false red.  So the order is fixed:
+#
+#   on_harness_signal (INT/TERM) → flags the interrupt and exits with the
+#                                  DISTINCT interrupt code, and does NOTHING
+#                                  else (a handler that touched the tree
+#                                  would plant the very mutation the restore
+#                                  has to undo);
+#   on_pack_exit (EXIT)           → RESTORES FIRST (restore_all), then
+#                                  prints the LOUD HARNESS-INTERRUPT line
+#                                  on stderr and exits with the distinct
+#                                  code — or with the preserved $? when the
+#                                  run was NOT interrupted.
+#
+# The restore is TOTAL: the backup is taken BEFORE the mutation is written,
+# so a signal that lands MID-MUTATION still leaves a backup to restore from.
+#
+# The exit code is DISTINCT from every other verdict: 0 = PASS, 1 = FAIL,
+# 124 = TIMEOUT (the pack's own outer timeout), 130 = INTERRUPTED.  An
+# interrupted run can NEVER be read as a PASS, and never as a pin failure.
+INTERRUPT_EXIT_CODE=130
+INTERRUPTED=0
+HARNESS_SIGNAL=""
+
+on_harness_signal() {
+  # ONLY: flag + exit.  No other work (see the note above).
+  HARNESS_SIGNAL="$1"
+  INTERRUPTED=1
+  exit "$INTERRUPT_EXIT_CODE"
+}
+
+on_pack_exit() {
+  local rc=$?
+  # THE INVARIANT: the restore runs FIRST, on EVERY exit path, before
+  # anything else — and a second signal must not interrupt the restore.
+  trap '' INT TERM
+  restore_all
+  cleanup_scratch
+  if [ "$INTERRUPTED" -ne 0 ]; then
+    echo "HARNESS-INTERRUPT: the pack was INTERRUPTED (SIG${HARNESS_SIGNAL:-?}) — the tree is RESTORED; this is NOT a pin failure and NOT a PASS: repeat the run" >&2
+    echo "RESULT: INTERRUPTED"
+    exit "$INTERRUPT_EXIT_CODE"
+  fi
+  exit "$rc"
+}
+trap on_pack_exit EXIT
+trap 'on_harness_signal INT' INT
+trap 'on_harness_signal TERM' TERM
+
+# ── the INTERRUPT CLASSIFIER (F15) ───────────────────────────────────────
+# The FAMILY: rc 143 (SIGTERM) / 130 (SIGINT) / 124 (the `timeout`
+# wrapper's own code), an EMPTY output file (the command was cut short
+# before it could write a verdict), or the shell's "Terminated" marker.
+# ANY of these means "the run produced NO verdict" — which is NOT a pin
+# failure.  The classifier is consulted BEFORE every leg decision, so an
+# interrupt is NEVER counted as a leg failure.
+#
+# NOTE: the pack's OWN outer timeout (leg 0's baseline) keeps its
+# `RESULT: TIMEOUT` / exit-124 verdict — that is a PACK-level verdict, not
+# a leg decision, and it is already LOUD and NON-GREEN.  Everywhere a leg
+# decision is made, the whole family (124 included) is an INTERRUPT.
+is_harness_interrupt() {  # is_harness_interrupt <rc> <out-file>
+  local rc="$1" out="${2:-}"
+  case "$rc" in
+    124|130|143) return 0 ;;
+  esac
+  if [ -n "$out" ] && [ ! -s "$out" ]; then
+    return 0
+  fi
+  if [ -n "$out" ] && grep -q "Terminated" "$out" 2>/dev/null; then
+    return 0
+  fi
+  return 1
+}
+
+abort_if_harness_interrupt() {  # <rc> <out-file> <context>
+  # The INTERRUPT verdict: LOUD (a HARNESS-INTERRUPT line on stderr) and
+  # NON-GREEN (`RESULT: INTERRUPTED` + the distinct exit code).  It is
+  # NEVER a PASS and it is NEVER a leg failure — the strictness direction
+  # is preserved: a REAL failure still fails (RESULT: FAIL, rc 1).
+  local rc="$1" out="${2:-}" context="${3:-the run}"
+  is_harness_interrupt "$rc" "$out" || return 0
+  echo "HARNESS-INTERRUPT: ${context} was INTERRUPTED (rc=${rc}) — NO verdict was produced; this is NOT a pin failure: the tree is restored and the run must be repeated" >&2
+  echo "RESULT: INTERRUPTED"
+  exit "$INTERRUPT_EXIT_CODE"
+}
+
 # ── SLICING PROOF: every declared file must collect >=1 node ─────────────
 echo "--- collect-only slicing proof ---"
 COLLECT_OUT="$SCRATCH_ROOT/collect.txt"
 run_pytest "$COLLECT_OUT" --collect-only "${UNIT_FILES[@]}"
 COLLECT_RC=$?
+# F15: an interrupt is NOT a leg failure — classify it BEFORE the verdict.
+abort_if_harness_interrupt "$COLLECT_RC" "$COLLECT_OUT" "the collect-only slicing proof"
 if [ "$COLLECT_RC" -ne 0 ]; then
   echo "FATAL: collect-only failed (rc=$COLLECT_RC)" >&2
   tail -40 "$COLLECT_OUT" >&2
@@ -281,6 +409,10 @@ if [ "$BASE_RC" -eq 124 ]; then
   echo "RESULT: TIMEOUT"
   exit 124
 fi
+# F15: the remaining interrupt family (SIGTERM/SIGINT, an empty output, the
+# shell's "Terminated" marker) is classified BEFORE the verdict below — an
+# interrupted baseline is NOT "a vacuous PASS" and NOT a pin failure.
+abort_if_harness_interrupt "$BASE_RC" "$OUT" "leg 0 (the GREEN baseline)"
 if ! grep -qE "[0-9]+ passed" "$OUT"; then
   echo "FATAL: no pytest summary line — a vacuous PASS is refused" >&2
   echo "RESULT: FAIL"
@@ -303,7 +435,11 @@ echo "--- leg 0: GREEN baseline OK ---"
 echo
 echo "--- leg 1: the committed enumerator gate ---"
 GATE_OUT="$SCRATCH_ROOT/gate.txt"
-if ! run_gate "$GATE_OUT"; then
+run_gate "$GATE_OUT"
+GATE_RC=$?
+# F15: an interrupt is NOT a gate failure — classify it BEFORE the verdict.
+abort_if_harness_interrupt "$GATE_RC" "$GATE_OUT" "leg 1 (the committed enumerator gate)"
+if [ "$GATE_RC" -ne 0 ]; then
   echo "FATAL: the committed enumerator gate is RED" >&2
   tail -40 "$GATE_OUT" >&2
   echo "RESULT: FAIL"
@@ -470,29 +606,6 @@ else:
     raise SystemExit(3)
 PYEOF
 
-MUTATED_FILES=()
-CREATED_FILES=()
-restore_all() {
-  for f in "${MUTATED_FILES[@]:-}"; do
-    [ -n "$f" ] || continue
-    "$PYTHON_BIN" "$SCRATCH_ROOT/restore.py" "$f" >/dev/null 2>&1 || true
-  done
-  for f in "${CREATED_FILES[@]:-}"; do
-    [ -n "$f" ] || continue
-    rm -f "$f" 2>/dev/null || true
-  done
-}
-# F11 — the pytest scratch root lives OUTSIDE the worktree; drop it on every
-# exit path (the trap) so the pack leaves nothing behind anywhere.
-cleanup_scratch() {
-  [ -n "${PYTEST_SCRATCH_ROOT:-}" ] || return 0
-  case "$PYTEST_SCRATCH_ROOT" in
-    /tmp/*|"${TMPDIR:-/tmp}"/*) rm -rf "$PYTEST_SCRATCH_ROOT" 2>/dev/null || true ;;
-    *) echo "WARNING: refusing to remove a scratch root outside /tmp: $PYTEST_SCRATCH_ROOT" >&2 ;;
-  esac
-}
-trap 'restore_all; cleanup_scratch' EXIT INT TERM
-
 MUTATION_FAILURES=0
 
 # mutation_leg <leg> <target> <test-file> <k-expr> <old1> <new1> [<old2> <new2> ...]
@@ -520,6 +633,8 @@ mutation_leg() {
 
   run_pytest "$red_out" "$testf" -k "$kexpr"
   local red_rc=$?
+  # F15: an interrupt is NOT a leg failure — classify it BEFORE the verdict.
+  abort_if_harness_interrupt "$red_rc" "$red_out" "MUTATION ${leg} (the RED run)"
   if [ "$red_rc" -eq 0 ]; then
     echo "MUTATION ${leg}: NO RED — the pinned test still passes with the mutation planted  [FAIL]"
     MUTATION_FAILURES=$((MUTATION_FAILURES + 1))
@@ -533,6 +648,9 @@ mutation_leg() {
   "$PYTHON_BIN" "$SCRATCH_ROOT/restore.py" "$target" >/dev/null 2>&1
   run_pytest "$green_out" "$testf" -k "$kexpr"
   local green_rc=$?
+  # F15: the interrupt family is classified BEFORE the "NOT GREEN after the
+  # restore" decision — an interrupted leg is NEVER counted as a leg failure.
+  abort_if_harness_interrupt "$green_rc" "$green_out" "MUTATION ${leg} (the GREEN run after the restore)"
   if [ "$green_rc" -ne 0 ]; then
     echo "MUTATION ${leg}: NOT GREEN after the restore (rc=$green_rc)  [FAIL]"
     tail -20 "$green_out"
@@ -562,7 +680,11 @@ gate_mutation_leg() {
     return
   fi
 
-  if run_gate "$red_out"; then
+  run_gate "$red_out"
+  local red_rc=$?
+  # F15: an interrupt is NOT a leg failure — classify it BEFORE the verdict.
+  abort_if_harness_interrupt "$red_rc" "$red_out" "MUTATION ${leg} (the RED gate run)"
+  if [ "$red_rc" -eq 0 ]; then
     echo "MUTATION ${leg}: NO RED — the committed gate still passes with the mutation planted  [FAIL]"
     MUTATION_FAILURES=$((MUTATION_FAILURES + 1))
   else
@@ -585,7 +707,12 @@ gate_mutation_leg() {
   fi
 
   "$PYTHON_BIN" "$SCRATCH_ROOT/restore.py" "$target" >/dev/null 2>&1
-  if run_gate "$green_out"; then
+  run_gate "$green_out"
+  local green_rc=$?
+  # F15: the interrupt family is classified BEFORE the "NOT GREEN after the
+  # restore" decision — an interrupted leg is NEVER counted as a leg failure.
+  abort_if_harness_interrupt "$green_rc" "$green_out" "MUTATION ${leg} (the GREEN gate run after the restore)"
+  if [ "$green_rc" -eq 0 ]; then
     echo "MUTATION ${leg}: GREEN after the restore — the gate is proven"
   else
     echo "MUTATION ${leg}: NOT GREEN after the restore  [FAIL]"
@@ -631,7 +758,11 @@ class _RogueService:
         )
 ROGUE
 
-  if run_gate "$red_out"; then
+  run_gate "$red_out"
+  local red_rc=$?
+  # F15: an interrupt is NOT a leg failure — classify it BEFORE the verdict.
+  abort_if_harness_interrupt "$red_rc" "$red_out" "MUTATION ${leg} (the RED gate run)"
+  if [ "$red_rc" -eq 0 ]; then
     echo "MUTATION ${leg}: NO RED — the committed gate still passes with the rogue file present  [FAIL]"
     MUTATION_FAILURES=$((MUTATION_FAILURES + 1))
   else
@@ -652,7 +783,12 @@ ROGUE
   fi
 
   rm -f "$newfile"
-  if run_gate "$green_out"; then
+  run_gate "$green_out"
+  local green_rc=$?
+  # F15: the interrupt family is classified BEFORE the "NOT GREEN after the
+  # removal" decision — an interrupted leg is NEVER counted as a leg failure.
+  abort_if_harness_interrupt "$green_rc" "$green_out" "MUTATION ${leg} (the GREEN gate run after the removal)"
+  if [ "$green_rc" -eq 0 ]; then
     echo "MUTATION ${leg}: GREEN after the removal — the gate is proven"
   else
     echo "MUTATION ${leg}: NOT GREEN after the removal  [FAIL]"

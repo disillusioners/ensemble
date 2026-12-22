@@ -22,6 +22,11 @@ contract that keeps them from double-alerting the same outage:
   delivery window (the peer's duplicate prevention there is the grace
   window, NOT the lock). Non-POSIX/tests fall back to a documented
   no-op.
+- ``claim_lock_degraded_warning`` — the RATE-LIMITED degraded-lock
+  WARNING (NP1). Its IN-PROCESS limiter is MONOTONIC (a wall-clock step
+  can never move it); its CROSS-PROCESS channel (the ``<state>.lock-degraded``
+  sidecar) carries the stamp INSIDE the file and fails LOUD on a backwards
+  clock step; ``0`` means "ALWAYS WARN", never silent (F14).
 """
 
 from __future__ import annotations
@@ -98,16 +103,21 @@ REASON_PENDING_CLEAR_DEFERRED = "pending_clear_deferred"
 #: flooding the journal.
 LOCK_DEGRADED_WARN_INTERVAL_SECONDS = 300.0
 
-#: The env override for the rate limit ("0" silences the WARNING).
+#: The env override for the rate limit ("0" = NO LIMIT ⇒ ALWAYS WARN —
+#: NEVER silent; the failure-direction reasoning lives in
+#: :func:`lock_degraded_warning_interval`).
 LOCK_DEGRADED_WARN_INTERVAL_ENV = "RAG_HEALTH_LOCK_DEGRADED_WARN_SECONDS"
 
 #: The sidecar that carries the last-warning stamp ACROSS processes: the
 #: runner leg is one process PER CYCLE, so an in-process limiter alone
-#: would fire on EVERY cycle.
+#: would fire on EVERY cycle.  The stamp lives INSIDE the file (a JSON
+#: payload), never in its mtime — another process has to read it, and an
+#: mtime is a filesystem property, not a value the file carries (F14).
 LOCK_DEGRADED_SIDECAR_SUFFIX = ".lock-degraded"
 
 #: The in-process fallback stamp (used when the sidecar cannot be written —
-#: e.g. the very directory whose lock file could not be opened).
+#: e.g. the very directory whose lock file could not be opened).  It is a
+#: MONOTONIC reading: a wall-clock step can never move it (F14).
 _LAST_LOCK_DEGRADED_WARN: dict[str, float] = {}
 
 # ── the DEFERRED-CLEAR protocol (F-05 / N1 / N2 / N5) ──────────────────
@@ -423,7 +433,22 @@ def state_lock(state_path: str) -> Iterator[bool | None]:
 
 # ── NP1: the DEGRADED-lock observability (the rate-limited WARNING) ────
 def lock_degraded_warning_interval() -> float:
-    """The degraded-lock WARNING's rate limit (seconds; ``0`` = silent)."""
+    """The degraded-lock WARNING's rate limit (seconds).
+
+    ``0`` means **NO LIMIT — the WARNING is emitted on EVERY degraded
+    cycle** (it is NEVER silent).  WHY (F14 — the FAILURE DIRECTION):
+    reading ``0`` as "silent" HIDES a sustained degradation from the
+    operator — the human channel — and hiding is precisely the LOST-ALERT
+    direction this lane exists to prevent; reading it as "always warn"
+    merely floods the journal at the cycle rate, which is a bounded,
+    visible cost.  It is also the lane's own chosen direction (a duplicate
+    over a lost alert).  An operator who wants quiet sets an EXPLICIT
+    large period (e.g. ``86400`` = once a day) — visible and deliberate,
+    never a hidden trap.
+
+    A malformed value falls back to the DEFAULT (never to 0): a typo must
+    not silently change the alerting cadence.
+    """
     raw = os.environ.get(LOCK_DEGRADED_WARN_INTERVAL_ENV)
     if raw is None or not raw.strip():
         return LOCK_DEGRADED_WARN_INTERVAL_SECONDS
@@ -442,6 +467,65 @@ def _lock_degraded_sidecar_path(state_path: str) -> Path | None:
         return None
 
 
+def _read_lock_degraded_stamp(sidecar: Path | None) -> float | None:
+    """The CROSS-PROCESS stamp, read from INSIDE the sidecar (F14).
+
+    The stamp is a WALL-CLOCK epoch float carried in the sidecar's own
+    JSON payload (``{"ts": <epoch float>}``) — **NOT the file's mtime**:
+    the sidecar is read by ANOTHER process, and an mtime is a property of
+    the filesystem rather than a value the file carries (a copy, a restore
+    or a bare ``touch`` would move it without any warning having happened).
+
+    Returns ``None`` when the sidecar is missing, unreadable, unparsable
+    or carries no usable ``ts`` (a LEGACY empty sidecar) — the caller then
+    falls back to the IN-PROCESS stamp.  A missing or unreadable stamp
+    must NEVER silence the signal on its own.
+    """
+    if sidecar is None:
+        return None
+    try:
+        raw = sidecar.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return None
+    try:
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            return None
+        ts = float(data["ts"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not math.isfinite(ts):
+        return None
+    return ts
+
+
+def _write_lock_degraded_stamp(sidecar: Path | None, ts: float) -> None:
+    """Write the CROSS-PROCESS stamp INSIDE the sidecar (best-effort).
+
+    A failure is swallowed on purpose: the IN-PROCESS stamp already
+    carries the rate limit for this process, and a WARNING must never
+    raise (a raising warning would take the probe cycle down with it).
+    The write is ATOMIC (tmp + ``os.replace``) so a reader never sees a
+    half-written stamp.
+    """
+    if sidecar is None:
+        return
+    try:
+        tmp_path = sidecar.with_suffix(sidecar.suffix + ".tmp")
+    except ValueError:  # pragma: no cover — an exotic sidecar name
+        return
+    try:
+        sidecar.parent.mkdir(parents=True, exist_ok=True)
+        with open(tmp_path, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps({"ts": ts}, sort_keys=True))
+        os.replace(tmp_path, sidecar)
+    except OSError:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+
+
 def claim_lock_degraded_warning(state_path: str) -> bool:
     """Claim the RATE-LIMITED degraded-lock WARNING (NP1).
 
@@ -458,6 +542,27 @@ def claim_lock_degraded_warning(state_path: str) -> bool:
     ``lock_degraded`` reason plus a WARNING that repeats at most once per
     rate-limit window, so a sustained degradation is operator-visible.
 
+    THE CLOCK (F14 — the limiter must not be moved by a wall-clock step):
+    - The **IN-PROCESS** limiter reads ``time.monotonic()``: a monotonic
+      clock CANNOT be moved by a wall-clock step, so an NTP correction (or
+      an operator's ``date -s``) can never silence a warning that is due.
+    - The **CROSS-PROCESS** channel (the ``<state>.lock-degraded`` sidecar)
+      CANNOT be monotonic BY NATURE: another process has to read it, and a
+      monotonic value is meaningless outside the process that produced it.
+      So the sidecar carries the stamp INSIDE it (a wall-clock epoch
+      float), the comparison is against the wall clock, and a **BACKWARDS
+      step (``now < last``) is treated as ELAPSED — the limiter FAILS
+      LOUD**.  With that rule BOTH directions of a clock step can only make
+      the limiter warn MORE, never less: a FORWARD step makes the stored
+      stamp look old (⇒ warn), a BACKWARD step is read as elapsed (⇒ warn).
+      A missing, unparsable or LEGACY sidecar is likewise "no stamp" ⇒ the
+      in-process fallback applies (a missing stamp must never silence the
+      signal on its own).
+
+    NEVER HIDES THE DEGRADATION: the ``lock_degraded`` REASON rides EVERY
+    degraded receipt (both legs set it unconditionally); this function
+    rate-limits the WARNING LINE only, never the machine-readable signal.
+
     The rate limit is CROSS-PROCESS (the stamp lives in a tiny sidecar next
     to the state file): the runner is one process per cycle, so an
     in-process limiter alone would fire on EVERY cycle.  When the sidecar
@@ -465,30 +570,38 @@ def claim_lock_degraded_warning(state_path: str) -> bool:
     never silence the signal, and it must never flood it either.
     """
     interval = lock_degraded_warning_interval()
-    if interval <= 0:
-        return False
-    now = time.time()
     sidecar = _lock_degraded_sidecar_path(state_path)
-    last: float | None = None
-    if sidecar is not None:
-        try:
-            last = sidecar.stat().st_mtime
-        except OSError:
-            last = None
-    if last is None:
-        # No cross-process stamp available — fall back to the in-process one.
-        last = _LAST_LOCK_DEGRADED_WARN.get(state_path)
-    if last is not None and (now - last) < interval:
-        return False
-    _LAST_LOCK_DEGRADED_WARN[state_path] = now
-    if sidecar is not None:
-        try:
-            sidecar.parent.mkdir(parents=True, exist_ok=True)
-            with open(sidecar, "a", encoding="utf-8"):
-                pass
-            os.utime(sidecar, (now, now))
-        except OSError:
-            pass  # the in-process stamp already carries the rate limit
+
+    # ── F14(b): `0` = NO LIMIT ⇒ ALWAYS WARN (never silent) ──
+    if interval <= 0.0:
+        _LAST_LOCK_DEGRADED_WARN[state_path] = time.monotonic()
+        _write_lock_degraded_stamp(sidecar, time.time())
+        return True
+
+    now = time.time()                 # the CROSS-PROCESS clock (wall)
+    monotonic_now = time.monotonic()  # the IN-PROCESS clock (monotonic)
+
+    last = _read_lock_degraded_stamp(sidecar)
+    if last is not None:
+        elapsed = now - last
+        if elapsed < 0.0:
+            # A BACKWARDS clock step: treat it as ELAPSED — the limiter
+            # FAILS LOUD (both clock directions may only warn MORE).
+            elapsed = math.inf
+        if elapsed < interval:
+            return False
+    else:
+        # No cross-process stamp — fall back to the IN-PROCESS one, which
+        # is MONOTONIC: a wall-clock step can never move it.
+        last_monotonic = _LAST_LOCK_DEGRADED_WARN.get(state_path)
+        if (
+            last_monotonic is not None
+            and (monotonic_now - last_monotonic) < interval
+        ):
+            return False
+
+    _LAST_LOCK_DEGRADED_WARN[state_path] = monotonic_now
+    _write_lock_degraded_stamp(sidecar, now)
     return True
 
 
