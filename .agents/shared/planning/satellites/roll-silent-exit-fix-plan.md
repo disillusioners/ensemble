@@ -58,11 +58,12 @@
 |---|---|---|---|---|
 | `start-pending` | NEW | INFO | no | write-ahead before every start attempt (carries `roll_generation`) |
 | `start-failed:unit-busy` | NEW | ERROR | **yes** | ghost collision survived DD3 retries |
-| `ensure:exception` | NEW | ERROR | **yes** | task-boundary exception |
+| `ensure:exception` | NEW (M27: two producers, ONE row) | ERROR | **yes** | a generic ensure FAILURE — the body's catch-all commits it (and returns, so the done-callback does not double-write) OR the task-boundary done-callback when the task RAISED; `ensure:interrupted` reserved for cancellation |
 | `reensure:attempt` / `reensure:recovered` / `reensure:exhausted` | NEW | INFO / INFO / **ERROR** | no / no / **yes** | monitor rows |
 | `started:lost-race` | reclassified | WARNING | no | peer genuinely serving (DD2) |
 | `started:ok` | unchanged + linkage | INFO | no | requires `replacement_verified=true` |
 | `refused-version-unestablished`, `listener-pid-unresolvable` | unchanged name, now LOUD | WARNING/ERROR | **yes** | DD4 |
+| `refused-predicate:unknown` | unchanged name; DECLARED (approver finding d) | WARNING | no | the refusal module answered `refused=True` with NO code — `UNCLASSIFIED_PREDICATE`, a member of the closed `PREDICATE_TAILS`; TRANSIENT for the monitor (fail toward action), now by declaration not by omission |
 | `kill-pending`, `killed`, `start-refused:*`, `started:exited:*`, `started:unhealthy-after-bound`, `left-alone` | unchanged (+ linkage) | — | per class | — |
 
 ## 4. Config knobs (`daemon/config.py`, `services.*`, beside `stale_pause_sweep_enabled` :3243)

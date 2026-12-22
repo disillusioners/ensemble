@@ -181,6 +181,19 @@ rulings 1–9 / D13.
   state report `listener-undetermined` / `state-undetermined` instead of a stale earlier observation
   (e.g. `unit-inactive` contradicting `last_state=active`)
   - Validation: pack `satellites_promote_handback_test` (P6, P7) · `satellites_promote_handback_mutation_test` (M-R2)
+- [ ] **The monitor's outer-catch alarms (approver item 6)** — a failure BEFORE the monitor block
+  (`api.py` `_sat_err`) fires `reensure:monitor-wiring-failed` with `phase="outer-block"` (house
+  single-dict alarm; a failing alarm logs ERROR; boot continues); NEGATIVE CONTROL: a clean boot
+  fires no wiring alarm
+  - Validation: `satellites_unit_test` (X14 case4 / case4b / case5 pins + the in-test M25-OUTER) · `satellites_monitor_pins_test` (M25-OUTER file-level ⇒ RED)
+- [ ] **Declared vocabulary (approver finding d)** — `refused-predicate:unknown` is a declared
+  closed-list tail, TRANSIENT (the monitor ACTS); `refused-foreign-deployment` is DETERMINISTIC
+  (the monitor stands down — a static fact no retry changes)
+  - Validation: `satellites_unit_test` (d1 / d2 pins + the set-membership pin) · `satellites_monitor_pins_test` (M26 ⇒ RED)
+- [ ] **The body catch-all writes the reserved `ensure:exception` (approver ruling)** — exactly ONE
+  row per failed run; `ensure:interrupted` reserved for cancellation; the done-callback does not
+  double-write a body-committed row
+  - Validation: `satellites_unit_test` (the body-exception + dedupe pins) · `satellites_monitor_pins_test` (M27 ⇒ RED)
 - [ ] **Deterministic refusals are classified by REASON, never by outcome prefix (re-pass X2)** —
   ONLY the enumerated gate reasons (`platform-unsupported`, `disabled-by-operator`, the not-armed
   shapes), `legacy-views-unit-present` and the `port-*` family stand down; `gate-error`,

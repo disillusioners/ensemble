@@ -80,11 +80,14 @@ OUTCOME VOCABULARY (documented here, single source):
                                         ``collider_state_pre`` and every failed
                                         ``systemd-run`` rc/stderr in ``detail``).
                                         ERROR + alarm.
-* ``ensure:exception``                — DD1 task boundary: the fire-and-forget
-                                        boot task RAISED (the ensure body's own
-                                        catch-all did not produce a terminal
-                                        row). Committed by the done-callback;
-                                        ERROR + alarm.
+* ``ensure:exception``                — DD1/M27: a generic ensure FAILURE — the body's
+                                        own catch-all commits it (and returns the
+                                        result, so the done-callback does NOT
+                                        double-write), or the task-boundary
+                                        done-callback commits it when the task RAISED.
+                                        Exactly one row per failed run; ERROR + alarm.
+                                        (``ensure:interrupted`` is reserved for
+                                        CANCELLATION.)
 * ``started:replacement-unverified``  — ALARM-ONLY vocabulary (never a row
                                         outcome): the E13 re-verify failed
                                         AFTER the unit answered health. The

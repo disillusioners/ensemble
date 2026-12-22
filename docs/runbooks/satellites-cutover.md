@@ -482,7 +482,7 @@ The restored unit brings the static system-bus path back; the ensure task will t
 | `kill-pending-write-failed` | The write-ahead row could not be committed → **no signal**; run ends |
 | `port-still-occupied` | Port still held after SIGKILL + verify window; caller must NOT start |
 | `refused-predicate:<code>` | Pre-probe refusal (`refusals.py` codes); `legacy-views-unit-present` = the pre-cutover guard — the EXPECTED outcome before cutover (§2.7) |
-| `refused-foreign-deployment` | Occupant attributes to ANOTHER root; no signal |
+| `refused-foreign-deployment` | unchanged name; DETERMINISTIC for the monitor (approver finding d) | WARNING | no | the occupant attributes to ANOTHER root — a static fact; an explicit `DETERMINISTIC_REFUSAL_OUTCOMES` set ⇒ the monitor stands down instead of burning a cycle to `reensure:exhausted` every ~11 min |
 | `refused-version-unestablished` | E13: occupant's release could not be learned locally; fail safe, kill nothing |
 | `unattributable` | Resolvable pid, attribution None — killed under E8(d); row names it |
 | `started:ok` | Transient unit answered health within the bound AND the FULL DD6 tuple held: unit ACTIVE + live MainPID + listener + `/views/livez` (the unit half is read on the same tick as the probe; the listener/livez half is the probe's own verdict) AND — on the E13 roll path — the `_verify_new_release` verdict (`replacement_verified: true`). An ABSENT `replacement_verified` key is NOT a proof. A path that cannot prove the tuple never lands here — it lands on `started:unhealthy-after-bound`. |
@@ -495,7 +495,9 @@ The restored unit brings the static system-bus path back; the ensure task will t
 | `started:unhealthy-after-bound` | Unit not living at the 60 s bound; alarm raised; **unit LEFT RUNNING** (not stopped) |
 | `started:replacement-unverified` | **ALARM-ONLY** — never a row outcome: the E13 re-verify failed AFTER the unit answered health. The audit ROW lands `started:unhealthy-after-bound` with `replacement_verified: False` in its detail (DD6 — an unverified post-start path is never `started:ok`); this string names the alarm raised alongside it. |
 | `start-refused:<reason>` | The start itself failed (polkit / bus / binary / unit creation) — the deadliest outcome (occupant killed, replacement NOT started); always alarms |
-| `ensure:interrupted` | Task cancelled between kill and start — terminal row; no run ends on a bare `kill-pending` |
+| `ensure:exception` | A generic ensure FAILURE — committed by the ensure BODY's own catch-all (which returns the result, so the done-callback does NOT double-write) OR by the task-boundary done-callback when the task RAISED; exactly ONE row per failed run; ERROR + alarm (M27 — `ensure:interrupted` is reserved for cancellation) |
+| `refused-predicate:unknown` | The refusal module answered `refused=True` with NO code — a DECLARED tail (`UNCLASSIFIED_PREDICATE`, a member of the closed `PREDICATE_TAILS`), classified TRANSIENT by the monitor (a "no code returned" condition is not a static fact — fail toward action); the outcome string is unchanged |
+| `ensure:interrupted` | Task CANCELLED between kill and start (`CancelledError`) — terminal row; no run ends on a bare `kill-pending`; never used for a generic exception |
 | `skipped-gate` | An arming gate leg failed; nothing ran. Reason `disabled-by-operator` = the operator kill switch `ENSEMBLE_SATELLITES_ENSURE=0` (§2.7) |
 
 **Audit-before-signal:** the `kill-pending` row is committed before any signal; a failed audit write means **no signal and no start**.
