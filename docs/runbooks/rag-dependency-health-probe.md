@@ -23,7 +23,7 @@ unit is an operator step — this module installs, enables and starts nothing.
 | Dry run | `--capture-only` (or `RAG_HEALTH_CAPTURE_ONLY=1`) |
 | State file | `$XDG_STATE_HOME/ensemble/rag-health-state.json` (else `~/.local/state/ensemble/rag-health-state.json`) — **override it with `RAG_HEALTH_STATE_FILE`, identically for BOTH legs (§11)** |
 | Silence the IN-DAEMON leg only | `ENSEMBLE_RAG_HEALTH_PROBE_ENABLED=0` (the transitional kill switch — deployment step 1; removed as step 5, §12) |
-| Check that an alert would actually land | `--check-surfaces` — read-only, sends nothing; exit 0 = every surface resolves, exit 5 = at least one does not (§13) |
+| Degraded-lock WARNING cadence | `RAG_HEALTH_LOCK_DEGRADED_WARN_SECONDS=<seconds>` (default `300`) — **`0` means NO LIMIT / ALWAYS WARN, never silent**; a large value (e.g. `86400`) warns once a day || Check that an alert would actually land | `--check-surfaces` — read-only, sends nothing; exit 0 = every surface resolves, exit 5 = at least one does not (§13) |
 | Full-outage detection bound | ~3–4 minutes |
 | Fidelity-only break detection bound | ~9 minutes |
 
@@ -86,7 +86,7 @@ hardcoded**.
 | `LIGHTRAG_TIMEOUT` | Per-request timeout for the probes (default `120` s). |
 | `RAG_HEALTH_STATE_FILE` | **MANDATORY** — the shared latch file (both legs). See §11. |
 | `RAG_HEALTH_PENDING_GRACE_SECONDS` | The pending-notice grace window (default `300` s). See §11. |
-| `RAG_HEALTH_CAPTURE_ONLY` | `1` ⇒ every notice is CAPTURED, never sent. A **silent dead alert** — the runner warns on stderr when it is set. |
+| `RAG_HEALTH_LOCK_DEGRADED_WARN_SECONDS` | Rate limit for the **degraded-lock** WARNING (default `300` s). **`0` ⇒ NO LIMIT / ALWAYS WARN — never silent** (a behavioural change: `0` used to mean silence, so an operator who set it will now see a warning on every degraded cycle). The limiter rate-limits the WARNING LINE only — the `lock_degraded` reason rides **every** degraded receipt, and the clear stays **refused** under a degraded lock. To go quiet, set an explicit period (e.g. `86400`). || `RAG_HEALTH_CAPTURE_ONLY` | `1` ⇒ every notice is CAPTURED, never sent. A **silent dead alert** — the runner warns on stderr when it is set. |
 | `RAG_HEALTH_CAPTURE_FILE` | Where the capture seam writes (the runner's `--capture-file` sets it). |
 | `RAG_HEALTH_TEST_ROOM_ID` | Post to THIS room instead of the active system ari room — the **test-room override** for the real-send proof. Never production. |
 | `ENSEMBLE_RAG_HEALTH_PROBE_ENABLED` | `0` ⇒ the IN-DAEMON leg does not register itself (the transitional kill switch, deployment step 1). It is **not** read by the out-of-daemon runner. |
