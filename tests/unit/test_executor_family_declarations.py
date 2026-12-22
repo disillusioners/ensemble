@@ -7,13 +7,17 @@ DECLARED, by name, in all three declaration places:
   2. EXECUTOR_FAMILY_PATHS          — the daemon mirror         (daemon/tools/upgrade_journal.py)
   3. executor_family_exec_paths()   — the exec-bit list         (scripts/upgrade/executor_family.sh)
 
-The three maintenance artifacts of this commission must each be declared by name:
+The four maintenance artifacts of this commission must each be declared by name:
   scripts/maintenance/disk_inflight_detector.py       (Lane 1) — in the family list + the mirror;
                                                      NOT in the exec list (non-executable: an
                                                      executable-list member that is not executable
                                                      fails the install post-condition)
   scripts/maintenance/run_disk_inflight_detector.sh   (Lane 1) — in all three
   scripts/maintenance/disk_sweep_fence.sh             (Lane 2) — in all three
+  scripts/maintenance/stage_tree_retention.py         (stage-tree-retention) — in the family
+                                                     list + the mirror; NOT in the exec list
+                                                     (a .py runner is invoked as
+                                                     `<python> <script>`, never as an executable)
 
 This test is the gate's seventh default target: an unlisted guard guards nothing.
 It reads the MERGED tree it is run from; it carries no expected counts of any list.
@@ -35,10 +39,11 @@ MIRROR_PY = ROOT / "daemon" / "tools" / "upgrade_journal.py"
 DETECTOR_PY = "scripts/maintenance/disk_inflight_detector.py"
 DETECTOR_SH = "scripts/maintenance/run_disk_inflight_detector.sh"
 FENCE_SH = "scripts/maintenance/disk_sweep_fence.sh"
-MAINTENANCE = (DETECTOR_PY, DETECTOR_SH, FENCE_SH)
+RETENTION_PY = "scripts/maintenance/stage_tree_retention.py"
+MAINTENANCE = (DETECTOR_PY, DETECTOR_SH, FENCE_SH, RETENTION_PY)
 # executable members of the maintenance set (the .py is deliberately excluded)
 EXEC_MEMBERS = (DETECTOR_SH, FENCE_SH)
-NON_EXEC_MEMBERS = (DETECTOR_PY,)
+NON_EXEC_MEMBERS = (DETECTOR_PY, RETENTION_PY)
 
 
 def _heredoc(text: str, fn: str) -> list[str]:

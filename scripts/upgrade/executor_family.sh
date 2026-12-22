@@ -139,6 +139,7 @@ scripts/maintenance/retire_stage_trees.sh
 scripts/maintenance/worktree_retire.py
 scripts/maintenance/skill_store_consolidate.py
 scripts/maintenance/rag_health_probe.py
+scripts/maintenance/stage_tree_retention.py
 scripts/pytest_scratch.py
 daemon/plugin_subsystem/promote_staleness.py
 daemon/plugin_subsystem/config_compat_check.py
@@ -187,6 +188,17 @@ executor_family_daemon_slice_paths() {
 # non-shipped allow-list, so a unit or a proof harness left in that directory
 # refuses every release.
 # (rag-census-unblock, 2026-12-21)
+
+# The STAGE-TREE RETENTION runner (scripts/maintenance/stage_tree_retention.py)
+# is declared HERE for the same reason the fence is: DECLARING IS SHIPPING (the
+# list IS the shipped set), and this one ships because the disk-cleanup lane
+# runs it from the checkout/payload — an operator (or the cleanup timer) on a
+# BUILD HOST invokes it to retire stale stage trees, so a release that does not
+# carry the runner leaves the cleanup lane firing into a missing file.  It is a
+# BUILD-HOST-ONLY tool (it never touches a live install) and it is DRY-RUN BY
+# DEFAULT, so shipping it carries no destructive default: the release that
+# carries it still needs an explicit opt-in to retire anything.
+# (stage-tree-retention, 2026-12-22)
 
 # The paths whose EXEC BIT is load-bearing (PR1's arm gate tests
 # os.access(X_OK) on the stop-script sibling; the guard is invoked as an
