@@ -409,6 +409,21 @@ The receipt's `reason` carries the regime:
 The regime in the receipt is what tells you whether the net runs in the
 healthy regime (≈60 requests/hour) or the degraded one (≤≈120 requests/hour).
 
+**Takeover timing (D11).** A daemon death is NOT announced within a single
+tick: the soft lease is 180 s, so a dead owner is still trusted until that
+lease elapses — takeover takes **≈180–240 s** (the 180 s soft lease plus up
+to one 60 s runner tick). The earlier "≤60 s" wording was wrong; the code's
+soft-lease behaviour is the authority.
+
+**Lease knobs (D12).** `OWNER_LEASE_SECONDS` (180) and
+`RAG_HEALTH_OWNER_HARD_STALE_SECONDS` (300) are **named as env vars but
+hard-coded** in `daemon/rag/health_probe_ownership.py` — they are NOT
+operator-facing env vars today; changing them requires a code edit. The
+owner heartbeat sidecar is a separate file named
+`<state-file>.owner.json` (suffix `.owner.json`) written next to the
+shared state file; it carries its own schema and its own (float) epoch
+timestamp and never travels through the shared state loader.
+
 ### 11.3 The cross-process lock
 
 Both legs take an exclusive, **non-blocking** `fcntl.flock` on
@@ -488,7 +503,8 @@ executes.
 > every cycle), and a stand-down run from that path returns
 > `reason=owner_lease` against a synthetic heartbeat.
 >
-> **4. [OPERATOR]** Promote — Leg A arms.
+> **4. [OPERATOR]** Promote — Leg A is staged (NOT yet armed; arming
+>    happens at step 5 via the kill-switch removal).
 >
 > **5. [OPERATOR]** Remove the kill switch. **This removal is a TRACKED
 > operator action**, and it is **evidenced by the state file's `cycles`

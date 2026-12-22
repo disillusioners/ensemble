@@ -2979,8 +2979,9 @@ class ServicesConfig(BaseSettings):
     # kill switch is separate: ENSEMBLE_RAG_HEALTH_PROBE_ENABLED=0
     # unregisters the job entirely (the boot gate RAG_IS_REQUIRED is
     # UNTOUCHED by this job — it keeps its strict preflight semantics).
-    rag_health_probe_interval_seconds: float = Field(
-        default=60.0,
+    rag_health_probe_interval_seconds: int = Field(
+        default=60,
+        gt=0,
         description=(
             "Seconds between RAG dependency health-probe cycles (the "
             "in-daemon Leg A job on the maintenance fast-tick lane). "

@@ -328,11 +328,13 @@ def state_lock(state_path: str) -> Iterator[bool]:
     """Exclusive NON-BLOCKING flock around load → probe → save (§5.3 item 4).
 
     Yields ``True`` when the lock was ACQUIRED (the caller runs its
-    cycle) and ``False`` when the peer holds it (the caller SKIPS the
+    cycle), ``False`` when the peer holds it (the caller SKIPS the
     cycle — Leg B receipts ``reason="busy"``, Leg A logs and waits for
-    its next tick). The lock is held only around the state mutation —
-    it is RELEASED for the delivery window by construction of this
-    context manager.
+    its next tick), and ``None`` when the lock FILE could not be opened
+    (DEGRADED — the lock is unavailable; the caller proceeds without
+    cross-process protection, and the deferred-clear MUST be refused).
+    The lock is held only around the state mutation — it is RELEASED
+    for the delivery window by construction of this context manager.
 
     Fallbacks (documented, non-POSIX/tests): when ``fcntl`` is
     unavailable the lock is a no-op (yields ``True``); when the lock
@@ -354,11 +356,11 @@ def state_lock(state_path: str) -> Iterator[bool]:
     except OSError as exc:  # noqa: BLE001 — degrade to no-lock, warn
         logger.warning(
             "[rag-health] state lock file unavailable (%s: %s) — "
-            "proceeding WITHOUT the cross-process lock",
+            "proceeding WITHOUT the cross-process lock (degraded)",
             type(exc).__name__,
             exc,
         )
-        yield True
+        yield None
         return
     try:
         try:
@@ -374,3 +376,47 @@ def state_lock(state_path: str) -> Iterator[bool]:
             except OSError:  # pragma: no cover — best-effort release
                 pass
         os.close(fd)
+
+
+# ── the shared pending/grace/capture protocol (hoisted from both legs) ──
+# These six symbols used to be defined TWICE (once in the daemon leg, once
+# in the runner) and had already drifted (the daemon warned on a malformed
+# grace env, the runner returned the default silently). They now live HERE,
+# the single shared home, and both legs import them — the daemon leg keeps
+# thin delegating wrappers under the same names so existing monkeypatch
+# pins keep working, and the runner routes through the ownership handle.
+PENDING_GRACE_ENV = "RAG_HEALTH_PENDING_GRACE_SECONDS"
+PENDING_GRACE_SECONDS_DEFAULT = 300
+CAPTURE_ONLY_ENV = "RAG_HEALTH_CAPTURE_ONLY"
+
+
+def _now_epoch_seconds() -> int:
+    """The WHOLE-SECOND epoch clock (INT) — the grace-window clock (R3/N-04)."""
+    return int(time.time())
+
+
+def _pending_since_int(state: Any) -> int:
+    """The pending's age reference as an INT (defensive, never raises)."""
+    raw = getattr(state, "pending_since", 0)
+    try:
+        return int(raw or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _pending_grace_seconds() -> float:
+    """Read the grace window (default 300 s); malformed env ⇒ default + warning."""
+    raw = os.environ.get(PENDING_GRACE_ENV)
+    if raw is None or str(raw).strip() == "":
+        return PENDING_GRACE_SECONDS_DEFAULT
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        logger.warning(
+            "[rag-health] %s=%r is not a number — using the default %ss",
+            PENDING_GRACE_ENV,
+            raw,
+            PENDING_GRACE_SECONDS_DEFAULT,
+        )
+        return PENDING_GRACE_SECONDS_DEFAULT
+    return value if value > 0 else PENDING_GRACE_SECONDS_DEFAULT

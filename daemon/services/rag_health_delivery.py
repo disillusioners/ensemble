@@ -218,6 +218,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from daemon.rag import health_probe_ownership as ownership
+
 logger = logging.getLogger(__name__)
 
 # ── the delivery contract ───────────────────────────────────────────────
@@ -278,7 +280,7 @@ def _record_room_post(now: float) -> None:
 # ── the capture seam ────────────────────────────────────────────────────
 
 #: The capture flag (env or argument).
-CAPTURE_ONLY_ENV = "RAG_HEALTH_CAPTURE_ONLY"
+CAPTURE_ONLY_ENV = ownership.CAPTURE_ONLY_ENV
 
 #: The capture file (env).
 CAPTURE_FILE_ENV = "RAG_HEALTH_CAPTURE_FILE"
@@ -1510,8 +1512,28 @@ async def _deliver_ari_room(
             # The TEST-room override (j / §5.4): post to THIS room
             # instead of the active system ari room — the rig's
             # real-send leg uses it so a proof never touches production.
+            logger.warning(
+                "[rag-health] %s is set — the room leg is posting to the "
+                "TEST room %s, NOT the production system ari room",
+                RAG_HEALTH_TEST_ROOM_ID_ENV,
+                test_room_id,
+            )
             room_id = test_room_id
         else:
+            # Production room: refuse a non-capture run that has no
+            # explicit allow, so a misconfigured runner cannot post to
+            # the live system ari room by accident.
+            if not _truthy(
+                os.environ.get("RAG_HEALTH_ALLOW_PROD_ROOM")
+            ) and not _truthy(os.environ.get(CAPTURE_ONLY_ENV)):
+                return DeliveryOutcome(
+                    SURFACE_ARI_ROOM,
+                    False,
+                    False,
+                    "refused: resolving to the production system ari room "
+                    "requires RAG_HEALTH_ALLOW_PROD_ROOM=1 (or capture mode)",
+                    message,
+                )
             room = await asyncio.to_thread(
                 repo.find_active_system_room_by_kind, SYSTEM_ROOM_KIND_ARI
             )

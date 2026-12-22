@@ -37,7 +37,6 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import os
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -133,19 +132,6 @@ def fake_host():
 
 
 # ── the runner (imported by PATH — it is a CLI, not a package) ───────────
-
-
-def _runner_has_the_lease_contract() -> bool:
-    """Does the runner carry the lease/lock contract? (the skip gate)."""
-    try:
-        source = RUNNER_PATH.read_text(encoding="utf-8")
-    except OSError:
-        return False
-    return (
-        "health_probe_ownership" in source
-        and "owner_lease" in source
-        and "state_lock" in source
-    )
 
 
 @pytest.fixture(scope="module")
@@ -466,19 +452,7 @@ def test_mark_pending_delivered_stamps_the_payload():
 # LAYER 2 — THE RUNNER (the CLI's receipt — the out-of-daemon leg)
 # ══════════════════════════════════════════════════════════════════════
 
-pytestmark_runner = pytest.mark.skipif(
-    not _runner_has_the_lease_contract(),
-    reason=(
-        "the runner does not carry the lease/lock contract yet (Leg B) — "
-        "the mechanism layer above is unconditional"
-    ),
-)
 
-
-@pytest.mark.skipif(
-    not _runner_has_the_lease_contract(),
-    reason="the runner does not carry the lease/lock contract yet (Leg B)",
-)
 def test_m2_the_runner_stands_down_on_a_fresh_heartbeat(
     runner, tmp_path, fake_host, capsys, monkeypatch
 ):
@@ -510,10 +484,6 @@ def test_m2_the_runner_stands_down_on_a_fresh_heartbeat(
     )
 
 
-@pytest.mark.skipif(
-    not _runner_has_the_lease_contract(),
-    reason="the runner does not carry the lease/lock contract yet (Leg B)",
-)
 def test_m2b_the_runner_reports_busy_when_the_lock_is_held(
     runner, tmp_path, fake_host, capsys
 ):
@@ -541,10 +511,6 @@ def test_m2b_the_runner_reports_busy_when_the_lock_is_held(
     )
 
 
-@pytest.mark.skipif(
-    not _runner_has_the_lease_contract(),
-    reason="the runner does not carry the lease/lock contract yet (Leg B)",
-)
 @pytest.mark.parametrize(
     "payload",
     ["not json at all", '{"owner": "daemon", "pid": 1, "ts": "nope"}'],
@@ -580,10 +546,6 @@ def test_m2c_the_runner_probes_on_a_corrupt_sidecar(
     )
 
 
-@pytest.mark.skipif(
-    not _runner_has_the_lease_contract(),
-    reason="the runner does not carry the lease/lock contract yet (Leg B)",
-)
 def test_the_runner_re_delivers_and_clears_an_inherited_pending(
     runner, tmp_path, capsys, monkeypatch
 ):
@@ -633,3 +595,21 @@ def test_the_runner_re_delivers_and_clears_an_inherited_pending(
         )
     finally:
         host.close()
+
+
+def test_owner_lease_dead_pid_fresh_ts_stands_down(tmp_path):
+    """D13 — a dead owning pid with a FRESH heartbeat still stands the peer
+    down until the soft lease (180 s) elapses: takeover is ~180-240 s, not
+    within a single tick."""
+    import json
+    import time
+
+    state_file = str(tmp_path / "rag-health-state.json")
+    sidecar = ownership.owner_sidecar_path(state_file)
+    sidecar.write_text(
+        json.dumps({"owner": "daemon", "pid": 99999999, "ts": time.time()}),
+        encoding="utf-8",
+    )
+    active, reason = ownership.owner_lease_active(state_file)
+    assert active is True, (active, reason)
+    assert reason == "owner_lease", reason

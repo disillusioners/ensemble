@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import inspect
 import json
-import os
 from pathlib import Path
 
 import httpx
@@ -213,8 +212,10 @@ def test_sanitize_reason_transport_branch_truncates_at_the_detail_cap():
 
     out = hp.sanitize_reason("ReadTimeout: " + ("x" * 500))
     assert out.startswith("ReadTimeout: ")
-    # the detail is truncated TO the cap (never past it)
-    assert len(out) <= len("ReadTimeout: ") + cap
+    # the detail is truncated TO the cap (never past it) — exact length,
+    # so an over-truncating mutant cannot slip through the upper bound
+    # (the trailing "..." is counted INSIDE the cap)
+    assert len(out) == len("ReadTimeout: ") + cap
     assert out.endswith("...")
 
     # a message UNDER the cap is NOT truncated (the branch does not cut a

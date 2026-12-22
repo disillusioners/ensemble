@@ -744,13 +744,20 @@ def test_the_capture_only_env_is_warned_about(
 
 
 async def test_the_executor_never_raises(
-    probes: _ProbeLog, delivery: _DeliveryLog, state_path: Path
+    probes: _ProbeLog, delivery: _DeliveryLog, state_path: Path, caplog
 ):
     """The never-raises contract — a cycle failure is an ERROR log."""
+    import logging
+    caplog.set_level(logging.ERROR, logger="daemon.services.rag_health_job")
     probes.raises = RuntimeError("probe exploded")
 
     executor = _executor()
     await executor()  # must NOT raise
+
+    assert any(
+        "probe cycle failed (never-raises contract)" in rec.message
+        for rec in caplog.records
+    ), "a cycle failure must emit an ERROR log"
 
 
 async def test_a_busy_lock_skips_the_cycle(

@@ -59,13 +59,12 @@ DEFAULT_FIDELITY_EVERY = 3
 #: The grace window (N1b): while ``now - pending_since < grace`` the PEER
 #: does not re-deliver a pending it did not create — this protects the
 #: writer's delivery window and bounds duplicate deliveries.
-PENDING_GRACE_ENV = "RAG_HEALTH_PENDING_GRACE_SECONDS"
-PENDING_GRACE_SECONDS_DEFAULT = 300
-
-#: The capture seam env — when set in the DAEMON env every delivery is
-#: captured instead of sent (a SILENT DEAD ALERT on both legs) — warned
-#: about loudly at executor build time.
-CAPTURE_ONLY_ENV = "RAG_HEALTH_CAPTURE_ONLY"
+#: Delegating wrappers over the shared ownership protocol (H1 hoist).
+#: The canonical definitions live in ``daemon.rag.health_probe_ownership``;
+#: these names are kept here so existing monkeypatch pins keep working.
+PENDING_GRACE_ENV = ownership.PENDING_GRACE_ENV
+PENDING_GRACE_SECONDS_DEFAULT = ownership.PENDING_GRACE_SECONDS_DEFAULT
+CAPTURE_ONLY_ENV = ownership.CAPTURE_ONLY_ENV
 
 
 def _strip_userinfo(url: str) -> str:
@@ -86,52 +85,18 @@ def _strip_userinfo(url: str) -> str:
 
 
 def _now_epoch_seconds() -> int:
-    """The WHOLE-SECOND epoch clock (INT) — the grace-window clock.
-
-    THE TYPE CONTRACT (R3 / N-04): this returns an INT and
-    ``pending_since`` is an INT, so the grace comparison is
-    ``int - int`` and can never raise ``TypeError`` (the exact N-04
-    failure mode: a float field reloads as a STRING and the comparison
-    dies). The A8 injectable clock MUST return the same type and the
-    same units (a whole-second epoch int) — a float there would
-    reintroduce the failure.
-    """
-    return int(time.time())
+    """Delegating wrapper over the shared ownership protocol (H1 hoist)."""
+    return ownership._now_epoch_seconds()
 
 
 def _pending_since_int(state: Any) -> int:
-    """The pending's age reference as an INT (defensive, never raises).
-
-    The shared loader coerces a corrupt ``pending_since`` to the
-    declared default ``0`` (the int branch skips unparseable values),
-    so a corrupt state file yields ``0`` — "no grace elapsed". That is
-    CORRECT here (the pending is then treated as immediately
-    expiring) and must never crash the cycle: this helper coerces
-    defensively on top of that.
-    """
-    raw = getattr(state, "pending_since", 0)
-    try:
-        return int(raw or 0)
-    except (TypeError, ValueError):
-        return 0
+    """Delegating wrapper over the shared ownership protocol (H1 hoist)."""
+    return ownership._pending_since_int(state)
 
 
 def _pending_grace_seconds() -> float:
-    """Read the grace window (default 300 s); malformed env ⇒ default."""
-    raw = os.environ.get(PENDING_GRACE_ENV)
-    if raw is None or raw.strip() == "":
-        return PENDING_GRACE_SECONDS_DEFAULT
-    try:
-        value = float(raw)
-    except (TypeError, ValueError):
-        logger.warning(
-            "[rag-health] %s=%r is not a number — using the default %ss",
-            PENDING_GRACE_ENV,
-            raw,
-            PENDING_GRACE_SECONDS_DEFAULT,
-        )
-        return PENDING_GRACE_SECONDS_DEFAULT
-    return value if value > 0 else PENDING_GRACE_SECONDS_DEFAULT
+    """Delegating wrapper over the shared ownership protocol (H1 hoist)."""
+    return ownership._pending_grace_seconds()
 
 
 def _surface_delivered(outcomes: Any, surface: str) -> bool:
@@ -228,11 +193,11 @@ def _emit_event(kind_id: str, **dims: Any) -> None:
         elif kind_id == "rag_health_notice_undelivered":
             _event_registry_record("rag_health_notice_undelivered", **dims)
         else:
-            logger.debug(
+            logger.warning(
                 "[rag-health] unknown event kind %r — not recorded", kind_id
             )
     except Exception as exc:  # noqa: BLE001 — the registry never breaks the alert
-        logger.debug(
+        logger.warning(
             "[rag-health] event %s could not be recorded (%s: %s)",
             kind_id,
             type(exc).__name__,
@@ -282,7 +247,7 @@ def build_rag_health_probe_executor(
         the exact contract ``MaintenanceService`` awaits (:499/:580).
         NEVER raises.
     """
-    if os.environ.get(CAPTURE_ONLY_ENV):
+    if rag_health_delivery._truthy(os.environ.get(CAPTURE_ONLY_ENV)):
         # A silent dead alert on BOTH legs — the daemon would "deliver"
         # only into the capture file. The operator must see this at boot.
         logger.warning(
@@ -290,6 +255,7 @@ def build_rag_health_probe_executor(
             "every notice instead of delivering it (no chat, no room post, "
             "no ledger row). Unset it to arm real delivery.",
             CAPTURE_ONLY_ENV,
+            extra={"event": "rag_health_probe_capture_only"},
         )
 
     # Cross-cycle in-memory DEFERRED-CLEAR payload (F-05): the
@@ -344,10 +310,11 @@ def build_rag_health_probe_executor(
 
         # ── LOCK → LOAD → ONE REQUEST → EVALUATE → SAVE → HEARTBEAT ──
         with ownership.state_lock(state_path) as acquired:
-            if not acquired:
+            if acquired is False:
                 # The peer holds the lock — skip the cycle (§5.3 item 4).
                 logger.info(
-                    "[rag-health] state lock busy — cycle skipped (next tick)"
+                    "[rag-health] state lock busy — cycle skipped (next tick)",
+                    extra={"event": "rag_health_probe_lock_busy"},
                 )
                 return
 
@@ -561,7 +528,7 @@ def build_rag_health_probe_executor(
                     room_delivered=room_delivered,
                 )
         except Exception as exc:  # noqa: BLE001 — telemetry never breaks the cycle
-            logger.debug(
+            logger.warning(
                 "[rag-health] the transition event could not be emitted "
                 "(%s: %s)",
                 type(exc).__name__,
@@ -619,6 +586,7 @@ def build_rag_health_probe_executor(
                 "and probe fail-open",
                 type(exc).__name__,
                 exc,
+                extra={"event": "rag_health_probe_lease_degraded"},
             )
 
     return executor

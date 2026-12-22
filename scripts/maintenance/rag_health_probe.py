@@ -194,17 +194,9 @@ DEFAULT_CAPTURE_FILE = "/tmp/rag-health-capture.jsonl"
 #: Hard cap on the sanitised ``reason`` carried in the receipt.
 MAX_REASON_CHARS = 300
 
-#: The capture seam's env — the SAME name the daemon leg reads.  When it is
-#: set, EVERY delivery is captured instead of sent: a SILENT DEAD ALERT on
-#: both legs.  The runner honours it AND warns about it (fold-in i / A10).
-CAPTURE_ONLY_ENV = "RAG_HEALTH_CAPTURE_ONLY"
-
-#: The pending-notice grace window (N1b) — the SAME env the daemon leg
-#: reads.  While ``now - pending_since < grace`` an INHERITED pending (one
-#: this leg did not create) is not re-delivered: the writer's delivery
-#: window is protected and duplicates are bounded.
-PENDING_GRACE_ENV = "RAG_HEALTH_PENDING_GRACE_SECONDS"
-PENDING_GRACE_SECONDS_DEFAULT = 300
+#: The capture/pending/grace constants now live in the shared ownership
+#: module (H1 hoist).  This runner resolves them through the ownership
+#: handle at use sites (no top-level daemon import — the stale-tree guard).
 
 #: The post-delivery RE-LOCK retry.  The peer holds the flock across its
 #: own load -> probe -> evaluate -> save — i.e. across an HTTP request —
@@ -299,18 +291,30 @@ def _sanitise(text: Any, secret: str | None = None) -> str:
 
 
 def _append_capture(path: str, record: dict[str, Any]) -> None:
-    """Append one JSONL record to the capture sink (mode 0600 on creation)."""
+    """Append one JSONL record to the capture sink (mode 0600 on creation).
+
+    Returns WITHOUT raising on an ``OSError`` (a capture-sink failure must
+    never crash the probe) and emits a sanitized warning instead — mirroring
+    the daemon leg's degraded handling.
+    """
     target = Path(path)
-    if target.parent and str(target.parent):
-        target.parent.mkdir(parents=True, exist_ok=True)
-    line = json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n"
-    fd = os.open(
-        str(target),
-        os.O_WRONLY | os.O_CREAT | os.O_APPEND,
-        0o600,
-    )
-    with os.fdopen(fd, "a", encoding="utf-8") as handle:
-        handle.write(line)
+    try:
+        if target.parent and str(target.parent):
+            target.parent.mkdir(parents=True, exist_ok=True)
+        line = json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n"
+        fd = os.open(
+            str(target),
+            os.O_WRONLY | os.O_CREAT | os.O_APPEND,
+            0o600,
+        )
+        with os.fdopen(fd, "a", encoding="utf-8") as handle:
+            handle.write(line)
+    except OSError as exc:
+        print(
+            f"rag-health-probe: WARNING — capture sink write failed "
+            f"({type(exc).__name__}): {exc}",
+            file=sys.stderr,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -462,35 +466,18 @@ def _load_ownership() -> Any:
 # The ownership clock + the grace window
 # ---------------------------------------------------------------------------
 def _now_epoch_seconds() -> int:
-    """The WHOLE-SECOND epoch clock (INT) — the grace-window clock.
-
-    THE TYPE CONTRACT (N-04 / R3): ``pending_since`` is an INT, so the
-    grace comparison is ``int - int`` and can never raise ``TypeError``
-    (the exact N-04 failure mode: a float field reloads as a STRING and
-    the comparison dies, silently skipping the clearing write).
-    """
-    return int(time.time())
+    """Delegating wrapper over the shared ownership protocol (H1 hoist)."""
+    return _load_ownership()._now_epoch_seconds()
 
 
 def _pending_since_int(state: Any) -> int:
-    """The pending's age reference as an INT (defensive, never raises)."""
-    raw = getattr(state, "pending_since", 0)
-    try:
-        return int(raw or 0)
-    except (TypeError, ValueError):
-        return 0
+    """Delegating wrapper over the shared ownership protocol (H1 hoist)."""
+    return _load_ownership()._pending_since_int(state)
 
 
 def _pending_grace_seconds() -> float:
-    """Read the grace window (default 300 s); a malformed env ⇒ default."""
-    raw = os.environ.get(PENDING_GRACE_ENV)
-    if raw is None or raw.strip() == "":
-        return float(PENDING_GRACE_SECONDS_DEFAULT)
-    try:
-        value = float(raw)
-    except (TypeError, ValueError):
-        return float(PENDING_GRACE_SECONDS_DEFAULT)
-    return value if value > 0 else float(PENDING_GRACE_SECONDS_DEFAULT)
+    """Delegating wrapper over the shared ownership protocol (H1 hoist)."""
+    return _load_ownership()._pending_grace_seconds()
 
 
 def _truthy(value: Any) -> bool:
@@ -589,11 +576,11 @@ async def _run_cycle(
     # The capture seam: the flag OR the env (the SAME env the daemon leg
     # reads — a SILENT DEAD ALERT on both legs; the operator is warned).
     capture_only = bool(args.capture_only) or _truthy(
-        os.environ.get(CAPTURE_ONLY_ENV)
+        os.environ.get(ownership.CAPTURE_ONLY_ENV)
     )
 
     with ownership.state_lock(state_file) as acquired:
-        if not acquired:
+        if acquired is False:
             # The peer holds the lock — skip the cycle (§5.3 item 4).
             state = health_probe.load_state(state_file)
             return _receipt(
@@ -927,10 +914,10 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--env-file",
-        default=str(REPO_ROOT / ".env"),
+        required=True,
         help="env file to read the allowlisted configuration from "
         "(LIGHTRAG_*, SYSTEM_ENCRYPTION_KEY, ENSEMBLE_NOTIFY_USER_*; "
-        "DATABASE_URL / POSTGRES_* feed the delivery engine) (default: %(default)s)",
+        "DATABASE_URL / POSTGRES_* feed the delivery engine)",
     )
     parser.add_argument(
         "--state-file",
@@ -986,7 +973,16 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         action="store_true",
         help="print ONLY the machine-readable receipt",
     )
-    return parser.parse_args(argv)
+    ns = parser.parse_args(argv)
+    if ns.interval <= 0:
+        parser.error("--interval must be > 0")
+    if ns.threshold < 1:
+        parser.error("--threshold must be >= 1")
+    if ns.fidelity_every < 1:
+        parser.error("--fidelity-every must be >= 1")
+    if ns.state_file is not None and str(ns.state_file).strip() == "":
+        parser.error("--state-file must not be empty")
+    return ns
 
 
 async def _check_surfaces(
@@ -1186,9 +1182,9 @@ def main(argv: list[str] | None = None) -> int:
 
     # A capture-only leg is a SILENT DEAD ALERT (fold-in i / A10): the
     # operator must see it in the journal, not infer it from silence.
-    if _truthy(os.environ.get(CAPTURE_ONLY_ENV)):
+    if _truthy(os.environ.get(ownership.CAPTURE_ONLY_ENV)):
         print(
-            f"rag-health-probe: WARNING — {CAPTURE_ONLY_ENV} is set: every "
+            f"rag-health-probe: WARNING — {ownership.CAPTURE_ONLY_ENV} is set: every "
             "notice is CAPTURED, never sent (no chat, no room post, no "
             "ledger row). Unset it to arm real delivery.",
             file=sys.stderr,

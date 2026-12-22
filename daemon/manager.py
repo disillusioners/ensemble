@@ -5582,9 +5582,6 @@ class InstanceManager:
                 build_rag_health_probe_executor,
             )
 
-            interval_s = float(
-                self.config.services.rag_health_probe_interval_seconds
-            )
             # F3: a MISCONFIGURED interval must never abort the daemon
             # boot. ``register()`` RAISES ValueError by design (§3.1
             # step 2 / A1) for an interval < MIN_CHECK_INTERVAL_SECONDS,
@@ -5593,6 +5590,9 @@ class InstanceManager:
             # feature: it is skipped (visibly) and the daemon boots
             # normally without it. The RAG boot gate is untouched.
             try:
+                interval_s = float(
+                    self.config.services.rag_health_probe_interval_seconds
+                )
                 probe_registered = self._maintenance_service.register(
                     name="rag_health_probe",
                     min_interval_hours=interval_s / 3600.0,
@@ -5610,13 +5610,15 @@ class InstanceManager:
                     "the daemon boots WITHOUT the probe",
                     interval_s,
                     exc,
+                    extra={"event": "rag_health_probe_registration_skipped"},
                 )
                 probe_registered = None
             if probe_registered is False:
                 logger.error(
                     "rag_health_probe registration REFUSED — a fast job "
                     "registered after start() has no owning task; the "
-                    "probe will NOT run"
+                    "probe will NOT run",
+                    extra={"event": "rag_health_probe_registration_refused"},
                 )
             elif probe_registered:
                 logger.info(

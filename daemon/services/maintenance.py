@@ -495,6 +495,7 @@ DEFAULT_BLOB_BYTES_ALERT_THRESHOLD = 32 * 1024 * 1024 * 1024
 #: — never a captured default — so a test can monkeypatch it (mutation M1)
 #: and the very next registration honours the patched floor.
 MIN_CHECK_INTERVAL_SECONDS = 1.0
+MAX_CHECK_INTERVAL_SECONDS = 86400.0
 
 #: The fast-tick lane's INITIAL delay (A2): a fast job sleeps this long
 #: BEFORE its first cycle, so its first run does not land seconds after
@@ -568,6 +569,12 @@ class MaintenanceJob:
                 f"job '{self.name}': check_interval_seconds={interval}s is below "
                 f"MIN_CHECK_INTERVAL_SECONDS={MIN_CHECK_INTERVAL_SECONDS}s — "
                 "a sub-second fast tick would busy-loop the event loop"
+            )
+        if interval > MAX_CHECK_INTERVAL_SECONDS:
+            raise ValueError(
+                f"job '{self.name}': check_interval_seconds={interval}s is above "
+                f"MAX_CHECK_INTERVAL_SECONDS={MAX_CHECK_INTERVAL_SECONDS}s — "
+                "an over-large tick would silently stop probing"
             )
         if self.min_interval_hours <= 0:
             raise ValueError(
@@ -704,6 +711,12 @@ class MaintenanceService:
                     f"MIN_CHECK_INTERVAL_SECONDS={MIN_CHECK_INTERVAL_SECONDS}s — "
                     "a sub-second fast tick would busy-loop the event loop"
                 )
+            if interval > MAX_CHECK_INTERVAL_SECONDS:
+                raise ValueError(
+                    f"job '{name}': check_interval_seconds={interval}s is above "
+                    f"MAX_CHECK_INTERVAL_SECONDS={MAX_CHECK_INTERVAL_SECONDS}s — "
+                    "an over-large tick would silently stop probing"
+                )
             if min_interval_hours <= 0:
                 raise ValueError(
                     f"job '{name}': check_interval_seconds={interval}s requires "
@@ -745,7 +758,7 @@ class MaintenanceService:
             check_interval_seconds=check_interval_seconds,
         )
         self._jobs.append(job)
-        logger.debug(f"Registered maintenance job: {name} (interval={min_interval_hours}h)")
+        logger.debug("Registered maintenance job: %s (interval=%sh)", name, min_interval_hours)
         return True
 
     def set_state_store(self, store: "MaintenanceStateStore | None") -> None:
@@ -941,7 +954,9 @@ class MaintenanceService:
                     await self._run_one(job)
             except Exception as e:
                 logger.error(
-                    f"Maintenance fast-tick job '{job.name}' cycle failed: {e}"
+                    "Maintenance fast-tick job '%s' cycle failed: %s",
+                    job.name,
+                    e,
                 )
 
             await asyncio.sleep(job.check_interval_seconds)
