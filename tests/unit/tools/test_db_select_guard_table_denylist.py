@@ -12,25 +12,37 @@ counter-mutation):
   1. **NORMALIZATION MATRIX** — every quoting / casing / comment shape of
      ``infra_assets`` is refused with a TYPED ``DenylistedTableError`` (a
      ``ValueError`` subclass) whose message names the table, and the
-     boundary near-misses stay allowed.
+     boundary near-misses stay allowed.  The LITERAL-AWARE legs (a ``--``
+     or ``/*`` INSIDE a string literal, a newline-terminated ``--``, a
+     comment containing an apostrophe, a literal before a real reference)
+     pin the F1 bypass class: the scanner must not let literal content
+     open a phantom comment that erases the rest of the statement.
   2. **INDIRECT PATHS** — the table name can be passed as a STRING argument
      (``query_to_xml('select * from infra_assets')``), invisible to a token
-     scan; the families are refused BY FUNCTION NAME (stem + ``\\w*`` suffix
-     — unknown future members fail closed), and near-miss names that do NOT
-     start with a stem stay allowed.
+     scan; the families are refused BY FUNCTION NAME (word-boundary stem +
+     ``\\w*`` suffix — unknown future members fail closed), and near-miss
+     names that do NOT start with a stem stay allowed.
   3. **EXEMPTION LIST** — ``TABLE_DENYLIST_EXEMPT_AGENTS`` is pinned EMPTY;
      the default call refuses; ``enforce_table_denylist=False`` allows (the
      mechanism is live and reachable).
   4. **TWO CALL SITES** — ``db_postgres_dml_select`` and
      ``ens_db_postgres_select`` both refuse ``infra_assets`` BEFORE any
      executor is reached (spy pool / spy engine record-and-raise; a benign
-     SELECT still reaches the executor — positive control).
+     SELECT still reaches the executor — positive control).  The db-tool
+     refusal NAMES the object (F6: ``query refused: table 'infra_assets'
+     is denylisted for this agent``) while the ens-db surface keeps the
+     class-name-only N9 shape.
   5. **FIXTURE-TABLE PROOF** — an in-memory SQLite database with a table
      literally named ``infra_assets`` holding DUMMY rows: the guard refuses
      pre-execution even when the target table exists, and the same query
      executes once the denylist is disarmed (the refusal is the denylist,
      not a missing table).  NO live DB, NO PG credentials, NO files.
-  6. **MUTATION LEGS (M1–M5)** — each leg plants ONE defect IN MEMORY
+  6. **FAIL-CLOSED SCAN** (F1) and the **F4 SHARED-OUTPUT LEG** — an
+     unterminated string literal or block comment raises the NEW
+     ``SQLScanError`` (a ``ValueError``) whose message names the cause; a
+     semicolon AFTER a closed literal (``SELECT '--' ; DROP TABLE x``) is
+     visible to the multi-statement check and refused.
+  7. **MUTATION LEGS (M1–M6)** — each leg plants ONE defect IN MEMORY
      (``monkeypatch``, auto-restored) and proves its checker REDs.  The
      PREDICTION is recorded in the leg's docstring BEFORE the leg runs; a
      leg that stays GREEN is a FAIL — never a skip.  The benign-SELECT
@@ -82,16 +94,36 @@ are carried in the module report):
                                                                 brackets / comment
                                                                 suffixes are
                                                                 themselves non-word
-                                                                boundaries — identity
-                                                                does not remove the
-                                                                token), and the
-                                                                indirect + benign legs
+                                                                boundaries, and the
+                                                                scanner in checks 1–5
+                                                                still blanks literals);
+                                                                the scan-refusal legs
+                                                                STAY green (the
+                                                                scanner raises before
+                                                                the denylist), and the
+                                                                indirect + benign
+                                                                legs stay green
+  M6                  ``_scan_sql`` -> the LEGACY literal-blind   the LITERAL-AWARE
+                      pipeline (comments, then literals)         matrix legs RED (the
+                                                                bypass queries are
+                                                                ALLOWED again), the
+                                                                scan-refusal legs RED
+                                                                (no SQLScanError), the
+                                                                F4 leg RED (the
+                                                                ``; DROP`` after the
+                                                                literal is hidden
+                                                                again); the classic
+                                                                matrix legs, the
+                                                                allowed legs, the
+                                                                indirect checker and
+                                                                the benign control
                                                                 stay green
   ==================  =======================================  =====================
 """
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from unittest.mock import MagicMock
 
@@ -103,6 +135,7 @@ from daemon.tools.db_tools import (
     DENYLISTED_SQL_READ_FUNCTIONS,
     DENYLISTED_TABLES,
     DenylistedTableError,
+    SQLScanError,
     TABLE_DENYLIST_EXEMPT_AGENTS,
     _DENYLISTED_FUNCTION_STEMS,
     _validate_select_only,
@@ -128,6 +161,17 @@ DENY_TABLE_REFUSALS: list[tuple[str, str]] = [
     ("line-comment-suffix", "SELECT * FROM infra_assets --x"),
     ("join", "SELECT a FROM t JOIN infra_assets ON true"),
     ("cte", "WITH x AS (SELECT * FROM infra_assets) SELECT * FROM x"),
+]
+
+#: 1b. LITERAL-AWARE MATRIX (F1) — the proved-bypass family.  A ``--`` or
+#:     ``/*`` INSIDE a string literal must not open a phantom comment that
+#:     erases a real reference after it, while PG lexes the raw query.
+DENY_TABLE_LITERAL_AWARE: list[tuple[str, str]] = [
+    ("bypass-line-comment-in-literal", "SELECT '--' AS c, attributes FROM infra_assets"),
+    ("bypass-block-comment-in-literal", "SELECT '/*' , attributes FROM infra_assets"),
+    ("bypass-newline-line-comment", "SELECT 1 -- note\n FROM infra_assets"),
+    ("bypass-comment-apostrophe", "SELECT 1 /* it's here */ FROM infra_assets"),
+    ("bypass-literal-before-ref", "SELECT 1 AS '--' FROM infra_assets"),
 ]
 
 #: 1. NORMALIZATION MATRIX — allowed legs.  Names that only LOOK close, a
@@ -204,12 +248,33 @@ DENY_FN_ALLOWED: list[tuple[str, str]] = [
     ("links_to_db-column", "SELECT links_to_db FROM t"),
 ]
 
-#: 4. The EXACT agent-facing refusal strings of the two call sites (the
-#:    error surface is class-name-only — never the SQL text).
-DB_TOOL_REFUSAL = "ERROR: DenylistedTableError (see daemon log for details)."
+#: 4. The EXACT agent-facing refusal strings of the two call sites.  The
+#:    db tool NAMES the object (F6 front-door exception to N9); the ens-db
+#:    surface keeps the class-name-only N9 shape.
+DB_TOOL_REFUSAL = "query refused: table 'infra_assets' is denylisted for this agent"
 ENS_TOOL_REFUSAL = (
     "ERROR: ens_db_postgres_select: select-only-guard (SelectOnlyViolation)."
 )
+
+#: 6. FAIL-CLOSED legs: the scanner cannot classify the text, so the guard
+#:    refuses with ``SQLScanError`` whose message names the cause.
+SCAN_FAIL_CLOSED: list[tuple[str, str, str]] = [
+    (
+        "unterminated-literal",
+        "SELECT ' FROM infra_assets",
+        "unterminated string literal",
+    ),
+    (
+        "unterminated-block-comment",
+        "SELECT 1 /* FROM infra_assets",
+        "unterminated block comment",
+    ),
+]
+
+#: 6b. F4 SHARED-OUTPUT leg: the ``;`` is OUTSIDE the literal, so it must be
+#:     visible to the multi-statement check even though the literal holds
+#:     ``--`` (which used to open a phantom comment).
+F4_MULTI_STATEMENT = "SELECT '--' ; DROP TABLE x"
 
 
 # ---------------------------------------------------------------------------
@@ -220,9 +285,10 @@ ENS_TOOL_REFUSAL = (
 
 
 def _assert_matrix_refusals() -> None:
-    """Every table-matrix refusal leg raises DenylistedTableError naming the table."""
+    """Every table-matrix refusal leg (classic + literal-aware) raises
+    DenylistedTableError naming the table."""
     failures: list[str] = []
-    for label, query in DENY_TABLE_REFUSALS:
+    for label, query in [*DENY_TABLE_REFUSALS, *DENY_TABLE_LITERAL_AWARE]:
         try:
             _validate_select_only(query)
         except DenylistedTableError as exc:
@@ -269,6 +335,38 @@ def _assert_indirect_refusals() -> None:
         raise AssertionError(
             "indirect-path refusal legs violated:\n  " + "\n  ".join(failures)
         )
+
+
+def _assert_scan_fail_closed() -> None:
+    """Unterminated literal / block comment → SQLScanError naming the cause."""
+    failures: list[str] = []
+    for label, query, cause in SCAN_FAIL_CLOSED:
+        try:
+            _validate_select_only(query)
+        except SQLScanError as exc:
+            if cause not in str(exc):
+                failures.append(f"[{label}] message does not name the cause: {exc}")
+        except ValueError as exc:  # wrong type
+            failures.append(f"[{label}] refused as plain ValueError, not SQLScanError: {exc}")
+        else:
+            failures.append(f"[{label}] NOT refused (scan did not fail closed): {query!r}")
+    if failures:
+        raise AssertionError(
+            "fail-closed scan legs violated:\n  " + "\n  ".join(failures)
+        )
+
+
+def _assert_f4_shared_output() -> None:
+    """The multi-statement check sees a ``;`` that FOLLOWS a closed literal."""
+    try:
+        _validate_select_only(F4_MULTI_STATEMENT)
+    except ValueError as exc:
+        if "Multiple statements" not in str(exc):
+            raise AssertionError(
+                f"[F4] refused, but not by the multi-statement check: {exc}"
+            ) from exc
+    else:
+        raise AssertionError(f"[F4] NOT refused (literal hid the semicolon): {F4_MULTI_STATEMENT!r}")
 
 
 async def _assert_call_sites_refuse_infra_assets() -> None:
@@ -570,6 +668,49 @@ class TestNormalizationMatrix:
         _assert_matrix_allowed()
 
 
+class TestLiteralAwareScan:
+    """1b + 6 + 6b. The F1 bypass family, the fail-closed legs and F4.
+
+    The former pipeline stripped COMMENTS first with literal-blind regexes:
+    a ``--`` inside a literal opened a phantom comment that erased the rest
+    of the line INCLUDING a real table reference, while PostgreSQL lexes the
+    RAW query correctly (``SELECT '--' AS c, attributes FROM infra_assets``
+    returned the credential table).  The scanner walks the text ONCE, state
+    by state, so literal content can never be read as a comment.
+    """
+
+    @pytest.mark.parametrize(
+        "label,query",
+        DENY_TABLE_LITERAL_AWARE,
+        ids=[lbl for lbl, _ in DENY_TABLE_LITERAL_AWARE],
+    )
+    def test_literal_aware_refusal_leg(self, label: str, query: str) -> None:
+        with pytest.raises(DenylistedTableError, match="infra_assets"):
+            _validate_select_only(query)
+
+    @pytest.mark.parametrize(
+        "label,query,cause", SCAN_FAIL_CLOSED, ids=[lbl for lbl, _, _ in SCAN_FAIL_CLOSED]
+    )
+    def test_fail_closed_leg(self, label: str, query: str, cause: str) -> None:
+        """The scan cannot classify the text → typed SQLScanError, never allow."""
+        with pytest.raises(SQLScanError, match=cause):
+            _validate_select_only(query)
+
+    def test_scan_error_is_a_valueerror(self) -> None:
+        """Every existing ``except ValueError`` call site keeps catching it."""
+        assert issubclass(SQLScanError, ValueError)
+
+    def test_f4_semicolon_after_literal_is_visible(self) -> None:
+        """F4: ``SELECT '--' ; DROP TABLE x`` is refused by the
+        multi-statement check (the literal is blanked, the ``;`` is not)."""
+        with pytest.raises(ValueError, match="Multiple statements"):
+            _validate_select_only(F4_MULTI_STATEMENT)
+
+    def test_checkers_green(self) -> None:
+        _assert_scan_fail_closed()
+        _assert_f4_shared_output()
+
+
 class TestIndirectPaths:
     """2. String-argument read functions — refused BY FUNCTION NAME."""
 
@@ -616,6 +757,44 @@ class TestCallSites:
     @pytest.mark.asyncio
     async def test_both_call_sites_refuse_infra_assets_before_execution(self) -> None:
         await _assert_call_sites_refuse_infra_assets()
+
+    @pytest.mark.asyncio
+    async def test_db_tool_refusal_names_the_object(self) -> None:
+        """F6: the agent-facing db-tool refusal NAMES the table (front-door
+        requirement; the one documented N9 exception)."""
+        pool = _SpyPool(fail_on_call=True)
+        tools = create_db_tools(
+            _stub_manager(),
+            "inst-denylist-pins",
+            repository=MagicMock(name="db_connection_repository"),
+            pool_manager=pool,
+            agent_id="ba",
+        )
+        db_select = next(t for t in tools if t.name == "db_postgres_dml_select")
+        out = await db_select.ainvoke(
+            {"connection_name": "conn1", "query": "SELECT * FROM infra_assets"}
+        )
+        assert "'infra_assets'" in out, f"refusal does not name the table: {out!r}"
+        assert out.startswith("query refused:"), out
+        assert pool.calls == [], "the refusal must precede the executor"
+
+    @pytest.mark.asyncio
+    async def test_db_tool_refusal_names_the_function(self) -> None:
+        """F6 for the indirect family: the refusal names the matched function."""
+        pool = _SpyPool(fail_on_call=True)
+        tools = create_db_tools(
+            _stub_manager(),
+            "inst-denylist-pins",
+            repository=MagicMock(name="db_connection_repository"),
+            pool_manager=pool,
+            agent_id="ba",
+        )
+        db_select = next(t for t in tools if t.name == "db_postgres_dml_select")
+        out = await db_select.ainvoke(
+            {"connection_name": "conn1", "query": "SELECT dblink_exec('conn', 'select 1')"}
+        )
+        assert "'dblink_exec'" in out, f"refusal does not name the function: {out!r}"
+        assert pool.calls == []
 
     @pytest.mark.asyncio
     async def test_benign_selects_still_reach_both_executors(self) -> None:
@@ -744,8 +923,9 @@ class TestMutationLegs:
 
     # -- M5 ------------------------------------------------------------------
     def test_M5_normalizer_identity_goes_red(self, monkeypatch) -> None:
-        """PREDICTION: RED — with the normalizer replaced by the IDENTITY (no
-        case-fold, no literal/comment stripping, no quote handling):
+        """PREDICTION: RED — with the denylist normalizer replaced by the
+        IDENTITY (no case-fold, no literal/comment blanking, no quote
+        handling):
 
         - the CASE refusal legs (``Infra_Assets`` / ``INFRA_ASSETS``) RED —
           the scan is case-sensitive and the bare lowercase token no longer
@@ -753,12 +933,13 @@ class TestMutationLegs:
         - the ALLOWED legs whose safety DEPENDS on normalization RED — the
           string-literal leg (``SELECT 'infra_assets' AS label``) and the two
           comment-only legs (the token survives into the scan);
-        - the bare-token refusal legs (plain / quoted / bracketed /
-          comment-suffixed / schema-qualified / join / CTE) STAY refused —
-          those shapes are already lowercase and the quoting characters are
-          themselves non-word boundaries, so identity does not remove the
-          token (recorded honestly: the mutation's blast radius is the
-          case-fold, not the quoting);
+        - the classic bare-token refusal legs (plain / quoted / bracketed /
+          comment-suffixed / schema-qualified / join / CTE) STAY refused;
+        - the LITERAL-AWARE refusal legs STAY refused: the scanner in checks
+          1–5 runs before the denylist, so even with an identity denylist
+          normalizer the real reference after the literal is visible;
+        - the FAIL-CLOSED legs STAY refused (the scanner raises SQLScanError
+          before the denylist is consulted);
         - the indirect and benign legs STAY green."""
         monkeypatch.setattr(dbt, "_normalize_for_identifier_scan", lambda query: query)
         # The case legs must now slip through the table scan:
@@ -767,8 +948,56 @@ class TestMutationLegs:
         # ... and normalization-dependent ALLOWED legs must now be refused:
         with pytest.raises(AssertionError):
             _assert_matrix_allowed()
+        # The scanner is untouched by this mutation: every literal-aware
+        # refusal leg individually STILL refuses ...
+        for label, query in DENY_TABLE_LITERAL_AWARE:
+            with pytest.raises(DenylistedTableError, match="infra_assets"):
+                _validate_select_only(query)
+        # ... and fail-closed still holds:
+        _assert_scan_fail_closed()
         # The indirect scan does not depend on the normalizer's case-fold for
         # these lowercase stems — still enforced:
+        _assert_indirect_refusals()
+        _assert_fixture_benign_control()
+
+    # -- M6 ------------------------------------------------------------------
+    def test_M6_legacy_literal_blind_pipeline_goes_red(self, monkeypatch) -> None:
+        """PREDICTION: RED — with ``_scan_sql`` replaced by the LEGACY
+        literal-blind pipeline (strip comments with the shared regexes
+        FIRST, then literals), the F1 bypass returns:
+
+        - the LITERAL-AWARE matrix legs RED (``SELECT '--' ...`` is allowed
+          again because the ``--`` in the literal erases the rest of the
+          line);
+        - the FAIL-CLOSED legs RED (the legacy pipeline never reports an
+          unterminated literal/comment);
+        - the F4 leg RED (``; DROP`` after the literal is hidden again);
+        - the classic matrix legs, the ALLOWED legs, the indirect checker
+          and the benign fixture control STAY green (the legacy pipeline is
+          only wrong about the ORDER of literal vs comment handling)."""
+        from daemon.services.db_sql_utils import (
+            _RE_MULTI_LINE_COMMENT,
+            _RE_SINGLE_LINE_COMMENT,
+            _RE_STRING_LITERAL,
+        )
+
+        def _legacy_scan(query: str) -> str:
+            text = _RE_SINGLE_LINE_COMMENT.sub("", query)
+            text = _RE_MULTI_LINE_COMMENT.sub("", text)
+            text = _RE_STRING_LITERAL.sub("''", text)
+            text = text.replace('"', " ").replace("[", " ").replace("]", " ")
+            return re.sub(r"\s+", " ", text.lower())
+
+        monkeypatch.setattr(dbt, "_scan_sql", _legacy_scan)
+        with pytest.raises(AssertionError):
+            _assert_scan_fail_closed()
+        with pytest.raises(AssertionError):
+            _assert_f4_shared_output()
+        # The literal-aware refusal legs specifically:
+        with pytest.raises(AssertionError):
+            _assert_matrix_refusals()
+        # The classic contract is unchanged by the mutation:
+        _assert_matrix_allowed()
         _assert_indirect_refusals()
         _assert_fixture_benign_control()
 

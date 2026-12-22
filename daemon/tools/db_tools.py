@@ -17,13 +17,20 @@ Architecture boundaries (do not cross):
   or ``ConnectionPoolManager``. This prevents pool proliferation across
   instances.
 * **SELECT-only enforcement** — :func:`_validate_select_only` is a
-  defense-in-depth guard, not a security boundary. It strips string
-  literals (N4) to avoid false positives on keywords that appear inside
-  string values (e.g. ``WHERE msg LIKE '%INTO%'``).
+  defense-in-depth guard, not a security boundary. ONE literal-aware
+  scan (:func:`_scan_sql`) blanks string-literal and comment content
+  before every check, so keywords inside string values (e.g. ``WHERE
+  msg LIKE '%INTO%'``) do not produce false positives AND a ``--``
+  inside a literal cannot open a phantom comment that hides the rest
+  of the statement. The scan fails CLOSED on an unterminated literal
+  or block comment.
 * **Error sanitization** — every tool catches exceptions and returns an
   error string instead of raising (N9). The pool manager's
   ``_sanitize_error`` strips credentials from any messages that bubble
-  out of asyncpg.
+  out of asyncpg. N9's class-name-only rule has ONE deliberate
+  exception: the table/function denylist refusal (``query refused:
+  ...``) names the refused object, because its message carries no
+  user-supplied SQL text and the agent must know what it may not read.
 
 Tool functions created by this module:
 
@@ -45,9 +52,6 @@ from sqlalchemy.exc import IntegrityError
 from daemon.services.db_sql_utils import (
     DEFAULT_MAX_ROWS,
     DEFAULT_QUERY_TIMEOUT,
-    _RE_MULTI_LINE_COMMENT,
-    _RE_SINGLE_LINE_COMMENT,
-    _RE_STRING_LITERAL,
 )
 
 from ._schema_registry import tool
@@ -158,9 +162,14 @@ DENYLISTED_SQL_READ_FUNCTIONS: frozenset[str] = frozenset({
 
 # Family stems scanned with a ``\w*`` suffix. Every name in
 # ``DENYLISTED_SQL_READ_FUNCTIONS`` begins with one of these stems.
-# Consequence (accepted, fail closed): a COLUMN literally named
-# ``dblink_url`` is refused too — a false refusal is preferable to
-# missing an indirect read.
+# The scan is ``\b({stem})\w*\b``: a WORD-BOUNDARY stem plus any word
+# suffix. So ``dblink_exec`` IS refused (a listed family member), and an
+# unknown future ``dblink_some_member`` is refused too (fail closed) --
+# but ``my_dblink_helper`` is NOT refused: the ``dblink`` inside it has
+# no word boundary before it (``_`` is a word character). Consequence
+# (accepted, fail closed): a COLUMN literally named ``dblink_url`` is
+# refused too — a false refusal is preferable to missing an indirect
+# read.
 _DENYLISTED_FUNCTION_STEMS: tuple[str, ...] = (
     "dblink",
     "query_to_xml",
@@ -174,45 +183,161 @@ _DENYLISTED_FUNCTION_STEMS: tuple[str, ...] = (
 # reader of ``infra_assets`` exists through the SQL surface — no
 # tools_note / skill / runbook / skill-bank mention. The sanctioned infra
 # read path is the separate ``infra`` category (repository-backed).
+# File census of the ``infra_assets`` token: 28 files at the cut base
+# ``dbd3b64a9``, 33 at the tip (the +5 are this lane's own guard, pins,
+# pack and planning docs) — of those, ZERO are agent-facing SQL readers.
 # Add an agent id here ONLY together with a comment naming the documented
 # reader (tool note / skill / runbook) that needs it.
 TABLE_DENYLIST_EXEMPT_AGENTS: frozenset[str] = frozenset()
 
 
-def _normalize_for_identifier_scan(query: str) -> str:
-    """Normalize SQL text for the identifier-level denylist scan.
+class SQLScanError(ValueError):
+    """The SQL scan could not classify the text: it ended inside a string
+    literal or a block comment.
 
-    Defense-in-depth, not a SQL parser; the trust boundary stays the
-    database account. Steps, in order:
+    Fail CLOSED: an unterminated literal/comment means the guard cannot
+    know which text is code and which is data, so it refuses instead of
+    guessing. Subclass of :class:`ValueError` so every existing
+    ``except ValueError`` call site keeps catching it.
+    """
 
-    1. Strip ``--`` single-line and ``/* */`` multi-line comments (the
-       shared regexes) so ``infra_assets/*x*/`` and ``infra_assets --x``
-       still expose the bare token.
-    2. Strip single-quoted string literals (shared regex, replaced with
-       ``''``): an identifier never lives inside a string literal, and
-       the indirect SQL-string vectors are refused BY FUNCTION NAME
-       below, so dropping literal content avoids false refusals on data
-       (``WHERE x = 'infra_assets'`` is not a reference).
-    3. Strip identifier quoting: ``"``, ``[`` and ``]`` become a space,
-       so ``"infra_assets"`` and ``[infra_assets]`` reduce to the bare
-       token.
-    4. Case-fold (lower) so ``Infra_Assets`` matches.
-    5. Collapse whitespace (``\\s+`` → one space) so boundaries are
-       stable.
+
+# Scan states of :func:`_scan_sql` (the one literal-aware pass).
+_NORMAL = "normal"
+_IN_LITERAL = "in_literal"
+_IN_LINE_COMMENT = "in_line_comment"
+_IN_BLOCK_COMMENT = "in_block_comment"
+
+
+def _scan_sql(query: str) -> str:
+    """Scan SQL text ONCE, literal-aware, and blank the non-code content.
+
+    Replaces the former sequence of three literal-BLIND regex passes
+    (comments first, then string literals). That order was a proved
+    bypass: a ``--`` INSIDE a literal opened a "comment" that erased the
+    rest of the line, INCLUDING a real table reference, while PostgreSQL
+    lexes the RAW query correctly (``SELECT '--' AS c, attributes FROM
+    infra_assets`` was allowed and returned the credential table).
+
+    The scanner walks the text once, tracking one state:
+
+    * ``NORMAL``: ``'`` → emit ``'``, enter ``IN_LITERAL``; ``--`` → emit
+      ``--``, enter ``IN_LINE_COMMENT``; ``/*`` → emit ``/*``, enter
+      ``IN_BLOCK_COMMENT``; ``"`` / ``[`` / ``]`` → emit one SPACE
+      (identifier quoting is a boundary, not content); anything else →
+      emit as-is.
+    * ``IN_LITERAL``: ``''`` → emit ``''`` (escaped quote, stay);
+      ``'`` → emit ``'``, back to ``NORMAL``; anything else → emit ONE
+      SPACE (literal CONTENT is blanked, the quotes are kept).
+    * ``IN_LINE_COMMENT``: ``\\n`` → emit ``\\n``, back to ``NORMAL``;
+      anything else → ONE SPACE.
+    * ``IN_BLOCK_COMMENT``: ``*/`` → emit ``*/``, back to ``NORMAL``;
+      anything else → ONE SPACE.
+
+    The result is then case-folded (lower) and whitespace runs are
+    collapsed to one space, so word-boundary matching has stable
+    boundaries.
 
     Args:
         query: The raw SQL text.
 
     Returns:
-        The normalized text for word-boundary matching.
+        The scanned, folded text: code visible, literal/comment content
+        blanked, boundaries stable.
+
+    Raises:
+        SQLScanError: If the scan ends ``IN_LITERAL`` (unterminated
+            string literal) or ``IN_BLOCK_COMMENT`` (unterminated block
+            comment). A line comment needs no terminator (end of text
+            closes it). Never allows on an unfinished scan.
     """
-    text = _RE_SINGLE_LINE_COMMENT.sub("", query)
-    text = _RE_MULTI_LINE_COMMENT.sub("", text)
-    text = _RE_STRING_LITERAL.sub("''", text)
-    text = text.replace('"', " ").replace("[", " ").replace("]", " ")
-    text = text.lower()
-    text = re.sub(r"\s+", " ", text)
-    return text
+    out: list[str] = []
+    state = _NORMAL
+    i = 0
+    n = len(query)
+    while i < n:
+        ch = query[i]
+        nxt = query[i + 1] if i + 1 < n else ""
+
+        if state == _NORMAL:
+            if ch == "'":
+                out.append("'")
+                state = _IN_LITERAL
+                i += 1
+            elif ch == "-" and nxt == "-":
+                out.append("--")
+                state = _IN_LINE_COMMENT
+                i += 2
+            elif ch == "/" and nxt == "*":
+                out.append("/*")
+                state = _IN_BLOCK_COMMENT
+                i += 2
+            elif ch in ('"', "[", "]"):
+                out.append(" ")
+                i += 1
+            else:
+                out.append(ch)
+                i += 1
+        elif state == _IN_LITERAL:
+            if ch == "'" and nxt == "'":
+                out.append("''")
+                i += 2
+            elif ch == "'":
+                out.append("'")
+                state = _NORMAL
+                i += 1
+            else:
+                out.append(" ")
+                i += 1
+        elif state == _IN_LINE_COMMENT:
+            if ch == "\n":
+                out.append("\n")
+                state = _NORMAL
+            else:
+                out.append(" ")
+            i += 1
+        else:  # _IN_BLOCK_COMMENT
+            if ch == "*" and nxt == "/":
+                out.append("*/")
+                state = _NORMAL
+                i += 2
+            else:
+                out.append(" ")
+                i += 1
+
+    if state == _IN_LITERAL:
+        raise SQLScanError(
+            "unterminated string literal: the query ended inside a "
+            "single-quoted literal"
+        )
+    if state == _IN_BLOCK_COMMENT:
+        raise SQLScanError(
+            "unterminated block comment: the query ended inside a /* */ "
+            "comment"
+        )
+
+    return re.sub(r"\s+", " ", "".join(out).lower())
+
+
+def _normalize_for_identifier_scan(query: str) -> str:
+    """Normalize SQL text for the identifier-level denylist scan.
+
+    The denylist scan's own view of the query: the shared literal-aware
+    :func:`_scan_sql` output. Kept as a named seam so the pins can
+    counter-mutate the normalizer independently of the guard's checks
+    1–6 (which call :func:`_scan_sql` directly).
+
+    Args:
+        query: The raw SQL text.
+
+    Returns:
+        The scanned text for word-boundary matching.
+
+    Raises:
+        SQLScanError: If the scan cannot classify the text (unterminated
+            literal / block comment) — fail closed.
+    """
+    return _scan_sql(query)
 
 
 def _validate_select_only(
@@ -227,30 +352,31 @@ def _validate_select_only(
 
     Checks (in order):
 
-    1. Strip ``--`` single-line and ``/* */`` multi-line comments.
+    1. Scan the query ONCE with :func:`_scan_sql` (literal-aware): string
+       literal CONTENT and comment CONTENT are blanked, the quoting and
+       delimiter characters are kept. This is what makes both the
+       keyword checks and the denylist scan literal-safe: a ``--``
+       inside a literal cannot open a phantom comment (the former
+       regex order stripped comments BEFORE literals, a proved bypass),
+       and a semicolon or keyword inside a string value is invisible
+       (N4: ``WHERE msg LIKE '%INTO%'``). The scan FAILS CLOSED
+       (:class:`SQLScanError`) on an unterminated literal or block
+       comment.
     2. Strip trailing semicolons / surrounding whitespace.
     3. First keyword must be ``SELECT`` or ``WITH`` (for CTEs).
-    4. Strip single-quoted string literals (N4) so that keywords
-       appearing inside string values do not produce false positives
-       (e.g. ``WHERE msg LIKE '%INTO%'``).
-    5. Reject any remaining semicolons — this blocks multi-statement
-       queries such as ``SELECT 1; SELECT 2`` or ``SELECT 1; DROP TABLE
-       x``. The check runs AFTER string-literal stripping so that a
-       semicolon inside a string value (e.g. ``WHERE x = ';'``) is not
-       treated as a statement separator. The trade-off — checking
-       before string-literal stripping would be slightly "safer" if
-       the string-literal regex ever failed — is accepted because the
-       trust boundary is the database user, not this guard, and
-       rejecting legitimate queries is a worse outcome than the
-       theoretical bypass.
-    6. Scan the string-stripped query for forbidden DML/DDL keywords
-       using word-boundary, case-insensitive matching. The dual-natured
+    4. Reject any remaining semicolons in the scanned text — this
+       blocks multi-statement queries such as ``SELECT 1; SELECT 2`` or
+       ``SELECT 1; DROP TABLE x``. Because literal content is blanked,
+       a semicolon inside a string value (``WHERE x = ';'``) is not
+       treated as a statement separator, while a semicolon AFTER a
+       closed literal is visible.
+    5. Scan the SAME text for forbidden DML/DDL keywords using
+       word-boundary, case-insensitive matching. The dual-natured
        ``REPLACE`` is matched only in its statement form (``REPLACE
        INTO``) — the read-only ``replace(s, from, to)`` scalar function
        is allowed.
-    7. Table-level denylist (when ``enforce_table_denylist``): normalize
-       the query (:func:`_normalize_for_identifier_scan`) and refuse any
-       identifier-boundary reference to a table in
+    6. Table-level denylist (when ``enforce_table_denylist``): refuse
+       any identifier-boundary reference to a table in
        :data:`DENYLISTED_TABLES` or to an indirect-read SQL function
        family (:data:`DENYLISTED_SQL_READ_FUNCTIONS`), raising
        :class:`DenylistedTableError` naming the table/function. This
@@ -260,11 +386,14 @@ def _validate_select_only(
 
     Args:
         query: The SQL query text to validate.
-        enforce_table_denylist: Apply check 7. Defaults to ``True`` so a
+        enforce_table_denylist: Apply check 6. Defaults to ``True`` so a
             caller that passes nothing is refused (fail closed). Only
             agent ids in :data:`TABLE_DENYLIST_EXEMPT_AGENTS` skip it.
 
     Raises:
+        SQLScanError: (a ``ValueError``) If the query ends inside a
+            string literal or block comment — the guard refuses rather
+            than guessing which text is data.
         ValueError: If the query is empty, does not start with
             ``SELECT``/``WITH``, contains multiple statements, or
             contains a forbidden keyword.
@@ -274,10 +403,15 @@ def _validate_select_only(
     if not query or not query.strip():
         raise ValueError("Query cannot be empty")
 
-    # 1 + 2: Strip comments, then trailing semicolons and whitespace.
-    cleaned = _RE_SINGLE_LINE_COMMENT.sub("", query)
-    cleaned = _RE_MULTI_LINE_COMMENT.sub("", cleaned)
-    cleaned = cleaned.strip().rstrip(";").strip()
+    # 1: ONE literal-aware scan. Raises SQLScanError (fail closed) on an
+    # unterminated literal / block comment. The comment markers it emits
+    # delimit what was blanked; a marker is whitespace to PostgreSQL, so
+    # replacing each marker with ONE SPACE is boundary-faithful and keeps
+    # ``SELECT 1; -- note`` (trailing semicolon + comment) tolerated.
+    scanned = re.sub(r"--|/\*|\*/", " ", _scan_sql(query))
+
+    # 2: Strip trailing semicolons and surrounding whitespace.
+    cleaned = scanned.strip().rstrip(";").strip()
 
     if not cleaned:
         raise ValueError("Query is empty after stripping comments")
@@ -290,42 +424,35 @@ def _validate_select_only(
             f"Query starts with '{first_word}'."
         )
 
-    # 4: Strip string literals (N4) before checking for multi-statement
-    # AND before scanning for keywords. This prevents false positives
-    # on semicolons and keywords that appear inside string values.
-    cleaned_no_strings = _RE_STRING_LITERAL.sub("''", cleaned)
-
-    # 5: Block multi-statement queries (defense-in-depth).
-    # Runs after string-literal stripping so that ``WHERE x = ';'`` is
-    # not treated as ``WHERE x = '';`` plus an empty statement. The
-    # alternative — checking before string-literal stripping — would
-    # reject legitimate queries that contain semicolons inside string
-    # literals, which is a worse trade-off for agent usability.
-    if ";" in cleaned_no_strings:
+    # 4: Block multi-statement queries (defense-in-depth). Runs on the
+    # scanned text: a semicolon inside a string literal was blanked, but
+    # a semicolon AFTER a closed literal (``SELECT '--' ; DROP TABLE x``)
+    # is visible.
+    if ";" in cleaned:
         raise ValueError(
             "Multiple statements are not allowed. "
             "Submit one statement at a time."
         )
 
-    # 6: Word-boundary scan for forbidden keywords.
+    # 5: Word-boundary scan for forbidden keywords on the SAME text.
     for keyword in _FORBIDDEN_KEYWORDS:
         if keyword == "REPLACE":
             # Special-cased: statement form only (see _REPLACE_STATEMENT_RE
             # above) so the read-only ``replace(s, from, to)`` scalar
             # function in a SELECT is not falsely rejected.
-            if _REPLACE_STATEMENT_RE.search(cleaned_no_strings):
+            if _REPLACE_STATEMENT_RE.search(cleaned):
                 raise ValueError(
                     "Forbidden keyword 'REPLACE' detected. "
                     "Only SELECT queries are allowed."
                 )
             continue
-        if re.search(rf"\b{keyword}\b", cleaned_no_strings, re.IGNORECASE):
+        if re.search(rf"\b{keyword}\b", cleaned, re.IGNORECASE):
             raise ValueError(
                 f"Forbidden keyword '{keyword}' detected. "
                 f"Only SELECT queries are allowed."
             )
 
-    # 7: Table-level denylist (identifier scan on normalized text).
+    # 6: Table-level denylist (identifier scan on normalized text).
     # Runs AFTER the keyword checks so a DML/DDL query keeps its
     # existing error message; this step only narrows what a SELECT may
     # read. NAME-BASED (see docstring): a VIEW over the table is a
@@ -335,15 +462,14 @@ def _validate_select_only(
         for table in DENYLISTED_TABLES:
             if re.search(rf"\b{re.escape(table)}\b", normalized):
                 raise DenylistedTableError(
-                    f"Table '{table}' is denylisted: it is not reachable "
-                    f"through the SQL read surface."
+                    f"table '{table}' is denylisted for this agent"
                 )
         for stem in _DENYLISTED_FUNCTION_STEMS:
             match = re.search(rf"\b({stem})\w*\b", normalized)
             if match:
                 raise DenylistedTableError(
-                    f"SQL function '{match.group(0)}' is denylisted: it can "
-                    f"read a denylisted table indirectly."
+                    f"SQL function '{match.group(0)}' is denylisted for this "
+                    f"agent: it can read a denylisted table indirectly"
                 )
 
 
@@ -678,12 +804,28 @@ Returns:
                     agent_id not in TABLE_DENYLIST_EXEMPT_AGENTS
                 ),
             )
+        except DenylistedTableError as exc:
+            # F6 front-door exception to N9: this refusal NAMES the
+            # object it refused. N9 returns the exception class name
+            # only because error text can echo credentials or bound
+            # parameters; here the message carries no user-supplied SQL
+            # text at all (the table name is a static denylist constant,
+            # the function name is matched from the fixed stem family),
+            # and a bare class name leaves the agent unable to tell WHAT
+            # it may not read. ``logger.warning`` keeps the operator
+            # trail.
+            logger.warning(
+                "db_postgres_dml_select guard rejected query on '%s': %s",
+                connection_name,
+                exc,
+            )
+            return f"query refused: {exc}"
         except ValueError as exc:
-            # The guard raises ValueError with a sanitized message (no
-            # user-supplied data is echoed), but the convention is to
-            # surface only the class name and rely on the daemon log
-            # for the detailed reason. ``logger.warning`` keeps the
-            # full text for operators.
+            # N9: every other guard refusal (forbidden keyword,
+            # multi-statement, unterminated literal/comment) is
+            # class-name-only. The message is sanitized (no
+            # user-supplied data is echoed), and ``logger.warning``
+            # keeps the full text for operators.
             logger.warning(
                 "db_postgres_dml_select guard rejected query on '%s': %s",
                 connection_name,
