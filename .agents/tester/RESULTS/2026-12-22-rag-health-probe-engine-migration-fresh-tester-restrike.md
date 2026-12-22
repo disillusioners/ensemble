@@ -6,6 +6,7 @@
 **TIP UNDER TEST**: `d7a5b21c86e735c51bfdaf687a76495d6a6ddaac` — 11 commits on base `e877d238db9ee364bb9648ec357afbb6abe89371`, 27 files, +10573/−219, NOT pushed
 **Previous tested tip**: `ae9ce51e6` (9 commits, 24 files) — the first gate's report is `RESULTS/2026-12-22-rag-health-probe-engine-migration-fresh-tester-gate.md`
 **Fix-pass commits since the previous tip** (19 files modified, **0 files added**): `863dbd2f1` (Part Y — shared-protocol hoist H1 + D1-D16 + C2/C3) and `d7a5b21c8` (Part X — the blast-radius instrument A2 + the LEG 8 proof artifact A1 + C1/C4 + D14/E)
+> **Later history (one line, orientation only — this file stays the historical record of tip `d7a5b21c8`):** the lane's unit pair + proof harness were RELOCATED to their census-rule home (`tests/manual/rag-health-probe/`) and the lane was re-derived onto `b8967e2e4` (branch `feature/rag-health-probe-engine-migration-v2`); the FINAL re-strike's verdict is `RESULTS/2026-12-22-rag-health-probe-engine-migration-fresh-tester-final.md`.
 
 ---
 
