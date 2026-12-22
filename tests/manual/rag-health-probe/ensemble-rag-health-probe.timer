@@ -2,6 +2,7 @@
 # Host path: ~/.config/systemd/user/ensemble-rag-health-probe.timer
 # Commission: RAG-dependency health probe (out-of-daemon runner), 2026-12-21
 # Companion unit: ensemble-rag-health-probe.service (same directory).
+# NON-SHIPPING (2026-12-20 payload pin) — a repo artifact at tests/manual/rag-health-probe/, installed by an OPERATOR from the SOURCE CHECKOUT.
 #
 # WHY A TIMER AND NOT AN IN-DAEMON SWEEP: on 2026-12-21 the LightRAG host
 # (rag.mtri.app) was DOWN for 4 h 10 min (05:59:29Z -> 10:10:13Z).  The
@@ -24,9 +25,9 @@
 #
 # INSTALL (user bus) — the unit files are a REPO ARTIFACT; this lane never
 # installs, enables or starts them:
-#     install -m 0644 scripts/maintenance/ensemble-rag-health-probe.service \
+#     install -m 0644 tests/manual/rag-health-probe/ensemble-rag-health-probe.service \
 #         ~/.config/systemd/user/ensemble-rag-health-probe.service
-#     install -m 0644 scripts/maintenance/ensemble-rag-health-probe.timer \
+#     install -m 0644 tests/manual/rag-health-probe/ensemble-rag-health-probe.timer \
 #         ~/.config/systemd/user/ensemble-rag-health-probe.timer
 #     systemctl --user daemon-reload
 #     systemctl --user enable --now ensemble-rag-health-probe.timer

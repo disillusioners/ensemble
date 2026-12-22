@@ -1663,10 +1663,10 @@ class RamGuardConfig(BaseSettings):
       MiB. ``None`` (UNSET) ⇒ the DYNAMIC per-SPAWN default derived from
       ``MemAvailable`` AT SPAWN (D2: ``clamp(fraction × MemAvailable,
       floor, hard_cap)``; ``MemTotal`` is NEVER an input). An EXPLICIT
-      value is validated ``[64, 65536]`` — the clamp applies to EXPLICIT
-      values ONLY; an out-of-range explicit value ⇒ ``ValidationError``
-      out of ``load_config`` ⇒ **BOOT ABORTS** (never clamped), unless
-      the master switch is OFF, which beats validation (§15 B26).
+      value is validated ``[64, 65536]`` and is NEVER clamped — the clamp binds
+      the DERIVED value ONLY (EXPLICIT returns ``ceiling_mib * MIB`` directly,
+      ``ceiling.py:137-143``); out-of-range ⇒ ``ValidationError`` out of ``load_config``
+      ⇒ **BOOT ABORTS** (never clamped), unless the master switch is OFF, which beats validation (§15 B26).
     * ``poll_interval_ms``         — the tick cadence (default 1000).
     * ``grace_ms``                 — the TERM→KILL grace (default 250).
     * ``pss_confirm_deadline_ms``  — the one-shot PSS confirm deadline
@@ -1679,8 +1679,8 @@ class RamGuardConfig(BaseSettings):
     * ``ceiling_floor_bytes``       — the per-execution floor (default
       256 MiB) — also the STATED fallback when ``MemAvailable`` is
       unreadable.
-    * ``ceiling_hard_cap_bytes``    — the per-execution absolute cap
-      (default 4 GiB).
+    * ``ceiling_hard_cap_bytes``    — the per-execution HARD CAP on the
+      DERIVED ceiling (default 4 GiB); the EXPLICIT path is NOT clamped to it.
     * ``fleet_fraction``            — fraction of the fleet budget base
       (default 0.60).
     * ``fleet_reserve_bytes``       — the safety RESERVE R (default
@@ -1951,9 +1951,9 @@ class RamGuardConfig(BaseSettings):
         default=4294967296,
         ge=268435456,
         description=(
-            "The per-execution ceiling HARD CAP (4 GiB default) — the "
-            "absolute ceiling one execution can ever be granted, whatever "
-            "MemAvailable says. Env RAM_GUARD_CEILING_HARD_CAP_BYTES."
+            "The per-execution ceiling HARD CAP (4 GiB default) — caps the DERIVED ceiling (0.50 × "
+            "MemAvailable-at-spawn, floor 256 MiB, re-derived per spawn); the EXPLICIT RAM_GUARD_CEILING_MIB "
+            "path is NOT clamped to it (it returns ceiling_mib * MIB directly, ceiling.py:137-143). Env RAM_GUARD_CEILING_HARD_CAP_BYTES."
         ),
     )
 

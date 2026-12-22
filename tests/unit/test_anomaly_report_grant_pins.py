@@ -72,8 +72,12 @@ CATEGORY = "nest-report"
 #: video-editor / video-verifier), each granted by the SAME append-last
 #: rule → 53 explicit / 55 total meta-bearing dirs (non-carriers still
 #: exactly ``canary`` + ``watcher``).
-EXPECTED_EXPLICIT = 53
-EXPECTED_TOTAL_META = 55
+#: 2026-12-22 (BA agent lane — the ``ba`` agent dir): the new agent
+#: carries the grant EXPLICITLY, appended last (the trailing-order
+#: discipline preserved) → 54 explicit / 56 total meta-bearing dirs.
+#: (Prior values before this change: 53 explicit / 55 total meta.)
+EXPECTED_EXPLICIT = 54
+EXPECTED_TOTAL_META = 56
 #: The ONE agent that inherits instead of carrying an explicit entry.
 INHERITANCE_EXCEPTIONS: frozenset[str] = frozenset({"watcher"})
 #: Agents whose NON-EMPTY allow predates their sweep class and

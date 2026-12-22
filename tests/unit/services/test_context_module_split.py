@@ -65,6 +65,23 @@ CONTEXT_BLOCK_NAMES = (
     "escape_for_context_block",
 )
 
+#: The names the DELIVERY-TRUTHFULNESS lane (2026-12-22) ADDED to the
+#: joined-room module. They are deliberately NOT in
+#: :data:`JOINED_ROOM_NAMES`: that tuple is the HISTORICAL import
+#: surface (every name in it is re-exported by ``context_messages``),
+#: and the lane's constants are new — the historical surface is frozen.
+#: What the lane's names DO carry is the OWNERSHIP rule: they live in
+#: the joined-room module and are never forked into
+#: ``context_messages``.
+JOINED_ROOM_LANE_NAMES = (
+    "ROOM_FOR_YOU_QUERY_LIMIT",
+    "ROOM_FOR_YOU_MAX_ROWS",
+    "ROOM_FOR_YOU_LINE_MAX_CHARS",
+    "ROOM_PROPOSAL_SCAN_LIMIT",
+    "ROOM_DIGEST_PROPOSAL_LOOKBACK",
+    "ROOM_TASK_PROPOSAL_KIND",
+)
+
 
 def _module_source(path: Path) -> str:
     return path.read_text(encoding="utf-8")
@@ -147,6 +164,16 @@ def test_context_messages_does_not_define_the_moved_names() -> None:
 def test_the_shared_primitives_live_in_the_context_block_module() -> None:
     """The shared block primitives have their own home."""
     _assert_defined_in(CONTEXT_BLOCK, CONTEXT_BLOCK_NAMES)
+
+
+def test_the_truthfulness_lane_names_live_in_the_joined_room_module() -> None:
+    """The lane's constants are OWNED by the joined-room module."""
+    _assert_defined_in(JOINED_ROOM, JOINED_ROOM_LANE_NAMES)
+
+
+def test_context_messages_does_not_define_the_lane_names() -> None:
+    """The lane's constants must NOT be forked into context_messages."""
+    _assert_not_defined_in(CONTEXT_MESSAGES, JOINED_ROOM_LANE_NAMES)
 
 
 def test_the_historical_import_surface_resolves_the_same_objects() -> None:

@@ -10,15 +10,28 @@ build_joined_room_context_message``) keeps working.
 
 THE RULING this block implements (architecture §5): *"system message =
 guidelines + short digest ONLY; full history behind the read tool"*.
-The block renders FOUR things per room, in this order:
+The block renders FIVE things per room, in this order:
 
 1. the member's OWN NAME FIRST (Ruling B — self-recognition: the
    member must be able to spot a message aimed at it);
 2. the guidelines (the STATIC CONSTANT below — milestone-level
    messaging, the warm-join steer, the addressing convention);
-3. the roster, INCLUDING the owner;
-4. the digest — last-N messages + the unread count (NEVER the full
-   history).
+3. FOR YOU — what is waiting for THIS member (the DURABLE pending
+   projection: the routed / interrupt counts + one line per pending
+   row). It is the personal half of the block, and it is the FIRST
+   content section;
+4. the digest — the last-N SHARED messages + the SELF-EXCLUDING
+   unread count (NEVER the full history; a bounce-proposal row is not
+   shared — it belongs to its author);
+5. the roster, INCLUDING the owner — and every seat's REAL liveness
+   (live / sleeping / gone), the gone seats COLLAPSED to a count.
+
+THE TRUTHFULNESS LANE (2026-12-22) made the block HONEST and PERSONAL
+without making it BIGGER: the FOR-YOU section is RESERVED FIRST out of
+the block budget (the digest body shrinks to pay for it), the roster
+carries the liveness the delivery lane decides (ONE classifier — see
+``daemon/services/room_revive.py``), and the unread count no longer
+counts the member's OWN posts.
 
 Every DB touch is OFF-LOOP (``asyncio.to_thread`` — the v0.27.14
 event-loop discipline); the builder never raises (a room-store failure
@@ -44,6 +57,12 @@ from daemon.repositories.room.models import (
     SYSTEM_ROOM_TREE_SCOPE_ID,
     RoomState,
     TERMINAL_INSTANCE_STATUSES_FOR_ROOMS,
+)
+from daemon.services.room_revive import (
+    LIVENESS_GONE,
+    LIVENESS_LIVE,
+    LIVENESS_SLEEPING,
+    classify_member,
 )
 
 logger = logging.getLogger(__name__)
@@ -109,6 +128,37 @@ _ROOM_BLOCK_WRAPPER_CHARS = (
 ROOM_DIGEST_LAST_N = 3
 #: How many characters of a single message body the digest keeps.
 ROOM_DIGEST_LINE_MAX_CHARS = 160
+
+# ── the FOR-YOU section (the delivery-truthfulness lane) ─────────────────
+#
+# The FOR-YOU section is the PERSONAL half of the block: it answers
+# "what is waiting for ME?" — the rows this member is addressed to,
+# above both of this member's cursors. It is the SAME durable
+# projection the room substrate derives (``derive_pending_for_member``),
+# so it survives a daemon restart.
+
+#: The FOR-YOU derivation's row cap — the ONE bounded read of "waiting
+#: for me" (the repository's own cap; the NEWEST rows win).
+ROOM_FOR_YOU_QUERY_LIMIT = 50
+#: How many pending rows the FOR-YOU section RENDERS (the NEWEST).
+#: The COUNTS in the header always carry the FULL total, so a member
+#: never sees a smaller number than it has waiting — only fewer LINES.
+ROOM_FOR_YOU_MAX_ROWS = 5
+#: How many characters of a pending row's body the FOR-YOU section keeps
+#: (one line, whitespace flattened — a row body is untrusted free text).
+ROOM_FOR_YOU_LINE_MAX_CHARS = 120
+#: The author's own bounce-proposal scan's cap — a bounded read of the
+#: room's NEWEST rows, filtered to the proposals this member authored.
+#: The window is the newest N rows (a bounce notice is a FRESH, still
+#: actionable event; the scan is deliberately not a full-history walk).
+ROOM_PROPOSAL_SCAN_LIMIT = 50
+#: How many extra rows the shared digest looks back, so a
+#: ``task_proposal`` row never eats a shared RECENT slot (the bounce
+#: notice belongs to its AUTHOR, not to the room).
+ROOM_DIGEST_PROPOSAL_LOOKBACK = 6
+#: The message kind of a bounce-proposal row (the Ruling-A proposal
+#: machinery row) — it is NOT shared, it is addressed to its author.
+ROOM_TASK_PROPOSAL_KIND = "task_proposal"
 
 #: THE WORKING GUIDELINES — a STATIC CONSTANT, never an agents/*.md file.
 #:
@@ -1564,7 +1614,7 @@ def _stamp_skip(manager: Any, instance_id: str, reason: str) -> None:
 
 
 class _JoinedRoomParts(NamedTuple):
-    """The FOUR sections of one room's block, BEFORE the budget fit.
+    """The FIVE sections of one room's block, BEFORE the budget fit.
 
     Split out of the renderer so the JOINED builder can size the
     per-room budget across N rooms BEFORE any section is rendered (the
@@ -1575,9 +1625,219 @@ class _JoinedRoomParts(NamedTuple):
     own: str
     room_id: str
     guidelines: str
+    for_you_header: str
+    for_you_body: str
     roster_line: str
     digest_header: str
     digest_body: str
+
+
+def _member_bit(member: dict[str, Any]) -> str:
+    """ONE roster member's rendered bit — name + working tags + owner.
+
+    (Out of the parts factory so the liveness-aware roster renders the
+    EXACT member shape the block always rendered.)
+    """
+    name = member.get("member_name")
+    role = member.get("role")
+    marker = " (owner)" if role == "owner" else ""
+    safe_name = escape_for_context_block(str(name or "").replace("\n", " "))
+    # working tags render (3-tag cap + +N)
+    tags = member.get("working_tags")
+    tag_suffix = ""
+    if isinstance(tags, list) and tags:
+        # Defence-in-depth: the tags ride the roster into the
+        # context block, so they are ESCAPED like the member name
+        # (the grammar already forbids markup, but the block is
+        # agent-visible text and the escape is cheap).
+        def _esc(t: Any) -> str:
+            return escape_for_context_block(str(t).replace("\n", " "))
+
+        if len(tags) <= 3:
+            tag_suffix = "[" + ",".join(_esc(t) for t in tags) + "]"
+        else:
+            tag_suffix = (
+                "["
+                + ",".join(_esc(t) for t in tags[:3])
+                + ",+"
+                + str(len(tags) - 3)
+                + "]"
+            )
+    # name cap 24
+    if len(safe_name) > 24:
+        safe_name = safe_name[:24]
+    return f"{safe_name}{tag_suffix}{marker}"
+
+
+def _member_liveness(
+    member: dict[str, Any],
+    liveness: dict[str, dict[str, Any]] | None,
+) -> str:
+    """ONE seat's liveness — the DELIVERY LANE'S classifier, verbatim.
+
+    The block does NOT re-derive the window: the liveness row comes
+    from the ONE bulk read (``list_instance_liveness``) and the
+    CLASSIFICATION is the foundation's pure ``classify_member`` — the
+    same decision the delivery lane makes, so the roster and the
+    delivery can never disagree about whether a seat can be woken (one
+    truth, one classifier).
+
+    A seat with NO liveness row (no ``instances`` row) reads as
+    ``status is None`` → GONE (the fail-closed reading).
+    """
+    instance_id = str(member.get("instance_id") or "")
+    row = (liveness or {}).get(instance_id)
+    status = row.get("status") if isinstance(row, dict) else None
+    age = row.get("age_seconds") if isinstance(row, dict) else None
+    return classify_member(status=status, age_seconds=age)
+
+
+def _roster_line(
+    roster: list[dict[str, Any]],
+    liveness: dict[str, dict[str, Any]] | None,
+) -> str:
+    """The roster line — every seat's REAL state, the gone seats folded.
+
+    THE SHAPE (the truthfulness lane): the seats render GROUPED BY
+    LIVENESS — ``live: a, b · sleeping: c · +8 gone``. The state is
+    the SAME decision the delivery lane makes (``classify_member``),
+    and the GONE seats are COLLAPSED to a count: a roster line that
+    names eight dead seats tells a member nothing and costs more
+    characters than the FOR-YOU section it feeds.
+
+    Why GROUPS and not a per-member suffix: repeating the state word
+    on every member (``sleep-0 (sleeping)``) costs MORE characters
+    than the section it is meant to pay for — the grouped shape is
+    what keeps the block inside its BEFORE baseline (the size
+    invariant). Every seat is still rendered WITH its state: the state
+    is the group's.
+
+    The cap (600) and the member-boundary truncation (the "…+N more"
+    marker) are unchanged — the gone part and the marker are RESERVED
+    inside the cap, so the line never exceeds it.
+    """
+    order = (LIVENESS_LIVE, LIVENESS_SLEEPING)
+    grouped: dict[str, list[str]] = {LIVENESS_LIVE: [], LIVENESS_SLEEPING: []}
+    gone = 0
+    for member in roster:
+        state = _member_liveness(member, liveness)
+        if state == LIVENESS_GONE:
+            gone += 1
+            continue
+        grouped.setdefault(state, []).append(_member_bit(member))
+    flat = [
+        (bit, state) for state in order for bit in grouped.get(state, [])
+    ]
+    gone_part = f"+{gone} gone" if gone else ""
+
+    def _assemble(kept: list[tuple[str, str]], dropped: int) -> str:
+        groups: list[str] = []
+        for state in order:
+            names = [bit for bit, st in kept if st == state]
+            if names:
+                groups.append(f"{state}: " + ", ".join(names))
+        if gone_part:
+            groups.append(gone_part)
+        if dropped:
+            marker = f"…+{dropped} more"
+            named = [i for i, g in enumerate(groups) if not g.startswith("+")]
+            if named:
+                groups[named[-1]] = groups[named[-1]] + marker
+            else:
+                groups[-1] = groups[-1] + marker
+        if not groups:
+            if dropped:
+                return f"ROSTER: …+{dropped} more"
+            return "ROSTER: (you are alone)"
+        return "ROSTER: " + " · ".join(groups)
+
+    kept = list(flat)
+    dropped = 0
+    line = _assemble(kept, dropped)
+    # member-boundary truncation inside 600 — the tail gives way and
+    # the "…+N more" marker rides the last NAMED group.
+    while len(line) > ROOM_ROSTER_MAX_CHARS and kept:
+        kept.pop()
+        dropped = len(flat) - len(kept)
+        line = _assemble(kept, dropped)
+    if len(line) > ROOM_ROSTER_MAX_CHARS:
+        # pathological (even the gone part alone does not fit): cut hard
+        line = line[: ROOM_ROSTER_MAX_CHARS - 3] + "..."
+    return line
+
+
+def _for_you_section(
+    pending_rows: list[dict[str, Any]] | None,
+    own_proposal_rows: list[dict[str, Any]] | None,
+    cursor: int,
+) -> tuple[str, str]:
+    """The FOR-YOU section — what is waiting for THIS member.
+
+    THE SHAPE (the truthfulness lane):
+
+    * the HEADER carries the COUNTS — "n routed · m interrupts since
+      seq {cursor}" — where ``n`` counts the ROUTED (addressed-only)
+      rows and ``m`` the INTERRUPTS (tagged) rows; the cursor is THIS
+      member's own (the read/delivered cursor pair — the binding one,
+      the max);
+    * the BODY carries one line per pending row — "seq {seq} ·
+      {author} · {excerpt}" — the excerpt flattened to ONE line and
+      bounded;
+    * the AUTHOR'S OWN bounce proposals count under the same header (a
+      bounce notice is an action the AUTHOR owes, not a shared post) —
+      they are ROUTED (a bounce does not interrupt);
+    * with nothing pending the section says so — "FOR YOU: nothing
+      waiting" — never an EMPTY section.
+    """
+    rows: list[tuple[int, str, str, bool]] = []
+    for row in list(pending_rows or []) + list(own_proposal_rows or []):
+        try:
+            seq = int(row.get("seq") or 0)
+        except (TypeError, ValueError):
+            seq = 0
+        rows.append(
+            (
+                seq,
+                str(row.get("author_name") or ""),
+                str(row.get("text") or ""),
+                bool(row.get("is_interrupt")),
+            )
+        )
+    if not rows:
+        return ("FOR YOU: nothing waiting", "")
+    rows.sort(key=lambda item: item[0])
+    routed = sum(1 for item in rows if not item[3])
+    interrupts = sum(1 for item in rows if item[3])
+    header = (
+        f"FOR YOU: {routed} routed · {interrupts} interrupts "
+        f"since seq {cursor}"
+    )
+    shown = rows[-ROOM_FOR_YOU_MAX_ROWS:]
+    dropped = len(rows) - len(shown)
+    lines: list[str] = []
+    for seq, author, text, is_interrupt in shown:
+        # A row body is UNTRUSTED free text: the excerpt is flattened to
+        # ONE line first (it must never forge block line structure),
+        # then bounded, then ESCAPED like every other agent-supplied
+        # string in the block.
+        excerpt = " ".join(str(text).split())
+        if len(excerpt) > ROOM_FOR_YOU_LINE_MAX_CHARS:
+            excerpt = excerpt[: ROOM_FOR_YOU_LINE_MAX_CHARS - 3] + "..."
+        safe_author = escape_for_context_block(str(author).replace("\n", " "))
+        line = (
+            f"seq {seq} · {safe_author} · {escape_for_context_block(excerpt)}"
+        )
+        if is_interrupt:
+            # An INTERRUPT row needs the member NOW — the marker rides
+            # the END of the line, so the "seq {seq} · {author} ·
+            # {excerpt}" shape stays byte-identical in front of it (the
+            # header's counts alone cannot say WHICH row is the urgent
+            # one).
+            line += " (interrupt)"
+        lines.append(line)
+    if dropped:
+        lines.append(f"…+{dropped} more waiting")
+    return (header, "\n".join(lines))
 
 
 def _joined_room_parts(
@@ -1587,8 +1847,13 @@ def _joined_room_parts(
     roster: list[dict[str, Any]],
     digest_lines: list[str],
     unread: int,
+    pending_rows: list[dict[str, Any]] | None = None,
+    own_proposal_rows: list[dict[str, Any]] | None = None,
+    cursor: int = 0,
+    liveness: dict[str, dict[str, Any]] | None = None,
+    digest_note: str = "(nothing posted yet)",
 ) -> _JoinedRoomParts:
-    """Collect the FOUR sections of one room's block (pure).
+    """Collect the FIVE sections of one room's block (pure).
 
     The factory contract (``_make_context_message``): untrusted
     content is ESCAPED before it lands in a ``[SYSTEM CONTEXT: …]``
@@ -1612,72 +1877,25 @@ def _joined_room_parts(
     room_id = escape_for_context_block(
         str(room.get("room_id") or "").replace("\n", " ")
     )
-    roster_bits: list[str] = []
-    for member in roster:
-        name = member.get("member_name")
-        role = member.get("role")
-        marker = " (owner)" if role == "owner" else ""
-        safe_name = escape_for_context_block(
-            str(name or "").replace("\n", " ")
-        )
-        # working tags render (3-tag cap + +N)
-        tags = member.get("working_tags")
-        tag_suffix = ""
-        if isinstance(tags, list) and tags:
-            # Defence-in-depth: the tags ride the roster into the
-            # context block, so they are ESCAPED like the member name
-            # (the grammar already forbids markup, but the block is
-            # agent-visible text and the escape is cheap).
-            def _esc(t: Any) -> str:
-                return escape_for_context_block(str(t).replace("\n", " "))
-
-            if len(tags) <= 3:
-                tag_suffix = "[" + ",".join(_esc(t) for t in tags) + "]"
-            else:
-                tag_suffix = (
-                    "["
-                    + ",".join(_esc(t) for t in tags[:3])
-                    + ",+"
-                    + str(len(tags) - 3)
-                    + "]"
-                )
-        # name cap 24
-        if len(safe_name) > 24:
-            safe_name = safe_name[:24]
-        roster_bits.append(f"{safe_name}{tag_suffix}{marker}")
-    roster_line = (
-        "ROSTER: " + ", ".join(roster_bits)
-        if roster_bits
-        else "ROSTER: (you are alone)"
+    # The roster — with each seat's REAL liveness (the delivery lane's
+    # classifier) and the GONE seats collapsed to a count. The roster's
+    # 600-char cap and its member-boundary truncation live in the
+    # helper.
+    roster_line = _roster_line(roster, liveness)
+    # The FOR-YOU section — what is waiting for THIS member (the
+    # durable pending projection + the author's own bounce proposals).
+    for_you_header, for_you_body = _for_you_section(
+        pending_rows, own_proposal_rows, cursor
     )
-    # member-boundary truncation inside 600
-    if len(roster_line) > ROOM_ROSTER_MAX_CHARS:
-        # cut at member boundary
-        parts_list = roster_bits
-        kept = []
-        for rb in parts_list:
-            # The suffix budget reserves the REAL suffix width ("…+NN
-            # more" — up to two digits), not a fixed 8.
-            if len("ROSTER: " + ", ".join(kept + [rb])) <= ROOM_ROSTER_MAX_CHARS - len("…+99 more"):
-                kept.append(rb)
-            else:
-                break
-        remaining = len(parts_list) - len(kept)
-        suffix = f"…+{remaining} more" if remaining > 0 else ""
-        roster_line = "ROSTER: " + ", ".join(kept)
-        if suffix:
-            roster_line = roster_line + suffix
-        if not kept:
-            roster_line = "ROSTER: (you are alone)"
     digest_header = f"RECENT (last {len(digest_lines)} · unread {unread}):"
-    digest_body = (
-        "\n".join(digest_lines) if digest_lines else "(nothing posted yet)"
-    )
+    digest_body = "\n".join(digest_lines) if digest_lines else digest_note
     return _JoinedRoomParts(
         label=room_label,
         own=own_label,
         room_id=room_id,
         guidelines=ROOM_GUIDELINES_TEXT,
+        for_you_header=for_you_header,
+        for_you_body=for_you_body,
         roster_line=roster_line,
         digest_header=digest_header,
         digest_body=digest_body,
@@ -1687,15 +1905,20 @@ def _joined_room_parts(
 def _render_joined_room_block(parts: _JoinedRoomParts, budget: int) -> str:
     """Render one room's block WITHIN ``budget`` chars.
 
-    The SECTION-AWARE fit (A-P5-17 — the B-1 fix). The four sections
-    (the own-name banner / the guidelines / the roster / the digest)
-    are NEVER dropped: an oversized input degrades the CONTENT, never
-    the STRUCTURE. The elastic content shrinks in a FIXED order — the
-    digest body FIRST (the design's "digest ≤2000 soft"), then the
-    room label — while the guidelines, the roster and the own name
-    NEVER shrink. (The B-1 defect: a blind whole-body slice dropped
-    the ROSTER, then the guidelines, leaving the member with a banner
-    and nothing else.)
+    The SECTION-AWARE fit (A-P5-17 — the B-1 fix). The FIVE sections
+    (the own-name banner / the guidelines / the FOR-YOU section / the
+    digest / the roster) are NEVER dropped: an oversized input degrades
+    the CONTENT, never the STRUCTURE. The elastic content shrinks in a
+    FIXED order — the digest body FIRST (the design's "digest ≤2000
+    soft"), then the room label — while the guidelines, the roster,
+    the FOR-YOU section and the own name NEVER shrink. (The B-1 defect:
+    a blind whole-body slice dropped the ROSTER, then the guidelines,
+    leaving the member with a banner and nothing else.)
+
+    THE FOR-YOU SECTION IS RESERVED FIRST (the truthfulness lane): its
+    content is charged to the budget BEFORE the elastic digest body
+    takes what is left — so when the FOR-YOU section needs room, the
+    DIGEST shrinks first (never a section is dropped).
     """
 
     def _cut(text: str, limit: int) -> str:
@@ -1721,10 +1944,23 @@ def _render_joined_room_block(parts: _JoinedRoomParts, budget: int) -> str:
         parts.digest_body,
         ROOM_DIGEST_MAX_CHARS - len(parts.digest_header) - 1,
     )
+    # The block's LINES — the FOR-YOU body rides only when it carries
+    # rows (an empty body must not leave a blank line behind).
+    lines = [
+        f'[TEAM ROOM] "{label}" — your name in this room: {parts.own}',
+        f"room id: {parts.room_id}",
+        parts.guidelines,
+        parts.for_you_header,
+    ]
+    if parts.for_you_body:
+        lines.append(parts.for_you_body)
+    lines.append(parts.digest_header)
+    lines.append(digest_body)
+    lines.append(parts.roster_line)
     # The MANDATORY content: the banner's fixed parts + the own name +
-    # the room id + the guidelines + the roster + the digest's marker
-    # line. The elastic content (the label + the digest body) takes
-    # what is left.
+    # the room id + the guidelines + the FOR-YOU section + the roster +
+    # the digest's marker line. The elastic content (the label + the
+    # digest body) takes what is left.
     fixed = (
         len('[TEAM ROOM] "')
         + len('" — ')
@@ -1733,9 +1969,11 @@ def _render_joined_room_block(parts: _JoinedRoomParts, budget: int) -> str:
         + len("room id: ")
         + len(parts.room_id)
         + len(parts.guidelines)
+        + len(parts.for_you_header)
+        + (len(parts.for_you_body) if parts.for_you_body else 0)
         + len(parts.roster_line)
         + len(parts.digest_header)
-        + 5  # the five newlines of the rendered block
+        + (len(lines) - 1)  # the structural newlines of the block
     )
     elastic = budget - fixed
     # The room LABEL keeps its FLOOR (the member must still be able to
@@ -1749,15 +1987,9 @@ def _render_joined_room_block(parts: _JoinedRoomParts, budget: int) -> str:
     remaining = elastic - len(digest_body)
     if len(label) > max(remaining, label_floor):
         label = _cut(label, max(remaining, label_floor))
-    return (
-        f'[TEAM ROOM] "{label}" — '
-        f"your name in this room: {parts.own}\n"
-        f"room id: {parts.room_id}\n"
-        f"{parts.guidelines}\n"
-        f"{parts.roster_line}\n"
-        f"{parts.digest_header}\n"
-        f"{digest_body}"
-    )
+    lines[0] = f'[TEAM ROOM] "{label}" — your name in this room: {parts.own}'
+    lines[-2] = digest_body
+    return "\n".join(lines)
 
 
 async def build_joined_room_context_message(
@@ -1857,8 +2089,11 @@ async def build_joined_room_context_message(
                 room_id, caller_instance_id=instance_id, active_only=True,
                 include_working_tags=resolve_working_tags_enabled(),
             )
-            unread = await room_service.unread_count(
-                room_id, caller_instance_id=instance_id
+            # The unread count WITHOUT the member's OWN posts (the
+            # truthfulness lane): a member must never see their own
+            # post as unread work.
+            unread = await room_service.unread_count_excluding_self(
+                room_id, instance_id=instance_id
             )
             # The digest is the LAST N rows — read them by the room's
             # denormalized ``message_count`` (bumped in the SAME
@@ -1867,12 +2102,72 @@ async def build_joined_room_context_message(
             # digest reads instead of a COUNT(*) over the log (the
             # denormalized-counter discipline).
             message_count = int(room.get("message_count") or 0)
-            tail_from = max(message_count - ROOM_DIGEST_LAST_N, 0)
-            messages = await room_service.read_messages(
+            # The window carries a BOUNDED lookback on top of the last
+            # N rows: a ``task_proposal`` row is NOT shared (it belongs
+            # to its author), so the window reads deep enough to
+            # backfill the shared slot it would have taken.
+            window_size = ROOM_DIGEST_LAST_N + ROOM_DIGEST_PROPOSAL_LOOKBACK
+            window_from = max(message_count - window_size, 0)
+            window = await room_service.read_messages(
                 room_id,
                 caller_instance_id=instance_id,
-                after_seq=tail_from,
-                limit=ROOM_DIGEST_LAST_N,
+                after_seq=window_from,
+                limit=window_size,
+            )
+            # THIS member's own cursor pair (the read/delivered pair).
+            # The BINDING cursor is the max of the two: a row above it
+            # is unread for this member.
+            own_row = next(
+                (
+                    m
+                    for m in roster
+                    if str(m.get("instance_id") or "") == str(instance_id)
+                ),
+                None,
+            )
+            binding_cursor = 0
+            if own_row is not None:
+                binding_cursor = max(
+                    int(own_row.get("last_read_seq") or 0),
+                    int(own_row.get("last_delivered_seq") or 0),
+                )
+            # The DURABLE "waiting for me" projection — ONE bounded read
+            # (the newest rows win), never one query per member.
+            pending_rows = await room_service.derive_pending_for_member(
+                room_id,
+                instance_id=instance_id,
+                member_name=own_name,
+                limit=ROOM_FOR_YOU_QUERY_LIMIT,
+            )
+            # The AUTHOR's own bounce proposals — a bounded scan of the
+            # room's newest rows, filtered to the proposals this member
+            # authored (a bounce notice is an action the AUTHOR owes, so
+            # it counts under the author's FOR YOU, not in the shared
+            # digest).
+            scan_from = max(
+                binding_cursor, message_count - ROOM_PROPOSAL_SCAN_LIMIT
+            )
+            scan = await room_service.read_messages(
+                room_id,
+                caller_instance_id=instance_id,
+                after_seq=scan_from,
+                limit=ROOM_PROPOSAL_SCAN_LIMIT,
+            )
+            own_proposals = [
+                m
+                for m in scan
+                if str(m.get("kind") or "") == ROOM_TASK_PROPOSAL_KIND
+                and str(m.get("author_instance_id") or "") == str(instance_id)
+                and int(m.get("seq") or 0) > binding_cursor
+            ]
+            # The roster's liveness — ONE BULK read for the whole roster
+            # (never one query per member).
+            liveness = await room_service.list_instance_liveness(
+                [
+                    str(m.get("instance_id"))
+                    for m in roster
+                    if m.get("instance_id")
+                ]
             )
         except Exception as exc:  # noqa: BLE001 — never-raise, per-room isolation
             logger.warning(
@@ -1880,7 +2175,14 @@ async def build_joined_room_context_message(
                 f"{room_id}: {exc} — room skipped"
             )
             continue
-        recent = list(messages)[-ROOM_DIGEST_LAST_N:]
+        # The SHARED digest: a bounce-proposal row is NOT shared — it
+        # belongs to its author — so it never occupies a RECENT slot.
+        shared = [
+            m
+            for m in window
+            if str(m.get("kind") or "") != ROOM_TASK_PROPOSAL_KIND
+        ]
+        recent = shared[-ROOM_DIGEST_LAST_N:]
         digest_lines: list[str] = []
         for message in recent:
             author = message.get("author_name")
@@ -1896,6 +2198,13 @@ async def build_joined_room_context_message(
             digest_lines.append(
                 f"- {safe_author} (seq {seq}): {escape_for_context_block(text)}"
             )
+        # The digest's empty note — a room whose newest rows are ALL
+        # bounce proposals has posts, but no SHARED post.
+        digest_note = (
+            "(no shared posts yet)"
+            if not digest_lines and window
+            else "(nothing posted yet)"
+        )
         sections.append(
             _joined_room_parts(
                 room=room,
@@ -1903,6 +2212,11 @@ async def build_joined_room_context_message(
                 roster=roster,
                 digest_lines=digest_lines,
                 unread=int(unread or 0),
+                pending_rows=pending_rows,
+                own_proposal_rows=own_proposals,
+                cursor=binding_cursor,
+                liveness=liveness,
+                digest_note=digest_note,
             )
         )
 
@@ -1969,6 +2283,12 @@ __all__ = [
     "ROOM_LABEL_MIN_CHARS",
     "ROOM_DIGEST_LAST_N",
     "ROOM_DIGEST_LINE_MAX_CHARS",
+    "ROOM_FOR_YOU_QUERY_LIMIT",
+    "ROOM_FOR_YOU_MAX_ROWS",
+    "ROOM_FOR_YOU_LINE_MAX_CHARS",
+    "ROOM_PROPOSAL_SCAN_LIMIT",
+    "ROOM_DIGEST_PROPOSAL_LOOKBACK",
+    "ROOM_TASK_PROPOSAL_KIND",
     "build_joined_room_context_message",
     "ARI_ROOM_NAME",
     "SYSTEM_ROOM_KIND_ARI",

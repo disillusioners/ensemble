@@ -77,8 +77,13 @@ ANCHOR_CATEGORY = "nest-report"
 #: pre-approval): ``experiencer`` LOSES the ``pok`` grant (the capture
 #: duty lives with the operational agents; ``kb-writer`` lost its
 #: grant 2026-11-24) → 52 explicit grants / 55 meta-bearing agent dirs.
-EXPECTED_EXPLICIT = 52
-EXPECTED_TOTAL_META = 55
+#: 2026-12-22 (BA agent lane — the ``ba`` agent dir): the new agent
+#: carries the grant EXPLICITLY, inserted immediately before its
+#: ``nest-report`` entry (the insert-before discipline preserved) →
+#: 53 explicit grants / 56 meta-bearing agent dirs.
+#: (Prior values before this change: 52 explicit / 55 total meta.)
+EXPECTED_EXPLICIT = 53
+EXPECTED_TOTAL_META = 56
 #: The ONE agent that inherits (empty allow = the default universe
 #: grants every NON-privileged category — an explicit entry would
 #: STRIP every other tool watcher inherits).

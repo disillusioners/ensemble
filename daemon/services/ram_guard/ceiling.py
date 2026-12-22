@@ -63,8 +63,8 @@ RAM_GUARD_CEILING_FRACTION = 0.50
 #: ``MemAvailable`` is unreadable.
 RAM_GUARD_CEILING_FLOOR_BYTES = 268435456
 
-#: The per-execution HARD CAP (4 GiB) — the absolute ceiling one
-#: execution can ever be granted, whatever ``MemAvailable`` says.
+#: The per-execution HARD CAP (4 GiB) — caps the DERIVED ceiling (0.50 × ``MemAvailable``-at-spawn,
+#: floor 256 MiB, re-derived per spawn); the EXPLICIT ``RAM_GUARD_CEILING_MIB`` path is NOT clamped to it (it returns ``ceiling_mib * MIB`` directly, ceiling.py:137-143).
 RAM_GUARD_CEILING_HARD_CAP_BYTES = 4294967296
 
 #: The ceiling sources (D2).
@@ -101,10 +101,10 @@ def derive_ceiling_bytes(
 ) -> int:
     """``clamp(fraction × MemAvailable, floor, hard_cap)`` — the D2 derive.
 
-    ``hard_cap_bytes`` is an ABSOLUTE ceiling: it is never exceeded, on
-    a 200 GiB host or a 1 GiB host.  That is the deliberate change from
-    the legacy "never upper-capped" rule, which was the defect: on a
-    12 GiB host it handed one execution 70 % of the machine.
+    ``hard_cap_bytes`` caps the DERIVED value this function returns — never
+    exceeded on the derived path, on a 200 GiB host or a 1 GiB host (the
+    deliberate change from the legacy "never upper-capped" rule, which handed
+    one execution 70 % of a 12 GiB host).  The EXPLICIT knob path bypasses this function (NOT clamped).
     """
     raw = int(float(fraction) * int(mem_available_bytes))
     return clamp(raw, int(floor_bytes), int(hard_cap_bytes))
