@@ -6,9 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## [v0.32.122] — 2026-12-21
+## [v0.32.129] — 2026-12-21
 
-- **Release vehicle:** v0.32.120 was claimed and cut by the upstream blueprint-token-cost lane on its own tip (75a74a257), and v0.32.121 was then claimed and cut on its tip (7b0a3734); this release therefore takes the next free slot **v0.32.122** and CONTAINS that upstream .120/.121 content — it additionally ships the satellites promote-time ROLL silent-exit fix (loud named refusals + verified replacement) and the default-ON re-ensure monitor.
+- **Release vehicle:** v0.32.120 was claimed and cut by the upstream blueprint-token-cost lane on its own tip (75a74a257); v0.32.121 was then claimed and cut on its tip (7b0a3734); v0.32.122 (this tree's base, 252dcf580) and v0.32.123–v0.32.128 were cut since on subsequent tips; this release therefore takes the next free slot **v0.32.129** and CONTAINS upstream's .120/.121/.122 content at base, with .123–.128 carried in by the pre-tag re-sync onto origin/latest — it additionally ships the satellites promote-time ROLL silent-exit fix (loud named refusals + verified replacement) and the default-ON re-ensure monitor.
 
 ### Satellites roll silent-exit fix + re-ensure monitor + promote hand-back check (stage-only, no promote)
 
