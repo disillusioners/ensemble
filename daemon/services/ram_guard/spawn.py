@@ -28,6 +28,7 @@ every fallback is STATED.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
@@ -1315,12 +1316,91 @@ def release_prepared(prepared: Optional[PreparedSpawn]) -> None:
         )
 
 
+def _abandon_arm(enforcer: Any, prepared: PreparedSpawn) -> None:
+    """The cancel-in-arm cleanup — STOP the minted unit, RETURN the paper.
+
+    **Iteration 002 (the spawn-point cancel).**  A cancellation landing
+    INSIDE ``enforcer.arm()`` can arrive AFTER the platform minted its
+    unit and BEFORE the handle was returned: the spawn await
+    (``create_subprocess_exec``) is cancelled while the transport's pipes
+    are still connecting — the fork already happened, the ``systemd-run``
+    client already asked the manager for the unit.  CPython's own
+    transport cleanup kills the CLIENT on the way out (``transp.close()``),
+    but the UNIT it minted is not the client's to lose: the handle never
+    reaches the lane, so NOBODY can stop it.  The lane's cancel arm sees
+    ``proc is None`` (neither ``proc`` nor ``_armed`` was ever bound) and
+    skips its whole cleanup; the lane's ``finally`` then returns the
+    LEDGER grant — paper back, payload alive, unaccounted.
+
+    WHAT IS IN HAND at the CancelledError point: NOT a partial handle —
+    the unit NAME (``prepared.unit``, set by ``prepare_spawn`` from the
+    enforcer's own ``unit_name()`` seam, the same ``build_unit_name``
+    the arm mints under), the tracking id and the enforcer.  That is
+    everything a UNIT-only handle needs: the cgroup enforcer's
+    ``terminate`` / ``release`` read ``handle.unit`` and the bus, never a
+    pid.  The handle built here therefore carries ``pid=pgid=0`` and is
+    NEVER handed to a pid-bearing enforcer — a tracked preparation has
+    ``unit=None`` and takes the no-unit path (asyncio already killed its
+    child; there is nothing else to stop).
+
+    ORDER: stop the unit (the kill REQUEST, then the stop CONFIRMATION
+    through ``release_armed`` → ``cleanup_unit``), THEN return the ledger
+    grant — the paper never comes back before the payload is confirmed
+    dead.  NOTHING here may raise past the cleanup: every step swallows
+    ``BaseException`` (a second cancellation must not skip the release).
+    """
+    unit = str(getattr(prepared, "unit", "") or "")
+    if unit:
+        request = getattr(prepared, "request", None)
+        abandoned = ArmedExecution(
+            kind=str(getattr(enforcer, "name", "") or ""),
+            pid=0,
+            pgid=0,
+            unit=unit,
+            tracking_id=str(getattr(request, "tracking_id", "") or ""),
+            process=None,
+            metadata={
+                "lane": str(getattr(request, "lane", "") or ""),
+                "instance_id": getattr(request, "instance_id", None),
+                "budget_bytes": int(getattr(prepared, "ceiling_bytes", 0) or 0),
+                "abandoned_arm": True,
+            },
+            enforcer=enforcer,
+        )
+        try:
+            terminate_armed(abandoned, force=True)
+        except BaseException:  # noqa: BLE001 — the cleanup never raises
+            pass
+        try:
+            release_armed(abandoned)
+        except BaseException:  # noqa: BLE001 — the cleanup never raises
+            pass
+    try:
+        release_prepared(prepared)
+    except BaseException:  # noqa: BLE001 — the cleanup never raises
+        logger.warning(
+            "ram-guard: the abandoned arm's ledger release failed "
+            "(unit=%s) — the grant may leak until the TTL net reclaims it",
+            unit,
+            exc_info=True,
+        )
+
+
 async def arm_prepared(prepared: PreparedSpawn) -> ArmedExecution:
     """``arm()`` WITH the reservation returned when the arm fails.
 
     The reservation is taken at admission; if the enforcer cannot launch
     the execution the grant must go back, or the ledger leaks one
     reservation per failed spawn (fix cycle C2).
+
+    **Iteration 002 — the spawn-point cancel.**  ``asyncio.CancelledError``
+    derives from ``BaseException``, NOT ``Exception``: the arm-time
+    ``except Exception`` below never saw it, so a cancel inside
+    ``enforcer.arm()`` skipped the release AND stranded a unit the
+    enforcer had already minted.  The cancel has its OWN arm now:
+    :func:`_abandon_arm` stops the minted unit and returns the grant,
+    then the CancelledError propagates untouched (the caller's cancel
+    semantics are preserved — never swallowed, never converted).
     """
     enforcer = prepared.enforcer
     if enforcer is None:
@@ -1328,6 +1408,13 @@ async def arm_prepared(prepared: PreparedSpawn) -> ArmedExecution:
         raise RuntimeError("arm_prepared: the prepared spawn carries no enforcer")
     try:
         armed = await enforcer.arm(prepared.request, prepared.ceiling_bytes)
+    except asyncio.CancelledError:
+        # The spawn-point cancel: the unit may be minted, the handle was
+        # never returned. Stop + release + return the paper, THEN let the
+        # cancellation through — the lane's own cancel arm (bash.py /
+        # proc_tools.py) sees ``proc is None`` here and correctly skips.
+        _abandon_arm(enforcer, prepared)
+        raise
     except Exception:
         release_prepared(prepared)
         raise

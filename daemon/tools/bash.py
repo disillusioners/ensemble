@@ -2241,7 +2241,17 @@ async def bash(
         return result
 
     except asyncio.CancelledError:
-        # Cancellation at EITHER await point (spawn or wait_for).
+        # Cancellation at EITHER await point — the ARM (``_arm_prepared``,
+        # bash.py:1789) or the WAIT (``wait_for``).
+        # THE ARM POINT is closed INSIDE ``arm_prepared``
+        # (daemon/services/ram_guard/spawn.py, iteration 002): a cancel
+        # landing inside ``enforcer.arm()`` finds the minted unit by its
+        # NAME (``prepared.unit``), stops it, releases it and returns the
+        # ledger grant BEFORE the CancelledError reaches here.  At THIS
+        # point neither ``proc`` nor ``_armed`` was ever bound, so the
+        # block below — the POST-SPAWN cleanup — is correctly skipped.
+        # THE WAIT POINT is the ``proc is not None`` block below: the
+        # spawn returned, the handle exists, the unit is stopped here.
         if proc is not None:
             # Clear sticky cancellation so _kill_process's internal awaits
             # don't immediately re-raise CancelledError (Python 3.11+).
