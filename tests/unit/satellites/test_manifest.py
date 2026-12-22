@@ -32,11 +32,40 @@ def _minimal_dict() -> dict:
 
 # ── legacy constants ────────────────────────────────────────────────────
 def test_legacy_allow_constants():
-    assert len(M.ALLOWED_ENV_NAMES) == 19
-    assert len(M.ALLOWED_ENV_SET) == 19
+    assert len(M.ALLOWED_ENV_NAMES) == 21
+    assert len(M.ALLOWED_ENV_SET) == 21
+    assert "PORT" in M.ALLOWED_ENV_SET
+    assert "HOST" in M.ALLOWED_ENV_SET
     assert len(M.ALL_UNIT_OWNED) == 8
     assert M.ALL_UNIT_OWNED_SET.issubset(M.ALLOWED_ENV_SET)
     assert M.W6_ALLOWED_UNION == M.ALLOWED_ENV_SET
+
+
+
+def test_wrapper_allow_list_parity():
+    """PARITY pin: the wrapper's ALLOWED_ENV_NAMES array must equal
+    M.ALLOWED_ENV_NAMES element-for-element in order (parsed by line scan,
+    never sourced)."""
+    import re
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parents[3]
+    wrapper = repo_root / "scripts" / "systemd" / "ensemble-views"
+    text = wrapper.read_text()
+    # line-scan the array (never source the wrapper)
+    in_arr = False
+    parsed = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("ALLOWED_ENV_NAMES=("):
+            in_arr = True
+            continue
+        if in_arr:
+            if stripped == ")":
+                break
+            if stripped:
+                parsed.append(stripped)
+    assert parsed == list(M.ALLOWED_ENV_NAMES), (parsed, list(M.ALLOWED_ENV_NAMES))
 
 
 def test_legacy_fenced_constants():

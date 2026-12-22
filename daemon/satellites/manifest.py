@@ -4,7 +4,7 @@ This is the release-versioned satellite manifest (Phase 1, USER-BUS pivot).
 It replaces the Phase-0 prototype's single fenced row with the full design
 manifest:
 
-* the **19 allow-list NAMES** (the wrapper's ``ALLOWED_ENV_NAMES``);
+* the **21 allow-list NAMES** (the wrapper's ``ALLOWED_ENV_NAMES``);
 * the **8 unit-owned NAMES** (the wrapper's 6 ``UNIT_OWNED_ENV_NAMES`` plus
   ``MALLOC_ARENA_MAX`` and ``FORWARDED_ALLOW_IPS``);
 * a ``deployments:`` map (``live`` / ``demo`` / ``dev``) — the ONLY port the
@@ -79,7 +79,8 @@ __all__ = [
 ]
 
 # ---------------------------------------------------------------------------
-# The 19 allow-list NAMES (wrapper scripts/systemd/ensemble-views:137-157).
+# The 21 allow-list NAMES (wrapper scripts/systemd/ensemble-views:137-157).
+# PORT, HOST = the MAIN's non-secret bind pair for the satellite's main probe; added 2026-12-22.
 # ---------------------------------------------------------------------------
 ALLOWED_ENV_NAMES: Tuple[str, ...] = (
     "SYSTEM_ENCRYPTION_KEY",
@@ -89,6 +90,8 @@ ALLOWED_ENV_NAMES: Tuple[str, ...] = (
     "POSTGRES_HOST",
     "POSTGRES_PORT",
     "ENSEMBLE_POSTGRES_ENV_OVERRIDE",
+    "PORT",
+    "HOST",
     "PATH",
     "HOME",
     "LANG",

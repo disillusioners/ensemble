@@ -139,6 +139,7 @@ CHILD_STOP_WAIT_S=70
 #     daemon's environment;
 #   * EVERYTHING ELSE — the child env is built from this list and nothing
 #     else, so an unlisted ambient variable cannot ride in.
+# PORT, HOST = the MAIN's non-secret bind pair for the satellite's main probe; added 2026-12-22
 ALLOWED_ENV_NAMES=(
     SYSTEM_ENCRYPTION_KEY
     POSTGRES_DB
@@ -147,6 +148,8 @@ ALLOWED_ENV_NAMES=(
     POSTGRES_HOST
     POSTGRES_PORT
     ENSEMBLE_POSTGRES_ENV_OVERRIDE
+    PORT
+    HOST
     PATH
     HOME
     LANG
