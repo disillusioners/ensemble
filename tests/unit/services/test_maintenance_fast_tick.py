@@ -625,7 +625,7 @@ def test_the_committed_baseline_fixture_is_unchanged():
         / "maintenance_jobs_baseline.json"
     )
     digest = hashlib.sha256(fixture.read_bytes()).hexdigest()
-    assert digest == "13248d8cfeb2eab93518312e2303c1df27ab45bbd9018e7e2a9dfa585486d7c8", (
+    assert digest == "d6ddb35615608949b4eb639f4a209b157cd1d7a31210291c586a191e42aacc1e", (
         "the committed baseline fixture changed — the gate's SSOT moved"
     )
 
