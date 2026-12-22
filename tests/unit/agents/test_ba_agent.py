@@ -9,7 +9,8 @@ This file is the BA's CONTRACT PACK.  It pins, in the established house style
 (``tests/unit/test_gaia_agent.py`` + ``tests/unit/agents/test_aegis_security_family.py``):
 
   1. **meta.json shape** — id / name / version / llm_model / innate_skills,
-     the EXACT tool allow-list (order pinned), the deny-list, the empty
+     the EXACT tool allow-list (order pinned), the deny-list (the edit
+     lane ONLY — the full db set is granted), the empty
      ``team_members`` (leaf), and the description's two negative clauses.
   2. **The ABSENCE pins** — the deliberate WITHHELD grants.  Each withheld
      category carries a comment naming WHY it is withheld; a grant that is not
@@ -77,7 +78,7 @@ instead of being a one-off lane ritual.
   M11                 add a write-capable ``instance`` grant     absence
   M12                 a spawn-capable allow is a live control    negative-control
   M13                 re-add the innate ``chart`` skill          runtime-path
-  M14                 grant ``db_conn_add`` (not denied)        db-grant
+  M14                 plant a db write DENY (narrowing)     db-narrowing
   M15                 drop the ``db`` category                  db-grant
   ==================  ========================================  ===========
 
@@ -144,15 +145,32 @@ BA_TOOLS_ALLOW: list[str] = [
 
 #: The deny-list.  ``edit_file`` is withheld explicitly: BA CREATES its one
 #: document and never MODIFIES one (rule.md Cardinal 3 + Guideline 7).
-BA_TOOLS_DENY: list[str] = ["edit_file", "db_conn_add", "db_conn_delete"]
+#: NOTHING else is denied — the house's FULL db set (read AND write) is
+#: granted, so no db tool may be named here: a narrowing deny entry would
+#: silently put the grant back to a scoped role (the no-narrowing leg
+#: proves exactly that).
+BA_TOOLS_DENY: list[str] = ["edit_file"]
+
+#: The FULL house ``db`` set BA holds — read AND write (the Emperor's
+#: 2026-12-22 ruling): list the connections, test one, run a SELECT,
+#: register a connection, remove a connection.  The resolved db surface
+#: must be EXACTLY these five — no more, no fewer.
+BA_DB_TOOLS: frozenset[str] = frozenset({
+    "db_conn_list",
+    "db_conn_test",
+    "db_postgres_dml_select",
+    "db_conn_add",
+    "db_conn_delete",
+})
 
 #: The DELIBERATE absences — the categories BA does NOT hold, each with the
 #: reason it is withheld.  A grant that is not deliberate is a defect, so
 #: the WHY is pinned next to the WHAT.
 WITHHELD_CATEGORIES: dict[str, str] = {
     "ens-db": (
-        "the credential-bearing table hazard — same reason as 'db', plus it "
-        "carries the external-connection registry"
+        "it carries the house's own connection registry and is "
+        "maintenancer-only — the full 'db' set (read AND write) is what BA "
+        "holds instead"
     ),
     "question": (
         "unreachable for a job-dispatched root — a commission has no chat "
@@ -225,8 +243,9 @@ _PLANE_RE = re.compile(r"plane", re.IGNORECASE)
 #: ``"db": ["db_query"]``, ``"ens-db": ["ens_db_query"]`` — none of which is
 #: a real tool name) let the resolution legs run against an INVENTED
 #: universe, so the pin could never see the real grant path.  The real
-#: chart tool is ``generate_chart``; the real db readers are
-#: ``db_conn_list`` / ``db_postgres_dml_select``; the real ens-db reader
+#: chart tool is ``generate_chart``; the real db set is the FULL house
+#: five (``db_conn_list`` / ``db_conn_test`` / ``db_postgres_dml_select``
+#: / ``db_conn_add`` / ``db_conn_delete``); the real ens-db reader
 #: is ``ens_db_postgres_select``; the real question tool is
 #: ``ask_questions``.
 
@@ -437,8 +456,8 @@ def _check_meta_shape(fx: BaFixture) -> None:
     assert meta.get("name") == "Business Analyst (BA)", (
         f"agent name must be 'Business Analyst (BA)', got {meta.get('name')!r}"
     )
-    assert meta.get("version") == "1.1.0", (
-        f"version must be '1.0.1', got {meta.get('version')!r}"
+    assert meta.get("version") == "1.2.0", (
+        f"version must be '1.2.0', got {meta.get('version')!r}"
     )
     assert meta.get("llm_model") == "agentic", (
         f"llm_model must be 'agentic', got {meta.get('llm_model')!r}"
@@ -507,10 +526,14 @@ def _check_absence(fx: BaFixture) -> None:
 
 
 def _check_db_grant(fx: BaFixture) -> None:
-    """The ``db`` grant resolves to EXACTLY the three read tools.
+    """The ``db`` grant resolves to EXACTLY the full house db set.
 
-    ``db_conn_add`` / ``db_conn_delete`` are denied by name (deny wins),
-    so the resolved db surface is the three read tools and nothing else.
+    The FULL set (read AND write, per the Emperor's 2026-12-22 ruling):
+    list the connections, test one, run a SELECT, register a connection,
+    remove a connection.  The deny-list carries the edit lane ONLY, so
+    nothing narrows this surface — the narrowing property has its own
+    leg (:func:`_check_db_no_narrowing`) so a planted deny is caught even
+    if the resolution path itself changes.
     """
     from daemon.tools.instance import resolve_tool_filter
 
@@ -523,14 +546,24 @@ def _check_db_grant(fx: BaFixture) -> None:
     assert resolved is not None, "BA's allow-list must resolve to a tool set"
     db_tools = set(categories.get("db", []))
     db_resolved = resolved & db_tools
-    assert db_resolved == {"db_conn_list", "db_conn_test", "db_postgres_dml_select"}, (
-        "the resolved db surface must be exactly the three read tools; got "
-        f"{sorted(db_resolved)!r}"
+    assert db_resolved == BA_DB_TOOLS, (
+        "the resolved db surface must be exactly the full house db set "
+        f"(read + write); got {sorted(db_resolved)!r}"
     )
-    for write_tool in ("db_conn_add", "db_conn_delete"):
-        assert write_tool not in resolved, (
-            f"{write_tool} must NOT resolve for BA (deny wins); got "
-            f"{sorted(resolved)!r}"
+
+
+def _check_db_no_narrowing(fx: BaFixture) -> None:
+    """The deny-list must NOT narrow the granted db set.
+
+    The full house db set is granted; a deny entry naming one of its
+    tools would silently put the grant back to a scoped role — the
+    failure mode this cut exists to close.
+    """
+    deny = set(fx.meta.get("tools", {}).get("deny", []))
+    for tool in sorted(BA_DB_TOOLS):
+        assert tool not in deny, (
+            f"the deny-list must not narrow the db grant: {tool!r} is "
+            "denied, but the full house db set is granted"
         )
 
 
@@ -724,6 +757,7 @@ CHECKERS = {
     "allow-order": _check_allow_order,
     "absence": _check_absence,
     "db-grant": _check_db_grant,
+    "db-narrowing": _check_db_no_narrowing,
     "runtime-path": _check_runtime_path_no_chart_grant,
     "roster": _check_rosters,
     "front-door": _check_front_door,
@@ -762,8 +796,9 @@ class TestBaMetaContract:
 
     def test_deny_list_withholds_the_edit_lane_by_name(self) -> None:
         deny = _load_meta()["tools"]["deny"]
-        assert deny == ["edit_file", "db_conn_add", "db_conn_delete"], (
-            f"tools.deny must be ['edit_file', 'db_conn_add', 'db_conn_delete'], got {deny!r}"
+        assert deny == ["edit_file"], (
+            f"tools.deny must be ['edit_file'] — the full db set is granted, "
+            f"so no db tool may be denied; got {deny!r}"
         )
 
     def test_team_members_is_empty_the_agent_is_a_leaf(self) -> None:
@@ -808,7 +843,7 @@ class TestBaRegistration:
         meta = registry.get_resolved("ba")
         assert meta is not None, "registry.get_resolved('ba') must return metadata"
         assert meta.id == "ba", f"id mismatch: {meta.id}"
-        assert meta.version == "1.1.0", f"version mismatch: {meta.version}"
+        assert meta.version == "1.2.0", f"version mismatch: {meta.version}"
 
     def test_registry_scans_THIS_worktrees_agents_dir(self) -> None:
         """The registry the real resolver uses must point at THIS tree.
@@ -865,7 +900,8 @@ class TestBaRegistration:
                      "list_context", "read_context", "inner_soul",
                      "access_memory", "tool_help", "time", "pok_query",
                      "pok_upsert", "report_anomaly", "db_conn_list",
-                     "db_conn_test", "db_postgres_dml_select"):
+                     "db_conn_test", "db_postgres_dml_select", "db_conn_add",
+                     "db_conn_delete"):
             assert tool in resolved, f"{tool} should resolve for BA"
         # The edit lane is withheld BY NAME (deny wins over the category).
         assert "edit_file" not in resolved, (
@@ -873,8 +909,7 @@ class TestBaRegistration:
         )
         # The negative space stays negative — REAL tool names only.
         for tool in ("spawn_instance", "send_message", "terminate_instance",
-                     "bash", "proc_run", "db_conn_add",
-                     "db_conn_delete", "ens_db_postgres_select",
+                     "bash", "proc_run", "ens_db_postgres_select",
                      "ask_questions", "generate_chart", "experience",
                      "mcp_rpc_command"):
             assert tool not in resolved, (
@@ -886,8 +921,8 @@ class TestBaRegistration:
             f"no MCP tool may resolve for BA; got {sorted(resolved)!r}"
         )
 
-    def test_db_grant_resolves_the_read_surface_only(self) -> None:
-        """The ``db`` grant resolves to exactly the three read tools."""
+    def test_db_grant_resolves_the_full_house_set(self) -> None:
+        """The ``db`` grant resolves to exactly the five house db tools."""
         from daemon.tools.instance import resolve_tool_filter
 
         resolved = resolve_tool_filter(
@@ -898,15 +933,24 @@ class TestBaRegistration:
         assert resolved is not None
         categories = _real_tool_categories()
         db_tools = set(categories.get("db", []))
-        assert (resolved & db_tools) == {
-            "db_conn_list", "db_conn_test", "db_postgres_dml_select"
-        }, (
-            "the resolved db surface must be exactly the three read tools; "
-            f"got {sorted(resolved & db_tools)!r}"
+        assert (resolved & db_tools) == BA_DB_TOOLS, (
+            "the resolved db surface must be exactly the full house db set "
+            f"(read + write); got {sorted(resolved & db_tools)!r}"
         )
-        for write_tool in ("db_conn_add", "db_conn_delete"):
-            assert write_tool not in resolved, (
-                f"{write_tool} must NOT resolve for BA (deny wins)"
+
+    def test_db_grant_is_not_narrowed_by_a_deny_entry(self) -> None:
+        """No deny entry narrows the granted db set.
+
+        The deny-list carries the edit lane ONLY: a db write tool named
+        there would put the grant back to a scoped role — the exact
+        failure this cut closes.
+        """
+        _check_db_no_narrowing(_real_fixture())
+        deny = _load_meta()["tools"]["deny"]
+        for tool in sorted(BA_DB_TOOLS):
+            assert tool not in deny, (
+                f"{tool} must not be denied — the full house db set is "
+                f"granted; got deny={deny!r}"
             )
 
     def test_filter_resolution_negative_control_is_live(self) -> None:
@@ -1372,15 +1416,21 @@ class TestBaMutationMatrix:
 
 
     # -- M14 -----------------------------------------------------------------
-    def test_M14_adding_db_conn_add_to_allow_goes_red(self) -> None:
-        """PREDICTION: RED — the db-grant leg must fail once 'db_conn_add'
-        is granted (added to ALLOW, not denied)."""
-        fx = self._mutated()
-        fx.meta["tools"]["allow"] = [*fx.meta["tools"]["allow"], "db_conn_add"]
-        fx.meta["tools"]["deny"] = [
-            d for d in fx.meta["tools"]["deny"] if d != "db_conn_add"
-        ]
-        self._expect_red("db-grant", fx)
+    def test_M14_planting_a_db_write_deny_goes_red(self) -> None:
+        """PREDICTION: RED — planting EITHER db write tool in the deny-list
+        must fail the no-narrowing leg.
+
+        The full house db set is granted (the Emperor's 2026-12-22 ruling):
+        a deny entry naming one of its tools would silently put the grant
+        back to a scoped role.  Both write tools are planted, one at a
+        time, so neither can hide behind the other.
+        """
+        for planted in ("db_conn_add", "db_conn_delete"):
+            fx = self._mutated()
+            fx.meta["tools"]["deny"] = [
+                *fx.meta["tools"]["deny"], planted
+            ]
+            self._expect_red("db-narrowing", fx)
 
     # -- M15 -----------------------------------------------------------------
     def test_M15_dropping_db_from_allow_goes_red(self) -> None:
