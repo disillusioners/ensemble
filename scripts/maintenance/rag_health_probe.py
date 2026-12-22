@@ -85,10 +85,14 @@ re-alert the same outage after a takeover.
      file is self-healing).  After a successful delivery the writer
      RE-takes the lock, RE-loads the state and clears the pending ONLY
      IF it still matches the delivered payload (the N1a predicate,
-     ``clear_delivered_pending``).  If the re-lock FAILS the pending is
-     NOT cleared; the payload is stamped as the durable marker and the
-     NEXT cycle clears it WITHOUT re-delivering it
-     (``reason="pending_clear_deferred"``).
+     ``clear_delivered_pending``).  The re-lock is retried for a BOUNDED
+     wait (the peer holds it across its own HTTP request).  **If the lock
+     cannot be taken within that budget the durable stamp is SKIPPED —
+     NEVER an unlocked write:** the pending survives without a marker and
+     the next process re-delivers it ONCE after the grace (a bounded
+     duplicate).  An unlocked write could instead clobber the peer's
+     concurrent update — and that update is a fresh alert edge: a LOST
+     alert, which is not an acceptable trade.
   4. **AT-LEAST-ONCE.**  One alert EDGE per outage; a delivery may repeat
      when it failed (retry is intended behaviour), bounded by the grace
      window (``RAG_HEALTH_PENDING_GRACE_SECONDS``, default 300 s) and the
@@ -201,6 +205,17 @@ CAPTURE_ONLY_ENV = "RAG_HEALTH_CAPTURE_ONLY"
 #: window is protected and duplicates are bounded.
 PENDING_GRACE_ENV = "RAG_HEALTH_PENDING_GRACE_SECONDS"
 PENDING_GRACE_SECONDS_DEFAULT = 300
+
+#: The post-delivery RE-LOCK retry.  The peer holds the flock across its
+#: own load -> probe -> evaluate -> save — i.e. across an HTTP request —
+#: so the re-lock is polled rather than attempted once.
+#:
+#: The budget is BOUNDED and the wait is far inside the unit's
+#: ``TimeoutStartSec=180``: when the lock cannot be taken within it the
+#: durable stamp is SKIPPED (never an unlocked write) and the pending
+#: survives — one bounded duplicate after the grace.
+RELOCK_RETRY_INTERVAL_SECONDS = 0.2
+RELOCK_RETRY_TOTAL_WAIT_SECONDS = 10.0
 
 # The core's own defaults are the source of truth for the CLI defaults; the
 # literals below are the documented fallbacks (they match the frozen
@@ -745,24 +760,35 @@ async def _run_cycle(
         )
 
     # ── RE-LOCK → RE-LOAD → CLEAR IF IT STILL MATCHES (N1a/F-05) ───
+    # The re-lock is retried with a BOUNDED wait: the peer holds the flock
+    # across its own load -> probe -> evaluate -> save, i.e. across an HTTP
+    # request — so a single non-blocking attempt is not enough.  When the
+    # lock cannot be taken within the budget the durable stamp is SKIPPED
+    # (NEVER an unlocked write): the pending survives without a marker and
+    # the next process re-delivers it ONCE after the grace — a bounded
+    # duplicate, which is the acceptable trade (a lost peer edge is not).
     deferred = False
+    relock_waited = 0.0
     if delivered_payload is not None and ok_to_clear:
-        with ownership.state_lock(state_file) as reacquired:
-            if not reacquired:
-                # F-05 — DEFINED: do NOT clear (a clear without the lock
-                # would race the peer).  The delivered payload is stamped
-                # as the DURABLE marker, so the NEXT cycle clears the
-                # pending WITHOUT re-delivering it.  The delivery is NOT
-                # rolled back and the cycle is NOT an error.
-                deferred = _stamp_deferred_marker(
-                    state_file, delivered_payload, ownership, health_probe
-                )
-            else:
-                current = health_probe.load_state(state_file)
-                if ownership.clear_delivered_pending(current, delivered_payload):
-                    health_probe.save_state_atomic(state_file, current)
-                # else: a peer already handled it — do NOT resurrect a
-                # pending this leg did not win.
+        cleared, relock_waited = await _relock_and_clear(
+            state_file, delivered_payload, ownership, health_probe
+        )
+        deferred = not cleared
+        if cleared:
+            print(
+                "rag-health-probe: the post-delivery re-lock succeeded "
+                f"(waited {relock_waited:.1f}s) — the delivered pending was "
+                "cleared under the lock",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                "rag-health-probe: the post-delivery re-lock stayed busy for "
+                f"{relock_waited:.1f}s — the durable stamp was SKIPPED (no "
+                "unlocked write): the pending survives and the next process "
+                "re-delivers it once after the grace",
+                file=sys.stderr,
+            )
 
     reason = _cycle_reason(
         str(getattr(outcome, "reason", "") or ""), lease_reason
@@ -770,7 +796,12 @@ async def _run_cycle(
     if delivered_payload is not None and not ok_to_clear:
         reason = f"delivery failed: {reason}"
     if deferred:
-        reason = "pending_clear_deferred"
+        reason = (
+            "pending_clear_deferred: the state lock stayed busy for "
+            f"{relock_waited:.1f}s — the durable stamp was SKIPPED (no "
+            "unlocked write); the pending survives and is re-delivered once "
+            "after the grace"
+        )
     return _receipt(
         skipped=False,
         transition=transition,
@@ -796,40 +827,74 @@ def _cycle_reason(probe_reason: str, lease_reason: str) -> str:
     return probe_reason
 
 
-def _stamp_deferred_marker(
+async def _relock_and_clear(
+    state_file: str,
+    payload: tuple[str, int],
+    ownership: Any,
+    health_probe: Any,
+) -> tuple[bool, float]:
+    """Re-take the state lock (BOUNDED retry) and clear the delivered pending.
+
+    The peer holds the flock across its own load -> probe -> evaluate ->
+    save, i.e. across an HTTP request, so a single non-blocking attempt is
+    not enough: the lock is polled every :data:`RELOCK_RETRY_INTERVAL_SECONDS`
+    for at most :data:`RELOCK_RETRY_TOTAL_WAIT_SECONDS` in total.
+
+    **NEVER AN UNLOCKED WRITE.**  When the budget is exhausted the durable
+    stamp is SKIPPED — the pending survives without a marker and the next
+    process re-delivers it ONCE after the grace (F23's accepted, bounded
+    damage).  An unlocked read-modify-write of the whole state file would
+    instead risk CLOBBERING the peer's concurrent update — and the update
+    in that window is a fresh alert/recovery edge: a LOST alert, not a
+    duplicate.  A bounded duplicate is the acceptable trade; a lost alert
+    is not.
+
+    Returns ``(cleared, waited_seconds)``.
+    """
+    deadline = time.monotonic() + RELOCK_RETRY_TOTAL_WAIT_SECONDS
+    waited = 0.0
+    while True:
+        with ownership.state_lock(state_file) as acquired:
+            if acquired:
+                return _clear_delivered_pending_locked(
+                    state_file, payload, ownership, health_probe
+                ), waited
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False, waited
+        nap = min(RELOCK_RETRY_INTERVAL_SECONDS, remaining)
+        await asyncio.sleep(nap)
+        waited += nap
+
+
+def _clear_delivered_pending_locked(
     state_file: str,
     payload: tuple[str, int],
     ownership: Any,
     health_probe: Any,
 ) -> bool:
-    """Stamp the DURABLE deferred-clear marker (F-05).
+    """The LOCKED post-delivery clear (N1a) + the durable marker.
 
-    The post-delivery re-lock FAILED, so the peer holds the lock: this
-    write is a READ-MODIFY-WRITE WITHOUT the lock.  It is ATOMIC (tmp +
-    replace) and SELF-HEALING (a marker that does not match the file's
-    pending is cleared by ``clear_stale_marker``), but it CAN lose a
-    peer's concurrent state update — the accepted cost of the F-05 arm:
-    the alternative (no durable marker) would strand the pending for the
-    whole grace window and re-deliver it.
+    Under the lock, exactly as the daemon leg does it: stamp the delivered
+    payload (the marker) and clear the pending ONLY IF it still matches the
+    delivered payload (the N1a predicate).  A pending that a peer already
+    replaced is NOT resurrected, and no dangling marker is left behind
+    (``clear_stale_marker``).
 
-    The marker is stamped ONLY when the file's pending STILL matches the
-    delivered payload (the N1a predicate): a peer's fresh pending is
-    never marked (and never suppressed).
-
-    Returns ``True`` when the marker was stamped.
+    Returns ``True`` when the pending was cleared.
     """
-    try:
-        state = health_probe.load_state(state_file)
-    except Exception:  # noqa: BLE001 — the stamp is best-effort
-        return False
-    current = getattr(state, "pending_notice", "") or ""
-    if current != payload[0] or _pending_since_int(state) != int(payload[1]):
-        return False
+    current = health_probe.load_state(state_file)
     ownership.mark_pending_delivered(
-        state, kind=payload[0], since=int(payload[1])
+        current, kind=payload[0], since=int(payload[1])
     )
-    health_probe.save_state_atomic(state_file, state)
-    return True
+    if ownership.clear_delivered_pending(current, payload):
+        health_probe.save_state_atomic(state_file, current)
+        return True
+    # A peer already handled it (or replaced it): do NOT resurrect a
+    # pending this leg did not win, and do NOT leave a dangling marker.
+    if ownership.clear_stale_marker(current):
+        health_probe.save_state_atomic(state_file, current)
+    return False
 
 
 # ---------------------------------------------------------------------------

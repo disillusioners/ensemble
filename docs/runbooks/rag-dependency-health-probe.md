@@ -403,7 +403,7 @@ The receipt's `reason` carries the regime:
 | `lease_stale` | the heartbeat is older than the lease but the pid is alive | probes |
 | `owner_dead` | the owning pid is not alive (takeover) | probes |
 | `busy` | the peer holds the cross-process lock | **skipped** — exit 0 |
-| `pending_clear_deferred` | the delivery succeeded but the post-delivery re-lock failed, so the pending was **not** cleared | the next cycle clears it |
+| `pending_clear_deferred` | the delivery succeeded but the pending could **not** be cleared under the lock (the bounded re-lock wait was exhausted) — the durable stamp was **skipped**, no unlocked write was made | the pending survives; the next process re-delivers it once after the grace |
 | *(the probe's own reason)* | a normal cycle | the probe's classification, with the lease regime in brackets: `HTTP 500: ... [lease_unreadable]` |
 
 The regime in the receipt is what tells you whether the net runs in the
@@ -432,13 +432,23 @@ Both legs take an exclusive, **non-blocking** `fcntl.flock` on
   an INHERITED pending (one this leg did not create) is re-delivered only
   OUTSIDE the window — the writer's delivery window is protected and
   duplicates are bounded.
-- **The deferred-clear marker:** if the post-delivery re-lock fails, the
-  pending is **not** cleared; the delivered payload is stamped as
-  `pending_clear_deferred = "<kind>:<pending_since>"` and the **next** cycle
-  clears it **without re-delivering** it. The gate **compares** the marker
-  with the file's pending, and a marker that does not match is cleared as
-  stale — so a dangling marker can never permanently suppress the alert
-  channel.
+- **The deferred-clear marker:** if the post-delivery re-lock cannot be
+  taken, the pending is **not** cleared; the delivered payload is stamped
+  as `pending_clear_deferred = "<kind>:<pending_since>"` and the **next**
+  cycle clears it **without re-delivering** it. The gate **compares** the
+  marker with the file's pending, and a marker that does not match is
+  cleared as stale — so a dangling marker can never permanently suppress
+  the alert channel.
+  **The stamp is attempted UNDER THE LOCK, with a bounded retry** (the peer
+  holds the flock across its own probe request, so the re-lock is polled:
+  0.2 s interval, 10 s total budget). **If the lock cannot be taken
+  within that budget the stamp is SKIPPED — there is NO unlocked write:**
+  the pending survives without a marker and the next process re-delivers
+  it **once** after the grace (a bounded duplicate — the room-post cap
+  and the seat ledger bound it). An unlocked write could instead clobber
+  the peer's concurrent update, and that update is a fresh alert edge: a
+  **lost alert**. A bounded duplicate is the acceptable trade; a lost
+  alert is not.
 - **AT-LEAST-ONCE, not exactly-once.** One alert **edge** per outage (one
   `alert_fired_at`); a *delivery* may repeat when it failed, bounded by the
   grace window, the lease and the room-post cap. The guarantee is
