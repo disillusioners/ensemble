@@ -518,6 +518,20 @@ async def test_m6_the_forced_re_lock_failure_defers_the_clear(
 
     # 3) the marker is recorded (durably, by the NEXT locked cycle) and the
     #    pending is cleared WITHOUT a second delivery.
+    #
+    # WHICH PATH CYCLE 2 TAKES (F-05, Leg A) — read this before "improving"
+    # the assertion: the clear is driven by the IN-MEMORY ``deferred_clear``
+    # payload that cycle 1 carried across the await boundary (Leg A holds
+    # it in a closure cell), NOT by a marker read back off the disk.  Cycle
+    # 2 re-takes the lock, calls ``mark_pending_delivered`` to STAMP that
+    # in-memory payload into the freshly loaded state, and then clears the
+    # pending in the SAME save — so the marker is durable only for the
+    # instant of that one atomic write (Leg B, a separate process, reads
+    # its marker back off the disk instead; that is the sibling's leg and
+    # it is pinned by the runner's own receipt).  What THIS test proves is
+    # the two observable consequences: the pending survives cycle 1 (it is
+    # NOT cleared without the lock) and cycle 2 clears it WITHOUT a second
+    # delivery, carrying the payload that was actually delivered.
     monkeypatch.setattr(ownership, "state_lock", real_lock)
     await executor()
 

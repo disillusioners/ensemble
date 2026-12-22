@@ -5,7 +5,7 @@
 # Lane: feature/rag-health-probe-engine-migration (PHASE 2, STAGE 2b — the
 #       mutation matrix + the metrics/events seam).
 #
-# WHAT IT PINS (the three Phase-2 test files):
+# WHAT IT PINS (the three Phase-2 test files + the lane's M3/M4 pins):
 #   tests/unit/services/test_maintenance_fast_tick.py     (M1, M1b, P1, I1b,
 #                                                         M5, A4, A8, A1, the
 #                                                         registration-order
@@ -30,17 +30,24 @@
 #                                                         receipt reasons, the
 #                                                         pending re-delivery +
 #                                                         clearing)
+#   tests/unit/rag/test_rag_health_probe.py               (M3, M4 — the
+#                                                         sanitiser pins the
+#                                                         fold-ins a/b added)
 #
 # PLUS the COMMITTED Phase-0 cadence gate (reused, never re-implemented):
 #   tests/unit/services/_enumerate_maintenance_jobs.py --check <fixture>
 #     --expect-added rag_health_probe   ⇒ exit 0, 10 rules GREEN, A = 16,
 #     B = 15, and the committed fixture's sha256 unchanged.
 #
-# THE RED/GREEN CEREMONY (design §6 — the mutation matrix)
-#   Every mutation is PLANTED IN PLACE, the pinned test is run and MUST go
-#   RED, the source is RESTORED, and the same test MUST go GREEN again.  A
-#   pin that is not mutation-proven proves nothing, so a leg that does not
-#   turn RED is a PACK FAILURE (not a skip).
+# THE RED/GREEN CEREMONY (design §6 + §9.4 item 3 — 16 legs)
+#   M1, M1b, M5, I1b (the maintenance seam) · M2, M2b, M2c (the lease/lock) ·
+#   M6, M6b (the clearing write + its forced re-lock arm) · the corrupt
+#   pending_since · the dangling marker · M3, M4 (the sanitiser) ·
+#   I1c, I1c-sibling, I1d (the committed enumerator's own mutation recipes).
+#   Every mutation is PLANTED IN PLACE, the pinned test (or the gate) is run
+#   and MUST go RED, the source is RESTORED, and the same check MUST go GREEN
+#   again.  A pin that is not mutation-proven proves nothing, so a leg that
+#   does not turn RED is a PACK FAILURE (not a skip).
 #
 # ⚠️ THE PACK MUTATES THE SOURCE IN PLACE (and restores it).  Run it in an
 #    EXCLUSIVE worktree — never concurrently with another lane.
@@ -63,7 +70,8 @@
 # LANE: no DB, no daemon boot, no systemd action, NO live RAG load (the
 #       probes are faked; the runner leg talks to a LOCAL fake host).
 #
-# Expected runtime: < 5 min (the mutation ceremony dominates).
+# Expected runtime: < 10 min (the mutation ceremony dominates — the three
+#                     enumerator legs re-run the ~24 s gate twice each).
 # =============================================================================
 set -u
 
@@ -172,6 +180,20 @@ run_pytest() {  # run_pytest <out-file> <args...>
   return $?
 }
 
+# ── the COMMITTED Phase-0 gate (reused, never re-implemented) ────────────
+run_gate() {  # run_gate <out-file>  — the committed enumerator's --check
+  local out="$1"
+  timeout 300 env \
+    "${SCRUB[@]}" \
+    PYTHONDONTWRITEBYTECODE=1 \
+    HOME="$FAKE_HOME" \
+    PYTHONPATH="$PWD" \
+    "$PYTHON_BIN" -I tests/unit/services/_enumerate_maintenance_jobs.py . \
+      --check tests/unit/services/fixtures/maintenance_jobs_baseline.json \
+      --expect-added rag_health_probe > "$out" 2>&1
+  return $?
+}
+
 # ── SLICING PROOF: every declared file must collect >=1 node ─────────────
 echo "--- collect-only slicing proof ---"
 COLLECT_OUT="$SCRATCH_ROOT/collect.txt"
@@ -227,17 +249,8 @@ echo "--- leg 0: GREEN baseline OK ---"
 echo
 echo "--- leg 1: the committed enumerator gate ---"
 GATE_OUT="$SCRATCH_ROOT/gate.txt"
-timeout 300 env \
-  "${SCRUB[@]}" \
-  PYTHONDONTWRITEBYTECODE=1 \
-  HOME="$FAKE_HOME" \
-  PYTHONPATH="$PWD" \
-  "$PYTHON_BIN" -I tests/unit/services/_enumerate_maintenance_jobs.py . \
-    --check tests/unit/services/fixtures/maintenance_jobs_baseline.json \
-    --expect-added rag_health_probe > "$GATE_OUT" 2>&1
-GATE_RC=$?
-if [ "$GATE_RC" -ne 0 ]; then
-  echo "FATAL: the committed enumerator gate is RED (rc=$GATE_RC)" >&2
+if ! run_gate "$GATE_OUT"; then
+  echo "FATAL: the committed enumerator gate is RED" >&2
   tail -40 "$GATE_OUT" >&2
   echo "RESULT: FAIL"
   exit 1
@@ -245,7 +258,7 @@ fi
 echo "--- leg 1: the enumerator gate is GREEN (exit 0) ---"
 
 # ══════════════════════════════════════════════════════════════════════════
-# THE MUTATION CEREMONY (design §6)
+# THE MUTATION CEREMONY (design §6 + §9.4 item 3)
 # ══════════════════════════════════════════════════════════════════════════
 echo
 echo "--- the mutation ceremony (plant RED, restore GREEN) ---"
@@ -253,7 +266,11 @@ echo "--- the mutation ceremony (plant RED, restore GREEN) ---"
 # the mutator: an EXACT-string replacement that MUST occur exactly once
 cat > "$SCRATCH_ROOT/mutate.py" <<'PYEOF'
 """Plant a mutation: an exact-string replacement that must occur EXACTLY
-once (a drifted source is a LOUD failure, never a silent no-op)."""
+once (a drifted source is a LOUD failure, never a silent no-op).
+
+The backup is written ONLY when it does not exist yet, so several pairs can
+be applied to ONE target inside a single leg (the restore then returns the
+file to its pre-leg state in one step)."""
 import shutil
 import sys
 from pathlib import Path
@@ -269,7 +286,9 @@ if count != 1:
         f"(exactly 1 required) — the source drifted\n"
     )
     raise SystemExit(2)
-shutil.copy2(target, target.with_suffix(target.suffix + ".packbak"))
+backup = target.with_suffix(target.suffix + ".packbak")
+if not backup.exists():
+    shutil.copy2(target, backup)
 target.write_text(text.replace(old, new), encoding="utf-8")
 print(f"mutated {target}")
 PYEOF
@@ -292,29 +311,43 @@ else:
 PYEOF
 
 MUTATED_FILES=()
+CREATED_FILES=()
 restore_all() {
   for f in "${MUTATED_FILES[@]:-}"; do
     [ -n "$f" ] || continue
     "$PYTHON_BIN" "$SCRATCH_ROOT/restore.py" "$f" >/dev/null 2>&1 || true
+  done
+  for f in "${CREATED_FILES[@]:-}"; do
+    [ -n "$f" ] || continue
+    rm -f "$f" 2>/dev/null || true
   done
 }
 trap restore_all EXIT INT TERM
 
 MUTATION_FAILURES=0
 
+# mutation_leg <leg> <target> <test-file> <k-expr> <old1> <new1> [<old2> <new2> ...]
 mutation_leg() {
-  # $1 = leg id, $2 = target file, $3 = old snippet file, $4 = new snippet
-  #      file, $5 = test file, $6 = -k expression
-  local leg="$1" target="$2" oldf="$3" newf="$4" testf="$5" kexpr="$6"
+  local leg="$1" target="$2" testf="$3" kexpr="$4"
+  shift 4
+  if [ $(( $# % 2 )) -ne 0 ]; then
+    echo "MUTATION ${leg}: REFUSED (the old/new pairs are not even)"
+    MUTATION_FAILURES=$((MUTATION_FAILURES + 1))
+    return
+  fi
+  local pairs=("$@")
   local red_out="$SCRATCH_ROOT/${leg}-red.txt" green_out="$SCRATCH_ROOT/${leg}-green.txt"
 
   MUTATED_FILES+=("$target")
-  if ! "$PYTHON_BIN" "$SCRATCH_ROOT/mutate.py" "$target" "$oldf" "$newf"; then
-    echo "MUTATION ${leg}: REFUSED (the source drifted) — the leg is INADMISSIBLE"
-    MUTATION_FAILURES=$((MUTATION_FAILURES + 1))
-    "$PYTHON_BIN" "$SCRATCH_ROOT/restore.py" "$target" >/dev/null 2>&1 || true
-    return
-  fi
+  local i
+  for ((i = 0; i < ${#pairs[@]}; i += 2)); do
+    if ! "$PYTHON_BIN" "$SCRATCH_ROOT/mutate.py" "$target" "${pairs[$i]}" "${pairs[$((i + 1))]}"; then
+      echo "MUTATION ${leg}: REFUSED (the source drifted) — the leg is INADMISSIBLE"
+      MUTATION_FAILURES=$((MUTATION_FAILURES + 1))
+      "$PYTHON_BIN" "$SCRATCH_ROOT/restore.py" "$target" >/dev/null 2>&1 || true
+      return
+    fi
+  done
 
   run_pytest "$red_out" "$testf" -k "$kexpr"
   local red_rc=$?
@@ -340,6 +373,122 @@ mutation_leg() {
   fi
 }
 
+# gate_mutation_leg <leg> <target> <rule1> <rule2> <old> <new>
+#   plant → the committed enumerator's --check must go RED naming the
+#   expected rules → restore → the gate must go GREEN again.
+gate_mutation_leg() {
+  local leg="$1" target="$2"; shift 2
+  local want_rules=("$1" "$2")
+  shift 2
+  local red_out="$SCRATCH_ROOT/${leg}-red.txt" green_out="$SCRATCH_ROOT/${leg}-green.txt"
+
+  MUTATED_FILES+=("$target")
+  if ! "$PYTHON_BIN" "$SCRATCH_ROOT/mutate.py" "$target" "$1" "$2"; then
+    echo "MUTATION ${leg}: REFUSED (the source drifted) — the leg is INADMISSIBLE"
+    MUTATION_FAILURES=$((MUTATION_FAILURES + 1))
+    "$PYTHON_BIN" "$SCRATCH_ROOT/restore.py" "$target" >/dev/null 2>&1 || true
+    return
+  fi
+
+  if run_gate "$red_out"; then
+    echo "MUTATION ${leg}: NO RED — the committed gate still passes with the mutation planted  [FAIL]"
+    MUTATION_FAILURES=$((MUTATION_FAILURES + 1))
+  else
+    local seen=""
+    local rule
+    for rule in "${want_rules[@]}"; do
+      if grep -q "\"rule\": \"${rule}\"" "$red_out" && grep -q "\"rule\": \"${rule}\"" "$red_out"; then
+        if grep -A2 "\"rule\": \"${rule}\"" "$red_out" | grep -q '"status": "RED"'; then
+          seen="${seen} ${rule}"
+        fi
+      fi
+    done
+    echo "MUTATION ${leg}: RED as expected — the gate named:${seen}"
+    for rule in "${want_rules[@]}"; do
+      if ! grep -A2 "\"rule\": \"${rule}\"" "$red_out" | grep -q '"status": "RED"'; then
+        echo "MUTATION ${leg}: the expected rule ${rule} did NOT turn RED  [FAIL]"
+        MUTATION_FAILURES=$((MUTATION_FAILURES + 1))
+      fi
+    done
+  fi
+
+  "$PYTHON_BIN" "$SCRATCH_ROOT/restore.py" "$target" >/dev/null 2>&1
+  if run_gate "$green_out"; then
+    echo "MUTATION ${leg}: GREEN after the restore — the gate is proven"
+  else
+    echo "MUTATION ${leg}: NOT GREEN after the restore  [FAIL]"
+    tail -20 "$green_out"
+    MUTATION_FAILURES=$((MUTATION_FAILURES + 1))
+  fi
+}
+
+# new_file_gate_leg <leg> <file> — create a registration in a NEW file, the
+#   committed gate must go RED naming the expected rules, then DELETE it.
+new_file_gate_leg() {
+  local leg="$1" newfile="$2"
+  shift 2
+  local want_rules=("$@")
+  local red_out="$SCRATCH_ROOT/${leg}-red.txt" green_out="$SCRATCH_ROOT/${leg}-green.txt"
+
+  CREATED_FILES+=("$newfile")
+  if [ -e "$newfile" ]; then
+    echo "MUTATION ${leg}: REFUSED (${newfile} already exists)"
+    MUTATION_FAILURES=$((MUTATION_FAILURES + 1))
+    return
+  fi
+  cat > "$newfile" <<'ROGUE'
+"""The I1d mutation probe — a registration in a NEW file (never imported).
+
+This file exists ONLY inside the pack's mutation ceremony: it is created,
+observed by the committed enumerator, and DELETED again.  Nothing imports
+it; it only has to PARSE.
+"""
+
+
+class _RogueService:
+    """A fake service holder (the house convention: ``_maintenance_service``)."""
+
+    def __init__(self) -> None:
+        self._maintenance_service = None
+
+    def plant(self) -> None:
+        self._maintenance_service.register(
+            "rogue_probe",
+            min_interval_hours=1.0,
+            execute_fn=None,
+        )
+ROGUE
+
+  if run_gate "$red_out"; then
+    echo "MUTATION ${leg}: NO RED — the committed gate still passes with the rogue file present  [FAIL]"
+    MUTATION_FAILURES=$((MUTATION_FAILURES + 1))
+  else
+    local seen=""
+    local rule
+    for rule in "${want_rules[@]}"; do
+      if grep -A2 "\"rule\": \"${rule}\"" "$red_out" | grep -q '"status": "RED"'; then
+        seen="${seen} ${rule}"
+      fi
+    done
+    echo "MUTATION ${leg}: RED as expected — the gate named:${seen}"
+    for rule in "${want_rules[@]}"; do
+      if ! grep -A2 "\"rule\": \"${rule}\"" "$red_out" | grep -q '"status": "RED"'; then
+        echo "MUTATION ${leg}: the expected rule ${rule} did NOT turn RED  [FAIL]"
+        MUTATION_FAILURES=$((MUTATION_FAILURES + 1))
+      fi
+    done
+  fi
+
+  rm -f "$newfile"
+  if run_gate "$green_out"; then
+    echo "MUTATION ${leg}: GREEN after the removal — the gate is proven"
+  else
+    echo "MUTATION ${leg}: NOT GREEN after the removal  [FAIL]"
+    tail -20 "$green_out"
+    MUTATION_FAILURES=$((MUTATION_FAILURES + 1))
+  fi
+}
+
 M="$SCRATCH_ROOT/mutations"
 
 # ── M1 — the fast lane's own task is not created ────────────────────────
@@ -351,9 +500,10 @@ EOF
 cat > "$M/m1.new" <<'EOF'
                 pass  # MUTATION M1: the per-job task is never created
 EOF
-mutation_leg "M1" daemon/services/maintenance.py "$M/m1.old" "$M/m1.new" \
+mutation_leg "M1" daemon/services/maintenance.py \
   tests/unit/services/test_maintenance_fast_tick.py \
-  "test_m1_the_fast_lane_runs_on_its_own_tick"
+  "test_m1_the_fast_lane_runs_on_its_own_tick" \
+  "$M/m1.old" "$M/m1.new"
 
 # ── M1b — the main loop no longer skips the fast jobs ───────────────────
 cat > "$M/m1b.old" <<'EOF'
@@ -364,9 +514,10 @@ cat > "$M/m1b.new" <<'EOF'
             if job.check_interval_seconds is not None:
                 pass  # MUTATION M1b: the main loop no longer skips it
 EOF
-mutation_leg "M1b" daemon/services/maintenance.py "$M/m1b.old" "$M/m1b.new" \
+mutation_leg "M1b" daemon/services/maintenance.py \
   tests/unit/services/test_maintenance_fast_tick.py \
-  "test_m1b_the_main_loop_never_invokes_a_fast_job"
+  "test_m1b_the_main_loop_never_invokes_a_fast_job" \
+  "$M/m1b.old" "$M/m1b.new"
 
 # ── M5 — the house CancelledError swallow is removed ────────────────────
 cat > "$M/m5.old" <<'EOF'
@@ -378,9 +529,10 @@ EOF
 cat > "$M/m5.new" <<'EOF'
             await task  # MUTATION M5: the house swallow is gone
 EOF
-mutation_leg "M5" daemon/services/maintenance.py "$M/m5.old" "$M/m5.new" \
+mutation_leg "M5" daemon/services/maintenance.py \
   tests/unit/services/test_maintenance_fast_tick.py \
-  "test_m5_stop_swallows_the_job_task_cancellation"
+  "test_m5_stop_swallows_the_job_task_cancellation" \
+  "$M/m5.old" "$M/m5.new"
 
 # ── I1b — one more token changed in the moved body ──────────────────────
 cat > "$M/i1b.old" <<'EOF'
@@ -389,9 +541,10 @@ EOF
 cat > "$M/i1b.new" <<'EOF'
             job.consecutive_skips = 1  # MUTATION I1b: one token changed
 EOF
-mutation_leg "I1b" daemon/services/maintenance.py "$M/i1b.old" "$M/i1b.new" \
+mutation_leg "I1b" daemon/services/maintenance.py \
   tests/unit/services/test_maintenance_fast_tick.py \
-  "test_i1b_the_run_one_extraction_changed_exactly_one_token"
+  "test_i1b_the_run_one_extraction_changed_exactly_one_token" \
+  "$M/i1b.old" "$M/i1b.new"
 
 # ── M2 — the lease no longer stands the peer down ───────────────────────
 cat > "$M/m2.old" <<'EOF'
@@ -402,9 +555,10 @@ cat > "$M/m2.new" <<'EOF'
     if age < OWNER_LEASE_SECONDS:
         return False, "lease_unreadable"  # MUTATION M2: no stand-down
 EOF
-mutation_leg "M2" daemon/rag/health_probe_ownership.py "$M/m2.old" "$M/m2.new" \
+mutation_leg "M2" daemon/rag/health_probe_ownership.py \
   tests/unit/scripts/test_rag_health_probe_ownership.py \
-  "test_m2_a_fresh_daemon_heartbeat_stands_the_peer_down"
+  "test_m2_a_fresh_daemon_heartbeat_stands_the_peer_down" \
+  "$M/m2.old" "$M/m2.new"
 
 # ── M2b — the busy skip is removed ──────────────────────────────────────
 cat > "$M/m2b.old" <<'EOF'
@@ -415,9 +569,10 @@ cat > "$M/m2b.new" <<'EOF'
         except OSError:
             acquired = True  # MUTATION M2b: the busy skip is gone
 EOF
-mutation_leg "M2b" daemon/rag/health_probe_ownership.py "$M/m2b.old" "$M/m2b.new" \
+mutation_leg "M2b" daemon/rag/health_probe_ownership.py \
   tests/unit/scripts/test_rag_health_probe_ownership.py \
-  "test_m2b_a_held_lock_is_busy"
+  "test_m2b_a_held_lock_is_busy" \
+  "$M/m2b.old" "$M/m2b.new"
 
 # ── M2c — the lease reader fails CLOSED on a corrupt sidecar ─────────────
 cat > "$M/m2c.old" <<'EOF'
@@ -428,9 +583,10 @@ cat > "$M/m2c.new" <<'EOF'
     except (TypeError, ValueError):
         return True, "owner_lease"  # MUTATION M2c: fail-CLOSED
 EOF
-mutation_leg "M2c" daemon/rag/health_probe_ownership.py "$M/m2c.old" "$M/m2c.new" \
+mutation_leg "M2c" daemon/rag/health_probe_ownership.py \
   tests/unit/scripts/test_rag_health_probe_ownership.py \
-  "test_m2c_a_corrupt_sidecar_is_unreadable"
+  "test_m2c_a_corrupt_sidecar_is_unreadable" \
+  "$M/m2c.old" "$M/m2c.new"
 
 # ── M6 — the post-delivery clearing write never happens ─────────────────
 cat > "$M/m6.old" <<'EOF'
@@ -442,9 +598,10 @@ EOF
 cat > "$M/m6.new" <<'EOF'
                 if False:  # MUTATION M6: the clearing write is gone
 EOF
-mutation_leg "M6" daemon/services/rag_health_job.py "$M/m6.old" "$M/m6.new" \
+mutation_leg "M6" daemon/services/rag_health_job.py \
   tests/unit/services/test_rag_health_job.py \
-  "test_the_post_delivery_clear_removes_the_pending"
+  "test_the_post_delivery_clear_removes_the_pending" \
+  "$M/m6.old" "$M/m6.new"
 
 # ── M6b — the writer clears the pending even when it cannot re-lock ─────
 cat > "$M/m6b.old" <<'EOF'
@@ -465,9 +622,10 @@ cat > "$M/m6b.new" <<'EOF'
                     )
                     health_probe.save_state_atomic(state_path, _m6b_state)
 EOF
-mutation_leg "M6b" daemon/services/rag_health_job.py "$M/m6b.old" "$M/m6b.new" \
+mutation_leg "M6b" daemon/services/rag_health_job.py \
   tests/unit/services/test_rag_health_job.py \
-  "test_m6_the_forced_re_lock_failure_defers_the_clear"
+  "test_m6_the_forced_re_lock_failure_defers_the_clear" \
+  "$M/m6b.old" "$M/m6b.new"
 
 # ── the CORRUPT pending_since — the loader's int branch stops swallowing ──
 cat > "$M/corrupt.old" <<'EOF'
@@ -477,9 +635,9 @@ cat > "$M/corrupt.new" <<'EOF'
                 kwargs[field_name] = value  # MUTATION: the corrupt value survives
 EOF
 mutation_leg "CORRUPT_PENDING_SINCE" daemon/rag/health_probe.py \
-  "$M/corrupt.old" "$M/corrupt.new" \
   tests/unit/services/test_rag_health_job.py \
-  "test_a_corrupt_pending_since_loads_as_zero"
+  "test_a_corrupt_pending_since_loads_as_zero" \
+  "$M/corrupt.old" "$M/corrupt.new"
 
 # ── the DANGLING marker — presence-only suppression (the F1 regression) ──
 cat > "$M/dangling.old" <<'EOF'
@@ -497,15 +655,90 @@ cat > "$M/dangling.new" <<'EOF'
     return True  # MUTATION: presence-only (the dangling-marker regression)
 EOF
 mutation_leg "DANGLING_MARKER" daemon/rag/health_probe_ownership.py \
-  "$M/dangling.old" "$M/dangling.new" \
   tests/unit/services/test_rag_health_job.py \
-  "test_a_dangling_marker_does_not_suppress_the_delivery"
+  "test_a_dangling_marker_does_not_suppress_the_delivery" \
+  "$M/dangling.old" "$M/dangling.new"
+
+# ── M3 — the transport branch loses its detail cap (1418b5bf2's class) ───
+#   TWO pairs: the CODE cut (the truncation is gone) and the DOCSTRING cut
+#   (the constant's mention is gone) — together they turn BOTH pins RED:
+#   the behavioural cap assertion AND the source-level tripwire that reads
+#   the FUNCTION's own source (the docstring is part of it).
+cat > "$M/m3-doc.old" <<'EOF'
+    an ``authorization``/``bearer`` value, URL userinfo, a raw response body,
+    or anything longer than :data:`MAX_REASON_DETAIL_CHARS` of detail.
+EOF
+cat > "$M/m3-doc.new" <<'EOF'
+     an ``authorization``/``bearer`` value, URL userinfo, a raw response body,
+     or anything longer than the detail cap.
+EOF
+cat > "$M/m3-code.old" <<'EOF'
+        if len(trimmed) > MAX_REASON_DETAIL_CHARS:
+            trimmed = trimmed[: MAX_REASON_DETAIL_CHARS - 3].rstrip() + "..."
+        return f"{kind}: {trimmed}" if trimmed else kind
+EOF
+cat > "$M/m3-code.new" <<'EOF'
+        return f"{kind}: {trimmed}" if trimmed else kind  # MUTATION M3: no cap
+EOF
+mutation_leg "M3" daemon/rag/health_probe.py \
+  tests/unit/rag/test_rag_health_probe.py \
+  "test_sanitize_reason_transport_branch" \
+  "$M/m3-doc.old" "$M/m3-doc.new" \
+  "$M/m3-code.old" "$M/m3-code.new"
+
+# ── M4 — the sanitiser returns the RAW text (the vacuous :164 regression) ─
+cat > "$M/m4.old" <<'EOF'
+    text = _collapse_ws(raw)
+    if not text:
+        return ""
+
+    text = _redact_secrets(text, secrets)
+EOF
+cat > "$M/m4.new" <<'EOF'
+    text = _collapse_ws(raw)
+    if not text:
+        return ""
+    return text  # MUTATION M4: the sanitiser returns the RAW text
+
+    text = _redact_secrets(text, secrets)
+EOF
+mutation_leg "M4" daemon/rag/health_probe.py \
+  tests/unit/rag/test_rag_health_probe.py \
+  "test_sanitize_reason_redacts_authorization_and_bearer" \
+  "$M/m4.old" "$M/m4.new"
+
+# ── I1c — the INVISIBLE policy edit (JOB_IDLE_POLICIES, no call site) ────
+cat > "$M/i1c.old" <<'EOF'
+    "checkpoint_cleanup": IdlePolicy.IDLE_GATED,
+EOF
+cat > "$M/i1c.new" <<'EOF'
+    "checkpoint_cleanup": IdlePolicy.UN_GATED,  # MUTATION I1c
+EOF
+gate_mutation_leg "I1c" daemon/services/maintenance.py \
+  "i1_a_rows" "i1_policy_tables" \
+  "$M/i1c.old" "$M/i1c.new"
+
+# ── I1c-sibling — the INVISIBLE staleness-table edit (the old norm hid it) ─
+cat > "$M/i1cs.old" <<'EOF'
+    "checkpoint_cleanup": 24.0,
+EOF
+cat > "$M/i1cs.new" <<'EOF'
+    "checkpoint_cleanup": 48.0,  # MUTATION I1c-sibling
+EOF
+gate_mutation_leg "I1C_SIBLING" daemon/services/maintenance.py \
+  "i1_a_rows" "i1_policy_tables" \
+  "$M/i1cs.old" "$M/i1cs.new"
+
+# ── I1d — a registration in a NEW file (the discovery hole) ──────────────
+new_file_gate_leg "I1D" daemon/rogue_probe.py \
+  "i1_a_row_count" "i1_a_name_set" "i1_registration_files"
 
 # ══════════════════════════════════════════════════════════════════════════
 # the verdict
 # ══════════════════════════════════════════════════════════════════════════
 restore_all
 MUTATED_FILES=()
+CREATED_FILES=()
 
 if [ "$MUTATION_FAILURES" -ne 0 ]; then
   echo ""
@@ -515,7 +748,7 @@ if [ "$MUTATION_FAILURES" -ne 0 ]; then
 fi
 
 echo ""
-echo "MUTATION CEREMONY: every leg turned RED when planted and GREEN when restored"
+echo "MUTATION CEREMONY: all 16 legs turned RED when planted and GREEN when restored"
 echo "SUMMARY: the GREEN baseline + the committed enumerator gate + the mutation ceremony"
 echo "RESULT: PASS"
 exit 0
