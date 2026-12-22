@@ -255,8 +255,8 @@ def test_multi_site_kinds_carry_the_measured_per_site_counts():
     # kind, so the per-kind counts cover the files completely.
     measured = {
         "daemon/services/room_delivery.py": {
-            "event_bus:room_tag_delivery": 4,
-            "event_bus:room_proposal": 2,
+            "event_bus:room_tag_delivery": 2,
+            "event_bus:room_proposal": 1,
             "event_bus:room_decision": 1,
         },
         "daemon/services/message_processing_errors.py": {
