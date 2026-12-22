@@ -392,6 +392,119 @@ CATALOG: tuple[KindSpec, ...] = (
             },
         },
     ),
+    # ── Class 3 — STATE-TABLE TRIGGERS (the RAG dependency-health lane,
+    #    2026-12-22) ─────────────────────────────────────────────────────
+    # The probe's durable substrate is the SHARED LATCH FILE (the
+    # rag-health-state.json the daemon and the out-of-daemon runner both
+    # write): an observation of that durable state IS a class-3 state-table
+    # trigger — observation-only, no write is added to the latch. The
+    # FAIL_MISS posture is the class-3 posture: a missed emission loses
+    # the operator's EARLY WARNING of a dependency outage (the ALERT path
+    # — the chat/room delivery — is the load-bearing signal; these events
+    # are the observability surface beside it).
+    KindSpec(
+        kind_id="rag_health_alert_fired",
+        klass=EventClass.STATE_TABLE,
+        service_tag="rag_health_probe",
+        module_info="daemon/services/rag_health_job.py (the "
+        "rag_health_probe maintenance job's transition edge — "
+        "_emit_event after the delivery attempt, so the per-surface dims "
+        "carry the REAL delivery outcome)",
+        description="The RAG dependency-health probe observed an ALERT "
+        "EDGE (the failure streak crossed the threshold and the shared "
+        "latch's alert_active flipped to true). ONE event per outage edge "
+        "(the edge is latched in the shared state file — the probe is "
+        "EDGE-triggered, never level-triggered). The dims carry the "
+        "failing check, the streaks, the threshold and the REAL "
+        "per-surface delivery outcome of the alert notice.",
+        posture=FailurePosture.FAIL_MISS,
+        consumers=(),
+        metadata={
+            "substrate": "the shared rag-health latch file "
+            "(daemon/rag/health_probe.py — the state file the daemon job "
+            "and the out-of-daemon runner both write)",
+            "edge_triggered": True,
+            "dims": (
+                "host",
+                "check",
+                "health_streak",
+                "fidelity_streak",
+                "threshold",
+                "owner",
+                "seat_delivered",
+                "room_delivered",
+                "reason",
+            ),
+            "lag": {
+                "measurable": False,
+                "reason": "the substrate is a file latch with no consumer "
+                "timestamp pair at this tree — the transition's own "
+                "timestamps live in the latch file (alert_fired_at), and a "
+                "lag dim here would be fabricated (D5.12 honesty).",
+            },
+        },
+    ),
+    KindSpec(
+        kind_id="rag_health_recovered",
+        klass=EventClass.STATE_TABLE,
+        service_tag="rag_health_probe",
+        module_info="daemon/services/rag_health_job.py (the "
+        "rag_health_probe maintenance job's transition edge — "
+        "_emit_event after the delivery attempt, so the per-surface dims "
+        "carry the REAL delivery outcome)",
+        description="The RAG dependency-health probe observed a RECOVERY "
+        "EDGE (both failure streaks are healthy again and the shared "
+        "latch's alert_active flipped back to false). ONE event per "
+        "recovery edge; the outage's duration rides in the "
+        "``outage_seconds`` dim.",
+        posture=FailurePosture.FAIL_MISS,
+        consumers=(),
+        metadata={
+            "substrate": "the shared rag-health latch file "
+            "(daemon/rag/health_probe.py)",
+            "edge_triggered": True,
+            "dims": (
+                "host",
+                "outage_seconds",
+                "owner",
+                "seat_delivered",
+                "room_delivered",
+            ),
+            "lag": {
+                "measurable": False,
+                "reason": "the substrate is a file latch with no consumer "
+                "timestamp pair at this tree — the outage's own duration is "
+                "computed from the latch's own timestamps (alert_fired_at → "
+                "recovery_at), not from a lag dim (D5.12 honesty).",
+            },
+        },
+    ),
+    KindSpec(
+        kind_id="rag_health_notice_undelivered",
+        klass=EventClass.STATE_TABLE,
+        service_tag="rag_health_probe",
+        module_info="daemon/services/rag_health_job.py (the "
+        "rag_health_probe maintenance job's delivery-failure branch — "
+        "_emit_event when no surface delivered the due notice)",
+        description="A due RAG-health notice reached NO surface (the "
+        "chat seat AND the room both failed, and capture was off): the "
+        "in-daemon equivalent of the out-of-daemon runner's exit 4. The "
+        "pending notice stays latched (the retry is intended — at-least-"
+        "once delivery of an edge, never zero).",
+        posture=FailurePosture.FAIL_MISS,
+        consumers=(),
+        metadata={
+            "substrate": "the shared rag-health latch file "
+            "(daemon/rag/health_probe.py — the pending notice stays set "
+            "until a delivery clears it)",
+            "dims": ("transition", "surface", "owner", "reason"),
+            "lag": {
+                "measurable": False,
+                "reason": "the substrate is a file latch with no consumer "
+                "timestamp pair at this tree (D5.12 honesty).",
+            },
+        },
+    ),
 )
 
 # Kind-parameterized family helpers (event_bus:<EventKind>)

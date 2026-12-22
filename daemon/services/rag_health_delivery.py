@@ -212,10 +212,13 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
+
+from daemon.rag import health_probe_ownership as ownership
 
 logger = logging.getLogger(__name__)
 
@@ -235,10 +238,49 @@ NOTICE_KIND_ALERT = "alert"
 NOTICE_KIND_RECOVERY = "recovery"
 NOTICE_KINDS: tuple[str, ...] = (NOTICE_KIND_ALERT, NOTICE_KIND_RECOVERY)
 
+# ── the room-leg rate cap + the test-room override (E9 / j) ─────────────
+
+#: The ROOM-POST cap (E9): at most this many room posts per hour.
+#: It is an IN-PROCESS counter, so it binds LEG A (the long-lived daemon
+#: process). LEG B is ONE PROCESS PER CYCLE and is therefore NOT
+#: cap-bounded — its effective room-post rate is <= 1 post per cycle
+#: while a pending is outstanding; there the duplicate-preventers are
+#: the lease, the pending-clearing write and the grace window (E9/N2).
+MAX_ROOM_POSTS_PER_HOUR = 4
+
+#: The test-room override (j / §5.4): when this env names a room, the
+#: room leg posts to THAT room instead of the active system ari room —
+#: the rig's real-send leg uses it so a proof NEVER touches the
+#: production room.
+RAG_HEALTH_TEST_ROOM_ID_ENV = "RAG_HEALTH_TEST_ROOM_ID"
+
+#: The in-process room-post timestamps (the cap's state).
+_ROOM_POST_TIMES: list[float] = []
+
+#: The cap's lock (the counter is touched from the event loop and from
+#: threads; the bound is approximate by design).
+_ROOM_POST_LOCK = threading.Lock()
+
+
+def _room_post_allowed(now: float) -> bool:
+    """Is one more room post allowed in the current hour window?"""
+    with _ROOM_POST_LOCK:
+        cutoff = now - 3600.0
+        while _ROOM_POST_TIMES and _ROOM_POST_TIMES[0] <= cutoff:
+            _ROOM_POST_TIMES.pop(0)
+        return len(_ROOM_POST_TIMES) < MAX_ROOM_POSTS_PER_HOUR
+
+
+def _record_room_post(now: float) -> None:
+    """Record one delivered room post against the hourly cap."""
+    with _ROOM_POST_LOCK:
+        _ROOM_POST_TIMES.append(now)
+
+
 # ── the capture seam ────────────────────────────────────────────────────
 
 #: The capture flag (env or argument).
-CAPTURE_ONLY_ENV = "RAG_HEALTH_CAPTURE_ONLY"
+CAPTURE_ONLY_ENV = ownership.CAPTURE_ONLY_ENV
 
 #: The capture file (env).
 CAPTURE_FILE_ENV = "RAG_HEALTH_CAPTURE_FILE"
@@ -1420,6 +1462,20 @@ async def _deliver_ari_room(
             "unavailable: no database engine (the room surface degrades)",
             message,
         )
+    # ── the hourly room-post cap (E9) ────────────────────────────────
+    # Checked BEFORE the room lookup: a capped cycle costs no DB round
+    # trip and posts nothing. The cap binds Leg A (this long-lived
+    # process); Leg B is one process per cycle and is NOT cap-bounded.
+    if not _room_post_allowed(time.monotonic()):
+        return DeliveryOutcome(
+            SURFACE_ARI_ROOM,
+            False,
+            False,
+            f"rate-limited: the room-post cap (MAX_ROOM_POSTS_PER_HOUR="
+            f"{MAX_ROOM_POSTS_PER_HOUR}) is exhausted — the room leg is "
+            "skipped this cycle",
+            message,
+        )
     try:
         from daemon.repositories.room.models import RoomMessageKind
         from daemon.repositories.room.service import RoomChatService
@@ -1451,27 +1507,54 @@ async def _deliver_ari_room(
                 "unavailable: the room repository is unavailable",
                 message,
             )
-        room = await asyncio.to_thread(
-            repo.find_active_system_room_by_kind, SYSTEM_ROOM_KIND_ARI
-        )
-        if not room:
-            return DeliveryOutcome(
-                SURFACE_ARI_ROOM,
-                False,
-                False,
-                "unavailable: no active system ari room (the room leg "
-                "degrades)",
-                message,
+        test_room_id = os.environ.get(RAG_HEALTH_TEST_ROOM_ID_ENV, "").strip()
+        if test_room_id:
+            # The TEST-room override (j / §5.4): post to THIS room
+            # instead of the active system ari room — the rig's
+            # real-send leg uses it so a proof never touches production.
+            logger.warning(
+                "[rag-health] %s is set — the room leg is posting to the "
+                "TEST room %s, NOT the production system ari room",
+                RAG_HEALTH_TEST_ROOM_ID_ENV,
+                test_room_id,
             )
-        room_id = str(room.get("room_id") or room.get("id") or "")
-        if not room_id:
-            return DeliveryOutcome(
-                SURFACE_ARI_ROOM,
-                False,
-                False,
-                "unavailable: the system ari room carries no room id",
-                message,
+            room_id = test_room_id
+        else:
+            # Production room: refuse a non-capture run that has no
+            # explicit allow, so a misconfigured runner cannot post to
+            # the live system ari room by accident.
+            if not _truthy(
+                os.environ.get("RAG_HEALTH_ALLOW_PROD_ROOM")
+            ) and not _truthy(os.environ.get(CAPTURE_ONLY_ENV)):
+                return DeliveryOutcome(
+                    SURFACE_ARI_ROOM,
+                    False,
+                    False,
+                    "refused: resolving to the production system ari room "
+                    "requires RAG_HEALTH_ALLOW_PROD_ROOM=1 (or capture mode)",
+                    message,
+                )
+            room = await asyncio.to_thread(
+                repo.find_active_system_room_by_kind, SYSTEM_ROOM_KIND_ARI
             )
+            if not room:
+                return DeliveryOutcome(
+                    SURFACE_ARI_ROOM,
+                    False,
+                    False,
+                    "unavailable: no active system ari room (the room leg "
+                    "degrades)",
+                    message,
+                )
+            room_id = str(room.get("room_id") or room.get("id") or "")
+            if not room_id:
+                return DeliveryOutcome(
+                    SURFACE_ARI_ROOM,
+                    False,
+                    False,
+                    "unavailable: the system ari room carries no room id",
+                    message,
+                )
         result = await service.append_message(
             room_id=room_id,
             author_instance_id=ROOM_AUTHOR_INSTANCE_ID,
@@ -1479,6 +1562,7 @@ async def _deliver_ari_room(
             text_body=message,
             kind=RoomMessageKind.MESSAGE.value,
         )
+        _record_room_post(time.monotonic())
         seq = result.get("seq") if isinstance(result, dict) else None
         return DeliveryOutcome(
             SURFACE_ARI_ROOM,
