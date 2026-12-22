@@ -445,7 +445,7 @@ by the no-upper-clamp rule). Here: **8,367 MiB = 8.171 GiB**, `ceiling_source = 
    8.88 GiB box bound.
 
    **SUPERSEDED (pre-D2) — live (measured 2026-12-21T20:28Z):** the "raise to 4 GiB is void"
-   verdict is **REVERSED** — 4 GiB is the live absolute ceiling hard cap
+   verdict is **REVERSED** — 4 GiB is the live absolute ceiling hard cap (the EXPLICIT `RAM_GUARD_CEILING_MIB` path is NOT clamped to the 4 GiB hard cap — `daemon/services/ram_guard/ceiling.py:137-138` returns `int(ceiling_mib) * MIB` directly).
    (`RAM_GUARD_CEILING_HARD_CAP_BYTES`, `daemon/services/ram_guard/ceiling.py:68`;
    `daemon/config.py:1950-1958`; boot line `per_exec_ceiling=4294967296`, measured
    2026-12-21T10:09:52Z); the live aggregate bound is the fleet/lane ledger
@@ -457,7 +457,7 @@ pre-D2 `3072 MiB` / `3 GiB` knob guidance and the "raise to 4 GiB is void" verdi
 `RAM_GUARD_CEILING_MIB=3072` is a legal **explicit** override (`daemon/config.py:1745-1758`) but is
 **never** the default and **never** the fallback; the live detection-failure fallback is **256 MiB**
 with `ceiling_source="floor-fallback"` (`daemon/services/ram_guard/ceiling.py:144-152`); and the
-**4 GiB** figure is now the **absolute ceiling hard cap**
+**4 GiB** figure is now the **absolute ceiling hard cap** (the EXPLICIT `RAM_GUARD_CEILING_MIB` path is NOT clamped to the 4 GiB hard cap — `daemon/services/ram_guard/ceiling.py:137-138` returns `int(ceiling_mib) * MIB` directly).
 (`RAM_GUARD_CEILING_HARD_CAP_BYTES`, `daemon/services/ram_guard/ceiling.py:68`;
 `daemon/config.py:1950-1958`) — it is **live and binding** (the boot line resolved
 `per_exec_ceiling=4294967296`, measured 2026-12-21T10:09:52Z), so the pre-D2 "4 GiB is void"
@@ -643,7 +643,7 @@ authority for the derivation, the config field is the operator's override.
 |---|---|---|---|---|
 | `RAM_GUARD_CEILING_FRACTION` | **`0.50`** | `gt=0`, `le=1` | `daemon/config.py:1930-1939`; `daemon/services/ram_guard/ceiling.py:60` | The fraction of **`MemAvailable`-AT-SPAWN** one execution may hold. **NOT** the fleet fraction, and **never** a fraction of `MemTotal`. |
 | `RAM_GUARD_CEILING_FLOOR_BYTES` | **`268435456`** (256 MiB) | `ge=67108864` | `daemon/config.py:1940-1949`; `daemon/services/ram_guard/ceiling.py:64` | The clamp's **LOWER BOUND** and the **admission floor**; also the **stated fallback** when `MemAvailable` is unreadable (`ceiling_source="floor-fallback"`, `daemon/services/ram_guard/ceiling.py:144-152`). |
-| `RAM_GUARD_CEILING_HARD_CAP_BYTES` | **`4294967296`** (4 GiB) | `ge=268435456` | `daemon/config.py:1950-1958`; `daemon/services/ram_guard/ceiling.py:68` | The **ABSOLUTE ceiling** one execution can ever be granted, whatever `MemAvailable` says — the ONE exception is the EXPLICIT `RAM_GUARD_CEILING_MIB` path (row L20), which is **not** clamped to it. **Live and binding**: the boot line resolved `per_exec_ceiling=4294967296` (`daemon/api.py:6350-6356`; measured 2026-12-21T10:09:52Z). |
+| `RAM_GUARD_CEILING_HARD_CAP_BYTES` | **`4294967296`** (4 GiB) | `ge=268435456` | `daemon/config.py:1950-1958`; `daemon/services/ram_guard/ceiling.py:68` | caps the DERIVED ceiling (0.50 × MemAvailable-at-spawn, floor 256 MiB, re-derived per spawn); the EXPLICIT `RAM_GUARD_CEILING_MIB` path (row L20) is **not** clamped to it. **Live and binding**: the boot line resolved `per_exec_ceiling=4294967296` (`daemon/api.py:6350-6356`; measured 2026-12-21T10:09:52Z). |
 | `RAM_GUARD_FLEET_FRACTION` | **`0.60`** | `gt=0`, `le=1` | `daemon/config.py:1962-1970` | The **`0.60 × A`** term of the fleet budget. **This is the FLEET fraction — it is NOT the per-command fraction (0.50).** |
 | `RAM_GUARD_FLEET_RESERVE_BYTES` | **`536870912`** (512 MiB) | `ge=0` | `daemon/config.py:1971-1981` | The safety reserve `R` in `A − D − R`. |
 | `RAM_GUARD_FLEET_HARD_CAP_BYTES` | **`6442450944`** (6 GiB) | `ge=1073741824` | `daemon/config.py:1982-1989` | The fleet budget's **absolute cap** — the third member of the `min`. |
