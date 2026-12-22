@@ -7,7 +7,7 @@
 #       the BA read-only db grant).
 #
 # WHAT IT PINS
-#   tests/unit/tools/test_db_select_guard_table_denylist.py  53 nodes — the
+#   tests/unit/tools/test_db_select_guard_table_denylist.py  71 nodes — the
 #       TABLE-DENYLIST contract of the shared SELECT guard
 #       (daemon/tools/db_tools.py):
 #         1. the NORMALIZATION MATRIX — plain / mixed-case / upper-case /
@@ -17,12 +17,16 @@
 #            subclass) whose message names the table, while the near-miss
 #            names (infra_assets_x / x_infra_assets / infraassets), the
 #            string-literal mention, the comment-only mentions and the
-#            benign tables stay ALLOWED;
+#            benign tables stay ALLOWED; the 5 LITERAL-AWARE legs pin the
+#            F1 bypass family (`--` or `/*` INSIDE a literal, a
+#            newline-terminated `--`, an apostrophe inside a comment, a
+#            literal before a real reference);
 #         2. the INDIRECT PATHS — the string-argument read families
 #            (query_to_xml* / table_to_xml* / dblink*) are refused BY
-#            FUNCTION NAME, including an unknown future member (stem + \w*,
-#            fail closed) and the documented dblink_url column false-refusal,
-#            while near-miss names that do NOT begin with a stem stay allowed;
+#            FUNCTION NAME, including an unknown future member
+#            (word-boundary stem + \w*, fail closed) and the documented
+#            dblink_url column false-refusal, while near-miss names that do
+#            NOT begin with a stem stay allowed;
 #         3. the EXEMPTION LIST — TABLE_DENYLIST_EXEMPT_AGENTS is PINNED
 #            EMPTY (fail closed) in both tool modules, the default call
 #            refuses, and enforce_table_denylist=False allows (the mechanism
@@ -31,18 +35,25 @@
 #            ens_db_postgres_select both refuse `infra_assets` BEFORE any
 #            executor is reached (spy pool / spy engine record-and-raise),
 #            with a benign-SELECT positive control proving the tools still
-#            execute;
+#            execute; both seams NAME the refused table (F6, the documented
+#            N9 exception) while every other guard refusal stays
+#            class-name-only;
 #         5. the FIXTURE-TABLE PROOF — an in-memory SQLite database with a
 #            table literally named `infra_assets` holding DUMMY rows: the
 #            guard refuses pre-execution, and the same query executes once
 #            the denylist is disarmed (the refusal is the denylist, not a
 #            missing table);
-#         6. the 5-leg COUNTER-MUTATION matrix (M1 denylist emptied / M2
+#         6. the FAIL-CLOSED + F4 class — SQLScanError (a ValueError) on an
+#            unterminated literal / block comment, the cause named at BOTH
+#            seams, and `SELECT '--' ; DROP TABLE x` refused by the
+#            multi-statement check;
+#         7. the 6-leg COUNTER-MUTATION matrix (M1 denylist emptied / M2
 #            indirect family emptied / M3 a `ba` exemption planted / M4 the
-#            guard no-oped / M5 the normalizer replaced by the identity) —
-#            every leg must RED under its own planted defect (a leg that
-#            stays GREEN is a FAIL, never a skip) and the benign-SELECT
-#            positive control stays green under EVERY mutation.
+#            guard no-oped / M5 the denylist normalizer replaced by the
+#            identity / M6 _scan_sql replaced by the LEGACY literal-blind
+#            pipeline) — every leg must RED under its own planted defect (a
+#            leg that stays GREEN is a FAIL, never a skip) and the
+#            benign-SELECT positive control stays green under EVERY mutation.
 #   tests/test_db_select_guard.py                            40 nodes — the
 #       pre-existing SELECT-only guard contract (no regression).
 #   tests/unit/tools/test_ens_db_tools_select_only.py        17 nodes — the

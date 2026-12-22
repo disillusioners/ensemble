@@ -92,7 +92,12 @@ from sqlmodel import Session
 
 from ._schema_registry import tool
 from ._tool_registry import register_tool_category
-from .db_tools import TABLE_DENYLIST_EXEMPT_AGENTS, _validate_select_only
+from .db_tools import (
+    TABLE_DENYLIST_EXEMPT_AGENTS,
+    DenylistedTableError,
+    SQLScanError,
+    _validate_select_only,
+)
 from .upgrade_journal import iso_plus, mint_nonce, now_iso, parse_iso_utc
 from daemon.constants import (
     VACUUM_IDLE_IN_TXN_TIMEOUT_MS,
@@ -799,6 +804,12 @@ def create_ens_db_tools(
         Returns:
             Markdown table of columns + rows; or structured refusal
             string on guard violation / timeout / engine error.
+
+        The wrong-VALUE refusals stay class-name-only (N9) with ONE
+        exception: a denylisted table/function or an unparsable query
+        (unterminated literal / block comment) is refused with a string
+        that NAMES the object or cause, because that text carries no
+        user-supplied SQL and the agent must know what it may not read.
         """
         # SELECT-only guard runs FIRST (architect §3.1, §7.2). The table
         # denylist is enforced unless this agent is explicitly exempt
@@ -810,7 +821,23 @@ def create_ens_db_tools(
                     agent_id not in TABLE_DENYLIST_EXEMPT_AGENTS
                 ),
             )
+        except (DenylistedTableError, SQLScanError) as exc:
+            # F6 front-door exception to N9 AT THIS SEAM: the denylist and
+            # the fail-closed scan refusals NAME their object/cause. N9
+            # renders the class name only because error text can echo
+            # credentials or bound parameters; these two messages carry no
+            # user-supplied SQL text (a static denylist constant, a fixed
+            # stem family, a fixed cause phrase), and a bare class name
+            # leaves the agent unable to tell WHAT it may not read or WHY
+            # the query was unparsable. The operator trail stays in the log.
+            logger.warning("ens_db_postgres_select select-only-guard: %s", exc)
+            return (
+                f"ERROR: ens_db_postgres_select ({type(exc).__name__}) "
+                f"— query refused: {exc}"
+            )
         except ValueError as exc:
+            # N9: every other guard refusal (forbidden keyword,
+            # multi-statement) keeps the class-name-only shape.
             return _tool_error(SelectOnlyViolation(str(exc)), "ens_db_postgres_select: select-only-guard")
 
         if max_rows <= 0 or max_rows > 5000:
