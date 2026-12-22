@@ -48,6 +48,7 @@ from daemon.rag import health_probe
 from daemon.rag import health_probe_ownership as ownership
 from daemon.rag.config import RAGConfig
 from daemon.services import rag_health_delivery
+from daemon.services.event_registry import record as _event_registry_record
 
 logger = logging.getLogger(__name__)
 
@@ -133,11 +134,49 @@ def _pending_grace_seconds() -> float:
     return value if value > 0 else PENDING_GRACE_SECONDS_DEFAULT
 
 
-# ── STAGE-3 SEAM (no-op by explicit dispatch) ──────────────────────────
+def _surface_delivered(outcomes: Any, surface: str) -> bool:
+    """Did ONE surface really carry the notice? (delivered OR captured).
+
+    A captured payload has NOT arrived (the capture seam is the rig's
+    evidence sink), so it counts as "the surface took the notice" — the
+    same predicate the clearing write uses (N3).
+    """
+    for outcome in outcomes or ():
+        if getattr(outcome, "surface", "") != surface:
+            continue
+        if bool(getattr(outcome, "delivered", False)) or bool(
+            getattr(outcome, "captured", False)
+        ):
+            return True
+    return False
+
+
+def _outage_seconds(state: Any) -> int:
+    """The outage's length in seconds (the latch's own timestamps).
+
+    Computed from the state file's ``alert_fired_at`` → ``recovery_at``
+    (both naive-UTC ISO stamps — the house's ``_now_iso`` posture), never
+    from a wall clock: a malformed stamp yields 0 (the honest "unknown").
+    """
+    started = str(getattr(state, "alert_fired_at", "") or "")
+    ended = str(getattr(state, "recovery_at", "") or "")
+    if not started or not ended:
+        return 0
+    try:
+        from datetime import datetime  # noqa: PLC0415 — stdlib, lazy
+
+        delta = datetime.fromisoformat(ended) - datetime.fromisoformat(started)
+    except ValueError:
+        return 0
+    return max(0, int(delta.total_seconds()))
+
+
+# ── STAGE-3 SEAM (the events are WIRED; the METRIC family is DEFERRED) ──
 #
 # EVENTS (§2.4) — three kinds, recorded via the event registry
 # (``daemon/services/event_registry/``, catalog-first, never affects the
-# alert). KindSpecs land in Stage 3:
+# alert). The KindSpecs live in
+# ``daemon/services/event_registry/catalog.py``:
 #
 #   rag_health_alert_fired      dims: host, check, health_streak,
 #                               fidelity_streak, threshold, owner,
@@ -154,28 +193,67 @@ def _pending_grace_seconds() -> float:
 #   ensemble_rag_health_last_success_timestamp_seconds (gauge)
 #   ensemble_rag_health_last_alert_timestamp_seconds (gauge)
 #   ensemble_rag_health_last_recovery_timestamp_seconds (gauge)
+#
+# ⛔ THE METRIC FAMILY IS DEFERRED (ruling E13's defer-with-statement
+# branch) — it is NOT built in this lane. THE BLOCKER: the shared-SSOT
+# family-count pin (``tests/unit/metrics/test_metrics_family_adjudication.py``
+# — ``len(CATALOG_FAMILY_VERDICTS) == 31``, the ``15 IN`` / ``6 PARTIAL``
+# counts and the registered-vs-verdict set equality) is a file this lane
+# does not own, and the design forbids editing it ("do NOT edit the
+# ``== 31`` pin"). Building the family needs a new ``wiring/w8.py``, a
+# ``CATALOG_FAMILY_VERDICTS`` row (F27), a ``REGISTERED_FAMILIES`` member,
+# a ``FAMILY_SERIES_BANDS`` entry, the label vocabularies, and the four
+# census-pin bumps in that adjudication file — ONE coupled ceremony in
+# ONE commit. The deferral is SAFE because the ALERT path (the chat seat
+# + the room post) is the load-bearing early warning, not the metric;
+# the metric door is 503 ``AUTH_NOT_CONFIGURED`` whenever auth is off.
 
 
 def _emit_event(kind_id: str, **dims: Any) -> None:
-    """STAGE-3 SEAM — the event emit point (no-op in Stage 1).
+    """The EVENT seam — one record into the in-process event registry.
 
-    Wired in Stage 3 to ``event_registry.record(kind_id, **dims)`` with
-    ``service_tag="rag_health_probe"`` and
-    ``module_info="daemon/services/rag_health_job.py"``. ``record()``
-    returning False must never affect the alert.
+    ``record()`` is catalog-first and NEVER raises; its ``False`` return
+    (an unregistered kind) must never affect the alert — the emission is
+    best-effort observability BESIDE the delivery, never a gate.
+
+    The kind ids are LITERALS at the call sites (the registry's bridge
+    census reads the literal kind out of the source — a variable kind id
+    would be invisible to it).
     """
-    logger.debug("[rag-health] event seam (Stage 3): %s %s", kind_id, sorted(dims))
+    try:
+        if kind_id == "rag_health_alert_fired":
+            _event_registry_record("rag_health_alert_fired", **dims)
+        elif kind_id == "rag_health_recovered":
+            _event_registry_record("rag_health_recovered", **dims)
+        elif kind_id == "rag_health_notice_undelivered":
+            _event_registry_record("rag_health_notice_undelivered", **dims)
+        else:
+            logger.debug(
+                "[rag-health] unknown event kind %r — not recorded", kind_id
+            )
+    except Exception as exc:  # noqa: BLE001 — the registry never breaks the alert
+        logger.debug(
+            "[rag-health] event %s could not be recorded (%s: %s)",
+            kind_id,
+            type(exc).__name__,
+            exc,
+        )
 
 
 def _record_metrics(outcome: str, check: str, state: Any) -> None:
-    """STAGE-3 SEAM — the metric emission point (no-op in Stage 1).
+    """THE METRIC SEAM — DEFERRED (ruling E13's defer-with-statement).
 
-    Wired in Stage 3 to the 5-metric family above (or deferred with an
-    explicit statement per ruling E13 if the door owner or the family
-    count pin blocks).
+    The 5-metric family is NOT registered in this lane: the shared-SSOT
+    family-count pin (``len(CATALOG_FAMILY_VERDICTS) == 31`` in
+    ``tests/unit/metrics/test_metrics_family_adjudication.py``) blocks
+    it and that file is not this lane's to edit. Until the family lands,
+    the probe's numbers are observable in the latch file itself
+    (``cycles`` / the two streaks / ``alert_fired_at`` / ``recovery_at``)
+    and in the service log — the seam stays a DOCUMENTED NO-OP.
     """
     logger.debug(
-        "[rag-health] metric seam (Stage 3): outcome=%s check=%s cycles=%s",
+        "[rag-health] metric seam (DEFERRED — E13): outcome=%s check=%s "
+        "cycles=%s",
         outcome,
         check,
         getattr(state, "cycles", None),
@@ -349,34 +427,15 @@ def build_rag_health_probe_executor(
             transition = health_probe._detect_transition(state, new_state)
             host = _strip_userinfo(config.base_url)
 
-            # STAGE-3 SEAM call points (no-op now, §2.3/§2.4 above).
+            # STAGE-3 SEAM call points (§2.3/§2.4 above). The METRIC seam
+            # is a documented no-op (the family is DEFERRED — E13); the
+            # EVENT seam is emitted AFTER the delivery attempt (below), so
+            # its per-surface dims carry the REAL delivery outcome.
             _record_metrics(
                 "ok" if outcome.ok else "failed",
                 check,
                 new_state,
             )
-            if transition == "alert":
-                _emit_event(
-                    "rag_health_alert_fired",
-                    host=host,
-                    check=check,
-                    health_streak=int(new_state.health_consecutive_failures or 0),
-                    fidelity_streak=int(new_state.fidelity_consecutive_failures or 0),
-                    threshold=int(threshold),
-                    owner="daemon",
-                    seat_delivered=False,
-                    room_delivered=False,
-                    reason=str(new_state.last_failure_reason or ""),
-                )
-            elif transition == "recovery":
-                _emit_event(
-                    "rag_health_recovered",
-                    host=host,
-                    outage_seconds=0,  # Stage 3 computes it from alert_fired_at
-                    owner="daemon",
-                    seat_delivered=False,
-                    room_delivered=False,
-                )
 
             # E8 — the pending notice is set AT THE SAME SAVE that
             # records the transition edge (a daemon death between the
@@ -396,6 +455,7 @@ def build_rag_health_probe_executor(
         # ── DELIVERY (outside the lock — §5.3 item 4) ─────────────────
         pending = getattr(new_state, "pending_notice", "") or ""
         pending_since = _pending_since_int(new_state)
+        outcomes: list[Any] = []
         # int - int (R3): the clock and the field are the same type.
         pending_age = max(0, _now_epoch_seconds() - pending_since)
         # F-05/F23: a pending carrying the deferred-clear marker was
@@ -462,6 +522,51 @@ def build_rag_health_probe_executor(
                     pending_age,
                     grace,
                 )
+
+        # ── the TRANSITION events (AFTER the delivery — §2.4) ──────────
+        # The per-surface dims carry the REAL delivery outcome of the
+        # notice (a dim that is always False would be a lie). The block is
+        # wrapped: telemetry must NEVER skip the clearing write below.
+        try:
+            seat_delivered = _surface_delivered(
+                outcomes, rag_health_delivery.SURFACE_ARI_SEAT
+            )
+            room_delivered = _surface_delivered(
+                outcomes, rag_health_delivery.SURFACE_ARI_ROOM
+            )
+            if transition == "alert":
+                _emit_event(
+                    "rag_health_alert_fired",
+                    host=host,
+                    check=check,
+                    health_streak=int(
+                        new_state.health_consecutive_failures or 0
+                    ),
+                    fidelity_streak=int(
+                        new_state.fidelity_consecutive_failures or 0
+                    ),
+                    threshold=int(threshold),
+                    owner="daemon",
+                    seat_delivered=seat_delivered,
+                    room_delivered=room_delivered,
+                    reason=str(new_state.last_failure_reason or ""),
+                )
+            elif transition == "recovery":
+                _emit_event(
+                    "rag_health_recovered",
+                    host=host,
+                    outage_seconds=_outage_seconds(new_state),
+                    owner="daemon",
+                    seat_delivered=seat_delivered,
+                    room_delivered=room_delivered,
+                )
+        except Exception as exc:  # noqa: BLE001 — telemetry never breaks the cycle
+            logger.debug(
+                "[rag-health] the transition event could not be emitted "
+                "(%s: %s)",
+                type(exc).__name__,
+                exc,
+            )
 
         # ── RE-LOCK → RE-LOAD → CLEAR IF STILL OURS (N1a/F-05) ────────
         if delivered_pending_kind and ok_to_clear:

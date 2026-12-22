@@ -1,0 +1,521 @@
+#!/usr/bin/env bash
+# =============================================================================
+# Test Pack: rag_health_probe_engine_migration_unit_test
+#
+# Lane: feature/rag-health-probe-engine-migration (PHASE 2, STAGE 2b — the
+#       mutation matrix + the metrics/events seam).
+#
+# WHAT IT PINS (the three Phase-2 test files):
+#   tests/unit/services/test_maintenance_fast_tick.py     (M1, M1b, P1, I1b,
+#                                                         M5, A4, A8, A1, the
+#                                                         registration-order
+#                                                         pin, the committed
+#                                                         Phase-0 gate)
+#   tests/unit/services/test_rag_health_job.py            (the adapter: the
+#                                                         one-request rule, the
+#                                                         offload, the
+#                                                         save-before-deliver,
+#                                                         the clearing write,
+#                                                         the heartbeat, the
+#                                                         engine, M6 + its
+#                                                         forced re-lock arm,
+#                                                         N3, the events, the
+#                                                         capture-only warning,
+#                                                         the never-raises
+#                                                         contract, the busy
+#                                                         skip, the dangling
+#                                                         marker, the corrupt
+#                                                         pending_since)
+#   tests/unit/scripts/test_rag_health_probe_ownership.py (M2, M2b, M2c, the
+#                                                         receipt reasons, the
+#                                                         pending re-delivery +
+#                                                         clearing)
+#
+# PLUS the COMMITTED Phase-0 cadence gate (reused, never re-implemented):
+#   tests/unit/services/_enumerate_maintenance_jobs.py --check <fixture>
+#     --expect-added rag_health_probe   ⇒ exit 0, 10 rules GREEN, A = 16,
+#     B = 15, and the committed fixture's sha256 unchanged.
+#
+# THE RED/GREEN CEREMONY (design §6 — the mutation matrix)
+#   Every mutation is PLANTED IN PLACE, the pinned test is run and MUST go
+#   RED, the source is RESTORED, and the same test MUST go GREEN again.  A
+#   pin that is not mutation-proven proves nothing, so a leg that does not
+#   turn RED is a PACK FAILURE (not a skip).
+#
+# ⚠️ THE PACK MUTATES THE SOURCE IN PLACE (and restores it).  Run it in an
+#    EXCLUSIVE worktree — never concurrently with another lane.
+#
+# CONTRACT (the fences are CARRIED HERE)
+#   - PER-VARIABLE env scrub (a `POSTGRES_*` glob in `env -u` is a SILENT
+#     NO-OP — bash does not glob env-var names).
+#   - ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 + ENSEMBLE_RAM_GUARD=0 pinned
+#     EXPLICITLY (the boot sweep kills live ensemble-exec units).
+#   - A FENCE SELF-TEST (the discriminating pair: the same child WITH and
+#     WITHOUT the scrub — a leg that passes identically proves nothing).
+#   - PYTHONDONTWRITEBYTECODE=1, a NON-VOLATILE scratch root, a FAKE_HOME
+#     (never a HOME-derived live-shaped path), PYTHONPATH="$PWD",
+#     PYTHON_BIN overridable, SERIAL (-p no:xdist -p no:randomly).
+#   - SLICING PROOF: every declared file must collect >=1 node.
+#   - VACUOUS-VERDICT GUARD: zero passed tests or no summary line = FAIL.
+#   - Output: header, the legs, `RESULT: PASS|FAIL|TIMEOUT`.
+#   - Exit: 0 PASS / 1 FAIL / 124 TIMEOUT.
+#
+# LANE: no DB, no daemon boot, no systemd action, NO live RAG load (the
+#       probes are faked; the runner leg talks to a LOCAL fake host).
+#
+# Expected runtime: < 5 min (the mutation ceremony dominates).
+# =============================================================================
+set -u
+
+PACK_NAME="rag_health_probe_engine_migration_unit_test"
+
+echo "=== Test Pack: ${PACK_NAME} ==="
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+cd "$PROJECT_DIR" || { echo "RESULT: FAIL (cannot cd to ${PROJECT_DIR})"; exit 1; }
+
+# ── the interpreter (overridable; the worktree carries no .venv) ─────────
+if [ -z "${PYTHON_BIN:-}" ]; then
+  if [ -x "$PROJECT_DIR/.venv/bin/python" ]; then
+    PYTHON_BIN="$PROJECT_DIR/.venv/bin/python"
+  elif [ -x "/home/nea/ensemble-src/.venv/bin/python" ]; then
+    PYTHON_BIN="/home/nea/ensemble-src/.venv/bin/python"
+  else
+    echo "FATAL: no python interpreter found (set PYTHON_BIN)" >&2
+    echo "RESULT: FAIL"
+    exit 1
+  fi
+fi
+
+UNIT_FILES=(
+  tests/unit/services/test_maintenance_fast_tick.py
+  tests/unit/services/test_rag_health_job.py
+  tests/unit/scripts/test_rag_health_probe_ownership.py
+)
+
+for f in "${UNIT_FILES[@]}"; do
+  if [ ! -f "$f" ]; then
+    echo "FATAL: required test file missing: $f" >&2
+    echo "RESULT: FAIL"
+    exit 1
+  fi
+done
+
+# ── the per-variable env scrub (never a POSTGRES_* glob) ─────────────────
+SCRUB=(
+  -u POSTGRES_HOST -u POSTGRES_PORT -u POSTGRES_USER -u POSTGRES_PASSWORD
+  -u POSTGRES_DB -u POSTGRES_URL -u DATABASE_URL -u ENSEMBLE_DB_DSN
+  -u PGHOST -u PGPORT -u PGUSER -u PGPASSWORD -u PGDATABASE
+  -u SSL_CERT_FILE -u SSL_CERT_DIR
+  -u OPENAI_API_KEY
+  # the lane's own names — the child must NOT inherit an armed switch
+  -u RAG_HEALTH_STATE_FILE -u RAG_HEALTH_CAPTURE_FILE -u RAG_HEALTH_CAPTURE_ONLY
+  -u LIGHTRAG_HOST -u LIGHTRAG_API_KEY -u LIGHTRAG_WORKSPACE -u LIGHTRAG_TIMEOUT
+)
+
+# ── a NON-VOLATILE scratch root (never a HOME-derived live-shaped path) ───
+SCRATCH_ROOT="${PACK_SCRATCH_ROOT:-/tmp/rag-health-probe-engine-migration-pack}"
+rm -rf "$SCRATCH_ROOT" 2>/dev/null
+mkdir -p "$SCRATCH_ROOT/mutations" "$SCRATCH_ROOT/backup" || {
+  echo "RESULT: FAIL (cannot create $SCRATCH_ROOT)"; exit 1; }
+FAKE_HOME="$SCRATCH_ROOT/fake-home"
+mkdir -p "$FAKE_HOME" && chmod 700 "$FAKE_HOME"
+
+echo "--- interpreter: $PYTHON_BIN"
+echo "--- scratch root: $SCRATCH_ROOT"
+
+# ── the FENCE SELF-TEST (the discriminating pair) ────────────────────────
+SENTINEL="SENTINEL-$$-must-not-reach-the-child"
+PROBE='import os,sys; sys.exit(0 if os.environ.get("OPENAI_API_KEY") is None else 1)'
+export OPENAI_API_KEY="$SENTINEL"
+if env "${SCRUB[@]}" "$PYTHON_BIN" -c "$PROBE"; then
+  echo "fence self-test: SCRUBBED child sees no OPENAI_API_KEY  [OK]"
+  FENCE_LEG="OK"
+else
+  echo "fence self-test: SCRUBBED child still sees OPENAI_API_KEY  [FAIL]"
+  FENCE_LEG="FAIL"
+fi
+if "$PYTHON_BIN" -c "$PROBE"; then
+  echo "fence self-test: CONTROL child (no scrub) does NOT see the sentinel  [FAIL]"
+  FENCE_LEG="FAIL"
+else
+  echo "fence self-test: CONTROL child (no scrub) sees the sentinel  [OK — the scrub leg is meaningful]"
+fi
+unset OPENAI_API_KEY
+if [ "$FENCE_LEG" != "OK" ]; then
+  echo "RESULT: FAIL (the env fence is not proven)"
+  exit 1
+fi
+
+# ── the common pytest invocation ─────────────────────────────────────────
+run_pytest() {  # run_pytest <out-file> <args...>
+  local out="$1"; shift
+  timeout 300 env \
+    "${SCRUB[@]}" \
+    ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 \
+    ENSEMBLE_RAM_GUARD=0 \
+    ENSEMBLE_SELF_ENV=dev \
+    PYTHONDONTWRITEBYTECODE=1 \
+    HOME="$FAKE_HOME" \
+    PYTHONPATH="$PWD" \
+    PYTEST_TIMEOUT=280 \
+    "$PYTHON_BIN" -m pytest \
+      -q \
+      -p no:xdist \
+      -p no:randomly \
+      --tb=short \
+      --color=no \
+      --override-ini="addopts=" \
+      --override-ini="timeout=280" \
+      "$@" > "$out" 2>&1
+  return $?
+}
+
+# ── SLICING PROOF: every declared file must collect >=1 node ─────────────
+echo "--- collect-only slicing proof ---"
+COLLECT_OUT="$SCRATCH_ROOT/collect.txt"
+run_pytest "$COLLECT_OUT" --collect-only "${UNIT_FILES[@]}"
+COLLECT_RC=$?
+if [ "$COLLECT_RC" -ne 0 ]; then
+  echo "FATAL: collect-only failed (rc=$COLLECT_RC)" >&2
+  tail -40 "$COLLECT_OUT" >&2
+  echo "RESULT: FAIL"
+  exit 1
+fi
+for f in "${UNIT_FILES[@]}"; do
+  if ! grep -q "$(basename "$f")" "$COLLECT_OUT"; then
+    echo "FATAL: $f contributed no collected node" >&2
+    echo "RESULT: FAIL"
+    exit 1
+  fi
+done
+echo "--- slicing proof OK (3 files collected) ---"
+
+# ══════════════════════════════════════════════════════════════════════════
+# LEG 0 — the GREEN baseline
+# ══════════════════════════════════════════════════════════════════════════
+echo
+echo "--- leg 0: the GREEN baseline (3 files) ---"
+OUT="$SCRATCH_ROOT/baseline.txt"
+run_pytest "$OUT" "${UNIT_FILES[@]}"
+BASE_RC=$?
+cat "$OUT"
+if [ "$BASE_RC" -eq 124 ]; then
+  echo "RESULT: TIMEOUT"
+  exit 124
+fi
+if ! grep -qE "[0-9]+ passed" "$OUT"; then
+  echo "FATAL: no pytest summary line — a vacuous PASS is refused" >&2
+  echo "RESULT: FAIL"
+  exit 1
+fi
+if grep -qE "^0 passed" "$OUT"; then
+  echo "FATAL: zero tests passed — a vacuous PASS is refused" >&2
+  echo "RESULT: FAIL"
+  exit 1
+fi
+if [ "$BASE_RC" -ne 0 ]; then
+  echo "RESULT: FAIL (the GREEN baseline is red)"
+  exit 1
+fi
+echo "--- leg 0: GREEN baseline OK ---"
+
+# ══════════════════════════════════════════════════════════════════════════
+# LEG 1 — the COMMITTED Phase-0 cadence gate (reused, never re-implemented)
+# ══════════════════════════════════════════════════════════════════════════
+echo
+echo "--- leg 1: the committed enumerator gate ---"
+GATE_OUT="$SCRATCH_ROOT/gate.txt"
+timeout 300 env \
+  "${SCRUB[@]}" \
+  PYTHONDONTWRITEBYTECODE=1 \
+  HOME="$FAKE_HOME" \
+  PYTHONPATH="$PWD" \
+  "$PYTHON_BIN" -I tests/unit/services/_enumerate_maintenance_jobs.py . \
+    --check tests/unit/services/fixtures/maintenance_jobs_baseline.json \
+    --expect-added rag_health_probe > "$GATE_OUT" 2>&1
+GATE_RC=$?
+if [ "$GATE_RC" -ne 0 ]; then
+  echo "FATAL: the committed enumerator gate is RED (rc=$GATE_RC)" >&2
+  tail -40 "$GATE_OUT" >&2
+  echo "RESULT: FAIL"
+  exit 1
+fi
+echo "--- leg 1: the enumerator gate is GREEN (exit 0) ---"
+
+# ══════════════════════════════════════════════════════════════════════════
+# THE MUTATION CEREMONY (design §6)
+# ══════════════════════════════════════════════════════════════════════════
+echo
+echo "--- the mutation ceremony (plant RED, restore GREEN) ---"
+
+# the mutator: an EXACT-string replacement that MUST occur exactly once
+cat > "$SCRATCH_ROOT/mutate.py" <<'PYEOF'
+"""Plant a mutation: an exact-string replacement that must occur EXACTLY
+once (a drifted source is a LOUD failure, never a silent no-op)."""
+import shutil
+import sys
+from pathlib import Path
+
+target, old_file, new_file = (Path(a) for a in sys.argv[1:4])
+text = target.read_text(encoding="utf-8")
+old = old_file.read_text(encoding="utf-8")
+new = new_file.read_text(encoding="utf-8")
+count = text.count(old)
+if count != 1:
+    sys.stderr.write(
+        f"MUTATION REFUSED: {target} contains the snippet {count} time(s) "
+        f"(exactly 1 required) — the source drifted\n"
+    )
+    raise SystemExit(2)
+shutil.copy2(target, target.with_suffix(target.suffix + ".packbak"))
+target.write_text(text.replace(old, new), encoding="utf-8")
+print(f"mutated {target}")
+PYEOF
+
+cat > "$SCRATCH_ROOT/restore.py" <<'PYEOF'
+"""Restore a mutated file from the pack's backup."""
+import shutil
+import sys
+from pathlib import Path
+
+target = Path(sys.argv[1])
+backup = target.with_suffix(target.suffix + ".packbak")
+if backup.exists():
+    shutil.copy2(backup, target)
+    backup.unlink()
+    print(f"restored {target}")
+else:
+    sys.stderr.write(f"NO BACKUP for {target}\n")
+    raise SystemExit(3)
+PYEOF
+
+MUTATED_FILES=()
+restore_all() {
+  for f in "${MUTATED_FILES[@]:-}"; do
+    [ -n "$f" ] || continue
+    "$PYTHON_BIN" "$SCRATCH_ROOT/restore.py" "$f" >/dev/null 2>&1 || true
+  done
+}
+trap restore_all EXIT INT TERM
+
+MUTATION_FAILURES=0
+
+mutation_leg() {
+  # $1 = leg id, $2 = target file, $3 = old snippet file, $4 = new snippet
+  #      file, $5 = test file, $6 = -k expression
+  local leg="$1" target="$2" oldf="$3" newf="$4" testf="$5" kexpr="$6"
+  local red_out="$SCRATCH_ROOT/${leg}-red.txt" green_out="$SCRATCH_ROOT/${leg}-green.txt"
+
+  MUTATED_FILES+=("$target")
+  if ! "$PYTHON_BIN" "$SCRATCH_ROOT/mutate.py" "$target" "$oldf" "$newf"; then
+    echo "MUTATION ${leg}: REFUSED (the source drifted) — the leg is INADMISSIBLE"
+    MUTATION_FAILURES=$((MUTATION_FAILURES + 1))
+    "$PYTHON_BIN" "$SCRATCH_ROOT/restore.py" "$target" >/dev/null 2>&1 || true
+    return
+  fi
+
+  run_pytest "$red_out" "$testf" -k "$kexpr"
+  local red_rc=$?
+  if [ "$red_rc" -eq 0 ]; then
+    echo "MUTATION ${leg}: NO RED — the pinned test still passes with the mutation planted  [FAIL]"
+    MUTATION_FAILURES=$((MUTATION_FAILURES + 1))
+  elif [ "$red_rc" -eq 124 ]; then
+    echo "MUTATION ${leg}: TIMEOUT  [FAIL]"
+    MUTATION_FAILURES=$((MUTATION_FAILURES + 1))
+  else
+    echo "MUTATION ${leg}: RED as expected (rc=$red_rc) — $(grep -E '^(FAILED|ERROR)' "$red_out" | head -2 | tr '\n' ' ')"
+  fi
+
+  "$PYTHON_BIN" "$SCRATCH_ROOT/restore.py" "$target" >/dev/null 2>&1
+  run_pytest "$green_out" "$testf" -k "$kexpr"
+  local green_rc=$?
+  if [ "$green_rc" -ne 0 ]; then
+    echo "MUTATION ${leg}: NOT GREEN after the restore (rc=$green_rc)  [FAIL]"
+    tail -20 "$green_out"
+    MUTATION_FAILURES=$((MUTATION_FAILURES + 1))
+  else
+    echo "MUTATION ${leg}: GREEN after the restore — the pin is proven"
+  fi
+}
+
+M="$SCRATCH_ROOT/mutations"
+
+# ── M1 — the fast lane's own task is not created ────────────────────────
+cat > "$M/m1.old" <<'EOF'
+                self._job_tasks[fast_job.name] = asyncio.create_task(
+                    self._job_loop(fast_job)
+                )
+EOF
+cat > "$M/m1.new" <<'EOF'
+                pass  # MUTATION M1: the per-job task is never created
+EOF
+mutation_leg "M1" daemon/services/maintenance.py "$M/m1.old" "$M/m1.new" \
+  tests/unit/services/test_maintenance_fast_tick.py \
+  "test_m1_the_fast_lane_runs_on_its_own_tick"
+
+# ── M1b — the main loop no longer skips the fast jobs ───────────────────
+cat > "$M/m1b.old" <<'EOF'
+            if job.check_interval_seconds is not None:
+                continue
+EOF
+cat > "$M/m1b.new" <<'EOF'
+            if job.check_interval_seconds is not None:
+                pass  # MUTATION M1b: the main loop no longer skips it
+EOF
+mutation_leg "M1b" daemon/services/maintenance.py "$M/m1b.old" "$M/m1b.new" \
+  tests/unit/services/test_maintenance_fast_tick.py \
+  "test_m1b_the_main_loop_never_invokes_a_fast_job"
+
+# ── M5 — the house CancelledError swallow is removed ────────────────────
+cat > "$M/m5.old" <<'EOF'
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+EOF
+cat > "$M/m5.new" <<'EOF'
+            await task  # MUTATION M5: the house swallow is gone
+EOF
+mutation_leg "M5" daemon/services/maintenance.py "$M/m5.old" "$M/m5.new" \
+  tests/unit/services/test_maintenance_fast_tick.py \
+  "test_m5_stop_swallows_the_job_task_cancellation"
+
+# ── I1b — one more token changed in the moved body ──────────────────────
+cat > "$M/i1b.old" <<'EOF'
+            job.consecutive_skips = 0
+EOF
+cat > "$M/i1b.new" <<'EOF'
+            job.consecutive_skips = 1  # MUTATION I1b: one token changed
+EOF
+mutation_leg "I1b" daemon/services/maintenance.py "$M/i1b.old" "$M/i1b.new" \
+  tests/unit/services/test_maintenance_fast_tick.py \
+  "test_i1b_the_run_one_extraction_changed_exactly_one_token"
+
+# ── M2 — the lease no longer stands the peer down ───────────────────────
+cat > "$M/m2.old" <<'EOF'
+    if age < OWNER_LEASE_SECONDS:
+        return True, "owner_lease"
+EOF
+cat > "$M/m2.new" <<'EOF'
+    if age < OWNER_LEASE_SECONDS:
+        return False, "lease_unreadable"  # MUTATION M2: no stand-down
+EOF
+mutation_leg "M2" daemon/rag/health_probe_ownership.py "$M/m2.old" "$M/m2.new" \
+  tests/unit/scripts/test_rag_health_probe_ownership.py \
+  "test_m2_a_fresh_daemon_heartbeat_stands_the_peer_down"
+
+# ── M2b — the busy skip is removed ──────────────────────────────────────
+cat > "$M/m2b.old" <<'EOF'
+        except OSError:
+            acquired = False  # busy — the peer holds the lock
+EOF
+cat > "$M/m2b.new" <<'EOF'
+        except OSError:
+            acquired = True  # MUTATION M2b: the busy skip is gone
+EOF
+mutation_leg "M2b" daemon/rag/health_probe_ownership.py "$M/m2b.old" "$M/m2b.new" \
+  tests/unit/scripts/test_rag_health_probe_ownership.py \
+  "test_m2b_a_held_lock_is_busy"
+
+# ── M2c — the lease reader fails CLOSED on a corrupt sidecar ─────────────
+cat > "$M/m2c.old" <<'EOF'
+    except (TypeError, ValueError):
+        return False, "lease_unreadable"
+EOF
+cat > "$M/m2c.new" <<'EOF'
+    except (TypeError, ValueError):
+        return True, "owner_lease"  # MUTATION M2c: fail-CLOSED
+EOF
+mutation_leg "M2c" daemon/rag/health_probe_ownership.py "$M/m2c.old" "$M/m2c.new" \
+  tests/unit/scripts/test_rag_health_probe_ownership.py \
+  "test_m2c_a_corrupt_sidecar_is_unreadable"
+
+# ── M6 — the post-delivery clearing write never happens ─────────────────
+cat > "$M/m6.old" <<'EOF'
+                if ownership.clear_delivered_pending(
+                    current,
+                    (delivered_pending_kind, delivered_pending_since),
+                ):
+EOF
+cat > "$M/m6.new" <<'EOF'
+                if False:  # MUTATION M6: the clearing write is gone
+EOF
+mutation_leg "M6" daemon/services/rag_health_job.py "$M/m6.old" "$M/m6.new" \
+  tests/unit/services/test_rag_health_job.py \
+  "test_the_post_delivery_clear_removes_the_pending"
+
+# ── M6b — the writer clears the pending even when it cannot re-lock ─────
+cat > "$M/m6b.old" <<'EOF'
+                    deferred_clear = (
+                        delivered_pending_kind,
+                        delivered_pending_since,
+                    )
+EOF
+cat > "$M/m6b.new" <<'EOF'
+                    deferred_clear = (
+                        delivered_pending_kind,
+                        delivered_pending_since,
+                    )
+                    _m6b_state = health_probe.load_state(state_path)
+                    ownership.clear_delivered_pending(
+                        _m6b_state,
+                        (delivered_pending_kind, delivered_pending_since),
+                    )
+                    health_probe.save_state_atomic(state_path, _m6b_state)
+EOF
+mutation_leg "M6b" daemon/services/rag_health_job.py "$M/m6b.old" "$M/m6b.new" \
+  tests/unit/services/test_rag_health_job.py \
+  "test_m6_the_forced_re_lock_failure_defers_the_clear"
+
+# ── the CORRUPT pending_since — the loader's int branch stops swallowing ──
+cat > "$M/corrupt.old" <<'EOF'
+                kwargs[field_name] = int(value)
+EOF
+cat > "$M/corrupt.new" <<'EOF'
+                kwargs[field_name] = value  # MUTATION: the corrupt value survives
+EOF
+mutation_leg "CORRUPT_PENDING_SINCE" daemon/rag/health_probe.py \
+  "$M/corrupt.old" "$M/corrupt.new" \
+  tests/unit/services/test_rag_health_job.py \
+  "test_a_corrupt_pending_since_loads_as_zero"
+
+# ── the DANGLING marker — presence-only suppression (the F1 regression) ──
+cat > "$M/dangling.old" <<'EOF'
+    kind, since = payload
+    if (getattr(state, "pending_notice", "") or "") != kind:
+        return False
+    try:
+        current_since = int(getattr(state, "pending_since", 0) or 0)
+    except (TypeError, ValueError):
+        return False
+    return current_since == int(since)
+EOF
+cat > "$M/dangling.new" <<'EOF'
+    kind, since = payload
+    return True  # MUTATION: presence-only (the dangling-marker regression)
+EOF
+mutation_leg "DANGLING_MARKER" daemon/rag/health_probe_ownership.py \
+  "$M/dangling.old" "$M/dangling.new" \
+  tests/unit/services/test_rag_health_job.py \
+  "test_a_dangling_marker_does_not_suppress_the_delivery"
+
+# ══════════════════════════════════════════════════════════════════════════
+# the verdict
+# ══════════════════════════════════════════════════════════════════════════
+restore_all
+MUTATED_FILES=()
+
+if [ "$MUTATION_FAILURES" -ne 0 ]; then
+  echo ""
+  echo "MUTATION CEREMONY: ${MUTATION_FAILURES} leg(s) FAILED — a pin that is not mutation-proven proves nothing"
+  echo "RESULT: FAIL"
+  exit 1
+fi
+
+echo ""
+echo "MUTATION CEREMONY: every leg turned RED when planted and GREEN when restored"
+echo "SUMMARY: the GREEN baseline + the committed enumerator gate + the mutation ceremony"
+echo "RESULT: PASS"
+exit 0
