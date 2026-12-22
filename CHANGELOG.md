@@ -6,7 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## [Unreleased] — 2026-12-21
+## [Unreleased] — 2026-12-22
+
+## [v0.32.135] — 2026-12-22
 
 ### Q&A template retirement (S2, qa-more-detail-shell-default) — the legacy Q&A template renderer is deleted; legacy views convert lazily on read (stage-only, no promote)
 
@@ -24,6 +26,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Pre-existing C7 orphan-pair defect (disclosed, NOT fixed):** one live orphan view id (`96a19721`) does not verify — its page file was overwritten by a later publish of a different view (`96a19721` has 4 answers), so the URL serves the other view. OUT of S2 scope; not caused by S2.
 - **Accepted coverage gap:** browser-level mermaid rendering inside the shell's detail iframe is unit-covered only.
 - **Release pins:** stage only, NO promote; rides the next cut after v0.32.115; ONE new migration (3 additive nullable columns).
+
+### Event-loop starvation: the ephemeral post-call reconciler moves OFF the event loop (Part A)
+
+- `daemon/tools/bash.py`: the post-call reconciler (`_ephemeral_post_call_reconcile`) now runs in a default-executor worker thread at all three call sites (success arm, plain-timeout arm, RAM-breach-coincident-timeout arm) through the new `_ephemeral_post_call_reconcile_offloop`. The tool-result CONTENT is byte-identical (pinned by tests) — only the TIMING moves.
+- New kill switch `ENSEMBLE_EPHEMERAL_RECONCILE_OFFLOOP` (default ON; `0`/`false`/`no`/`off` restores the inline sync path). It is INDEPENDENT of `ENSEMBLE_EPHEMERAL_REDIRECT`, so the offload can be reverted without disabling reconciliation.
+- `daemon/services/ephemeral_manifest.py`: `_anchored_rest` is LEXICAL-FIRST for absolute paths (the ~8.7 k per-delta `os.path.realpath` calls leave the event loop); the realpath fallback is kept for paths with no lexical `.agents` anchor and for relative paths.
+- `classify_path_detailed` takes an optional per-reconcile `memo` (keyed by the anchored rest) — no module-level cache, no locks.
+- The `git status --porcelain -uall -- .agents` pathspec is UNCHANGED: a narrower spec cannot be proven equivalent to the dynamic per-project manifest layer, so it was dropped rather than guessed.
+- MEASURED (fenced mktemp fixture, 8,721 untracked durable `.agents` paths): realpath calls per reconcile 8,721 → 0; `git status` median 0.039 s → 0.041 s; reconcile wall median 6.48 s → 5.68 s.
+- REFUTATION of the earlier cost model: the reconcile costs ~6.5 s on this host and its DOMINANT cost is the MANIFEST MATCHER (~600 µs/path), not the realpaths (~22 µs each) — the OFF-LOAD is the decisive lever; ~5.6 s of matcher cost remains and is flagged for a follow-up commission (one PurePath per classify + a compiled-pattern cache).
+
+### Readiness: an ADVISORY-ONLY event-loop lag surface (nothing armed)
+
+- `daemon/services/readiness.py`, `daemon/api.py`, `daemon/services/wedge_capture/watchdog.py`: `/readyz` gains an ADDITIVE `detail.loop_lag` block (subject `event_loop`) carrying the lag histogram (max / p95 / loop_unresponsive_s), the refresher's own drift and the band. The OFF-state body stays byte-identical; `status`, `components` and `reasons` are untouched.
+- Bands: ADVISORY at p95 ≥ 1.0 s. FAIL-CANDIDATE (REPORTED, NEVER ARMED) at `loop_unresponsive_s` ≥ 5 s at refresh, or histogram max ≥ 5 s in two consecutive refreshes, or composite age ≥ 3× the refresh interval.
+- NOTHING IS ARMED (`fail_armed: false`, `arming: deferred-separate-step`): arming the readiness failure before the loop fix lands would hold readyz red continuously and block every promote — including the one that carries the fix.
+- The advisory reports the LOOP, not the component: the 1 s-class readiness probes were STARVED by the stall, not broken (readyz went red 3× for the wrong reason — a database probe timeout and a checkpoint-saver timeout that were both starvation artifacts).
+
+### Part B — plan only (no code, no slot)
+
+- `.agents/shared/planning/sonic-team/loop-starve-fix/part-b-token-count-offload-plan.md`: the remaining ON-LOOP token-estimate passes in the compaction pre-call path, the per-message token memo, the invariants (never under-estimate — CLE prevention; `ENSEMBLE_TOKEN_COUNT_EXACT=1` byte-identical), the soak shape and the kill-switch story. Part B is its own later commission with its own soak, AFTER Part A. Its plan REFUTES the proposed "reuse the hook's payload_tokens for the dedup predicate" mechanism: the hook measures the LLM-bound channel (a superset) while the engine measures the checkpoint channel, so that reuse would move the dedup decision; the plan reaches the same −3 on-loop passes byte-identically inside the engine instead.
 ## [v0.32.134] — 2026-12-22
 
 ### Satellite version-corroboration defect (E13 exe-mtime fix) + PORT/HOST main-probe pass-through — staged only, no promote
