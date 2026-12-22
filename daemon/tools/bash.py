@@ -2257,7 +2257,10 @@ async def bash(
 
     except asyncio.CancelledError:
         # Cancellation at EITHER await point — the ARM (``_arm_prepared``,
-        # bash.py:1789) or the WAIT (``wait_for``).
+        # the ``_armed = await _arm_prepared(prepared)`` call in the
+        # ``prepared.enforcer is not None`` branch — bash.py:1804 at the
+        # approver-note commit; the earlier ``:1789`` cite was stale) or
+        # the WAIT (``wait_for``).
         # THE ARM POINT is closed INSIDE ``arm_prepared``
         # (daemon/services/ram_guard/spawn.py, iteration 002): a cancel
         # landing inside ``enforcer.arm()`` finds the minted unit by its

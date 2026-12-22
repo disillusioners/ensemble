@@ -1373,16 +1373,53 @@ def _abandon_arm(enforcer: Any, prepared: PreparedSpawn) -> None:
     ``terminate`` / ``release`` read ``handle.unit`` and the bus, never a
     pid.  The handle built here therefore carries ``pid=pgid=0`` and is
     NEVER handed to a pid-bearing enforcer — a tracked preparation has
-    ``unit=None`` and takes the no-unit path (asyncio already killed its
-    child; there is nothing else to stop).
+    ``unit=None`` and takes the no-unit path (asyncio's transport cleanup
+    already killed its DIRECT child; that is the direct child ONLY — a
+    shell-string payload's GRANDCHILDREN survive it, measured by the
+    approver 3/3 probes — so "there is nothing else to stop" is true for
+    the child and NOT for its tree).
 
     ORDER: stop the unit (the kill REQUEST, then the stop CONFIRMATION
     through ``release_armed`` → ``cleanup_unit``), THEN return the ledger
     grant — the paper never comes back before the payload is confirmed
     dead.  NOTHING here may raise past the cleanup: every step swallows
     ``BaseException`` (a second cancellation must not skip the release).
+
+    **THE PAPER IS GATED ON THE STOP CONFIRMATION (approver note 3 — the
+    mirror of the C-1 invariant the wait path enforces in ``bash.py``).**
+    ``release_armed`` returns the confirmation, and the ledger grant
+    (``release_prepared``) is returned ONLY when the stop is CONFIRMED.
+    An UNCONFIRMED stop HOLDS the paper: the grant stays in the ledger —
+    the payload may still be alive and must stay accounted — until the
+    TTL net reclaims it (``INFLIGHT_TTL_S = 5.0``, ``budget.py``), and the
+    case is LOGGED with the unit named.  Before the gate the paper came
+    back whether or not the stop was confirmed: paper back, payload alive,
+    unaccounted — the very shape this function exists to kill.  A NO-UNIT
+    (tracked) preparation has nothing to stop; its paper is returned
+    unconditionally.
+
+    TWO PRE-EXISTING LIMITS OF THE CONFIRMATION (named, not fixed here):
+    (1) the D-Bus in-flight window — if the ``systemd-run`` client's
+    ``StartTransientUnit`` is still in flight when the stop runs, the
+    unit can START after the stop attempt (the stop lands on a unit the
+    manager has not created yet); (2) ``_stop_ok`` (``linux_cgroup.py``)
+    treats rc=5 "not loaded" as a SUCCESSFUL stop, so a cancel inside
+    ``arm()`` can report a CONFIRMED stop for a unit that has not started
+    yet.  Both predate this lane.
+
+    THE LANE PATH, DISCLOSED: the lane's ``finally`` → ``_ram_lane_release``
+    returns the ledger grant by ``reservation_id`` UNCONDITIONALLY
+    (v0.32.49, LEDGER-FIRST — the register-never-called stranding fix), so
+    on the ``bash.py`` / ``proc_tools.py`` path a held paper is returned
+    when the lane unwinds; the gate is binding for a direct
+    ``arm_prepared`` caller and for the window before the lane's
+    ``finally``.  Not changed here.
     """
     unit = str(getattr(prepared, "unit", "") or "")
+    # A NO-UNIT (tracked) preparation has nothing to stop — its paper is
+    # returned unconditionally.  A unit-bearing preparation is CONFIRMED
+    # only by ``release_armed`` (below).
+    confirmed = True
     if unit:
         request = getattr(prepared, "request", None)
         abandoned = ArmedExecution(
@@ -1405,9 +1442,24 @@ def _abandon_arm(enforcer: Any, prepared: PreparedSpawn) -> None:
         except BaseException:  # noqa: BLE001 — the cleanup never raises
             pass
         try:
-            release_armed(abandoned)
+            # The STOP CONFIRMATION (C1) — the boolean is the gate.
+            confirmed = bool(release_armed(abandoned))
         except BaseException:  # noqa: BLE001 — the cleanup never raises
-            pass
+            confirmed = False
+        if not confirmed:
+            # The paper is HELD: the grant stays in the ledger (accounted)
+            # until the TTL net reclaims it.  The payload may still be
+            # running — returning the paper here is the mirror image of
+            # the stranding bug (paper back, payload alive, unaccounted).
+            logger.error(
+                "ram-guard: the abandoned arm's unit stop is UNCONFIRMED "
+                "(unit=%s, tracking_id=%s) — the payload may still be "
+                "running; the ledger grant is HELD until the TTL net "
+                "reclaims it",
+                unit,
+                getattr(request, "tracking_id", None),
+            )
+            return
     try:
         release_prepared(prepared)
     except BaseException:  # noqa: BLE001 — the cleanup never raises

@@ -38,15 +38,34 @@ releases it, returns the paper, and ONLY THEN re-raises.
   (idempotent), so the ORDER and the unit legs are the discriminators.
 * **THE NO-UNIT CONTROL**: a tracked-shaped preparation (``unit=None``)
   is NEVER handed the synthetic handle — a pid-bearing enforcer given
-  ``pgid=0`` would signal the CALLER's own process group.
+  ``pgid=0`` would signal the CALLER's own process group.  (Its paper
+  STILL comes back exactly once — see the mutation proof below.)
+* **THE PAPER GATE** (approver note 3 — the mirror of the wait path's
+  C-1 invariant): the ledger grant is returned ONLY on a CONFIRMED stop
+  (``release_armed`` → ``True``); an UNCONFIRMED stop HOLDS the paper
+  (``release_fn`` stays callable — held, not lost) and is logged at
+  ERROR with the unit named.  The paired control returns it on a
+  confirmed stop.
 
 **MUTATION PROOF (the house rule).**  Remove the ``_abandon_arm(...)``
-call from ``arm_prepared``'s cancel arm → the seam leg FAILS on
-``terminated == []`` and the lane leg FAILS on the missing unit events;
-the no-unit control and the propagation pins still pass (they must — they
-pin what must NOT change).  The module under test is resolved with
-``importlib.import_module``; every interception is COUNTED and the count
-is asserted ``> 0``.
+call from ``arm_prepared``'s cancel arm → SIX of this file's eight legs
+FAIL: the seam leg (``terminated == []``), the NO-UNIT CONTROL (its
+``released == [PAPER]`` — without the cleanup the paper never comes
+back, so the control pins the cleanup as well as the "no handle" fact),
+the lane leg (the missing unit events), the AST pin, and both gate legs.
+The TWO that still pass pin what must NOT change: the tree-identity pin
+and the plain-exception semantics.  Measured at the approver-note commit:
+**6 failed / 2 passed** on this file; **6 failed / 10 passed** on the
+three-file set with ``test_ram_guard_fake_cgroup_release`` +
+``test_bash_ram_guard_cancel_confirmation`` (the approver's own run, on
+the pre-gate six-test file, read 4 failed / 10 passed — the same four
+legs).  An earlier version of this paragraph claimed the no-unit control
+"still passes" under the mutation — it does NOT; the assertions were
+always right, the coverage is STRONGER than that text claimed.  The
+module under test is resolved with ``importlib.import_module``; every
+interception is COUNTED and the count is asserted ``> 0``.  The paper
+gate has its OWN mutation proof: make the paper unconditional again →
+ONLY the ``held`` leg fails (1 failed / 7 passed).
 
 **THE AST PIN IS SECONDARY AND NARROW.**  It re-derives ONE fact from the
 source — the cancel handler inside ``arm_prepared`` calls ``_abandon_arm``
@@ -59,6 +78,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import importlib
+import logging
 from pathlib import Path
 
 import pytest
@@ -161,6 +181,21 @@ class _MintThenAwaitEnforcer(MemoryEnforcer):
         self.released.append(handle.unit)
         self.events.append(("abandon_release", handle.unit))
         return handle.unit not in self.units_running
+
+
+class _UnitSurvivesTheStopEnforcer(_MintThenAwaitEnforcer):
+    """The stop is REQUESTED, asked for — and the unit SURVIVES.
+
+    ``terminate`` records the request but the unit stays in
+    ``units_running``; the inherited ``release`` therefore answers
+    ``False`` — the stop is UNCONFIRMED (the payload may still be alive).
+    """
+
+    def terminate(self, handle: ArmedExecution, *, force: bool = False) -> bool:
+        assert handle.unit, "a pid-less handle reached a pid-bearing kill"
+        self.terminated.append((handle.unit, bool(force)))
+        self.events.append(("abandon_terminate", handle.unit, bool(force)))
+        return False  # the kill request did NOT land
 
 
 def _request(**overrides) -> MemoryRequest:
@@ -301,6 +336,63 @@ class TestTheSeamLeg:
         assert released == [PAPER]
         assert enforcer.terminate_calls == 0
         assert enforcer.release_calls == 0
+
+
+class TestThePaperIsGatedOnTheStopConfirmation:
+    """Approver note 3 — the mirror of the wait path's C-1 invariant.
+
+    ``release_armed`` returns the STOP CONFIRMATION.  The ledger grant is
+    returned ONLY on a confirmed stop; an unconfirmed stop HOLDS the
+    paper (the grant stays in the ledger until the TTL net reclaims it)
+    and the case is logged with the unit named.  Mutation proof: make the
+    paper unconditional again → the ``held`` leg FAILS on
+    ``released == [PAPER]``; the ``confirmed`` leg and every other pin in
+    this file still pass (they must — they pin what must NOT change).
+    """
+
+    async def test_an_unconfirmed_stop_holds_the_paper_and_is_logged(
+        self, caplog
+    ):
+        enforcer = _UnitSurvivesTheStopEnforcer()
+        released: list[int] = []
+        prepared = _prepared(enforcer, unit=UNIT, released=released)
+
+        with caplog.at_level(logging.ERROR, logger=spawn_module.logger.name):
+            await _cancel_inside_the_arm(
+                spawn_module.arm_prepared(prepared), enforcer
+            )
+
+        # ── THE INTERCEPTION WAS IN FORCE ──
+        assert enforcer.arm_calls > 0 and enforcer.entered.is_set()
+        # ── THE STOP WAS REQUESTED, THE CONFIRMATION WAS ASKED FOR ──
+        assert enforcer.terminated == [(UNIT, True)], enforcer.terminated
+        assert enforcer.released == [UNIT], enforcer.released
+        # ── … AND THE UNIT SURVIVED: the stop is UNCONFIRMED ──
+        assert enforcer.units_running == {UNIT}, enforcer.units_running
+        # ── THE PAPER IS HELD: not returned — and still returnable ──
+        assert released == [], released
+        assert callable(prepared.release_fn), "the paper is held, not lost"
+        # ── THE UNCONFIRMED CASE IS LOGGED, THE UNIT NAMED ──
+        unconfirmed = [
+            r for r in caplog.records if "UNCONFIRMED" in r.getMessage()
+        ]
+        assert unconfirmed, caplog.text
+        assert all(r.levelno == logging.ERROR for r in unconfirmed)
+        assert UNIT in unconfirmed[0].getMessage()
+
+    async def test_a_confirmed_stop_returns_the_paper(self):
+        """The paired control — the SAME cancel, the unit DOES stop."""
+        enforcer = _MintThenAwaitEnforcer()
+        released: list[int] = []
+        prepared = _prepared(enforcer, unit=UNIT, released=released)
+
+        await _cancel_inside_the_arm(
+            spawn_module.arm_prepared(prepared), enforcer
+        )
+
+        assert enforcer.units_running == set(), enforcer.units_running
+        assert released == [PAPER], released
+        assert prepared.release_fn is None, "at most once"
 
 
 class TestTheLaneLeg:

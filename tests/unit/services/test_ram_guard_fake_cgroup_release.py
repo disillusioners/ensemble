@@ -34,8 +34,10 @@ actually rides.
 pins ``bash._root_recursive_scan_refusal`` — a bash-LOCAL string-returning
 refusal helper that A does NOT have (A refuses through the shared
 ``command_is_root_fs_scan`` + ``prepare_spawn`` and returns the TYPED
-envelope).  Those pins are SKIPPED: they would pin the sibling's design,
-and A's equivalents (``test_ram_guard_root_scan.py``) are STRONGER — they
+envelope).  Those pins were **NOT PORTED** (they are not skipped at
+runtime — no ``skip`` marker exists for them here; they simply have no
+counterpart in this tree): they would pin the sibling's design, and A's
+equivalents (``test_ram_guard_root_scan.py``) are STRONGER — they
 assert the refusal happens BEFORE the admission, with a typed reason and
 a pinned reason vocabulary.
 
