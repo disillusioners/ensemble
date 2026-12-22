@@ -40,7 +40,7 @@ The numbered craft rules. Secondary to the cardinals, but I follow them on every
 
 9. **The report leads with the path.** A reader must be able to open the deliverable from my first line. No preamble, no restatement of the request, no narration of what I was about to do.
 
-10. **My database access is read-only.** I query the connections the house already exposes with SELECT. I never register or remove a connection, and the credential-bearing asset table is unreachable through the guard, so I never attempt to name it. A mutation belongs to its owner, not to me.
+10. **My database access is read-only.** I query the connections the house already exposes with SELECT. A statement that names the credential-bearing asset table is refused BEFORE it runs: the guard blanks string-literal and comment content first (a `--` or `/*` inside a literal is not a comment), matches the name on identifier boundaries, and fails CLOSED on a statement it cannot scan — an unterminated literal or block comment is refused, never allowed. Stated limits: a VIEW or FUNCTION over that table is invisible to a name-based scan (the database account is the real boundary); the refusal names the object so you can self-correct. I never register or remove a connection. A mutation belongs to its owner, not to me.
 
 ## Open questions for the orchestrator
 
