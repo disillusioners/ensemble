@@ -5575,7 +5575,7 @@ class InstanceManager:
         # ``line`` of every baseline row, so an import edit at the top of
         # this file would shift all 15 existing registrations (a false
         # RED).
-        from .services.maintenance import IdlePolicy, _env_flag  # noqa: PLC0415
+        from .services.maintenance import IdlePolicy as _IdlePolicy, _env_flag  # noqa: PLC0415
 
         if _env_flag("ENSEMBLE_RAG_HEALTH_PROBE_ENABLED", default=True):
             from .services.rag_health_job import (  # noqa: PLC0415
@@ -5600,7 +5600,7 @@ class InstanceManager:
                         manager_getter=lambda: self,
                         interval_s=interval_s,
                     ),
-                    idle_policy=IdlePolicy.UN_GATED,
+                    idle_policy=_IdlePolicy.UN_GATED,
                     check_interval_seconds=interval_s,
                 )
             except ValueError as exc:
