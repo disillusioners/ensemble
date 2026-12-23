@@ -213,12 +213,20 @@ def _build(
     async def sleep_fn(delay: float):
         fixture.sleeps.append(float(delay))
 
+    async def _async_gate() -> bool:
+        """The fixture's main-up gate — ASYNC, like PRODUCTION's (api.py's
+        ``_sat_main_up`` closure). A SYNC lambda here HID the C1 class: a sync
+        gate cannot reproduce ``bool(<coroutine>)`` being always True — the
+        exact shape that broke production (the guard never fires, the streak
+        never advances, the lane stands down in silence)."""
+        return fixture.main_up
+
     monitor = (cls or MO.SatelliteReEnsureMonitor)(
         manifest=M.fenced_rig_manifest(),
         ensure_fn=ensure_fn if ensure_fn is not None else ensure_fn_default,
         repo=repo,
         alarm=alarm if alarm is not None else default_alarm,
-        main_up_fn=lambda: fixture.main_up,
+        main_up_fn=_async_gate,
         ensure_in_flight_fn=lambda: fixture.ensure_in_flight,
         env_name=TOKEN,
         query_state_fn=query_state_fn,
@@ -1472,15 +1480,24 @@ def test_an_async_gate_that_says_not_up_stands_the_lane_down():
 
 def test_an_async_gate_that_raises_stands_the_lane_down():
     """C1: a raising ASYNC gate is "not up" (the await sits inside the try),
-    never an exception out of the tick and never a LOUD terminal."""
+    never an exception out of the tick and never a LOUD terminal.
+
+    The gate is PROVEN CALLED (the flag): a pin that asserted only the
+    stand-down passed VACUOUSLY against a mutant that never consulted the
+    gate at all — the same defect class as the unpinned production
+    constructor (a pin that does not discriminate is no pin).
+    """
     repo = _FakeRepo()
     alarms: list = []
+    called: list = []
 
     async def gate() -> bool:
+        called.append(True)
         raise RuntimeError("the gate exploded")
 
     mon = _build_monitor(repo, alarms, main_up=gate)
     assert asyncio.run(mon.run_once()) == MO.TICK_STAND_DOWN
+    assert called, "the gate must actually be consulted — a stand-down without it proves nothing"
     assert not alarms
 
 

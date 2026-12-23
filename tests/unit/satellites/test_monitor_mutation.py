@@ -71,6 +71,86 @@ def _load_mutant(tmp_path, rel_source, old, new, module_name):
     return module
 
 
+def _mutate_source(tmp_path, rel_source, old, new, name):
+    """Mutate a shipped file's SOURCE and return the mutated text.
+
+    Used for the files that must NOT be executed (daemon/api.py builds its
+    whole application at import time): the property under test is a SOURCE
+    property, so the mutant is read, never run.
+    """
+    src = Path(__file__).resolve().parents[3] / rel_source
+    text = src.read_text()
+    assert old in text, f"the mutation anchor is gone from {rel_source}: {old!r}"
+    mutated = text.replace(old, new, 1)
+    assert mutated != text, "the mutation did not apply"
+    target = tmp_path / name
+    target.write_text(mutated)
+    return mutated
+
+
+def _api_gate_wiring(src: str) -> dict:
+    """The PRODUCTION main-up wiring, read from ``daemon/api.py``'s SOURCE.
+
+    The closure is built inside the application's lifespan setup, so it
+    cannot be imported or called from a test — the property is asserted at
+    the source level (the technique the shell side already uses).
+    """
+    return {
+        "closure_declared": "async def _sat_main_up()" in src,
+        "awaited": "return await satellites_main_up(" in src,
+        "handed_to_monitor": "main_up_fn=_sat_main_up," in src,
+        "not_a_sync_lambda": "main_up_fn=lambda:" not in src,
+    }
+
+
+def test_the_production_main_up_gate_is_awaited_and_wired():
+    """B2 (2026-12-23 approver): the PRODUCTION constructor — api.py's
+    ``_sat_main_up`` closure — is pinned.
+
+    It is a COROUTINE that AWAITS ``probe.satellites_main_up`` and it is the
+    fn handed to the monitor (``main_up_fn=_sat_main_up``). A one-edit
+    reversion — the await dropped, or a sync ``lambda: True`` injected —
+    restored the C1 defect: guard 1 never fires, the streak never advances,
+    the ``main-not-up`` exhaustion is unreachable and the lane stands down in
+    SILENCE, with no pin red. This lane shipped that exact shape at
+    ``b31737328:1489``; the fix landed at ``d2a0e5aff``.
+    """
+    src = (Path(__file__).resolve().parents[3] / "daemon/api.py").read_text()
+    props = _api_gate_wiring(src)
+    assert all(props.values()), props
+
+
+def test_mutation_b2_the_await_of_the_production_gate_cannot_be_dropped(tmp_path):
+    """(B2) MUTATION LEG: the production gate's await dropped ⇒ the pin goes
+    RED (the closure would return a coroutine — ``bool(<coroutine>)`` is
+    always True — and guard 1 would never fire)."""
+    mutated = _mutate_source(
+        tmp_path,
+        "daemon/api.py",
+        "                return await satellites_main_up(",
+        "                return satellites_main_up(  # MUTATION: the await is dropped",
+        "mutant_api_await.py",
+    )
+    props = _api_gate_wiring(mutated)
+    assert not props["awaited"], props
+
+
+def test_mutation_b2_the_production_gate_cannot_be_a_sync_lambda(tmp_path):
+    """(B2) MUTATION LEG: the injected gate swapped for a sync
+    ``lambda: True`` ⇒ the pin goes RED (the monitor would believe the main
+    is always up)."""
+    mutated = _mutate_source(
+        tmp_path,
+        "daemon/api.py",
+        "                main_up_fn=_sat_main_up,",
+        "                main_up_fn=lambda: True,  # MUTATION: a sync always-true gate",
+        "mutant_api_lambda.py",
+    )
+    props = _api_gate_wiring(mutated)
+    assert not props["handed_to_monitor"], props
+    assert not props["not_a_sync_lambda"], props
+
+
 def test_mutation_e_the_stand_down_streak_is_load_bearing(tmp_path):
     """(e) MUTATION LEG: a mutant that never exhausts a stand-down streak
     LOSES the fixed behaviour (the behavioural pin in ``test_monitor.py`` goes

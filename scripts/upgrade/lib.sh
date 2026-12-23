@@ -15300,13 +15300,13 @@ _satellite_handback_bind_host() {
     _satellite_handback_manifest_bind_host "$env_name"
 }
 
-# _satellite_handback_proc_root — the EFFECTIVE proc root of the release read
-# (S5, 2026-12-23 cycle 3): the TEST-ONLY seam gate in ONE expression, so the
-# release-unresolved verdict can name the root that was ACTUALLY read. It MUST
-# agree with the gate inside _satellite_handback_release_of_pid (the place
-# that WARNS); this helper never warns.
+# _satellite_handback_proc_root <seam> — the EFFECTIVE proc root of the
+# release read (S5, 2026-12-23 cycle 3; B1, 2026-12-23): the seam flag is
+# DECIDED by the caller (the managed deployment's env token), so this helper
+# only reports the root that will ACTUALLY be read — the fake tree when the
+# seam is honoured, /proc otherwise. It never warns.
 _satellite_handback_proc_root() {
-    if [ "${ENSEMBLE_PROC_ROOT:-/proc}" != "/proc" ] && [ "${ENSEMBLE_SATELLITES_HANDBACK_TESTMODE:-0}" = "1" ]; then
+    if [ "${1:-0}" = "1" ] && [ "${ENSEMBLE_PROC_ROOT:-/proc}" != "/proc" ]; then
         printf '%s\n' "$ENSEMBLE_PROC_ROOT"
     else
         printf '/proc\n'
@@ -15316,36 +15316,32 @@ _satellite_handback_proc_root() {
 # _satellite_handback_release_of_pid <pid> — the RELEASE the running
 # satellite actually executes, or rc 1 when it cannot be read.
 #
-# RIGIDITY: the SAME shape daemon/satellites/version.py:read_exe_release
-# requires — the tail must be exactly .../releases/<ver>/ensemble-prod. A
-# looser "any v-prefixed parent dir" accepted shapes the E13 resolver calls
-# a NON-STANDARD exe path (unestablishable) — the two MUST agree, or the
-# hand-back would judge a satellite the ensure itself would refuse.
+# RIGIDITY: the tail must be exactly .../releases/<ver>/ensemble-prod — the
+# shape daemon/satellites/version.py:read_exe_release requires. The two are NOT
+# identical, and the difference is deliberate (2026-12-23): the daemon's
+# resolver accepts ANY non-empty version segment, this shell parser accepts
+# any v-prefixed segment, and the PROMOTED side (the comparison) accepts only
+# the strict v<major>.<minor>.<patch> shape — so a SUFFIXED operator value
+# (v0.32.131-rc1) is NOT a release name and yields the NAMED UNDETERMINED
+# verdict (release-unknown), never a false FAILED stale-release. The strict
+# side fails CLOSED; the two parsers must not be read as one shape.
 #
 # The exe link is read WITHOUT -f: the magic link's target IS the mapped
 # path, and canonicalising it resolves a symlinked releases/<v> to its real
 # dir (losing the version segment). A symlinked release therefore reads as
 # UNDETERMINED — safe (never a false ok), and the live layout is a real dir.
 #
-# The proc root is a SEAM — TEST-ONLY (M3): a redirected read can make a
-# fake tree yield a verdict, so the seam is honoured ONLY when the pack sets
-# ENSEMBLE_SATELLITES_HANDBACK_TESTMODE=1; production always reads /proc.
-# A non-default seam is announced LOUDLY (a warn either way).
+# The proc root is a SEAM — TEST-ONLY (M3), and it can never arm in a LIVE
+# promote (B1, 2026-12-23): the CALLER decides (the managed deployment's env
+# token rides the unit name), so a redirected read is possible only for a
+# dev/sandbox deployment WITH the explicit test marker. A live target ⇒ the
+# seam is off; an unresolved token ⇒ the seam fails CLOSED.
 _satellite_handback_release_of_pid() {
-    local pid="${1:-}" proc_root exe dir base releases_dir
+    local pid="${1:-}" seam="${2:-0}" proc_root exe dir base releases_dir
     [ -n "$pid" ] && [ "$pid" != "0" ] || return 1
-    # The proc root is a SEAM — TEST-ONLY (M3): a redirected read can make a
-    # FAKE tree yield a verdict, so the seam is honoured ONLY when the pack
-    # sets the explicit test marker; production always reads /proc. A
-    # non-default seam is announced LOUDLY either way.
-    proc_root="${ENSEMBLE_PROC_ROOT:-/proc}"
-    if [ "$proc_root" != "/proc" ]; then
-        if [ "${ENSEMBLE_SATELLITES_HANDBACK_TESTMODE:-0}" != "1" ]; then
-            _warn "satellite handback: ENSEMBLE_PROC_ROOT=$proc_root IGNORED — the proc-root seam is TEST-ONLY (set ENSEMBLE_SATELLITES_HANDBACK_TESTMODE=1 in a pack); reading /proc"
-            proc_root="/proc"
-        else
-            _warn "satellite handback: TEST MODE — the release read is redirected to ENSEMBLE_PROC_ROOT=$proc_root (a fake tree; never a production verdict)"
-        fi
+    proc_root="/proc"
+    if [ "$seam" = "1" ] && [ "${ENSEMBLE_PROC_ROOT:-/proc}" != "/proc" ]; then
+        proc_root="$ENSEMBLE_PROC_ROOT"
     fi
     exe="$(readlink "$proc_root/$pid/exe" 2>/dev/null)" || return 1
     [ -n "$exe" ] || return 1
@@ -15369,6 +15365,37 @@ _satellite_handback_check_target() {
     local wait_s poll_s start_s now elapsed url host running_release
     local state="" pid="" nlisten="" code="" last_fail=""
     local reason extra detail
+    # B1 (2026-12-23 approver): the proc-root SEAM can never arm in a LIVE
+    # promote. The managed deployment's env token rides the UNIT NAME
+    # (…@<env>.service), so the gate is read from the target itself: a live
+    # token ⇒ the seam is OFF (never a live promote); an UNRESOLVED token ⇒
+    # the seam FAILS CLOSED; a dev/sandbox token ⇒ the seam is honoured ONLY
+    # with the explicit test marker. The decision is announced LOUDLY, and
+    # every row this target produces carries the `testmode=1` disclosure when
+    # the seam WAS used — a redirected read can never be mistaken for a
+    # production verdict (the ROW is marked, not merely the narrative log).
+    local env_token seam=0 seam_mark=""
+    env_token="${unit#*@}"
+    env_token="${env_token%%.*}"
+    if [ "${ENSEMBLE_PROC_ROOT:-/proc}" != "/proc" ]; then
+        case "$env_token" in
+            live)
+                _warn "satellite handback: ENSEMBLE_PROC_ROOT=$ENSEMBLE_PROC_ROOT DISABLED — the proc-root seam can never arm in a LIVE promote; reading /proc"
+                ;;
+            "")
+                _warn "satellite handback: ENSEMBLE_PROC_ROOT=$ENSEMBLE_PROC_ROOT DISABLED — the target's env could not be resolved, so the seam fails CLOSED; reading /proc"
+                ;;
+            *)
+                if [ "${ENSEMBLE_SATELLITES_HANDBACK_TESTMODE:-0}" = "1" ]; then
+                    seam=1
+                    seam_mark=" testmode=1"
+                    _warn "satellite handback: TEST MODE — the release read is redirected to ENSEMBLE_PROC_ROOT=$ENSEMBLE_PROC_ROOT (a fake tree; never a production verdict)"
+                else
+                    _warn "satellite handback: ENSEMBLE_PROC_ROOT=$ENSEMBLE_PROC_ROOT IGNORED — the proc-root seam is TEST-ONLY (set ENSEMBLE_SATELLITES_HANDBACK_TESTMODE=1 in a pack); reading /proc"
+                fi
+                ;;
+        esac
+    fi
     wait_s="$(_numeric_knob ENSEMBLE_SATELLITES_HANDBACK_WAIT_S "${ENSEMBLE_SATELLITES_HANDBACK_WAIT_S:-}" 90)"
     poll_s="$(_numeric_knob ENSEMBLE_SATELLITES_HANDBACK_POLL_S "${ENSEMBLE_SATELLITES_HANDBACK_POLL_S:-}" 2)"
     # P1 (2026-12-23 cycle 4): the EFFECTIVE knobs are stated in the run's own
@@ -15408,7 +15435,7 @@ _satellite_handback_check_target() {
         elapsed=$(( $(_now_epoch) - start_s ))
         detail="satellite rolled: UNDETERMINED host-unresolved (unit=$unit port=$port — no bind host resolved: set ENSEMBLE_SATELLITES_HANDBACK_HOST or fix the unit Environment)"
         _warn "$detail — NON-FATAL for this promote; the satellite was NOT probed (no bind host resolved ⇒ the livez stage is UNDETERMINED, elapsed=${elapsed}s) — set ENSEMBLE_SATELLITES_HANDBACK_HOST or fix the unit's ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST (docs/runbooks/promote-handback-serving-green-closer.md §11)"
-        journal_history_append satellite_rolled "$detail" || true
+        journal_history_append satellite_rolled "$detail$seam_mark" || true
         return 0
     fi
     start_s="$(_now_epoch)"
@@ -15429,28 +15456,28 @@ _satellite_handback_check_target() {
                                     if [ "$code" = "200" ]; then
                                         elapsed=$(( $(_now_epoch) - start_s ))
                                         running_release=""
-                                        running_release="$(_satellite_handback_release_of_pid "$pid" 2>/dev/null || true)"
+                                        running_release="$(_satellite_handback_release_of_pid "$pid" "$seam" 2>/dev/null || true)"
                                         if [ -z "$promoted" ]; then
                                             detail="satellite rolled: UNDETERMINED release-unknown (unit=$unit port=$port pid=$pid — the PROMOTED version is unknown: set ENSEMBLE_SATELLITES_HANDBACK_PROMOTED)"
                                             _warn "$detail — NON-FATAL for this promote; the satellite was NOT release-verified (a release-blind ok is NEVER written) — set ENSEMBLE_SATELLITES_HANDBACK_PROMOTED (docs/runbooks/satellites-cutover.md)"
-                                            journal_history_append satellite_rolled "$detail" || true
+                                            journal_history_append satellite_rolled "$detail$seam_mark" || true
                                             return 0
                                         fi
                                         if [ -z "$running_release" ]; then
-                                            detail="satellite rolled: UNDETERMINED release-unresolved (unit=$unit port=$port pid=$pid proc_root=$(_satellite_handback_proc_root) — the running satellite's release could not be read from its exe link)"
+                                            detail="satellite rolled: UNDETERMINED release-unresolved (unit=$unit port=$port pid=$pid proc_root=$(_satellite_handback_proc_root "$seam") — the running satellite's release could not be read from its exe link)"
                                             _warn "$detail — NON-FATAL for this promote; the satellite was NOT release-verified (a release-blind ok is NEVER written) — the default-ON re-ensure monitor owns the retry (docs/runbooks/satellites-cutover.md)"
-                                            journal_history_append satellite_rolled "$detail" || true
+                                            journal_history_append satellite_rolled "$detail$seam_mark" || true
                                             return 0
                                         fi
                                         if [ "$running_release" != "$promoted" ]; then
                                             detail="satellite rolled: FAILED stale-release (running=$running_release promoted=$promoted unit=$unit port=$port pid=$pid elapsed=${elapsed}s)"
                                             _warn "$detail — NON-FATAL for this promote; the satellite is serving a DIFFERENT release than the promoted one — the default-ON re-ensure monitor retries (reensure:attempt|recovered|exhausted); escalate on reensure:exhausted (docs/runbooks/satellites-cutover.md)"
-                                            journal_history_append satellite_rolled "$detail" || true
+                                            journal_history_append satellite_rolled "$detail$seam_mark" || true
                                             return 0
                                         fi
                                         detail="satellite rolled: ok (unit=$unit port=$port pid=$pid release=$running_release elapsed=${elapsed}s)"
                                         _log "$detail"
-                                        journal_history_append satellite_rolled "$detail" || true
+                                        journal_history_append satellite_rolled "$detail$seam_mark" || true
                                         return 0
                                     fi
                                     last_fail="livez=$code"
@@ -15514,7 +15541,7 @@ _satellite_handback_check_target() {
     # here any more.
     detail="satellite rolled: FAILED $reason (unit=$unit port=$port${extra} elapsed=${elapsed}s)"
     _warn "$detail — NON-FATAL for this promote; the default-ON re-ensure monitor retries (satellite_audit_events rows reensure:attempt|recovered|exhausted); escalate on reensure:exhausted or a persisting FAILED (docs/runbooks/satellites-cutover.md)"
-    journal_history_append satellite_rolled "$detail" || true
+    journal_history_append satellite_rolled "$detail$seam_mark" || true
     return 0
 }
 

@@ -218,6 +218,7 @@ expect_red() {
 expect_green() {
   # expect_green <mid> [pin_file] [extra pytest args...]
   local mid="$1" log="$EVID/M${1}.green.log.txt"
+  EXPECT_GREEN_SITES=$(( ${EXPECT_GREEN_SITES:-0} + 1 ))
   local pin="${2:-test_monitor_pin.py}"
   shift 2 2>/dev/null || shift 1
   local out rc
@@ -529,6 +530,18 @@ mutate "daemon/api.py" \
 expect_red 32 wiring_pin.py -k "inblock_alarm_carries_monitor_block_phase" || FAIL=1
 restore_overlay
 expect_green 32 wiring_pin.py -k "inblock_alarm_carries_monitor_block_phase" || FAIL=1
+
+# The leg set is ASSERTED (2026-12-23): a silently dropped or added leg
+# changes the count without failing the pack (the clobber class). 23
+# expect_green sites = the BASELINE + the 22 RED-producing legs
+# (M5-M19 = 15, M23/M24/M25-OUTER/M26/M27/M31/M32 = 7).
+EXPECT_GREEN_SITES_EXPECTED=23
+if [ "${EXPECT_GREEN_SITES:-0}" -eq "$EXPECT_GREEN_SITES_EXPECTED" ]; then
+  echo "MUTATION LEG COUNT: OK ($EXPECT_GREEN_SITES expect_green sites = the BASELINE + 22 legs)"
+else
+  echo "MUTATION LEG COUNT: FAIL ($EXPECT_GREEN_SITES expect_green sites, expected $EXPECT_GREEN_SITES_EXPECTED — a leg was dropped or added)"
+  FAIL=1
+fi
 
 # ── the summary ────────────────────────────────────────────────────────────
 {

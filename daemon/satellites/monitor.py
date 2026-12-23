@@ -572,8 +572,13 @@ class SatelliteReEnsureMonitor:
             alarm: The house alarm closure — the PRODUCTION shape
                 (``make_default_alarm``): ``alarm(outcome, detail_dict)``,
                 ONE detail dict (never unpacked kwargs).
-            main_up_fn: ``True`` only when the boot epoch is set AND the
-                readiness composite is green.
+            main_up_fn: The main-up gate — ``True`` only when the boot epoch
+                is set AND (the readiness composite is green OR the main's own
+                listener answers — the composite OR the listener, per
+                ``probe.satellites_main_up``; the composite alone flaps under
+                load). It MAY be a coroutine function: the monitor AWAITS it
+                (``bool(<coroutine>)`` is always True — an unawaited gate
+                inverts guard 1, the C1 defect).
             ensure_in_flight_fn: ``True`` while the boot ensure task is not
                 done.
             env_name: The kingdom env (resolved from the arming gate when
@@ -610,8 +615,10 @@ class SatelliteReEnsureMonitor:
         # The STAND-DOWN streak (2026-12-22 roll-repair): how many CONSECUTIVE
         # guard stand-downs end the lane LOUD. A guard stand-down consumes NO
         # attempt (no row, no act), so WITHOUT this the lane could stand down
-        # forever in silence while the satellite drifted. A separate budget
-        # from ``max_attempts`` (the attempt ladder): the two never mix.
+        # forever in silence while the satellite drifted. Its threshold is
+        # DERIVED from ``max_attempts`` (the attempt ladder's budget) but it
+        # counts a DIFFERENT thing — CONSECUTIVE stand-downs, not attempts:
+        # the two budgets never mix (a stand-down consumes no attempt).
         self.stand_down_exhaust_after = max(_STAND_DOWN_EXHAUST_FLOOR, int(self.max_attempts))
         self._stand_down_streak: int = 0
         self._stand_down_guard: Optional[str] = None
@@ -870,10 +877,15 @@ class SatelliteReEnsureMonitor:
         """The LOUD terminal: ONE ``reensure:exhausted`` row + an alarm.
 
         Two callers share it: the stand-down STREAK (guard 1 — "the main is
-        not up" — kept the lane down N ticks in a row) and the health-UNKNOWN
-        budget (the occupancy read could not be answered N times in a row).
-        Both are the silent shape the incident showed: no attempt, no row, no
-        alarm, forever.
+        not up" — kept the lane down N CONSECUTIVE ticks) and the
+        health-UNKNOWN budget (the occupancy read could not be answered N
+        times in a row). Both are the silent shape the incident showed: no
+        attempt, no row, no alarm, forever.
+
+        ``max_attempts`` in the detail is the CALLER's budget, NOT the
+        attempt ladder's: for the streak it counts CONSECUTIVE stand-downs (a
+        stand-down consumes NO attempt); for the health-unknown terminal it
+        counts the unreadable reads.
         """
         if deployment is None:
             try:

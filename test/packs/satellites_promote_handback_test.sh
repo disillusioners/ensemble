@@ -960,6 +960,8 @@ assert_contains "caseR6" "$R6_LOG" "reading /proc"
 assert_absent "caseR6" "$R6_EVIDENCE" "release=v0.32.131"
 assert_absent "caseR6" "$R6_EVIDENCE" "satellite rolled: ok"
 assert_journal "caseR6" "satellite_rolled" "satellite rolled: UNDETERMINED"
+# The seam was NOT used here ⇒ the row carries NO testmode disclosure.
+assert_absent "caseR6" "$(journal_last_detail satellite_rolled)" "testmode=1"
 if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseR6] OK: rc=0 (the seam ignored without the marker — the fake tree could not influence the verdict)"; else echo "[caseR6] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
 stop_listeners || FAIL=1
 
@@ -979,6 +981,9 @@ assert_contains "caseR7" "$R7_LOG" "satellite rolled: ok (unit=$FAKE_UNIT port=$
 assert_contains "caseR7" "$R7_LOG" "release=v0.32.131"
 assert_contains "caseR7" "$R7_LOG" "TEST MODE — the release read is redirected to ENSEMBLE_PROC_ROOT="
 assert_journal "caseR7" "satellite_rolled" "satellite rolled: ok (unit=$FAKE_UNIT port=$LISTEN_PORT "
+# The seam WAS used here ⇒ the row carries the testmode=1 disclosure, so
+# a redirected read can never be mistaken for a production verdict.
+assert_contains "caseR7" "$(journal_last_detail satellite_rolled)" "testmode=1"
 if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseR7] OK: rc=0 (the seam honoured with the marker — the fake tree's release is read)"; else echo "[caseR7] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
 stop_listeners || FAIL=1
 
@@ -999,7 +1004,7 @@ fi
 # — a cut line range once removed case 2's body and the pack still printed a
 # number). 99 = the 97 of cycle 3 + the two effective-knob assertions (case1,
 # caseP7). This check adds nothing to the count; it only fails on a mismatch.
-EXPECTED_ASSERTIONS=110
+EXPECTED_ASSERTIONS=112
 if [ "$PASS_COUNT" -eq "$EXPECTED_ASSERTIONS" ]; then
     echo "[count] OK: exactly $PASS_COUNT assertions passed (expected $EXPECTED_ASSERTIONS)"
 else

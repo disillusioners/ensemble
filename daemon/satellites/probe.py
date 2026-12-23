@@ -176,6 +176,11 @@ def main_listener_live(
     monitor tick. The ASYNC twin (:func:`main_listener_live_async`) is what
     the daemon's own lane uses (a blocking connect would stall the lifespan
     loop that serves readyz).
+
+    TEST-ONLY (2026-12-23): this SYNCHRONOUS probe has NO production caller —
+    production uses the async twin exclusively (the re-ensure tick runs on the
+    lifespan loop that serves readyz, where a blocking connect would stall
+    it). It is kept for the unit pins and the mutation legs.
     """
     import socket
 
