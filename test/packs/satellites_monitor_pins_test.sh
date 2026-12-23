@@ -275,9 +275,11 @@ expect_green 5 || FAIL=1
 # ── M6: the attempt cap ignored (never exhausts) ───────────────────────────
 restore_overlay
 mutate "daemon/satellites/monitor.py" \
-'        if attempt >= self.max_attempts:' \
-'        # MUTATION M6: the attempt cap is ignored
-        if False:' || FAIL=1
+    '        if attempt >= self.max_attempts:
+            exhausted_detail = dict(detail)' \
+    '        # MUTATION M6: the attempt cap is ignored
+        if False:
+            exhausted_detail = dict(detail)' || FAIL=1
 expect_red 6 || FAIL=1
 restore_overlay
 expect_green 6 || FAIL=1
@@ -294,8 +296,8 @@ expect_green 7 || FAIL=1
 # ── M8: the main-up guard dropped ──────────────────────────────────────────
 restore_overlay
 mutate "daemon/satellites/monitor.py" \
-'        if not self._main_up():' \
-'        # MUTATION M8: the main-up guard is dropped
+    '        if not await _maybe_await(self._main_up()):' \
+    '        # MUTATION M8: the main-up guard is dropped
         if False:' || FAIL=1
 expect_red 8 || FAIL=1
 restore_overlay

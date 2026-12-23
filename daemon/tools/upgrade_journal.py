@@ -3286,9 +3286,25 @@ def lock_acquire(
         except FileExistsError:
             pass
         else:
+            # (h) 2026-12-22 satellites roll-repair: the lock ACQUIRE is
+            # traced (INFO) so two readers of the same dir can never disagree
+            # about who held it without a trace — the forensic that closed the
+            # live .131 lock contradiction took four rounds for lack of
+            # exactly this. The dir is 0700 (hygiene: the lock's contents ARE
+            # the ceremony's identity).
+            try:
+                lock.chmod(0o700)
+            except OSError:
+                pass
             (lock / "owner").write_text(f"{owner_pid}\n", encoding="utf-8")
             (lock / "run_id").write_text(f"{run_id}\n", encoding="utf-8")
             (lock / "heartbeat").write_text(f"{int(time.time())}\n", encoding="utf-8")
+            logger.info(
+                "upgrade_journal: pipeline lock acquired (dir=%s owner_pid=%s run_id=%s)",
+                lock,
+                owner_pid,
+                run_id,
+            )
             # Fix #6 (incident 2026-11-14 §5.5): housekeeping rides the
             # acquire — we hold the lock, so the prune is serialized
             # against concurrent pipelines. Best-effort, never raises.
@@ -3362,6 +3378,11 @@ def lock_release(install_dir: Path, owner_pid: int | None = None) -> bool:
             _lock_read_file(lock, "owner") or "?",
         )
         return False
+    logger.info(
+        "upgrade_journal: pipeline lock released (dir=%s owner_pid=%s)",
+        lock,
+        owner_pid,
+    )
     shutil.rmtree(lock, ignore_errors=True)
     return True
 

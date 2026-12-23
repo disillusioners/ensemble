@@ -489,6 +489,40 @@ back to the default live target.)
   `satellite handback: skipped (no targets)` (X8 — the target spec yielded no
   checkable target).
 
+### 11.0 The RELEASE-AWARE verdicts (2026-12-22 roll-repair)
+
+The hand-back check is RELEASE-AWARE: it reads the running satellite's release
+(from `/proc/<pid>/exe` — the same rigid `.../releases/<ver>/ensemble-prod`
+shape the E13 resolver requires) and compares it with the PROMOTED version.
+A release-blind `ok` is NEVER written.
+
+- `satellite rolled: ok (unit=… port=… pid=… release=<ver> elapsed=…s)` — the
+  satellite is alive, serving, AND on the promoted release.
+- `satellite rolled: FAILED stale-release (running=<ver> promoted=<ver> unit=…)`
+  — the satellite is alive and serving but on ANOTHER release than the one
+  that was promoted. Operator-actionable: the default-ON re-ensure monitor
+  retries the roll (satellites-cutover runbook §9); escalate on
+  `reensure:exhausted`.
+- `satellite rolled: UNDETERMINED release-unresolved (…)` — the running
+  release could not be read from `/proc/<pid>/exe` (the process is gone, the
+  path is not the standard `releases/<ver>/ensemble-prod` shape, or the read
+  was denied). NOT an ok: the satellite's release is UNKNOWN.
+- `satellite rolled: UNDETERMINED release-unknown (…)` — the PROMOTED version
+  is unknown to the check. NOT an ok.
+
+Environment:
+
+- `ENSEMBLE_SATELLITES_HANDBACK_PROMOTED=<ver>` — the promoted version the
+  verdict is compared against. `promote.sh` exports it (the promote's
+  `$VERSION`); a caller that sources `lib.sh` directly must set it (or export
+  `VERSION`). Unset ⇒ the `release-unknown` verdict, never a false ok.
+- `ENSEMBLE_PROC_ROOT=<dir>` — the proc root the release read uses (default
+  `/proc`, UNCHANGED in production; the pack points it at a fake tree so the
+  release leg is testable without a live pid).
+- The comparison is BYTE-IDENTICAL on the v-prefixed basename (`v0.32.131` ==
+  `v0.32.131`): a non-v label reads as a MISMATCH — a FAILED verdict, never a
+  false ok.
+
 ### 11.1 The UNDETERMINED verdict — no bind host resolved
 
 When NONE of the three host sources resolves, the livez stage cannot be

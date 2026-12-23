@@ -334,6 +334,18 @@ SATHB_STUB_ENV="$SCRATCH/unit_env"
 printf 'ENSEMBLE_LIVE_VIEWS_STANDALONE_BIND_HOST=127.0.0.1\n' > "$SATHB_STUB_ENV"
 export SATHB_STUB_MODE SATHB_STUB_UNIT SATHB_STUB_LOG SATHB_STUB_ENV SATHB_STUB_ONCE_COUNT
 
+# ── the fake /proc tree (the release-of-pid SEAM) ──────────────────────────
+# ENSEMBLE_PROC_ROOT points the hand-back's release read at a FAKE proc tree:
+# the pack's fake satellite (pid 4242) "runs" releases/<ver>/ensemble-prod.
+# The REAL /proc is never read (the pack must not depend on a live pid 4242 —
+# and without this seam the release read is not exercisable at all).
+FAKE_PROC="$SCRATCH/proc"
+FAKE_RELEASE_ROOT="$SCRATCH/releases"
+mkdir -p "$FAKE_PROC/4242" "$FAKE_RELEASE_ROOT/v0.32.131" "$FAKE_RELEASE_ROOT/v0.32.114"
+printf 'fake-payload-new\n' > "$FAKE_RELEASE_ROOT/v0.32.131/ensemble-prod"
+printf 'fake-payload-old\n' > "$FAKE_RELEASE_ROOT/v0.32.114/ensemble-prod"
+ln -sf "$FAKE_RELEASE_ROOT/v0.32.131/ensemble-prod" "$FAKE_PROC/4242/exe"
+
 # ── the check's env: exported ONCE here (array-expanded assignment prefixes
 #    before a function name are NOT reliable in bash — a quoted `V=x` word is
 #    not treated as an assignment — so the pack exports instead). Every
@@ -354,9 +366,18 @@ ENSEMBLE_SATELLITES_HANDBACK_TARGETS="$FAKE_UNIT|$LISTEN_PORT|/views/livez"
 # manifest's only armed deployment), so the check runs. The env-scope pin
 # (caseP3) overrides this to dev inside a subshell.
 ENSEMBLE_SELF_ENV=live
+# The PROMOTED release the verdict is compared against (the check is
+# release-aware: a satellite serving another release is a NAMED FAILED
+# verdict, never a release-blind ok). A per-case override unsets it
+# (the release-unknown verdict).
+ENSEMBLE_SATELLITES_HANDBACK_PROMOTED="v0.32.131"
+# The proc-root SEAM for the release read (default /proc — UNCHANGED in
+# production; the pack points it at the fake tree).
+ENSEMBLE_PROC_ROOT="$FAKE_PROC"
 export ENSEMBLE_SATELLITES_HANDBACK_WAIT_S ENSEMBLE_SATELLITES_HANDBACK_POLL_S \
        ENSEMBLE_SATELLITES_HANDBACK_LIVEZ_TIMEOUT_S ENSEMBLE_SATELLITES_HANDBACK_SYSTEMCTL \
-       ENSEMBLE_SATELLITES_HANDBACK_TARGETS ENSEMBLE_SELF_ENV
+       ENSEMBLE_SATELLITES_HANDBACK_TARGETS ENSEMBLE_SELF_ENV \
+       ENSEMBLE_SATELLITES_HANDBACK_PROMOTED ENSEMBLE_PROC_ROOT
 
 # PATH shadowing (belt-and-braces on top of the absolute SYSTEMCTL override):
 PATH="$SCRATCH/bin:$PATH"
@@ -475,6 +496,7 @@ start_listener 200
 sleep 0.5
 run_check "case1"
 assert_contains "case1" "$OUT" "satellite rolled: ok (unit=$FAKE_UNIT port=$LISTEN_PORT pid=4242"
+assert_contains "case1" "$OUT" "release=v0.32.131"
 assert_contains "case1" "$OUT" "elapsed="
 assert_journal "case1" "satellite_rolled" "satellite rolled: ok (unit=$FAKE_UNIT port=$LISTEN_PORT"
 if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[case1] OK: rc=0 (non-fatal contract)"; else echo "[case1] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
@@ -490,6 +512,37 @@ run_check "case1b"
 assert_contains "case1b" "$OUT" "satellite rolled: ok (unit=$FAKE_UNIT port=$LISTEN_PORT"
 assert_journal "case1b" "satellite_rolled" "satellite rolled: ok (unit=$FAKE_UNIT port=$LISTEN_PORT"
 if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[case1b] OK: rc=0 (non-fatal contract)"; else echo "[case1b] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
+stop_listeners || FAIL=1
+
+echo "=== case R1: the satellite serves an OLDER release => FAILED stale-release ==="
+ln -sf "$FAKE_RELEASE_ROOT/v0.32.114/ensemble-prod" "$FAKE_PROC/4242/exe"
+start_listener 200
+sleep 0.5
+run_check "caseR1"
+assert_contains "caseR1" "$OUT" "satellite rolled: FAILED stale-release (running=v0.32.114 promoted=v0.32.131"
+assert_journal "caseR1" "satellite_rolled" "satellite rolled: FAILED stale-release (running=v0.32.114 promoted=v0.32.131"
+if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseR1] OK: rc=0 (non-fatal contract)"; else echo "[caseR1] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
+stop_listeners || FAIL=1
+
+echo "=== case R2: the running release cannot be read => UNDETERMINED release-unresolved ==="
+rm -f "$FAKE_PROC/4242/exe"
+start_listener 200
+sleep 0.5
+run_check "caseR2"
+assert_contains "caseR2" "$OUT" "satellite rolled: UNDETERMINED release-unresolved"
+assert_journal "caseR2" "satellite_rolled" "satellite rolled: UNDETERMINED release-unresolved"
+if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseR2] OK: rc=0 (non-fatal contract)"; else echo "[caseR2] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
+stop_listeners || FAIL=1
+
+echo "=== case R3: the PROMOTED version is unknown => UNDETERMINED release-unknown ==="
+ln -sf "$FAKE_RELEASE_ROOT/v0.32.131/ensemble-prod" "$FAKE_PROC/4242/exe"
+start_listener 200
+sleep 0.5
+OUT="$(ENSEMBLE_SATELLITES_HANDBACK_PROMOTED= satellite_handback_check 2>&1)"
+RC=$?
+assert_contains "caseR3" "$OUT" "satellite rolled: UNDETERMINED release-unknown"
+assert_journal "caseR3" "satellite_rolled" "satellite rolled: UNDETERMINED release-unknown"
+if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseR3] OK: rc=0 (non-fatal contract)"; else echo "[caseR3] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
 stop_listeners || FAIL=1
 
 echo "=== case 2: unit inactive => FAILED unit-inactive ==="

@@ -9,6 +9,7 @@ and missing-pid fail-safe, older-than-release, and kingdom release info.
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -267,7 +268,15 @@ def test_start_unavailable_release_mtime_set(tmp_path):
 def test_dir_mtime_bump_does_not_falsify_claim(tmp_path):
     """A runtime write into the payload bumps the release DIR mtime; the
     claimed EXE FILE mtime is the truth. Claim v0.32.114 (file mtime 900,
-    dir mtime 5000), kingdom v0.32.131, start 1001 ⇒ different/consistent."""
+    dir mtime 5000), kingdom v0.32.131 ⇒ different/consistent.
+
+    The timeline is REAL (2026-12-22 roll-repair): the payload is created
+    FIRST, then the fake process starts AFTER it — so the payload's ctime
+    (which is not user-settable) precedes the start and the ctime veto does
+    not fire. A synthetic 1970-era start epoch would make the veto fire on a
+    physically impossible timeline (a file created "now" that a 1970 process
+    allegedly runs).
+    """
     proc = tmp_path / "proc"
     claimed_dir = tmp_path / "releases" / "v0.32.114"
     claimed_dir.mkdir(parents=True)
@@ -275,7 +284,17 @@ def test_dir_mtime_bump_does_not_falsify_claim(tmp_path):
     exe.write_text("")
     os.utime(exe, (900, 900))
     os.utime(claimed_dir, (5000, 5000))
-    _write_proc(proc, 4242, exe_target=str(exe), starttime_ticks=100, btime=1000)
+    _write_proc(
+        proc,
+        4242,
+        exe_target=str(exe),
+        starttime_ticks=0,
+        # The start epoch is ONE SECOND after the payload's last metadata
+        # change (the ctime is a float; the fake btime is an integer — a
+        # same-second start would land BEFORE the ctime and trip the veto on
+        # a physically fine timeline).
+        btime=int(time.time()) + 1,
+    )
     v = V.resolve_satellite_version(
         4242,
         kingdom_release="v0.32.131",

@@ -115,6 +115,21 @@ def is_living_body(status_code: int, body: object) -> bool:
     return True
 
 
+def _probe_targets(host: Any) -> tuple[str, ...]:
+    """The addresses to probe for a bind host.
+
+    A wildcard bind (0.0.0.0 / :: / [::] / *) is not a connectable address:
+    BOTH loopbacks are tried (a v6-only main answers on ::1, a v4-only one on
+    127.0.0.1). The live-views probe maps "::" to ::1 only, so under
+    bindv6only=1 a v4-bound main false-negatives there — trying both closes
+    that class.
+    """
+    text = str(host)
+    if text in ("0.0.0.0", "::", "[::]", "*"):
+        return ("127.0.0.1", "::1")
+    return (text,)
+
+
 def main_listener_live(
     host: Any = None, port: Any = None, timeout_s: float = 0.25
 ) -> bool:
@@ -129,10 +144,13 @@ def main_listener_live(
 
     A bounded TCP connect is the cheap, honest signal — the main's own socket
     accepting a connection. A wildcard bind is not a connectable address — the
-    loopback is probed instead (the same rule the live-views main probe uses).
+    loopbacks are probed instead (both, so a v4-only or v6-only main is
+    found).
 
     Never raises: a probe failure is "not live", never an exception out of the
-    monitor tick.
+    monitor tick. The ASYNC twin (:func:`main_listener_live_async`) is what
+    the daemon's own lane uses (a blocking connect would stall the lifespan
+    loop that serves readyz).
     """
     import socket
 
@@ -144,14 +162,52 @@ def main_listener_live(
         return False
     if port_int <= 0 or port_int > 65535:
         return False
-    target = str(host)
-    if target in ("0.0.0.0", "::", "[::]", "*"):
-        target = "127.0.0.1"
-    try:
-        with socket.create_connection((target, port_int), timeout=timeout_s):
-            return True
-    except OSError:
+    for target in _probe_targets(host):
+        try:
+            with socket.create_connection((target, port_int), timeout=timeout_s):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+async def main_listener_live_async(
+    host: Any = None, port: Any = None, timeout_s: float = 0.25
+) -> bool:
+    """The ASYNC twin of :func:`main_listener_live` — a NON-BLOCKING connect.
+
+    The re-ensure lane's tick runs on the daemon's lifespan loop (the same
+    loop that serves readyz): a BLOCKING connect inside it stalls that loop
+    for up to the timeout on every tick while the readiness composite is not
+    green (the flapping case the live incident showed). Never raises: a
+    probe failure is "not live".
+    """
+    import asyncio
+
+    if not host or not port:
         return False
+    try:
+        port_int = int(port)
+    except (TypeError, ValueError):
+        return False
+    if port_int <= 0 or port_int > 65535:
+        return False
+    for target in _probe_targets(host):
+        writer = None
+        try:
+            _reader, writer = await asyncio.wait_for(
+                asyncio.open_connection(target, port_int), timeout=timeout_s
+            )
+        except (OSError, asyncio.TimeoutError):
+            continue
+        finally:
+            if writer is not None:
+                try:
+                    writer.close()
+                except Exception:  # noqa: BLE001 — best effort
+                    pass
+        return True
+    return False
 
 
 def _probe_host(bind_host: str) -> tuple[str, str]:

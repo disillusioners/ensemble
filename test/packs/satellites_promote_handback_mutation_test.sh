@@ -232,9 +232,13 @@ mutate_and_check() {
     fi
 }
 
-# M-A: the `satellite rolled: ok` journal emit removed ⇒ case1 journal RED.
+# M-A: the `satellite rolled: ok` verdict line removed ⇒ case1 journal RED.
+# The anchor MUST exist in the shipped lib.sh: the emit now interpolates
+# "$detail", so the anchor is the DETAIL ASSIGNMENT (the pack's
+# mutate_and_check proves the anchor applied — a byte-identical mutant is
+# recorded INCONCLUSIVE and fails the pack; it is never silently GREEN).
 mutate_and_check "M-A" \
-    '/journal_history_append satellite_rolled "satellite rolled: ok/d' \
+    '/detail="satellite rolled: ok/d' \
     '[case1] FAIL journal [satellite_rolled]'
 
 # M-B: the livez URL built with the WRONG port (port + 1) ⇒ case1 ok RED

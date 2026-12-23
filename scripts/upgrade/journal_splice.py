@@ -320,6 +320,22 @@ def _pipeline_lock_held(jp: Path) -> bool:
     # "not held"), and the satellites hand-back rows were lost to that refusal.
     # The ceremony rule removes the ambiguity: a lock THIS run took is HELD
     # even if the owning pid has already exited.
+    #
+    # RESIDUAL (disclosed, accepted): the run id is a CORRELATION id
+    # (run-<ts>-<pid>), NOT a secret token. A stale exported
+    # ENSEMBLE_PIPELINE_RUN_ID combined with an ORPHANED lock dir (its owner
+    # pid dead, its directory left behind) therefore grants the waiver with no
+    # live writer present.
+    # BOUND: the waiver only permits JOURNAL APPENDS to the install's own
+    # state.json; the lock dir is writable only by the install user, who can
+    # edit that same file directly. This is a CONSISTENCY GUARD, NOT a
+    # security boundary.
+    # The promote's fallback (promote.sh: the run id is taken FROM the lock
+    # dir when the caller exported none) ADOPTS whatever run id the lock dir
+    # carries — in the orphan case the append lands with no concurrent
+    # writer. Losing the row would be worse (the operator would read a
+    # journal with no satellites verdict at all), so the row is appended and
+    # the behaviour is recorded here.
     try:
         run_raw = (lock_dir / "run_id").read_text(encoding="utf-8").strip()
     except OSError:

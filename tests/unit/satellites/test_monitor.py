@@ -288,6 +288,58 @@ async def test_p_a_dropped_satellite_bounded_attempts_then_loud_terminal():
     assert monitor.attempt_count() == 1
 
 
+# ── the 2026-12-22 roll-repair lane: the stand-down streak ──────────────────
+
+
+async def test_roll_repair_interleaved_healthy_ticks_still_exhaust():
+    """(e) MF-5(b): a HEALTHY tick ALSO returns ``TICK_STAND_DOWN`` and
+    deliberately does NOT reset the stand-down counter.
+
+    The counter means "not-up ticks since the last ACT", not "consecutive
+    not-up ticks": a literal reset would make the lane silent again on the
+    live incident shape — a readiness composite flapping ready/degraded for
+    hours ALTERNATES healthy and not-up ticks, and a per-healthy reset would
+    never reach the cap. The pin makes the semantic explicit (and the alarm
+    names the MAIN, not a satellite fault).
+    """
+    fixture, repo, clock, monitor = _world()
+    fixture.unit_state = SU.UnitState(found=True, active_state="active", main_pid=4242)
+    fixture.probe = PR.ProbeResult(
+        living=True, status_code=200, body={"status": "ok"}, attempts=1, detail="fake"
+    )
+    fixture.occupancy_ok = True
+    fixture.main_up = False
+
+    results = []
+    for index in range(6):
+        # a HEALTHY tick in the middle of the not-up run (the composite
+        # flapping ready/degraded for hours): main_up is TRUE only at index 2
+        fixture.main_up = index == 2
+        results.append(await monitor.run_once())
+
+    assert MO.TICK_EXHAUSTED in results
+    assert len(fixture.alarms) == 1, fixture.alarms
+    assert fixture.alarms[0][0] == OUTCOME_REENSURE_EXHAUSTED
+    assert "main-not-up" in str(fixture.alarms[0][1]), fixture.alarms[0][1]
+
+
+async def test_roll_repair_an_unanswerable_occupancy_read_counts_as_an_attempt():
+    """(c2): an occupancy read that CANNOT be answered counts as an attempt —
+    it does not stand down silently (no row, no attempt, no alarm). The pin
+    asserts the counter moved AND that nothing was acted on: the read was
+    unknown, so the monitor never guesses."""
+    fixture, repo, clock, monitor = _world()
+    fixture.unit_state = SU.UnitState(found=True, active_state="active", main_pid=4242)
+    fixture.probe = PR.ProbeResult(
+        living=True, status_code=200, body={"status": "ok"}, attempts=1, detail="fake"
+    )
+    fixture.occupancy_unreadable = True
+
+    await monitor.run_once()
+    assert monitor.attempt_count() == 1
+    assert fixture.ensure_calls == 0
+
+
 # ── P-b: the healthy satellite is never re-ensured ──────────────────────────
 
 

@@ -1486,7 +1486,7 @@ async def lifespan(app: FastAPI):
                     deps=_sat_deps,
                 )
 
-            def _sat_main_up() -> bool:
+            async def _sat_main_up() -> bool:
                 """The main is up: the boot epoch is set AND the main is SERVING.
 
                 The readiness composite alone is NOT a sufficient signal: it
@@ -1499,6 +1499,10 @@ async def lifespan(app: FastAPI):
                 SERVING"; the satellite's OWN health is checked by the
                 ensure's probe, so a degraded-but-serving main must not
                 starve the lane.
+
+                The probe is the ASYNC twin (a non-blocking connect): the
+                tick runs on the lifespan loop that serves readyz, so a
+                blocking connect would stall it on every tick.
                 """
                 try:
                     from daemon.services.boot_epoch import get_boot_epoch
@@ -1510,7 +1514,11 @@ async def lifespan(app: FastAPI):
                 composite = getattr(app.state, "readiness_composite", None)
                 if bool(getattr(composite, "ready", False)):
                     return True
-                return _sat_main_listener_live(
+                try:
+                    from daemon.satellites.probe import main_listener_live_async
+                except Exception:  # noqa: BLE001 — never wedge the boot on an import
+                    return False
+                return await main_listener_live_async(
                     getattr(getattr(config, "daemon", None), "host", None),
                     getattr(getattr(config, "daemon", None), "port", None),
                 )

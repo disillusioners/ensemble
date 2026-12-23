@@ -821,6 +821,13 @@ class SatelliteReEnsureMonitor:
         turns that silence into a LOUD terminal: ONE ``reensure:exhausted``
         row + an alarm, then the bounded cooldown — after which a FRESH cycle
         starts (never a permanent blind spot, never silence).
+
+        THE COUNTER IS "not-up ticks since the last ACT", NOT "consecutive
+        not-up ticks": a HEALTHY tick also returns ``TICK_STAND_DOWN`` and
+        deliberately does NOT reset the counter. A literal reset would make
+        the lane silent again on the live incident shape — a composite
+        flapping ready/degraded for hours alternates healthy and not-up
+        ticks, and a per-healthy reset would never reach the cap.
         """
         now = self._clock()
         if self._stand_down_cooldown_until > now:
@@ -843,7 +850,7 @@ class SatelliteReEnsureMonitor:
         if self._stand_down_streak < self.stand_down_exhaust_after:
             return outcome
         self._stand_down_streak = 0
-        await self._stand_down_exhausted()
+        await self._stand_down_exhausted(reason="main-not-up")
         return TICK_EXHAUSTED
 
     async def _stand_down_exhausted(
@@ -918,7 +925,10 @@ class SatelliteReEnsureMonitor:
             return TICK_DISABLED
 
         # ── stand-down guard 1: the main is not up ──────────────────────
-        if not self._main_up():
+        # The gate may be a coroutine (the daemon's own gate is the ASYNC
+        # listener probe: a blocking connect would stall the lifespan loop
+        # that serves readyz on every tick).
+        if not await _maybe_await(self._main_up()):
             self._logger.info(
                 "satellite re-ensure stand-down: the main is not up "
                 "(boot epoch unset or readiness not green)"

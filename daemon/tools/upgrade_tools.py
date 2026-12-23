@@ -5039,8 +5039,20 @@ def scripts_dir_provenance_verdict(
             f"a pipeline scripts tree; {_SYNC_REMEDY}",
         )
     stamp, lib_sha = _pipeline_stamp_and_sha(path)
+    # (g) 2026-12-22 satellites roll-repair: the provenance must pin the
+    # file that DECIDES whether a row lands (journal_splice.py — the C4 fence
+    # + the ceremony-scoped waiver), not only lib.sh (the writer). A reader
+    # of the arm row could otherwise not tell which fence version produced
+    # it.
+    try:
+        import hashlib as _hashlib
+
+        _js_sha = _hashlib.sha256((path / "journal_splice.py").read_bytes()).hexdigest()
+    except OSError:
+        _js_sha = "absent"
     provenance = (
         f"scripts_dir={path} lib.sh_sha256={lib_sha} "
+        f"journal_splice.py_sha256={_js_sha} "
         f"stamp={stamp or 'absent'}"
     )
     if str(e.get("ENSEMBLE_ALLOW_STALE_SCRIPTS", "")).strip() == "1":

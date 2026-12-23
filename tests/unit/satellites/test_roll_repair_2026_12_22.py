@@ -12,9 +12,27 @@ Fakes only: no systemd, no DB, no live host, no ``/proc``. The (a)/(c)/(e)
 legs carry MUTATION legs: a mutant of the shipped source must LOSE the fixed
 behaviour (the behavioural pin goes RED against the mutant).
 
-NOTE: written under a fleet RAM-budget refusal — the bash lane was refused
-with ``ram_limit_exceeded``/``budget-exhausted`` while this file was authored,
-so these pins have NOT been executed yet. They must be run before the cut.
+RUN RECEIPT (2026-12-22, this lane — base ``026872384``):
+
+* ``/home/nea/ensemble-src/.venv/bin/python -m pytest tests/unit/satellites/ -q
+  -p no:cacheprovider`` ⇒ **502 passed, 0 failed** (8.85 s) — the 16 pins of
+  this file (12 behavioural + 4 mutation legs) plus the pre-existing
+  satellites unit pins.
+* ``test/packs/satellites_promote_handback_test.sh`` ⇒ **RESULT: PASS**
+  (rc 0) — including the four release legs: ``ok … release=v0.32.131``,
+  ``FAILED stale-release (running=v0.32.114 promoted=v0.32.131)``,
+  ``UNDETERMINED release-unresolved``, ``UNDETERMINED release-unknown`` (each
+  asserts rc 0 — the non-fatal contract).
+* ``test/packs/satellites_promote_handback_mutation_test.sh`` ⇒ **RESULT: PASS**
+  (6 mutation legs; M-A is re-anchored on the ``detail="satellite rolled: ok``
+  assignment).
+* ``test/packs/satellites_monitor_pins_test.sh`` ⇒ **RESULT: PASS** (rc 0) —
+  M6's anchor is disambiguated to the ACT-LADDER cap, M8's to the async gate.
+* ``bash -n`` on ``scripts/upgrade/{lib.sh,promote.sh}`` + the three packs ⇒ OK.
+* ``py_compile`` on the touched python ⇒ OK.
+
+(The commit carrying this receipt is named in the lane's Dev Report — a file
+cannot carry its own sha.)
 """
 
 from __future__ import annotations
@@ -24,6 +42,7 @@ import importlib.util
 import logging
 import os
 import sys
+import time
 from pathlib import Path
 
 from daemon.satellites import manifest as M
@@ -41,7 +60,11 @@ _VER_OLD = "v0.32.114"
 
 
 def _write_proc(proc_root, pid, exe_target, starttime_ticks=100, btime=1000):
-    """A fake ``/proc`` tree: the pid dir, the ``exe`` symlink, the stat."""
+    """A fake ``/proc`` tree: the pid dir, the ``exe`` symlink, the stat.
+
+    ``btime=None`` omits the btime line (the start epoch is then
+    UNAVAILABLE — the "the btime read failed" shape).
+    """
     proc_root.mkdir(parents=True, exist_ok=True)
     pdir = proc_root / str(pid)
     pdir.mkdir(parents=True, exist_ok=True)
@@ -51,7 +74,10 @@ def _write_proc(proc_root, pid, exe_target, starttime_ticks=100, btime=1000):
     rest[0] = "S"
     rest[19] = str(starttime_ticks)
     (pdir / "stat").write_text(f"{pid} (satellite) " + " ".join(rest) + "\n")
-    (proc_root / "stat").write_text(f"cpu  0 0 0\nbtime {btime}\n")
+    if btime is None:
+        (proc_root / "stat").write_text("cpu  0 0 0\n")
+    else:
+        (proc_root / "stat").write_text(f"cpu  0 0 0\nbtime {btime}\n")
 
 
 class _FakeStat:
@@ -152,7 +178,19 @@ def test_live_old_satellite_is_establishable_after_a_release_dir_write(tmp_path)
     payload.write_bytes(b"the-payload")
     os.utime(payload, (1000.0, 1000.0))  # the exe FILE: older than the start
     os.utime(rel, (9000.0, 9000.0))  # the release DIR: bumped by the write
-    _write_proc(proc, 4242, exe_target=str(payload))
+    # The timeline is REAL (the payload exists BEFORE the fake process
+    # starts) — otherwise the ctime veto fires on a physically impossible
+    # timeline (a file created "now" that a 1970-era process allegedly runs).
+    # The start epoch is ONE SECOND after the payload's last metadata change
+    # (the ctime is a float, the fake btime an integer — a same-second start
+    # would land before the ctime and trip the veto on a fine timeline).
+    _write_proc(
+        proc,
+        4242,
+        exe_target=str(payload),
+        starttime_ticks=0,
+        btime=int(time.time()) + 1,
+    )
     v = V.resolve_satellite_version(
         4242,
         kingdom_release=_VER_NEW,
@@ -208,6 +246,56 @@ def test_payload_identity_proven_keeps_the_release_verdict(tmp_path):
         4242,
         kingdom_release=_VER_NEW,
         release_mtime=100.0,
+        proc_root=str(proc),
+        clk_tck=100,
+        stat_fn=stat_fn,
+    )
+    assert v.state == "different"
+    assert v.corroboration == "consistent"
+
+
+def test_mtime_veto_is_not_rescued_by_a_proven_payload_identity(tmp_path):
+    """(a) MF-4(i): the payload identity is a PROOF, never a RESCUE. A proven
+    identity whose exe mtime is NEWER than the process start (an in-place edit
+    after the start) must stay ``inconsistent`` — the start-time leg can only
+    VETO. A reorder that let ``proven`` override the mtime verdict would let a
+    same-inode in-place edit roll as ``different``."""
+    proc = tmp_path / "proc"
+    exe = f"{tmp_path}/releases/{_VER_OLD}/ensemble-prod"
+    _write_proc(proc, 4242, exe_target=exe)
+
+    def stat_fn(path):
+        # the SAME object on both sides (the identity is proven) with an mtime
+        # (2000) NEWER than the process start epoch (1001)
+        return _FakeStat(2000.0, st_dev=1, st_ino=111, st_size=10)
+
+    v = V.resolve_satellite_version(
+        4242,
+        kingdom_release=_VER_NEW,
+        release_mtime=2000.0,
+        proc_root=str(proc),
+        clk_tck=100,
+        stat_fn=stat_fn,
+    )
+    assert v.state == "unestablishable"
+    assert v.corroboration == "inconsistent"
+
+
+def test_proven_identity_upgrades_an_unavailable_start_time(tmp_path):
+    """(a) MF-4(ii): when the start time is UNAVAILABLE (the btime read
+    failed) but the payload identity is PROVEN, the verdict is ``consistent``
+    and the release comparison decides (``different``)."""
+    proc = tmp_path / "proc"
+    exe = f"{tmp_path}/releases/{_VER_OLD}/ensemble-prod"
+    _write_proc(proc, 4242, exe_target=exe, btime=None)
+
+    def stat_fn(path):
+        return _FakeStat(1000.0, st_dev=1, st_ino=111, st_size=10)
+
+    v = V.resolve_satellite_version(
+        4242,
+        kingdom_release=_VER_NEW,
+        release_mtime=1000.0,
         proc_root=str(proc),
         clk_tck=100,
         stat_fn=stat_fn,
@@ -370,18 +458,53 @@ def test_mutation_a_payload_mismatch_detection_is_load_bearing(tmp_path):
     assert "payload mismatch" not in v.detail
 
 
+def test_mutation_a_a_proven_identity_never_rescues_the_mtime_veto(tmp_path):
+    """(a) MF-4 MUTATION LEG: a mutant whose "proven" identity OVERRIDES the
+    mtime verdict loses the safety property — the behavioural pin above
+    (MF-4(i)) must go RED against it."""
+    mutant = _load_mutant(
+        tmp_path,
+        "daemon/satellites/version.py",
+        '        elif payload_identity == "proven":\n'
+        '            if corroboration == "unavailable":\n'
+        '                corroboration = "consistent"',
+        '        elif payload_identity == "proven":\n'
+        '            corroboration = "consistent"',
+        "mutant_version_rescue",
+    )
+    proc = tmp_path / "proc"
+    exe = f"{tmp_path}/releases/{_VER_OLD}/ensemble-prod"
+    _write_proc(proc, 4242, exe_target=exe)
+
+    def stat_fn(path):
+        return _FakeStat(2000.0, st_dev=1, st_ino=111, st_size=10)
+
+    v = mutant.resolve_satellite_version(
+        4242,
+        kingdom_release=_VER_NEW,
+        release_mtime=2000.0,
+        proc_root=str(proc),
+        clk_tck=100,
+        stat_fn=stat_fn,
+    )
+    # the FIXED behaviour: the mtime veto stands (unestablishable)
+    assert v.state != "unestablishable"
+
+
 def test_mutation_c_the_listener_probe_is_load_bearing(tmp_path):
     """(c) MUTATION LEG: a mutant whose listener probe is dead LOSES the fixed
     behaviour (the behavioural pin above goes RED against it)."""
     mutant = _load_mutant(
         tmp_path,
         "daemon/satellites/probe.py",
-        "    try:\n"
-        "        with socket.create_connection((target, port_int), timeout=timeout_s):\n"
-        "            return True\n"
-        "    except OSError:\n"
-        "        return False",
+        "    for target in _probe_targets(host):\n"
+        "        try:\n"
+        "            with socket.create_connection((target, port_int), timeout=timeout_s):\n"
+        "                return True\n"
+        "        except OSError:\n"
+        "            continue\n"
         "    return False",
+        "    return False  # MUTATION: the listener probe is dead",
         "mutant_probe",
     )
     import socket

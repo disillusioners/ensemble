@@ -4870,6 +4870,7 @@ lock_acquire() {
     while :; do
         if mkdir "$lock" 2>/dev/null; then
             printf '%s\n' "$$" > "$lock/owner" 2>/dev/null
+            chmod 700 "$lock" 2>/dev/null || true
             printf '%s\n' "$lock_run_id" > "$lock/run_id" 2>/dev/null
             # The CEREMONY identity is exported (2026-12-22 roll-repair): the
             # journal splice's C4 waiver accepts a lock that names THIS
@@ -15290,19 +15291,33 @@ _satellite_handback_bind_host() {
 # bounded wait + verdict. Stdout-clean (the verdict rides _log/_warn + the
 # journal). ALWAYS returns 0 (non-fatal by contract).
 # _satellite_handback_release_of_pid <pid> — the RELEASE the running
-# satellite actually executes (its release DIR NAME), or rc 1 when it cannot
-# be read. The release-blind hand-back check called a satellite on a DIFFERENT
-# release "ok" (the live incident: the .114 satellite was still serving after
-# the .131 promote and the hand-back wrote "satellite rolled: ok" against the
-# pre-existing pid). The verdict MUST name the running release: a stale
-# satellite can never pass an "ok".
+# satellite actually executes, or rc 1 when it cannot be read.
+#
+# RIGIDITY: the SAME shape daemon/satellites/version.py:read_exe_release
+# requires — the tail must be exactly .../releases/<ver>/ensemble-prod. A
+# looser "any v-prefixed parent dir" accepted shapes the E13 resolver calls
+# a NON-STANDARD exe path (unestablishable) — the two MUST agree, or the
+# hand-back would judge a satellite the ensure itself would refuse.
+#
+# The exe link is read WITHOUT -f: the magic link's target IS the mapped
+# path, and canonicalising it resolves a symlinked releases/<v> to its real
+# dir (losing the version segment). A symlinked release therefore reads as
+# UNDETERMINED — safe (never a false ok), and the live layout is a real dir.
+#
+# The proc root is a SEAM (ENSEMBLE_PROC_ROOT, default /proc — UNCHANGED in
+# production) so a pack can point the read at a fake tree.
 _satellite_handback_release_of_pid() {
-    local pid="${1:-}" exe dir base
+    local pid="${1:-}" proc_root exe dir base releases_dir
     [ -n "$pid" ] && [ "$pid" != "0" ] || return 1
-    exe="$(readlink -f "/proc/$pid/exe" 2>/dev/null)" || return 1
+    proc_root="${ENSEMBLE_PROC_ROOT:-/proc}"
+    exe="$(readlink "$proc_root/$pid/exe" 2>/dev/null)" || return 1
     [ -n "$exe" ] || return 1
+    exe="${exe% (deleted)}"
+    [ "$(basename "$exe")" = "ensemble-prod" ] || return 1
     dir="$(dirname "$exe")"
     base="$(basename "$dir")"
+    releases_dir="$(basename "$(dirname "$dir")")"
+    [ "$releases_dir" = "releases" ] || return 1
     case "$base" in
         v[0-9]*) printf '%s\n' "$base"; return 0 ;;
     esac
@@ -15494,6 +15509,12 @@ satellite_handback_check() {
     # ("stale-release"), never a release-blind "ok". The promote passes it
     # explicitly (ENSEMBLE_SATELLITES_HANDBACK_PROMOTED); $VERSION is the
     # fallback for a sourced-lib caller that has it.
+    #
+    # ASSUMPTION (N7): the promoted version and the release read from the
+    # running satellite's exe path are compared as BYTE-IDENTICAL v-prefixed
+    # basenames ("v0.32.131" == "v0.32.131"). A promote that carries a
+    # non-v label (or a trailing suffix) therefore reads as a MISMATCH — a
+    # FAILED verdict, never a false ok (fail-closed).
     promoted="${ENSEMBLE_SATELLITES_HANDBACK_PROMOTED:-${VERSION:-}}"
     spec="${ENSEMBLE_SATELLITES_HANDBACK_TARGETS:-ensemble-satellite-views@live.service|9850|/views/livez}"
     spec="$(printf '%s' "$spec" | tr ';' '\n')"
