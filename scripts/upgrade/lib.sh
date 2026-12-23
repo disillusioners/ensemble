@@ -15566,10 +15566,12 @@ satellite_handback_check() {
     # NOT a release name: it must yield the NAMED UNDETERMINED verdict
     # (release-unknown), never a false FAILED stale-release.
     promoted="$(printf '%s' "$promoted" | tr -d '[:space:]')"
-    case "$promoted" in
-        v[0-9]*.[0-9]*.[0-9]) : ;;
-        *) promoted="" ;;
-    esac
+    # A bash glob cannot express "multi-digit, digits-only" segments without
+    # extglob (v[0-9]*.[0-9]*.[0-9] demands a ONE-digit patch), so the shape
+    # is a POSIX ERE — the same v<major>.<minor>.<patch> the release dirs use.
+    if ! printf '%s\n' "$promoted" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+        promoted=""
+    fi
     spec="${ENSEMBLE_SATELLITES_HANDBACK_TARGETS:-ensemble-satellite-views@live.service|9850|/views/livez}"
     spec="$(printf '%s' "$spec" | tr ';' '\n')"
     while IFS= read -r t; do
