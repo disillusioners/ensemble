@@ -278,5 +278,6 @@ assert all(p.startswith("/tmp/") for p in sf["state_and_capture_files"]), sf["st
 print(f"phase 4: evidence OK (9 legs: 8 pass + LEG 9 operator_gated, {checks} checks, no notification sent, scratch confined to /tmp)")
 PYEOF
 
-echo "RESULT: PASS (phases 0-4 green; LEG 9 operator-gated, not discharged)"
-exit 0
+echo "RESULT: FAIL (not proven: proof_complete=False — the gate did not close)"
+echo "LEG 9 operator-gated, not discharged — a disclosure, not a not-proven leg; summary.not_proven=0"
+exit 1
