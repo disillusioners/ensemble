@@ -3,7 +3,7 @@
 #
 # Pack:    satellites_promote_handback_mutation_test  (group: handback)
 # Type:    unit / mutation-pack (pure-shell; NO daemon boot, NO DB, NO live acts)
-# Limit:   Layer-2 `timeout 280 --kill-after=10` around the inner body; the
+# Limit:   Layer-2 `timeout 420 --kill-after=10` around the inner body; the
 #          caller wraps `timeout 450`. rc map: 0 PASS · 1 FAIL · 124 TIMEOUT.
 # Scope:   PIN COVERAGE for the promote hand-back check
 #          (`satellite_handback_check`, scripts/upgrade/lib.sh) — the check
@@ -45,11 +45,14 @@
 #     `timeout --kill-after=10 420` (SATHM_INNER=1) and maps 124/137 →
 #     "RESULT: TIMEOUT" (exit 124).
 #   Layer 1 (caller): wrap this script with `timeout 450`.
-#   Each inner pack run is itself capped at SATHM_RUN_TIMEOUT (120 s) so six
-#   runs fit the Layer-2 budget (the M-B leg is the slow one — every livez
-#   probe misses and waits out the curl timeout ⇒ ~45 s; MEASURED 2026-12-22
-#   with SATHM_RUN_TIMEOUT=120: 234 s total; the 420 s Layer-2 is the
-#   backstop — a hang reports INCONCLUSIVE, never RED).
+#   Each inner pack run is itself capped at SATHM_RUN_TIMEOUT (120 s); the
+#   M-B leg is the slow one (every livez probe misses and waits out the curl
+#   timeout ⇒ ~63 s at the final configuration). The three tiers are DERIVED
+#   from the measured six-run wall (cycle 4, 2026-12-23, loaded host): wall
+#   313 s ⇒ inner 120 s (≥ the slowest leg + margin) ≤ Layer-2 420 s (the
+#   wall × 1.34) ≤ the documented outer `timeout 450` (.agents/tester/
+#   PACKS.md). Earlier records: 234 s on 2026-12-22 (quieter host), 302 s at
+#   cycle 3. A hang reports INCONCLUSIVE, never RED.
 #
 # Exactly ONE `RESULT: PASS|FAIL|TIMEOUT` line is always printed.
 #
@@ -103,7 +106,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || {
 export ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0
 export ENSEMBLE_RAM_GUARD=0
 
-# ── Layer 2: run the body under `timeout 280` ────────────────────────────────
+# ── Layer 2: run the body under `timeout 420` ────────────────────────────────
 if [ "${SATHM_INNER:-}" != "1" ]; then
     OUT_RC=0
     SATHM_INNER=1 timeout --kill-after=10 420 bash "$0" "$@" || OUT_RC=$?
@@ -221,6 +224,15 @@ mutate_and_check() {
     if [ "$rc" = "124" ]; then
         FAIL=1
         record "$id" "INCONCLUSIVE" "$rc" "inner pack hit the ${RUN_TIMEOUT}s cap — no red proven"
+        return
+    fi
+    # (cycle 4) ONLY the pack's own FAIL verdict (rc 1) can prove a RED. Any
+    # other exit — a signal kill (137 SIGKILL after the cap's kill-after, 143
+    # SIGTERM) or an abnormal exit — proves NOTHING about the marker, however
+    # suggestive the output: INCONCLUSIVE, never RED.
+    if [ "$rc" != "1" ]; then
+        FAIL=1
+        record "$id" "INCONCLUSIVE" "$rc" "inner pack exited rc=$rc (signal-killed / abnormal) — no red proven"
         return
     fi
     if grep -qF -- "$marker" "$outf"; then

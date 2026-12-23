@@ -15371,6 +15371,13 @@ _satellite_handback_check_target() {
     local reason extra detail
     wait_s="$(_numeric_knob ENSEMBLE_SATELLITES_HANDBACK_WAIT_S "${ENSEMBLE_SATELLITES_HANDBACK_WAIT_S:-}" 90)"
     poll_s="$(_numeric_knob ENSEMBLE_SATELLITES_HANDBACK_POLL_S "${ENSEMBLE_SATELLITES_HANDBACK_POLL_S:-}" 2)"
+    # P1 (2026-12-23 cycle 4): the EFFECTIVE knobs are stated in the run's own
+    # output. _numeric_knob accepts decimal INTEGERS only and sends a rejected
+    # value's ERROR to stderr with the documented default taking over — a
+    # caller that depends on the effective cadence could not tell (a pack set
+    # POLL_S=0.2, the check silently ran at the 2 s default, and the run was
+    # green). The line is asserted by the hand-back pack.
+    _log "satellite handback: budget wait_s=${wait_s}s poll_s=${poll_s}s (the VALIDATED values — a rejected knob falls back to the documented default)"
     case "$poll_s" in
         0) poll_s=1 ;;
     esac
@@ -15556,7 +15563,8 @@ satellite_handback_check() {
     # non-v label (or a trailing suffix) therefore reads as a MISMATCH — a
     # FAILED verdict, never a false ok (fail-closed).
     promoted="${ENSEMBLE_SATELLITES_HANDBACK_PROMOTED:-${VERSION:-}}"
-    # M4: the PROMOTED version is VALIDATED — strip whitespace, then require
+    # M4: the PROMOTED version is VALIDATED — trim leading/trailing whitespace,
+    # then require
     # the RELEASE-NAME shape v<major>.<minor>.<patch> with NO suffix (S2,
     # 2026-12-23 cycle 3: the first cut accepted any v[0-9]* — so a SUFFIXED
     # operator value compared UNEQUAL and raised a false FAILED stale-release;
@@ -15565,7 +15573,11 @@ satellite_handback_check() {
     # trailing space, an upper-case V, a suffix, a two-segment version) is
     # NOT a release name: it must yield the NAMED UNDETERMINED verdict
     # (release-unknown), never a false FAILED stale-release.
-    promoted="$(printf '%s' "$promoted" | tr -d '[:space:]')"
+    # A real TRIM (leading/trailing only): `tr -d '[:space:]'` DELETED
+    # whitespace everywhere, so 'v0. 32.131' became a MATCH (cycle 4) — an
+    # INNER space is not a release name.
+    promoted="${promoted#"${promoted%%[![:space:]]*}"}"
+    promoted="${promoted%"${promoted##*[![:space:]]}"}"
     # A bash glob cannot express "multi-digit, digits-only" segments without
     # extglob (v[0-9]*.[0-9]*.[0-9] demands a ONE-digit patch), so the shape
     # is a POSIX ERE — the same v<major>.<minor>.<patch> the release dirs use.

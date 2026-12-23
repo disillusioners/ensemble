@@ -11,7 +11,7 @@
 #          skip rows (manager disabled / check disabled / not armed for env /
 #          no targets) + the NON-FATAL exit-code contract + the .env
 #          secret-hygiene fence.
-# Receipt (counts, tree sha): .agents/tester/RESULTS/2026-12-23-satellites-roll-repair-cycle2.md
+# Receipt (counts, tree sha): .agents/tester/RESULTS/2026-12-23-satellites-roll-repair-cycle4.md
 #
 # ---------------------------------------------------------------- FENCE FACTS
 # * NO live acts: promote.sh / stage.sh / restart.sh / rollback.sh are NEVER
@@ -504,6 +504,10 @@ run_check "case1"
 assert_contains "case1" "$OUT" "satellite rolled: ok (unit=$FAKE_UNIT port=$LISTEN_PORT pid=4242"
 assert_contains "case1" "$OUT" "release=v0.32.131"
 assert_contains "case1" "$OUT" "elapsed="
+# P1b (cycle 4): the EFFECTIVE knobs are asserted — the pack's shared budget
+# is WAIT_S=2 POLL_S=1; a rejected knob would show the documented default
+# (90 / 2) here instead of the pack's values.
+assert_contains "case1" "$OUT" "satellite handback: budget wait_s=2s poll_s=1s"
 assert_journal "case1" "satellite_rolled" "satellite rolled: ok (unit=$FAKE_UNIT port=$LISTEN_PORT"
 if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[case1] OK: rc=0 (non-fatal contract)"; else echo "[case1] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
 stop_listeners || FAIL=1
@@ -772,15 +776,23 @@ printf '0' > "$SATHB_STUB_ONCE_COUNT"
 # census is 0 with no listener up), poll 2's unit state read is UNREADABLE ⇒
 # state-undetermined (the R2 shape: the stale reason must NOT stand). With
 # the shared 2 s budget and a 1 s poll interval the SECOND poll is a
-# WALL-CLOCK RACE: a slow census read (>1 s on a busy host) pushes poll 2
+# WALL-CLOCK RACE: a slow census read (>1 s under a load spike) pushes poll 2
 # past the deadline and the verdict becomes poll 1's `listener-count=0` — the
-# certification-flake mechanism (measured 2026-12-23). The case therefore
-# owns its poll interval (0.2 s) and its budget (4 s): poll 2 always lands
-# (the census read may take up to 3.8 s), the verdict is deterministic, and
-# the case still costs ~4 s (the mutation pack runs this pack SIX times
-# under a 280 s total cap).
-OUT="$(ENSEMBLE_SATELLITES_HANDBACK_HOST=127.0.0.1 ENSEMBLE_SATELLITES_HANDBACK_WAIT_S=4 ENSEMBLE_SATELLITES_HANDBACK_POLL_S=0.2 satellite_handback_check 2>&1)"
+# certification-flake mechanism (measured 2026-12-23).
+# DELIVERED numbers (P1, cycle 4): _numeric_knob accepts decimal INTEGERS
+# only — the earlier POLL_S=0.2 was REJECTED and the check silently ran at
+# the 2 s default (its ERROR went to stderr, swallowed into $OUT, matching no
+# assertion — invisible in a green run). So the case sets INTEGER knobs:
+# WAIT_S=8 POLL_S=1 ⇒ poll 2 lands at T_census + 1 s against an 8 s deadline
+# ⇒ the verdict holds iff T_census < 7 s. MEASURED on this host: the census
+# helper ~40 ms (ss -H -ltn 19–30 ms at load 6.2); the pack's own fence
+# tolerates a 4 s read — 7 s covers it with margin. The case costs 8 s (the
+# loop runs to its deadline).
+# The EFFECTIVE knobs are ASSERTED (P1b): lib.sh states them in its own
+# output, so a rejected knob can never again hide inside a green run.
+OUT="$(ENSEMBLE_SATELLITES_HANDBACK_HOST=127.0.0.1 ENSEMBLE_SATELLITES_HANDBACK_WAIT_S=8 ENSEMBLE_SATELLITES_HANDBACK_POLL_S=1 satellite_handback_check 2>&1)"
 RC=$?
+assert_contains "caseP7" "$OUT" "satellite handback: budget wait_s=8s poll_s=1s"
 assert_contains "caseP7" "$OUT" "satellite rolled: FAILED state-undetermined (unit=$FAKE_UNIT port=$LISTEN_PORT"
 assert_absent "caseP7" "$OUT" "listener-count=0"
 assert_absent "caseP7" "$OUT" "unit-inactive"
@@ -789,17 +801,10 @@ if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseP7] OK: rc=0 (
 echo active > "$SCRATCH/mode"
 stop_listeners || FAIL=1
 
-echo "=== tripwire + syntax legs ==="
-TRIP="$(grep -c 'TRIPWIRE' "$SATHB_STUB_LOG" 2>/dev/null || true)"
-if [ "${TRIP:-1}" = "0" ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[tripwire] OK: stub log clean (the real systemctl was never reachable)"; else echo "[tripwire] FAIL: $TRIP TRIPWIRE line(s) in the stub log"; FAIL=1; fi
-SHOWS="$(grep -c '^--user show' "$SATHB_STUB_LOG" 2>/dev/null || true)"
-if [ "${SHOWS:-0}" -gt 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[tripwire] OK: stub saw $SHOWS '--user show' invocation(s) only"; else echo "[tripwire] FAIL: stub saw no show calls (check never probed the unit state?)"; FAIL=1; fi
-if bash -n "$HAND_BACK_LIB" && bash -n "$ROOT/scripts/upgrade/promote.sh"; then
-    PASS_COUNT=$((PASS_COUNT+1)); echo "[syntax] OK: bash -n clean on lib.sh + promote.sh"
-else
-    echo "[syntax] FAIL: bash -n reported an error"
-    FAIL=1
-fi
+# The tripwire + syntax legs run LAST (cycle 4): the S-legs and the R-legs
+# follow the original case sequence, and a tripwire that ran BEFORE them
+# covered only the earlier cases — a TRIPWIRE line produced by a late leg
+# would have gone unseen.
 
 echo "=== case S1: the shell-source text pins (b1) — the release-aware verdict ==="
 LIB_TEXT="$(cat "$ROOT/scripts/upgrade/lib.sh")"
@@ -932,6 +937,29 @@ assert_journal "caseR5" "satellite_rolled" "satellite rolled: UNDETERMINED relea
 if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseR5] OK: rc=0 (a suffix is not a release name — release-unknown, M4/S2)"; else echo "[caseR5] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
 stop_listeners || FAIL=1
 
+echo "=== tripwire + syntax legs (LAST — they cover every leg above) ==="
+TRIP="$(grep -c 'TRIPWIRE' "$SATHB_STUB_LOG" 2>/dev/null || true)"
+if [ "${TRIP:-1}" = "0" ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[tripwire] OK: stub log clean (the real systemctl was never reachable)"; else echo "[tripwire] FAIL: $TRIP TRIPWIRE line(s) in the stub log"; FAIL=1; fi
+SHOWS="$(grep -c '^--user show' "$SATHB_STUB_LOG" 2>/dev/null || true)"
+if [ "${SHOWS:-0}" -gt 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[tripwire] OK: stub saw $SHOWS '--user show' invocation(s) only"; else echo "[tripwire] FAIL: stub saw no show calls (check never probed the unit state?)"; FAIL=1; fi
+if bash -n "$HAND_BACK_LIB" && bash -n "$ROOT/scripts/upgrade/promote.sh"; then
+    PASS_COUNT=$((PASS_COUNT+1)); echo "[syntax] OK: bash -n clean on lib.sh + promote.sh"
+else
+    echo "[syntax] FAIL: bash -n reported an error"
+    FAIL=1
+fi
+
+# (cycle 4) the assertion COUNT is ASSERTED, not merely printed: a silently
+# skipped or lost case lowers it without failing the pack (the clobber class
+# — a cut line range once removed case 2's body and the pack still printed a
+# number). 99 = the 97 of cycle 3 + the two effective-knob assertions (case1,
+# caseP7). This check adds nothing to the count; it only fails on a mismatch.
+EXPECTED_ASSERTIONS=99
+if [ "$PASS_COUNT" -eq "$EXPECTED_ASSERTIONS" ]; then
+    echo "[count] OK: exactly $PASS_COUNT assertions passed (expected $EXPECTED_ASSERTIONS)"
+else
+    echo "[count] FAIL: assertions passed=$PASS_COUNT, expected $EXPECTED_ASSERTIONS — a case was skipped or lost"; FAIL=1
+fi
 echo "[pack] assertions passed: $PASS_COUNT; listeners: $(echo "$LISTENER_PIDS" | wc -w | tr -d ' ')"
 if [ "$FAIL" -eq 0 ]; then
     echo "RESULT: PASS"

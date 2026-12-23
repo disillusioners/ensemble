@@ -28,7 +28,7 @@ Four files carry the split's own repairs; the commit needs the bash lane:
 | `tests/unit/satellites/test_probe.py` | the (c) mutation leg's anchor re-anchored on the renamed `bind_host` body (the `host`→`bind_host` rename stale-d it) |
 | `tests/unit/satellites/test_monitor.py` | `import pytest` (the two moved-leg stubs skip) + the two monitor-source-reading mutation legs replaced by skip stubs |
 | `tests/unit/satellites/test_monitor_mutation.py` (new) | the (e) and (c2) mutation legs, moved here on purpose: a leg that READS the shipped monitor source cannot live in `test_monitor.py` — the monitor-pins pack OVERLAYS that file, so a mutation under the overlay breaks the leg's anchor and the pack sees a foreign failure |
-| `test/packs/satellites_promote_handback_test.sh` | the R1/R2/R3 + S1/S2/S3 legs moved to the END of the pack: they start/stop the scratch listener, and a listener killed mid-pack starves caseP7 of its census (the state-undetermined case needs one alive) |
+| `test/packs/satellites_promote_handback_test.sh` | the R1/R2/R3 + S1/S2/S3 legs moved to the END of the pack (they start/stop the scratch listener). **CORRECTED 2026-12-23 (cycle 4):** the note that stood here said caseP7 "needs one alive" — INVERTED. caseP7's premise is a prior `listener-count=0` observation (NO listener up) followed by an unreadable state read; the relocation's real fault was a cut line range that swallowed case 2's setup (restored verbatim in cycle 3) |
 
 ## The last run (before those repairs) — verbatim
 
@@ -41,7 +41,7 @@ pack=satellites_promote_handback_mutation_test.sh  rc=1  RESULT: FAIL
         MUTATION M-B: INCONCLUSIVE (rc=124)
         [pack] mutation legs passed: 4
         control tail: [caseP7] FAIL: missing 'satellite rolled: FAILED state-undetermined …'
-                       got 'satellite rolled: FAILED listener-count=0 …'   ← the mid-pack listener steal
+                       got 'satellite rolled: FAILED listener-count=0 …'   ← CORRECTED (cycle 4): NOT a listener steal — poll 2 missed the 2 s deadline (a slow census read); see the cycle-3/4 receipts
 pack=satellites_monitor_pins_test.sh               rc=0  RESULT: PASS
 ```
 
@@ -131,8 +131,4 @@ git commit -m "test(satellites): repair the split — the monitor-source mutatio
   bash test/packs/satellites_monitor_pins_test.sh
 ```
 
-**Note for the reviewer:** the pack's `caseP7` (the R2 unit-state UNDETERMINABLE case) needs a
-LIVE scratch listener at that point — it inherits the one an earlier case leaves running. Any leg
-that starts/stops the scratch listener MID-PACK starves it (the census reads 0 and the verdict
-becomes `listener-count=0`). The new release-verdict legs therefore run LAST, after every original
-case. That coupling is worth knowing before anyone inserts another listener leg into this pack.
+**Note for the reviewer (CORRECTED 2026-12-23, cycle 4):** the note that stood here said caseP7 "needs a LIVE scratch listener" — INVERTED. caseP7's premise is a prior `listener-count=0` observation (NO listener up) followed by an unreadable unit-state read; a listener left UP makes it read `ok` for the wrong reason. The relocation's real fault was a cut line range that swallowed case 2's setup (restored verbatim in cycle 3). The actual caseP7 flake is a WALL-CLOCK race between poll 2 and the 2 s budget — fixed in cycle 4 (integer knobs WAIT_S=8 POLL_S=1, the effective values asserted). Do not re-introduce a listener here.

@@ -12,7 +12,7 @@ share a path (F1, 2026-12-23 — this lane's split once overwrote that file).
 
 Fakes only: one loopback listener the test binds itself; no daemon, no DB, no live host.
 
-Receipt (counts, tree sha): ``.agents/tester/RESULTS/2026-12-23-satellites-roll-repair-cycle2.md``.
+Receipt (counts, tree sha): ``.agents/tester/RESULTS/2026-12-23-satellites-roll-repair-cycle4.md``.
 """
 
 from __future__ import annotations
