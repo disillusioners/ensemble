@@ -2,13 +2,19 @@
 
 - Commission: SUITE-HARDENING (TEST-ONLY) on agents-ensemble — harden two flaky suites, production byte-identical.
 - Integration branch: `feature/suite-hardening-retire-chart` (pushed to `origin/latest` with an explicit refspec).
-- Base: `2e45d516bdc88265c8db96a4d95e6b4f8572abf5` (= `origin/latest` at plan-open = peeled tag `v0.32.139`).
+- Lane base: `2e45d516bdc88265c8db96a4d95e6b4f8572abf5` (= `origin/latest` at plan-open = peeled tag `v0.32.139`).
 - Base of the Tier-2 comparison: `2e3c59f7222c84b94bba15c42453fbe10c00c507` (peeled tag `v0.32.131`).
-- Measured tip: `be636fec9` (both cures merged). The pushed tip adds exactly ONE docs-only commit (this file);
-  the two test files are byte-identical between `be636fec9` and the pushed tip.
 - Merge order: slot 1 = Module A (`526d2c313`), slot 2 = Module B (`be636fec9`). The two modules touch disjoint
   files and disjoint mechanisms — no cross-module conflict, and the merge order is not load-bearing.
-- Scope fence honoured: NOTHING outside `tests/` changed. No release cut, no tag, no stage, no promote,
+- UPSTREAM SYNC: `origin/latest` moved to `bf88faad8d0af49846f570f7185e71d5effabaa4` while this lane was running
+  (the fix-lane IdlePolicy/RAG-fence corrections). Per the finalize rule it was MERGED (never force-pushed) into the
+  integration branch at `4f920cc77` and THE FULL GATE CAMPAIGN WAS RE-RUN at that tip. Upstream touched
+  `daemon/manager.py`, `tests/unit/services/test_rag_health_delivery.py` and another lane's HANDOFF — NO overlap with
+  this lane's two test files or with the four pinned production paths.
+- Measured tips: `be636fec9` (both cures merged, upstream not yet synced) and `4f920cc77` (post-upstream-sync re-gate).
+  The pushed tip adds exactly ONE docs-only commit (this file's final revision); the two test files are
+  byte-identical between `4f920cc77` and the pushed tip.
+- Scope fence honoured: nothing outside `tests/` changed BY THIS LANE. No release cut, no tag, no stage, no promote,
   no daemon restart, no `.env`/secret write, no `systemctl`, `releases/current` untouched.
 
 ## Files touched across modules
@@ -17,15 +23,20 @@
   - `tests/unit/test_worktree_retire.py` (+612 / -24)
 - Module B — branch `sonic/suite-hardening-chart`, commit `b4c737fdc`, base `2e45d516`:
   - `tests/test_chart_tools_reuse_integration.py` (+392 / -32)
-- Integration — merge commits `526d2c313` (slot 1) and `be636fec9` (slot 2); this HANDOFF commit.
-- Whole-lane diff vs base `2e45d516`, exactly two files:
-  `git diff --name-only 2e45d516 HEAD` → `tests/test_chart_tools_reuse_integration.py`, `tests/unit/test_worktree_retire.py`
-- Production paths byte-identical (verified at the integration tip):
-  - `git diff --stat 2e45d516 HEAD -- daemon/ scripts/ agents/ config* pyproject.toml test/ tests/unit/agents/` → EMPTY
-  - `scripts/maintenance/worktree_retire.py` sha256 `20b74c483e91973cf7798b48372adf10686ffe0c3164c5af507655c4b0e23063` (base == tip)
-  - `daemon/tools/chart_tools.py` sha256 `ee95bd3b2f3e1747077231b0252bc0e98d3553b2dc540923a8cb0db50dcbf48a` (base == tip)
-  - `daemon/services/completion_registry.py` sha256 `577951acdfca4fe3a08437759fae38d5d450e022c5cbc164900a8cf9499bb28e` (base == tip)
-  - `daemon/repositories/instance/repository.py` sha256 `4abf8289d952cc58d524680d77d1b45dd50ffc9d55dc3fd662d77fb93c08ab19` (base == tip)
+- Integration — merge commits `526d2c313` (slot 1), `be636fec9` (slot 2), upstream merge `4f920cc77`,
+  plus the two docs-only HANDOFF commits on the feature branch.
+- THIS LANE'S OWN changes (`git diff --name-only 2e45d516 be636fec9`) = exactly:
+  `tests/test_chart_tools_reuse_integration.py`, `tests/unit/test_worktree_retire.py`
+- THIS LANE'S OWN changes vs production paths
+  (`git diff --stat 2e45d516 be636fec9 -- daemon/ scripts/ agents/ config* pyproject.toml test/`) = **EMPTY**.
+- The branch's full diff vs base also carries UPSTREAM's files (not this lane's):
+  `daemon/manager.py`, `tests/unit/services/test_rag_health_delivery.py`,
+  `.agents/shared/planning/sonic-team/fixlane-corrections/HANDOFF.md`.
+- The four pinned production paths are byte-identical at the BASE, at this lane's tip AND at upstream's latest:
+  - `scripts/maintenance/worktree_retire.py` sha256 `20b74c483e91973cf7798b48372adf10686ffe0c3164c5af507655c4b0e23063`
+  - `daemon/tools/chart_tools.py` sha256 `ee95bd3b2f3e1747077231b0252bc0e98d3553b2dc540923a8cb0db50dcbf48a`
+  - `daemon/services/completion_registry.py` sha256 `577951acdfca4fe3a08437759fae38d5d450e022c5cbc164900a8cf9499bb28e`
+  - `daemon/repositories/instance/repository.py` sha256 `4abf8289d952cc58d524680d77d1b45dd50ffc9d55dc3fd662d77fb93c08ab19`
 
 ## What changed
 
@@ -77,6 +88,8 @@ NOT implemented — it is a real behaviour change under load and belongs to the 
   => 6/6 runs failed before the cure; aggregate 32 failing node-executions, 412 passed.
 - retire-control, INTEGRATION `be636fec9` (3 runs): 0 failing nodes (78 passed / 1 skipped each),
   72.41 / 70.76 / 70.97 s; serial `-p no:xdist` 1/1 PASS (133 s); `-n 4` forced contention 2/2 PASS (70.11 / 66.04 s).
+- retire-control, INTEGRATION `4f920cc77` (post-upstream-sync RE-GATE): 3/3 PASS (78 passed / 1 skipped),
+  74.81 / 76.80 / 75.37 s; serial 1/1 PASS (131.26 s); `-n 4` 2/2 PASS (64.76 / 64.15 s).
 - chart-walk, BASE `2e3c59f72` (3 runs, developer): 1 run failed (2 nodes) / 2 clean.
 - chart-walk, HEAD `2e45d516` (3 runs, developer): 0/3 failed.
 - chart-walk, BASE `2e45d516` unfixed file (12 runs, Module B coder): 9/12 PASS, 3/12 FAIL —
@@ -84,9 +97,11 @@ NOT implemented — it is a real behaviour change under load and belongs to the 
   `test_second_call_revives_same_charter_via_real_enqueue`; the two named nodes alone 11/12 PASS.
 - chart-walk, INTEGRATION `be636fec9`: full file 10/10 PASS (13 passed each, 14-21 s); the three named nodes
   (the two named ones + `test_same_caller_charter_continuity_across_caller_revival`) 10/10 PASS (3 passed each).
-=> 24 runs at the integration tip, 0 failures.
-Host quietness: the host was NOT quiet — loadavg 1.98-7.03 across the measurement windows (other lanes live
-on this host throughout; one ran the PRE-cure suite on /dev/shm concurrently). Windows and per-window loadavg
+- chart-walk, INTEGRATION `4f920cc77` (RE-GATE): full file 10/10 PASS (13 passed each, 13.9-16.0 s);
+  the three named nodes 10/10 PASS (3 passed each, 8.3-10.4 s).
+=> 50 runs at the integration tips, 0 failures.
+Host quietness: the host was NOT quiet — loadavg 1.98-7.58 across the measurement windows (other lanes live on
+this host throughout; one ran the PRE-cure suite on /dev/shm concurrently). Per-window start/end and loadavg
 before/after are recorded in the developer's report.
 
 ## What is UNTESTED
@@ -100,10 +115,11 @@ before/after are recorded in the developer's report.
 - Module A: the lock binds only processes that TAKE it — a non-cooperating writer is outside the proof (see risks).
 - Module B: the production busy-reject path under REAL concurrent load is not exercised by this file; the
   in-flight `_inflight_reuse` guard is covered by the sibling unit file `tests/test_chart_tools.py`
-  (Module B coder ran it: 43/43 PASS — that run was in the module worktree, not at the integration tip).
+  (Module B coder ran it: 43/43 PASS — in the module worktree, NOT at the integration tip).
 - Module B: the barrier's 0.5 s bound on a pathological host (SQLite commit > 0.5 s) is a designed loud failure
   that was not exercised on a slow host.
-- The AFTER numbers were measured at `be636fec9`; the pushed tip differs by ONE docs-only commit (this file).
+- The upstream merge (`bf88faad`) was re-gated with the SAME targeted campaign; the upstream lane's own change
+  (`daemon/manager.py` IdlePolicy alias) was NOT regression-tested by this lane beyond the absence of conflicts.
 - The plan-open `explore()` timed out twice (ONE logical call under the retry gate) and the `pok_query` fallback
   returned a single related row — so the briefs carried the developer's own file-level analysis, not stored
   experience. That gap is carried here rather than papered over.
@@ -132,11 +148,15 @@ before/after are recorded in the developer's report.
 - Integration seam: none identified — the modules are disjoint in files and mechanisms. The only shared surface is
   the host's tmpfs used-counter, which Module A's window now serialises; Module B's SQLite database lives under
   `tmp_path` and is per-test.
+- Upstream interaction: the pushed branch contains upstream's `bf88faad` changes (merge `4f920cc77`). A reviewer
+  diffing the branch against the ORIGINAL base `2e45d516` will see `daemon/manager.py` and
+  `tests/unit/services/test_rag_health_delivery.py` in the diff — those are UPSTREAM's, not this lane's. Use
+  `git diff 2e45d516 be636fec9` to see only this lane's work.
 - Tool anomaly (Module A, reported by the coder as anomaly 67874d01): the filesystem `edit_file` ignored its
   `workdir` once and wrote the first edit into the MAIN worktree `/home/nea/ensemble-src`. It was reverted in the
   same session and the file verified byte-identical (sha256 `0e7cc791...` both sides); the developer independently
   re-verified the main worktree clean for all three touched paths.
-- Host noise: every measurement in this lane ran on a shared, non-quiet host (loadavg 1.98-7.03).
+- Host noise: every measurement in this lane ran on a shared, non-quiet host (loadavg 1.98-7.58).
 
 ## How to verify
 
@@ -160,19 +180,20 @@ Run in the integration tree (or any checkout at the pushed tip) with the venv py
       "tests/test_chart_tools_reuse_integration.py::TestT5FanOutScoping::test_same_caller_charter_continuity_across_caller_revival" \
       -q --no-header -r fE
 
-Expectation: rc 0 and zero failures on every run above (the developer's integration-tip campaign: 24/24 runs green,
-plus 2/2 at `-n 4`). If the retire-control suite fails again, read `rise_bytes` in
+Expectation: rc 0 and zero failures on every run above (the developer's campaign: 48 runs at the two integration
+tips, plus 2 at `-n 4`, all green). If the retire-control suite fails again, read `rise_bytes` in
 `receipt["positive_control"]["detail"]["measurement"]` FIRST — a rise below 33 554 432 means the df control was
-masked (an external writer), not that a test regressed. Confirm the production path stayed byte-identical:
+masked (an external writer), not that a test regressed. Confirm this lane touched no production path:
 
-    git diff --stat 2e45d516bdc88265c8db96a4d95e6b4f8572abf5 HEAD -- daemon/ scripts/ agents/ config* pyproject.toml   # EMPTY
+    git diff --stat 2e45d516bdc88265c8db96a4d95e6b4f8572abf5 be636fec9 -- daemon/ scripts/ agents/ config* pyproject.toml test/   # EMPTY
+    git diff --name-only 2e45d516bdc88265c8db96a4d95e6b4f8572abf5 be636fec9                                                    # the 2 test files only
     sha256sum scripts/maintenance/worktree_retire.py daemon/tools/chart_tools.py daemon/services/completion_registry.py
 
 ## Bash-raises used
 
 none. Every command ran inside the default <= 600 s budget. The long measurement campaigns (6 BEFORE windows,
-24 AFTER runs) were executed as BACKGROUND `proc` jobs (`/tmp/sh/before_all.sh`, `/tmp/sh/after_all.sh`), not as
-blocking bash calls and not as raises.
+48 AFTER runs across two tips) were executed as BACKGROUND `proc` jobs (`/tmp/sh/before_all.sh`,
+`/tmp/sh/after_all.sh`), not as blocking bash calls and not as raises.
 
 ## Complexity self-assessment
 
@@ -181,6 +202,8 @@ Two disjoint single-file, TEST-ONLY changes, each with a diagnosed root cause an
 production behaviour change, no cross-module coupling, no release/stage/promote in scope. The one judgement call
 that could have pushed this higher — Module B's production-side option (busy-check waiting for a terminal status
 instead of returning BUSY immediately) — was deliberately EXCLUDED and left to the front door's separate Emperor
-submission, which kept this lane test-only and medium. No handover was raised; no complexity override occurred.
+submission, which kept this lane test-only and medium. The unplanned upstream sync (one merge, one full gate
+re-run) did not change the verdict: the two modules remained disjoint and the re-gate was a re-run of the same
+targeted campaign, not new work. No handover was raised; no complexity override occurred.
 Residual complexity is recorded above (the single-filesystem-host path and the non-cooperating-writer path are
 UNTESTED, not unknown-but-assumed).
