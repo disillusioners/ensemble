@@ -244,8 +244,9 @@ def check_fold_lossless(
 
     Precedence: ``pok_fold_carry_not_in_target`` (a carry must really be a
     clause of the target row — otherwise it would pass vacuously) before
-    ``pok_fold_fact_loss`` (the candidate dropped a declared clause). The
-    FIRST failing clause is reported.
+    ``pok_fold_fact_loss`` (the candidate dropped a declared clause) before
+    ``pok_fold_target_changed`` (the target row changed between mint and
+    answer). The FIRST failing clause is reported.
     """
     normalized_target = fold_normalize(target_body)
     normalized_candidate = fold_normalize(candidate_body)
@@ -400,6 +401,13 @@ class QueryOutcome:
 
 
 # ── the service ───────────────────────────────────────────────────────────
+
+
+# Shared sentence for the "gate is spent" refusal. ONE tense, ONE place —
+# both the service (pok_service.py) and the tool (pok.py) import this.
+POK_FOLD_GATE_SPENT_SUFFIX = (
+    "the pending gate is spent; a fresh pok_upsert re-mints a new gate"
+)
 
 
 def _is_slug_unique_violation(exc: BaseException) -> bool:
@@ -712,9 +720,6 @@ class POKService:
             # calls upsert with gate_fn=None) and OUTSIDE the gate slot:
             # re-running it at answer time is deliberate — the target may
             # have changed between mint and answer, so it fails closed.
-            # The carries checks alone catch only a SHRUNK target; the
-            # divergence check below (the C1 TOCTOU rationale) catches a
-            # target that changed in ANY way — grown or shrunk.
             if intentional_supersede:
                 check_fold_lossless(prior.body, body, carries or [])
                 # C1 TOCTOU: the target may have changed between mint and
@@ -728,7 +733,8 @@ class POKService:
                 # same one the no-op echo uses) so the divergence notion
                 # matches the store's. This check runs LAST, after
                 # pok_fold_carries_required / pok_fold_no_target /
-                # pok_fold_carry_not_in_target / pok_fold_fact_loss.
+                # pok_fold_carry_not_in_target / pok_fold_fact_loss /
+# pok_fold_target_changed.
                 if (
                     expected_target_body is not None
                     and normalize_body(prior.body)
@@ -737,8 +743,7 @@ class POKService:
                     raise POKError(
                         "pok_fold_target_changed",
                         "intentional_supersede target row changed between "
-                        "mint and answer — the pending gate is spent; a "
-                        "fresh pok_upsert re-mints a new gate",
+                        "mint and answer — " + POK_FOLD_GATE_SPENT_SUFFIX,
                     )
             # ── THE GATE SLOT (T8.9) — strictly BETWEEN the no-op echo
             # above and the supersede below.

@@ -777,7 +777,7 @@ class TestMergeLegs:
         assert out["action"] == "confirmation_required"
         question = out["question"]
         assert 'body_choice="candidate"' in question
-        assert "a different body means a plain pok_upsert" not in question
+        assert "Any other body means a plain pok_upsert." in question
 
     def test_the_auto_policy_fold_passes_the_target_baseline(
         self, tool_env, monkeypatch

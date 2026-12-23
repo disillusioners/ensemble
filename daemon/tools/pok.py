@@ -115,6 +115,7 @@ from ..services.pok_service import (
     fence_check,
     is_default_project,
     is_curator,
+    POK_FOLD_GATE_SPENT_SUFFIX,
 )
 from ._tool_registry import register_tool_category
 
@@ -374,6 +375,39 @@ POK_GATE_BYPASS_REFUSAL_CODES: frozenset[str] = frozenset({
     POK_GATE_BYPASS_FAMILY_UNMAPPED,
     POK_GATE_BYPASS_ROUTE_UNSUPPORTED,
 })
+
+
+#: The five refusal codes raised by the fold-lossless guard. Centralised
+#: here so a new code is added in ONE place (see A1).
+_FOLD_REFUSAL_CODES: frozenset[str] = frozenset({
+    "pok_fold_carries_required",
+    "pok_fold_no_target",
+    "pok_fold_carry_not_in_target",
+    "pok_fold_fact_loss",
+    "pok_fold_target_changed",
+})
+
+#: Codes among ``_FOLD_REFUSAL_CODES`` that do NOT already carry the
+#: "gate is spent" suffix from the service layer — those get the
+#: tool-layer suffix so the caller sees it EXACTLY ONCE.
+_FOLD_SPENT_SUFFIX_CODES: frozenset[str] = _FOLD_REFUSAL_CODES - {
+    "pok_fold_target_changed",
+}
+
+assert _FOLD_REFUSAL_CODES, "_FOLD_REFUSAL_CODES must be non-empty"
+assert _FOLD_SPENT_SUFFIX_CODES, "_FOLD_SPENT_SUFFIX_CODES must be non-empty"
+assert len(_FOLD_REFUSAL_CODES - _FOLD_SPENT_SUFFIX_CODES) == 1, (
+    "the difference between _FOLD_REFUSAL_CODES and "
+    "_FOLD_SPENT_SUFFIX_CODES must be exactly one element"
+)
+
+#: Suffix appended to the verdict row on a no-delta merge (the verify
+#: stamp side effect must be visible in the ledger). The joiner in
+#: ``_append_verdict_row`` adds the leading " - ".
+_NO_DELTA_VERIFY_STAMP_SUFFIX = (
+    "the target's verify_count was stamped by this merge "
+    "(gate corroboration, amendments section 6)"
+)
 
 
 def _heuristic_fallback_marker(
@@ -2021,7 +2055,7 @@ def create_pok_tools(
             ),
             intentional_supersede=intentional_supersede,
             fold_carries=carries,
-            fold_target_body=getattr(outcome, "fold_target_body", None),
+            fold_target_body=outcome.fold_target_body,
         )
         _append_verdict_row(
             engine,
@@ -2092,15 +2126,20 @@ def create_pok_tools(
         # named target is ADVISORY only.
         judge_target_slug = None
         if intentional_supersede:
+            if not candidate_slug:
+                return _err(
+                    "pok_fold_no_target",
+                    "intentional_supersede requires a non-empty candidate slug "
+                    "(the candidate's own ACTIVE row is the fold source)",
+                )
             judge_target_slug = target_slug
-            if candidate_slug:
-                target_slug = candidate_slug
-                # The fold-from row IS the candidate's own ACTIVE row —
-                # the target body in the payload must be THAT row's body
-                # (the judge's target body is advisory only).
-                fold_row = _resolve_active_row(engine, project_id, candidate_slug)
-                if fold_row is not None:
-                    target_body = fold_row.body
+            target_slug = candidate_slug
+            # The fold-from row IS the candidate's own ACTIVE row —
+            # the target body in the payload must be THAT row's body
+            # (the judge's target body is advisory only).
+            fold_row = _resolve_active_row(engine, project_id, candidate_slug)
+            if fold_row is not None:
+                target_body = fold_row.body
             merge_kind = "delta"
             proposal = None  # the judge's proposal never rides a marker pending
         if not target_slug:
@@ -2119,7 +2158,7 @@ def create_pok_tools(
                 question=question,
                 intentional_supersede=intentional_supersede,
                 fold_carries=carries,
-                fold_target_body=getattr(outcome, "fold_target_body", None),
+                fold_target_body=outcome.fold_target_body,
                 prior_slug=(candidate_slug if intentional_supersede else None),
             )
             _append_verdict_row(
@@ -2142,7 +2181,7 @@ def create_pok_tools(
             stamped = _stamp_target_verification(engine, project_id, target_slug)
             _append_verdict_row(
                 engine, project_id=project_id, verdict=verdict, reason=reason, phase="ADMISSION",
-                explanation_suffix=" - the target's verify_count was stamped by this merge (gate corroboration, amendments section 6)",
+                explanation_suffix=_NO_DELTA_VERIFY_STAMP_SUFFIX,
             )
             logger.info(
                 "[POK] gate MERGE (no-delta) target=%s — no write, verify stamp=%s",
@@ -2196,7 +2235,7 @@ def create_pok_tools(
                 proposed_body=proposal,
                 intentional_supersede=intentional_supersede,
                 fold_carries=carries,
-                fold_target_body=getattr(outcome, "fold_target_body", None),
+                fold_target_body=outcome.fold_target_body,
                 prior_slug=(candidate_slug if intentional_supersede else None),
                 routed_to_curator=True,
             )
@@ -2261,8 +2300,9 @@ def create_pok_tools(
         question = (
             "the active row %r already carries this fact — confirm the "
             "merge (the merged body below is the judge's proposal; the "
-            "answer cannot carry a body; body_choice=\"candidate\" writes "
-            "your own body instead of the judge's proposal - any other "
+            "answer cannot carry a body). body_choice=\"proposed\" uses "
+            "the judge's proposal; body_choice=\"candidate\" writes "
+            "your own body instead of the judge's proposal. Any other "
             "body means a plain pok_upsert." % target_slug
         )
         pending = _mint_pending(
@@ -2282,7 +2322,7 @@ def create_pok_tools(
             proposed_body=proposal,
             intentional_supersede=intentional_supersede,
             fold_carries=carries,
-            fold_target_body=getattr(outcome, "fold_target_body", None),
+            fold_target_body=outcome.fold_target_body,
             prior_slug=(candidate_slug if intentional_supersede else None),
         )
         _append_verdict_row(
@@ -2496,13 +2536,7 @@ def create_pok_tools(
                     unavailable_reason=exc.details.get("unavailable_reason") or "",
                     gate_id=exc.details.get("gate_id") or f"gate-{uuid.uuid4()}",
                 )
-            if exc.code in (
-                "pok_fold_carries_required",
-                "pok_fold_no_target",
-                "pok_fold_carry_not_in_target",
-                "pok_fold_fact_loss",
-                "pok_fold_target_changed",
-            ):
+            if exc.code in _FOLD_REFUSAL_CODES:
                 append_ledger_row_best_effort(
                     engine,
                     POKWriteGateLedger(
@@ -2658,8 +2692,9 @@ Use tool_help() for details. Behavior:
   On a supersede, an omitted tier INHERITS the target's tier
   (content refresh never reclassifies authority); tier flips
   on a live row are pok_curate's ``source_tier``.
-  Superseding a PINNED or CURATED entry requires leader /
+- Superseding a PINNED or CURATED entry requires leader /
   project-manager.
+- Same slug + same content = no-op echo. Same slug + changed content = SUPERSEDE (the prior row flips superseded with its lineage wire; the successor starts unpinned). (Byte-for-byte comparison is STRIP-SENSITIVE: the tool strips the body before the call and the service strips again — both strips are compensating; changing either breaks the byte-for-byte no-op outcome.)
 - ``intentional_supersede`` (default False) + ``carries``: the
   LOSSLESS FOLD marker for a same-slug supersede. ``carries`` is
   a non-empty list of clauses of the TARGET row's body
@@ -2672,6 +2707,9 @@ Use tool_help() for details. Behavior:
   word (e.g. "app" matches "appends"), so a curator attests that
   each carry is a clause of the target row.
   Note: a prefix-only carry is vacuous - substring survival is not meaning survival.
+  The guard is LOSS-ONLY: it refuses only a declared carry that
+  disappears from the candidate body. A candidate that ADDS clauses
+  (a superset of the target) is NOT refused.
   Precedence:
   ``pok_fold_carries_required`` (marker without a non-empty
   carries list of non-blank strings) → ``pok_fold_no_target``
@@ -2685,10 +2723,14 @@ Use tool_help() for details. Behavior:
   candidate's OWN slug (a judge-named different slug is
   ADVISORY only, surfaced as ``judge_target_slug``), merge_kind
   is ALWAYS 'delta', and the judge's proposed body NEVER rides
-  the pending entry. A marker fold is ALWAYS a same-slug supersede:
+  the pending entry ON THE FOLD PATH ONLY. An ordinary (non-marker)
+  merge keeps the legacy default: Disclosure 1 = YES, the judge's
+  proposal persists on the pending entry. A marker fold is ALWAYS a same-slug supersede:
   the write slug is the candidate's own slug regardless of any
   judge-proposed rename (R-RET rename proposals ride the payload as
-  ADVISORY only and never become the write slug on a marker gate).
+  ADVISORY only and never become the write slug on a marker gate). An
+  empty candidate slug under the marker refuses with
+  ``pok_fold_no_target`` (no candidate ACTIVE row to fold from).
 - The WRITE GATE may ask: a write that needs a confirmation
   returns {"action": "confirmation_required", "gate_id": ...,
   "question": ...} and NOTHING is written. Answer it with
@@ -3126,13 +3168,7 @@ Behavior:
                 expected_target_body=pending.fold_target_body,
             )
         except POKError as exc:
-            if exc.code in (
-                "pok_fold_carries_required",
-                "pok_fold_no_target",
-                "pok_fold_carry_not_in_target",
-                "pok_fold_fact_loss",
-                "pok_fold_target_changed",
-            ):
+            if exc.code in _FOLD_REFUSAL_CODES:
                 append_ledger_row_best_effort(
                     engine,
                     POKWriteGateLedger(
@@ -3153,19 +3189,14 @@ Behavior:
                 )
             _fold_msg = exc.message
             # The service already appends the "gate is spent" suffix for
-            # pok_fold_target_changed (pok_service.py:743-746) — only the
-            # codes that do NOT carry it get the tool-layer suffix, so the
-            # caller sees it EXACTLY ONCE.
-            if exc.code in (
-                "pok_fold_carries_required",
-                "pok_fold_no_target",
-                "pok_fold_carry_not_in_target",
-                "pok_fold_fact_loss",
-            ):
+            # pok_fold_target_changed (POKError raised in pok_service with
+            # code "pok_fold_target_changed") — only the codes that do NOT
+            # carry it get the tool-layer suffix, so the caller sees it
+            # EXACTLY ONCE.
+            if exc.code in _FOLD_SPENT_SUFFIX_CODES:
                 _fold_msg = (
                     exc.message
-                    + " — the pending gate is now spent; a fresh "
-                    "pok_upsert re-mints a new gate"
+                    + " — " + POK_FOLD_GATE_SPENT_SUFFIX
                 )
             return _err(exc.code, _fold_msg, **exc.details)
         except Exception as exc:  # noqa: BLE001 — M13
