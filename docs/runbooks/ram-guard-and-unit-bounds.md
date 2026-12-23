@@ -1875,15 +1875,19 @@ visible false refusal on a read-only grep is worse than the residual it closes.
 * a **substitution past the depth cap** (2 levels) — likewise reported.
 * the **wrapper grammars** are hand-written, not exhaustive: a wrapper flag whose value-takingness
   is unknown has its next token consumed **and** that token treated as a candidate position — and since
-  iteration 005 the candidate is CHASED through every class the guard models (the interpreters, the
-  `eval`, the runners, the lock file), so a wrong wrapper grammar **in the UNKNOWN direction** no longer
-  hides the payload behind that token.  **The VALUE direction is a DIFFERENT class and it is still OPEN**:
-  a flag the guard's own table calls value-taking, whose value the binary treats as **OPTIONAL**, swallows
-  the payload as the flag's value — the token is consumed and NEVER returned as a candidate, so the chase
-  never starts. That class is NAMED in "What remains open" below, with its live instance.  What the
-  UNKNOWN direction can still hide is a payload in a shape the guard does **not** model at all — an
-  option whose value is a script the guard has no rule for (`wrapper --script '…'`): the candidate is a
-  string, and a string is not chased.
+  iteration 005 the candidate is CHASED through the **FOUR payload classes the guard models** (the
+  interpreters, the `eval`, the runners, the lock file), so a wrong wrapper grammar **in the UNKNOWN
+  direction** no longer hides a payload **that is in one of those four classes**.  **It does NOT follow
+  that a wrong grammar hides nothing**: a candidate that is ITSELF a transparent wrapper is not one of
+  the four classes, so the chase does not re-read the inner wrapper's flags with the inner wrapper's own
+  grammar — `_skip_wrapper_args_with_positions` is called with the **OUTER** wrapper's `base`, and the
+  inner wrapper's short flag is classified by the OUTER wrapper's table.  That class is NAMED in "What
+  remains open" below, with five measured pairs.  **The VALUE direction is a DIFFERENT class and it is
+  still OPEN**: a flag the guard's own table calls value-taking, whose value the binary treats as
+  **OPTIONAL**, swallows the payload as the flag's value — the token is consumed and NEVER returned as a
+  candidate, so the chase never starts.  What the four classes can still hide is a payload in a shape the
+  guard does **not** model at all — an option whose value is a script the guard has no rule for
+  (`wrapper --script '…'`): the candidate is a string, and a string is not chased.
 * **F1 — an ATTACHED value flag followed by an interpreter / `eval` / substitution chain**
   (`nice -n5 sh -c 'systemd-run --unit=escape true'`) was **ALLOWED**; it is now **REFUSED** — the
   attached-value grammar and the candidate chase are **CLOSED** (measured 2026-12-22: the pre-fix
@@ -2165,6 +2169,33 @@ reason:**
   `tripwire_coverage_flags` returns `[]` for it, so the coverage limit is not observable from the
   flags. The cap itself is the documented GLOBAL limit; the missing report is named here. (Without
   the lock-file operand the same nesting IS refused — `nice --unknown sh -c "sh -c '…'"`.)
+* the **TRANSPARENT-WRAPPER CANDIDATE (iteration 003 — the escalated pass, B1)** — a candidate behind
+  an UNKNOWN flag that is ITSELF one of the 18 transparent wrappers (`TRIPWIRE_TRANSPARENT_TOKENS`) is
+  NOT one of the four chased classes, so the scan keeps the OUTER wrapper's `base` and classifies the
+  inner wrapper's short flag with the OUTER wrapper's table. When the inner wrapper's short flag
+  coincides with the outer wrapper's VALUE flag, the unit-mint token is **swallowed as that flag's
+  value**. **Measured at the tip — FIVE pairs, BOTH detectors, every one ALLOWED with
+  `tripwire_coverage_flags = []`** (so the class is UNREPORTED, exactly like the depth cap):
+
+  | outer (value flag) | inner (no-value flag) | the shape | unit-spawn | root-scan |
+  |---|---|---|---|---|
+  | `nice -p` = `--pid` | `xargs -p` = `--interactive` | `nice --unknown xargs -p <script>` | ALLOWED | ALLOWED |
+  | `timeout -k` = `--kill-after` | `sudo -k` = `--reset-timestamp` | `timeout --unknown sudo -k <script>` | ALLOWED | ALLOWED |
+  | `stdbuf -i` = `--input` | `env -i` = `--ignore-environment` | `stdbuf --unknown env -i <script>` | ALLOWED | ALLOWED |
+  | `taskset -p` = `--pid-list` | `xargs -p` = `--interactive` | `taskset --unknown xargs -p <script>` | ALLOWED | ALLOWED |
+  | `flock -w` = `--wait` | `setsid -w` = `--wait` | `flock --unknown setsid -w <script>` | ALLOWED | ALLOWED |
+
+  (`<script>` is `systemd-run --unit=escape true` for the unit-spawn column and `du -sh /` for the
+  root-scan column.) **The controls are REFUSED**, which is what proves the mechanism rather than a
+  general blindness: the INNER wrapper removed (`nice --unknown -p systemd-run …`) and the OUTER
+  wrapper removed (`xargs -p systemd-run …`) are both REFUSED by the paired detector. **PRE-EXISTING at
+  `449fa5aa1` — NOT a regression**, but a live counterexample to any claim that the candidate chase
+  covers "every class". **The product fix is an implementation lane, separately commissioned — it is
+  NOT attempted here:** teaching the candidate chase to recurse into `TRIPWIRE_TRANSPARENT_TOKENS`, or
+  to stop re-reading an inner wrapper's flags with the outer wrapper's grammar. The five pairs and
+  their controls are PINNED in the corpus
+  (`ram_guard_payload_grammar_corpus.py`, `TRANSPARENT_WRAPPER_CANDIDATE_PAIRS`) so the residual is
+  traceable, not anecdotal.
 * a **wrapper nobody knows** — the wrapper set is CLOSED by design (`mysterybin systemd-run` is a DATA
   usage, not an exec): an ACCIDENT-GUARD residual, not a boundary.
 * the **VALUE direction** — a flag the guard's own table calls **value-taking**, whose value the binary

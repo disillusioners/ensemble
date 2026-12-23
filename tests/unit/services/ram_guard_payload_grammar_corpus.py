@@ -170,6 +170,166 @@ ITERATION_005_CLASSES = [
     ("lock-file-file-c-root", "flock /tmp/l -c 'du -sh /'"),
 ]
 
+# ── THE NAMED RESIDUALS (iteration 003 — the escalated pass) ────────────
+# The shapes that are ALLOWED — or refused — TODAY and are NAMED in the
+# runbook's residual list rather than re-classified.  They are pinned
+# here so the residual is TRACEABLE, not anecdotal: a shape nobody can
+# re-derive from the repository is a claim.
+#
+# **THESE PINS DOCUMENT A RESIDUAL STATE.**  They are EXPECTED to flip
+# when a follow-up lane closes the class they name — and the runbook
+# residual MUST be updated in the SAME commit.  That is what makes the
+# flip loud instead of silent: the pin is the residual's handle.
+
+#: THE TRANSPARENT-WRAPPER CANDIDATE (B1).  An outer wrapper with an
+#: UNKNOWN flag, then an inner wrapper whose SHORT flag coincides with
+#: the OUTER wrapper's VALUE flag: the scan keeps the OUTER wrapper's
+#: ``base`` (``_skip_wrapper_args_with_positions`` is called with it), so
+#: the inner wrapper's flag is classified by the OUTER wrapper's table and
+#: the unit-mint token is swallowed as that flag's value.
+#:
+#: ``(outer, inner, flag, why)`` — the flag must be a VALUE flag of the
+#: outer wrapper AND a NO-VALUE flag of the inner one, so the shape is a
+#: REAL unit mint on the host (the inner binary would run the payload).
+TRANSPARENT_WRAPPER_CANDIDATE_PAIRS = [
+    (
+        "nice",
+        "xargs",
+        "-p",
+        "nice -p = --pid (value) | xargs -p = --interactive (no value)",
+    ),
+    (
+        "timeout",
+        "sudo",
+        "-k",
+        "timeout -k = --kill-after (value) | sudo -k = --reset-timestamp (no value)",
+    ),
+    (
+        "stdbuf",
+        "env",
+        "-i",
+        "stdbuf -i = --input (value) | env -i = --ignore-environment (no value)",
+    ),
+    (
+        "taskset",
+        "xargs",
+        "-p",
+        "taskset -p = --pid-list (value) | xargs -p = --interactive (no value)",
+    ),
+    (
+        "flock",
+        "setsid",
+        "-w",
+        "flock -w = --wait (value) | setsid -w = --wait (no value)",
+    ),
+]
+
+#: THE VALUE-DIRECTION SHAPES (R5).  A flag the guard's own table calls
+#: value-taking, whose value the binary treats as OPTIONAL: the token is
+#: consumed as the flag's value and NEVER returned as a candidate, so the
+#: candidate chase never starts.
+#:
+#: ``(class, command, detector, expected)`` — ``expected`` is the verdict
+#: the TIP gives TODAY, pinned so the residual is re-derivable.
+VALUE_DIRECTION_SHAPES = [
+    (
+        "xargs --replace, SPACE-separated — the LIVE instance",
+        "xargs --replace systemd-run --unit=escape true",
+        "unit-spawn",
+        "ALLOWED",
+    ),
+    (
+        "xargs --replace, =-attached",
+        "xargs --replace= systemd-run --unit=escape true",
+        "unit-spawn",
+        "REFUSED",
+    ),
+    (
+        "xargs -i — the SHORT twin on this host (UNKNOWN to the guard)",
+        "xargs -i systemd-run --unit=escape true",
+        "unit-spawn",
+        "REFUSED",
+    ),
+    (
+        "xargs --eof — the SECOND instance of the same class",
+        "xargs --eof systemd-run --unit=escape true",
+        "unit-spawn",
+        "ALLOWED",
+    ),
+    (
+        "xargs --replace, root-scan twin",
+        "xargs --replace du -sh /",
+        "root-scan",
+        "ALLOWED",
+    ),
+    (
+        "xargs --eof, root-scan twin",
+        "xargs --eof du -sh /",
+        "root-scan",
+        "ALLOWED",
+    ),
+]
+
+#: THE OTHER NAMED RESIDUALS (iteration 003 — the unnamed classes, named).
+#: ``(class, command, detector, expected)`` — each is a shape the runbook's
+#: residual list names; each is pinned so the name is checkable.
+OTHER_NAMED_RESIDUALS = [
+    (
+        "env -S / --split-string — a script the guard has no rule for",
+        "env -S 'systemd-run --unit=escape true'",
+        "unit-spawn",
+        "ALLOWED",
+    ),
+    (
+        "env --split-string= — the same class, =-attached",
+        "env --split-string='systemd-run --unit=escape true'",
+        "unit-spawn",
+        "ALLOWED",
+    ),
+    (
+        "multi-argument eval — only the FIRST word is the chased script",
+        "eval foo 'systemd-run --unit=escape true'",
+        "unit-spawn",
+        "ALLOWED",
+    ),
+    (
+        "lock wrapper with FILE + FLAG + COMMAND — the flag is taken for the command",
+        "flock /tmp/l -n systemd-run --unit=escape true",
+        "unit-spawn",
+        "ALLOWED",
+    ),
+    (
+        "runner long GROUP form + the bare USER word",
+        "su --group root systemd-run --unit=escape true",
+        "unit-spawn",
+        "ALLOWED",
+    ),
+    (
+        "runner long GROUP form + the bare USER word (runuser)",
+        "runuser --group root systemd-run --unit=escape true",
+        "unit-spawn",
+        "ALLOWED",
+    ),
+    (
+        "multi-argument eval — the root-scan twin",
+        "eval foo 'du -sh /'",
+        "root-scan",
+        "ALLOWED",
+    ),
+    (
+        "lock wrapper with FILE + FLAG + COMMAND — the root-scan twin",
+        "flock /tmp/l -n du -sh /",
+        "root-scan",
+        "ALLOWED",
+    ),
+    (
+        "runner long GROUP form + the bare USER word — the root-scan twin",
+        "su --group root du -sh /",
+        "root-scan",
+        "ALLOWED",
+    ),
+]
+
 
 def family_rows() -> list:
     """``(family, key, command, twin command)`` — the family set.

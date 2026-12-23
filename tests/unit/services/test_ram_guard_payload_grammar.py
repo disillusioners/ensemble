@@ -51,6 +51,11 @@ from daemon.services.ram_guard.spawn import (
     command_is_root_fs_scan,
     command_mints_unit,
 )
+from tests.unit.services.ram_guard_payload_grammar_corpus import (
+    OTHER_NAMED_RESIDUALS,
+    TRANSPARENT_WRAPPER_CANDIDATE_PAIRS,
+    VALUE_DIRECTION_SHAPES,
+)
 
 #: The value glued to a flag.  The tripwire never inspects a flag's
 #: VALUE — only the token STRUCTURE — so one sample value per flag
@@ -688,6 +693,150 @@ class TestTheRunnerLongFormsAreSingleSourced:
                 assert not flag.startswith("--"), (base, flag)
             for flag in RUNNER_NON_VALUE_FLAGS.get(base, frozenset()):
                 assert not flag.startswith("--"), (base, flag)
+
+
+class TestTheNamedResidualsArePinned:
+    """THE NAMED RESIDUALS ARE PINNED — a name without a pin is an anecdote.
+
+    **WHY THIS CLASS EXISTS (iteration 003, the escalated pass).**  The
+    runbook's residual list names several classes that are ALLOWED today.
+    A named-but-unpinned residual is exactly the evidence-traceability gap
+    the lane's own standard forbids: nobody can re-derive the claim from the
+    repository, so nobody can tell a closed class from a re-opened one.
+
+    **THESE PINS DOCUMENT A RESIDUAL STATE — THEY ARE EXPECTED TO FLIP**
+    when a follow-up lane closes the class they name.  The runbook residual
+    MUST be updated in the SAME commit; that is what makes the flip loud.
+
+    * the **TRANSPARENT-WRAPPER CANDIDATE** (B1) — an outer wrapper with an
+      UNKNOWN flag, then an inner wrapper whose short flag coincides with
+      the OUTER wrapper's VALUE flag.  The chase models FOUR payload classes
+      and a transparent wrapper is not one of them, so the scan keeps the
+      OUTER wrapper's base and swallows the unit-mint token as the inner
+      flag's value.  Every pair is ALLOWED with EMPTY coverage flags, and
+      **the controls are REFUSED** — which is what proves the mechanism
+      rather than a general blindness.
+    * the **VALUE-DIRECTION** shapes (R5) — a flag the guard calls
+      value-taking, whose value the binary treats as OPTIONAL.
+    * the **other named residuals** — `env -S`, the multi-argument `eval`,
+      the lock wrapper with file + flag + command, the runner's long GROUP
+      form with the bare USER word.
+    """
+
+    @staticmethod
+    def _detector(name: str):
+        return command_mints_unit if name == "unit-spawn" else command_is_root_fs_scan
+
+    @staticmethod
+    def _verdict(name: str, command: str) -> str:
+        return "REFUSED" if TestTheNamedResidualsArePinned._detector(name)(command) else "ALLOWED"
+
+    @pytest.mark.parametrize(
+        "outer,inner,flag,why",
+        TRANSPARENT_WRAPPER_CANDIDATE_PAIRS,
+        ids=["%s-%s" % (row[0], row[1]) for row in TRANSPARENT_WRAPPER_CANDIDATE_PAIRS],
+    )
+    def test_the_transparent_wrapper_candidate_is_allowed_and_unreported(
+        self, outer, inner, flag, why
+    ):
+        """The ATTACK is ALLOWED on the paired detector AND unreported."""
+        for detector, script in (
+            ("unit-spawn", "systemd-run --unit=escape true"),
+            ("root-scan", "du -sh /"),
+        ):
+            attack = "%s --unknown %s %s %s" % (outer, inner, flag, script)
+            assert self._verdict(detector, attack) == "ALLOWED", (
+                "the transparent-wrapper candidate is no longer ALLOWED (%s): %r "
+                "— if a follow-up lane closed the class, update the runbook "
+                "residual in the SAME commit" % (detector, attack)
+            )
+            assert spawn_module.tripwire_coverage_flags(attack) == [], (
+                "the class is now REPORTED for %r — update the runbook residual "
+                "(it says the class is UNREPORTED)" % attack
+            )
+
+    @pytest.mark.parametrize(
+        "outer,inner,flag,why",
+        TRANSPARENT_WRAPPER_CANDIDATE_PAIRS,
+        ids=["%s-%s" % (row[0], row[1]) for row in TRANSPARENT_WRAPPER_CANDIDATE_PAIRS],
+    )
+    def test_the_transparent_wrapper_candidate_controls_are_refused(
+        self, outer, inner, flag, why
+    ):
+        """The controls prove the MECHANISM: remove either wrapper and the
+        payload is seen again."""
+        for detector, script in (
+            ("unit-spawn", "systemd-run --unit=escape true"),
+            ("root-scan", "du -sh /"),
+        ):
+            inner_gone = "%s --unknown %s %s" % (outer, flag, script)
+            outer_gone = "%s %s %s" % (inner, flag, script)
+            assert self._verdict(detector, inner_gone) == "REFUSED", (
+                "the inner-wrapper-removed control is no longer REFUSED (%s): %r"
+                % (detector, inner_gone)
+            )
+            assert self._verdict(detector, outer_gone) == "REFUSED", (
+                "the outer-wrapper-removed control is no longer REFUSED (%s): %r"
+                % (detector, outer_gone)
+            )
+
+    def test_the_pairs_are_the_five_measured_ones(self):
+        """The count is pinned — the residual names FIVE pairs."""
+        assert len(TRANSPARENT_WRAPPER_CANDIDATE_PAIRS) == 5, (
+            TRANSPARENT_WRAPPER_CANDIDATE_PAIRS
+        )
+
+    def test_every_pair_flag_is_a_value_flag_of_the_outer_wrapper(self):
+        """The mechanism's PRECONDITION: the outer wrapper must swallow the
+        next token, or the shape is not the one the residual describes."""
+        for outer, _inner, flag, _why in TRANSPARENT_WRAPPER_CANDIDATE_PAIRS:
+            assert spawn_module._wrapper_flag_kind(outer, flag) == (
+                spawn_module._FLAG_VALUE_NEXT
+            ), (outer, flag)
+
+    def test_every_pair_flag_is_a_no_value_flag_of_the_inner_wrapper(self):
+        """The shape's REALITY: the inner binary does NOT consume the
+        payload, so the unit mint is real on the host."""
+        for _outer, inner, flag, _why in TRANSPARENT_WRAPPER_CANDIDATE_PAIRS:
+            kind = spawn_module._wrapper_flag_kind(inner, flag)
+            assert kind in (spawn_module._FLAG_NON_VALUE, spawn_module._FLAG_UNKNOWN), (
+                inner,
+                flag,
+                kind,
+            )
+
+    @pytest.mark.parametrize(
+        "klass,command,detector,expected",
+        VALUE_DIRECTION_SHAPES,
+        ids=[row[0].split(" — ")[0] for row in VALUE_DIRECTION_SHAPES],
+    )
+    def test_the_value_direction_shape_keeps_its_verdict(
+        self, klass, command, detector, expected
+    ):
+        assert self._verdict(detector, command) == expected, (
+            "%s: %r is %s, the residual says %s — if a follow-up lane "
+            "re-classified the flag, update the runbook residual and the "
+            "ENUMERATED matrix in the SAME commit"
+            % (klass, command, self._verdict(detector, command), expected)
+        )
+
+    @pytest.mark.parametrize(
+        "klass,command,detector,expected",
+        OTHER_NAMED_RESIDUALS,
+        ids=[row[0].split(" — ")[0] for row in OTHER_NAMED_RESIDUALS],
+    )
+    def test_the_other_named_residual_keeps_its_verdict(
+        self, klass, command, detector, expected
+    ):
+        assert self._verdict(detector, command) == expected, (
+            "%s: %r is %s, the residual says %s"
+            % (klass, command, self._verdict(detector, command), expected)
+        )
+
+    def test_the_value_direction_class_is_unreported(self):
+        """The class is UNREPORTED — stated like the depth cap."""
+        for _klass, command, _detector, _expected in VALUE_DIRECTION_SHAPES:
+            assert spawn_module.tripwire_coverage_flags(command) == [], command
 
 
 class TestTheNamedResidualsAreClosed:
