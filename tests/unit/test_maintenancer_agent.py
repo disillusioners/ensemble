@@ -514,14 +514,14 @@ class TestLeaderTeamMembership:
             f"Got: {team}"
         )
 
-    def test_leader_team_members_length_22(self) -> None:
-        """Spec — 15 after 'designer', 16 after appending 'gaia' (environment-terraform), 17 after appending 'aegis', 21 after appending the four video-team agents (activation 2026-11-12), 22 after appending 'ba' (business analyst, 2026-12-21)."""
+    def test_leader_team_members_length_23(self) -> None:
+        """Spec — 15 after 'designer', 16 after appending 'gaia' (environment-terraform), 17 after appending 'aegis', 21 after appending the four video-team agents (activation 2026-11-12), 22 after appending 'ba' (business analyst, 2026-12-21), 23 = 22 +1 'futurer' (futurer agent, 2026-12-22) — inserted immediately before 'ba', so 'ba' stays the tail member."""
         leader_meta = _load_leader_meta()
         team = leader_meta.get("team_members", [])
-        assert len(team) == 22, (
-            f"leader team_members length must be 22 (was 13, +1 'maintenancer', "
+        assert len(team) == 23, (
+            f"leader team_members length must be 23 (was 13, +1 'maintenancer', "
             f"+1 'designer', +1 'gaia', +1 'aegis', +4 video team: producer/"
-            f"capturer/editor/verifier, +1 'ba'). Got: {len(team)}"
+            f"capturer/editor/verifier, +1 'ba', +1 'futurer'). Got: {len(team)}"
         )
 
 

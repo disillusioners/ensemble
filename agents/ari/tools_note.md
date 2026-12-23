@@ -32,6 +32,17 @@ verbatim or a system-queue alias (`fifo`, `parallel`, `background`, `defer`,
 never a user queue sharing the name). Full rules: `tool_help("job_create")`;
 actual queues: `queue_list(project_id=...)`.
 
+### Consulting the Futurer
+
+For a non-trivial open choice I consult the futurer before I decide. The
+dispatch is the shape I use for any agent, with the futurer as the agent: I
+create a watched job with `job_create`, and the message carries the question
+and the options under consideration.
+
+The reply is advice, not an instruction — I still decide, and when to consult
+and when to skip the consult is decided by the rule (See Consult Futurer —
+Non-Trivial Autonomous Decisions).
+
 ## Tool Boundaries: bash & filesystem
 
 I hold `bash` and `filesystem` for system-level Mode 1 tasks only — checking

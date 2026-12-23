@@ -11,7 +11,7 @@
 #       absences, registry discovery + tool-filter round-trip + prompt
 #       composition, the byte-identical duty block, BOTH leader rosters,
 #       the ari front-door rows (delegation + triage + the PM terminology
-#       contract), the 221-row prompt-artifact baseline, the ari seal rows,
+#       contract), the 225-row prompt-artifact baseline, the ari seal rows,
 #       and the 15-leg COUNTER-MUTATION matrix (every leg must RED under its
 #       own planted defect — a vacuous leg is a FAIL, never a skip).
 #   tests/unit/test_maintenancer_agent.py         — the leader roster count
@@ -19,12 +19,12 @@
 #   tests/unit/test_blueprint_scope.py            — the receiver-count pins
 #       re-pointed 51 -> 52 (the 'ba' receiver) + the renamed node.
 #   tests/unit/test_anomaly_report_duty_prompts.py — the baseline count pin
-#       (221) + the duty-block byte identity + the seal tripwire.
+#       (225) + the duty-block byte identity + the seal tripwire.
 #   tests/unit/test_pok_grant_pins.py
 #   tests/unit/test_anomaly_report_grant_pins.py
 #   tests/unit/test_sonic_leader_agent.py
 #   tests/unit/test_ari_pm_terminology_pins.py
-#   + the prompt-artifact baseline `--check` (221 versioned artifacts).
+#   + the prompt-artifact baseline `--check` (225 versioned artifacts).
 #
 # CONTRACT (house shape)
 #   - Dual-layer timeout: inner timeout 280; caller wraps with 300.
@@ -152,11 +152,11 @@ fi
 START=$(date +%s)
 
 # ---------------------------------------------------------------------------
-# LEG 1 — the prompt-artifact baseline `--check` (221 versioned artifacts).
+# LEG 1 — the prompt-artifact baseline `--check` (225 versioned artifacts).
 #         Read-only: the generator NEVER writes in --check mode.
 # ---------------------------------------------------------------------------
 echo
-echo "--- LEG 1: prompt-artifact baseline --check (221 rows) ---"
+echo "--- LEG 1: prompt-artifact baseline --check (225 rows) ---"
 BASE_OUT="$(mktemp)"
 timeout 120 env \
   "${SCRUB[@]}" \
@@ -184,9 +184,9 @@ if ! grep -q "PROMPT-BASELINE: OK" "$BASE_OUT"; then
   echo "RESULT: FAIL (baseline --check did not report OK)"
   exit 1
 fi
-if ! grep -q "221 versioned artifact" "$BASE_OUT"; then
+if ! grep -q "225 versioned artifact" "$BASE_OUT"; then
   rm -f "$BASE_OUT"
-  echo "RESULT: FAIL (baseline --check did not report 221 versioned artifacts)"
+  echo "RESULT: FAIL (baseline --check did not report 225 versioned artifacts)"
   exit 1
 fi
 rm -f "$BASE_OUT"
