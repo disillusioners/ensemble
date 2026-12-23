@@ -223,6 +223,13 @@ def escape_execstart_argv(items: Iterable[str]) -> list[str]:
     verbatim, so systemd does not expand specifiers at this seam.
     Escaping ``%`` would BREAK ``date +%H`` and ``printf '%s'``.
 
+    **Bus scope of that probe (measured 2026-12-22, USER bus ONLY).**  The
+    ``%`` measurement above was taken on the USER bus; the SYSTEM bus was
+    NOT measured.  The residual is expected to be SMALL: a transient unit's
+    ``ExecStart`` arrives over D-Bus — it is NOT parsed from a unit file —
+    so the specifier behaviour is bus-INDEPENDENT BY CONSTRUCTION, i.e.
+    EXPECTED to match on the system bus, not MEASURED there.
+
     ``;`` inside one item is safe: the payload is an argv ARRAY, so no shell
     parses it again (measured: ``echo sc=['a;b']`` reached the shell intact).
 
