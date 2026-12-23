@@ -6,12 +6,13 @@
 #       base 01b791659, tester-owned legs commit). The POK write-gate LOSSLESS
 #       INTENTIONAL-SUPERSEDE (fold) commission, anomaly 90dd8f71.
 #
-# WHAT IT RUNS (exactly five modules, in one pytest session):
+# WHAT IT RUNS (exactly six modules, in one pytest session):
 #   tests/unit/tools/test_pok_gate_tool_unit.py     (the developer's fold pack, L1..L9 + C1-GROWN/C1b + W4/AUTO)
 #   tests/unit/tools/test_slim_docstrings_pok.py    (the slim-docstring pins the fold prose rides under)
 #   tests/unit/services/test_pok_service_unit.py    (the service-level pack)
 #   tests/unit/tools/test_pok_fold_lossless_tester.py  (the tester-owned (a)-(f) discrimination legs)
 #   tests/unit/tools/test_pok_fold_original_scenario_tester.py  (the tester-owned round-2 ORIGINAL SCENARIO legs: RED/GREEN/NEVER)
+#   tests/unit/tools/test_pok_fold_byte_for_byte_tester.py  (the tester-owned round-3 DISCRIMINATING byte-for-byte legs: BB-A/BB-B/BB-C)
 #
 # CONTRACT (house shape — mirrors test/packs/pok_gate_prompt_mutations_scratch_unit_test.sh)
 #   - Dual-layer timeout: the caller wraps this script in `timeout 300`;
@@ -78,6 +79,7 @@ UNIT_FILES=(
   tests/unit/services/test_pok_service_unit.py
   tests/unit/tools/test_pok_fold_lossless_tester.py
   tests/unit/tools/test_pok_fold_original_scenario_tester.py
+  tests/unit/tools/test_pok_fold_byte_for_byte_tester.py
 )
 
 for f in "${UNIT_FILES[@]}"; do
