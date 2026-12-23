@@ -118,8 +118,13 @@ HOME_ORDER: tuple[str, ...] = ("rule.md", "workflow.md", "soul.md")
 #: before this change: 58 walk / 60 total.)  Mutation that REDs this
 #: pin: re-adding any agent dir with a meta.json but no byte-identical
 #: duty block (M-P5-4 unchanged).
-EXPECTED_TOTAL = 63
-EXPECTED_WALK = 61
+# 2026-12-23 (futurer overnight-sweep lane - the ``futurer[consult]``
+# profile dir): the new agent dir carries the byte-identical duty block as
+# the LAST top-level section of its ``rule.md`` -> +1 walk.  Re-anchored at
+# the tip f521913e5 (Empress_Love lane, cherry-pick ac03d41e5): 62 walk +
+# 2 specials = 64 total.  (Prior values before this change: 61 walk / 63 total.)
+EXPECTED_TOTAL = 64
+EXPECTED_WALK = 62
 EXPECTED_SPECIALS = 2
 
 #: The underscore specials — the two dirs the id-collapsed walk skips.
@@ -260,7 +265,10 @@ SEAL_UNTOUCHED_BASE_VALUES: dict[str, str] = {
 #: rule / workflow / tools_note), re-stamped in the SAME change by the
 #: ONE generator run → 233.  (Prior value before this change: 237.)
 BASELINE_FILE = AGENTS_DIR / ".prompt-artifacts.sha256"
-BASELINE_EXPECTED_ENTRIES = 249
+# 2026-12-23 (futurer overnight-sweep lane - the ``futurer[consult]``
+# profile dir): +4 consult-profile prompt artifacts = 253, re-stamped in
+# the SAME change by the ONE generator run.  (Prior value: 249.)
+BASELINE_EXPECTED_ENTRIES = 253
 
 
 # ---------------------------------------------------------------------------
