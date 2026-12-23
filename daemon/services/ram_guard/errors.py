@@ -397,6 +397,7 @@ CONTAINMENT_UNAVAILABLE = "unavailable"
 PRE_SPAWN_REFUSAL_REASONS: frozenset = frozenset(
     {
         "unit-spawn-refused",
+        "root-fs-scan-refused",
         "budget-exhausted",
         "budget-reservation-saturated",
         "containment-unavailable",
@@ -429,6 +430,7 @@ def build_refusal_envelope(
     ts: Optional[float] = None,
     holders_total: int = 0,
     holders: str = "",
+    hint: str = "",
 ) -> str:
     """The typed envelope for a PRE-SPAWN refusal — the same 38-key shape.
 
@@ -530,6 +532,10 @@ def build_refusal_envelope(
                 " Nothing was armed (containment="
                 f"{containment or CONTAINMENT_UNAVAILABLE})."
             )
+            # The SCOPED ALTERNATIVE — what to run INSTEAD.  The key set
+            # is unchanged (the hint rides the MESSAGE tail, so the
+            # 38-key envelope shape and its ORDER are untouched).
+            + (f" {hint.strip()}" if str(hint or "").strip() else "")
         ),
     }
     assert tuple(payload.keys()) == ENVELOPE_KEYS, "envelope key set drifted"

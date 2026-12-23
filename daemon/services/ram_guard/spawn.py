@@ -28,7 +28,9 @@ every fallback is STATED.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import os
 import re
 import shlex
 from dataclasses import dataclass, field
@@ -52,6 +54,7 @@ from .reasons import (
     OWNERSHIP_ENV_VAR_BY_LANE,
     REASON_BUDGET_EXHAUSTED,
     REASON_CONTAINMENT_UNAVAILABLE,
+    REASON_ROOT_FS_SCAN_REFUSED,
     REASON_UNIT_SPAWN_REFUSED,
 )
 
@@ -430,14 +433,16 @@ def _is_env_assignment(token: str) -> bool:
     )
 
 
-def _skip_wrapper_args(
-    tokens: List[str], index: int, base: str
-) -> tuple:
-    """Skip a transparent wrapper's own arguments — never its payload.
+def _skip_wrapper_args_with_positions(tokens: List[str], index: int, base: str) -> tuple:
+    """``(next_index, extra_positions)`` — the wrapper's own arguments.
 
-    Returns ``(next_index, extra_candidates)``.
+    Returns the POSITIONS (not the tokens) of the tokens that may be a
+    hidden command position, so a caller that needs to know what FOLLOWS
+    a candidate (the root-scan detector needs the candidate's own argv)
+    can look it up.  :func:`_skip_wrapper_args` is the token-returning
+    wrapper over this.
 
-    **M1 (fix cycle B).**  A KNOWN value-taking flag consumes its value
+    **M1 (fix cluster B).**  A KNOWN value-taking flag consumes its value
     and nothing more (``sudo -u``/``-g``, ``nice -n``, ``timeout
     -s``/``-k``, ``env -u``, ``stdbuf -o``/``-e``, ``xargs
     -n``/``-I``/``-d``/``-P``); ``timeout`` also consumes its positional
@@ -451,7 +456,7 @@ def _skip_wrapper_args(
     position** — the payload must not be able to hide behind an
     unrecognised flag.
     """
-    extra: List[str] = []
+    extra: List[int] = []
     value_flags = WRAPPER_VALUE_FLAGS.get(base, frozenset())
     non_value_flags = WRAPPER_NON_VALUE_FLAGS.get(base, frozenset())
     while index < len(tokens):
@@ -468,7 +473,7 @@ def _skip_wrapper_args(
             # UNKNOWN flag — the token after it may be its value, so it is
             # consumed, and it is ALSO a candidate position.
             if index < len(tokens):
-                extra.append(tokens[index])
+                extra.append(index)
                 index += 1
             continue
         if base == "timeout" and _DURATION_RE.match(token):
@@ -486,6 +491,20 @@ def _skip_wrapper_args(
             continue
         break
     return index, extra
+
+
+def _skip_wrapper_args(
+    tokens: List[str], index: int, base: str
+) -> tuple:
+    """``(next_index, extra_candidates)`` — never its payload.
+
+    The token-returning view of
+    :func:`_skip_wrapper_args_with_positions` (same decisions, same
+    order): the token after an UNKNOWN flag is consumed AND returned as
+    a CANDIDATE command position.
+    """
+    next_index, positions = _skip_wrapper_args_with_positions(tokens, index, base)
+    return next_index, [tokens[position] for position in positions]
 
 
 def _interpreter_script(tokens: List[str], index: int) -> Optional[str]:
@@ -705,11 +724,647 @@ def command_mints_unit(command: Any) -> str:
     return ""
 
 
+_ROOT_FS_SCAN_TOOLS = frozenset({"grep", "rg", "ag", "find", "du"})
+
+#: The ``du`` SHORT options whose value is a SEPARATE token (never a path).
+#:
+#: AUDITED against GNU du's own ``--help`` (coreutils) — the shorts that
+#: REQUIRE a value are exactly these four, and each is spelled with ``=``
+#: in the help text, which is what marks "this option takes an argument":
+#:
+#:     -B, --block-size=SIZE   scale sizes by SIZE before printing them
+#:     -d, --max-depth=N       print the total for a directory ...
+#:     -t, --threshold=SIZE    exclude entries smaller than SIZE if positive
+#:     -X, --exclude-from=FILE exclude files that match any pattern in FILE
+#:
+#: GNU ``getopt_long`` accepts the argument EITHER inline (``-d1``,
+#: ``--max-depth=1``) OR as the NEXT token (``-d 1``, ``--max-depth 1``)
+#: for an option that requires one, so the walker consumes the next token
+#: only when the short cluster ENDS on the value-taking letter.
+#:
+#: Every OTHER short option is a BOOLEAN flag and consumes nothing:
+#: ``-0`` null, ``-a`` all, ``-b`` bytes, ``-c`` total, ``-D``
+#: dereference-args, ``-H`` (= ``-D``), ``-h`` human-readable, ``-k``,
+#: ``-L`` dereference, ``-l`` count-links, ``-m``, ``-P``
+#: no-dereference, ``-S`` separate-dirs, ``-s`` summarize, ``-x``
+#: one-file-system.
+_DU_VALUE_SHORTS = frozenset({"B", "d", "t", "X"})
+
+#: The ``du`` forms that carry an EXPLICIT DEPTH BOUND (the operator
+#: ruling, 2026-12-23 — the front door): a ``du`` that names a depth is
+#: NOT a full recursive scan, so the ROOT operand is not an offence for
+#: it.  The bound is ``-d N`` (the value in the NEXT token), ``-dN``
+#: (attached), ``--max-depth N`` (the value in the NEXT token) or
+#: ``--max-depth=N`` (attached).
+#:
+#: **``-x`` / ``--one-file-system`` IS NOT A DEPTH BOUND.**  It bounds
+#: the FILESYSTEM, not the DEPTH: ``du -x /`` still walks the whole root
+#: filesystem and stays REFUSED.  The house's disk census
+#: (``du -x -d1 /``) is allowed because of the ``-d1``, NOT because of
+#: the ``-x``.
+#:
+#: The short letter ``d`` is ALSO a value-taking letter (it is in
+#: :data:`_DU_VALUE_SHORTS`), so the two never disagree: the depth bound
+#: is detected at the SAME place in the operand walk — the first
+#: value-taking letter of the short cluster.  A value-taking letter
+#: BEFORE the ``d`` ends that scan (GNU getopt gives the rest of the
+#: cluster to it), so ``-Bd1`` is ``-B`` with the value ``d1`` and
+#: carries NO depth bound.
+_DU_DEPTH_BOUND_LETTER = "d"
+
+#: The ``du`` long option that carries the same EXPLICIT DEPTH BOUND.
+_DU_DEPTH_BOUND_LONG = "--max-depth"
+
+#: A DEPTH VALUE is a plain decimal integer (optionally signed).  Anything
+#: else (``abc``, ``1_0``, ``0x10``, ``3.5``, an empty value) is NOT a
+#: value the guard can read — and a bound the guard cannot read is NO
+#: bound (the safe direction: a guard must never be launderable).
+_DU_DEPTH_VALUE_RE = re.compile(r"[+-]?[0-9]+")
+
+#: The maximum depth a depth bound may carry and still count as a BOUND.
+#:
+#: **A BOUND IS A BOUND ONLY IF IT IS SMALL** (the front-door ruling,
+#: 2026-12-23 — the last open number).  The cost of a root-filesystem
+#: read scales with the entries WITHIN N levels, so a depth bound only
+#: keeps the read bounded while N is small.  ``du -d 1000 /`` is an
+#: unbounded scan wearing a depth bound as a disguise — exactly the
+#: class this tripwire exists to stop — so a bound ABOVE this cap is
+#: treated as NO bound at all (the refusal stands).  ``N <= 3`` keeps
+#: the read bounded (the root plus three levels) while still covering
+#: what a lane legitimately wants at the root; a lane that needs a
+#: deeper census must measure a NAMED SUBTREE (not the root
+#: filesystem, and therefore not refused at all).
+#:
+#: **THIS IS A NAMED CONSTANT, NEVER A LITERAL IN A PREDICATE** — a
+#: later change to the cap is ONE edit here plus ONE test edit.
+ROOT_SCAN_MAX_DEPTH = 3
+
+#: The ``du`` LONG options whose value is a SEPARATE token (never a path).
+#:
+#: AUDITED against GNU du's own ``--help`` — every entry below is printed
+#: with ``=VALUE`` in the help text, i.e. the argument is REQUIRED and may
+#: be written either ``--opt=VALUE`` or ``--opt VALUE``:
+#:
+#:     -B, --block-size=SIZE
+#:     -d, --max-depth=N
+#:         --exclude=PATTERN
+#:     -X, --exclude-from=FILE
+#:         --files0-from=F
+#:     -t, --threshold=SIZE
+#:         --time-style=STYLE
+#:
+#: **``--time`` IS DELIBERATELY ABSENT (the 🔴 misclassification).**  It is
+#: the ONE long option in this family whose argument is OPTIONAL, and GNU
+#: spells that by printing it WITHOUT ``=``:
+#:
+#:         --time            show time of the last modification ...
+#:         --time=WORD       show time as WORD instead of modification time
+#:
+#: An OPTIONAL argument is only ever attached (``--time=WORD``); bare
+#: ``--time`` consumes NOTHING.  Listing it as value-consuming made the
+#: walker eat the NEXT token — so ``du --time /`` and
+#: ``du --max-depth 1 --time /`` swallowed the ``/`` and were ALLOWED while
+#: real ``du`` walked the whole filesystem.
+#:
+#: The BOOLEAN long options are likewise ABSENT: ``--summarize``,
+#: ``--one-file-system``, ``--all``, ``--bytes``, ``--apparent-size``,
+#: ``--null``, ``--count-links``, ``--separate-dirs``, ``--inodes``,
+#: ``--dereference-args``, ``--si``.
+_DU_VALUE_LONGS = frozenset(
+    {
+        "--max-depth",
+        "--block-size",
+        "--exclude",
+        "--exclude-from",
+        "--files0-from",
+        "--threshold",
+        "--time-style",
+    }
+)
+
+#: ``find`` options that PRECEDE the path operands and take NO argument.
+_FIND_LEADING_FLAGS = frozenset({"-H", "-L", "-P"})
+#: The grep / rg / ag SHORT options whose value is a SEPARATE token (never
+#: a path).  ``e`` — the PATTERN — is handled on its own by the walkers.
+_SEARCH_VALUE_SHORTS = {
+    "grep": frozenset("fmABCdD"),
+    "rg": frozenset("fgjmrtTABCM"),
+    "ag": frozenset("G"),
+}
+#: The grep / rg / ag LONG options whose value is a SEPARATE token.
+_SEARCH_VALUE_LONGS = {
+    "grep": frozenset(
+        {
+            "--file",
+            "--max-count",
+            "--after-context",
+            "--before-context",
+            "--context",
+            "--include",
+            "--exclude",
+            "--exclude-dir",
+            "--directories",
+            "--devices",
+            "--binary-files",
+            "--label",
+        }
+    ),
+    "rg": frozenset(
+        {
+            "--file",
+            "--glob",
+            "--type",
+            "--type-not",
+            "--replace",
+            "--threads",
+            "--engine",
+            "--sort",
+            "--ignore-file",
+            "--type-add",
+            "--type-clear",
+            "--max-count",
+            "--after-context",
+            "--before-context",
+            "--context",
+            "--path-separator",
+            "--context-separator",
+            "--fields",
+            "--config-path",
+            "--max-filesize",
+            "--max-columns",
+        }
+    ),
+    "ag": frozenset(
+        {
+            "--depth",
+            "--ignore",
+            "--ignore-dir",
+            "--file-search-regex",
+            "--file-to-parse",
+            "--path-to-ignore",
+        }
+    ),
+}
+
+
+def _root_scan_normalise_root(tok: Any) -> str:
+    """The operand as a PATH — ``//``, ``/./`` and a trailing slash are ``/``."""
+    text = str(tok).strip().strip("\"'")
+    if not text:
+        return text
+    normalised = os.path.normpath(text)
+    # POSIX keeps a leading ``//``; fold it back to the root.
+    if normalised.rstrip("/") == "":
+        return "/"
+    return normalised
+
+
+def _root_scan_grep_argv(args: List[str]) -> tuple:
+    """``(recursive, paths)`` for ONE grep argv.
+
+    GNU grep recurses ONLY on request: ``-r`` / ``-R`` / ``--recursive``
+    (``--recursive=no`` turns it off) or ``-d recurse`` /
+    ``--directories=recurse``.  Combined short clusters are walked letter
+    by letter (``-rl``, ``-Rn``, ``-Er`` recurse); a value-taking letter
+    consumes the REST of its cluster (``-er`` is ``-e r`` — the pattern
+    ``r``, NOT recursion) or, when it closes the cluster, the NEXT token
+    (``-e r``, ``-m 5``).  The PATTERN is the first non-option operand
+    unless ``-e`` / ``--regexp`` supplied it; every later non-option
+    operand is a path.
+    """
+    recursive = False
+    paths: List[str] = []
+    pattern_seen = False
+    skip_next = False  # the next token is an option VALUE
+    directories_next = False  # ... and that value is -d's ACTION
+    for token in args:
+        if skip_next:
+            skip_next = False
+            if directories_next and token in ("recurse", "r"):
+                recursive = True
+            directories_next = False
+            continue
+        if token.startswith("--"):
+            name, has_value, value = token.partition("=")
+            if name == "--recursive":
+                recursive = value != "no"
+            elif name == "--directories":
+                if has_value:
+                    recursive = recursive or value in ("recurse", "r")
+                else:
+                    skip_next = directories_next = True
+            elif name == "--regexp":
+                pattern_seen = True
+                skip_next = not has_value
+            elif not has_value and name in _SEARCH_VALUE_LONGS["grep"]:
+                skip_next = True
+            continue
+        if token.startswith("-") and len(token) > 1:
+            cluster = token[1:]
+            for offset, letter in enumerate(cluster):
+                rest = cluster[offset + 1 :]
+                if letter in ("r", "R"):
+                    recursive = True
+                elif letter == "e":
+                    pattern_seen = True
+                    skip_next = not rest
+                    break
+                elif letter == "d":
+                    if rest:
+                        recursive = recursive or rest in ("recurse", "r")
+                    else:
+                        skip_next = directories_next = True
+                    break
+                elif letter in _SEARCH_VALUE_SHORTS["grep"]:
+                    skip_next = not rest
+                    break
+            continue
+        if not pattern_seen:
+            pattern_seen = True
+            continue
+        paths.append(token)
+    return recursive, paths
+
+
+def _root_scan_search_paths(base: str, args: List[str]) -> List[str]:
+    """The SEARCH-ROOT operands of an rg / ag argv.
+
+    The PATTERN is the first non-option operand UNLESS it was supplied
+    through ``-e`` / ``--regexp`` (``-e PAT``, ``-ePAT``, ``--regexp PAT``,
+    ``--regexp=PAT``); every later non-option operand is a path.  An
+    option whose value is a SEPARATE token (``-m 5``, ``--glob '*.py'``)
+    consumes that token — it is never mistaken for a path.
+    """
+    value_shorts = _SEARCH_VALUE_SHORTS.get(base, frozenset())
+    value_longs = _SEARCH_VALUE_LONGS.get(base, frozenset())
+    paths: List[str] = []
+    pattern_seen = False
+    skip_next = False
+    for token in args:
+        if skip_next:
+            skip_next = False
+            continue
+        if token.startswith("--"):
+            name, has_value, _value = token.partition("=")
+            if name == "--regexp":
+                pattern_seen = True
+                skip_next = not has_value
+            elif not has_value and name in value_longs:
+                skip_next = True
+            continue
+        if token.startswith("-") and len(token) > 1:
+            cluster = token[1:]
+            for offset, letter in enumerate(cluster):
+                if letter == "e" or letter in value_shorts:
+                    if letter == "e":
+                        pattern_seen = True
+                    skip_next = offset + 1 == len(cluster)
+                    break
+            continue
+        if not pattern_seen:
+            pattern_seen = True
+            continue
+        paths.append(token)
+    return paths
+
+
+def _root_scan_path_operands(base: str, args: List[str]) -> List[str]:
+    """The SEARCH-ROOT operands of a search tool's argv.
+
+    ``find``: the paths come FIRST — after the leading no-argument
+    options (``-H`` / ``-L`` / ``-P``) and the two that take a value
+    (``-D`` / ``-O``) — and stop at the expression (``-`` / ``!`` /
+    ``(`` / ``)``).  ``grep``: see :func:`_root_scan_grep_argv`.
+    ``rg`` / ``ag``: see :func:`_root_scan_search_paths`.
+    """
+    if base == "find":
+        paths: List[str] = []
+        index = 0
+        while index < len(args):
+            token = args[index]
+            if token == "--":
+                index += 1
+                continue
+            if token in _FIND_LEADING_FLAGS:
+                index += 1
+                continue
+            if token.startswith("-O") or token.startswith("-D"):
+                index += 2 if len(token) == 2 else 1
+                continue
+            if token.startswith("-") or token in ("!", "(", ")"):
+                break
+            paths.append(token)
+            index += 1
+        return paths
+    if base == "grep":
+        return _root_scan_grep_argv(args)[1]
+    if base == "du":
+        # The DEPTH BOUND travels with the operands (one walk, one
+        # truth) — the caller that needs the flag reads it from
+        # :func:`_root_scan_du_paths` directly.
+        return _root_scan_du_paths(args)[0]
+    return _root_scan_search_paths(base, args)
+
+
+def _parse_depth_bound(raw: Any) -> Optional[int]:
+    """The DEPTH value as an int — ``None`` when it is NOT a usable bound.
+
+    **A bound the guard cannot read is NO bound** (the safe direction —
+    a guard must never be launderable): a MISSING value, a NEGATIVE
+    value and a NON-INTEGER value are all ``None``.  Only a plain
+    decimal integer (optionally signed) is accepted; ``1_0``, ``0x10``
+    and ``3.5`` are not integers to ``du`` either.
+    """
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not _DU_DEPTH_VALUE_RE.fullmatch(text):
+        return None
+    value = int(text)
+    if value < 0:
+        return None
+    return value
+
+
+def _root_scan_du_paths(args: List[str]) -> tuple:
+    """``(paths, depth_bound)`` for ONE ``du`` argv.
+
+    ``du`` takes NO PATTERN and recurses BY DEFAULT, so EVERY non-option
+    operand is a path — the ROOT operand alone is the offence (the same
+    rule as ``rg`` / ``ag`` / ``find``).  An option whose value is a
+    SEPARATE token (``-d 1``, ``--max-depth 1``, ``--exclude PAT``,
+    ``--exclude-from FILE``) consumes that token so it is never mistaken
+    for a path; an option written ``--max-depth=1`` carries its own value
+    and consumes nothing.
+
+    **THE DEPTH BOUND (the operator ruling, 2026-12-23).**  A ``du``
+    invocation that carries an EXPLICIT DEPTH BOUND is NOT a full
+    recursive scan, so the ROOT operand is not an offence for it.  The
+    bound is ``-d N`` (the value in the NEXT token), ``-dN`` (attached),
+    ``--max-depth N`` (the value in the NEXT token) or ``--max-depth=N``
+    (attached).
+
+    The bound is detected in THIS walk — the SAME token walk that finds
+    the operands — so the short-cluster rule is the walker's own: the
+    scan ENDS at the FIRST value-taking letter of the cluster (GNU
+    getopt gives it the rest of the cluster), so a ``d`` letter counts
+    (``-d1``, ``-xd1``) while a value-taking letter BEFORE the ``d``
+    ends the scan (``-Bd1`` is ``-B`` with the value ``d1`` and carries
+    NO depth bound).
+
+    **``depth_bound`` is the EFFECTIVE bound of the invocation** — the
+    MAXIMUM of every depth specification it carries, so a later small
+    ``-d`` can never launder an earlier huge one (``-d 1000 -d 1`` is
+    the depth 1000).  It is ``None`` when there is no USABLE bound: no
+    depth specification at all, a MISSING value, a NEGATIVE value or a
+    NON-INTEGER value.  One unusable specification POISONS the whole
+    invocation (``-d 1 -d abc`` is ``None``): a bound the guard cannot
+    read is never a bound.
+
+    **``-x`` DOES NOT DISCHARGE IT.**  ``-x`` / ``--one-file-system``
+    bounds the FILESYSTEM, not the DEPTH: ``du -x /`` still walks the
+    whole root filesystem and stays REFUSED.  The house's disk census
+    (``du -x -d1 /``) is allowed because of the ``-d1``, NOT because of
+    the ``-x``.
+
+    **The ROOT SET STAYS ``/`` ONLY.**  ``/proc`` and ``/sys`` are NOT
+    refused (the operator settled it: the port_holder's own
+    ``/proc/*/fd`` walk must stay legal), so ``du -sh /proc/1234/fd``
+    is ALLOWED.  A TARGETED path is allowed whatever the flags:
+    ``du -shx /home/nea/x`` is ALLOWED while ``du -sh /`` is REFUSED —
+    the alternative the refusal names is a TARGETED path, not a flag.
+    """
+    paths: List[str] = []
+    depth_bound: Optional[int] = None
+    depth_unusable = False
+    index = 0
+    total = len(args)
+    while index < total:
+        token = args[index]
+        index += 1
+        if token.startswith("--"):
+            name, has_value, raw_value = token.partition("=")
+            if name == _DU_DEPTH_BOUND_LONG:
+                # THE DEPTH BOUND — the long form.  The value may be
+                # attached (``--max-depth=1``) or the NEXT token
+                # (``--max-depth 1``); both spellings are the bound.
+                if has_value:
+                    raw = raw_value
+                else:
+                    raw = args[index] if index < total else None
+                    if index < total:
+                        index += 1
+                value = _parse_depth_bound(raw)
+                if value is None:
+                    depth_unusable = True
+                elif depth_bound is None or value > depth_bound:
+                    depth_bound = value
+                continue
+            if not has_value and name in _DU_VALUE_LONGS:
+                # The option's value is the NEXT token — it is never a
+                # path.
+                if index < total:
+                    index += 1
+            continue
+        if token.startswith("-") and len(token) > 1:
+            cluster = token[1:]
+            for offset, letter in enumerate(cluster):
+                if letter in _DU_VALUE_SHORTS:
+                    # A value-taking letter takes the REST of the
+                    # cluster when it is not the last letter, else the
+                    # NEXT token.
+                    value_is_next = offset + 1 == len(cluster)
+                    if value_is_next and index < total:
+                        raw = args[index]
+                        index += 1
+                    else:
+                        raw = None
+                    if letter == _DU_DEPTH_BOUND_LETTER:
+                        # THE DEPTH BOUND — the short form.  The scan ENDS
+                        # at the FIRST value-taking letter (GNU getopt
+                        # gives it the rest of the cluster), so a ``d``
+                        # AFTER such a letter is that letter's value and
+                        # is NOT a depth bound.
+                        if not value_is_next:
+                            raw = cluster[offset + 1 :]
+                        value = _parse_depth_bound(raw)
+                        if value is None:
+                            depth_unusable = True
+                        elif depth_bound is None or value > depth_bound:
+                            depth_bound = value
+                    break
+            continue
+        paths.append(token)
+    if depth_unusable:
+        # ONE unusable specification poisons the invocation (the safe
+        # direction): the bound is not a bound.
+        depth_bound = None
+    return paths, depth_bound
+
+
+def _root_scan_segment_offends(base: str, args: List[str]) -> bool:
+    """Does this search-tool argv name the ROOT as a RECURSIVE search root?
+
+    grep needs an explicit recursion flag; rg / ag / find traverse by
+    default (F1 — operator ruling: REFUSE root-wide scans).
+
+    **``du`` is the ONE bounded exception (the operator ruling,
+    2026-12-23).**  A ``du`` that carries an EXPLICIT DEPTH BOUND
+    (``-d N`` / ``-dN`` / ``--max-depth N`` / ``--max-depth=N``) is not
+    a full recursive scan, so its ROOT operand is not an offence.  The
+    bound is read from the SAME operand walk (see
+    :func:`_root_scan_du_paths`), so the two can never disagree.
+    ``-x`` / ``--one-file-system`` is NOT a depth bound and does not
+    discharge the refusal.
+
+    **THE BOUND MUST ALSO BE SMALL** (``ROOT_SCAN_MAX_DEPTH``): a bound
+    above the cap is NO bound — ``du -d 1000 /`` is an unbounded scan
+    wearing a depth bound as a disguise.
+    """
+    if base == "grep":
+        recursive, paths = _root_scan_grep_argv(args)
+        if not recursive:
+            return False
+    elif base == "du":
+        paths, depth_bound = _root_scan_du_paths(args)
+        if depth_bound is not None and depth_bound <= ROOT_SCAN_MAX_DEPTH:
+            # THE DEPTH BOUND — small enough to be a BOUND, so the ROOT
+            # operand is not an offence (the house's disk census:
+            # ``du -x -d1 /``).
+            return False
+    else:
+        paths = _root_scan_path_operands(base, args)
+    return any(_root_scan_normalise_root(t) == "/" for t in paths)
+
+
+def _segment_root_fs_scan(tokens: List[str], depth: int = 0) -> tuple:
+    """``(offending segment text, offending tool)`` — ``('', '')`` if none.
+
+    Recurses into interpreter ``-c`` scripts, ``eval`` arguments and
+    command substitutions — the classes the tripwire itself models, to
+    the SAME depth cap (``TRIPWIRE_MAX_DEPTH``) — so a root scan hidden
+    in those classes is still found.  Classes the tripwire does NOT
+    model (shell keywords, nesting past the cap) are NOT chased here
+    either: the existing coverage-flag mechanism
+    (``tripwire_coverage_flags``) reports them, so they are never
+    silently skipped.
+
+    The TOOL is returned alongside the text so the refusal can NAME the
+    offending shape and carry the tool's SCOPED ALTERNATIVE (a refusal
+    that only says "no" is not actionable).
+    """
+    i = 0
+    n = len(tokens)
+    while i < n and _is_env_assignment(tokens[i]):
+        i += 1
+    # ── THE WRAPPER RUN — and the CANDIDATE positions behind it ──
+    # (iteration 002) The unit-spawn scan KEEPS the candidates an
+    # UNKNOWN flag hides a payload behind (``positions.extend(extra)``);
+    # this scan used to DISCARD them, so a CLUSTERED value flag
+    # (``nice -n5``) moved the payload out of the refusal's reach while
+    # its SPACE-SEPARATED twin (``nice -n 5``) was refused — the same
+    # command, two verdicts.  The candidates are COMMAND positions, so
+    # each one is now checked as one (the candidate's own argv is the
+    # tokens that FOLLOW it).
+    candidates: List[tuple] = []
+    while i < n and _tripwire_basename(tokens[i]) in TRIPWIRE_TRANSPARENT_TOKENS:
+        base = _tripwire_basename(tokens[i])
+        i, extra_positions = _skip_wrapper_args_with_positions(tokens, i + 1, base)
+        candidates.extend((position, tokens[position]) for position in extra_positions)
+    for position, token in candidates:
+        candidate_base = _tripwire_basename(token)
+        if candidate_base not in _ROOT_FS_SCAN_TOOLS:
+            continue
+        if _root_scan_segment_offends(candidate_base, tokens[position + 1 :]):
+            return " ".join(tokens), candidate_base
+    if i >= n:
+        return "", ""
+    base = _tripwire_basename(tokens[i])
+    # Interpreter -c scripts / eval arguments: recurse into the script's
+    # segments.
+    if base in TRIPWIRE_INTERPRETER_TOKENS:
+        script = _interpreter_script(tokens, i + 1)
+    elif base == "eval":
+        script = tokens[i + 1] if i + 1 < n else None
+    else:
+        script = None
+    if script and depth < TRIPWIRE_MAX_DEPTH:
+        for piece in shell_segments(script):
+            off, tool = _segment_root_fs_scan(_shell_tokens(piece), depth + 1)
+            if off:
+                return off, tool
+    # Command substitutions: recurse (EVERY segment class — the
+    # interpreter's own arguments included).
+    if depth < TRIPWIRE_MAX_DEPTH:
+        for substitution in _substitution_scripts(" ".join(tokens)):
+            for piece in shell_segments(substitution):
+                off, tool = _segment_root_fs_scan(_shell_tokens(piece), depth + 1)
+                if off:
+                    return off, tool
+    if base not in _ROOT_FS_SCAN_TOOLS:
+        return "", ""
+    if _root_scan_segment_offends(base, tokens[i + 1 :]):
+        return " ".join(tokens), base
+    return "", ""
+
+
+#: The SCOPED ALTERNATIVE per tool — what the agent should run INSTEAD.
+#: A refusal that only says "no" is not actionable; every refusal names
+#: the tool's targeted-path form (``du -shx <path>`` and friends).
+_ROOT_FS_SCAN_ALTERNATIVES = {
+    "du": "use a TARGETED path instead (e.g. `du -shx <path>`)",
+    "grep": "use a TARGETED path instead (e.g. `grep -rl <pattern> <path>`)",
+    "rg": "use a TARGETED path instead (e.g. `rg <pattern> <path>`)",
+    "ag": "use a TARGETED path instead (e.g. `ag <pattern> <path>`)",
+    "find": "use a TARGETED path instead (e.g. `find <path> ...`)",
+}
+
+#: The generic alternative — the tool was not named.
+_ROOT_FS_SCAN_ALTERNATIVE_DEFAULT = (
+    "use a TARGETED path instead (the whole-filesystem root scan is refused)"
+)
+
+
+def _root_scan_alternative(tool: str) -> str:
+    """The SCOPED ALTERNATIVE for the offending tool ('' if unknown)."""
+    return _ROOT_FS_SCAN_ALTERNATIVES.get(tool, _ROOT_FS_SCAN_ALTERNATIVE_DEFAULT)
+
+
+def _root_scan_offense(command: Any) -> tuple:
+    """``(offending segment text, offending tool)`` — ``('', '')`` if none."""
+    for tokens in command_segments(command):
+        if not tokens:
+            continue
+        off, tool = _segment_root_fs_scan(tokens)
+        if off:
+            return off, tool
+    return "", ""
+
+
+def _root_scan_command(command: Any) -> str:
+    """The offending segment of a ROOT-FS-WIDE RECURSIVE SCAN ('' if none)."""
+    return _root_scan_offense(command)[0]
+
+
+command_is_root_fs_scan = _root_scan_command
+
+
 def describe_capability(capability: Capability) -> str:
     """The capability classification + the platform — the refusal text.
 
     ``"unavailable: <reason> (platform=<platform>)"`` — the operator
     learns BOTH that the capability is missing AND on which platform.
+
+    **THIS FUNCTION IS LIVE — DO NOT DELETE IT.**  (Determination
+    2026-12-22, the carrier's claim was FALSE.)  The carrier's
+    verification-round commit message claimed "the stray duplicate
+    ``describe_capability`` header is removed"; it was NOT — the carrier
+    removed the ALIAS cluster (``command_root_fs_scan`` / ``root_fs_scan``
+    / ``is_root_fs_scan`` / ``command_scans_root_fs``) and merely
+    DISPLACED this def.  It is still CALLED, at the
+    containment-unavailable refusal (below), and its rendering is pinned
+    by ``tests/unit/services/test_ram_guard_fix_cycle_c2.py``.  It is NOT
+    a duplicate and NOT dead.
     """
     available = bool(getattr(capability, "available", False))
     reason = str(getattr(capability, "reason", "") or "")
@@ -751,6 +1406,12 @@ class PreparedSpawn:
     unit: Optional[str] = None
     #: The capability that made the containment unavailable.
     capability_reason: str = ""
+    #: The ACTIONABLE alternative for a refusal (the SCOPED ALTERNATIVE
+    #: the agent should use instead) — "" when the refusal has none.
+    #: The tripwire's root-fs-scan refusal carries the targeted-path form
+    #: (``du -shx <path>`` and friends): a refusal that only says "no" is
+    #: not actionable.
+    refusal_hint: str = ""
     #: The bytes this preparation RESERVED at admission (fix cycle C2).
     #: ``0`` when nothing was reserved (a tripwire refusal, an OFF gate).
     #: (v0.32.49: the PROVISIONAL paper ``min(F, ceiling)`` — the
@@ -854,12 +1515,143 @@ def release_prepared(prepared: Optional[PreparedSpawn]) -> None:
         )
 
 
+def _abandon_arm(enforcer: Any, prepared: PreparedSpawn) -> None:
+    """The cancel-in-arm cleanup — STOP the minted unit, RETURN the paper.
+
+    **Iteration 002 (the spawn-point cancel).**  A cancellation landing
+    INSIDE ``enforcer.arm()`` can arrive AFTER the platform minted its
+    unit and BEFORE the handle was returned: the spawn await
+    (``create_subprocess_exec``) is cancelled while the transport's pipes
+    are still connecting — the fork already happened, the ``systemd-run``
+    client already asked the manager for the unit.  CPython's own
+    transport cleanup kills the CLIENT on the way out (``transp.close()``),
+    but the UNIT it minted is not the client's to lose: the handle never
+    reaches the lane, so NOBODY can stop it.  The lane's cancel arm sees
+    ``proc is None`` (neither ``proc`` nor ``_armed`` was ever bound) and
+    skips its whole cleanup; the lane's ``finally`` then returns the
+    LEDGER grant — paper back, payload alive, unaccounted.
+
+    WHAT IS IN HAND at the CancelledError point: NOT a partial handle —
+    the unit NAME (``prepared.unit``, set by ``prepare_spawn`` from the
+    enforcer's own ``unit_name()`` seam, the same ``build_unit_name``
+    the arm mints under), the tracking id and the enforcer.  That is
+    everything a UNIT-only handle needs: the cgroup enforcer's
+    ``terminate`` / ``release`` read ``handle.unit`` and the bus, never a
+    pid.  The handle built here therefore carries ``pid=pgid=0`` and is
+    NEVER handed to a pid-bearing enforcer — a tracked preparation has
+    ``unit=None`` and takes the no-unit path (asyncio's transport cleanup
+    already killed its DIRECT child; that is the direct child ONLY — a
+    shell-string payload's GRANDCHILDREN survive it, measured by the
+    approver 3/3 probes — so "there is nothing else to stop" is true for
+    the child and NOT for its tree).
+
+    ORDER: stop the unit (the kill REQUEST, then the stop CONFIRMATION
+    through ``release_armed`` → ``cleanup_unit``), THEN return the ledger
+    grant — the paper never comes back before the payload is confirmed
+    dead.  NOTHING here may raise past the cleanup: every step swallows
+    ``BaseException`` (a second cancellation must not skip the release).
+
+    **THE PAPER IS GATED ON THE STOP CONFIRMATION (approver note 3 — the
+    mirror of the C-1 invariant the wait path enforces in ``bash.py``).**
+    ``release_armed`` returns the confirmation, and the ledger grant
+    (``release_prepared``) is returned ONLY when the stop is CONFIRMED.
+    An UNCONFIRMED stop HOLDS the paper: the grant stays in the ledger —
+    the payload may still be alive and must stay accounted — until the
+    TTL net reclaims it (``INFLIGHT_TTL_S = 5.0``, ``budget.py``), and the
+    case is LOGGED with the unit named.  Before the gate the paper came
+    back whether or not the stop was confirmed: paper back, payload alive,
+    unaccounted — the very shape this function exists to kill.  A NO-UNIT
+    (tracked) preparation has nothing to stop; its paper is returned
+    unconditionally.
+
+    TWO PRE-EXISTING LIMITS OF THE CONFIRMATION (named, not fixed here):
+    (1) the D-Bus in-flight window — if the ``systemd-run`` client's
+    ``StartTransientUnit`` is still in flight when the stop runs, the
+    unit can START after the stop attempt (the stop lands on a unit the
+    manager has not created yet); (2) ``_stop_ok`` (``linux_cgroup.py``)
+    treats rc=5 "not loaded" as a SUCCESSFUL stop, so a cancel inside
+    ``arm()`` can report a CONFIRMED stop for a unit that has not started
+    yet.  Both predate this lane.
+
+    THE LANE PATH, DISCLOSED: the lane's ``finally`` → ``_ram_lane_release``
+    returns the ledger grant by ``reservation_id`` UNCONDITIONALLY
+    (v0.32.49, LEDGER-FIRST — the register-never-called stranding fix), so
+    on the ``bash.py`` / ``proc_tools.py`` path a held paper is returned
+    when the lane unwinds; the gate is binding for a direct
+    ``arm_prepared`` caller and for the window before the lane's
+    ``finally``.  Not changed here.
+    """
+    unit = str(getattr(prepared, "unit", "") or "")
+    # A NO-UNIT (tracked) preparation has nothing to stop — its paper is
+    # returned unconditionally.  A unit-bearing preparation is CONFIRMED
+    # only by ``release_armed`` (below).
+    confirmed = True
+    if unit:
+        request = getattr(prepared, "request", None)
+        abandoned = ArmedExecution(
+            kind=str(getattr(enforcer, "name", "") or ""),
+            pid=0,
+            pgid=0,
+            unit=unit,
+            tracking_id=str(getattr(request, "tracking_id", "") or ""),
+            process=None,
+            metadata={
+                "lane": str(getattr(request, "lane", "") or ""),
+                "instance_id": getattr(request, "instance_id", None),
+                "budget_bytes": int(getattr(prepared, "ceiling_bytes", 0) or 0),
+                "abandoned_arm": True,
+            },
+            enforcer=enforcer,
+        )
+        try:
+            terminate_armed(abandoned, force=True)
+        except BaseException:  # noqa: BLE001 — the cleanup never raises
+            pass
+        try:
+            # The STOP CONFIRMATION (C1) — the boolean is the gate.
+            confirmed = bool(release_armed(abandoned))
+        except BaseException:  # noqa: BLE001 — the cleanup never raises
+            confirmed = False
+        if not confirmed:
+            # The paper is HELD: the grant stays in the ledger (accounted)
+            # until the TTL net reclaims it.  The payload may still be
+            # running — returning the paper here is the mirror image of
+            # the stranding bug (paper back, payload alive, unaccounted).
+            logger.error(
+                "ram-guard: the abandoned arm's unit stop is UNCONFIRMED "
+                "(unit=%s, tracking_id=%s) — the payload may still be "
+                "running; the ledger grant is HELD until the TTL net "
+                "reclaims it",
+                unit,
+                getattr(request, "tracking_id", None),
+            )
+            return
+    try:
+        release_prepared(prepared)
+    except BaseException:  # noqa: BLE001 — the cleanup never raises
+        logger.warning(
+            "ram-guard: the abandoned arm's ledger release failed "
+            "(unit=%s) — the grant may leak until the TTL net reclaims it",
+            unit,
+            exc_info=True,
+        )
+
+
 async def arm_prepared(prepared: PreparedSpawn) -> ArmedExecution:
     """``arm()`` WITH the reservation returned when the arm fails.
 
     The reservation is taken at admission; if the enforcer cannot launch
     the execution the grant must go back, or the ledger leaks one
     reservation per failed spawn (fix cycle C2).
+
+    **Iteration 002 — the spawn-point cancel.**  ``asyncio.CancelledError``
+    derives from ``BaseException``, NOT ``Exception``: the arm-time
+    ``except Exception`` below never saw it, so a cancel inside
+    ``enforcer.arm()`` skipped the release AND stranded a unit the
+    enforcer had already minted.  The cancel has its OWN arm now:
+    :func:`_abandon_arm` stops the minted unit and returns the grant,
+    then the CancelledError propagates untouched (the caller's cancel
+    semantics are preserved — never swallowed, never converted).
     """
     enforcer = prepared.enforcer
     if enforcer is None:
@@ -867,6 +1659,13 @@ async def arm_prepared(prepared: PreparedSpawn) -> ArmedExecution:
         raise RuntimeError("arm_prepared: the prepared spawn carries no enforcer")
     try:
         armed = await enforcer.arm(prepared.request, prepared.ceiling_bytes)
+    except asyncio.CancelledError:
+        # The spawn-point cancel: the unit may be minted, the handle was
+        # never returned. Stop + release + return the paper, THEN let the
+        # cancellation through — the lane's own cancel arm (bash.py /
+        # proc_tools.py) sees ``proc is None`` here and correctly skips.
+        _abandon_arm(enforcer, prepared)
+        raise
     except Exception:
         release_prepared(prepared)
         raise
@@ -920,7 +1719,33 @@ def prepare_spawn(
             admitted=False,
             reason=REASON_UNIT_SPAWN_REFUSED,
         )
-    elif _flags:
+    _root_scan, _root_scan_tool = _root_scan_offense(command)
+    if _root_scan:
+        # C-4 — the refusal is LOUD AND NAMEABLE: it names the offending
+        # TOOL and carries the SCOPED ALTERNATIVE (a TARGETED path), so
+        # the agent can act on it instead of guessing.
+        _root_scan_alternative_text = _root_scan_alternative(_root_scan_tool)
+        logger.error(
+            "ram-guard: tripwire REFUSED the command (tracking_id=%s "
+            "reason=%s) — recursive root-filesystem scan: '%s' "
+            "(tool=%s) — %s%s",
+            tracking_id,
+            REASON_ROOT_FS_SCAN_REFUSED,
+            _root_scan,
+            _root_scan_tool or "unknown",
+            _root_scan_alternative_text,
+            (
+                " — NOT-MODELLED CLASSES IN THIS COMMAND: " + ", ".join(_flags)
+                if _flags
+                else ""
+            ),
+        )
+        return PreparedSpawn(
+            admitted=False,
+            reason=REASON_ROOT_FS_SCAN_REFUSED,
+            refusal_hint=_root_scan_alternative_text,
+        )
+    if _flags:
         # The tripwire did NOT model a class in this command (a shell
         # keyword, a substitution past the depth cap).  The command is
         # ALLOWED — but the coverage LIMIT is VISIBLE, not silent.
@@ -1143,6 +1968,7 @@ __all__ = [
     "PreparedSpawn",
     "arm_prepared",
     "classify_armed",
+    "command_is_root_fs_scan",
     "command_mints_unit",
     "command_positions",
     "command_tokens",
