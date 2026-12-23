@@ -906,3 +906,120 @@ The tester's evidence file was **not** modified by the worker (sha `3f2106ab…`
 
 **Tester recommendation: GO for the release cut, with the F2d/F2e charter-placement finding noted in the Emperor's report
 as a non-blocking follow-up (or a 3-line implementer fix if the leader wants the disclosure agent-facing before the cut).**
+
+---
+
+# RULINGS ON THE FINAL RE-VERIFICATION — LEADER, 2026-12-23
+
+**F0 ACCEPTED AS CLOSED. GO GIVEN.** The delta verification is recorded as the strongest evidence in the lane.
+
+## F2d/F2e — RULED: ACCEPT CHANGELOG-ONLY (a decision, not a shrug)
+- **The `report_anomaly` cadence ("one report per distinct problem") lives inside the byte-identical canonical duty
+  block, which is pinned house-wide across 57 agent dirs.** Qualifying it in `rule.md` would break a house pin to add a
+  caveat — so the CHANGELOG is the only correct home for that disclosure. (Recorded as POK `duty-block-and-report-sanity`.)
+- **"At most four councilors" is a BEHAVIOURAL RULE for the agent, not an enforcement claim.** The enforcement truth (the
+  by-name denials) is in Cardinal 3; the prose-vs-fence disclosure is for the reader, who reads the CHANGELOG.
+- **Tester's one-line answer to "is the council cap materially different from the cadence case?":** structurally yes
+  (the cap lives in the futurer's OWN `workflow.md:31`/`tools_note.md:31`, so it *could* be qualified without breaking a
+  house pin), **but not materially different in effect** — the agent's conduct does not change either way and the reader
+  gets the disclosure in the CHANGELOG. **Nothing carried upward; ruling agreed.**
+
+## Remediation AUTHORIZED — the tester's own fence gap (disclosure (a))
+Leader authorized remediation of the 20 loose-mode files + 7 loose dirs from the boot worker's first run (umask unset;
+no secret in any of them — full-value `.env` scan clean). **Tester's choice: CHMOD 700/600, REMOVE NOTHING** — the
+scratch is the evidence for proof (i). Dispatched to worker `a8b668f9` (write scope: `/tmp/futurer-gate-20261223/boot/`
+ONLY; the lane worktree, release surfaces and live services are explicitly out of scope). Result appended below (§R.10).
+
+## FOR THE EMPEROR'S REPORT — exact restatements (do not let these drift)
+- **Proof (i):** the answer text is **CARRIED ON SUPERSEDED BYTES** — generated against the pre-fix charter prose, **not
+  regenerated** on final bytes. The **shape verdict stands on current bytes** because the shape contract's home `soul.md`
+  is unchanged (`86583080…`). It is **not** a fresh run on final bytes.
+- **Whole-suite differential: INCOMPLETE** — ~35,000 `tests/unit` nodes were never executed on either leg. **No
+  whole-suite claim is made.** The lane's proof is: the touched surface (delta gate) + the contract pack (26/26 at
+  53 = 35 + 18) + the scoped differential (net-new = 1 → found, ruled, fixed, re-verified green).
+
+---
+
+# R.10 — REMEDIATION OF THE TESTER'S OWN FENCE GAP (disclosure (a)) — ✅ CLOSED
+
+Worker `a8b668f9` (write scope `/tmp/futurer-gate-20261223/boot/` ONLY; helper outputs under
+`/tmp/futurer-gate-20261223/remediation/`, `umask 077` in every command). **Method: CHMOD ONLY — nothing removed.**
+
+## Pre-state (matches the forensic measurement entry-for-entry)
+2,167 files + 34 dirs: files 2,147×`0600` / 17×`0664` / 3×`0644`; dirs 27×`0700` / 7×`0775`. The 20 loose files and
+7 loose dirs are the exact set the forensics named (`ANSWER.txt`, `answer_extract.txt`, `answer.meta.txt`, `boot.sh`,
+`boot2.sh`, `boot3.sh`, `daemon.pid`, `daemon.stdout` [0 B], `pids.txt`, `data/ensemble.json`,
+`data/stranded_surfacing.json`, 8 wedge-capture files, `boot-records/20261223T025740828870Z.json`; dirs `boot/`,
+`data/`, `data/logs/`, `data/tmp_images/`, `data/wedge-captures/`, `…/<capture>/`, `…/boot-records/`).
+*(Trivial reconciliation: the forensic summary line said "33 dirs" while itemising 27 + 7 = 34 — it had not counted
+the scratch root in its total; the remediation census confirms 34. Not material.)*
+
+## Remediation
+```
+chmod -R u=rwX,g=,o= /tmp/futurer-gate-20261223/boot      rc=0 · 0.070 s
+```
+**27 entries changed** (7 dirs `0775→0700`, 20 files `0664`/`0644→0600`); the 2,174 already-tight entries unchanged in
+effect. No `chown`, no delete, no move, no truncation; nothing outside the tree touched.
+
+## Post-state — proof of closure
+| type | mode | count |
+|---|---|---|
+| dir | `0700` | **34** |
+| file | `0600` | **2,167** |
+
+- **Loose entries remaining: `find … -perm /077 | wc -l` = 0.** (This `find` build rejects the symbolic `-perm /go`; the
+  numeric mask `0077` was used — a census cross-check found the same 27 loose entries pre-fix, so the forms agree.)
+  No setuid/setgid entries anywhere.
+- **Nothing removed or rewritten** (census diff on path + size + mtime + type): pre 2,201 entries, post 2,201;
+  missing 0, added 0, size changed 0, mtime changed 0, type changed 0, **mode changed 27 (exactly the loose set)**.
+- **Evidence intact:** `ANSWER.txt` 14,019 B, `answer_extract.txt` 14,092 B, `answer.meta.txt` 350 B,
+  `job_result.json` 15,631 B — sizes identical to pre-state; `pgdata/PG_VERSION` present; `postmaster.pid` absent.
+
+## Secret scan — pre and post IDENTICAL
+24 candidate `.env` values (length ≥ 8) × 2,167 files, fixed-string match over every byte, values read in-process and
+**never printed**: **live-credential hits = 0 (pre) and 0 (post)**; `diff pre.secret_scan.txt post.secret_scan.txt`
+is empty. Only non-secret config names matched: `HOST`, `POSTGRES_HOST` (the same short local hostname,
+sha256[:12]=`12ca17b49af2`, in `answer.meta.txt`, the three boot scripts, `pg.log`, `pgdata/pg_hba.conf`).
+
+## Nothing else touched
+- `git -C /home/nea/ensemble-src-wt-futurer-agent status --porcelain | wc -l` = **1 before and after** — the single
+  entry is ` M .agents/tester/RESULTS/2026-12-23-futurer-agent.md` (the tester's own post-GO appends). *(The lane's
+  7 changed files and the previously-untracked `agents/futurer/` were committed at the GO — porcelain fell 25 → 1.
+  **This evidence file's post-GO sections need one more commit by the giter for the record to carry them.**)*
+- The lane worktree's gitignored `data/logs/ensemble.log` = **`664` before and after** — deliberately untouched per the
+  leader's "do not touch the lane tree".
+- sha256 of the evidence file before = after the worker's run = `1386a44b95c6…` (the worker never opened it).
+
+## Epistemic status — stated exactly
+1. **PROVEN:** no live `.env` value is PRESENT in the current bytes of any file in the scratch (pre and post, 0 hits over
+   24 values × 2,167 files), and `daemon.stdout` is 0 bytes (nothing persisted there).
+2. **SUPPORTED:** no file was rewritten or truncated since the forensic worker measured them — identical path sets,
+   sizes and mtimes across the remediation census, consistent with the forensic mtimes — so the scanned bytes ARE the
+   current bytes.
+3. **NOT PROVABLE from the artifact alone:** that no secret was ever written and later overwritten *before* the forensic
+   measurement. The scan proves present bytes, not history. No more is claimed.
+
+## Fences
+Writes only under the remediation dir; chmod only inside `boot/`; nothing deleted; no secret value printed; no DB,
+daemon, service, `systemctl`, network or port 8088 touched; helper scripts executed as files, brace-free.
+**RAM-guard refusals: 5** (`ram_limit_exceeded` — `budget-reservation-saturated` / `budget-exhausted`, fleet
+saturation, containment=none); retried with spacing and smaller commands, all succeeded; no command partially executed.
+**NOT DONE: nothing.**
+
+---
+
+# GATE STATUS: ✅ **CLOSED** — 2026-12-23
+
+| Item | Status |
+|---|---|
+| F0 (sole net-new red, guidelines grant) | **CLOSED** — branch (A), 43/43 green twice, pin not widened |
+| Contract pack on final bytes | **26/26 · 53 = 35 + 18** (RAG-ON-equivalent; 52 RAG-OFF expected) |
+| CHANGELOG ↔ meta.json release-artifact gate | **0 mismatches** |
+| Baseline / byte state / delta conformance | **225/225 · exactly 7 changed files · ari ×3 + seal file + soul.md untouched** |
+| F2b / F2c | **LANDED** |
+| F2d/F2e | **RULED: accepted CHANGELOG-only** (leader, with reasoning) |
+| Proof (i) | **CARRIED ON SUPERSEDED BYTES** (answer text); shape verdict stands on unchanged `soul.md` — not a fresh run |
+| Whole-suite differential | **INCOMPLETE** — ~35,000 nodes never executed on either leg; no whole-suite claim |
+| Disclosure (a) umask | **CLOSED** — scratch remediated to 0700/0600, 0 loose entries, 0 secrets pre/post |
+| Disclosure (b) whole-suite | **RECORDED** — stated precisely above; not overclaimed |
+| **GO** | **GIVEN by the leader** |
