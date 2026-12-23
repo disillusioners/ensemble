@@ -19,6 +19,8 @@ full ruling pack):
      - non-Linux / no-systemd → detector returns ("legacy", "", reason);
        legacy start_new_session=True path preserved byte-identically
   2. build_service_argv inner argv byte-identical after the -- separator
+     ($-FREE input argv; a $-BEARING input argv is ESCAPED by design — every
+     "$" becomes "$$", because the inner argv IS the unit's ExecStart)
   3. UNIT_NAME_PREFIX pinned to 'ensemble-upgrade-' (scope-family name kept)
   4. Reaper signal surfacing (os.WIFSIGNALED + os.WTERMSIG → "SIGTERM (15)")
   5. _service_detect_real (real detector) never raises — fail-closed contract
@@ -111,27 +113,47 @@ def main() -> None:
     assert branch == uj.SERVICE_BRANCH_LEGACY and bus_kind == ""
     print("PASS: 1c non-Linux / no-systemd → detector returns ('legacy', '', reason); legacy path preserved")
 
-    # ── 2. build_service_argv inner argv byte-identical ────────────────────
-    # The "--" separator is the boundary; the inner argv (after --) must
-    # be BYTE-IDENTICAL to the input argv.
-    for inner in [
-        ["bash", "x.sh"],
-        ["bash", "promote.sh", "live", "--version", "v1.2.3"],
-        ["bash", "restart.sh", "live", "--run-id", "r-X", "--reason", "test"],
+    # ── 2. build_service_argv inner argv byte-identical ($-FREE argv) ────────
+    # The "--" separator is the boundary.  For a $-FREE input argv the inner
+    # argv (after --) must be BYTE-IDENTICAL to the input argv; a $-BEARING
+    # input argv is ESCAPED BY DESIGN (every "$" becomes "$$"), because the
+    # inner argv IS the transient unit's ExecStart and systemd expands it
+    # BEFORE the payload's shell runs (see
+    # daemon/services/ram_guard/platform/systemd_bus.py::
+    # escape_execstart_argv — the ONE shared helper, applied exactly once,
+    # post-"--" only).
+    for inner, expect_escaped in [
+        (["bash", "x.sh"], False),
+        (["bash", "promote.sh", "live", "--version", "v1.2.3"], False),
+        (["bash", "restart.sh", "live", "--run-id", "r-X", "--reason", "test"], False),
+        (["bash", "restart.sh", "live", "--run-id", "r-X", "--reason", "reboot ${TARGET}"], True),
     ]:
         svc_x = uj.build_service_argv(
             inner, "r-X", "user", {}, Path("/i/data/upgrade.log")
         )
         sep = svc_x.index("--")
         got = svc_x[sep + 1:]
-        assert got == inner, (got, inner)
+        if expect_escaped:
+            # $-BEARING argv: escaped by design — every "$" becomes "$$".
+            want = [item.replace("$", "$$") for item in inner]
+            assert got == want, (got, want)
+            # The exact bytes are pinned too (not just the rule).
+            assert got == [
+                "bash", "restart.sh", "live", "--run-id", "r-X",
+                "--reason", "reboot $${TARGET}",
+            ], got
+            # No un-doubled "$" survives anywhere in the inner argv.
+            assert "$" not in "".join(got).replace("$$", ""), got
+        else:
+            # $-FREE argv: byte-identical to the input argv.
+            assert got == inner, (got, inner)
         # Prefix: systemd-run + --unit=r-X + --wait + --collect + Restart=no
         assert svc_x[0] == "systemd-run"
         assert "--unit=ensemble-upgrade-r-X" in svc_x[:sep]
         assert "--wait" in svc_x[:sep]
         assert "--collect" in svc_x[:sep]
         assert "--property=Restart=no" in svc_x[:sep]
-    print("PASS: 2 build_scope_argv inner argv byte-identical across run shapes [stable scenario id; the executor builder is now build_service_argv — Option D replaced the scope branch]")
+    print("PASS: 2 build_scope_argv inner argv byte-identical for $-FREE argv across run shapes; a $-BEARING argv is ESCAPED (every $ -> $$) [stable scenario id; the executor builder is now build_service_argv — Option D replaced the scope branch]")
 
     # ── 3. UNIT_NAME_PREFIX pinned ────────────────────────────────────────
     assert uj.UNIT_NAME_PREFIX == "ensemble-upgrade-"
