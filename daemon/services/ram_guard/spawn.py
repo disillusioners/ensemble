@@ -201,12 +201,18 @@ WRAPPER_NON_VALUE_FLAGS = {
 #: ALLOWED while its short-flag twin ``sudo -n su -c '…'`` was REFUSED:
 #: the same command, two verdicts.  A long option that IS a twin is
 #: classified EXACTLY like its short twin, so the pair can never
-#: disagree again.
+#: disagree again — and that is now ENFORCED, not narrated: the
+#: long form is spelled HERE and nowhere else, and the disjointness is
+#: pinned (``TestTheRunnerLongFormsAreSingleSourced`` in
+#: ``tests/unit/services/test_ram_guard_payload_grammar.py``).
 #:
 #: The table is DERIVED from the guard's OWN tables (the short flags
-#: above) — never hand-picked — and the long names are the GNU ones the
-#: binaries carry (verified against ``sudo --help``, ``ionice --help``,
-#: ``flock --help`` and ``xargs --help`` on the deployment host).
+#: above) — never hand-picked — **except ionice's two entries**
+#: (``--classdata`` / ``--ignore``), whose SHORT twins are in NEITHER
+#: table BY DESIGN (the next paragraph says why).  The long names are
+#: the GNU ones the binaries carry (verified against ``sudo --help``,
+#: ``ionice --help``, ``flock --help`` and ``xargs --help`` on the
+#: deployment host).
 #:
 #: A twin whose SHORT flag is in NEITHER table is UNKNOWN on BOTH sides
 #: (``ionice --ignore`` / ``ionice -t``): the pair agrees and neither
@@ -262,68 +268,40 @@ WRAPPER_LONG_FLAG_TWINS = {
 #: The runner's ``-c``/``--command`` is NOT here: its value is a
 #: COMMAND STRING, not a plain value — see
 #: :func:`_command_string_runner_script`.
+#:
+#: **THE SHORT FORMS ONLY (iteration 003 — the approver's MUST-FIX 2).**
+#: A runner's long option is spelled in :data:`RUNNER_LONG_FLAG_TWINS` and
+#: NOWHERE else.  Before this the 17 runner long forms were spelled in
+#: BOTH tables (8 for ``su``, 9 for ``runuser``), ``_flag_kind`` consults
+#: the canonical tables FIRST, and the twin lookup was therefore DEAD for
+#: all 17 — the long form and its short twin agreed only BY COINCIDENCE,
+#: and the docstring's promise that they "can never disagree again" was
+#: unenforced.  The disjointness is now ENFORCED by a pin (see
+#: ``tests/unit/services/test_ram_guard_payload_grammar.py``,
+#: ``TestTheRunnerLongFormsAreSingleSourced``), not narrated.
 RUNNER_VALUE_FLAGS = {
-    "su": frozenset(
-        {
-            "-g",
-            "--group",
-            "-G",
-            "--supp-group",
-            "-w",
-            "--whitelist-environment",
-            "-s",
-            "--shell",
-        }
-    ),
-    "runuser": frozenset(
-        {
-            "-u",
-            "--user",
-            "-g",
-            "--group",
-            "-G",
-            "--supp-group",
-            "-w",
-            "--whitelist-environment",
-            "-s",
-            "--shell",
-        }
-    ),
+    "su": frozenset({"-g", "-G", "-w", "-s"}),
+    "runuser": frozenset({"-u", "-g", "-G", "-w", "-s"}),
 }
 
 RUNNER_NON_VALUE_FLAGS = {
-    "su": frozenset(
-        {
-            "-m",
-            "-p",
-            "--preserve-environment",
-            "-",
-            "-l",
-            "--login",
-            "-f",
-            "--fast",
-            "-P",
-            "--pty",
-        }
-    ),
-    "runuser": frozenset(
-        {
-            "-m",
-            "-p",
-            "--preserve-environment",
-            "-",
-            "-l",
-            "--login",
-            "-f",
-            "--fast",
-            "-P",
-            "--pty",
-        }
-    ),
+    "su": frozenset({"-m", "-p", "-", "-l", "-f", "-P"}),
+    "runuser": frozenset({"-m", "-p", "-", "-l", "-f", "-P"}),
 }
 
 #: The runners' long twins of their own short flags — the same
 #: equivalence as :data:`WRAPPER_LONG_FLAG_TWINS`, for the runner set.
+#:
+#: **THE LONG FORMS LIVE HERE AND NOWHERE ELSE (iteration 003).**  The
+#: canonical runner tables (:data:`RUNNER_VALUE_FLAGS`,
+#: :data:`RUNNER_NON_VALUE_FLAGS`) carry the SHORT forms only, so the two
+#: tables cannot hold two spellings of one flag that drift apart — and
+#: the twin lookup is LIVE for every entry here (before the reorg the 17
+#: long forms were also spelled in the canonical tables, the lookup was
+#: DEAD for all of them, and the pairs agreed only by coincidence).
+#: The disjointness is ENFORCED by the pin
+#: ``TestTheRunnerLongFormsAreSingleSourced`` in
+#: ``tests/unit/services/test_ram_guard_payload_grammar.py``.
 RUNNER_LONG_FLAG_TWINS = {
     "su": {
         "--group": "-g",

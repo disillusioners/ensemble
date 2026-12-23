@@ -1963,6 +1963,27 @@ wired in **BOTH** detectors unless the half says otherwise:
   GNU ones the binaries carry (`sudo --help`, `ionice --help`, `flock --help`, `xargs --help` on the
   deployment host). Before this the long form was an UNKNOWN flag, so the payload behind it was one
   word further away and the same command got two verdicts.
+* **the LONG TWIN IS SINGLE-SOURCED — and the pin ENFORCES it (iteration 003).** A long option is
+  spelled in its twin table and NOWHERE else; a short option is spelled in the canonical flag tables
+  and is never a key of a twin table. **The runner set was the exception until iteration 003**: its
+  17 long forms (`su`: 8, `runuser`: 9) were spelled in BOTH the twin table
+  (`RUNNER_LONG_FLAG_TWINS`) and the canonical runner tables (`RUNNER_VALUE_FLAGS`,
+  `RUNNER_NON_VALUE_FLAGS`), and the classifier consults the canonical tables FIRST — so the twin
+  lookup was DEAD for all 17 and the long form and its short twin agreed only BY COINCIDENCE. The
+  canonical runner tables now carry the **short forms only** (`su`: `-g -G -w -s` / `-m -p - -l -f
+  -P`; `runuser`: the same plus `-u`), the twin table carries the long forms only, and the twin
+  lookup is LIVE for every entry — so the pair is classified identically BY CONSTRUCTION, not by
+  coincidence. The disjointness is **PINNED**, not narrated:
+  `TestTheRunnerLongFormsAreSingleSourced` in
+  `tests/unit/services/test_ram_guard_payload_grammar.py` fails if a long form reappears in a
+  canonical table, if a short form becomes a twin-table key, or if a twin stops resolving. The
+  ENUMERATED matrix is untouched — it reads `WRAPPER_VALUE_FLAGS` (the wrapper table), which the
+  reorg does not touch. **Two qualifications, stated rather than glossed:** (1) the wrapper twin
+  table's entries are derived from the guard's own tables EXCEPT `ionice`'s two (`--classdata`,
+  `--ignore`), whose SHORT twins are in NEITHER table by design — both sides are UNKNOWN, which is
+  the fail-toward-refusal answer, and the pair agrees; (2) the runner set is NOT part of the
+  transparent-wrapper ENUMERATION (the runners are not transparent wrappers), so its grammar never
+  moves the enumerated matrix.
 * **the RUNNERS** — `su` and `runuser` are **payload-carrying wrappers**: their `-c`/`--command` value is
   a COMMAND STRING run by a shell, and the scan chases it (the attached form `su -c<cmd>` too).  This
   mirrors the house's OWN model — the bash lane's pure matcher, which the bash AND proc lanes share,

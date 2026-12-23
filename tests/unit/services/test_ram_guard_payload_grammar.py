@@ -40,9 +40,13 @@ import pytest
 
 from daemon.services.ram_guard import spawn as spawn_module
 from daemon.services.ram_guard.spawn import (
+    RUNNER_LONG_FLAG_TWINS,
+    RUNNER_NON_VALUE_FLAGS,
+    RUNNER_VALUE_FLAGS,
     TRIPWIRE_OPERAND_PREFIX_WRAPPERS,
     TRIPWIRE_TRANSPARENT_TOKENS,
     WRAPPER_LONG_FLAG_TWINS,
+    WRAPPER_NON_VALUE_FLAGS,
     WRAPPER_VALUE_FLAGS,
     command_is_root_fs_scan,
     command_mints_unit,
@@ -510,6 +514,180 @@ class TestTheLongFlagTwinBehavesLikeItsShortTwin:
         ):
             assert command_mints_unit(command) == "", command
             assert command_is_root_fs_scan(command) == "", command
+
+
+class TestTheRunnerLongFormsAreSingleSourced:
+    """MUST-FIX 2 — the long twins are SINGLE-SOURCED, and the pin
+    ENFORCES it (the approver's ruling).
+
+    **THE DEFECT (iteration 003, the approver's measurement).**  The 17
+    runner long forms (``su``: 8, ``runuser``: 9) were spelled in BOTH
+    the twin table (:data:`RUNNER_LONG_FLAG_TWINS`) and the canonical
+    runner tables (:data:`RUNNER_VALUE_FLAGS`,
+    :data:`RUNNER_NON_VALUE_FLAGS`).  ``_flag_kind`` consults the
+    canonical tables FIRST, so the twin lookup was DEAD for all 17: the
+    long form and its short twin agreed only BY COINCIDENCE, and the
+    docstring's promise that they "can never disagree again" was
+    unenforced — one edit to the canonical table would have split the
+    pair silently.
+
+    **THE RULE NOW ENFORCED HERE.**
+
+    * a long option is spelled in the TWIN table and NOWHERE else;
+    * a short option is spelled in the CANONICAL tables and is never a
+      KEY of the twin table;
+    * every twin RESOLVES: its short side is classified (it is in a
+      canonical table) or BOTH sides are UNKNOWN (ionice's two entries,
+      by design — the benign case: the pair agrees and neither form
+      changes the scanner's behaviour);
+    * and the twin lookup is therefore LIVE for every entry — which is
+      what makes the classification identical BY CONSTRUCTION.
+
+    The wrapper tables are covered by the same pin: they were already
+    clean (0 duplicates), and the pin is what keeps them clean.
+    """
+
+    #: ``(label, twin table, canonical value table, canonical non-value
+    #: table, the flag-kind function)`` — the two grammars.
+    GRAMMARS = [
+        (
+            "runner",
+            RUNNER_LONG_FLAG_TWINS,
+            RUNNER_VALUE_FLAGS,
+            RUNNER_NON_VALUE_FLAGS,
+            spawn_module._runner_flag_kind,
+        ),
+        (
+            "wrapper",
+            WRAPPER_LONG_FLAG_TWINS,
+            WRAPPER_VALUE_FLAGS,
+            WRAPPER_NON_VALUE_FLAGS,
+            spawn_module._wrapper_flag_kind,
+        ),
+    ]
+
+    @staticmethod
+    def enumerated(base: str, twins: dict) -> list:
+        """``(long form, short twin)`` — FROM THE SOURCE."""
+        return [(long, twins[long]) for long in sorted(twins.get(base, {}))]
+
+    def test_the_runner_twin_table_is_not_empty(self):
+        assert len(RUNNER_LONG_FLAG_TWINS) >= 2, len(RUNNER_LONG_FLAG_TWINS)
+
+    @pytest.mark.parametrize(
+        "label,twins,value_flags,non_value_flags,flag_kind",
+        GRAMMARS,
+        ids=[row[0] for row in GRAMMARS],
+    )
+    def test_no_long_form_is_in_both_the_twin_table_and_the_canonical_tables(
+        self, label, twins, value_flags, non_value_flags, flag_kind
+    ):
+        """THE DISJOINTNESS — the heart of the ruling.
+
+        A long form that appears in BOTH places is the defect: the
+        canonical table wins, the twin lookup never runs, and the pair's
+        agreement is a coincidence rather than a guarantee.
+        """
+        for base in sorted(twins):
+            canonical = set(value_flags.get(base, frozenset())) | set(
+                non_value_flags.get(base, frozenset())
+            )
+            overlap = set(twins[base].keys()) & canonical
+            assert not overlap, (
+                "the %s long form(s) %s of %r are spelled in BOTH the twin "
+                "table and the canonical tables — the twin lookup is dead "
+                "for them and the pair agrees only by coincidence"
+                % (label, sorted(overlap), base)
+            )
+
+    @pytest.mark.parametrize(
+        "label,twins,value_flags,non_value_flags,flag_kind",
+        GRAMMARS,
+        ids=[row[0] for row in GRAMMARS],
+    )
+    def test_no_short_form_is_a_key_in_the_twin_table(
+        self, label, twins, value_flags, non_value_flags, flag_kind
+    ):
+        """The twin table's KEYS are long options — a short key would be
+        a twin of a twin."""
+        for base in sorted(twins):
+            for long in twins[base]:
+                assert long.startswith("--"), (
+                    "the %s twin table of %r holds the SHORT form %r as a key"
+                    % (label, base, long)
+                )
+
+    @pytest.mark.parametrize(
+        "label,twins,value_flags,non_value_flags,flag_kind",
+        GRAMMARS,
+        ids=[row[0] for row in GRAMMARS],
+    )
+    def test_every_twin_resolves(
+        self, label, twins, value_flags, non_value_flags, flag_kind
+    ):
+        """A twin RESOLVES: its short side is classified, or BOTH sides
+        are UNKNOWN (ionice's two entries, by design).
+
+        A dangling mapping (a short side that resolves to UNKNOWN while
+        the long side does not) would break the equivalence the table
+        exists to guarantee.
+        """
+        for base in sorted(twins):
+            for long, short in sorted(twins[base].items()):
+                long_kind = flag_kind(base, long)
+                short_kind = flag_kind(base, short)
+                assert long_kind == short_kind, (
+                    "the %s twin %r -> %r of %r is classified differently: "
+                    "%s vs %s"
+                    % (label, long, short, base, long_kind, short_kind)
+                )
+
+    @pytest.mark.parametrize(
+        "label,twins,value_flags,non_value_flags,flag_kind",
+        GRAMMARS,
+        ids=[row[0] for row in GRAMMARS],
+    )
+    def test_the_twin_lookup_is_live_for_every_entry(
+        self, label, twins, value_flags, non_value_flags, flag_kind
+    ):
+        """THE LOOKUP IS REACHED — the property the reorg buys.
+
+        With the long form absent from the canonical tables, the twin
+        lookup is what classifies it.  This pin fails if a long form
+        creeps back into a canonical table (the disjointness pin above
+        would fail too) or if the lookup stops being consulted.
+        """
+        for base in sorted(twins):
+            for long, short in sorted(twins[base].items()):
+                canonical = set(value_flags.get(base, frozenset())) | set(
+                    non_value_flags.get(base, frozenset())
+                )
+                assert long not in canonical, (
+                    "the %s long form %r of %r is in a canonical table — the "
+                    "twin lookup is dead for it"
+                    % (label, long, base)
+                )
+                assert flag_kind(base, long) == flag_kind(base, short)
+
+    def test_the_runner_long_forms_are_the_seventeen_named_ones(self):
+        """The 17 forms the approver named — the count is pinned."""
+        long_forms = []
+        for base in sorted(RUNNER_LONG_FLAG_TWINS):
+            long_forms.extend(RUNNER_LONG_FLAG_TWINS[base].keys())
+        assert len(long_forms) == 17, sorted(long_forms)
+        assert len(RUNNER_LONG_FLAG_TWINS["su"]) == 8, RUNNER_LONG_FLAG_TWINS["su"]
+        assert len(RUNNER_LONG_FLAG_TWINS["runuser"]) == 9, (
+            RUNNER_LONG_FLAG_TWINS["runuser"]
+        )
+
+    def test_the_canonical_runner_tables_carry_the_short_forms_only(self):
+        """The canonical runner tables are SHORT-ONLY — the visible
+        shape of the reorg."""
+        for base in sorted(RUNNER_VALUE_FLAGS):
+            for flag in RUNNER_VALUE_FLAGS[base]:
+                assert not flag.startswith("--"), (base, flag)
+            for flag in RUNNER_NON_VALUE_FLAGS.get(base, frozenset()):
+                assert not flag.startswith("--"), (base, flag)
 
 
 class TestTheNamedResidualsAreClosed:
