@@ -108,6 +108,12 @@ refused iff BOTH hold:
      is allowed because of the `-d1`, NOT because of the `-x`.
 3. The scope is the ROOT SET `/` only; widening it is a one-line change and was NOT done.
 
+   **KNOWN TEXTUAL LIMIT — F1 (a named residual, see Known risks 13):** the `--` end-of-options token is
+   NOT modelled. `du -- -d1 /` is **ALLOWED** — the `-d1` after `--` reads as a depth bound while GNU `du`
+   treats every token after `--` as a PATH operand (`-d1` is a path, `/` is the only operand) ⇒ an
+   unbounded root scan is discharged. Contrived, non-blocking, same family as the symlink residual. The
+   one-line fix (after `--`, every token is a path — no bound is recognised) rides the NEXT round.
+
 Measured on this tip (`command_is_root_fs_scan`, `ROOT_SCAN_MAX_DEPTH = 3`):
 
 | command | verdict | why |
@@ -137,9 +143,13 @@ a CONFIRMED stop (an unconfirmed stop HOLDS the paper and is logged at ERROR wit
 tracked-shaped preparation (no unit) takes the no-unit path.
 
 **Preserved from latest (not duplicated)**: `terminate_armed(armed, *, force=True)` at
-`daemon/services/ram_guard/spawn.py:1051` ("kill THROUGH the enforcer — never a raw signal") and its three
-call sites (the timeout arms at `bash.py:2030`/`:2078`, the containment verdict's `_release_armed` at
-`bash.py:2070`, the T8 finally release at `bash.py:2315`).
+`daemon/services/ram_guard/spawn.py:1876` ("kill THROUGH the enforcer — never a raw signal") and its three
+call sites — **the anchors at THIS tip (F3-corrected: the earlier `spawn.py:1051` / `bash.py:2030` /
+`:2078` / `:2070` / `:2315` were the line numbers at the ORIGINAL base `2e45d516b` and are STALE here)**:
+the timeout arms' `_terminate_armed(_armed, force=True)` at `bash.py:2085` and `bash.py:2133`, the
+containment verdict's `_release_armed(_armed)` at `bash.py:2125`, and the T8 finally-shaped release's
+`_ram_lane_release(tracking_id, reservation_id, ram_unit_stopped, ram_stopped_unit)` at
+`bash.py:2428`–`:2429` (the generic-exception arm's own call sits at `bash.py:2412`).
 
 **Provenance / fidelity.** The ported files are byte-identical to the reviewed source content
 (`origin/feature/ram-guard-cancel-unit-stop` @ `7b50b5f98`): all 9 Module-A files, `proc_tools.py`,
@@ -177,7 +187,15 @@ The ONLY departures from the source content are this lane's two front-door-ruled
 > was exercised (the cancel arm's real-unit path is proven against a fake cgroup tree; the opt-in
 > real-scope pack `test/packs/ram_guard_scope_real_test.sh` was not run); no live agent-command refusal
 > was exercised (the refusal is proven at the `prepare_spawn` seam); no live `cleanup_instance`
-> exercise (the three external call sites were read, not run).
+> exercise (the three external call sites were read, not run); the INHERITED ENV-STAMP RED
+> (`test_bash_ram_guard.py::TestNoFalseAttribution::test_the_ram_arm_adds_no_child_env_stamp` — red
+> under gate load, green in isolation and in the full-file run on branch AND base; an inherited
+> test-isolation race, not this lane's — anomaly `4ed1df22`, with its owner).
+> F1 — THE `--` END-OF-OPTIONS BYPASS (a textual bypass; contrived; non-blocking): `du -- -d1 /` is
+> ALLOWED because the walker skips `--` instead of treating it as end-of-options, so `-d1` reads as a
+> depth bound while GNU du treats it as a path operand ⇒ an unbounded root scan is discharged. Fix (one
+> line): after `--`, every token is a path — no bound is recognised. The `--` test + the fix ride the
+> NEXT round.
 > THE ASYMMETRY RESIDUAL (named, kept, not fixed): the depth-bound discharge is `du`-scoped; find/rg
 > depth-bounded root reads stay refused; the next round decides whether ANY depth-bounded root read is
 > discharged, under the same value cap.
@@ -220,13 +238,18 @@ The ONLY departures from the source content are this lane's two front-door-ruled
 
 ## Known risks
 
-1. **FOREIGN GUARD REDS — ATTRIBUTED, NOT THIS LANE'S, WITH ZERO DELTA FROM THIS BRANCH.** The foreign
-   structural guards were run on the branch base `2e45d516b` (detached tree) and on this tip, with the
-   identical command: **base = 5 failed / 2 errors / 205 passed; this tip = 1 failed / 2 errors / 210
-   passed**. **The re-base onto `bf88faad8` was made with ZERO file overlap** (`comm` over both
-   changed-file sets; `git diff --stat 2e45d516b bf88faad8` = `daemon/manager.py`, the rag-health test
-   and the other lane's HANDOFF) — **that is WHY the four reds went green: the tip moved, not this
-   change.** The REDS remaining on this tip are IDENTICAL on a detached tree at `bf88faad8`:
+1. **FOREIGN GUARD REDS — ATTRIBUTED, NOT THIS LANE'S, WITH ZERO DELTA FROM THIS BRANCH (restated at the
+   gated tip's own base `64b91eb5e`, with the GATE's numbers — F4).** The gate's scope C (instance
+   `185edb9d-0eef-4a20-ab3a-642e9032f6c1`) ran the seven foreign-guard files on BOTH the branch tip and a
+   DETACHED BASE of `64b91eb5e`: **210 passed / 1 failed / 2 errors on BOTH trees, node-level diff 0/0 ⇒
+   ZERO DELTA at the gated tip's own base.** Attribution: the one failure is the uuid6 ordering
+   expectation; the two errors are the DB-dependent `PG_TEST_PASSWORD` blob-anti-join legs. **The four
+   earlier reds went GREEN because the TIP MOVED** — lanes `05f789c1` / `bd22c29d` (git objects
+   `fd63bb71d` / `465683a9e`), NOT because of this change — and both re-bases were made with ZERO file
+   overlap (`comm` over both changed-file sets each time). The lane's own earlier runs agree with the
+   gate: at the branch base `2e45d516b` the set was 5 failed / 2 errors / 205 passed (the four now-green
+   reds were the no-idle-trigger AST guard and the three RAG-delivery contract breaks); on this tip
+   1 failed / 2 errors / 210 passed. The REDS remaining on this tip:
    - `tests/unit/services/test_checkpoint_retention_lane_pins.py::TestUuid6OrderingDependency::test_the_uuid6_layout_puts_the_timestamp_in_the_high_bits`
      — a Python-3.13 `uuid.UUID.time` layout expectation.
    - The two `ERROR`s in `test_checkpoint_retention_lane_pins.py` (blob anti-join) — DB-dependent under
@@ -259,6 +282,11 @@ The ONLY departures from the source content are this lane's two front-door-ruled
 7. **Two known limits of the spawn-point stop confirmation** (stated in the source branch's docstring, NOT
    fixed here): the D-Bus in-flight window (`StartTransientUnit` still in flight ⇒ the unit can start after
    the stop attempt) and `_stop_ok` counting rc=5 "not loaded" as a successful stop.
+   **THE T8 FACT (F3 disclosure):** the lane's T8 finally-shaped release returns the LEDGER GRANT
+   **UNCONDITIONALLY** — the pre-existing v0.32.49 LEDGER-FIRST contract (by `reservation_id`); only the
+   RECORD side stays gated. **"The paper is returned ONLY on a CONFIRMED stop" is true of `_abandon_arm`
+   (the spawn-point cancel), NOT of the lane's T8 finally-shaped release**, which is the general backstop
+   for all six exit paths.
 8. **The root-scan detector's contract is TEXTUAL** — it refuses a command that NAMES the root (`/`); a
    symlink to `/` is NOT resolved and NOT refused ⇒ **the refusal is bypassable by symlink** (runbook
    §K.3.d.1).
@@ -282,6 +310,24 @@ The ONLY departures from the source content are this lane's two front-door-ruled
 12. **The runbook was edited twice in the cap round with overlapping line ops and needed one
     restore+redo from HEAD** (Module A's own disclosure). The committed diff is clean (+24 lines, one
     hunk pair) and was read at integration; worth a reviewer's glance.
+13. **F1 — THE `--` END-OF-OPTIONS BYPASS (a textual bypass; contrived; non-blocking; same family as the
+    symlink residual).** `du -- -d1 /` is **ALLOWED**: `_root_scan_du_paths` (`spawn.py` ~:1141-1144)
+    skips the `--` token instead of treating it as END-OF-OPTIONS, so the `-d1` after it is read as a
+    depth bound — while GNU `du` treats every token after `--` as a PATH operand (`-d1` is a path, `/` is
+    the only operand) ⇒ an unbounded root scan is discharged. Measured on this tip: `du -- -d1 /` →
+    allowed; `du -- /` → REFUSED (correct); `du -d1 -- /` → allowed (the `/` after `--` is the operand
+    and the bound is real). **The one-line fix: after `--`, every token is a path — no bound is
+    recognised.** **The `--` test + the fix ride the NEXT round** — the same round that decides whether
+    ANY depth-bounded root read is discharged (the `du`-scoped asymmetry residual, item 2). NOT fixed in
+    this landing (the gate passed it as a named residual).
+14. **THE INHERITED ENV-STAMP RED (not this lane's — an inherited test-isolation race).**
+    `tests/tools/test_bash_ram_guard.py::TestNoFalseAttribution::test_the_ram_arm_adds_no_child_env_stamp`
+    — RED 5/5 on repeated in-session runs under gate load; GREEN in isolation on branch AND base; GREEN
+    in the branch's full-file run (93 passed). Mechanism: the reaper's stamp stays in the parent
+    `os.environ`, `scrub_spawn_env` does not strip it, and the test's expected set is derived AFTER the
+    spawn ⇒ an inherited test-isolation race. The node exists on the base VERBATIM and this branch's diff
+    touches NO env-handling line. NOT this lane's to fix — anomaly `4ed1df22` (major) is with its owner;
+    it joins the post-promote first-live-run list.
 
 ## How to verify
 
@@ -312,12 +358,12 @@ env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POS
    `... -m pytest tests/unit/test_maintenance_no_idle_trigger.py tests/unit/services/test_rag_health_delivery.py tests/unit/test_maintenance_idle_starvation.py tests/unit/services/test_maintenance_fast_tick.py tests/unit/services/test_checkpoint_retention_lane_pins.py tests/job_queue/test_idle_gate_recency.py tests/unit/services/test_pok_librarian_unit.py -q -p no:randomly --tb=no --timeout=120`
    (the same set with `-n 8` gives the IDENTICAL failure set — order-independent, not asserted)
 5. The predicate + the cap, measured (the table in "What changed"):
-   `PYTHONPATH="$PWD" /home/nea/ensemble-src/.venv/bin/python -c "from daemon.services.ram_guard.spawn import command_is_root_fs_scan as f, ROOT_SCAN_MAX_DEPTH as C; print(C); print([(c, bool(f(c))) for c in ['du -x -d1 /','du -d 3 /','du -d 4 /','du -d 1000 /','du -sh /','du -x /','du -d 1000 -d 1 /']])"`
+   `PYTHONPATH="$PWD" /home/nea/ensemble-src/.venv/bin/python -c "from daemon.services.ram_guard.spawn import command_is_root_fs_scan as f, ROOT_SCAN_MAX_DEPTH as C; print(C); print([(c, bool(f(c))) for c in ['du -x -d1 /','du -d 3 /','du -d 4 /','du -d 1000 /','du -sh /','du -x /','du -d 1000 -d 1 /','du -- -d1 /']])"`
 
 **THE MUTANTS THAT MUST GO RED** (plant, run, restore EXACTLY — `git checkout -- <file>`; sha256
 before/after must match; the unmutated tree is the POSITIVE CONTROL and must be GREEN):
 
-| # | mutation | file / site | expected RED | observed on this tip (`5672d02b2`) |
+| # | mutation | file / site | expected RED | observed on this tip (`5672d02b2`; code-identical to the docs-only tip — see the tree-hash proof in the receipt) |
 |---|---|---|---|---|
 | 1 | remove the unit-stop in the CancelledError handler | `daemon/tools/bash.py` — the `_terminate_armed(_armed, force=True)` inside `except asyncio.CancelledError:` | the cancel tests | **4 RED / 93 passed** — `TestSixExitPaths::test_the_cancellation_arm_requests_the_release`, `TestTheCancelPathStopsTheUnit::test_cancel_stops_the_unit_and_the_existing_leg_releases`, `TestTheCancelArmsPaperDisposition::test_leg_1_a_withheld_stop_confirmation_holds_the_paper`, `…::test_leg_2_a_confirmed_stop_returns_the_paper_in_the_same_call` |
 | 2 | drop `armed` from the registry entry | `daemon/tools/bash.py` — `BashProcessEntry(pid=pid, pgid=pgid, armed=armed)` → `BashProcessEntry(pid=pid, pgid=pgid)` | the cleanup-releases-handle test | **1 RED / 1 passed (control green) / 91 deselected** — `TestCleanupInstanceStopsTheUnit::test_the_ram_tier_terminates_the_armed_unit_before_kill_group` |
@@ -328,6 +374,14 @@ before/after must match; the unmutated tree is the POSITIVE CONTROL and must be 
 
 POSITIVE CONTROL (the unmutated tree on this tip): **239 + 93 + 12 + 181 + 27 passed** — every leg above
 GREEN. All six mutants were restored with a sha256 before/after match and `git status --porcelain` empty.
+**THE SELECTION PER MUTANT (the gate's precision note — the table states no selection, so it is stated
+here):** mutant 1 runs `tests/tools/test_bash_ram_guard.py` **+**
+`tests/tools/test_bash_ram_guard_cancel_confirmation.py` (97 nodes = 93 + 4; **two of its four REDs live
+in the 4-node cancel_confirmation file** — leg 2's `-k` selection alone would yield only 2 REDs). Mutant 2
+runs `tests/tools/test_bash_ram_guard.py -k CleanupInstance` (2 of 93 nodes). Mutants 3–6 run
+`tests/unit/services/test_ram_guard_root_scan.py` **ALONE** (152 nodes) — their pass counts carry a benign
++4-node offset against the ported-set count (239 = root_scan's 152 + 87 others, incl. the 4-node
+cancel_confirmation file); the RED sets are IDENTICAL.
 
 **RAM COST (measured; each leg's peak = the exec unit's `memory.peak`, read in the SAME shell call as the
 run; MemAvailable before/after from `/proc/meminfo`)** — on THIS tip:
