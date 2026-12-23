@@ -520,15 +520,20 @@ assert_journal "case1b" "satellite_rolled" "satellite rolled: ok (unit=$FAKE_UNI
 if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[case1b] OK: rc=0 (non-fatal contract)"; else echo "[case1b] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
 stop_listeners || FAIL=1
 
-# The release-verdict legs (R1/R2/R3) run at the END of this pack — they start
-# and stop the scratch listener, and a listener killed mid-pack would starve a
-# later case of its census (the state-undetermined case needs one alive).
-
-# The release-verdict legs (R1/R2/R3) and the shell-source text pins
+# The release-verdict legs (R1/R2/R3/R4/R5) and the shell-source text pins
 # (S1/S2/S3) run at the END of this pack: the R-legs start and stop the
 # scratch listener, and a listener killed mid-pack starves a later case of its
-# census (the state-undetermined case needs one alive). The original case
-# sequence therefore runs UNTOUCHED.
+# census (the state-undetermined case needs one alive). The ORIGINAL case
+# sequence (case 1 … caseP7) therefore runs UNTOUCHED — and is RESTORED
+# VERBATIM (2026-12-23: the first relocation cut a line range that swallowed
+# case 2's setup, so case 2 never ran and its leftover assertion compared the
+# PREVIOUS case's journal against unit-inactive — the same clobber class as
+# the F1 test-file overwrite; recovered with `git show 7ba8078fb`).
+echo "=== case 2: unit inactive => FAILED unit-inactive ==="
+echo inactive > "$SCRATCH/mode"
+run_check "case2"
+assert_contains "case2" "$OUT" "satellite rolled: FAILED unit-inactive (unit=$FAKE_UNIT port=$LISTEN_PORT"
+assert_contains "case2" "$OUT" "last_state=inactive"
 assert_journal "case2" "satellite_rolled" "satellite rolled: FAILED unit-inactive (unit=$FAKE_UNIT port=$LISTEN_PORT"
 if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[case2] OK: rc=0 (non-fatal contract)"; else echo "[case2] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
 
@@ -745,13 +750,16 @@ if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseP6] OK: rc=0 (
 echo "=== caseP7: R2 unit-state read UNDETERMINABLE after a concrete read => FAILED state-undetermined (never a stale reason), rc 0 ==="
 fresh_install "caseP7"
 unset _SAT_SELF_ENV_DONE _SAT_SELF_ENV
-# S3 (2026-12-23 cycle 3): caseP7 is SELF-CONTAINED — it used to inherit the
-# listener an earlier case left alive, so any mid-pack leg that stopped the
-# scratch listener starved it (the census read 0 and the verdict became
-# listener-count=0: the certification-flake mechanism). It now starts and
-# stops its OWN listener on the pack's port.
-start_listener 200
-sleep 0.5
+# S3 (2026-12-23 cycle 3): caseP7 is SELF-CONTAINED — it must not depend on
+# an earlier case's listener state (the latent ordering dependency that made
+# this case the certification-flake mechanism: a mid-pack leg that left a
+# listener alive flipped this verdict). The case's PREMISE is a PRIOR
+# observation of listener-count=0 (the count read happens BEFORE the failing
+# state read), so the case OWNS its port state: it stops every listener that
+# may be alive (the explicit cleanup) and leaves none behind. A listener left
+# UP here would make the check read `ok` (count=1 + livez 200) and the case
+# would pass for the WRONG reason — measured, 2026-12-23.
+stop_listeners || FAIL=1
 # The stub's `active_once` mode answers the FIRST state read concretely
 # (active) and every LATER read with "unreadable" ⇒ the deadline verdict has
 # a PRIOR observation (listener-count=0) that the failed read must NOT let
@@ -760,7 +768,15 @@ echo active_once > "$SCRATCH/mode"
 printf '0' > "$SATHB_STUB_ONCE_COUNT"
 # The host override keeps the livez stage RESOLVED (an unresolvable host
 # would take the earlier UNDETERMINED host-unresolved exit).
-OUT="$(ENSEMBLE_SATELLITES_HANDBACK_HOST=127.0.0.1 satellite_handback_check 2>&1)"
+# The verdict needs TWO polls (poll 1 records an observation — the listener
+# census is 0 with no listener up; poll 2's state read is UNREADABLE ⇒
+# state-undetermined). With the pack's shared 2 s budget and a 1 s poll
+# interval, a slow `ss` census read (>1 s on a busy host) pushes poll 2 PAST
+# the deadline and the verdict becomes poll 1's `listener-count=0` — the
+# certification-flake mechanism. The case therefore gets its OWN budget
+# (10 s): poll 2 always happens, the verdict is deterministic, and the case
+# still finishes on its own (the loop runs to the deadline).
+OUT="$(ENSEMBLE_SATELLITES_HANDBACK_HOST=127.0.0.1 ENSEMBLE_SATELLITES_HANDBACK_WAIT_S=10 satellite_handback_check 2>&1)"
 RC=$?
 assert_contains "caseP7" "$OUT" "satellite rolled: FAILED state-undetermined (unit=$FAKE_UNIT port=$LISTEN_PORT"
 assert_absent "caseP7" "$OUT" "listener-count=0"
