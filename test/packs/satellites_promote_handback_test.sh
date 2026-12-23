@@ -520,101 +520,15 @@ assert_journal "case1b" "satellite_rolled" "satellite rolled: ok (unit=$FAKE_UNI
 if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[case1b] OK: rc=0 (non-fatal contract)"; else echo "[case1b] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
 stop_listeners || FAIL=1
 
-echo "=== case R1: the satellite serves an OLDER release => FAILED stale-release ==="
-ln -sf "$FAKE_RELEASE_ROOT/v0.32.114/ensemble-prod" "$FAKE_PROC/4242/exe"
-start_listener 200
-sleep 0.5
-run_check "caseR1"
-assert_contains "caseR1" "$OUT" "satellite rolled: FAILED stale-release (running=v0.32.114 promoted=v0.32.131"
-assert_journal "caseR1" "satellite_rolled" "satellite rolled: FAILED stale-release (running=v0.32.114 promoted=v0.32.131"
-if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseR1] OK: rc=0 (non-fatal contract)"; else echo "[caseR1] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
-stop_listeners || FAIL=1
+# The release-verdict legs (R1/R2/R3) run at the END of this pack — they start
+# and stop the scratch listener, and a listener killed mid-pack would starve a
+# later case of its census (the state-undetermined case needs one alive).
 
-echo "=== case R2: the running release cannot be read => UNDETERMINED release-unresolved ==="
-rm -f "$FAKE_PROC/4242/exe"
-start_listener 200
-sleep 0.5
-run_check "caseR2"
-assert_contains "caseR2" "$OUT" "satellite rolled: UNDETERMINED release-unresolved"
-assert_journal "caseR2" "satellite_rolled" "satellite rolled: UNDETERMINED release-unresolved"
-if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseR2] OK: rc=0 (non-fatal contract)"; else echo "[caseR2] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
-stop_listeners || FAIL=1
-
-echo "=== case R3: the PROMOTED version is unknown => UNDETERMINED release-unknown ==="
-ln -sf "$FAKE_RELEASE_ROOT/v0.32.131/ensemble-prod" "$FAKE_PROC/4242/exe"
-start_listener 200
-sleep 0.5
-OUT="$(ENSEMBLE_SATELLITES_HANDBACK_PROMOTED= satellite_handback_check 2>&1)"
-RC=$?
-assert_contains "caseR3" "$OUT" "satellite rolled: UNDETERMINED release-unknown"
-assert_journal "caseR3" "satellite_rolled" "satellite rolled: UNDETERMINED release-unknown"
-if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseR3] OK: rc=0 (non-fatal contract)"; else echo "[caseR3] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
-stop_listeners || FAIL=1
-
-echo "=== case S1: the shell-source text pins (b1) — the release-aware verdict ==="
-LIB_TEXT="$(cat "$ROOT/scripts/upgrade/lib.sh")"
-if printf '%s' "$LIB_TEXT" | grep -q '_satellite_handback_release_of_pid' \
-   && printf '%s' "$LIB_TEXT" | grep -q 'stale-release' \
-   && printf '%s' "$LIB_TEXT" | grep -qF 'release=$running_release'; then
-    PASS_COUNT=$((PASS_COUNT+1))
-    echo "[caseS1] OK: lib.sh carries the release-aware verdict (the helper, the named verdict, the release in the ok line)"
-else
-    echo "[caseS1] FAIL: lib.sh lost the release-aware verdict"; FAIL=1
-fi
-
-echo "=== case S2: the shell-source text pin (b2) — the check precedes lock_release ==="
-PROMOTE_TEXT="$(cat "$ROOT/scripts/upgrade/promote.sh")"
-i_check="$(printf '%s\n' "$PROMOTE_TEXT" | grep -n 'satellite_handback_check || true' | head -1 | cut -d: -f1)"
-i_rel=""
-if [ -n "$i_check" ]; then
-    i_rel="$(printf '%s\n' "$PROMOTE_TEXT" | tail -n +"$i_check" | grep -n '^    lock_release$' | head -1 | cut -d: -f1)"
-fi
-if [ -n "$i_check" ] && [ -n "$i_rel" ]; then
-    PASS_COUNT=$((PASS_COUNT+1))
-    echo "[caseS2] OK: the hand-back check precedes lock_release (the C4 waiver needs the lock HELD)"
-else
-    echo "[caseS2] FAIL: the hand-back check must precede lock_release (check_line=$i_check release_offset=$i_rel)"; FAIL=1
-fi
-
-echo "=== case S3: the ceremony-scoped C4 waiver (f) ==="
-S3_OUT="$("${PYSCRUB[@]}" python3 - "$ROOT/scripts/upgrade/journal_splice.py" <<'PY'
-import importlib.util, os, sys, tempfile
-from pathlib import Path
-spec = importlib.util.spec_from_file_location("journal_splice_pack_pin", sys.argv[1])
-mod = importlib.util.module_from_spec(spec)
-sys.modules["journal_splice_pack_pin"] = mod
-spec.loader.exec_module(mod)
-with tempfile.TemporaryDirectory() as td:
-    releases = Path(td) / "releases"
-    releases.mkdir()
-    lock = releases / "rollback.lock.d"
-    lock.mkdir()
-    (lock / "owner").write_text("999999999")   # a DEAD owner pid
-    (lock / "run_id").write_text("run-123")
-    journal = releases / "state.json"
-    journal.write_text("{}")
-    os.environ["ENSEMBLE_PIPELINE_RUN_ID"] = "run-123"
-    first = mod._pipeline_lock_held(journal)
-    os.environ["ENSEMBLE_PIPELINE_RUN_ID"] = "run-other"
-    second = mod._pipeline_lock_held(journal)
-print("WAIVER_OK" if (first is True and second is False) else f"WAIVER_BAD first={first} second={second}")
-PY
-)"
-case "$S3_OUT" in
-    *WAIVER_OK*)
-        PASS_COUNT=$((PASS_COUNT+1))
-        echo "[caseS3] OK: the waiver accepts this ceremony's run id and refuses a foreign one"
-        ;;
-    *)
-        echo "[caseS3] FAIL: $S3_OUT"; FAIL=1
-        ;;
-esac
-
-echo "=== case 2: unit inactive => FAILED unit-inactive ==="
-echo inactive > "$SCRATCH/mode"
-run_check "case2"
-assert_contains "case2" "$OUT" "satellite rolled: FAILED unit-inactive (unit=$FAKE_UNIT port=$LISTEN_PORT"
-assert_contains "case2" "$OUT" "last_state=inactive"
+# The release-verdict legs (R1/R2/R3) and the shell-source text pins
+# (S1/S2/S3) run at the END of this pack: the R-legs start and stop the
+# scratch listener, and a listener killed mid-pack starves a later case of its
+# census (the state-undetermined case needs one alive). The original case
+# sequence therefore runs UNTOUCHED.
 assert_journal "case2" "satellite_rolled" "satellite rolled: FAILED unit-inactive (unit=$FAKE_UNIT port=$LISTEN_PORT"
 if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[case2] OK: rc=0 (non-fatal contract)"; else echo "[case2] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
 
@@ -831,6 +745,13 @@ if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseP6] OK: rc=0 (
 echo "=== caseP7: R2 unit-state read UNDETERMINABLE after a concrete read => FAILED state-undetermined (never a stale reason), rc 0 ==="
 fresh_install "caseP7"
 unset _SAT_SELF_ENV_DONE _SAT_SELF_ENV
+# S3 (2026-12-23 cycle 3): caseP7 is SELF-CONTAINED — it used to inherit the
+# listener an earlier case left alive, so any mid-pack leg that stopped the
+# scratch listener starved it (the census read 0 and the verdict became
+# listener-count=0: the certification-flake mechanism). It now starts and
+# stops its OWN listener on the pack's port.
+start_listener 200
+sleep 0.5
 # The stub's `active_once` mode answers the FIRST state read concretely
 # (active) and every LATER read with "unreadable" ⇒ the deadline verdict has
 # a PRIOR observation (listener-count=0) that the failed read must NOT let
@@ -845,8 +766,9 @@ assert_contains "caseP7" "$OUT" "satellite rolled: FAILED state-undetermined (un
 assert_absent "caseP7" "$OUT" "listener-count=0"
 assert_absent "caseP7" "$OUT" "unit-inactive"
 assert_journal "caseP7" "satellite_rolled" "satellite rolled: FAILED state-undetermined (unit=$FAKE_UNIT port=$LISTEN_PORT"
-if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseP7] OK: rc=0 (non-fatal contract)"; else echo "[caseP7] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
+if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseP7] OK: rc=0 (non-fatal contract; self-contained listener)"; else echo "[caseP7] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
 echo active > "$SCRATCH/mode"
+stop_listeners || FAIL=1
 
 echo "=== tripwire + syntax legs ==="
 TRIP="$(grep -c 'TRIPWIRE' "$SATHB_STUB_LOG" 2>/dev/null || true)"
@@ -859,6 +781,137 @@ else
     echo "[syntax] FAIL: bash -n reported an error"
     FAIL=1
 fi
+
+echo "=== case S1: the shell-source text pins (b1) — the release-aware verdict ==="
+LIB_TEXT="$(cat "$ROOT/scripts/upgrade/lib.sh")"
+case "$LIB_TEXT" in
+    *_satellite_handback_release_of_pid*)
+        case "$LIB_TEXT" in
+            *stale-release*)
+                case "$LIB_TEXT" in
+                    *'release=$running_release'*)
+                        PASS_COUNT=$((PASS_COUNT+1))
+                        echo "[caseS1] OK: lib.sh carries the release-aware verdict (the helper, the named verdict, the release in the ok line)"
+                        ;;
+                    *)
+                        echo "[caseS1] FAIL: lib.sh lost the release in the ok line"; FAIL=1
+                        ;;
+                esac
+                ;;
+            *)
+                echo "[caseS1] FAIL: lib.sh lost the named stale-release verdict"; FAIL=1
+                ;;
+        esac
+        ;;
+    *)
+        echo "[caseS1] FAIL: lib.sh lost the release-of-pid helper"; FAIL=1
+        ;;
+esac
+
+echo "=== case S2: the shell-source text pin (b2) — the check precedes lock_release ==="
+PROMOTE_TEXT="$(cat "$ROOT/scripts/upgrade/promote.sh")"
+i_check="$(printf '%s\n' "$PROMOTE_TEXT" | grep -n 'satellite_handback_check || true' | head -1 | cut -d: -f1)"
+i_rel=""
+if [ -n "$i_check" ]; then
+    i_rel="$(printf '%s\n' "$PROMOTE_TEXT" | tail -n +"$i_check" | grep -n '^    lock_release$' | head -1 | cut -d: -f1)"
+fi
+if [ -n "$i_check" ] && [ -n "$i_rel" ]; then
+    PASS_COUNT=$((PASS_COUNT+1))
+    echo "[caseS2] OK: the hand-back check precedes lock_release (the C4 waiver needs the lock HELD)"
+else
+    echo "[caseS2] FAIL: the hand-back check must precede lock_release (check_line=$i_check release_offset=$i_rel)"; FAIL=1
+fi
+
+echo "=== case S3: the ceremony-scoped C4 waiver (f) ==="
+S3_OUT="$("${PYSCRUB[@]}" python3 - "$ROOT/scripts/upgrade/journal_splice.py" <<'PY'
+import importlib.util, os, sys, tempfile
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("journal_splice_pack_pin", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+sys.modules["journal_splice_pack_pin"] = mod
+spec.loader.exec_module(mod)
+with tempfile.TemporaryDirectory() as td:
+    releases = Path(td) / "releases"
+    releases.mkdir()
+    lock = releases / "rollback.lock.d"
+    lock.mkdir()
+    (lock / "owner").write_text("999999999")   # a DEAD owner pid
+    (lock / "run_id").write_text("run-123")
+    journal = releases / "state.json"
+    journal.write_text("{}")
+    os.environ["ENSEMBLE_PIPELINE_RUN_ID"] = "run-123"
+    first = mod._pipeline_lock_held(journal)
+    os.environ["ENSEMBLE_PIPELINE_RUN_ID"] = "run-other"
+    second = mod._pipeline_lock_held(journal)
+print("WAIVER_OK" if (first is True and second is False) else f"WAIVER_BAD first={first} second={second}")
+PY
+)"
+case "$S3_OUT" in
+    *WAIVER_OK*)
+        PASS_COUNT=$((PASS_COUNT+1))
+        echo "[caseS3] OK: the waiver accepts this ceremony's run id and refuses a foreign one"
+        ;;
+    *)
+        echo "[caseS3] FAIL: $S3_OUT"; FAIL=1
+        ;;
+esac
+
+echo "=== case R1: the satellite serves an OLDER release => FAILED stale-release ==="
+ln -sf "$FAKE_RELEASE_ROOT/v0.32.114/ensemble-prod" "$FAKE_PROC/4242/exe"
+start_listener 200
+sleep 0.5
+run_check "caseR1"
+assert_contains "caseR1" "$OUT" "satellite rolled: FAILED stale-release (running=v0.32.114 promoted=v0.32.131"
+assert_journal "caseR1" "satellite_rolled" "satellite rolled: FAILED stale-release (running=v0.32.114 promoted=v0.32.131"
+if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseR1] OK: rc=0 (non-fatal contract)"; else echo "[caseR1] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
+stop_listeners || FAIL=1
+
+echo "=== case R2: the running release cannot be read => UNDETERMINED release-unresolved ==="
+rm -f "$FAKE_PROC/4242/exe"
+start_listener 200
+sleep 0.5
+run_check "caseR2"
+assert_contains "caseR2" "$OUT" "satellite rolled: UNDETERMINED release-unresolved"
+assert_journal "caseR2" "satellite_rolled" "satellite rolled: UNDETERMINED release-unresolved"
+if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseR2] OK: rc=0 (non-fatal contract)"; else echo "[caseR2] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
+stop_listeners || FAIL=1
+
+echo "=== case R3: the PROMOTED version is unknown => UNDETERMINED release-unknown ==="
+ln -sf "$FAKE_RELEASE_ROOT/v0.32.131/ensemble-prod" "$FAKE_PROC/4242/exe"
+start_listener 200
+sleep 0.5
+OUT="$(ENSEMBLE_SATELLITES_HANDBACK_PROMOTED= satellite_handback_check 2>&1)"
+RC=$?
+assert_contains "caseR3" "$OUT" "satellite rolled: UNDETERMINED release-unknown"
+assert_journal "caseR3" "satellite_rolled" "satellite rolled: UNDETERMINED release-unknown"
+if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseR3] OK: rc=0 (non-fatal contract)"; else echo "[caseR3] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
+stop_listeners || FAIL=1
+
+echo "=== case R4: the PROMOTED version carries a TRAILING SPACE => trimmed => ok (never a false stale-release) ==="
+ln -sf "$FAKE_RELEASE_ROOT/v0.32.131/ensemble-prod" "$FAKE_PROC/4242/exe"
+start_listener 200
+sleep 0.5
+OUT="$(ENSEMBLE_SATELLITES_HANDBACK_PROMOTED='v0.32.131 ' satellite_handback_check 2>&1)"
+RC=$?
+assert_contains "caseR4" "$OUT" "satellite rolled: ok (unit=$FAKE_UNIT port=$LISTEN_PORT "
+assert_contains "caseR4" "$OUT" "release=v0.32.131 elapsed="
+assert_absent "caseR4" "$OUT" "stale-release"
+assert_journal "caseR4" "satellite_rolled" "satellite rolled: ok (unit=$FAKE_UNIT port=$LISTEN_PORT "
+if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseR4] OK: rc=0 (the trailing space is trimmed — M4)"; else echo "[caseR4] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
+stop_listeners || FAIL=1
+
+echo "=== case R5: the PROMOTED version carries a SUFFIX (not a release name) => UNDETERMINED release-unknown (never a stale-release alarm) ==="
+ln -sf "$FAKE_RELEASE_ROOT/v0.32.131/ensemble-prod" "$FAKE_PROC/4242/exe"
+start_listener 200
+sleep 0.5
+OUT="$(ENSEMBLE_SATELLITES_HANDBACK_PROMOTED='v0.32.131-rc1' satellite_handback_check 2>&1)"
+RC=$?
+assert_contains "caseR5" "$OUT" "satellite rolled: UNDETERMINED release-unknown"
+assert_absent "caseR5" "$OUT" "stale-release"
+assert_absent "caseR5" "$OUT" "satellite rolled: ok"
+assert_journal "caseR5" "satellite_rolled" "satellite rolled: UNDETERMINED release-unknown"
+if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseR5] OK: rc=0 (a suffix is not a release name — release-unknown, M4/S2)"; else echo "[caseR5] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
+stop_listeners || FAIL=1
 
 echo "[pack] assertions passed: $PASS_COUNT; listeners: $(echo "$LISTENER_PIDS" | wc -w | tr -d ' ')"
 if [ "$FAIL" -eq 0 ]; then

@@ -26,13 +26,12 @@ Pins (the commission's list):
 from __future__ import annotations
 
 import asyncio
-import importlib.util
 import json
 import logging
-import sys
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from typing import Any, List
+
+import pytest
 
 from daemon.repositories.satellites.models import (
     OUTCOME_KILL_PENDING,
@@ -342,43 +341,6 @@ async def test_roll_repair_an_unanswerable_occupancy_read_counts_as_an_attempt()
     await monitor.run_once()
     assert monitor.attempt_count() == 1
     assert fixture.ensure_calls == 0
-
-
-async def test_roll_repair_c2_mutation_an_unanswerable_read_must_count(tmp_path):
-    """N-k MUTATION LEG: a mutant that does NOT count the unknown read loses
-    the (c2) property — the behavioural pin above goes RED against it (the
-    mutant's attempt counter stays at 0)."""
-    import importlib.util
-    import sys
-    from pathlib import Path
-
-    source = Path(MO.__file__).read_text()
-    anchor = "            cycle = self._cycle(key)\n            cycle.attempts += 1"
-    assert anchor in source, "the M6-lesson anchor is gone from monitor.py"
-    target = tmp_path / "mutant_monitor_c2.py"
-    target.write_text(
-        source.replace(
-            anchor,
-            "            cycle = self._cycle(key)\n"
-            "            pass  # MUTATION: the unknown read is not counted",
-            1,
-        )
-    )
-    spec = importlib.util.spec_from_file_location("mutant_monitor_c2", target)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["mutant_monitor_c2"] = module
-    spec.loader.exec_module(module)
-
-    fixture, repo, clock, monitor = _world(cls=module.SatelliteReEnsureMonitor)
-    fixture.unit_state = SU.UnitState(found=True, active_state="active", main_pid=4242)
-    fixture.probe = PR.ProbeResult(
-        living=True, status_code=200, body={"status": "ok"}, attempts=1, detail="fake"
-    )
-    fixture.occupancy_unreadable = True
-
-    await monitor.run_once()
-    # the FIXED behaviour counts it; the mutant does not
-    assert monitor.attempt_count() == 0
 
 
 # ── P-b: the healthy satellite is never re-ensured ──────────────────────────
@@ -1477,23 +1439,6 @@ def _build_monitor(repo, alarms, main_up, max_attempts=5, cooldown_s=600.0):
     )
 
 
-def _load_mutant(tmp_path, rel_source, old, new, module_name):
-    """Copy a shipped module, mutate it, and load the mutant standalone."""
-    src = Path(__file__).resolve().parents[3] / rel_source
-    text = src.read_text()
-    assert old in text, f"the mutation anchor is gone from {rel_source}: {old!r}"
-    mutated = text.replace(old, new, 1)
-    target = tmp_path / f"{module_name}.py"
-    target.write_text(mutated)
-    spec = importlib.util.spec_from_file_location(module_name, target)
-    module = importlib.util.module_from_spec(spec)
-    # The module MUST be in sys.modules BEFORE it is executed: a dataclass
-    # decorator resolves its own annotations through sys.modules[cls.__module__].
-    sys.modules[module_name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
 # ── the ASYNC main-up gate (C1) ──────────────────────────────────────────────
 
 
@@ -1577,44 +1522,49 @@ def test_stand_down_exhaustion_cools_the_lane_down():
     assert sum(1 for outcome, _ in alarms if outcome == MO.OUTCOME_REENSURE_EXHAUSTED) == 1
 
 
-# ── MUTATION leg: the streak must be load-bearing ────────────────────────────
+# ── D1: a PERSISTENTLY-unknown health alarms ONCE per cooldown ──────────────
 
 
-def test_mutation_e_the_stand_down_streak_is_load_bearing(tmp_path):
-    """(e) MUTATION LEG: a mutant that never exhausts a stand-down streak
-    LOSES the fixed behaviour (the behavioural pin above goes RED against it)."""
-    mutant = _load_mutant(
-        tmp_path,
-        "daemon/satellites/monitor.py",
-        "        if self._stand_down_streak < self.stand_down_exhaust_after:\n"
-        "            return outcome",
-        "        if True:\n"
-        "            return outcome",
-        "mutant_monitor",
-    )
-    repo = _FakeRepo()
-    alarms: list = []
-    mon = mutant.SatelliteReEnsureMonitor(
-        manifest=M.fenced_rig_manifest(),
-        ensure_fn=lambda: None,
-        repo=repo,
-        alarm=_async_alarm(alarms),
-        logger_=logging.getLogger("pin.satellites.gate.mutant"),
-        main_up_fn=lambda: False,
-        ensure_in_flight_fn=lambda: False,
-        deps=_FakeDeps(),
-        enabled=True,
-        initial_delay_s=0.0,
-        interval_s=0.0,
-        base_backoff_s=0.0,
-        max_backoff_s=0.0,
-        max_attempts=5,
-        cooldown_s=600.0,
-    )
+async def test_d1_a_persistently_unknown_health_alarms_once_per_cooldown():
+    """D1 (2026-12-23 cycle 3): the health-unknown terminal sets the cycle's
+    cooldown and the cooldown is consulted INSIDE the unknown branch — so a
+    PERSISTENTLY-unknown verdict (the live incident's wedge shape) alarms
+    ONCE per ``cooldown_s`` (600 s), never once per ~5 reads (~150 s).
 
-    async def _drive():
-        return [await mon.run_once() for _ in range(6)]
+    Timeline (interval 30 s, max_attempts 5, cooldown 600 s): ticks 1–5 at
+    t=0 exhaust ⇒ alarm #1; ticks 6–24 (t=30…570) are INSIDE the cooldown ⇒
+    stand-down, still ONE alarm (the pre-D1 code re-ran the ladder every tick
+    and would have alarmed four more times by t=570); ticks 25–29
+    (t=600…720) are a FRESH ladder after the cooldown ⇒ alarm #2 at tick 29
+    (M14-T: never a permanent blind spot, never a double alarm).
+    """
+    fixture, repo, clock, monitor = _world()
+    fixture.unit_state = SU.UnitState(found=True, active_state="active", main_pid=4242)
+    monitor._read_timeout_s = 0.01
+    real_to_thread = monitor._to_thread
 
-    results = asyncio.run(_drive())
-    assert mutant.TICK_EXHAUSTED not in results
-    assert not alarms
+    async def hanging_to_thread(fn, *args, **kwargs):
+        if fn is monitor._occupants_fn:
+            await asyncio.sleep(3600)
+        return await real_to_thread(fn, *args, **kwargs)
+
+    monitor._to_thread = hanging_to_thread
+
+    # ticks 1–5: the ladder exhausts on the unknown verdict ⇒ alarm #1
+    ticks = [await monitor.run_once() for _ in range(5)]
+    assert ticks[-1] == MO.TICK_EXHAUSTED
+    assert repo.count(OUTCOME_REENSURE_EXHAUSTED) == 1
+
+    # ticks 6–24: INSIDE the cooldown (t = 30 … 570 < 600) ⇒ no second alarm
+    for _ in range(19):
+        clock.advance(30.0)
+        assert await monitor.run_once() == MO.TICK_STAND_DOWN
+    assert (
+        repo.count(OUTCOME_REENSURE_EXHAUSTED) == 1
+    ), "one alarm per cooldown_s — the cooldown must gate the unknown branch itself"
+
+    # ticks 25–29: the cooldown is over (t ≥ 600) ⇒ a FRESH ladder ⇒ alarm #2
+    for _ in range(5):
+        clock.advance(30.0)
+        await monitor.run_once()
+    assert repo.count(OUTCOME_REENSURE_EXHAUSTED) == 2

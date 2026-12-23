@@ -15300,6 +15300,19 @@ _satellite_handback_bind_host() {
     _satellite_handback_manifest_bind_host "$env_name"
 }
 
+# _satellite_handback_proc_root — the EFFECTIVE proc root of the release read
+# (S5, 2026-12-23 cycle 3): the TEST-ONLY seam gate in ONE expression, so the
+# release-unresolved verdict can name the root that was ACTUALLY read. It MUST
+# agree with the gate inside _satellite_handback_release_of_pid (the place
+# that WARNS); this helper never warns.
+_satellite_handback_proc_root() {
+    if [ "${ENSEMBLE_PROC_ROOT:-/proc}" != "/proc" ] && [ "${ENSEMBLE_SATELLITES_HANDBACK_TESTMODE:-0}" = "1" ]; then
+        printf '%s\n' "$ENSEMBLE_PROC_ROOT"
+    else
+        printf '/proc\n'
+    fi
+}
+
 # _satellite_handback_release_of_pid <pid> — the RELEASE the running
 # satellite actually executes, or rc 1 when it cannot be read.
 #
@@ -15417,7 +15430,7 @@ _satellite_handback_check_target() {
                                             return 0
                                         fi
                                         if [ -z "$running_release" ]; then
-                                            detail="satellite rolled: UNDETERMINED release-unresolved (unit=$unit port=$port pid=$pid — the running satellite's release could not be read from its exe link)"
+                                            detail="satellite rolled: UNDETERMINED release-unresolved (unit=$unit port=$port pid=$pid proc_root=$(_satellite_handback_proc_root) — the running satellite's release could not be read from its exe link)"
                                             _warn "$detail — NON-FATAL for this promote; the satellite was NOT release-verified (a release-blind ok is NEVER written) — the default-ON re-ensure monitor owns the retry (docs/runbooks/satellites-cutover.md)"
                                             journal_history_append satellite_rolled "$detail" || true
                                             return 0
@@ -15543,14 +15556,18 @@ satellite_handback_check() {
     # non-v label (or a trailing suffix) therefore reads as a MISMATCH — a
     # FAILED verdict, never a false ok (fail-closed).
     promoted="${ENSEMBLE_SATELLITES_HANDBACK_PROMOTED:-${VERSION:-}}"
-    # M4: the PROMOTED version is VALIDATED like the running release — strip
-    # whitespace, require the v[0-9]* shape. A non-conforming value (a
-    # trailing space, an upper-case V, a suffix) is NOT a release name: it
-    # must yield the NAMED UNDETERMINED verdict (release-unknown), never a
-    # false FAILED stale-release.
+    # M4: the PROMOTED version is VALIDATED — strip whitespace, then require
+    # the RELEASE-NAME shape v<major>.<minor>.<patch> with NO suffix (S2,
+    # 2026-12-23 cycle 3: the first cut accepted any v[0-9]* — so a SUFFIXED
+    # operator value compared UNEQUAL and raised a false FAILED stale-release;
+    # the running-release parser keeps its looser path shape, this side is
+    # operator input and is held stricter). A non-conforming value (a
+    # trailing space, an upper-case V, a suffix, a two-segment version) is
+    # NOT a release name: it must yield the NAMED UNDETERMINED verdict
+    # (release-unknown), never a false FAILED stale-release.
     promoted="$(printf '%s' "$promoted" | tr -d '[:space:]')"
     case "$promoted" in
-        v[0-9]*) : ;;
+        v[0-9]*.[0-9]*.[0-9]) : ;;
         *) promoted="" ;;
     esac
     spec="${ENSEMBLE_SATELLITES_HANDBACK_TARGETS:-ensemble-satellite-views@live.service|9850|/views/livez}"

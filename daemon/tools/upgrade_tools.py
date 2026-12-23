@@ -83,6 +83,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hashlib
 import json
 import logging
 import os
@@ -5045,9 +5046,9 @@ def scripts_dir_provenance_verdict(
     # of the arm row could otherwise not tell which fence version produced
     # it.
     try:
-        import hashlib as _hashlib
-
-        _js_sha = _hashlib.sha256((path / "journal_splice.py").read_bytes()).hexdigest()
+        # S4 (2026-12-23 cycle 3): hashlib is imported at MODULE level (the
+        # function-local alias was a leftover from the guard's first cut).
+        _js_sha = hashlib.sha256((path / "journal_splice.py").read_bytes()).hexdigest()
     except FileNotFoundError:
         _js_sha = "absent"
     except OSError as exc:

@@ -3285,7 +3285,11 @@ def lock_acquire(
     deadline = time.monotonic() + max(0.0, wait_s)
     while True:
         try:
-            lock.mkdir()
+            # S1 (2026-12-23 cycle 3): the dir is created 0700 AT mkdir — there is
+            # no default-mode window between the mkdir and the chmod below
+            # (the lock's contents ARE the ceremony's identity). Mirrors
+            # lib.sh's ``mkdir -m 700`` at the shell acquire.
+            lock.mkdir(mode=0o700)
         except FileExistsError:
             pass
         else:
@@ -3293,12 +3297,21 @@ def lock_acquire(
             # traced (INFO) so two readers of the same dir can never disagree
             # about who held it without a trace — the forensic that closed the
             # live .131 lock contradiction took four rounds for lack of
-            # exactly this. The dir is 0700 (hygiene: the lock's contents ARE
-            # the ceremony's identity).
+            # exactly this.
             try:
+                # A re-assertion only (mkdir already created it 0700). Its
+                # failure is LOUD: a silent wrong mode on the lock dir is a
+                # ceremony-identity leak. The same-uid owner reads the dir
+                # back regardless (the lock stays USABLE; the mode is hygiene).
                 lock.chmod(0o700)
-            except OSError:
-                pass
+            except OSError as exc:
+                logger.error(
+                    "upgrade_journal: pipeline lock chmod(0o700) FAILED (dir=%s errno=%s) — "
+                    "the dir was created 0700 at mkdir; the mode re-assertion is "
+                    "best-effort and the lock stays usable by the same-uid owner",
+                    lock,
+                    getattr(exc, "errno", "?"),
+                )
             (lock / "owner").write_text(f"{owner_pid}\n", encoding="utf-8")
             (lock / "run_id").write_text(f"{run_id}\n", encoding="utf-8")
             (lock / "heartbeat").write_text(f"{int(time.time())}\n", encoding="utf-8")

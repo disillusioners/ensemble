@@ -22,7 +22,11 @@ the manager, the DB and the real bus:
   identity, role, install layout, manifest row, boot-smoke hardening).
 * :mod:`daemon.satellites.version` — E13 version resolution (local ``/proc``,
   never HTTP).
-* :mod:`daemon.satellites.probe` — the six-shape HTTP liveness probe.
+* :mod:`daemon.satellites.probe` — the six-shape HTTP liveness probe
+  (``is_living_body`` / ``probe_liveness`` — the ensure lane's DEFAULT probe)
+  + the MAIN-listener probes (``main_listener_live`` / the ASYNC twin the
+  re-ensure tick uses) and the importable lane gate ``satellites_main_up``
+  ("is the MAIN SERVING?", never the flapping readiness composite).
 * :mod:`daemon.satellites.refusals` — the PURE refuse-BEFORE-probe predicates
   (port unset/invalid/deny-list/own-listener/other-deployment/ephemeral-main).
 * :mod:`daemon.satellites.port_ops` — port occupancy (tri-state inode lookup,

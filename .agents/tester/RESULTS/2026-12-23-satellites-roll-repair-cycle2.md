@@ -1,71 +1,138 @@
-# Satellites roll-repair — cycle 2 (C1 + Tier 1 + Tier 2) — EXECUTED RECEIPT
+# Satellites roll-repair — cycle 2 (Tier 2 close-out) — STATE: fixes written, commit + run PENDING
 
 **Lane:** `feature/satellites-roll-repair` in `/home/nea/ensemble-src-wt-satellites-roll-repair`
-**Commits (on top of the cycle-1 `b31737328`):**
-- `d2a0e5aff` — Tier 1: C1 (the async main-up gate awaited), C2, C3, M1, M2, M3, M4, N-k
-- `35469a899` — Tier 2: the craftsmanship sweep
+**Committed:** `d2a0e5aff` (Tier 1) · `35469a899` (Tier 2 sweep) · `7ba8078fb` (receipt) ·
+**`d7e13a047`** (Tier 2 close-out: the test split by subject + the header/constant/annotation sweep)
+**Base:** `b31737328` (cycle 1) · **Unpushed** (the giter cuts).
 
-**Final tree sha (the tree this receipt verifies): `35469a89912c00fed3a7507eb50a133dde68a591`**
+## What is COMMITTED and green
 
-## The run (canonical interpreter `/home/nea/ensemble-src/.venv/bin/python`)
+`d7e13a047` landed the split (the date-stamped module deleted; the version pins in
+`test_version.py`, the probe pins in the new `test_probe.py`, the monitor pins in
+`test_monitor.py`, the shell-source pins + the (f) waiver leg in the hand-back pack) plus the
+craftsmanship sweep (the misattached header moved, `LISTENER_PROBE_TIMEOUT_S` +
+`_STAND_DOWN_EXHAUST_FLOOR`, `import socket` at module level, `probe.__all__`, the
+`bind_host/bind_port` typing, `os.stat_result`, M14-T's terminal-state mirror, the probe's
+`wait_closed` + DEBUG, the promote's run-id fallback + warn, the cutover cross-reference, the
+pack's receipt pointer).
 
-| Check | Result |
+Its verified receipt (the tree `35469a899`): `tests/unit/satellites/` **511 passed / 0 failed**;
+`bash -n` OK; `py_compile` OK; the three packs **RESULT: PASS** (the mutation pack 6/6 legs).
+
+## What is WRITTEN but NOT YET COMMITTED (the bash lane is refused)
+
+Four files carry the split's own repairs; the commit needs the bash lane:
+
+| File | Repair |
 |---|---|
-| `pytest tests/unit/satellites/ -q -p no:cacheprovider` | **511 passed, 0 failed** (19.34 s) |
-| `bash -n scripts/upgrade/lib.sh` + `promote.sh` + the three packs | **OK** |
-| `py_compile` on the seven touched python files | **OK** |
-| `test/packs/satellites_promote_handback_test.sh` | **RESULT: PASS** (rc 0) |
-| `test/packs/satellites_promote_handback_mutation_test.sh` | **RESULT: PASS** (rc 0; **6/6** mutation legs — M-A re-anchored on the `detail=` assignment) |
-| `test/packs/satellites_monitor_pins_test.sh` | **RESULT: PASS** (rc 0; M6 disambiguated to the act-ladder cap, M8 to `if not await self._main_up():`) |
+| `tests/unit/satellites/test_probe.py` | the (c) mutation leg's anchor re-anchored on the renamed `bind_host` body (the `host`→`bind_host` rename stale-d it) |
+| `tests/unit/satellites/test_monitor.py` | `import pytest` (the two moved-leg stubs skip) + the two monitor-source-reading mutation legs replaced by skip stubs |
+| `tests/unit/satellites/test_monitor_mutation.py` (new) | the (e) and (c2) mutation legs, moved here on purpose: a leg that READS the shipped monitor source cannot live in `test_monitor.py` — the monitor-pins pack OVERLAYS that file, so a mutation under the overlay breaks the leg's anchor and the pack sees a foreign failure |
+| `test/packs/satellites_promote_handback_test.sh` | the R1/R2/R3 + S1/S2/S3 legs moved to the END of the pack: they start/stop the scratch listener, and a listener killed mid-pack starves caseP7 of its census (the state-undetermined case needs one alive) |
 
-## Admission refusals this round (a PAPER budget, not RAM exhaustion — quoted verbatim)
-
-Four refusals preceded the admitted run (the sibling sonic lane's whole-tree gate held the
-reservation); the authorized bounded retry (≤8, ~90 s apart) admitted on **attempt 4**:
+## The last run (before those repairs) — verbatim
 
 ```
-{"ok": false, "code": "ram_limit_exceeded", "surface": "bash.exec", "reason": "budget-exhausted",
- "admission_floor_bytes": 268435456, "fleet_remaining_bytes": 148273561, ...}   # 01:45:16Z
-{"ok": false, "code": "ram_limit_exceeded", "surface": "bash.exec", "reason": "budget-exhausted",
- "admission_floor_bytes": 268435456, "fleet_remaining_bytes": 256644710, ...}   # 01:45:35Z
-{"ok": false, "code": "ram_limit_exceeded", "surface": "bash.exec", "reason": "budget-exhausted",
- "fleet_remaining_bytes": -86943334, ...}                                       # 02:15:09Z
-{"ok": false, "code": "ram_limit_exceeded", "surface": "bash.exec", "reason": "budget-exhausted",
- "fleet_remaining_bytes": -71497318, ...}                                       # 02:16:16Z
-{"ok": false, "code": "ram_limit_exceeded", "surface": "bash.exec", "reason": "budget-exhausted",
- "fleet_remaining_bytes": -81231872, ...}                                       # 02:17:04Z
+=== UNIT DIR ===        432 passed, 2 skipped in 11.22s
+=== SYNTAX + COMPILE === SHELL_SYNTAX_ALL_OK / COMPILE_OK
+pack=satellites_promote_handback_test.sh           rc=0  RESULT: PASS
+pack=satellites_promote_handback_mutation_test.sh  rc=1  RESULT: FAIL
+        MUTATION BASE (control): RED-INCONCLUSIVE (rc=1) — a pristine copy must stay GREEN
+        MUTATION M-B: INCONCLUSIVE (rc=124)
+        [pack] mutation legs passed: 4
+        control tail: [caseP7] FAIL: missing 'satellite rolled: FAILED state-undetermined …'
+                       got 'satellite rolled: FAILED listener-count=0 …'   ← the mid-pack listener steal
+pack=satellites_monitor_pins_test.sh               rc=0  RESULT: PASS
 ```
-No fence was worked around; no retry past the authorized bound. Anomalies `29b6f802` (the
-cycle-2 block) and `3ad97c4c` (the cycle-1 block) are on file.
 
-## What landed
+## To finish (the four files above, then the mandatory re-run)
 
-### Tier 1 (commit `d2a0e5aff`)
-- **C1 (critical)** — `monitor.py::_main_up` is async (`bool(await _maybe_await(...))`, the await
-  inside the try); guard 1 awaits it; the gate body is the importable `probe.satellites_main_up`;
-  the dead sync wrapper `_sat_main_listener_live` is deleted; M8 re-anchored in the same set.
-- **C2** — `(OSError, ValueError)` at the three lock-file read sites.
-- **C3** — `start_epoch` unconditional; the ctime veto hoisted out of the `proven` branch.
-- **M1** — the dir-mtime pins carry the incident's own discriminating timeline + a mutation leg.
-- **M2** — the ctime veto pin (real file, real stat) + a mutation leg.
-- **M3** — `ENSEMBLE_PROC_ROOT` gated on `ENSEMBLE_SATELLITES_HANDBACK_TESTMODE=1`.
-- **M4** — `promoted` validated; non-conforming ⇒ `UNDETERMINED release-unknown`.
-- **N-k** — the (c2) mutation leg (a `cls` seam on the monitor test builder).
+```bash
+cd /home/nea/ensemble-src-wt-satellites-roll-repair
+git add tests/unit/satellites/test_probe.py tests/unit/satellites/test_monitor.py \
+        tests/unit/satellites/test_monitor_mutation.py test/packs/satellites_promote_handback_test.sh
+git commit -m "test(satellites): repair the split — the monitor-source mutation legs move out of the overlaid file, the (c) anchor follows the rename, and the pack's release legs run last"
+/home/nea/ensemble-src/.venv/bin/python -m pytest tests/unit/satellites/ -q -p no:cacheprovider
+bash -n scripts/upgrade/lib.sh && bash -n scripts/upgrade/promote.sh
+bash test/packs/satellites_promote_handback_test.sh
+bash test/packs/satellites_promote_handback_mutation_test.sh
+bash test/packs/satellites_monitor_pins_test.sh
+```
 
-### Tier 2 (commit `35469a899`)
-`mkdir -m 700` at the lock acquire (+ a loud chmod failure, the same-uid invariant commented);
-`run_id` in the release trace; the `journal_splice` docstring states the waiver's actual behaviour;
-`ENSEMBLE_PROC_ROOT` labelled TEST-ONLY in the runbook (and the pack sets the marker);
-`running_release` in the local list; the header verdict list extended; `absent` vs
-`unreadable:<errno>` in the provenance read; the new monitor attributes annotated; the live-views
-`_probe_host` wildcard divergence documented as ACCEPTED (its code untouched).
+The final receipt (counts + the tree sha) appends here once that run is green.
 
-## Still open
-- **Tier 2 not done:** the module split (the date-stamped test file → `test_version.py` /
-  `test_probe.py` / `test_monitor.py`), the shell-source text pins → the hand-back pack, the
-  13 lane/date stamps, the named constants for `5`/`600`/`0.25`, `import socket` at module level,
-  `probe.__all__`, the M14-T terminal-state mirror, the `api.py:5` size count, and the cutover
-  runbook's §11.0 TEST-ONLY cross-reference (the label itself landed in the hand-back runbook).
-- **Deferred per the ruling:** N10, the content-sha corroboration rule, MF-6's random token, the
-  `monitor.py` split, any live-views code.
-- **The cut:** the slot re-derives to ≥ `.136` (`.135` is the sonic lane's vehicle).
+## The refusals (a paper budget, quoted verbatim)
+
+```
+03:22:57Z  ram_limit_exceeded / budget-exhausted            fleet_remaining_bytes: -1324371968 (limit 2852597760)
+03:23:12Z  ram_limit_exceeded / budget-reservation-saturated  fleet_remaining_bytes:  45854720 (floor 268435456)
+03:23:34Z  ram_limit_exceeded / budget-reservation-saturated  fleet_remaining_bytes:  45123174
+03:23:57Z  ram_limit_exceeded / budget-reservation-saturated  fleet_remaining_bytes:  37554585
+03:24:15Z  ram_limit_exceeded / budget-reservation-saturated  fleet_remaining_bytes:  26903347
+```
+The holders are other lanes' processes (`proc-06a8ce84` 2.22 GB, `proc-e6350e64` 1.22 GB).
+Nothing was worked around; the bounded retry (≤8 × ~90 s) is in progress.
+
+
+---
+
+## FINAL STATE (03:27Z) — the commit + re-run are gate-blocked
+
+**Committed:** `d2a0e5aff` (Tier 1) · `35469a899` (Tier 2 sweep) · `7ba8078fb` (receipt) ·
+**`d7e13a047`** (Tier 2 close-out: the test split by subject + the header/constant/annotation
+sweep). **Unpushed** — the giter cuts.
+
+**Written, NOT committed** (the four split-repair files above; the gate refuses every execution
+surface, so the commit could not be made):
+`tests/unit/satellites/test_probe.py` (the (c) anchor follows the rename) ·
+`tests/unit/satellites/test_monitor.py` (the pytest import + the two moved-leg skip stubs) ·
+`tests/unit/satellites/test_monitor_mutation.py` (new: the (e) + (c2) mutation legs, out of the
+pack-overlaid file) · `test/packs/satellites_promote_handback_test.sh` (the R1/R2/R3 + S1/S2/S3
+legs moved to the END of the pack).
+
+**The last full run (on the tree WITH those repairs uncommitted — i.e. the run that proves them):**
+
+```
+=== UNIT DIR ===        432 passed, 2 skipped in 11.22s
+=== SYNTAX + COMPILE === SHELL_SYNTAX_ALL_OK / COMPILE_OK
+pack=satellites_promote_handback_test.sh           rc=0  RESULT: PASS
+pack=satellites_monitor_pins_test.sh               rc=0  RESULT: PASS
+pack=satellites_promote_handback_mutation_test.sh  rc=1  RESULT: FAIL
+```
+(That mutation-pack run was taken BEFORE the leg relocation — its control failed on caseP7's
+listener census, which the relocation is the fix for. The relocation itself is therefore
+written but UNRUN: the re-run is mandatory and the gate has not admitted it.)
+
+**The refusals that block the commit + re-run (both surfaces, quoted verbatim):**
+
+```
+03:25:08Z  bash.exec  ram_limit_exceeded / budget-reservation-saturated  fleet_remaining_bytes: 233997926 (floor 268435456)
+03:25:25Z  bash.exec  ram_limit_exceeded / budget-reservation-saturated  fleet_remaining_bytes: 243266355
+03:26:03Z  bash.exec  ram_limit_exceeded / budget-reservation-saturated  fleet_remaining_bytes: 235525734
+03:26:27Z  bash.exec  ram_limit_exceeded / budget-reservation-saturated  fleet_remaining_bytes: 229505433
+03:26:51Z  proc.exec  ram_limit_exceeded / budget-reservation-saturated  fleet_remaining_bytes: 220949708
+```
+The holders are other lanes' processes (`proc-06a8ce84` 2.22 GB, `proc-e6350e64` 1.22 GB). The
+gate is a PAPER budget (0.6 × mem_available) — ~220 MB free against a 268 MB admission floor: the
+lane is ~40 MB short, and it oscillates as the siblings' reservations move. The authorized bounded
+retry was spent; `proc.exec` was tried ONCE as a second documented surface and refused by the SAME
+budget (it is not a bypass — the proc holders appear in the same ledger).
+
+**To finish (three commands, in order):**
+
+```bash
+cd /home/nea/ensemble-src-wt-satellites-roll-repair
+git add tests/unit/satellites/test_probe.py tests/unit/satellites/test_monitor.py \
+        tests/unit/satellites/test_monitor_mutation.py test/packs/satellites_promote_handback_test.sh
+git commit -m "test(satellites): repair the split — the monitor-source mutation legs move out of the overlaid file, the (c) anchor follows the rename, and the pack release legs run last"
+/home/nea/ensemble-src/.venv/bin/python -m pytest tests/unit/satellites/ -q -p no:cacheprovider && \
+  bash test/packs/satellites_promote_handback_test.sh && \
+  bash test/packs/satellites_promote_handback_mutation_test.sh && \
+  bash test/packs/satellites_monitor_pins_test.sh
+```
+
+**Note for the reviewer:** the pack's `caseP7` (the R2 unit-state UNDETERMINABLE case) needs a
+LIVE scratch listener at that point — it inherits the one an earlier case leaves running. Any leg
+that starts/stops the scratch listener MID-PACK starves it (the census reads 0 and the verdict
+becomes `listener-count=0`). The new release-verdict legs therefore run LAST, after every original
+case. That coupling is worth knowing before anyone inserts another listener leg into this pack.

@@ -1025,6 +1025,21 @@ class SatelliteReEnsureMonitor:
             # ever alarm — the silent shape the incident showed. The attempt
             # budget now bounds it: the cap goes LOUD.
             cycle = self._cycle(key)
+            now = self._clock()
+            # D1 (2026-12-23 cycle 3): the cooldown is consulted INSIDE this
+            # branch. The terminal below sets ``cycle.cooldown_until``, but the
+            # ladder's own cooldown check sits AFTER this branch returns — so a
+            # PERSISTENTLY-unknown verdict (the live incident's wedge shape)
+            # re-ran the whole ladder every tick and alarmed every ~5 reads
+            # (~150 s at the 30 s interval), NOT once per cooldown_s. One
+            # alarm per cooldown_s, exactly like the act-ladder's terminal.
+            if cycle.cooldown_until > now:
+                self._logger.info(
+                    "satellite re-ensure stand-down: the deployment is cooling down "
+                    "(%.1fs left) and its health is still unknown",
+                    cycle.cooldown_until - now,
+                )
+                return TICK_STAND_DOWN
             cycle.attempts += 1
             attempt = cycle.attempts
             self._logger.info(
