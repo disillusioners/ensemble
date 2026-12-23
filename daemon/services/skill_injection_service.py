@@ -160,6 +160,12 @@ from daemon.services.skill_injection_metrics import (
     record_deactivated_served,
     record_declaration_excluded,
 )
+from daemon.services.skill_load_head_guard import (
+    LOAD_CLASS_DB_ROW,
+    LOAD_CLASS_FILE_SOURCE,
+    LOAD_CLASS_PF_FILE_CANON,
+    check_explicit_load_head,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -805,6 +811,64 @@ class SkillInjectionService:
         # (that would double-count one refusal).
         return False
 
+    async def _warn_on_stale_explicit_body(
+        self,
+        *,
+        served: Any,
+        skill_name: str,
+        project_id: str | None,
+        load_class: str,
+    ) -> None:
+        """Observe an explicit load against its scope-local servable head.
+
+        SEAM 2 — the EXPLICIT-LOAD STALE-BODY GUARD, WARN MODE. This
+        method REFUSES NOTHING: it observes, reports and returns. It
+        never changes which row is served, never blocks a load, never
+        writes to the store and never mutates the observed row. A
+        failure inside the guard degrades to a logged note (the guard
+        itself never raises into the load path).
+
+        WHY IT IS CALLED FROM EVERY EXPLICIT-LOAD CLASS
+        -------------------------------------------------
+        ``inject_explicit_skill`` has THREE ways to produce a body, and
+        TWO of them return BEFORE the DB resolution:
+
+        * ``pf:<ns>:<name>`` → :meth:`_step0_pf_address` (the file
+          canon — the A15 fail-closed branch);
+        * a bare name that resolves in the file source → the
+          ``_render_file_skill`` early return;
+        * a bare name → the DB row (clone-on-miss → the servability
+          gate → A/B routing).
+
+        A guard placed after the file-canon branches would never see
+        the first two classes, and its receipt would read as complete
+        while two thirds of the explicit-load surface was unguarded.
+        Hence one call site per class — all three funnel into THIS
+        method, so the semantics cannot drift per class.
+
+        Args:
+            served: The body actually served (a ``Skill`` row or a
+                ``ProjectFileSkill``).
+            skill_name: The name the caller asked for.
+            project_id: The scope the load happened in.
+            load_class: Which explicit-load shape was observed.
+        """
+        try:
+            await check_explicit_load_head(
+                served=served,
+                skill_name=skill_name,
+                project_id=project_id,
+                load_class=load_class,
+                rows_provider=self._rows_for_name,
+            )
+        except Exception as e:  # noqa: BLE001 — never break the load
+            logger.warning(
+                "[SkillInjection] the explicit-load head guard failed for "
+                "'%s' (the load is unaffected): %s",
+                skill_name,
+                e,
+            )
+
     async def inject_explicit_skill(
         self,
         skill_name: str,
@@ -896,6 +960,16 @@ class SkillInjectionService:
                 )
                 file_skill = None
             if file_skill is not None:
+                # SEAM 2 — the explicit-load head guard, WARN MODE.
+                # Observed here because this branch RETURNS before the
+                # DB resolution: a guard placed further down would
+                # never see a file-sourced explicit load.
+                await self._warn_on_stale_explicit_body(
+                    served=file_skill,
+                    skill_name=skill_name,
+                    project_id=project_id,
+                    load_class=LOAD_CLASS_FILE_SOURCE,
+                )
                 return (
                     self._render_file_skill(file_skill),
                     [str(file_skill.id)],
@@ -964,6 +1038,19 @@ class SkillInjectionService:
         # formatter and ID collection both handle that.
         selected = await self._select_ab_variant(
             skill, instance_id, message_id
+        )
+
+        # SEAM 2 — the explicit-load head guard, WARN MODE. Observed
+        # on ``selected`` — the body that is ACTUALLY rendered — so the
+        # verdict is about what the agent reads, not about the row the
+        # resolver happened to return. The guard REFUSES NOTHING: it
+        # reports and returns, and the load continues exactly as it
+        # would without it.
+        await self._warn_on_stale_explicit_body(
+            served=selected,
+            skill_name=skill_name,
+            project_id=project_id,
+            load_class=LOAD_CLASS_DB_ROW,
         )
 
         # Stage 2.5 — capability pre-flight (P3-WP2 wiring fix,
@@ -1227,6 +1314,18 @@ class SkillInjectionService:
                 "skill path (fail-closed).",
                 [],
             )
+        # SEAM 2 — the explicit-load head guard, WARN MODE. Observed
+        # here because the ``pf:`` branch RETURNS BEFORE the DB
+        # resolution: a guard placed after it would never see a
+        # file-canon explicit load, and its receipt would read as
+        # complete while the file class was unguarded. The guard
+        # REFUSES NOTHING — it reports and returns.
+        await self._warn_on_stale_explicit_body(
+            served=file_skill,
+            skill_name=skill_name,
+            project_id=project_id,
+            load_class=LOAD_CLASS_PF_FILE_CANON,
+        )
         return (self._render_file_skill(file_skill), [str(file_skill.id)])
 
     async def _step0_resolve(
