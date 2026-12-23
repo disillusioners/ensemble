@@ -227,3 +227,66 @@ class TestNoFalseRefusal:
             if command_is_root_fs_scan(command):
                 refusals.append(("root-scan", command))
         assert not refusals, refusals
+
+
+class TestTheReceiptsNumbersAreReDerivable:
+    """THE RECEIPT'S NUMBERS ARE RE-DERIVABLE FROM THE REPOSITORY.
+
+    **THE COUNTING CONVENTION — TWO NUMBERS, TWO MEANINGS, BOTH
+    LABELLED.**  The lane's documents quote two different totals for the
+    same corpora, and a reader who does not know the convention reads
+    them as a contradiction:
+
+    * **DISTINCT COMMANDS** — every distinct command string counted
+      ONCE.  The runbook's **1188** (iteration 003) and **1371**
+      (iteration 004): the shape set with its twins, the family set with
+      its twins, the repo pack corpus and the named controls.
+    * **DETECTOR INVOCATIONS** — the same corpora, but the two CONTROL
+      corpora (the repo pack corpus and the named controls) are measured
+      against **BOTH** detectors and so are counted **twice**, and the
+      iteration-005 class set is added.  The receipt's **1767**.
+
+    Both totals are pinned here, each labelled, so neither can drift
+    away from the corpora it describes.
+    """
+
+    def test_the_distinct_command_total_is_the_runbooks_number(self):
+        """The runbook's DISTINCT-COMMANDS totals.
+
+        1371 is the iteration-004 corpus (no class set); 1392 is the same
+        plus the 21 iteration-005 classes.
+        """
+        distinct = (
+            2 * len(SHAPE_ROWS)
+            + 2 * len(FAMILY_ROWS)
+            + len(CLASS_ROWS)
+            + len(REPO_COMMANDS)
+            + len(NAMED_CONTROLS)
+        )
+        assert distinct == 1392, distinct
+        assert distinct - len(CLASS_ROWS) == 1371, distinct
+
+    def test_the_detector_invocation_total_is_the_receipts_number(self):
+        """The receipt's DETECTOR-INVOCATION total — the control corpora
+        are measured against BOTH detectors, so they count twice."""
+        invocations = (
+            2 * len(SHAPE_ROWS)
+            + 2 * len(FAMILY_ROWS)
+            + len(CLASS_ROWS)
+            + 2 * len(REPO_COMMANDS)
+            + 2 * len(NAMED_CONTROLS)
+        )
+        assert invocations == 1767, invocations
+
+    def test_the_two_conventions_differ_only_in_the_control_corpora(self):
+        """The gap between the two totals is EXACTLY the control corpora
+        counted a second time — nothing else."""
+        distinct = (
+            2 * len(SHAPE_ROWS)
+            + 2 * len(FAMILY_ROWS)
+            + len(CLASS_ROWS)
+            + len(REPO_COMMANDS)
+            + len(NAMED_CONTROLS)
+        )
+        invocations = distinct + len(REPO_COMMANDS) + len(NAMED_CONTROLS)
+        assert invocations - distinct == 375, invocations - distinct

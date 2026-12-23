@@ -2045,9 +2045,10 @@ SEPARATED lock-file value forms (`flock -w 5 /tmp/l …` and `flock --wait 5 /tm
 `eval` shapes over the two scripts): the separated value was swallowed and the lock FILE was taken for
 the command position, so the payload behind it was never seen. *(The pre-fix module is the carrier's
 `7b50b5f98`; the same 300/8 measurement reproduces at `fd6022a20^`, `8c269154f` and `1ccb2d2a7`; the
-older `76ccd400c` measures 308.)* The fuzz (1188 commands: the 416-row shape set with its
-twins, the **329 commands this repository's own packs wrap in `timeout N`**, and 27 named non-root
-controls) reports **MISS COUNT 0** and **FALSE-REFUSAL COUNT 0**, and the repo corpus verdicts are
+older `76ccd400c` measures 308.)* The fuzz (**1188 DISTINCT COMMANDS** — see the counting convention
+below: the 416-row shape set with its twins, the **329 commands this repository's own packs wrap in
+`timeout N`**, and 27 named non-root controls) reports **MISS COUNT 0** and **FALSE-REFUSAL COUNT 0**,
+and the repo corpus verdicts are
 **IDENTICAL** to the pre-fix module's (**0 changes** of 329) — the fix takes no legitimate command
 hostage. The pre-fix module also produced **2 false refusals of its own** (`nice -n5 echo systemd-run`,
 `nice -n5 grep systemd-run docs.md`); the fixed module produces **0**.
@@ -2067,9 +2068,10 @@ in-repo harness (`scripts/ram_guard_payload_grammar_differential.py`, iteration 
 asymmetry on its own output — the base's root-scan rows are SKIPPED and the skip is counted — so a
 figure is never read against the wrong base.
 
-**MEASURED (iteration 004 — the runners and the lock file).** The extended fuzz (**1371 commands**: the
-416-row shape set with its twins, the **82-row ruling-1 family set** — the `su`/`runuser` runners and
-the `flock` lock file, each with its twin — the 329 repo pack commands, and 46 named non-root controls)
+**MEASURED (iteration 004 — the runners and the lock file).** The extended fuzz (**1371 DISTINCT
+COMMANDS** — see the counting convention below: the 416-row shape set with its twins, the **82-row
+ruling-1 family set** — the `su`/`runuser` runners and the `flock` lock file, each with its twin — the
+329 repo pack commands, and 46 named non-root controls)
 reports **MISS 0 over BOTH sets** and **FALSE-REFUSAL 0** over both control corpora, with **0 verdict
 changes** over the repo corpus. The `su`/`runuser`/`flock` families were **missed in full** by the
 pre-fix module (they are the classes the runbook above listed as open residuals) and the mutation
@@ -2099,6 +2101,45 @@ FALSE GREEN), asserts the **interception counter > 0** BEFORE the pin run, and a
 EXPECTED legs fail while the other legs stay GREEN — **per-family discrimination**: a root-scan mutation
 does not break the unit-spawn pins and vice versa. One leg per class per detector (13 legs), registered
 in the pack `test/packs/ram_guard_fix_cycle_unit_test.sh`.
+
+**THE COUNTING CONVENTION — TWO NUMBERS, TWO MEANINGS, BOTH LABELLED (iteration 003).** The figures
+above and in the lane's receipt quote the SAME corpora under two conventions, and a reader who does not
+know the convention reads them as a contradiction:
+
+* **DISTINCT COMMANDS** — every distinct command string counted **once**: the runbook's **1188**
+  (iteration 003) and **1371** (iteration 004), and **1392** once the iteration-005 class set (21) is
+  added.
+* **DETECTOR INVOCATIONS** — the same corpora, but the two CONTROL corpora (the repo pack corpus and
+  the named controls) are measured against **BOTH** detectors and so are counted **twice**, and the class
+  set is added: the receipt's **1767** (832 + 164 + 21 + 658 + 92).
+
+The gap between the two totals is EXACTLY the control corpora counted a second time (329 + 46 = 375).
+Both totals are pinned by a test — `TestTheReceiptsNumbersAreReDerivable` in
+`tests/unit/services/test_ram_guard_payload_grammar_fuzz.py` — so neither can drift away from the corpora
+it describes.
+
+**THE DIFFERENTIAL IS IN-REPO (iteration 003 — the approver's note N5).** The base-vs-tip differential
+used to live ONLY in the evidence directory, so the numbers it produced could not be re-derived from the
+repository: a number nobody can re-derive is a claim. It is now
+**`scripts/ram_guard_payload_grammar_differential.py`** — it reads the CORPORA FROM THE REPOSITORY (the
+committed corpus module and the fuzz test), extracts the base module from the git object store
+(`git show <base>:daemon/services/ram_guard/spawn.py`, its relative imports rewritten and imported from
+a TEMP DIRECTORY — the working tree is never modified), measures both sides and prints the verdict
+differences. Run it with the house interpreter:
+
+```
+./.venv/bin/python scripts/ram_guard_payload_grammar_differential.py --base 449fa5aa1
+```
+
+**THE RECEIPT'S NUMBERS REPRODUCE EXACTLY** against the base `449fa5aa1` (the ORIGINAL pre-fix module —
+**unit-spawn-only**, see the base asymmetry above): the shape set misses **100** attached forms and **4**
+twins, the class set misses **12** — that is the receipt's "16" (= 12 class + 4 twin) beside the "100" —
+and the tip misses **0** of everything. The harness prints the base's uncovered root-scan rows as a
+COUNT, not as changes, so no figure is read against a base that could not measure it.
+
+**THE IN-REPO HARNESS IS ALSO A PIN.** `TestTheReceiptsNumbersAreReDerivable` pins the two totals, and
+the harness itself exits non-zero if the tip has any miss, any false refusal or any repo-corpus verdict
+change.
 
 **THE CONTAINMENT HALF IS CLOSED**: `nice -n5 sh -c 'systemd-run --unit=escape true'` is now REFUSED by
 the unit-spawn tripwire (§K.3.d), exactly like its twin — a minted unit can no longer escape the capped
