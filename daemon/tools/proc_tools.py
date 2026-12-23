@@ -82,7 +82,12 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from secrets import token_hex
-from typing import Any, List, Optional, Union
+from typing import TYPE_CHECKING, Any, List, Optional, Union
+
+if TYPE_CHECKING:
+    # The platform enforcer's handle — typed here only: a runtime import
+    # would pull the ram_guard platform chain into every proc-tool import.
+    from daemon.services.ram_guard.platform.base import ArmedExecution
 
 # Phase 1a (tidier B2): policy-as-data helper in the neutral daemon leaf.
 from .._env_flag import env_flag_enabled
@@ -762,7 +767,7 @@ class ProcessInfo:
     ram_reservation_id: str = ""
     #: The platform enforcer's handle — the tool's route to the kill,
     #: the verdict and the release (never a raw mechanism).
-    ram_armed: Any = None
+    ram_armed: Optional["ArmedExecution"] = None
     # C1 fix: tracks whether the spill file's last byte is ``\n``.
     # Used by ``_get_recent_lines`` to detect the split-line at the
     # memory/file boundary and stitch the partial line correctly.
@@ -1930,6 +1935,8 @@ class BackgroundProcessManager:
                 unit=prepared.unit,
                 capability_reason=prepared.capability_reason,
                 capability=prepared.capability_reason,
+                # C-4 — the SCOPED ALTERNATIVE (what to run instead).
+                hint=getattr(prepared, "refusal_hint", "") or "",
                 # C2 — WHO was holding the fleet when this admission was
                 # refused (the TOP holders by paper).
                 holders_total=int(getattr(prepared, "holders_total", 0) or 0),
