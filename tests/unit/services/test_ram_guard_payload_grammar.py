@@ -741,6 +741,94 @@ class TestTheRunnerLongFormsAreSingleSourced:
             RUNNER_LONG_FLAG_TWINS["runuser"]
         )
 
+    #: THE 17 RUNNER MAPPINGS, EXPLICIT — each long form to its short twin,
+    #: BY NAME (B3, the escalated pass).  The wrapper side pins NAMES
+    #: (:class:`TestTheLongFlagTwinBehavesLikeItsShortTwin`.``NAMED``); the
+    #: runner side used to pin only the COUNT (17 / 8 / 9), so RETARGETING a
+    #: mapping onto a non-value short form left every pin GREEN while the
+    #: classification AND a refusal verdict flipped.
+    #:
+    #: Verified against ``su --help`` / ``runuser --help`` on this host
+    #: (util-linux): ``-m, -p, --preserve-environment``,
+    #: ``-w, --whitelist-environment``, ``-g, --group``,
+    #: ``-G, --supp-group``, ``-, -l, --login``, ``-f, --fast``,
+    #: ``-s, --shell``, ``-P, --pty`` — and ``runuser``'s ``-u, --user``
+    #: (``su`` has no ``-u``).
+    RUNNER_MAPPINGS = [
+        ("su", "--group", "-g"),
+        ("su", "--supp-group", "-G"),
+        ("su", "--whitelist-environment", "-w"),
+        ("su", "--shell", "-s"),
+        ("su", "--preserve-environment", "-m"),
+        ("su", "--login", "-l"),
+        ("su", "--fast", "-f"),
+        ("su", "--pty", "-P"),
+        ("runuser", "--user", "-u"),
+        ("runuser", "--group", "-g"),
+        ("runuser", "--supp-group", "-G"),
+        ("runuser", "--whitelist-environment", "-w"),
+        ("runuser", "--shell", "-s"),
+        ("runuser", "--preserve-environment", "-m"),
+        ("runuser", "--login", "-l"),
+        ("runuser", "--fast", "-f"),
+        ("runuser", "--pty", "-P"),
+    ]
+
+    @pytest.mark.parametrize(
+        "runner,long_flag,short_twin",
+        RUNNER_MAPPINGS,
+        ids=["%s-%s" % (row[0], row[1].lstrip("-")) for row in RUNNER_MAPPINGS],
+    )
+    def test_the_runner_mapping_is_the_named_one(self, runner, long_flag, short_twin):
+        """EACH mapping is pinned BY NAME — a retargeted twin goes RED."""
+        assert RUNNER_LONG_FLAG_TWINS.get(runner, {}).get(long_flag) == short_twin, (
+            "the runner twin %r of %r maps to %r, the pin says %r"
+            % (
+                long_flag,
+                runner,
+                RUNNER_LONG_FLAG_TWINS.get(runner, {}).get(long_flag),
+                short_twin,
+            )
+        )
+
+    def test_the_runner_mapping_list_is_the_whole_table(self):
+        """The explicit list IS the table — no mapping is left unpinned.
+
+        A new entry in :data:`RUNNER_LONG_FLAG_TWINS` must be added HERE,
+        by name, or this pin goes RED.
+        """
+        table = {
+            (base, long)
+            for base in RUNNER_LONG_FLAG_TWINS
+            for long in RUNNER_LONG_FLAG_TWINS[base]
+        }
+        named = {(runner, long) for runner, long, _short in self.RUNNER_MAPPINGS}
+        assert table == named, (
+            "the runner twin table and the explicit mapping list differ: "
+            "unpinned=%r named-but-absent=%r"
+            % (sorted(table - named), sorted(named - table))
+        )
+
+    def test_the_runner_mapping_values_match_the_host_help(self):
+        """The MAPPING VALUES are the host's own short forms.
+
+        ``su --help`` / ``runuser --help`` on this host read each pair as
+        ONE option (``-g, --group``), so the twin's short side must be the
+        short form the binary prints — a retargeted value is a lie about
+        the host even when the classification happens to agree.
+        """
+        for runner, long_flag, short_twin in self.RUNNER_MAPPINGS:
+            kind = spawn_module._runner_flag_kind(runner, long_flag)
+            assert kind == spawn_module._runner_flag_kind(runner, short_twin), (
+                runner,
+                long_flag,
+                short_twin,
+            )
+            assert short_twin in (
+                RUNNER_VALUE_FLAGS.get(runner, frozenset())
+                | RUNNER_NON_VALUE_FLAGS.get(runner, frozenset())
+            ), (runner, short_twin)
+
     def test_the_canonical_runner_tables_carry_the_short_forms_only(self):
         """The canonical runner tables are SHORT-ONLY — the visible
         shape of the reorg."""
