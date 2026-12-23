@@ -8,11 +8,12 @@ Lane: sonic-developer · Requested by: the front door (Ari) under the Emperor's 
 | fact | value |
 |---|---|
 | Feature branch | `fix/ram-guard-cancel-arm-rederive` |
-| Base (origin/latest at branch time) | `2e45d516bdc88265c8db96a4d95e6b4f8572abf5` (v0.32.139) |
+| Branch base (origin/latest at branch time) | `2e45d516bdc88265c8db96a4d95e6b4f8572abf5` (v0.32.139) |
+| Latest re-base | `origin/latest` MOVED to `bf88faad8d0af49846f570f7185e71d5effabaa4` while the gate was pending ⇒ merged `--no-ff` as `036919d6f`; ZERO overlap with this branch's files (verified by `comm` over the two changed-file sets) |
 | Module A branch | `sonic/ram-guard-rederive-a` @ `7b1f4e90d` (port) + `73f07e5cca` (CONDITION-1 narrowing) — merged `ef851e908` + `2ce4f02fc` |
 | Module B branch | `sonic/ram-guard-rederive-b` @ `26c65bd6b` — merged `ff2a2d1d8` |
 | Merge order | A (slot 1, foundational) → B (slot 2), both `git merge --no-ff` into the feature branch |
-| Amended tree | 14 files, +3504 / −35 vs the base (the tip moves on by this handoff commit) |
+| This tip's change set vs `bf88faad8` | 14 files (13 source/test + this HANDOFF) — no foreign file |
 | Merged to origin/latest? | **NO** — the branch carries its own gate first (front-door sequencing correction) |
 | Tag / stage / promote | **NONE** (Phase 2 only, after an explicit "GATE PASSED") |
 | Task worktree | `/home/nea/ensemble-src-wt-ram-guard-cancel-arm-rederive` (OPEN, census rows intact) |
@@ -22,7 +23,7 @@ from `origin/feature/ram-guard-cancel-unit-stop` @ `7b50b5f98`, merge-base with 
 **9 content commits**: `76ccd400c` → `b64478829` → `b293a084a` → `34b017f03` → `ccb7c9f57` →
 `88212b187` → `1ccb2d2a7` → `1998e5be2` → `8c269154f` (the `merge(latest)` re-sync `62fdfc2d6` and the
 release bump `7b50b5f98` are NOT ported). The branch's 9 content commits + this lane's CONDITION-1
-narrowing are the whole derivation. `git diff 2e45d516b HEAD` on this branch is the complete change set.
+narrowing are the whole derivation. `git diff bf88faad8 HEAD` on this branch is the complete change set.
 
 ## Files touched across modules
 
@@ -113,7 +114,7 @@ Measured on this tip (`command_is_root_fs_scan`):
 | `du -sh /proc/1234/fd` | allowed | `/proc` is not in the root set |
 | `grep -r pattern /` | REFUSED | explicit recursion + root operand |
 | `rg pattern /`, `find /` | REFUSED | recurse by default + root operand |
-| `find / -maxdepth 1`, `rg --max-depth 1 /` | REFUSED | the ruling was `du`-scoped — see Known risks 9 |
+| `find / -maxdepth 1`, `rg --max-depth 1 /` | REFUSED | the ruling was `du`-scoped — see Known risks 3 |
 
 **The spawn-point cancel** (`daemon/services/ram_guard/spawn.py`, `arm_prepared`). A cancellation landing
 INSIDE `enforcer.arm()` used to strand the unit the enforcer had already minted (CancelledError derives
@@ -168,10 +169,14 @@ commit `73f07e5cca`), which the front door ruled ON TOP of the source content.
 > window (`StartTransientUnit` still in flight ⇒ the unit can start after the stop attempt) and
 > `_stop_ok` counting rc=5 "not loaded" as a successful stop; and the detector is TEXTUAL — a symlink to
 > `/` is NOT resolved and NOT refused, so the refusal is BYPASSABLE BY SYMLINK.
-> FOREIGN GUARD REDS — ATTRIBUTED, not this lane's: the five red foreign guards are IDENTICAL on this
-> branch and on the detached base (5 failed / 2 errors / 205 passed; same set under `-n 8`, i.e.
-> order-independent) — `aa3679c43`'s IdlePolicy re-introduction, the RAG delivery contract, a uuid6
-> ordering, and 2 DB-dependent errors — recorded for the Emperor's A/B/C fix-forward.
+> FOREIGN GUARD REDS — ATTRIBUTED, not this lane's: this branch carries ZERO delta on the foreign
+> structural guards. At the branch base `2e45d516b` the set was 5 failed / 2 errors / 205 passed; the
+> current `origin/latest` `bf88faad8` carries ANOTHER lane's fix-forward for four of them (`fd63bb71d`
+> aliases the IdlePolicy import to satisfy the canonical no-idle predicate; `465683a9e` arms the
+> prod-room fence flag in the rag-health ari-room tests), and on THIS tip the set is 1 failed / 2 errors
+> / 210 passed — the remaining uuid6 ordering failure and the 2 DB-dependent errors are IDENTICAL on a
+> detached tree at `bf88faad8` (attributed; zero delta from this branch). They remain on the record for
+> the Emperor's A/B/C fix-forward; they are NOT this lane's to fix.
 
 ## What is UNTESTED
 
@@ -197,23 +202,23 @@ commit `73f07e5cca`), which the front door ruled ON TOP of the source content.
 
 ## Known risks
 
-1. **THREE FOREIGN GUARDS ARE RED ON THIS BRANCH — AND ON THE BASE (ATTRIBUTED, NOT THIS LANE'S).**
-   Same failure set on the detached base tree (`2e45d516b`) with the identical command ⇒ pre-existing on
-   `origin/latest` v0.32.139, NOT caused by this branch; identical set under `-n 8` ⇒ ORDER-INDEPENDENT
-   (proven, not asserted). The owning lanes:
-   - `tests/unit/test_maintenance_no_idle_trigger.py::TestR2NoIdleStructuralAST::test_no_idle_references_in_the_four_br6_files`
-     — `aa3679c43`'s IdlePolicy re-introduction (`daemon/manager.py` carries
-     `idle_policy=IdlePolicy.UN_GATED` on latest).
-   - `tests/unit/services/test_rag_health_delivery.py::{test_ari_room_post_lands_in_the_system_room,
-     test_ari_room_without_a_system_room_degrades, test_the_notify_kill_switch_gates_the_chat_leg_only}`
-     — the RAG probe's delivery-contract breaks (the refusal gate wants `RAG_HEALTH_ALLOW_PROD_ROOM=1`
-     or capture mode).
+1. **FOREIGN GUARD REDS — ATTRIBUTED, NOT THIS LANE'S, WITH ZERO DELTA FROM THIS BRANCH.** The foreign
+   structural guards were run on the branch base `2e45d516b` (detached tree) and on this tip, with the
+   identical command: **base = 5 failed / 2 errors / 205 passed; this tip = 1 failed / 2 errors / 210
+   passed** — the difference is ANOTHER lane's fix-forward that landed on `origin/latest` (`bf88faad8`)
+   while this gate was pending: `fd63bb71d` (alias the IdlePolicy import to satisfy the canonical
+   no-idle predicate) and `465683a9e` (arm the prod-room fence flag in the rag-health ari-room tests).
+   The REDS remaining on this tip are IDENTICAL on a detached tree at `bf88faad8` (attributed, zero
+   delta):
    - `tests/unit/services/test_checkpoint_retention_lane_pins.py::TestUuid6OrderingDependency::test_the_uuid6_layout_puts_the_timestamp_in_the_high_bits`
      — a Python-3.13 `uuid.UUID.time` layout expectation.
-   - The two `ERROR`s in `test_checkpoint_retention_lane_pins.py` (blob anti-join) are DB-dependent under
+   - The two `ERROR`s in `test_checkpoint_retention_lane_pins.py` (blob anti-join) — DB-dependent under
      the per-variable POSTGRES scrub.
-   Recorded for the Emperor's A/B/C fix-forward — **not this lane's to fix**; a gate must not re-litigate
-   them as this lane's regression.
+   The four reds that WERE on the base and are now green on latest were: the no-idle-trigger AST guard
+   (`aa3679c43`'s IdlePolicy re-introduction — `daemon/manager.py` carried
+   `idle_policy=IdlePolicy.UN_GATED`) and the three RAG-delivery contract breaks — both owned by the
+   other lane's fix-forward. They remain on the record for the Emperor's A/B/C fix-forward; **not this
+   lane's to fix, and a gate must not re-litigate them as this lane's regression.**
 2. **The depth-bound discharge is FORM-based, not VALUE-based.** `du -d 1000 /` is ALLOWED (any explicit
    depth bound discharges the root operand). The bound narrows the TRIPWIRE's reach, not the process's
    I/O. The operator's ruling treats the depth-bounded census as legitimate; a value cap would need the
@@ -244,6 +249,11 @@ commit `73f07e5cca`), which the front door ruled ON TOP of the source content.
     change the RAM budget algebra. The root-scan refusal IS new behaviour for the agent surface — an
     agent that legitimately needed `/`-rooted recursion now gets a typed refusal with a targeted-path
     alternative instead of an OOM.
+11. **`origin/latest` MOVED under this gate** (`2e45d516b` → `bf88faad8`). The move carried ZERO overlap
+    with this branch's files (verified by `comm` over the two changed-file sets) and was merged `--no-ff`
+    as `036919d6f`; the gates were re-run on the merged tip. `git diff --stat 2e45d516b bf88faad8` =
+    `daemon/manager.py` (+4/−2), `tests/unit/services/test_rag_health_delivery.py` (+29/−2) and the other
+    lane's HANDOFF — all other lanes' files.
 
 ## How to verify
 
@@ -269,8 +279,8 @@ env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POS
    `bash test/packs/ram_guard_kill_ordering_unit_test.sh` (fences in-script) ·
    `bash test/packs/ram_guard_fix_cycle_unit_test.sh` (fences NOT carried — run under the prefix) ·
    `bash test/packs/ram_guard_platform_gate_unit_test.sh` (fences NOT carried — run under the prefix)
-4. Foreign structural guards (expected: **5 failed + 2 errors + 205 passed** — IDENTICAL to the detached
-   base tree; these are ATTRIBUTED foreign reds, see Known risks 1):
+4. Foreign structural guards (expected: **1 failed + 2 errors + 210 passed** on the current tip — the
+   same set as a detached tree at `bf88faad8`; ATTRIBUTED foreign reds, see Known risks 1):
    `... -m pytest tests/unit/test_maintenance_no_idle_trigger.py tests/unit/services/test_rag_health_delivery.py tests/unit/test_maintenance_idle_starvation.py tests/unit/services/test_maintenance_fast_tick.py tests/unit/services/test_checkpoint_retention_lane_pins.py tests/job_queue/test_idle_gate_recency.py tests/unit/services/test_pok_librarian_unit.py -q -p no:randomly --tb=no --timeout=120`
    (the same set with `-n 8` gives the IDENTICAL failure set — order-independent, not asserted)
 5. The CONDITION-1 predicate, measured (the table in "What changed"):
@@ -279,33 +289,30 @@ env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POS
 **THE MUTANTS THAT MUST GO RED** (plant, run, restore EXACTLY — `git checkout -- <file>`; sha256
 before/after must match; the unmutated tree is the POSITIVE CONTROL and must be GREEN):
 
-| # | mutation | file / site | expected RED | observed on this tip |
+| # | mutation | file / site | expected RED | observed on this tip (`036919d6f`) |
 |---|---|---|---|---|
 | 1 | remove the unit-stop in the CancelledError handler | `daemon/tools/bash.py` — the `_terminate_armed(_armed, force=True)` inside `except asyncio.CancelledError:` | the cancel tests | **4 RED / 93 passed** — `TestSixExitPaths::test_the_cancellation_arm_requests_the_release`, `TestTheCancelPathStopsTheUnit::test_cancel_stops_the_unit_and_the_existing_leg_releases`, `TestTheCancelArmsPaperDisposition::test_leg_1_a_withheld_stop_confirmation_holds_the_paper`, `…::test_leg_2_a_confirmed_stop_returns_the_paper_in_the_same_call` |
 | 2 | drop `armed` from the registry entry | `daemon/tools/bash.py` — `BashProcessEntry(pid=pid, pgid=pgid, armed=armed)` → `BashProcessEntry(pid=pid, pgid=pgid)` | the cleanup-releases-handle test | **1 RED / 1 passed (control green) / 91 deselected** — `TestCleanupInstanceStopsTheUnit::test_the_ram_tier_terminates_the_armed_unit_before_kill_group` |
 | 3 | disable the root-scan refusal | `daemon/services/ram_guard/spawn.py` — `if _root_scan:` → `if False and _root_scan:` | the root-scan refusal legs | **2 RED / 131 passed** — `TestTheRefusalIsWiredIntoPrepareSpawn::test_a_root_scan_is_refused_before_the_admission`, `TestTheDuOperandWalker::test_the_refusal_is_nameable_and_carries_the_scoped_alternative` |
 | 4 | remove the `du` DEPTH-BOUND discharge (CONDITION 1) | `daemon/services/ram_guard/spawn.py` — `if depth_bounded:` → `if False and depth_bounded:` | the depth-bounded-`du` ALLOWED legs | **7 RED / 126 passed** — `TestTheDepthBoundDuIsAllowed::test_a_depth_bounded_du_over_the_root_is_allowed[…]` (7 legs incl. `du -d0 /`, `du --max-depth 1 --time /`) + the walker pin |
 
-POSITIVE CONTROL (the unmutated tree): **220 + 93 + 12 + 181 + 27 passed** — every leg above GREEN.
-All four mutants were restored with a sha256 before/after match and `git status --porcelain` empty.
+POSITIVE CONTROL (the unmutated tree on this tip): **220 + 93 + 12 + 181 + 27 passed** — every leg above
+GREEN. All four mutants were restored with a sha256 before/after match and `git status --porcelain` empty.
 
-**RAM COST (measured on this tip; each leg's peak = the exec unit's `memory.peak`, read in the SAME
-shell call as the run; MemAvailable before/after from `/proc/meminfo`)**:
+**RAM COST (measured; each leg's peak = the exec unit's `memory.peak`, read in the SAME shell call as the
+run; MemAvailable before/after from `/proc/meminfo`)** — on THIS tip:
 
 | leg | peak | MemAvailable before → after |
 |---|---|---|
-| ported + leader-named files (220 passed, 8.99 s) | 288 MiB | 8 792 080 kB → 8 442 716 kB |
-| `tests/tools/test_bash_ram_guard.py` (93 passed, 21.88 s) | 363 MiB | 9 180 828 kB → (same unit) |
-| the three packs (12 + 181 + 27 passed) | ≤ 363 MiB (same unit) | 9 180 828 kB → 9 083 668 kB |
-| foreign guards, serial (205 passed, 5 failed, 2 errors) | 1051 MiB | 8 314 048 kB → 7 690 376 kB |
-| foreign guards, `-n 8` (order-dependence proof, earlier leg) | 2749 MiB | 9 304 128 kB → 9 860 024 kB |
-| detached-base foreign-guard baseline (same command, `2e45d516b`) | 1070 MiB | 9 329 760 kB → 9 165 948 kB |
+| ported files + bash file + the three packs (220 + 93 + 12 + 181 + 27) | 359 MiB | 8 216 776 kB → 8 266 568 kB |
+| foreign guards, serial (210 passed, 1 failed, 2 errors) | 980 MiB | 8 756 112 kB → 8 104 952 kB |
+| detached-`bf88faad8` baseline for the remaining foreign reds (1 failed, 2 errors) | 311 MiB | 8 633 988 kB → — |
 
-(No 2 GiB baseline and no whole-tree run was performed — the house's budget rule for this commission.)
-The `-n 8` proof leg was run on the pre-amendment tip and NOT re-run on the amendment: the amendment
-touches only `ram_guard/spawn.py`, its test file and the runbook, and the failing foreign guards are in
-`maintenance` / `rag_health` / `checkpoint_retention` — the amendment cannot change their set, and the
-serial leg on THIS tip reproduces the base set exactly.
+Per-leg split measured on the pre-amendment tip (same code paths): 288 MiB (ported files), 363 MiB (the
+real-ballooning bash file), ≤ 363 MiB (the three packs), 1051 MiB (foreign guards, serial), 2749 MiB (the
+earlier `-n 8` order-dependence proof — the heaviest leg of the lane), 1070 MiB (the detached-base
+baseline at `2e45d516b`). No 2 GiB baseline and no whole-tree run was performed — the house's budget
+rule for this commission.
 
 ## Bash-raises used
 
@@ -314,14 +321,14 @@ serial run at 142 s and the `-n 8` proof at 57 s).
 
 ## Complexity self-assessment
 
-**medium** — the verdict assessed at plan-open (§2.5) and UNCHANGED at integration and after the
-CONDITION-1 amendment round; no handover was raised and no override was sought. The reasons from the
-plan: two modules with DISJOINT file sets (0 overlaps); the source content is pre-reviewed and
-mutation-proven on its own branch; every in-scope per-file diff was verified to apply cleanly onto the
-base by `git apply --check` (latest had not touched `spawn.py`, `errors.py`, `reasons.py`, `proc_tools.py`
-or the ram-guard tests since merge-base `502e7eac6`; `bash.py` moved +51/−3 in non-overlapping regions);
-the integration risk is confined to ONE cross-module kwarg seam (`hint=`), which was proven green only
-after the merge and is disclosed above. It did NOT reach high/extremely-high: no new design, no
-architectural change, no migration, no daemon/live surface, and every behaviour is pinned by
-mutation-sensitive tests. The CONDITION-1 amendment was ONE scoped re-brief to Module A's owner (the
-`spawn.py` owner) — not a re-split, not a new module.
+**medium** — the verdict assessed at plan-open (§2.5) and UNCHANGED at integration, after the
+CONDITION-1 amendment round and after the base move. No handover was raised and no override was sought.
+The reasons from the plan: two modules with DISJOINT file sets (0 overlaps); the source content is
+pre-reviewed and mutation-proven on its own branch; every in-scope per-file diff was verified to apply
+cleanly onto the base by `git apply --check` (latest had not touched `spawn.py`, `errors.py`,
+`reasons.py`, `proc_tools.py` or the ram-guard tests since merge-base `502e7eac6`; `bash.py` moved
++51/−3 in non-overlapping regions); the integration risk is confined to ONE cross-module kwarg seam
+(`hint=`), which was proven green only after the merge and is disclosed above. It did NOT reach
+high/extremely-high: no new design, no architectural change, no migration, no daemon/live surface, and
+every behaviour is pinned by mutation-sensitive tests. The CONDITION-1 amendment was ONE scoped re-brief
+to Module A's owner (the `spawn.py` owner) — not a re-split, not a new module.
