@@ -87,7 +87,7 @@ from daemon.repositories.pok.models import (
 )
 from daemon.repositories.pok.repository import POKRepository
 from daemon.services.pok_gate import GateVerdict
-from daemon.services.pok_service import AskUpsertOutcome, POKService
+from daemon.services.pok_service import AskUpsertOutcome, POKService, normalize_body
 from daemon.tools import pok as pok_tools
 from daemon.tools.pok import create_pok_tools
 
@@ -174,6 +174,26 @@ CANDIDATE_BODY = f"{TARGET_BODY} and {EXTRA_FACT}"
 
 #: The LOSSY candidate — the declared carry clause is DROPPED.
 LOSSY_BODY = f"the deploy gate runs first and {EXTRA_FACT}"
+
+#: The NON-NORMALIZED candidate (round-3 hardening of os_green_a): mixed
+#: case + an INTERNAL DOUBLE SPACE, no leading/trailing whitespace.
+#:
+#: WHY: the lowercase/single-spaced ``CANDIDATE_BODY`` above is ALREADY
+#: its own normalization (``normalize_body(body) == body`` and
+#: ``body.lower() == body``), so a normalizing mutant
+#: (``body = body.lower()`` at daemon/services/pok_service.py:652, or
+#: ``content_hash(normalize_body(body))`` at :1251) is a NO-OP on it and
+#: the byte-for-byte + hash asserts never exercise the contract. This
+#: body is provably NOT equal to its own normalization, so those mutants
+#: necessarily break the asserts.
+#:
+#: The carry clause and the extra fact stay LITERAL substrings (the
+#: capitalisation is only on the first word), so the leg's existing
+#: containment asserts keep their meaning.
+NON_NORMALIZED_CANDIDATE_BODY = (
+    "The deploy gate runs first  and the ledger appends the row and the "
+    "promotion waits for the soak"
+)
 
 #: The judge's distinctive proposal text — it must NEVER be stored on a
 #: marker gate (its presence in a stored body is the failure signal).
@@ -499,14 +519,33 @@ class TestOriginalScenarioContract:
 
         The fold is a SUPERSEDE (count-preserving): one row leaves
         ``active``, one enters it — never an extra active row.
+
+        ROUND-3 HARDENING: the submitted body is the NON-NORMALIZED one
+        (``NON_NORMALIZED_CANDIDATE_BODY`` — mixed case + an internal
+        double space, no leading/trailing whitespace), so
+        ``normalize_body(body) != body`` and ``body.lower() != body``:
+        the byte-for-byte + hash asserts now actually EXERCISE the
+        contract instead of being no-ops against a normalizing mutant
+        (``body = body.lower()`` at daemon/services/pok_service.py:652,
+        or ``content_hash(normalize_body(body))`` at :1251). The fixture
+        proof asserts below are the non-vacuity guarantee.
         """
         _assert_daemon_inside_repo()
         _assert_tip_symbols()
+        # The FIXTURE PROOF: the submitted body is provably NOT equal to
+        # its own normalization (mixed case + internal double space).
+        assert normalize_body(NON_NORMALIZED_CANDIDATE_BODY) != (
+            NON_NORMALIZED_CANDIDATE_BODY
+        )
+        assert NON_NORMALIZED_CANDIDATE_BODY.lower() != NON_NORMALIZED_CANDIDATE_BODY
+        assert "  " in NON_NORMALIZED_CANDIDATE_BODY
+        assert not NON_NORMALIZED_CANDIDATE_BODY.startswith(" ")
+        assert not NON_NORMALIZED_CANDIDATE_BODY.endswith(" ")
         _enforce(monkeypatch)
         target = _seed_target(store)
         _install_judge(monkeypatch, gate_id="g-green-a")
         tools = _tools(store)
-        out = _mint_fold(tools, body=CANDIDATE_BODY)
+        out = _mint_fold(tools, body=NON_NORMALIZED_CANDIDATE_BODY)
         # The marker gate ASKS first: nothing is written at mint time.
         assert out["action"] == "confirmation_required"
         assert "code" not in out
@@ -528,11 +567,11 @@ class TestOriginalScenarioContract:
         successor = rows[0]
         assert successor.slug == "fold-01"
         # (i) BYTE-FOR-BYTE: the stored string IS the submitted string.
-        assert successor.body == CANDIDATE_BODY
+        assert successor.body == NON_NORMALIZED_CANDIDATE_BODY
         assert isinstance(successor.body, str)
-        assert len(successor.body) == len(CANDIDATE_BODY)
+        assert len(successor.body) == len(NON_NORMALIZED_CANDIDATE_BODY)
         # (ii) the digest IS sha256 of the submitted body.
-        assert successor.content_sha256 == _sha256(CANDIDATE_BODY)
+        assert successor.content_sha256 == _sha256(NON_NORMALIZED_CANDIDATE_BODY)
         # The carried fact and the target's facts are present.
         assert CARRY_CLAUSE in successor.body
         assert EXTRA_FACT in successor.body
@@ -708,7 +747,16 @@ class TestOriginalScenarioContract:
     ) -> None:
         """OS-NEVER-b — the EXPLICIT ``body_choice="candidate"`` selection
         persists the curator's body, NOT the judge's proposal
-        (daemon/tools/pok.py:3094-3095)."""
+        (daemon/tools/pok.py:3094-3095).
+
+        ROUND-3 HARDENING: the PENDING STATE is asserted at answer time
+        (``pending.proposed_body is None`` and
+        ``pending.intentional_supersede is True``) — the stored-body
+        equality alone CANNOT catch the single-site mutant that sets the
+        marker pending's ``proposed_body`` to the candidate body
+        (``proposal = None`` → ``proposal = candidate_body`` at
+        daemon/tools/pok.py:2144): that mutant leaves the stored body
+        unchanged, so only the state assertion REDs."""
         _assert_daemon_inside_repo()
         _enforce(monkeypatch)
         target = _seed_target(store)
@@ -716,6 +764,12 @@ class TestOriginalScenarioContract:
         tools = _tools(store)
         out = _mint_fold(tools, body=CANDIDATE_BODY)
         assert out["action"] == "confirmation_required"
+        # The PENDING STATE at answer time: a marker pending carries NO
+        # proposal (the judge's rewrite never rides a marker pending).
+        pending = pok_tools._PENDING_GATES.get(out["gate_id"])
+        assert pending is not None
+        assert pending.proposed_body is None
+        assert pending.intentional_supersede is True
         answer = tools[3].invoke(
             {
                 "gate_id": out["gate_id"],

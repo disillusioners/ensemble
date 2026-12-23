@@ -603,6 +603,10 @@ class TestFoldLosslessTesterLegs:
         # The OLD contradictory clause is ABSENT (removed by c5809f0a1).
         assert "a different body means a plain pok_upsert" not in question
         assert "so a different body means a plain pok_upsert instead" not in question
+        # ROUND-3 (cycle-3 craft): the CORRECTED sentence is PRESENT, so
+        # the pin covers BOTH directions (the absence above would also
+        # pass if the whole sentence were missing).
+        assert "Any other body means a plain pok_upsert." in question
         # The escape IS named — the assertion cannot pass vacuously.
         assert 'body_choice="candidate"' in question
         assert "writes your own body instead of the judge's proposal" in question
