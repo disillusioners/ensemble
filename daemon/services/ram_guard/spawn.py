@@ -750,6 +750,31 @@ _ROOT_FS_SCAN_TOOLS = frozenset({"grep", "rg", "ag", "find", "du"})
 #: one-file-system.
 _DU_VALUE_SHORTS = frozenset({"B", "d", "t", "X"})
 
+#: The ``du`` forms that carry an EXPLICIT DEPTH BOUND (the operator
+#: ruling, 2026-12-23 — the front door): a ``du`` that names a depth is
+#: NOT a full recursive scan, so the ROOT operand is not an offence for
+#: it.  The bound is ``-d N`` (the value in the NEXT token), ``-dN``
+#: (attached), ``--max-depth N`` (the value in the NEXT token) or
+#: ``--max-depth=N`` (attached).
+#:
+#: **``-x`` / ``--one-file-system`` IS NOT A DEPTH BOUND.**  It bounds
+#: the FILESYSTEM, not the DEPTH: ``du -x /`` still walks the whole root
+#: filesystem and stays REFUSED.  The house's disk census
+#: (``du -x -d1 /``) is allowed because of the ``-d1``, NOT because of
+#: the ``-x``.
+#:
+#: The short letter ``d`` is ALSO a value-taking letter (it is in
+#: :data:`_DU_VALUE_SHORTS`), so the two never disagree: the depth bound
+#: is detected at the SAME place in the operand walk — the first
+#: value-taking letter of the short cluster.  A value-taking letter
+#: BEFORE the ``d`` ends that scan (GNU getopt gives the rest of the
+#: cluster to it), so ``-Bd1`` is ``-B`` with the value ``d1`` and
+#: carries NO depth bound.
+_DU_DEPTH_BOUND_LETTER = "d"
+
+#: The ``du`` long option that carries the same EXPLICIT DEPTH BOUND.
+_DU_DEPTH_BOUND_LONG = "--max-depth"
+
 #: The ``du`` LONG options whose value is a SEPARATE token (never a path).
 #:
 #: AUDITED against GNU du's own ``--help`` — every entry below is printed
@@ -1010,12 +1035,15 @@ def _root_scan_path_operands(base: str, args: List[str]) -> List[str]:
     if base == "grep":
         return _root_scan_grep_argv(args)[1]
     if base == "du":
-        return _root_scan_du_paths(args)
+        # The DEPTH BOUND travels with the operands (one walk, one
+        # truth) — the caller that needs the flag reads it from
+        # :func:`_root_scan_du_paths` directly.
+        return _root_scan_du_paths(args)[0]
     return _root_scan_search_paths(base, args)
 
 
-def _root_scan_du_paths(args: List[str]) -> List[str]:
-    """The PATH operands of a ``du`` argv.
+def _root_scan_du_paths(args: List[str]) -> tuple:
+    """``(paths, depth_bounded)`` for ONE ``du`` argv.
 
     ``du`` takes NO PATTERN and recurses BY DEFAULT, so EVERY non-option
     operand is a path — the ROOT operand alone is the offence (the same
@@ -1025,6 +1053,27 @@ def _root_scan_du_paths(args: List[str]) -> List[str]:
     for a path; an option written ``--max-depth=1`` carries its own value
     and consumes nothing.
 
+    **THE DEPTH BOUND (the operator ruling, 2026-12-23).**  A ``du``
+    invocation that carries an EXPLICIT DEPTH BOUND is NOT a full
+    recursive scan, so the ROOT operand is not an offence for it.  The
+    bound is ``-d N`` (the value in the NEXT token), ``-dN`` (attached),
+    ``--max-depth N`` (the value in the NEXT token) or ``--max-depth=N``
+    (attached).
+
+    The bound is detected in THIS walk — the SAME token walk that finds
+    the operands — so the short-cluster rule is the walker's own: the
+    scan ENDS at the FIRST value-taking letter of the cluster (GNU
+    getopt gives it the rest of the cluster), so a ``d`` letter counts
+    (``-d1``, ``-xd1``) while a value-taking letter BEFORE the ``d``
+    ends the scan (``-Bd1`` is ``-B`` with the value ``d1`` and carries
+    NO depth bound).
+
+    **``-x`` DOES NOT DISCHARGE IT.**  ``-x`` / ``--one-file-system``
+    bounds the FILESYSTEM, not the DEPTH: ``du -x /`` still walks the
+    whole root filesystem and stays REFUSED.  The house's disk census
+    (``du -x -d1 /``) is allowed because of the ``-d1``, NOT because of
+    the ``-x``.
+
     **The ROOT SET STAYS ``/`` ONLY.**  ``/proc`` and ``/sys`` are NOT
     refused (the operator settled it: the port_holder's own
     ``/proc/*/fd`` walk must stay legal), so ``du -sh /proc/1234/fd``
@@ -1033,6 +1082,7 @@ def _root_scan_du_paths(args: List[str]) -> List[str]:
     the alternative the refusal names is a TARGETED path, not a flag.
     """
     paths: List[str] = []
+    depth_bounded = False
     skip_next = False
     for token in args:
         if skip_next:
@@ -1040,6 +1090,11 @@ def _root_scan_du_paths(args: List[str]) -> List[str]:
             continue
         if token.startswith("--"):
             name, has_value, _value = token.partition("=")
+            if name == _DU_DEPTH_BOUND_LONG:
+                # THE DEPTH BOUND — the long form.  The value may be the
+                # NEXT token (``--max-depth 1``) or attached
+                # (``--max-depth=1``); BOTH spellings are the bound.
+                depth_bounded = True
             if not has_value and name in _DU_VALUE_LONGS:
                 skip_next = True
             continue
@@ -1047,13 +1102,20 @@ def _root_scan_du_paths(args: List[str]) -> List[str]:
             cluster = token[1:]
             for offset, letter in enumerate(cluster):
                 if letter in _DU_VALUE_SHORTS:
+                    if letter == _DU_DEPTH_BOUND_LETTER:
+                        # THE DEPTH BOUND — the short form.  The scan ENDS
+                        # at the FIRST value-taking letter (GNU getopt
+                        # gives it the rest of the cluster), so a ``d``
+                        # AFTER such a letter is that letter's value and
+                        # is NOT a depth bound.
+                        depth_bounded = True
                     # ``-d 1`` (the value is the NEXT token) or ``-d1``
                     # (the value is inside this token).
                     skip_next = offset + 1 == len(cluster)
                     break
             continue
         paths.append(token)
-    return paths
+    return paths, depth_bounded
 
 
 def _root_scan_segment_offends(base: str, args: List[str]) -> bool:
@@ -1061,10 +1123,26 @@ def _root_scan_segment_offends(base: str, args: List[str]) -> bool:
 
     grep needs an explicit recursion flag; rg / ag / find traverse by
     default (F1 — operator ruling: REFUSE root-wide scans).
+
+    **``du`` is the ONE bounded exception (the operator ruling,
+    2026-12-23).**  A ``du`` that carries an EXPLICIT DEPTH BOUND
+    (``-d N`` / ``-dN`` / ``--max-depth N`` / ``--max-depth=N``) is not
+    a full recursive scan, so its ROOT operand is not an offence.  The
+    bound is read from the SAME operand walk (see
+    :func:`_root_scan_du_paths`), so the two can never disagree.
+    ``-x`` / ``--one-file-system`` is NOT a depth bound and does not
+    discharge the refusal.
     """
     if base == "grep":
         recursive, paths = _root_scan_grep_argv(args)
         if not recursive:
+            return False
+    elif base == "du":
+        paths, depth_bounded = _root_scan_du_paths(args)
+        if depth_bounded:
+            # THE DEPTH BOUND — the ROOT operand is not an offence for a
+            # depth-bounded ``du`` (the house's disk census:
+            # ``du -x -d1 /``).
             return False
     else:
         paths = _root_scan_path_operands(base, args)
