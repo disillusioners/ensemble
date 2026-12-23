@@ -92,3 +92,91 @@ measured wall 313 s < 420.
   follow-up, needs overlay plumbing in the mutation pack (see the note above).
 * S6 (the (g) sha `cb2c4b12…`) — still the tester's to confirm against a recorded arm row.
 * The cut slot re-derives to ≥ `.136`.
+
+
+---
+
+## ADDENDUM (2026-12-23, post-certification) — the two gate-coverage gaps closed
+
+**Tree: `6cff6a9f7e833036e4813561cf77d7f415094e87`** (clean) on top of `3a5465e66` (the certified tree).
+**No product change** — the two gaps were coverage, not behaviour.
+
+### 🔴 Gap 1 — the await-collapse class had NO committed mutant
+
+The tester proved the defect ad hoc (`assert 'exhausted' in ['stand-down' × 6]`): the lane stands down
+forever and never exhausts. **Root cause:** `monitor.py:1545`'s main-up wrapper is
+`return bool(await _maybe_await(self._main_up_fn()))`. Collapse the await →
+`bool(self._main_up_fn())` → `bool(<coroutine>)` is ALWAYS True → guard 1 never fires, the stand-down
+streak never advances, the `main-not-up` exhaustion is UNREACHABLE.
+
+**Why no committed mutant covered it:** the existing pins override `_main_up` **above** the wrapper, so
+they never exercise the await; the mutation set had only M8 (guard removal — a different class).
+
+**The leg** (`tests/unit/satellites/test_monitor_mutation.py`, plain pytest — **2 → 3 tests**): the
+mutant collapses the wrapper's await; the drive injects an **ASYNC `main_up_fn` returning False through
+the wrapper** and asserts **both sides**:
+* the SHIPPED wrapper: `TICK_STAND_DOWN` first, `TICK_EXHAUSTED` in the results, and an alarm whose
+  detail names `main-not-up` (the streak is loud);
+* the COLLAPSED wrapper: **no** `main-not-up` alarm — the exhaustion is unreachable.
+A collapse therefore turns the shipped-side assertions RED ✓.
+
+**Two mechanisms found while landing it (both recorded in the leg):**
+* the leg is **sync** (`def`, not `async def`) — `asyncio.run` inside pytest-asyncio's running loop
+  raises and leaves the coroutine never awaited (the (e) leg is sync for the same reason);
+* the mutant's leftover coroutine raises a `RuntimeWarning` — that warning IS the defect being
+  demonstrated (pytest reports `3 passed, 1 warning`).
+
+### 🟡 Gap 2 — the proc-root seam gate was unpinned
+
+The property holds at runtime (both branches proven; the S5 helper resolves `/proc`; no second
+unwarned seam), but no pin turned red if the TESTMODE gate were removed. **Two new cases in the
+hand-back pack** (its wall is 50 s — room):
+* **caseR6** — `ENSEMBLE_PROC_ROOT` points at the fake tree and the marker is **NOT** 1 ⇒ the seam is
+  ignored: the fake tree **cannot influence the verdict** (`release=v0.32.131` absent, `satellite
+  rolled: ok` absent, the verdict is `UNDETERMINED release-unresolved … proc_root=/proc`), and the
+  ignore is announced **LOUDLY** (`IGNORED — the proc-root seam is TEST-ONLY … reading /proc`).
+* **caseR7** — the marker **IS** 1 ⇒ the seam is honoured: the fake tree's release IS read
+  (`satellite rolled: ok … release=v0.32.131`) and the redirect is announced
+  (`TEST MODE — the release read is redirected to ENSEMBLE_PROC_ROOT=…`).
+
+**Where the announces are asserted — and why:** the release read runs in a subshell whose stderr the
+check swallows (`2>/dev/null` on the release-of-pid call — the pre-existing, **DEFERRED** gap), so the
+announces never reach the check's stdout. They DO reach the narrative log (`_warn` →
+`ENSEMBLE_UPGRADE_LOG_FILE`), so the cases assert them there. Corollary: with a log file set, `_log`
+writes to the **file only** (the verdict leaves stdout) — so R7's verdict assertions read the log, and
+R6's absence checks read the **combined** output+log (an absence checked against stdout alone would be
+vacuous).
+
+### The pack header arithmetic (monitor-pins)
+
+`M5-M19 (15) + M23, M24, M25-OUTER, M26, M27, M31, M32 (7) = 22` RED-producing legs; the **23**
+`expect_green` call sites are the BASELINE plus those 22 legs — a separate count, not a 23rd leg. The
+pack's behaviour is untouched (comment only).
+
+### The executed receipt (tree `6cff6a9f7`, working tree clean)
+
+```
+=== MUTATION MODULE (plain pytest) ===  3 passed, 1 warning in 0.59s   (the warning IS the defect)
+=== UNIT DIR ===                         511 passed, 1 warning in 11.20s
+=== SYNTAX + COMPILE ===                 SHELL_SYNTAX_ALL_OK / COMPILE_OK
+pack=satellites_promote_handback_test.sh  rc=0  RESULT: PASS  [count] OK: exactly 110 assertions
+                                            wall 53 s
+        [caseR6] OK: 'IGNORED — the proc-root seam is TEST-ONLY' · 'reading /proc'
+                    absent 'release=v0.32.131' · absent 'satellite rolled: ok'
+                    journal: satellite rolled: UNDETERMINED release-unresolved … proc_root=/proc
+        [caseR7] OK: 'satellite rolled: ok (…)' · 'release=v0.32.131'
+                    'TEST MODE — the release read is redirected to ENSEMBLE_PROC_ROOT='
+```
+The hand-back pack's asserted count rose **99 → 110** (the two new cases' eleven assertions), and the
+`[count]` check keeps it honest: a silently skipped or lost case lowers it and the pack FAILS.
+
+### For the tester / approver
+* The two touched legs: the new await-collapse mutant (plain pytest, 3 passed) and the hand-back
+  pack's caseR6/caseR7 (110 assertions, PASS).
+* The monitor-pins pack is **behaviour-untouched** (a comment) — no re-run needed for the arithmetic.
+* Still open from earlier cycles: the `promote.sh` mutation leg (the hand-back placement/order pin has
+  no mutation coverage — it needs overlay plumbing in the mutation pack), S6 (the (g) sha against a
+  recorded arm row), and the deferred `2>/dev/null` stderr gap (now characterised: the seam's warns
+  reach the log, not the check's stdout).
+* The lane tip is 52 commits behind `origin/latest` (`0.32.139`): the giter re-syncs at the cut and the
+  tester re-verifies the ten diverged files that hold the repair.
