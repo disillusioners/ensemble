@@ -1007,6 +1007,25 @@ assert_contains "caseR7" "$(journal_last_detail satellite_rolled)" "testmode=1"
 if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseR7] OK: rc=0 (the seam honoured with the marker — the fake tree's release is read)"; else echo "[caseR7] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
 stop_listeners || FAIL=1
 
+echo "=== case R9: an UPPERCASE live token (@LIVE) is STILL live => the seam is OFF (fail closed) ==="
+cp "$SATHB_STUB_UNIT" "$SCRATCH/unit_allowed.r9.bak"
+printf '%s\n' "ensemble-satellite-views@LIVE.service" > "$SATHB_STUB_UNIT"
+ln -sf "$FAKE_RELEASE_ROOT/v0.32.131/ensemble-prod" "$FAKE_PROC/4242/exe"
+start_listener 200
+sleep 0.5
+rm -f "$SCRATCH/hb-log-r9"
+OUT="$(ENSEMBLE_SATELLITES_HANDBACK_TARGETS="ensemble-satellite-views@LIVE.service|$LISTEN_PORT|/views/livez" ENSEMBLE_SATELLITES_HANDBACK_HOST=127.0.0.1 ENSEMBLE_UPGRADE_LOG_FILE="$SCRATCH/hb-log-r9" satellite_handback_check 2>&1)"
+RC=$?
+R9_LOG="$(cat "$SCRATCH/hb-log-r9" 2>/dev/null || true)"
+assert_contains "caseR9" "$R9_LOG" "the proc-root seam can never arm in a LIVE promote"
+# The seam was NOT used ⇒ the fake tree cannot influence the verdict and the row
+# carries NO disclosure.
+assert_contains "caseR9" "$(journal_last_detail satellite_rolled)" "satellite rolled: UNDETERMINED release-unresolved"
+assert_absent "caseR9" "$(journal_last_detail satellite_rolled)" "testmode=1"
+if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseR9] OK: rc=0 (an uppercase live token is still live — the seam stays off)"; else echo "[caseR9] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
+stop_listeners || FAIL=1
+cp "$SCRATCH/unit_allowed.r9.bak" "$SATHB_STUB_UNIT"
+
 echo "=== case R8: a MALFORMED unit spec (no @<env>.service) => UNRESOLVED => the target is skipped (never a verdict) and the seam FAILS CLOSED ==="
 fresh_install "caseR8"
 unset _SAT_SELF_ENV_DONE _SAT_SELF_ENV
@@ -1041,7 +1060,7 @@ fi
 # — a cut line range once removed case 2's body and the pack still printed a
 # number). 99 = the 97 of cycle 3 + the two effective-knob assertions (case1,
 # caseP7). This check adds nothing to the count; it only fails on a mismatch.
-EXPECTED_ASSERTIONS=121
+EXPECTED_ASSERTIONS=125
 if [ "$PASS_COUNT" -eq "$EXPECTED_ASSERTIONS" ]; then
     echo "[count] OK: exactly $PASS_COUNT assertions passed (expected $EXPECTED_ASSERTIONS)"
 else

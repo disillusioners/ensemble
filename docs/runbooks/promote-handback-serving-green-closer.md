@@ -522,11 +522,21 @@ Environment:
   only — 2026-12-23; the token IS the gate: the target's own identity). Default
   `/proc`. For a **live** token the seam is **disabled with a loud warn** (it
   can never arm in a live promote), and an UNRESOLVED token (no `@`, or an
-  empty segment) **fails closed** — the target is skipped and the seam stays
-  off. When the seam IS honoured, every `satellite_rolled` row it produces
-  carries the disclosure **`testmode=1`** — a redirected read can never be
-  mistaken for a production verdict (the ROW is marked, not merely the
-  narrative log). This is NOT an operator knob.
+  empty segment) **fails closed**. The **skip** applies to the no-`@` variant
+  ONLY: a name that carries `@` — even `x@.service`, whose token is empty — is
+  accepted by the parser and checked normally against `/proc`; only the SEAM
+  fails closed for it. When the seam IS honoured, every `satellite_rolled` row
+  it produces carries the disclosure **`testmode=1`** — a redirected read can
+  never be mistaken for a production verdict (the ROW is marked, not merely
+  the narrative log). This is NOT an operator knob.
+  * The env token is taken after the **first** `@` and cut at the **first** `.`
+    — `a@b@dev.service` ⇒ the token `b@dev` ⇒ the dev/sandbox branch (the
+    explicit test marker is still required). The LIVE comparison is
+    **case-insensitive**: `@LIVE`/`@Live` are live targets too (the seam off).
+  * An **empty** `ENSEMBLE_SATELLITES_HANDBACK_TARGETS` is **NOT** "no targets":
+    the `:-` default falls back to the LIVE row (fail-safe — the hand-back
+    still judges the live satellite). "No targets" needs an explicitly empty
+    target list (e.g. `;;`).
 - The comparison is BYTE-IDENTICAL on the v-prefixed basename (`v0.32.131` ==
   `v0.32.131`): a non-v label reads as a MISMATCH — a FAILED verdict, never a
   false ok.

@@ -15374,15 +15374,19 @@ _satellite_handback_check_target() {
     # every row this target produces carries the `testmode=1` disclosure when
     # the seam WAS used — a redirected read can never be mistaken for a
     # production verdict (the ROW is marked, not merely the narrative log).
-    local env_token seam=0 seam_mark=""
+    local env_token env_token_lc seam=0 seam_mark=""
     # A MALFORMED spec (no `@`, or an empty env segment) is UNRESOLVED ⇒ the
     # seam FAILS CLOSED (2026-12-23): the token is NEVER the whole unit name.
+    # The token is taken after the FIRST `@` and cut at the first `.`
+    # (a@b@dev.service ⇒ b@dev), and the LIVE comparison is CASE-INSENSITIVE
+    # (N5, 2026-12-23): `@LIVE`/`@Live` are live targets too ⇒ the seam OFF.
     env_token=""
     case "$unit" in
         *@*) env_token="${unit#*@}"; env_token="${env_token%%.*}" ;;
     esac
+    env_token_lc="$(printf '%s' "$env_token" | tr '[:upper:]' '[:lower:]')"
     if [ "${ENSEMBLE_PROC_ROOT:-/proc}" != "/proc" ]; then
-        case "$env_token" in
+        case "$env_token_lc" in
             live)
                 _warn "satellite handback: ENSEMBLE_PROC_ROOT=$ENSEMBLE_PROC_ROOT DISABLED — the proc-root seam can never arm in a LIVE promote; reading /proc"
                 ;;
@@ -15393,7 +15397,7 @@ _satellite_handback_check_target() {
                 if [ "${ENSEMBLE_SATELLITES_HANDBACK_TESTMODE:-0}" = "1" ]; then
                     seam=1
                     seam_mark=" testmode=1"
-                    _warn "satellite handback: TEST MODE — the release read is redirected to ENSEMBLE_PROC_ROOT=$ENSEMBLE_PROC_ROOT (a fake tree; never a production verdict)"
+                    _warn "satellite handback: TEST MODE — the release read is redirected to ENSEMBLE_PROC_ROOT=$ENSEMBLE_PROC_ROOT (a fake tree — every row it produces carries the testmode=1 disclosure, so a redirected read can never be mistaken for a production verdict)"
                 else
                     _warn "satellite handback: ENSEMBLE_PROC_ROOT=$ENSEMBLE_PROC_ROOT IGNORED — the proc-root seam is TEST-ONLY (set ENSEMBLE_SATELLITES_HANDBACK_TESTMODE=1 in a pack); reading /proc"
                 fi
