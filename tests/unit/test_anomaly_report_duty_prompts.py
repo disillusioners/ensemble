@@ -97,17 +97,23 @@ HOME_ORDER: tuple[str, ...] = ("rule.md", "workflow.md", "soul.md")
 #: video-capturer / video-editor / video-verifier), each carrying the
 #: byte-identical duty block appended to its ``rule.md``; its fix-round-1
 #: recount found the pre-sonic walk pin stale by one.
-#: KNOWN PRE-EXISTING RED at base: ``agents/canary/rule.md`` carries NO
-#: duty block (byte-identity test REDs; canary is an existing agent —
-#: outside the scaffold's write scope; remediation is activation-day).
+#: REMEDIATED (the activation-day fix landed): ``agents/canary/rule.md`` now
+#: CARRIES the byte-identical duty block as its LAST top-level section — the
+#: byte-identity check PASSES for canary.  The "KNOWN PRE-EXISTING RED at
+#: base" note that stood here earlier (canary carried NO duty block; the
+#: scaffold's write scope excluded it) is no longer true.
 #: MERGE 2026-11-13 (video-team -> latest): 49 walk (latest) + 4 video
 #: = 53 walk + 2 specials = 55 total.
 #: 2026-12-22 (BA agent lane — the ``ba`` agent dir): the new agent
 #: carries the byte-identical duty block as the LAST top-level section
 #: of its ``rule.md`` → 54 walk + 2 specials = 56 total.
 #: (Prior values before this change: 53 walk / 55 total.)
-EXPECTED_TOTAL = 56
-EXPECTED_WALK = 54
+#: 2026-12-22 (futurer agent lane — the ``futurer`` agent dir): the new
+#: agent carries the byte-identical duty block as the LAST top-level
+#: section of its ``rule.md`` → 55 walk + 2 specials = 57 total.
+#: (Prior values before this change: 54 walk / 56 total.)
+EXPECTED_TOTAL = 57
+EXPECTED_WALK = 55
 EXPECTED_SPECIALS = 2
 
 #: The underscore specials — the two dirs the id-collapsed walk skips.
@@ -149,6 +155,15 @@ SEAL_FILE = REPO_ROOT / "tests" / "test_chart_image_delivery_e2e.py"
 #: replaced), PLUS the prompt-assent P1 K-3 row — a DELIBERATE, single-file
 #: re-pin (see that row's own comment).  The anti-blanket pin asserts these
 #: MOVED — a re-pin that did not move them would be cosmetic.
+#:
+#: THE VALUES HERE ARE THE C8-ERA PRIORS, FROZEN AT C8 BY DESIGN — they are
+#: NOT the seal file's "immediate prior" values.  For the rows re-pinned
+#: AGAIN after C8 (``agents/ari/rule.md``, ``agents/ari/workflow.md`` and the
+#: others) the seal file's dated comments carry a LATER prior value, so the
+#: value recorded here looks "stale" beside them.  That is BY DESIGN: this
+#: dict is the C8 baseline, frozen, so the anti-blanket pin keeps its teeth
+#: on every row whose bytes moved since C8.  A value here that MATCHES the
+#: seal row's current value would be the defect (the re-pin did not move).
 SEAL_REPINNED_BASE_VALUES: dict[str, str] = {
     "agents/approver/rule.md": "c09bfb29441e843bd87f8848b8b666c3b9fd4df8ada1b62f9ea5b57cf3d666ae",
     "agents/approver[v2]/rule.md": "c09bfb29441e843bd87f8848b8b666c3b9fd4df8ada1b62f9ea5b57cf3d666ae",
@@ -223,14 +238,20 @@ SEAL_UNTOUCHED_BASE_VALUES: dict[str, str] = {
 #: MERGE 2026-11-13 (video-team -> latest): +16 video-team artifacts
 #: = 217, recounted from the merged manifest.
 #: 2026-12-22 (BA agent lane — the ``ba`` agent dir): +4 BA prompt
-#: artifacts = 221 (the baseline is re-stamped by the integration lane;
-#: until then this count pin is RED BY DESIGN — the manifest still
-#: carries the pre-BA 217 rows).
+#: artifacts = 221 (the manifest re-stamp happened in the SAME change —
+#: the pin is GREEN at 221 on both sides of the move; there is NO
+#: red-by-design window to chase).
 #: (Prior value before this change: 217.)
+#: 2026-12-22 (futurer agent lane — the ``futurer`` agent dir): +4
+#: futurer prompt artifacts (soul / rule / workflow / tools_note) =
+#: 225, re-stamped in the SAME change by the ONE generator run; the
+#: skill-set file and its template directory contribute ZERO rows (the
+#: generator covers DEPTH-2 prompt artifacts only).
+#: (Prior value before this change: 221.)
 #: The COUNT is pinned so a NEW versioned artifact cannot appear
 #: silently.  PIN = GENERATOR OUTPUT COUNT.
 BASELINE_FILE = AGENTS_DIR / ".prompt-artifacts.sha256"
-BASELINE_EXPECTED_ENTRIES = 221
+BASELINE_EXPECTED_ENTRIES = 225
 
 
 # ---------------------------------------------------------------------------

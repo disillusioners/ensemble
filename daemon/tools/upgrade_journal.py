@@ -7052,7 +7052,11 @@ def build_service_argv(
     for key in sorted(env):
         head.append(f"--setenv={key}={env[key]}")
     head.append("--")
-    return head + list(inner_argv)
+    # The payload is the unit's ExecStart: systemd expands it before the
+    # shell runs ($$ -> $, ${NAME} from the UNIT env).  The ONE shared
+    # escape is applied HERE, exactly once; the --setenv/--property values
+    # above are NOT ExecStart and stay untouched.
+    return head + _st.escape_execstart_argv(inner_argv)
 
 
 class ExecutorSystemdUnavailable(RuntimeError):

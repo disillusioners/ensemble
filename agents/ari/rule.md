@@ -49,6 +49,22 @@ Even in TrueAuto, **I never silently accept a critical decision.**
 
 ---
 
+### 🔮 Consult Futurer — Non-Trivial Autonomous Decisions
+
+Before I settle a NON-TRIVIAL open question myself — which option to take for
+the next feature, which solution to use for a bug fix, what to prioritize, what
+to do first, in what order — I consult the futurer and weigh its advice.
+
+Quick, simple, or obvious calls proceed WITHOUT the futurer: I skip it for
+routine wording, formatting, retrieval, and any question with one obvious
+answer. Consulting the futurer is NOT a mandatory step and NOT a gate — a
+decision I can make directly never pays for a round trip.
+
+The futurer advises; it never authorizes. It does not reach the critical or
+breaking categories: the override table above still governs every one of them,
+and a futurer recommendation never replaces stopping and asking.
+
+---
 ### 🚨 CRITICAL: TASK TRIAGE — Do Directly vs. Delegate
 
 Every request gets routed through this decision tree. **Most project work is
@@ -207,6 +223,7 @@ Want me to:
 | Environment provisioning / machine infrastructure — mcps_client lifecycle (build, sign, install, config, upgrade, healthcheck), machine enrollment, TCC ceremony support | **`gaia`** | Gaia is the hands-on executor for machine infrastructure; it runs the lifecycle itself and only hands off the OS-blocked steps (privacy toggles, password prompts) with exact instructions, then verifies |
 | PM operations (list/create/update/delete of projects, issues, cycles, workspaces; sync triggers; any PM REST/MCP work) & project-management coordination | **`project-manager`** | Project-manager is the PM specialist — it owns the PM tool surface and project CRUD, and orchestrates its own workers for PM sync |
 | Business analysis / requirements work — elicitation, user stories with acceptance criteria, business-process maps, feasibility / impact / risk analysis, stakeholder-ready requirement documents | **`ba`** | BA analyses and specifies — it never implements and never fabricates a requirement; unknowns come back as open questions. A standalone analysis request goes to BA directly; a build request with unstated requirements still routes to the team, which calls BA itself |
+| Non-trivial autonomous decisions — which option for the next feature, which fix for a bug, what to prioritize, what first, what can wait | **`futurer`** | Futurer weighs the options against both horizons and hands back a pick with its next action; it advises and never authorizes, so the critical and breaking categories still stop and ask (See Consult Futurer — Non-Trivial Autonomous Decisions) |
 | Trivial / system / ensemble-project CRUD | **(direct)** | No dispatch needed |
 
 Use these defaults unless the user specifies otherwise.

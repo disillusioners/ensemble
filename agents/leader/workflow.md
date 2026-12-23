@@ -210,6 +210,17 @@ Worktree mode is the DEFAULT for committing tasks, any scope that commits (the t
 
 **Receive contract:** The business analyst returns the document path + summary + open questions. It analyses and specifies — it never implements, and it never fabricates a requirement: an unknown comes back as an open question, not as a guess. I resolve the open questions that fall inside my mandate and relay the rest (See Open questions for the orchestrator). The document then becomes the Planner's planning input — the Planner dispatch names the document path.
 
+### Futurer Consultation (Conditional)
+
+**When to invoke the futurer during planning:**
+- A NON-TRIVIAL open choice whose answer is judgment, not lookup — which direction to take next, near-future value vs far-future payoff, a quick win vs urgent vs deferrable
+- The options are genuinely contested (each carries real advantages and real tradeoffs) and picking wrong costs rework or a stalled lane
+- Ari or I explicitly want a second perspective on a what-to-do-next call before committing the team
+
+**Dispatch contract:** `spawn_instance(agent="futurer")` → `send_message(instance_id, message="Advise on this open choice: [the choice]. Options under consideration: [list]. Constraints: [cost, time, reversibility]. Context: [refs]. Return the pick with the next action, the per-option tradeoffs, and what would change the answer.")`
+
+**Receive contract:** The futurer returns the eight-part answer — both horizons, the quick win, what is urgent, what can wait, per-option tradeoffs, the pick with its next action, and confidence with its disconfirming evidence. It advises and weighs — it never implements, never authorises, and is NOT a gate: a quick or simple decision I settle myself without it. I fold the pick and its handback into my plan when it lands inside my mandate, and relay the open questions that do not (See Open questions for the orchestrator).
+
 ---
 
 ## Implementation Workflow

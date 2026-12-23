@@ -16,6 +16,41 @@ two sibling switches (both OFF at build); the ``pok_gate_answer``
 registration (KNOWN_TOOL_NAMES 269 → 270); the gate slot (a no-op
 short-circuits BEFORE the gate; a supersede IS judged).
 
+The LOSSLESS INTENTIONAL-SUPERSEDE (fold) legs (the POK write-gate
+lossless-fold commission, anomaly 90dd8f71) — ``pok_upsert`` gains
+``intentional_supersede`` + ``carries`` and ``pok_gate_answer`` gains
+``body_choice``:
+
+* L1 — a fold whose CANDIDATE body drops a declared carry clause is
+  REFUSED with ``pok_fold_fact_loss`` (the missing clause is named);
+  NOTHING is written (the ACTIVE row set is unchanged) and a ledger
+  row records the refusal (``executed=False`` + the code in
+  ``judge_explanation``).
+* L2 — a LOSSLESS fold is stored BYTE-FOR-BYTE (the curator's body
+  verbatim, ``content_sha256`` = sha256 of it) and the ACTIVE row COUNT
+  is unchanged (a supersede, never an insert).
+* L3 — the judge's ``proposed_body`` is persisted ONLY when EXPLICITLY
+  selected: on a MARKER gate a plain CONFIRM stores the curator's body
+  (the judge's distinctive text is ABSENT); ``body_choice="proposed"``
+  is REFUSED on a marker gate (``pok_fold_body_choice_forbidden``,
+  nothing written, the pending stays answerable); on an ORDINARY merge
+  ASK a plain CONFIRM keeps the LEGACY behaviour (the judge's
+  ``proposed_body`` IS written) while ``body_choice="candidate"``
+  stores the curator's body; an invalid ``body_choice`` refuses
+  (``pok_gate_body_choice_invalid``) WITHOUT consuming the pending.
+* L4 — a marker without ``carries`` refuses
+  (``pok_fold_carries_required``); nothing is written.
+* L5 — a carry clause that is not a clause of the TARGET row's body
+  refuses (``pok_fold_carry_not_in_target``); nothing is written.
+* L6 — a marker on a slug with no ACTIVE row refuses
+  (``pok_fold_no_target``); nothing is written.
+* L7 — a marker gate NEVER takes the no_delta no-write branch: the
+  curator's new facts are written.
+* L8 — a plain ``pok_upsert`` (no marker) is byte-unchanged: no
+  carries required, no refusal, the ordinary merge ASK path intact.
+* L9 — the no_delta merge still stamps the target's ``verify_count``
+  AND the ADMISSION ledger row NAMES the stamp's basis.
+
 The judge is REPLACED by a deterministic stub in every exercise — no
 LLM, no network, no live store (a scratch in-memory SQLite engine).
 """
@@ -670,6 +705,14 @@ class TestMergeLegs:
         # The target's verify_count was stamped (the first real writer).
         stamped = POKRepository(tool_env.engine).get(target.id)
         assert (stamped.verify_count or 0) >= 1
+        # The ADMISSION ledger row NAMES the stamp and its basis (the side
+        # effect must be VISIBLE in the ledger, not just in the store).
+        admission = [
+            r for r in _ledger(tool_env) if r.phase == "ADMISSION" and r.gate_id == "g-merge"
+        ]
+        assert admission
+        assert "verify_count was stamped by this merge" in (admission[0].judge_explanation or "")
+        assert "gate corroboration" in (admission[0].judge_explanation or "")
 
     def test_a_delta_merge_asks_by_default_and_executes_on_confirmation(
         self, tool_env, monkeypatch
@@ -705,6 +748,86 @@ class TestMergeLegs:
         assert len(rows) == 1
         assert rows[0].slug == "target-01"
         assert rows[0].body == "the target row body plus the nuance"
+
+    def test_the_merge_ask_question_is_not_self_contradictory(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """W4 (cycle 2) — the ASK question names the body_choice escape as
+        the way to write YOUR OWN body; it must not also claim that a
+        different body means a plain pok_upsert (the escape IS a
+        different body and needs no re-mint)."""
+        _enforce(monkeypatch)
+        self._seed_target(tool_env)
+        _install_judge(
+            monkeypatch,
+            GateVerdict(
+                verdict="MERGE",
+                family="redundancy",
+                gate_id="g-w4",
+                target_slug="target-01",
+                merge_kind="delta",
+                proposed_body="the target row body plus the nuance",
+                proposed_body_sha256="deadbeef",
+            ),
+        )
+        tools = _tools(tool_env)
+        out = tools[0].invoke(
+            {"slug": "new-w4", "body": "the same fact", "reason": "the invariant"}
+        )
+        assert out["action"] == "confirmation_required"
+        question = out["question"]
+        assert 'body_choice="candidate"' in question
+        assert "Any other body means a plain pok_upsert." in question
+
+    def test_the_auto_policy_fold_passes_the_target_baseline(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """MUST-DO 3 (cycle 2) — the AUTO-policy immediate-execute path runs
+        a SECOND synchronous upsert; it must carry the mint-time target
+        baseline, or ``pok_fold_target_changed`` is never evaluated there."""
+        _enforce(monkeypatch)
+        _fold_target(tool_env)
+        _install_judge(
+            monkeypatch,
+            GateVerdict(
+                verdict="MERGE",
+                family="redundancy",
+                gate_id="g-auto-fold",
+                target_slug="fold-01",
+                merge_kind="delta",
+                proposed_body=JUDGE_PROPOSAL,
+                proposed_body_sha256="deadbeef",
+            ),
+        )
+        from daemon.services.settings_service import SettingsService
+
+        SettingsService(engine=tool_env.engine).set_override(
+            "pok_gate.merge_policy", "AUTO"
+        )
+        seen: list[dict] = []
+        from daemon.services import pok_service as _ps
+
+        original = _ps.POKService.upsert
+
+        def _spy(self, **kwargs):
+            seen.append(kwargs)
+            return original(self, **kwargs)
+
+        monkeypatch.setattr(_ps.POKService, "upsert", _spy)
+        tools = _tools(tool_env)
+        out = tools[0].invoke(
+            {
+                "slug": "fold-01",
+                "body": CANDIDATE_BODY,
+                "reason": "the invariant",
+                "intentional_supersede": True,
+                "carries": [CARRY_CLAUSE],
+            }
+        )
+        assert out["action"] == "merged"
+        # The SECOND (immediate-execute) call carries the baseline.
+        assert len(seen) >= 2
+        assert seen[-1].get("expected_target_body") == TARGET_BODY
 
     def test_a_pinned_target_is_routed_to_the_curator(self, tool_env, monkeypatch) -> None:
         """T8.12 — an untouchable target is NEVER auto-merged."""
@@ -1854,10 +1977,16 @@ class TestForkPins:
         assert "gate_id" not in fields
 
     def test_the_answer_tool_carries_no_body_field(self, tool_env) -> None:
-        """T11 — the G1 shape: the answer carries NO body."""
+        """T11 — the G1 shape: the answer carries NO body.
+
+        The fold commission adds ``body_choice`` — a body-SELECTION
+        knob (which stored body a CONFIRM persists), never a body
+        payload: the answer still carries no body of its own, so the
+        G1 shape (no free-text body field) holds."""
         tools = _tools(tool_env)
         fields = set(tools[3].args_schema.model_fields)
-        assert fields == {"gate_id", "answer", "project_id"}
+        assert "body" not in fields
+        assert fields == {"gate_id", "answer", "body_choice", "project_id"}
 
 # ── the post-gate pinned refusal (FINAL EVIDENCE NODE) ──────────────────────
 
@@ -2318,3 +2447,715 @@ class TestBypassGuard:
         assert out["content_class"] is None
         assert out["route_fired"] is False
         assert out["store"] == "pok"
+
+
+# ── the LOSSLESS INTENTIONAL-SUPERSEDE (fold) path ─────────────────────────
+#
+# The defect this closes (anomaly 90dd8f71): on a SUPERSET fold the
+# JUDGE'S rewrite won over the curator's body, and the judge's proposal
+# dropped target facts — the curator's new facts AND the target's facts
+# could both silently vanish. The marker (``intentional_supersede`` +
+# ``carries``) makes the fold deterministic: every declared clause of the
+# TARGET row's body must survive into the CANDIDATE body, and the judge's
+# rewrite is NEVER persisted on a marker gate.
+#
+# The judge is a deterministic stub in every leg (no LLM, no network).
+
+
+#: The TARGET row's body (the fold-from row).
+TARGET_BODY = "the deploy gate runs first and the ledger appends the row"
+
+#: A clause of the TARGET body the successor must still contain.
+CARRY_CLAUSE = "the ledger appends the row"
+
+#: A clause that is NOT in the TARGET body (a vacuous carry).
+FOREIGN_CLAUSE = "the auditor reconciles the census"
+
+#: The CANDIDATE body — the TARGET's facts PLUS a new one (a superset).
+CANDIDATE_BODY = (
+    "the deploy gate runs first and the ledger appends the row and the "
+    "promotion waits for the soak"
+)
+
+#: The CANDIDATE body with the carried clause DROPPED (the loss).
+LOSSY_BODY = "the deploy gate runs first and the promotion waits for the soak"
+
+#: The judge's distinctive proposal text — it must NEVER be stored on a
+#: marker gate (its presence in a stored body is the failure signal).
+JUDGE_PROPOSAL = "JUDGE REWRITE: drop the ledger clause and invert the outcome"
+
+
+def _fold_target(
+    tool_env, slug: str = "fold-01", body: str = TARGET_BODY, *, pinned: bool = False
+):
+    """Seed the ACTIVE fold-from row (the TARGET of the fold).
+
+    ``pinned=True`` seeds an UNTOUCHABLE fold-from row so the tier
+    pre-check routes the confirmation to the curator (GAP-1).
+    """
+    repo = POKRepository(tool_env.engine)
+    row = ProjectOperatingKnowledge(
+        project_id="p1",
+        slug=slug,
+        domain="other",
+        audience="operation",
+        audience_agents=None,
+        body=body,
+        provenance="observed",
+        status="active",
+        disputed=False,
+        superseded_by_id=None,
+        content_sha256="x",
+        created_by_agent="developer",
+        source_tier="agent",
+        pinned=pinned,
+    )
+    repo.insert(row)
+    return row
+
+
+def _active_rows(tool_env, project_id: str = "p1"):
+    return POKRepository(tool_env.engine).list_entries(
+        project_id, statuses=("active",)
+    )
+
+
+def _all_rows(tool_env, project_id: str = "p1"):
+    """Every row of the project (active + superseded)."""
+    return POKRepository(tool_env.engine).list_entries(
+        project_id, statuses=("active", "superseded"), include_superseded_of=True
+    )
+
+
+def _fold_refusal_rows(tool_env, project_id: str = "p1"):
+    """The ledger rows that record a fold refusal."""
+    return [
+        r
+        for r in _ledger(tool_env, project_id)
+        if "pok_fold_" in (r.judge_explanation or "")
+    ]
+
+
+class TestIntentionalSupersedeFold:
+    """The lossless intentional-supersede (fold) path — legs L1..L9."""
+
+    def _marker_judge(self, monkeypatch, *, target_slug="fold-01", merge_kind="delta"):
+        """A deterministic MERGE verdict with a LOSSY proposal."""
+        _install_judge(
+            monkeypatch,
+            GateVerdict(
+                verdict="MERGE",
+                family="redundancy",
+                gate_id="g-fold",
+                target_slug=target_slug,
+                merge_kind=merge_kind,
+                proposed_body=JUDGE_PROPOSAL,
+                proposed_body_sha256="deadbeef",
+            ),
+        )
+
+    # ── L1 — the lossy fold is REFUSED ────────────────────────────────────
+
+    def test_l1_a_fold_that_drops_a_declared_fact_is_refused(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """L1 — the candidate body MISSING a declared carry clause refuses."""
+        _enforce(monkeypatch)
+        _fold_target(tool_env)
+        tools = _tools(tool_env)
+        out = tools[0].invoke(
+            {
+                "slug": "fold-01",
+                "body": LOSSY_BODY,
+                "reason": "the invariant",
+                "intentional_supersede": True,
+                "carries": [CARRY_CLAUSE],
+            }
+        )
+        assert out["code"] == "pok_fold_fact_loss"
+        # The MISSING clause is NAMED.
+        assert CARRY_CLAUSE in out["error"]
+        # NOTHING was written: the ACTIVE row set is unchanged (no new
+        # row, no superseded row).
+        rows = _active_rows(tool_env)
+        assert [r.slug for r in rows] == ["fold-01"]
+        assert rows[0].body == TARGET_BODY
+        assert [r.slug for r in _all_rows(tool_env)] == ["fold-01"]
+        # A ledger row records the refusal.
+        refusals = _fold_refusal_rows(tool_env)
+        assert len(refusals) == 1
+        assert refusals[0].executed is False
+        assert "pok_fold_fact_loss" in refusals[0].judge_explanation
+        assert refusals[0].phase == "ADMISSION"
+        assert refusals[0].verdict == "REJECT"
+
+    # ── L2 — the lossless fold is stored byte-for-byte ───────────────────
+
+    def test_l2_a_lossless_fold_is_stored_byte_for_byte(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """L2 — the curator's body is stored VERBATIM (a supersede)."""
+        import hashlib
+
+        _enforce(monkeypatch)
+        _fold_target(tool_env)
+        self._marker_judge(monkeypatch)
+        tools = _tools(tool_env)
+        out = tools[0].invoke(
+            {
+                "slug": "fold-01",
+                "body": CANDIDATE_BODY,
+                "reason": "the invariant",
+                "intentional_supersede": True,
+                "carries": [CARRY_CLAUSE],
+            }
+        )
+        # The marker gate ASKS (the judge's rewrite never rides the
+        # pending) and nothing is written yet.
+        assert out["action"] == "confirmation_required"
+        assert out["intentional_supersede"] is True
+        assert out["carries"] == [CARRY_CLAUSE]
+        assert out["proposed_body"] is None
+        assert len(_active_rows(tool_env)) == 1
+        # The confirming answer executes the fold.
+        answer = tools[3].invoke({"gate_id": out["gate_id"], "answer": "yes, confirmed"})
+        assert answer["written"] is True
+        rows = _active_rows(tool_env)
+        # The ACTIVE row COUNT is unchanged (a supersede, not an insert).
+        assert len(rows) == 1
+        assert rows[0].slug == "fold-01"
+        # STORED BYTE-FOR-BYTE.
+        assert rows[0].body == CANDIDATE_BODY
+        assert rows[0].content_sha256 == hashlib.sha256(
+            CANDIDATE_BODY.encode("utf-8")
+        ).hexdigest()
+
+    # ── L3 — the judge's rewrite is persisted ONLY when selected ─────────
+
+    def test_l3_a_marker_gate_never_stores_the_judge_rewrite(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """L3 — marker + CONFIRM (no body_choice) stores the CANDIDATE."""
+        _enforce(monkeypatch)
+        _fold_target(tool_env)
+        self._marker_judge(monkeypatch)
+        tools = _tools(tool_env)
+        out = tools[0].invoke(
+            {
+                "slug": "fold-01",
+                "body": CANDIDATE_BODY,
+                "reason": "the invariant",
+                "intentional_supersede": True,
+                "carries": [CARRY_CLAUSE],
+            }
+        )
+        tools[3].invoke({"gate_id": out["gate_id"], "answer": "yes, confirmed"})
+        rows = _active_rows(tool_env)
+        assert rows[0].body == CANDIDATE_BODY
+        # The judge's distinctive text is ABSENT.
+        assert JUDGE_PROPOSAL not in rows[0].body
+
+    def test_l3_b_the_proposed_body_choice_is_refused_on_a_marker_gate(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """L3 — marker + body_choice='proposed' is REFUSED."""
+        _enforce(monkeypatch)
+        _fold_target(tool_env)
+        self._marker_judge(monkeypatch)
+        tools = _tools(tool_env)
+        out = tools[0].invoke(
+            {
+                "slug": "fold-01",
+                "body": CANDIDATE_BODY,
+                "reason": "the invariant",
+                "intentional_supersede": True,
+                "carries": [CARRY_CLAUSE],
+            }
+        )
+        answer = tools[3].invoke(
+            {
+                "gate_id": out["gate_id"],
+                "answer": "yes, confirmed",
+                "body_choice": "proposed",
+            }
+        )
+        assert answer["code"] == "pok_fold_body_choice_forbidden"
+        # NOTHING was written.
+        rows = _active_rows(tool_env)
+        assert rows[0].body == TARGET_BODY
+        assert len(rows) == 1
+        # The pending is STILL ANSWERABLE (it was not consumed).
+        again = tools[3].invoke(
+            {"gate_id": out["gate_id"], "answer": "yes, confirmed"}
+        )
+        assert again["written"] is True
+        assert _active_rows(tool_env)[0].body == CANDIDATE_BODY
+
+    def test_l3_c_an_ordinary_merge_ask_keeps_the_legacy_judge_proposal(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """L3 — the LEGACY plain-CONFIRM behaviour is PINNED (disclosed)."""
+        _enforce(monkeypatch)
+        _fold_target(tool_env, slug="legacy-01")
+        _install_judge(
+            monkeypatch,
+            GateVerdict(
+                verdict="MERGE",
+                family="redundancy",
+                gate_id="g-legacy",
+                target_slug="legacy-01",
+                merge_kind="delta",
+                proposed_body=JUDGE_PROPOSAL,
+            ),
+        )
+        tools = _tools(tool_env)
+        out = tools[0].invoke(
+            {"slug": "legacy-02", "body": "the same fact", "reason": "the invariant"}
+        )
+        assert out["action"] == "confirmation_required"
+        # No marker → the payload keeps the judge's proposal.
+        assert out["proposed_body"] == JUDGE_PROPOSAL
+        assert "intentional_supersede" not in out
+        tools[3].invoke({"gate_id": out["gate_id"], "answer": "yes, confirmed"})
+        rows = _active_rows(tool_env)
+        assert rows[0].slug == "legacy-01"
+        # LEGACY: the JUDGE'S proposal is what a plain CONFIRM writes.
+        assert rows[0].body == JUDGE_PROPOSAL
+
+    def test_l3_d_the_candidate_body_choice_writes_the_curators_body(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """L3 — body_choice='candidate' stores the CANDIDATE body."""
+        _enforce(monkeypatch)
+        _fold_target(tool_env, slug="legacy-03")
+        _install_judge(
+            monkeypatch,
+            GateVerdict(
+                verdict="MERGE",
+                family="redundancy",
+                gate_id="g-legacy3",
+                target_slug="legacy-03",
+                merge_kind="delta",
+                proposed_body=JUDGE_PROPOSAL,
+            ),
+        )
+        tools = _tools(tool_env)
+        out = tools[0].invoke(
+            {"slug": "legacy-04", "body": "the same fact", "reason": "the invariant"}
+        )
+        tools[3].invoke(
+            {
+                "gate_id": out["gate_id"],
+                "answer": "yes, confirmed",
+                "body_choice": "candidate",
+            }
+        )
+        rows = _active_rows(tool_env)
+        assert rows[0].slug == "legacy-03"
+        assert rows[0].body == "the same fact"
+
+    def test_l3_e_an_invalid_body_choice_refuses_without_consuming_the_pending(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """L3 — body_choice='bogus' refuses and leaves the gate answerable."""
+        _enforce(monkeypatch)
+        _fold_target(tool_env)
+        self._marker_judge(monkeypatch)
+        tools = _tools(tool_env)
+        out = tools[0].invoke(
+            {
+                "slug": "fold-01",
+                "body": CANDIDATE_BODY,
+                "reason": "the invariant",
+                "intentional_supersede": True,
+                "carries": [CARRY_CLAUSE],
+            }
+        )
+        bogus = tools[3].invoke(
+            {
+                "gate_id": out["gate_id"],
+                "answer": "yes, confirmed",
+                "body_choice": "bogus",
+            }
+        )
+        assert bogus["code"] == "pok_gate_body_choice_invalid"
+        # NOTHING was written.
+        assert _active_rows(tool_env)[0].body == TARGET_BODY
+        # The pending was NOT consumed — the same gate still answers.
+        again = tools[3].invoke(
+            {"gate_id": out["gate_id"], "answer": "yes, confirmed"}
+        )
+        assert again["written"] is True
+
+    # ── L4 / L5 / L6 — the guard's typed refusals ────────────────────────
+
+    def test_l4_a_marker_without_carries_is_refused(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """L4 — the marker REQUIRES a non-empty carries list."""
+        _enforce(monkeypatch)
+        _fold_target(tool_env)
+        tools = _tools(tool_env)
+        out = tools[0].invoke(
+            {
+                "slug": "fold-01",
+                "body": CANDIDATE_BODY,
+                "reason": "the invariant",
+                "intentional_supersede": True,
+            }
+        )
+        assert out["code"] == "pok_fold_carries_required"
+        # NOTHING was written.
+        rows = _active_rows(tool_env)
+        assert [r.slug for r in rows] == ["fold-01"]
+        assert rows[0].body == TARGET_BODY
+
+    def test_l5_a_carry_clause_absent_from_the_target_is_refused(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """L5 — a carry must really be a clause of the TARGET row."""
+        _enforce(monkeypatch)
+        _fold_target(tool_env)
+        tools = _tools(tool_env)
+        out = tools[0].invoke(
+            {
+                "slug": "fold-01",
+                "body": CANDIDATE_BODY,
+                "reason": "the invariant",
+                "intentional_supersede": True,
+                "carries": [FOREIGN_CLAUSE],
+            }
+        )
+        assert out["code"] == "pok_fold_carry_not_in_target"
+        assert FOREIGN_CLAUSE in out["error"]
+        # NOTHING was written.
+        rows = _active_rows(tool_env)
+        assert [r.slug for r in rows] == ["fold-01"]
+        assert rows[0].body == TARGET_BODY
+
+    def test_l6_a_marker_on_a_slug_with_no_active_row_is_refused(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """L6 — there must be an ACTIVE row to fold FROM."""
+        _enforce(monkeypatch)
+        tools = _tools(tool_env)
+        out = tools[0].invoke(
+            {
+                "slug": "no-target-01",
+                "body": CANDIDATE_BODY,
+                "reason": "the invariant",
+                "intentional_supersede": True,
+                "carries": [CARRY_CLAUSE],
+            }
+        )
+        assert out["code"] == "pok_fold_no_target"
+        # NOTHING was written.
+        assert _active_rows(tool_env) == []
+
+    # ── L7 — the marker NEVER takes the no_delta no-write branch ────────
+
+    def test_l7_a_marker_gate_never_takes_the_no_delta_branch(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """L7 — the curator's new facts are written (the second loss mode)."""
+        _enforce(monkeypatch)
+        _fold_target(tool_env)
+        # The judge says no_delta — on a MARKER gate that branch is
+        # unreachable: the merge_kind is forced to 'delta'.
+        self._marker_judge(monkeypatch, merge_kind="no_delta")
+        tools = _tools(tool_env)
+        out = tools[0].invoke(
+            {
+                "slug": "fold-01",
+                "body": CANDIDATE_BODY,
+                "reason": "the invariant",
+                "intentional_supersede": True,
+                "carries": [CARRY_CLAUSE],
+            }
+        )
+        assert out["action"] == "confirmation_required"
+        assert out["merge_kind"] == "delta"
+        tools[3].invoke({"gate_id": out["gate_id"], "answer": "yes, confirmed"})
+        rows = _active_rows(tool_env)
+        # The curator's NEW facts are stored (not dropped).
+        assert rows[0].body == CANDIDATE_BODY
+        assert "the promotion waits for the soak" in rows[0].body
+
+    # ── L8 — the ordinary (unmarked) write is byte-unchanged ────────────
+
+    def test_l8_a_plain_upsert_needs_no_carries_and_never_refuses(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """L8 — no marker → no carries required, no refusal."""
+        _enforce(monkeypatch)
+        _install_judge(
+            monkeypatch,
+            GateVerdict(verdict="ACCEPT", family="scope", gate_id="g-plain"),
+        )
+        tools = _tools(tool_env)
+        out = tools[0].invoke(
+            {"slug": "plain-01", "body": "the plain body", "reason": "the invariant"}
+        )
+        assert out["action"] == "created"
+        assert out["slug"] == "plain-01"
+        assert not _fold_refusal_rows(tool_env)
+
+    def test_l8_b_an_ordinary_merge_ask_payload_is_byte_unchanged(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """L8 — the ordinary merge ASK payload carries no marker fields."""
+        _enforce(monkeypatch)
+        _fold_target(tool_env, slug="plain-02")
+        _install_judge(
+            monkeypatch,
+            GateVerdict(
+                verdict="MERGE",
+                family="redundancy",
+                gate_id="g-plain2",
+                target_slug="plain-02",
+                merge_kind="delta",
+                proposed_body="the target row body plus the nuance",
+            ),
+        )
+        tools = _tools(tool_env)
+        out = tools[0].invoke(
+            {"slug": "plain-03", "body": "the same fact", "reason": "the invariant"}
+        )
+        assert out["action"] == "confirmation_required"
+        assert out["target_slug"] == "plain-02"
+        assert out["proposed_body"] == "the target row body plus the nuance"
+        assert "intentional_supersede" not in out
+        assert "carries" not in out
+        assert "judge_target_slug" not in out
+
+    # ── L9 — the no_delta stamp stays and is LEDGER-VISIBLE ─────────────
+
+    def test_l9_the_no_delta_stamp_is_named_in_the_admission_ledger_row(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """L9 — the stamp survives AND the ledger row names its basis."""
+        _enforce(monkeypatch)
+        target = _fold_target(tool_env, slug="stamp-01")
+        _install_judge(
+            monkeypatch,
+            GateVerdict(
+                verdict="MERGE",
+                family="redundancy",
+                gate_id="g-stamp",
+                target_slug="stamp-01",
+                merge_kind="no_delta",
+            ),
+        )
+        tools = _tools(tool_env)
+        out = tools[0].invoke(
+            {"slug": "stamp-02", "body": "the same fact", "reason": "the invariant"}
+        )
+        assert out["action"] == "merged"
+        assert out["executed"] is False
+        # The stamp STILL happens (the design of record mandates it).
+        stamped = POKRepository(tool_env.engine).get(target.id)
+        assert (stamped.verify_count or 0) >= 1
+        # The ADMISSION ledger row NAMES the stamp and its basis.
+        admission = [
+            r for r in _ledger(tool_env) if r.phase == "ADMISSION" and r.gate_id == "g-stamp"
+        ]
+        assert admission
+        assert "verify_count" in admission[0].judge_explanation
+        assert "gate corroboration" in admission[0].judge_explanation
+
+    # ── GAP-1 — the CURATOR-ROUTED marker path threads the marker ──────
+    #
+    # Pins the F1 fix: ``_mint_pending`` has four call sites; the
+    # curator-routed one used to DROP ``intentional_supersede`` and
+    # ``fold_carries``. The protection there came only from the TIER gate
+    # (``pok_pinned_requires_curator``) — the lossless guard could never
+    # fire because the minted pending carried no marker. Re-dropping the
+    # marker at that site turns this leg RED.
+
+    def test_gap1_the_curator_routed_marker_pending_carries_the_marker(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """GAP-1 — a marker fold onto a PINNED row routes to the curator
+        AND the minted pending carries the marker + carries."""
+        _enforce(monkeypatch)
+        # The fold-from row is PINNED, so the tier pre-check (target =
+        # the candidate's OWN slug under the marker) refuses it for the
+        # non-curator ``developer`` and routes the ASK to the curator.
+        _fold_target(tool_env, pinned=True)
+        _install_judge(
+            monkeypatch,
+            GateVerdict(
+                verdict="MERGE",
+                family="redundancy",
+                gate_id="g-gap1",
+                target_slug="fold-01",
+                merge_kind="delta",
+                proposed_body=JUDGE_PROPOSAL,
+                proposed_body_sha256="deadbeef",
+            ),
+        )
+        tools = _tools(tool_env)
+        out = tools[0].invoke(
+            {
+                "slug": "fold-01",
+                "body": CANDIDATE_BODY,
+                "reason": "the invariant",
+                "intentional_supersede": True,
+                "carries": [CARRY_CLAUSE],
+            }
+        )
+        # The ASK still routes to the curator — behaviour unchanged.
+        assert out["action"] == "confirmation_required"
+        assert out["routed_to"] == "curator"
+        assert out["curator_agents"] == ["leader", "project-manager"]
+        # NOTHING was written (the pending is process memory only).
+        rows = _active_rows(tool_env)
+        assert [r.slug for r in rows] == ["fold-01"]
+        assert rows[0].body == TARGET_BODY
+        # THE ASSERTION THAT PINS F1 — the minted pending's OWN fields.
+        pending = pok_tools._PENDING_GATES.get(out["gate_id"])
+        assert pending is not None
+        assert pending.routed_to_curator is True
+        assert pending.intentional_supersede is True
+        assert pending.fold_carries == (CARRY_CLAUSE,)
+
+    # ── GAP-2 — the ANSWER-TIME guard RE-RUN (fails closed) ────────────
+    #
+    # Pins criterion #3: the lossless guard runs at ANSWER time, not only
+    # at mint, and it runs OUTSIDE the ``gate_fn=None`` bypass. If the
+    # guard were ever moved inside the gate slot, this leg would go RED.
+
+    def test_gap2_the_answer_path_re_runs_the_guard_and_fails_closed(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """GAP-2 — the target row's body changes between mint and answer;
+        the answer REFUSES and writes nothing."""
+        from sqlmodel import Session
+
+        _enforce(monkeypatch)
+        target = _fold_target(tool_env)
+        _install_judge(
+            monkeypatch,
+            GateVerdict(
+                verdict="MERGE",
+                family="redundancy",
+                gate_id="g-gap2",
+                target_slug="fold-01",
+                merge_kind="delta",
+                proposed_body=JUDGE_PROPOSAL,
+                proposed_body_sha256="deadbeef",
+            ),
+        )
+        tools = _tools(tool_env)
+        out = tools[0].invoke(
+            {
+                "slug": "fold-01",
+                "body": CANDIDATE_BODY,
+                "reason": "the invariant",
+                "intentional_supersede": True,
+                "carries": [CARRY_CLAUSE],
+            }
+        )
+        assert out["action"] == "confirmation_required"
+        # The guard PASSED at mint (the carry was a clause of the target).
+        # Now MUTATE the target row so the declared carry clause is GONE.
+        with Session(tool_env.engine) as session:
+            row = session.get(ProjectOperatingKnowledge, target.id)
+            assert row is not None
+            row.body = LOSSY_BODY  # drops CARRY_CLAUSE
+            session.add(row)
+            session.commit()
+        # The answer re-runs the guard against the CURRENT target body and
+        # FAILS CLOSED: the carry is no longer a clause of the target.
+        answer = tools[3].invoke(
+            {"gate_id": out["gate_id"], "answer": "yes, confirmed"}
+        )
+        assert answer["code"] == "pok_fold_carry_not_in_target"
+        # NOTHING was written: the target keeps its (mutated) body and no
+        # new/superseded row was inserted.
+        rows = _active_rows(tool_env)
+        assert [r.slug for r in rows] == ["fold-01"]
+        assert rows[0].body == LOSSY_BODY
+        assert len(_all_rows(tool_env)) == 1
+        # The refusal is LEDGERED (executed=False).
+        refusals = _fold_refusal_rows(tool_env)
+        assert any(
+            "pok_fold_carry_not_in_target" in (r.judge_explanation or "")
+            and r.executed is False
+            for r in refusals
+        )
+
+
+    def test_c1_grown_target_refused_with_pok_fold_target_changed(self, tool_env, monkeypatch):
+        from sqlmodel import Session
+        _enforce(monkeypatch)
+        target = _fold_target(tool_env)
+        self._marker_judge(monkeypatch)
+        tools = _tools(tool_env)
+        out = tools[0].invoke({
+            "slug": "fold-01",
+            "body": CANDIDATE_BODY,
+            "reason": "the invariant",
+            "intentional_supersede": True,
+            "carries": [CARRY_CLAUSE],
+        })
+        assert out["action"] == "confirmation_required"
+        with Session(tool_env.engine) as session:
+            row = session.get(ProjectOperatingKnowledge, target.id)
+            row.body = TARGET_BODY + " and a new fact lands here"
+            session.add(row)
+            session.commit()
+        answer = tools[3].invoke({"gate_id": out["gate_id"], "answer": "yes, confirmed"})
+        assert answer["code"] == "pok_fold_target_changed"
+        rows = _active_rows(tool_env)
+        assert rows[0].body == TARGET_BODY + " and a new fact lands here"
+        assert len(_all_rows(tool_env)) == 1
+        # The refusal is LEDGERED with its verdict + phase + executed=False
+        # (a null verdict is INVISIBLE to the census: pok_librarian skips it).
+        refusals = _fold_refusal_rows(tool_env)
+        assert len(refusals) == 1
+        assert "pok_fold_target_changed" in (refusals[0].judge_explanation or "")
+        assert refusals[0].verdict == "REJECT"
+        assert refusals[0].phase == "ASK_ANSWERED"
+        assert refusals[0].executed is False
+
+    def test_c1b_missing_mint_baseline_fails_closed(self, tool_env, monkeypatch):
+        """C1b — a marker gate whose mint-time baseline is missing
+        (fold_target_body is None) refuses at answer time and writes
+        nothing (fail-closed)."""
+        _enforce(monkeypatch)
+        _fold_target(tool_env)
+        self._marker_judge(monkeypatch)
+        tools = _tools(tool_env)
+        out = tools[0].invoke(
+            {
+                "slug": "fold-01",
+                "body": CANDIDATE_BODY,
+                "reason": "the invariant",
+                "intentional_supersede": True,
+                "carries": [CARRY_CLAUSE],
+            }
+        )
+        assert out["action"] == "confirmation_required"
+        # Simulate a marker pending that lost its mint-time baseline.
+        pending = pok_tools._PENDING_GATES.get(out["gate_id"])
+        assert pending is not None
+        assert pending.intentional_supersede is True
+        pending.fold_target_body = None
+        answer = tools[3].invoke(
+            {"gate_id": out["gate_id"], "answer": "yes, confirmed"}
+        )
+        assert answer["code"] == "pok_fold_baseline_missing"
+        # NOTHING was written: the active-row set and the target body
+        # are unchanged.
+        rows = _active_rows(tool_env)
+        assert [r.slug for r in rows] == ["fold-01"]
+        assert rows[0].body == TARGET_BODY
+        assert len(_all_rows(tool_env)) == 1
+        # A refusal ledger row exists.
+        refusals = _fold_refusal_rows(tool_env)
+        assert len(refusals) == 1
+        assert "pok_fold_baseline_missing" in (refusals[0].judge_explanation or "")
+        assert refusals[0].verdict == "REJECT"
+        assert refusals[0].phase == "ASK_ANSWERED"
+        assert refusals[0].executed is False

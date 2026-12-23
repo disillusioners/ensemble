@@ -76,8 +76,12 @@ CATEGORY = "nest-report"
 #: carries the grant EXPLICITLY, appended last (the trailing-order
 #: discipline preserved) → 54 explicit / 56 total meta-bearing dirs.
 #: (Prior values before this change: 53 explicit / 55 total meta.)
-EXPECTED_EXPLICIT = 54
-EXPECTED_TOTAL_META = 56
+#: 2026-12-22 (futurer agent lane — the ``futurer`` agent dir): the new
+#: agent carries the grant EXPLICITLY, appended last (the trailing-order
+#: discipline preserved) → 55 explicit / 57 total meta-bearing dirs.
+#: (Prior values before this change: 54 explicit / 56 total meta.)
+EXPECTED_EXPLICIT = 55
+EXPECTED_TOTAL_META = 57
 #: The ONE agent that inherits instead of carrying an explicit entry.
 INHERITANCE_EXCEPTIONS: frozenset[str] = frozenset({"watcher"})
 #: Agents whose NON-EMPTY allow predates their sweep class and

@@ -220,6 +220,53 @@ def content_hash(body: str) -> str:
     return hashlib.sha256((body or "").encode("utf-8")).hexdigest()
 
 
+# ── the intentional-supersede (fold) guard ────────────────────────────────
+#
+# The loss site this closes (anomaly 90dd8f71): on a SUPERSET fold the
+# judge's rewrite used to win over the curator's body, and the judge's
+# proposal could drop target facts. The marker + the carries contract make
+# the fold deterministic: every declared clause of the TARGET row's body
+# must survive verbatim (whitespace-normalized, case-insensitive) into the
+# CANDIDATE body. Matching is a plain substring test on normalized text —
+# no fuzzy matching, no tokenization, no LLM.
+
+
+def fold_normalize(text: str) -> str:
+    """The fold-matching normalization: whitespace-collapsed + casefolded."""
+    return " ".join((text or "").split()).casefold()
+
+
+def check_fold_lossless(
+    target_body: str, candidate_body: str, carries: list[str]
+) -> None:
+    """Assert an intentional supersede is LOSSLESS, or raise the typed
+    refusal.
+
+    Precedence: ``pok_fold_carry_not_in_target`` (a carry must really be a
+    clause of the target row — otherwise it would pass vacuously) before
+    ``pok_fold_fact_loss`` (the candidate dropped a declared clause) before
+    ``pok_fold_target_changed`` (the target row changed between mint and
+    answer). The FIRST failing clause is reported.
+    """
+    normalized_target = fold_normalize(target_body)
+    normalized_candidate = fold_normalize(candidate_body)
+    for clause in carries:
+        if fold_normalize(clause) not in normalized_target:
+            raise POKError(
+                "pok_fold_carry_not_in_target",
+                "intentional_supersede carry clause is not a substring of "
+                f"the target row's body: {clause!r}",
+            )
+    missing = [
+        clause for clause in carries if fold_normalize(clause) not in normalized_candidate
+    ]
+    if missing:
+        raise POKError(
+            "pok_fold_fact_loss",
+            "intentional_supersede would lose declared fact(s) — missing "
+            f"from the candidate body: {missing!r}",
+        )
+
 # ── scope predicate (A-5) ─────────────────────────────────────────────────
 
 
@@ -330,6 +377,11 @@ class AskUpsertOutcome:
     #: can check coverage before confirming.
     merge_target_body: str | None = None
     merge_target_slug: str | None = None
+    #: The mint-time target body captured from the SAME ``prior`` row the
+    #: fold guard validated. Threaded onto the pending gate so the answer
+    #: path can detect a target that changed (grown or shrunk) between
+    #: mint and answer (C1 TOCTOU fix).
+    fold_target_body: str | None = None
     merge_kind: str | None = None
     proposed_body: str | None = None
     candidate_body: str | None = None
@@ -349,6 +401,13 @@ class QueryOutcome:
 
 
 # ── the service ───────────────────────────────────────────────────────────
+
+
+# Shared sentence for the "gate is spent" refusal. ONE tense, ONE place —
+# both the service (pok_service.py) and the tool (pok.py) import this.
+POK_FOLD_GATE_SPENT_SUFFIX = (
+    "the pending gate is spent; a fresh pok_upsert re-mints a new gate"
+)
 
 
 def _is_slug_unique_violation(exc: BaseException) -> bool:
@@ -464,6 +523,9 @@ class POKService:
         project_name: str | None = None,
         escape_fn: Callable[[str], str] | None = None,
         prior_slug: str | None = None,
+        intentional_supersede: bool = False,
+        carries: list[str] | None = None,
+        expected_target_body: str | None = None,
     ) -> UpsertOutcome:
         """The write path: fence → budgets → scope → dedup/launder →
         admission → supersede-or-insert.
@@ -579,6 +641,18 @@ class POKService:
                     "authorization)",
                 )
             effective_tier = source_tier
+        # 2.6 fold guard (a) — intentional-supersede requires a non-empty
+        # carries list of non-blank strings.
+        if intentional_supersede:
+            if not isinstance(carries, list) or not carries or any(
+                not isinstance(c, str) or not c.strip() for c in carries
+            ):
+                raise POKError(
+                    "pok_fold_carries_required",
+                    "intentional_supersede requires a non-empty 'carries' "
+                    "list of non-blank strings — the clauses of the target "
+                    "row's body the successor must still contain",
+                )
         # 3. strip FIRST, then the write-time fence (M8, council
         # micro-fold 2026-11-07): what is stored is what was
         # refusal-checked. Previously the fence ran on the raw body and
@@ -617,6 +691,12 @@ class POKService:
         prior = self._repo.resolve_slug_row(
             project_id, prior_slug or slug, scope="active"
         )
+        if intentional_supersede and prior is None:
+            raise POKError(
+                "pok_fold_no_target",
+                "intentional_supersede requires an ACTIVE row to fold from "
+                "— no active row exists for this slug",
+            )
         if prior is not None:
             if normalize_body(prior.body) == normalize_body(body):
                 # Exact-dup no-op echo (Phase-1 behavior): the tier
@@ -635,6 +715,36 @@ class POKService:
                 # cache lookup, no audit, no judge call — nothing was
                 # written, so there is nothing to judge.
                 return UpsertOutcome(action="no-op", entry=prior)
+            # Fold guard (c): lossless intentional-supersede. It runs on
+            # BOTH the ask-mint path and the answer path (the answer
+            # calls upsert with gate_fn=None) and OUTSIDE the gate slot:
+            # re-running it at answer time is deliberate — the target may
+            # have changed between mint and answer, so it fails closed.
+            if intentional_supersede:
+                check_fold_lossless(prior.body, body, carries or [])
+                # C1 TOCTOU: the target may have changed between mint and
+                # answer. The carries checks above only catch a SHRUNK
+                # target (a declared carry that disappeared); a GROWN
+                # target (a new fact added) passes them, so compare the
+                # CURRENT prior body against the mint-time body captured
+                # from the same ``prior`` row the guard validated. Any
+                # divergence (grown or shrunk) refuses. The comparison
+                # uses the store's own ``normalize_body`` predicate (the
+                # same one the no-op echo uses) so the divergence notion
+                # matches the store's. This check runs LAST, after
+                # pok_fold_carries_required / pok_fold_no_target /
+                # pok_fold_carry_not_in_target / pok_fold_fact_loss /
+# pok_fold_target_changed.
+                if (
+                    expected_target_body is not None
+                    and normalize_body(prior.body)
+                    != normalize_body(expected_target_body)
+                ):
+                    raise POKError(
+                        "pok_fold_target_changed",
+                        "intentional_supersede target row changed between "
+                        "mint and answer — " + POK_FOLD_GATE_SPENT_SUFFIX,
+                    )
             # ── THE GATE SLOT (T8.9) — strictly BETWEEN the no-op echo
             # above and the supersede below.
             #
@@ -656,6 +766,14 @@ class POKService:
                 agent_id=agent_id,
             )
             if gate_outcome is not None:
+                # C1: surface the mint-time validated prior body so the
+                # answer path can detect a target that changed between
+                # mint and answer. ``gate_outcome`` is an AskUpsertOutcome
+                # (the only non-None outcome the gate slot returns) and
+                # ``fold_target_body`` is a DECLARED field on it — the
+                # assignment needs no hasattr/getattr guard.
+                if intentional_supersede and prior is not None:
+                    gate_outcome.fold_target_body = prior.body
                 return gate_outcome
             return self._supersede(
                 prior=prior,

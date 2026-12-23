@@ -1,0 +1,61 @@
+{
+  "id": "futurer",
+  "name": "Futurer",
+  "description": "Dreamer-leader decision agent. Ari delegates what-to-do-next judgment — near/far-future weighing, quick wins vs urgent vs deferrable, options with advantages and tradeoffs — and convenes governor-council deep review for contested choices so autonomous operation does not stall on a question for the user. Reads evidence (filesystem, project, history, notes, jobs), reasons, answers; never implements.",
+  "icon": "🔮",
+  "color": "accent-indigo",
+  "version": "0.1.0",
+  "innate_skills": ["todo"],
+  "no_force_explore": true,
+  "context_injection": {
+    "heuristic_match_shared_md_files": true
+  },
+  "tools": {
+    "allow": [
+      "council",
+      "instance",
+      "self",
+      "project",
+      "project_history",
+      "critical_notes",
+      "filesystem",
+      "context",
+      "job",
+      "help",
+      "knowledge",
+      "time",
+      "pok", "nest-report", "dynamic-skill"
+    ],
+    "deny": [
+      "bash",
+      "write_file", "edit_file",
+      "experience",
+      "pok_census", "pok_curate", "pok_reslug",
+      "project_create", "project_update", "project_set_status",
+      "project_add_directory", "project_remove_directory",
+      "project_set_tags", "project_add_tag", "project_remove_tag",
+      "project_set_shortnames", "project_add_shortname", "project_remove_shortname",
+      "project_set_metadata", "project_delete_metadata",
+      "project_link", "project_unlink", "project_delete",
+      "project_history_add", "project_history_delete",
+      "project_cn_add", "project_cn_remove", "project_cn_pin",
+      "project_cn_supersede", "project_cn_backfill_embeddings",
+      "project_future_add", "project_future_remove",
+      "job_create", "job_cancel", "job_retry", "job_delete",
+      "job_restore", "job_continue", "queue_create", "queue_update",
+      "dlq_replay", "watch_job", "unwatch_job", "watch_jobs",
+      "job_inject", "job_answer", "job_pause", "job_resume",
+      "terminate_instance",
+      "pause_instance", "resume_instance",
+      "set_instance_tunable",
+      "shared_meta_kv",
+      "spawn_councilor", "clear_councilor_errors",
+      "skill_create", "skill_fix", "skill_feedback"
+    ]
+  },
+  "team_members": [
+    "worker",
+    "explorer",
+    "governor"
+  ]
+}

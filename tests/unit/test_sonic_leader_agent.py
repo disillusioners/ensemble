@@ -1,4 +1,4 @@
-"""Census pins for the sonic-leader agent definition (roster v1.1.3).
+"""Census pins for the sonic-leader agent definition (roster v1.1.4).
 
 Commission 2026-11-20 — add the EXISTING ``maintenancer`` agent to
 sonic-leader's team roster.
@@ -6,6 +6,11 @@ sonic-leader's team roster.
 Commission 2026-12-21 — append the NEW ``ba`` (business analyst) agent
 AFTER ``maintenancer``.  Append-only: the roster's LAST row moves, the
 historical rows never reorder.
+
+Commission 2026-12-22 — insert the NEW ``futurer`` agent IMMEDIATELY
+BEFORE ``ba``.  The historical append-only convention is deliberately
+BROKEN for this lane: the "futurer before ba" ordering WINS, and ``ba``
+STAYS the tail member (the roster's LAST row is unchanged).
 
 House precedent (commit ``35d638662``): a roster change bumps the agent's
 ``meta.json`` ``version`` and the roster in ONE commit.  This module owns
@@ -16,10 +21,11 @@ are sealed prompt artifacts).
 
 What is pinned here:
 
-1. The EXACT roster of ``agents/sonic-leader/meta.json`` — eight members,
-   ``maintenancer`` appended AFTER ``devops`` and ``ba`` appended after
-   ``maintenancer`` (the house ordering rule: new members are appended,
-   never reordered).
+1. The EXACT roster of ``agents/sonic-leader/meta.json`` — nine members,
+   ``maintenancer`` appended AFTER ``devops``, ``futurer`` inserted
+   IMMEDIATELY BEFORE ``ba`` and ``ba`` appended after ``maintenancer``
+   (the house ordering rule: new members are appended, never reordered —
+   except this lane's deliberate "futurer before ba" insertion).
 2. Registry discovery — the REAL ``agents/`` tree (via ``get_registry()``,
    which loads ``daemon/registry.py``'s repo-root ``agents/`` directory)
    exposes that exact roster, and every rostered member is a REAL,
@@ -50,9 +56,10 @@ SONIC_LEADER_META = SONIC_LEADER_DIR / "meta.json"
 MAINTENANCER_DIR = REPO_ROOT / "agents" / "maintenancer"
 MAINTENANCER_META = MAINTENANCER_DIR / "meta.json"
 
-# The EXACT roster sonic-leader must carry (meta.json "version": "1.1.3").
+# The EXACT roster sonic-leader must carry (meta.json "version": "1.1.4").
 # Order is part of the contract: house precedent appends new members AFTER
-# the existing ones (never reorders the roster).
+# the existing ones (never reorders the roster) — except the 2026-12-22
+# lane, which INSERTS ``futurer`` immediately before the tail member.
 EXPECTED_TEAM_MEMBERS = [
     "sonic-developer",
     "sonic-coder",
@@ -61,6 +68,7 @@ EXPECTED_TEAM_MEMBERS = [
     "giter",
     "devops",
     "maintenancer",
+    "futurer",
     "ba",
 ]
 
@@ -71,6 +79,12 @@ ADDED_MEMBER = "maintenancer"
 # analyst).  Append-only: it lands AFTER ``maintenancer``, so the roster's
 # last row moved — the earlier rows keep their relative order.
 TAIL_MEMBER = "ba"
+
+# The agent the 2026-12-22 commission INSERTED IMMEDIATELY BEFORE the tail
+# member (``futurer``) — the historical append-only convention is
+# deliberately BROKEN for this lane ("futurer before ba" WINS).  ``ba``
+# STAYS the tail member; the row before it is now ``futurer``.
+PRE_TAIL_MEMBER = "futurer"
 
 # A real agent that is NOT on sonic-leader's roster — the negative control
 # for the authorization gate.  "leader" is a distinct agent (agents/leader),
@@ -103,16 +117,16 @@ class TestSonicLeaderMetaJsonRoster:
         """The meta's id must match the directory name (registry identity)."""
         assert _load_meta(SONIC_LEADER_META).get("id") == "sonic-leader"
 
-    def test_version_is_1_1_3(self) -> None:
-        """The roster change bumps the meta version 1.1.2 -> 1.1.3.
+    def test_version_is_1_1_4(self) -> None:
+        """The roster change bumps the meta version 1.1.3 -> 1.1.4.
 
         House precedent: commit 35d638662 bumped version + roster in ONE
         commit, so the version bump is part of the roster contract.
         """
-        assert _load_meta(SONIC_LEADER_META).get("version") == "1.1.3"
+        assert _load_meta(SONIC_LEADER_META).get("version") == "1.1.4"
 
     def test_team_members_exact_set(self) -> None:
-        """The roster is EXACTLY the eight expected members, in order."""
+        """The roster is EXACTLY the nine expected members, in order."""
         team = _load_meta(SONIC_LEADER_META).get("team_members")
         assert isinstance(team, list), f"team_members must be a list, got {type(team)}"
         assert team == EXPECTED_TEAM_MEMBERS, (
@@ -135,7 +149,13 @@ class TestSonicLeaderMetaJsonRoster:
         )
 
     def test_tail_member_appended_last(self) -> None:
-        """The new tail member `ba` is LAST and sits right after maintenancer."""
+        """The tail member `ba` is LAST and sits right after `futurer`.
+
+        The 2026-12-22 lane inserted ``futurer`` IMMEDIATELY BEFORE the
+        tail member, so the row before ``ba`` is now ``futurer`` (NOT
+        ``maintenancer``); ``ba`` stays the LAST row and the historical
+        rows keep their relative order.
+        """
         team = _load_meta(SONIC_LEADER_META).get("team_members") or []
         assert TAIL_MEMBER in team, (
             f"{TAIL_MEMBER!r} must be on sonic-leader's roster; got {team}"
@@ -143,9 +163,9 @@ class TestSonicLeaderMetaJsonRoster:
         assert team.index(TAIL_MEMBER) == len(team) - 1, (
             f"{TAIL_MEMBER!r} must be APPENDED (last); got {team}"
         )
-        assert team[-2] == ADDED_MEMBER, (
-            f"the member before {TAIL_MEMBER!r} must still be "
-            f"{ADDED_MEMBER!r}; got {team}"
+        assert team[-2] == PRE_TAIL_MEMBER, (
+            f"the member before {TAIL_MEMBER!r} must be "
+            f"{PRE_TAIL_MEMBER!r}; got {team}"
         )
 
     def test_roster_has_no_duplicates(self) -> None:

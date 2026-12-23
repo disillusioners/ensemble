@@ -157,10 +157,13 @@ from daemon.services.boot_epoch import get_boot_epoch
 from daemon.services.mcps_gateway.config import load_gateway_config
 from daemon.services.readiness import (
     FAILURE_CLASS_BOOT_INCOMPLETE,
+    LOOP_ADVISORY_LOG_THROTTLE_S,
     READINESS_FORCE_DEGRADED_ENV,
     GraceTracker,
+    LoopAdvisoryTracker,
     ReadinessComposite,
     apply_forced_degradation,
+    build_loop_lag_block,
     make_checkpoint_saver_probe,
     make_db_probe,
     make_queue_probe,
@@ -7168,6 +7171,16 @@ def _read_mcp_snapshot() -> Optional[dict]:
         return None
 
 
+def _format_optional_seconds(value) -> str:
+    """Render an optional seconds value for the loop-lag advisory log."""
+    if value is None:
+        return "n/a"
+    try:
+        return f"{float(value):.3f}"
+    except (TypeError, ValueError):
+        return "n/a"
+
+
 async def _periodic_readiness_refresh_loop(
     *,
     manager,
@@ -7202,7 +7215,26 @@ async def _periodic_readiness_refresh_loop(
     any other per-cycle failure is logged and retried on the next tick
     (the previously cached composite keeps being served in the
     meantime, so a transient DB blip degrades rather than crashes).
+
+    THE EVENT-LOOP LAG ADVISORY (ADVISORY ONLY — NEVER ARMED): each
+    tick also reads the wedge-capture watchdog's loop-lag histogram
+    and the refresher's OWN drift, and publishes them as
+    ``detail.loop_lag``. It exists because a stalled EVENT LOOP makes
+    every 1 s-class readiness probe TIME OUT — and the daemon then
+    blames the COMPONENT ("database: SELECT 1 probe timed out") for a
+    stall the loop caused. The advisory names the LOOP as the subject.
+    It never flips a component, a reason or the status: a readiness
+    FAILURE armed here would hold readyz red continuously and block
+    every promote — INCLUDING the one that carries the loop fix.
     """
+    # The advisory's stateful side-car (closure-local by construction:
+    # the refresher owns it for its lifetime). It carries the "TWO
+    # consecutive refreshes" persistence streak across the ticks.
+    loop_tracker = LoopAdvisoryTracker()
+    # The advisory warning's throttle (monotonic; ≥ 60 s between
+    # warnings) and the band we last saw (the transition marker).
+    loop_advisory_last_warn_mono: float = 0.0
+    loop_advisory_last_band: str | None = None
     while True:
         try:
             services_ok = bool(
@@ -7225,6 +7257,47 @@ async def _periodic_readiness_refresh_loop(
                         "[Readiness] auth_dependency_status probe failed: %s",
                         auth_state_exc,
                     )
+            # ── the EVENT-LOOP lag advisory (ADVISORY ONLY) ───────────
+            # The LOOP, not the components: during a loop stall the
+            # 1 s-class readiness probes TIME OUT and the daemon
+            # reports the COMPONENT as the fault — the 1 s probes were
+            # STARVED, they were not broken. The advisory names the
+            # loop as the subject and NEVER arms anything (arming is a
+            # separate, later, explicit step).
+            now_mono = time.monotonic()
+            now = datetime.now(timezone.utc)
+            # The refresher's OWN drift: how long the SERVED composite
+            # went un-refreshed (the previous composite's age). A
+            # tz-naive or absent ``checked_at`` ⇒ unknown (None) —
+            # never a guess.
+            prev_composite = getattr(app_state, "readiness_composite", None)
+            composite_age_s: float | None = None
+            prev_checked_at = getattr(prev_composite, "checked_at", None)
+            if (
+                isinstance(prev_checked_at, datetime)
+                and prev_checked_at.tzinfo is not None
+            ):
+                composite_age_s = max(
+                    0.0, (now - prev_checked_at).total_seconds()
+                )
+            # The probe snapshot — defensive on every edge: no watchdog,
+            # a watchdog without the accessor, or an accessor that
+            # raises ⇒ no snapshot ⇒ no block (an advisory seam never
+            # breaks the refresh).
+            lag_snapshot = None
+            watchdog = getattr(app_state, "wedge_capture_watchdog", None)
+            if watchdog is not None:
+                try:
+                    lag_snapshot = watchdog.loop_lag_snapshot()
+                except Exception:  # noqa: BLE001 — advisory only
+                    lag_snapshot = None
+            loop_lag = build_loop_lag_block(
+                lag_snapshot,
+                composite_age_s=composite_age_s,
+                refresh_interval_s=float(interval_seconds),
+                tracker=loop_tracker,
+                checked_at=now,
+            )
             composite = await refresh_readiness_composite(
                 db_probe=make_db_probe(manager.engine),
                 queue_probe=make_queue_probe(
@@ -7278,6 +7351,10 @@ async def _periodic_readiness_refresh_loop(
                 # pulls per tick; first tick lands after the manager
                 # is built (no lifespan hazard).
                 skill_sources=_read_skill_sources_snapshot(manager),
+                # The event-loop lag advisory — ADVISORY ONLY (it never
+                # feeds a component; the loop is the subject of a stall,
+                # never a component).
+                loop_lag=loop_lag,
             )
             # Drill knob (deferred tester probe P7): read PER TICK from
             # the environment so flipping it between ticks of an
@@ -7308,6 +7385,42 @@ async def _periodic_readiness_refresh_loop(
                     )
             except Exception as e:  # noqa: BLE001 — advisory only
                 logger.warning(f"MCP transition journal flush error: {e}")
+            # ── the event-loop lag advisory's WARNING ────────────────
+            # ONE rate-limited warning: it fires on a band TRANSITION
+            # into "advisory" and, while the band stays advisory, at most
+            # once every ``LOOP_ADVISORY_LOG_THROTTLE_S`` (monotonic).
+            # It names the EVENT LOOP as the subject, says that the
+            # component probe timeouts in the same window may be
+            # STARVATION ARTIFACTS rather than component faults, and
+            # says that the failure is NOT ARMED.
+            _loop_band = (loop_lag or {}).get("band")
+            if _loop_band == "advisory":
+                _elapsed = now_mono - loop_advisory_last_warn_mono
+                _transitioned = loop_advisory_last_band != "advisory"
+                if _transitioned or _elapsed >= LOOP_ADVISORY_LOG_THROTTLE_S:
+                    logger.warning(
+                        "[Readiness] EVENT-LOOP lag ADVISORY: p95=%ss "
+                        "max=%ss loop_unresponsive=%ss drift=%ss "
+                        "composite_age=%ss (fail_candidate=%s bands=%s) — "
+                        "the subject is the EVENT LOOP, not the "
+                        "components: component probe timeouts in the "
+                        "same window may be STARVATION ARTIFACTS, not "
+                        "component faults. This failure is NOT ARMED "
+                        "(arming is a deferred, separate step).",
+                        _format_optional_seconds((loop_lag or {}).get("p95")),
+                        _format_optional_seconds((loop_lag or {}).get("max")),
+                        _format_optional_seconds(
+                            (loop_lag or {}).get("loop_unresponsive_s")
+                        ),
+                        _format_optional_seconds((loop_lag or {}).get("drift_s")),
+                        _format_optional_seconds(
+                            (loop_lag or {}).get("composite_age_s")
+                        ),
+                        (loop_lag or {}).get("fail_candidate"),
+                        (loop_lag or {}).get("fail_bands"),
+                    )
+                    loop_advisory_last_warn_mono = now_mono
+            loop_advisory_last_band = _loop_band
             if not composite.ready:
                 logger.warning(
                     "[Readiness] degraded: %s (queue_max_age=%ss)",

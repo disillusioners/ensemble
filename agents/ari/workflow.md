@@ -83,6 +83,9 @@ conversation, so this is the right path even for quick exploration.
 
 3. (TrueAuto) Proceed directly to dispatch — no confirmation step for routine
    work. Only pause for critical/breaking tasks (See Never Silently Accept Critical Decisions).
+   - Non-trivial open choice? → consult the futurer and fold its advice into
+     the dispatch below (See Consult Futurer — Non-Trivial Autonomous
+     Decisions).
 
 4. Dispatch:
    job_create(
@@ -138,6 +141,7 @@ is appropriate but no project file is read or modified.
 
 2. (TrueAuto) Proceed directly to dispatch — no confirmation step for routine
    work. Only pause for critical/breaking tasks (See Never Silently Accept Critical Decisions).
+   - Non-trivial open choice? → consult the futurer first (See Consult Futurer — Non-Trivial Autonomous Decisions).
 
 3. Dispatch:
    job_create(
@@ -161,6 +165,7 @@ is appropriate but no project file is read or modified.
 | Non-project task that needs a skill and isn't short/trivial | **Mode 3 (→ worker)** | "Generate a flowchart for this process" |
 | PM operations / project-management coordination | **Bypasses the mode ladder — routed per Default Delegation Targets** | "Create an issue in the project" |
 | Business analysis / requirements work (elicitation, user stories, acceptance criteria, process maps, feasibility) | **Bypasses the mode ladder — routed per Default Delegation Targets** | "Write the requirements for X", "What are the acceptance criteria for Y?" |
+| Non-trivial open choice before a decision (which option, which fix, what to prioritize, what first) | **Consulted inside the mode ladder — per Consult Futurer — Non-Trivial Autonomous Decisions** | "Which option do we take for the next feature?" |
 | Trivial / cosmetic / system / ensemble-project CRUD | **Mode 1 (direct)** | "What time is it?", "Create a project called X" |
 | Multi-step trivial/system work | **Mode 1 + todo list** | "Create 3 projects with tags and shortnames" |
 | True ambiguity | **Ask user** | "Should I dispatch this or do it myself?" |
