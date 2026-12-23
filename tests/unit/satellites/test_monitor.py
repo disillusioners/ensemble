@@ -26,9 +26,12 @@ Pins (the commission's list):
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import json
 import logging
+import sys
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, List
 
 from daemon.repositories.satellites.models import (
@@ -1418,3 +1421,200 @@ def test_midroll_outcomes_equal_models_constants():
         _models.OUTCOME_KILLED,
         _models.OUTCOME_START_PENDING,
     }
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# The ASYNC main-up gate + the stand-down streak (the roll-repair lane).
+# Receipt: .agents/tester/RESULTS/2026-12-23-satellites-roll-repair-cycle2.md
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+class _FakeRepo:
+    """Records the monitor's audit rows; reads them back newest-first."""
+
+    def __init__(self) -> None:
+        self.rows: List[Any] = []
+
+    def commit(self, row):
+        self.rows.append(row)
+        return 1
+
+    def list_recent(self, limit=50):
+        return list(reversed(self.rows))[:limit]
+
+
+class _FakeDeps:
+    """A permissive deps stub: every attribute read is ``None``."""
+
+    def __getattr__(self, name):
+        return None
+
+
+def _async_alarm(sink):
+    async def _alarm(outcome, detail):
+        sink.append((outcome, detail))
+
+    return _alarm
+
+
+def _build_monitor(repo, alarms, main_up, max_attempts=5, cooldown_s=600.0):
+    return MO.SatelliteReEnsureMonitor(
+        manifest=M.fenced_rig_manifest(),
+        ensure_fn=lambda: None,
+        repo=repo,
+        alarm=_async_alarm(alarms),
+        logger_=logging.getLogger("pin.satellites.gate"),
+        main_up_fn=main_up,
+        ensure_in_flight_fn=lambda: False,
+        deps=_FakeDeps(),
+        enabled=True,
+        initial_delay_s=0.0,
+        interval_s=0.0,
+        base_backoff_s=0.0,
+        max_backoff_s=0.0,
+        max_attempts=max_attempts,
+        cooldown_s=cooldown_s,
+    )
+
+
+def _load_mutant(tmp_path, rel_source, old, new, module_name):
+    """Copy a shipped module, mutate it, and load the mutant standalone."""
+    src = Path(__file__).resolve().parents[3] / rel_source
+    text = src.read_text()
+    assert old in text, f"the mutation anchor is gone from {rel_source}: {old!r}"
+    mutated = text.replace(old, new, 1)
+    target = tmp_path / f"{module_name}.py"
+    target.write_text(mutated)
+    spec = importlib.util.spec_from_file_location(module_name, target)
+    module = importlib.util.module_from_spec(spec)
+    # The module MUST be in sys.modules BEFORE it is executed: a dataclass
+    # decorator resolves its own annotations through sys.modules[cls.__module__].
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+# ── the ASYNC main-up gate (C1) ──────────────────────────────────────────────
+
+
+def test_an_async_gate_that_says_not_up_stands_the_lane_down():
+    """C1: an ASYNC gate is AWAITED. ``bool(<coroutine>)`` is ALWAYS True —
+    collapsing the gate without awaiting it inverted guard 1: the lane
+    attempted on EVERY tick and the "main-not-up" streak could never advance.
+    The async gate must stand the lane down, never act, and reach the LOUD
+    terminal with a MAIN-named cause."""
+    repo = _FakeRepo()
+    alarms: list = []
+
+    async def gate() -> bool:
+        return False
+
+    mon = _build_monitor(repo, alarms, main_up=gate)
+
+    async def _drive():
+        return [await mon.run_once() for _ in range(6)]
+
+    results = asyncio.run(_drive())
+    assert MO.TICK_EXHAUSTED in results
+    assert all(row.outcome != "reensure:attempt" for row in repo.rows), [
+        row.outcome for row in repo.rows
+    ]
+    assert any(
+        outcome == MO.OUTCOME_REENSURE_EXHAUSTED and "main-not-up" in str(detail)
+        for outcome, detail in alarms
+    ), alarms
+
+
+def test_an_async_gate_that_raises_stands_the_lane_down():
+    """C1: a raising ASYNC gate is "not up" (the await sits inside the try),
+    never an exception out of the tick and never a LOUD terminal."""
+    repo = _FakeRepo()
+    alarms: list = []
+
+    async def gate() -> bool:
+        raise RuntimeError("the gate exploded")
+
+    mon = _build_monitor(repo, alarms, main_up=gate)
+    assert asyncio.run(mon.run_once()) == MO.TICK_STAND_DOWN
+    assert not alarms
+
+
+# ── the stand-down streak — loud, never silent ───────────────────────────────
+
+
+def test_stand_down_streak_ends_loudly_not_in_silence():
+    """(e) A lane that stands down N ticks in a row must end LOUD (one
+    ``reensure:exhausted`` + an alarm), never in silence. The live incident:
+    15 stand-downs, 3 attempts, 0 alarms — the lane was invisible."""
+    repo = _FakeRepo()
+    alarms: list = []
+    mon = _build_monitor(repo, alarms, main_up=lambda: False)
+
+    async def _drive():
+        return [await mon.run_once() for _ in range(6)]
+
+    results = asyncio.run(_drive())
+    assert MO.TICK_STAND_DOWN in results
+    assert MO.TICK_EXHAUSTED in results
+    assert any(outcome == MO.OUTCOME_REENSURE_EXHAUSTED for outcome, _ in alarms), alarms
+
+
+def test_stand_down_exhaustion_cools_the_lane_down():
+    """(e) After the exhaustion the lane COOLS DOWN (the bounded cooldown) and
+    does not re-alarm on every tick."""
+    repo = _FakeRepo()
+    alarms: list = []
+    mon = _build_monitor(repo, alarms, main_up=lambda: False)
+
+    async def _drive():
+        first = [await mon.run_once() for _ in range(5)]
+        sixth = await mon.run_once()
+        return first, sixth
+
+    first, sixth = asyncio.run(_drive())
+    assert MO.TICK_EXHAUSTED in first
+    assert sixth == MO.TICK_STAND_DOWN
+    assert sum(1 for outcome, _ in alarms if outcome == MO.OUTCOME_REENSURE_EXHAUSTED) == 1
+
+
+# ── MUTATION leg: the streak must be load-bearing ────────────────────────────
+
+
+def test_mutation_e_the_stand_down_streak_is_load_bearing(tmp_path):
+    """(e) MUTATION LEG: a mutant that never exhausts a stand-down streak
+    LOSES the fixed behaviour (the behavioural pin above goes RED against it)."""
+    mutant = _load_mutant(
+        tmp_path,
+        "daemon/satellites/monitor.py",
+        "        if self._stand_down_streak < self.stand_down_exhaust_after:\n"
+        "            return outcome",
+        "        if True:\n"
+        "            return outcome",
+        "mutant_monitor",
+    )
+    repo = _FakeRepo()
+    alarms: list = []
+    mon = mutant.SatelliteReEnsureMonitor(
+        manifest=M.fenced_rig_manifest(),
+        ensure_fn=lambda: None,
+        repo=repo,
+        alarm=_async_alarm(alarms),
+        logger_=logging.getLogger("pin.satellites.gate.mutant"),
+        main_up_fn=lambda: False,
+        ensure_in_flight_fn=lambda: False,
+        deps=_FakeDeps(),
+        enabled=True,
+        initial_delay_s=0.0,
+        interval_s=0.0,
+        base_backoff_s=0.0,
+        max_backoff_s=0.0,
+        max_attempts=5,
+        cooldown_s=600.0,
+    )
+
+    async def _drive():
+        return [await mon.run_once() for _ in range(6)]
+
+    results = asyncio.run(_drive())
+    assert mutant.TICK_EXHAUSTED not in results
+    assert not alarms

@@ -11,6 +11,7 @@
 #          skip rows (manager disabled / check disabled / not armed for env /
 #          no targets) + the NON-FATAL exit-code contract + the .env
 #          secret-hygiene fence.
+# Receipt (counts, tree sha): .agents/tester/RESULTS/2026-12-23-satellites-roll-repair-cycle2.md
 #
 # ---------------------------------------------------------------- FENCE FACTS
 # * NO live acts: promote.sh / stage.sh / restart.sh / rollback.sh are NEVER
@@ -549,6 +550,65 @@ assert_contains "caseR3" "$OUT" "satellite rolled: UNDETERMINED release-unknown"
 assert_journal "caseR3" "satellite_rolled" "satellite rolled: UNDETERMINED release-unknown"
 if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseR3] OK: rc=0 (non-fatal contract)"; else echo "[caseR3] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
 stop_listeners || FAIL=1
+
+echo "=== case S1: the shell-source text pins (b1) — the release-aware verdict ==="
+LIB_TEXT="$(cat "$ROOT/scripts/upgrade/lib.sh")"
+if printf '%s' "$LIB_TEXT" | grep -q '_satellite_handback_release_of_pid' \
+   && printf '%s' "$LIB_TEXT" | grep -q 'stale-release' \
+   && printf '%s' "$LIB_TEXT" | grep -qF 'release=$running_release'; then
+    PASS_COUNT=$((PASS_COUNT+1))
+    echo "[caseS1] OK: lib.sh carries the release-aware verdict (the helper, the named verdict, the release in the ok line)"
+else
+    echo "[caseS1] FAIL: lib.sh lost the release-aware verdict"; FAIL=1
+fi
+
+echo "=== case S2: the shell-source text pin (b2) — the check precedes lock_release ==="
+PROMOTE_TEXT="$(cat "$ROOT/scripts/upgrade/promote.sh")"
+i_check="$(printf '%s\n' "$PROMOTE_TEXT" | grep -n 'satellite_handback_check || true' | head -1 | cut -d: -f1)"
+i_rel=""
+if [ -n "$i_check" ]; then
+    i_rel="$(printf '%s\n' "$PROMOTE_TEXT" | tail -n +"$i_check" | grep -n '^    lock_release$' | head -1 | cut -d: -f1)"
+fi
+if [ -n "$i_check" ] && [ -n "$i_rel" ]; then
+    PASS_COUNT=$((PASS_COUNT+1))
+    echo "[caseS2] OK: the hand-back check precedes lock_release (the C4 waiver needs the lock HELD)"
+else
+    echo "[caseS2] FAIL: the hand-back check must precede lock_release (check_line=$i_check release_offset=$i_rel)"; FAIL=1
+fi
+
+echo "=== case S3: the ceremony-scoped C4 waiver (f) ==="
+S3_OUT="$("${PYSCRUB[@]}" python3 - "$ROOT/scripts/upgrade/journal_splice.py" <<'PY'
+import importlib.util, os, sys, tempfile
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("journal_splice_pack_pin", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+sys.modules["journal_splice_pack_pin"] = mod
+spec.loader.exec_module(mod)
+with tempfile.TemporaryDirectory() as td:
+    releases = Path(td) / "releases"
+    releases.mkdir()
+    lock = releases / "rollback.lock.d"
+    lock.mkdir()
+    (lock / "owner").write_text("999999999")   # a DEAD owner pid
+    (lock / "run_id").write_text("run-123")
+    journal = releases / "state.json"
+    journal.write_text("{}")
+    os.environ["ENSEMBLE_PIPELINE_RUN_ID"] = "run-123"
+    first = mod._pipeline_lock_held(journal)
+    os.environ["ENSEMBLE_PIPELINE_RUN_ID"] = "run-other"
+    second = mod._pipeline_lock_held(journal)
+print("WAIVER_OK" if (first is True and second is False) else f"WAIVER_BAD first={first} second={second}")
+PY
+)"
+case "$S3_OUT" in
+    *WAIVER_OK*)
+        PASS_COUNT=$((PASS_COUNT+1))
+        echo "[caseS3] OK: the waiver accepts this ceremony's run id and refuses a foreign one"
+        ;;
+    *)
+        echo "[caseS3] FAIL: $S3_OUT"; FAIL=1
+        ;;
+esac
 
 echo "=== case 2: unit inactive => FAILED unit-inactive ==="
 echo inactive > "$SCRATCH/mode"

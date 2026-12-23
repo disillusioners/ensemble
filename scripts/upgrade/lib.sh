@@ -15300,9 +15300,6 @@ _satellite_handback_bind_host() {
     _satellite_handback_manifest_bind_host "$env_name"
 }
 
-# _satellite_handback_check_target <unit> <port> <livez> — ONE target's
-# bounded wait + verdict. Stdout-clean (the verdict rides _log/_warn + the
-# journal). ALWAYS returns 0 (non-fatal by contract).
 # _satellite_handback_release_of_pid <pid> — the RELEASE the running
 # satellite actually executes, or rc 1 when it cannot be read.
 #
@@ -15351,6 +15348,9 @@ _satellite_handback_release_of_pid() {
     return 1
 }
 
+# _satellite_handback_check_target <unit> <port> <livez> [<promoted>] — ONE
+# target's bounded wait + verdict. Stdout-clean (the verdict rides _log/_warn
+# + the journal). ALWAYS returns 0 (non-fatal by contract).
 _satellite_handback_check_target() {
     local unit="$1" port="$2" livez="$3" promoted="${4:-}"
     local wait_s poll_s start_s now elapsed url host running_release

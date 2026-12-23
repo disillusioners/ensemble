@@ -1270,7 +1270,17 @@ if [ -z "$gate_fail_reason" ]; then
     # never a release-blind "ok"). This ceremony's run id is exported too, so
     # the journal splice's C4 waiver can match THIS ceremony's lock even if
     # the owning pid has already exited.
-    ENSEMBLE_PIPELINE_RUN_ID="${ENSEMBLE_PIPELINE_RUN_ID:-$(cat "$(lock_dir_path)/run_id" 2>/dev/null || true)}"
+    # The ceremony identity for the journal splice's C4 waiver: the caller's
+    # exported run id wins; otherwise it is ADOPTED from the lock dir (the
+    # promote's own lock). An empty read is WARNED, never silent — the
+    # residual (a stale env + an orphaned lock dir grants the append; the
+    # bound is journal appends) is documented in
+    # scripts/upgrade/journal_splice.py:_pipeline_lock_held.
+    _handback_run_id="${ENSEMBLE_PIPELINE_RUN_ID:-$(cat "$(lock_dir_path)/run_id" 2>/dev/null || true)}"
+    if [ -z "$_handback_run_id" ]; then
+        _warn "satellite handback: the pipeline run id could not be read (no exported ENSEMBLE_PIPELINE_RUN_ID and no lock dir run_id) — the C4 waiver falls back to the live-owner-pid rule"
+    fi
+    ENSEMBLE_PIPELINE_RUN_ID="$_handback_run_id"
     export ENSEMBLE_PIPELINE_RUN_ID
     ENSEMBLE_SATELLITES_HANDBACK_PROMOTED="${VERSION:-}"
     export ENSEMBLE_SATELLITES_HANDBACK_PROMOTED

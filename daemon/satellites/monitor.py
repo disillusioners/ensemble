@@ -82,6 +82,12 @@ _TERMINAL_COMMIT_TIMEOUT_S = 5.0
 #: act). Never an exception out of the loop.
 _READ_TIMEOUT_S = 5.0
 
+#: The FLOOR of the stand-down streak (how many not-up ticks since the last ACT
+#: end the lane LOUD). A named constant, not a bare 5: the floor is a
+#: operational decision (the live incident logged 15 silent stand-downs), and
+#: a magic number in an expression is invisible in a review.
+_STAND_DOWN_EXHAUST_FLOOR = 5
+
 #: X2 — the DETERMINISTIC refusal reasons (the ENUMERATED set). A refusal is
 #: deterministic ONLY when its REASON is one of these tokens; EVERYTHING else
 #: (``gate-error``, ``occupant-tables-unreadable``, ``occupant-unresolvable``,
@@ -606,7 +612,7 @@ class SatelliteReEnsureMonitor:
         # attempt (no row, no act), so WITHOUT this the lane could stand down
         # forever in silence while the satellite drifted. A separate budget
         # from ``max_attempts`` (the attempt ladder): the two never mix.
-        self.stand_down_exhaust_after = max(5, int(self.max_attempts))
+        self.stand_down_exhaust_after = max(_STAND_DOWN_EXHAUST_FLOOR, int(self.max_attempts))
         self._stand_down_streak: int = 0
         self._stand_down_guard: Optional[str] = None
         self._stand_down_cooldown_until: float = 0.0
@@ -1035,6 +1041,13 @@ class SatelliteReEnsureMonitor:
                     reason="health-unknown",
                     attempts=attempt,
                 )
+                # M14-T: mirror the act-ladder's terminal state — the cycle
+                # cools down, the attempt counter resets and the backoff is
+                # dropped, so the tick after the cooldown starts a FRESH cycle
+                # (never a permanent blind spot, never a double alarm).
+                cycle.cooldown_until = self._clock() + self.cooldown_s
+                cycle.attempts = 0
+                self._backoffs.pop(key, None)
                 return TICK_EXHAUSTED
             return TICK_STAND_DOWN
 

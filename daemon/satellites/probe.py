@@ -30,11 +30,19 @@ documented extras keep their type checks WHEN PRESENT (``reason`` is a str for
 else — a wrong application, a wrong tuple, TLS garbage, a timeout, a refused
 connection — is NOT living. A wildcard bind (``0.0.0.0`` / ``::``) is probed
 via loopback. This module never raises.
+
+The MAIN-listener probes (``main_listener_live`` / ``main_listener_live_async``)
+and the importable lane gate (``satellites_main_up``) live here too: the
+satellites re-ensure lane asks "is the MAIN SERVING?" — a bounded connect on
+the main's own bind, both loopbacks for a wildcard — NOT "is every dependency
+green?" (the readiness composite flaps degraded under load).
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
+import socket
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
@@ -42,10 +50,20 @@ __all__ = [
     "ProbeResult",
     "is_living_body",
     "probe_liveness",
+    "main_listener_live",
+    "main_listener_live_async",
+    "satellites_main_up",
     "HEALTH_PATH",
+    "LISTENER_PROBE_TIMEOUT_S",
 ]
 
 HEALTH_PATH = "/views/livez"
+
+#: The bounded connect timeout for the MAIN-listener probes (sync + async).
+#: ONE constant for every signature so the bound can never drift between them.
+#: 0.25 s: the lane's own read budget is 5 s, and the async twin runs on the
+#: lifespan loop that serves readyz (it must never stall it).
+LISTENER_PROBE_TIMEOUT_S = 0.25
 
 _BASE_KEYS = frozenset({"status", "role", "enabled", "stale", "serving"})
 
@@ -136,7 +154,9 @@ def _probe_targets(host: Any) -> tuple[str, ...]:
 
 
 def main_listener_live(
-    host: Any = None, port: Any = None, timeout_s: float = 0.25
+    bind_host: Optional[str] = None,
+    bind_port: Optional[int | str] = None,
+    timeout_s: float = LISTENER_PROBE_TIMEOUT_S,
 ) -> bool:
     """True iff a listener accepts a TCP connection on ``host:port``.
 
@@ -159,15 +179,15 @@ def main_listener_live(
     """
     import socket
 
-    if not host or not port:
+    if not bind_host or not bind_port:
         return False
     try:
-        port_int = int(port)
+        port_int = int(bind_port)
     except (TypeError, ValueError):
         return False
     if port_int <= 0 or port_int > 65535:
         return False
-    for target in _probe_targets(host):
+    for target in _probe_targets(bind_host):
         try:
             with socket.create_connection((target, port_int), timeout=timeout_s):
                 return True
@@ -209,7 +229,9 @@ async def satellites_main_up(
 
 
 async def main_listener_live_async(
-    host: Any = None, port: Any = None, timeout_s: float = 0.25
+    bind_host: Optional[str] = None,
+    bind_port: Optional[int | str] = None,
+    timeout_s: float = LISTENER_PROBE_TIMEOUT_S,
 ) -> bool:
     """The ASYNC twin of :func:`main_listener_live` — a NON-BLOCKING connect.
 
@@ -221,15 +243,15 @@ async def main_listener_live_async(
     """
     import asyncio
 
-    if not host or not port:
+    if not bind_host or not bind_port:
         return False
     try:
-        port_int = int(port)
+        port_int = int(bind_port)
     except (TypeError, ValueError):
         return False
     if port_int <= 0 or port_int > 65535:
         return False
-    for target in _probe_targets(host):
+    for target in _probe_targets(bind_host):
         writer = None
         try:
             _reader, writer = await asyncio.wait_for(
@@ -241,8 +263,11 @@ async def main_listener_live_async(
             if writer is not None:
                 try:
                     writer.close()
+                    await writer.wait_closed()
                 except Exception:  # noqa: BLE001 — best effort
-                    pass
+                    logging.getLogger(__name__).debug(
+                        "probe: the listener close raised", exc_info=True
+                    )
         return True
     return False
 

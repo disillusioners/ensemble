@@ -223,7 +223,7 @@ def _claimed_exe_mtime(
 # ---------------------------------------------------------------------------
 
 
-def _fs_identity(st: Any) -> Tuple[int, int, int]:
+def _fs_identity(st: os.stat_result) -> Tuple[int, int, int]:
     """The filesystem identity of a stat result: (device, inode, size)."""
     return (
         int(getattr(st, "st_dev", 0)),

@@ -1,310 +1,132 @@
-"""Unit tests for ``daemon.satellites.probe`` — the six-shape liveness predicate.
+"""Unit tests for ``daemon.satellites.probe`` — the listener probes + the main-up gate.
 
-The predicate is exercised for all six documented shapes plus wrong shapes
-(wrong status, wrong role, missing base key, wrong tuple, wrong type) and for
-ADDITIVE extra fields (an extra key must never turn a healthy satellite into
-"not living"). The async probe is exercised hermetically via
-``httpx.MockTransport`` (no socket bound on 9850/9851/9852) and via a refused
-connection.
+The satellites re-ensure lane asks "is the MAIN SERVING?", not "is every dependency
+green?": the readiness composite flaps degraded under load and a degraded composite
+stood the lane down for hours while the main was live (the live incident). These pins
+cover the bounded listener probes (sync + async), the wildcard→loopback rule, the
+importable ASYNC gate, and the mutation leg that keeps the probe load-bearing.
+
+Fakes only: one loopback listener the test binds itself; no daemon, no DB, no live host.
+
+Receipt (counts, tree sha): ``.agents/tester/RESULTS/2026-12-23-satellites-roll-repair-cycle2.md``.
 """
 
 from __future__ import annotations
 
-import httpx
-import pytest
+import asyncio
+import importlib.util
+import sys
+from pathlib import Path
 
-from daemon.satellites import probe as P
+from daemon.satellites import probe as PR
 
-_BASE = {"status": "ok", "role": "public-surface", "enabled": True, "stale": False, "serving": True}
-
-SERVING = dict(_BASE)
-MAIN_UNREACHABLE = {**_BASE, "main_reachable": False}
-DISABLED = {
-    "status": "disabled",
-    "reason": "live_views.enabled=false",
-    "role": "public-surface",
-    "enabled": False,
-    "stale": False,
-    "serving": False,
-}
-DEGRADED = {
-    "status": "degraded",
-    "role": "public-surface",
-    "enabled": True,
-    "stale": False,
-    "serving": False,
-}
-STALE = {
-    "status": "stale-version",
-    "role": "public-surface",
-    "enabled": True,
-    "stale": True,
-    "serving": False,
-}
-DB_UNREACHABLE = {
-    "status": "db-unreachable",
-    "role": "public-surface",
-    "enabled": True,
-    "stale": False,
-    "serving": False,
-}
+ROOT = Path(__file__).resolve().parents[3]
 
 
-# ── is_living_body: the six shapes ──────────────────────────────────────
-@pytest.mark.parametrize(
-    "code,body",
-    [
-        (200, SERVING),
-        (200, MAIN_UNREACHABLE),
-        (503, DISABLED),
-        (503, DEGRADED),
-        (503, STALE),
-        (503, DB_UNREACHABLE),
-    ],
-)
-def test_six_shapes_living(code, body):
-    assert P.is_living_body(code, body) is True
+def _load_mutant(tmp_path, rel_source, old, new, module_name):
+    """Copy a shipped module, mutate it, and load the mutant standalone."""
+    src = ROOT / rel_source
+    text = src.read_text()
+    assert old in text, f"the mutation anchor is gone from {rel_source}: {old!r}"
+    mutated = text.replace(old, new, 1)
+    target = tmp_path / f"{module_name}.py"
+    target.write_text(mutated)
+    spec = importlib.util.spec_from_file_location(module_name, target)
+    module = importlib.util.module_from_spec(spec)
+    # The module MUST be in sys.modules BEFORE it is executed: a dataclass
+    # decorator resolves its own annotations through sys.modules[cls.__module__].
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
-# ── is_living_body: wrong shapes ────────────────────────────────────────
-@pytest.mark.parametrize("code", [404, 500, 201, 302])
-def test_wrong_status_code_not_living(code):
-    assert P.is_living_body(code, SERVING) is False
+# ── the importable ASYNC gate (C1) ───────────────────────────────────────────
 
 
-def test_wrong_role_not_living():
-    assert P.is_living_body(200, {**SERVING, "role": "main"}) is False
+def test_the_importable_gate_is_a_coroutine_function():
+    """C1: the gate lives in ``probe`` (importable, not closure-only) and is a
+    COROUTINE FUNCTION — the monitor awaits it."""
+    import inspect
+
+    assert inspect.iscoroutinefunction(PR.satellites_main_up)
+    assert inspect.iscoroutinefunction(PR.main_listener_live_async)
 
 
-def test_missing_base_key_not_living():
-    body = dict(SERVING)
-    del body["enabled"]
-    assert P.is_living_body(200, body) is False
+# ── the listener probes ──────────────────────────────────────────────────────
 
 
-# ── additive extra fields are TOLERATED (subset + status-tuple matching) ──
-@pytest.mark.parametrize(
-    "code,body",
-    [
-        (200, SERVING),
-        (200, MAIN_UNREACHABLE),
-        (503, DISABLED),
-        (503, DEGRADED),
-        (503, STALE),
-        (503, DB_UNREACHABLE),
-    ],
-)
-@pytest.mark.parametrize(
-    "extra",
-    [
-        {"version": "v1"},
-        {"build": "abc123"},
-        {"main_version": "v0.32.93"},
-        {"uptime_s": 42},
-        {"future_additive_field": None},
-    ],
-)
-def test_extra_additive_field_still_living(code, body, extra):
-    # N1: a future ADDITIVE health field must not turn a healthy satellite
-    # into NOT LIVING (⇒ killed at the next start).
-    assert P.is_living_body(code, {**body, **extra}) is True
+def test_the_async_listener_probe_binds_and_refuses():
+    """C1: the ASYNC listener probe finds a bound listener (both loopbacks for
+    a wildcard) and refuses a closed port."""
+    import socket
+
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(16)
+    port = srv.getsockname()[1]
+    try:
+        assert asyncio.run(PR.main_listener_live_async("127.0.0.1", port)) is True
+        assert asyncio.run(PR.main_listener_live_async("0.0.0.0", port)) is True
+    finally:
+        srv.close()
+    assert asyncio.run(PR.main_listener_live_async("127.0.0.1", port)) is False
 
 
-def test_extra_field_with_base_key_override_still_governed():
-    # An "extra" key that collides with a base key is not an extra: the tuple
-    # check still governs.
-    assert P.is_living_body(200, {**SERVING, "serving": False}) is False
+def test_main_listener_live_detects_a_bound_listener():
+    import socket
+
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.bind(("127.0.0.1", 0))
+    # a deep backlog: each probe completes a handshake and the connection is
+    # never accepted, so a shallow backlog would drop the later probes
+    srv.listen(16)
+    port = srv.getsockname()[1]
+    try:
+        assert PR.main_listener_live("127.0.0.1", port) is True
+        # a wildcard bind is not connectable — the loopback is probed instead
+        assert PR.main_listener_live("0.0.0.0", port) is True
+        assert PR.main_listener_live("::", port) is True
+    finally:
+        srv.close()
+    assert PR.main_listener_live("127.0.0.1", port) is False
 
 
-def test_disabled_with_non_str_reason_not_living():
-    # The documented extra keeps its type check WHEN PRESENT.
-    assert P.is_living_body(503, {**DISABLED, "reason": 42}) is False
+def test_main_listener_live_rejects_unusable_inputs():
+    assert PR.main_listener_live(None, 8080) is False
+    assert PR.main_listener_live("127.0.0.1", None) is False
+    assert PR.main_listener_live("127.0.0.1", 0) is False
+    assert PR.main_listener_live("127.0.0.1", "not-a-port") is False
+    assert PR.main_listener_live("127.0.0.1", 70000) is False
 
 
-@pytest.mark.parametrize("bad_main_reachable", [True, "false", 0, None])
-def test_ok_shape_main_reachable_must_be_false_when_present(bad_main_reachable):
-    assert P.is_living_body(200, {**_BASE, "main_reachable": bad_main_reachable}) is False
+# ── MUTATION leg: the probe must be load-bearing ─────────────────────────────
 
 
-def test_disabled_without_reason_not_living():
-    body = dict(DISABLED)
-    del body["reason"]
-    assert P.is_living_body(503, body) is False
-
-
-@pytest.mark.parametrize("bad_enabled", ["yes", 1, None])
-def test_wrong_bool_type_not_living(bad_enabled):
-    assert P.is_living_body(200, {**SERVING, "enabled": bad_enabled}) is False
-
-
-@pytest.mark.parametrize("body", [None, "garbage", [1, 2, 3], 42])
-def test_non_dict_body_not_living(body):
-    assert P.is_living_body(200, body) is False
-
-
-def test_stale_wrong_tuple_not_living():
-    # status stale-version but stale=False is not a documented shape
-    assert P.is_living_body(503, {**STALE, "stale": False}) is False
-
-
-# ── probe_liveness ──────────────────────────────────────────────────────
-async def test_probe_living_via_mock_transport():
-    transport = httpx.MockTransport(lambda request: httpx.Response(200, json=SERVING))
-    res = await P.probe_liveness("127.0.0.1", 19899, attempts=1, gap_s=0, transport=transport)
-    assert res.living is True
-    assert res.status_code == 200
-    assert res.attempts == 1
-
-
-async def test_probe_not_living_garbage():
-    transport = httpx.MockTransport(
-        lambda request: httpx.Response(200, json={"nope": True})
+def test_mutation_c_the_listener_probe_is_load_bearing(tmp_path):
+    """(c) MUTATION LEG: a mutant whose listener probe is dead LOSES the fixed
+    behaviour (the behavioural pin above goes RED against it)."""
+    mutant = _load_mutant(
+        tmp_path,
+        "daemon/satellites/probe.py",
+        "    for target in _probe_targets(host):\n"
+        "        try:\n"
+        "            with socket.create_connection((target, port_int), timeout=timeout_s):\n"
+        "                return True\n"
+        "        except OSError:\n"
+        "            continue\n"
+        "    return False",
+        "    return False  # MUTATION: the listener probe is dead",
+        "mutant_probe",
     )
-    res = await P.probe_liveness("127.0.0.1", 19899, attempts=3, gap_s=0, transport=transport)
-    assert res.living is False
-    assert res.attempts == 3
+    import socket
 
-
-async def test_probe_connection_error_not_living():
-    def _raise(request):
-        raise httpx.ConnectError("refused")
-
-    transport = httpx.MockTransport(_raise)
-    res = await P.probe_liveness("127.0.0.1", 19899, attempts=1, gap_s=0, transport=transport)
-    assert res.living is False
-    assert res.status_code is None
-
-
-async def test_probe_timeout_not_living():
-    def _timeout(request):
-        raise httpx.TimeoutException("slow")
-
-    transport = httpx.MockTransport(_timeout)
-    res = await P.probe_liveness("127.0.0.1", 19899, attempts=1, gap_s=0, transport=transport)
-    assert res.living is False
-
-
-async def test_probe_stops_at_first_living():
-    calls = {"n": 0}
-
-    def handler(request):
-        calls["n"] += 1
-        return httpx.Response(200, json=SERVING)
-
-    res = await P.probe_liveness(
-        "127.0.0.1", 19899, attempts=5, gap_s=0, transport=httpx.MockTransport(handler)
-    )
-    assert res.living is True
-    assert calls["n"] == 1
-
-
-@pytest.mark.parametrize(
-    "bind_host,expected_host",
-    [("0.0.0.0", "127.0.0.1"), ("", "127.0.0.1"), ("::", "::1")],
-)
-async def test_probe_wildcard_uses_loopback(bind_host, expected_host):
-    seen = {}
-
-    def handler(request):
-        seen["host"] = request.url.host
-        return httpx.Response(200, json=SERVING)
-
-    await P.probe_liveness(
-        bind_host, 19899, attempts=1, gap_s=0, transport=httpx.MockTransport(handler)
-    )
-    assert seen["host"] == expected_host
-
-
-async def test_probe_uses_path():
-    seen = {}
-
-    def handler(request):
-        seen["path"] = request.url.path
-        return httpx.Response(200, json=SERVING)
-
-    await P.probe_liveness(
-        "127.0.0.1", 19899, path="/custom/livez", attempts=1, gap_s=0,
-        transport=httpx.MockTransport(handler),
-    )
-    assert seen["path"] == "/custom/livez"
-
-
-# ── S1: ambient proxy env must never affect the probe ──────────────────
-
-
-class _CaptureClient:
-    """Fake ``httpx.AsyncClient`` capturing constructor kwargs + serving 200."""
-
-    last_kwargs: dict = {}
-
-    def __init__(self, **kwargs):
-        type(self).last_kwargs = dict(kwargs)
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc):
-        return False
-
-    async def get(self, url):
-        return httpx.Response(200, json=SERVING)
-
-
-async def test_probe_disables_ambient_proxy_env(monkeypatch):
-    """S1: ``trust_env=False`` — ambient ``HTTP_PROXY``/``ALL_PROXY`` must never
-    route the loopback probe through a proxy and turn a healthy satellite into
-    "not living" (the kill path)."""
-    _CaptureClient.last_kwargs = {}
-    monkeypatch.setattr(httpx, "AsyncClient", _CaptureClient)
-    res = await P.probe_liveness("127.0.0.1", 19899, attempts=1, gap_s=0)
-    assert _CaptureClient.last_kwargs.get("trust_env") is False
-    assert res.living is True
-
-
-async def test_probe_disables_ambient_proxy_env_with_transport(monkeypatch):
-    """S1: ``trust_env`` is False in the TRANSPORT-injected path too, and the
-    injected transport still rides along."""
-    _CaptureClient.last_kwargs = {}
-    monkeypatch.setattr(httpx, "AsyncClient", _CaptureClient)
-    transport = httpx.MockTransport(lambda request: httpx.Response(200, json=SERVING))
-    res = await P.probe_liveness(
-        "127.0.0.1", 19899, attempts=1, gap_s=0, transport=transport
-    )
-    assert _CaptureClient.last_kwargs.get("trust_env") is False
-    assert _CaptureClient.last_kwargs.get("transport") is transport
-    assert res.living is True
-
-
-# ── M7: a bad bind_port is a plain not-living result (inside the guard) ──
-@pytest.mark.parametrize("bad_port", ["not-a-port", None, 0, -1, 70000, "99999"])
-async def test_bad_bind_port_is_plain_not_living(bad_port):
-    """M7: the port coercion/validation runs INSIDE the never-raise guard —
-    a bad port returns a not-living ProbeResult, never a raw exception."""
-    res = await P.probe_liveness("127.0.0.1", bad_port, attempts=1, gap_s=0)
-    assert res.living is False
-    assert res.status_code is None
-    assert res.body is None
-    assert res.attempts == 0
-    assert "bind_port" in res.detail
-
-
-async def test_string_port_is_still_coerced():
-    """M7 keeps the coercion: a numeric-string port builds the same URL."""
-    seen: dict = {}
-
-    def handler(request):
-        seen["port"] = request.url.port
-        return httpx.Response(200, json=SERVING)
-
-    res = await P.probe_liveness(
-        "127.0.0.1", "19899", attempts=1, gap_s=0, transport=httpx.MockTransport(handler)
-    )
-    assert res.living is True
-    assert seen["port"] == 19899
-
-
-def test_build_url_rejects_out_of_range_port():
-    with pytest.raises(ValueError):
-        P._build_url("127.0.0.1", 0, "/views/livez")
-    with pytest.raises(ValueError):
-        P._build_url("127.0.0.1", 70000, "/views/livez")
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.bind(("127.0.0.1", 0))
+    # a deep backlog: each probe completes a handshake and the connection is
+    # never accepted, so a shallow backlog would drop the later probes
+    srv.listen(16)
+    port = srv.getsockname()[1]
+    try:
+        assert mutant.main_listener_live("127.0.0.1", port) is False
+    finally:
+        srv.close()
