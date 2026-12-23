@@ -21,7 +21,7 @@ from contextvars import ContextVar
 from functools import partial
 from uuid import uuid4
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Dict, List, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence
 
 from pydantic import BaseModel
 
@@ -152,6 +152,12 @@ if TYPE_CHECKING:
     # the repository at runtime would pull the SQLModel/engine chain into
     # every bash-tool import (and the seam must stay duck-typed for tests).
     from daemon.repositories.bash_spawn import BashSpawnRepository
+
+    # The platform enforcer's handle — the tool's route to the kill, the
+    # verdict and the release (never a raw mechanism).  Typed here only:
+    # the runtime import would pull the ram_guard platform chain into
+    # every bash-tool import.
+    from daemon.services.ram_guard.platform.base import ArmedExecution
 
 logger = logging.getLogger(__name__)
 
@@ -651,6 +657,10 @@ class BashProcessEntry:
 
     pid: int
     pgid: int
+    # RAM-guard handle for the contained execution (optional).  When
+    # present, cleanup_instance's RAM tier stops the unit THROUGH the
+    # handle instead of relying on the client pgid kill alone.
+    armed: Optional["ArmedExecution"] = None
 
 
 class BashProcessRegistry:
@@ -672,11 +682,17 @@ class BashProcessRegistry:
         """Return the injected durable writer (or None)."""
         return self._durable_writer
 
-    async def register(self, instance_id: str, pid: int, pgid: int) -> None:
+    async def register(
+        self,
+        instance_id: str,
+        pid: int,
+        pgid: int,
+        armed: Optional["ArmedExecution"] = None,
+    ) -> None:
         """Register a bash subprocess under its owning instance."""
         async with self._lock:
             self._entries.setdefault(instance_id, []).append(
-                BashProcessEntry(pid=pid, pgid=pgid)
+                BashProcessEntry(pid=pid, pgid=pgid, armed=armed)
             )
 
     async def unregister(self, instance_id: str, pid: int) -> None:
@@ -731,6 +747,12 @@ class BashProcessRegistry:
 
         killed = 0
         for entry in entries:
+            armed = getattr(entry, "armed", None)
+            if armed is not None:
+                try:
+                    _terminate_armed(armed, force=True)
+                except Exception:
+                    pass
             try:
                 self._kill_group(entry.pgid)
                 killed += 1
@@ -739,6 +761,37 @@ class BashProcessRegistry:
                     f"bash cleanup: killpg({entry.pgid}) failed: "
                     f"{type(e).__name__}: {e}"
                 )
+            # C-3 — the RELEASE side of the carried handle.
+            #
+            # WHAT THIS HUNK DOES, exactly: it calls ``_release_armed(armed)``
+            # once per armed entry and DISCARDS the returned stop
+            # confirmation (this path does not forward it to the guard —
+            # the guard's own liveness sweep still owns the record's
+            # retirement here).  Everything else is delegated: the call
+            # goes ``release_armed`` → ``enforcer.release(handle)``
+            # (``daemon/services/ram_guard/platform/linux_cgroup.py:2028``)
+            # → ``cleanup_unit(unit)`` (same file, ``:1259``), and it is
+            # ``cleanup_unit`` — NOT this hunk — that runs the
+            # ``systemctl stop`` and then the ``reset-failed``
+            # (``_cleanup_unit_outcome``, ``:1290``, the ``reset-failed``
+            # argv at ``:1297``), i.e. the stop that CONFIRMS the unit is
+            # gone and the ``reset-failed`` that clears the ``failed`` unit
+            # row so it does not linger until the boot sweep.
+            #
+            # WHY IT MATTERS: without this call the paper does NOT come
+            # back on this path — the guard's record survives until the
+            # 25-tick liveness sweep retires it, and no ``systemctl stop``
+            # ever runs from cleanup_instance at all.
+            #
+            # PLACEMENT: AFTER the counted killpg, so a stop that makes the
+            # ``--wait`` client exit can never drop the ``killed`` count;
+            # OUTSIDE the killpg try/except, so a group-kill failure can
+            # never skip the RAM reclaim.
+            if armed is not None:
+                try:
+                    _release_armed(armed)
+                except Exception:
+                    pass
 
         # bash-tool orphan reaper Phase 2 (D4): durable-row reach —
         # strictly additive AFTER the RAM killpg pass, dedup'd by pgid.
@@ -1781,6 +1834,8 @@ async def bash(
                     unit=prepared.unit,
                     capability_reason=prepared.capability_reason,
                     capability=prepared.capability_reason,
+                    # C-4 — the SCOPED ALTERNATIVE (what to run instead).
+                    hint=getattr(prepared, "refusal_hint", "") or "",
                     # C2 — WHO was holding the fleet when this admission
                     # was refused (the TOP holders by paper).
                     holders_total=int(getattr(prepared, "holders_total", 0) or 0),
@@ -1876,7 +1931,7 @@ async def bash(
                 job_ref=None,
                 reservation_id=reservation_id,
             )
-            await get_bash_process_registry().register(instance_id, proc.pid, pgid)
+            await get_bash_process_registry().register(instance_id, proc.pid, pgid, armed=_armed)
             # D14 alignment: sanitize the command string BEFORE
             # stamping it. We carry executable + argv-shape ONLY —
             # never the ``env`` overlay (which carries
@@ -2249,13 +2304,59 @@ async def bash(
         return result
 
     except asyncio.CancelledError:
-        # Cancellation at EITHER await point (spawn or wait_for).
+        # Cancellation at EITHER await point — the ARM (``_arm_prepared``,
+        # the ``_armed = await _arm_prepared(prepared)`` call in the
+        # ``prepared.enforcer is not None`` branch — bash.py:1804 at the
+        # approver-note commit; the earlier ``:1789`` cite was stale) or
+        # the WAIT (``wait_for``).
+        # THE ARM POINT is closed INSIDE ``arm_prepared``
+        # (daemon/services/ram_guard/spawn.py, iteration 002): a cancel
+        # landing inside ``enforcer.arm()`` finds the minted unit by its
+        # NAME (``prepared.unit``), stops it, releases it and returns the
+        # ledger grant BEFORE the CancelledError reaches here.  At THIS
+        # point neither ``proc`` nor ``_armed`` was ever bound, so the
+        # block below — the POST-SPAWN cleanup — is correctly skipped.
+        # THE WAIT POINT is the ``proc is not None`` block below: the
+        # spawn returned, the handle exists, the unit is stopped here.
         if proc is not None:
             # Clear sticky cancellation so _kill_process's internal awaits
             # don't immediately re-raise CancelledError (Python 3.11+).
             task = asyncio.current_task()
             if task is not None and hasattr(task, "uncancel"):
                 task.uncancel()
+            # (A) Stop the UNIT first, then the client.  ORDER MATTERS:
+            # stopping the unit while the client is still alive avoids the
+            # "not loaded" race; stopping the client first lets the unit's
+            # cgroup persist and strands the reservation.
+            if _armed is not None:
+                # ── C-1 — THE STOP CONFIRMATION COMES FROM THE RELEASE
+                # ALONE.  ``_terminate_armed`` is a KILL REQUEST
+                # (``systemctl kill`` ⇒ rc 0 ⇒ "a signal was sent"); only
+                # ``_release_armed`` → ``cleanup_unit`` → ``systemctl stop``
+                # CONFIRMS that the unit is stopped (its cgroup is empty ⇒
+                # its payload is dead).  The old ``or _stopped`` let the
+                # kill-REQUEST stand in for the stop-CONFIRMATION, so the
+                # guard's liveness gates were bypassed and the paper came
+                # back while the payload may still have been draining —
+                # the MIRROR IMAGE of the stranding bug this lane kills.
+                # The unit-stop call itself STAYS (the unit must still be
+                # stopped); only its RETURN VALUE stops counting.
+                try:
+                    _terminate_armed(_armed, force=True)
+                except BaseException:
+                    # C-2/C-5 — ``BaseException``, NOT ``Exception``: a
+                    # ``BaseException`` raised by the stop path (e.g. the
+                    # ``asyncio.CancelledError`` that DERIVES from
+                    # ``BaseException``, not ``Exception``) must NEVER skip
+                    # the paper release below.
+                    pass  # best-effort: the stop failure never skips the release
+                try:
+                    _stopped = bool(_release_armed(_armed))
+                except BaseException:
+                    _stopped = False
+                if _stopped:
+                    ram_unit_stopped = True
+                    ram_stopped_unit = str(getattr(_armed, "unit", "") or "")
             # M2: split kill + unregister into INDEPENDENT guarded blocks so
             # a second cancellation arriving mid-kill cannot skip the
             # ``unregister`` call and leave a stale registry entry behind.
