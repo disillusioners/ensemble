@@ -630,15 +630,38 @@ class TestTheRunnerLongFormsAreSingleSourced:
     def test_every_twin_resolves(
         self, label, twins, value_flags, non_value_flags, flag_kind
     ):
-        """A twin RESOLVES: its short side is classified, or BOTH sides
-        are UNKNOWN (ionice's two entries, by design).
+        """A twin RESOLVES — its SHORT side is CLASSIFIED, by name.
 
-        A dangling mapping (a short side that resolves to UNKNOWN while
-        the long side does not) would break the equivalence the table
-        exists to guarantee.
+        **B2 (the escalated pass): the previous version of this pin was
+        VACUOUS.**  It asserted only ``long_kind == short_kind``: with the
+        long side DERIVED from the short side by the twin lookup, the two
+        are equal by construction — including when BOTH are UNKNOWN.  So
+        deleting a short form from a canonical table left the pin GREEN
+        while that short form and its long twin both went UNKNOWN and a
+        refusal verdict flipped.
+
+        **THE RULE NOW.**  Every twin's short side MUST be in a canonical
+        table.  The ONLY exemption is the wrapper table's IONICE pair,
+        BY NAME (``--classdata`` / ``--ignore``): their short twins are in
+        NEITHER table by design, because ``ionice -n`` is version-dependent
+        and UNKNOWN is the fail-toward-refusal answer.  The exemption is a
+        named list, not a loophole — a new both-UNKNOWN pair goes RED.
         """
+        exempt = self.BOTH_UNKNOWN_EXEMPT.get(label, frozenset())
         for base in sorted(twins):
+            canonical = set(value_flags.get(base, frozenset())) | set(
+                non_value_flags.get(base, frozenset())
+            )
             for long, short in sorted(twins[base].items()):
+                if (base, long) in exempt:
+                    continue
+                assert short in canonical, (
+                    "the %s twin %r -> %r of %r DANGLES: the short side is in "
+                    "NEITHER canonical table, so both sides are UNKNOWN and the "
+                    "pair agrees only vacuously — add the short form back or "
+                    "name the exemption"
+                    % (label, long, short, base)
+                )
                 long_kind = flag_kind(base, long)
                 short_kind = flag_kind(base, short)
                 assert long_kind == short_kind, (
@@ -646,6 +669,23 @@ class TestTheRunnerLongFormsAreSingleSourced:
                     "%s vs %s"
                     % (label, long, short, base, long_kind, short_kind)
                 )
+                assert long_kind != spawn_module._FLAG_UNKNOWN, (
+                    "the %s twin %r -> %r of %r resolves to UNKNOWN on BOTH "
+                    "sides — it is not a twin, it is a coincidence"
+                    % (label, long, short, base)
+                )
+
+    #: THE NAMED EXEMPTION — the only both-UNKNOWN pairs the rule allows,
+    #: each with its reason.  A new both-UNKNOWN pair must be added HERE,
+    #: with a reason, or the pin goes RED.
+    BOTH_UNKNOWN_EXEMPT = {
+        # `ionice -n` is VERSION-DEPENDENT (this host: `-n, --classdata`,
+        # it takes a class number; the older util-linux: `-n,
+        # --noautotask`, it takes nothing) and `ionice -t` / `--ignore` is
+        # in neither table — UNKNOWN is the fail-toward-refusal answer for
+        # both, and the pair agrees.
+        "wrapper": frozenset({("ionice", "--classdata"), ("ionice", "--ignore")}),
+    }
 
     @pytest.mark.parametrize(
         "label,twins,value_flags,non_value_flags,flag_kind",
@@ -655,24 +695,40 @@ class TestTheRunnerLongFormsAreSingleSourced:
     def test_the_twin_lookup_is_live_for_every_entry(
         self, label, twins, value_flags, non_value_flags, flag_kind
     ):
-        """THE LOOKUP IS REACHED — the property the reorg buys.
+        """THE LOOKUP IS REACHED — the STRUCTURAL property the reorg buys.
 
-        With the long form absent from the canonical tables, the twin
-        lookup is what classifies it.  This pin fails if a long form
-        creeps back into a canonical table (the disjointness pin above
-        would fail too) or if the lookup stops being consulted.
+        **B2: the equality assertion that used to live here was
+        TAUTOLOGICAL** — the long side is DERIVED from the short side by
+        the very lookup under test, so ``flag_kind(long) ==
+        flag_kind(short)`` cannot fail while the lookup is live.  What CAN
+        fail, and is the actual content, is the STRUCTURE: the long form
+        must be absent from the canonical tables (or the lookup is dead
+        for it) and its short side must be classified (or the pair agrees
+        only vacuously — see :meth:`test_every_twin_resolves`).
         """
         for base in sorted(twins):
+            canonical = set(value_flags.get(base, frozenset())) | set(
+                non_value_flags.get(base, frozenset())
+            )
             for long, short in sorted(twins[base].items()):
-                canonical = set(value_flags.get(base, frozenset())) | set(
-                    non_value_flags.get(base, frozenset())
-                )
                 assert long not in canonical, (
                     "the %s long form %r of %r is in a canonical table — the "
                     "twin lookup is dead for it"
                     % (label, long, base)
                 )
-                assert flag_kind(base, long) == flag_kind(base, short)
+                assert long.startswith("--"), (label, base, long)
+                assert not short.startswith("--"), (label, base, short)
+                # The lookup must be REACHABLE: with the long form absent
+                # from the canonical tables, the only way it classifies is
+                # the twin lookup.
+                assert flag_kind(base, long) != spawn_module._FLAG_UNKNOWN or (
+                    base,
+                    long,
+                ) in self.BOTH_UNKNOWN_EXEMPT.get(label, frozenset()), (
+                    "the %s long form %r of %r is UNKNOWN — either the twin "
+                    "lookup stopped being consulted or the pair dangles"
+                    % (label, long, base)
+                )
 
     def test_the_runner_long_forms_are_the_seventeen_named_ones(self):
         """The 17 forms the approver named — the count is pinned."""
