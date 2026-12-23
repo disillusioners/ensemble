@@ -44,6 +44,7 @@ Contract (binding for the service that calls this module):
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import time
@@ -621,6 +622,21 @@ def _spawn_cwd_instance(
     return None
 
 
+def _scan_ledgers(
+    engine: Any, manager: Any = None
+) -> tuple[list[Any], list[Any]]:
+    """The scan-invariant ledger reads — ONE read per scan.
+
+    The spawn ledger (the holder leg) and the path-hint ledger (the
+    recorded legs) do not change during a scan, so they are read once
+    and reused for every entry. The owner-dead / rate-limit / notice
+    reads stay per-entry and fresh.
+
+    Returns ``(spawn_rows, hint_rows)``.
+    """
+    return _bash_spawn_rows(engine, manager), _hint_rows(engine, manager)
+
+
 def attribute(
     entry: dict,
     engine: Any,
@@ -628,6 +644,8 @@ def attribute(
     *,
     proc_root: str = "/proc",
     now_epoch: float | None = None,
+    spawn_rows: list[Any] | None = None,
+    hint_rows: list[Any] | None = None,
 ) -> dict:
     """The owning instance of one candidate entry — EVIDENCE ONLY.
 
@@ -635,19 +653,30 @@ def attribute(
     → ``""``. Returns ``{"instance_id": str | None, "evidence":
     "holder-cgroup" | "spawn-path-hint" | "spawn-cwd" | ""}``. Never
     guesses, never raises.
+
+    ``spawn_rows`` / ``hint_rows`` are the SCAN-INVARIANT ledger reads
+    (one read per scan, handed in by ``run_owner_tap``). ``None`` keeps
+    the lazy per-call read — the direct-call seam reads the ledgers
+    itself, the hint ledger only when the holder leg did not fire.
     """
     result: dict[str, Any] = {"instance_id": None, "evidence": ""}
     try:
         path = str((entry or {}).get("path", "") or "")
         if not path:
             return result
-        rows = _bash_spawn_rows(engine, manager)
+        rows = (
+            _bash_spawn_rows(engine, manager)
+            if spawn_rows is None
+            else spawn_rows
+        )
         holder = _holder_instance(path, rows, proc_root=proc_root)
         if holder:
             result["instance_id"] = holder
             result["evidence"] = "holder-cgroup"
             return result
-        hints = _hint_rows(engine, manager)
+        hints = (
+            _hint_rows(engine, manager) if hint_rows is None else hint_rows
+        )
         hinted = _hint_instance(path, hints, entry or {})
         if hinted:
             result["instance_id"] = hinted
@@ -1006,6 +1035,13 @@ async def run_owner_tap(
     attribution evidence.
 
     The function NEVER raises and NEVER deletes anything.
+
+    The tap never blocks the event loop: the filesystem walk, the ledger
+    reads, the per-entry attribution and every notice write run on a
+    worker thread (``asyncio.to_thread``); the enqueue stays on the
+    loop. The per-entry order is strictly sequential — entry k+1's
+    reads happen AFTER entry k's notice write — so the first
+    "notified" / second "rate-limited" pair for one owner is preserved.
     """
     result: dict[str, Any] = {
         "enabled": False,
@@ -1042,8 +1078,11 @@ async def run_owner_tap(
             floor = int(getattr(cfg, "owner_size_floor_bytes", 0) or 0)
         except (TypeError, ValueError):
             floor = 0
-        entries = scan_tmp_entries(
-            floor, tmp_root=str(tmp_root or TMP_ROOT), now_epoch=now
+        entries = await asyncio.to_thread(
+            scan_tmp_entries,
+            floor,
+            tmp_root=str(tmp_root or TMP_ROOT),
+            now_epoch=now,
         )
         _LAST_SCAN_AT[population] = now
         result["scanned"] = True
@@ -1055,6 +1094,12 @@ async def run_owner_tap(
 
         engine = getattr(service, "engine", None)
         manager = getattr(service, "manager", None)
+        # The scan-invariant ledger reads: ONE read per scan (the spawn
+        # ledger for the holder leg, the hint ledger for the recorded
+        # legs), both off the loop.
+        spawn_rows, hint_rows = await asyncio.to_thread(
+            _scan_ledgers, engine, manager
+        )
         for entry in entries:
             finding: dict[str, Any] = {
                 "path": str(entry.get("path", "") or ""),
@@ -1066,8 +1111,15 @@ async def run_owner_tap(
                 "evidence": "",
                 "outcome": "unattributed",
             }
-            attribution = attribute(
-                entry, engine, manager, proc_root=proc_root, now_epoch=now
+            attribution = await asyncio.to_thread(
+                attribute,
+                entry,
+                engine,
+                manager,
+                proc_root=proc_root,
+                now_epoch=now,
+                spawn_rows=spawn_rows,
+                hint_rows=hint_rows,
             )
             finding["instance_id"] = attribution.get("instance_id")
             finding["evidence"] = str(attribution.get("evidence", "") or "")
@@ -1083,12 +1135,14 @@ async def run_owner_tap(
                 result["unattributed"].append(finding)
                 result["entries"].append(finding)
                 continue
-            if _owner_is_dead(manager, owner_id):
+            if await asyncio.to_thread(_owner_is_dead, manager, owner_id):
                 finding["outcome"] = "owner-dead"
                 result["owner_dead"].append(finding)
                 result["entries"].append(finding)
                 continue
-            if _rate_limited(engine, owner_id, now):
+            if await asyncio.to_thread(
+                _rate_limited, engine, owner_id, now
+            ):
                 finding["outcome"] = "rate-limited"
                 result["entries"].append(finding)
                 continue
@@ -1111,12 +1165,21 @@ async def run_owner_tap(
             notified_at = storage.now_iso()
             finding["outcome"] = "notified"
             finding["notified_at"] = notified_at
-            _insert_notice(engine, population, owner_id, finding, notified_at)
+            await asyncio.to_thread(
+                _insert_notice,
+                engine,
+                population,
+                owner_id,
+                finding,
+                notified_at,
+            )
             result["notices_sent"].append(finding)
             result["entries"].append(finding)
 
         if entries:
-            result["board_item"] = _post_board(service, result, verdict)
+            result["board_item"] = await asyncio.to_thread(
+                _post_board, service, result, verdict
+            )
         return result
     except Exception as exc:  # noqa: BLE001 — never raise out of the lane
         logger.warning(
@@ -1196,6 +1259,10 @@ async def notify_deleted_open_holders(
     ``unattributed`` list so the caller lists them for the human (the
     alert payload and the board card), exactly like an unattributed
     /tmp entry. NEVER raises.
+
+    The holder reads and the notice writes run on a worker thread
+    (``asyncio.to_thread``) so the event loop never blocks; the enqueue
+    stays on the loop. The per-holder order is sequential.
     """
     sent: list[dict] = []
     try:
@@ -1227,10 +1294,12 @@ async def notify_deleted_open_holders(
                 "evidence": str(holder.get("evidence", "") or ""),
                 "outcome": "unattributed",
             }
-            if _owner_is_dead(manager, owner_id):
+            if await asyncio.to_thread(_owner_is_dead, manager, owner_id):
                 finding["outcome"] = "owner-dead"
                 continue
-            if _rate_limited(engine, owner_id, now):
+            if await asyncio.to_thread(
+                _rate_limited, engine, owner_id, now
+            ):
                 finding["outcome"] = "rate-limited"
                 continue
             try:
@@ -1252,8 +1321,13 @@ async def notify_deleted_open_holders(
             notified_at = storage.now_iso()
             finding["outcome"] = "notified"
             finding["notified_at"] = notified_at
-            _insert_deleted_open_notice(
-                engine, population, owner_id, holder, notified_at
+            await asyncio.to_thread(
+                _insert_deleted_open_notice,
+                engine,
+                population,
+                owner_id,
+                holder,
+                notified_at,
             )
             sent.append(finding)
         return sent

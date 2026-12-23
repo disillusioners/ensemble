@@ -11,10 +11,11 @@ from the local ``/proc``:
   ``readlink /proc/<pid>/exe`` → ``.../releases/<ver>/ensemble-prod``. This is
   the exe (not argv / cwd — the recorded ``1d0ab4b6`` weakness family).
 * **Corroborating leg** — the process start time vs the mtime of the release
-  dir the process CLAIMS (from its own exe link, never the kingdom's dir for
-  a different claim): a process OLDER than the release it claims cannot be
-  running it (⇒ ``inconsistent`` ⇒ ``unestablishable``). The kingdom's
-  ``release_mtime`` describes the kingdom's dir only, so it is consulted
+  EXE FILE the process CLAIMS (from its own exe link, never the kingdom's for
+  a different claim; dir fallback only when the file cannot be stat'ed): a
+  process OLDER than the release it claims cannot be running it
+  (⇒ ``inconsistent`` ⇒ ``unestablishable``). The kingdom's
+  ``release_mtime`` describes the kingdom's exe file only, so it is consulted
   only when the claim equals ``kingdom_release``.
 
 ``/proc`` facts this code handles (Phase-0 ``rig-teardown-version.md``):
@@ -145,7 +146,7 @@ def _read_exe_link(proc_root: str, pid: int) -> Tuple[Optional[str], Optional[st
         return None, f"oserror:{exc.errno}"
 
 
-def _release_dir_mtime(
+def _claimed_exe_mtime(
     release: str,
     exe_link: str,
     *,
@@ -154,22 +155,25 @@ def _release_dir_mtime(
     install_root: Optional[str],
     stat_fn: Callable[[str], Any],
 ) -> Optional[float]:
-    """The mtime of the release dir ``release`` CLAIMS, or ``None``.
+    """The mtime of the release EXE FILE ``release`` CLAIMS, or ``None``.
 
-    The kingdom's ``release_mtime`` is the mtime of the KINGDOM's own release
-    dir, so it describes ``release`` only when ``release == kingdom_release``
-    (same dir) — it must never judge a different claim. For any other claim
-    the claimed dir is stat'ed from the (de-suffixed) exe target, falling back
-    to ``<install_root>/releases/<release>`` when that stat fails.
+    The kingdom's ``release_mtime`` is the mtime of the KINGDOM's own exe file,
+    so it describes ``release`` only when ``release == kingdom_release`` (same
+    file) — it must never judge a different claim. For any other claim the
+    claimed exe FILE is stat'ed from the (de-suffixed) exe target; its dir is a
+    fallback ONLY when the file cannot be stat'ed (a runtime write into the
+    payload bumps the dir mtime and must not falsify an older claim), and
+    ``<install_root>/releases/<release>`` (file, then dir) is the last resort.
     """
     if kingdom_release is not None and release == kingdom_release and release_mtime is not None:
         return release_mtime
     target = exe_link
     if target.endswith(_DELETED_SUFFIX):
         target = target[: -len(_DELETED_SUFFIX)]
-    candidates = [os.path.dirname(target)]
+    candidates = [target, os.path.dirname(target)]
     if install_root:
-        candidates.append(os.path.join(str(install_root), "releases", release))
+        claimed_dir = os.path.join(str(install_root), "releases", release)
+        candidates.extend([os.path.join(claimed_dir, "ensemble-prod"), claimed_dir])
     for candidate in candidates:
         if not candidate:
             continue
@@ -193,13 +197,14 @@ def resolve_satellite_version(
     """Resolve the E13 version verdict for ``pid`` against ``kingdom_release``.
 
     ``kingdom_release`` is the release dir name of the kingdom-node's own
-    frozen exe (e.g. ``v0.32.97``); ``release_mtime`` is that release dir's
-    mtime. Both come from :func:`kingdom_release_info` (injectable for tests).
+    frozen exe (e.g. ``v0.32.97``); ``release_mtime`` is that release EXE
+    FILE's mtime. Both come from :func:`kingdom_release_info` (injectable for
+    tests).
 
     The exe link is read FIRST (primary leg) to learn the CLAIMED release; the
-    start-time corroboration is then against the CLAIMED release's dir mtime,
-    never the kingdom's (a satellite on an older release must not be judged by
-    a newer release dir staged after it started). ``install_root`` is the
+    start-time corroboration is then against the CLAIMED release's exe file
+    mtime, never the kingdom's (a satellite on an older release must not be
+    judged by a newer release staged after it started). ``install_root`` is the
     optional fallback root (``<install_root>/releases/<claim>``) when the exe
     target cannot be stat'ed. ``stat_fn`` defaults to :func:`os.stat` and is
     injectable for tests.
@@ -209,11 +214,11 @@ def resolve_satellite_version(
     exe_link, err = _read_exe_link(proc_root, pid)
     release = read_exe_release(exe_link) if exe_link is not None else None
 
-    # Corroborating leg: start epoch vs the CLAIMED release dir's mtime.
-    # Unavailable when the claim (or its dir mtime) is unknown.
+    # Corroborating leg: start epoch vs the CLAIMED release exe file's mtime.
+    # Unavailable when the claim (or its mtime) is unknown.
     corroboration = "unavailable"
     if release is not None:
-        claimed_mtime = _release_dir_mtime(
+        claimed_mtime = _claimed_exe_mtime(
             release,
             exe_link or "",
             kingdom_release=kingdom_release,
@@ -255,7 +260,7 @@ def resolve_satellite_version(
             satellite_exe=exe_link,
             corroboration="inconsistent",
             detail=(
-                f"process start time predates release dir mtime — cannot be "
+                f"process start time predates claimed exe mtime — cannot be "
                 f"running release {release!r}"
             ),
         )
@@ -293,8 +298,10 @@ def kingdom_release_info(
     """Return ``(release, release_dir, mtime)`` from the kingdom's own exe.
 
     ``executable`` defaults to ``sys.executable``. The release is parsed from
-    the frozen exe path ``.../releases/<ver>/ensemble-prod``; ``mtime`` is the
-    release dir's ``st_mtime``. A non-frozen / non-standard path returns
+    the frozen exe path ``.../releases/<ver>/ensemble-prod``; ``release_dir``
+    is its dir (``ensure.py`` substitutes it into ExecStart) and ``mtime`` is
+    the exe FILE's ``st_mtime`` (dir mtime only when the file cannot be
+    stat'ed). A non-frozen / non-standard path returns
     ``(None, None, None)``. All three values are injectable for tests.
     """
     exe = executable if executable is not None else sys.executable
@@ -307,7 +314,10 @@ def kingdom_release_info(
         return None, None, None
     release_dir = os.path.dirname(resolved)
     try:
-        mtime = os.stat(release_dir).st_mtime
+        mtime = os.stat(resolved).st_mtime
     except OSError:
-        mtime = None
+        try:
+            mtime = os.stat(release_dir).st_mtime
+        except OSError:
+            mtime = None
     return release, release_dir, mtime

@@ -79,6 +79,33 @@
         "create_scheduling_tools"
       ],
       "branch_context": "sonic/passcode-tools-fixture (task passcode-url-param, integration branch sonic/passcode-url-param)"
+    },
+    "rebaseline_2026_12_22": {
+      "timestamp_utc": "2026-12-22T19:23:17.622242+00:00",
+      "reason": "token-cost docstring slimming (65060e8d8, plus 7d2ff2e87): the model-facing descriptions of board_link and view_write were shortened; the OpenAPI schema did not move and the old prose is preserved behind _full_doc_ (not serialized into the tool payload). Test-side re-bless only, no product change.",
+      "factory": [
+        "create_board_link_tools",
+        "create_view_write_tools"
+      ],
+      "changed_tools": [
+        "board_link",
+        "view_write"
+      ],
+      "changed_leaves": [
+        "factories.create_board_link_tools[0][1].function.description",
+        "factories.create_view_write_tools[0][1].function.description"
+      ],
+      "unchanged_factories": [
+        "create_board_tools",
+        "create_job_tools",
+        "create_mission_watch_tools",
+        "create_scheduling_tools"
+      ],
+      "regenerated_under": {
+        "python": "3.13.15",
+        "pydantic": "2.12.5",
+        "langchain_core": "1.2.16"
+      }
     }
   },
   "factories": {
@@ -1191,7 +1218,7 @@
           "type": "function",
           "function": {
             "name": "board_link",
-            "description": "Mint (or regenerate) the passcode-gated public link for the board.\n\nThe board at ``/views/public/board/index.html`` is rendered FRESH\nFROM THE DATABASE on every request \u2014 it always shows the current\nrows, never a stale snapshot. This tool mints the ONE passcode\nrow that authorises reading it.\n\nArgs:\n    refresh: Issue a NEW passcode. The generation is bumped, every\n        outstanding grant cookie is revoked, and a lockout is\n        cleared. This is the only recovery path after 10 wrong\n        attempts. The default (``False``) is IDEMPOTENT \u2014 the same\n        passcode and generation come back.\n\nReturns:\n    The five-line labeled shape::\n\n        Public URL: /views/public/board/index.html?passcode=7KQ2ZM\n        Passcode: 7KQ2ZM\n        Authenticated URL: /views/board/index.html\n        Generation: 1\n        Locked: no\n\n    The ``Public URL`` is shared AS RETURNED: it carries the\n    passcode as a ``?passcode=`` URL param, so the reader is not\n    prompted for the code. A link WITHOUT the param still shows\n    the gate form. The ``Passcode`` line is kept separately, and\n    the ``Authenticated URL`` line carries NO param. The\n    ``Authenticated URL`` line is INFORMATIONAL \u2014 the direct\n    lane 404s by design (the board is a DB-rendered public\n    surface). On any rejection, a typed ``\"Error: ...\"`` string.",
+            "description": "Mint (or regenerate) the passcode-gated public link for the board.\n\nThe board at /views/public/board/index.html is rendered FRESH FROM THE DATABASE on every request \u2014 it always shows the current rows. This tool mints the ONE passcode row that authorises reading it.\n\nArgs:\n    refresh: Issue a NEW passcode \u2014 the generation is bumped, every outstanding grant cookie is revoked, and a lockout is cleared (the only recovery path after 10 wrong attempts). Default False is IDEMPOTENT.\n\nReturns the five-line labeled shape (Public URL / Passcode / Authenticated URL / Generation / Locked) with the passcode as a ?passcode= URL param. On any rejection a typed \"Error: ...\" string. board_link is ari-only: the category is privileged and the tool body re-checks the calling agent, so an unauthorized caller mints NO row.",
             "parameters": {
               "properties": {
                 "refresh": {
@@ -1562,7 +1589,7 @@
           "type": "function",
           "function": {
             "name": "view_write",
-            "description": "Publish an HTML page as a passcode-gated public link.\n\nWrites ONE HTML document under the daemon-global ``reports``\nroot and returns the PUBLIC URL + the 6-char passcode in a\nsingle call. The public URL is shared AS RETURNED: it carries\nthe passcode as a ``?passcode=`` URL param, so the reader is\nnot prompted for the code. A link WITHOUT the param still shows\nthe gate form. The ``Passcode`` line is kept separately, and\nthe ``Authenticated URL`` line carries NO param.\n\nArgs:\n    path: Relative path under the ``reports`` root. ``.html`` is\n        appended when the path carries no extension; any other\n        extension is refused.\n    html: The full HTML document. Served byte-for-byte \u2014 the\n        tool never wraps, mutates or sanitises it.\n    title: Human label (1-200 chars). Echoed only.\n    overwrite: Replace an existing page. Without it, an\n        existing path is an error and the original bytes stay.\n    refresh: Bump the passcode generation \u2014 new code, outstanding\n        grants revoked. The lockout-recovery path.\n\nReturns:\n    A stable labeled-line string: ``Public URL`` / ``Passcode``\n    / ``Authenticated URL`` / ``Generation`` / ``Locked`` (the\n    five ``view_link``-compatible lines) followed by ``Title`` /\n    ``Bytes`` / ``Overwrote``. On any rejection, a typed\n    ``\"Error: ...\"`` string \u2014 never a partial URL, never a\n    crash.",
+            "description": "Publish an HTML page as a passcode-gated public link.\n\nWrites ONE HTML document under the daemon-global reports live-view root and returns the PUBLIC URL + the 6-char passcode in one call; the public URL carries the passcode as a ?passcode= param.\n\nArgs:\n    path: Relative path under the reports root; .html appended when the path has no extension, any other extension is refused.\n    html: The full HTML document \u2014 served byte-for-byte, never wrapped or sanitised.\n    title: Human label (1-200 chars); echoed only.\n    overwrite: Replace an existing page; without it the path errors and the original bytes stay.\n    refresh: New passcode (outstanding grants revoked); lockout recovery.\n\nReturns the view_link-compatible labeled lines (Public URL / Passcode / Authenticated URL / Generation / Locked) plus Title / Bytes / Overwrote; on rejection a typed \"Error: ...\" string. view_write is ARI-ONLY: the category is privileged and the tool body re-checks the calling agent, so an unauthorized caller writes NOTHING and mints NO passcode row.",
             "parameters": {
               "properties": {
                 "path": {

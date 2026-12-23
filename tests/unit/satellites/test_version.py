@@ -261,3 +261,85 @@ def test_start_unavailable_release_mtime_set(tmp_path):
     )
     assert v.state == "same"
     assert v.corroboration == "unavailable"
+
+
+# ── exe-FILE mtime corroboration (dir mtime must not falsify a claim) ───
+def test_dir_mtime_bump_does_not_falsify_claim(tmp_path):
+    """A runtime write into the payload bumps the release DIR mtime; the
+    claimed EXE FILE mtime is the truth. Claim v0.32.114 (file mtime 900,
+    dir mtime 5000), kingdom v0.32.131, start 1001 ⇒ different/consistent."""
+    proc = tmp_path / "proc"
+    claimed_dir = tmp_path / "releases" / "v0.32.114"
+    claimed_dir.mkdir(parents=True)
+    exe = claimed_dir / "ensemble-prod"
+    exe.write_text("")
+    os.utime(exe, (900, 900))
+    os.utime(claimed_dir, (5000, 5000))
+    _write_proc(proc, 4242, exe_target=str(exe), starttime_ticks=100, btime=1000)
+    v = V.resolve_satellite_version(
+        4242,
+        kingdom_release="v0.32.131",
+        release_mtime=5000.0,
+        proc_root=str(proc),
+        clk_tck=100,
+    )
+    assert v.state == "different"
+    assert v.release == "v0.32.114"
+    assert v.corroboration == "consistent"
+
+
+def test_exe_mtime_newer_than_start_is_inconsistent(tmp_path):
+    """kingdom == claim with release_mtime None forces the real stat: the exe
+    FILE mtime 5000 (dir 900) postdates start 1001 ⇒ unestablishable."""
+    proc = tmp_path / "proc"
+    claimed_dir = tmp_path / "releases" / _VER
+    claimed_dir.mkdir(parents=True)
+    exe = claimed_dir / "ensemble-prod"
+    exe.write_text("")
+    os.utime(exe, (5000, 5000))
+    os.utime(claimed_dir, (900, 900))
+    _write_proc(proc, 4242, exe_target=str(exe), starttime_ticks=100, btime=1000)
+    v = V.resolve_satellite_version(
+        4242,
+        kingdom_release=_VER,
+        release_mtime=None,
+        proc_root=str(proc),
+        clk_tck=100,
+    )
+    assert v.state == "unestablishable"
+    assert v.corroboration == "inconsistent"
+
+
+def test_kingdom_release_mtime_fast_path_preserved(tmp_path):
+    """The kingdom fast path still judges by release_mtime when supplied."""
+    proc = tmp_path / "proc"
+    claimed_dir = tmp_path / "releases" / _VER
+    claimed_dir.mkdir(parents=True)
+    exe = claimed_dir / "ensemble-prod"
+    exe.write_text("")
+    os.utime(exe, (900, 900))
+    os.utime(claimed_dir, (900, 900))
+    _write_proc(proc, 4242, exe_target=str(exe), starttime_ticks=100, btime=1000)
+    v = V.resolve_satellite_version(
+        4242,
+        kingdom_release=_VER,
+        release_mtime=5000.0,
+        proc_root=str(proc),
+        clk_tck=100,
+    )
+    assert v.state == "unestablishable"
+    assert v.corroboration == "inconsistent"
+
+
+def test_kingdom_release_info_stats_exe_file(tmp_path):
+    """kingdom_release_info's mtime is the exe FILE's, not the dir's."""
+    rel = tmp_path / "releases" / _VER
+    rel.mkdir(parents=True)
+    exe = rel / "ensemble-prod"
+    exe.write_text("")
+    os.utime(exe, (900, 900))
+    os.utime(rel, (5000, 5000))
+    release, release_dir, mtime = V.kingdom_release_info(str(exe))
+    assert release == _VER
+    assert release_dir == str(rel.resolve())
+    assert mtime == 900

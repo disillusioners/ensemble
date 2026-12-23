@@ -177,13 +177,16 @@ def test_every_catalog_kind_has_a_bridge_or_a_pinned_pending_reason():
 
     for kind_id in DECLARED_SILENT_KINDS:
         assert "L-11 declared-silent:" in BRIDGE_PENDING[kind_id]
-    # TERMINAL-STATE CONTRACT: 26 kinds = 25 bridged + 0 declared-silent
+    # TERMINAL-STATE CONTRACT: 29 kinds = 28 bridged + 0 declared-silent
     # + 1 deferred_v2 (L-11 retirement; the two chat-bound-lifecycle
     # supersession kinds joined the catalog WITH their P7 bridges
-    # 2026-12-13 — plan §6.4); the bridged set and the register are
-    # DISJOINT and their union (plus deferred) covers the catalog exactly.
-    assert len(CATALOG) == 26
-    assert len(bridged) == 25, sorted(set(KIND_INDEX) - bridged - set(BRIDGE_PENDING) - set(DEFERRED_V2_KINDS))
+    # 2026-12-13 — plan §6.4; the three RAG dependency-health kinds
+    # joined the catalog WITH their bridges on 2026-12-22 — the
+    # rag-health-probe-engine-migration lane, plan §2.4); the bridged
+    # set and the register are DISJOINT and their union (plus deferred)
+    # covers the catalog exactly.
+    assert len(CATALOG) == 29
+    assert len(bridged) == 28, sorted(set(KIND_INDEX) - bridged - set(BRIDGE_PENDING) - set(DEFERRED_V2_KINDS))
     assert len(BRIDGE_PENDING) == 0
     assert len(DEFERRED_V2_KINDS) == 1
     assert bridged & set(BRIDGE_PENDING) == set()
@@ -255,8 +258,8 @@ def test_multi_site_kinds_carry_the_measured_per_site_counts():
     # kind, so the per-kind counts cover the files completely.
     measured = {
         "daemon/services/room_delivery.py": {
-            "event_bus:room_tag_delivery": 4,
-            "event_bus:room_proposal": 2,
+            "event_bus:room_tag_delivery": 2,
+            "event_bus:room_proposal": 1,
             "event_bus:room_decision": 1,
         },
         "daemon/services/message_processing_errors.py": {
