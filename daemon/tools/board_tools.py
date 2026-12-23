@@ -23,10 +23,44 @@ Access posture — TWO layers, BOTH required
    never joins the default-grant universe.
 2. A privileged category alone is NOT sufficient — a **literal tool
    name** in an allow list bypasses the category gate entirely. So
-   every tool body ALSO calls the one shared module-level helper
-   :func:`_is_board_authorized`.
+   every tool body ALSO calls a shared module-level authority helper.
 
 Both gates are required; neither substitutes for the other.
+
+THE AUTHORITY SPLIT — READ and WRITE are gated SEPARATELY
+----------------------------------------------------------
+The board is ONE global namespace, so the WRITE arms carry far more
+consequence than the READ arms. The 2026-10-20 user ruling made the
+board ARI-ONLY; the futurer overnight-sweep commission then added a
+READ-ONLY grant for the futurer's ``consult`` profile (a second,
+narrower agent directory — the base ``futurer`` grant is untouched).
+
+That is why this module carries TWO authority sets and TWO helpers
+instead of one:
+
+* :data:`BOARD_AUTHORIZED_AGENTS` — the **WRITE** authority set. It
+  stays exactly ``{"ari"}``. ``board_create`` and ``board_update``
+  consult it and NOTHING else.
+* :data:`BOARD_READ_AUTHORIZED_AGENTS` — the **READ** authority set.
+  It is ``{"ari", "futurer"}``; the futurer's read is additionally
+  bound to the ``consult`` version tag (see
+  :data:`BOARD_READ_VERSION_TAGS`) so the BASE futurer keeps no board
+  authority at all.
+
+**WHY THE WRITE ARMS ARE GATED SEPARATELY (the defense-in-depth
+requirement):** the profile's own ``tools.deny`` list already names
+``board_create`` / ``board_update``, but a deny list is a
+CONVENTION — a future edit that drops those two names would silently
+hand the futurer the whole board. So the write arms do not depend on
+the deny list at all: the tool body asks the WRITE set, which does not
+contain the futurer, and refuses. Even if the deny list were emptied
+AND the profile resolved the whole ``board`` category, the write arms
+would still refuse for the futurer. Three independent layers (the
+resolved surface, the deny list, the body gate) must all fail for a
+write to land.
+
+``ari``'s behaviour is unchanged by this split: it is in BOTH sets, so
+it reads and writes exactly as before.
 
 The board is NOT a replacement for the ``todo`` tool family: ``todo``
 is an in-memory, per-instance DAG that dies with the instance, while
@@ -93,24 +127,56 @@ tag needs a new item. The fields ``title``, ``project_id`` and
 cleared.
 """
 
-#: The agents allowed to operate the board. The privileged category
-#: gates VISIBILITY; this set gates AUTHORITY. Both gates are required
-#: (the literal-tool-name allow entry bypasses the category gate).
+#: The agents allowed to WRITE the board — the WRITE authority set.
 #:
 #: ARI-ONLY — the user ruling of 2026-10-20 (Discord, direct) is
 #: BINDING and RETRACTS the earlier "ari + leader" audience: the board
 #: categories belong to ``ari`` alone. Leader keeps its pre-existing
 #: tools (``view_link`` et al.) untouched.
+#:
+#: THIS SET IS THE WRITE GATE AND IT IS NEVER WIDENED BY A DENY-LIST
+#: EDIT: ``board_create`` / ``board_update`` consult it directly, so a
+#: profile that names the write arms in its ``tools.deny`` (or forgets
+#: to) can never obtain write authority over the global board.
 BOARD_AUTHORIZED_AGENTS: frozenset[str] = frozenset({"ari"})
+
+#: The agents allowed to READ the board — the READ authority set.
+#:
+#: ``ari`` (unchanged) plus ``futurer``: the futurer's overnight-sweep
+#: commission grants the futurer READ-ONLY access to the board, so it can
+#: weigh the empire's open work before advising. The futurer's read is
+#: additionally bound to a version tag (see
+#: :data:`BOARD_READ_VERSION_TAGS`).
+BOARD_READ_AUTHORIZED_AGENTS: frozenset[str] = frozenset({"ari", "futurer"})
+
+#: The version-tag binding for the READ grant: an agent id → the set of
+#: version tags its read is bound to.
+#:
+#: ``futurer`` → ``{"consult"}``: the READ grant belongs to the
+#: ``futurer[consult]`` PROFILE (a separate, narrower agent directory).
+#: The BASE ``futurer`` grant is byte-identical to what it was before the
+#: commission and carries NO board authority at all — the profile is the
+#: only door.
+#:
+#: An agent id absent from this map is read-authorized on ANY tag (that
+#: is ``ari``'s case: it has no tagged profile).
+BOARD_READ_VERSION_TAGS: dict[str, frozenset[str]] = {
+    "futurer": frozenset({"consult"}),
+}
 
 
 def _is_board_authorized(agent_id: str) -> bool:
-    """Is this agent allowed to operate the global board?
+    """Is this agent allowed to WRITE the global board?
 
-    ONE shared helper, called by ALL FOUR tool bodies — there is no
+    ONE shared helper, called by the two WRITE tool bodies — there is no
     two-agent-set precedent in ``daemon/tools/`` (the ``blueprint``
     gate is single-agent), so the set lives in exactly one place and
-    the four bodies share it.
+    the bodies share it.
+
+    This is the WRITE gate. The READ gate is
+    :func:`_is_board_read_authorized`; the two are deliberately
+    separate so that widening the READ set can never widen the WRITE
+    set.
 
     Args:
         agent_id: The calling agent's id, captured at factory time.
@@ -119,6 +185,39 @@ def _is_board_authorized(agent_id: str) -> bool:
         True when the agent is in :data:`BOARD_AUTHORIZED_AGENTS`.
     """
     return agent_id in BOARD_AUTHORIZED_AGENTS
+
+
+def _is_board_read_authorized(agent_id: str, agent_tag: str | None = None) -> bool:
+    """Is this agent allowed to READ the global board?
+
+    The READ gate. ``ari`` is read-authorized on any tag (it is also the
+    only WRITE authority). Every other agent needs an explicit entry in
+    :data:`BOARD_READ_AUTHORIZED_AGENTS`, AND — when the agent id
+    appears in :data:`BOARD_READ_VERSION_TAGS` — the caller's version
+    tag must be one of the bound tags.
+
+    Fail-closed: a blank or non-``str`` ``agent_id`` is NEVER authorized.
+
+    Args:
+        agent_id: The calling agent's id, captured at factory time.
+        agent_tag: The caller's version tag (``"consult"`` for the
+            futurer's consult profile), captured at factory time.
+
+    Returns:
+        True when the agent may read the board.
+    """
+    if not isinstance(agent_id, str) or not agent_id:
+        return False
+    if agent_id in BOARD_AUTHORIZED_AGENTS:
+        # ari: read AND write, on any tag.
+        return True
+    if agent_id not in BOARD_READ_AUTHORIZED_AGENTS:
+        return False
+    bound_tags = BOARD_READ_VERSION_TAGS.get(agent_id)
+    if bound_tags is None:
+        # Read-authorized on any tag (no profile binding).
+        return True
+    return isinstance(agent_tag, str) and agent_tag in bound_tags
 
 
 def _error(msg: str) -> str:
@@ -265,19 +364,26 @@ def create_board_tools(
             every created item and every appended note — the agent can
             NEVER supply an author value.
         agent_id: The caller's agent id. Captured at factory time and
-            checked by :func:`_is_board_authorized` in every tool body.
+            checked by :func:`_is_board_authorized` (the WRITE gate,
+            used by ``board_create`` / ``board_update``) and by
+            :func:`_is_board_read_authorized` (the READ gate, used by
+            ``board_list`` / ``board_get``) in every tool body.
             An agent rename invalidates the closure at the next daemon
             restart (documented, acceptable).
-        agent_tag: The caller's version tag. Currently unused by the
-            tools themselves; reserved so the factory signature matches
-            the other per-instance factories (``create_job_tools`` et
-            al.).
+        agent_tag: The caller's version tag. Captured at factory time
+            and consulted by the READ gate: the futurer's board read is
+            bound to its ``consult`` profile tag. ``None`` for an
+            untagged agent.
 
     Returns:
         A list of the four ``@tool``-decorated callables.
     """
     caller_instance_id = current_instance_id or ""
     caller_agent_id = agent_id or ""
+    # The caller's VERSION TAG — captured at factory time, never a
+    # tool argument. The READ gate binds the futurer's board read to its
+    # ``consult`` profile tag (see :func:`_is_board_read_authorized`).
+    caller_agent_tag = agent_tag or ""
 
     @register_tool_category("board")
     @tool(args_schema=BoardCreateInput)
@@ -291,7 +397,7 @@ def create_board_tools(
     ) -> dict | str:
         """Create a durable work item on the global board. Use tool_help("board_create") for details."""
         if not _is_board_authorized(caller_agent_id):
-            return _error("board operation not permitted for this agent")
+            return _error("board write not permitted for this agent")
         try:
             return board_service.create_item(
                 title=title,
@@ -350,7 +456,7 @@ Examples:
     ) -> dict | str:
         """Update a board item and/or append a note. Use tool_help("board_update") for details."""
         if not _is_board_authorized(caller_agent_id):
-            return _error("board operation not permitted for this agent")
+            return _error("board write not permitted for this agent")
         try:
             return board_service.update_item(
                 item_id=id,
@@ -406,8 +512,8 @@ Examples:
         limit: int = 50,
     ) -> dict | str:
         """List board items, most recently updated first. Use tool_help("board_list") for details."""
-        if not _is_board_authorized(caller_agent_id):
-            return _error("board operation not permitted for this agent")
+        if not _is_board_read_authorized(caller_agent_id, caller_agent_tag):
+            return _error("board read not permitted for this agent")
         try:
             result = board_service.list_items(
                 status=status,
@@ -465,8 +571,8 @@ Examples:
     @tool(args_schema=BoardGetInput)
     def board_get(id: str) -> dict | str:
         """Fetch one board item with its full note timeline. Use tool_help("board_get") for details."""
-        if not _is_board_authorized(caller_agent_id):
-            return _error("board operation not permitted for this agent")
+        if not _is_board_read_authorized(caller_agent_id, caller_agent_tag):
+            return _error("board read not permitted for this agent")
         try:
             return board_service.get_item(item_id=id)
         except Exception as exc:  # noqa: BLE001 — tool boundary swallows all
@@ -491,7 +597,11 @@ Examples:
 
 __all__ = [
     "BOARD_AUTHORIZED_AGENTS",
+    "BOARD_READ_AUTHORIZED_AGENTS",
+    "BOARD_READ_VERSION_TAGS",
     "CATEGORY_DOC",
     "CATEGORY_NAME",
+    "_is_board_authorized",
+    "_is_board_read_authorized",
     "create_board_tools",
 ]
