@@ -10,11 +10,11 @@ Lane: sonic-developer · Requested by: the front door (Ari) under the Emperor's 
 |---|---|
 | Feature branch | `fix/ram-guard-cancel-arm-rederive` |
 | Branch base (origin/latest at branch time) | `2e45d516bdc88265c8db96a4d95e6b4f8572abf5` (v0.32.139) |
-| Latest re-base | `origin/latest` MOVED to `bf88faad8d0af49846f570f7185e71d5effabaa4` while the gate was pending ⇒ merged `--no-ff` as `036919d6f`. **The re-base was made with ZERO file overlap** (`comm` over both changed-file sets): `git diff --stat 2e45d516b bf88faad8` = `daemon/manager.py` (+4/−2), `tests/unit/services/test_rag_health_delivery.py` (+29/−2) and the other lane's HANDOFF — nothing of this branch's |
+| Latest re-base | `origin/latest` MOVED **TWICE** while the gate was pending, and **both re-bases were made with ZERO file overlap** (`comm` over both changed-file sets each time): (1) `2e45d516b` → `bf88faad8` ⇒ merged `--no-ff` as `036919d6f` — `git diff --stat 2e45d516b bf88faad8` = `daemon/manager.py` (+4/−2), `tests/unit/services/test_rag_health_delivery.py` (+29/−2), the other lane's HANDOFF; (2) `bf88faad8` → `64b91eb5e` ⇒ merged `--no-ff` as `5672d02b2` — `git diff --stat bf88faad8 64b91eb5e` = `tests/test_chart_tools_reuse_integration.py` (+424/−…), `tests/unit/test_worktree_retire.py` (+636/−…), the suite-hardening lane's HANDOFF. **Nothing of this branch's, either time** |
 | Module A branch | `sonic/ram-guard-rederive-a` @ `7b1f4e90d` (port) + `73f07e5cca` (CONDITION-1 narrowing) + `6686a63c3` (the VALUE CAP) — merged `ef851e908` + `2ce4f02fc` + `e319ac60a` |
 | Module B branch | `sonic/ram-guard-rederive-b` @ `26c65bd6b` — merged `ff2a2d1d8` |
 | Merge order | A (slot 1, foundational) → B (slot 2), both `git merge --no-ff` into the feature branch |
-| This tip's change set vs `bf88faad8` | 14 files (13 source/test + this HANDOFF) — **no foreign file** |
+| This tip's change set vs `64b91eb5e` | 14 files (13 source/test + this HANDOFF) — **no foreign file** |
 | Merged to origin/latest? | **NO** — the branch carries its own gate first (front-door sequencing correction) |
 | Tag / stage / promote | **NONE** (Phase 2 only, after an explicit "GATE PASSED") |
 | Task worktree | `/home/nea/ensemble-src-wt-ram-guard-cancel-arm-rederive` (OPEN, census rows intact) |
@@ -24,7 +24,7 @@ from `origin/feature/ram-guard-cancel-unit-stop` @ `7b50b5f98`, merge-base with 
 **9 content commits**: `76ccd400c` → `b64478829` → `b293a084a` → `34b017f03` → `ccb7c9f57` →
 `88212b187` → `1ccb2d2a7` → `1998e5be2` → `8c269154f` (the `merge(latest)` re-sync `62fdfc2d6` and the
 release bump `7b50b5f98` are NOT ported). The branch's 9 content commits + this lane's CONDITION-1
-narrowing + the VALUE CAP are the whole derivation. `git diff bf88faad8 HEAD` on this branch is the
+narrowing + the VALUE CAP are the whole derivation. `git diff 64b91eb5e HEAD` on this branch is the
 complete change set.
 
 ## Files touched across modules
@@ -270,11 +270,15 @@ The ONLY departures from the source content are this lane's two front-door-ruled
     change the RAM budget algebra. The root-scan refusal IS new behaviour for the agent surface — an
     agent that legitimately needed `/`-rooted recursion now gets a typed refusal with a targeted-path
     alternative instead of an OOM.
-11. **`origin/latest` MOVED under this gate** (`2e45d516b` → `bf88faad8`). The move carried ZERO overlap
-    with this branch's files (verified by `comm` over the two changed-file sets) and was merged `--no-ff`
-    as `036919d6f`; the gates were re-run on the merged tip. `git diff --stat 2e45d516b bf88faad8` =
+11. **`origin/latest` MOVED TWICE under this gate, both times with ZERO overlap.** (1) `2e45d516b` →
+    `bf88faad8` ⇒ merged `--no-ff` as `036919d6f`; `git diff --stat 2e45d516b bf88faad8` =
     `daemon/manager.py` (+4/−2), `tests/unit/services/test_rag_health_delivery.py` (+29/−2) and the other
-    lane's HANDOFF — all other lanes' files.
+    lane's HANDOFF. (2) `bf88faad8` → `64b91eb5e` ⇒ merged `--no-ff` as `5672d02b2`;
+    `git diff --stat bf88faad8 64b91eb5e` = `tests/test_chart_tools_reuse_integration.py`,
+    `tests/unit/test_worktree_retire.py` and the suite-hardening lane's HANDOFF. **Both moves carried
+    ONLY other lanes' files** (verified by `comm` over the two changed-file sets each time); the gates
+    were re-run on the merged tip after each move. **A reader must be able to see that the four foreign
+    reds went green because the TIP MOVED, not because of this change.**
 12. **The runbook was edited twice in the cap round with overlapping line ops and needed one
     restore+redo from HEAD** (Module A's own disclosure). The committed diff is clean (+24 lines, one
     hunk pair) and was read at integration; worth a reviewer's glance.
@@ -313,7 +317,7 @@ env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POS
 **THE MUTANTS THAT MUST GO RED** (plant, run, restore EXACTLY — `git checkout -- <file>`; sha256
 before/after must match; the unmutated tree is the POSITIVE CONTROL and must be GREEN):
 
-| # | mutation | file / site | expected RED | observed on this tip (`e319ac60a`) |
+| # | mutation | file / site | expected RED | observed on this tip (`5672d02b2`) |
 |---|---|---|---|---|
 | 1 | remove the unit-stop in the CancelledError handler | `daemon/tools/bash.py` — the `_terminate_armed(_armed, force=True)` inside `except asyncio.CancelledError:` | the cancel tests | **4 RED / 93 passed** — `TestSixExitPaths::test_the_cancellation_arm_requests_the_release`, `TestTheCancelPathStopsTheUnit::test_cancel_stops_the_unit_and_the_existing_leg_releases`, `TestTheCancelArmsPaperDisposition::test_leg_1_a_withheld_stop_confirmation_holds_the_paper`, `…::test_leg_2_a_confirmed_stop_returns_the_paper_in_the_same_call` |
 | 2 | drop `armed` from the registry entry | `daemon/tools/bash.py` — `BashProcessEntry(pid=pid, pgid=pgid, armed=armed)` → `BashProcessEntry(pid=pid, pgid=pgid)` | the cleanup-releases-handle test | **1 RED / 1 passed (control green) / 91 deselected** — `TestCleanupInstanceStopsTheUnit::test_the_ram_tier_terminates_the_armed_unit_before_kill_group` |
@@ -330,8 +334,8 @@ run; MemAvailable before/after from `/proc/meminfo`)** — on THIS tip:
 
 | leg | peak | MemAvailable before → after |
 |---|---|---|
-| ported files + bash file + the three packs (239 + 93 + 12 + 181 + 27) | 392 MiB | 9 363 628 kB → 9 266 812 kB |
-| foreign guards, serial (210 passed, 1 failed, 2 errors) | 1060 MiB | 8 351 856 kB → 8 983 372 kB |
+| ported files + bash file + the three packs (239 + 93 + 12 + 181 + 27) | 404 MiB | 9 253 948 kB → 9 123 052 kB |
+| foreign guards, serial (210 passed, 1 failed, 2 errors) | 987 MiB | 9 233 996 kB → 8 675 520 kB |
 
 Earlier legs on the same code paths (pre-cap tip): 359 MiB (ported+bash+packs), 980 MiB (foreign guards,
 serial), 311 MiB (the detached-`bf88faad8` baseline for the remaining foreign reds). Per-leg split on the
