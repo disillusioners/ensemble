@@ -75,6 +75,9 @@ REASON_CONTAINMENT_UNAVAILABLE = "containment-unavailable"
 #: The command's leading token is ``systemd-run`` — the tripwire
 #: refused it (it would mint its own scope and leave the capped cgroup).
 REASON_UNIT_SPAWN_REFUSED = "unit-spawn-refused"
+#: A recursive root-filesystem scan was refused (operator ruling: REFUSE,
+#: never scope-down — a root-wide recursive scan is never legitimate).
+REASON_ROOT_FS_SCAN_REFUSED = "root-fs-scan-refused"
 #: The execution died of SIGKILL with NO PROVEN cause (the unit vanished
 #: before its state could be read) — never silently mapped to success.
 REASON_SIGKILL_UNATTRIBUTED = "killed:sigkill-unattributed"
@@ -114,6 +117,7 @@ REASON_SET: tuple[str, ...] = (
     REASON_BUDGET_EXHAUSTED,
     REASON_CONTAINMENT_UNAVAILABLE,
     REASON_UNIT_SPAWN_REFUSED,
+    REASON_ROOT_FS_SCAN_REFUSED,
     REASON_SIGKILL_UNATTRIBUTED,
     REASON_KILL_FAILED,
     # ── The measured-anchored reservation ledger (v0.32.49, APPENDED —
@@ -218,6 +222,7 @@ __all__ = [
     "REASON_GROUP_EMPTY",
     "REASON_KILL_FAILED",
     "REASON_LADDER",
+    "REASON_ROOT_FS_SCAN_REFUSED",
     "REASON_SIGKILL_UNATTRIBUTED",
     "REASON_TERM_ESRCH",
     "REASON_TREE_INCOMPLETE",

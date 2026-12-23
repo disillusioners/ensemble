@@ -1472,6 +1472,7 @@ cannot double-release):
 | a **`register()` overwrite** | the overwritten watch's grant goes back — the overwrite drops the only reference to it |
 | the **step-3 refusal** (no enforcer could be armed) | the grant returns **before** the typed refusal is returned — so a `containment-unavailable` refusal is **never masked** as `budget-exhausted` |
 | the **spawn failure** (`arm()` raised or returned nothing) | the grant returns — `arm_prepared` does it |
+| the **cancel INSIDE `arm()`** (iteration 002 — the spawn-point cancel: the unit was minted, the handle was never returned) | `_abandon_arm` stops the minted unit **BY NAME** (the kill request, then the `systemctl stop` confirmation through `release_armed`) and returns the grant **ONLY on a CONFIRMED stop**; an **UNCONFIRMED** stop **HOLDS** the paper — the grant stays accounted until the `INFLIGHT_TTL_S` net reclaims it — and is logged at ERROR with the unit named (approver note 3). **Two PRE-EXISTING limits of that confirmation:** (1) the **D-Bus in-flight window** — if the `systemd-run` client's `StartTransientUnit` is still in flight when the stop runs, the unit can **START AFTER the stop attempt** (the stop lands on a unit the manager has not created yet); (2) `_stop_ok` (`linux_cgroup.py`) counts rc=5 "not loaded" as a **successful** stop, so a cancel inside `arm()` can report a confirmed stop for a unit that has **not started yet**. On the **lane path** the lane's `finally` (LEDGER-FIRST, by `reservation_id`) still returns the grant when the lane unwinds — the hold binds a direct `arm_prepared` caller and the window before that `finally` |
 
 ### K.1c The reservation is held until the CONTAINMENT unit is gone (fix cluster C1)
 
@@ -1875,6 +1876,11 @@ visible false refusal on a read-only grep is worse than the residual it closes.
 * the **wrapper grammars** are hand-written, not exhaustive: a wrapper flag whose value-takingness
   is unknown has its next token consumed **and** that token treated as a candidate position, but a
   wrapper whose grammar is *wrong* could still hide the payload.
+* **F1 — an ATTACHED value flag followed by an interpreter / `eval` / substitution chain**
+  (`nice -n5 sh -c 'systemd-run --unit=escape true'`) is **ALLOWED** (measured 2026-12-22, 8/8
+  attached wrappers): the candidate after the unknown flag is checked as one command word and is
+  never chased as an interpreter, so the script is never tokenised; the **spaced twin IS refused**.
+  A known, separate-lane gap — the full statement is §K.3.d.1 **F1**.
 * a **`su`-prefixed payload** — `su -c 'systemd-run --unit=x true'` is **ALLOWED** (executed
   2026-12-09): `su` is an UNKNOWN leading token, and the CLOSED set stops the scan at it.
 * a **bare-`flock`-prefixed payload** — `flock /tmp/l systemd-run --unit=x true` is **ALLOWED**
@@ -1885,6 +1891,83 @@ visible false refusal on a read-only grep is worse than the residual it closes.
 OWN UNIT — AND IT IS NOT A BOUNDARY.** On this platform there is **no hard boundary** against that
 escape unless the fence is ON (§K.3.g). The containment weight therefore rests on the ledger's
 fleet cap plus the unit's `MemoryMax`, and the escape risk is NAMED, not closed.
+
+#### K.3.d.1 The root-fs recursive-scan tripwire — the ROOT OPERAND only
+
+> **THE CANDIDATE IS EVALUATED ON THE COMMAND TEXT ONLY.** A command carried in the tool call's
+> **`input`/stdin** is **NOT a candidate** — the tripwire reads the `command` field, never the
+> bytes the child reads on stdin. (The stdin stream is out of scope by design; the refusal is
+> about the command the agent typed, not about what the child later consumes.)
+
+**What it refuses** — a command that names the **ROOT** (`/`) as a recursive traversal root:
+
+| Tool | Recurses by default? | Refused |
+|---|---|---|
+| `grep` | **NO** — only `-r` / `-R` / `--recursive` / `-d recurse` (combined clusters walked letter by letter) | `grep -rl <pat> /` |
+| `rg` / `ag` | YES | `rg <pat> /` |
+| `find` | YES (the path operands come first, after the leading no-argument options) | `find / -name x` |
+| `du` | YES (it takes no pattern — EVERY non-option operand is a path) | `du -sh /` |
+
+**The ROOT SET IS `/` — ONLY.** `/proc` and `/sys` are **NOT** refused (settled with the
+operator: the port_holder's own `/proc/*/fd` walk must stay legal), so `find /proc -name x` and
+`du -sh /proc/1234/fd` are **ALLOWED**. A **TARGETED PATH** is allowed whatever the flags:
+`du -shx /home/nea/x` is ALLOWED while `du -sh /` is REFUSED — the alternative the refusal names
+is a **targeted path**, NOT a flag. (`-x` / `--one-file-system` does **not** make the ROOT operand
+legal.)
+
+**THE WRAPPER FLAGS ARE TRANSPARENT — attached or separated (iteration 002, step 2).** A
+transparent wrapper's own arguments never hide the payload: the candidates behind an UNRECOGNISED
+flag are COMMAND POSITIONS, so each is checked as one. A value flag written **ATTACHED**
+(`nice -n5`, `stdbuf -oL`, `timeout -s9`, `ionice -c3`, `taskset -c0`, `xargs -n1`) is therefore
+refused **exactly like its SPACE-SEPARATED twin** (`nice -n 5`, `stdbuf -o L`, `timeout -s 9`,
+`ionice -c 3`, `taskset -c 0`, `xargs -n 1`) — the same command must never get two verdicts. Before
+this closure the root-scan detector DISCARDED those candidates while the unit-spawn detector in the
+same file KEPT them (`positions.extend(extra)`), so the root-scan half under-refused exactly the
+attached forms.
+
+**F1 — A KNOWN, SEPARATE-LANE GAP: A CANDIDATE POSITION IS NOT A PAYLOAD POSITION (approver note 4,
+named here, NOT fixed in this lane).** The attached-flag closure above holds for the **DIRECT**
+payload (`nice -n5 du -sh /` is refused). It does **NOT** hold when the attached value flag is
+followed by an interpreter / `eval` / substitution chain: `nice -n5 sh -c 'du -sh /'`,
+`nice -n5 eval 'du -sh /'` and `nice -n5 $(du -sh /)` are **MISSED BY BOTH DETECTORS** (this
+root-scan tripwire AND the unit-spawn tripwire of §K.3.d) while their **SPACED TWINS ARE REFUSED**
+(`nice -n 5 sh -c 'du -sh /'` → `du -sh /`). Mechanism (`_skip_wrapper_args_with_positions`,
+`spawn.py`): the attached `-n5` is an UNKNOWN flag, so the scanner consumes the next token as a
+possible flag VALUE and returns it as a bare CANDIDATE — but a candidate is checked as one command
+word only and is **never chased as a wrapper or an interpreter itself**. For `nice -n5 sh -c '…'`
+the candidates become `sh` and the raw script text `'du -sh /'` (the `-c` was swallowed as nice's
+"unknown flag"); `sh` is never treated as an interpreter, so the script is never tokenised and the
+`du` is never a position. The same shape reproduces for **every** attached value flag measured
+(`sudo -uroot`, `stdbuf -oL`, `timeout -s9`, `ionice -c3`, `taskset -c0`, `xargs -n1`, `env -uFOO`
+— 8/8 wrappers × 4/4 payload shapes missed attached, refused spaced; probe:
+`maintenancer-evidence/ramguard-cancel-unit-stop/a4-f1-breadth-probe.log`). **The containment half
+matters more:** `nice -n5 sh -c 'systemd-run --unit=escape true'` is ALLOWED by the unit-spawn
+tripwire (its spaced twin is refused). A **coverage flag is a candidate** for the interim
+(`tripwire_coverage_flags` already reports the not-modelled classes — a candidate that follows an
+unknown flag and is itself an interpreter / `eval` / a substitution could be REPORTED so the limit
+is visible rather than silent); the fix belongs to its own lane.
+
+**THE CONTRACT IS TEXTUAL — "a command that NAMES the ROOT (`/`)" (step 3b).** The tripwire reads
+the COMMAND TEXT. It resolves **NO** paths and follows **NO** symlinks: a command that names a
+symlink pointing at `/` is **NOT** refused (the text names the symlink, not the root), and a command
+that names `/` through a variable, a base64 blob, a shell function or a deeper `-c` nesting still
+slips past. This is a stated limitation of a TEXT tripwire, not a hidden gap.
+
+**THE AST PIN IS A SECONDARY, NARROWER LAYER (step 3c).** The source-level pin in
+`tests/unit/services/test_ram_guard_root_scan.py` re-derives ONE fact from the source — that the
+wrapper's candidate positions are carried, not discarded. It is **NOT** a general guard: an
+`IfExp` / `if` reintroduction of the discarded shape **evades** it. The BEHAVIOURAL pins (the
+refusal pairs above) are the primary proof; the AST pin is the secondary layer that survives a
+refactor of the behavioural assertions.
+
+**The refusal is LOUD AND NAMEABLE.** The typed reason is **`root-fs-scan-refused`** (it rides
+the same 38-key envelope as every other refusal), the daemon log names the offending **tool**, and
+the agent-visible message carries the **SCOPED ALTERNATIVE** — e.g. *"use a TARGETED path instead
+(e.g. `du -shx <path>`)"*. A refusal that only says "no" is not actionable.
+
+**What it is NOT:** a boundary. It is a TEXT tripwire — an obfuscated payload (a variable, a
+base64 blob, a shell function, a deeper `-c` nesting) can still smuggle the call past it. The
+residual is stated, not hidden.
 
 #### K.3.b Why the sampling lane cannot be the primary (the measured burst)
 
