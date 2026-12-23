@@ -783,6 +783,7 @@ def test_s18_reason_set_is_the_exact_ordered_set():
         "budget-exhausted",
         "containment-unavailable",
         "unit-spawn-refused",
+        "root-fs-scan-refused",
         "killed:sigkill-unattributed",
         "kill-failed",
         # ── The measured-anchored ledger (v0.32.49, APPENDED — the
@@ -790,8 +791,8 @@ def test_s18_reason_set_is_the_exact_ordered_set():
         # moves every projection refusal off ``budget-exhausted``) ──
         "budget-reservation-saturated",
     )
-    assert len(REASON_SET) == 22
-    assert len(set(REASON_SET)) == 22
+    assert len(REASON_SET) == 23
+    assert len(set(REASON_SET)) == 23
 
 
 def test_s18_status_set_is_the_exact_ordered_set():

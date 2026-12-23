@@ -33,6 +33,16 @@ REAL via ``repository.create`` (the DB half of the spawn path), bypassing the
 prompt-cache / tool-factory / LangGraph-graph tail that ``spawn_instance``
 also performs (irrelevant to reuse mechanics — the harness rows exercise the
 discovery and revive paths exactly as production does).
+
+DETERMINISM CONTRACT (2026-12-23): the side task's terminal flip must land
+STRICTLY AFTER the enqueue's terminal→RUNNING flip. The side task therefore
+waits on a STATE barrier — the RUNNING flip must be COMMITTED (the harness's
+flip ledger grew) and OBSERVABLE through a fresh WAL read — instead of
+sleeping a fixed interval. A fixed sleep only biased which of the two
+commits won; when the harness's thread-hopped commit lost, the row was left
+``running`` and the next call was busy-rejected by the production pre-check
+(``mode=busy-reject prior_status=running``). See
+``_await_running_flip_committed`` for the full rationale.
 """
 
 from __future__ import annotations
@@ -41,6 +51,7 @@ import asyncio
 import logging
 import re
 import subprocess
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -474,35 +485,206 @@ def build_harness_manager(
 # Side-task helper — completes the registry entry after a real-enqueue flip.
 # Mirrors the plan's "simulate the charter's turn by completing the registry
 # entry from a side asyncio task" recipe.
+#
+# DETERMINISM CURE (2026-12-23) — the side task's terminal flip must land
+# STRICTLY AFTER the enqueue's terminal→RUNNING flip.
+#
+# The pre-cure version slept a FIXED 10 ms and then flipped the row back to
+# terminal. That sleep was not a barrier: it only BIASED which of the two
+# writers won. The harness's ``enqueue_message`` stub performs the
+# terminal→RUNNING flip inside ``await asyncio.to_thread(_do_revive)`` (a
+# thread hop), and the side task performed its terminal flip inside a SECOND
+# thread hop. When the harness's hop had not committed yet (loaded host, slow
+# SQLite write), the side task's terminal commit landed FIRST and the
+# harness's LATER ``running`` commit overwrote it — the row was left
+# ``running`` and the NEXT call's production pre-check
+# (``manager._instance_repository.get`` → the busy guard in
+# ``daemon/tools/chart_tools.py``) rejected the call with
+# ``mode=busy-reject prior_status=running``.
+#
+# The cure replaces the sleep with a STATE barrier: the side task waits until
+# the RUNNING flip is COMMITTED and OBSERVABLE (two conjuncts — see
+# ``_await_running_flip_committed``) before it writes anything. The terminal
+# commit then necessarily lands after the RUNNING commit, so the next call's
+# pre-check deterministically reads the terminal status.
+#
+# The barrier never sleeps for a fixed duration and never proceeds on a
+# timeout: it fails LOUDLY.
 # ──────────────────────────────────────────────────────────────────────────────
+
+
+# Bound for the state barrier (seconds). One SQLite commit on a loaded host
+# is milliseconds; 5 s is generous while keeping a broken seam a LOUD, fast
+# failure instead of a hang.
+_BARRIER_TIMEOUT_S = 5.0
+
+# Poll interval for the barrier (seconds). Small enough to be invisible in
+# the wall clock, large enough not to spin the CPU.
+_BARRIER_POLL_S = 0.002
+
+
+def _flip_count(revive_flips: list | None, charter_id: str) -> int:
+    """Number of terminal→RUNNING flips recorded for ONE charter.
+
+    The harness appends ``(instance_id, prev_status, "running")`` AFTER
+    ``session.commit()`` returned (``_build_enqueue_message``), so the
+    per-charter count is a GENERATION counter: growth proves a NEW flip
+    committed, and it cannot be satisfied by a flip left over from an
+    earlier turn.
+    """
+    if not revive_flips:
+        return 0
+    return sum(1 for entry in revive_flips if entry[0] == charter_id)
+
+
+async def _await_running_flip_committed(
+    *,
+    engine,
+    charter_id: str,
+    revive_flips: list,
+    baseline_flips: int,
+    timeout_s: float = _BARRIER_TIMEOUT_S,
+) -> None:
+    """Block until THIS turn's terminal→RUNNING flip is committed AND visible.
+
+    Two conjuncts, both required:
+
+    1. **Generation** — the per-charter flip counter grew past
+       ``baseline_flips``. The ledger entry is appended after
+       ``session.commit()`` returned, so growth ⇒ the RUNNING write is
+       durable (committed, not merely flushed).
+
+    2. **Visibility** — a FRESH session read observes ``running``. The
+       engine is file-backed SQLite with WAL + ``NullPool``: every
+       ``Session(engine)`` opens a NEW connection, so the read takes a
+       fresh WAL snapshot and sees the latest COMMITTED write. This is the
+       same read the production pre-check performs
+       (``manager._instance_repository.get`` → ``repository.get`` opens a
+       fresh ``SQLModelSession``), so "visible here" == "visible to
+       production".
+
+    The read runs on the event-loop thread (a WAL reader never blocks on a
+    writer and the read is sub-millisecond); the harness's own commit runs
+    in a worker thread, so a blocking read here cannot delay it.
+
+    The ledger is polled FIRST (an in-memory counter — free) and the DB is
+    read only ONCE, after the ledger grew: every fresh connection re-runs
+    the WAL pragma, and polling the DB while the harness's writer holds the
+    commit lock would serialise the two against each other and inflate the
+    measured reuse latency.
+
+    Raises ``AssertionError`` (never proceeds) when the flip does not settle
+    within ``timeout_s``.
+    """
+    deadline = time.monotonic() + timeout_s
+    last_status = None
+    last_count = baseline_flips
+    last_error = None
+    while True:
+        last_count = _flip_count(revive_flips, charter_id)
+        if last_count > baseline_flips:
+            # The commit is durable (the ledger entry is appended AFTER
+            # ``session.commit()`` returned) — confirm it through ONE fresh
+            # session read, i.e. the production-facing visibility check.
+            try:
+                last_status = _read_charter_status(engine, charter_id)
+                last_error = None
+            except Exception as exc:  # transient SQLite lock — keep polling
+                last_status = None
+                last_error = f"{type(exc).__name__}: {exc}"
+            if last_status == "running":
+                return
+        if time.monotonic() >= deadline:
+            raise AssertionError(
+                f"revive barrier timeout for charter {charter_id}: the "
+                f"enqueue's terminal→RUNNING flip did not settle within "
+                f"{timeout_s}s (flip_count={last_count} "
+                f"baseline={baseline_flips} last_status={last_status!r} "
+                f"last_error={last_error!r})"
+            )
+        await asyncio.sleep(_BARRIER_POLL_S)
+
+
+async def _await_status_observable(
+    engine,
+    charter_id: str,
+    expected: str,
+    timeout_s: float = _BARRIER_TIMEOUT_S,
+) -> None:
+    """Bounded poll until a FRESH session read observes ``expected``.
+
+    Used to prove the terminal status is observable (not merely written in
+    an uncommitted transaction) before the side task returns.
+    """
+    deadline = time.monotonic() + timeout_s
+    observed = None
+    while True:
+        observed = _read_charter_status(engine, charter_id)
+        if observed == expected:
+            return
+        if time.monotonic() >= deadline:
+            raise AssertionError(
+                f"terminal status for charter {charter_id} never became "
+                f"observable: expected {expected!r}, last observed "
+                f"{observed!r} (within {timeout_s}s)"
+            )
+        await asyncio.sleep(_BARRIER_POLL_S)
 
 
 async def _complete_charter_after_enqueue(
     *,
     registry: CompletionRegistry,
     charter_id: str,
-    repo: SQLModelInstanceRepository,
     engine,
+    revive_flips: list,
     content: str = "```mermaid\ngraph TD\nA-->B\n```\n\nRefined.",
     is_error: bool = False,
-    delay_seconds: float = 0.01,
+    timeout_s: float = _BARRIER_TIMEOUT_S,
     flip_back_to_terminal: str = "completed",
 ) -> None:
-    """Side task: wait for the registry to be registered, complete it, flip
-    the row back to terminal (simulating the real charter turn finishing).
+    """Side task: wait for the enqueue's RUNNING flip to SETTLE, complete the
+    registry entry, then flip the row back to terminal.
 
-    The ``delay_seconds`` lets the awaiting ``_reuse_charter`` coroutine
-    reach ``registry.wait_for`` before we complete; the chart tool's own
-    ``_reuse_charter`` handles the buffered-completion race explicitly at
-    ``chart_tools.py:262-264`` (re-register after enqueue), so even zero
-    delay is safe — but a tiny delay makes the test deterministic under
-    different schedulers.
+    ORDERING CONTRACT (the determinism cure — see the block comment above):
+    the terminal flip MUST land after the enqueue's terminal→RUNNING flip.
+    The barrier enforces that by STATE, not by sleeping: no fixed delay is
+    used for synchronisation anywhere in this path any more.
+
+    The terminal flip is AWAITED (the thread hop returns only after
+    ``session.commit()``) and the resulting status is then VERIFIED through
+    a fresh session (bounded poll) before this task returns — so the caller's
+    NEXT call observes a terminal row, which is exactly what the production
+    pre-check reads.
     """
-    await asyncio.sleep(delay_seconds)
+    baseline_flips = _flip_count(revive_flips, charter_id)
+    try:
+        await _await_running_flip_committed(
+            engine=engine,
+            charter_id=charter_id,
+            revive_flips=revive_flips,
+            baseline_flips=baseline_flips,
+            timeout_s=timeout_s,
+        )
+    except AssertionError:
+        # Wake the tool's waiter: a barrier failure must surface as a LOUD
+        # test failure, not as a 600 s hang inside ``registry.wait_for``.
+        registry.complete(
+            charter_id, "Error: revive barrier timed out", is_error=True
+        )
+        raise
+
+    # The charter's turn finished — publish the completion to the waiter.
     registry.complete(charter_id, content, is_error=is_error)
     if flip_back_to_terminal:
+        # AWAITED — the thread hop returns after ``session.commit()``, so
+        # the terminal status is durable when this returns.
         await asyncio.to_thread(
             _set_charter_status, engine, charter_id, flip_back_to_terminal
+        )
+        # VERIFY the terminal status is observable through a fresh session
+        # (the same read the next call's pre-check performs).
+        await _await_status_observable(
+            engine, charter_id, flip_back_to_terminal, timeout_s
         )
 
 
@@ -589,7 +771,7 @@ class TestT1RealDispatchReviveWalk:
                     _complete_charter_after_enqueue(
                         registry=fresh_registry,
                         charter_id=charter_id,
-                        repo=mgr._instance_repository,
+                        revive_flips=mgr.revive_flips,
                         engine=engine,
                         content="```mermaid\ngraph TD\nA-->B\n```\n\nFirst refine.",
                     )
@@ -677,7 +859,7 @@ class TestT1RealDispatchReviveWalk:
                 _complete_charter_after_enqueue(
                     registry=fresh_registry,
                     charter_id=charter_id,
-                    repo=mgr._instance_repository,
+                    revive_flips=mgr.revive_flips,
                     engine=engine,
                     content=f"refined-{label}",
                 )
@@ -764,7 +946,7 @@ class TestT1RealDispatchReviveWalk:
             _complete_charter_after_enqueue(
                 registry=fresh_registry,
                 charter_id=new_charter,
-                repo=mgr._instance_repository,
+                revive_flips=mgr.revive_flips,
                 engine=engine,
                 content="newest-wins",
             )
@@ -797,6 +979,25 @@ class TestT1RealDispatchReviveWalk:
         stubbed ``invoke_agent_and_wait`` call (the closest stand-in for
         the production fresh-spawn cost without bringing up a worker pool
         and graph).
+
+        BOUND RE-DERIVATION (2026-12-23, the determinism cure): the reuse
+        window used to be a ~10 ms artefact — the side task published the
+        completion on a FIXED sleep, so the tool could return BEFORE the
+        enqueue's terminal→RUNNING commit had even landed (that race IS
+        the bug this module removes). With the state barrier the window
+        honestly contains the revive COMMIT plus the barrier's fresh
+        visibility read: on this host that is ~40-50 ms at loadavg ~2 and
+        ~80-120 ms at loadavg ~5-6 (a SQLite write transaction on a busy
+        box, not a fixed cost). The old 100 ms ceiling therefore measured
+        the RACY window, not the reuse path, and tripped under load
+        (observed: 117 ms, 1 failure in 12 runs at loadavg ~6).
+
+        The ceiling is re-derived at 1000 ms: still far below the tool's
+        own 600 s timeout (so a genuine hang is caught), but tolerant of
+        the DB commit latency the reuse path genuinely depends on. The
+        recorded ``delta_ms`` is a HARNESS artefact — the spawn side is a
+        10 ms stub while the reuse side now carries a real DB commit — so
+        the number is informational only, never a production claim.
         """
         from daemon.tools.chart_tools import create_chart_tools
 
@@ -831,10 +1032,13 @@ class TestT1RealDispatchReviveWalk:
                 _complete_charter_after_enqueue(
                     registry=fresh_registry,
                     charter_id=charter_id,
-                    repo=mgr._instance_repository,
+                    revive_flips=mgr.revive_flips,
                     engine=engine,
                     content=f"trial-{trial}",
-                    delay_seconds=0.0,  # no delay — pure wait_for path
+                    # No delay knob any more: the side task waits for the
+                    # enqueue's RUNNING flip to settle by STATE, so the
+                    # measured reuse window is the tool's own latency
+                    # (discovery → enqueue → wait_for), not a sleep.
                 )
             )
 
@@ -875,10 +1079,15 @@ class TestT1RealDispatchReviveWalk:
         TestT1RealDispatchReviveWalk.latency_reuse_median_ms = reuse_median  # type: ignore[attr-defined]
         TestT1RealDispatchReviveWalk.latency_spawn_median_ms = spawn_median  # type: ignore[attr-defined]
 
-        # Sanity bounds: reuse must complete in the tens-of-ms range
-        # (no LLM, no graph); spawn stub is at least 10ms (one event-loop
-        # tick of sleep).
-        assert reuse_median < 100.0, (
+        # Sanity bounds. The reuse window contains the revive COMMIT plus
+        # the barrier's fresh visibility read (see the docstring's
+        # bound re-derivation) — a SQLite write transaction on a busy box
+        # costs tens to hundreds of ms, so the ceiling is 1000 ms: still
+        # two orders of magnitude below the tool's own 600 s timeout (so a
+        # genuine hang IS caught), but tolerant of the DB latency the reuse
+        # path genuinely depends on. The spawn stub is at least 10ms (one
+        # event-loop tick of sleep).
+        assert reuse_median < 1000.0, (
             f"reuse latency unexpectedly high: {reuse_median}ms"
         )
         assert spawn_median > 0.0, (
@@ -926,7 +1135,7 @@ class TestT2BudgetLifecycleNonInteraction:
                 _complete_charter_after_enqueue(
                     registry=fresh_registry,
                     charter_id=charter_id,
-                    repo=mgr._instance_repository,
+                    revive_flips=mgr.revive_flips,
                     engine=engine,
                     content="ok-completed",
                     flip_back_to_terminal="completed",
@@ -947,7 +1156,7 @@ class TestT2BudgetLifecycleNonInteraction:
                 _complete_charter_after_enqueue(
                     registry=fresh_registry,
                     charter_id=charter_id,
-                    repo=mgr._instance_repository,
+                    revive_flips=mgr.revive_flips,
                     engine=engine,
                     content="ok-after-error",
                     is_error=False,
@@ -969,7 +1178,7 @@ class TestT2BudgetLifecycleNonInteraction:
                 _complete_charter_after_enqueue(
                     registry=fresh_registry,
                     charter_id=charter_id,
-                    repo=mgr._instance_repository,
+                    revive_flips=mgr.revive_flips,
                     engine=engine,
                     content="ok-after-terminated",
                     flip_back_to_terminal="terminated",
@@ -991,7 +1200,7 @@ class TestT2BudgetLifecycleNonInteraction:
                     _complete_charter_after_enqueue(
                         registry=fresh_registry,
                         charter_id=charter_id,
-                        repo=mgr._instance_repository,
+                        revive_flips=mgr.revive_flips,
                         engine=engine,
                         content=f"ok-iter-{i}",
                         flip_back_to_terminal="completed",
@@ -1073,7 +1282,7 @@ class TestT2BudgetLifecycleNonInteraction:
             _complete_charter_after_enqueue(
                 registry=fresh_registry,
                 charter_id=charter_id,
-                repo=mgr._instance_repository,
+                revive_flips=mgr.revive_flips,
                 engine=engine,
                 content="ok-at-cap",
             )
@@ -1132,7 +1341,7 @@ class TestT3ErrorPolicyEnd2End:
             _complete_charter_after_enqueue(
                 registry=fresh_registry,
                 charter_id=charter_id,
-                repo=mgr._instance_repository,
+                revive_flips=mgr.revive_flips,
                 engine=engine,
                 content="recovered",
                 is_error=False,
@@ -1216,7 +1425,7 @@ class TestT3ErrorPolicyEnd2End:
             _complete_charter_after_enqueue(
                 registry=fresh_registry,
                 charter_id=fresh_charter_id,
-                repo=mgr._instance_repository,
+                revive_flips=mgr.revive_flips,
                 engine=engine,
                 content="next-refine",
             )
@@ -1265,7 +1474,7 @@ class TestT3ErrorPolicyEnd2End:
                 _complete_charter_after_enqueue(
                     registry=fresh_registry,
                     charter_id=charter_id,
-                    repo=mgr._instance_repository,
+                    revive_flips=mgr.revive_flips,
                     engine=engine,
                     content=f"ok-{i}",
                 )
@@ -1336,7 +1545,7 @@ class TestT5FanOutScoping:
             _complete_charter_after_enqueue(
                 registry=fresh_registry,
                 charter_id=charter_a,
-                repo=mgr_a._instance_repository,
+                revive_flips=mgr_a.revive_flips,
                 engine=engine,
                 content="chart-A",
             )
@@ -1354,7 +1563,7 @@ class TestT5FanOutScoping:
             _complete_charter_after_enqueue(
                 registry=fresh_registry,
                 charter_id=charter_b,
-                repo=mgr_b._instance_repository,
+                revive_flips=mgr_b.revive_flips,
                 engine=engine,
                 content="chart-B",
             )
@@ -1405,7 +1614,7 @@ class TestT5FanOutScoping:
                 _complete_charter_after_enqueue(
                     registry=fresh_registry,
                     charter_id=charter_id,
-                    repo=mgr._instance_repository,
+                    revive_flips=mgr.revive_flips,
                     engine=engine,
                     content=f"refined-{desc}",
                 )
@@ -1601,6 +1810,157 @@ class TestT6FacadeForwarding:
             f"chart_tools.py enqueue_message call uses only "
             f"existing kwargs (instance_id, message, source, metadata)"
         )
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# T8 — busy-reject reachability (non-vacuity for the determinism cure)
+#
+# The 2026-12-23 determinism cure moved the side task's terminal flip to a
+# STATE barrier (wait until the enqueue's terminal→RUNNING flip is committed
+# and observable) instead of a fixed 10 ms sleep. A cure that made the busy
+# guard unreachable would be a cure that turned the guard into a NO-OP: the
+# busy guard is the ONLY thing that stops two concurrent calls from
+# double-dispatching the same charter, and the race this cure removes
+# happens to manifest THROUGH the busy guard (``mode=busy-reject
+# prior_status=running``). This leg proves the guard still fires on a
+# genuinely-running charter — through the REAL DB path (no mocks): the
+# discovery (which does NOT filter by status) finds the charter, the
+# authoritative status pre-check reads ``running`` from the row, and the
+# tool answers with the busy envelope instead of reusing.
+#
+# Sibling legs (mock-level, different file): the in-flight guard
+# (``tests/test_chart_tools.py::TestChartReuse::test_busy_reject_on_concurrent_reuse``)
+# and the paused-charter guard
+# (``tests/test_chart_tools.py::TestChartReuse::test_busy_reject_on_paused_charter``).
+# ──────────────────────────────────────────────────────────────────────────────
+
+
+class TestT8BusyRejectReachability:
+    """A charter that is genuinely RUNNING is busy-rejected, not reused."""
+
+    async def test_running_charter_is_busy_rejected_not_reused(
+        self, engine, fresh_registry, caplog
+    ):
+        """REAL-DB busy-reject leg: a ``running`` charter row → busy envelope.
+
+        Pins:
+
+          * the tool returns the production busy message (NOT a reuse,
+            NOT a fresh spawn);
+          * NO ``enqueue_message`` call — the guard fires BEFORE dispatch;
+          * the spawn tripwire never fires;
+          * the mode log says ``mode=busy-reject prior_status=running``;
+          * no completion waiter was ever parked on the registry.
+        """
+        from daemon.tools.chart_tools import _BUSY_MSG, create_chart_tools
+
+        caller_id = "iid-caller-t8-001"
+        charter_id = "iid-charter-t8-001"
+
+        _seed_instance(
+            engine, instance_id=caller_id, agent_id="developer", status="running"
+        )
+        # A charter with a LIVE turn in flight — status "running".
+        _seed_charter_child(
+            engine,
+            charter_id=charter_id,
+            parent_id=caller_id,
+            status="running",
+            last_activity_at=datetime(2026, 9, 11, 12, 0, tzinfo=timezone.utc),
+        )
+
+        mgr = build_harness_manager(engine)
+        tripwire: dict = {}
+
+        with caplog.at_level(logging.WARNING, logger="daemon.tools.chart_tools"):
+            with _patch_invoke_agent_and_wait(tripwire):
+                tools = create_chart_tools(mgr, caller_id)
+                result = await tools[0].coroutine(
+                    description="Refine a busy charter"
+                )
+
+        # (1) The busy envelope — the production constant, byte-identical.
+        assert result == _BUSY_MSG, (
+            f"a genuinely-running charter must be busy-rejected; got {result!r}"
+        )
+
+        # (2) The guard fires BEFORE the dispatch — nothing was enqueued.
+        assert mgr.enqueue_message.await_count == 0, (
+            "busy-reject must NOT enqueue a message on the charter"
+        )
+
+        # (3) The fresh-spawn path was never taken.
+        assert tripwire["called"] == 0, (
+            "a busy charter must not trigger a fresh spawn"
+        )
+
+        # (4) The mode log says busy-reject with the observed prior status.
+        records = _mode_records(caplog)
+        assert any(
+            "mode=busy-reject" in r.getMessage()
+            and "prior_status=running" in r.getMessage()
+            for r in records
+        ), f"expected a busy-reject mode line; got {[r.getMessage() for r in records]}"
+
+        # (5) No completion waiter was parked (the guard returns BEFORE the
+        #     registry is even touched).
+        assert not fresh_registry.is_registered(charter_id), (
+            "busy-reject must not register a completion waiter"
+        )
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# T9 — the state barrier is BOUNDED and fails LOUDLY.
+#
+# The cure replaced a fixed sleep with a barrier that waits on production-
+# visible state. Two properties must hold for the barrier to be honest:
+#   * it never waits forever (the test can not hang the suite), and
+#   * it never proceeds on a timeout — it raises, so the failure is LOUD
+#     instead of silently reintroducing the race.
+# This leg proves both with a charter that is never flipped by any enqueue
+# (an empty flip ledger ⇒ the generation conjunct can never be satisfied).
+# ──────────────────────────────────────────────────────────────────────────────
+
+
+class TestT9BarrierFailsLoudly:
+    """A barrier that cannot settle raises instead of hanging or proceeding."""
+
+    async def test_barrier_raises_instead_of_waiting_forever(self, engine):
+        caller_id = "iid-caller-t9-001"
+        charter_id = "iid-charter-t9-001"
+
+        _seed_instance(
+            engine, instance_id=caller_id, agent_id="developer", status="running"
+        )
+        _seed_charter_child(
+            engine,
+            charter_id=charter_id,
+            parent_id=caller_id,
+            status="completed",
+            last_activity_at=datetime(2026, 9, 11, 12, 0, tzinfo=timezone.utc),
+        )
+
+        # No enqueue ever runs ⇒ the flip ledger stays empty ⇒ the barrier
+        # can never be satisfied.
+        flips: list = []
+
+        t0 = time.monotonic()
+        with pytest.raises(AssertionError, match="revive barrier timeout"):
+            await _await_running_flip_committed(
+                engine=engine,
+                charter_id=charter_id,
+                revive_flips=flips,
+                baseline_flips=0,
+                timeout_s=0.5,
+            )
+        elapsed = time.monotonic() - t0
+
+        # (1) BOUNDED — the barrier returned on its own, well inside the
+        #     suite's per-test timeout.
+        assert elapsed < 5.0, f"the barrier must be bounded; took {elapsed}s"
+
+        # (2) The barrier only READS — it never mutated the charter row.
+        assert _read_charter_status(engine, charter_id) == "completed"
 
 
 # ──────────────────────────────────────────────────────────────────────────────
