@@ -607,9 +607,9 @@ class SatelliteReEnsureMonitor:
         # forever in silence while the satellite drifted. A separate budget
         # from ``max_attempts`` (the attempt ladder): the two never mix.
         self.stand_down_exhaust_after = max(5, int(self.max_attempts))
-        self._stand_down_streak = 0
+        self._stand_down_streak: int = 0
         self._stand_down_guard: Optional[str] = None
-        self._stand_down_cooldown_until = 0.0
+        self._stand_down_cooldown_until: float = 0.0
         self.cooldown_s = float(cooldown_s)
 
         self._sleep_fn = sleep_fn

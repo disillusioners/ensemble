@@ -650,9 +650,8 @@ def test_mutation_a_a_proven_identity_never_rescues_the_mtime_veto(tmp_path):
     mutant = _load_mutant(
         tmp_path,
         "daemon/satellites/version.py",
-        '        elif payload_identity == "proven":\n'
-        '            if corroboration == "unavailable":\n'
-        '                corroboration = "consistent"',
+        '        elif payload_identity == "proven" and corroboration == "unavailable":\n'
+        '            corroboration = "consistent"',
         '        elif payload_identity == "proven":\n'
         '            corroboration = "consistent"',
         "mutant_version_rescue",

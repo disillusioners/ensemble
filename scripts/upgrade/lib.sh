@@ -4868,9 +4868,19 @@ lock_acquire() {
     lock_run_id="run-$(date +%Y%m%d-%H%M%S)-$$"
     local waited=0
     while :; do
-        if mkdir "$lock" 2>/dev/null; then
+        # -m 700 at the MKDIR (N-e): the lock dir is created with its final mode
+        # in one step — a chmod-after leaves a sub-millisecond world-readable
+        # window between the mkdir and the chmod. The same-uid invariant (N-i):
+        # the dir is owned by the install user, so 0700 denies every other uid.
+        if mkdir -m 700 "$lock" 2>/dev/null; then
             printf '%s\n' "$$" > "$lock/owner" 2>/dev/null
-            chmod 700 "$lock" 2>/dev/null || true
+            # Belt-and-braces over the mkdir -m 700 above (a pre-existing dir
+            # from an older scripts generation may be wider): a failed chmod is
+            # LOUD, never silent. Same-uid invariant (N-i): the install user
+            # owns the dir, so 0700 denies every other uid.
+            if ! chmod 700 "$lock" 2>/dev/null; then
+                _warn "lock_acquire: chmod 700 $lock FAILED (errno $?) — the lock dir may be group/world-readable; the same-uid invariant still holds (the install user owns it)"
+            fi
             printf '%s\n' "$lock_run_id" > "$lock/run_id" 2>/dev/null
             # The CEREMONY identity is exported (2026-12-22 roll-repair): the
             # journal splice's C4 waiver accepts a lock that names THIS
@@ -14981,6 +14991,9 @@ _watchdog_rt_main() {
 #   Verdict per target (journaled, event `satellite_rolled`, + narrative log):
 #     satellite rolled: ok              — all three green (unit/port/pid/elapsed)
 #     satellite rolled: FAILED <reason> — reason ∈ {stale-release, unit-inactive, no-mainpid,
+#                                                 listener-count, livez, timeout, …}
+#     satellite rolled: UNDETERMINED host-unresolved | release-unresolved | release-unknown
+#                       — a NAMED non-ok verdict (never a false ok)
 #                                         listener-count=<n>, livez=<code>, timeout}
 #
 # REASON SEMANTICS: every non-timeout reason is the LAST concrete failing
@@ -15340,7 +15353,7 @@ _satellite_handback_release_of_pid() {
 
 _satellite_handback_check_target() {
     local unit="$1" port="$2" livez="$3" promoted="${4:-}"
-    local wait_s poll_s start_s now elapsed url host
+    local wait_s poll_s start_s now elapsed url host running_release
     local state="" pid="" nlisten="" code="" last_fail=""
     local reason extra detail
     wait_s="$(_numeric_knob ENSEMBLE_SATELLITES_HANDBACK_WAIT_S "${ENSEMBLE_SATELLITES_HANDBACK_WAIT_S:-}" 90)"

@@ -374,10 +374,15 @@ ENSEMBLE_SATELLITES_HANDBACK_PROMOTED="v0.32.131"
 # The proc-root SEAM for the release read (default /proc — UNCHANGED in
 # production; the pack points it at the fake tree).
 ENSEMBLE_PROC_ROOT="$FAKE_PROC"
+# The TEST-MODE marker (M3): the proc-root seam is honoured ONLY with it — a
+# stray ENSEMBLE_PROC_ROOT in production is IGNORED with a loud warn, so a
+# redirected read can never fabricate a production verdict.
+ENSEMBLE_SATELLITES_HANDBACK_TESTMODE=1
 export ENSEMBLE_SATELLITES_HANDBACK_WAIT_S ENSEMBLE_SATELLITES_HANDBACK_POLL_S \
        ENSEMBLE_SATELLITES_HANDBACK_LIVEZ_TIMEOUT_S ENSEMBLE_SATELLITES_HANDBACK_SYSTEMCTL \
        ENSEMBLE_SATELLITES_HANDBACK_TARGETS ENSEMBLE_SELF_ENV \
-       ENSEMBLE_SATELLITES_HANDBACK_PROMOTED ENSEMBLE_PROC_ROOT
+       ENSEMBLE_SATELLITES_HANDBACK_PROMOTED ENSEMBLE_PROC_ROOT \
+       ENSEMBLE_SATELLITES_HANDBACK_TESTMODE
 
 # PATH shadowing (belt-and-braces on top of the absolute SYSTEMCTL override):
 PATH="$SCRATCH/bin:$PATH"

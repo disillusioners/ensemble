@@ -516,9 +516,12 @@ Environment:
   verdict is compared against. `promote.sh` exports it (the promote's
   `$VERSION`); a caller that sources `lib.sh` directly must set it (or export
   `VERSION`). Unset ⇒ the `release-unknown` verdict, never a false ok.
-- `ENSEMBLE_PROC_ROOT=<dir>` — the proc root the release read uses (default
-  `/proc`, UNCHANGED in production; the pack points it at a fake tree so the
-  release leg is testable without a live pid).
+- `ENSEMBLE_PROC_ROOT=<dir>` — **TEST-ONLY** (2026-12-22, M3): honoured
+  **only** when `ENSEMBLE_SATELLITES_HANDBACK_TESTMODE=1` is also set (the
+  packs set both, pointing the release read at a fake tree). Default `/proc`,
+  and a stray `ENSEMBLE_PROC_ROOT` in production is **ignored with a loud
+  warn** — a redirected read can never fabricate a production verdict. This is
+  NOT an operator knob.
 - The comparison is BYTE-IDENTICAL on the v-prefixed basename (`v0.32.131` ==
   `v0.32.131`): a non-v label reads as a MISMATCH — a FAILED verdict, never a
   false ok.

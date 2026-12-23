@@ -303,8 +303,15 @@ def _pipeline_lock_held(jp: Path) -> bool:
     ``set-in-flight-field`` / ``unset-field`` against the live journal
     during the brief window — equivalent in failure mode to the
     pre-C4 sanctioned pipeline writing the same op, which is the
-    trust anchor by construction. Do NOT change behavior here — the
-    docstring only documents why we accept the residual."""
+    trust anchor by construction.
+
+    THE WAIVER'S ACTUAL BEHAVIOUR (2026-12-22 roll-repair): HELD when the lock
+    dir exists AND (its owner pid is alive OR its run_id equals the caller's
+    exported ENSEMBLE_PIPELINE_RUN_ID). The ceremony rule exists because the
+    pid-only rule LOST the satellites hand-back rows in the live .131 promote
+    (the owning pid had exited while the ceremony's lock dir remained). The
+    residual above is unchanged by it: the run id is a correlation id, not a
+    token, and the bound is journal appends to the install's own state.json."""
     releases = jp.parent
     if releases.name != "releases":
         return False

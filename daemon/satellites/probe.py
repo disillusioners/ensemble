@@ -120,9 +120,14 @@ def _probe_targets(host: Any) -> tuple[str, ...]:
 
     A wildcard bind (0.0.0.0 / :: / [::] / *) is not a connectable address:
     BOTH loopbacks are tried (a v6-only main answers on ::1, a v4-only one on
-    127.0.0.1). The live-views probe maps "::" to ::1 only, so under
-    bindv6only=1 a v4-bound main false-negatives there — trying both closes
-    that class.
+    127.0.0.1).
+
+    ACCEPTED DIVERGENCE (N-j, 2026-12-22): the live-views main probe
+    (``_probe_host``) maps a ``::`` wildcard to ``::1`` ONLY, so under
+    ``bindv6only=1`` a v4-bound main false-negatives there. That is the
+    live-views lane's territory and is documented here as accepted, not
+    fixed: this helper (the satellites lane) tries both loopbacks, and the
+    two are deliberately not unified in this lane.
     """
     text = str(host)
     if text in ("0.0.0.0", "::", "[::]", "*"):

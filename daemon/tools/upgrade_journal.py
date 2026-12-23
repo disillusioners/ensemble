@@ -3382,9 +3382,10 @@ def lock_release(install_dir: Path, owner_pid: int | None = None) -> bool:
         )
         return False
     logger.info(
-        "upgrade_journal: pipeline lock released (dir=%s owner_pid=%s)",
+        "upgrade_journal: pipeline lock released (dir=%s owner_pid=%s run_id=%s)",
         lock,
         owner_pid,
+        _lock_read_file(lock, "run_id") or "?",
     )
     shutil.rmtree(lock, ignore_errors=True)
     return True

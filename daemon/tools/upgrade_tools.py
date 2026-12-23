@@ -5048,8 +5048,10 @@ def scripts_dir_provenance_verdict(
         import hashlib as _hashlib
 
         _js_sha = _hashlib.sha256((path / "journal_splice.py").read_bytes()).hexdigest()
-    except OSError:
+    except FileNotFoundError:
         _js_sha = "absent"
+    except OSError as exc:
+        _js_sha = f"unreadable:{getattr(exc, 'errno', '?')}"
     provenance = (
         f"scripts_dir={path} lib.sh_sha256={lib_sha} "
         f"journal_splice.py_sha256={_js_sha} "
