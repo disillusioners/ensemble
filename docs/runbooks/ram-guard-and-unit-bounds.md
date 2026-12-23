@@ -1906,14 +1906,33 @@ fleet cap plus the unit's `MemoryMax`, and the escape risk is NAMED, not closed.
 | `grep` | **NO** — only `-r` / `-R` / `--recursive` / `-d recurse` (combined clusters walked letter by letter) | `grep -rl <pat> /` |
 | `rg` / `ag` | YES | `rg <pat> /` |
 | `find` | YES (the path operands come first, after the leading no-argument options) | `find / -name x` |
-| `du` | YES (it takes no pattern — EVERY non-option operand is a path) | `du -sh /` |
+| `du` | YES (it takes no pattern — EVERY non-option operand is a path) — **EXCEPT** a ``du`` that carries an EXPLICIT DEPTH BOUND (see below) | `du -sh /` |
 
 **The ROOT SET IS `/` — ONLY.** `/proc` and `/sys` are **NOT** refused (settled with the
 operator: the port_holder's own `/proc/*/fd` walk must stay legal), so `find /proc -name x` and
-`du -sh /proc/1234/fd` are **ALLOWED**. A **TARGETED PATH** is allowed whatever the flags:
 `du -shx /home/nea/x` is ALLOWED while `du -sh /` is REFUSED — the alternative the refusal names
 is a **targeted path**, NOT a flag. (`-x` / `--one-file-system` does **not** make the ROOT operand
 legal.)
+
+**THE DEPTH-BOUND CARVE-OUT (the front-door ruling, 2026-12-23).**  A `du` invocation that
+carries an EXPLICIT DEPTH BOUND is not a full recursive scan, so the ROOT operand is NOT an
+offence for it.  The bound is `-d N` (the value in the NEXT token), `-dN` (attached),
+`--max-depth N` (next token) or `--max-depth=N` (attached).  The detection happens in the SAME
+token walk that finds the operands (the walker's own short-cluster scan: a `d` letter inside
+the cluster counts — `-d1`, `-xd1` — and a value-taking letter BEFORE the `d` ends the scan —
+`-Bd1` is `-B` with the value `d1` and carries NO depth bound).
+
+**`-x` DOES NOT DISCHARGE IT** (stated twice on purpose, so it is not misread): `-x` /
+`--one-file-system` bounds the FILESYSTEM, not the DEPTH — `du -x /` still walks the whole
+root filesystem and stays REFUSED.  The house's disk census `du -x -d1 /` is ALLOWED because
+of the `-d1`, NOT because of the `-x`.  (The house's disk census is the instrument whose
+timeout once read as an empty population and cost the house its reclaim lever — board
+`wi-5d91c60d`.)
+
+**THE DEPTH BOUND BOUNDS THE REPORTED DEPTH, NOT THE WALK.**  GNU `du` still traverses the
+tree to compute the totals it prints; the bound narrows the tripwire's reach (what it
+refuses), not the process's I/O.  The operator's ruling treats the depth-bounded census as
+legitimate; the tripwire's predicate is what the bound changes.
 
 **THE WRAPPER FLAGS ARE TRANSPARENT — attached or separated (iteration 002, step 2).** A
 transparent wrapper's own arguments never hide the payload: the candidates behind an UNRECOGNISED

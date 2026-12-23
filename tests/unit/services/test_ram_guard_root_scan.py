@@ -408,6 +408,12 @@ class TestTheDuOperandWalker:
     **The ``-x`` nuance, stated.**  ``-x`` / ``--one-file-system`` does
     NOT make the ROOT operand legal: the alternative the refusal names
     is a **TARGETED PATH** (``du -shx <path>``), not a flag.
+
+    **The DEPTH-BOUND carve-out (the front-door ruling, 2026-12-23).**  A
+    ``du`` that carries an EXPLICIT DEPTH BOUND is not a full recursive
+    scan, so the ROOT operand is not an offence for it — see
+    :class:`TestTheDepthBoundDuIsAllowed`.  The shapes that carry the
+    bound therefore live in that class, NOT in the refuse leg below.
     """
 
     @pytest.mark.parametrize(
@@ -419,18 +425,20 @@ class TestTheDuOperandWalker:
             "du -sh //",
             "du -sh /./",
             "du -shx /",
-            "du -d 1 /",
-            "du --max-depth 1 /",
-            "du --max-depth=1 /",
+            # ── ``-x`` DOES NOT DISCHARGE THE REFUSAL ──
+            # ``-x`` / ``--one-file-system`` bounds the FILESYSTEM, not
+            # the DEPTH: ``du -x /`` still walks the whole root
+            # filesystem and stays REFUSED.
+            "du -x /",
+            "du --one-file-system /",
             "du --exclude foo /",
             # ── THE ``--time`` MISCLASSIFICATION (the 🔴 gap) ──
             # ``--time`` takes an OPTIONAL argument (``--time=WORD``); bare
             # ``--time`` consumes NOTHING.  It used to be listed as
-            # value-consuming, so the walker ate the ``/`` and both shapes
-            # below were ALLOWED while real ``du`` walked the whole
+            # value-consuming, so the walker ate the ``/`` and the shape
+            # below was ALLOWED while real ``du`` walked the whole
             # filesystem.
             "du --time /",
-            "du --max-depth 1 --time /",
             # The ``=`` form of the optional argument — never broken, kept
             # as a regression pin for the ``partition("=")`` branch.
             "du --time=atime /",
@@ -578,3 +586,150 @@ class TestTheDuOperandWalker:
         # The walker saw the TARGETED path, never the ROOT.
         assert calls[-1] == ["-sh", "/home/nea/x"], calls
         assert "/" not in calls[-1], calls
+
+# ── (CONDITION 1, front-door ruling 2026-12-23) — the DEPTH BOUND ───────────
+
+
+class TestTheDepthBoundDuIsAllowed:
+    """(CONDITION 1) — a DEPTH-BOUNDED ``du`` is not a full recursive scan.
+
+    **THE RULING (Ari c0bf0f34, 2026-12-23, the front door).**  The house's
+    disk lanes measure with ``du`` against the root — ``du -x -d1 /`` is
+    the census whose timeout once read as an empty population and cost the
+    house its reclaim lever (board **wi-5d91c60d**).  A DEPTH-BOUNDED
+    (non-recursive) ``du`` at the root must NOT be refused: the ROOT
+    operand is only an offence for a FULL-RECURSIVE scan.
+
+    **THE SHAPE.**  The depth bound is ``-d N`` (the value in the NEXT
+    token), ``-dN`` (attached), ``--max-depth N`` (next token) or
+    ``--max-depth=N`` (attached).  The bound is detected in the SAME token
+    walk that finds the operands (the walker's own short-cluster scan: a
+    ``d`` letter inside the cluster counts — ``-d1``, ``-xd1`` — and a
+    value-taking letter BEFORE the ``d`` ends the scan — ``-Bd1`` is
+    ``-B`` with the value ``d1`` and carries NO depth bound).
+
+    **``-x`` DOES NOT DISCHARGE IT.**  ``-x`` / ``--one-file-system``
+    bounds the FILESYSTEM, not the DEPTH: ``du -x /`` still walks the
+    whole root filesystem and stays REFUSED.  The census command
+    ``du -x -d1 /`` is ALLOWED because of the ``-d1``, NOT because of
+    the ``-x``.
+    """
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            # The census command (board wi-5d91c60d) — the house's own
+            # disk-measurement instrument.
+            "du -x -d1 /",
+            "du -d 1 /",
+            "du -d1 /",
+            "du --max-depth 1 /",
+            "du --max-depth=1 /",
+            "du -d0 /",
+            # Depth-bounded even with a trailing option: the bound lives
+            # in the same argv, so the ROOT operand is still discharged.
+            "du --max-depth 1 --time /",
+        ],
+    )
+    def test_a_depth_bounded_du_over_the_root_is_allowed(self, command):
+        """THE ALLOWED LEG — the ROOT operand is not an offence."""
+        assert command_is_root_fs_scan(command) == "", command
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "du -sh /",
+            "du /",
+            "du -x /",
+            "du --time /",
+        ],
+    )
+    def test_a_depth_unbounded_du_over_the_root_stays_refused(
+        self, command
+    ):
+        """THE REFUSED CONTROL — these MUST stay refused."""
+        assert command_is_root_fs_scan(command) != "", command
+
+    def test_the_depth_bound_is_detected_in_the_du_walker(self):
+        """The walker reports the bound from the SAME token walk.
+
+        The depth-bound detection lives in :func:`_root_scan_du_paths`
+        (the operand walker), so the bound and the operands can never
+        disagree — the two are computed in one pass.
+        """
+        spawn = importlib.import_module("daemon.services.ram_guard.spawn")
+        paths, depth_bounded = spawn._root_scan_du_paths(["-d1", "/"])
+        assert paths == ["/"], paths
+        assert depth_bounded is True, depth_bounded
+        paths2, depth_bounded2 = spawn._root_scan_du_paths(["-sh", "/"])
+        assert paths2 == ["/"], paths2
+        assert depth_bounded2 is False, depth_bounded2
+        # ``-x`` alone never discharges the refusal (it bounds the
+        # FILESYSTEM, not the DEPTH).
+        paths3, depth_bounded3 = spawn._root_scan_du_paths(["-x", "/"])
+        assert paths3 == ["/"], paths3
+        assert depth_bounded3 is False, depth_bounded3
+        # A value-taking letter BEFORE the ``d`` ends the scan: ``-Bd1``
+        # is ``-B`` with the value ``d1`` — no depth bound.
+        paths4, depth_bounded4 = spawn._root_scan_du_paths(
+            ["-Bd1", "/"]
+        )
+        assert depth_bounded4 is False, depth_bounded4
+        # The long form, attached value.
+        paths5, depth_bounded5 = spawn._root_scan_du_paths(
+            ["--max-depth=1", "/"]
+        )
+        assert paths5 == ["/"], paths5
+        assert depth_bounded5 is True, depth_bounded5
+
+
+class TestTheDepthBoundIsCarriedInTheSource:
+    """The SECONDARY, NARROW source-level pin (CONDITION 1).
+
+    It re-derives ONE fact from the source of the du walker: the depth
+    bound is detected in the same walker that finds the operands.  It is
+    NOT a general guard.
+    """
+
+    def _du_walker_node(self):
+        import ast
+
+        source = Path(spawn_module.__file__).read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        return next(
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "_root_scan_du_paths"
+        )
+
+    def test_the_walker_returns_the_depth_flag(self):
+        import ast
+
+        fn = self._du_walker_node()
+        # The walker returns a 2-tuple: (paths, depth_bounded).
+        returns = [
+            n for n in ast.walk(fn) if isinstance(n, ast.Return)
+        ]
+        assert returns, "the du walker must return"
+        assert any(
+            isinstance(ret.value, ast.Tuple) and len(ret.value.elts) == 2
+            for ret in returns
+        ), "the du walker must return the depth flag alongside the paths"
+
+    def test_the_segment_offender_consults_the_depth_flag(self):
+        import ast
+
+        source = Path(spawn_module.__file__).read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        fn = next(
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "_root_scan_segment_offends"
+        )
+        source_lines = source.splitlines()
+        fn_source = "\n".join(source_lines[fn.lineno - 1 : fn.end_lineno])
+        assert "depth_bounded" in fn_source, (
+            "the segment offender must consult the depth flag"
+        )
