@@ -4,7 +4,7 @@
 # Pack:    satellites_promote_handback_mutation_test  (group: handback)
 # Type:    unit / mutation-pack (pure-shell; NO daemon boot, NO DB, NO live acts)
 # Limit:   Layer-2 `timeout 280 --kill-after=10` around the inner body; the
-#          caller wraps `timeout 300`. rc map: 0 PASS · 1 FAIL · 124 TIMEOUT.
+#          caller wraps `timeout 450`. rc map: 0 PASS · 1 FAIL · 124 TIMEOUT.
 # Scope:   PIN COVERAGE for the promote hand-back check
 #          (`satellite_handback_check`, scripts/upgrade/lib.sh) — the check
 #          had NO mutation coverage. Plants three defects, ONE AT A TIME, in a
@@ -42,20 +42,20 @@
 #
 # ------------------------------------------------------------ DUAL-LAYER TIMEOUT
 #   Layer 2 (this script): the outer shell re-invokes itself under
-#     `timeout --kill-after=10 280` (SATHM_INNER=1) and maps 124/137 →
+#     `timeout --kill-after=10 420` (SATHM_INNER=1) and maps 124/137 →
 #     "RESULT: TIMEOUT" (exit 124).
-#   Layer 1 (caller): wrap this script with `timeout 300`.
-#   Each inner pack run is itself capped at SATHM_RUN_TIMEOUT (60 s) so six
+#   Layer 1 (caller): wrap this script with `timeout 450`.
+#   Each inner pack run is itself capped at SATHM_RUN_TIMEOUT (120 s) so six
 #   runs fit the Layer-2 budget (the M-B leg is the slow one — every livez
 #   probe misses and waits out the curl timeout ⇒ ~45 s; MEASURED 2026-12-22
-#   with SATHM_RUN_TIMEOUT=120: 234 s total; the 280 s Layer-2 is the
+#   with SATHM_RUN_TIMEOUT=120: 234 s total; the 420 s Layer-2 is the
 #   backstop — a hang reports INCONCLUSIVE, never RED).
 #
 # Exactly ONE `RESULT: PASS|FAIL|TIMEOUT` line is always printed.
 #
 # Usage:
 #   bash test/packs/satellites_promote_handback_mutation_test.sh [--help]
-#   timeout 300 bash test/packs/satellites_promote_handback_mutation_test.sh
+#   timeout 450 bash test/packs/satellites_promote_handback_mutation_test.sh
 
 set -u
 
@@ -78,10 +78,10 @@ Environment:
                       — OUTSIDE the repo; `.agents/tester/RESULTS/` is NOT
                       gitignored, so an in-repo default dirties a stage
                       checkout).
-  SATHM_RUN_TIMEOUT   per inner-pack-run cap in seconds (default 60; the M-B
+  SATHM_RUN_TIMEOUT   per inner-pack-run cap in seconds (default 120; the M-B
                       leg needs ~45 s because every livez probe misses).
 
-Timeouts: Layer-2 280s (kill-after 10s); caller should wrap `timeout 300`.
+Timeouts: Layer-2 420s (kill-after 10s); caller should wrap `timeout 450`.
 Exit codes: 0 PASS, 1 FAIL, 124 TIMEOUT.
 EOF
 }
@@ -106,7 +106,7 @@ export ENSEMBLE_RAM_GUARD=0
 # ── Layer 2: run the body under `timeout 280` ────────────────────────────────
 if [ "${SATHM_INNER:-}" != "1" ]; then
     OUT_RC=0
-    SATHM_INNER=1 timeout --kill-after=10 280 bash "$0" "$@" || OUT_RC=$?
+    SATHM_INNER=1 timeout --kill-after=10 420 bash "$0" "$@" || OUT_RC=$?
     if [ "$OUT_RC" -eq 124 ] || [ "$OUT_RC" -eq 137 ]; then
         echo "RESULT: TIMEOUT"
         exit 124
@@ -138,7 +138,7 @@ trap cleanup EXIT
 HANDBACK_PACK="$ROOT/test/packs/satellites_promote_handback_test.sh"
 SRC_LIB="$ROOT/scripts/upgrade/lib.sh"
 EVIDENCE_DIR="${SATHM_EVIDENCE_DIR:-${TMPDIR:-/tmp}/ensemble-satellites-evidence/satellites_promote_handback_mutation_test}"
-RUN_TIMEOUT="${SATHM_RUN_TIMEOUT:-60}"
+RUN_TIMEOUT="${SATHM_RUN_TIMEOUT:-120}"
 SUMMARY="$EVIDENCE_DIR/summary.txt"
 
 echo "[$PACK_NAME] scratch=$SCRATCH root=$ROOT"

@@ -768,17 +768,17 @@ echo active_once > "$SCRATCH/mode"
 printf '0' > "$SATHB_STUB_ONCE_COUNT"
 # The host override keeps the livez stage RESOLVED (an unresolvable host
 # would take the earlier UNDETERMINED host-unresolved exit).
-# The verdict needs TWO polls (poll 1 records an observation — the listener
-# census is 0 with no listener up; poll 2's state read is UNREADABLE ⇒
-# state-undetermined). With the pack's shared 2 s budget and a 1 s poll
-# interval, a slow `ss` census read (>1 s on a busy host) pushes poll 2 PAST
-# the deadline and the verdict becomes poll 1's `listener-count=0` — the
-# certification-flake mechanism. The case therefore gets its OWN budget and
-# poll interval: poll 2 always happens (the census read may take up to 3.8 s
-# and poll 2 still lands), the verdict is deterministic, and the case stays
-# CHEAP (the mutation pack runs this pack SIX times under a 280 s total
-# budget and a 60 s per-run cap — a long case here times out the whole
-# mutation pack, measured 2026-12-23).
+# The verdict needs TWO polls: poll 1 records an observation (the listener
+# census is 0 with no listener up), poll 2's unit state read is UNREADABLE ⇒
+# state-undetermined (the R2 shape: the stale reason must NOT stand). With
+# the shared 2 s budget and a 1 s poll interval the SECOND poll is a
+# WALL-CLOCK RACE: a slow census read (>1 s on a busy host) pushes poll 2
+# past the deadline and the verdict becomes poll 1's `listener-count=0` — the
+# certification-flake mechanism (measured 2026-12-23). The case therefore
+# owns its poll interval (0.2 s) and its budget (4 s): poll 2 always lands
+# (the census read may take up to 3.8 s), the verdict is deterministic, and
+# the case still costs ~4 s (the mutation pack runs this pack SIX times
+# under a 280 s total cap).
 OUT="$(ENSEMBLE_SATELLITES_HANDBACK_HOST=127.0.0.1 ENSEMBLE_SATELLITES_HANDBACK_WAIT_S=4 ENSEMBLE_SATELLITES_HANDBACK_POLL_S=0.2 satellite_handback_check 2>&1)"
 RC=$?
 assert_contains "caseP7" "$OUT" "satellite rolled: FAILED state-undetermined (unit=$FAKE_UNIT port=$LISTEN_PORT"
