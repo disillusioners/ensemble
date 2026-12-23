@@ -1,71 +1,71 @@
-# Satellites roll-repair — cycle 2 (C1 + Tier 1) — WORK IN PROGRESS, RUN PENDING
+# Satellites roll-repair — cycle 2 (C1 + Tier 1 + Tier 2) — EXECUTED RECEIPT
 
 **Lane:** `feature/satellites-roll-repair` in `/home/nea/ensemble-src-wt-satellites-roll-repair`
-**Base of this round:** `b31737328` (cycle-1 review set)
-**State:** the cycle-2 changes are **in the worktree, UNCOMMITTED** — the bash lane was
-refused with `ram_limit_exceeded` / `budget-exhausted` before the run and before the commit.
+**Commits (on top of the cycle-1 `b31737328`):**
+- `d2a0e5aff` — Tier 1: C1 (the async main-up gate awaited), C2, C3, M1, M2, M3, M4, N-k
+- `35469a899` — Tier 2: the craftsmanship sweep
 
-## The cycle-2 changes (landed in the worktree, not yet executed)
+**Final tree sha (the tree this receipt verifies): `35469a89912c00fed3a7507eb50a133dde68a591`**
 
-### Tier 1
-- **C1 (critical)** — the async main-up gate is dead in production:
-  `monitor.py::_main_up` is now `async` and returns `bool(await _maybe_await(self._main_up_fn()))`
-  with the await INSIDE the try; guard 1 is `if not await self._main_up():`; the annotation is
-  `Optional[Callable[[], Any]]`. The gate body moved out of the api lifespan closure into the
-  importable `probe.satellites_main_up` (a coroutine function), and the dead sync wrapper
-  `_sat_main_listener_live` was deleted from `api.py`. M8's pack anchor was re-anchored in the
-  same change set.
-- **C2** — `UnicodeDecodeError` no longer escapes the journal fence:
-  `journal_splice.py` (the `run_id` and `owner` reads) and `upgrade_journal.py::_lock_read_file`
-  now catch `(OSError, ValueError)`.
-- **C3** — the ctime veto is reachable when the claimed-mtime leg is unavailable:
-  `start_epoch` is computed unconditionally and the veto is hoisted out of the `proven` branch.
-- **M1** — both dir-mtime pins now carry the live incident's own discriminating timeline
-  (`file < start < dir`) plus a mutation leg (the file-mtime read swapped for the dir-mtime read).
-- **M2** — the ctime veto has a behavioural pin (a REAL file, the REAL stat) and a mutation leg.
-- **M3** — `ENSEMBLE_PROC_ROOT` is honoured only with `ENSEMBLE_SATELLITES_HANDBACK_TESTMODE=1`
-  (default `/proc`), with a LOUD warn either way; the `release-unresolved` text no longer
-  hard-codes `/proc`.
-- **M4** — `promoted` is validated (whitespace stripped, `v[0-9]*` required); a non-conforming
-  value yields `UNDETERMINED release-unknown`, never a false `FAILED stale-release`.
-- **N-k** — the (c2) mutation leg landed in `test_monitor.py` (a `cls` seam was added to `_build`).
+## The run (canonical interpreter `/home/nea/ensemble-src/.venv/bin/python`)
 
-### Pins added this round
-`test_roll_repair_2026_12_22.py`: +7 (the importable-gate coroutine pin; the async gate
-stand-down + LOUD terminal; the raising async gate; the async listener probe pair; the ctime
-veto pin; the C3 seam pin; the M1 mutation leg; the M2 ctime mutation leg).
-`test_monitor.py`: +1 (the N-k mutation leg). `test_version.py`: the M1 timeline.
+| Check | Result |
+|---|---|
+| `pytest tests/unit/satellites/ -q -p no:cacheprovider` | **511 passed, 0 failed** (19.34 s) |
+| `bash -n scripts/upgrade/lib.sh` + `promote.sh` + the three packs | **OK** |
+| `py_compile` on the seven touched python files | **OK** |
+| `test/packs/satellites_promote_handback_test.sh` | **RESULT: PASS** (rc 0) |
+| `test/packs/satellites_promote_handback_mutation_test.sh` | **RESULT: PASS** (rc 0; **6/6** mutation legs — M-A re-anchored on the `detail=` assignment) |
+| `test/packs/satellites_monitor_pins_test.sh` | **RESULT: PASS** (rc 0; M6 disambiguated to the act-ladder cap, M8 to `if not await self._main_up():`) |
 
-## The run — BLOCKED (refusal verbatim)
+## Admission refusals this round (a PAPER budget, not RAM exhaustion — quoted verbatim)
+
+Four refusals preceded the admitted run (the sibling sonic lane's whole-tree gate held the
+reservation); the authorized bounded retry (≤8, ~90 s apart) admitted on **attempt 4**:
 
 ```
 {"ok": false, "code": "ram_limit_exceeded", "surface": "bash.exec", "reason": "budget-exhausted",
- "admission_floor_bytes": 268435456, "fleet_remaining_bytes": 148273561,
- "message": "The execution was REFUSED before it started (reason budget-exhausted). Nothing was armed (containment=none)."}
+ "admission_floor_bytes": 268435456, "fleet_remaining_bytes": 148273561, ...}   # 01:45:16Z
+{"ok": false, "code": "ram_limit_exceeded", "surface": "bash.exec", "reason": "budget-exhausted",
+ "admission_floor_bytes": 268435456, "fleet_remaining_bytes": 256644710, ...}   # 01:45:35Z
+{"ok": false, "code": "ram_limit_exceeded", "surface": "bash.exec", "reason": "budget-exhausted",
+ "fleet_remaining_bytes": -86943334, ...}                                       # 02:15:09Z
+{"ok": false, "code": "ram_limit_exceeded", "surface": "bash.exec", "reason": "budget-exhausted",
+ "fleet_remaining_bytes": -71497318, ...}                                       # 02:16:16Z
+{"ok": false, "code": "ram_limit_exceeded", "surface": "bash.exec", "reason": "budget-exhausted",
+ "fleet_remaining_bytes": -81231872, ...}                                       # 02:17:04Z
 ```
-A second attempt (the `git add`) was refused identically (`fleet_remaining_bytes: 256644710`
-against the same 268435456 floor). No retry-loop was performed.
+No fence was worked around; no retry past the authorized bound. Anomalies `29b6f802` (the
+cycle-2 block) and `3ad97c4c` (the cycle-1 block) are on file.
 
-**The last GREEN run is from the cycle-1 tree (`b31737328`), NOT this one:**
-`tests/unit/satellites/` 502 passed / 0 failed; the three packs RESULT: PASS; `bash -n` OK;
-`py_compile` OK. **The C1 fix and the rest of cycle 2 are therefore NOT yet verified by
-execution** — they are written and pinned but unrun.
+## What landed
 
-## To complete (in order)
+### Tier 1 (commit `d2a0e5aff`)
+- **C1 (critical)** — `monitor.py::_main_up` is async (`bool(await _maybe_await(...))`, the await
+  inside the try); guard 1 awaits it; the gate body is the importable `probe.satellites_main_up`;
+  the dead sync wrapper `_sat_main_listener_live` is deleted; M8 re-anchored in the same set.
+- **C2** — `(OSError, ValueError)` at the three lock-file read sites.
+- **C3** — `start_epoch` unconditional; the ctime veto hoisted out of the `proven` branch.
+- **M1** — the dir-mtime pins carry the incident's own discriminating timeline + a mutation leg.
+- **M2** — the ctime veto pin (real file, real stat) + a mutation leg.
+- **M3** — `ENSEMBLE_PROC_ROOT` gated on `ENSEMBLE_SATELLITES_HANDBACK_TESTMODE=1`.
+- **M4** — `promoted` validated; non-conforming ⇒ `UNDETERMINED release-unknown`.
+- **N-k** — the (c2) mutation leg (a `cls` seam on the monitor test builder).
 
-```bash
-cd /home/nea/ensemble-src-wt-satellites-roll-repair
-/home/nea/ensemble-src/.venv/bin/python -m pytest tests/unit/satellites/ -q -p no:cacheprovider
-bash -n scripts/upgrade/lib.sh && bash -n scripts/upgrade/promote.sh
-bash test/packs/satellites_promote_handback_test.sh
-bash test/packs/satellites_promote_handback_mutation_test.sh
-bash test/packs/satellites_monitor_pins_test.sh
-/home/nea/ensemble-src/.venv/bin/python -m py_compile daemon/api.py daemon/satellites/version.py \
-  daemon/satellites/monitor.py daemon/satellites/probe.py daemon/tools/upgrade_journal.py \
-  scripts/upgrade/journal_splice.py
-git add <the cycle-2 files> && git commit   # the lane requires add and commit in SEPARATE calls
-```
+### Tier 2 (commit `35469a899`)
+`mkdir -m 700` at the lock acquire (+ a loud chmod failure, the same-uid invariant commented);
+`run_id` in the release trace; the `journal_splice` docstring states the waiver's actual behaviour;
+`ENSEMBLE_PROC_ROOT` labelled TEST-ONLY in the runbook (and the pack sets the marker);
+`running_release` in the local list; the header verdict list extended; `absent` vs
+`unreadable:<errno>` in the provenance read; the new monitor attributes annotated; the live-views
+`_probe_host` wildcard divergence documented as ACCEPTED (its code untouched).
 
-## Tier 2 (craftsmanship sweep) — NOT STARTED
-The reviewer's Tier-2 list (the module split, the RESULTS-file move, the 13 lane/date stamps,
-`mkdir -m 700`, the shell/Python/doc sweep) is untouched this round: the budget went to Tier 1.
+## Still open
+- **Tier 2 not done:** the module split (the date-stamped test file → `test_version.py` /
+  `test_probe.py` / `test_monitor.py`), the shell-source text pins → the hand-back pack, the
+  13 lane/date stamps, the named constants for `5`/`600`/`0.25`, `import socket` at module level,
+  `probe.__all__`, the M14-T terminal-state mirror, the `api.py:5` size count, and the cutover
+  runbook's §11.0 TEST-ONLY cross-reference (the label itself landed in the hand-back runbook).
+- **Deferred per the ruling:** N10, the content-sha corroboration rule, MF-6's random token, the
+  `monitor.py` split, any live-views code.
+- **The cut:** the slot re-derives to ≥ `.136` (`.135` is the sonic lane's vehicle).
