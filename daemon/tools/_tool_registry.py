@@ -82,6 +82,16 @@ DYNAMIC_TOOL_NAMES: frozenset[str] = frozenset({
     "board_update",
     "board_list",
     "board_get",
+    # futurer-history (2026-12-23, futurer overnight-sweep lane): the
+    # futurer's OWN durable-history READ — created by the
+    # create_futurer_history_tools() factory in
+    # ``daemon/tools/futurer_history.py``.  The category is
+    # NON-privileged (no new privileged category on this path) and the
+    # factory builds the tool ONLY for the futurer's ``consult``
+    # profile, so no agent's allow/deny config needs the category — the
+    # profile names the LITERAL tool name.  Listed here so startup
+    # validation knows the name before an instance is built.
+    "futurer_history_read",
     # ari-tools Phase 2 (the self-alarm wrapper) — the self_alarm tool is
     # created by the create_self_alarm_tools() factory
     # (daemon/tools/self_alarm.py). The ``self-alarm`` category is
@@ -1463,6 +1473,23 @@ CATEGORY_MODULES: dict[str, str | list[str]] = {
     # act (instance_retire) builds from daemon/tools/instance_ops.py.
     "supersession-census": "daemon.tools.instance_ops",
     "board": "daemon.tools.board_tools",
+    # futurer-history (2026-12-23, futurer overnight-sweep lane): the
+    # futurer's OWN durable-history READ — one tool, created by the
+    # create_futurer_history_tools() factory in
+    # ``daemon/tools/futurer_history.py``.
+    #
+    # NON-privileged by construction: the empty-allow (default) universe
+    # is NOT the threat model here — the FACTORY gate is.  The factory
+    # builds the tool ONLY for the futurer's ``consult`` profile, so the
+    # tool is never present in another agent's tool list and no
+    # agent's resolved surface grows.  The grant reaches it by naming
+    # the literal tool name.
+    #
+    # The value MUST be a ``daemon.tools.*`` path — the AST scanner
+    # resolves the value as ``daemon/tools/<parts[2:]>.py``
+    # (``_tool_registry.py:504-506``); a ``daemon.services.*`` value is
+    # NEVER discovered and the exact-equality drift pin fails at boot.
+    "futurer-history": "daemon.tools.futurer_history",
     # ari-tools Phase 2 (the self-alarm wrapper) — the alarm/timer
     # category. PRIVILEGED category (entry #9 of
     # PRIVILEGED_TOOL_CATEGORIES): the empty-allow inherit universe must

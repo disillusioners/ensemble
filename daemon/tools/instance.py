@@ -318,6 +318,7 @@ from .project_future import create_project_future_tools
 from .context_tools import create_context_tools
 from .shared_meta_kv_tools import create_shared_meta_kv_tools
 from .board_tools import create_board_tools
+from .futurer_history import create_futurer_history_tools
 from .self_alarm import create_self_alarm_tools
 from .instance_read import create_instance_read_tools
 from .instance_ops import create_instance_ops_tools, create_instance_retire_tools
@@ -2965,6 +2966,40 @@ def create_board_tools_if_available(manager, current_instance_id: str, agent_id:
     if board_service is None:
         return []
     return create_board_tools(
+        board_service,
+        current_instance_id=current_instance_id,
+        agent_id=agent_id,
+        agent_tag=agent_tag,
+    )
+
+
+def create_futurer_history_tools_if_available(
+    manager, current_instance_id: str, agent_id: str, agent_tag: str | None = None
+) -> list:
+    """Create the futurer's own-history READ tool when it applies.
+
+    futurer-history (2026-12-23, futurer overnight-sweep lane) — one
+    read-only tool over the futurer's OWN durable history (the advice
+    blocks it wrote in earlier consults, read back off the board's
+    append-only note timelines).
+
+    The FACTORY GATE is the whole authorization story: the factory
+    builds the tool ONLY for the futurer's ``consult`` profile
+    (``agent_id == "futurer"`` and ``agent_tag == "consult"``), so the
+    tool is not present in ANY other agent's tool list.  No agent's
+    resolved surface grows, and the empty-allow (default) universe
+    cannot inherit it — a tool that is not in the list cannot be
+    filtered into it.  The grant reaches it by naming the literal tool
+    name in the profile's ``tools.allow``.
+
+    Same wiring-check posture as the sibling ``*_if_available``
+    factories: when the manager is a test double without the board
+    service, this returns an EMPTY tool list instead of raising.
+    """
+    board_service = getattr(manager, "board_service", None)
+    if board_service is None:
+        return []
+    return create_futurer_history_tools(
         board_service,
         current_instance_id=current_instance_id,
         agent_id=agent_id,
@@ -7169,6 +7204,26 @@ Returns:
         manager, current_instance_id, agent_id, agent_tag=version_tag
     )
     tools.extend(board_tool_list)
+
+    # ── Futurer own-history read (futurer overnight-sweep lane) ────────
+    # Same critical list-append pattern as board_tool_list above:
+    # decorator-only registration is SILENTLY INVISIBLE — this extend is
+    # the third step of the three-step registration seam (decorator +
+    # CATEGORY_MODULES entry + construction).
+    #
+    # PLACEMENT: this extend MUST precede ``create_help_tool`` (which
+    # snapshots the tool list into its index), ``scan_tools_for_full_docs``
+    # and ``_apply_tool_filter`` — a later extend is either invisible to
+    # the help tool or BYPASSES the per-agent allow list.
+    #
+    # The category is NON-privileged; the FACTORY GATE is what keeps it
+    # narrow — the tool is built ONLY for the futurer's ``consult``
+    # profile, so no other agent's tool list (and therefore no other
+    # agent's resolved surface) grows.
+    futurer_history_tool_list = create_futurer_history_tools_if_available(
+        manager, current_instance_id, agent_id, agent_tag=version_tag
+    )
+    tools.extend(futurer_history_tool_list)
 
     # ── Self-alarm tools (ari-tools Phase 2 — the alarm/timer wrapper) ──
     # Same critical list-append pattern as job_tools / scheduling_tool_list
