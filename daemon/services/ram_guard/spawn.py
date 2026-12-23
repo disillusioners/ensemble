@@ -144,7 +144,7 @@ WRAPPER_VALUE_FLAGS = {
 #: a CANDIDATE position as well (fail toward refusal) instead of blindly
 #: skipping it.
 WRAPPER_NON_VALUE_FLAGS = {
-    "sudo": frozenset({"-n", "-H", "-E", "-S", "-b", "-k", "-s", "-l", "-v", "-i"}),
+    "sudo": frozenset({"-n", "-H", "-E", "-S", "-b", "-k", "-K", "-s", "-l", "-v", "-i"}),
     "env": frozenset({"-i", "--ignore-environment", "-0", "-"}),
     # `command -p` = "use a default PATH" — a FLAG, not a value pair.
     "command": frozenset({"-p", "--default-path", "-v", "-V"}),
@@ -225,7 +225,11 @@ WRAPPER_LONG_FLAG_TWINS = {
         "--stdin": "-S",
         "--background": "-b",
         "--reset-timestamp": "-k",
-        "--remove-timestamp": "-k",
+        # `-K` is `--remove-timestamp` and `-k` is `--reset-timestamp`
+        # (GNU sudo 1.9.15p5: `sudo --help` lines 30-31) — they are two
+        # DIFFERENT options, so the long form must not share the short
+        # one (iteration 003, the approver's note N3).
+        "--remove-timestamp": "-K",
         "--shell": "-s",
         "--list": "-l",
         "--login": "-i",
@@ -264,6 +268,19 @@ WRAPPER_LONG_FLAG_TWINS = {
 #: the only place where the runner's bare USER word can be told from a
 #: flag's value (``runuser root <cmd>`` — the USER word, then the
 #: COMMAND).
+#:
+#: **THE ``runuser`` ASYMMETRY (iteration 003 — the approver's note N4),
+#: STATED not unified.**  ``runuser`` IS in
+#: :data:`TRIPWIRE_TRANSPARENT_TOKENS` (``su`` is NOT), so ``runuser``
+#: carries **TWO** flag grammars: the transparent-wrapper one
+#: (:data:`WRAPPER_VALUE_FLAGS` / :data:`WRAPPER_NON_VALUE_FLAGS`) and
+#: this runner one.  ``su`` carries only the runner grammar.  The two
+#: ``runuser`` grammars agree on every flag they share, so the
+#: asymmetry costs no verdict — but a second grammar is a liability in a
+#: security-sensitive parser, and only the RUNNER table's twin lookup is
+#: pinned.  It is NOT unified here: unifying would move the
+#: transparent-wrapper enumeration (the 416-row matrix reads
+#: :data:`WRAPPER_VALUE_FLAGS`).
 #:
 #: The runner's ``-c``/``--command`` is NOT here: its value is a
 #: COMMAND STRING, not a plain value — see

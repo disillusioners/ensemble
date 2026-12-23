@@ -2001,6 +2001,17 @@ wired in **BOTH** detectors unless the half says otherwise:
   `runuser [options] [-] [<user> [<argument>...]]`), so `runuser root systemd-run --unit=escape true`
   is REFUSED. The tail is chased in TWO views — the argv (which keeps a quoted script's boundaries) and
   the shell's words (which split a quoted command line) — because neither view alone sees both payloads.
+  **THE `runuser` ASYMMETRY (iteration 003, the approver's note N4) — STATED, not unified.** `runuser`
+  is the ONLY runner in `TRIPWIRE_TRANSPARENT_TOKENS` (`su` is NOT one — see the comment above the
+  runner tables), so it carries **TWO** flag grammars: the transparent-wrapper one
+  (`WRAPPER_VALUE_FLAGS["runuser"]`: `-u`/`--user`, `-g`/`--group`; `WRAPPER_NON_VALUE_FLAGS["runuser"]`:
+  `--`) AND the runner one (`RUNNER_VALUE_FLAGS` / `RUNNER_NON_VALUE_FLAGS`: the short forms only, plus
+  the runner's long twins). `su` carries only the runner grammar. The two `runuser` grammars AGREE on
+  every flag they share, so the asymmetry costs no verdict today; it is stated here because a second
+  grammar is a liability in a security-sensitive parser — one edit to one of the two tables could
+  split a flag's classification, and only the runner table's twin lookup is pinned. **Not unified in
+  this iteration**: unifying would MOVE the transparent-wrapper enumeration (the 416-row matrix reads
+  `WRAPPER_VALUE_FLAGS`), which the approver's ruling forbids.
 * **the LOCK FILE** — `flock <file> <cmd>` is NOT a transparent prefix: the first non-option operand is
   the lock FILE and the REST is the command, so `flock /tmp/l systemd-run --unit=escape true` is
   refused (the file is not the payload).  The file is still CHECKED as a command position — a TEXT
@@ -2040,6 +2051,21 @@ controls) reports **MISS COUNT 0** and **FALSE-REFUSAL COUNT 0**, and the repo c
 **IDENTICAL** to the pre-fix module's (**0 changes** of 329) — the fix takes no legitimate command
 hostage. The pre-fix module also produced **2 false refusals of its own** (`nice -n5 echo systemd-run`,
 `nice -n5 grep systemd-run docs.md`); the fixed module produces **0**.
+
+**THE BASE ASYMMETRY (iteration 003) — the OLDEST pre-fix module is UNIT-SPAWN-ONLY.** The base a
+differential is measured against decides what the base half COVERS, so it is stated beside the figures
+rather than left to the reader. `449fa5aa1` — the **ORIGINAL** pre-fix module — has **NO root-scan
+detector at all** (that tree's `spawn.py` carries `command_mints_unit` and no
+`command_is_root_fs_scan`): the tripwire was unit-spawn-only then. A differential against it therefore
+measures the **unit-spawn half ONLY**, and its **100** shape-set misses are exactly the unit-spawn half
+of the **300** above — the other **200** (the root-scan rows) are invisible to that base. The newer
+bases (`7b50b5f98`, `ee418c084`, `fd6022a20^`) DO carry the root-scan detector: against them the
+shape-set misses are **300** (the attached-value grammar is not in them yet) and the shape-set TWIN
+breaks are **8**, while against `ee418c084` (which already carries that grammar) the shape-set misses
+are **8** and the **82-row FAMILY set** still misses **100** (50 attached forms + 50 twins). The
+in-repo harness (`scripts/ram_guard_payload_grammar_differential.py`, iteration 003) PRINTS the
+asymmetry on its own output — the base's root-scan rows are SKIPPED and the skip is counted — so a
+figure is never read against the wrong base.
 
 **MEASURED (iteration 004 — the runners and the lock file).** The extended fuzz (**1371 commands**: the
 416-row shape set with its twins, the **82-row ruling-1 family set** — the `su`/`runuser` runners and
@@ -2091,6 +2117,13 @@ reason:**
   `tripwire_coverage_flags` rather than chased: the depth cap (`TRIPWIRE_MAX_DEPTH`) is the tripwire's
   documented GLOBAL limit, and the keyword classes would need a shell grammar the guard deliberately
   does not carry.
+* the **depth cap is FAIL-OPEN, and that class is UNREPORTED** — a unit-mint nested two `-c` levels
+  behind an unknown flag AND a lock-file operand is **ALLOWED** (measured at the tip:
+  `nice --unknown flock /tmp/l sh -c "sh -c 'systemd-run --unit=escape true'"`), and — unlike the
+  shell-keyword class and the substitution class — this one is **NOT REPORTED**:
+  `tripwire_coverage_flags` returns `[]` for it, so the coverage limit is not observable from the
+  flags. The cap itself is the documented GLOBAL limit; the missing report is named here. (Without
+  the lock-file operand the same nesting IS refused — `nice --unknown sh -c "sh -c '…'"`.)
 * a **wrapper nobody knows** — the wrapper set is CLOSED by design (`mysterybin systemd-run` is a DATA
   usage, not an exec): an ACCIDENT-GUARD residual, not a boundary.
 * the **VALUE direction** — a flag the guard's own table calls **value-taking**, whose value the binary

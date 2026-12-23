@@ -35,9 +35,22 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 cd "${REPO_ROOT}"
 
 TARGETS="tests/unit/services/test_ram_guard_fix_cycle_a.py tests/unit/services/test_ram_guard_fix_cycle_b.py tests/unit/services/test_ram_guard_fix_cycle_c1.py tests/unit/services/test_ram_guard_fix_cycle_c2.py tests/unit/services/test_ram_guard_fix_cycle_d.py tests/unit/services/test_ram_guard_d_baseline.py tests/unit/services/test_ram_guard_fix_cycle_e.py tests/unit/services/test_ram_guard_fix_cycle_f1.py tests/unit/services/test_ram_guard_channel_4e.py tests/unit/services/test_ram_guard_fix_cluster_g.py tests/unit/services/test_ram_guard_root_scan.py tests/unit/services/test_ram_guard_payload_grammar.py tests/unit/services/test_ram_guard_payload_grammar_fuzz.py tests/unit/services/test_ram_guard_payload_grammar_mutations.py"
-PYTHON_BIN="${PYTHON_BIN:-${REPO_ROOT}/.venv/bin/python}"
-if [ ! -x "${PYTHON_BIN}" ]; then
-    PYTHON_BIN="$(command -v python3)"
+# ── the interpreter (overridable; a worktree carries no .venv) ──────────
+# The old fallback was `command -v python3` — a pytest-LESS interpreter on
+# a .venv-less worktree, so the pack failed for the wrong reason (the
+# approver's note N7).  The house's canonical interpreter is the daemon's
+# own venv; the same two-step fallback is used by
+# test/packs/edit_file_flexibility_unit_test.sh and
+# test/packs/chat_bound_supersession_fence.sh.
+if [ -z "${PYTHON_BIN:-}" ]; then
+    if [ -x "${REPO_ROOT}/.venv/bin/python" ]; then
+        PYTHON_BIN="${REPO_ROOT}/.venv/bin/python"
+    elif [ -x "/home/nea/ensemble-src/.venv/bin/python" ]; then
+        PYTHON_BIN="/home/nea/ensemble-src/.venv/bin/python"
+    else
+        echo "RESULT: FAIL (no usable python interpreter found — set PYTHON_BIN)" >&2
+        exit 1
+    fi
 fi
 SCRATCH_ROOT="${REPO_ROOT}/.pytest-scratch"
 BASETEMP="${SCRATCH_ROOT}/${PACK_NAME}"
