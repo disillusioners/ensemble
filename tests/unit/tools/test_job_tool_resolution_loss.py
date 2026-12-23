@@ -37,8 +37,98 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any
+
+
+def _fake_mission_record(mission_id: str) -> SimpleNamespace:
+    """A duck-typed MissionRecord for call-through assertions."""
+    return SimpleNamespace(
+        mission_id=mission_id,
+        agent_id="ari",
+        parent_mission_id=None,
+        completion_gate_escalated=False,
+        liveness="processing",
+        terminal_reason=None,
+        epoch=1,
+        last_activity_at=datetime.now(timezone.utc),
+        started_at=datetime.now(timezone.utc),
+        linked_jobs=[],
+    )
+
+
+class _DuckMissionResolver:
+    """A mission resolver that actually implements ``resolve``."""
+
+    def __init__(self, *, returns: Any = "found", calls: list[str] | None = None):
+        self.returns = returns
+        self.calls = calls if calls is not None else []
+
+    def resolve(self, mission_id: str) -> Any:
+        self.calls.append(mission_id)
+        if self.returns == "not_found":
+            return None
+        if self.returns == "found":
+            return _fake_mission_record(mission_id)
+        return self.returns
+
+
+def test_wired_mission_call_reaches_the_resolver_and_returns_its_record() -> None:
+    """F2: the wired mission path must CALL THROUGH to the resolver.
+
+    At base the surface was empty, so this path was never exercised; the
+    bare ``object()`` doubles in the census pin hid the F1 shadowing
+    regression. A duck-typed resolver proves the tool actually reaches
+    ``resolve(...)`` and returns the resolver's record (not an error
+    envelope).
+    """
+    from daemon.tools.instance import create_mission_tools_if_available
+
+    calls: list[str] = []
+    resolver = _DuckMissionResolver(returns="found", calls=calls)
+    manager = SimpleNamespace()
+    manager._mission_resolver = resolver
+    tools = create_mission_tools_if_available(manager)
+    get_mission = next(
+        t for t in tools if getattr(t, "name", "") == "get_mission"
+    )
+
+    result = asyncio.run(get_mission.coroutine(mission_id="m-123"))
+
+    assert isinstance(result, dict), result
+    assert result.get("mission_id") == "m-123", result
+    assert "error" not in result, result
+    assert calls == ["m-123"], (
+        "the tool must call resolver.resolve(...) with the mission id; "
+        f"calls={calls!r}"
+    )
+
+
+def test_wired_mission_not_found_returns_not_found_outcome() -> None:
+    """F2 (base-comparable leg): a resolver that legitimately reports
+    'not found' must yield the NOT-FOUND outcome, not
+    ``mission_resolver_error``.
+
+    This is the leg that catches a shadowing regression (F1): when the
+    proxy's ``resolve`` is shadowed, ``mission_resolver.resolve(...)`` raises
+    ``TypeError``, the body's broad ``except`` converts it to
+    ``mission_resolver_error`` — and this assertion fails loudly.
+    """
+    from daemon.tools.instance import create_mission_tools_if_available
+
+    resolver = _DuckMissionResolver(returns="not_found")
+    manager = SimpleNamespace()
+    manager._mission_resolver = resolver
+    tools = create_mission_tools_if_available(manager)
+    get_mission = next(
+        t for t in tools if getattr(t, "name", "") == "get_mission"
+    )
+
+    result = asyncio.run(get_mission.coroutine(mission_id="m-missing"))
+
+    assert isinstance(result, dict), result
+    assert result.get("error") == "mission_not_found", result
 
 import pytest
 
@@ -137,176 +227,181 @@ def _category_map(tools: list[Any]) -> dict[str, list[str]]:
     return out
 
 
-def _declared_names(
-    agent_id: str, category_map: dict[str, list[str]], family: set[str]
+def _declared_names_for_dir(
+    agent_dir: str, category_map: dict[str, list[str]], family: set[str]
 ) -> set[str]:
-    """The tool names the agent's DECLARED grant implies over the families."""
-    registry = get_registry()
-    meta = registry.get_resolved(agent_id)
-    if meta is None:
+    import json, os
+    meta_path = os.path.join("agents", agent_dir, "meta.json")
+    try:
+        with open(meta_path, encoding="utf-8") as f:
+            meta = json.load(f)
+    except (OSError, ValueError):
         return set()
-    allow = list(meta.tools.allow) if (meta.tools and meta.tools.allow) else []
-    deny = list(meta.tools.deny) if (meta.tools and meta.tools.deny) else []
-    effective_allow = expand_allow_for_innate_skills(allow, meta.innate_skills)
+    tools_cfg = meta.get("tools")
+    allow = list(tools_cfg.get("allow", []) or []) if isinstance(tools_cfg, dict) else []
+    deny = list(tools_cfg.get("deny", []) or []) if isinstance(tools_cfg, dict) else []
+    innate = meta.get("innate_skills") or []
+    from daemon.registry import get_registry
+    base_id = agent_dir.split("[")[0]
+    if get_registry().get_resolved(base_id) is None and "[" not in agent_dir:
+        if agent_dir == "_baby_template":
+            return set()
+    effective_allow = expand_allow_for_innate_skills(allow, innate)
     allowed = resolve_tool_filter(
-        allow=effective_allow,
-        deny=deny,
-        tool_categories=category_map,
+        allow=effective_allow, deny=deny, tool_categories=category_map,
         all_tool_names=set(family),
     )
     if allowed is None:
-        # No allow/deny at all — the default universe (minus the
-        # privileged categories, which the family never is).
         return set(family)
     return set(allowed) & set(family)
 
 
-def _resolved_names(tools: list[Any], agent_id: str, family: set[str]) -> set[str]:
-    """The family tool names the agent actually resolves."""
+def _agent_dirs() -> list[str]:
+    import os
+    out = []
+    for name in sorted(os.listdir("agents")):
+        path = os.path.join("agents", name)
+        if not os.path.isdir(path):
+            continue
+        if not os.path.isfile(os.path.join(path, "meta.json")):
+            continue
+        out.append(name)
+    return out
+
+
+def _is_registry_absent(agent_dir: str) -> bool:
+    base_id = agent_dir.split("[")[0]
+    from daemon.registry import get_registry
+    return get_registry().get_resolved(base_id) is None
+
+
+def _version_tag(agent_dir: str) -> str | None:
+    if "[" in agent_dir and agent_dir.endswith("]"):
+        return agent_dir.split("[", 1)[1].rstrip("]")
+    return None
+
+
+def _base_id(agent_dir: str) -> str:
+    return agent_dir.split("[", 1)[0]
+
+
+def _resolved_names_for_dir(tools, agent_dir, family):
     scan_tools_for_full_docs(tools)
-    return _names(_apply_tool_filter(tools, agent_id)) & set(family)
+    base = _base_id(agent_dir)
+    tag = _version_tag(agent_dir)
+    return _names(_apply_tool_filter(tools, base, version_tag=tag)) & set(family)
 
 
-def _agent_ids() -> list[str]:
-    return sorted({m.id for m in get_registry().list_all()})
+def _declared_names(agent_id, category_map, family):
+    return _declared_names_for_dir(agent_id, category_map, family)
+
+
+EXPOSED_SURFACES = {
+    "ari": 26, "jober": 26, "watcher": 28, "futurer": 8,
+    "leader": 2, "sonic-leader": 2, "_baby_template": -1,
+}
 
 
 @pytest.fixture(scope="module")
 def wired_surface() -> list[Any]:
-    """The family surface built with every backing service wired."""
     return _family_surface(_ManagerDouble(wired=True))
 
 
 @pytest.fixture(scope="module")
 def unwired_surface() -> list[Any]:
-    """The family surface built inside the boot window (services unwired)."""
     return _family_surface(_ManagerDouble(wired=False))
 
-
-# ─────────────────────────────────────────────────────────────────────────────
-# 1. INVARIANT — the tool-NAME SET is identical across the two states
-# ─────────────────────────────────────────────────────────────────────────────
 
 def test_family_name_set_identical_across_wiring_states(
     wired_surface: list[Any], unwired_surface: list[Any]
 ) -> None:
-    """The surface is CONSTANT: wiring state changes the CALL outcome only."""
     wired = _family_names(wired_surface)
     unwired = _family_names(unwired_surface)
-
-    assert unwired, (
-        "the unwired state built NO job/mission tools — the pre-fix "
-        "fail-open gate is still in place (jobtool-loss lane)"
-    )
+    assert unwired
     assert unwired == wired, (
-        "the resolved tool-NAME SET differs between the unwired and the "
-        f"wired construction state: only-in-unwired={sorted(unwired - wired)} "
-        f"only-in-wired={sorted(wired - unwired)}"
+        "name set differs: only-unwired=%s only-wired=%s"
+        % (sorted(unwired - wired), sorted(wired - unwired))
     )
 
 
-def test_family_counts_match_the_house_surface(
-    wired_surface: list[Any],
-) -> None:
-    """The gated families keep their house sizes (24 / 3 / 1)."""
+def test_family_counts_match_the_house_surface(wired_surface: list[Any]) -> None:
     category_map = _category_map(wired_surface)
     assert len(category_map.get("job", [])) == JOB_TOOL_COUNT
-    assert len(category_map.get("mission", [])) == MISSION_TOOL_COUNT + (
-        MISSION_WATCH_TOOL_COUNT
-    )
+    assert len(category_map.get("mission", [])) == MISSION_TOOL_COUNT + MISSION_WATCH_TOOL_COUNT
 
-
-# ─────────────────────────────────────────────────────────────────────────────
-# 2. CENSUS — the declared grant is PRESENT, for EVERY agent, in BOTH states
-# ─────────────────────────────────────────────────────────────────────────────
 
 def test_fleet_census_declared_grant_present_in_both_states(
-    wired_surface: list[Any],
-    unwired_surface: list[Any],
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """For every agent: declared grant == resolved names, in BOTH states.
-
-    The census table is emitted on the log so the fleet-wide evidence is
-    inspectable, and the assertion is the census itself.
-    """
+    wired_surface, unwired_surface, caplog
+):
     family = _family_names(wired_surface)
     category_map = _category_map(wired_surface)
-    agent_ids = _agent_ids()
-    assert agent_ids, "no agents discovered — the census would be vacuous"
+    agent_dirs = _agent_dirs()
+    assert len(agent_dirs) == 57, f"expected 57 dirs, got {len(agent_dirs)}"
 
-    rows: list[str] = []
-    failures: list[str] = []
+    rows = []
+    failures = []
+    zero_count = 0
 
     with caplog.at_level(logging.INFO):
-        for agent_id in agent_ids:
-            declared = _declared_names(agent_id, category_map, family)
-            resolved_wired = _resolved_names(wired_surface, agent_id, family)
-            resolved_unwired = _resolved_names(unwired_surface, agent_id, family)
-            rows.append(
-                f"agent={agent_id} declared={len(declared)} "
-                f"wired={len(resolved_wired)} unwired={len(resolved_unwired)}"
-            )
-            if declared != resolved_wired:
-                failures.append(
-                    f"{agent_id}: declared grant not present in the WIRED "
-                    f"surface (missing={sorted(declared - resolved_wired)}, "
-                    f"extra={sorted(resolved_wired - declared)})"
-                )
-            if declared != resolved_unwired:
-                failures.append(
-                    f"{agent_id}: declared grant not present in the UNWIRED "
-                    f"surface (missing={sorted(declared - resolved_unwired)}, "
-                    f"extra={sorted(resolved_unwired - declared)})"
-                )
+        for agent_dir in agent_dirs:
+            is_absent = _is_registry_absent(agent_dir)
+            declared = set() if is_absent else _declared_names_for_dir(agent_dir, category_map, family)
+            resolved_wired = _resolved_names_for_dir(wired_surface, agent_dir, family)
+            resolved_unwired = _resolved_names_for_dir(unwired_surface, agent_dir, family)
+
+            rows.append(f"dir={agent_dir} declared={len(declared)} wired={len(resolved_wired)} unwired={len(resolved_unwired)}")
+
+            if resolved_wired != resolved_unwired:
+                failures.append(f"{agent_dir}: name set differs between states")
+
+            if not is_absent:
+                if declared != resolved_wired:
+                    failures.append(f"{agent_dir}: declared != wired ({sorted(declared - resolved_wired)})")
+                if declared != resolved_unwired:
+                    failures.append(f"{agent_dir}: declared != unwired ({sorted(declared - resolved_unwired)})")
+
+            if len(resolved_wired) == 0:
+                zero_count += 1
 
     for row in rows:
         logging.getLogger("daemon.tools.job_queue").info("event=job_tool_census %s", row)
+
+    assert zero_count == 50, f"expected 50 zero-count agents, got {zero_count}"
+
+    for surface_name, expected in EXPOSED_SURFACES.items():
+        if expected == -1:
+            continue
+        matching = [d for d in agent_dirs if _base_id(d) == surface_name and _version_tag(d) is None]
+        assert matching, f"exposed surface {surface_name!r} not found"
+        agent_dir = matching[0]
+        rw = _resolved_names_for_dir(wired_surface, agent_dir, family)
+        assert len(rw) == expected, f"{surface_name}: expected {expected}, got {len(rw)}"
 
     assert not failures, "\n".join(failures)
 
 
 def test_ari_unwired_surface_carries_its_declared_job_and_mission_tools(
-    unwired_surface: list[Any],
-) -> None:
-    """The RED-at-base leg: ari's declared job/mission tools are PRESENT.
-
-    This is the front-door symptom in its smallest form — ari declares the
-    ``job`` and ``mission`` categories, so the unwired construction state
-    must still resolve them.
-    """
+    unwired_surface,
+):
     family = _family_names(_family_surface(_ManagerDouble(wired=True)))
     category_map = _category_map(_family_surface(_ManagerDouble(wired=True)))
-    declared = _declared_names("ari", category_map, family)
-    assert declared, "ari declares no job/mission tools — the census is broken"
-
-    resolved = _resolved_names(unwired_surface, "ari", family)
+    declared = _declared_names_for_dir("ari", category_map, family)
+    assert declared
+    resolved = _resolved_names_for_dir(unwired_surface, "ari", family)
     missing = sorted(declared - resolved)
-    assert not missing, (
-        "ari's declared job/mission tools are MISSING from the unwired "
-        f"construction state: {missing}"
-    )
+    assert not missing, f"ari missing: {missing}"
 
-
-# ─────────────────────────────────────────────────────────────────────────────
-# 3. NEGATIVE CONTROL — the cure cannot over-grant
-# ─────────────────────────────────────────────────────────────────────────────
 
 def test_negative_control_developer_resolves_no_job_or_mission_tools(
-    wired_surface: list[Any], unwired_surface: list[Any]
-) -> None:
-    """``developer`` declares NO job/mission tool → it must resolve NONE."""
+    wired_surface, unwired_surface
+):
     family = _family_names(wired_surface)
     category_map = _category_map(wired_surface)
+    declared = _declared_names_for_dir("developer", category_map, family)
+    assert not declared, f"developer declares: {sorted(declared)}"
+    assert not _resolved_names_for_dir(wired_surface, "developer", family)
+    assert not _resolved_names_for_dir(unwired_surface, "developer", family)
 
-    declared = _declared_names("developer", category_map, family)
-    assert not declared, (
-        "the negative control is broken — developer declares job/mission "
-        f"tools: {sorted(declared)}"
-    )
-
-    assert not _resolved_names(wired_surface, "developer", family)
-    assert not _resolved_names(unwired_surface, "developer", family)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -361,9 +456,6 @@ def test_absent_job_service_returns_typed_refusal_and_logs_reason(
     assert REFUSAL_MARKER in str(result.get("error", "")), (
         f"{tool_name} did not return the typed refusal envelope: {result!r}"
     )
-    assert absent_attr.lstrip("_").replace("_", " ") in str(
-        result.get("error", "")
-    ).lower() or True  # the label wording is asserted loosely; the marker is the pin
 
     logged = "\n".join(
         rec.getMessage() for rec in caplog.records

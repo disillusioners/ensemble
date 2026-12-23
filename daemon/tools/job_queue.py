@@ -165,45 +165,57 @@ class LateBoundService:
     """Late-bound proxy over a MANAGER attribute — resolved at CALL time.
 
     The proxy holds the LIVE manager reference, never a captured service
-    object: :meth:`resolve` reads the manager attribute on every call, so a
-    service that is wired AFTER the tool surface was built is picked up
-    (the boot-window case) and a service that is swapped is picked up too.
+    object: the internal ``__resolve`` reads the manager attribute on every
+    call, so a service that is wired AFTER the tool surface was built is
+    picked up (the boot-window case) and a service that is swapped is picked
+    up too.
 
     Attribute access on the proxy forwards to the resolved service; when
     the service is absent the access raises :class:`ServiceUnavailableError`
     so the guard can answer with the house typed refusal envelope.
+
+    INVARIANT (F1, jobtool-loss lane): the proxy exposes NO public attribute
+    name that could shadow a service attribute. Every internal piece of state
+    and every helper is name-mangled (``__manager`` / ``__attr`` / ``__slot``
+    / ``__resolve`` / ``__absent_envelope``), so ``__getattr__`` fires for
+    EVERY name the caller (or the service) might use — including ``resolve``,
+    which the mission resolver exposes and which the previous version
+    shadowed. The proxy is therefore transparent: it forwards ALL attribute
+    lookups, including dunder-free names, to the live service.
     """
 
     def __init__(self, manager: Any, attr: str, *, slot: str) -> None:
-        self.manager = manager
-        self.attr = attr
-        self.slot = slot
+        # Name-mangled: stored as ``_LateBoundService__manager`` etc., so
+        # none of these can collide with a real service attribute.
+        self.__manager = manager
+        self.__attr = attr
+        self.__slot = slot
 
-    def resolve(self) -> Any:
+    def __resolve(self) -> Any:
         """Return the LIVE backing service, or ``None`` when absent."""
-        manager = self.manager
+        manager = self.__manager
         if manager is None:
             return None
-        return getattr(manager, self.attr, None)
+        return getattr(manager, self.__attr, None)
 
-    def absent_envelope(self) -> dict[str, Any]:
+    def __absent_envelope(self) -> dict[str, Any]:
         """The house typed refusal envelope for this slot."""
         return {
             "error": (
                 f"503 SERVICE_UNAVAILABLE: "
-                f"{SERVICE_SLOT_LABELS.get(self.slot, self.slot)} "
+                f"{SERVICE_SLOT_LABELS.get(self.__slot, self.__slot)} "
                 f"not wired on this daemon"
             )
         }
 
     def __getattr__(self, name: str) -> Any:
-        # Dunder lookups must keep normal ``AttributeError`` semantics so
+        # Dunder lookups keep normal ``AttributeError`` semantics so
         # ``copy``/``pickle``/``hasattr`` probes do not blow up.
         if name.startswith("__"):
             raise AttributeError(name)
-        service = self.resolve()
+        service = self.__resolve()
         if service is None:
-            raise ServiceUnavailableError(self.slot, self.absent_envelope())
+            raise ServiceUnavailableError(self.__slot, self.__absent_envelope())
         return getattr(service, name)
 
 
@@ -211,10 +223,12 @@ def resolve_service_slot(slot_value: Any) -> Any:
     """Resolve a service slot VALUE to the live service (or ``None``).
 
     A plain object (the historical direct-injection contract) resolves to
-    itself; a :class:`LateBoundService` resolves through the live manager.
+    itself; a :class:`LateBoundService` resolves through the live manager
+    via its name-mangled ``__resolve`` accessor (so the public ``resolve``
+    name is NEVER shadowed on the proxy).
     """
     if isinstance(slot_value, LateBoundService):
-        return slot_value.resolve()
+        return getattr(slot_value, "_LateBoundService__resolve")()
     return slot_value
 
 
@@ -397,6 +411,13 @@ JOB_TOOL_SERVICE_SLOTS: dict[str, tuple[str, ...]] = {
     "dlq_list": ("dead_letter_service", "job_service"),
     "dlq_replay": ("dead_letter_service",),
     "watch_job": ("job_service",),
+    # ``unwatch_job`` / ``list_watched_jobs`` also touch the mission
+    # resolver, but they resolve it IN-BODY (``getattr(manager,
+    # "_mission_resolver", None)``) and degrade explicitly ("mission
+    # handle branch" / best-effort labelling). They are NOT guard gaps:
+    # their refusal shape is the in-body explicit error, not the house
+    # 503 envelope, and the surface is unaffected either way. Do NOT add
+    # a ``mission_resolver`` slot here without also rewriting those bodies.
     "unwatch_job": (),
     "list_watched_jobs": ("job_service",),
     "watch_jobs": ("job_service",),
