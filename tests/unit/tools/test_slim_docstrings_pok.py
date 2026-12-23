@@ -67,6 +67,8 @@ KEEP_PHRASES: dict[str, tuple[str, ...]] = {
         "write gate",
         "pok_gate_answer",
         "refus",
+        "intentional_supersede",
+        "carries",
     ),
     "pok_query": ("query", "domain", "project_id", "pinned", "audience"),
     "pok_gate_answer": (
@@ -75,6 +77,7 @@ KEEP_PHRASES: dict[str, tuple[str, ...]] = {
         "confirm",
         "decline",
         "never defaults to accept",
+        "body_choice",
     ),
     "pok_curate": (
         "slug",

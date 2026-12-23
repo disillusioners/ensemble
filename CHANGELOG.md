@@ -6,7 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## [Unreleased] — 2026-12-21
+## [Unreleased] — 2026-12-22
+
+## [v0.32.136] — 2026-12-23
+
+### systemd `${...}` ExecStart brace-expansion defect — FIXED at the unit builders (every `$` → `$$`, exactly once, post-`--` only) + a two-leg LIVE proof
+
+- **The defect.** The tool-level RAM guard exec lane mints `systemd-run --user … -- /bin/sh -c <agent command>`; systemd 255 expands `${NAME}` in the argv items AFTER `--` against the UNIT environment BEFORE `/bin/sh` runs — EMPTY when the name is absent there, the UNIT's value when present (silently different from the shell's), `$$` renders `$`, `${#X}` is eaten too; a bare `$NAME` is never touched. The FALSE-PASS shape is the dangerous direction: `n=${#X}; [ -n "$n" ]` renders `n=""`, so the guard takes the FALSE path with rc=0 and NO ERROR. Blast radius: every lane — any agent script or verify command guarding on `${VAR}`/`${#VAR}` for a shell-local variable silently took its false path.
+- **The fix** (`daemon/services/ram_guard/platform/systemd_bus.py::escape_execstart_argv`): ONE shared pure helper — every `$` becomes `$$` (systemd's own documented escape for a dollar that must not be expanded, which makes the manager's expansion the exact inverse of the caller's text) — applied EXACTLY ONCE to the POST-`--` payload slice in BOTH unit-minting builders: `linux_cgroup.build_service_argv` (the ram_guard exec lane) and `upgrade_journal.build_service_argv` (the promote/restart executor, whose agent free-text `--reason` was the one non-static source). `--setenv=`/`--property=`/`--working-directory=`/`--unit=` are NOT ExecStart and stay untouched (escaping them would push a literal doubled `$` into the payload env and the log paths). The tripwire `command_mints_unit` still sees the RAW command. MEASURED on systemd 255.4 (USER bus): `%` specifiers are NOT expanded at this seam ⇒ `%` is NOT escaped (escaping it would BREAK `date +%H` and `printf '%s'`); `;` inside one argv item does not split.
+- **Proof — BOTH LEGS on ONE transient unit** (`test/packs/ram_guard_execstart_brace_escape_unit_test.sh` + `tests/unit/services/test_ram_guard_execstart_escape_live.py`). LEG (a) the STORED form: the unit's `ExecStart` (read WHILE the payload is alive) and the systemd-run client's own cmdline carry `${X}`/`${#X}` and NO bare `${X}`. LEG (b) the SHELL's view: `a=[abc] len=[3] plain=[abc] dd=[pid] h=[/tmp/brx-home] guard=TRUE` at rc=0. The proof is the PAIR — a shell cannot see the defect from the inside, so a test asserting only the shell's output stays green with the bug present. SENSITIVITY CONTROL: the same live test is RED at the pre-fix base (`guard=FALSE` at rc=0) and GREEN at the fix; a mutant narrowed to brace-forms only goes RED on the `$$` leg. Opt-in `ENSEMBLE_RAM_GUARD_EXECSTART_LIVE=1` (inline in the pack; a skip reports NOT-VERIFIABLE, never a degraded green).
+- **Sibling mint-site audit (independent of the fixer):** satellites NOT-AFFECTED (static command template + operator paths; a `$`-bearing operator path is still mangled and not refused — the same helper would close it, out of scope for this cut); `--setenv=ENSEMBLE_SELF_ENV` is out of class; `linux_tracked.py` mints no unit; 11 ExecStart/cmdline readers checked, none `$`-sensitive. New pin: `tests/unit/satellites/test_start_unit_execstart_dollar_free.py`.
+- **Guidance-text sweep (REPORT-ONLY, no lint built):** 890 RAW `${` occurrences → 661 IN-PASTE at the base (43 live-guidance hits vs 618 frozen records); a scoped + pinned lint is RECOMMENDED for a later lane.
+- **NOT changed:** `daemon/services/ephemeral_leak_gate.py` (the pre-execution index guard — a separate, fail-closed, state-dependent class) is byte-identical and stays OPEN; the guard's refusal classes are untouched; nothing is armed (the readiness advisory stays advisory-only).
+- **Release pins:** stage only, NO promote; rides the next cut after v0.32.135; NO migration (the migration census is empty).
+
+## [v0.32.135] — 2026-12-22
 
 ### Futurer agent (futurer-agent, agents-only+ari-prompt) — the dreamer-leader decision agent lands with its charter, its two roster seats, and a read-only grant surface (stage-only, no promote) — 2026-12-22/23
 
@@ -36,6 +50,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Pre-existing C7 orphan-pair defect (disclosed, NOT fixed):** one live orphan view id (`96a19721`) does not verify — its page file was overwritten by a later publish of a different view (`96a19721` has 4 answers), so the URL serves the other view. OUT of S2 scope; not caused by S2.
 - **Accepted coverage gap:** browser-level mermaid rendering inside the shell's detail iframe is unit-covered only.
 - **Release pins:** stage only, NO promote; rides the next cut after v0.32.115; ONE new migration (3 additive nullable columns).
+
+### Event-loop starvation: the ephemeral post-call reconciler moves OFF the event loop (Part A)
+
+- `daemon/tools/bash.py`: the post-call reconciler (`_ephemeral_post_call_reconcile`) now runs in a default-executor worker thread at all three call sites (success arm, plain-timeout arm, RAM-breach-coincident-timeout arm) through the new `_ephemeral_post_call_reconcile_offloop`. The tool-result CONTENT is byte-identical (pinned by tests) — only the TIMING moves.
+- New kill switch `ENSEMBLE_EPHEMERAL_RECONCILE_OFFLOOP` (default ON; `0`/`false`/`no`/`off` restores the inline sync path). It is INDEPENDENT of `ENSEMBLE_EPHEMERAL_REDIRECT`, so the offload can be reverted without disabling reconciliation.
+- `daemon/services/ephemeral_manifest.py`: `_anchored_rest` is LEXICAL-FIRST for absolute paths (the ~8.7 k per-delta `os.path.realpath` calls leave the event loop); the realpath fallback is kept for paths with no lexical `.agents` anchor and for relative paths.
+- `classify_path_detailed` takes an optional per-reconcile `memo` (keyed by the anchored rest) — no module-level cache, no locks.
+- The `git status --porcelain -uall -- .agents` pathspec is UNCHANGED: a narrower spec cannot be proven equivalent to the dynamic per-project manifest layer, so it was dropped rather than guessed.
+- MEASURED (fenced mktemp fixture, 8,721 untracked durable `.agents` paths): realpath calls per reconcile 8,721 → 0; `git status` median 0.039 s → 0.041 s; reconcile wall median 6.48 s → 5.68 s.
+- REFUTATION of the earlier cost model: the reconcile costs ~6.5 s on this host and its DOMINANT cost is the MANIFEST MATCHER (~600 µs/path), not the realpaths (~22 µs each) — the OFF-LOAD is the decisive lever; ~5.6 s of matcher cost remains and is flagged for a follow-up commission (one PurePath per classify + a compiled-pattern cache).
+
+### Readiness: an ADVISORY-ONLY event-loop lag surface (nothing armed)
+
+- `daemon/services/readiness.py`, `daemon/api.py`, `daemon/services/wedge_capture/watchdog.py`: `/readyz` gains an ADDITIVE `detail.loop_lag` block (subject `event_loop`) carrying the lag histogram (max / p95 / loop_unresponsive_s), the refresher's own drift and the band. The OFF-state body stays byte-identical; `status`, `components` and `reasons` are untouched.
+- Bands: ADVISORY at p95 ≥ 1.0 s. FAIL-CANDIDATE (REPORTED, NEVER ARMED) at `loop_unresponsive_s` ≥ 5 s at refresh, or histogram max ≥ 5 s in two consecutive refreshes, or composite age ≥ 3× the refresh interval.
+- NOTHING IS ARMED (`fail_armed: false`, `arming: deferred-separate-step`): arming the readiness failure before the loop fix lands would hold readyz red continuously and block every promote — including the one that carries the fix.
+- The advisory reports the LOOP, not the component: the 1 s-class readiness probes were STARVED by the stall, not broken (readyz went red 3× for the wrong reason — a database probe timeout and a checkpoint-saver timeout that were both starvation artifacts).
+
+### Part B — plan only (no code, no slot)
+
+- `.agents/shared/planning/sonic-team/loop-starve-fix/part-b-token-count-offload-plan.md`: the remaining ON-LOOP token-estimate passes in the compaction pre-call path, the per-message token memo, the invariants (never under-estimate — CLE prevention; `ENSEMBLE_TOKEN_COUNT_EXACT=1` byte-identical), the soak shape and the kill-switch story. Part B is its own later commission with its own soak, AFTER Part A. Its plan REFUTES the proposed "reuse the hook's payload_tokens for the dedup predicate" mechanism: the hook measures the LLM-bound channel (a superset) while the engine measures the checkpoint channel, so that reuse would move the dedup decision; the plan reaches the same −3 on-loop passes byte-identically inside the engine instead.
 ## [v0.32.134] — 2026-12-22
 
 ### Satellite version-corroboration defect (E13 exe-mtime fix) + PORT/HOST main-probe pass-through — staged only, no promote

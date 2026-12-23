@@ -652,7 +652,10 @@ def build_service_argv(
     for key in sorted(forwarded):
         head.append(f"--setenv={key}={forwarded[key]}")
     head.append("--")
-    head.extend(str(item) for item in argv)
+    # systemd keeps the payload as the unit's ExecStart and expands it BEFORE
+    # the shell runs: the ONE shared escape (every `$` -> `$$`) is applied
+    # HERE, exactly once, so the payload's shell sees the caller's bytes.
+    head.extend(_st.escape_execstart_argv(str(item) for item in argv))
     return head
 
 

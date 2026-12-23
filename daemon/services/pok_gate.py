@@ -2429,6 +2429,12 @@ class PendingGate:
     merge_target_body: str | None = None
     merge_kind: str | None = None
     proposed_body: str | None = None
+    intentional_supersede: bool = False
+    fold_carries: tuple[str, ...] = ()
+    #: Mint-time target body captured from the SAME ``prior`` row the
+    #: fold guard validated (C1). Threaded from AskUpsertOutcome.
+    #: None when no marker or no prior was validated.
+    fold_target_body: str | None = None
     #: The R-RET COUNT-NEUTRALITY CARRIER (Wave-2 code review C-1,
     #: fixed in the Phase-12 addendum round): when the gate converted
     #: an ACCEPT into an ASK-with-rename, this is the slug the CALLER
