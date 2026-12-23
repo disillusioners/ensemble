@@ -167,3 +167,122 @@ Each fact was re-upserted under a **distinct** slug (`pytest-scratch-outside-wor
 | (this archive commit) | `.agents/tester/RESULTS/2026-12-23-pok-gate-fold-lossless-tester-gate.md` · `.agents/tester/PACKS.md` (pack row) · `.agents/tester/QUARANTINE.md` (3 pre-existing stale pins, base-attributed) |
 
 **Product code: UNTOUCHED by the tester** — `git diff --name-only 01b791659..HEAD` shows the 3 product modules exactly as the developer wrote them; the tester changed only test files, one pack script, and this lane's own tester ledger.
+
+---
+
+# FINAL LEG — developer cycle-3 craft commit `5aed2a650` (HEAD after tester commit `09f2db760`)
+
+## 13. Artifact-untouched check — PASS
+
+`git diff --stat dcc3ab9d7..5aed2a650 -- tests/unit/tools/test_pok_fold_lossless_tester.py tests/unit/tools/test_pok_fold_original_scenario_tester.py tests/unit/tools/test_pok_fold_byte_for_byte_tester.py test/packs/pok_fold_lossless_unit_test.sh .agents/tester/RESULTS/2026-12-23-pok-gate-fold-lossless-tester-gate.md` → **EMPTY** (5/5). `PACKS.md` / `QUARANTINE.md` also untouched by the developer. Craft delta = exactly 3 files: `daemon/services/pok_service.py` (+21/−?), `daemon/tools/pok.py` (117), `tests/unit/tools/test_pok_gate_tool_unit.py` (2) — 20 hunks, enumerated, nothing missed.
+
+## 14. Craft items verified by reading (file:line at `5aed2a650`)
+
+| Item | Verdict | Evidence |
+|---|---|---|
+| A1 code families | **VERIFIED** | `pok.py:382-402`: `_FOLD_REFUSAL_CODES` (5) and `_FOLD_SPENT_SUFFIX_CODES = _FOLD_REFUSAL_CODES − {"pok_fold_target_changed"}` (4); module-level `assert len(diff) == 1` at :399 — measured diff = `{'pok_fold_target_changed'}`. **No named test** → closed by §15 (A1 leg) |
+| A2 `_full_doc_` bullet | **VERIFIED** | "lineage wire" absent at `dcc3ab9d7` (rc=1) → present once at `pok.py:2697`; tier bullet no longer swallows the leader/PM line (regrouped :2695-2697) |
+| A3 W4 re-pin | **VERIFIED** | `pok.py:2300-2307` states the three clauses separately ("the answer cannot carry a body" · `body_choice="proposed"` uses the judge's proposal · `body_choice="candidate"` writes your own body · "Any other body means a plain pok_upsert."); the developer re-pinned `test_pok_gate_tool_unit.py:780` to a **presence** assert — the **absence** guard survives in the tester's `test_f_…` (:604-605), now carrying **both** directions |
+| A4 no doubled `" - "` | **code VERIFIED / test gap CLOSED** | suffix constant `:404-410` lost its own leading separator; joiner `_append_verdict_row` :1717-1722 adds exactly one. L9 (`:2963-2964`) asserts only substrings → closed by §15 (A4 leg) |
+| A6 direct attribute access | **VERIFIED** | former `getattr(outcome, "fold_target_body", None)` ×4 → `outcome.fold_target_body` at `:2058/:2161/:2238/:2325`; **zero** `getattr(… "fold_target_body")` left |
+| A7 empty-slug guard | **code VERIFIED / NO TEST → CLOSED** | `pok.py:2128-2136`: `if intentional_supersede: if not candidate_slug: return _err("pok_fold_no_target", …)` **before** `target_slug = candidate_slug` (:2129 < :2136) |
+
+**New product finding D7 (🟢 cosmetic):** `pok_service.py:737` — the D6 fix landed with the new precedence line at **zero indentation**, escaping its 16-space comment block (syntactically harmless).
+**New product finding D8 (🟠 observability):** the A7 refusals are **unjournaled at both levels** — the tool guard returns before `_append_verdict_row` (`pok.py:2129-2134`) and the service-level `pok_slug_invalid` never reaches the tool's ledger handler → a fold refusal with **no** `verdict="REJECT"` census row, unlike the mint-time fold refusals (`pok.py:2499-2520`).
+
+## 15. Re-run on the final HEAD — exact, zero delta
+
+| Leg | Scope | Result |
+|---|---|---|
+| A | `test_pok_gate_tool_unit.py` | `107 passed` |
+| B | `test_slim_docstrings_pok.py` | `10 passed` |
+| C | `test_pok_service_unit.py` | `78 passed` |
+| D | A+B+C | **`195 passed`** = developer's figure |
+| E | tester's three modules | `23 passed` (9 + 11 + 3 cases) |
+| F | pack `pok_fold_lossless_unit_test.sh` | **`218 passed`** = 195 + 23 = developer's figure |
+
+Import proof at both layers (interpreter + in-session, path **and** `_FOLD_REFUSAL_CODES` symbol); POST porcelain == baseline; `TREE-UNTOUCHED`.
+
+## 16. A7 — measured at BOTH levels (deviation from the brief, pinned as measured)
+
+| Level | Code raised | Message | Ledger row | Store |
+|---|---|---|---|---|
+| **SERVICE** (`POKService.upsert(slug="", intentional_supersede=True)`) | **`pok_slug_invalid`** — not `pok_fold_no_target` | "slug must match [a-z0-9-]+ (kebab-case, lowercase)" (`pok_service.py:591-594`, the slug guard runs **before** the fold guard) | **none** | untouched |
+| **TOOL** (A7 guard `pok.py:2129`) | **`pok_fold_no_target`** | "intentional_supersede requires a non-empty candidate slug (the candidate's own ACTIVE row is the fold source)" | **none** | untouched |
+
+The brief expected `pok_fold_no_target` + a `verdict="REJECT"` ledger row **at the service level**. Reality: the slug validator fires first (`pok_slug_invalid`) and **no ledger row is written at either level** (D8). The tool guard is **defensive-only** in production (the service refuses the empty slug before the gate slot) — the tool leg reaches it by doctoring the outcome the service returns (documented in the leg).
+
+## 17. Legs added / strengthened this leg (commit `09f2db760`)
+
+| Leg | file:line | Asserts |
+|---|---|---|
+| `test_a7_service_an_empty_slug_on_a_marker_fold_refuses_pok_slug_invalid` | craft module :294 | `code == "pok_slug_invalid"`, "slug must match" in message, nothing written, **no ledger row** |
+| `test_a7_tool_an_empty_candidate_slug_on_a_marker_gate_refuses` | craft module :343 | `code == "pok_fold_no_target"`, "requires a non-empty candidate slug" in error, nothing written, no ledger row |
+| `test_a1_the_fold_refusal_code_families_are_the_declared_frozensets` | craft module :419 | both frozensets (5/4), diff == `{"pok_fold_target_changed"}`, reverse diff empty, `spent ⊆ refusal`, every code is a literal raised by the service |
+| `test_a4_the_no_delta_verify_stamp_suffix_uses_exactly_one_separator` | craft module :469 | `" -  - " not in explanation`, exactly one `" - "`, both L9 substrings, **and the exact full string** |
+| **strengthened** `test_os_green_a_a_lossless_fold_is_stored_byte_for_byte` | original-scenario module :506 | fixture now `NON_NORMALIZED_CANDIDATE_BODY` (mixed case + internal double space; `normalize_body(b) != b`, `b.lower() != b`) — the byte-for-byte + hash asserts now exercise the contract |
+| **strengthened** `test_os_never_b_body_choice_candidate_persists_the_candidate_body` | original-scenario module :745 | pending-state asserts at answer time (`pending.proposed_body is None`, `pending.intentional_supersede is True`) so the single-site `:2144` mutant bites |
+| **optional** `test_f_…` | lossless-tester module :609 | + presence assert `"Any other body means a plain pok_upsert." in question` (both directions) |
+
+Pack **218 → 222** (+4 new legs; developer three-module count stays **195**).
+
+## 18. Final-HEAD mutation re-proof — 11/11 cycles VALID (sites re-located by content; the craft commit shifted `pok.py` by ~+39 lines)
+
+| Cycle | Current site | Mutant | RED |
+|---|---|---|---|
+| C2-MINT | `pok.py:2548` (block 2544-2549, anchored on `gate_id=f"fold-…"`) | `verdict="REJECT"` → `None` | **L1 RED** (`assert None == 'REJECT'`) + os_red_b + e2 RED |
+| C2-ANSWER | `pok.py:3180` (block 3176-3181, anchored on `gate_id=f"{pending.gate_id}#{exc.code}"`) | `verdict="REJECT"` → `None` | **C1-GROWN RED** + e1 RED; os_red_a GREEN |
+| W4 | `pok.py:2303-2306` | new three-clause sentence → the OLD malformed wording | **developer's :780 presence pin RED** + **tester's `test_f` RED** (absence assert); never_d GREEN |
+| AUTO-PARITY | `pok.py:2278` (block 2275-2279) | `expected_target_body=outcome.fold_target_body` → `None` | **test_d RED** + **developer's auto_policy RED** (`assert None == TARGET_BODY`); L1 GREEN |
+| A7-TOOL | `pok.py:2129` | `if not candidate_slug:` → `if False:` | **a7_tool RED** (`KeyError: 'code'`) |
+| A7-SERVICE | `pok_service.py:592` (block 588-594, anchored on `# 2. slug validation.`) | `"pok_slug_invalid"` → `"pok_slug_invalid_x"` | **a7_service RED** |
+| A1 | `pok.py:393-395` + `:399-402` (atomic two-site) | spent := refusal; module assert commented out | **a1 RED** (`assert frozenset({'pok_fold_target_changed'}) == frozenset({'pok_fold_no_target'})`) |
+| A4 | `pok.py:408` | restore the suffix's leading `" - "` | **a4 RED** (`' -  - ' not in …`); **L9 GREEN under the mutant** — L9 cannot see the doubled separator (the gap the A4 leg closes) |
+| OSG-A ① | `pok_service.py:660` | `body.strip()` → `body.lower()` | **strengthened os_green_a RED** (case); os_green_b GREEN |
+| OSG-A ② | `pok_service.py:1256` (ctor block 1245-1259) | `content_hash(body)` → `content_hash(normalize_body(body))` | **strengthened os_green_a RED** (digest); os_green_b GREEN |
+| OSN-B | `pok.py:2144` | `proposal = None` → `proposal = candidate_body` | **strengthened os_never_b RED** (`assert pending.proposed_body is None`); never_a also RED; test_d GREEN |
+
+Every cycle: sha256 PRE==POST (`pok_service.py 52418d25…`, `pok.py 05cdfc6b…`, `pok_gate.py f16615ed…`), `git diff --quiet HEAD -- daemon/ tests/ test/` exit 0, porcelain == baseline, no marker left; **final baseline 27 tester node ids → 29 cases GREEN**.
+
+**Aggregate discrimination verdict after the final leg: 26 of 27 tester node ids discriminate** (round 1: 9/9 · round 2: 11/11 — `os_green_a` and `os_never_b` now discriminate after strengthening · round 3: 3/3 · cycle 3: 4/4 — the fail-loud symbol proof is the 27th, an ERROR by design, not a behavioural RED). **Total mutation cycles across the lane: 41.**
+
+## 19. ensure.md — PASS on the final HEAD `09f2db760`
+
+Tier 1 (re-stated: 13-path delta, no core seam, not promote-blocking).
+
+| Req | Verdict | Evidence (final HEAD) |
+|---|---|---|
+| C1 (Critical) changed packs PASS | **PASS** | pack `RESULT: PASS`, exit 0, **`222 passed in 9.85s`** (16 s; per-module 107/78/11/10/9/4/3) · bounded sweep 31 files, **938 collected → `3 failed, 935 passed in 50.89s`** (59 s wall, 0 errors/skips) · failing set == the 3 quarantined `test_pok_grant_pins.py` nodes, node-for-node == base set · **change-set failures 0 / quarantined 3** |
+| C2 (Critical) concurrency / no sync DB on loop | **PASS-by-out-of-scope** | full-branch diff grep (`to_thread\|asyncio\|_db\|session.execute\|commit()\|rollback()`) → empty, rc=1 |
+| C3 (Critical) `dev.sh --timeout-graceful-shutdown 10` | **PASS** | `dev.sh:159` |
+| C4 (Important) converted async callers await | **PASS-by-not-applicable** | diff grep for the three symbols / `async def` / `await ` → empty, rc=1 |
+| C5 (Important) original deadlock scenario | **PASS-by-out-of-scope** | no instance-messaging / task-processor / job-queue surface touched |
+| C6 (Nice-to-have) no dead code | **PASS** | `fold_normalize` (5 refs) and `check_fold_lossless` (caller `:724`) used; `pok_gate_answer` re-shaped with defaulted kwargs; `hasattr(.*fold_target_body` → **zero** references anywhere; every reader is direct attribute access |
+| Release Gate | **OUT OF SCOPE** | no core seam, no migration, not a release/promote gate |
+
+Methods sound on every in-scope requirement; **no IMPROVEMENT NOTICE** required. One optional suggestion for the ensure.md owner: register a **bounded POK sweep pack** (`pok_bounded_sweep_unit_test`) so C1's second leg is a named pack with its own collection proof. PRE and POST import-proof + porcelain **both obtained this run** (receipt entry unchanged by the validator).
+
+## 20. Final verdict — FINAL LEG
+
+```
+### Unit tests:        PASS   (pack 222/222 · sweep 935/938 · 3 quarantined pre-existing reds · 0 change-set failures)
+### Mutation receipts: PASS   (41 cycles total · 26/27 tester node ids RED→GREEN · the 27th is the fail-loud symbol proof)
+### ensure.md:         PASS   (Critical 4/4 · Important 2/2 · Nice-to-have 1/1 · Release Gate out of scope) — POST proofs obtained
+### Overall status:    READY FOR MERGE — with findings to triage: 🟠 D1, D5, D8 · 🟢 D2, D3, D4, D6 (closed by craft), D7
+```
+
+**Craft-commit dispositions:** D6 **closed** by the craft commit (precedence comment now names `pok_fold_target_changed`) — but landed malformed (**D7**, `pok_service.py:737` zero-indent). A1/A4/A7 shipped without a local pin → **closed by the tester** (`test_a1_…`, `test_a4_…`, `test_a7_service_…`, `test_a7_tool_…`). A3's developer re-pin traded absence for presence → the tester's `test_f_…` now carries **both** directions. **D8 (new):** the A7 refusals are **unjournaled at both levels** (no `verdict="REJECT"` census row) — the librarian cannot see them; reported, not fixed.
+
+## 21. Commits on the branch (no push, no tag, no stage, no promote)
+
+| Commit | Content |
+|---|---|
+| `d3bee5eb0` | round-1 legs (a–f) + `test/packs/pok_fold_lossless_unit_test.sh` |
+| `f9d9f01b9` | round-2 ORIGINAL-SCENARIO legs (11) + pack registration |
+| `7728cea43` | round-3 discriminating byte-for-byte legs (3) + pack registration |
+| `dcc3ab9d7` | tester ledger: RESULTS receipt + PACKS.md row + QUARANTINE row |
+| `5aed2a650` | *(developer)* cycle-3 craft commit — A1–A7 |
+| `09f2db760` | cycle-3 craft legs (A7 service+tool, A1, A4) + strengthened `os_green_a`/`os_never_b` + W4 presence assert |
+| (this archive commit) | RESULTS receipt final-leg sections + PACKS.md row re-stamp |
+
+**Product code: UNTOUCHED by the tester across the whole lane** — `daemon/**` carries only the developer's commits (`PRODUCT-UNCHANGED` proven at every restore; `git diff --quiet HEAD -- daemon/ tests/ test/` exit 0 after each mutation cycle).
