@@ -15304,12 +15304,26 @@ _satellite_handback_bind_host() {
 # dir (losing the version segment). A symlinked release therefore reads as
 # UNDETERMINED — safe (never a false ok), and the live layout is a real dir.
 #
-# The proc root is a SEAM (ENSEMBLE_PROC_ROOT, default /proc — UNCHANGED in
-# production) so a pack can point the read at a fake tree.
+# The proc root is a SEAM — TEST-ONLY (M3): a redirected read can make a
+# fake tree yield a verdict, so the seam is honoured ONLY when the pack sets
+# ENSEMBLE_SATELLITES_HANDBACK_TESTMODE=1; production always reads /proc.
+# A non-default seam is announced LOUDLY (a warn either way).
 _satellite_handback_release_of_pid() {
     local pid="${1:-}" proc_root exe dir base releases_dir
     [ -n "$pid" ] && [ "$pid" != "0" ] || return 1
+    # The proc root is a SEAM — TEST-ONLY (M3): a redirected read can make a
+    # FAKE tree yield a verdict, so the seam is honoured ONLY when the pack
+    # sets the explicit test marker; production always reads /proc. A
+    # non-default seam is announced LOUDLY either way.
     proc_root="${ENSEMBLE_PROC_ROOT:-/proc}"
+    if [ "$proc_root" != "/proc" ]; then
+        if [ "${ENSEMBLE_SATELLITES_HANDBACK_TESTMODE:-0}" != "1" ]; then
+            _warn "satellite handback: ENSEMBLE_PROC_ROOT=$proc_root IGNORED — the proc-root seam is TEST-ONLY (set ENSEMBLE_SATELLITES_HANDBACK_TESTMODE=1 in a pack); reading /proc"
+            proc_root="/proc"
+        else
+            _warn "satellite handback: TEST MODE — the release read is redirected to ENSEMBLE_PROC_ROOT=$proc_root (a fake tree; never a production verdict)"
+        fi
+    fi
     exe="$(readlink "$proc_root/$pid/exe" 2>/dev/null)" || return 1
     [ -n "$exe" ] || return 1
     exe="${exe% (deleted)}"
@@ -15390,7 +15404,7 @@ _satellite_handback_check_target() {
                                             return 0
                                         fi
                                         if [ -z "$running_release" ]; then
-                                            detail="satellite rolled: UNDETERMINED release-unresolved (unit=$unit port=$port pid=$pid — the running satellite's release could not be read from /proc/$pid/exe)"
+                                            detail="satellite rolled: UNDETERMINED release-unresolved (unit=$unit port=$port pid=$pid — the running satellite's release could not be read from its exe link)"
                                             _warn "$detail — NON-FATAL for this promote; the satellite was NOT release-verified (a release-blind ok is NEVER written) — the default-ON re-ensure monitor owns the retry (docs/runbooks/satellites-cutover.md)"
                                             journal_history_append satellite_rolled "$detail" || true
                                             return 0
@@ -15516,6 +15530,16 @@ satellite_handback_check() {
     # non-v label (or a trailing suffix) therefore reads as a MISMATCH — a
     # FAILED verdict, never a false ok (fail-closed).
     promoted="${ENSEMBLE_SATELLITES_HANDBACK_PROMOTED:-${VERSION:-}}"
+    # M4: the PROMOTED version is VALIDATED like the running release — strip
+    # whitespace, require the v[0-9]* shape. A non-conforming value (a
+    # trailing space, an upper-case V, a suffix) is NOT a release name: it
+    # must yield the NAMED UNDETERMINED verdict (release-unknown), never a
+    # false FAILED stale-release.
+    promoted="$(printf '%s' "$promoted" | tr -d '[:space:]')"
+    case "$promoted" in
+        v[0-9]*) : ;;
+        *) promoted="" ;;
+    esac
     spec="${ENSEMBLE_SATELLITES_HANDBACK_TARGETS:-ensemble-satellite-views@live.service|9850|/views/livez}"
     spec="$(printf '%s' "$spec" | tr ';' '\n')"
     while IFS= read -r t; do

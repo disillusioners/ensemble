@@ -337,8 +337,11 @@ def _pipeline_lock_held(jp: Path) -> bool:
     # journal with no satellites verdict at all), so the row is appended and
     # the behaviour is recorded here.
     try:
+        # C2: a non-UTF-8 byte in the lock files must degrade to "not held",
+        # never raise UnicodeDecodeError (a ValueError) out of the fence — the
+        # caller special-cases the 78 refusal, not a traceback.
         run_raw = (lock_dir / "run_id").read_text(encoding="utf-8").strip()
-    except OSError:
+    except (OSError, ValueError):
         run_raw = ""
     try:
         import os as _os
@@ -350,7 +353,7 @@ def _pipeline_lock_held(jp: Path) -> bool:
         return True
     try:
         owner_raw = (lock_dir / "owner").read_text(encoding="utf-8").strip()
-    except OSError:
+    except (OSError, ValueError):
         return False
     if not owner_raw.isdigit():
         return False

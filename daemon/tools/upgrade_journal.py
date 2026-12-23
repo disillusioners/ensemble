@@ -3181,7 +3181,10 @@ def _pid_alive(pid: Any) -> bool:
 def _lock_read_file(lock: Path, name: str) -> str:
     try:
         return (lock / name).read_text(encoding="utf-8").strip()
-    except OSError:
+    except (OSError, ValueError):
+        # C2 (2026-12-22): a non-UTF-8 byte in a lock file must degrade to ""
+        # (not held / not owned), never raise UnicodeDecodeError out of the
+        # lock helpers — the callers branch on the string, not on a traceback.
         return ""
 
 

@@ -81,13 +81,14 @@ def _write_proc(proc_root, pid, exe_target, starttime_ticks=100, btime=1000):
 
 
 class _FakeStat:
-    """A stat result stub (identity + mtime) for the injected ``stat_fn``."""
+    """A stat result stub (identity + mtime + ctime) for the injected ``stat_fn``."""
 
-    def __init__(self, st_mtime, st_dev=1, st_ino=1, st_size=10):
+    def __init__(self, st_mtime, st_dev=1, st_ino=1, st_size=10, st_ctime=0.0):
         self.st_mtime = st_mtime
         self.st_dev = st_dev
         self.st_ino = st_ino
         self.st_size = st_size
+        self.st_ctime = st_ctime
 
 
 class _FakeRepo:
@@ -171,30 +172,24 @@ def test_live_old_satellite_is_establishable_after_a_release_dir_write(tmp_path)
     no longer falsify it: the verdict is "different" — establishable, so the
     ensure would REPLACE the stale satellite.
     """
+    start = int(time.time()) + 1
     proc = tmp_path / "proc"
     rel = tmp_path / "releases" / _VER_OLD
     rel.mkdir(parents=True)
     payload = rel / "ensemble-prod"
     payload.write_bytes(b"the-payload")
-    os.utime(payload, (1000.0, 1000.0))  # the exe FILE: older than the start
-    os.utime(rel, (9000.0, 9000.0))  # the release DIR: bumped by the write
-    # The timeline is REAL (the payload exists BEFORE the fake process
-    # starts) — otherwise the ctime veto fires on a physically impossible
-    # timeline (a file created "now" that a 1970-era process allegedly runs).
-    # The start epoch is ONE SECOND after the payload's last metadata change
-    # (the ctime is a float, the fake btime an integer — a same-second start
-    # would land before the ctime and trip the veto on a fine timeline).
-    _write_proc(
-        proc,
-        4242,
-        exe_target=str(payload),
-        starttime_ticks=0,
-        btime=int(time.time()) + 1,
-    )
+    os.utime(payload, (start - 3600, start - 3600))  # the exe FILE: before the start
+    os.utime(rel, (start + 1000, start + 1000))  # the release DIR: the write, AFTER
+    # The timeline is the LIVE INCIDENT's own and it DISCRIMINATES (M1):
+    # file < start < dir. A mutant reading the release DIR mtime instead of
+    # the claimed FILE mtime sees a post-start "release" and goes inconsistent
+    # — the mutation leg below goes RED against it. (The payload is created
+    # BEFORE the fake process starts, so the ctime veto cannot fire here.)
+    _write_proc(proc, 4242, exe_target=str(payload), starttime_ticks=0, btime=start)
     v = V.resolve_satellite_version(
         4242,
         kingdom_release=_VER_NEW,
-        release_mtime=1000.0,
+        release_mtime=float(start + 1000),
         proc_root=str(proc),
         clk_tck=100,
     )
@@ -305,6 +300,72 @@ def test_proven_identity_upgrades_an_unavailable_start_time(tmp_path):
 
 
 # ── (c) the "main is SERVING" probe ─────────────────────────────────────────
+
+
+def test_the_importable_gate_is_a_coroutine_function():
+    """C1: the gate lives in ``probe`` (importable, not closure-only) and is a
+    COROUTINE FUNCTION — the monitor awaits it."""
+    import inspect
+
+    assert inspect.iscoroutinefunction(PR.satellites_main_up)
+    assert inspect.iscoroutinefunction(PR.main_listener_live_async)
+
+
+def test_an_async_gate_that_says_not_up_stands_the_lane_down():
+    """C1: an ASYNC gate is AWAITED. ``bool(<coroutine>)`` is ALWAYS True —
+    collapsing the gate without awaiting it inverted guard 1: the lane
+    attempted on EVERY tick and the "main-not-up" streak could never advance.
+    The async gate must stand the lane down, never act, and reach the LOUD
+    terminal with a MAIN-named cause."""
+    repo = _FakeRepo()
+    alarms: list = []
+
+    async def gate() -> bool:
+        return False
+
+    mon = _build_monitor(repo, alarms, main_up=gate)
+
+    async def _drive():
+        return [await mon.run_once() for _ in range(6)]
+
+    results = asyncio.run(_drive())
+    assert MO.TICK_EXHAUSTED in results
+    assert all(row.outcome != "reensure:attempt" for row in repo.rows), repo.outcomes()
+    assert any(
+        outcome == MO.OUTCOME_REENSURE_EXHAUSTED and "main-not-up" in str(detail)
+        for outcome, detail in alarms
+    ), alarms
+
+
+def test_an_async_gate_that_raises_stands_the_lane_down():
+    """C1: a raising ASYNC gate is "not up" (the await sits inside the try),
+    never an exception out of the tick and never a LOUD terminal."""
+    repo = _FakeRepo()
+    alarms: list = []
+
+    async def gate() -> bool:
+        raise RuntimeError("the gate exploded")
+
+    mon = _build_monitor(repo, alarms, main_up=gate)
+    assert asyncio.run(mon.run_once()) == MO.TICK_STAND_DOWN
+    assert not alarms
+
+
+def test_the_async_listener_probe_binds_and_refuses():
+    """C1: the ASYNC listener probe finds a bound listener (both loopbacks for
+    a wildcard) and refuses a closed port."""
+    import socket
+
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(16)
+    port = srv.getsockname()[1]
+    try:
+        assert asyncio.run(PR.main_listener_live_async("127.0.0.1", port)) is True
+        assert asyncio.run(PR.main_listener_live_async("0.0.0.0", port)) is True
+    finally:
+        srv.close()
+    assert asyncio.run(PR.main_listener_live_async("127.0.0.1", port)) is False
 
 
 def test_main_listener_live_detects_a_bound_listener():
@@ -425,6 +486,130 @@ def test_c4_waiver_accepts_this_ceremonys_run_id(tmp_path, monkeypatch):
 
 
 # ── MUTATION legs (a)/(c)/(e): the fix must be load-bearing ─────────────────
+
+
+def test_the_ctime_veto_fires_on_a_post_start_payload_touch(tmp_path):
+    """M2: the claimed payload's ctime is NEWER than the process start ⇒ the
+    veto fires (the ctime is not user-settable — the same-size,
+    preserved-mtime in-place edit). A REAL file and the REAL stat: no
+    injected ctime, so the veto is exercised exactly as production runs it."""
+    proc = tmp_path / "proc"
+    rel = tmp_path / "releases" / _VER_OLD
+    rel.mkdir(parents=True)
+    payload = rel / "ensemble-prod"
+    payload.write_bytes(b"payload")
+    os.utime(payload, (1000.0, 1000.0))  # the mtime looks OLD ...
+    _write_proc(
+        proc,
+        4242,
+        exe_target=str(payload),
+        starttime_ticks=0,
+        btime=int(time.time()) - 10,  # ... but the process started BEFORE the file existed
+    )
+    v = V.resolve_satellite_version(
+        4242,
+        kingdom_release=_VER_NEW,
+        release_mtime=1000.0,
+        proc_root=str(proc),
+        clk_tck=100,
+    )
+    assert v.corroboration == "inconsistent"
+    assert v.state == "unestablishable"
+
+
+def test_the_ctime_veto_fires_even_when_the_mtime_read_fails(tmp_path):
+    """C3: the veto is NOT gated on the claimed-mtime leg. The stat seam
+    fails the mtime candidates (the first two calls: the target, then its
+    dir) and succeeds afterwards, so the identity is PROVEN while the mtime
+    says nothing — a post-start ctime must still veto."""
+    proc = tmp_path / "proc"
+    exe = f"{tmp_path}/releases/{_VER_OLD}/ensemble-prod"
+    _write_proc(
+        proc, 4242, exe_target=exe, starttime_ticks=0, btime=int(time.time()) - 10
+    )
+    calls = {"n": 0}
+
+    def stat_fn(path):
+        calls["n"] += 1
+        if calls["n"] <= 2:  # the mtime leg's target + its dir
+            raise OSError("the mtime stat failed")
+        return _FakeStat(1000.0, st_dev=1, st_ino=111, st_ctime=time.time())
+
+    v = V.resolve_satellite_version(
+        4242,
+        kingdom_release=_VER_NEW,
+        release_mtime=1000.0,
+        proc_root=str(proc),
+        clk_tck=100,
+        stat_fn=stat_fn,
+    )
+    assert v.corroboration == "inconsistent"
+    assert v.state == "unestablishable"
+
+
+def test_mutation_m1_the_file_mtime_not_the_dir_mtime_is_load_bearing(tmp_path):
+    """M1 MUTATION LEG: a mutant that stats the release DIR before the claimed
+    FILE loses the discriminating property — the live-incident pin above goes
+    RED against it (the dir is NEWER than the process start)."""
+    mutant = _load_mutant(
+        tmp_path,
+        "daemon/satellites/version.py",
+        "    candidates = [target, os.path.dirname(target)]",
+        "    candidates = [os.path.dirname(target), target]",
+        "mutant_version_dirmtime",
+    )
+    start = int(time.time()) + 1
+    proc = tmp_path / "proc"
+    rel = tmp_path / "releases" / _VER_OLD
+    rel.mkdir(parents=True)
+    payload = rel / "ensemble-prod"
+    payload.write_bytes(b"the-payload")
+    os.utime(payload, (start - 3600, start - 3600))
+    os.utime(rel, (start + 1000, start + 1000))
+    _write_proc(proc, 4242, exe_target=str(payload), starttime_ticks=0, btime=start)
+    v = mutant.resolve_satellite_version(
+        4242,
+        kingdom_release=_VER_NEW,
+        release_mtime=float(start + 1000),
+        proc_root=str(proc),
+        clk_tck=100,
+    )
+    # the FIXED behaviour: the FILE mtime is the truth ⇒ different/consistent
+    assert v.state != "different"
+
+
+def test_the_ctime_veto_is_load_bearing(tmp_path):
+    """M2 MUTATION LEG: a mutant that drops the ctime comparison loses the
+    veto — the behavioural pin above goes RED against it."""
+    mutant = _load_mutant(
+        tmp_path,
+        "daemon/satellites/version.py",
+        "            and claimed_ctime > start_epoch",
+        "            and False",
+        "mutant_version_ctime",
+    )
+    proc = tmp_path / "proc"
+    rel = tmp_path / "releases" / _VER_OLD
+    rel.mkdir(parents=True)
+    payload = rel / "ensemble-prod"
+    payload.write_bytes(b"payload")
+    os.utime(payload, (1000.0, 1000.0))
+    _write_proc(
+        proc,
+        4242,
+        exe_target=str(payload),
+        starttime_ticks=0,
+        btime=int(time.time()) - 10,
+    )
+    v = mutant.resolve_satellite_version(
+        4242,
+        kingdom_release=_VER_NEW,
+        release_mtime=1000.0,
+        proc_root=str(proc),
+        clk_tck=100,
+    )
+    # the FIXED behaviour: the veto fires
+    assert v.corroboration != "inconsistent"
 
 
 def test_mutation_a_payload_mismatch_detection_is_load_bearing(tmp_path):

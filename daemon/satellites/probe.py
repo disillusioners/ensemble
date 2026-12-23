@@ -171,6 +171,38 @@ def main_listener_live(
     return False
 
 
+async def satellites_main_up(
+    *,
+    composite: Any = None,
+    main_host: Any = None,
+    main_port: Any = None,
+) -> bool:
+    """The satellites lane's "the main is up" gate — importable and ASYNC.
+
+    The boot epoch must be set AND the main must be SERVING. The readiness
+    composite is ONE of the two proofs — it flaps degraded under load (the
+    live incident: 15 stand-downs while the main was live and serving) — and
+    the other is the main's own listener accepting a connection. The probe is
+    the async twin: the tick runs on the lifespan loop that serves readyz, so
+    a blocking connect would stall it on every tick.
+
+    Never raises: any failure (an import, a read, a connect) is "not up".
+    This function lives HERE (not in the api lifespan closure) so the gate is
+    importable and pinnable — the closure-only gate of the previous round was
+    dead in production (C1, 2026-12-22).
+    """
+    try:
+        from daemon.services.boot_epoch import get_boot_epoch
+
+        if get_boot_epoch() is None:
+            return False
+    except Exception:  # noqa: BLE001 — never act on a guess
+        return False
+    if bool(getattr(composite, "ready", False)):
+        return True
+    return await main_listener_live_async(main_host, main_port)
+
+
 async def main_listener_live_async(
     host: Any = None, port: Any = None, timeout_s: float = 0.25
 ) -> bool:

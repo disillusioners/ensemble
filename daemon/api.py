@@ -470,28 +470,6 @@ async def _boot_rehydrate_question_packs(manager) -> None:
         )
 
 
-def _sat_main_listener_live(host: Any = None, port: Any = None, timeout_s: float = 0.25) -> bool:
-    """True iff the MAIN's own listener accepts a TCP connection.
-
-    The satellites re-ensure lane asks "is the main SERVING?", not "is every
-    dependency green?" — the readiness composite flaps degraded (the
-    checkpoint-saver pool probe, ``pool_busy`` and the DB ``SELECT 1`` probe
-    all time out under load) and a degraded composite stood the lane down for
-    hours while the main was live: the monitor logged "the main is not up"
-    and never once acted. The probe itself lives in
-    ``daemon.satellites.probe`` (the satellites package owns its probes); it
-    is delegated here so the boot wiring keeps ONE seam.
-
-    Never raises: a probe failure is "not live", never an exception out of
-    the monitor tick.
-    """
-    try:
-        from daemon.satellites.probe import main_listener_live
-    except Exception:  # noqa: BLE001 — never wedge the boot on an import
-        return False
-    return main_listener_live(host, port, timeout_s=timeout_s)
-
-
 def _readyz_still_green(readiness_composite) -> bool:
     """Cheap still-green check for the +1 s arm (C5, council
     2026-10-12): the CALLER polls app.state.readiness_composite fresh
@@ -1487,40 +1465,20 @@ async def lifespan(app: FastAPI):
                 )
 
             async def _sat_main_up() -> bool:
-                """The main is up: the boot epoch is set AND the main is SERVING.
+                """The main is up — the importable ASYNC gate.
 
-                The readiness composite alone is NOT a sufficient signal: it
-                flaps degraded (the checkpoint-saver pool probe, ``pool_busy``
-                and the DB ``SELECT 1`` probe all time out under load) and a
-                degraded composite stood the re-ensure lane down for hours
-                while the main was live and serving — the lane logged "the
-                main is not up" and never once acted, so a stale satellite
-                was never replaced. The satellites lane needs "the main is
-                SERVING"; the satellite's OWN health is checked by the
-                ensure's probe, so a degraded-but-serving main must not
-                starve the lane.
-
-                The probe is the ASYNC twin (a non-blocking connect): the
-                tick runs on the lifespan loop that serves readyz, so a
-                blocking connect would stall it on every tick.
+                ``probe.satellites_main_up`` owns the rule (boot epoch AND the
+                main is SERVING: the composite OR the main's own listener).
+                The gate is a COROUTINE by design — the monitor awaits it
+                (``await self._main_up()``); collapsing it without awaiting
+                is the C1 defect (``bool(<coroutine>)`` is always True).
                 """
-                try:
-                    from daemon.services.boot_epoch import get_boot_epoch
+                from daemon.satellites.probe import satellites_main_up
 
-                    if get_boot_epoch() is None:
-                        return False
-                except Exception:  # noqa: BLE001 — never act on a guess
-                    return False
-                composite = getattr(app.state, "readiness_composite", None)
-                if bool(getattr(composite, "ready", False)):
-                    return True
-                try:
-                    from daemon.satellites.probe import main_listener_live_async
-                except Exception:  # noqa: BLE001 — never wedge the boot on an import
-                    return False
-                return await main_listener_live_async(
-                    getattr(getattr(config, "daemon", None), "host", None),
-                    getattr(getattr(config, "daemon", None), "port", None),
+                return await satellites_main_up(
+                    composite=getattr(app.state, "readiness_composite", None),
+                    main_host=getattr(getattr(config, "daemon", None), "host", None),
+                    main_port=getattr(getattr(config, "daemon", None), "port", None),
                 )
 
             def _sat_ensure_in_flight() -> bool:

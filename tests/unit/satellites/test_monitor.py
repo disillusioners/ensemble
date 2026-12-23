@@ -174,6 +174,7 @@ def _build(
     now_fn=None,
     ensure_fn=None,
     alarm=None,
+    cls=None,
 ):
     """Build the monitor over the fixture (every seam is a fake)."""
 
@@ -210,7 +211,7 @@ def _build(
     async def sleep_fn(delay: float):
         fixture.sleeps.append(float(delay))
 
-    monitor = MO.SatelliteReEnsureMonitor(
+    monitor = (cls or MO.SatelliteReEnsureMonitor)(
         manifest=M.fenced_rig_manifest(),
         ensure_fn=ensure_fn if ensure_fn is not None else ensure_fn_default,
         repo=repo,
@@ -338,6 +339,43 @@ async def test_roll_repair_an_unanswerable_occupancy_read_counts_as_an_attempt()
     await monitor.run_once()
     assert monitor.attempt_count() == 1
     assert fixture.ensure_calls == 0
+
+
+async def test_roll_repair_c2_mutation_an_unanswerable_read_must_count(tmp_path):
+    """N-k MUTATION LEG: a mutant that does NOT count the unknown read loses
+    the (c2) property — the behavioural pin above goes RED against it (the
+    mutant's attempt counter stays at 0)."""
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    source = Path(MO.__file__).read_text()
+    anchor = "            cycle = self._cycle(key)\n            cycle.attempts += 1"
+    assert anchor in source, "the M6-lesson anchor is gone from monitor.py"
+    target = tmp_path / "mutant_monitor_c2.py"
+    target.write_text(
+        source.replace(
+            anchor,
+            "            cycle = self._cycle(key)\n"
+            "            pass  # MUTATION: the unknown read is not counted",
+            1,
+        )
+    )
+    spec = importlib.util.spec_from_file_location("mutant_monitor_c2", target)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["mutant_monitor_c2"] = module
+    spec.loader.exec_module(module)
+
+    fixture, repo, clock, monitor = _world(cls=module.SatelliteReEnsureMonitor)
+    fixture.unit_state = SU.UnitState(found=True, active_state="active", main_pid=4242)
+    fixture.probe = PR.ProbeResult(
+        living=True, status_code=200, body={"status": "ok"}, attempts=1, detail="fake"
+    )
+    fixture.occupancy_unreadable = True
+
+    await monitor.run_once()
+    # the FIXED behaviour counts it; the mutant does not
+    assert monitor.attempt_count() == 0
 
 
 # ── P-b: the healthy satellite is never re-ensured ──────────────────────────

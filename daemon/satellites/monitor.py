@@ -526,7 +526,7 @@ class SatelliteReEnsureMonitor:
         repo: Any = None,
         alarm: Optional[Callable[..., Any]] = None,
         logger_: Optional[logging.Logger] = None,
-        main_up_fn: Optional[Callable[[], bool]] = None,
+        main_up_fn: Optional[Callable[[], Any]] = None,
         ensure_in_flight_fn: Optional[Callable[[], bool]] = None,
         env_name: Optional[str] = None,
         deps: Any = None,
@@ -925,10 +925,10 @@ class SatelliteReEnsureMonitor:
             return TICK_DISABLED
 
         # ── stand-down guard 1: the main is not up ──────────────────────
-        # The gate may be a coroutine (the daemon's own gate is the ASYNC
-        # listener probe: a blocking connect would stall the lifespan loop
-        # that serves readyz on every tick).
-        if not await _maybe_await(self._main_up()):
+        # The gate is ASYNC (see _main_up): the daemon's own gate awaits the
+        # listener probe so a blocking connect can never stall the lifespan
+        # loop that serves readyz on every tick.
+        if not await self._main_up():
             self._logger.info(
                 "satellite re-ensure stand-down: the main is not up "
                 "(boot epoch unset or readiness not green)"
@@ -1498,12 +1498,23 @@ class SatelliteReEnsureMonitor:
 
     # ── the injected collaborators ───────────────────────────────────────
 
-    def _main_up(self) -> bool:
-        """The main is up (the boot epoch is set AND readiness is green)."""
+    async def _main_up(self) -> bool:
+        """The main is up (the boot epoch is set AND the main is SERVING).
+
+        The injected gate may be SYNC or ASYNC — the daemon's own gate is a
+        coroutine (the listener probe must not block the lifespan loop that
+        serves readyz). The await sits INSIDE the try, so a raising gate (sync
+        or async) is "not up", never an exception out of the tick.
+
+        A bare ``bool(<coroutine>)`` is ALWAYS True (C1, 2026-12-22): collapsing
+        the gate without awaiting it inverted guard 1 — the lane attempted on
+        EVERY tick (the inverse of the incident), the "main-not-up" flag was
+        unreachable, and the stand-down streak could never advance.
+        """
         if self._main_up_fn is None:
             return False
         try:
-            return bool(self._main_up_fn())
+            return bool(await _maybe_await(self._main_up_fn()))
         except Exception as exc:  # noqa: BLE001 — never act on a guess
             self._logger.warning(
                 "satellite re-ensure: the main-up probe raised (%s: %s)",

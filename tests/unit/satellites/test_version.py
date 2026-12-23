@@ -267,38 +267,28 @@ def test_start_unavailable_release_mtime_set(tmp_path):
 # ── exe-FILE mtime corroboration (dir mtime must not falsify a claim) ───
 def test_dir_mtime_bump_does_not_falsify_claim(tmp_path):
     """A runtime write into the payload bumps the release DIR mtime; the
-    claimed EXE FILE mtime is the truth. Claim v0.32.114 (file mtime 900,
-    dir mtime 5000), kingdom v0.32.131 ⇒ different/consistent.
+    claimed EXE FILE mtime is the truth. Claim v0.32.114, kingdom v0.32.131 ⇒
+    different/consistent.
 
-    The timeline is REAL (2026-12-22 roll-repair): the payload is created
-    FIRST, then the fake process starts AFTER it — so the payload's ctime
-    (which is not user-settable) precedes the start and the ctime veto does
-    not fire. A synthetic 1970-era start epoch would make the veto fire on a
-    physically impossible timeline (a file created "now" that a 1970 process
-    allegedly runs).
+    The timeline is the LIVE INCIDENT's own, and it DISCRIMINATES (M1): the
+    payload file is OLDER than the process start, and the release DIR is
+    NEWER than it (``file < start < dir``). A mutant that reads the release
+    DIR mtime instead of the claimed FILE mtime therefore sees a post-start
+    "release" and goes inconsistent — this pin goes RED against it.
     """
+    start = int(time.time()) + 1
     proc = tmp_path / "proc"
     claimed_dir = tmp_path / "releases" / "v0.32.114"
     claimed_dir.mkdir(parents=True)
     exe = claimed_dir / "ensemble-prod"
     exe.write_text("")
-    os.utime(exe, (900, 900))
-    os.utime(claimed_dir, (5000, 5000))
-    _write_proc(
-        proc,
-        4242,
-        exe_target=str(exe),
-        starttime_ticks=0,
-        # The start epoch is ONE SECOND after the payload's last metadata
-        # change (the ctime is a float; the fake btime is an integer — a
-        # same-second start would land BEFORE the ctime and trip the veto on
-        # a physically fine timeline).
-        btime=int(time.time()) + 1,
-    )
+    os.utime(exe, (start - 3600, start - 3600))  # the FILE: an hour before the start
+    os.utime(claimed_dir, (start + 1000, start + 1000))  # the DIR: written after
+    _write_proc(proc, 4242, exe_target=str(exe), starttime_ticks=0, btime=start)
     v = V.resolve_satellite_version(
         4242,
         kingdom_release="v0.32.131",
-        release_mtime=5000.0,
+        release_mtime=float(start + 1000),
         proc_root=str(proc),
         clk_tck=100,
     )

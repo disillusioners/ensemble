@@ -296,7 +296,7 @@ expect_green 7 || FAIL=1
 # ── M8: the main-up guard dropped ──────────────────────────────────────────
 restore_overlay
 mutate "daemon/satellites/monitor.py" \
-    '        if not await _maybe_await(self._main_up()):' \
+    '        if not await self._main_up():' \
     '        # MUTATION M8: the main-up guard is dropped
         if False:' || FAIL=1
 expect_red 8 || FAIL=1

@@ -332,7 +332,13 @@ def resolve_satellite_version(
     # Corroborating leg: start epoch vs the CLAIMED release exe file's mtime.
     # Unavailable when the claim (or its mtime) is unknown.
     corroboration = "unavailable"
+    # The process start epoch is read UNCONDITIONALLY (C3, 2026-12-22): the
+    # ctime veto needs it, and the veto must ALSO fire when the claimed-mtime
+    # leg is UNAVAILABLE (its stat failed) — a post-start payload touch must
+    # not escape the veto precisely when the mtime says nothing.
     start_epoch: Optional[float] = None
+    if release is not None:
+        start_epoch = _process_start_epoch(proc_root, pid, clk_tck)
     if release is not None:
         claimed_mtime = _claimed_exe_mtime(
             release,
@@ -343,7 +349,6 @@ def resolve_satellite_version(
             stat_fn=stat,
         )
         if claimed_mtime is not None:
-            start_epoch = _process_start_epoch(proc_root, pid, clk_tck)
             if start_epoch is None:
                 corroboration = "unavailable"
             elif start_epoch < claimed_mtime:
@@ -359,6 +364,7 @@ def resolve_satellite_version(
     # TIEBREAKER: a proven payload identity still yields to an mtime that
     # says the file was edited IN PLACE after the process started.
     payload_identity = "unavailable"
+    claimed_ctime: Optional[float] = None
     if release is not None and exe_link:
         running_id, claimed_id, claimed_ctime = _payload_identity(
             proc_root,
@@ -372,22 +378,21 @@ def resolve_satellite_version(
             payload_identity = "proven" if running_id == claimed_id else "mismatch"
         if payload_identity == "mismatch":
             corroboration = "inconsistent"
-        elif payload_identity == "proven":
-            if corroboration == "unavailable":
-                corroboration = "consistent"
-            # N1 (2026-12-22): the ctime veto — the inode's metadata change
-            # time is NOT user-settable (unlike the mtime), so a ctime newer
-            # than the process start means the payload was TOUCHED after the
-            # process started: fail closed (the same-size, preserved-mtime
-            # in-place edit). The proven identity NEVER rescues an
-            # mtime-inconsistent verdict either — the tiebreaker can only
-            # VETO, never override.
-            if (
-                claimed_ctime is not None
-                and start_epoch is not None
-                and claimed_ctime > start_epoch
-            ):
-                corroboration = "inconsistent"
+        elif payload_identity == "proven" and corroboration == "unavailable":
+            corroboration = "consistent"
+        # The ctime veto — HOISTED out of the `proven` upgrade (C3): the
+        # inode's metadata change time is NOT user-settable (unlike the
+        # mtime), so a post-start touch is a FACT even when the claimed-mtime
+        # read was unavailable. It fires only on a proven identity (a
+        # mismatch already says inconsistent) and only when the start epoch
+        # could be read (a genuinely unreadable btime cannot veto).
+        if (
+            payload_identity == "proven"
+            and claimed_ctime is not None
+            and start_epoch is not None
+            and claimed_ctime > start_epoch
+        ):
+            corroboration = "inconsistent"
 
     if exe_link is None:
         return VersionVerdict(
