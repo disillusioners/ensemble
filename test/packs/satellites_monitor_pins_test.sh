@@ -50,8 +50,10 @@
 #   M32 in-block wiring alarm phase key removed (ITEM 2)
 #       (phase="monitor-block")                => the X14 in-block pin RED
 #
-# (M20-M22 live in the roll-retry pack — this pack's legs are M5-M19, M23,
-# M24, M25-OUTER, M26, M27, M31, M32 = 23 legs.)
+# (M20-M22 live in the roll-retry pack — this pack's RED-producing legs are
+# M5-M19 (15) + M23, M24, M25-OUTER, M26, M27, M31, M32 (7) = 22. The 23
+# expect_green call sites are the BASELINE plus those 22 legs — a separate
+# count, not a 23rd leg.)
 #
 # Prints `MUTATION <id>: RED (rc=N)` / `MUTATION <id>: GREEN` lines.
 # Evidence lands OUTSIDE the repo by default

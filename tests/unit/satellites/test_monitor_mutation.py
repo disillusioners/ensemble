@@ -7,7 +7,7 @@ lives in an overlaid file would lose its anchor under the overlay and the
 pack would see a foreign failure. Here the mutated source is loaded through
 ``importlib`` instead, so the leg is independent of the overlay.
 
-Receipt (counts, tree sha): ``.agents/tester/RESULTS/2026-12-23-satellites-roll-repair-cycle2.md``.
+Receipt (counts, tree sha): ``.agents/tester/RESULTS/2026-12-23-satellites-roll-repair-cycle4.md``.
 """
 
 from __future__ import annotations
@@ -198,3 +198,73 @@ def _occupancy_unreadable():
     return PO.OccupancyResult(
         "unreadable", frozenset(), (), False, "fake unreadable"
     )
+
+
+def test_mutation_await_collapse_the_main_up_await_must_be_awaited(tmp_path):
+    """(await-collapse) MUTATION LEG — the WRAPPER's await collapsed.
+
+    ``monitor.py``'s main-up wrapper is
+    ``bool(await _maybe_await(self._main_up_fn()))``. Collapsing the await
+    (``bool(self._main_up_fn())``) makes ``bool(<coroutine>)`` ALWAYS True: the
+    lane believes the main is up on EVERY tick, guard 1 never fires, the
+    stand-down streak never advances and the "main-not-up" exhaustion is
+    UNREACHABLE — the lane stands down forever and never exhausts (the
+    production defect the tester proved ad hoc).
+
+    No committed mutant covered this class, and the existing pins could not:
+    they override ``_main_up`` ABOVE the wrapper, so they never exercise the
+    await. This leg injects an ASYNC ``main_up_fn`` returning False THROUGH the
+    wrapper and asserts BOTH sides — the shipped wrapper awaits the gate (stand
+    down + the streak + the main-not-up exhaustion) and the collapsed one loses
+    that exhaustion entirely.
+    """
+    mutant = _load_mutant(
+        tmp_path,
+        "daemon/satellites/monitor.py",
+        "            return bool(await _maybe_await(self._main_up_fn()))",
+        "            return bool(self._main_up_fn())  # MUTATION: the await is collapsed",
+        "mutant_monitor_await",
+    )
+
+    async def _async_main_up_false():
+        return False
+
+    async def _drive(module):
+        repo = _FakeRepo()
+        alarms: list = []
+        mon = module.SatelliteReEnsureMonitor(
+            manifest=M.fenced_rig_manifest(),
+            ensure_fn=lambda: None,
+            repo=repo,
+            alarm=_async_alarm(alarms),
+            logger_=logging.getLogger("pin.satellites.gate.mutant.await"),
+            main_up_fn=_async_main_up_false,
+            ensure_in_flight_fn=lambda: False,
+            deps=_FakeDeps(),
+            enabled=True,
+            initial_delay_s=0.0,
+            interval_s=0.0,
+            base_backoff_s=0.0,
+            max_backoff_s=0.0,
+            max_attempts=5,
+            cooldown_s=600.0,
+        )
+        results = [await mon.run_once() for _ in range(7)]
+        return results, alarms
+
+    shipped_results, shipped_alarms = asyncio.run(_drive(MO))
+    _mutant_results, mutant_alarms = asyncio.run(_drive(mutant))
+
+    # The SHIPPED wrapper awaits the async gate: the lane stands down and the
+    # streak exhausts LOUDLY, naming the main-not-up reason.
+    assert shipped_results[0] == MO.TICK_STAND_DOWN, shipped_results
+    assert MO.TICK_EXHAUSTED in shipped_results, shipped_results
+    assert any(
+        "main-not-up" in str(detail) for _outcome, detail in shipped_alarms
+    ), shipped_alarms
+
+    # The COLLAPSED await: bool(<coroutine>) is always True ⇒ guard 1 never
+    # fires ⇒ the "main-not-up" stand-down and its exhaustion are UNREACHABLE.
+    assert not any(
+        "main-not-up" in str(detail) for _outcome, detail in mutant_alarms
+    ), mutant_alarms

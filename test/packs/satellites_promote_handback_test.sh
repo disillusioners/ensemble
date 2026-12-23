@@ -937,6 +937,51 @@ assert_journal "caseR5" "satellite_rolled" "satellite rolled: UNDETERMINED relea
 if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseR5] OK: rc=0 (a suffix is not a release name — release-unknown, M4/S2)"; else echo "[caseR5] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
 stop_listeners || FAIL=1
 
+echo "=== case R6: the proc-root SEAM is TEST-ONLY — without the marker the fake tree cannot influence the verdict, and the ignore is LOUD ==="
+ln -sf "$FAKE_RELEASE_ROOT/v0.32.131/ensemble-prod" "$FAKE_PROC/4242/exe"
+start_listener 200
+sleep 0.5
+# The marker is NOT 1 ⇒ the seam is ignored: the release read uses /proc, so
+# the fake tree (ENSEMBLE_PROC_ROOT) cannot fabricate a verdict, and the
+# ignore is announced LOUDLY (cycle 4: the seam's gate was unpinned). The
+# announce is asserted in the NARRATIVE LOG: the release read runs in a
+# subshell whose stderr the check swallows (`2>/dev/null` — a pre-existing,
+# DEFERRED gap), so the warn is invisible in the check's output.
+rm -f "$SCRATCH/hb-log-r6"
+OUT="$(ENSEMBLE_SATELLITES_HANDBACK_TESTMODE=0 ENSEMBLE_UPGRADE_LOG_FILE="$SCRATCH/hb-log-r6" satellite_handback_check 2>&1)"
+RC=$?
+R6_LOG="$(cat "$SCRATCH/hb-log-r6" 2>/dev/null || true)"
+# The evidence is the check's output PLUS the narrative log: with a log file
+# set, _log writes there ONLY (the verdict leaves stdout), so an absence
+# checked against stdout alone would be vacuous.
+R6_EVIDENCE="$OUT$R6_LOG"
+assert_contains "caseR6" "$R6_LOG" "IGNORED — the proc-root seam is TEST-ONLY"
+assert_contains "caseR6" "$R6_LOG" "reading /proc"
+assert_absent "caseR6" "$R6_EVIDENCE" "release=v0.32.131"
+assert_absent "caseR6" "$R6_EVIDENCE" "satellite rolled: ok"
+assert_journal "caseR6" "satellite_rolled" "satellite rolled: UNDETERMINED"
+if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseR6] OK: rc=0 (the seam ignored without the marker — the fake tree could not influence the verdict)"; else echo "[caseR6] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
+stop_listeners || FAIL=1
+
+echo "=== case R7: with the marker the seam IS honoured (the fake tree's release is read) ==="
+ln -sf "$FAKE_RELEASE_ROOT/v0.32.131/ensemble-prod" "$FAKE_PROC/4242/exe"
+start_listener 200
+sleep 0.5
+rm -f "$SCRATCH/hb-log-r7"
+OUT="$(ENSEMBLE_SATELLITES_HANDBACK_TESTMODE=1 ENSEMBLE_UPGRADE_LOG_FILE="$SCRATCH/hb-log-r7" satellite_handback_check 2>&1)"
+RC=$?
+R7_LOG="$(cat "$SCRATCH/hb-log-r7" 2>/dev/null || true)"
+# The verdict is asserted in the NARRATIVE LOG: with a log file set, _log
+# writes there ONLY (the verdict leaves stdout) — and the log is also where
+# the seam's own announce lands (the release read runs in a subshell whose
+# stderr the check swallows — the pre-existing, DEFERRED `2>/dev/null` gap).
+assert_contains "caseR7" "$R7_LOG" "satellite rolled: ok (unit=$FAKE_UNIT port=$LISTEN_PORT "
+assert_contains "caseR7" "$R7_LOG" "release=v0.32.131"
+assert_contains "caseR7" "$R7_LOG" "TEST MODE — the release read is redirected to ENSEMBLE_PROC_ROOT="
+assert_journal "caseR7" "satellite_rolled" "satellite rolled: ok (unit=$FAKE_UNIT port=$LISTEN_PORT "
+if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseR7] OK: rc=0 (the seam honoured with the marker — the fake tree's release is read)"; else echo "[caseR7] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
+stop_listeners || FAIL=1
+
 echo "=== tripwire + syntax legs (LAST — they cover every leg above) ==="
 TRIP="$(grep -c 'TRIPWIRE' "$SATHB_STUB_LOG" 2>/dev/null || true)"
 if [ "${TRIP:-1}" = "0" ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[tripwire] OK: stub log clean (the real systemctl was never reachable)"; else echo "[tripwire] FAIL: $TRIP TRIPWIRE line(s) in the stub log"; FAIL=1; fi
@@ -954,7 +999,7 @@ fi
 # — a cut line range once removed case 2's body and the pack still printed a
 # number). 99 = the 97 of cycle 3 + the two effective-knob assertions (case1,
 # caseP7). This check adds nothing to the count; it only fails on a mismatch.
-EXPECTED_ASSERTIONS=99
+EXPECTED_ASSERTIONS=110
 if [ "$PASS_COUNT" -eq "$EXPECTED_ASSERTIONS" ]; then
     echo "[count] OK: exactly $PASS_COUNT assertions passed (expected $EXPECTED_ASSERTIONS)"
 else
