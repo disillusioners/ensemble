@@ -775,6 +775,30 @@ _DU_DEPTH_BOUND_LETTER = "d"
 #: The ``du`` long option that carries the same EXPLICIT DEPTH BOUND.
 _DU_DEPTH_BOUND_LONG = "--max-depth"
 
+#: A DEPTH VALUE is a plain decimal integer (optionally signed).  Anything
+#: else (``abc``, ``1_0``, ``0x10``, ``3.5``, an empty value) is NOT a
+#: value the guard can read — and a bound the guard cannot read is NO
+#: bound (the safe direction: a guard must never be launderable).
+_DU_DEPTH_VALUE_RE = re.compile(r"[+-]?[0-9]+")
+
+#: The maximum depth a depth bound may carry and still count as a BOUND.
+#:
+#: **A BOUND IS A BOUND ONLY IF IT IS SMALL** (the front-door ruling,
+#: 2026-12-23 — the last open number).  The cost of a root-filesystem
+#: read scales with the entries WITHIN N levels, so a depth bound only
+#: keeps the read bounded while N is small.  ``du -d 1000 /`` is an
+#: unbounded scan wearing a depth bound as a disguise — exactly the
+#: class this tripwire exists to stop — so a bound ABOVE this cap is
+#: treated as NO bound at all (the refusal stands).  ``N <= 3`` keeps
+#: the read bounded (the root plus three levels) while still covering
+#: what a lane legitimately wants at the root; a lane that needs a
+#: deeper census must measure a NAMED SUBTREE (not the root
+#: filesystem, and therefore not refused at all).
+#:
+#: **THIS IS A NAMED CONSTANT, NEVER A LITERAL IN A PREDICATE** — a
+#: later change to the cap is ONE edit here plus ONE test edit.
+ROOT_SCAN_MAX_DEPTH = 3
+
 #: The ``du`` LONG options whose value is a SEPARATE token (never a path).
 #:
 #: AUDITED against GNU du's own ``--help`` — every entry below is printed
@@ -1042,8 +1066,28 @@ def _root_scan_path_operands(base: str, args: List[str]) -> List[str]:
     return _root_scan_search_paths(base, args)
 
 
+def _parse_depth_bound(raw: Any) -> Optional[int]:
+    """The DEPTH value as an int — ``None`` when it is NOT a usable bound.
+
+    **A bound the guard cannot read is NO bound** (the safe direction —
+    a guard must never be launderable): a MISSING value, a NEGATIVE
+    value and a NON-INTEGER value are all ``None``.  Only a plain
+    decimal integer (optionally signed) is accepted; ``1_0``, ``0x10``
+    and ``3.5`` are not integers to ``du`` either.
+    """
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not _DU_DEPTH_VALUE_RE.fullmatch(text):
+        return None
+    value = int(text)
+    if value < 0:
+        return None
+    return value
+
+
 def _root_scan_du_paths(args: List[str]) -> tuple:
-    """``(paths, depth_bounded)`` for ONE ``du`` argv.
+    """``(paths, depth_bound)`` for ONE ``du`` argv.
 
     ``du`` takes NO PATTERN and recurses BY DEFAULT, so EVERY non-option
     operand is a path — the ROOT operand alone is the offence (the same
@@ -1068,6 +1112,15 @@ def _root_scan_du_paths(args: List[str]) -> tuple:
     ends the scan (``-Bd1`` is ``-B`` with the value ``d1`` and carries
     NO depth bound).
 
+    **``depth_bound`` is the EFFECTIVE bound of the invocation** — the
+    MAXIMUM of every depth specification it carries, so a later small
+    ``-d`` can never launder an earlier huge one (``-d 1000 -d 1`` is
+    the depth 1000).  It is ``None`` when there is no USABLE bound: no
+    depth specification at all, a MISSING value, a NEGATIVE value or a
+    NON-INTEGER value.  One unusable specification POISONS the whole
+    invocation (``-d 1 -d abc`` is ``None``): a bound the guard cannot
+    read is never a bound.
+
     **``-x`` DOES NOT DISCHARGE IT.**  ``-x`` / ``--one-file-system``
     bounds the FILESYSTEM, not the DEPTH: ``du -x /`` still walks the
     whole root filesystem and stays REFUSED.  The house's disk census
@@ -1082,40 +1135,71 @@ def _root_scan_du_paths(args: List[str]) -> tuple:
     the alternative the refusal names is a TARGETED path, not a flag.
     """
     paths: List[str] = []
-    depth_bounded = False
-    skip_next = False
-    for token in args:
-        if skip_next:
-            skip_next = False
-            continue
+    depth_bound: Optional[int] = None
+    depth_unusable = False
+    index = 0
+    total = len(args)
+    while index < total:
+        token = args[index]
+        index += 1
         if token.startswith("--"):
-            name, has_value, _value = token.partition("=")
+            name, has_value, raw_value = token.partition("=")
             if name == _DU_DEPTH_BOUND_LONG:
-                # THE DEPTH BOUND — the long form.  The value may be the
-                # NEXT token (``--max-depth 1``) or attached
-                # (``--max-depth=1``); BOTH spellings are the bound.
-                depth_bounded = True
+                # THE DEPTH BOUND — the long form.  The value may be
+                # attached (``--max-depth=1``) or the NEXT token
+                # (``--max-depth 1``); both spellings are the bound.
+                if has_value:
+                    raw = raw_value
+                else:
+                    raw = args[index] if index < total else None
+                    if index < total:
+                        index += 1
+                value = _parse_depth_bound(raw)
+                if value is None:
+                    depth_unusable = True
+                elif depth_bound is None or value > depth_bound:
+                    depth_bound = value
+                continue
             if not has_value and name in _DU_VALUE_LONGS:
-                skip_next = True
+                # The option's value is the NEXT token — it is never a
+                # path.
+                if index < total:
+                    index += 1
             continue
         if token.startswith("-") and len(token) > 1:
             cluster = token[1:]
             for offset, letter in enumerate(cluster):
                 if letter in _DU_VALUE_SHORTS:
+                    # A value-taking letter takes the REST of the
+                    # cluster when it is not the last letter, else the
+                    # NEXT token.
+                    value_is_next = offset + 1 == len(cluster)
+                    if value_is_next and index < total:
+                        raw = args[index]
+                        index += 1
+                    else:
+                        raw = None
                     if letter == _DU_DEPTH_BOUND_LETTER:
                         # THE DEPTH BOUND — the short form.  The scan ENDS
                         # at the FIRST value-taking letter (GNU getopt
                         # gives it the rest of the cluster), so a ``d``
                         # AFTER such a letter is that letter's value and
                         # is NOT a depth bound.
-                        depth_bounded = True
-                    # ``-d 1`` (the value is the NEXT token) or ``-d1``
-                    # (the value is inside this token).
-                    skip_next = offset + 1 == len(cluster)
+                        if not value_is_next:
+                            raw = cluster[offset + 1 :]
+                        value = _parse_depth_bound(raw)
+                        if value is None:
+                            depth_unusable = True
+                        elif depth_bound is None or value > depth_bound:
+                            depth_bound = value
                     break
             continue
         paths.append(token)
-    return paths, depth_bounded
+    if depth_unusable:
+        # ONE unusable specification poisons the invocation (the safe
+        # direction): the bound is not a bound.
+        depth_bound = None
+    return paths, depth_bound
 
 
 def _root_scan_segment_offends(base: str, args: List[str]) -> bool:
@@ -1132,16 +1216,20 @@ def _root_scan_segment_offends(base: str, args: List[str]) -> bool:
     :func:`_root_scan_du_paths`), so the two can never disagree.
     ``-x`` / ``--one-file-system`` is NOT a depth bound and does not
     discharge the refusal.
+
+    **THE BOUND MUST ALSO BE SMALL** (``ROOT_SCAN_MAX_DEPTH``): a bound
+    above the cap is NO bound — ``du -d 1000 /`` is an unbounded scan
+    wearing a depth bound as a disguise.
     """
     if base == "grep":
         recursive, paths = _root_scan_grep_argv(args)
         if not recursive:
             return False
     elif base == "du":
-        paths, depth_bounded = _root_scan_du_paths(args)
-        if depth_bounded:
-            # THE DEPTH BOUND — the ROOT operand is not an offence for a
-            # depth-bounded ``du`` (the house's disk census:
+        paths, depth_bound = _root_scan_du_paths(args)
+        if depth_bound is not None and depth_bound <= ROOT_SCAN_MAX_DEPTH:
+            # THE DEPTH BOUND — small enough to be a BOUND, so the ROOT
+            # operand is not an offence (the house's disk census:
             # ``du -x -d1 /``).
             return False
     else:

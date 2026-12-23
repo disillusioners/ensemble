@@ -1929,10 +1929,34 @@ of the `-d1`, NOT because of the `-x`.  (The house's disk census is the instrume
 timeout once read as an empty population and cost the house its reclaim lever — board
 `wi-5d91c60d`.)
 
+**THE CAP — A BOUND IS A BOUND ONLY IF IT IS SMALL (`ROOT_SCAN_MAX_DEPTH = 3`).**  The cost of a
+root-filesystem read scales with the entries WITHIN N levels, so a depth bound only keeps the read
+bounded while N is small.  **A bound ABOVE the cap is NO bound at all** — `du -d 1000 /` is an
+unbounded scan wearing a depth bound as a disguise, which is exactly the class this tripwire exists
+to stop, so it stays REFUSED.  `N <= 3` keeps the read bounded (the root plus three levels) while
+still covering what a lane legitimately wants at the root.  **A lane that needs a deeper census
+must measure a NAMED SUBTREE** — not the root filesystem, and therefore not refused at all
+(`du -shx /home/nea/x` is ALLOWED).
+
+**THE MAX RULE — the EFFECTIVE bound is the MAXIMUM of every depth specification the invocation
+carries.**  A later small `-d` can never launder an earlier huge one: `du -d 1000 -d 1 /` is
+REFUSED.  **A bound the guard cannot read is NEVER a bound** (the safe direction — a guard must
+never be launderable): a NEGATIVE value (`--max-depth=-1`), a NON-INTEGER value (`-d abc`) and a
+MISSING value (`-d` as the last token) are all NO bound, and one unusable specification poisons
+the whole invocation.  The cap is a NAMED CONSTANT (`ROOT_SCAN_MAX_DEPTH`), never a literal inside
+a predicate: a later change to it is ONE edit there plus ONE test edit.
+
 **THE DEPTH BOUND BOUNDS THE REPORTED DEPTH, NOT THE WALK.**  GNU `du` still traverses the
 tree to compute the totals it prints; the bound narrows the tripwire's reach (what it
 refuses), not the process's I/O.  The operator's ruling treats the depth-bounded census as
 legitimate; the tripwire's predicate is what the bound changes.
+
+**THE ASYMMETRY STANDS — A NAMED RESIDUAL, NOT A CHANGE.**  The condition protected the census
+instrument, and the refusal direction is the SAFE one for a guard: `find / -maxdepth 1` and
+`rg --max-depth 1 /` stay **REFUSED** while `du -d N /` is ALLOWED.  The ruling was `du`-scoped
+and it is not widened here — the same depth-bound reasoning would apply to `find` and `rg`, but
+that is a separate decision for the operator.  It belongs in the release note as a named
+residual.
 
 **THE WRAPPER FLAGS ARE TRANSPARENT — attached or separated (iteration 002, step 2).** A
 transparent wrapper's own arguments never hide the payload: the candidates behind an UNRECOGNISED
