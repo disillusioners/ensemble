@@ -42,7 +42,7 @@ style:
      row, and the pointer discipline (the "skip when quick/simple" clause
      lives ONLY in the rule section, which is the policy home).
   8. **The baseline coverage** — the four futurer artifacts are in
-     ``agents/.prompt-artifacts.sha256`` and the manifest carries 225 rows.
+     ``agents/.prompt-artifacts.sha256`` and the manifest carries 229 rows.
   9. **The ari seal rows** — the ``agents/ari/rule.md`` and
      ``agents/ari/workflow.md`` rows of ``tests/test_chart_image_delivery_e2e.py``
      (``SEALED_SHA_BASELINES``) match the REAL bytes of those two files.
@@ -334,7 +334,11 @@ FUTURER_VERSIONED_ARTIFACTS: tuple[str, ...] = (
 )
 
 #: The pinned manifest size (the house generator's output count).
-BASELINE_EXPECTED_ENTRIES = 225
+# 2026-12-23 (futurer overnight-sweep lane — the ``futurer[consult]``
+# profile dir): +4 consult-profile prompt artifacts (soul / rule / workflow /
+# tools_note) = 229, re-stamped in the SAME change by the ONE generator run.
+# (Prior value before this change: 225.)
+BASELINE_EXPECTED_ENTRIES = 229
 
 #: The ari rows the seal table must carry, and whose REAL bytes it pins.
 ARI_SEAL_ROWS: tuple[str, ...] = (
@@ -823,7 +827,7 @@ def _check_front_door_routing(fx: FuturerFixture) -> None:
 
 
 def _check_baseline_coverage(fx: FuturerFixture) -> None:
-    """The four charter artifacts are in the manifest; the count is 225."""
+    """The four charter artifacts are in the manifest; the count is 229."""
     assert len(fx.baseline) == BASELINE_EXPECTED_ENTRIES, (
         f"the prompt-artifact baseline carries {len(fx.baseline)} rows, "
         f"expected {BASELINE_EXPECTED_ENTRIES}"

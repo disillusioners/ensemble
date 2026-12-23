@@ -88,7 +88,9 @@ ANCHOR_CATEGORY = "nest-report"
 #: 54 explicit grants / 57 meta-bearing agent dirs.
 #: (Prior values before this change: 53 explicit / 56 total meta.)
 EXPECTED_EXPLICIT = 54
-EXPECTED_TOTAL_META = 57
+# 2026-12-23 (futurer overnight-sweep lane - the ``futurer[consult]``
+# profile dir): +1 meta-bearing agent dir.  (Prior value: 57.)
+EXPECTED_TOTAL_META = 58
 #: The ONE agent that inherits (empty allow = the default universe
 #: grants every NON-privileged category — an explicit entry would
 #: STRIP every other tool watcher inherits).
@@ -102,7 +104,16 @@ INHERITANCE_EXCEPTIONS: frozenset[str] = frozenset({"watcher"})
 #: (see :class:`TestTheKbWriterGrantAbsence` and
 #: :class:`TestTheExperiencerGrantAbsence`) — the exceptions are not
 #: holes in the walk.
-GRANT_ABSENT_EXCEPTIONS: frozenset[str] = frozenset({"kb-writer", "experiencer"})
+# 2026-12-23 (futurer overnight-sweep lane): ``futurer[consult]`` - the
+# consult PROFILE is a deliberately ZERO-MUTATOR grant: it carries the three
+# spec-mandated read deltas (the board readers, the bounded plane reads, the
+# own-history read) and NOTHING else.  It holds no operating-knowledge grant
+# at all - neither the reader nor the writers - so the profile cannot write
+# to the ledger.  Registered BY NAME here, exactly like ``kb-writer`` /
+# ``experiencer``.
+GRANT_ABSENT_EXCEPTIONS: frozenset[str] = frozenset(
+    {"kb-writer", "experiencer", "futurer[consult]"}
+)
 #: Non-empty allow WITHOUT a nest-report entry (arrived post-sweep):
 #: its grant is APPENDED AT END (the sweep's append-end exception).
 APPEND_END_EXCEPTIONS: frozenset[str] = frozenset({"canary"})

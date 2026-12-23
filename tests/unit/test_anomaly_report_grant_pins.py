@@ -81,7 +81,9 @@ CATEGORY = "nest-report"
 #: discipline preserved) → 55 explicit / 57 total meta-bearing dirs.
 #: (Prior values before this change: 54 explicit / 56 total meta.)
 EXPECTED_EXPLICIT = 55
-EXPECTED_TOTAL_META = 57
+# 2026-12-23 (futurer overnight-sweep lane - the ``futurer[consult]``
+# profile dir): +1 meta-bearing agent dir.  (Prior value: 57.)
+EXPECTED_TOTAL_META = 58
 #: The ONE agent that inherits instead of carrying an explicit entry.
 INHERITANCE_EXCEPTIONS: frozenset[str] = frozenset({"watcher"})
 #: Agents whose NON-EMPTY allow predates their sweep class and
@@ -89,7 +91,16 @@ INHERITANCE_EXCEPTIONS: frozenset[str] = frozenset({"watcher"})
 #: grants them ``pok`` via the append-end exception only — never a
 #: retroactive nest-report).  ``canary`` arrived post-sweep (2026-11,
 #: 4-entry allow, no nest-report); the grant walk skips it BY NAME.
-NEST_REPORT_LATE_ARRIVALS: frozenset[str] = frozenset({"canary"})
+# 2026-12-23 (futurer overnight-sweep lane): ``futurer[consult]`` - the
+# consult PROFILE is a deliberately ZERO-MUTATOR grant: it carries the three
+# spec-mandated read deltas (the board readers, the bounded plane reads, the
+# own-history read) and NOTHING else, so it holds no anomaly-reporting arm
+# (the ``canary`` precedent: the duty block is byte-identical house-wide
+# while the grant is deliberately absent).  Registered BY NAME here, exactly
+# like ``canary``.
+NEST_REPORT_LATE_ARRIVALS: frozenset[str] = frozenset(
+    {"canary", "futurer[consult]"}
+)
 #: The agents whose allow carries legitimate entries AFTER the grant —
 #: the "grant is last" trailing discipline never applied to them.
 #: ``ari`` (2026-11-06 prompt-reload lane): memoir + prompt-reload sit

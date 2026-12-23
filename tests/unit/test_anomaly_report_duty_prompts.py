@@ -112,8 +112,12 @@ HOME_ORDER: tuple[str, ...] = ("rule.md", "workflow.md", "soul.md")
 #: agent carries the byte-identical duty block as the LAST top-level
 #: section of its ``rule.md`` → 55 walk + 2 specials = 57 total.
 #: (Prior values before this change: 54 walk / 56 total.)
-EXPECTED_TOTAL = 57
-EXPECTED_WALK = 55
+# 2026-12-23 (futurer overnight-sweep lane - the ``futurer[consult]``
+# profile dir): the new agent dir carries the byte-identical duty block as
+# the LAST top-level section of its ``rule.md`` -> 56 walk + 2 specials =
+# 58 total.  (Prior values before this change: 55 walk / 57 total.)
+EXPECTED_TOTAL = 58
+EXPECTED_WALK = 56
 EXPECTED_SPECIALS = 2
 
 #: The underscore specials — the two dirs the id-collapsed walk skips.
@@ -251,7 +255,10 @@ SEAL_UNTOUCHED_BASE_VALUES: dict[str, str] = {
 #: The COUNT is pinned so a NEW versioned artifact cannot appear
 #: silently.  PIN = GENERATOR OUTPUT COUNT.
 BASELINE_FILE = AGENTS_DIR / ".prompt-artifacts.sha256"
-BASELINE_EXPECTED_ENTRIES = 225
+# 2026-12-23 (futurer overnight-sweep lane - the ``futurer[consult]``
+# profile dir): +4 consult-profile prompt artifacts = 229, re-stamped in
+# the SAME change by the ONE generator run.  (Prior value: 225.)
+BASELINE_EXPECTED_ENTRIES = 229
 
 
 # ---------------------------------------------------------------------------

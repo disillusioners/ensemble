@@ -35,7 +35,7 @@ This file is the BA's CONTRACT PACK.  It pins, in the established house style
      terminology contract still holds (``rule.md`` EXACTLY ONE ``plane``
      occurrence — the backing note — ``workflow.md`` ZERO).
   7. **Baseline coverage** — the four BA artifacts are in
-     ``agents/.prompt-artifacts.sha256`` and the manifest carries 225 rows.
+     ``agents/.prompt-artifacts.sha256`` and the manifest carries 229 rows.
   8. **The ari seal rows** — the ``agents/ari/rule.md`` and
      ``agents/ari/workflow.md`` rows of ``tests/test_chart_image_delivery_e2e.py``
      (``SEALED_SHA_BASELINES``) match the REAL bytes of those two files.  The
@@ -223,7 +223,10 @@ BA_VERSIONED_ARTIFACTS: tuple[str, ...] = (
 )
 
 #: The pinned manifest size (the house generator's output count).
-BASELINE_EXPECTED_ENTRIES = 225
+# 2026-12-23 (futurer overnight-sweep lane — the ``futurer[consult]``
+# profile dir): +4 consult-profile prompt artifacts = 229, re-stamped in the
+# SAME change by the ONE generator run.  (Prior value before this change: 225.)
+BASELINE_EXPECTED_ENTRIES = 229
 
 #: The ari rows the seal table must carry, and whose REAL bytes it pins.
 ARI_SEAL_ROWS: tuple[str, ...] = (
@@ -1217,7 +1220,7 @@ class TestBaFrontDoorRouting:
 class TestBaBaselineCoverage:
     """The baseline carries BA's four artifacts; the ari seal rows are live."""
 
-    def test_baseline_row_count_is_225(self) -> None:
+    def test_baseline_row_count_is_229(self) -> None:
         rows = _baseline_rows()
         assert len(rows) == BASELINE_EXPECTED_ENTRIES, (
             f"the baseline carries {len(rows)} rows, expected "
