@@ -2628,11 +2628,14 @@ class TestAegisDoctrinePins:
 #: MERGE 2026-11-13 (video-team -> latest): 201 (latest) + 16 video-team
 #: artifacts = 217.
 #: 2026-12-22 (BA agent lane — the ``ba`` agent dir): +4 BA prompt
-#: artifacts = 221 (the baseline is re-stamped by the integration lane;
-#: until then this count pin is RED BY DESIGN — the manifest still
-#: carries the pre-BA 217 rows).
+#: artifacts = 221 (the manifest re-stamp happened in the SAME change —
+#: the pin is GREEN at 221 on both sides of the move).
 #: (Prior value before this change: 217.)
-EXPECTED_BASELINE_ROWS = 221
+#: 2026-12-22 (futurer agent lane — the ``futurer`` agent dir): +4
+#: futurer prompt artifacts (soul / rule / workflow / tools_note) =
+#: 225, re-stamped in the SAME change by the ONE generator run.
+#: (Prior value before this change: 221.)
+EXPECTED_BASELINE_ROWS = 225
 
 
 class TestBaselineArithmetic:

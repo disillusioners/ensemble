@@ -82,8 +82,13 @@ ANCHOR_CATEGORY = "nest-report"
 #: ``nest-report`` entry (the insert-before discipline preserved) →
 #: 53 explicit grants / 56 meta-bearing agent dirs.
 #: (Prior values before this change: 52 explicit / 55 total meta.)
-EXPECTED_EXPLICIT = 53
-EXPECTED_TOTAL_META = 56
+#: 2026-12-22 (futurer agent lane — the ``futurer`` agent dir): the new
+#: agent carries the grant EXPLICITLY, inserted immediately before its
+#: ``nest-report`` entry (the insert-before discipline preserved) →
+#: 54 explicit grants / 57 meta-bearing agent dirs.
+#: (Prior values before this change: 53 explicit / 56 total meta.)
+EXPECTED_EXPLICIT = 54
+EXPECTED_TOTAL_META = 57
 #: The ONE agent that inherits (empty allow = the default universe
 #: grants every NON-privileged category — an explicit entry would
 #: STRIP every other tool watcher inherits).
