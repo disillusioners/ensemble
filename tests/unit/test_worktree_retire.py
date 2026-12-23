@@ -41,10 +41,22 @@ FIXTURE DISCIPLINE (load-bearing — read this before touching the fixtures)
   gated behind ``WORKTREE_RETIRE_REAL_CANARY=1``.
 * The instrument treats ``realpath under /tmp`` as a REPORT-ONLY class, so
   a candidate fixture MUST NOT live under ``/tmp`` — otherwise every
-  "RETIRE" leg would be vacuous.  The scratch root therefore prefers
-  ``/dev/shm`` (a real filesystem, not under ``/tmp``); the receipt
-  directory rides the SAME filesystem so the instrument's ``df`` positive
-  control and its ``bytes_freed_df`` measure the same volume.
+  "RETIRE" leg would be vacuous.  The scratch base is therefore DISCOVERED
+  at runtime (``/proc/self/mounts`` → tmpfs mounts, one entry per DEVICE
+  id) and never hard-coded; the receipt directory rides the SAME filesystem
+  as the scratch root, so the instrument's ``df`` positive control and its
+  ``bytes_freed_df`` measure the same volume.
+* The scratch base is WORKER-AWARE: xdist exports ``PYTEST_XDIST_WORKER``,
+  so each worker takes the anchor at its own index and the workers land on
+  DISTINCT filesystems whenever the host offers more than one.  A private
+  DIRECTORY alone is not enough — ``df`` counts a FILESYSTEM, so the
+  exclusive measurement window below is what actually removes the
+  cross-worker interference.
+* EVERY control-bearing invocation runs inside the EXCLUSIVE measurement
+  window of the filesystem that carries its receipt dir: an inter-process
+  ``fcntl.flock`` on a lock file that lives ON that filesystem and is keyed
+  by its device id.  Same filesystem → the two processes serialise;
+  different filesystems → no contention at all.
 * ``--repo``, ``--install-root`` and ``--receipt-dir`` are passed
   EXPLICITLY in EVERY invocation — the script's defaults point at the real
   host and are never used by a test.
@@ -117,13 +129,45 @@ SPEC AMENDMENT 3 (occupancy completeness fallback) — what this file adds
   ``complete``.
 * Report-only classes (including stage KEEP roles) stay REPORT with
   ``held=unknown`` under a partial census — never BLOCK.
+
+SPEC AMENDMENT 4 (measurement-window cure) — what this file adds
+-----------------------------------------------------------------
+* The instrument's df positive control writes 64 MiB into the RECEIPT dir
+  and requires the FILESYSTEM's used bytes to rise by >= 32 MiB.  ``df``
+  counts a filesystem, so a sibling worker's identical 64 MiB write+delete
+  cycle that overlaps the control's before->after-write window returns the
+  counter to baseline and the observed rise collapses.  The control is
+  FAIL-CLOSED (rc=2), so every assertion on that worker fails — the failing
+  node id moved from run to run while the cause was one thing.
+* THE CURE is test-side only (``scripts/maintenance/worktree_retire.py`` is
+  BYTE-IDENTICAL) and has two halves:
+  (a) a PER-WORKER filesystem assignment — the scratch base is discovered
+      from ``/proc/self/mounts`` and picked by worker index, so two workers
+      land on DISTINCT filesystems where the host offers them; and
+  (b) an EXCLUSIVE inter-process measurement window — an ``fcntl.flock``
+      held around every control-bearing invocation, on a lock file that
+      lives ON the measured filesystem and is keyed by its device id.
+  (b) is the load-bearing half: it holds even when two workers must share
+  one filesystem.  (a) alone cannot: a private directory does not isolate a
+  per-filesystem counter.
+* The cure is NON-VACUOUS and PROVABLE, not asserted: a POSITIVE leg reads
+  the receipt and requires the control to have PASSED with a real
+  ``rise_bytes``; a NEGATIVE leg raises the threshold IN MEMORY ONLY and
+  requires the control to go RED; a MASKING leg spawns a child that
+  performs a 64 MiB write+delete on the measured filesystem and shows the
+  rise collapsing, then shows a lock-taking writer being excluded from the
+  shipped window.
 """
 
 from __future__ import annotations
 
+import errno
+import fcntl
+import importlib.util
 import json
 import os
 import re
+import select
 import shutil
 import subprocess
 import sys
@@ -207,6 +251,14 @@ DAY = 86400.0
 # scratch root — a real filesystem that is NOT under /tmp
 # ---------------------------------------------------------------------------
 
+#: xdist exports the worker id into every worker process; a serial run has no
+#: worker id at all (the cure must NOT depend on xdist being present).
+XDIST_WORKER_ENV = "PYTEST_XDIST_WORKER"
+
+#: The df positive control writes 64 MiB into the receipt dir, so an anchor
+#: filesystem must have room for that write plus the synthetic fixtures.
+ANCHOR_MIN_FREE_BYTES = 256 * 1024 * 1024
+
 
 def _writable(path: Path) -> bool:
     try:
@@ -219,29 +271,283 @@ def _writable(path: Path) -> bool:
         return False
 
 
+def _worker_id() -> str:
+    """``gw0`` / ``gw1`` / ... under xdist; ``solo`` for a serial run."""
+    return os.environ.get(XDIST_WORKER_ENV) or "solo"
+
+
+def _worker_index(worker_id: str) -> int:
+    """The numeric suffix of an xdist worker id (``gw3`` -> 3, ``solo`` -> 0)."""
+    match = re.search(r"(\d+)\s*$", worker_id)
+    return int(match.group(1)) if match else 0
+
+
+def _read_mounts() -> list[tuple[Path, str]]:
+    """``(mount point, fstype)`` pairs read from ``/proc/self/mounts``."""
+    table: list[tuple[Path, str]] = []
+    try:
+        raw = Path("/proc/self/mounts").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return table
+    for line in raw.splitlines():
+        parts = line.split()
+        if len(parts) < 3:
+            continue
+        point = (
+            parts[1]
+            .replace("\\040", " ")
+            .replace("\\011", "\t")
+            .replace("\\134", "\\")
+        )
+        table.append((Path(point), parts[2]))
+    return table
+
+
+_MOUNTS: list[tuple[Path, str]] | None = None
+
+
+def _mount_table() -> list[tuple[Path, str]]:
+    """The host mount table, read once per process."""
+    global _MOUNTS
+    if _MOUNTS is None:
+        _MOUNTS = _read_mounts()
+    return _MOUNTS
+
+
+@dataclass(frozen=True)
+class _FsAnchor:
+    """A filesystem that can host the synthetic fixtures AND the df control."""
+
+    path: Path
+    device: int
+    free_bytes: int
+    fstype: str
+
+
+def _fs_anchors() -> list[_FsAnchor]:
+    """tmpfs filesystems discovered at runtime — ONE entry per DEVICE ID.
+
+    A tmpfs is preferred because its used counter is private to this host's
+    RAM: no other lane writes 64 MiB there, so the control's "return to
+    baseline" leg is not polluted by host drift.  The list is DISCOVERED, never
+    hard-coded: ``/proc/self/mounts`` is read, ``/tmp``-rooted mounts are
+    dropped (a fixture under ``/tmp`` makes every RETIRE leg vacuous), and
+    the remainder must be writable and must carry enough free space for the
+    64 MiB control write.  Entries are deduplicated by device id and ordered
+    by path, so EVERY process on the host derives the SAME order.
+    """
+    seen: dict[int, _FsAnchor] = {}
+    for point, fstype in sorted(_mount_table(), key=lambda item: str(item[0])):
+        if fstype != "tmpfs":
+            continue
+        try:
+            resolved = point.resolve()
+        except OSError:
+            continue
+        if "tmp" in resolved.parts:
+            continue
+        if not _writable(point):
+            continue
+        try:
+            stat = os.stat(point)
+            vfs = os.statvfs(point)
+        except OSError:
+            continue
+        free_bytes = vfs.f_bavail * vfs.f_frsize
+        if free_bytes < ANCHOR_MIN_FREE_BYTES:
+            continue
+        if stat.st_dev in seen:
+            continue  # one anchor per device id
+        seen[stat.st_dev] = _FsAnchor(
+            path=point, device=stat.st_dev, free_bytes=free_bytes, fstype=fstype
+        )
+    return sorted(seen.values(), key=lambda anchor: str(anchor.path))
+
+
+#: Last-resort bases, used ONLY when the host exposes no usable tmpfs.  Both
+#: land on the shared root filesystem, where the exclusive measurement window
+#: is then the ONLY defence against a sibling worker's write+delete cycle.
+_FALLBACK_BASES = (
+    Path("/dev/shm"),
+    REPO_ROOT / ".pytest-scratch" / "wr-retire-fixtures",
+    Path.home() / ".cache" / "wr-retire-fixtures",
+)
+
+
 def _non_tmp_base() -> Path:
     """A writable directory whose realpath is NOT under ``/tmp``.
 
-    The instrument's report-only class "realpath under /tmp" would make
-    every candidate invisible, so the synthetic repos must live elsewhere.
-    ``/dev/shm`` is preferred (a real tmpfs, never a repo, never a host
-    tree); the repo-local gitignored ``.pytest-scratch`` is the fallback.
+    WORKER-AWARE (cure (a) — per-worker filesystem assignment): xdist exports
+    ``PYTEST_XDIST_WORKER`` into every worker process, so each worker takes
+    the anchor at its own index and the workers land on DISTINCT filesystems
+    whenever the host offers more than one.  A private directory alone is NOT
+    enough — ``df`` counts a FILESYSTEM, so two workers on one filesystem
+    still share one used counter; that is what the exclusive measurement
+    window below is for.
+
+    The anchors are DISCOVERED at runtime from ``/proc/self/mounts`` (tmpfs
+    only, one entry per device id, never a hard-coded per-worker path list);
+    the last-resort list is used only when the host exposes no usable tmpfs.
     """
-    candidates = [
-        Path("/dev/shm"),
-        REPO_ROOT / ".pytest-scratch" / "wr-retire-fixtures",
-        Path.home() / ".cache" / "wr-retire-fixtures",
-    ]
-    for cand in candidates:
+    anchors = _fs_anchors()
+    if anchors:
+        return anchors[_worker_index(_worker_id()) % len(anchors)].path
+    for cand in _FALLBACK_BASES:
         if _writable(cand) and "tmp" not in cand.resolve().parts:
             return cand
-    pytest.skip("no writable non-/tmp scratch base for synthetic worktree fixtures", allow_module_level=True)
+    pytest.skip(
+        "no writable non-/tmp scratch base for synthetic worktree fixtures",
+        allow_module_level=True,
+    )
+
+
+# ---------------------------------------------------------------------------
+# exclusive measurement window (cure (b))
+# ---------------------------------------------------------------------------
+#
+# ``df`` counts a FILESYSTEM.  The positive control writes 64 MiB into the
+# receipt dir and requires the used counter to rise by >= 32 MiB.  A sibling
+# worker's own 64 MiB write+delete cycle that overlaps the control's
+# before->after-write window returns the counter to baseline and the observed
+# rise collapses (measured on this host before the cure: ``rise_bytes``
+# 15 740 928 against a 33 554 432 threshold, with ``after_delete_used``
+# BELOW ``before_used`` — the signature of a sibling's delete landing inside
+# the window).  The instrument is fail-closed on that leg (rc=2), so EVERY
+# assertion on the worker fails — which is why the failing node id differed
+# from run to run while the cause was one thing.
+#
+# The cure is an inter-process EXCLUSIVE lock (``fcntl.flock``) held around
+# every control-bearing instrument invocation.  The lock file lives ON the
+# measured filesystem and is keyed by that filesystem's device id, so two
+# processes measuring the SAME filesystem contend while two processes
+# measuring DIFFERENT filesystems never do.
+
+_LOCK_FILENAME_PREFIX = ".wr-retire-measurement-"
+_LOCKS: dict[int, "_MeasurementWindow"] = {}
+_LOCK_PATHS: dict[int, Path | None] = {}
+
+
+def _lock_dir_for_device(device_id: int) -> Path | None:
+    """A directory ON ``device_id`` that every process measuring it shares.
+
+    The lock file must NOT live inside a per-worker scratch root (that would
+    make it private to one worker), so it is placed in a directory that is a
+    property of the FILESYSTEM rather than of the worker: the filesystem's
+    mount point when that is writable, else the anchor carrying the device
+    id, else a last-resort base on the same filesystem.
+    """
+    for point, _fstype in _mount_table():
+        try:
+            if os.stat(point).st_dev != device_id:
+                continue
+        except OSError:
+            continue
+        if _writable(point):
+            return point
+    for anchor in _fs_anchors():
+        if anchor.device == device_id:
+            return anchor.path
+    for cand in _FALLBACK_BASES:
+        if not _writable(cand):
+            continue
+        try:
+            if os.stat(cand).st_dev != device_id:
+                continue
+        except OSError:
+            continue
+        return cand
+    return None
+
+
+def _lock_path_for_device(device_id: int) -> Path | None:
+    """The shared lock file of one filesystem (resolved once per process)."""
+    if device_id not in _LOCK_PATHS:
+        lock_dir = _lock_dir_for_device(device_id)
+        _LOCK_PATHS[device_id] = (
+            None
+            if lock_dir is None
+            else lock_dir / f"{_LOCK_FILENAME_PREFIX}{device_id}.lock"
+        )
+    return _LOCK_PATHS[device_id]
+
+
+class _MeasurementWindow:
+    """EXCLUSIVE, inter-process, per-filesystem measurement window.
+
+    The window is re-entrant WITHIN a process (a depth counter), so a test
+    may hold it open around an invocation that itself takes it, and it is
+    EXCLUSIVE BETWEEN processes through ``flock`` on a file that lives on the
+    measured filesystem.
+    """
+
+    def __init__(self, device_id: int):
+        self.device_id = device_id
+        self.path = _lock_path_for_device(device_id)
+        self._fd: int | None = None
+        self._depth = 0
+
+    def acquire(self, timeout: float = 900.0) -> "_MeasurementWindow":
+        if self._depth:
+            self._depth += 1
+            return self
+        if self.path is None:
+            self._depth += 1
+            return self
+        fd = os.open(str(self.path), os.O_CREAT | os.O_RDWR, 0o644)
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.EACCES, errno.EAGAIN):
+                    os.close(fd)
+                    raise
+                if time.monotonic() >= deadline:
+                    os.close(fd)
+                    raise TimeoutError(
+                        f"measurement window busy: {self.path} "
+                        f"(device {self.device_id})"
+                    )
+                time.sleep(0.05)
+        self._fd = fd
+        self._depth = 1
+        return self
+
+    def release(self) -> None:
+        if not self._depth:
+            return
+        self._depth -= 1
+        if self._depth:
+            return
+        if self._fd is not None:
+            try:
+                fcntl.flock(self._fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            try:
+                os.close(self._fd)
+            except OSError:
+                pass
+            self._fd = None
+
+
+def _measurement_window(path: Path) -> _MeasurementWindow:
+    """The measurement window of the filesystem that carries ``path``."""
+    device_id = os.stat(path).st_dev
+    window = _LOCKS.get(device_id)
+    if window is None:
+        window = _MeasurementWindow(device_id)
+        _LOCKS[device_id] = window
+    return window
 
 
 @pytest.fixture(scope="session")
 def scratch_root() -> Path:
     base = _non_tmp_base()
-    root = Path(tempfile.mkdtemp(prefix="wr-retire-suite-", dir=str(base)))
+    root = Path(
+        tempfile.mkdtemp(prefix=f"wr-retire-suite-{_worker_id()}-", dir=str(base))
+    )
     try:
         yield root
     finally:
@@ -642,14 +948,25 @@ def run_retire(rig: Rig, *args, receipt_dir=None, timeout: int = 240, env_extra=
         "--json",
         *[str(a) for a in args],
     ]
-    proc = subprocess.run(
-        cmd,
-        cwd=str(rig.root),
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        env=env,
-    )
+    # The instrument's df positive control runs on EVERY invocation and is
+    # fail-closed (rc=2), so the invocation is held inside the EXCLUSIVE
+    # measurement window of the filesystem that carries the receipt dir: two
+    # processes measuring the SAME filesystem can no longer overlap their
+    # 64 MiB control writes, and two processes on DIFFERENT filesystems never
+    # contend at all.
+    window = _measurement_window(receipt_dir)
+    window.acquire()
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=str(rig.root),
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=env,
+        )
+    finally:
+        window.release()
     receipt, summary = _extract_json(proc.stdout)
     return Run(
         rc=proc.returncode,
@@ -2108,3 +2425,274 @@ def test_optional_real_repo_dry_run_canary(scratch_root):
     assert "dry" in str(receipt.get("mode", "")).lower()
     assert receipt.get("retired") == [], receipt.get("retired")
     assert count() == before, "the read-only canary must not change the registration count"
+
+
+# ===========================================================================
+# 14. The df measurement control — the cure, and its non-vacuity
+# ===========================================================================
+#
+# The cure is PROVED, not asserted:
+#   * POSITIVE leg — the receipt must show the control RAN and PASSED with a
+#     real rise (>= the 32 MiB threshold), not a silently skipped leg.
+#   * NEGATIVE leg — the threshold is raised IN MEMORY ONLY and the control
+#     must go RED: a control that cannot fail is a vacuous control.
+#   * MASKING legs — a child that performs a 64 MiB write+delete cycle on the
+#     measured filesystem MUST be able to collapse the rise (the hazard is
+#     real), and a writer that takes the SAME lock as a sibling worker MUST
+#     be unable to overlap the shipped measurement window (the cure holds).
+
+
+def _load_instrument():
+    """Import the instrument IN-PROCESS (no file on disk is touched).
+
+    The suite drives the instrument through the CLI, but the measurement
+    control must be provable from the inside as well: the negative leg needs
+    the threshold raised IN MEMORY ONLY, and the hazard leg needs the exact
+    moment of the control's before->after-write window.  Both act on an
+    imported module object — ``scripts/maintenance/worktree_retire.py`` is
+    never modified.
+    """
+    spec = importlib.util.spec_from_file_location(
+        "wr_instrument_inprocess", str(SCRIPT)
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _wait_for(path: Path, timeout: float = 60.0) -> bool:
+    """Poll for ``path`` to appear; returns False on timeout."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if path.exists():
+            return True
+        time.sleep(0.02)
+    return path.exists()
+
+
+def _read_byte(fd: int, timeout: float = 60.0) -> bytes:
+    """Read exactly one byte from ``fd`` with a deadline (never hangs)."""
+    ready, _, _ = select.select([fd], [], [], timeout)
+    if not ready:
+        return b""
+    return os.read(fd, 1)
+
+
+#: A child that performs a 64 MiB write+delete cycle on the measured
+#: filesystem and can be told WHEN to delete.  The delete is the half that
+#: masks a sibling's measurement: a sibling's WRITE lands before this
+#: control's before-snapshot and its DELETE lands inside the
+#: before->after-write window, so the counter returns to baseline while the
+#: control's own 64 MiB is still on disk.
+ROGUE_WRITER = (
+    "import os, sys\n"
+    "mask, go_read, done_write, size = (\n"
+    "    sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]))\n"
+    "with open(mask, 'wb') as fh:\n"
+    "    fh.write(b'\\0' * size)\n"
+    "os.read(go_read, 1)\n"
+    "os.unlink(mask)\n"
+    "os.write(done_write, b'x')\n"
+)
+
+#: A child that takes the SAME measurement lock a sibling worker would take
+#: before it performs its write+delete cycle.
+LOCKED_WRITER = (
+    "import fcntl, os, sys\n"
+    "lock_path, marker_dir, mask_path, size = (\n"
+    "    sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]))\n"
+    "open(os.path.join(marker_dir, 'attempting'), 'w').close()\n"
+    "fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o644)\n"
+    "fcntl.flock(fd, fcntl.LOCK_EX)\n"
+    "open(os.path.join(marker_dir, 'masked'), 'w').close()\n"
+    "with open(mask_path, 'wb') as fh:\n"
+    "    fh.write(b'\\0' * size)\n"
+    "os.unlink(mask_path)\n"
+    "fcntl.flock(fd, fcntl.LOCK_UN)\n"
+    "os.close(fd)\n"
+)
+
+
+class TestMeasurementControlCure:
+    """The df positive control: the shipped cure, and its non-vacuity."""
+
+    def test_positive_control_measurement_leg_ran_and_really_rose(self, rig):
+        """POSITIVE leg: the control ran, passed, and the rise is real."""
+        run = run_retire(rig)
+        assert run.rc == 0, run.stderr
+        control = run.receipt["positive_control"]
+        assert control["measurement"] == "pass", control
+        detail = control["detail"]["measurement"]
+        assert detail["write_ok"] is True, detail
+        assert detail["delete_ok"] is True, detail
+        assert detail["rise_required_bytes"] == 32 * 1024 * 1024, detail
+        assert detail["rise_bytes"] >= detail["rise_required_bytes"], (
+            f"the control must really rise by >= 32 MiB: {detail}"
+        )
+        assert detail["return_tolerance_bytes"] == 64 * 1024 * 1024, detail
+        assert detail["return_delta_bytes"] <= detail["return_tolerance_bytes"], detail
+
+    def test_measurement_gate_is_live_with_the_threshold_raised_in_memory(self, scratch_root):
+        """NEGATIVE leg: the measurement gate can still go RED."""
+        module = _load_instrument()
+        receipt_dir = scratch_root / "negative-control"
+        receipt_dir.mkdir(parents=True, exist_ok=True)
+        original = module.CONTROL_DF_RISE_BYTES
+        window = _measurement_window(receipt_dir)
+        window.acquire()
+        try:
+            module.CONTROL_DF_RISE_BYTES = 1 << 40  # IN MEMORY ONLY
+            ok, detail = module.measurement_positive_control(str(receipt_dir))
+        finally:
+            module.CONTROL_DF_RISE_BYTES = original
+            window.release()
+        assert ok is False, f"a 1 TiB threshold cannot pass: {detail}"
+        assert detail["write_ok"] is False, detail
+        assert detail["rise_required_bytes"] == 1 << 40, detail
+        assert detail["rise_bytes"] < (1 << 40), detail
+        leftovers = [
+            p.name
+            for p in receipt_dir.iterdir()
+            if p.name.startswith(".worktree-retire-positive-control-")
+        ]
+        assert not leftovers, f"the control must clean up after itself: {leftovers}"
+
+    def test_a_concurrent_write_delete_cycle_collapses_the_rise(self, scratch_root):
+        """MASKING leg: the hazard is REAL — the RED the old code suffered."""
+        module = _load_instrument()
+        receipt_dir = scratch_root / "hazard-receipt"
+        receipt_dir.mkdir(parents=True, exist_ok=True)
+        mask = scratch_root / "sibling-mask.bin"
+        write_bytes = int(module.CONTROL_DF_WRITE_BYTES)
+
+        # 1. the SAME measurement, alone: the rise is the full 64 MiB.
+        window = _measurement_window(receipt_dir)
+        window.acquire()
+        try:
+            alone_ok, alone = module.measurement_positive_control(str(receipt_dir))
+        finally:
+            window.release()
+        assert alone_ok is True, alone
+        assert alone["rise_bytes"] >= alone["rise_required_bytes"], alone
+
+        # 2. the SAME measurement with a sibling's delete inside the window.
+        go_read, go_write = os.pipe()
+        done_read, done_write = os.pipe()
+        child = subprocess.Popen(
+            [
+                PY, "-c", ROGUE_WRITER,
+                str(mask), str(go_read), str(done_write), str(write_bytes),
+            ],
+            pass_fds=(go_read, done_write),
+        )
+        try:
+            deadline = time.monotonic() + 60
+            while not (
+                mask.exists() and mask.stat().st_size == write_bytes
+            ):
+                assert time.monotonic() < deadline, (
+                    "the sibling writer never landed its 64 MiB on the measured filesystem"
+                )
+                time.sleep(0.02)
+            original_df_snapshot = module.df_snapshot
+            armed = {"yes": True}
+
+            def hooked(path):
+                snapshot = original_df_snapshot(path)
+                if armed["yes"]:
+                    # the FIRST snapshot is the control's "before" — release the
+                    # sibling's delete exactly inside the measurement window.
+                    armed["yes"] = False
+                    os.write(go_write, b"x")
+                    assert _read_byte(done_read) == b"x", (
+                        "the sibling writer never released its mask"
+                    )
+                return snapshot
+
+            module.df_snapshot = hooked
+            window.acquire()
+            try:
+                masked_ok, masked = module.measurement_positive_control(
+                    str(receipt_dir)
+                )
+            finally:
+                module.df_snapshot = original_df_snapshot
+                window.release()
+        finally:
+            for fd in (go_write, done_read):
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            try:
+                child.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait(timeout=30)
+            for fd in (go_read, done_write):
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+
+        assert masked_ok is False, (
+            f"a sibling's delete inside the window MUST collapse the control: {masked}"
+        )
+        assert masked["write_ok"] is False, masked
+        assert masked["rise_bytes"] < masked["rise_required_bytes"], masked
+        assert masked["rise_bytes"] < alone["rise_bytes"], (
+            f"the sibling's delete must collapse the rise: alone={alone} masked={masked}"
+        )
+
+    def test_a_lock_taking_writer_cannot_overlap_the_shipped_window(self, rig, scratch_root):
+        """EXCLUSION leg: the shipped window excludes a lock-taking writer."""
+        receipt_dir = rig.root / "receipts-exclusion"
+        receipt_dir.mkdir(parents=True, exist_ok=True)
+        marker_dir = scratch_root / "exclusion-markers"
+        marker_dir.mkdir(parents=True, exist_ok=True)
+        mask = scratch_root / "exclusion-mask.bin"
+
+        window = _measurement_window(receipt_dir)
+        assert window.path is not None, (
+            "no shared lock file could be derived for the measured filesystem — "
+            "the exclusion leg would be vacuous"
+        )
+        window.acquire()
+        child = subprocess.Popen(
+            [
+                PY, "-c", LOCKED_WRITER,
+                str(window.path), str(marker_dir), str(mask),
+                str(64 * 1024 * 1024),
+            ],
+        )
+        try:
+            assert _wait_for(marker_dir / "attempting"), (
+                "the lock-taking writer never started"
+            )
+            assert not (marker_dir / "masked").exists(), (
+                "the writer masked the measurement before the window was taken"
+            )
+            run = run_retire(rig, receipt_dir=receipt_dir)
+            assert run.rc == 0, run.stderr
+            control = run.receipt["positive_control"]
+            assert control["measurement"] == "pass", control
+            detail = control["detail"]["measurement"]
+            assert detail["write_ok"] is True, detail
+            assert detail["rise_bytes"] >= detail["rise_required_bytes"], (
+                f"the shipped window must still measure a real rise: {detail}"
+            )
+            assert not (marker_dir / "masked").exists(), (
+                "a lock-taking writer overlapped the shipped measurement window"
+            )
+        finally:
+            window.release()
+            try:
+                child.wait(timeout=120)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait(timeout=30)
+        # the writer proceeds ONLY after the window is released
+        assert _wait_for(marker_dir / "masked"), (
+            "the lock-taking writer never acquired the window after the release"
+        )
