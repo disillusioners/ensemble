@@ -558,6 +558,10 @@ sleep 0.5
 run_check "case4"
 assert_contains "case4" "$OUT" "satellite rolled: FAILED listener-count=2 (unit=$FAKE_UNIT port=$LISTEN_PORT"
 assert_journal "case4" "satellite_rolled" "satellite rolled: FAILED listener-count=2 (unit=$FAKE_UNIT port=$LISTEN_PORT"
+
+# Emission site 6 (the deadline verdict) carries the testmode=1 disclosure (B1(ii), 2026-12-23):
+# the seam was armed for this target, so its row can never read like a production verdict.
+assert_contains "case4" "$(journal_last_detail satellite_rolled)" "testmode=1"
 if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[case4] OK: rc=0 (non-fatal contract)"; else echo "[case4] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
 stop_listeners || FAIL=1
 
@@ -718,6 +722,10 @@ assert_absent "caseP4" "$OUT" "FAILED"
 assert_absent "caseP4" "$OUT" "satellite rolled: ok"
 assert_journal "caseP4" "satellite_rolled" "satellite rolled: UNDETERMINED host-unresolved (unit=ensemble-satellite-views@sandbox.service port=$LISTEN_PORT"
 if [ "$P4_WALL" -lt 5 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseP4] OK: undetermined verdict in ${P4_WALL}s (no wait budget burned)"; else echo "[caseP4] FAIL: took ${P4_WALL}s (the wait budget was polled)"; FAIL=1; fi
+
+# Emission site 1 (host-unresolved) carries the testmode=1 disclosure (B1(ii), 2026-12-23):
+# the seam was armed for this target, so its row can never read like a production verdict.
+assert_contains "caseP4" "$(journal_last_detail satellite_rolled)" "testmode=1"
 if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseP4] OK: rc=0 (non-fatal contract)"; else echo "[caseP4] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
 # restore the pack's default stub shape for the legs that follow
 printf '%s\n' "$FAKE_UNIT" > "$SATHB_STUB_UNIT"
@@ -887,6 +895,10 @@ sleep 0.5
 run_check "caseR1"
 assert_contains "caseR1" "$OUT" "satellite rolled: FAILED stale-release (running=v0.32.114 promoted=v0.32.131"
 assert_journal "caseR1" "satellite_rolled" "satellite rolled: FAILED stale-release (running=v0.32.114 promoted=v0.32.131"
+
+# Emission site 4 (stale-release) carries the testmode=1 disclosure (B1(ii), 2026-12-23):
+# the seam was armed for this target, so its row can never read like a production verdict.
+assert_contains "caseR1" "$(journal_last_detail satellite_rolled)" "testmode=1"
 if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseR1] OK: rc=0 (non-fatal contract)"; else echo "[caseR1] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
 stop_listeners || FAIL=1
 
@@ -897,6 +909,10 @@ sleep 0.5
 run_check "caseR2"
 assert_contains "caseR2" "$OUT" "satellite rolled: UNDETERMINED release-unresolved"
 assert_journal "caseR2" "satellite_rolled" "satellite rolled: UNDETERMINED release-unresolved"
+
+# Emission site 3 (release-unresolved) carries the testmode=1 disclosure (B1(ii), 2026-12-23):
+# the seam was armed for this target, so its row can never read like a production verdict.
+assert_contains "caseR2" "$(journal_last_detail satellite_rolled)" "testmode=1"
 if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseR2] OK: rc=0 (non-fatal contract)"; else echo "[caseR2] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
 stop_listeners || FAIL=1
 
@@ -908,6 +924,10 @@ OUT="$(ENSEMBLE_SATELLITES_HANDBACK_PROMOTED= satellite_handback_check 2>&1)"
 RC=$?
 assert_contains "caseR3" "$OUT" "satellite rolled: UNDETERMINED release-unknown"
 assert_journal "caseR3" "satellite_rolled" "satellite rolled: UNDETERMINED release-unknown"
+
+# Emission site 2 (release-unknown) carries the testmode=1 disclosure (B1(ii), 2026-12-23):
+# the seam was armed for this target, so its row can never read like a production verdict.
+assert_contains "caseR3" "$(journal_last_detail satellite_rolled)" "testmode=1"
 if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseR3] OK: rc=0 (non-fatal contract)"; else echo "[caseR3] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
 stop_listeners || FAIL=1
 
@@ -987,6 +1007,23 @@ assert_contains "caseR7" "$(journal_last_detail satellite_rolled)" "testmode=1"
 if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseR7] OK: rc=0 (the seam honoured with the marker — the fake tree's release is read)"; else echo "[caseR7] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
 stop_listeners || FAIL=1
 
+echo "=== case R8: a MALFORMED unit spec (no @<env>.service) => UNRESOLVED => the target is skipped (never a verdict) and the seam FAILS CLOSED ==="
+fresh_install "caseR8"
+unset _SAT_SELF_ENV_DONE _SAT_SELF_ENV
+rm -f "$SCRATCH/hb-log-r8"
+OUT="$(ENSEMBLE_SATELLITES_HANDBACK_TARGETS="ensemble-satellite-views.service|$LISTEN_PORT|/views/livez" ENSEMBLE_SATELLITES_HANDBACK_HOST=127.0.0.1 ENSEMBLE_UPGRADE_LOG_FILE="$SCRATCH/hb-log-r8" satellite_handback_check 2>&1)"
+RC=$?
+R8_LOG="$(cat "$SCRATCH/hb-log-r8" 2>/dev/null || true)"
+assert_contains "caseR8" "$R8_LOG" "the unit name carries no @<env>.service token, so the env is unresolved"
+# The skip row is written FIRST, then the loop's own "skipped (no targets)" row
+# (nothing was parsed) — so the LAST row is not the skip row: assert the skip
+# row EXISTS in the journal instead.
+R8_SKIP_ROWS="$("${PYSCRUB[@]}" python3 -c 'import json,sys; j=json.load(open(sys.argv[1])); print(sum(1 for e in j.get("history",[]) if e.get("event")=="satellite_handback" and "no @<env>.service token" in e.get("detail","")))' "$INSTALL_DIR/releases/state.json" 2>/dev/null || printf '0')"
+if [ "${R8_SKIP_ROWS:-0}" -ge 1 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseR8] OK journal [satellite_handback]: the malformed-spec skip row exists ($R8_SKIP_ROWS)"; else echo "[caseR8] FAIL journal [satellite_handback]: the malformed-spec skip row is missing"; FAIL=1; fi
+# A skipped target produces NO verdict row at all — the fresh journal carries none.
+assert_absent "caseR8" "$(journal_last_detail satellite_rolled)" "satellite rolled:"
+if [ "$RC" -eq 0 ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[caseR8] OK: rc=0 (a malformed spec is skipped, never a verdict; the seam fails closed)"; else echo "[caseR8] FAIL: rc=$RC (must be 0)"; FAIL=1; fi
+
 echo "=== tripwire + syntax legs (LAST — they cover every leg above) ==="
 TRIP="$(grep -c 'TRIPWIRE' "$SATHB_STUB_LOG" 2>/dev/null || true)"
 if [ "${TRIP:-1}" = "0" ]; then PASS_COUNT=$((PASS_COUNT+1)); echo "[tripwire] OK: stub log clean (the real systemctl was never reachable)"; else echo "[tripwire] FAIL: $TRIP TRIPWIRE line(s) in the stub log"; FAIL=1; fi
@@ -1004,7 +1041,7 @@ fi
 # — a cut line range once removed case 2's body and the pack still printed a
 # number). 99 = the 97 of cycle 3 + the two effective-knob assertions (case1,
 # caseP7). This check adds nothing to the count; it only fails on a mismatch.
-EXPECTED_ASSERTIONS=112
+EXPECTED_ASSERTIONS=121
 if [ "$PASS_COUNT" -eq "$EXPECTED_ASSERTIONS" ]; then
     echo "[count] OK: exactly $PASS_COUNT assertions passed (expected $EXPECTED_ASSERTIONS)"
 else

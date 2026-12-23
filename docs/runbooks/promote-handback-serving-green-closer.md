@@ -518,13 +518,15 @@ Environment:
   `VERSION`). Unset ⇒ the `release-unknown` verdict, never a false ok.
 - `ENSEMBLE_PROC_ROOT=<dir>` — **TEST-ONLY** (2026-12-22, M3): honoured
   **only** when `ENSEMBLE_SATELLITES_HANDBACK_TESTMODE=1` is also set AND the
-  resolved self-env is **NOT live** (dev/sandbox only — 2026-12-23). Default
-  `/proc`. In a LIVE promote the seam is **disabled with a loud warn** (it can
-  never arm there), and an UNRESOLVED self-env **fails closed** (the seam is
-  disabled). When the seam IS honoured, every `satellite_rolled` row it
-  produces carries the disclosure **`testmode=1`** — a redirected read can
-  never be mistaken for a production verdict (the ROW is marked, not merely
-  the narrative log). This is NOT an operator knob.
+  target's unit name carries a **non-live** `@<env>.service` token (dev/sandbox
+  only — 2026-12-23; the token IS the gate: the target's own identity). Default
+  `/proc`. For a **live** token the seam is **disabled with a loud warn** (it
+  can never arm in a live promote), and an UNRESOLVED token (no `@`, or an
+  empty segment) **fails closed** — the target is skipped and the seam stays
+  off. When the seam IS honoured, every `satellite_rolled` row it produces
+  carries the disclosure **`testmode=1`** — a redirected read can never be
+  mistaken for a production verdict (the ROW is marked, not merely the
+  narrative log). This is NOT an operator knob.
 - The comparison is BYTE-IDENTICAL on the v-prefixed basename (`v0.32.131` ==
   `v0.32.131`): a non-v label reads as a MISMATCH — a FAILED verdict, never a
   false ok.

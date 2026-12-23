@@ -552,10 +552,12 @@ retries the roll. The promote exports `ENSEMBLE_SATELLITES_HANDBACK_PROMOTED`
 The `ENSEMBLE_PROC_ROOT` seam is **TEST-ONLY** — see the hand-back runbook
 §11.0 (`docs/runbooks/promote-handback-serving-green-closer.md`): it is
 honoured only with `ENSEMBLE_SATELLITES_HANDBACK_TESTMODE=1` AND a non-live
-self-env; in a LIVE promote it is **disabled with a loud warn** (it can never
-arm there) and an unresolved self-env fails closed. Every row a seam-read
-produces carries the `testmode=1` disclosure, so a redirected read can never
-be mistaken for a production verdict.
+`@<env>.service` token in the target's unit name (the token is the gate — the
+target's own identity); for a live token it is **disabled with a loud warn**
+(it can never arm in a live promote), and an unresolved token (no `@`) fails
+closed — the target is skipped. Every row a seam-read produces carries the
+`testmode=1` disclosure, so a redirected read can never be mistaken for a
+production verdict.
 
 After every successful promote — post-commit, with the main readyz-green — the promote
 executor runs a bounded wait (default **90 s** per managed deployment; the v1 armed

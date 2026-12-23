@@ -25,7 +25,7 @@ re-certification on the merged tree is owed.
    itself no longer decides, and it no longer swallows the announce in a `2>/dev/null` subshell.
 2. **The journal row carries the disclosure.** Every `satellite_rolled` row this target produces
    carries **`testmode=1`** when the seam was used (all six row sites in the check). Measured in the
-   pack: R1's row reads `… release=v0.32.131 elapsed=1s) testmode=1` and R7's likewise; R6's (the
+   pack: R1's row reads `… release=v0.32.131 elapsed=0s) testmode=1` and R7's likewise; R6's (the
    seam NOT used) carries none — both pinned by the pack.
 3. **The false statements are corrected.** The code comment that claimed "never a production verdict"
    and BOTH runbook passages (`promote-handback-serving-green-closer.md` §11.0 and

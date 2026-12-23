@@ -15375,8 +15375,12 @@ _satellite_handback_check_target() {
     # the seam WAS used — a redirected read can never be mistaken for a
     # production verdict (the ROW is marked, not merely the narrative log).
     local env_token seam=0 seam_mark=""
-    env_token="${unit#*@}"
-    env_token="${env_token%%.*}"
+    # A MALFORMED spec (no `@`, or an empty env segment) is UNRESOLVED ⇒ the
+    # seam FAILS CLOSED (2026-12-23): the token is NEVER the whole unit name.
+    env_token=""
+    case "$unit" in
+        *@*) env_token="${unit#*@}"; env_token="${env_token%%.*}" ;;
+    esac
     if [ "${ENSEMBLE_PROC_ROOT:-/proc}" != "/proc" ]; then
         case "$env_token" in
             live)
@@ -15624,6 +15628,19 @@ satellite_handback_check() {
             journal_history_append satellite_handback "satellite handback: skipped (malformed target)" || true
             continue
         fi
+        # B1 (2026-12-23): the unit name must carry the @<env>.service token —
+        # it is the deployment's identity AND the proc-root seam's gate. A name
+        # without it is UNRESOLVED: the target is SKIPPED (never a verdict) and
+        # the seam fails CLOSED for it.
+        case "$unit" in
+            *@*)
+                ;;
+            *)
+                _warn "satellite handback: malformed target '$t' — the unit name carries no @<env>.service token, so the env is unresolved (the proc-root seam fails CLOSED); target skipped"
+                journal_history_append satellite_handback "satellite handback: skipped (malformed target — no @<env>.service token)" || true
+                continue
+                ;;
+        esac
         port="${rest%%|*}"
         livez="${rest#*|}"
         case "$port" in
