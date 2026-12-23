@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## [Unreleased] — 2026-12-22
+## [v0.32.137] — 2026-12-23
 
 ### Futurer agent (futurer-agent, agents-only+ari-prompt) — the dreamer-leader decision agent lands with its charter, its two roster seats, and a read-only grant surface (stage-only, no promote) — 2026-12-22/23
 
