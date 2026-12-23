@@ -117,14 +117,24 @@ async def test_mutation_c2_an_unanswerable_read_must_count(tmp_path):
     the (c2) property — the behavioural pin in ``test_monitor.py`` goes RED
     against it (the mutant's attempt counter stays at 0)."""
     source = Path(MO.__file__).read_text()
-    anchor = "            cycle = self._cycle(key)\n            cycle.attempts += 1"
+    # D1 (2026-12-23) moved a cooldown consult between the cycle lookup and
+    # the increment; the anchor is the increment + the unknown branch's OWN log
+    # line (no other ladder counts with this message).
+    anchor = (
+        "            cycle.attempts += 1\n"
+        "            attempt = cycle.attempts\n"
+        '            self._logger.info(\n'
+        '                "satellite re-ensure stand-down: the satellite health could not "'
+    )
     assert anchor in source, "the M6-lesson anchor is gone from monitor.py"
     target = tmp_path / "mutant_monitor_c2.py"
     target.write_text(
         source.replace(
             anchor,
-            "            cycle = self._cycle(key)\n"
-            "            pass  # MUTATION: the unknown read is not counted",
+            "            pass  # MUTATION: the unknown read is not counted\n"
+            "            attempt = cycle.attempts\n"
+            '            self._logger.info(\n'
+            '                "satellite re-ensure stand-down: the satellite health could not "',
             1,
         )
     )
