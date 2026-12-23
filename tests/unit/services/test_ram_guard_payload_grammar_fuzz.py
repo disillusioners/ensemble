@@ -60,20 +60,32 @@ TIMEOUT_RE = re.compile(r"\btimeout\s+\d+[smhd]?\s+(.+?)\s*$")
 def attached_forms() -> list:
     """``(wrapper, flag, attached form, spaced twin)`` — FROM THE SOURCE."""
     forms = []
+    for wrapper, flag in enumerated_value_flags():
+        if flag.startswith("--"):
+            attached = "%s %s=%s" % (wrapper, flag, SAMPLE_VALUE)
+        else:
+            attached = "%s %s%s" % (wrapper, flag, SAMPLE_VALUE)
+        spaced = "%s %s %s" % (wrapper, flag, SAMPLE_VALUE)
+        if wrapper in TRIPWIRE_OPERAND_PREFIX_WRAPPERS:
+            # `flock <file> <cmd>` — the FIRST operand is the lock
+            # FILE, so the payload follows the file.
+            attached = "%s %s" % (attached, OPERAND_SAMPLE)
+            spaced = "%s %s" % (spaced, OPERAND_SAMPLE)
+        forms.append((wrapper, flag, attached, spaced))
+    return forms
+
+
+def enumerated_value_flags() -> list:
+    """``(wrapper, flag)`` — EVERY value flag over EVERY transparent wrapper.
+
+    The enumeration walks the guard's OWN tables, never a hand-picked list,
+    so a new value flag in the source is covered the day it lands.
+    """
+    flags = []
     for wrapper in sorted(TRIPWIRE_TRANSPARENT_TOKENS):
         for flag in sorted(WRAPPER_VALUE_FLAGS.get(wrapper, frozenset())):
-            if flag.startswith("--"):
-                attached = "%s %s=%s" % (wrapper, flag, SAMPLE_VALUE)
-            else:
-                attached = "%s %s%s" % (wrapper, flag, SAMPLE_VALUE)
-            spaced = "%s %s %s" % (wrapper, flag, SAMPLE_VALUE)
-            if wrapper in TRIPWIRE_OPERAND_PREFIX_WRAPPERS:
-                # `flock <file> <cmd>` — the FIRST operand is the lock
-                # FILE, so the payload follows the file.
-                attached = "%s %s" % (attached, OPERAND_SAMPLE)
-                spaced = "%s %s" % (spaced, OPERAND_SAMPLE)
-            forms.append((wrapper, flag, attached, spaced))
-    return forms
+            flags.append((wrapper, flag))
+    return flags
 
 
 def shape_rows() -> list:
@@ -139,6 +151,25 @@ class TestTheFuzzCorpusIsReal:
 
     def test_the_shape_set_is_not_empty(self):
         assert len(SHAPE_ROWS) >= 32, len(SHAPE_ROWS)
+
+    def test_the_shape_set_is_the_416_rows_the_runbook_pins(self):
+        """**416 rows — the number the runbook quotes everywhere (B-item).**
+
+        Only a ``>= 32`` floor was asserted, so the "416 rows this lane
+        pins" claim was unbacked: a value flag dropped from a wrapper's
+        table would have moved the matrix without moving a single pin, and
+        every "416" in the runbook would have silently become a lie.
+
+        The composition is pinned with the total: the value flags over the
+        transparent wrappers, times the 4 payload shapes, times the 2
+        scripts.
+        """
+        flags = enumerated_value_flags()
+        assert len(flags) == 52, sorted(flags)
+        wrappers = {wrapper for wrapper, _flag in flags}
+        assert len(wrappers) == 11, sorted(wrappers)
+        assert len(SHAPE_ROWS) == 52 * 4 * 2, len(SHAPE_ROWS)
+        assert len(SHAPE_ROWS) == 416, len(SHAPE_ROWS)
 
     def test_the_repo_corpus_is_not_empty(self):
         assert len(REPO_COMMANDS) >= 100, len(REPO_COMMANDS)

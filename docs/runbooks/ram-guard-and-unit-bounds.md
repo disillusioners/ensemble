@@ -2070,7 +2070,12 @@ breaks are **8**, while against `ee418c084` (which already carries that grammar)
 are **8** and the **82-row FAMILY set** still misses **100** (50 attached forms + 50 twins). The
 in-repo harness (`scripts/ram_guard_payload_grammar_differential.py`, iteration 003) PRINTS the
 asymmetry on its own output — the base's root-scan rows are SKIPPED and the skip is counted — so a
-figure is never read against the wrong base.
+figure is never read against the wrong base. **The counts, stated (iteration 003):** against
+`449fa5aa1` the base half skips **258** root-scan rows and **853** verdict slots are NOT COMPARABLE
+(one side has no such detector), so **1334** commands are compared and only the unit-spawn half of the
+difference is attributable to the base. Against a base that DOES carry the root-scan detector
+(`7b50b5f98`, `ee418c084`) the comparable set is the same 1334 commands with **0** not-comparable
+slots.
 
 **MEASURED (iteration 004 — the runners and the lock file).** The extended fuzz (**1371 DISTINCT
 COMMANDS** — see the counting convention below: the 416-row shape set with its twins, the **82-row
@@ -2212,7 +2217,21 @@ reason:**
   token is returned as a candidate and the chase finds the payload). **NAMED, not re-classified** —
   the same treatment as the `xargs` eof pair below: moving `--replace` in the guard's own table moves
   the ENUMERATED matrix (the 416 rows this lane pins), and an explicit entry in the guard's own table
-  always wins over a twin.
+  always wins over a twin. **The class is UNREPORTED** (iteration 003, R5 ii): `tripwire_coverage_flags`
+  returns `[]` for every shape in it — exactly like the depth cap, the coverage limit is not observable
+  from the flags, and that is stated here rather than left to be discovered.
+  **THE CONTAINMENT IMPACT (iteration 003, R5 iv).** An ALLOWED unit mint lands **OUTSIDE the capped
+  cgroup**: the tripwire is the only barrier against a contained payload minting its own unit when the
+  fence is OFF (§K.3.d), so this class is a RAM-BUDGET ESCAPE, not a paper inconsistency. **The
+  mitigation is the bus-deny fence `RAM_GUARD_EXEC_DENY_UNIT_SPAWN`** (default **OFF**): it denies the
+  child unit access to BOTH bus sockets, so a minted unit cannot reach a manager to mint anything.
+  **THE HOST CAVEAT — DO NOT SEND OPERATORS TO A CONTROL THAT CANNOT WORK HERE:** on this host's
+  **rootless USER manager the fence is NOT enforceable** — the mount-ns property family
+  (`InaccessiblePaths=`) is accepted but NOT enforced there, and the code FAILS CLOSED rather than
+  arming a silent control (`UnenforcedDenyFence`,
+  `daemon/services/ram_guard/platform/linux_cgroup.py:624-634`). The mitigation is real ONLY where the
+  mount-ns family is enforced (the system bus); on the user bus the residual is closed by nothing but
+  the tripwire.
 * `xargs -e` vs `xargs --eof` — the guard's own tables classify the two forms DIFFERENTLY (`--eof`
   takes a value, `-e` does not) although this host's `xargs --help` reads them as ONE option — and it
   reads the value as **OPTIONAL** (`-e, --eof[=END]`; the separate `-E END` is the one that requires
@@ -2225,6 +2244,54 @@ reason:**
   is therefore **UNKNOWN** — the fail-toward-refusal answer: the token after it is consumed AND
   returned as a CANDIDATE, so the payload behind it is still seen (`ionice -n 3 systemd-run …` is
   REFUSED).
+* `env -S` / `env --split-string` — **named like `ionice` (iteration 003).** Both forms are UNKNOWN to
+  the guard (`_wrapper_flag_kind("env", "-S")` = `unknown`), so the token after is consumed AND
+  returned as a candidate — but the candidate is a STRING (`'systemd-run --unit=escape true'`), and a
+  string is not chased. Measured at the tip: `env -S 'systemd-run --unit=escape true'` and
+  `env --split-string='systemd-run --unit=escape true'` are **ALLOWED** on both detectors with
+  `tripwire_coverage_flags = []`. This is the `wrapper --script '…'` member of the residual list,
+  named with its own instance so it is not mistaken for a covered case. The real `env -S` splits its
+  argument into arguments — the guard has no rule for it. **UNREPORTED**, like the depth cap.
+* **the multi-argument `eval`** (iteration 003) — `_payload_context` takes ONE token as `eval`'s
+  script (`tokens[position + 1]`), but `eval` CONCATENATES its arguments and re-parses the result.
+  Measured at the tip: `eval foo 'systemd-run --unit=escape true'` is **ALLOWED** on both detectors
+  with `flags = []` (the chased script is `foo`), while `eval systemd-run --unit=escape true` is
+  REFUSED. **UNREPORTED.**
+* **the lock wrapper with FILE + FLAG + COMMAND** (iteration 003) — `flock <file> -n <cmd>`: the
+  operand-wrapper tail starts at the token after the file, which is the FLAG, so the flag is taken for
+  the command position and the real command behind it is not chased. Measured at the tip:
+  `flock /tmp/l -n systemd-run --unit=escape true` and `flock /tmp/l -w 5 systemd-run …` are
+  **ALLOWED** on both detectors with `flags = []`. (The flag-BEFORE-file forms ARE refused — the
+  residual is specifically file-then-flag.) **UNREPORTED.**
+* **the runner's long GROUP/USER form with the bare USER word** (iteration 003) — `su --group root
+  systemd-run …`: the long form resolves to its short twin (`-g`, value-taking), the value `root` is
+  consumed, and the scan then reads `systemd-run` as the runner's bare USER word rather than as the
+  command. Measured at the tip: `su --group root systemd-run --unit=escape true` and
+  `runuser --group root systemd-run …` are **ALLOWED** on both detectors with `flags = []`, while
+  `runuser --user root systemd-run …` is REFUSED. **UNREPORTED.**
+
+**THE TWO GUARDS IN THIS REPOSITORY DISAGREE on two `xargs` short flags (iteration 003 — STATED, not
+fixed).** This module (`ram_guard`) classifies `xargs -L` (`--max-lines`) and `xargs -s`
+(`--max-chars`) as **NO-VALUE** flags, so the token after them is NOT consumed and is seen as a
+command position. The bash lane's pure matcher (`daemon/tools/_systemctl_guard.py`,
+`_XARGS_VALUE_OPTIONS`) classifies the SAME two flags as **VALUE-TAKING**, so it consumes the next
+token. **GNU findutils 4.9.0 on this host requires a value for both** (`-L, --max-lines=MAX-LINES`,
+`-s, --max-chars=MAX-CHARS`), so the ram_guard side is the one that is wrong about the grammar — but
+its error is the **SAFE** direction: it over-refuses (`xargs -L systemd-run …` is REFUSED here), it
+does not under-refuse. The disagreement is stated so a reader does not assume the two guards are one
+model; aligning them is a follow-up lane (aligning the ram_guard side would MOVE the enumerated
+matrix).
+
+**THE PRE-EXISTING BASH ROGUE-CONTAINMENT OVERLAY MASKS THIS MODULE'S TYPED REFUSAL REASON FOR OUR OWN
+UNIT NAME (iteration 003 — STATED, not fixed).** In `daemon/tools/bash.py` the rogue-containment
+`pkill` overlay guard runs BEFORE this module's tripwire and returns its OWN message
+(`ERROR: refused by the rogue-containment pkill overlay guard — …`) as soon as a command matches the
+live-ensemble pattern. A command that BOTH names our own unit/install root AND trips this module's
+tripwire therefore surfaces the OVERLAY's reason, never this module's typed
+`unit-spawn-refused` / `root-fs-scan-refused` — the typed reason is masked, and an operator reading
+the tool output cannot tell which control fired. Both refusals are correct; the LOSS is in the
+nameability, not the safety. Pre-existing and out of this lane's scope — named here so the next
+reader does not read the overlay's message as the tripwire's.
 
 **THE CONTRACT IS TEXTUAL — "a command that NAMES the ROOT (`/`)" (step 3b).** The tripwire reads
 the COMMAND TEXT. It resolves **NO** paths and follows **NO** symlinks: a command that names a

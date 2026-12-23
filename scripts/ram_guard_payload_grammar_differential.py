@@ -468,16 +468,39 @@ def main() -> int:
             len(base_measured["class_misses"]),
         )
     )
+    # ── THE EXIT CONTRACT (iteration 003) ──
+    # The runbook credits this harness with exiting non-zero on a
+    # REPO-CORPUS VERDICT CHANGE, and the count used to be computed for the
+    # printout only — so that leg of the contract was UNREACHABLE.  The
+    # repo-corpus change count is now PART of the exit contract, and the
+    # contract is printed as its own line so the claim is checkable.
+    repo_commands = set(repo_pack_commands())
+    repo_corpus_changes = [row for row in changed if row[0] in repo_commands]
+    regressions += len(repo_corpus_changes)
     print(
-        "  repo-corpus verdict changes : %d"
-        % len(
-            [
-                row
-                for row in changed
-                if row[0] in set(repo_pack_commands())
-            ]
+        "  repo-corpus verdict changes : %d" % len(repo_corpus_changes)
+    )
+    print("")
+    print("  THE EXIT CONTRACT — the harness exits NON-ZERO when ANY of these is non-zero:")
+    print(
+        "    tip shape-set misses %d | tip shape-set control breaks %d"
+        % (
+            len(tip_measured["shape_misses"]),
+            len(tip_measured["shape_control_breaks"]),
         )
     )
+    print(
+        "    tip family-set misses %d | tip family-set control breaks %d"
+        % (
+            len(tip_measured["family_misses"]),
+            len(tip_measured["family_control_breaks"]),
+        )
+    )
+    print("    tip class-set misses %d" % len(tip_measured["class_misses"]))
+    print("    tip repo-corpus refusals %d" % len(tip_measured["repo_refusals"]))
+    print("    tip named-control refusals %d" % len(tip_measured["control_refusals"]))
+    print("    repo-corpus verdict CHANGES %d" % len(repo_corpus_changes))
+    print("    TOTAL %d  (must be 0)" % regressions)
     ok = regressions == 0
     print("  VERDICT: %s" % ("PASS" if ok else "FAIL"))
 
@@ -491,6 +514,7 @@ def main() -> int:
                     "base_totals": base_totals,
                     "tip_totals": tip_totals,
                     "verdict_changes": [list(row) for row in changed],
+                    "repo_corpus_changes": len(repo_corpus_changes),
                     "regressions": regressions,
                 },
                 indent=2,

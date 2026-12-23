@@ -125,6 +125,31 @@ WRAPPER_VALUE_FLAGS = {
             "-n",
             "--max-args",
             "-I",
+            # ⚠ THE VALUE-DIRECTION CLASS (iteration 003, R5 iii — NAMED
+            # here, NOT re-classified).  This host's `xargs --help` (GNU
+            # findutils 4.9.0) reads:
+            #
+            #     -i, --replace[=R]    replace R in INITIAL-ARGS with names
+            #
+            # The value is OPTIONAL (`[=R]`) and the SHORT twin is `-i`, so
+            # `xargs --replace systemd-run …` really runs `systemd-run` —
+            # but this table calls `--replace` VALUE-TAKING, so the guard
+            # swallows the payload as the flag's value and the command is
+            # ALLOWED (measured; the `=`-attached form and `-i` are
+            # REFUSED — the same command, three verdicts).  The token is
+            # consumed and never returned as a candidate, so the candidate
+            # chase never starts: this is the UNKNOWN direction's mirror
+            # image, and the chase cannot close it.
+            #
+            # It is NOT re-classified here because moving this entry MOVES
+            # THE ENUMERATED MATRIX (416 -> 400) and the trade is not a pure
+            # improvement: 10 flips over 989 commands, of which 4 root-scan
+            # rows go REFUSED -> ALLOWED (one detector's coverage traded for
+            # the other's), and the class is NOT reported by
+            # `tripwire_coverage_flags`.  A dedicated follow-up lane owns
+            # the table change.  The full statement, the containment impact
+            # and the `RAM_GUARD_EXEC_DENY_UNIT_SPAWN` mitigation (with its
+            # user-bus caveat) are in the runbook's residual list.
             "--replace",
             "-d",
             "--delimiter",
