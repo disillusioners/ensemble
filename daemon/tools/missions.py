@@ -91,6 +91,7 @@ from pydantic import BaseModel, Field
 
 from ._schema_registry import tool
 from ._tool_registry import register_tool_category
+from .job_queue import guard_service_tools
 
 # 7d4a3bd9 false-completion fix (2026-09-26) — Fix 1 unverified surface.
 # Rendered as the get_mission / list_missions ``liveness`` VALUE when the
@@ -145,6 +146,21 @@ AWAIT_MISSION_DEFAULT_POLL_INTERVAL: float = 2.0
 # fan-outs are common in this system).
 LIST_MISSIONS_DEFAULT_LIMIT: int = 50
 LIST_MISSIONS_MAX_LIMIT: int = 200
+
+
+#: The service slots each MISSION tool needs at CALL time.
+#:
+#: The mission family is built UNCONDITIONALLY — the resolver is resolved
+#: LATE (at CALL time, through the live manager) and an absent resolver is
+#: a CALL OUTCOME (the house typed refusal envelope + a structured reason
+#: line), never a silent shrink of the surface. See the
+#: "LATE-BOUND SERVICE SLOTS + CALL-TIME REFUSAL GUARD" block in
+#: ``daemon/tools/job_queue.py`` for the full rationale.
+MISSION_TOOL_SERVICE_SLOTS: dict[str, tuple[str, ...]] = {
+    "get_mission": ("mission_resolver",),
+    "await_mission": ("mission_resolver",),
+    "list_missions": ("mission_resolver",),
+}
 
 
 # Liveness values accepted by the ``list_missions`` ``liveness``
@@ -920,7 +936,18 @@ def create_mission_tools(
         "is omitted (use `get_mission` for that)."
     )
 
-    return [get_mission, await_mission, list_missions]
+    # ── CALL-TIME service guard ─────────────────────────────────────
+    # The family is built UNCONDITIONALLY (the tool NAME SET is constant
+    # across the wired and the unwired construction state); the resolver
+    # is resolved at CALL time — through the live manager when the
+    # factory was handed a late-bound proxy — and the house typed refusal
+    # envelope comes back when it is absent.
+    return guard_service_tools(
+        [get_mission, await_mission, list_missions],
+        {"mission_resolver": mission_resolver},
+        MISSION_TOOL_SERVICE_SLOTS,
+        event="mission_tool_service_unavailable",
+    )
 
 
 __all__ = [

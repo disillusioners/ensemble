@@ -276,7 +276,11 @@ from .inner_soul import create_inner_soul_tool
 from .access_memory import create_access_memory_tool
 from .agent_mother import create_mother_tools
 from .project import create_project_tools
-from .job_queue import create_job_tools, create_mission_watch_tools
+from .job_queue import (
+    LateBoundService,
+    create_job_tools,
+    create_mission_watch_tools,
+)
 from .scheduling import create_scheduling_tools
 from .disk_watchdog import create_disk_watchdog_tools
 try:
@@ -2760,7 +2764,25 @@ def _make_instance_id_aware(
 
 
 def create_job_tools_if_available(manager, current_instance_id: str, agent_id: str, agent_tag: str | None = None) -> list:
-    """Create job tools if job services are available on the manager.
+    """Create the job tools — ALWAYS, with LATE-BOUND services.
+
+    THE CONTRACT (jobtool-loss lane, 2026-12-23): the tool NAME SET is
+    CONSTANT. This factory used to answer an UNWIRED manager with an EMPTY
+    list, so an instance built inside the boot window — the manager wires
+    its job services during the API lifespan startup (``daemon/api.py``),
+    AFTER an instance graph may already have been assembled — lost the
+    whole job family SILENTLY. The short surface was then bound into the
+    LLM and cached for the life of the process, so the loss was PERMANENT
+    for that instance.
+
+    The backing services are now resolved LATE — at CALL time, through the
+    LIVE manager reference (``LateBoundService``) — so:
+
+    * the family is built UNCONDITIONALLY (the surface never shrinks);
+    * a service wired AFTER this call is picked up on the next call;
+    * an absent service is a CALL OUTCOME — the house typed refusal
+      envelope (``503 SERVICE_UNAVAILABLE: ... not wired on this daemon``)
+      plus a structured reason line — never a silent ``[]``.
 
     Args:
         manager: InstanceManager holding job-queue services.
@@ -2771,15 +2793,21 @@ def create_job_tools_if_available(manager, current_instance_id: str, agent_id: s
             thread it into ``enqueue(agent_tag=...)``. Defaults to ``None``
             (base resolution) when the caller is not versioned.
     """
-    job_service = getattr(manager, '_job_queue_service', None)
-    if job_service is None:
-        return []
-    queue_mgmt_service = getattr(manager, '_job_queue_mgmt_service', None)
-    dead_letter_service = getattr(manager, '_dead_letter_service', None)
-    if queue_mgmt_service is None or dead_letter_service is None:
-        return []
+    # Late-bound slots: the LIVE manager reference, resolved at CALL time.
+    job_service = LateBoundService(
+        manager, "_job_queue_service", slot="job_service"
+    )
+    queue_mgmt_service = LateBoundService(
+        manager, "_job_queue_mgmt_service", slot="queue_mgmt_service"
+    )
+    dead_letter_service = LateBoundService(
+        manager, "_dead_letter_service", slot="dead_letter_service"
+    )
 
-    # Get watcher_repo from manager (may be None)
+    # Get watcher_repo from manager (may be None) — the watcher repository
+    # is an OPTIONAL service: its absence degrades EXPLICITLY inside the
+    # tool bodies ("Error: Watch functionality not available"), it never
+    # shrinks the surface, so it keeps its construction-time resolution.
     watcher_repo = getattr(manager, '_watcher_repo', None)
 
     return create_job_tools(
@@ -2795,7 +2823,7 @@ def create_job_tools_if_available(manager, current_instance_id: str, agent_id: s
 
 
 def create_mission_tools_if_available(manager) -> list:
-    """Create mission tools if a ``MissionResolver`` is wired into the manager.
+    """Create the mission tools — ALWAYS, with a LATE-BOUND resolver.
 
     M2 (mission-class, 2026-09-02, ``feature/mission-class``) — the agent
     tool surface for the mission read-model projection. The three
@@ -2803,29 +2831,29 @@ def create_mission_tools_if_available(manager) -> list:
     are READ-ONLY via the resolver; no DB writes, no mission-class
     writes of any kind. Census stays at 23.
 
-    The resolver is stored on the manager by the API lifespan startup
-    (``daemon/api.py`` — same wiring shape as
-    ``manager._work_resolver``). Test doubles and partial-wiring
-    scenarios that have not yet constructed the resolver fall back to
-    an empty tool list (fail-open: tools are unavailable, not raising).
+    THE CONTRACT (jobtool-loss lane, 2026-12-23): the family is built
+    UNCONDITIONALLY. It used to answer a manager without a resolver with
+    an EMPTY list — a SILENT shrink of the surface for an instance built
+    inside the boot window. The resolver is now resolved at CALL time
+    through the LIVE manager reference, so an absent resolver is a CALL
+    OUTCOME (the house typed refusal envelope + a structured reason line),
+    never a construction-time shrink.
 
     Args:
         manager: The :class:`InstanceManager` instance; only
-            ``getattr(manager, '_mission_resolver', None)`` is touched.
+            ``_mission_resolver`` is touched, and only at CALL time.
 
     Returns:
-        A list of the three mission tools (empty when the resolver is
-        not yet wired — partial-init / test stubs).
+        A list of the three mission tools.
     """
-    resolver = getattr(manager, '_mission_resolver', None)
-    if resolver is None:
-        return []
+    resolver = LateBoundService(
+        manager, "_mission_resolver", slot="mission_resolver"
+    )
     return create_mission_tools(resolver)
 
 
 def create_mission_watch_tools_if_available(manager, current_instance_id: str) -> list:
-    """Create the mission-watch tool if the mission resolver AND the job
-    service are wired on the manager.
+    """Create the mission-watch tool — ALWAYS, with LATE-BOUND services.
 
     Toolset reshape (2026-09-19, ``feature/mission-watch-toolset``) —
     ``watch_mission`` is the durable mission watch (resolver front-end +
@@ -2835,27 +2863,34 @@ def create_mission_watch_tools_if_available(manager, current_instance_id: str) -
     terminal notification), plus the watcher/task repositories for row
     minting and receipt enumeration.
 
-    Same wiring-check posture as the sibling ``*_if_available`` factories:
-    when the services are NOT yet wired (test doubles / partial init)
-    this returns an EMPTY tool list instead of raising — instance boot
-    never blocks on the wiring check. Scope note: that guarantee covers
-    the wiring lookup only; an exception raised INSIDE the underlying
-    ``create_mission_watch_tools`` construction still propagates.
+    THE CONTRACT (jobtool-loss lane, 2026-12-23): the tool is built
+    UNCONDITIONALLY — the old factory answered an unwired manager with an
+    EMPTY list, which silently dropped ``watch_mission`` from the surface
+    of an instance built inside the boot window. The job service and the
+    resolver are resolved at CALL time through the LIVE manager, and an
+    absent one is a CALL OUTCOME (the house typed refusal envelope + a
+    structured reason line).
+
+    The watcher/task repositories keep their OPTIONAL, construction-time
+    resolution: their absence degrades EXPLICITLY inside the tool body
+    ("Error: Watch functionality not available"), it never shrinks the
+    surface.
 
     Args:
         manager: The :class:`InstanceManager` instance; only
-            ``getattr(manager, '_job_queue_service'/'_mission_resolver'/
-            '_task_repo'/'_watcher_repo', None)`` are touched.
+            ``_job_queue_service``/``_mission_resolver``/``_task_repo``/
+            ``_watcher_repo`` are touched.
         current_instance_id: The watching instance's ID.
 
     Returns:
-        A list with the single ``watch_mission`` tool (empty when the
-        services are not yet wired).
+        A list with the single ``watch_mission`` tool.
     """
-    job_service = getattr(manager, '_job_queue_service', None)
-    resolver = getattr(manager, '_mission_resolver', None)
-    if job_service is None or resolver is None:
-        return []
+    job_service = LateBoundService(
+        manager, "_job_queue_service", slot="job_service"
+    )
+    resolver = LateBoundService(
+        manager, "_mission_resolver", slot="mission_resolver"
+    )
     return create_mission_watch_tools(
         job_service=job_service,
         mission_resolver=resolver,
