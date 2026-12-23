@@ -650,6 +650,61 @@ class TestTheDepthBoundDuIsAllowed:
         """THE REFUSED CONTROL — these MUST stay refused."""
         assert command_is_root_fs_scan(command) != "", command
 
+    @pytest.mark.parametrize(
+        "command",
+        [
+            # THE BOUNDARY — the cap is INCLUSIVE.
+            "du -d 3 /",
+            "du --max-depth=3 /",
+            "du --max-depth 3 /",
+        ],
+    )
+    def test_a_depth_bound_at_the_cap_is_allowed(self, command):
+        """THE CAP BOUNDARY — ``N <= ROOT_SCAN_MAX_DEPTH`` is ALLOWED."""
+        assert command_is_root_fs_scan(command) == "", command
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            # ONE LEVEL OVER THE CAP — a bound is a bound only if it is
+            # SMALL: above the cap it is NO bound at all.
+            "du -d 4 /",
+            "du --max-depth=4 /",
+            "du --max-depth 4 /",
+            # THE DISGUISE — an unbounded scan wearing a depth bound.
+            "du -d 1000 /",
+            "du --max-depth=1000 /",
+            # THE MAX RULE — a later small ``-d`` can never launder an
+            # earlier huge one.
+            "du -d 1000 -d 1 /",
+            "du --max-depth=1000 --max-depth=1 /",
+            # THE UNREADABLE VALUES — no bound (the safe direction).
+            "du --max-depth=-1 /",
+            "du -d -1 /",
+            "du --max-depth=abc /",
+            "du -d abc /",
+            "du --max-depth= /",
+            # A MISSING value (the bound is the last token) — no bound.
+            # The ROOT operand comes FIRST, so the invocation still
+            # names the root while carrying an UNREADABLE bound.
+            "du / -d",
+            "du / --max-depth",
+        ],
+    )
+    def test_a_depth_bound_above_the_cap_stays_refused(self, command):
+        """THE CAP — above it, there is NO bound and the refusal stands."""
+        assert command_is_root_fs_scan(command) != "", command
+
+    def test_the_cap_is_the_named_constant(self):
+        """THE CAP IS A NAMED CONSTANT (never a literal in a predicate).
+
+        A later change to the cap is ONE edit here (the constant) plus
+        ONE test edit — the constant is the only place the number lives.
+        """
+        from daemon.services.ram_guard.spawn import ROOT_SCAN_MAX_DEPTH
+
+        assert ROOT_SCAN_MAX_DEPTH == 3, ROOT_SCAN_MAX_DEPTH
+
     def test_the_depth_bound_is_detected_in_the_du_walker(self):
         """The walker reports the bound from the SAME token walk.
 
@@ -658,29 +713,44 @@ class TestTheDepthBoundDuIsAllowed:
         disagree — the two are computed in one pass.
         """
         spawn = importlib.import_module("daemon.services.ram_guard.spawn")
-        paths, depth_bounded = spawn._root_scan_du_paths(["-d1", "/"])
+        paths, depth_bound = spawn._root_scan_du_paths(["-d1", "/"])
         assert paths == ["/"], paths
-        assert depth_bounded is True, depth_bounded
-        paths2, depth_bounded2 = spawn._root_scan_du_paths(["-sh", "/"])
+        assert depth_bound == 1, depth_bound
+        paths2, depth_bound2 = spawn._root_scan_du_paths(["-sh", "/"])
         assert paths2 == ["/"], paths2
-        assert depth_bounded2 is False, depth_bounded2
+        assert depth_bound2 is None, depth_bound2
         # ``-x`` alone never discharges the refusal (it bounds the
         # FILESYSTEM, not the DEPTH).
-        paths3, depth_bounded3 = spawn._root_scan_du_paths(["-x", "/"])
+        paths3, depth_bound3 = spawn._root_scan_du_paths(["-x", "/"])
         assert paths3 == ["/"], paths3
-        assert depth_bounded3 is False, depth_bounded3
+        assert depth_bound3 is None, depth_bound3
         # A value-taking letter BEFORE the ``d`` ends the scan: ``-Bd1``
         # is ``-B`` with the value ``d1`` — no depth bound.
-        paths4, depth_bounded4 = spawn._root_scan_du_paths(
+        paths4, depth_bound4 = spawn._root_scan_du_paths(
             ["-Bd1", "/"]
         )
-        assert depth_bounded4 is False, depth_bounded4
+        assert depth_bound4 is None, depth_bound4
         # The long form, attached value.
-        paths5, depth_bounded5 = spawn._root_scan_du_paths(
+        paths5, depth_bound5 = spawn._root_scan_du_paths(
             ["--max-depth=1", "/"]
         )
         assert paths5 == ["/"], paths5
-        assert depth_bounded5 is True, depth_bounded5
+        assert depth_bound5 == 1, depth_bound5
+        # THE MAX RULE — the effective bound is the MAXIMUM of the
+        # specifications the invocation carries.
+        paths6, depth_bound6 = spawn._root_scan_du_paths(
+            ["-d", "1000", "-d", "1", "/"]
+        )
+        assert depth_bound6 == 1000, depth_bound6
+        # AN UNREADABLE VALUE POISONS THE INVOCATION (a bound the guard
+        # cannot read is never a bound).
+        paths7, depth_bound7 = spawn._root_scan_du_paths(
+            ["-d", "abc", "/"]
+        )
+        assert depth_bound7 is None, depth_bound7
+        # A MISSING value (the bound is the last token) — no bound.
+        paths8, depth_bound8 = spawn._root_scan_du_paths(["-d"])
+        assert depth_bound8 is None, depth_bound8
 
 
 class TestTheDepthBoundIsCarriedInTheSource:
@@ -707,7 +777,7 @@ class TestTheDepthBoundIsCarriedInTheSource:
         import ast
 
         fn = self._du_walker_node()
-        # The walker returns a 2-tuple: (paths, depth_bounded).
+        # The walker returns a 2-tuple: (paths, depth_bound).
         returns = [
             n for n in ast.walk(fn) if isinstance(n, ast.Return)
         ]
@@ -715,7 +785,7 @@ class TestTheDepthBoundIsCarriedInTheSource:
         assert any(
             isinstance(ret.value, ast.Tuple) and len(ret.value.elts) == 2
             for ret in returns
-        ), "the du walker must return the depth flag alongside the paths"
+        ), "the du walker must return the depth bound alongside the paths"
 
     def test_the_segment_offender_consults_the_depth_flag(self):
         import ast
@@ -730,6 +800,32 @@ class TestTheDepthBoundIsCarriedInTheSource:
         )
         source_lines = source.splitlines()
         fn_source = "\n".join(source_lines[fn.lineno - 1 : fn.end_lineno])
-        assert "depth_bounded" in fn_source, (
-            "the segment offender must consult the depth flag"
+        assert "depth_bound" in fn_source, (
+            "the segment offender must consult the depth bound"
+        )
+
+    def test_the_cap_is_the_named_constant_in_the_predicate(self):
+        """THE CAP IS NEVER A LITERAL INSIDE A PREDICATE.
+
+        The predicate compares the depth bound against
+        :data:`ROOT_SCAN_MAX_DEPTH` — the constant, so a later change is
+        one edit (the constant) plus one test edit.
+        """
+        import ast
+
+        source = Path(spawn_module.__file__).read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        fn = next(
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "_root_scan_segment_offends"
+        )
+        names = {
+            node.id
+            for node in ast.walk(fn)
+            if isinstance(node, ast.Name)
+        }
+        assert "ROOT_SCAN_MAX_DEPTH" in names, (
+            "the predicate must compare against the named constant"
         )
