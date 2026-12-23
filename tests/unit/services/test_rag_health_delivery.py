@@ -214,6 +214,8 @@ def _scrub_env(monkeypatch):
         "ENSEMBLE_NOTIFY_USER_MAX_CHARS",
         "RAG_HEALTH_CAPTURE_ONLY",
         "RAG_HEALTH_CAPTURE_FILE",
+        "RAG_HEALTH_ALLOW_PROD_ROOM",
+        "RAG_HEALTH_TEST_ROOM_ID",
         # The credential key (and its deprecated alias) — a test must
         # never read the AMBIENT key; the Fernet tests set their OWN
         # test key explicitly.
@@ -372,8 +374,9 @@ async def test_broken_engine_never_raises(monkeypatch):
 # ── the ari room leg ────────────────────────────────────────────────────
 
 
-async def test_ari_room_post_lands_in_the_system_room(engine, http):
+async def test_ari_room_post_lands_in_the_system_room(engine, http, monkeypatch):
     """ONE post lands in the system ari room (the house identity)."""
+    monkeypatch.setenv("RAG_HEALTH_ALLOW_PROD_ROOM", "1")
     room_id = _seed_system_room(engine)
     outcomes = await delivery.deliver_rag_health_notice(
         message=MESSAGE, notice_kind="alert", engine=engine
@@ -391,14 +394,35 @@ async def test_ari_room_post_lands_in_the_system_room(engine, http):
     assert rows[0].kind == "message"
 
 
-async def test_ari_room_without_a_system_room_degrades(engine):
+async def test_ari_room_without_a_system_room_degrades(engine, monkeypatch):
     """No active system room → a typed "unavailable" (no raise)."""
+    monkeypatch.setenv("RAG_HEALTH_ALLOW_PROD_ROOM", "1")
     outcomes = await delivery.deliver_rag_health_notice(
         message=MESSAGE, notice_kind="alert", engine=engine
     )
     room_outcome = _outcomes_by_surface(outcomes)["ari-room"]
     assert room_outcome.delivered is False
     assert "unavailable" in room_outcome.detail
+
+
+async def test_the_prod_room_fence_refuses_without_the_allow_flag(engine):
+    """The prod-room fence refuses (byte-identical) when the flag is unset."""
+    room_id = _seed_system_room(engine)
+    outcomes = await delivery.deliver_rag_health_notice(
+        message=MESSAGE, notice_kind="alert", engine=engine
+    )
+    room_outcome = _outcomes_by_surface(outcomes)["ari-room"]
+    assert room_outcome.delivered is False
+    assert (
+        room_outcome.detail
+        == "refused: resolving to the production system ari room "
+        "requires RAG_HEALTH_ALLOW_PROD_ROOM=1 (or capture mode)"
+    )
+    with Session(engine) as session:
+        rows = session.exec(
+            select(RoomMessage).where(RoomMessage.room_id == room_id)
+        ).all()
+    assert len(rows) == 0
 
 
 # ── the ari seat leg ────────────────────────────────────────────────────
@@ -674,6 +698,7 @@ async def test_the_notify_kill_switch_gates_the_chat_leg_only(
     """The kill-switch is the CHAT voice's switch — the room (the house's
     ALWAYS surface) still records the notice (the documented scope)."""
     monkeypatch.setenv("ENSEMBLE_NOTIFY_USER_ENABLED", "false")
+    monkeypatch.setenv("RAG_HEALTH_ALLOW_PROD_ROOM", "1")
     room_id = _seed_system_room(engine)
     _seed_seat(engine)
     _seed_source(engine)
