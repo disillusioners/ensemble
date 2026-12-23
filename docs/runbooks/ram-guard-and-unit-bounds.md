@@ -1876,8 +1876,12 @@ visible false refusal on a read-only grep is worse than the residual it closes.
 * the **wrapper grammars** are hand-written, not exhaustive: a wrapper flag whose value-takingness
   is unknown has its next token consumed **and** that token treated as a candidate position — and since
   iteration 005 the candidate is CHASED through every class the guard models (the interpreters, the
-  `eval`, the runners, the lock file), so a *wrong* wrapper grammar no longer hides the payload behind
-  that token.  What it can still hide is a payload in a shape the guard does **not** model at all — an
+  `eval`, the runners, the lock file), so a wrong wrapper grammar **in the UNKNOWN direction** no longer
+  hides the payload behind that token.  **The VALUE direction is a DIFFERENT class and it is still OPEN**:
+  a flag the guard's own table calls value-taking, whose value the binary treats as **OPTIONAL**, swallows
+  the payload as the flag's value — the token is consumed and NEVER returned as a candidate, so the chase
+  never starts. That class is NAMED in "What remains open" below, with its live instance.  What the
+  UNKNOWN direction can still hide is a payload in a shape the guard does **not** model at all — an
   option whose value is a script the guard has no rule for (`wrapper --script '…'`): the candidate is a
   string, and a string is not chased.
 * **F1 — an ATTACHED value flag followed by an interpreter / `eval` / substitution chain**
@@ -2089,11 +2093,28 @@ reason:**
   does not carry.
 * a **wrapper nobody knows** — the wrapper set is CLOSED by design (`mysterybin systemd-run` is a DATA
   usage, not an exec): an ACCIDENT-GUARD residual, not a boundary.
+* the **VALUE direction** — a flag the guard's own table calls **value-taking**, whose value the binary
+  treats as **OPTIONAL**, swallows the payload as the flag's value: the token is consumed and never
+  returned as a candidate, so the candidate chase never starts. **LIVE INSTANCE (pre-existing — it is
+  in `449fa5aa1:125`, not this lane's):** `xargs --replace systemd-run --unit=escape true` is
+  **ALLOWED**. This host's `xargs --help` (GNU findutils 4.9.0) reads `-i, --replace[=R]` — the value is
+  **OPTIONAL**, so `systemd-run` is the COMMAND; but the guard's table spells `--replace` as
+  value-taking (`WRAPPER_VALUE_FLAGS["xargs"]`), so the guard eats the payload as the flag's value.
+  **The same command gets THREE verdicts** (measured at the tip, unit-spawn detector): the
+  space-separated long form `xargs --replace systemd-run --unit=escape true` is **ALLOWED**; the
+  `=`-attached form `xargs --replace= systemd-run --unit=escape true` is **REFUSED**; and the short
+  twin `xargs -i systemd-run --unit=escape true` is **REFUSED** (`-i` is UNKNOWN to the guard, so the
+  token is returned as a candidate and the chase finds the payload). **NAMED, not re-classified** —
+  the same treatment as the `xargs` eof pair below: moving `--replace` in the guard's own table moves
+  the ENUMERATED matrix (the 416 rows this lane pins), and an explicit entry in the guard's own table
+  always wins over a twin.
 * `xargs -e` vs `xargs --eof` — the guard's own tables classify the two forms DIFFERENTLY (`--eof`
-  takes a value, `-e` does not) although this host's `xargs --help` reads them as ONE option that takes
-  a value. The pair is **NAMED, not re-classified**: moving either flag moves the ENUMERATED matrix
-  (the 416 rows this lane pins), and an explicit entry in the guard's own table always wins over a
-  twin.
+  takes a value, `-e` does not) although this host's `xargs --help` reads them as ONE option — and it
+  reads the value as **OPTIONAL** (`-e, --eof[=END]`; the separate `-E END` is the one that requires
+  its argument). `--eof` is therefore a SECOND instance of the VALUE-direction class above (measured
+  at the tip: `xargs --eof systemd-run --unit=escape true` is **ALLOWED**). The pair is **NAMED, not
+  re-classified**: moving either flag moves the ENUMERATED matrix (the 416 rows this lane pins), and an
+  explicit entry in the guard's own table always wins over a twin.
 * `ionice -n` — its meaning is VERSION-DEPENDENT (this host's `ionice --help` reads `-n, --classdata`
   and it takes a class number; the older util-linux reads `-n, --noautotask` and it takes nothing). It
   is therefore **UNKNOWN** — the fail-toward-refusal answer: the token after it is consumed AND
