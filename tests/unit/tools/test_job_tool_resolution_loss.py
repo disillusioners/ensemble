@@ -36,10 +36,20 @@ so the SAME file is RED at the pre-fix base and GREEN at the fix tip.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from datetime import datetime, timezone
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+
+#: The repository's ``agents/`` directory — anchored to THIS FILE's own
+#: location, never to the process CWD. A CWD-relative ``agents/`` made the
+#: census CWD-dependent: running the pin from a non-repo directory raised
+#: a bare ``FileNotFoundError`` and false-REDed the census. The path is
+#: resolved from ``__file__`` (parents[0]=tests/unit/tools,
+#: parents[1]=tests/unit, parents[2]=tests, parents[3]=repo root).
+AGENTS_DIR = Path(__file__).resolve().parents[3] / "agents"
 
 
 def _fake_mission_record(mission_id: str) -> SimpleNamespace:
@@ -230,10 +240,9 @@ def _category_map(tools: list[Any]) -> dict[str, list[str]]:
 def _declared_names_for_dir(
     agent_dir: str, category_map: dict[str, list[str]], family: set[str]
 ) -> set[str]:
-    import json, os
-    meta_path = os.path.join("agents", agent_dir, "meta.json")
+    meta_path = AGENTS_DIR / agent_dir / "meta.json"
     try:
-        with open(meta_path, encoding="utf-8") as f:
+        with meta_path.open(encoding="utf-8") as f:
             meta = json.load(f)
     except (OSError, ValueError):
         return set()
@@ -257,15 +266,20 @@ def _declared_names_for_dir(
 
 
 def _agent_dirs() -> list[str]:
-    import os
+    """The agent DIRECTORIES, read from the anchored ``agents/`` path."""
+    if not AGENTS_DIR.is_dir():
+        raise AssertionError(
+            f"the agents directory is missing at {AGENTS_DIR} — the census "
+            f"cannot run (this pin resolves the path from its own file "
+            f"location, not from the process CWD)"
+        )
     out = []
-    for name in sorted(os.listdir("agents")):
-        path = os.path.join("agents", name)
-        if not os.path.isdir(path):
+    for entry in sorted(AGENTS_DIR.iterdir()):
+        if not entry.is_dir():
             continue
-        if not os.path.isfile(os.path.join(path, "meta.json")):
+        if not (entry / "meta.json").is_file():
             continue
-        out.append(name)
+        out.append(entry.name)
     return out
 
 
