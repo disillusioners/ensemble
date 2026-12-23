@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [v0.32.138] — 2026-12-23
+
+### Release vehicle — the v0.32.136 content PLUS everything landed since: the POK write-gate lossless fold, the six certified fixes, and the futurer agent (stage-only, no promote)
+
+- **The cut is a tip-fresh CARRIER, not a new feature release.** It is built on the v0.32.136 content (tag `0f1ac864d`) merged with `origin/latest` (`8c66938db`), so it carries BOTH the v0.32.136 content AND every commit landed since — the POK lossless-fold lane's commits (`3d08399fc` … `a6488abd7`) are NOT dropped. The vehicle merge commit's first parent IS `0f1ac864d` and its second parent IS the tip it was cut from.
+- **SLOT — v0.32.137 is BURNED, not reused.** The `v0.32.137` tag was cut (annotated; peeled `8c66938db`) by the futurer lane but was NEVER STAGED; a pushed tag consumes its slot, so this carrier takes the next free slot, **v0.32.138**. The v0.32.137 tag is left untouched on origin.
+- **The POK write-gate lossless fold — the primary delta of this cut** (`daemon/tools/pok.py` +411/-27, `daemon/services/pok_service.py` +118, `daemon/services/pok_gate.py` +6; lane `3d08399fc` … `a6488abd7`, merged at `a6488abd7`): the `intentional_supersede` marker stores the curator's body BYTE-FOR-BYTE, the deterministic-carries guard refuses a lossy fold (typed `pok_fold_*` refusal codes; fails CLOSED on a grown, shrunk or rewritten target), and the judge's `proposed_body` is unreachable on that path. The lane's own tester-gate receipt (`0cffb6a4c` — cycle-3 craft verification, A7/A1/A4 legs, 41-cycle re-proof, `ensure.md` PASS) is an ancestor of this cut: the per-lane certification of this delta.
+- **The six certified fixes carried in this cut** — each by ancestry:
+  - `13491e6b8` — satellites: corroborate the E13 version against the claimed EXE FILE mtime, not the release dir;
+  - `670623225` — satellites: pass the PORT/HOST main-bind pair into the satellite child env (svc-B);
+  - `dfb5612b9` — ephemeral: run the post-call reconciler OFF the event loop;
+  - `3d9cde7eb` — security: SPA catch-all path containment in `daemon/api.py`;
+  - `caabdf8ba` — BA agent: seat the business analyst on both leader teams + the delegation doctrine;
+  - `026872384` — RAG health probe: migrated onto the centralized maintenance engine (F-01 certified; landed sha == battery-certified sha). **Leg A ARMS ON THE NEXT PROMOTE** — this cut arms nothing.
+- **The futurer agent** — the charter, its two roster seats and its read-only grant surface, landed in the v0.32.137 cut (`6d6249b61` + its tester-gate rulings `eee9614fb` / `99be2f360`); its full release notes stay under the v0.32.137 heading below. It rides in this cut because the v0.32.137 slot was never staged.
+- **STAGE ONLY — no promote.** This cut is staged and awaits the front door's ceremony (promote + nonce). `releases/current` is NOT touched, the live daemon and the live satellite (v0.32.114) are NOT restarted, and no `.env`, secret or firewall change is made.
 ## [v0.32.137] — 2026-12-23
 
 ### Futurer agent (futurer-agent, agents-only+ari-prompt) — the dreamer-leader decision agent lands with its charter, its two roster seats, and a read-only grant surface (stage-only, no promote) — 2026-12-22/23
