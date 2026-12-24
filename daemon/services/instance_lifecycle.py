@@ -2689,6 +2689,8 @@ class InstanceLifecycleService:
         target_status: "str | None" = None,
         expect_status: "str | None" = None,
         verdict_guard: "Callable[[Any], bool] | None" = None,
+        *,
+        outcome_collector: "dict | None" = None,
     ) -> bool:
         """Terminate an instance.
 
@@ -2817,6 +2819,7 @@ class InstanceLifecycleService:
         # terminal child with live grandchildren left the grandchildren
         # orphaned.
         skip_per_node_work = bool(meta and meta.status in TERMINAL_STATUSES)
+        root_was_skipped = skip_per_node_work
         if skip_per_node_work:
             logger.info(
                 f"Instance {instance_id[:8]}... already terminated "
@@ -2958,6 +2961,9 @@ class InstanceLifecycleService:
             else:
                 # Instance not in memory but might still need cleanup (children cascade).
                 if meta is None:
+                    if outcome_collector is not None:
+                        outcome_collector["terminated_ids"] = []
+                        outcome_collector["skipped_ids"] = [instance_id]
                     return False
 
             # 3.5. Clean up job watches for this instance (best-effort).
@@ -3002,7 +3008,7 @@ class InstanceLifecycleService:
             )
 
             if db_result.skip:
-                # Helper already logged; row was missing or already terminal.
+                root_was_skipped = True
                 # Re-entrancy guard re-discovered here — safe to no-op the
                 # post-commit side effects. P1 (T3): the snapshot
                 # iteration still runs below so descendants of this node
@@ -3036,6 +3042,7 @@ class InstanceLifecycleService:
                 # descendants still need visiting.
             else:
                 _p1_skip_post_commit = False
+                root_was_skipped = False
 
             if not _p1_skip_post_commit:
                 if terminal_reason == "watchover_terminated":
@@ -3364,7 +3371,36 @@ class InstanceLifecycleService:
             f"terminal_skipped={len(terminal_skipped)}, "
             f"duration_ms={duration_ms})"
         )
+        if outcome_collector is not None:
+            _skipped = [instance_id] if root_was_skipped else []
+            _skipped = _skipped + [nid for nid in terminal_skipped if nid not in _skipped]
+            _terminated = [] if root_was_skipped else [instance_id]
+            _terminated = _terminated + [nid for nid in descendant_ids if nid not in _terminated and nid not in _skipped]
+            outcome_collector["terminated_ids"] = _terminated
+            outcome_collector["skipped_ids"] = _skipped
         return True
+
+    async def terminate_instance_with_outcome(
+        self,
+        instance_id: str,
+    ) -> dict:
+        collector: dict = {}
+        ok = await self.terminate_instance(instance_id, outcome_collector=collector)
+        skipped_ids = list(collector.get("skipped_ids", []))
+        terminated_ids = list(collector.get("terminated_ids", []))
+        if not collector:
+            if ok:
+                terminated_ids = [instance_id]
+            else:
+                skipped_ids = [instance_id]
+        terminated = instance_id not in skipped_ids
+        if not terminated_ids and not skipped_ids:
+            terminated = bool(ok)
+        return {
+            "terminated": bool(terminated),
+            "terminated_ids": terminated_ids,
+            "skipped_ids": skipped_ids,
+        }
 
     async def hard_delete_instance(self, instance_id: str) -> dict[str, Any]:
         """Hard-delete an instance tree from both DBs.
