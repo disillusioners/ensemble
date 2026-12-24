@@ -14,6 +14,7 @@ import uuid
 from typing import TYPE_CHECKING
 
 from .base import IncomingMessage
+from ..constants import TERMINAL_INSTANCE_STATUSES
 from ..registry import get_registry
 from ..services.dispatch_intent import build_intent, key_for_inbound
 
@@ -186,6 +187,66 @@ class SupersededBindingRefusal(Exception):
         self.successor_instance_id = successor_instance_id
 
 
+#: The DEAD-instance status set for the mapper's liveness predicate
+#: (D5 — ari chat wedge, 2026-12-24: a soft-terminated instance kept its
+#: ``instance_mappings`` binding and kept swallowing source messages, which
+#: were then lost with "Instance not found"; 66 dangling bindings pointed at
+#: dead instances on 2026-12-24).
+#:
+#: DERIVED from the house terminal SSOT
+#: (:data:`daemon.constants.TERMINAL_INSTANCE_STATUSES`) — never a
+#: hand-rolled second list — with the NORMAL COMPLETION excluded:
+#: ``COMPLETED`` is not a DEATH, it is the normal end of a mission, and
+#: the house's REUSE contracts depend on it:
+#:   * the scheduler's ``reuse_instance`` mode = "Reuse same instance
+#:     across runs" (``docs/design/scheduler-instance-mode.md``), whose
+#:     fire REVIVES a completed target
+#:     (``daemon/services/instance_messaging.py`` — "Reactivating terminal
+#:     instance ... (was completed) for new message");
+#:   * the chat continuity — the same revive path carries the next user
+#:     message into the SAME chat instance.
+#: The house says so itself: "TERMINAL_CANCEL_STATUSES contains instance
+#: statuses that represent abnormal termination (not a normal completion).
+#: COMPLETED is NOT here because it's a normal completion"
+#: (``daemon/services/job_queue_service.py``).
+#:
+#: So the ABNORMAL terminal statuses — ``terminated`` (soft-terminate),
+#: ``error`` (the dead husks) and ``failed`` — are DEAD here: the mapping
+#: is stale, the stale-mapping self-heal fires, and the next message for
+#: that source mints a FRESH instance.  Widening this set to include
+#: ``completed`` is a one-line change and a HOUSE RULING (it changes the
+#: chat-reuse and ``reuse_instance`` contracts above), not a coder's call.
+_DEAD_INSTANCE_STATUSES: frozenset[str] = TERMINAL_INSTANCE_STATUSES - {
+    "completed",
+}
+
+
+def _instance_status_value(instance_meta: object) -> str:
+    """The instance row's status as a plain lowercase string.
+
+    ``instances.status`` is a plain string column, but the surfaces that
+    hand the row to the mapper may carry an ``InstanceStatus`` enum
+    member — a ``str``-mixin enum whose ``__hash__`` is the NAME's hash,
+    so a raw ``member in frozenset({"terminated"})`` membership test
+    MISSES the member.  Normalising to the enum's ``.value`` keeps the
+    comparison against the house status sets a plain string compare.
+
+    An unknown / non-string status normalises to ``""`` — which is in no
+    status set, so an unreadable status is treated as NOT dead (the
+    fail-safe direction: a mapping is only dropped on a CONFIRMED dead
+    status).
+    """
+    status = getattr(instance_meta, "status", None)
+    if status is None:
+        return ""
+    value = getattr(status, "value", None)
+    if isinstance(value, str):
+        return value
+    if isinstance(status, str):
+        return str(status)
+    return ""
+
+
 #: Self-alarm binding keys, stamped into ``instance_mappings.mapping_metadata``
 #: by ``self_alarm._bind_schedule_to_caller``:
 #: ``{"source": "self_alarm", "bound_to_caller": True, "caller_instance_id": …}``.
@@ -286,6 +347,8 @@ class InstanceMapper:
     - Tracking last message activity
     - Detecting and recovering from stale mappings whose target instance
       was removed out-of-band (DB reset, manual cleanup, restore, etc.)
+      or is DEAD (soft-terminated / errored / failed — the row survives,
+      the instance does not; D5, ari chat wedge 2026-12-24).
     - Refusing (typed ``BoundCallerRefusal``) to re-target a caller-BOUND
       mapping whose caller is confirmed gone, so no stranger instance is
       spawned in the caller's place (E1).
@@ -302,41 +365,49 @@ class InstanceMapper:
         self.manager = manager
     
     def _mapping_instance_exists(self, mapping: dict) -> bool:
-        """Check whether the instance referenced by a mapping still exists.
+        """Check whether the instance referenced by a mapping is still LIVE.
 
         A mapping can outlive its target instance if the instance row was
         removed out-of-band (DB restore, manual cleanup, schema reset, etc.).
         Returning a dead instance_id causes the downstream worker to fail with
         ``Instance not found`` and the user message is lost.
 
-        Fast path: in-memory ``manager.instances`` dict (covers the common
-        warm-process case with zero DB cost).
-        Slow path: ``instance_repository.get`` DB lookup (cold start, restart,
-        or instance only persisted to DB).
+        LIVENESS, NOT ROW PRESENCE (D5 — ari chat wedge, 2026-12-24): the
+        old check answered "IS THERE A ROW?" (``instance_repo.get(...) is
+        not None``).  A soft-terminated instance KEEPS its row, so it kept
+        its ``instance_mappings`` binding, kept swallowing source messages,
+        and lost them ("Instance not found") — 66 dangling bindings pointed
+        at dead instances on 2026-12-24, and the mapper's stale-mapping
+        self-heal only ever fired for a MISSING row.  The predicate now
+        asks the house's liveness question: is the instance LIVE (row
+        present AND status not in :data:`_DEAD_INSTANCE_STATUSES`)?
+
+        The in-memory ``manager.instances`` registry is NOT consulted: its
+        value is ``(graph, agent_dir)`` — it carries NO status — so
+        presence in it cannot answer the liveness question, and honouring
+        it as "alive" would treat a TERMINAL in-memory instance as live
+        (the very defect this predicate closes).  The instance ROW's status
+        is the authority; the read is one indexed PK lookup per resolution.
 
         Args:
             mapping: Mapping dict from :meth:`get_mapping`.
 
         Returns:
-            True if the instance is live (in memory) or present in the DB.
+            True if the instance is LIVE (present in the DB and not in a
+            dead terminal status).
         """
         instance_id = mapping.get("agent_instance_id")
         if not instance_id:
             return False
 
-        # Fast path: instance is loaded in this process.
-        in_memory = getattr(self.manager, "instances", None)
-        if isinstance(in_memory, dict) and instance_id in in_memory:
-            return True
-
-        # Slow path: check the instance repository.
+        # Slow path: check the instance repository (row + status).
         instance_repo = getattr(self.manager, "_instance_repository", None)
         if instance_repo is None:
             # No way to verify — assume it exists to preserve prior behavior.
             return True
 
         try:
-            return instance_repo.get(instance_id) is not None
+            instance_meta = instance_repo.get(instance_id)
         except Exception as e:
             # If the verification query itself fails, log and fall back to
             # trusting the mapping (matches the legacy behavior so a transient
@@ -348,6 +419,24 @@ class InstanceMapper:
                 e,
             )
             return True
+
+        if instance_meta is None:
+            # The row is gone (out-of-band delete) — the mapping is orphaned.
+            return False
+
+        status = _instance_status_value(instance_meta)
+        if status in _DEAD_INSTANCE_STATUSES:
+            # The row is still there but the instance is DEAD (soft-terminated
+            # / errored / failed).  The mapping is stale: keeping it would
+            # route the next message into the dead instance ("Instance not
+            # found").  Report it so the self-heal is legible in the log.
+            logger.info(
+                "Mapped instance %s is dead (status=%s) — the mapping is stale",
+                instance_id[:8] if instance_id else "<empty>",
+                status,
+            )
+            return False
+        return True
 
     async def _resolve_superseded_binding(
         self,
@@ -700,10 +789,12 @@ class InstanceMapper:
                 )
                 self.source_repo.delete_instance_mapping(mapping["mapping_id"])
             else:
-                # Verify the mapped instance still exists. Mappings can outlive
+                # Verify the mapped instance is still LIVE. Mappings can outlive
                 # their target instance (DB reset, manual cleanup, out-of-band
-                # deletion). Returning a dead id would make the worker fail
-                # with ``Instance not found`` and drop the user message.
+                # deletion) or point at a DEAD one (soft-terminated / errored /
+                # failed — the row survives, the instance does not). Returning a
+                # dead id would make the worker fail with ``Instance not
+                # found`` and drop the user message.
                 if not self._mapping_instance_exists(mapping):
                     # E1 fire-time refusal (R10 [LEADER-RULED] — decisions.md
                     # DEC-5 item 1, as amended by ADR-11 (confirmed absence
@@ -716,8 +807,10 @@ class InstanceMapper:
                     # I/O; ``source_type`` is unusable as the signal because
                     # every self-alarm row is source_type="scheduler".
                     #
-                    # Fail closed on CONFIRMED absence ONLY: an indeterminate
-                    # read (DB error) makes ``_mapping_instance_exists`` return
+                    # Fail closed on a CONFIRMED dead target ONLY: the target
+                    # is either ABSENT (the row is gone) or DEAD (the row is
+                    # there but its status is terminal). An indeterminate read
+                    # (DB error) makes ``_mapping_instance_exists`` return
                     # True (the fail-open path is preserved verbatim), so a
                     # transient DB error can never masquerade as a
                     # confirmed-absence refusal here — it routes to
@@ -755,7 +848,8 @@ class InstanceMapper:
                     if healed != mapping["agent_instance_id"]:
                         return healed
                     logger.warning(
-                        f"Stale instance mapping detected: source_id={source_id}, "
+                        f"Stale instance mapping detected (target missing or "
+                        f"dead): source_id={source_id}, "
                         f"external_user_id={external_user_id}, "
                         f"dead_agent_instance_id={mapping['agent_instance_id']}. "
                         f"Deleting orphan mapping and creating a fresh instance."
