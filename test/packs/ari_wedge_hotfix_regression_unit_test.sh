@@ -9,20 +9,27 @@
 #       message job for it is DEFERRED, the Discord chat dies and the
 #       daemon event loop starves). Authority report:
 #       /home/nea/ari-wedge-handoff-20261224/REPORT-ari-chat-wedge-2026-12-24.md
-#       section 11.4 - the regression assertions this pack exercises.
+#       section 11.4 - the regression assertions; this pack exercises a SUBSET
+#       of them (see WHAT IT PINS and WHAT IT DOES NOT CLAIM below).
 #
 # WHAT IT PINS - the five regression suites that carry the hotfix's
-# acceptance assertions (D1..D7 of the authority report):
+# acceptance assertions. The assertions this pack ACTUALLY carries are:
+# D1 (dispatch eligibility), D2 (pattern-(h) job-scoped finalisation),
+# D4 (the true terminate outcome), D5 (the mapper's dead-instance rule),
+# D6 (a revived instance inherits no stale claim) and the regression guard
+# that TWO TURNS NEVER DRIVE ONE INSTANCE:
 #   1. tests/job_queue/test_zombie_active_close_job_scope.py    (ari-m1-mission-live)
-#      D1/D2 - an instance with a pending own-queue message is DISPATCHABLE
-#      (the message is selected, not excluded by the instance's status), and
-#      a job whose own task is completed/cancelled IS finalised by the
-#      pattern-(h) reconciler even while a sibling tree member holds a live
-#      task (`finalized >= 1`, not `mission_live_holds`).
+#      D2 - the (h) close's JOB-SCOPED mission-live hold: a job whose OWN
+#      task is completed/cancelled IS finalised by the pattern-(h)
+#      reconciler even while a sibling tree member holds a live task
+#      (`finalized >= 1`, not `mission_live_holds`). The dispatchability
+#      assertion is NOT here - it lives in file 2.
 #   2. tests/unit/repositories/test_auto_continue_candidates.py (ari-m2-dispatch)
-#      D1/D3/D7 - the dispatch candidate selection ADVANCES past a job that
-#      cannot start (paused instance / unavailable concurrency slot) instead
-#      of re-picking the same queue head every tick.
+#      D1 - the WAITING_CHILDREN exclusion removal: an instance in
+#      status='waiting_children' with a pending own-queue message IS selected
+#      by find_auto_continue_candidates (the status is INFORMATIONAL, the bus
+#      owns liveness), while the other five excluded statuses
+#      (PAUSED/TERMINATED/COMPLETED/ERROR/FAILED) stay excluded.
 #   3. tests/test_sources_mapper.py                            (ari-m3-mapper)
 #      D5 - a soft-terminated instance is treated as dead by the mapper: a
 #      new message for that source creates a FRESH instance.
@@ -32,6 +39,16 @@
 #   5. tests/job_queue/test_revive_no_stale_claim.py            (ari-m5-revive)
 #      D6 + the regression guard - a revived instance does NOT inherit a
 #      stale claim, and two turns never drive one instance.
+#
+# WHAT IT DOES NOT CLAIM (read before citing this pack as evidence):
+#   - D3 (the claim-gate staleness escape) is DELIBERATELY NOT COVERED. The
+#     claim-gate belt stays untouched in this release (authority report
+#     section 11.5: ship the dispatch-eligibility change with the belt
+#     untouched) - this pack proves nothing about it.
+#   - D7 (per-queue head-of-line blocking - the candidate selection must
+#     ADVANCE past a job that cannot start) is a SEPARATE defect, outside
+#     this commission's scope, implemented by no module in this release and
+#     covered by none of the five target files. This pack does NOT claim it.
 #
 # EXPECTED RESULT AT BASE (ddfb9a903, PRE-MERGE): RED BY DESIGN. The five
 #   target files land with modules ari-m1..ari-m5 (merge slots 1-5, BEFORE
