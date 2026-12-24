@@ -1101,7 +1101,9 @@ class TestDeleteEndpoint:
 
         assert resp.status_code == 200, resp.text
         body = resp.json()
-        assert body == {"terminated": True}
+        assert body["terminated"] is True
+        assert iid in body["terminated_ids"]
+        assert body["skipped_ids"] == []
         # CRITICAL: no hard_deleted key on the soft path.
         assert "hard_deleted" not in body
 
