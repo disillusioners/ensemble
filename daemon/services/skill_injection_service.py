@@ -164,6 +164,8 @@ from daemon.services.skill_load_head_guard import (
     LOAD_CLASS_DB_ROW,
     LOAD_CLASS_FILE_SOURCE,
     LOAD_CLASS_PF_FILE_CANON,
+    SKILL_STALE_DESTRUCTIVE_HEAD,
+    HeadGuardReport,
     check_explicit_load_head,
 )
 
@@ -764,6 +766,63 @@ class SkillInjectionService:
         # object rather than a collection).
         return [rows]
 
+    async def _rows_for_name_all_scopes(
+        self, name: str, project_id: str | None
+    ) -> list[Any] | None:
+        """All DB rows for ``name`` — across EVERY project scope.
+
+        The head guard needs the ``__system_default__`` scope rows for
+        the name: the evolution pipeline writes a name's newer
+        generations THERE, while the serving path materializes the
+        ``generation=0`` row inside the project being talked to. A
+        scope-local lister therefore CANNOT see the head, and the
+        guard would report ``head_unresolvable`` for a body that is
+        genuinely stale.
+
+        The cross-scope lister is
+        :meth:`SkillRepository.list_by_name_all_scopes` (name ONLY —
+        no ``project_id`` / ``status`` / ``is_active`` filter; the
+        guard's own servable predicate does the filtering). A narrower
+        repository (or a test double) that does not expose it falls
+        back to the scope-local lister — the guard then degrades to the
+        scope-local comparison, which is the OLD behaviour, never an
+        error.
+
+        Args:
+            name: The bare family key.
+            project_id: The caller's scope (unused by the cross-scope
+                lister; kept for the fallback and for the guard's
+                call signature).
+
+        Returns:
+            The rows, or ``None`` when UNKNOWN (the repository cannot
+            answer at all).
+        """
+        lister = getattr(self._skill_repo, "list_by_name_all_scopes", None)
+        if not callable(lister):
+            return await self._rows_for_name(name, project_id)
+        try:
+            rows = await asyncio.to_thread(lister, name)
+        except Exception as e:  # noqa: BLE001 — the guard degrades
+            logger.warning(
+                "[SkillInjection] the cross-scope row lookup failed for "
+                "name=%s (%s). Falling back to the scope-local rows.",
+                name,
+                e,
+            )
+            return await self._rows_for_name(name, project_id)
+        if rows is None:
+            return []
+        if hasattr(rows, "__iter__"):
+            try:
+                return list(rows)
+            except TypeError:
+                # A non-iterable stand-in (a mock) — treat as unknown.
+                return None
+        # A single row (a narrower repository that answers with one
+        # object rather than a collection).
+        return [rows]
+
     async def _is_servable_name(self, name: str, project_id: str | None) -> bool:
         """True iff a NAME (a ``low_match`` entry) may be advertised.
 
@@ -811,22 +870,27 @@ class SkillInjectionService:
         # (that would double-count one refusal).
         return False
 
-    async def _warn_on_stale_explicit_body(
+    async def _observe_explicit_body(
         self,
         *,
         served: Any,
         skill_name: str,
         project_id: str | None,
         load_class: str,
-    ) -> None:
-        """Observe an explicit load against its scope-local servable head.
+    ) -> HeadGuardReport | None:
+        """Observe an explicit load against its servable head.
 
-        SEAM 2 — the EXPLICIT-LOAD STALE-BODY GUARD, WARN MODE. This
-        method REFUSES NOTHING: it observes, reports and returns. It
-        never changes which row is served, never blocks a load, never
-        writes to the store and never mutates the observed row. A
-        failure inside the guard degrades to a logged note (the guard
-        itself never raises into the load path).
+        SEAM 2 — the EXPLICIT-LOAD STALE-BODY GUARD. This method
+        observes and REPORTS; it never writes to the store and never
+        mutates the observed row. A failure inside the guard degrades
+        to a logged note (the guard itself never raises into the load
+        path) and to ``None``.
+
+        IT RETURNS THE REPORT so the caller can act on the ONE case
+        that is an action: the TYPED REFUSAL
+        (:data:`SKILL_STALE_DESTRUCTIVE_HEAD`). Every other verdict is
+        WARN-only — the load continues exactly as it would without the
+        guard.
 
         WHY IT IS CALLED FROM EVERY EXPLICIT-LOAD CLASS
         -------------------------------------------------
@@ -852,14 +916,18 @@ class SkillInjectionService:
             skill_name: The name the caller asked for.
             project_id: The scope the load happened in.
             load_class: Which explicit-load shape was observed.
+
+        Returns:
+            The guard's report, or ``None`` when the guard itself
+            failed (the load is then unaffected).
         """
         try:
-            await check_explicit_load_head(
+            return await check_explicit_load_head(
                 served=served,
                 skill_name=skill_name,
                 project_id=project_id,
                 load_class=load_class,
-                rows_provider=self._rows_for_name,
+                rows_provider=self._rows_for_name_all_scopes,
             )
         except Exception as e:  # noqa: BLE001 — never break the load
             logger.warning(
@@ -868,6 +936,34 @@ class SkillInjectionService:
                 skill_name,
                 e,
             )
+            return None
+
+    @staticmethod
+    def _stale_destructive_refusal_envelope(report: HeadGuardReport) -> str:
+        """The agent-visible REFUSAL envelope for a stale destructive body.
+
+        The envelope carries the STABLE refusal token verbatim, so the
+        caller (and the agent) can tell a refusal from a silent miss:
+        a silent miss returns no text at all, this returns a typed
+        refusal. The stale body is NOT injected.
+        """
+        return (
+            "ERROR: skill load refused: the explicit load would serve a "
+            "STALE body for a destructive-capability skill "
+            f"(reason={SKILL_STALE_DESTRUCTIVE_HEAD}; "
+            f"skill={report.skill_name}; "
+            f"served_id={report.served_skill_id}; "
+            f"served_generation={report.served_generation}; "
+            f"head_id={report.head_skill_id}; "
+            f"head_generation={report.head_generation}; "
+            f"head_scope={report.head_project_id}; "
+            f"head_scope_class={report.head_scope_class or '-'}; "
+            f"destructive={report.destructive_classification or '-'}; "
+            f"class_keys={','.join(report.class_keys) or '-'}). "
+            "The stale body was NOT injected (fail-closed). Load the "
+            "current body explicitly, or ask the skill's owner to "
+            "re-point the scope."
+        )
 
     async def inject_explicit_skill(
         self,
@@ -960,16 +1056,23 @@ class SkillInjectionService:
                 )
                 file_skill = None
             if file_skill is not None:
-                # SEAM 2 — the explicit-load head guard, WARN MODE.
-                # Observed here because this branch RETURNS before the
-                # DB resolution: a guard placed further down would
-                # never see a file-sourced explicit load.
-                await self._warn_on_stale_explicit_body(
+                # SEAM 2 — the explicit-load head guard. Observed here
+                # because this branch RETURNS before the DB resolution:
+                # a guard placed further down would never see a
+                # file-sourced explicit load.
+                report = await self._observe_explicit_body(
                     served=file_skill,
                     skill_name=skill_name,
                     project_id=project_id,
                     load_class=LOAD_CLASS_FILE_SOURCE,
                 )
+                if report is not None and report.refusal:
+                    # TYPED REFUSAL — the stale body is NOT injected
+                    # and the caller sees the refusal envelope.
+                    return (
+                        self._stale_destructive_refusal_envelope(report),
+                        [],
+                    )
                 return (
                     self._render_file_skill(file_skill),
                     [str(file_skill.id)],
@@ -1040,18 +1143,22 @@ class SkillInjectionService:
             skill, instance_id, message_id
         )
 
-        # SEAM 2 — the explicit-load head guard, WARN MODE. Observed
-        # on ``selected`` — the body that is ACTUALLY rendered — so the
+        # SEAM 2 — the explicit-load head guard. Observed on
+        # ``selected`` — the body that is ACTUALLY rendered — so the
         # verdict is about what the agent reads, not about the row the
-        # resolver happened to return. The guard REFUSES NOTHING: it
-        # reports and returns, and the load continues exactly as it
-        # would without it.
-        await self._warn_on_stale_explicit_body(
+        # resolver happened to return. WARN-only, EXCEPT for the ONE
+        # case that is an action: a STALE destructive-capability body
+        # is REFUSED with a typed token instead of being injected.
+        report = await self._observe_explicit_body(
             served=selected,
             skill_name=skill_name,
             project_id=project_id,
             load_class=LOAD_CLASS_DB_ROW,
         )
+        if report is not None and report.refusal:
+            # TYPED REFUSAL (D1) — the stale body is NOT injected and
+            # the caller sees the refusal envelope.
+            return (self._stale_destructive_refusal_envelope(report), [])
 
         # Stage 2.5 — capability pre-flight (P3-WP2 wiring fix,
         # proof-b). Same semantics as ``inject_skills``: a skill
@@ -1314,18 +1421,21 @@ class SkillInjectionService:
                 "skill path (fail-closed).",
                 [],
             )
-        # SEAM 2 — the explicit-load head guard, WARN MODE. Observed
-        # here because the ``pf:`` branch RETURNS BEFORE the DB
-        # resolution: a guard placed after it would never see a
-        # file-canon explicit load, and its receipt would read as
-        # complete while the file class was unguarded. The guard
-        # REFUSES NOTHING — it reports and returns.
-        await self._warn_on_stale_explicit_body(
+        # SEAM 2 — the explicit-load head guard. Observed here because
+        # the ``pf:`` branch RETURNS BEFORE the DB resolution: a guard
+        # placed after it would never see a file-canon explicit load,
+        # and its receipt would read as complete while the file class
+        # was unguarded. WARN-only, EXCEPT for the ONE case that is an
+        # action: a STALE destructive-capability body is REFUSED with a
+        # typed token instead of being injected.
+        report = await self._observe_explicit_body(
             served=file_skill,
             skill_name=skill_name,
             project_id=project_id,
             load_class=LOAD_CLASS_PF_FILE_CANON,
         )
+        if report is not None and report.refusal:
+            return (self._stale_destructive_refusal_envelope(report), [])
         return (self._render_file_skill(file_skill), [str(file_skill.id)])
 
     async def _step0_resolve(

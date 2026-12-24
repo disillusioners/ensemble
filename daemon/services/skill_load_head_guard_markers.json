@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "description": "THE PROTECTION MARKERS of a destructive skill: literal strings whose presence in a body means the protection contract is intact. Checked by pure substring test against the SERVED body, so a body that has lost its fence vocabulary reports the missing markers BY NAME. This file is the SINGLE SOURCE of the marker strings: daemon/services/skill_load_head_guard.py holds NO copy of them. The daemon reads this file lazily, caches it, and degrades to 'unresolved-by-seam' when it cannot be reached (never a guess, never an invented count).",
+  "source_of_truth": {
+    "lane-disk-sweep": "agents/maintenancer/skills-template/lane-disk-sweep.md",
+    "worktree-reclaim": "agents/giter/skills-template/worktree-reclaim.md",
+    "resource-threshold-response": "agents/ari/skills-template/resource-threshold-response.md"
+  },
+  "skills": {
+    "lane-disk-sweep": [
+      "tmp-first-level-unattended",
+      "REFUSED_PROTECTED",
+      "REFUSED_ENUMERATION_ERROR",
+      "REFUSED_LINKED_WORKTREE",
+      "REFUSED_REGISTERED_WORKTREE",
+      "FENCE_OK",
+      "disk_sweep_fence.sh",
+      "registration fence",
+      "protected set"
+    ],
+    "worktree-reclaim": [
+      "REFUSED_PROTECTED",
+      "REFUSED_ENUMERATION_ERROR",
+      "REFUSED_LINKED_WORKTREE",
+      "REFUSED_REGISTERED_WORKTREE",
+      "FENCE_OK",
+      "disk_sweep_fence.sh",
+      "registration fence",
+      "protected set",
+      "kind=worktree-reclaim"
+    ],
+    "resource-threshold-response": [
+      "lane-disk-sweep",
+      "worktree-reclaim",
+      "fence",
+      "protected"
+    ]
+  }
+}

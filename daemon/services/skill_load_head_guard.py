@@ -1,19 +1,34 @@
-"""SEAM 2 — the EXPLICIT-LOAD STALE-BODY GUARD (WARN MODE).
+"""SEAM 2 — the EXPLICIT-LOAD STALE-BODY GUARD (WARN MODE + TYPED REFUSAL).
 
 WHAT THIS MODULE IS
 -------------------
-A REPORT-ONLY observer for the EXPLICIT skill-load path (the
-``<meta>`` / ``load_skill`` carrier). It answers exactly one
-question, every time an explicit load resolves a body:
+A guard for the EXPLICIT skill-load path (the ``<meta>`` /
+``load_skill`` carrier). It answers exactly one question, every time an
+explicit load resolves a body:
 
-    "is the body I am about to serve the SCOPE-LOCAL SERVABLE HEAD
-     of this skill name?"
+    "is the body I am about to serve the SERVABLE HEAD of this skill
+     name, in a LEGITIMATE scope?"
 
-It ANSWERS — it never acts. It never refuses a load, never raises
-into the load path, never writes to the store, and never mutates the
-row it observes. The one thing it does is emit an operator-visible
-``logger.warning`` line with a stable ``event`` name, and bump an
-in-process counter.
+It answers with a TYPED VERDICT, and it acts on ONE narrow case:
+
+* **WARN** (the default) — the served body is not the head. The guard
+  emits an operator-visible line with a stable ``event`` name and bumps
+  an in-process counter. The load continues UNCHANGED.
+* **REFUSE** (the exception) — the served body is a STALE mismatch AND
+  the skill name is in the EXPLICIT destructive registry
+  (:data:`DESTRUCTIVE_SKILL_CLASS_EXECUTES` /
+  :data:`DESTRUCTIVE_SKILL_CLASS_DELEGATING`). The explicit load is
+  REFUSED with a typed token (:data:`SKILL_STALE_DESTRUCTIVE_HEAD`)
+  instead of injecting the stale body.
+
+The refusal is NARROW ON PURPOSE. 462 of 676 served bodies (68%) carry
+NO destructiveness classification at all, so REFUSE-BY-DEFAULT is not
+implementable on this corpus; REFUSE is confined to the explicit
+registry and WARN stays the default everywhere else.
+
+Every internal failure degrades to a logged note and an ``error``
+outcome — the guard NEVER raises into the load path, never writes to
+the store, and never mutates the row it observes.
 
 THE DEFECT THIS OBSERVES
 -------------------------
@@ -26,26 +41,53 @@ body), the explicit path keeps serving the ``generation=0`` body and
 nothing in the serving path says so. The agent reads an out-of-date
 policy as if it were current (anomaly ``a119fba9``).
 
-THE COMPARISON BASE — SCOPE-LOCAL SERVABLE HEAD
------------------------------------------------
-The reference body is the **SCOPE-LOCAL SERVABLE HEAD**: the row with
-the MAXIMUM ``generation`` among the rows that carry the SAME
-``(project_id, name)`` AND pass the ONE servable predicate
+THE COMPARISON BASE — THE SERVABLE HEAD IN A LEGITIMATE SCOPE
+-------------------------------------------------------------
+The reference body is the **SERVABLE HEAD IN A LEGITIMATE SCOPE**: the
+row with the MAXIMUM ``generation`` among the rows that carry the same
+NAME, live in a LEGITIMATE scope, and pass the ONE servable predicate
 (:func:`daemon.repositories.skill.repository.is_servable_skill`).
+
+THE THREE-CLASS SCOPE RULE (⑥)
+------------------------------
+A scope is CLASSIFIED, and there are exactly THREE classes:
+
+``same-scope``
+    The head lives in the CALLER's own scope. The ordinary case.
+
+``system-default``
+    The head lives in the ``__system_default__`` scope
+    (``daemon/constants.py`` ``SYSTEM_DEFAULT_PROJECT_NAME`` =
+    ``"__system_default__"``; the scope id is derived from the repo's
+    own constant — see :func:`system_default_project_id`). The
+    evolution pipeline writes a name's newer generations into that
+    scope while the serving path materializes the ``generation=0`` row
+    inside the project being talked to, so a ``__system_default__``
+    head is a LEGITIMATE head and the served body IS stale against it.
+    It is a REPORTED mismatch, with the head's scope named.
+
+``other-project``
+    The head lives in ANOTHER project. That is a CROSS-SCOPE ISOLATION
+    BREAK: the row is NEVER elected as the reference body, NEVER
+    treated as a version comparison, and NEVER silently dropped — it
+    is flagged DISTINCTLY (its own reason token
+    ``cross_scope_isolation`` and its own log event
+    ``skill_explicit_load_cross_scope_isolation``).
+
+Every mismatch report carries the classification (``head_scope_class``).
 
 TWO TRAPS THIS BASE IS BUILT TO AVOID
 
-1. **CROSS-SCOPE (the 94-family trap).** The head is resolved from the
-   rows of ONE ``(project_id, name)`` family — never from a
-   cross-scope lister. ``skills.name`` is NON-UNIQUE by design (one
-   ``generation=0`` clone per project; the constraint is
+1. **CROSS-SCOPE (the 94-family trap).** ``skills.name`` is
+   NON-UNIQUE by design (one ``generation=0`` clone per project; the
+   constraint is
    ``uq_skills_project_name_gen = UNIQUE(project_id, name, generation)``),
-   so a "head" taken from another scope is a DIFFERENT PROJECT'S
+   so a "head" taken from another project is a DIFFERENT PROJECT'S
    skill, not a newer revision of this one. ``resolve_head_for_name``
    (the auto-load guard's base) is CROSS-SCOPE by construction; it is
-   deliberately NOT reused here. The scope check below is enforced
-   DEFENSIVELY as well, so a cross-scope head can never be reported
-   even if the row source changes.
+   deliberately NOT reused here. A non-``__system_default__`` other
+   project is never elected as the reference body — it is only ever
+   REPORTED, loudly.
 
 2. **SERVABLE, NOT MAX (the 6-family trap).** The head is the maximum
    generation among the SERVABLE rows. In six families the highest
@@ -75,9 +117,13 @@ the version channel cannot see.
 
 TWO CONDITIONS THAT ARE NEVER REPORTED AS STALENESS
 
-* ``head_unresolvable`` — no scope-local servable head could be
-  established (no servable sibling candidate, or the lookup failed).
-  A corpus fact, not a mismatch.
+* ``head_unresolvable`` — no servable head could be established in a
+  LEGITIMATE scope (no servable sibling candidate, or the lookup
+  failed). A corpus fact, not a mismatch.
+* ``cross_scope_isolation`` — the newest revision of the name lives in
+  ANOTHER project. That row is never elected as the reference body and
+  never enters a version comparison; the verdict is its OWN outcome,
+  with its own reason token and its own log event.
 * ``unversioned`` — the served body carries no parseable ``version:``
   frontmatter (512 of 676 served bodies — 75.7%). A corpus fact, not
   a mismatch by itself; it is surfaced as its own FIELD on the report
@@ -165,15 +211,48 @@ mutate state"), ``opendesign.generate-pipeline``
 the map below is EXPLICIT and SMALL, and why the UNCLASSIFIED group
 is reported rather than adjudicated.
 
+THE PROTECTION MARKERS ARE A CHECKED-IN FILE (④b)
+-------------------------------------------------
+The PROTECTION MARKERS of a destructive body — the literal strings
+whose presence means the protection contract is intact — are NOT held
+in this module. They live in ONE checked-in spec file:
+
+    ``daemon/services/skill_load_head_guard_markers.json``
+
+which this module READS at runtime through
+:func:`load_protection_markers` — the same LAZY, CACHED, FAIL-SOFT
+pattern as the class registry (:func:`load_disk_class_registry`). When
+the spec file cannot be reached, the report says the markers are
+``unresolved-by-seam``: never a guess, never an invented count, and
+never a second copy of the strings inside the daemon module.
+
+WHY THE SPEC FILE IS NOT BESIDE THE CLASS REGISTRY
+--------------------------------------------------
+The natural home is ``scripts/maintenance/`` (beside
+``disk_class_budget.py``), but that directory is governed by a STRICT
+census: ``scripts/upgrade/executor_family.sh``
+(:func:`executor_family_verify_working_tree_census`, the
+``scripts/maintenance/`` leg) refuses every regular file that is NOT a
+declared member of ``executor_family_paths()`` — so an undeclared file
+there makes the RELEASE BUILD refuse to stage. Registering the file is
+the packaging lane's mutation, not this lane's. The spec therefore
+lives in the nearest INERT checked-in home — a sibling of this module —
+and the loader ALSO accepts the ``scripts/maintenance/`` slot so the
+packaging lane can relocate it later with no daemon change.
+
 HARD FENCES
 -----------
 * The guard NEVER raises out of the injection seam. Any internal
   failure degrades to a logged note and an ``error`` outcome.
-* The guard NEVER changes which row is served, never blocks a load,
-  never writes to the store, and never mutates the observed row.
-* The guard NEVER compares across project scopes.
+* The guard NEVER writes to the store and NEVER mutates the observed
+  row.
 * The guard NEVER elects a non-servable row as the reference body.
-* The guard NEVER refuses — not even for a destructive class.
+* The guard NEVER elects a row from ANOTHER project as the reference
+  body — an other-project row is reported, never compared against.
+* The guard REFUSES only for the EXPLICIT destructive registry
+  (:data:`DESTRUCTIVE_SKILL_CLASS_EXECUTES` /
+  :data:`DESTRUCTIVE_SKILL_CLASS_DELEGATING`) on the DB-row load
+  class. Every other stale body is WARNED, never refused.
 """
 
 from __future__ import annotations
@@ -181,13 +260,17 @@ from __future__ import annotations
 import hashlib
 import importlib
 import importlib.util
+import json
 import logging
+import sys
 import threading
+import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
+from ..constants import SYSTEM_DEFAULT_PROJECT_NAME
 from ..repositories.skill.repository import is_servable_skill
 from .skill_deactivation_manifest import is_excluded_from_injection
 from .skill_lineage_head import parse_frontmatter_version
@@ -199,15 +282,22 @@ logger = logging.getLogger(__name__)
 # OUTCOME VOCABULARY — the closed set of verdicts
 # ================================================================
 
-#: The served body IS the scope-local servable head. Nothing to say.
+#: The served body IS the servable head. Nothing to say.
 OUTCOME_MATCH: str = "match"
 
-#: The served body is NOT the scope-local servable head. The only
-#: outcome that is a staleness verdict.
+#: The served body is NOT the servable head. The only outcome that
+#: is a staleness verdict.
 OUTCOME_MISMATCH: str = "mismatch"
 
-#: No scope-local servable head could be established. NOT a mismatch.
+#: No servable head could be established in a legitimate scope. NOT a
+#: mismatch.
 OUTCOME_HEAD_UNRESOLVABLE: str = "head_unresolvable"
+
+#: The newest revision of the name lives in ANOTHER project — a
+#: CROSS-SCOPE ISOLATION BREAK. That row is never elected as the
+#: reference body and never enters a version comparison; the verdict is
+#: its OWN outcome with its OWN reason token and log event.
+OUTCOME_CROSS_SCOPE_ISOLATION: str = "cross_scope_isolation"
 
 #: The served row and the head row are two arms of the SAME A/B group:
 #: the difference is a deliberate experiment allocation, not staleness.
@@ -223,6 +313,61 @@ OUTCOME_ERROR: str = "error"
 #: Mismatch kinds (the ``mismatch_kind`` field).
 MISMATCH_GENERATION: str = "generation_mismatch"
 MISMATCH_DIGEST: str = "digest_mismatch"
+
+
+# ================================================================
+# THE HEAD-SCOPE CLASSIFICATION (⑥) — exactly three values
+# ================================================================
+
+#: The head lives in the CALLER's own scope. The ordinary case.
+HEAD_SCOPE_SAME_SCOPE: str = "same-scope"
+
+#: The head lives in the ``__system_default__`` scope — a LEGITIMATE
+#: head (the evolution pipeline writes a name's newer generations
+#: there). The served body IS stale against it, and the head's scope is
+#: named on the report.
+HEAD_SCOPE_SYSTEM_DEFAULT: str = "system-default"
+
+#: The head lives in ANOTHER project — a CROSS-SCOPE ISOLATION BREAK.
+#: The row is never elected as the reference body and never treated as
+#: a version comparison; it is flagged DISTINCTLY (its own reason token
+#: and its own log event).
+HEAD_SCOPE_OTHER_PROJECT: str = "other-project"
+
+#: The reason token carried by a cross-scope isolation report. It is
+#: DISTINCT from the mismatch kinds on purpose: a cross-scope row is
+#: never a version comparison.
+REASON_CROSS_SCOPE_ISOLATION: str = "cross_scope_isolation"
+
+
+def system_default_project_id() -> str:
+    """The ``__system_default__`` scope id — from the REPO's constants.
+
+    The scope NAME is the repo's own constant
+    (``daemon/constants.py`` ``SYSTEM_DEFAULT_PROJECT_NAME`` =
+    ``"__system_default__"``). The scope ID is taken from the repo's
+    runtime constant ``daemon.constants.SYSTEM_DEFAULT_PROJECT_ID``
+    when the daemon has resolved it at startup, and is otherwise
+    DERIVED with the SAME deterministic uuid5 the project repository
+    uses (``daemon/repositories/project/repository.py``
+    ``ensure_system_default_project``). Both resolve to
+    ``71931ae0-0f25-5fbf-853b-2a78cc978d7e`` — the same value the
+    repo names at ``daemon/services/blueprint_scan_service.py:40``
+    (``_SYSTEM_DEFAULT_PID``) and ``daemon/manager.py:5409``.
+
+    No fresh literal is introduced here.
+    """
+    try:
+        from .. import constants as daemon_constants
+
+        runtime_id = getattr(
+            daemon_constants, "SYSTEM_DEFAULT_PROJECT_ID", None
+        )
+        if isinstance(runtime_id, str) and runtime_id.strip():
+            return runtime_id.strip()
+    except Exception:  # noqa: BLE001 — the seam degrades, never raises
+        pass
+    return str(uuid.uuid5(uuid.NAMESPACE_DNS, SYSTEM_DEFAULT_PROJECT_NAME))
 
 
 # ================================================================
@@ -251,6 +396,10 @@ _CLASS_REGISTRY_RELATIVE: tuple[str, ...] = (
     "disk_class_budget.py",
 )
 
+#: The registry file's name inside the ``scripts/maintenance/``
+#: directory.
+_CLASS_REGISTRY_FILENAME: str = "disk_class_budget.py"
+
 #: The executability reported when the class registry cannot be
 #: reached. NOT a value and NOT a guess — the seam is unresolved.
 EXECUTABILITY_UNRESOLVED_BY_SEAM: str = "unresolved-by-seam"
@@ -268,17 +417,51 @@ _registry_lock = threading.Lock()
 def _resolve_class_registry_path() -> Optional[Path]:
     """The class-registry file, resolved the way the daemon resolves
     sibling script trees (``upgrade_tools.py:2337``)."""
-    try:
-        root = Path(__file__).resolve().parents[2]
-    except (IndexError, OSError):
-        return None
-    try:
-        candidate = root.joinpath(*_CLASS_REGISTRY_RELATIVE)
-        if candidate.is_file():
-            return candidate
-    except OSError:
-        return None
+    for directory in _maintenance_dir_candidates():
+        try:
+            candidate = directory / _CLASS_REGISTRY_FILENAME
+        except OSError:
+            continue
+        try:
+            if candidate.is_file():
+                return candidate
+        except OSError:
+            continue
     return None
+
+
+def _maintenance_dir_candidates() -> list[Path]:
+    """The candidate ``scripts/maintenance/`` directories, in order.
+
+    * the repo/checkout tree — ``Path(__file__).resolve().parents[2]``
+      (the house precedent, ``daemon/tools/upgrade_tools.py:2337``);
+    * the FROZEN install layout — the release directory that holds the
+      frozen binary (``Path(sys.executable).parent``), because a frozen
+      daemon's ``__file__`` resolves INSIDE the ``_MEIPASS`` extraction
+      dir, which carries no ``scripts/`` tree (the same fact
+      ``upgrade_tools.py`` states). The release payload DOES carry
+      ``scripts/maintenance/``.
+
+    Never raises — a resolution failure yields an empty list and the
+    caller degrades to ``unresolved-by-seam``.
+    """
+    candidates: list[Path] = []
+    try:
+        candidates.append(Path(__file__).resolve().parents[2])
+    except (IndexError, OSError):
+        pass
+    try:
+        if getattr(sys, "frozen", False):
+            candidates.append(Path(sys.executable).resolve().parent)
+    except (IndexError, OSError, AttributeError):
+        pass
+    out: list[Path] = []
+    for root in candidates:
+        try:
+            out.append(root.joinpath("scripts", "maintenance"))
+        except OSError:
+            continue
+    return out
 
 
 def _import_class_registry_module() -> Optional[Any]:
@@ -360,6 +543,107 @@ def class_executability(class_key: str) -> str:
     if value is None:
         return EXECUTABILITY_NOT_IN_REGISTRY
     return value
+
+
+# ================================================================
+# THE PROTECTION-MARKER SPEC — A CHECKED-IN FILE, READ NEVER COPIED
+# ================================================================
+
+#: The marker spec file, relative to THIS module's directory. It is the
+#: SINGLE SOURCE of the protection-marker strings: this module holds no
+#: copy of them.
+_MARKER_SPEC_FILENAME: str = "skill_load_head_guard_markers.json"
+
+#: The marker spec file in the ``scripts/maintenance/`` slot (beside
+#: the class registry). That directory is governed by a STRICT census
+#: (``scripts/upgrade/executor_family.sh``), so the file is NOT
+#: registered there by this lane — the loader still accepts the slot so
+#: the packaging lane can relocate it with no daemon change.
+_MARKER_SPEC_SCRIPTS_FILENAME: str = "disk_class_protection_markers.json"
+
+#: The status reported when the marker spec IS reachable.
+PROTECTION_MARKERS_STATUS_RESOLVED: str = "resolved"
+
+#: The status reported when the marker spec CANNOT be reached. NOT a
+#: value and NOT a guess — the seam is unresolved.
+PROTECTION_MARKERS_STATUS_UNRESOLVED: str = "unresolved-by-seam"
+
+#: The status reported for a skill the spec carries no entry for (the
+#: skill is not a destructive-capability family).
+PROTECTION_MARKERS_STATUS_NOT_APPLICABLE: str = "not-applicable"
+
+#: The sentinel returned by :func:`missing_protection_markers` when the
+#: spec file cannot be reached. It says "unknown", never a count.
+PROTECTION_MARKERS_UNRESOLVED_BY_SEAM: str = "unresolved-by-seam"
+
+_marker_spec_cache: Optional[dict[str, tuple[str, ...]]] = None
+_marker_spec_loaded: bool = False
+_marker_spec_lock = threading.Lock()
+
+
+def _marker_spec_candidates() -> list[Path]:
+    """The candidate marker-spec paths, in order.
+
+    1. the sibling of THIS module (the checked-in spec this lane owns);
+    2. the ``scripts/maintenance/`` slot (beside the class registry) —
+       in the checkout AND in the frozen release layout.
+
+    Never raises.
+    """
+    candidates: list[Path] = []
+    try:
+        candidates.append(
+            Path(__file__).resolve().parent / _MARKER_SPEC_FILENAME
+        )
+    except (IndexError, OSError):
+        pass
+    for directory in _maintenance_dir_candidates():
+        try:
+            candidates.append(directory / _MARKER_SPEC_SCRIPTS_FILENAME)
+        except OSError:
+            continue
+    return candidates
+
+
+def load_protection_markers() -> Optional[dict[str, tuple[str, ...]]]:
+    """``{skill_name: (marker, ...)}`` read from the checked-in spec file.
+
+    LAZY (the first destructive report pays for it), CACHED, and
+    FAIL-SOFT — the same pattern as :func:`load_disk_class_registry`.
+    ``None`` means the spec file could not be reached; every caller then
+    reports ``unresolved-by-seam`` rather than inventing a marker set.
+
+    The daemon module holds NO copy of the marker strings: this file is
+    the single source of truth for them.
+    """
+    global _marker_spec_cache, _marker_spec_loaded
+    with _marker_spec_lock:
+        if _marker_spec_loaded:
+            return _marker_spec_cache
+    spec: Optional[dict[str, tuple[str, ...]]] = None
+    try:
+        for candidate in _marker_spec_candidates():
+            try:
+                if not candidate.is_file():
+                    continue
+                payload = json.loads(candidate.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            skills = payload.get("skills") if isinstance(payload, dict) else None
+            if not isinstance(skills, dict):
+                continue
+            spec = {
+                str(name): tuple(str(marker) for marker in markers)
+                for name, markers in skills.items()
+                if isinstance(markers, (list, tuple))
+            }
+            break
+    except Exception:  # noqa: BLE001 — the seam degrades, never raises
+        spec = None
+    with _marker_spec_lock:
+        _marker_spec_cache = spec
+        _marker_spec_loaded = True
+    return spec
 
 
 # ================================================================
@@ -492,6 +776,14 @@ DESTRUCTIVE_CLASSIFICATION_UNKNOWN_WITH_IDIOMS: str = "unknown-with-idioms"
 #: that has lost its fence vocabulary reports the missing markers BY
 #: NAME.
 #:
+#: THE MARKER STRINGS LIVE IN A CHECKED-IN FILE, NOT IN THIS MODULE
+#: (④b). The single source is
+#: ``daemon/services/skill_load_head_guard_markers.json`` — read at
+#: runtime by :func:`load_protection_markers` (LAZY, CACHED,
+#: FAIL-SOFT). This module holds NO copy of the strings: an
+#: unreachable spec is reported as ``unresolved-by-seam``, never a
+#: guess and never an invented count.
+#:
 #: SOURCE (per entry — every marker is present in the canonical body
 #: named beside it, so a CANONICAL body reports ZERO missing markers):
 #:
@@ -502,42 +794,12 @@ DESTRUCTIVE_CLASSIFICATION_UNKNOWN_WITH_IDIOMS: str = "unknown-with-idioms"
 #:     "protected set" language, plus the class key it declares.
 #: ``worktree-reclaim``
 #:     ``agents/giter/skills-template/worktree-reclaim.md`` — the same
-#:     fence clause vocabulary, plus the ``kind=worktree-reclaim``
-#:     token the lane detector matches on.
+#:     fence clause vocabulary, plus the lane-detector token the skill
+#:     body carries.
 #: ``resource-threshold-response``
 #:     ``agents/ari/skills-template/resource-threshold-response.md`` —
 #:     the two executor names it delegates to, plus the fence and the
 #:     protected-set language.
-DESTRUCTIVE_PROTECTION_MARKERS: dict[str, tuple[str, ...]] = {
-    "lane-disk-sweep": (
-        "tmp-first-level-unattended",
-        "REFUSED_PROTECTED",
-        "REFUSED_ENUMERATION_ERROR",
-        "REFUSED_LINKED_WORKTREE",
-        "REFUSED_REGISTERED_WORKTREE",
-        "FENCE_OK",
-        "disk_sweep_fence.sh",
-        "registration fence",
-        "protected set",
-    ),
-    "worktree-reclaim": (
-        "REFUSED_PROTECTED",
-        "REFUSED_ENUMERATION_ERROR",
-        "REFUSED_LINKED_WORKTREE",
-        "REFUSED_REGISTERED_WORKTREE",
-        "FENCE_OK",
-        "disk_sweep_fence.sh",
-        "registration fence",
-        "protected set",
-        "kind=worktree-reclaim",
-    ),
-    "resource-threshold-response": (
-        "lane-disk-sweep",
-        "worktree-reclaim",
-        "fence",
-        "protected",
-    ),
-}
 
 
 # ================================================================
@@ -545,7 +807,7 @@ DESTRUCTIVE_PROTECTION_MARKERS: dict[str, tuple[str, ...]] = {
 # ================================================================
 
 #: The counter name — an explicit load served a body that is NOT the
-#: scope-local servable head.
+#: servable head.
 SKILL_EXPLICIT_LOAD_HEAD_MISMATCH_TOTAL: str = (
     "skill_explicit_load_head_mismatch_total"
 )
@@ -599,25 +861,98 @@ def reset_head_mismatch_total() -> None:
 
 
 # ================================================================
+# THE REFUSAL — D1: a typed refusal for the destructive registry
+# ================================================================
+
+#: THE TYPED REFUSAL TOKEN. A stable, machine-readable token: the
+#: explicit load of a STALE destructive-capability body is REFUSED with
+#: this token instead of injecting the stale body. It is surfaced to the
+#: caller (the refusal envelope carries it verbatim) and it is the
+#: ``refusal`` field of the report.
+SKILL_STALE_DESTRUCTIVE_HEAD: str = "SKILL_STALE_DESTRUCTIVE_HEAD"
+
+#: The counter name — an explicit load was REFUSED because it would
+#: have served a stale destructive-capability body.
+SKILL_EXPLICIT_LOAD_STALE_DESTRUCTIVE_REFUSED_TOTAL: str = (
+    "skill_explicit_load_stale_destructive_refused_total"
+)
+
+_total_stale_destructive_refused: int = 0
+
+
+def record_stale_destructive_refusal(
+    *,
+    skill_id: Optional[str] = None,
+    skill_name: Optional[str] = None,
+    head_skill_id: Optional[str] = None,
+    reason: Optional[str] = None,
+) -> int:
+    """Record ONE refused explicit load (the destructive registry).
+
+    Mirrors :func:`record_head_mismatch` — one lock-guarded bump, one
+    structured log line, never raises. Observability must never break
+    the injection path.
+    """
+    global _total_stale_destructive_refused
+    try:
+        with _lock:
+            _total_stale_destructive_refused += 1
+            new_total = _total_stale_destructive_refused
+    except Exception:  # pragma: no cover — belt and braces
+        return 0
+    try:
+        logger.warning(
+            "%s=%d skill_id=%s skill_name=%s head_id=%s reason=%s token=%s",
+            SKILL_EXPLICIT_LOAD_STALE_DESTRUCTIVE_REFUSED_TOTAL,
+            new_total,
+            (skill_id or "-")[:8],
+            skill_name or "-",
+            (head_skill_id or "-")[:8],
+            reason or "-",
+            SKILL_STALE_DESTRUCTIVE_HEAD,
+        )
+    except Exception:  # pragma: no cover — belt and braces
+        pass
+    return new_total
+
+
+def get_stale_destructive_refusal_total() -> int:
+    """Current refusal total (test / observability read)."""
+    with _lock:
+        return _total_stale_destructive_refused
+
+
+def reset_stale_destructive_refusal_total() -> None:
+    """Reset the refusal total (test-only helper)."""
+    global _total_stale_destructive_refused
+    with _lock:
+        _total_stale_destructive_refused = 0
+
+
+# ================================================================
 # THE REPORT — what the guard saw
 # ================================================================
 
 
 @dataclass(frozen=True)
 class ScopeLocalHead:
-    """The scope-local servable head of one ``(project_id, name)`` family.
+    """The servable head of one skill NAME, in a LEGITIMATE scope.
 
     Attributes:
         skill_id: The head row's primary key.
         name: The skill name.
-        project_id: The head row's OWNING SCOPE — always equal to the
-            scope the head was resolved in (the cross-scope guard
-            refuses any other value).
+        project_id: The head row's OWNING SCOPE — the caller's scope
+            (``same-scope``) or the ``__system_default__`` scope
+            (``system-default``). A row from ANOTHER project is never
+            elected, so this value is never another project's scope.
         generation: The head row's generation number.
         version: The head body's parseable ``version:`` frontmatter
             value, or ``None`` when the body carries none.
         digest: sha256 of the head body.
         ab_test_group: The head row's A/B group (``""`` when none).
+        scope_class: The head's scope CLASSIFICATION —
+            ``same-scope`` / ``system-default`` (``""`` when the head
+            was hand-built by a caller).
     """
 
     skill_id: str
@@ -627,6 +962,7 @@ class ScopeLocalHead:
     version: Optional[str]
     digest: str
     ab_test_group: str = ""
+    scope_class: str = ""
 
 
 @dataclass(frozen=True)
@@ -672,9 +1008,28 @@ class HeadGuardReport:
             the registry could not be reached).
         missing_protection_markers: The protection markers the served
             body does NOT carry (destructive-capability skills only).
+            The sentinel ``unresolved-by-seam`` when the marker spec
+            file could not be reached — never a guess, never an
+            invented count.
+        protection_markers_status: ``resolved`` /
+            ``unresolved-by-seam`` / ``not-applicable`` — whether the
+            marker spec was reachable for this skill.
         ab_arm_allocation: True when the served row and the head row
             are two arms of the SAME A/B group — a deliberate
             experiment allocation, never reported as staleness.
+        head_scope_class: THE HEAD-SCOPE CLASSIFICATION (⑥) —
+            ``same-scope`` / ``system-default`` / ``other-project``.
+            It is on EVERY mismatch report. ``other-project`` means the
+            newest revision of the name lives in ANOTHER project: a
+            cross-scope isolation break, reported distinctly and never
+            elected as the reference body.
+        cross_scope_row_ids: The ids of the other-project rows that
+            outrank the elected head (empty when there are none).
+        refusal: THE TYPED REFUSAL TOKEN
+            (:data:`SKILL_STALE_DESTRUCTIVE_HEAD`) when the explicit
+            load must be REFUSED — a stale mismatch on the DB-row load
+            class for a skill in the destructive registry. ``None``
+            otherwise (the load continues, WARN-only).
         detail: A short human-readable note (never a body excerpt).
     """
 
@@ -699,7 +1054,11 @@ class HeadGuardReport:
     class_keys: tuple[str, ...] = field(default=())
     executabilities: tuple[str, ...] = field(default=())
     missing_protection_markers: tuple[str, ...] = field(default=())
+    protection_markers_status: str = ""
     ab_arm_allocation: bool = False
+    head_scope_class: str = ""
+    cross_scope_row_ids: tuple[str, ...] = field(default=())
+    refusal: Optional[str] = None
     detail: str = ""
 
 
@@ -782,40 +1141,91 @@ def _head_beats(
     return candidate[2] < incumbent[2]
 
 
-def resolve_scope_local_servable_head(
+@dataclass(frozen=True)
+class HeadResolution:
+    """The outcome of ONE head resolution.
+
+    Attributes:
+        head: The elected head — the servable row with the highest
+            generation in a LEGITIMATE scope (the caller's scope or the
+            ``__system_default__`` scope). ``None`` when no such row
+            exists.
+        scope_class: THE HEAD-SCOPE CLASSIFICATION (⑥) —
+            ``same-scope`` / ``system-default`` / ``other-project``.
+            ``other-project`` means the newest revision of the name
+            lives in ANOTHER project: a CROSS-SCOPE ISOLATION BREAK.
+            ``""`` when nothing could be classified.
+        cross_scope_row_ids: The ids of the other-project rows that
+            outrank the elected head. Those rows are NEVER elected and
+            NEVER enter a version comparison — they are reported.
+    """
+
+    head: Optional[ScopeLocalHead] = None
+    scope_class: str = ""
+    cross_scope_row_ids: tuple[str, ...] = field(default=())
+
+
+def _classify_scope(
+    scope: Optional[str],
+    caller_scope: Optional[str],
+    system_default: str,
+) -> str:
+    """The scope CLASSIFICATION of one scope id (⑥)."""
+    if scope is None:
+        return ""
+    if scope == caller_scope:
+        return HEAD_SCOPE_SAME_SCOPE
+    if scope == system_default:
+        return HEAD_SCOPE_SYSTEM_DEFAULT
+    return HEAD_SCOPE_OTHER_PROJECT
+
+
+def resolve_head_with_scope_class(
     rows: Any,
     *,
     project_id: Optional[str],
     name: str,
-) -> Optional[ScopeLocalHead]:
-    """The SCOPE-LOCAL SERVABLE HEAD of ``(project_id, name)``.
+) -> HeadResolution:
+    """Resolve the servable head of ``name`` and CLASSIFY its scope (⑥).
+
+    THE COMPARISON BASE is the highest-generation SERVABLE row (not
+    excluded from injection) among the rows that live in a LEGITIMATE
+    scope:
+
+    * the CALLER's scope (``same-scope``), and
+    * the ``__system_default__`` scope (``system-default``) — the scope
+      the evolution pipeline writes a name's newer generations into.
+
+    A row from ANY OTHER project is NEVER a candidate: it is never
+    elected as the reference body and never enters a version
+    comparison. It is REPORTED instead — as a CROSS-SCOPE ISOLATION
+    BREAK, with its own reason token and its own log event — when its
+    generation is strictly higher than the elected head's (or when it
+    is the only candidate and it carries a non-zero generation). A
+    same-generation copy in another project is that project's own
+    clone (``skills.name`` is NON-UNIQUE by design), not a break.
 
     Args:
-        rows: The candidate rows — the rows of ONE ``(project_id,
-            name)`` family. Any order; the resolution is deterministic
+        rows: The candidate rows — the rows carrying this NAME in ANY
+            scope. Any order; the resolution is deterministic
             regardless of the order the rows arrive in.
-        project_id: The scope the head must live in. A row whose own
-            ``project_id`` differs is NEVER a candidate — this is the
-            cross-scope immunity, enforced structurally AND defensively.
+        project_id: The caller's scope.
         name: The bare family key.
 
     Returns:
-        The :class:`ScopeLocalHead`, or ``None`` when no row in scope
-        is servable (the ``head_unresolvable`` case).
+        The :class:`HeadResolution`.
     """
+    system_default = system_default_project_id()
     best_row: Any = None
     best_key: Optional[tuple[int, str, str]] = None
+    best_class: str = ""
+    cross_rows: list[tuple[Any, int]] = []
 
     for row in rows or ():
         if row is None:
             continue
         row_name = _as_text(getattr(row, "name", ""))
         if row_name != name:
-            continue
-        # CROSS-SCOPE IMMUNITY — structural. The head must live in the
-        # SAME scope as the served body; another project's row is a
-        # different project's skill, never a newer revision.
-        if getattr(row, "project_id", None) != project_id:
             continue
         # SERVABLE, NOT MAX — only a servable row may be the head. In
         # six families the highest in-scope generation is not servable
@@ -827,28 +1237,93 @@ def resolve_scope_local_servable_head(
         # body either.
         if is_excluded_from_injection(row):
             continue
+        scope_class = _classify_scope(
+            getattr(row, "project_id", None), project_id, system_default
+        )
+        generation = _as_int(getattr(row, "generation", 0))
+        if scope_class == HEAD_SCOPE_OTHER_PROJECT:
+            # ANOTHER PROJECT'S ROW — never a candidate, never elected,
+            # never compared. It is only REPORTED.
+            cross_rows.append((row, generation))
+            continue
         key = (
-            _as_int(getattr(row, "generation", 0)),
+            generation,
             _as_text(getattr(row, "created_at", "")),
             _as_text(getattr(row, "id", "")),
         )
         if best_key is None or _head_beats(key, best_key):
             best_row = row
             best_key = key
+            best_class = scope_class
 
-    if best_row is None or best_key is None:
-        return None
+    head: Optional[ScopeLocalHead] = None
+    if best_row is not None and best_key is not None:
+        content = getattr(best_row, "content", None)
+        head = ScopeLocalHead(
+            skill_id=_as_text(getattr(best_row, "id", "")),
+            name=_as_text(getattr(best_row, "name", "")),
+            project_id=getattr(best_row, "project_id", None),
+            generation=best_key[0],
+            version=_served_version(best_row, content),
+            digest=body_digest(content),
+            ab_test_group=_as_text(getattr(best_row, "ab_test_group", "")),
+            scope_class=best_class,
+        )
 
-    content = getattr(best_row, "content", None)
-    return ScopeLocalHead(
-        skill_id=_as_text(getattr(best_row, "id", "")),
-        name=_as_text(getattr(best_row, "name", "")),
-        project_id=getattr(best_row, "project_id", None),
-        generation=best_key[0],
-        version=_served_version(best_row, content),
-        digest=body_digest(content),
-        ab_test_group=_as_text(getattr(best_row, "ab_test_group", "")),
+    head_generation = best_key[0] if best_key is not None else None
+    flagged: list[str] = []
+    for row, generation in cross_rows:
+        if head_generation is None:
+            # No legitimate head: a non-zero generation in another
+            # project is an evolved copy — a break. A generation-0 clone
+            # is that project's own copy.
+            if generation > 0:
+                flagged.append(_as_text(getattr(row, "id", "")))
+            continue
+        if generation > head_generation:
+            flagged.append(_as_text(getattr(row, "id", "")))
+
+    if flagged:
+        scope_class = HEAD_SCOPE_OTHER_PROJECT
+    elif head is not None:
+        scope_class = best_class
+    else:
+        scope_class = ""
+
+    return HeadResolution(
+        head=head,
+        scope_class=scope_class,
+        cross_scope_row_ids=tuple(flagged),
     )
+
+
+def resolve_scope_local_servable_head(
+    rows: Any,
+    *,
+    project_id: Optional[str],
+    name: str,
+) -> Optional[ScopeLocalHead]:
+    """The SERVABLE HEAD of ``name`` in a LEGITIMATE scope.
+
+    A thin wrapper over :func:`resolve_head_with_scope_class` that
+    returns the elected head only. The head is the maximum-generation
+    SERVABLE row among the CALLER's scope and the ``__system_default__``
+    scope; a row from ANOTHER project is never elected.
+
+    Args:
+        rows: The candidate rows — the rows carrying this NAME in ANY
+            scope. Any order; the resolution is deterministic
+            regardless of the order the rows arrive in.
+        project_id: The caller's scope.
+        name: The bare family key.
+
+    Returns:
+        The :class:`ScopeLocalHead`, or ``None`` when no row in a
+        legitimate scope is servable (the ``head_unresolvable`` case).
+    """
+    return resolve_head_with_scope_class(
+        rows, project_id=project_id, name=name
+    ).head
 
 
 def classify_destructive_capability(name: Any) -> Optional[str]:
@@ -885,6 +1360,22 @@ def destructive_class_keys(name: Any) -> tuple[str, ...]:
     return DESTRUCTIVE_SKILL_CLASS_DELEGATING.get(text) or ()
 
 
+def protection_markers_status(name: Any) -> str:
+    """Whether the marker spec is reachable for this skill.
+
+    ``resolved`` — the spec file was read and carries an entry for the
+    skill; ``not-applicable`` — the spec was read and carries NO entry
+    for the skill (it is not a destructive-capability family);
+    ``unresolved-by-seam`` — the spec file could not be reached.
+    """
+    spec = load_protection_markers()
+    if spec is None:
+        return PROTECTION_MARKERS_STATUS_UNRESOLVED
+    if _as_text(name) not in spec:
+        return PROTECTION_MARKERS_STATUS_NOT_APPLICABLE
+    return PROTECTION_MARKERS_STATUS_RESOLVED
+
+
 def missing_protection_markers(name: Any, content: Any) -> tuple[str, ...]:
     """The protection markers a destructive body does NOT carry.
 
@@ -892,8 +1383,17 @@ def missing_protection_markers(name: Any, content: Any) -> tuple[str, ...]:
     its fence vocabulary (the exact shape a stale body has) reports the
     missing markers BY NAME, so an operator sees which protection the
     served copy is missing rather than only that it differs.
+
+    The marker strings are READ from the checked-in spec file
+    (:func:`load_protection_markers`) — this module holds no copy of
+    them. When the spec file cannot be reached the result is the single
+    sentinel ``unresolved-by-seam``: never a guess, never an invented
+    count.
     """
-    markers = DESTRUCTIVE_PROTECTION_MARKERS.get(_as_text(name)) or ()
+    spec = load_protection_markers()
+    if spec is None:
+        return (PROTECTION_MARKERS_UNRESOLVED_BY_SEAM,)
+    markers = spec.get(_as_text(name)) or ()
     if not markers:
         return ()
     body = content if isinstance(content, str) else ""
@@ -905,6 +1405,36 @@ def missing_protection_markers(name: Any, content: Any) -> tuple[str, ...]:
 # ================================================================
 
 
+def _refusal_token(*, classification: Optional[str], load_class: str) -> Optional[str]:
+    """The TYPED REFUSAL TOKEN for a stale mismatch — or ``None``.
+
+    THE REFUSAL SET (D1) is EXACTLY the explicit registry in code:
+    :data:`DESTRUCTIVE_SKILL_CLASS_EXECUTES` (the skill performs the
+    destructive act) and :data:`DESTRUCTIVE_SKILL_CLASS_DELEGATING`
+    (the skill delegates it). The classification is NEVER inferred from
+    the body text and NEVER from a name regex.
+
+    The refusal applies to the DB-ROW load class only: the file
+    carriers (``pf:`` canon and the bare-name file source) serve a FILE
+    body, not a row, and the guard's comparison there is between a file
+    body and a DB row of the same name — a difference that is not "a
+    stale row". Their carriers keep their existing (A15 fail-closed)
+    semantics.
+
+    Everything else — the 462-of-676 bodies that carry no
+    destructiveness classification, the ``ab_testing`` arms, and every
+    behind-head non-destructive body — stays WARN-only.
+    """
+    if load_class != LOAD_CLASS_DB_ROW:
+        return None
+    if classification not in (
+        DESTRUCTIVE_CLASSIFICATION_EXECUTES,
+        DESTRUCTIVE_CLASSIFICATION_DELEGATING,
+    ):
+        return None
+    return SKILL_STALE_DESTRUCTIVE_HEAD
+
+
 def compare_served_to_head(
     *,
     served: Any,
@@ -912,14 +1442,26 @@ def compare_served_to_head(
     skill_name: str,
     project_id: Optional[str],
     load_class: str,
+    scope_class: str = "",
+    cross_scope_row_ids: tuple[str, ...] = (),
 ) -> HeadGuardReport:
-    """Compare the SERVED body against the scope-local servable head.
+    """Compare the SERVED body against the servable head.
 
     No store access, no logging. The verdict is a
-    :class:`HeadGuardReport`; the caller decides what to do with it (the
-    seam only reports). The ONE external read is the CACHED, FAIL-SOFT
-    class-registry lookup behind the executability values — it never
-    raises and never blocks.
+    :class:`HeadGuardReport`; the caller decides what to do with it. The
+    ONE external read is the CACHED, FAIL-SOFT class-registry lookup
+    behind the executability values — it never raises and never blocks.
+
+    Args:
+        served: The body actually served.
+        head: The elected head (``None`` when none could be elected).
+        skill_name: The bare family key.
+        project_id: The caller's scope.
+        load_class: Which explicit-load shape was observed.
+        scope_class: The head-scope classification from the resolution
+            (⑥). When empty it is DERIVED from the head's own scope.
+        cross_scope_row_ids: The other-project rows that outrank the
+            head (⑥).
     """
     content = getattr(served, "content", None)
     served_id = _as_text(getattr(served, "id", "")) or None
@@ -938,6 +1480,22 @@ def compare_served_to_head(
         )
         else ()
     )
+    markers_status = (
+        protection_markers_status(skill_name)
+        if classification
+        in (
+            DESTRUCTIVE_CLASSIFICATION_EXECUTES,
+            DESTRUCTIVE_CLASSIFICATION_DELEGATING,
+        )
+        else PROTECTION_MARKERS_STATUS_NOT_APPLICABLE
+    )
+
+    if not scope_class:
+        scope_class = _classify_scope(
+            getattr(head, "project_id", None),
+            project_id,
+            system_default_project_id(),
+        )
 
     common = dict(
         skill_name=skill_name,
@@ -952,15 +1510,33 @@ def compare_served_to_head(
         class_keys=class_keys,
         executabilities=executabilities,
         missing_protection_markers=missing_markers,
+        protection_markers_status=markers_status,
+        head_scope_class=scope_class,
+        cross_scope_row_ids=tuple(cross_scope_row_ids),
     )
 
     if head is None:
+        if scope_class == HEAD_SCOPE_OTHER_PROJECT:
+            # CROSS-SCOPE ISOLATION — the newest revision of this name
+            # lives in ANOTHER project. That row is never elected and
+            # never enters a version comparison; the verdict is its own
+            # outcome with its own reason token.
+            return HeadGuardReport(
+                outcome=OUTCOME_CROSS_SCOPE_ISOLATION,
+                head_project_id=None,
+                detail=(
+                    "the newest revision of this name lives in another "
+                    "project (cross-scope isolation) - it is never elected "
+                    "as the reference body and never compared against"
+                ),
+                **common,
+            )
         return HeadGuardReport(
             outcome=OUTCOME_HEAD_UNRESOLVABLE,
             head_project_id=None,
             detail=(
-                "no scope-local servable head could be established for "
-                "this name in this scope"
+                "no servable head could be established for this name in a "
+                "legitimate scope"
             ),
             **common,
         )
@@ -984,7 +1560,7 @@ def compare_served_to_head(
     if served_id and served_id == head.skill_id:
         return HeadGuardReport(
             outcome=OUTCOME_MATCH,
-            detail="served body IS the scope-local servable head",
+            detail="served body IS the servable head",
             **common,
         )
 
@@ -1002,9 +1578,12 @@ def compare_served_to_head(
         return HeadGuardReport(
             outcome=OUTCOME_MISMATCH,
             mismatch_kind=MISMATCH_GENERATION,
+            refusal=_refusal_token(
+                classification=classification,
+                load_class=load_class,
+            ),
             detail=(
-                "served generation is not the scope-local servable head's "
-                "generation"
+                "served generation is not the servable head's generation"
             ),
             **common,
         )
@@ -1013,9 +1592,13 @@ def compare_served_to_head(
         return HeadGuardReport(
             outcome=OUTCOME_MISMATCH,
             mismatch_kind=MISMATCH_DIGEST,
+            refusal=_refusal_token(
+                classification=classification,
+                load_class=load_class,
+            ),
             detail=(
                 "same generation, different body digest - the served body "
-                "is not the scope-local servable head's body"
+                "is not the servable head's body"
             ),
             **common,
         )
@@ -1031,7 +1614,7 @@ def compare_served_to_head(
 
 
 # ================================================================
-# THE SEAM ENTRY POINT — warn mode, never raises
+# THE SEAM ENTRY POINT — warn mode + typed refusal, never raises
 # ================================================================
 
 
@@ -1043,13 +1626,19 @@ async def check_explicit_load_head(
     load_class: str,
     rows_provider: Callable[[str, Optional[str]], Awaitable[Any]],
 ) -> HeadGuardReport:
-    """Observe one explicit load against its scope-local servable head.
+    """Observe one explicit load against its servable head.
 
-    WARN MODE: this function REFUSES NOTHING. It resolves the
-    scope-local servable head, compares the served body against it,
-    emits at most one operator-visible line, and returns the report.
+    WARN MODE BY DEFAULT, TYPED REFUSAL for the destructive registry.
+
+    This function resolves the servable head (in a LEGITIMATE scope),
+    compares the served body against it, emits the operator-visible
+    line(s), and returns the report. The report's ``refusal`` field
+    carries the typed refusal token
+    (:data:`SKILL_STALE_DESTRUCTIVE_HEAD`) when the explicit load must
+    be REFUSED; the CALLER withholds the body and surfaces the refusal.
+
     It never raises into the load path — an internal failure degrades
-    to a logged note and an ``error`` outcome.
+    to a logged note and an ``error`` outcome, and the load continues.
 
     Args:
         served: The body actually served (a ``Skill`` row or a
@@ -1059,10 +1648,12 @@ async def check_explicit_load_head(
             address).
         project_id: The scope the load happened in.
         load_class: Which explicit-load shape was observed.
-        rows_provider: ``async (name, project_id) -> rows`` — the
-            SCOPE-LOCAL row lister. The provider is called with the
-            bare family key and the scope, so the rows and the head
-            check can never disagree about which scope they are in.
+        rows_provider: ``async (name, project_id) -> rows`` — the row
+            lister for this NAME. The provider is called with the bare
+            family key and the scope, so the rows and the head check can
+            never disagree about which scope they are in. The rows MAY
+            span scopes: the resolution classifies each row's scope
+            (⑥) and never elects an other-project row.
 
     Returns:
         The :class:`HeadGuardReport`.
@@ -1073,15 +1664,17 @@ async def check_explicit_load_head(
         if scope is None:
             scope = project_id
         rows = await rows_provider(name, scope)
-        head = resolve_scope_local_servable_head(
+        resolution = resolve_head_with_scope_class(
             rows, project_id=scope, name=name
         )
         report = compare_served_to_head(
             served=served,
-            head=head,
+            head=resolution.head,
             skill_name=name,
             project_id=scope,
             load_class=load_class,
+            scope_class=resolution.scope_class,
+            cross_scope_row_ids=resolution.cross_scope_row_ids,
         )
     except Exception as exc:  # noqa: BLE001 — never break the load
         logger.warning(
@@ -1106,8 +1699,9 @@ def _emit(report: HeadGuardReport) -> None:
     """Emit the operator-visible line(s) for a report.
 
     House convention: ``logger.warning("<subject> …", extra={"event":
-    "<stable_event>"})``. The event names carry NO ``refused`` token —
-    this wave refuses nothing.
+    "<stable_event>"})``. Each verdict has its OWN stable event name:
+    the mismatch line, the cross-scope isolation line, and the
+    destructive refusal line.
     """
     try:
         if report.outcome == OUTCOME_MISMATCH:
@@ -1118,12 +1712,14 @@ def _emit(report: HeadGuardReport) -> None:
             )
             logger.warning(
                 "[SkillLoadHeadGuard] explicit load served a body that is "
-                "NOT the scope-local servable head: skill=%s "
+                "NOT the servable head: skill=%s "
                 "served_id=%s served_version=%s served_generation=%s "
                 "head_id=%s head_version=%s head_generation=%s "
                 "generation_delta=%s digest_match=%s head_scope=%s "
+                "head_scope_class=%s "
                 "load_class=%s destructive=%s class_keys=%s "
-                "executabilities=%s missing_markers=%s",
+                "executabilities=%s missing_markers=%s "
+                "markers_status=%s",
                 report.skill_name,
                 report.served_skill_id,
                 report.served_version or "-",
@@ -1134,16 +1730,18 @@ def _emit(report: HeadGuardReport) -> None:
                 report.generation_delta,
                 report.digest_match,
                 report.head_project_id,
+                report.head_scope_class or "-",
                 report.load_class,
                 report.destructive_classification or "-",
                 ",".join(report.class_keys) or "-",
                 ",".join(report.executabilities) or "-",
                 ",".join(report.missing_protection_markers) or "-",
+                report.protection_markers_status or "-",
                 extra={"event": "skill_explicit_load_head_mismatch"},
             )
         elif report.outcome == OUTCOME_HEAD_UNRESOLVABLE:
             logger.info(
-                "[SkillLoadHeadGuard] no scope-local servable head could "
+                "[SkillLoadHeadGuard] no servable head could "
                 "be established: skill=%s scope=%s served_id=%s "
                 "load_class=%s (not a mismatch)",
                 report.skill_name,
@@ -1162,6 +1760,66 @@ def _emit(report: HeadGuardReport) -> None:
                 report.head_skill_id,
                 report.scope_project_id,
                 extra={"event": "skill_explicit_load_head_ab_allocation"},
+            )
+
+        # THE CROSS-SCOPE ISOLATION FLAG (⑥). It is INDEPENDENT of the
+        # staleness verdict: another project's row is never elected as
+        # the reference body and never enters a version comparison, but
+        # it is NEVER silently dropped — it has its own reason token and
+        # its own log event.
+        if report.head_scope_class == HEAD_SCOPE_OTHER_PROJECT:
+            logger.warning(
+                "[SkillLoadHeadGuard] cross-scope isolation break: the "
+                "newest revision of this name lives in ANOTHER project "
+                "(reason=%s): skill=%s served_id=%s scope=%s "
+                "other_project_rows=%s head_id=%s head_generation=%s "
+                "outcome=%s (the other-project row is never elected and "
+                "never compared against)",
+                REASON_CROSS_SCOPE_ISOLATION,
+                report.skill_name,
+                report.served_skill_id,
+                report.scope_project_id,
+                ",".join(report.cross_scope_row_ids) or "-",
+                report.head_skill_id or "-",
+                report.head_generation
+                if report.head_generation is not None
+                else "-",
+                report.outcome,
+                extra={"event": "skill_explicit_load_cross_scope_isolation"},
+            )
+
+        # THE DESTRUCTIVE REFUSAL (D1). The explicit load is REFUSED
+        # with a typed token; the stale body is NOT injected.
+        if report.refusal:
+            record_stale_destructive_refusal(
+                skill_id=report.served_skill_id,
+                skill_name=report.skill_name,
+                head_skill_id=report.head_skill_id,
+                reason=report.mismatch_kind,
+            )
+            logger.warning(
+                "[SkillLoadHeadGuard] REFUSING the explicit load of a "
+                "STALE destructive-capability body: skill=%s served_id=%s "
+                "served_generation=%s head_id=%s head_generation=%s "
+                "head_scope=%s head_scope_class=%s destructive=%s "
+                "class_keys=%s executabilities=%s missing_markers=%s "
+                "reason=%s token=%s",
+                report.skill_name,
+                report.served_skill_id,
+                report.served_generation,
+                report.head_skill_id,
+                report.head_generation,
+                report.head_project_id,
+                report.head_scope_class or "-",
+                report.destructive_classification or "-",
+                ",".join(report.class_keys) or "-",
+                ",".join(report.executabilities) or "-",
+                ",".join(report.missing_protection_markers) or "-",
+                report.mismatch_kind or "-",
+                report.refusal,
+                extra={
+                    "event": "skill_explicit_load_stale_destructive_refused"
+                },
             )
 
         # The destructive-classification note is INDEPENDENT of the
@@ -1214,13 +1872,16 @@ __all__ = [
     "DESTRUCTIVE_CLASSIFICATION_EXECUTES",
     "DESTRUCTIVE_CLASSIFICATION_UNCLASSIFIED",
     "DESTRUCTIVE_CLASSIFICATION_UNKNOWN_WITH_IDIOMS",
-    "DESTRUCTIVE_PROTECTION_MARKERS",
     "DESTRUCTIVE_SCOPES",
     "DESTRUCTIVE_SKILL_CLASS_DELEGATING",
     "DESTRUCTIVE_SKILL_CLASS_EXECUTES",
     "EXECUTABILITY_NOT_IN_REGISTRY",
     "EXECUTABILITY_UNRESOLVED_BY_SEAM",
+    "HEAD_SCOPE_OTHER_PROJECT",
+    "HEAD_SCOPE_SAME_SCOPE",
+    "HEAD_SCOPE_SYSTEM_DEFAULT",
     "HeadGuardReport",
+    "HeadResolution",
     "LOAD_CLASS_DB_ROW",
     "LOAD_CLASS_FILE_SOURCE",
     "LOAD_CLASS_PF_FILE_CANON",
@@ -1228,11 +1889,19 @@ __all__ = [
     "MISMATCH_GENERATION",
     "OUTCOME_AB_ARM_ALLOCATION",
     "OUTCOME_BODY_IDENTICAL",
+    "OUTCOME_CROSS_SCOPE_ISOLATION",
     "OUTCOME_ERROR",
     "OUTCOME_HEAD_UNRESOLVABLE",
     "OUTCOME_MATCH",
     "OUTCOME_MISMATCH",
+    "PROTECTION_MARKERS_STATUS_NOT_APPLICABLE",
+    "PROTECTION_MARKERS_STATUS_RESOLVED",
+    "PROTECTION_MARKERS_STATUS_UNRESOLVED",
+    "PROTECTION_MARKERS_UNRESOLVED_BY_SEAM",
+    "REASON_CROSS_SCOPE_ISOLATION",
     "SKILL_EXPLICIT_LOAD_HEAD_MISMATCH_TOTAL",
+    "SKILL_EXPLICIT_LOAD_STALE_DESTRUCTIVE_REFUSED_TOTAL",
+    "SKILL_STALE_DESTRUCTIVE_HEAD",
     "ScopeLocalHead",
     "bare_skill_name",
     "body_digest",
@@ -1242,9 +1911,16 @@ __all__ = [
     "compare_served_to_head",
     "destructive_class_keys",
     "get_head_mismatch_total",
+    "get_stale_destructive_refusal_total",
     "load_disk_class_registry",
+    "load_protection_markers",
     "missing_protection_markers",
+    "protection_markers_status",
     "record_head_mismatch",
+    "record_stale_destructive_refusal",
     "reset_head_mismatch_total",
+    "reset_stale_destructive_refusal_total",
+    "resolve_head_with_scope_class",
     "resolve_scope_local_servable_head",
+    "system_default_project_id",
 ]

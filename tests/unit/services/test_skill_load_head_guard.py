@@ -58,6 +58,7 @@ double is a local ``SimpleNamespace`` / small class. No live-shaped
 from __future__ import annotations
 
 import inspect
+import json
 import logging
 from pathlib import Path
 from types import SimpleNamespace
@@ -74,11 +75,13 @@ from daemon.services.skill_load_head_guard import (
     DESTRUCTIVE_CLASSIFICATION_EXECUTES,
     DESTRUCTIVE_CLASSIFICATION_UNCLASSIFIED,
     DESTRUCTIVE_CLASSIFICATION_UNKNOWN_WITH_IDIOMS,
-    DESTRUCTIVE_PROTECTION_MARKERS,
     DESTRUCTIVE_SKILL_CLASS_DELEGATING,
     DESTRUCTIVE_SKILL_CLASS_EXECUTES,
     EXECUTABILITY_NOT_IN_REGISTRY,
     EXECUTABILITY_UNRESOLVED_BY_SEAM,
+    HEAD_SCOPE_OTHER_PROJECT,
+    HEAD_SCOPE_SAME_SCOPE,
+    HEAD_SCOPE_SYSTEM_DEFAULT,
     LOAD_CLASS_DB_ROW,
     LOAD_CLASS_FILE_SOURCE,
     LOAD_CLASS_PF_FILE_CANON,
@@ -86,10 +89,16 @@ from daemon.services.skill_load_head_guard import (
     MISMATCH_GENERATION,
     OUTCOME_AB_ARM_ALLOCATION,
     OUTCOME_BODY_IDENTICAL,
+    OUTCOME_CROSS_SCOPE_ISOLATION,
     OUTCOME_ERROR,
     OUTCOME_HEAD_UNRESOLVABLE,
     OUTCOME_MATCH,
     OUTCOME_MISMATCH,
+    PROTECTION_MARKERS_STATUS_RESOLVED,
+    PROTECTION_MARKERS_STATUS_UNRESOLVED,
+    PROTECTION_MARKERS_UNRESOLVED_BY_SEAM,
+    REASON_CROSS_SCOPE_ISOLATION,
+    SKILL_STALE_DESTRUCTIVE_HEAD,
     HeadGuardReport,
     ScopeLocalHead,
     bare_skill_name,
@@ -100,15 +109,25 @@ from daemon.services.skill_load_head_guard import (
     compare_served_to_head,
     destructive_class_keys,
     get_head_mismatch_total,
+    get_stale_destructive_refusal_total,
     load_disk_class_registry,
+    load_protection_markers,
     missing_protection_markers,
+    protection_markers_status,
     reset_head_mismatch_total,
+    reset_stale_destructive_refusal_total,
+    resolve_head_with_scope_class,
     resolve_scope_local_servable_head,
+    system_default_project_id,
 )
 from daemon.services.skill_lineage_head import compare_versions
 
 PROJECT = "83da04de-a410-4fb5-9e92-251a99d28a52"
 OTHER_PROJECT = "71931ae0-0000-0000-0000-000000000000"
+
+#: The ``__system_default__`` scope id — read from the repo's own
+#: constants (never a fresh literal in this file either).
+SYSTEM_DEFAULT = system_default_project_id()
 
 #: The class-level registry this seam READS (never copies).
 CLASS_REGISTRY_PATH = (
@@ -116,6 +135,15 @@ CLASS_REGISTRY_PATH = (
     / "scripts"
     / "maintenance"
     / "disk_class_budget.py"
+)
+
+#: The checked-in protection-marker spec — the SINGLE SOURCE of the
+#: marker strings (the daemon module holds no copy of them).
+MARKER_SPEC_PATH = (
+    Path(__file__).resolve().parents[3]
+    / "daemon"
+    / "services"
+    / "skill_load_head_guard_markers.json"
 )
 
 
@@ -186,6 +214,11 @@ class FakeSkillRepo:
     ``rows_by_name`` holds every row carrying a name (any generation,
     any status, any scope) — the shape
     ``SkillRepository.list_by_name`` returns for ONE scope.
+
+    ``list_by_name_all_scopes`` is the CROSS-SCOPE lister (the shape
+    ``SkillRepository.list_by_name_all_scopes`` returns): every row
+    carrying the name, in EVERY scope. The head guard needs it to see
+    the ``__system_default__`` scope rows.
     """
 
     def __init__(self, rows_by_name: dict[str, list[Any]] | None = None) -> None:
@@ -198,6 +231,9 @@ class FakeSkillRepo:
             for row in self.rows_by_name.get(name, [])
             if getattr(row, "project_id", None) == project_id
         ]
+
+    def list_by_name_all_scopes(self, name):  # noqa: D102 — test double
+        return list(self.rows_by_name.get(name, []))
 
     def get_by_name(self, project_id, name, generation=0):  # noqa: D102
         for row in self.rows_by_name.get(name, []):
@@ -322,10 +358,12 @@ class FakeFileSource:
 
 @pytest.fixture(autouse=True)
 def _reset_counters():
-    """Zero the guard's module-level counter around every test."""
+    """Zero the guard's module-level counters around every test."""
     reset_head_mismatch_total()
+    reset_stale_destructive_refusal_total()
     yield
     reset_head_mismatch_total()
+    reset_stale_destructive_refusal_total()
 
 
 # ============================================================
@@ -764,6 +802,50 @@ class TestTheDestructiveRegistry:
         )
         assert classify_destructive_capability("some-benign-skill") is None
 
+    def test_the_marker_spec_is_a_checked_in_file(self):
+        """④(b) — the marker strings live in ONE checked-in file."""
+        assert MARKER_SPEC_PATH.is_file()
+        payload = json.loads(MARKER_SPEC_PATH.read_text(encoding="utf-8"))
+        assert set(payload["skills"]) == {
+            "lane-disk-sweep",
+            "worktree-reclaim",
+            "resource-threshold-response",
+        }
+
+    def test_the_daemon_module_holds_no_second_copy_of_the_markers(self):
+        """The guard module must NOT carry the marker strings."""
+        source = Path(
+            inspect.getfile(
+                __import__(
+                    "daemon.services.skill_load_head_guard",
+                    fromlist=["skill_load_head_guard"],
+                )
+            )
+        ).read_text(encoding="utf-8")
+
+        assert "DESTRUCTIVE_PROTECTION_MARKERS" not in source
+        assert "REFUSED_REGISTERED_WORKTREE" not in source
+        assert "kind=worktree-reclaim" not in source
+
+    def test_the_marker_spec_is_read_at_runtime(self):
+        spec = load_protection_markers()
+        assert spec is not None
+        assert spec["lane-disk-sweep"]
+        assert spec["worktree-reclaim"]
+        assert spec["resource-threshold-response"]
+
+    def test_every_marker_is_present_in_its_canonical_body(self):
+        """Criterion 5 — the marker strings are UNCHANGED and each one
+        is present in the canonical body the spec names."""
+        payload = json.loads(MARKER_SPEC_PATH.read_text(encoding="utf-8"))
+        repo_root = Path(__file__).resolve().parents[3]
+        for skill, markers in payload["skills"].items():
+            body_path = repo_root / payload["source_of_truth"][skill]
+            assert body_path.is_file(), body_path
+            body = body_path.read_text(encoding="utf-8")
+            for marker in markers:
+                assert marker in body, f"{skill}: {marker!r} is missing"
+
     def test_the_missing_protection_markers_are_named(self):
         body = "# Body with no fence vocabulary at all\n"
         missing = missing_protection_markers("lane-disk-sweep", body)
@@ -773,9 +855,9 @@ class TestTheDestructiveRegistry:
         assert "disk_sweep_fence.sh" in missing
 
     def test_a_body_carrying_every_marker_reports_none_missing(self):
-        body = "\n".join(
-            DESTRUCTIVE_PROTECTION_MARKERS["lane-disk-sweep"]
-        ) + "\n"
+        spec = load_protection_markers()
+        assert spec is not None
+        body = "\n".join(spec["lane-disk-sweep"]) + "\n"
 
         assert missing_protection_markers("lane-disk-sweep", body) == ()
 
@@ -783,6 +865,27 @@ class TestTheDestructiveRegistry:
         assert (
             missing_protection_markers("post-fold-residue-sweep", "# Body\n")
             == ()
+        )
+
+    def test_the_marker_status_is_resolved_for_a_destructive_family(self):
+        assert (
+            protection_markers_status("lane-disk-sweep")
+            == PROTECTION_MARKERS_STATUS_RESOLVED
+        )
+
+    def test_an_unreachable_marker_spec_is_reported_as_unresolved(self, monkeypatch):
+        """Never a guess, never an invented count."""
+        monkeypatch.setattr(
+            "daemon.services.skill_load_head_guard.load_protection_markers",
+            lambda: None,
+        )
+        assert (
+            missing_protection_markers("lane-disk-sweep", "# Body\n")
+            == (PROTECTION_MARKERS_UNRESOLVED_BY_SEAM,)
+        )
+        assert (
+            protection_markers_status("lane-disk-sweep")
+            == PROTECTION_MARKERS_STATUS_UNRESOLVED
         )
 
     def test_the_registry_comment_carries_the_68_percent_fact(self):
@@ -873,11 +976,12 @@ class TestCheckExplicitLoadHead:
             getattr(record, "event", None) for record in caplog.records
         ]
         assert "skill_explicit_load_head_mismatch" in events
-        # The event name carries NO "refused" token — this wave refuses nothing.
-        assert not any(
-            "refus" in str(event).lower() for event in events if event
+        # The refusal has its OWN event — it is a distinct verdict.
+        assert (
+            "skill_explicit_load_stale_destructive_refused" in events
         )
         assert get_head_mismatch_total() == 1
+        assert get_stale_destructive_refusal_total() == 1
 
     @pytest.mark.asyncio
     async def test_the_bare_family_key_is_used_for_a_pf_address(self):
@@ -1043,11 +1147,12 @@ class TestPlacement:
 
 
 class TestWarnMode:
-    """The guard OBSERVES. It never changes what is served."""
+    """WARN by default; the ONE refusal is the destructive registry."""
 
     @pytest.mark.asyncio
-    async def test_the_stale_body_is_still_served(self):
-        """The whole point of WARN mode: the load is UNCHANGED."""
+    async def test_the_stale_destructive_body_is_refused(self):
+        """D1 — a stale body of a skill in the EXECUTES registry is
+        REFUSED with the typed token instead of being injected."""
         served = make_skill(
             skill_id="row-0", generation=0, content="# The stale body\n"
         )
@@ -1065,11 +1170,46 @@ class TestWarnMode:
             agent_id="worker",
         )
 
-        # The stale body is STILL SERVED — the guard reported, it did not refuse.
+        # The stale body is NOT injected — the refusal envelope is.
+        assert text and SKILL_STALE_DESTRUCTIVE_HEAD in text
+        assert "# The stale body" not in text
+        assert "# The evolved body" not in text
+        assert ids == []
+        assert get_head_mismatch_total() == 1
+        assert get_stale_destructive_refusal_total() == 1
+
+    @pytest.mark.asyncio
+    async def test_the_stale_non_destructive_body_is_still_served(self):
+        """The WARN default is untouched: a stale body OUTSIDE the
+        destructive registry is reported and still served."""
+        served = make_skill(
+            skill_id="row-0",
+            name="bump-version",
+            generation=0,
+            content="# The stale body\n",
+        )
+        evolved = make_skill(
+            skill_id="row-3",
+            name="bump-version",
+            generation=3,
+            content="# The evolved body\n",
+        )
+        repo = FakeSkillRepo({"bump-version": [served, evolved]})
+        service = make_service(skill_repo=repo)
+
+        text, ids = await service.inject_explicit_skill(
+            skill_name="bump-version",
+            project_id=PROJECT,
+            instance_id="i",
+            message_id="m",
+            agent_id="worker",
+        )
+
         assert text and "The stale body" in text
         assert "The evolved body" not in text
         assert ids == ["row-0"]
         assert get_head_mismatch_total() == 1
+        assert get_stale_destructive_refusal_total() == 0
 
     @pytest.mark.asyncio
     async def test_the_mismatch_line_names_every_required_field(self, caplog):
@@ -1255,6 +1395,418 @@ class TestWarnMode:
             "skill_explicit_load_destructive_unknown_with_idioms" in events
         )
         assert text and "A body" in text
+        assert ids == ["row-0"]
+
+
+# ============================================================
+# The three-class scope rule (⑥)
+# ============================================================
+
+
+class TestTheThreeClassScopeRule:
+    """⑥ — the head's scope is CLASSIFIED, and ``__system_default__``
+    is a LEGITIMATE head scope."""
+
+    def test_a_system_default_row_can_be_elected_as_the_head(self):
+        """THE DEFECT: the ``__system_default__`` scope holds the real
+        head of a name. It must be electable — not skipped."""
+        served = make_skill(skill_id="ccc2e378", generation=0, project_id=PROJECT)
+        head_row = make_skill(
+            skill_id="2f735f66",
+            generation=10,
+            project_id=SYSTEM_DEFAULT,
+        )
+
+        head = resolve_scope_local_servable_head(
+            [served, head_row], project_id=PROJECT, name="lane-disk-sweep"
+        )
+
+        assert head is not None
+        assert head.skill_id == "2f735f66"
+        assert head.generation == 10
+        assert head.project_id == SYSTEM_DEFAULT
+        assert head.scope_class == HEAD_SCOPE_SYSTEM_DEFAULT
+
+    def test_the_live_shape_is_a_reported_mismatch_not_head_unresolvable(self):
+        """AC3 — ``lane-disk-sweep@83da04de`` served ``ccc2e378``
+        (generation 0) against the ``__system_default__`` head
+        ``2f735f66`` (generation 10) is a REPORTED mismatch."""
+        served = make_skill(
+            skill_id="ccc2e378",
+            generation=0,
+            project_id=PROJECT,
+            content=versioned("# Served\n", "1.2.0"),
+        )
+        head_row = make_skill(
+            skill_id="2f735f66",
+            generation=10,
+            project_id=SYSTEM_DEFAULT,
+            content=versioned("# Head\n", "1.12.0"),
+        )
+
+        resolution = resolve_head_with_scope_class(
+            [served, head_row], project_id=PROJECT, name="lane-disk-sweep"
+        )
+        assert resolution.scope_class == HEAD_SCOPE_SYSTEM_DEFAULT
+
+        report = compare_served_to_head(
+            served=served,
+            head=resolution.head,
+            skill_name="lane-disk-sweep",
+            project_id=PROJECT,
+            load_class=LOAD_CLASS_DB_ROW,
+            scope_class=resolution.scope_class,
+        )
+
+        assert report.outcome == OUTCOME_MISMATCH
+        assert report.mismatch_kind == MISMATCH_GENERATION
+        assert report.head_scope_class == HEAD_SCOPE_SYSTEM_DEFAULT
+        assert report.head_project_id == SYSTEM_DEFAULT
+
+    def test_every_mismatch_report_carries_the_head_scope_class(self):
+        served = make_skill(skill_id="row-0", generation=0)
+        head = resolve_scope_local_servable_head(
+            [served, make_skill(skill_id="row-3", generation=3)],
+            project_id=PROJECT,
+            name="lane-disk-sweep",
+        )
+
+        report = compare_served_to_head(
+            served=served,
+            head=head,
+            skill_name="lane-disk-sweep",
+            project_id=PROJECT,
+            load_class=LOAD_CLASS_DB_ROW,
+        )
+
+        assert report.outcome == OUTCOME_MISMATCH
+        assert report.head_scope_class == HEAD_SCOPE_SAME_SCOPE
+
+    def test_an_other_project_row_is_never_elected_as_the_head(self):
+        """A non-``__system_default__`` other project must NEVER be the
+        reference body."""
+        foreign = make_skill(
+            skill_id="foreign-9", generation=9, project_id=OTHER_PROJECT
+        )
+
+        resolution = resolve_head_with_scope_class(
+            [foreign], project_id=PROJECT, name="lane-disk-sweep"
+        )
+
+        assert resolution.head is None
+        assert resolution.scope_class == HEAD_SCOPE_OTHER_PROJECT
+        assert resolution.cross_scope_row_ids == ("foreign-9",)
+
+    @pytest.mark.asyncio
+    async def test_the_cross_scope_break_is_flagged_distinctly(self, caplog):
+        """Its own reason token and its own log event — never silently
+        dropped, never a version comparison."""
+        served = make_skill(skill_id="row-0", generation=0)
+        foreign = make_skill(
+            skill_id="foreign-9", generation=9, project_id=OTHER_PROJECT
+        )
+
+        async def provider(name, project_id):
+            return [served, foreign]
+
+        with caplog.at_level(logging.WARNING):
+            report = await check_explicit_load_head(
+                served=served,
+                skill_name="lane-disk-sweep",
+                project_id=PROJECT,
+                load_class=LOAD_CLASS_DB_ROW,
+                rows_provider=provider,
+            )
+
+        assert report.head_scope_class == HEAD_SCOPE_OTHER_PROJECT
+        assert report.cross_scope_row_ids == ("foreign-9",)
+        events = [getattr(r, "event", None) for r in caplog.records]
+        assert "skill_explicit_load_cross_scope_isolation" in events
+        isolation = [
+            r
+            for r in caplog.records
+            if getattr(r, "event", None)
+            == "skill_explicit_load_cross_scope_isolation"
+        ]
+        assert isolation
+        assert REASON_CROSS_SCOPE_ISOLATION in isolation[0].getMessage()
+
+    def test_a_same_generation_copy_in_another_project_is_not_a_break(self):
+        """``skills.name`` is NON-UNIQUE by design — another project's
+        generation-0 clone is that project's copy, not a break."""
+        served = make_skill(skill_id="row-0", generation=0)
+        foreign = make_skill(
+            skill_id="foreign-0", generation=0, project_id=OTHER_PROJECT
+        )
+
+        resolution = resolve_head_with_scope_class(
+            [served, foreign], project_id=PROJECT, name="lane-disk-sweep"
+        )
+
+        assert resolution.head is not None
+        assert resolution.head.skill_id == "row-0"
+        assert resolution.scope_class == HEAD_SCOPE_SAME_SCOPE
+        assert resolution.cross_scope_row_ids == ()
+
+    def test_the_caller_scope_wins_when_both_scopes_hold_rows(self):
+        """The highest generation across the LEGITIMATE scopes is the
+        head; the caller's own row is never displaced by a lower one."""
+        served = make_skill(skill_id="row-5", generation=5, project_id=PROJECT)
+        system_row = make_skill(
+            skill_id="sys-3", generation=3, project_id=SYSTEM_DEFAULT
+        )
+
+        head = resolve_scope_local_servable_head(
+            [served, system_row], project_id=PROJECT, name="lane-disk-sweep"
+        )
+
+        assert head is not None
+        assert head.skill_id == "row-5"
+        assert head.scope_class == HEAD_SCOPE_SAME_SCOPE
+
+    def test_the_system_default_id_comes_from_the_repo_constants(self):
+        """Not a fresh literal: the repo's own constant resolves to the
+        same id the repo names elsewhere."""
+        assert SYSTEM_DEFAULT == "71931ae0-0f25-5fbf-853b-2a78cc978d7e"
+
+    def test_a_cross_scope_only_family_is_its_own_outcome(self):
+        foreign = make_skill(
+            skill_id="foreign-9", generation=9, project_id=OTHER_PROJECT
+        )
+        resolution = resolve_head_with_scope_class(
+            [foreign], project_id=PROJECT, name="lane-disk-sweep"
+        )
+        report = compare_served_to_head(
+            served=make_skill(skill_id="row-0", generation=0),
+            head=resolution.head,
+            skill_name="lane-disk-sweep",
+            project_id=PROJECT,
+            load_class=LOAD_CLASS_DB_ROW,
+            scope_class=resolution.scope_class,
+            cross_scope_row_ids=resolution.cross_scope_row_ids,
+        )
+
+        assert report.outcome == OUTCOME_CROSS_SCOPE_ISOLATION
+        assert report.mismatch_kind is None
+        assert report.head_scope_class == HEAD_SCOPE_OTHER_PROJECT
+
+
+# ============================================================
+# The typed refusal (D1)
+# ============================================================
+
+
+class TestTheTypedRefusal:
+    """D1 — the refusal set is the EXPLICIT registry in code, and
+    nothing else."""
+
+    def test_the_executes_registry_refuses(self):
+        assert "lane-disk-sweep" in DESTRUCTIVE_SKILL_CLASS_EXECUTES
+        assert "worktree-reclaim" in DESTRUCTIVE_SKILL_CLASS_EXECUTES
+
+    def test_the_delegating_registry_refuses(self):
+        assert "resource-threshold-response" in (
+            DESTRUCTIVE_SKILL_CLASS_DELEGATING
+        )
+
+    def test_a_stale_executes_body_carries_the_typed_token(self):
+        served = make_skill(
+            skill_id="ccc2e378", generation=0, project_id=PROJECT
+        )
+        head_row = make_skill(
+            skill_id="2f735f66", generation=10, project_id=SYSTEM_DEFAULT
+        )
+        resolution = resolve_head_with_scope_class(
+            [served, head_row], project_id=PROJECT, name="lane-disk-sweep"
+        )
+
+        report = compare_served_to_head(
+            served=served,
+            head=resolution.head,
+            skill_name="lane-disk-sweep",
+            project_id=PROJECT,
+            load_class=LOAD_CLASS_DB_ROW,
+            scope_class=resolution.scope_class,
+        )
+
+        assert report.outcome == OUTCOME_MISMATCH
+        assert report.refusal == SKILL_STALE_DESTRUCTIVE_HEAD
+
+    def test_a_stale_delegating_body_carries_the_typed_token(self):
+        served = make_skill(
+            skill_id="row-0",
+            name="resource-threshold-response",
+            generation=0,
+        )
+        head_row = make_skill(
+            skill_id="row-3",
+            name="resource-threshold-response",
+            generation=3,
+        )
+        resolution = resolve_head_with_scope_class(
+            [served, head_row],
+            project_id=PROJECT,
+            name="resource-threshold-response",
+        )
+
+        report = compare_served_to_head(
+            served=served,
+            head=resolution.head,
+            skill_name="resource-threshold-response",
+            project_id=PROJECT,
+            load_class=LOAD_CLASS_DB_ROW,
+            scope_class=resolution.scope_class,
+        )
+
+        assert report.refusal == SKILL_STALE_DESTRUCTIVE_HEAD
+
+    def test_a_non_destructive_stale_body_carries_no_token(self):
+        served = make_skill(
+            skill_id="row-0", name="bump-version", generation=0
+        )
+        head_row = make_skill(
+            skill_id="row-3", name="bump-version", generation=3
+        )
+        resolution = resolve_head_with_scope_class(
+            [served, head_row], project_id=PROJECT, name="bump-version"
+        )
+
+        report = compare_served_to_head(
+            served=served,
+            head=resolution.head,
+            skill_name="bump-version",
+            project_id=PROJECT,
+            load_class=LOAD_CLASS_DB_ROW,
+            scope_class=resolution.scope_class,
+        )
+
+        assert report.outcome == OUTCOME_MISMATCH
+        assert report.refusal is None
+
+    def test_an_unclassified_family_is_never_refused(self):
+        served = make_skill(
+            skill_id="row-0", name="post-fold-residue-sweep", generation=0
+        )
+        head_row = make_skill(
+            skill_id="row-3", name="post-fold-residue-sweep", generation=3
+        )
+        resolution = resolve_head_with_scope_class(
+            [served, head_row],
+            project_id=PROJECT,
+            name="post-fold-residue-sweep",
+        )
+
+        report = compare_served_to_head(
+            served=served,
+            head=resolution.head,
+            skill_name="post-fold-residue-sweep",
+            project_id=PROJECT,
+            load_class=LOAD_CLASS_DB_ROW,
+            scope_class=resolution.scope_class,
+        )
+
+        assert report.outcome == OUTCOME_MISMATCH
+        assert report.refusal is None
+
+    def test_an_ab_arm_allocation_is_never_refused(self):
+        served = make_skill(
+            skill_id="arm-old",
+            name="lane-disk-sweep",
+            generation=1,
+            ab_test_group="grp-1",
+        )
+        head_row = make_skill(
+            skill_id="arm-new",
+            name="lane-disk-sweep",
+            generation=2,
+            ab_test_group="grp-1",
+        )
+        resolution = resolve_head_with_scope_class(
+            [served, head_row], project_id=PROJECT, name="lane-disk-sweep"
+        )
+
+        report = compare_served_to_head(
+            served=served,
+            head=resolution.head,
+            skill_name="lane-disk-sweep",
+            project_id=PROJECT,
+            load_class=LOAD_CLASS_DB_ROW,
+            scope_class=resolution.scope_class,
+        )
+
+        assert report.outcome == OUTCOME_AB_ARM_ALLOCATION
+        assert report.refusal is None
+
+    @pytest.mark.asyncio
+    async def test_the_refusal_is_observable_and_counted(self, caplog):
+        served = make_skill(
+            skill_id="row-0", generation=0, content="# The stale body\n"
+        )
+        evolved = make_skill(
+            skill_id="row-3", generation=3, content="# The evolved body\n"
+        )
+        repo = FakeSkillRepo({"lane-disk-sweep": [served, evolved]})
+        service = make_service(skill_repo=repo)
+
+        with caplog.at_level(logging.WARNING):
+            text, ids = await service.inject_explicit_skill(
+                skill_name="lane-disk-sweep",
+                project_id=PROJECT,
+                instance_id="i",
+                message_id="m",
+                agent_id="worker",
+            )
+
+        assert text and SKILL_STALE_DESTRUCTIVE_HEAD in text
+        assert ids == []
+        assert get_stale_destructive_refusal_total() == 1
+        events = [getattr(r, "event", None) for r in caplog.records]
+        assert "skill_explicit_load_stale_destructive_refused" in events
+
+    @pytest.mark.asyncio
+    async def test_the_refusal_reaches_the_caller_not_a_silent_miss(self):
+        """The caller SEES the refusal — it is not a silent no-body."""
+        served = make_skill(skill_id="row-0", generation=0)
+        evolved = make_skill(skill_id="row-3", generation=3)
+        repo = FakeSkillRepo({"lane-disk-sweep": [served, evolved]})
+        service = make_service(skill_repo=repo)
+
+        text, ids = await service.inject_explicit_skill(
+            skill_name="lane-disk-sweep",
+            project_id=PROJECT,
+            instance_id="i",
+            message_id="m",
+            agent_id="worker",
+        )
+
+        assert text is not None
+        assert "ERROR: skill load refused" in text
+        assert SKILL_STALE_DESTRUCTIVE_HEAD in text
+
+    @pytest.mark.asyncio
+    async def test_a_guard_failure_still_degrades_to_a_served_body(self, monkeypatch):
+        """FAIL-SOFT — an internal failure never raises into the load
+        path and never blocks the load."""
+        async def exploding(**kwargs):
+            raise RuntimeError("the guard exploded")
+
+        monkeypatch.setattr(
+            injection_module, "check_explicit_load_head", exploding
+        )
+        served = make_skill(skill_id="row-0", generation=0)
+        evolved = make_skill(skill_id="row-3", generation=3)
+        repo = FakeSkillRepo({"lane-disk-sweep": [served, evolved]})
+        service = make_service(skill_repo=repo)
+
+        text, ids = await service.inject_explicit_skill(
+            skill_name="lane-disk-sweep",
+            project_id=PROJECT,
+            instance_id="i",
+            message_id="m",
+            agent_id="worker",
+        )
+
+        assert text and "lane-disk-sweep" in text
         assert ids == ["row-0"]
 
 
