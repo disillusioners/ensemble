@@ -30,6 +30,10 @@ async def mock_manager():
     # Manager.send_message is deleted (C1-D7) and nothing in this file
     # referenced it; HTTP-lane tests drive ``enqueue_message_job``.
     manager.terminate_instance = AsyncMock(return_value=True)
+    manager._lifecycle_service = Mock()
+    manager._lifecycle_service.terminate_instance_with_outcome = AsyncMock(
+        return_value={"terminated": True, "terminated_ids": ["test-instance-id"], "skipped_ids": []}
+    )
     manager.pause_instance_cascade = AsyncMock(return_value={
         "paused_ids": ["test-instance"],
         "skipped_ids": []
@@ -520,7 +524,9 @@ async def test_terminate_instance_success(client, mock_manager):
     assert response.status_code == 200
     data = response.json()
     assert data["terminated"] is True
-    mock_manager.terminate_instance.assert_called_once_with("test-instance-id")
+    assert data["terminated_ids"] == ["test-instance-id"]
+    assert data["skipped_ids"] == []
+    mock_manager._lifecycle_service.terminate_instance_with_outcome.assert_called_once_with("test-instance-id")
 
 
 @pytest.mark.asyncio

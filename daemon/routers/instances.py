@@ -860,9 +860,14 @@ async def terminate_instance(
             "db_counts": result.get("counts", {}),
         }
 
-    await manager.terminate_instance(instance_id)
+    svc = getattr(manager, "_lifecycle_service", None)
+    if svc is not None and hasattr(svc, "terminate_instance_with_outcome"):
+        return await svc.terminate_instance_with_outcome(instance_id)
 
-    return {"terminated": True}
+    # Fallback: per-node outcome UNAVAILABLE (empty lists mean "unknown",
+    # not "nothing was terminated"); production always has the service.
+    await manager.terminate_instance(instance_id)
+    return {"terminated": True, "terminated_ids": [], "skipped_ids": []}
 
 
 # 5. POST /instances/{instance_id}/pause - Pause instance
