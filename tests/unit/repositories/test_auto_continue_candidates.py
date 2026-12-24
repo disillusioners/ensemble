@@ -11,9 +11,10 @@ These tests cover:
         matches dormant RUNNING ``process_message`` / ``process_report``;
         excludes ``auto_continued_at >= boot_epoch``; excludes
         PAUSED/TERMINATED/COMPLETED/ERROR/FAILED instance rows (one
-        test per excluded status, per D21); excludes WAITING_CHILDREN
-        instance rows; excludes other task_types; deterministic
-        ``created_at ASC`` order; read-only (no mutation).
+        test per excluded status, per D21); SELECTS WAITING_CHILDREN
+        instance rows (D1 / ari-m2-dispatch — the status is
+        INFORMATIONAL, the bus owns liveness); excludes other task_types;
+        deterministic ``created_at ASC`` order; read-only (no mutation).
   M3 — CAS stamp (M-row 3): ``mark_task_auto_continued`` first stamp
         ``True``; same-epoch restamp ``False``; older-epoch after
         newer ``False``; stamps nothing when row left running-set
@@ -132,6 +133,34 @@ def _seed_task(
         return t.id
 
 
+def _seed_pending_message(eng: Engine, instance_id: str) -> str:
+    """Insert a PENDING own-queue message row for the instance.
+
+    Models the wedge premise (D1): the instance is parked in
+    ``waiting_children`` while a message of its OWN sits pending in the
+    queue. The selection does not read the message table — the row
+    exists so the test states the incident's premise (a pending own
+    message), not the bare instance status.
+    """
+    from daemon.repositories.message_queue.models import (
+        MessageQueue,
+        MessageStatus,
+        MessageType,
+    )
+
+    with Session(eng) as s:
+        m = MessageQueue(
+            instance_id=instance_id,
+            content="ping",
+            type=MessageType.HUMAN.value,
+            status=MessageStatus.PENDING.value,
+        )
+        s.add(m)
+        s.commit()
+        s.refresh(m)
+        return m.message_id
+
+
 # ---------------------------------------------------------------------------
 # M1 — CAS column schema
 # ---------------------------------------------------------------------------
@@ -169,7 +198,12 @@ def _boot_epoch() -> datetime:
 
 
 class TestFindAutoContinueCandidates:
-    """M2 — selection predicate, full instance-status exclusion set, D21."""
+    """M2 — selection predicate, instance-status exclusion set, D21.
+
+    The exclusion set is the five PAUSED/TERMINATED/COMPLETED/ERROR/
+    FAILED statuses (D21). ``WAITING_CHILDREN`` is deliberately OUTSIDE
+    it (D1 / ari-m2-dispatch).
+    """
 
     def test_matches_dormant_running_process_message(
         self, engine: Engine
@@ -205,7 +239,6 @@ class TestFindAutoContinueCandidates:
             InstanceStatus.COMPLETED.value,
             InstanceStatus.ERROR.value,
             InstanceStatus.FAILED.value,
-            InstanceStatus.WAITING_CHILDREN.value,
         ],
     )
     def test_excludes_tasks_for_excluded_instance_status(
@@ -213,7 +246,9 @@ class TestFindAutoContinueCandidates:
     ) -> None:
         """One test per excluded instance status (D21 full exclusion set).
 
-        PAUSED = resume_instance_cascade lane; terminal / WC = bus-owned.
+        PAUSED = resume_instance_cascade lane; terminal = bus-owned.
+        WAITING_CHILDREN is NOT excluded (D1 / ari-m2-dispatch) — see
+        ``test_selects_waiting_children_instance_with_pending_own_message``.
         """
         _seed_instance(engine, "inst-X", status=excluded_status)
         _seed_task(engine, "inst-X")
@@ -224,6 +259,35 @@ class TestFindAutoContinueCandidates:
         assert candidates == [], (
             f"Tasks for {excluded_status} instance must not be selected"
         )
+
+    def test_selects_waiting_children_instance_with_pending_own_message(
+        self, engine: Engine
+    ) -> None:
+        """D1 / ari-m2-dispatch — a ``waiting_children`` instance's OWN
+        queued message IS dispatchable.
+
+        ``WAITING_CHILDREN`` is INFORMATIONAL — the bus (claim/lock set)
+        owns liveness. Excluding it made the instance wait for its own
+        queue to drain while the queue could not drain because the
+        instance read as "busy": a circular self-deadlock (the ari chat
+        wedge). The instance status must NOT exclude the candidate.
+        """
+        _seed_instance(
+            engine,
+            "inst-WC",
+            status=InstanceStatus.WAITING_CHILDREN.value,
+        )
+        _seed_pending_message(engine, "inst-WC")
+        _seed_task(engine, "inst-WC")
+        repo = TaskRepository(engine)
+
+        candidates = repo.find_auto_continue_candidates(_boot_epoch())
+
+        assert len(candidates) == 1, (
+            "a waiting_children instance's own queued work must be selected"
+        )
+        assert candidates[0].instance_id == "inst-WC"
+        assert candidates[0].status == TaskStatus.RUNNING.value
 
     def test_excludes_other_task_types(self, engine: Engine) -> None:
         """``SEND_REPORT`` / ``CLEANUP`` are not active graph turns."""
