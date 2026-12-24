@@ -1,6 +1,6 @@
 # Landing note - phase-3 injection-servable-diagnosis.md
 
-**Landed:** 2026-12-24T04:21:39Z - **Diagnosis commit:** `6b78ad399ef0d30fc98fe3d6bbba21f2d85d6dc5` on `feature/skill-injection-servable-diagnosis` - **Diagnosis base:** `e1c673d8c7bef80288977cb9ae61fcab14a6de02` (origin/latest, 2026-12-01) - **Verified against trunk tip:** `be79a1200ec03423ccd3cdb8fe53dd1bf369a28e` (origin/latest, 2026-12-23T18:42Z) - **Diagnosis blob:** `5443b6a70359d982a3d20dba3c46bb04cb8c1fd4`, landed byte-identical, NOT edited.
+**Landed:** 2026-12-24T04:21:39Z - **Diagnosis commit:** `6b78ad399ef0d30fc98fe3d6bbba21f2d85d6dc5` on `feature/skill-injection-servable-diagnosis` - **Diagnosis base:** `e1c673d8c7bef80288977cb9ae61fcab14a6de02` (origin/latest, 2026-12-01) - **Reviewer pass rendered at:** `4cff953effb9d8d7b840fe2e56b468882ae2258a` (origin/latest, 2026-12-23T18:42Z) - **Landing tip (origin/latest at push):** `be79a1200ec03423ccd3cdb8fe53dd1bf369a28e` (+2 commits / 33 files vs the reviewer tip, the satellites roll-repair vehicle v0.32.141; none of the 14 anchor-bearing files changed, so every anchor and verdict below transfers unchanged) - **Diagnosis blob:** `5443b6a70359d982a3d20dba3c46bb04cb8c1fd4`, landed byte-identical, NOT edited.
 
 This note sits BESIDE the diagnosis, never in place of it. The diagnosis is a record of what was measured on 2026-12-01; everything below is what changed between that measurement and the landing, so a reader at the trunk tip is not misled.
 
@@ -11,7 +11,7 @@ This note sits BESIDE the diagnosis, never in place of it. The diagnosis is a re
 - Consumer: the delivery lane (job `e54a653a`) cites `6b78ad399` by sha; this landing makes that sha an ancestor of origin/latest.
 
 ## Verification at the trunk tip (independent reviewer: LAND-READY-WITH-NOTES)
-| Claim in the doc | Verdict at `be79a1200ec03423ccd3cdb8fe53dd1bf369a28e` | Tip anchor |
+| Claim in the doc | Verdict at `4cff953effb9d8d7b840fe2e56b468882ae2258a` (identical at the landing tip) | Tip anchor |
 |---|---|---|
 | `skill_injection_service.py:808` = `inject_explicit_skill`, the carrier, no `is_active` guard | Anchor HOLDS; semantics SUPERSEDED - the body now gates at `:953` -> `_gate_explicit_servability` (`:1010`) | `skill_injection_service.py:808`, `:953`, `:1010` |
 | `instance_messaging.py:5059-5062` call site, no guard | MOVED -> `:5563`; still no guard at the call site (the guard now lives inside the carrier) | `instance_messaging.py:5563` |
@@ -36,4 +36,4 @@ This note sits BESIDE the diagnosis, never in place of it. The diagnosis is a re
 G3 (`servable_head` = 0 hits at tip) - G5 (`skill_list` `limit=100`) - G7 (`search_bm25` corpus has no `is_active` filter) - I.11 (hard-coded anomaly attribution, untested) - I.4 (A/B unchecked returns) - a doc-defect the doc missed: `skill_tools.py:974` also claims `status="active"`. New asymmetry observed at tip: `skill_job_dispatcher.py` imports the shared predicate 0 times - F3 still admits `is_active=TRUE, status='inactive'` rows that every serving path now refuses (follow-up, outside this landing).
 
 ## Gate applied
-House docs-only gate `doc-only-commit-lane-proof-bundle` (a)-(h) + `landing-gate-tip-moved-divergence-report`: one doc file per commit, `git diff --name-only <parent>..HEAD -- daemon/ scripts/ tests/ test/` EMPTY, blob pinned, no tag/release; the clean-lane leg was satisfied by a throwaway clone (no worktree, per commission). Tester leg not required (docs-only, no registered pack; `post-merge-verification-gate` not binding). No CHANGELOG entry (docs-only). Reviewer: light pass, independent claim verification (20/20 probe anchors confirmed).
+House docs-only gate `doc-only-commit-lane-proof-bundle` (a)-(h) + `landing-gate-tip-moved-divergence-report`: one doc file per commit, `git diff --name-only <parent>..HEAD -- daemon/ scripts/ tests/ test/` EMPTY, blob pinned, no tag/release; the clean-lane leg was satisfied by a throwaway clone (no worktree, per commission). Tester leg not required (docs-only, no registered pack; `post-merge-verification-gate` not binding). No CHANGELOG entry (docs-only). Reviewer: light pass, independent claim verification (20/20 probe anchors confirmed). Tip moved between review and landing (4cff953e -> be79a1200); divergence recorded per `landing-gate-tip-moved-divergence-report`: non-material, no anchor-bearing file changed (git diff --name-only empty for all 14 cited files).
