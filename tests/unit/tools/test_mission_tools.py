@@ -520,16 +520,45 @@ class TestReadOnlyContract:
                 f"found {len(jobs)}"
             )
 
-    def test_factory_with_none_resolver_returns_empty_list(self) -> None:
-        """When the resolver is unavailable, the factory returns an empty
-        tool list (fail-open for partial-wiring / test stubs).
+    def test_factory_with_none_resolver_builds_tools_that_refuse_at_call_time(
+        self,
+    ) -> None:
+        """CONTRACT CHANGE (jobtool-loss lane, 2026-12-23): the surface is
+        CONSTANT across wiring states.
 
-        ``create_mission_tools`` does not guard this — the guard
-        lives in ``create_mission_tools_if_available`` (mirrors
-        ``create_job_tools_if_available``). Verify the contract here
-        so a future refactor preserves the additive-empty behaviour.
+        The factory used to answer an unwired manager with an EMPTY tool
+        list (``create_mission_tools_if_available`` returned ``[]`` when the
+        resolver was absent). That was the SILENT SHRINK of the boot window:
+        an instance built before the API lifespan wired the resolver lost
+        the whole mission family for the life of the process.
+
+        New contract: the family is built UNCONDITIONALLY. The resolver is
+        resolved at CALL time through the live manager, so an absent
+        resolver is a CALL OUTCOME — the house typed refusal envelope
+        (``503 SERVICE_UNAVAILABLE: mission resolver not wired on this
+        daemon``) plus a structured reason line — never a construction-
+        time shrink of the surface. The tool NAME SET is identical in the
+        unwired and the wired state.
         """
         from daemon.tools.instance import create_mission_tools_if_available
 
         manager_no_resolver = MagicMock(spec=[])  # no _mission_resolver attr
-        assert create_mission_tools_if_available(manager_no_resolver) == []
+        tools = create_mission_tools_if_available(manager_no_resolver)
+
+        # The surface is CONSTANT: the three mission tools are built even
+        # when the resolver is absent.
+        assert [getattr(t, "name", "") for t in tools] == [
+            "get_mission",
+            "await_mission",
+            "list_missions",
+        ], tools
+
+        # And the refusal is a CALL outcome, not a build outcome.
+        import asyncio
+
+        get_mission = next(
+            t for t in tools if getattr(t, "name", "") == "get_mission"
+        )
+        result = asyncio.run(get_mission.coroutine(mission_id="m-1"))
+        assert isinstance(result, dict)
+        assert "503 SERVICE_UNAVAILABLE" in str(result.get("error", ""))

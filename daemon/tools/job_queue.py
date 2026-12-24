@@ -101,6 +101,344 @@ Create, list, and manage jobs and job queues.
 TERMINAL_STATES = set(ALL_TERMINAL_STATES)
 
 
+# ===========================================================================
+# LATE-BOUND SERVICE SLOTS + CALL-TIME REFUSAL GUARD
+# ===========================================================================
+#
+# THE BOOT-ORDER CONSTRUCTION RACE (jobtool-loss lane, 2026-12-23).
+#
+# ``create_job_tools_if_available`` / ``create_mission_tools_if_available`` /
+# ``create_mission_watch_tools_if_available`` used to answer an UNWIRED
+# manager with an EMPTY tool list. The manager attaches its job/mission
+# services during the API lifespan startup (``daemon/api.py:2390-2391``,
+# ``:3871``, ``:5479``) — AFTER an instance graph may already have been
+# assembled — so an instance built inside that boot window received a SHORT
+# surface. That surface is bound into the LLM and cached for the life of the
+# process: the agent silently loses the whole job/mission family (28
+# tools) with ZERO log line.
+#
+# THE CURE — the tool NAME SET is now CONSTANT:
+#
+#   * the families are built UNCONDITIONALLY (the surface never shrinks);
+#   * the backing services are resolved LATE — at CALL time, through the
+#     LIVE manager reference, so a manager/attribute swap is picked up;
+#   * an absent service is a CALL OUTCOME, never a construction fact: the
+#     house typed refusal envelope comes back (``503 SERVICE_UNAVAILABLE:
+#     <service> not wired on this daemon``) together with a structured
+#     reason line. Silence must never come back.
+#
+# The house precedents this copies: the ``work resolver`` check inside
+# ``job_answer`` (``daemon/tools/job_queue.py``), ``_live_views_service`` in
+# ``daemon/tools/board_link.py``, ``_settings_service`` in
+# ``daemon/tools/instance_ops.py`` and ``_mcp_service`` in
+# ``daemon/tools/infra.py`` — all of them resolve the service AT CALL TIME
+# and refuse. The job/mission families now adopt the same posture.
+
+#: The service slots the gated families resolve at CALL time. The slot NAME
+#: is the key of the slot map the factories build; the slot VALUE is either
+#: a plain object (direct injection — the historical factory contract, kept
+#: for every existing caller) or a :class:`LateBoundService` proxy that
+#: resolves through the live manager.
+SERVICE_SLOT_LABELS: dict[str, str] = {
+    "job_service": "job queue service",
+    "queue_mgmt_service": "job queue management service",
+    "dead_letter_service": "dead letter service",
+    "mission_resolver": "mission resolver",
+}
+
+
+class ServiceUnavailableError(RuntimeError):
+    """A backing service was ABSENT at CALL time (late-bound resolution).
+
+    Raised by :class:`LateBoundService` when the manager attribute it
+    proxies is missing. The tool guard converts it into the house typed
+    refusal envelope; it never escapes into the graph.
+    """
+
+    def __init__(self, slot: str, envelope: Any) -> None:
+        super().__init__(slot)
+        self.slot = slot
+        self.envelope = envelope
+
+
+class LateBoundService:
+    """Late-bound proxy over a MANAGER attribute — resolved at CALL time.
+
+    The proxy holds the LIVE manager reference, never a captured service
+    object: the internal ``__resolve`` reads the manager attribute on every
+    call, so a service that is wired AFTER the tool surface was built is
+    picked up (the boot-window case) and a service that is swapped is picked
+    up too.
+
+    Attribute access on the proxy forwards to the resolved service; when
+    the service is absent the access raises :class:`ServiceUnavailableError`
+    so the guard can answer with the house typed refusal envelope.
+
+    INVARIANT (F1, jobtool-loss lane): the proxy exposes NO public attribute
+    name that could shadow a service attribute. Every internal piece of state
+    and every helper is name-mangled (``__manager`` / ``__attr`` / ``__slot``
+    / ``__resolve`` / ``__absent_envelope``), so ``__getattr__`` fires for
+    EVERY name the caller (or the service) might use — including ``resolve``,
+    which the mission resolver exposes and which the previous version
+    shadowed. The proxy is therefore transparent: it forwards ALL attribute
+    lookups, including dunder-free names, to the live service.
+    """
+
+    def __init__(self, manager: Any, attr: str, *, slot: str) -> None:
+        # Name-mangled: stored as ``_LateBoundService__manager`` etc., so
+        # none of these can collide with a real service attribute.
+        self.__manager = manager
+        self.__attr = attr
+        self.__slot = slot
+
+    def __resolve(self) -> Any:
+        """Return the LIVE backing service, or ``None`` when absent."""
+        manager = self.__manager
+        if manager is None:
+            return None
+        return getattr(manager, self.__attr, None)
+
+    def __absent_envelope(self) -> dict[str, Any]:
+        """The house typed refusal envelope for this slot."""
+        return {
+            "error": (
+                f"503 SERVICE_UNAVAILABLE: "
+                f"{SERVICE_SLOT_LABELS.get(self.__slot, self.__slot)} "
+                f"not wired on this daemon"
+            )
+        }
+
+    def __getattr__(self, name: str) -> Any:
+        # Dunder lookups keep normal ``AttributeError`` semantics so
+        # ``copy``/``pickle``/``hasattr`` probes do not blow up.
+        if name.startswith("__"):
+            raise AttributeError(name)
+        service = self.__resolve()
+        if service is None:
+            raise ServiceUnavailableError(self.__slot, self.__absent_envelope())
+        return getattr(service, name)
+
+
+def resolve_service_slot(slot_value: Any) -> Any:
+    """Resolve a service slot VALUE to the live service (or ``None``).
+
+    A plain object (the historical direct-injection contract) resolves to
+    itself; a :class:`LateBoundService` resolves through the live manager
+    via its name-mangled ``__resolve`` accessor (so the public ``resolve``
+    name is NEVER shadowed on the proxy).
+    """
+    if isinstance(slot_value, LateBoundService):
+        return getattr(slot_value, "_LateBoundService__resolve")()
+    return slot_value
+
+
+def _missing_slots(required: tuple[str, ...], slots: dict[str, Any]) -> list[str]:
+    """The required slots whose backing service is absent RIGHT NOW."""
+    return [
+        slot
+        for slot in required
+        if resolve_service_slot(slots.get(slot)) is None
+    ]
+
+
+def _service_unavailable_envelope(slot: str, *, style: str = "dict") -> Any:
+    """The house typed refusal envelope for an absent backing service."""
+    label = SERVICE_SLOT_LABELS.get(slot, slot)
+    message = (
+        f"503 SERVICE_UNAVAILABLE: {label} not wired on this daemon"
+    )
+    if style == "string":
+        return f"Error: {message}"
+    return {"error": message}
+
+
+def _rebuild_guarded_tool(tool: Any, wrapped_func: Any) -> Any:
+    """Rebuild a StructuredTool with a guarded callable, preserving its shape.
+
+    Mirrors ``daemon/tools/instance.py::_rebuild_structured_tool`` (the
+    ``args_schema`` class is handed over as-is, so the memoised pydantic
+    schema is REUSED and the provider payload stays byte-identical) with
+    ONE difference: the SYNC/ASYNC nature of the source tool is preserved.
+    An async-only tool keeps ``func=None``, so a sync ``invoke()`` keeps
+    raising the house ``StructuredTool does not support sync invocation``
+    TypeError instead of silently handing back an un-awaited coroutine.
+    """
+    if getattr(tool, "coroutine", None) is not None:
+        new_tool = tool.__class__.from_function(
+            func=None,
+            coroutine=wrapped_func,
+            name=tool.name,
+            description=tool.description,
+            args_schema=tool.args_schema,
+            return_direct=getattr(tool, "return_direct", False),
+            response_format=getattr(tool, "response_format", "content"),
+        )
+    else:
+        new_tool = tool.__class__.from_function(
+            func=wrapped_func,
+            name=tool.name,
+            description=tool.description,
+            args_schema=tool.args_schema,
+            return_direct=getattr(tool, "return_direct", False),
+            response_format=getattr(tool, "response_format", "content"),
+        )
+    # Propagate the metadata attributes ``from_function`` drops — without
+    # them the category filter would fall back to the name-prefix guess and
+    # the tool would leave its category.
+    for attr in (
+        "_tool_category",
+        "_tool_category_first_party",
+        "_full_doc_",
+        "_slim_doc_target",
+    ):
+        if hasattr(tool, attr):
+            value = getattr(tool, attr)
+            try:
+                setattr(new_tool, attr, value)
+            except Exception as exc:  # noqa: BLE001 — broad on purpose
+                logger.warning(
+                    "Failed to propagate %s onto rebuilt StructuredTool "
+                    "%r: %s.",
+                    attr,
+                    getattr(tool, "name", "<unknown>"),
+                    exc,
+                )
+    return new_tool
+
+
+def guard_service_tools(
+    tools: list[Any],
+    slots: dict[str, Any],
+    requirements: dict[str, tuple[str, ...]],
+    *,
+    event: str,
+    instance: str = "",
+    envelope_style: str = "dict",
+) -> list[Any]:
+    """Wrap each tool with the CALL-TIME service guard.
+
+    Every tool that NEEDS one of the gated services gets a pre-flight that
+    resolves that service RIGHT NOW (through the live manager) and, when it
+    is absent, returns the house typed refusal envelope plus a structured
+    reason line. The tool NAME SET is untouched — only the CALL OUTCOME
+    differs between the wired and the unwired state.
+    """
+    guarded: list[Any] = []
+    for tool in tools:
+        name = getattr(tool, "name", None)
+        required = requirements.get(name or "", ())
+        if not required:
+            guarded.append(tool)
+            continue
+        guarded.append(
+            _guarded_service_tool(
+                tool,
+                required,
+                slots,
+                event=event,
+                instance=instance,
+                envelope_style=envelope_style,
+            )
+        )
+    return guarded
+
+
+def _guarded_service_tool(
+    tool: Any,
+    required: tuple[str, ...],
+    slots: dict[str, Any],
+    *,
+    event: str,
+    instance: str,
+    envelope_style: str,
+) -> Any:
+    """One guarded tool: refuse when a required service is absent."""
+    tool_name = getattr(tool, "name", "<unknown>")
+
+    def _refuse(slot: str) -> Any:
+        logger.info(
+            "event=%s key=%s instance=%s service=%s reason=service_not_wired",
+            event,
+            tool_name,
+            instance or "unknown",
+            slot,
+        )
+        return _service_unavailable_envelope(slot, style=envelope_style)
+
+    if getattr(tool, "coroutine", None) is not None:
+        original = tool.coroutine
+
+        async def _guarded_async(*args: Any, **kwargs: Any) -> Any:
+            missing = _missing_slots(required, slots)
+            if missing:
+                return _refuse(missing[0])
+            try:
+                return await original(*args, **kwargs)
+            except ServiceUnavailableError as exc:
+                return exc.envelope
+
+        return _rebuild_guarded_tool(tool, _guarded_async)
+
+    original = tool.func
+
+    def _guarded_sync(*args: Any, **kwargs: Any) -> Any:
+        missing = _missing_slots(required, slots)
+        if missing:
+            return _refuse(missing[0])
+        try:
+            return original(*args, **kwargs)
+        except ServiceUnavailableError as exc:
+            return exc.envelope
+
+    return _rebuild_guarded_tool(tool, _guarded_sync)
+
+
+#: The service slots each JOB tool needs at CALL time. A tool that does not
+#: need the dead-letter service (for example) keeps working when that
+#: service is absent — the refusal is per-tool, never per-family.
+JOB_TOOL_SERVICE_SLOTS: dict[str, tuple[str, ...]] = {
+    "job_create": ("job_service",),
+    "job_get": ("job_service",),
+    "job_list": ("job_service",),
+    "job_cancel": ("job_service",),
+    "job_retry": ("job_service",),
+    "job_delete": ("job_service",),
+    "job_restore": ("job_service",),
+    "job_continue": ("job_service",),
+    "queue_list": ("queue_mgmt_service",),
+    "queue_create": ("queue_mgmt_service",),
+    "queue_update": ("queue_mgmt_service",),
+    "dlq_list": ("dead_letter_service", "job_service"),
+    "dlq_replay": ("dead_letter_service",),
+    "watch_job": ("job_service",),
+    # ``unwatch_job`` / ``list_watched_jobs`` also touch the mission
+    # resolver, but they resolve it IN-BODY (``getattr(manager,
+    # "_mission_resolver", None)``) and degrade explicitly ("mission
+    # handle branch" / best-effort labelling). They are NOT guard gaps:
+    # their refusal shape is the in-body explicit error, not the house
+    # 503 envelope, and the surface is unaffected either way. Do NOT add
+    # a ``mission_resolver`` slot here without also rewriting those bodies.
+    "unwatch_job": (),
+    "list_watched_jobs": ("job_service",),
+    "watch_jobs": ("job_service",),
+    "job_messages": ("job_service",),
+    "job_tree": ("job_service",),
+    "job_progress": ("job_service",),
+    "job_inject": ("job_service",),
+    # ``job_answer`` resolves its own work resolver AT CALL TIME already
+    # (the house ``503 SERVICE_UNAVAILABLE: work resolver not wired``
+    # precedent inside the body) — it needs no slot of its own.
+    "job_answer": (),
+    "job_pause": ("job_service",),
+    "job_resume": ("job_service",),
+}
+
+#: The service slots the MISSION-WATCH tool needs at CALL time.
+MISSION_WATCH_TOOL_SERVICE_SLOTS: dict[str, tuple[str, ...]] = {
+    "watch_mission": ("job_service", "mission_resolver"),
+}
+
+
 def _strip_id(value: str) -> str:
     """Strip surrounding whitespace from an agent-supplied work/job ID.
 
@@ -4325,17 +4663,32 @@ def create_job_tools(
 
     job_resume._full_doc_ = _FULL_DOCS["job_resume"]
 
-    return [
-        job_create, job_get, job_list, job_cancel, job_retry,
-        job_delete, job_restore, queue_list, queue_create,
-        queue_update, dlq_list, dlq_replay,
-        job_continue,   # moved to end of non-watch tools (was index 7)
-        job_messages, job_tree, job_progress, job_inject,
-        watch_job, unwatch_job, list_watched_jobs, watch_jobs,
-        job_answer,     # appended at END — never insert (positional-index trap)
-        job_pause,      # job-pause-resume-tools (2026-09-25) — appended at END
-        job_resume,     # job-pause-resume-tools (2026-09-25) — appended at END
-    ]
+    # ── CALL-TIME service guard ─────────────────────────────────────
+    # The family is built UNCONDITIONALLY (the tool NAME SET is constant
+    # across the wired and the unwired construction state); each tool
+    # resolves the service it needs at CALL time and refuses with the
+    # house typed refusal envelope when that service is absent.
+    return guard_service_tools(
+        [
+            job_create, job_get, job_list, job_cancel, job_retry,
+            job_delete, job_restore, queue_list, queue_create,
+            queue_update, dlq_list, dlq_replay,
+            job_continue,   # moved to end of non-watch tools (was index 7)
+            job_messages, job_tree, job_progress, job_inject,
+            watch_job, unwatch_job, list_watched_jobs, watch_jobs,
+            job_answer,     # appended at END — never insert (positional-index trap)
+            job_pause,      # job-pause-resume-tools (2026-09-25) — appended at END
+            job_resume,     # job-pause-resume-tools (2026-09-25) — appended at END
+        ],
+        {
+            "job_service": job_service,
+            "queue_mgmt_service": queue_mgmt_service,
+            "dead_letter_service": dead_letter_service,
+        },
+        JOB_TOOL_SERVICE_SLOTS,
+        event="job_tool_service_unavailable",
+        instance=current_instance_id,
+    )
 
 
 # --------------------------------------------------------------------------
@@ -4760,7 +5113,23 @@ def create_mission_watch_tools(
         "unresolvable targets / zero-receipt missions / cap overflow)."
     )
 
-    return [watch_mission]
+    # ── CALL-TIME service guard ─────────────────────────────────────
+    # The tool is built UNCONDITIONALLY; the job service and the mission
+    # resolver are resolved at CALL time (through the live manager) and
+    # the house typed refusal envelope comes back when either is absent.
+    # The refusal keeps this tool's native STRING shape (the tool answers
+    # with a string, never a dict).
+    return guard_service_tools(
+        [watch_mission],
+        {
+            "job_service": job_service,
+            "mission_resolver": mission_resolver,
+        },
+        MISSION_WATCH_TOOL_SERVICE_SLOTS,
+        event="mission_tool_service_unavailable",
+        instance=current_instance_id,
+        envelope_style="string",
+    )
 
 
 __all__ = [
