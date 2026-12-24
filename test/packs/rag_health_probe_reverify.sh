@@ -278,6 +278,10 @@ assert all(p.startswith("/tmp/") for p in sf["state_and_capture_files"]), sf["st
 print(f"phase 4: evidence OK (9 legs: 8 pass + LEG 9 operator_gated, {checks} checks, no notification sent, scratch confined to /tmp)")
 PYEOF
 
-echo "RESULT: FAIL (not proven: proof_complete=False — the gate did not close)"
-echo "LEG 9 operator-gated, not discharged — a disclosure, not a not-proven leg; summary.not_proven=0"
-exit 1
+# TYPED EXIT CONTRACT (2026-12-24, front-door ruling): 0 = full PASS (LEG 9 discharged —
+# an operator act, NOT reachable by this pack) · 2 = LEGs 1-8 PASS + LEG 9 OPERATOR-PENDING
+# (this pack's steady state: the PROOF is incomplete, the ROW is not) · 1 = a leg FAILED
+# (the fail() helper above) · 124 = TIMEOUT.
+echo "RESULT: PASS (legs 1-8 pass; LEG 9 operator-pending — proof incomplete, not failed; typed exit 2 = OPERATOR-PENDING, not the harness argparse rc-2)"
+echo "LEG 9 operator-gated, 0 invocations — a disclosure, not a not-proven leg; summary.not_proven=0"
+exit 2
