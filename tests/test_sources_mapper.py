@@ -38,6 +38,18 @@ class MockMapping:
     created_at: datetime = None
 
 
+@dataclass
+class MockInstanceMeta:
+    """Mock instance row returned by the instance repository.
+
+    ``instances.status`` is a plain string column — the mapper reads it
+    to decide whether the mapped target is still LIVE.
+    """
+
+    instance_id: str
+    status: str
+
+
 class MockSourceRepository:
     """Mock source repository with required methods."""
     
@@ -399,10 +411,14 @@ class TestInstanceMapper:
     async def test_existing_mapping_with_live_instance_in_memory_is_returned(
         self, mock_source_repo, mock_manager, mock_registry
     ):
-        """If the instance is loaded in memory, return the mapping without a DB hit.
+        """An in-memory instance that is LIVE keeps its mapping — no re-spawn.
 
-        Guards the fast path: the warm-process case must not pay for a DB
-        lookup on every message.
+        D5 (ari chat wedge, 2026-12-24) changed what this predicate asks:
+        the in-memory ``manager.instances`` registry holds
+        ``(graph, agent_dir)`` — it carries NO status — so it can no longer
+        answer the liveness question on its own.  The instance ROW's status
+        is the authority now, so the warm path reads the row (one indexed
+        PK lookup) and a LIVE row keeps the mapping.
         """
         source_id = "test_source"
         external_user_id = "12345"
@@ -418,13 +434,13 @@ class TestInstanceMapper:
             mapping_id="live-mapping-id",
         )
 
-        # Instance is live in memory. _instance_repository should NOT be
-        # touched (we assert that below).
+        # Instance is live in memory AND live in the DB.
         mock_manager.instances = {live_instance_id: ("graph-stub", "/agents/test")}
         mock_instance_repo = MagicMock()
-        mock_instance_repo.get = MagicMock(side_effect=AssertionError(
-            "DB lookup should be skipped when instance is in memory"
-        ))
+        mock_instance_repo.get.return_value = MockInstanceMeta(
+            instance_id=live_instance_id,
+            status="running",
+        )
         mock_manager._instance_repository = mock_instance_repo
         mock_manager.spawn_instance_with_mcp = AsyncMock(
             side_effect=AssertionError("Should not spawn when mapping is live")
@@ -486,6 +502,284 @@ class TestInstanceMapper:
 
         assert returned == db_instance_id
         mock_instance_repo.get.assert_called_once_with(db_instance_id)
+        mock_manager.spawn_instance_with_mcp.assert_not_called()
+
+
+# ==================== Dead-target self-heal (D5) ====================
+
+
+class TestDeadTargetSelfHeal:
+    """A DEAD target (row present, status terminal) must not swallow messages.
+
+    D5 — ari chat wedge, 2026-12-24: the mapper's liveness check used to
+    be ROW PRESENCE (``instance_repo.get(id) is not None``), so a
+    soft-terminated instance kept its ``instance_mappings`` binding, kept
+    receiving source messages, and lost them ("Instance not found").  66
+    dangling bindings pointed at dead instances on 2026-12-24.  A terminal
+    target is DEAD: the stale mapping is dropped and the next message for
+    that source mints a FRESH instance.
+    """
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "dead_status", ["terminated", "error", "failed"]
+    )
+    async def test_a_dead_target_spawns_a_fresh_instance(
+        self, mock_source_repo, mock_manager, mock_registry, dead_status
+    ):
+        """A terminal target → the self-heal fires → a FRESH instance.
+
+        Asserts the FRESH INSTANCE (the spawn call + the re-pointed
+        mapping), not merely the predicate's return value.
+        """
+        source_id = "test_source"
+        external_user_id = "12345"
+        dead_instance_id = "44444444-4444-4444-4444-444444444444"
+        fresh_instance_id = "55555555-5555-5555-5555-555555555555"
+
+        mock_source_repo.create_instance_mapping(
+            source_id=source_id,
+            external_user_id=external_user_id,
+            agent_instance_id=dead_instance_id,
+            agent_id="test",
+            agent_dir="/agents/test",
+            metadata={},
+            mapping_id="dead-mapping-id",
+        )
+
+        # The row is STILL THERE — it carries a terminal status.
+        mock_manager.instances = {}
+        mock_instance_repo = MagicMock()
+        mock_instance_repo.get.return_value = MockInstanceMeta(
+            instance_id=dead_instance_id,
+            status=dead_status,
+        )
+        mock_manager._instance_repository = mock_instance_repo
+        mock_manager.spawn_instance_with_mcp = AsyncMock(
+            return_value=fresh_instance_id
+        )
+        mock_manager.spawn_instance_with_mcp.reset_mock()
+
+        with patch("daemon.sources.mapper.get_registry", return_value=mock_registry):
+            mapper = InstanceMapper(source_repo=mock_source_repo, manager=mock_manager)
+
+            returned = await mapper.get_or_create_instance(
+                source_id=source_id,
+                external_user_id=external_user_id,
+                agent_id="test",
+            )
+
+        # A FRESH instance was spawned (not the dead id).
+        assert returned == fresh_instance_id
+        assert returned != dead_instance_id
+        mock_manager.spawn_instance_with_mcp.assert_called_once()
+
+        # The dead mapping was deleted and a new one created.
+        assert mock_source_repo.get_instance_mapping(
+            source_id, external_user_id
+        ).agent_instance_id == returned
+
+    @pytest.mark.asyncio
+    async def test_a_live_target_keeps_its_mapping(
+        self, mock_source_repo, mock_manager, mock_registry
+    ):
+        """CONTROL: a live target keeps its mapping — no re-spawn."""
+        source_id = "test_source"
+        external_user_id = "12345"
+        live_instance_id = "66666666-6666-6666-6666-666666666666"
+
+        mock_source_repo.create_instance_mapping(
+            source_id=source_id,
+            external_user_id=external_user_id,
+            agent_instance_id=live_instance_id,
+            agent_id="test",
+            agent_dir="/agents/test",
+            metadata={},
+            mapping_id="live-target-mapping-id",
+        )
+
+        mock_manager.instances = {}
+        mock_instance_repo = MagicMock()
+        mock_instance_repo.get.return_value = MockInstanceMeta(
+            instance_id=live_instance_id,
+            status="running",
+        )
+        mock_manager._instance_repository = mock_instance_repo
+        mock_manager.spawn_instance_with_mcp = AsyncMock(
+            side_effect=AssertionError("Should not spawn when the target is live")
+        )
+
+        with patch("daemon.sources.mapper.get_registry", return_value=mock_registry):
+            mapper = InstanceMapper(source_repo=mock_source_repo, manager=mock_manager)
+
+            returned = await mapper.get_or_create_instance(
+                source_id=source_id,
+                external_user_id=external_user_id,
+                agent_id="test",
+            )
+
+        assert returned == live_instance_id
+        mock_manager.spawn_instance_with_mcp.assert_not_called()
+        assert mock_source_repo.get_instance_mapping(
+            source_id, external_user_id
+        ).agent_instance_id == live_instance_id
+
+    @pytest.mark.asyncio
+    async def test_a_terminal_target_in_memory_is_still_dead(
+        self, mock_source_repo, mock_manager, mock_registry
+    ):
+        """The in-memory registry carries NO status → it cannot prove liveness.
+
+        ``manager.instances`` holds ``(graph, agent_dir)``.  Honouring
+        presence there as "alive" would treat a TERMINAL in-memory instance
+        as live — the defect this predicate closes — so the row's status
+        decides, in memory or not.
+        """
+        source_id = "test_source"
+        external_user_id = "12345"
+        dead_instance_id = "77777777-7777-7777-7777-777777777777"
+        fresh_instance_id = "88888888-8888-8888-8888-888888888888"
+
+        mock_source_repo.create_instance_mapping(
+            source_id=source_id,
+            external_user_id=external_user_id,
+            agent_instance_id=dead_instance_id,
+            agent_id="test",
+            agent_dir="/agents/test",
+            metadata={},
+            mapping_id="dead-in-memory-mapping-id",
+        )
+
+        # The dead instance is STILL loaded in this process.
+        mock_manager.instances = {dead_instance_id: ("graph-stub", "/agents/test")}
+        mock_instance_repo = MagicMock()
+        mock_instance_repo.get.return_value = MockInstanceMeta(
+            instance_id=dead_instance_id,
+            status="terminated",
+        )
+        mock_manager._instance_repository = mock_instance_repo
+        mock_manager.spawn_instance_with_mcp = AsyncMock(
+            return_value=fresh_instance_id
+        )
+        mock_manager.spawn_instance_with_mcp.reset_mock()
+
+        with patch("daemon.sources.mapper.get_registry", return_value=mock_registry):
+            mapper = InstanceMapper(source_repo=mock_source_repo, manager=mock_manager)
+
+            returned = await mapper.get_or_create_instance(
+                source_id=source_id,
+                external_user_id=external_user_id,
+                agent_id="test",
+            )
+
+        assert returned == fresh_instance_id
+        mock_manager.spawn_instance_with_mcp.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_a_completed_target_is_not_dead(
+        self, mock_source_repo, mock_manager, mock_registry
+    ):
+        """A COMPLETED target keeps its mapping — the normal-completion carve-out.
+
+        ``completed`` is the normal end of a mission, not a death, and the
+        house's reuse contracts depend on it (the scheduler's
+        ``reuse_instance`` mode = "reuse the same instance across runs";
+        the chat continuity = the enqueue revive path, "Reactivating
+        terminal instance ... (was completed) for new message").  The
+        house's own wording: "TERMINAL_CANCEL_STATUSES contains instance
+        statuses that represent abnormal termination (not a normal
+        completion). COMPLETED is NOT here because it's a normal
+        completion" (``daemon/services/job_queue_service.py``).
+
+        IF THE HOUSE RULES THAT A COMPLETED TARGET IS DEAD TOO, this pin
+        flips and ``_DEAD_INSTANCE_STATUSES`` drops its ``completed``
+        exclusion (a one-line change) — that is a ruling, not a coder's
+        call.
+        """
+        source_id = "test_source"
+        external_user_id = "12345"
+        completed_instance_id = "99999999-9999-9999-9999-999999999999"
+
+        mock_source_repo.create_instance_mapping(
+            source_id=source_id,
+            external_user_id=external_user_id,
+            agent_instance_id=completed_instance_id,
+            agent_id="test",
+            agent_dir="/agents/test",
+            metadata={},
+            mapping_id="completed-mapping-id",
+        )
+
+        mock_manager.instances = {}
+        mock_instance_repo = MagicMock()
+        mock_instance_repo.get.return_value = MockInstanceMeta(
+            instance_id=completed_instance_id,
+            status="completed",
+        )
+        mock_manager._instance_repository = mock_instance_repo
+        mock_manager.spawn_instance_with_mcp = AsyncMock(
+            side_effect=AssertionError(
+                "A completed target is a normal end of mission, not a death"
+            )
+        )
+
+        with patch("daemon.sources.mapper.get_registry", return_value=mock_registry):
+            mapper = InstanceMapper(source_repo=mock_source_repo, manager=mock_manager)
+
+            returned = await mapper.get_or_create_instance(
+                source_id=source_id,
+                external_user_id=external_user_id,
+                agent_id="test",
+            )
+
+        assert returned == completed_instance_id
+        mock_manager.spawn_instance_with_mcp.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_an_indeterminate_read_trusts_the_mapping(
+        self, mock_source_repo, mock_manager, mock_registry
+    ):
+        """A failed liveness read must NOT force a re-spawn (fail-closed).
+
+        The legacy behaviour is preserved verbatim: the verification query
+        fails → log a warning → trust the mapping → return the existing
+        instance.  A transient DB hiccup must never cascade into a forced
+        re-spawn.
+        """
+        source_id = "test_source"
+        external_user_id = "12345"
+        live_instance_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+
+        mock_source_repo.create_instance_mapping(
+            source_id=source_id,
+            external_user_id=external_user_id,
+            agent_instance_id=live_instance_id,
+            agent_id="test",
+            agent_dir="/agents/test",
+            metadata={},
+            mapping_id="flaky-mapping-id",
+        )
+
+        mock_manager.instances = {}
+        mock_instance_repo = MagicMock()
+        mock_instance_repo.get.side_effect = RuntimeError(
+            "simulated DB outage during the liveness query"
+        )
+        mock_manager._instance_repository = mock_instance_repo
+        mock_manager.spawn_instance_with_mcp = AsyncMock(
+            side_effect=AssertionError("An indeterminate read must not re-spawn")
+        )
+
+        with patch("daemon.sources.mapper.get_registry", return_value=mock_registry):
+            mapper = InstanceMapper(source_repo=mock_source_repo, manager=mock_manager)
+
+            returned = await mapper.get_or_create_instance(
+                source_id=source_id,
+                external_user_id=external_user_id,
+                agent_id="test",
+            )
+
+        assert returned == live_instance_id
         mock_manager.spawn_instance_with_mcp.assert_not_called()
 
 
