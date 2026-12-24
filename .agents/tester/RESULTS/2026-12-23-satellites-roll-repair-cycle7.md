@@ -15,7 +15,7 @@ re-certification re-runs everything anyway.
 | **N1** — the hand-back runbook over-applied the skip | corrected: the **skip** applies to the no-`@` variant only — a name that carries `@` (even `x@.service`, whose token is empty) is accepted by the parser and checked normally against `/proc`; only the **seam** fails closed for it. (`satellites-cutover.md` already stated it correctly.) |
 | **N6** — an empty `ENSEMBLE_SATELLITES_HANDBACK_TARGETS` is not "no targets" | documented: the `:-` default falls back to the **live** row (fail-safe — the hand-back still judges the live satellite); "no targets" needs an explicitly empty list (e.g. `;;`). |
 | **N7** — the token derivation | documented: the token is taken after the **first** `@` and cut at the **first** `.` (`a@b@dev.service` ⇒ `b@dev` ⇒ the dev/sandbox branch, the explicit test marker still required). |
-| **N3** — the registry drift | `PACKS.md:69` now states the **satellites dir** collects **514** (514 passed / 0 failed / 0 skipped) while the PACK's authoritative command collects **549** (514 + the pack's own 35 nodes) — **measured**, not quoted: `SATELLITES_TEST_COLLECT_ONLY=1 … satellites_unit_test.sh` → `549 tests collected`. |
+| **N3** — the registry drift | `PACKS.md:78` (cited as `:69` when this receipt was written — the row moved) now states the **satellites dir** collects **514** (514 passed / 0 failed / 0 skipped) while the PACK's authoritative command collects **549** (514 + the pack's own 35 nodes) — **measured**, not quoted: `SATELLITES_TEST_COLLECT_ONLY=1 … satellites_unit_test.sh` → `549 tests collected`. |
 
 ## The executed receipt
 
