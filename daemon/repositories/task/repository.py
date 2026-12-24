@@ -1842,8 +1842,12 @@ class TaskRepository:
     #     Folded single-statement SELECT mirroring the claim-guard's
     #     anti-starvation invariant (``claim_pending_task`` guard at
     #     ``repository.py:2230-2294``). PAUSED/TERMINAL/COMPLETED/ERROR/FAILED
-    #     WAITING_CHILDREN instance rows are EXCLUDED via instance
+    #     instance rows are EXCLUDED via instance
     #     subquery (explicit full set per D21, not "PAUSED/terminal").
+    #     WAITING_CHILDREN is NOT in that set (D1 / ari-m2-dispatch): the
+    #     status is INFORMATIONAL (the bus owns liveness), and excluding
+    #     it stranded a waiting_children instance's OWN queued message —
+    #     the ari chat wedge (see the method docstring below).
     #     Strict ``status='running'`` task predicate (D7 / G3).
     #     ``cancel_requested=False`` mirrors ``find_cancellable_tasks`` so
     #     an in-flight STR cancel cannot double-pick the same task
@@ -1890,11 +1894,17 @@ class TaskRepository:
             first stamp, defeating the restart-storm scenario)
           * ``task.instance_id NOT IN
              (SELECT id FROM instance WHERE status IN
-              ('paused', 'terminated', 'completed', 'error', 'failed',
-               'waiting_children'))`` (D21 — explicit full exclusion
+              ('paused', 'terminated', 'completed', 'error',
+               'failed'))`` (D21 — explicit full exclusion
             set, not "PAUSED/terminal"; PAUSED = the
-            ``resume_instance_cascade`` lane; terminal / WC = bus-
-            owned; never touched by this pass)
+            ``resume_instance_cascade`` lane; terminal = bus-
+            owned; never touched by this pass). WAITING_CHILDREN is
+            deliberately NOT excluded (D1 / ari-m2-dispatch): the
+            status is INFORMATIONAL — the bus (claim/lock set) owns
+            liveness — and excluding it made a waiting_children
+            instance's OWN queued message undispatchable (the ari
+            chat wedge). The status is still written and still read
+            elsewhere; only the dispatch selection ignores it.
 
         Order: ``created_at ASC, id ASC`` (deterministic; oldest first
         matches the stagger cadence in P2 T2.3 — the per-candidate
@@ -1952,7 +1962,6 @@ class TaskRepository:
                                 InstanceStatus.COMPLETED.value,
                                 InstanceStatus.ERROR.value,
                                 InstanceStatus.FAILED.value,
-                                InstanceStatus.WAITING_CHILDREN.value,
                             ])
                         )
                     )
@@ -1990,9 +1999,11 @@ class TaskRepository:
         node — both can manufacture side effects (a spurious wake to
         the user / source adapter). The parked-parent concern named
         in the commission is bound to ``WAITING_CHILDREN`` (a distinct
-        status), NOT ``idle`` — ``WAITING_CHILDREN`` is already in the
-        existing ``find_auto_continue_candidates`` exclusion set at
-        :py:meth:`find_auto_continue_candidates`. Therefore the
+        status), NOT ``idle`` — a ``WAITING_CHILDREN`` row is not
+        ``'running'``, so this sweep's own ``status='running'`` filter
+        excludes the parked parent directly
+        (``find_auto_continue_candidates`` no longer excludes it —
+        D1 / ari-m2-dispatch — but this sweep does). Therefore the
         ``running``-only narrowing preserves coverage of every
         legitimate orphan while excluding the parked-parent false
         positive. Regression test:

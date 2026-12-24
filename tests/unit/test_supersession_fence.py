@@ -1020,7 +1020,7 @@ SHADOW_TERMINAL_SETS: tuple[LedgerRow, ...] = (
     ("B3", "daemon/repositories/instance/repository.py", "<module>", frozenset({"completed", "error", "failed", "terminated"}), 0, "_TERMINAL_STATUSES_FOR_ZOMBIE_SCAN"),
     ("B4", "daemon/repositories/instance/repository.py", "<module>", frozenset({"completed", "error", "failed", "terminated"}), 0, "_WAITING_CHILDREN_HUNG_TERMINAL_SET"),
     ("B5", "daemon/repositories/task/repository.py", "find_work_ids_on_active_jobs_with_alive_instances", frozenset({"completed", "error", "failed", "terminated"}), 0),
-    ("B6", "daemon/repositories/task/repository.py", "find_auto_continue_candidates", frozenset({"completed", "error", "failed", "paused", "terminated", "waiting_children"}), 0),
+    ("B6", "daemon/repositories/task/repository.py", "find_auto_continue_candidates", frozenset({"completed", "error", "failed", "paused", "terminated"}), 0),
     ("B8", "daemon/repositories/report_injection/repository.py", "<module>", frozenset({"completed", "error", "failed", "terminated"}), 0),
     ("B9", "daemon/repositories/report_injection/repository.py", "count_pending_for_parent_with_terminal_child", frozenset({"completed", "error", "failed", "terminated"}), 0),
     ("B10", "daemon/repositories/room/models.py", "<module>", frozenset({"completed", "error", "failed", "terminated"}), 0),
