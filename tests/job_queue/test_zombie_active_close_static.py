@@ -1,5 +1,6 @@
 """Pack H — candidate query shape (static/exact-string) + S4
-NULL-instance + S5 ORDER BY (wi-78967dba).
+NULL-instance + S5 ORDER BY (wi-78967dba) + the JOB-SCOPED hold pins
+(2026-12-24, the ari chat-wedge P0).
 
 Pins (phase3-plan T3.8): exact-string source pins over the candidate
 SQL (task-kind filter, active filter, ``deleted_at IS NULL``,
@@ -10,9 +11,17 @@ assertions in the test_running_zombie_sweep.py:1158 style; S4 —
 NULL-instance candidate closes WITHOUT lock release (the seam's
 NULL-instance skip; no crash, no vacuous DELETE observable).
 
+JOB-SCOPED HOLD pins (2026-12-24): the (h) close's mission-live hold
+is CONJUNCTED with the job's OWN task status (the tree-scoped verdict
+alone held every orphaned claim in a tree whose child owned a live
+task row — the ari chat wedge); the guard call is NOT dropped; the
+fail-closed leg stays REACHABLE after the hold (an unprovable verdict
+never finalises); the Leg-5 write seam + drift check are untouched.
+
 Mutation legs (matrix T3.8): (a) strip the ORDER BY ⇒ pin RED;
 (b) swap the age key to ``last_activity_at`` ⇒ pin RED; (c) break
-the NULL-instance skip ⇒ pin RED.
+the NULL-instance skip ⇒ pin RED; (d) drop the own-task conjunct ⇒
+the job-scoped pins go RED.
 """
 
 from __future__ import annotations
@@ -38,7 +47,7 @@ from tests.job_queue.zombie_close_helpers import (
 )
 
 #: The pack-local declared collected count (NEW packs only).
-EXPECTED_COLLECTED = 9
+EXPECTED_COLLECTED = 14
 
 _SOURCE_ROOT = Path(__file__).resolve().parents[2]
 _REPO_SRC = (
@@ -252,3 +261,119 @@ class TestS4NullInstanceClose:
         assert st["terminal_reason"] == "zombie_active_completed", st
         zc = stats.get("zombie_close") or {}
         assert zc.get("finalized", 0) == 1, zc
+
+
+def _leg_region(start_marker: str, end_marker: str) -> str:
+    """The source slice between two (unique) leg markers."""
+    start = _SERVICE_SRC.index(start_marker)
+    end = _SERVICE_SRC.index(end_marker, start)
+    return _SERVICE_SRC[start:end]
+
+
+class TestJobScopedHold:
+    """The (h) close's JOB-SCOPED mission-live hold (2026-12-24, the
+    ari chat-wedge P0).
+
+    The tree-scoped verdict alone held EVERY orphaned claim in a tree
+    whose child owned a live task row (the reconciler examined the
+    right candidates every cycle and refused them all:
+    ``examined=4 age_qualified=4 mission_live_holds=4 finalized=0``).
+    The hold is now CONJUNCTED with the job's OWN task status — the
+    candidate SQL joins the job to ITS OWN task, so ``cand.task_status``
+    IS that task's status.
+    """
+
+    async def test_hold_is_conjuncted_with_the_job_own_task_status(self):
+        leg4 = _leg_region("# Leg 4 —", "# Leg 5 —")
+        assert "own_task_is_terminal" in leg4, (
+            "the (h) hold must read the job's OWN task status"
+        )
+        assert "_ZOMBIE_OWN_TASK_TERMINAL_STATUSES" in leg4, (
+            "the own-task terminal set must be the named SSOT constant"
+        )
+        assert re.search(
+            r"if verdict\.live and not own_task_is_terminal:", leg4
+        ), (
+            "the hold must be the CONJUNCT of the tree-scoped verdict "
+            "and the own-task liveness — the tree-scoped verdict alone "
+            "is the defect"
+        )
+
+    async def test_own_task_terminal_set_is_the_three_organic_verdicts(
+        self,
+    ):
+        """The own-task terminal set is spelled from the SAME
+        ``TaskStatus`` enum the candidate SQL's terminal IN-binds use
+        (``terminal_completed`` / ``terminal_failed`` /
+        ``terminal_cancelled``)."""
+        block = _SERVICE_SRC[
+            _SERVICE_SRC.index(
+                "_ZOMBIE_OWN_TASK_TERMINAL_STATUSES: frozenset[str]"
+            ): _SERVICE_SRC.index(
+                "\n)\n",
+                _SERVICE_SRC.index(
+                    "_ZOMBIE_OWN_TASK_TERMINAL_STATUSES: frozenset[str]"
+                ),
+            )
+        ]
+        for verdict in (
+            "TaskStatus.COMPLETED.value",
+            "TaskStatus.FAILED.value",
+            "TaskStatus.CANCELLED.value",
+        ):
+            assert verdict in block, (
+                f"the own-task terminal set must carry {verdict}"
+            )
+
+    async def test_guard_call_is_not_dropped(self):
+        """The guard call stays — it still supplies the fail-closed
+        leg (an unprovable verdict never finalises)."""
+        leg4 = _leg_region("# Leg 4 —", "# Leg 5 —")
+        assert "evaluate_mission_live(" in leg4, (
+            "the (h) leg must still consult the canonical guard"
+        )
+        assert "discount_instance_id=instance_id" in leg4, (
+            "the (h) leg must keep the no-self-hold discount"
+        )
+
+    async def test_fail_closed_leg_stays_reachable_after_the_hold(self):
+        """The hold short-circuits with ``continue``; the fail-closed
+        leg (``error`` / ``timed_out`` ⇒ SKIP) must stay REACHABLE —
+        it is the leg that keeps an unprovable verdict from reaching
+        the write seam."""
+        leg4 = _leg_region("# Leg 4 —", "# Leg 5 —")
+        hold_at = leg4.index(
+            "if verdict.live and not own_task_is_terminal:"
+        )
+        error_at = leg4.index("if verdict.error or verdict.timed_out:")
+        assert error_at > hold_at, (
+            "the fail-closed leg must follow the hold"
+        )
+        assert leg4.index("continue", hold_at) < error_at, (
+            "the hold must short-circuit BEFORE the fail-closed leg"
+        )
+        assert 'counters["error_skips"] += 1' in leg4, (
+            "the fail-closed counter must stay in Leg 4"
+        )
+
+    async def test_leg5_write_seam_and_drift_check_untouched(self):
+        """Leg 5 (the census-registered write seam + the fail-closed
+        ``task_status`` drift check) is untouched by the job-scoping
+        change."""
+        leg5 = _leg_region("# Leg 5 —", "# Leg 6 —")
+        assert "force_finalize_orphan," in leg5, (
+            "the write seam must stay the census-registered seam"
+        )
+        assert re.search(
+            r"force_finalize_orphan,\s*job_id,\s*token,\s*True,", leg5
+        ), "the A2 in-txn inflight re-check must stay ALWAYS on"
+        assert "if cand.task_status not in (" in leg5, (
+            "the fail-closed task_status drift check must stay"
+        )
+        for verdict in ('"completed"', '"failed"', '"cancelled"'):
+            assert verdict in leg5, (
+                f"the drift check must keep the {verdict} verdict"
+            )
+        assert 'counters["finalized"] += 1' in leg5, (
+            "the finalisation counter must stay in Leg 5"
+        )

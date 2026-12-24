@@ -166,6 +166,28 @@ ZOMBIE_CLOSE_COUNTER_KEYS: tuple[str, ...] = (
     "zero_watcher_warns",
 )
 
+# The (h) close's JOB-SCOPED liveness question (2026-12-24, the ari
+# chat-wedge P0 — the mission-live hold was TREE-scoped): the job's
+# OWN task terminal set. Spelled from the SAME ``TaskStatus`` enum the
+# candidate SQL's terminal IN-binds use (``terminal_completed`` /
+# ``terminal_failed`` / ``terminal_cancelled``) — the Leg-5 drift
+# check carries the same three verdicts in its literal spelling (that
+# leg is deliberately left untouched by this change).
+#
+# WHY the set matters: the candidate query joins the job to ITS OWN
+# task (``ON t.work_id = j.job_id AND t.status IN (<terminal set>)``),
+# so ``cand.task_status`` IS the job's own task's status. A candidate
+# whose own task is terminal is an orphan BY DEFINITION — a sibling
+# tree member's live task row is irrelevant to it. The hold therefore
+# fires only when the job's OWN task is still live.
+_ZOMBIE_OWN_TASK_TERMINAL_STATUSES: frozenset[str] = frozenset(
+    {
+        TaskStatus.COMPLETED.value,
+        TaskStatus.FAILED.value,
+        TaskStatus.CANCELLED.value,
+    }
+)
+
 # Pattern (f1) kill-switch (f1-misfire batch). Env-only, default ON,
 # restart-to-flip semantics per the ENSEMBLE_WC_WAKE_ENQUEUE
 # convention: resolved once, cached for the process lifetime; the
@@ -5062,10 +5084,18 @@ class JobRecoveryService:
         3. Bus gate — ``bus_pending == 0``; bus unavailable ⇒
            fail-safe SKIP (f2 Gate-1 precedent).
         4. Discounted E1 — ``evaluate_mission_live(
-           discount_instance_id=job.instance_id, bus_pending_count=0)``.
-           ``live=True`` ⇒ HOLD (a genuinely live tree still holds
-           — every OTHER member's liveness). ``live=False`` with
-           ``error or timed_out`` ⇒ SKIP (fail-closed).
+           discount_instance_id=job.instance_id, bus_pending_count=0)``
+           — the JOB-SCOPED hold (2026-12-24, ari chat-wedge P0).
+           The verdict is TREE-scoped (any member of the instance's
+           tree), so it is CONJUNCTED with the job's OWN task status
+           (``cand.task_status`` — the candidate SQL joins the job to
+           ITS OWN task): ``live=True`` AND the own task is NOT
+           terminal ⇒ HOLD (the job's own work is still live);
+           ``live=True`` AND the own task IS terminal ⇒ NO HOLD — a
+           sibling's live task is irrelevant to an orphan ⇒ fall
+           through to the write seam (finalise). ``live=False`` with
+           ``error or timed_out`` ⇒ SKIP (fail-closed — an unprovable
+           guard NEVER finalises, whatever the own task's status).
            ``live=False`` clean ⇒ close. A NULL ``instance_id``
            skips this leg — no tree to consult (the S4
            NULL-instance close path; the write seam then skips
@@ -5212,7 +5242,37 @@ class JobRecoveryService:
                     discount_instance_id=instance_id,
                     bus_pending_count=0,
                 )
-                if verdict.live:
+                # JOB-SCOPED hold (2026-12-24, ari chat-wedge P0 —
+                # "examined=4 age_qualified=4 mission_live_holds=4
+                # finalized=0" continuously since 2026-12-22T02:58Z):
+                # the hold answers "is THIS JOB's own task still
+                # live?", NOT "does ANY member of this instance's tree
+                # own a live task row?". The guard's verdict is
+                # TREE-scoped (it walks the instance's whole tree), so
+                # ONE long-lived child made every orphaned claim in
+                # that tree immortal — the orphan stayed
+                # ``admission_state='active'`` for 31h+ and every
+                # sibling message job behind the claim gate was
+                # deferred forever (the ari chat wedge).
+                #
+                # The added conjunct is the JOB's OWN task status
+                # (``cand.task_status`` — the candidate SQL joins the
+                # job to ITS OWN task, so this IS the job's own task's
+                # status): a candidate whose own task is terminal
+                # (the same organic verdicts the candidate SQL
+                # filters on) is an orphan BY DEFINITION, and a
+                # sibling's live task must NOT hold it — it falls
+                # through to the Leg-5 write seam (finalised).
+                #
+                # The guard call is KEPT (it still supplies the
+                # fail-closed leg below: an unprovable verdict —
+                # ``error`` / ``timed_out`` — still SKIPS and NEVER
+                # finalises) and the leg ORDER is unchanged.
+                own_task_is_terminal = (
+                    cand.task_status
+                    in _ZOMBIE_OWN_TASK_TERMINAL_STATUSES
+                )
+                if verdict.live and not own_task_is_terminal:
                     counters["mission_live_holds"] += 1
                     self._zombie_close_streak_bump(job_id, "hold")
                     details.append(
@@ -5220,8 +5280,9 @@ class JobRecoveryService:
                             "zombie_close_skipped_mission_live",
                             cand,
                             f"Pattern (h): discounted mission-live "
-                            f"guard holds JobItem ACTIVE (another "
-                            f"tree member is live) — {verdict.reason}"
+                            f"guard holds JobItem ACTIVE (the job's OWN "
+                            f"task is still live; another tree member is "
+                            f"live) — {verdict.reason}"
                             f"; next cycle retries",
                         )
                     )
