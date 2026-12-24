@@ -3181,7 +3181,10 @@ def _pid_alive(pid: Any) -> bool:
 def _lock_read_file(lock: Path, name: str) -> str:
     try:
         return (lock / name).read_text(encoding="utf-8").strip()
-    except OSError:
+    except (OSError, ValueError):
+        # C2 (2026-12-22): a non-UTF-8 byte in a lock file must degrade to ""
+        # (not held / not owned), never raise UnicodeDecodeError out of the
+        # lock helpers — the callers branch on the string, not on a traceback.
         return ""
 
 
@@ -3282,13 +3285,42 @@ def lock_acquire(
     deadline = time.monotonic() + max(0.0, wait_s)
     while True:
         try:
-            lock.mkdir()
+            # S1 (2026-12-23 cycle 3): the dir is created 0700 AT mkdir — there is
+            # no default-mode window between the mkdir and the chmod below
+            # (the lock's contents ARE the ceremony's identity). Mirrors
+            # lib.sh's ``mkdir -m 700`` at the shell acquire.
+            lock.mkdir(mode=0o700)
         except FileExistsError:
             pass
         else:
+            # (h) 2026-12-22 satellites roll-repair: the lock ACQUIRE is
+            # traced (INFO) so two readers of the same dir can never disagree
+            # about who held it without a trace — the forensic that closed the
+            # live .131 lock contradiction took four rounds for lack of
+            # exactly this.
+            try:
+                # A re-assertion only (mkdir already created it 0700). Its
+                # failure is LOUD: a silent wrong mode on the lock dir is a
+                # ceremony-identity leak. The same-uid owner reads the dir
+                # back regardless (the lock stays USABLE; the mode is hygiene).
+                lock.chmod(0o700)
+            except OSError as exc:
+                logger.error(
+                    "upgrade_journal: pipeline lock chmod(0o700) FAILED (dir=%s errno=%s) — "
+                    "the dir was created 0700 at mkdir; the mode re-assertion is "
+                    "best-effort and the lock stays usable by the same-uid owner",
+                    lock,
+                    getattr(exc, "errno", "?"),
+                )
             (lock / "owner").write_text(f"{owner_pid}\n", encoding="utf-8")
             (lock / "run_id").write_text(f"{run_id}\n", encoding="utf-8")
             (lock / "heartbeat").write_text(f"{int(time.time())}\n", encoding="utf-8")
+            logger.info(
+                "upgrade_journal: pipeline lock acquired (dir=%s owner_pid=%s run_id=%s)",
+                lock,
+                owner_pid,
+                run_id,
+            )
             # Fix #6 (incident 2026-11-14 §5.5): housekeeping rides the
             # acquire — we hold the lock, so the prune is serialized
             # against concurrent pipelines. Best-effort, never raises.
@@ -3362,6 +3394,12 @@ def lock_release(install_dir: Path, owner_pid: int | None = None) -> bool:
             _lock_read_file(lock, "owner") or "?",
         )
         return False
+    logger.info(
+        "upgrade_journal: pipeline lock released (dir=%s owner_pid=%s run_id=%s)",
+        lock,
+        owner_pid,
+        _lock_read_file(lock, "run_id") or "?",
+    )
     shutil.rmtree(lock, ignore_errors=True)
     return True
 

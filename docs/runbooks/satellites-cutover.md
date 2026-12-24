@@ -93,6 +93,19 @@ Observed leaf (Phase-0 tester rig, 2026-12-19; `systemd` inserts an intermediate
 - **Primary leg:** the listener pid's real executable — `readlink /proc/<pid>/exe` → `…/releases/<ver>/ensemble-prod`. (Not argv / cwd — finding `1d0ab4b6`.)
 - **Corroborating leg:** process start time vs the mtime of the release dir the process claims — a process OLDER than the release it claims cannot be running it (inconsistent ⇒ unestablishable).
 - **Version unestablishable** (unreadable `/proc`, EACCES, non-standard exe path such as a venv interpreter) → **REFUSE + report, kill nothing — fail safe**; outcome `refused-version-unestablished`.
+
+  **A legitimate re-stage while the satellite is running is this terminal, and
+  it is OPERATOR-ACTIONABLE (2026-12-22 roll-repair).** The corroboration is
+  PAYLOAD IDENTITY: the running image must BE the file at the claimed path.
+  Re-staging the SAME label with a NEW payload (a new inode under
+  `releases/<ver>/`) therefore reads as `payload mismatch` — the detail says
+  *"the running image is NOT the file at the claimed path (the payload was
+  replaced under the process)"* — and the outcome is the designed loud
+  terminal `refused-version-unestablished` with an alarm, **nothing killed**.
+  Operator action: roll the satellite onto the new payload (stop the transient
+  unit; the next ensure starts the current release) — do NOT "fix" it by
+  touching the release dir. The same terminal fires for an in-place edit after
+  the process start (the ctime/mtime vetoes).
 - **Mismatch policy:** replace on **ANY** mismatch — satellite release ≠ kingdom-node release — **including the rollback shape** (main rolled back, satellite newer). Both processes always run ONE release.
 - **Graceful shutdown:** SIGTERM → bounded drain (10 s grace; Phase-0 measured teardown median ≈0.22–0.23 s) → SIGKILL only after the bound; in-flight requests must complete; audit before and after.
 
@@ -524,6 +537,30 @@ says so in the promote journal the next operator reads. Companion runbook:
 `promote-handback-serving-green-closer.md` §11.
 
 ### 9.1 The promote-journal line (`satellite rolled: …`)
+
+**The verdict is RELEASE-AWARE (2026-12-22 roll-repair).** The check reads the
+running satellite's release (from `/proc/<pid>/exe`) and compares it with the
+promoted version, so the journal line names the release it verified:
+`ok … release=<ver>` · `FAILED stale-release (running=<ver> promoted=<ver>)` ·
+`UNDETERMINED release-unresolved` (the running release could not be read) ·
+`UNDETERMINED release-unknown` (the promoted version is unknown). A
+release-blind `ok` is never written — a satellite still serving an OLDER
+release is a NAMED FAILED verdict, and the default-ON re-ensure monitor
+retries the roll. The promote exports `ENSEMBLE_SATELLITES_HANDBACK_PROMOTED`
+(the promoted version) for the comparison.
+
+The `ENSEMBLE_PROC_ROOT` seam is **TEST-ONLY** — see the hand-back runbook
+§11.0 (`docs/runbooks/promote-handback-serving-green-closer.md`): it is
+honoured only with `ENSEMBLE_SATELLITES_HANDBACK_TESTMODE=1` AND a non-live
+`@<env>.service` token in the target's unit name (the token is the gate — the
+target's own identity — and the LIVE comparison is **case-insensitive**); for a
+live token it is **disabled with a loud warn** (it can never arm in a live
+promote), and an unresolved token (no `@`) fails closed — the target is
+skipped. Every row a seam-read produces carries the `testmode=1` disclosure, so
+a redirected read can never be mistaken for a production verdict. An **empty**
+`ENSEMBLE_SATELLITES_HANDBACK_TARGETS` is not "no targets" (the default falls
+back to the live row) and the token is taken after the first `@`, cut at the
+first `.` — see the hand-back runbook §11.0.
 
 After every successful promote — post-commit, with the main readyz-green — the promote
 executor runs a bounded wait (default **90 s** per managed deployment; the v1 armed

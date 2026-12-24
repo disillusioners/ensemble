@@ -50,8 +50,10 @@
 #   M32 in-block wiring alarm phase key removed (ITEM 2)
 #       (phase="monitor-block")                => the X14 in-block pin RED
 #
-# (M20-M22 live in the roll-retry pack — this pack's legs are M5-M19, M23,
-# M24, M25-OUTER, M26, M27, M31, M32 = 23 legs.)
+# (M20-M22 live in the roll-retry pack — this pack's RED-producing legs are
+# M5-M19 (15) + M23, M24, M25-OUTER, M26, M27, M31, M32 (7) = 22. The 23
+# expect_green call sites are the BASELINE plus those 22 legs — a separate
+# count, not a 23rd leg.)
 #
 # Prints `MUTATION <id>: RED (rc=N)` / `MUTATION <id>: GREEN` lines.
 # Evidence lands OUTSIDE the repo by default
@@ -216,6 +218,7 @@ expect_red() {
 expect_green() {
   # expect_green <mid> [pin_file] [extra pytest args...]
   local mid="$1" log="$EVID/M${1}.green.log.txt"
+  EXPECT_GREEN_SITES=$(( ${EXPECT_GREEN_SITES:-0} + 1 ))
   local pin="${2:-test_monitor_pin.py}"
   shift 2 2>/dev/null || shift 1
   local out rc
@@ -275,9 +278,11 @@ expect_green 5 || FAIL=1
 # ── M6: the attempt cap ignored (never exhausts) ───────────────────────────
 restore_overlay
 mutate "daemon/satellites/monitor.py" \
-'        if attempt >= self.max_attempts:' \
-'        # MUTATION M6: the attempt cap is ignored
-        if False:' || FAIL=1
+    '        if attempt >= self.max_attempts:
+            exhausted_detail = dict(detail)' \
+    '        # MUTATION M6: the attempt cap is ignored
+        if False:
+            exhausted_detail = dict(detail)' || FAIL=1
 expect_red 6 || FAIL=1
 restore_overlay
 expect_green 6 || FAIL=1
@@ -294,8 +299,8 @@ expect_green 7 || FAIL=1
 # ── M8: the main-up guard dropped ──────────────────────────────────────────
 restore_overlay
 mutate "daemon/satellites/monitor.py" \
-'        if not self._main_up():' \
-'        # MUTATION M8: the main-up guard is dropped
+    '        if not await self._main_up():' \
+    '        # MUTATION M8: the main-up guard is dropped
         if False:' || FAIL=1
 expect_red 8 || FAIL=1
 restore_overlay
@@ -525,6 +530,18 @@ mutate "daemon/api.py" \
 expect_red 32 wiring_pin.py -k "inblock_alarm_carries_monitor_block_phase" || FAIL=1
 restore_overlay
 expect_green 32 wiring_pin.py -k "inblock_alarm_carries_monitor_block_phase" || FAIL=1
+
+# The leg set is ASSERTED (2026-12-23): a silently dropped or added leg
+# changes the count without failing the pack (the clobber class). 23
+# expect_green sites = the BASELINE + the 22 RED-producing legs
+# (M5-M19 = 15, M23/M24/M25-OUTER/M26/M27/M31/M32 = 7).
+EXPECT_GREEN_SITES_EXPECTED=23
+if [ "${EXPECT_GREEN_SITES:-0}" -eq "$EXPECT_GREEN_SITES_EXPECTED" ]; then
+  echo "MUTATION LEG COUNT: OK ($EXPECT_GREEN_SITES expect_green sites = the BASELINE + 22 legs)"
+else
+  echo "MUTATION LEG COUNT: FAIL ($EXPECT_GREEN_SITES expect_green sites, expected $EXPECT_GREEN_SITES_EXPECTED — a leg was dropped or added)"
+  FAIL=1
+fi
 
 # ── the summary ────────────────────────────────────────────────────────────
 {

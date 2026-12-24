@@ -3,8 +3,8 @@
 #
 # Pack:    satellites_promote_handback_mutation_test  (group: handback)
 # Type:    unit / mutation-pack (pure-shell; NO daemon boot, NO DB, NO live acts)
-# Limit:   Layer-2 `timeout 280 --kill-after=10` around the inner body; the
-#          caller wraps `timeout 300`. rc map: 0 PASS · 1 FAIL · 124 TIMEOUT.
+# Limit:   Layer-2 `timeout 420 --kill-after=10` around the inner body; the
+#          caller wraps `timeout 450`. rc map: 0 PASS · 1 FAIL · 124 TIMEOUT.
 # Scope:   PIN COVERAGE for the promote hand-back check
 #          (`satellite_handback_check`, scripts/upgrade/lib.sh) — the check
 #          had NO mutation coverage. Plants three defects, ONE AT A TIME, in a
@@ -42,20 +42,24 @@
 #
 # ------------------------------------------------------------ DUAL-LAYER TIMEOUT
 #   Layer 2 (this script): the outer shell re-invokes itself under
-#     `timeout --kill-after=10 280` (SATHM_INNER=1) and maps 124/137 →
+#     `timeout --kill-after=10 420` (SATHM_INNER=1) and maps 124/137 →
 #     "RESULT: TIMEOUT" (exit 124).
-#   Layer 1 (caller): wrap this script with `timeout 300`.
-#   Each inner pack run is itself capped at SATHM_RUN_TIMEOUT (60 s) so six
-#   runs fit the Layer-2 budget (the M-B leg is the slow one — every livez
-#   probe misses and waits out the curl timeout ⇒ ~45 s; MEASURED 2026-12-22
-#   with SATHM_RUN_TIMEOUT=120: 234 s total; the 280 s Layer-2 is the
-#   backstop — a hang reports INCONCLUSIVE, never RED).
+#   Layer 1 (caller): wrap this script with `timeout 450`.
+#   Each inner pack run is itself capped at SATHM_RUN_TIMEOUT (120 s); the
+#   M-B leg is the slow one (every livez probe misses and waits out the curl
+#   timeout ⇒ ~75 s at the final configuration). The three tiers are DERIVED
+#   from the measured six-run wall (cycle 5, 2026-12-23, loaded host): wall
+#   350 s ⇒ inner 120 s (≥ the slowest leg + margin) ≤ Layer-2 420 s (the
+#   wall × 1.2) ≤ the documented outer `timeout 450` (.agents/tester/
+#   PACKS.md). Earlier records: 234 s on 2026-12-22 (quieter host), 302 s at
+#   cycle 3, 313 s at cycle 4 (before caseP7's honest 8 s budget, which adds
+#   ~4 s to every inner run). A hang reports INCONCLUSIVE, never RED.
 #
 # Exactly ONE `RESULT: PASS|FAIL|TIMEOUT` line is always printed.
 #
 # Usage:
 #   bash test/packs/satellites_promote_handback_mutation_test.sh [--help]
-#   timeout 300 bash test/packs/satellites_promote_handback_mutation_test.sh
+#   timeout 450 bash test/packs/satellites_promote_handback_mutation_test.sh
 
 set -u
 
@@ -78,10 +82,10 @@ Environment:
                       — OUTSIDE the repo; `.agents/tester/RESULTS/` is NOT
                       gitignored, so an in-repo default dirties a stage
                       checkout).
-  SATHM_RUN_TIMEOUT   per inner-pack-run cap in seconds (default 60; the M-B
+  SATHM_RUN_TIMEOUT   per inner-pack-run cap in seconds (default 120; the M-B
                       leg needs ~45 s because every livez probe misses).
 
-Timeouts: Layer-2 280s (kill-after 10s); caller should wrap `timeout 300`.
+Timeouts: Layer-2 420s (kill-after 10s); caller should wrap `timeout 450`.
 Exit codes: 0 PASS, 1 FAIL, 124 TIMEOUT.
 EOF
 }
@@ -103,10 +107,10 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || {
 export ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0
 export ENSEMBLE_RAM_GUARD=0
 
-# ── Layer 2: run the body under `timeout 280` ────────────────────────────────
+# ── Layer 2: run the body under `timeout 420` ────────────────────────────────
 if [ "${SATHM_INNER:-}" != "1" ]; then
     OUT_RC=0
-    SATHM_INNER=1 timeout --kill-after=10 280 bash "$0" "$@" || OUT_RC=$?
+    SATHM_INNER=1 timeout --kill-after=10 420 bash "$0" "$@" || OUT_RC=$?
     if [ "$OUT_RC" -eq 124 ] || [ "$OUT_RC" -eq 137 ]; then
         echo "RESULT: TIMEOUT"
         exit 124
@@ -138,7 +142,7 @@ trap cleanup EXIT
 HANDBACK_PACK="$ROOT/test/packs/satellites_promote_handback_test.sh"
 SRC_LIB="$ROOT/scripts/upgrade/lib.sh"
 EVIDENCE_DIR="${SATHM_EVIDENCE_DIR:-${TMPDIR:-/tmp}/ensemble-satellites-evidence/satellites_promote_handback_mutation_test}"
-RUN_TIMEOUT="${SATHM_RUN_TIMEOUT:-60}"
+RUN_TIMEOUT="${SATHM_RUN_TIMEOUT:-120}"
 SUMMARY="$EVIDENCE_DIR/summary.txt"
 
 echo "[$PACK_NAME] scratch=$SCRATCH root=$ROOT"
@@ -223,6 +227,15 @@ mutate_and_check() {
         record "$id" "INCONCLUSIVE" "$rc" "inner pack hit the ${RUN_TIMEOUT}s cap — no red proven"
         return
     fi
+    # (cycle 4) ONLY the pack's own FAIL verdict (rc 1) can prove a RED. Any
+    # other exit — a signal kill (137 SIGKILL after the cap's kill-after, 143
+    # SIGTERM) or an abnormal exit — proves NOTHING about the marker, however
+    # suggestive the output: INCONCLUSIVE, never RED.
+    if [ "$rc" != "1" ]; then
+        FAIL=1
+        record "$id" "INCONCLUSIVE" "$rc" "inner pack exited rc=$rc (signal-killed / abnormal) — no red proven"
+        return
+    fi
     if grep -qF -- "$marker" "$outf"; then
         PASS_COUNT=$((PASS_COUNT+1))
         record "$id" "RED" "$rc" "expected red observed: '$marker'"
@@ -232,9 +245,13 @@ mutate_and_check() {
     fi
 }
 
-# M-A: the `satellite rolled: ok` journal emit removed ⇒ case1 journal RED.
+# M-A: the `satellite rolled: ok` verdict line removed ⇒ case1 journal RED.
+# The anchor MUST exist in the shipped lib.sh: the emit now interpolates
+# "$detail", so the anchor is the DETAIL ASSIGNMENT (the pack's
+# mutate_and_check proves the anchor applied — a byte-identical mutant is
+# recorded INCONCLUSIVE and fails the pack; it is never silently GREEN).
 mutate_and_check "M-A" \
-    '/journal_history_append satellite_rolled "satellite rolled: ok/d' \
+    '/detail="satellite rolled: ok/d' \
     '[case1] FAIL journal [satellite_rolled]'
 
 # M-B: the livez URL built with the WRONG port (port + 1) ⇒ case1 ok RED

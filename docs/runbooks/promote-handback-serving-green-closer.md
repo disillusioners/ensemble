@@ -489,6 +489,58 @@ back to the default live target.)
   `satellite handback: skipped (no targets)` (X8 — the target spec yielded no
   checkable target).
 
+### 11.0 The RELEASE-AWARE verdicts (2026-12-22 roll-repair)
+
+The hand-back check is RELEASE-AWARE: it reads the running satellite's release
+(from `/proc/<pid>/exe` — the same rigid `.../releases/<ver>/ensemble-prod`
+shape the E13 resolver requires) and compares it with the PROMOTED version.
+A release-blind `ok` is NEVER written.
+
+- `satellite rolled: ok (unit=… port=… pid=… release=<ver> elapsed=…s)` — the
+  satellite is alive, serving, AND on the promoted release.
+- `satellite rolled: FAILED stale-release (running=<ver> promoted=<ver> unit=…)`
+  — the satellite is alive and serving but on ANOTHER release than the one
+  that was promoted. Operator-actionable: the default-ON re-ensure monitor
+  retries the roll (satellites-cutover runbook §9); escalate on
+  `reensure:exhausted`.
+- `satellite rolled: UNDETERMINED release-unresolved (…)` — the running
+  release could not be read from `/proc/<pid>/exe` (the process is gone, the
+  path is not the standard `releases/<ver>/ensemble-prod` shape, or the read
+  was denied). NOT an ok: the satellite's release is UNKNOWN.
+- `satellite rolled: UNDETERMINED release-unknown (…)` — the PROMOTED version
+  is unknown to the check. NOT an ok.
+
+Environment:
+
+- `ENSEMBLE_SATELLITES_HANDBACK_PROMOTED=<ver>` — the promoted version the
+  verdict is compared against. `promote.sh` exports it (the promote's
+  `$VERSION`); a caller that sources `lib.sh` directly must set it (or export
+  `VERSION`). Unset ⇒ the `release-unknown` verdict, never a false ok.
+- `ENSEMBLE_PROC_ROOT=<dir>` — **TEST-ONLY** (2026-12-22, M3): honoured
+  **only** when `ENSEMBLE_SATELLITES_HANDBACK_TESTMODE=1` is also set AND the
+  target's unit name carries a **non-live** `@<env>.service` token (dev/sandbox
+  only — 2026-12-23; the token IS the gate: the target's own identity). Default
+  `/proc`. For a **live** token the seam is **disabled with a loud warn** (it
+  can never arm in a live promote), and an UNRESOLVED token (no `@`, or an
+  empty segment) **fails closed**. The **skip** applies to the no-`@` variant
+  ONLY: a name that carries `@` — even `x@.service`, whose token is empty — is
+  accepted by the parser and checked normally against `/proc`; only the SEAM
+  fails closed for it. When the seam IS honoured, every `satellite_rolled` row
+  it produces carries the disclosure **`testmode=1`** — a redirected read can
+  never be mistaken for a production verdict (the ROW is marked, not merely
+  the narrative log). This is NOT an operator knob.
+  * The env token is taken after the **first** `@` and cut at the **first** `.`
+    — `a@b@dev.service` ⇒ the token `b@dev` ⇒ the dev/sandbox branch (the
+    explicit test marker is still required). The LIVE comparison is
+    **case-insensitive**: `@LIVE`/`@Live` are live targets too (the seam off).
+  * An **empty** `ENSEMBLE_SATELLITES_HANDBACK_TARGETS` is **NOT** "no targets":
+    the `:-` default falls back to the LIVE row (fail-safe — the hand-back
+    still judges the live satellite). "No targets" needs an explicitly empty
+    target list (e.g. `;;`).
+- The comparison is BYTE-IDENTICAL on the v-prefixed basename (`v0.32.131` ==
+  `v0.32.131`): a non-v label reads as a MISMATCH — a FAILED verdict, never a
+  false ok.
+
 ### 11.1 The UNDETERMINED verdict — no bind host resolved
 
 When NONE of the three host sources resolves, the livez stage cannot be

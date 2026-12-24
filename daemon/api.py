@@ -1467,17 +1467,22 @@ async def lifespan(app: FastAPI):
                     deps=_sat_deps,
                 )
 
-            def _sat_main_up() -> bool:
-                """The main is up: the boot epoch is set AND readiness is green."""
-                try:
-                    from daemon.services.boot_epoch import get_boot_epoch
+            async def _sat_main_up() -> bool:
+                """The main is up — the importable ASYNC gate.
 
-                    if get_boot_epoch() is None:
-                        return False
-                except Exception:  # noqa: BLE001 — never act on a guess
-                    return False
-                composite = getattr(app.state, "readiness_composite", None)
-                return bool(getattr(composite, "ready", False))
+                ``probe.satellites_main_up`` owns the rule (boot epoch AND the
+                main is SERVING: the composite OR the main's own listener).
+                The gate is a COROUTINE by design — the monitor awaits it
+                (``await self._main_up()``); collapsing it without awaiting
+                is the C1 defect (``bool(<coroutine>)`` is always True).
+                """
+                from daemon.satellites.probe import satellites_main_up
+
+                return await satellites_main_up(
+                    composite=getattr(app.state, "readiness_composite", None),
+                    main_host=getattr(getattr(config, "daemon", None), "host", None),
+                    main_port=getattr(getattr(config, "daemon", None), "port", None),
+                )
 
             def _sat_ensure_in_flight() -> bool:
                 """True while the boot ensure task is still running."""

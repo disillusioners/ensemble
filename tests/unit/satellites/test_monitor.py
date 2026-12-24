@@ -31,6 +31,8 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, List
 
+import pytest
+
 from daemon.repositories.satellites.models import (
     OUTCOME_KILL_PENDING,
     OUTCOME_KILLED,
@@ -174,6 +176,7 @@ def _build(
     now_fn=None,
     ensure_fn=None,
     alarm=None,
+    cls=None,
 ):
     """Build the monitor over the fixture (every seam is a fake)."""
 
@@ -210,12 +213,20 @@ def _build(
     async def sleep_fn(delay: float):
         fixture.sleeps.append(float(delay))
 
-    monitor = MO.SatelliteReEnsureMonitor(
+    async def _async_gate() -> bool:
+        """The fixture's main-up gate — ASYNC, like PRODUCTION's (api.py's
+        ``_sat_main_up`` closure). A SYNC lambda here HID the C1 class: a sync
+        gate cannot reproduce ``bool(<coroutine>)`` being always True — the
+        exact shape that broke production (the guard never fires, the streak
+        never advances, the lane stands down in silence)."""
+        return fixture.main_up
+
+    monitor = (cls or MO.SatelliteReEnsureMonitor)(
         manifest=M.fenced_rig_manifest(),
         ensure_fn=ensure_fn if ensure_fn is not None else ensure_fn_default,
         repo=repo,
         alarm=alarm if alarm is not None else default_alarm,
-        main_up_fn=lambda: fixture.main_up,
+        main_up_fn=_async_gate,
         ensure_in_flight_fn=lambda: fixture.ensure_in_flight,
         env_name=TOKEN,
         query_state_fn=query_state_fn,
@@ -286,6 +297,58 @@ async def test_p_a_dropped_satellite_bounded_attempts_then_loud_terminal():
     assert repo.count(OUTCOME_REENSURE_ATTEMPT) == 6
     assert fixture.sleeps[-1] == 2.0
     assert monitor.attempt_count() == 1
+
+
+# ── the 2026-12-22 roll-repair lane: the stand-down streak ──────────────────
+
+
+async def test_roll_repair_interleaved_healthy_ticks_still_exhaust():
+    """(e) MF-5(b): a HEALTHY tick ALSO returns ``TICK_STAND_DOWN`` and
+    deliberately does NOT reset the stand-down counter.
+
+    The counter means "not-up ticks since the last ACT", not "consecutive
+    not-up ticks": a literal reset would make the lane silent again on the
+    live incident shape — a readiness composite flapping ready/degraded for
+    hours ALTERNATES healthy and not-up ticks, and a per-healthy reset would
+    never reach the cap. The pin makes the semantic explicit (and the alarm
+    names the MAIN, not a satellite fault).
+    """
+    fixture, repo, clock, monitor = _world()
+    fixture.unit_state = SU.UnitState(found=True, active_state="active", main_pid=4242)
+    fixture.probe = PR.ProbeResult(
+        living=True, status_code=200, body={"status": "ok"}, attempts=1, detail="fake"
+    )
+    fixture.occupancy_ok = True
+    fixture.main_up = False
+
+    results = []
+    for index in range(6):
+        # a HEALTHY tick in the middle of the not-up run (the composite
+        # flapping ready/degraded for hours): main_up is TRUE only at index 2
+        fixture.main_up = index == 2
+        results.append(await monitor.run_once())
+
+    assert MO.TICK_EXHAUSTED in results
+    assert len(fixture.alarms) == 1, fixture.alarms
+    assert fixture.alarms[0][0] == OUTCOME_REENSURE_EXHAUSTED
+    assert "main-not-up" in str(fixture.alarms[0][1]), fixture.alarms[0][1]
+
+
+async def test_roll_repair_an_unanswerable_occupancy_read_counts_as_an_attempt():
+    """(c2): an occupancy read that CANNOT be answered counts as an attempt —
+    it does not stand down silently (no row, no attempt, no alarm). The pin
+    asserts the counter moved AND that nothing was acted on: the read was
+    unknown, so the monitor never guesses."""
+    fixture, repo, clock, monitor = _world()
+    fixture.unit_state = SU.UnitState(found=True, active_state="active", main_pid=4242)
+    fixture.probe = PR.ProbeResult(
+        living=True, status_code=200, body={"status": "ok"}, attempts=1, detail="fake"
+    )
+    fixture.occupancy_unreadable = True
+
+    await monitor.run_once()
+    assert monitor.attempt_count() == 1
+    assert fixture.ensure_calls == 0
 
 
 # ── P-b: the healthy satellite is never re-ensured ──────────────────────────
@@ -1328,3 +1391,197 @@ def test_midroll_outcomes_equal_models_constants():
         _models.OUTCOME_KILLED,
         _models.OUTCOME_START_PENDING,
     }
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# The ASYNC main-up gate + the stand-down streak (the roll-repair lane).
+# Receipt: .agents/tester/RESULTS/2026-12-23-satellites-roll-repair-cycle2.md
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+class _FakeRepo:
+    """Records the monitor's audit rows; reads them back newest-first."""
+
+    def __init__(self) -> None:
+        self.rows: List[Any] = []
+
+    def commit(self, row):
+        self.rows.append(row)
+        return 1
+
+    def list_recent(self, limit=50):
+        return list(reversed(self.rows))[:limit]
+
+
+class _FakeDeps:
+    """A permissive deps stub: every attribute read is ``None``."""
+
+    def __getattr__(self, name):
+        return None
+
+
+def _async_alarm(sink):
+    async def _alarm(outcome, detail):
+        sink.append((outcome, detail))
+
+    return _alarm
+
+
+def _build_monitor(repo, alarms, main_up, max_attempts=5, cooldown_s=600.0):
+    return MO.SatelliteReEnsureMonitor(
+        manifest=M.fenced_rig_manifest(),
+        ensure_fn=lambda: None,
+        repo=repo,
+        alarm=_async_alarm(alarms),
+        logger_=logging.getLogger("pin.satellites.gate"),
+        main_up_fn=main_up,
+        ensure_in_flight_fn=lambda: False,
+        deps=_FakeDeps(),
+        enabled=True,
+        initial_delay_s=0.0,
+        interval_s=0.0,
+        base_backoff_s=0.0,
+        max_backoff_s=0.0,
+        max_attempts=max_attempts,
+        cooldown_s=cooldown_s,
+    )
+
+
+# ── the ASYNC main-up gate (C1) ──────────────────────────────────────────────
+
+
+def test_an_async_gate_that_says_not_up_stands_the_lane_down():
+    """C1: an ASYNC gate is AWAITED. ``bool(<coroutine>)`` is ALWAYS True —
+    collapsing the gate without awaiting it inverted guard 1: the lane
+    attempted on EVERY tick and the "main-not-up" streak could never advance.
+    The async gate must stand the lane down, never act, and reach the LOUD
+    terminal with a MAIN-named cause."""
+    repo = _FakeRepo()
+    alarms: list = []
+
+    async def gate() -> bool:
+        return False
+
+    mon = _build_monitor(repo, alarms, main_up=gate)
+
+    async def _drive():
+        return [await mon.run_once() for _ in range(6)]
+
+    results = asyncio.run(_drive())
+    assert MO.TICK_EXHAUSTED in results
+    assert all(row.outcome != "reensure:attempt" for row in repo.rows), [
+        row.outcome for row in repo.rows
+    ]
+    assert any(
+        outcome == MO.OUTCOME_REENSURE_EXHAUSTED and "main-not-up" in str(detail)
+        for outcome, detail in alarms
+    ), alarms
+
+
+def test_an_async_gate_that_raises_stands_the_lane_down():
+    """C1: a raising ASYNC gate is "not up" (the await sits inside the try),
+    never an exception out of the tick and never a LOUD terminal.
+
+    The gate is PROVEN CALLED (the flag): a pin that asserted only the
+    stand-down passed VACUOUSLY against a mutant that never consulted the
+    gate at all — the same defect class as the unpinned production
+    constructor (a pin that does not discriminate is no pin).
+    """
+    repo = _FakeRepo()
+    alarms: list = []
+    called: list = []
+
+    async def gate() -> bool:
+        called.append(True)
+        raise RuntimeError("the gate exploded")
+
+    mon = _build_monitor(repo, alarms, main_up=gate)
+    assert asyncio.run(mon.run_once()) == MO.TICK_STAND_DOWN
+    assert called, "the gate must actually be consulted — a stand-down without it proves nothing"
+    assert not alarms
+
+
+# ── the stand-down streak — loud, never silent ───────────────────────────────
+
+
+def test_stand_down_streak_ends_loudly_not_in_silence():
+    """(e) A lane that stands down N ticks in a row must end LOUD (one
+    ``reensure:exhausted`` + an alarm), never in silence. The live incident:
+    15 stand-downs, 3 attempts, 0 alarms — the lane was invisible."""
+    repo = _FakeRepo()
+    alarms: list = []
+    mon = _build_monitor(repo, alarms, main_up=lambda: False)
+
+    async def _drive():
+        return [await mon.run_once() for _ in range(6)]
+
+    results = asyncio.run(_drive())
+    assert MO.TICK_STAND_DOWN in results
+    assert MO.TICK_EXHAUSTED in results
+    assert any(outcome == MO.OUTCOME_REENSURE_EXHAUSTED for outcome, _ in alarms), alarms
+
+
+def test_stand_down_exhaustion_cools_the_lane_down():
+    """(e) After the exhaustion the lane COOLS DOWN (the bounded cooldown) and
+    does not re-alarm on every tick."""
+    repo = _FakeRepo()
+    alarms: list = []
+    mon = _build_monitor(repo, alarms, main_up=lambda: False)
+
+    async def _drive():
+        first = [await mon.run_once() for _ in range(5)]
+        sixth = await mon.run_once()
+        return first, sixth
+
+    first, sixth = asyncio.run(_drive())
+    assert MO.TICK_EXHAUSTED in first
+    assert sixth == MO.TICK_STAND_DOWN
+    assert sum(1 for outcome, _ in alarms if outcome == MO.OUTCOME_REENSURE_EXHAUSTED) == 1
+
+
+# ── D1: a PERSISTENTLY-unknown health alarms ONCE per cooldown ──────────────
+
+
+async def test_d1_a_persistently_unknown_health_alarms_once_per_cooldown():
+    """D1 (2026-12-23 cycle 3): the health-unknown terminal sets the cycle's
+    cooldown and the cooldown is consulted INSIDE the unknown branch — so a
+    PERSISTENTLY-unknown verdict (the live incident's wedge shape) alarms
+    ONCE per ``cooldown_s`` (600 s), never once per ~5 reads (~150 s).
+
+    Timeline (interval 30 s, max_attempts 5, cooldown 600 s): ticks 1–5 at
+    t=0 exhaust ⇒ alarm #1; ticks 6–24 (t=30…570) are INSIDE the cooldown ⇒
+    stand-down, still ONE alarm (the pre-D1 code re-ran the ladder every tick
+    and would have alarmed four more times by t=570); ticks 25–29
+    (t=600…720) are a FRESH ladder after the cooldown ⇒ alarm #2 at tick 29
+    (M14-T: never a permanent blind spot, never a double alarm).
+    """
+    fixture, repo, clock, monitor = _world()
+    fixture.unit_state = SU.UnitState(found=True, active_state="active", main_pid=4242)
+    monitor._read_timeout_s = 0.01
+    real_to_thread = monitor._to_thread
+
+    async def hanging_to_thread(fn, *args, **kwargs):
+        if fn is monitor._occupants_fn:
+            await asyncio.sleep(3600)
+        return await real_to_thread(fn, *args, **kwargs)
+
+    monitor._to_thread = hanging_to_thread
+
+    # ticks 1–5: the ladder exhausts on the unknown verdict ⇒ alarm #1
+    ticks = [await monitor.run_once() for _ in range(5)]
+    assert ticks[-1] == MO.TICK_EXHAUSTED
+    assert repo.count(OUTCOME_REENSURE_EXHAUSTED) == 1
+
+    # ticks 6–24: INSIDE the cooldown (t = 30 … 570 < 600) ⇒ no second alarm
+    for _ in range(19):
+        clock.advance(30.0)
+        assert await monitor.run_once() == MO.TICK_STAND_DOWN
+    assert (
+        repo.count(OUTCOME_REENSURE_EXHAUSTED) == 1
+    ), "one alarm per cooldown_s — the cooldown must gate the unknown branch itself"
+
+    # ticks 25–29: the cooldown is over (t ≥ 600) ⇒ a FRESH ladder ⇒ alarm #2
+    for _ in range(5):
+        clock.advance(30.0)
+        await monitor.run_once()
+    assert repo.count(OUTCOME_REENSURE_EXHAUSTED) == 2

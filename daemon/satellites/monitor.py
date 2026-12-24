@@ -82,6 +82,12 @@ _TERMINAL_COMMIT_TIMEOUT_S = 5.0
 #: act). Never an exception out of the loop.
 _READ_TIMEOUT_S = 5.0
 
+#: The FLOOR of the stand-down streak (how many not-up ticks since the last ACT
+#: end the lane LOUD). A named constant, not a bare 5: the floor is a
+#: operational decision (the live incident logged 15 silent stand-downs), and
+#: a magic number in an expression is invisible in a review.
+_STAND_DOWN_EXHAUST_FLOOR = 5
+
 #: X2 — the DETERMINISTIC refusal reasons (the ENUMERATED set). A refusal is
 #: deterministic ONLY when its REASON is one of these tokens; EVERYTHING else
 #: (``gate-error``, ``occupant-tables-unreadable``, ``occupant-unresolvable``,
@@ -526,7 +532,7 @@ class SatelliteReEnsureMonitor:
         repo: Any = None,
         alarm: Optional[Callable[..., Any]] = None,
         logger_: Optional[logging.Logger] = None,
-        main_up_fn: Optional[Callable[[], bool]] = None,
+        main_up_fn: Optional[Callable[[], Any]] = None,
         ensure_in_flight_fn: Optional[Callable[[], bool]] = None,
         env_name: Optional[str] = None,
         deps: Any = None,
@@ -566,8 +572,13 @@ class SatelliteReEnsureMonitor:
             alarm: The house alarm closure — the PRODUCTION shape
                 (``make_default_alarm``): ``alarm(outcome, detail_dict)``,
                 ONE detail dict (never unpacked kwargs).
-            main_up_fn: ``True`` only when the boot epoch is set AND the
-                readiness composite is green.
+            main_up_fn: The main-up gate — ``True`` only when the boot epoch
+                is set AND (the readiness composite is green OR the main's own
+                listener answers — the composite OR the listener, per
+                ``probe.satellites_main_up``; the composite alone flaps under
+                load). It MAY be a coroutine function: the monitor AWAITS it
+                (``bool(<coroutine>)`` is always True — an unawaited gate
+                inverts guard 1, the C1 defect).
             ensure_in_flight_fn: ``True`` while the boot ensure task is not
                 done.
             env_name: The kingdom env (resolved from the arming gate when
@@ -601,6 +612,17 @@ class SatelliteReEnsureMonitor:
         self.base_backoff_s = float(base_backoff_s)
         self.max_backoff_s = float(max_backoff_s)
         self.max_attempts = max(1, int(max_attempts))
+        # The STAND-DOWN streak (2026-12-22 roll-repair): how many CONSECUTIVE
+        # guard stand-downs end the lane LOUD. A guard stand-down consumes NO
+        # attempt (no row, no act), so WITHOUT this the lane could stand down
+        # forever in silence while the satellite drifted. Its threshold is
+        # DERIVED from ``max_attempts`` (the attempt ladder's budget) but it
+        # counts a DIFFERENT thing — CONSECUTIVE stand-downs, not attempts:
+        # the two budgets never mix (a stand-down consumes no attempt).
+        self.stand_down_exhaust_after = max(_STAND_DOWN_EXHAUST_FLOOR, int(self.max_attempts))
+        self._stand_down_streak: int = 0
+        self._stand_down_guard: Optional[str] = None
+        self._stand_down_cooldown_until: float = 0.0
         self.cooldown_s = float(cooldown_s)
 
         self._sleep_fn = sleep_fn
@@ -801,6 +823,117 @@ class SatelliteReEnsureMonitor:
     # ── the tick ──────────────────────────────────────────────────────────
 
     async def run_once(self) -> str:
+        """ONE tick — the STAND-DOWN STREAK wrapper (2026-12-22 roll-repair).
+
+        A lane that stands down on the SAME guard for N consecutive ticks used
+        to be SILENT: no row, no attempt, no alarm. The readiness composite
+        flapped degraded and the lane logged "the main is not up" over and
+        over while the satellite drifted — a silent blind spot is the worst
+        shape a safety net can take (the live incident: 15 stand-downs, zero
+        attempts, zero alarms, a stale satellite never replaced). The streak
+        turns that silence into a LOUD terminal: ONE ``reensure:exhausted``
+        row + an alarm, then the bounded cooldown — after which a FRESH cycle
+        starts (never a permanent blind spot, never silence).
+
+        THE COUNTER IS "not-up ticks since the last ACT", NOT "consecutive
+        not-up ticks": a HEALTHY tick also returns ``TICK_STAND_DOWN`` and
+        deliberately does NOT reset the counter. A literal reset would make
+        the lane silent again on the live incident shape — a composite
+        flapping ready/degraded for hours alternates healthy and not-up
+        ticks, and a per-healthy reset would never reach the cap.
+        """
+        now = self._clock()
+        if self._stand_down_cooldown_until > now:
+            self._logger.info(
+                "satellite re-ensure stand-down: the lane is cooling down after "
+                "a stand-down exhaustion (%.0fs left)",
+                self._stand_down_cooldown_until - now,
+            )
+            return TICK_STAND_DOWN
+        self._stand_down_guard = None
+        outcome = await self._run_once_inner()
+        if outcome != TICK_STAND_DOWN:
+            self._stand_down_streak = 0
+            return outcome
+        # ONLY the "the main is not up" guard feeds the streak (see the guard
+        # itself): the other guards are legitimate transients.
+        if self._stand_down_guard != "main-not-up":
+            return outcome
+        self._stand_down_streak += 1
+        if self._stand_down_streak < self.stand_down_exhaust_after:
+            return outcome
+        self._stand_down_streak = 0
+        await self._stand_down_exhausted(reason="main-not-up")
+        return TICK_EXHAUSTED
+
+    async def _stand_down_exhausted(
+        self,
+        *,
+        deployment: Any = None,
+        env_name: Optional[str] = None,
+        reason: str = "stand-down-streak",
+        attempts: Optional[int] = None,
+    ) -> None:
+        """The LOUD terminal: ONE ``reensure:exhausted`` row + an alarm.
+
+        Two callers share it: the stand-down STREAK (guard 1 — "the main is
+        not up" — kept the lane down N CONSECUTIVE ticks) and the
+        health-UNKNOWN budget (the occupancy read could not be answered N
+        times in a row). Both are the silent shape the incident showed: no
+        attempt, no row, no alarm, forever.
+
+        ``max_attempts`` in the detail is the CALLER's budget, NOT the
+        attempt ladder's: for the streak it counts CONSECUTIVE stand-downs (a
+        stand-down consumes NO attempt); for the health-unknown terminal it
+        counts the unreadable reads.
+        """
+        if deployment is None:
+            try:
+                env_name = env_name or await self._resolve_env_name()
+                if env_name:
+                    deployment = M.resolve_armed_deployment(self.manifest, env_name)
+            except Exception as exc:  # noqa: BLE001 — the alarm must still fire
+                self._logger.warning(
+                    "satellite re-ensure: the deployment could not be resolved for "
+                    "the exhaustion (%s: %s)",
+                    type(exc).__name__,
+                    exc,
+                )
+        count = int(attempts) if attempts is not None else int(self.stand_down_exhaust_after)
+        detail = {
+            "env": env_name,
+            "deployment": getattr(deployment, "name", None),
+            "max_attempts": count,
+            "summary": (
+                f"satellite re-ensure exhausted its bounded attempts ({count}/{count}) "
+                f"by {reason} without a verified satellite"
+            ),
+            "suspected_cause": reason,
+        }
+        try:
+            await self._commit_or_alarm(
+                OUTCOME_REENSURE_EXHAUSTED, detail=detail, deployment=deployment
+            )
+        except Exception as exc:  # noqa: BLE001 — the ALARM must still fire
+            self._logger.error(
+                "satellite re-ensure: the stand-down exhaustion row could not be "
+                "committed (%s: %s) — the alarm still fires",
+                type(exc).__name__,
+                exc,
+            )
+        self._logger.error(
+            "satellite re-ensure exhausted its bounded attempts (%s/%s) by "
+            "%s (deployment=%s) — cooling down %.0fs",
+            count,
+            count,
+            reason,
+            getattr(deployment, "name", None),
+            self.cooldown_s,
+        )
+        await self._fire_alarm(OUTCOME_REENSURE_EXHAUSTED, detail)
+        self._stand_down_cooldown_until = self._clock() + self.cooldown_s
+
+    async def _run_once_inner(self) -> str:
         """ONE tick: stand down, act, recover or exhaust. Returns the shape.
 
         The decision is pure (no side effect) until the ACT branch, which
@@ -810,11 +943,21 @@ class SatelliteReEnsureMonitor:
             return TICK_DISABLED
 
         # ── stand-down guard 1: the main is not up ──────────────────────
-        if not self._main_up():
+        # The gate is ASYNC (see _main_up): the daemon's own gate awaits the
+        # listener probe so a blocking connect can never stall the lifespan
+        # loop that serves readyz on every tick.
+        if not await self._main_up():
             self._logger.info(
                 "satellite re-ensure stand-down: the main is not up "
                 "(boot epoch unset or readiness not green)"
             )
+            # The streak counts ONLY this guard (2026-12-22 roll-repair): the
+            # other guards are legitimate transients (the boot ensure is in
+            # flight, a mid-roll row is young, an audit read timed out, the
+            # cooldown is running) and escalating them would alarm on normal
+            # operation. THIS guard is the one that starved the lane for
+            # hours while the main was live (the flapping readiness composite).
+            self._stand_down_guard = "main-not-up"
             return TICK_STAND_DOWN
 
         # ── stand-down guard 2: the boot ensure is still in flight ──────
@@ -888,11 +1031,51 @@ class SatelliteReEnsureMonitor:
             return TICK_STAND_DOWN
         if verdict == "unknown":
             # The verdict could not be READ — the monitor never acts on a
-            # guess (and the counters stay untouched).
+            # guess. It DOES count (2026-12-22 roll-repair): a wedged
+            # occupancy read (the 5.0s timeout) used to stand down with NO row
+            # and NO attempt, so the lane could neither advance its ladder nor
+            # ever alarm — the silent shape the incident showed. The attempt
+            # budget now bounds it: the cap goes LOUD.
+            cycle = self._cycle(key)
+            now = self._clock()
+            # D1 (2026-12-23 cycle 3): the cooldown is consulted INSIDE this
+            # branch. The terminal below sets ``cycle.cooldown_until``, but the
+            # ladder's own cooldown check sits AFTER this branch returns — so a
+            # PERSISTENTLY-unknown verdict (the live incident's wedge shape)
+            # re-ran the whole ladder every tick and alarmed every ~5 reads
+            # (~150 s at the 30 s interval), NOT once per cooldown_s. One
+            # alarm per cooldown_s, exactly like the act-ladder's terminal.
+            if cycle.cooldown_until > now:
+                self._logger.info(
+                    "satellite re-ensure stand-down: the deployment is cooling down "
+                    "(%.1fs left) and its health is still unknown",
+                    cycle.cooldown_until - now,
+                )
+                return TICK_STAND_DOWN
+            cycle.attempts += 1
+            attempt = cycle.attempts
             self._logger.info(
                 "satellite re-ensure stand-down: the satellite health could not "
-                "be read (the monitor never acts on a guess)"
+                "be read (the monitor never acts on a guess) — counted as "
+                "attempt %s/%s",
+                attempt,
+                self.max_attempts,
             )
+            if attempt >= self.max_attempts:
+                await self._stand_down_exhausted(
+                    deployment=deployment,
+                    env_name=env_name,
+                    reason="health-unknown",
+                    attempts=attempt,
+                )
+                # M14-T: mirror the act-ladder's terminal state — the cycle
+                # cools down, the attempt counter resets and the backoff is
+                # dropped, so the tick after the cooldown starts a FRESH cycle
+                # (never a permanent blind spot, never a double alarm).
+                cycle.cooldown_until = self._clock() + self.cooldown_s
+                cycle.attempts = 0
+                self._backoffs.pop(key, None)
+                return TICK_EXHAUSTED
             return TICK_STAND_DOWN
 
         # ── the cooldown (after an exhaustion) ───────────────────────────
@@ -1355,12 +1538,23 @@ class SatelliteReEnsureMonitor:
 
     # ── the injected collaborators ───────────────────────────────────────
 
-    def _main_up(self) -> bool:
-        """The main is up (the boot epoch is set AND readiness is green)."""
+    async def _main_up(self) -> bool:
+        """The main is up (the boot epoch is set AND the main is SERVING).
+
+        The injected gate may be SYNC or ASYNC — the daemon's own gate is a
+        coroutine (the listener probe must not block the lifespan loop that
+        serves readyz). The await sits INSIDE the try, so a raising gate (sync
+        or async) is "not up", never an exception out of the tick.
+
+        A bare ``bool(<coroutine>)`` is ALWAYS True (C1, 2026-12-22): collapsing
+        the gate without awaiting it inverted guard 1 — the lane attempted on
+        EVERY tick (the inverse of the incident), the "main-not-up" flag was
+        unreachable, and the stand-down streak could never advance.
+        """
         if self._main_up_fn is None:
             return False
         try:
-            return bool(self._main_up_fn())
+            return bool(await _maybe_await(self._main_up_fn()))
         except Exception as exc:  # noqa: BLE001 — never act on a guess
             self._logger.warning(
                 "satellite re-ensure: the main-up probe raised (%s: %s)",

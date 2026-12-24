@@ -23,6 +23,14 @@ venv interpreter exe is the UV python (not ``.venv``), never guess from argv;
 `` (deleted)`` suffix after an upgrade replaces the binary; EACCES on a foreign
 uid / missing pid ⇒ ``unestablishable``; ``CLK_TCK`` is read (``os.sysconf``),
 not assumed; a pid reuse is rejected by the start-time leg.
+
+**The corroboration vocabulary (2026-12-22).** ``consistent`` now covers TWO
+proven states: (1) the start-time leg proved the claim (process start at/after
+the claimed exe file's mtime), and (2) the PAYLOAD identity proved it while the
+start time was UNAVAILABLE (the btime read failed) — the identity alone is a
+proof of what the process is running, so the verdict is ``consistent`` and the
+release comparison decides. In BOTH cases the start-time/CTIME legs can only
+VETO (``inconsistent``); a proven identity NEVER rescues a vetoed verdict.
 """
 
 from __future__ import annotations
@@ -184,6 +192,113 @@ def _claimed_exe_mtime(
     return None
 
 
+# ---------------------------------------------------------------------------
+# The PAYLOAD-IDENTITY leg (2026-12-22, satellites roll-repair lane).
+#
+# The mtime leg above is a TIME proxy: a payload swapped in place with a
+# preserved mtime passes it, and any runtime write into the release tree can
+# perturb it (the live incident: a maintenancer cleanup wrote under
+# ``releases/<v>/.agents/…`` and the DIR mtime flipped a healthy satellite to
+# "inconsistent" — the mtime SOURCE was later moved to the exe file, but the
+# class remained). The payload leg asks the exact question instead: IS THE
+# IMAGE THE RUNNING PROCESS MAPPED THE SAME OBJECT AS THE FILE AT THE CLAIMED
+# PATH? It compares the filesystem identity of the running image (the
+# ``/proc/<pid>/exe`` magic link — which resolves to the MAPPED inode even
+# after the file was replaced) with the identity of the on-disk claimed
+# payload. A payload REPLACED under a running process (a new inode) is caught
+# EVEN WHEN the replacement preserves the mtime — the case the mtime proxy
+# alone let through.
+#
+# IDENTITY, NOT CONTENT, ON PURPOSE: ``ensemble-prod`` is a onefile bundle
+# (tens of MB) and the fleet RAM/CPU ceiling is tight; hashing it twice per
+# ensure tick would be a self-inflicted tax, and the manifest row carries no
+# recorded sha to compare against (a content-sha seam needs that artifact
+# first). (dev, ino, size) catches the case that matters — the payload was
+# REPLACED under a running process — while the mtime leg stays the
+# TIEBREAKER for an IN-PLACE edit (the same inode, newer bytes).
+#
+# Both sides must be stat-able: on a partial/fake tree the leg stays
+# "unavailable" and the mtime leg decides alone — NEVER a behaviour change
+# for a caller that cannot stat.
+# ---------------------------------------------------------------------------
+
+
+def _fs_identity(st: os.stat_result) -> Tuple[int, int, int]:
+    """The filesystem identity of a stat result: (device, inode, size)."""
+    return (
+        int(getattr(st, "st_dev", 0)),
+        int(getattr(st, "st_ino", 0)),
+        int(getattr(st, "st_size", 0)),
+    )
+
+
+def _claimed_payload_candidates(
+    exe_link: str,
+    *,
+    release: Optional[str],
+    install_root: Optional[str],
+) -> Tuple[str, ...]:
+    """The on-disk paths that could hold the CLAIMED payload (best first)."""
+    target = exe_link or ""
+    if target.endswith(_DELETED_SUFFIX):
+        target = target[: -len(_DELETED_SUFFIX)]
+    candidates = []
+    if target:
+        candidates.append(target)
+    if install_root and release:
+        candidates.append(
+            os.path.join(str(install_root), "releases", release, "ensemble-prod")
+        )
+    return tuple(candidates)
+
+
+def _payload_identity(
+    proc_root: str,
+    pid: int,
+    exe_link: str,
+    *,
+    release: Optional[str],
+    install_root: Optional[str],
+    stat_fn: Callable[[str], Any],
+) -> Tuple[
+    Optional[Tuple[int, int, int]],
+    Optional[Tuple[int, int, int]],
+    Optional[float],
+]:
+    """The (running-image, claimed-payload) filesystem identities + the
+    claimed payload's ctime.
+
+    The ctime is the inode's metadata change time: it is NOT user-settable
+    (unlike the mtime), so a ctime newer than the process start means the
+    payload was TOUCHED after the process started — the veto that closes the
+    same-size / preserved-mtime in-place edit.
+
+    Either side is ``None`` when it could not be stat'ed — the caller then
+    treats the payload leg as "unavailable" and the mtime leg decides alone.
+    """
+    running: Optional[Tuple[int, int, int]] = None
+    try:
+        running = _fs_identity(stat_fn(f"{proc_root}/{pid}/exe"))
+    except Exception:  # noqa: BLE001 — a stat seam must never raise
+        running = None
+    claimed: Optional[Tuple[int, int, int]] = None
+    claimed_ctime: Optional[float] = None
+    for candidate in _claimed_payload_candidates(
+        exe_link, release=release, install_root=install_root
+    ):
+        try:
+            st = stat_fn(candidate)
+            claimed = _fs_identity(st)
+            try:
+                claimed_ctime = float(getattr(st, "st_ctime", 0.0))
+            except (TypeError, ValueError):
+                claimed_ctime = None
+            break
+        except Exception:  # noqa: BLE001 — try the next candidate
+            continue
+    return running, claimed, claimed_ctime
+
+
 def resolve_satellite_version(
     pid: int,
     *,
@@ -217,6 +332,13 @@ def resolve_satellite_version(
     # Corroborating leg: start epoch vs the CLAIMED release exe file's mtime.
     # Unavailable when the claim (or its mtime) is unknown.
     corroboration = "unavailable"
+    # The process start epoch is read UNCONDITIONALLY (C3, 2026-12-22): the
+    # ctime veto needs it, and the veto must ALSO fire when the claimed-mtime
+    # leg is UNAVAILABLE (its stat failed) — a post-start payload touch must
+    # not escape the veto precisely when the mtime says nothing.
+    start_epoch: Optional[float] = None
+    if release is not None:
+        start_epoch = _process_start_epoch(proc_root, pid, clk_tck)
     if release is not None:
         claimed_mtime = _claimed_exe_mtime(
             release,
@@ -227,13 +349,50 @@ def resolve_satellite_version(
             stat_fn=stat,
         )
         if claimed_mtime is not None:
-            start_epoch = _process_start_epoch(proc_root, pid, clk_tck)
             if start_epoch is None:
                 corroboration = "unavailable"
             elif start_epoch < claimed_mtime:
                 corroboration = "inconsistent"
             else:
                 corroboration = "consistent"
+
+    # ── the PAYLOAD-IDENTITY leg (primary) ─────────────────────────────────
+    # Is the running image the SAME OBJECT as the file at the claimed path?
+    # A payload REPLACED under the running process (a new inode) is
+    # "inconsistent" EVEN WHEN the replacement preserved the mtime — the
+    # case the time proxy alone let through. The start-time leg stays the
+    # TIEBREAKER: a proven payload identity still yields to an mtime that
+    # says the file was edited IN PLACE after the process started.
+    payload_identity = "unavailable"
+    claimed_ctime: Optional[float] = None
+    if release is not None and exe_link:
+        running_id, claimed_id, claimed_ctime = _payload_identity(
+            proc_root,
+            pid,
+            exe_link,
+            release=release,
+            install_root=install_root,
+            stat_fn=stat,
+        )
+        if running_id is not None and claimed_id is not None:
+            payload_identity = "proven" if running_id == claimed_id else "mismatch"
+        if payload_identity == "mismatch":
+            corroboration = "inconsistent"
+        elif payload_identity == "proven" and corroboration == "unavailable":
+            corroboration = "consistent"
+        # The ctime veto — HOISTED out of the `proven` upgrade (C3): the
+        # inode's metadata change time is NOT user-settable (unlike the
+        # mtime), so a post-start touch is a FACT even when the claimed-mtime
+        # read was unavailable. It fires only on a proven identity (a
+        # mismatch already says inconsistent) and only when the start epoch
+        # could be read (a genuinely unreadable btime cannot veto).
+        if (
+            payload_identity == "proven"
+            and claimed_ctime is not None
+            and start_epoch is not None
+            and claimed_ctime > start_epoch
+        ):
+            corroboration = "inconsistent"
 
     if exe_link is None:
         return VersionVerdict(
@@ -254,15 +413,23 @@ def resolve_satellite_version(
         )
 
     if corroboration == "inconsistent":
+        if payload_identity == "mismatch":
+            detail = (
+                f"payload mismatch — the running image is NOT the file at the "
+                f"claimed path (the payload was replaced under the process) — "
+                f"cannot be running release {release!r}"
+            )
+        else:
+            detail = (
+                f"process start time predates claimed exe mtime — cannot be "
+                f"running release {release!r}"
+            )
         return VersionVerdict(
             state="unestablishable",
             release=release,
             satellite_exe=exe_link,
             corroboration="inconsistent",
-            detail=(
-                f"process start time predates claimed exe mtime — cannot be "
-                f"running release {release!r}"
-            ),
+            detail=detail,
         )
 
     if kingdom_release is None:
