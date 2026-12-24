@@ -191,6 +191,30 @@ def _seed_wake(
         return row.id
 
 
+def _seed_pending_message(eng: Engine, instance_id: str) -> str:
+    """Insert a PENDING own-queue message row for the instance.
+
+    The wedge premise (D1): the instance is parked in
+    ``waiting_children`` while a message of its OWN sits pending in the
+    queue. The selection does not read the message table — the row
+    exists so the test states the incident's premise (a pending
+    own-queue message), not the bare instance status.
+    """
+    msg_id = f"msg-pending-{uuid4().hex[:12]}"
+    with Session(eng) as s:
+        s.add(
+            MessageQueue(
+                message_id=msg_id,
+                instance_id=instance_id,
+                content="ping",
+                source="discord",
+                status="pending",
+            )
+        )
+        s.commit()
+    return msg_id
+
+
 # ---------------------------------------------------------------------------
 # Mock manager (so the pass can be exercised against the real repo)
 # ---------------------------------------------------------------------------
@@ -755,7 +779,13 @@ class TestDelta1Complement:
 
 
 class TestCarveOuts:
-    """M15 — PAUSED / terminal / WC / cancel_requested excluded."""
+    """M15 — PAUSED / terminal / cancel_requested excluded.
+
+    ``WAITING_CHILDREN`` is NOT one of the carve-outs (D1 /
+    ari-m2-dispatch): the status is INFORMATIONAL — the bus owns
+    liveness — and excluding it stranded the instance's OWN queued
+    message (the ari chat wedge).
+    """
 
     def test_paused_instance_never_selected(self, engine: Engine) -> None:
         """PAUSED instance + RUNNING task → zero candidates."""
@@ -779,16 +809,35 @@ class TestCarveOuts:
 
         assert candidates == []
 
-    def test_waiting_children_skipped(self, engine: Engine) -> None:
-        """WC instance → zero candidates (bus owns the wake path)."""
+    def test_waiting_children_instance_with_pending_own_message_is_selected(
+        self, engine: Engine
+    ) -> None:
+        """WC instance + pending own-queue message → ONE candidate.
+
+        D1 / ari-m2-dispatch retired the old carve-out ("a WC instance
+        is skipped"): ``waiting_children`` is INFORMATIONAL — the bus
+        (claim/lock set) owns liveness — and excluding it made the
+        instance wait for its own queue to drain while the queue could
+        not drain because the instance read as "busy": the circular
+        self-deadlock of the ari chat wedge.
+
+        The instance's own PENDING message row is seeded so the test
+        states the incident's premise (a pending own-queue message),
+        not the bare status.
+        """
         _seed_instance(engine, "inst-WC", status="waiting_children")
+        _seed_pending_message(engine, "inst-WC")
         _seed_orphan(engine, "inst-WC")
         repo = TaskRepository(engine)
         boot = now_utc_naive()
 
         candidates = repo.find_auto_continue_candidates(boot)
 
-        assert candidates == []
+        assert len(candidates) == 1, (
+            "a waiting_children instance's own queued work must be selected"
+        )
+        assert candidates[0].instance_id == "inst-WC"
+        assert candidates[0].status == TaskStatus.RUNNING.value
 
     def test_cancel_requested_excluded(self, engine: Engine) -> None:
         """RUNNING task with ``cancel_requested=True`` → not selected."""
