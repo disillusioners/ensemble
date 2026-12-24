@@ -284,6 +284,32 @@ def test_a_dispatcher_without_the_entry_point_is_a_named_failure() -> None:
     assert block["state"] == "UNAVAILABLE"
 
 
+def test_a_raising_dispatcher_never_raises_out_of_the_provider() -> None:
+    """A dispatch that RAISES is caught and named — the provider never raises.
+
+    Mutation-meaningful: drop the ``except`` around the dispatch call and
+    the exception escapes ``build_sweep_block`` — this test goes RED.
+    """
+
+    class _RaisingDispatcher:
+        def enqueue_nowait(self, subjects: Any, *, batch_id: str, timestamp: str) -> Any:
+            raise RuntimeError("the dispatch exploded")
+
+    ctx = SweepContext(
+        project_id=PROJECT_ID,
+        batch_id="b1",
+        timestamp=TIMESTAMP,
+        armed=True,
+        subjects=[_subject(1)],
+        state_reader=_PendingReader(),
+        consult_dispatcher=_RaisingDispatcher(),
+    )
+    block = build_sweep_block(ctx)
+    assert isinstance(block, dict), "the provider returns a MAPPING, never a bare string"
+    failures = block.get("failures") or []
+    assert any("CONSULT_DISPATCH_FAILED" in failure for failure in failures), failures
+
+
 def test_a_background_failure_is_surfaced_by_the_next_tick(tmp_path: Any) -> None:
     """A hand-off that fails AFTER the block is rendered is not swallowed.
 

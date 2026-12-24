@@ -426,12 +426,22 @@ class ConsultDispatcher:
         )
         if failure is not None:
             return failure
-        assert envelope is not None  # noqa: S101 — _prepare returns one or the other
+        if envelope is None:  # pragma: no cover — _prepare returns one or the other
+            return ConsultOutcome(
+                status=CONSULT_DISPATCH_UNAVAILABLE,
+                reason="the evidence bundle could not be prepared",
+                subject_count=len(subjects),
+            )
 
         queue, failure = self._resolve_queue()
         if failure is not None:
             return failure
-        assert queue is not None  # noqa: S101 — _resolve_queue returns one or the other
+        if queue is None:  # pragma: no cover — _resolve_queue returns one or the other
+            return ConsultOutcome(
+                status=CONSULT_DISPATCH_UNAVAILABLE,
+                reason="the background queue could not be resolved",
+                subject_count=len(subjects),
+            )
 
         coroutine = self._enqueue_row(
             envelope, queue=queue, subjects=subjects, batch_id=batch_id
@@ -529,12 +539,22 @@ class ConsultDispatcher:
         )
         if failure is not None:
             return failure
-        assert envelope is not None  # noqa: S101 — _prepare returns one or the other
+        if envelope is None:  # pragma: no cover — _prepare returns one or the other
+            return ConsultOutcome(
+                status=CONSULT_DISPATCH_UNAVAILABLE,
+                reason="the evidence bundle could not be prepared",
+                subject_count=len(subjects),
+            )
 
         queue, failure = await _to_thread(self._resolve_queue)
         if failure is not None:
             return failure
-        assert queue is not None  # noqa: S101 — _resolve_queue returns one or the other
+        if queue is None:  # pragma: no cover — _resolve_queue returns one or the other
+            return ConsultOutcome(
+                status=CONSULT_DISPATCH_UNAVAILABLE,
+                reason="the background queue could not be resolved",
+                subject_count=len(subjects),
+            )
 
         return await self._enqueue_row(
             envelope, queue=queue, subjects=subjects, batch_id=batch_id
