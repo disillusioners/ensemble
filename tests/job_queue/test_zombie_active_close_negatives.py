@@ -132,24 +132,47 @@ class TestHealthyShapesNeverClose:
         zc = stats.get("zombie_close") or {}
         assert zc.get("examined", 0) == 0, zc
 
-    async def test_live_sibling_member_holds_via_discounted_e1(
+    async def test_live_sibling_member_no_longer_holds_the_orphan(
         self, ng_engine, ng_bus
     ):
-        """A zombie whose mission tree has a LIVE OTHER MEMBER: the
-        candidate query selects it (its own instance is clean), the
-        discounted E1 verdict is live=True (the sibling holds) ⇒
-        mission_live_holds, ZERO writes — subordination to E1's
-        legitimate holds."""
+        """JOB-SCOPED CONTRACT (2026-12-24, ari chat-wedge P0): a
+        candidate whose OWN task is terminal is an orphan BY DEFINITION
+        — a sibling tree member's live task must NOT hold it. Under
+        the old tree-scoped hold this fixture held the close
+        (mission_live_holds == 1, ZERO writes); the hold is now gone
+        and the orphan is FINALISED even though a sibling member is
+        genuinely live.
+
+        FORM 1 (deterministic live sibling task): the sibling is
+        seeded with a LIVE (young) TASK row, so
+        ``evaluate_mission_live``'s verdict is cleanly
+        ``live=True`` (member-alive hold, NO error) — the clean-live
+        verdict the P0 fix must act on. The job's OWN task stays
+        terminal (the candidate SQL joins the job to ITS OWN task), so
+        the hold's added conjunct (``own_task_is_terminal``) is
+        False and the orphan falls through to the Leg-5 write seam:
+        ``finalized >= 1``, ``mission_live_holds == 0``,
+        ``admission_state == 'done'``, ``lock_rows == 0``.
+
+        The old "a live sibling member must HOLD the close (E1
+        subordination)" premise is FALSE under this release and is not
+        asserted.
+        """
         from tests.job_queue.zombie_close_helpers import _aged
         from sqlalchemy import text as _text
 
         ref = insert_zombie_fixture(
             ng_engine, verdict="completed", age_hours=3.0
         )
-        # A live sibling member under the SAME mission root: the
+        # A LIVE sibling member under the SAME mission root: the
         # fixture's instance IS the root (task-kind); add a child
-        # member under it (non-terminal, fresh activity).
+        # member under it (non-terminal, fresh activity) that owns a
+        # LIVE (young) TASK row. That task row makes the verdict
+        # cleanly live (member-alive hold, no error) AND provides the
+        # witness the guard needs — so the test proves the CONTRACT,
+        # not an accident of an unprovable guard.
         sibling = f"inst-sib-{uuid.uuid4().hex[:8]}"
+        now = _aged(0.05)
         with ng_engine.begin() as conn:
             conn.execute(
                 _text(
@@ -171,16 +194,42 @@ class TestHealthyShapesNeverClose:
                     "activity": str(_aged(0.05)),
                 },
             )
+            conn.execute(
+                _text(
+                    """
+                    INSERT INTO task
+                        (task_type, instance_id, message_id, status,
+                         retry_count, created_at, cancel_requested,
+                         retry_scheduled, work_id, is_deferred,
+                         is_background, completed_at, started_at)
+                    VALUES
+                        ('process_message', :iid, NULL, 'running',
+                         0, :now, False, False, :work_id, False, False,
+                         NULL, :now)
+                    """
+                ),
+                {
+                    "iid": sibling,
+                    "now": now,
+                    "work_id": f"job-zc-sib-{uuid.uuid4().hex[:8]}",
+                },
+            )
         stats = await _drive(ng_engine)
-        st = read_job_state(ng_engine, ref["job_id"])
-        assert st["admission_state"] == "active", (
-            "a live sibling member must HOLD the close (E1 "
-            f"subordination): {st}"
-        )
-        assert st["lock_rows"] == 1, st
         zc = stats.get("zombie_close") or {}
-        assert zc.get("mission_live_holds", 0) == 1, zc
-        assert zc.get("finalized", 0) == 0, zc
+        assert zc.get("finalized", 0) >= 1, (
+            "a candidate whose OWN task is terminal is an orphan by "
+            f"definition — the sibling's live task must NOT hold it: "
+            f"{zc}"
+        )
+        assert zc.get("mission_live_holds", 0) == 0, (
+            "the tree-scoped hold is GONE under this release: " f"{zc}"
+        )
+        st = read_job_state(ng_engine, ref["job_id"])
+        assert st["admission_state"] == "done", st
+        assert st["terminal_reason"] == "zombie_active_completed", st
+        assert st["lock_rows"] == 0, (
+            "the write seam releases the job's own lock rows: " f"{st}"
+        )
 
     async def test_deleted_job_never_candidate(self, ng_engine, ng_bus):
         """Soft-deleted rows are excluded by the candidate filter."""
