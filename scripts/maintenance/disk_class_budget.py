@@ -132,6 +132,64 @@ DEFAULT_POLICY_PATH = _REPO_ROOT / "agents" / "ari" / "skills-template" / "resou
 
 
 # ---------------------------------------------------------------------------
+# THE SKILL -> class_key MAP (imported, NEVER copied here)
+# ---------------------------------------------------------------------------
+# The skill lane's destructive-class registry lives in
+# ``daemon/services/skill_class_registry.py`` — ONE definition, read by
+# the daemon-side selection resolver AND by the explicit-load guard.
+# ``daemon/`` must NOT import from ``scripts/`` (a new layering edge),
+# so the shared leaf lives on the ``daemon/`` side and THIS module
+# imports it.  That direction is allowed: ``scripts/`` may import
+# ``daemon/``.
+#
+# The leaf is loaded BY FILE PATH so this maintenance script stays
+# STANDALONE — importing the ``daemon`` package would pull the whole
+# services stack (and its config/DB dependencies) into a disk-budget
+# script.  The leaf is a pure-data module (stdlib-only, no imports of
+# its own), so loading it by path is safe.  When the daemon runtime
+# has ALREADY imported it, that same module object is reused — the two
+# consumers never see two different maps.
+def _load_skill_class_registry() -> Any:
+    """Load ``daemon/services/skill_class_registry.py`` — or ``None``."""
+    import importlib.util
+    import sys as _sys
+
+    existing = _sys.modules.get("daemon.services.skill_class_registry")
+    if existing is not None:
+        return existing
+    path = _REPO_ROOT / "daemon" / "services" / "skill_class_registry.py"
+    try:
+        if not path.is_file():
+            return None
+        spec = importlib.util.spec_from_file_location(
+            "_ens_skill_class_registry", path
+        )
+        if spec is None or spec.loader is None:
+            return None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    except Exception:
+        return None
+
+
+_SKILL_CLASS_REGISTRY = _load_skill_class_registry()
+
+#: True when the shared skill -> class_key leaf was reachable.
+SKILL_CLASS_REGISTRY_LOADED: bool = _SKILL_CLASS_REGISTRY is not None
+
+#: THE skill -> class_key map (the ONE enumeration surface).
+SKILL_CLASS_MAP: Dict[str, Tuple[str, ...]] = dict(
+    getattr(_SKILL_CLASS_REGISTRY, "SKILL_CLASS_MAP", {}) or {}
+)
+
+#: The names in the destructive class registry (DERIVED from the map).
+DESTRUCTIVE_SKILL_NAMES: frozenset = frozenset(
+    getattr(_SKILL_CLASS_REGISTRY, "destructive_skill_names", lambda: frozenset())()
+)
+
+
+# ---------------------------------------------------------------------------
 # The family's ONE typed refusal.
 #
 # This module is the ROOT sibling: every ``disk_class_*`` janitor loads it
@@ -512,6 +570,34 @@ BUDGET_TABLE_DICT = BUDGET_TABLE_BY_KEY
 
 def entry_for(class_key: str) -> Optional[BudgetEntry]:
     return BUDGET_TABLE_BY_KEY.get(class_key)
+
+
+def skill_class_map_class_keys() -> List[str]:
+    """Every ``class_key`` the shared skill -> class map names.
+
+    These are the keys the daemon-side selection resolver treats as
+    destructive classes.  They MUST be members of THIS module's
+    ``BUDGET_TABLE`` — the ``class_key`` vocabulary has exactly one
+    owner, and a key that is not in the table is a drift bug (not a
+    new class).
+    """
+    out: List[str] = []
+    for keys in SKILL_CLASS_MAP.values():
+        for key in keys:
+            if key not in out:
+                out.append(key)
+    return out
+
+
+def skill_class_map_unknown_keys() -> List[str]:
+    """The skill -> class map's keys that are NOT in ``BUDGET_TABLE``.
+
+    Empty is the healthy state.  A non-empty result means the shared
+    map names a class this registry does not declare — the drift
+    tripwire, asserted by ``tests/unit/services/
+    test_skill_class_registry.py``.
+    """
+    return [k for k in skill_class_map_class_keys() if k not in BUDGET_TABLE_BY_KEY]
 
 
 # ---------------------------------------------------------------------------

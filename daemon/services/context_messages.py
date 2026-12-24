@@ -76,6 +76,11 @@ from .skill_identity_dedupe import (
     turn1_skill_dedup_enabled,
 )
 from .skill_injection_metrics import record_deactivated_served
+from .skill_head_selection import (
+    ACTION_REFUSE,
+    resolve_for_serving,
+    resolution_envelope,
+)
 from .skill_lineage_head import (
     check_injected_skill_staleness,
     render_stale_version_marker,
@@ -2162,6 +2167,71 @@ async def _stale_skill_marker(_skill: Any, manager: Any) -> str | None:
         return None
 
 
+async def _head_preferred_auto_load_row(
+    skill: Any,
+    project_id: str | None,
+    manager: Any,
+) -> Any:
+    """The row to RENDER at the auto-load boundary — the ACTIVE HEAD when
+    the auto-load row is behind it.
+
+    S1 (P6 of the three serving call sites).  This helper is the async
+    ADAPTER — it owns NO selection logic: the ONE resolver
+    (:func:`daemon.services.skill_head_selection.resolve_for_serving`)
+    owns the algorithm, the class registry and the typed refusals.
+
+    * the resolver says ``SERVE_HEAD`` -> the head is rendered;
+    * the resolver REFUSES (a typed refusal) -> ``None`` is returned
+      and the caller skips the row;
+    * anything else -> the row we had is rendered unchanged.
+
+    The resolver NEVER raises out of a serving path; this adapter wraps
+    it anyway, so a fault in the selection layer degrades to "render
+    what we had" rather than breaking message assembly.
+    """
+    name = (getattr(skill, "name", "") or "").strip()
+    if not name:
+        return skill
+    repo = None
+    try:
+        clone_service = getattr(manager, "_skill_clone_service", None)
+        repo = getattr(clone_service, "_skill_repo", None)
+        if repo is None:
+            # A manager (or a test double) that exposes the repository
+            # directly.
+            repo = getattr(manager, "_skill_repo", None)
+    except Exception:  # noqa: BLE001 — the seam degrades
+        repo = None
+    try:
+        resolution = await asyncio.to_thread(
+            resolve_for_serving,
+            name,
+            project_id,
+            repo,
+            served=skill,
+        )
+    except Exception as e:  # noqa: BLE001 — the seam degrades
+        logger.warning(
+            "[ContextMessages] the head-preferred selection for '%s' "
+            "failed (%s) — rendering the row we had (fail-soft).",
+            name,
+            e,
+        )
+        return skill
+    if resolution is None:
+        return skill
+    if resolution.action == ACTION_REFUSE:
+        logger.warning(
+            "[ContextMessages] REFUSING to render '%s': %s",
+            name,
+            resolution_envelope(resolution) or "-",
+        )
+        return None
+    if resolution.row is not None:
+        return resolution.row
+    return skill
+
+
 async def _build_auto_load_block(
     agent_meta: Any,
     instance_id: str,
@@ -2227,6 +2297,19 @@ async def _build_auto_load_block(
                 skill_name=getattr(_skill, "name", None),
                 reason="auto_load_render_boundary",
             )
+            continue
+        # ── S1 — THE HEAD-PREFERRED SELECTION (P6) ─────────────────
+        # This block renders ``_skill.content`` DIRECTLY, so it is a
+        # SERVE BOUNDARY that bypasses P1/P2 — the head preference must
+        # apply here too.  The ONE resolver
+        # (:func:`daemon.services.skill_head_selection.resolve_for_serving`)
+        # owns the decision; this block only adapts it.
+        _skill = await _head_preferred_auto_load_row(
+            _skill, project_id, manager
+        )
+        if _skill is None:
+            # A typed refusal (the only head is another project's body,
+            # or no head and no verified body): the row is NOT rendered.
             continue
         _content = (getattr(_skill, "content", "") or "").strip()
         if _content:

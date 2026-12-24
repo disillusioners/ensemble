@@ -168,6 +168,11 @@ from daemon.services.skill_load_head_guard import (
     HeadGuardReport,
     check_explicit_load_head,
 )
+from daemon.services.skill_head_selection import (
+    ACTION_REFUSE,
+    resolve_for_serving,
+    resolution_envelope,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1326,7 +1331,14 @@ class SkillInjectionService:
     async def _resolve_servable_sibling(
         self, name: str, project_id: str | None
     ) -> Any | None:
-        """The freshest SERVABLE row for ``name`` — ``None`` when there is none."""
+        """The freshest SERVABLE row for ``name`` — ``None`` when there is none.
+
+        S1 (P2 of the three serving call sites): the row this method
+        would deliver is handed to the ONE resolver
+        (:func:`daemon.services.skill_head_selection.resolve_for_serving`),
+        which prefers the ACTIVE HEAD when the served row is BEHIND it.
+        This method owns NO selection logic — it is the async adapter.
+        """
         try:
             rows = await self._rows_for_name(name, project_id)
         except Exception as e:  # noqa: BLE001 — never break the user message
@@ -1338,10 +1350,42 @@ class SkillInjectionService:
             return None
         if not rows:
             return None
+        served: Any | None = None
         for row in rows:
             if is_servable_skill(row) and not is_excluded_from_injection(row):
-                return row
-        return None
+                served = row
+                break
+        if served is None:
+            return None
+        # S1 — the head-preferred selection.
+        try:
+            resolution = await asyncio.to_thread(
+                resolve_for_serving,
+                name,
+                project_id,
+                self._skill_repo,
+                served=served,
+            )
+        except Exception as e:  # noqa: BLE001 — the seam degrades
+            logger.warning(
+                "[SkillInjection] the head-preferred selection for '%s' "
+                "failed (%s) — serving the row we had (fail-soft).",
+                name,
+                e,
+            )
+            return served
+        if resolution is None:
+            return served
+        if resolution.action == ACTION_REFUSE:
+            logger.warning(
+                "[SkillInjection] REFUSING to deliver '%s': %s",
+                name,
+                resolution_envelope(resolution) or "-",
+            )
+            return None
+        if resolution.row is not None:
+            return resolution.row
+        return served
 
     # --------------------------------------------------------
     # STEP-0 helpers (Phase-3 project-skill-loader)

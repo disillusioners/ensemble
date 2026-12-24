@@ -1,0 +1,12 @@
+{
+  "row_id": "2f735f66-efa5-48bb-8205-dab404a4ecfd",
+  "name": "lane-disk-sweep",
+  "project_id": "71931ae0-0f25-5fbf-853b-2a78cc978d7e",
+  "generation": 10,
+  "status": "active",
+  "is_active": "true",
+  "body_bytes": 94238,
+  "body_characters": 93678,
+  "body_sha256": "6ed1995deaefe66d75019855654554e3ef49a7e7a210b797541190b9ce152e30",
+  "provenance": "ensemble_prod @ 10.44.0.2:5432, READ-ONLY SELECT, measured 2026-12-24 \u2014 the canonical __system_default__ head row of lane-disk-sweep (generation 10). The .md file beside this sidecar is that row's body VERBATIM; the sidecar records its size and digest so the fixture cannot be silently edited."
+}

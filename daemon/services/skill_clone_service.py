@@ -65,6 +65,11 @@ from sqlalchemy.exc import IntegrityError
 from ..repositories.skill.repository import ActiveSkillConflictError
 
 from ..repositories.skill.repository import is_servable_skill
+from .skill_head_selection import (
+    ACTION_REFUSE,
+    resolve_for_serving,
+    resolution_envelope,
+)
 from .skill_injection_metrics import record_deactivated_refused
 
 if TYPE_CHECKING:
@@ -239,7 +244,13 @@ class SkillCloneService:
                     existing = self._refresh_from_template_sync(
                         existing, template
                     )
-                return existing
+                # S1 — the HEAD-PREFERRED selection.  This is the row
+                # the explicit path would deliver (the ``generation=0``
+                # clone); when it is BEHIND the ACTIVE head of the same
+                # name, the head is delivered instead.  ONE resolver
+                # (``daemon/services/skill_head_selection.py``), THREE
+                # serving call sites.
+                return self._head_preferred_row(name, project_id, existing)
             # NOT servable — never hand a retired row to the caller.
             #
             # COUNT OWNERSHIP: this site OWNS the refusal count for the
@@ -276,7 +287,10 @@ class SkillCloneService:
                 # sibling is by construction a LATER row — an evolved
                 # body whose content must never be overwritten from the
                 # bank template.
-                return replacement
+                # S1 — the SAME head-preferred selection as the servable
+                # branch above: when the sibling is BEHIND the ACTIVE
+                # head, the head is delivered instead.
+                return self._head_preferred_row(name, project_id, replacement)
             logger.warning(
                 "[SkillClone] name=%s resolves to a NON-SERVABLE row "
                 "(id=%s is_active=%s status=%s) and no servable sibling "
@@ -304,6 +318,56 @@ class SkillCloneService:
         # Step 3: clone — auto_load comes from the template, NOT
         # from a hardcoded value (C2 fix).
         return self._clone_template_sync(template, project_id)
+
+    def _head_preferred_row(
+        self,
+        name: str,
+        project_id: str,
+        served: Optional[Skill],
+    ) -> Optional[Skill]:
+        """The row to DELIVER: the ACTIVE HEAD when the served row is behind it.
+
+        THE S1 SELECTION (P1 of the three serving call sites).  This
+        method is the ADAPTER — it owns no selection logic: the ONE
+        resolver (:func:`daemon.services.skill_head_selection.
+        resolve_for_serving`) owns the algorithm, the class registry
+        and the typed refusals.
+
+        * the resolver says ``SERVE_HEAD`` -> the head is delivered;
+        * the resolver REFUSES (a typed refusal) -> ``None`` is
+          delivered (the caller serves nothing) and the envelope is
+          logged;
+        * anything else -> the row the caller had is delivered
+          unchanged.
+
+        The resolver NEVER raises out of a serving path: this adapter
+        also wraps it, so a fault in the selection layer degrades to
+        "serve what we had" rather than breaking the prompt load.
+        """
+        try:
+            resolution = resolve_for_serving(
+                name, project_id, self._skill_repo, served=served
+            )
+        except Exception as e:  # noqa: BLE001 — the seam degrades
+            logger.warning(
+                "[SkillClone] the head-preferred selection for '%s' "
+                "failed (%s) — serving the row we had (fail-soft).",
+                name,
+                e,
+            )
+            return served
+        if resolution is None:
+            return served
+        if resolution.action == ACTION_REFUSE:
+            logger.warning(
+                "[SkillClone] REFUSING to deliver '%s': %s",
+                name,
+                resolution_envelope(resolution) or "-",
+            )
+            return None
+        if resolution.row is not None:
+            return resolution.row
+        return served
 
     def _servable_sibling_sync(
         self,

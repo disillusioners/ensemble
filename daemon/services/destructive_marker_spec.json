@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "description": "THE PROTECTION MARKERS of a destructive skill: literal strings whose presence in a body means the destructive lane's own spawn-time delivery self-check can find its fences. Checked by PURE SUBSTRING test against the body that is about to be delivered, so a body that has lost its protection vocabulary reports the missing markers BY NAME. This file is the SINGLE SOURCE of the marker strings: daemon/services/skill_head_selection.py holds NO copy of them and never fabricates a count — when this file cannot be resolved the marker count is UNKNOWN and the path reports marker_spec_unavailable. The daemon reads this file lazily, caches it, and degrades to 'unresolved-by-seam' when it cannot be reached.",
+  "source_of_truth": {
+    "lane-disk-sweep": "the canonical head row 2f735f66-efa5-48bb-8205-dab404a4ecfd (project 71931ae0-0f25-5fbf-853b-2a78cc978d7e = __system_default__, generation 10, status='active') — its own numbered 'SPAWN-TIME DELIVERY SELF-CHECK — FAIL CLOSED ON A STALE BODY' list, plus the two UNTAGGED insertions the body names immediately after that list",
+    "verification": "tests/unit/services/test_destructive_marker_spec.py asserts every marker here is a SUBSET of that live row's body — the spec is verified against the live row, so the RUNTIME does not depend on the row"
+  },
+  "count_note": "12 markers = 10 TAGGED (the numbered self-check list, each opening an HTML-comment BEGIN ADDED block) + 2 UNTAGGED (the 'MANDATORY COLUMN' btime_utc paragraph and the 'THE SECOND READER' bullet under Safety fences, which the body names as insertions that 'must also be present, checked by their lead-in text').",
+  "skills": {
+    "lane-disk-sweep": [
+      "<!-- BEGIN ADDED 2026-12-01 BY THE DISK-CLEANUP SKILLS LANE",
+      "<!-- BEGIN ADDED 2026-12-03 BY THE DISK-LEVERS STAGE LANE",
+      "<!-- BEGIN ADDED 2026-12-04 BY THE SKILL-KEEPER (owner-ruled)",
+      "<!-- BEGIN ADDED 2026-12-04 (SIDECAR-CORRECTION)",
+      "<!-- BEGIN ADDED 2026-12-04 (REACHABILITY-KEYSTORE-CLASSIFICATION)",
+      "<!-- BEGIN ADDED 2026-12-04 (FRONT-DOOR-TMP-FENCE)",
+      "<!-- BEGIN ADDED 2026-12-05 (DELIVERY-DRIFT)",
+      "<!-- BEGIN ADDED 2026-12-16 (RECLAIM-RUN-DEFECTS)",
+      "<!-- BEGIN ADDED 2026-12-20 (TEMPLATE-EXEMPTION)",
+      "<!-- BEGIN ADDED 2026-12-21 (STAGE-TREE-24H-RETENTION)",
+      "MANDATORY COLUMN",
+      "THE SECOND READER"
+    ]
+  }
+}

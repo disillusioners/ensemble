@@ -203,13 +203,17 @@ matter most.
 THE COUNTER-EVIDENCE — WHY THE MAP IS EXPLICIT AND SMALL
 ---------------------------------------------------------
 A NAME/PROSE MATCH IS NOT A CLASSIFICATION. The blast-radius leg of
-the census found six regex-only "destructive" hits that are FALSE
-POSITIVES — ``code-refactor`` ("remove duplication"),
+the census found six regex-only "destructive" hits that are
+FALSE POSITIVES — ``code-refactor`` ("remove duplication"),
 ``health-check`` ("read-only diagnostic" — the body says "I never
 mutate state"), ``opendesign.generate-pipeline``
 ("regenerate-on-truncation"), and three more. That is exactly why
 the map below is EXPLICIT and SMALL, and why the UNCLASSIFIED group
 is reported rather than adjudicated.
+
+The map itself (and its provenance notes) now lives in
+``daemon/services/skill_class_registry.py`` — the ONE enumeration
+surface, imported by this module and by the selection resolver.
 
 THE PROTECTION MARKERS ARE A CHECKED-IN FILE (④b)
 -------------------------------------------------
@@ -272,6 +276,18 @@ from typing import Any, Optional
 
 from ..constants import SYSTEM_DEFAULT_PROJECT_NAME
 from ..repositories.skill.repository import is_servable_skill
+from .skill_class_registry import (
+    DESTRUCTIVE_CAPABILITY_UNCLASSIFIED,
+    DESTRUCTIVE_CAPABILITY_UNKNOWN_WITH_IDIOMS,
+    DESTRUCTIVE_CLASSIFICATION_DELEGATING,
+    DESTRUCTIVE_CLASSIFICATION_EXECUTES,
+    DESTRUCTIVE_CLASSIFICATION_UNCLASSIFIED,
+    DESTRUCTIVE_CLASSIFICATION_UNKNOWN_WITH_IDIOMS,
+    DESTRUCTIVE_SKILL_CLASS_DELEGATING,
+    DESTRUCTIVE_SKILL_CLASS_EXECUTES,
+    classify_destructive_capability,
+    destructive_class_keys,
+)
 from .skill_deactivation_manifest import is_excluded_from_injection
 from .skill_lineage_head import parse_frontmatter_version
 
@@ -658,117 +674,25 @@ DESTRUCTIVE_SCOPES: frozenset[str] = frozenset(
 )
 
 #: EXECUTES (destructive) — the skill body performs the destructive
-#: act itself. The value is the class_key (or class keys) in
-#: ``scripts/maintenance/disk_class_budget.py``'s ``BUDGET_TABLE``.
+#: act itself.  MOVED to :mod:`daemon.services.skill_class_registry`
+#: (the ONE skill -> class_key map) and IMPORTED below — this module
+#: holds NO copy of the table, so the guard and the selection
+#: resolver can never classify the same skill differently.
 #:
-#: SOURCE (per entry):
-#:
-#: ``lane-disk-sweep`` → ``tmp-first-level-unattended``
-#:     ``agents/maintenancer/skills-template/lane-disk-sweep.md:273``
-#:     declares "**Class key:** `tmp-first-level-unattended`"; the
-#:     companion janitor is ``scripts/maintenance/
-#:     disk_class_tmp_unattended.py:190`` (``CLASS_KEY``). The class's
-#:     guard is the 3-day age guard + the ordered fence set, with the
-#:     "SCOPED OVERRIDE — /tmp ONLY" ruling (``disk_class_budget.py``
-#:     class row, and the policy body class 3).
-#:
-#: ``worktree-reclaim`` → ``superseded-release-stage-trees``
-#:     ``scripts/maintenance/disk_reclaim_eligibility.py:10`` names
-#:     ``agents/giter/skills-template/worktree-reclaim.md`` as the
-#:     prose source of the eligibility rule; that module owns the D4
-#:     PROTECT CLASS and the unpushed-commits test, which are exactly
-#:     the class row's guard ("D4 protect class (ABSOLUTE) + unpushed
-#:     commits (verify per tree: clean/dirty, pushed/unpushed,
-#:     held/unheld)"); ``scripts/maintenance/worktree_retire.py`` is
-#:     the worktree auto-retirement instrument that ported the
-#:     keep-by-ROLE model the class row's budget encodes.
-DESTRUCTIVE_SKILL_CLASS_EXECUTES: dict[str, tuple[str, ...]] = {
-    "lane-disk-sweep": ("tmp-first-level-unattended",),
-    "worktree-reclaim": ("superseded-release-stage-trees",),
-}
+#: SOURCE (per entry) — the full provenance notes moved with the map.
 
 #: DELEGATING (destructive) — the skill body DECIDES; the destructive
-#: act happens in another lane.
-#:
-#: SOURCE:
-#:
-#: ``resource-threshold-response`` → ``tmp-first-level-unattended`` +
-#: ``superseded-release-stage-trees``
-#:     This body IS the POLICY side of the class table (the class
-#:     registry names it: ``disk_class_budget.py:13`` and
-#:     ``:131`` ``DEFAULT_POLICY_PATH``); its class table (policy
-#:     body lines 316-326) carries every class key and every
-#:     executability token. Its own POINTERS section delegates the
-#:     destructive acts: ``worktree-reclaim`` — "deletion authority"
-#:     → ``superseded-release-stage-trees``; ``lane-disk-sweep`` —
-#:     "deletes scratch; the fence is the authority" →
-#:     ``tmp-first-level-unattended``.
-DESTRUCTIVE_SKILL_CLASS_DELEGATING: dict[str, tuple[str, ...]] = {
-    "resource-threshold-response": (
-        "tmp-first-level-unattended",
-        "superseded-release-stage-trees",
-    ),
-}
+#: act happens in another lane.  MOVED to
+#: :mod:`daemon.services.skill_class_registry` (the ONE skill ->
+#: class_key map) and IMPORTED below.
 
 #: UNCLASSIFIED — pending adjudication. Destructive BY NAME, with no
-#: ``skill-set.yaml`` declaration at the tip. These are REPORTED
-#: distinctly and are NEVER placed in a refusal set.
-#:
-#: SOURCE: the 2026-12-23 census of the served skill corpus (the
-#: destructive-by-name candidates with no declaration to adjudicate
-#: them against).
-#:
-#: COUNTER-EVIDENCE (why this group stays a REPORT and is never
-#: promoted to a refusal): the blast-radius leg of the same census
-#: found SIX regex-only "destructive" hits that are FALSE POSITIVES
-#: — ``code-refactor`` ("remove duplication"), ``health-check``
-#: ("read-only diagnostic" — the body says "I never mutate state"),
-#: ``opendesign.generate-pipeline`` ("regenerate-on-truncation") and
-#: three more. A NAME/PROSE MATCH IS NOT A CLASSIFICATION: that is
-#: why the map above is explicit and small, and why this group is
-#: reported without adjudication.
-DESTRUCTIVE_CAPABILITY_UNCLASSIFIED: frozenset[str] = frozenset(
-    {
-        "bounded-tmp-credential-sweep",
-        "compute-only-reclaim-allowlist-lane",
-        "evidence-preserving-scratch-prune-with-credential-sweep",
-        "post-fold-residue-sweep",
-        "read-only-seal-baseline-sweep",
-        "retention-surface-audit-for-leaked-credentials",
-        "bulk-tree-removal-registry-set-difference-proof",
-        "bounded-semantic-branch-deletion-review",
-        "branch-delete-safety-residual-metric",
-        "git-object-content-retention-verification",
-        "planning-artifact-final-gate-secrets-sweep",
-        "Blueprint Anchor Verification Sweep",
-        "Plan Missed-Items Data-Flow Sweep",
-        "fold-ledger-regression-sweep-with-introduction-bisect",
-        "reviewer-number-reconciliation-by-payload-shape-sweep",
-        "ensure-core-await-sweep-ast",
-        "Mechanism-removal counter-mutation and blind-spot matrix",
-        "ab-partition-sweep-two-shot-signflip",
-    }
-)
+#: ``skill-set.yaml`` declaration at the tip.  These are REPORTED
+#: distinctly and are NEVER placed in a refusal set.  MOVED to
+#: :mod:`daemon.services.skill_class_registry` and IMPORTED below.
 
-#: UNKNOWN-WITH-IDIOMS — a skill that carries destructive-sounding
-#: PROCEDURES but maps to NO class in the class registry. It is not
-#: in the UNCLASSIFIED group either: it is not a disk class at all.
-#:
-#: SOURCE: ``install-opendesign`` is the capability resolver's
-#: installer skill (``daemon/services/capability_resolver.py`` names
-#: it as the installer for a missing capability); it carries the
-#: install IDIOMS (node/nvm bootstrap, clone/build, durable run) and
-#: no disk class. It is reported as unknown — NEVER refused, and
-#: NEVER invented a class for.
-DESTRUCTIVE_CAPABILITY_UNKNOWN_WITH_IDIOMS: frozenset[str] = frozenset(
-    {"install-opendesign"}
-)
-
-#: The classification tokens carried by a report.
-DESTRUCTIVE_CLASSIFICATION_EXECUTES: str = "executes"
-DESTRUCTIVE_CLASSIFICATION_DELEGATING: str = "delegating"
-DESTRUCTIVE_CLASSIFICATION_UNCLASSIFIED: str = "unclassified"
-DESTRUCTIVE_CLASSIFICATION_UNKNOWN_WITH_IDIOMS: str = "unknown-with-idioms"
+#: The classification tokens carried by a report.  MOVED to
+#: :mod:`daemon.services.skill_class_registry` and IMPORTED below.
 
 #: The PROTECTION MARKERS of a destructive skill: literal strings whose
 #: presence in a body means the protection contract is intact. They are
@@ -1325,39 +1249,6 @@ def resolve_scope_local_servable_head(
         rows, project_id=project_id, name=name
     ).head
 
-
-def classify_destructive_capability(name: Any) -> Optional[str]:
-    """The destructive-capability classification of a skill name.
-
-    Returns ``"executes"``, ``"delegating"``, ``"unclassified"``,
-    ``"unknown-with-idioms"`` or ``None``. The classification comes from
-    the EXPLICIT registries in this module — never inferred from the
-    body text at runtime.
-    """
-    text = _as_text(name)
-    if text in DESTRUCTIVE_SKILL_CLASS_EXECUTES:
-        return DESTRUCTIVE_CLASSIFICATION_EXECUTES
-    if text in DESTRUCTIVE_SKILL_CLASS_DELEGATING:
-        return DESTRUCTIVE_CLASSIFICATION_DELEGATING
-    if text in DESTRUCTIVE_CAPABILITY_UNCLASSIFIED:
-        return DESTRUCTIVE_CLASSIFICATION_UNCLASSIFIED
-    if text in DESTRUCTIVE_CAPABILITY_UNKNOWN_WITH_IDIOMS:
-        return DESTRUCTIVE_CLASSIFICATION_UNKNOWN_WITH_IDIOMS
-    return None
-
-
-def destructive_class_keys(name: Any) -> tuple[str, ...]:
-    """The destructive class keys a skill maps to (the skill → class map).
-
-    Empty when the skill maps to no class — including the UNCLASSIFIED
-    and UNKNOWN-WITH-IDIOMS families, which have NO class key by
-    construction.
-    """
-    text = _as_text(name)
-    keys = DESTRUCTIVE_SKILL_CLASS_EXECUTES.get(text) or ()
-    if keys:
-        return keys
-    return DESTRUCTIVE_SKILL_CLASS_DELEGATING.get(text) or ()
 
 
 def protection_markers_status(name: Any) -> str:
