@@ -48,6 +48,43 @@ __all__ = [
 _MODULE_REGISTRY: dict[str, Callable[..., Any]] = {}
 
 
+def _is_same_builder(prior: Any, builder: Any) -> bool:
+    """Are these two callables THE SAME builder?
+
+    NEVER A FALSE ACCEPT.  The old comparison (``getattr(prior,
+    "__code__", None) == getattr(builder, "__code__", None)``) made ANY
+    two callables WITHOUT a code object — two ``functools.partial``
+    objects, two callable instances — compare EQUAL (``None == None``),
+    so a DIFFERENT builder was silently accepted as "the same builder"
+    instead of raising.
+
+    The rules:
+
+    * identity first — the same object is the same builder;
+    * a bound method is the same builder only when it is bound to the
+      SAME instance (two instances of one class are two builders);
+    * a callable that carries NO code object (a ``partial``, a callable
+      instance, a builtin) is the same builder ONLY by identity;
+    * otherwise the code objects must be the SAME object (a re-imported
+      module yields the same code object — the "byte-identical builder"
+      case of plan §2.2).
+    """
+    if prior is builder:
+        return True
+    prior_self = getattr(prior, "__self__", None)
+    builder_self = getattr(builder, "__self__", None)
+    if prior_self is not builder_self:
+        # Bound to a DIFFERENT instance (or one is bound and the other
+        # is not) ⇒ a different builder.
+        return False
+    prior_code = getattr(prior, "__code__", None)
+    builder_code = getattr(builder, "__code__", None)
+    if prior_code is None or builder_code is None:
+        # No code object on one side ⇒ identity is the ONLY safe answer.
+        return False
+    return prior_code is builder_code
+
+
 def register_riding_block(block_id: str, builder: Callable[..., Any]) -> None:
     """Register the builder for one riding-block id.
 
@@ -67,9 +104,7 @@ def register_riding_block(block_id: str, builder: Callable[..., Any]) -> None:
     if prior is None:
         _MODULE_REGISTRY[block_id] = builder
         return
-    if prior is builder or getattr(prior, "__code__", None) == getattr(
-        builder, "__code__", None
-    ):
+    if _is_same_builder(prior, builder):
         return  # same id + same builder -> NO-OP
     raise ValueError(
         "riding block %r is already registered with a DIFFERENT builder" % block_id

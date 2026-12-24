@@ -270,8 +270,14 @@ def truncate_facts(
             break
         kept = candidate
     kept["truncated"] = True
-    # The truncation marker itself must fit; if it does not, the subject is
-    # dropped by the caller (a subject with no facts is not a subject).
+    # The truncation marker itself is the LAST fact kept: when not even
+    # ONE fact fits the budget, the subject's fact set is the marker
+    # alone (``{"truncated": True}``) and its digest is computed over
+    # THAT.  The subject is KEPT — dropping it here would make the
+    # census's denominator (the eligible count) disagree with the
+    # selection's numerator, which is a silent inconsistency rather than
+    # a named unknown.  A subject with no facts is not silently lost; it
+    # is marked.
     return kept
 
 

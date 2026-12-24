@@ -81,6 +81,7 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping, Protocol, Sequence
 
 from daemon.services.futurer_sweep import contract_pack
+from daemon.services.futurer_sweep.consult import CONSULT_QUEUE_UNREADABLE
 from daemon.services.futurer_sweep.flags import sweep_enabled
 from daemon.services.futurer_sweep.registry import register_riding_block
 from daemon.services.futurer_sweep.subjects import (
@@ -99,6 +100,7 @@ from daemon.services.futurer_sweep.writer import (
 
 __all__ = [
     "BLOCK_ID",
+    "DISPATCH_METHOD",
     "SOURCE_BRANCH",
     "STATE_ADVISED",
     "STATE_ADVISED_PARTIAL",
@@ -120,6 +122,17 @@ __all__ = [
 
 #: THIS provider's riding-block id.
 BLOCK_ID = contract_pack.BLOCK_ID
+
+#: THE DISPATCH ENTRY POINT — the sync method the provider calls on the
+#: consult dispatcher.
+#:
+#: ⚠️ IT MUST BE A METHOD THE PRODUCTION ``ConsultDispatcher`` REALLY
+#: HAS.  The dispatch path is the one the sweep cannot work without, and
+#: a name that exists only in a test fake leaves the production path
+#: DEAD (the call raises ``AttributeError``, the raise is swallowed, and
+#: the sweep can never reach ``ADVISED`` while every test stays green).
+#: The constant is the pin: the tests assert it against the REAL class.
+DISPATCH_METHOD = "enqueue_nowait"
 
 #: The branch the contract was vendored from.
 SOURCE_BRANCH = "origin/feature/learning-engine"
@@ -511,21 +524,46 @@ def _build_sweep_block(ctx: SweepContext) -> Mapping[str, Any]:
 
     # ── the consult dispatch (never blocks the tick) ──────────────────────
     dispatch_outcome = None
+    dispatch_status = ""
+    dispatch_failed = False
+    if ctx.consult_dispatcher is not None:
+        # A hand-off that failed AFTER this block was rendered is
+        # surfaced by the NEXT tick — never swallowed.
+        background_error = getattr(ctx.consult_dispatcher, "last_dispatch_error", None)
+        if callable(background_error):
+            recorded = background_error()
+            if recorded:
+                failures.append("CONSULT_DISPATCH_BACKGROUND_FAILED(%s)" % recorded)
+                dispatch_failed = True
     if ctx.consult_dispatcher is not None and subjects:
-        try:
-            dispatch_outcome = ctx.consult_dispatcher.enqueue_nowait(
-                subjects, batch_id=ctx.batch_id, timestamp=timestamp
-            )
-        except Exception as exc:  # noqa: BLE001 — a refused dispatch is DATA
-            failures.append("CONSULT_DISPATCH_FAILED(%s)" % type(exc).__name__)
-            dispatch_outcome = None
-        if dispatch_outcome is not None and not getattr(
-            dispatch_outcome, "enqueued", False
-        ):
-            failures.append(
-                "CONSULT_NOT_ENQUEUED(%s)"
-                % getattr(dispatch_outcome, "status", "UNKNOWN")
-            )
+        dispatch_method = getattr(ctx.consult_dispatcher, DISPATCH_METHOD, None)
+        if dispatch_method is None:
+            # The dispatcher does not carry the sync entry point, so the
+            # consult CANNOT be dispatched.  A NAMED unknown — never a
+            # silent zero that would read as "nothing is pending".
+            failures.append("CONSULT_DISPATCH_METHOD_MISSING(%s)" % DISPATCH_METHOD)
+            dispatch_failed = True
+        else:
+            try:
+                dispatch_outcome = dispatch_method(
+                    subjects, batch_id=ctx.batch_id, timestamp=timestamp
+                )
+            except Exception as exc:  # noqa: BLE001 — a refused dispatch is DATA
+                failures.append("CONSULT_DISPATCH_FAILED(%s)" % type(exc).__name__)
+                dispatch_outcome = None
+                dispatch_failed = True
+            if dispatch_outcome is not None:
+                dispatch_status = str(getattr(dispatch_outcome, "status", "") or "")
+                if not getattr(dispatch_outcome, "enqueued", False) and not getattr(
+                    dispatch_outcome, "scheduled", False
+                ):
+                    # The dispatch did NOT happen and did NOT raise: the
+                    # dispatcher names WHY, and the block must say so
+                    # instead of claiming "nothing is pending".
+                    failures.append(
+                        "CONSULT_NOT_ENQUEUED(%s)" % (dispatch_status or "UNKNOWN")
+                    )
+                    dispatch_failed = True
 
     # ── the counters ─────────────────────────────────────────────────────
     advisory = [outcome for outcome in outcomes if outcome.landed]
@@ -535,16 +573,29 @@ def _build_sweep_block(ctx: SweepContext) -> Mapping[str, Any]:
 
     # ── the consult liveness (the rot path) ──────────────────────────────
     consult_state = None
+    consult_unknown_reason = None
     if ctx.consult_state_reader is not None:
         try:
             consult_state = ctx.consult_state_reader()
         except Exception as exc:  # noqa: BLE001 — a failed read is DATA
             failures.append("CONSULT_STATE_READ_FAILED(%s)" % type(exc).__name__)
             consult_state = None
+    if consult_state is not None and not getattr(consult_state, "readable", True):
+        # The queue could not be read: the counters are UNKNOWN, never
+        # zero (M12).  The named unknown reaches the block.
+        consult_unknown_reason = str(
+            getattr(consult_state, "unknown_reason", "") or CONSULT_QUEUE_UNREADABLE
+        )
+        failures.append(consult_unknown_reason)
 
     enqueued = int(getattr(consult_state, "enqueued", 0) or 0)
     landed_consults = int(getattr(consult_state, "landed", 0) or 0)
-    liveness = (float(landed_consults) / float(enqueued)) if enqueued else None
+    if consult_unknown_reason:
+        liveness = None
+        liveness_reason = consult_unknown_reason
+    else:
+        liveness = (float(landed_consults) / float(enqueued)) if enqueued else None
+        liveness_reason = "the batch enqueued no consult"
     stalled = bool(getattr(consult_state, "stalled", False)) or bool(
         getattr(ctx, "extra", {}).get("stalled", False)
     )
@@ -559,6 +610,11 @@ def _build_sweep_block(ctx: SweepContext) -> Mapping[str, Any]:
     )
     if failures and state in (STATE_ADVISED, STATE_SUPPRESSED):
         state = STATE_ADVISED_PARTIAL if advisory_count else STATE_UNAVAILABLE
+    if dispatch_failed and state in (STATE_PENDING, STATE_STALE):
+        # The consult was NOT dispatched, so "advice pending" would be a
+        # LIE — nothing is in flight.  The block says it could not
+        # dispatch instead of claiming "advice is on its way".
+        state = STATE_UNAVAILABLE
     if state == STATE_UNAVAILABLE:
         return _unavailable_block(
             "; ".join(failures) or "the sweep could not produce advice for this batch",
@@ -596,7 +652,7 @@ def _build_sweep_block(ctx: SweepContext) -> Mapping[str, Any]:
             )
             if liveness is not None
             else _unmeasurable_block(
-                "the batch enqueued no consult", "consults_landed_in_batch", timestamp
+                liveness_reason, "consults_landed_in_batch", timestamp
             )
         ),
         "subjects": [
@@ -622,6 +678,11 @@ def _build_sweep_block(ctx: SweepContext) -> Mapping[str, Any]:
         # The typed status a stalled consult carries — the rot path's
         # visible signal (plan §5.3).
         block["consult_status"] = CONSULT_STALLED
+    if dispatch_status:
+        # The dispatch's own typed status — e.g. the SCHEDULED hand-off,
+        # whose landing is not yet known.  Visible, so a reader can tell
+        # "a consult is on its way" from "nothing was dispatched".
+        block["consult_dispatch_status"] = dispatch_status
 
     # ── the conformance gate ─────────────────────────────────────────────
     try:

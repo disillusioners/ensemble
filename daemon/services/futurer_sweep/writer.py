@@ -39,6 +39,14 @@ asserted byte-for-byte present in the NEW body before the write.  A refused
 fold ⇒ typed status ``POK_FOLD_REFUSED``, NO blind retry, the prior POK row
 untouched, and the board note remains the home.
 
+**A REFUSED FOLD IS NOT AN OUTAGE.**  ``POK_FOLD_REFUSED`` means the FOLD
+was refused (the store's ``pok_fold_*`` codes, or the writer's own lossy-fold
+guard).  A write that failed for any other reason — a DB outage, a timeout —
+records its OWN typed status ``POK_WRITE_FAILED``.  The two are different
+truths: dressing an outage as a policy refusal hides the outage.  Neither is
+retried blindly, and the board note (always written first) still holds the
+advice.
+
 THE GATE PATH (plan §6.5 — the developer must NAME and TEST it)
 ----------------------------------------------------------------
 
@@ -72,6 +80,7 @@ __all__ = [
     "ANCHOR_TAG",
     "ANCHOR_TITLE",
     "POK_FOLD_REFUSED",
+    "POK_WRITE_FAILED",
     "SWEEP_ADVICE_REJECTED",
     "SweepWriter",
     "WriteReceipt",
@@ -96,6 +105,13 @@ ANCHOR_TITLE = "futurer-sweep · the overnight sweep's home of record"
 
 #: The typed status a refused POK fold records.
 POK_FOLD_REFUSED = "POK_FOLD_REFUSED"
+
+#: The typed status a POK write that failed for a NON-fold reason
+#: records — an INFRASTRUCTURE failure (a DB outage, a timeout, a
+#: network error).  It is NOT a fold refusal: ``POK_FOLD_REFUSED`` means
+#: the FOLD was refused (``pok_fold_*``), plan §4.3.1.  The two are
+#: different truths and must not share one status.
+POK_WRITE_FAILED = "POK_WRITE_FAILED"
 
 #: The typed status a RESIDUAL WRITE records — the advice is DISCARDED and
 #: this note is written instead (plan §6.6).  The audit bounds the DAMAGE,
@@ -389,6 +405,25 @@ def _extract_clause(body: str, key: str) -> str | None:
     return "%s=%s" % (key, match.group(1))
 
 
+def _is_fold_refusal(exc: BaseException) -> bool:
+    """Is this exception a REFUSED FOLD (and not an infrastructure failure)?
+
+    The store's typed fold codes are the ``pok_fold_*`` family —
+    ``pok_fold_carries_required``, ``pok_fold_no_target``,
+    ``pok_fold_carry_not_in_target``, ``pok_fold_fact_loss``,
+    ``pok_fold_target_changed`` (``daemon/services/pok_service.py:644-654``
+    and the deterministic carries guard).  A ``POKError`` carries its code
+    on ``.code``; a wrapped error carries it in its message.
+
+    Anything else — a DB outage, a timeout, a connection reset — is an
+    INFRASTRUCTURE failure and must never be dressed as a fold refusal.
+    """
+    code = str(getattr(exc, "code", "") or "")
+    if not code:
+        code = str(exc)
+    return "pok_fold" in code
+
+
 def build_advice_body(
     *,
     kind: str,
@@ -502,6 +537,13 @@ class DaemonSweepWriter:
 
         The idempotency rule: a note carrying the SAME digest already on the
         target item ⇒ NOTHING is written (no second note, no POK write).
+
+        ⚠️ **CLOSURE IS NOT THE SUPPRESS CASE** (plan §5.1): a CLOSED
+        subject ALWAYS takes the closure path — the closure note AND the
+        SAME stable slug superseded to a ``closed`` body — even when the
+        digest is unchanged.  The suppress case is scoped to an OPEN
+        subject with an unchanged digest; suppressing a closure would
+        leave the pointer dangling on a subject that is over.
         """
         board_item_id = (
             subject.id if subject.kind == "board-item" else self.anchor_item_id()
@@ -511,7 +553,8 @@ class DaemonSweepWriter:
         receipt.pok_slug = slug
 
         # ── the idempotency read: is this (subject, digest) already written?
-        if self._advice_already_written(board_item_id, digest):
+        # A CLOSED subject is NEVER suppressed — it must be superseded.
+        if not closed and self._advice_already_written(board_item_id, digest):
             receipt.pok_outcome = "noop"
             receipt.superseded = False
             receipt.status = "SUPPRESSED"
@@ -556,6 +599,21 @@ class DaemonSweepWriter:
             closed=closed,
         )
         prior = self._read_prior_row(slug)
+        carries: list[str] = []
+        if prior is not None:
+            try:
+                carries = self._carries_from(prior.body, body)
+            except ValueError as exc:
+                # The writer's OWN guard fired: the fold would be lossy.
+                # That is a FOLD refusal, not an infrastructure failure.
+                return self._refused(
+                    receipt,
+                    board_item_id,
+                    subject=subject,
+                    digest=digest,
+                    status=POK_FOLD_REFUSED,
+                    detail="%s: %s" % (type(exc).__name__, exc),
+                )
         try:
             if prior is None:
                 outcome = self._pok.upsert(
@@ -573,7 +631,6 @@ class DaemonSweepWriter:
                     agent_id=self._author,
                 )
             else:
-                carries = self._carries_from(prior.body, body)
                 outcome = self._pok.upsert(
                     project_id=self._project_id,
                     slug=slug,
@@ -593,18 +650,20 @@ class DaemonSweepWriter:
             receipt.pok_outcome = str(getattr(outcome, "action", "created"))
             receipt.superseded = receipt.pok_outcome == "superseded"
             receipt.wrote_pok = True
-        except Exception as exc:  # noqa: BLE001 — a refused fold is DATA
-            receipt.pok_outcome = "refused"
-            receipt.superseded = False
-            receipt.status = POK_FOLD_REFUSED
-            receipt.wrote_pok = False
-            # The board note stays the home of record.  The refusal is
-            # RECORDED on the board — a STATUS append, never a blind retry.
-            self._record_status(
+        except Exception as exc:  # noqa: BLE001 — a refused write is DATA
+            # ⚠️ A REFUSED FOLD and an INFRASTRUCTURE FAILURE are two
+            # different truths (plan §4.3.1): only the fold refusal (the
+            # store's ``pok_fold_*`` codes) is ``POK_FOLD_REFUSED``.  A DB
+            # outage is ``POK_WRITE_FAILED`` — mislabelling it as a fold
+            # refusal would hide an outage behind a policy-shaped status.
+            # No blind retry either way.
+            status = POK_FOLD_REFUSED if _is_fold_refusal(exc) else POK_WRITE_FAILED
+            return self._refused(
+                receipt,
                 board_item_id,
                 subject=subject,
                 digest=digest,
-                status=POK_FOLD_REFUSED,
+                status=status,
                 detail="%s: %s" % (type(exc).__name__, exc),
             )
         return receipt
@@ -653,6 +712,35 @@ class DaemonSweepWriter:
         return receipt
 
     # ── internals ─────────────────────────────────────────────────────────
+
+    def _refused(
+        self,
+        receipt: WriteReceipt,
+        board_item_id: str,
+        *,
+        subject: Subject,
+        digest: str,
+        status: str,
+        detail: str,
+    ) -> WriteReceipt:
+        """Record a typed refusal on the receipt AND on the board.
+
+        The board note stays the home of record: the advice is already
+        written, so a refused POK write never loses it.  The refusal is
+        RECORDED on the board — a STATUS append, never a blind retry.
+        """
+        receipt.pok_outcome = "refused" if status == POK_FOLD_REFUSED else "failed"
+        receipt.superseded = False
+        receipt.status = status
+        receipt.wrote_pok = False
+        self._record_status(
+            board_item_id,
+            subject=subject,
+            digest=digest,
+            status=status,
+            detail=detail,
+        )
+        return receipt
 
     def _advice_already_written(self, board_item_id: str, digest: str) -> bool:
         """Has this ``(subject, digest)`` already been written?"""

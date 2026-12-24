@@ -199,6 +199,72 @@ def test_registry_is_idempotent_and_refuses_a_different_builder() -> None:
     assert get_riding_block("test-block") is _builder_a
 
 
+def test_a_different_non_function_builder_raises_never_false_accepts() -> None:
+    """⚠️ THE EQUALITY MUST NEVER FALSE-ACCEPT (F2).
+
+    The old comparison (``getattr(prior, "__code__", None) ==
+    getattr(builder, "__code__", None)``) made ANY two callables WITHOUT a
+    code object compare EQUAL (``None == None``): two DIFFERENT
+    ``functools.partial`` objects — or two callable instances — were
+    silently accepted as "the same builder" instead of raising.  Two
+    providers claiming one id is a wiring bug that must never resolve
+    silently.
+
+    Mutation-meaningful: restore the ``__code__`` comparison and this
+    test goes RED (the second partial is accepted as the same builder).
+    """
+    import functools
+
+    from daemon.services.futurer_sweep.registry import (
+        get_riding_block,
+        register_riding_block,
+    )
+
+    def _f(ctx: object) -> dict:  # pragma: no cover — never called
+        return {"f": True}
+
+    def _g(ctx: object) -> dict:  # pragma: no cover — never called
+        return {"g": True}
+
+    first = functools.partial(_f)
+    second = functools.partial(_g)
+    register_riding_block("test-partial-block", first)
+    # The SAME partial is a NO-OP.
+    register_riding_block("test-partial-block", first)
+    assert get_riding_block("test-partial-block") is first
+    # A DIFFERENT partial for the same id ⇒ RAISES.
+    with pytest.raises(ValueError):
+        register_riding_block("test-partial-block", second)
+    assert get_riding_block("test-partial-block") is first
+
+
+def test_two_instances_of_one_class_are_two_different_builders() -> None:
+    """A bound method of ANOTHER instance is a DIFFERENT builder.
+
+    Mutation-meaningful: compare the bound methods by their code object
+    only (the old shape) and the two instances compare equal — this test
+    goes RED.
+    """
+    from daemon.services.futurer_sweep.registry import (
+        get_riding_block,
+        register_riding_block,
+    )
+
+    class _Builder:
+        def build(self, ctx: object) -> dict:  # pragma: no cover — never called
+            return {"built": True}
+
+    one = _Builder()
+    two = _Builder()
+    register_riding_block("test-bound-block", one.build)
+    # The SAME binding is a NO-OP.
+    register_riding_block("test-bound-block", one.build)
+    assert get_riding_block("test-bound-block") == one.build
+    # Another instance's binding ⇒ RAISES.
+    with pytest.raises(ValueError):
+        register_riding_block("test-bound-block", two.build)
+
+
 def test_flag_off_renders_unarmed_and_writes_nothing(
     sweep_engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:

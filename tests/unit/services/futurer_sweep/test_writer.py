@@ -26,6 +26,7 @@ from daemon.services.futurer_sweep.subjects import Subject
 from daemon.services.futurer_sweep.writer import (
     ANCHOR_TAG,
     POK_FOLD_REFUSED,
+    POK_WRITE_FAILED,
     Advice,
     DaemonSweepWriter,
     build_advice_body,
@@ -187,6 +188,91 @@ def test_the_pointer_rows_stay_one_per_subject(
     assert len(active) == 1, "the pointer must be ONE active row"
 
 
+# ── the closure (plan §5.1) ─────────────────────────────────────────────────
+
+
+def test_a_closed_subject_is_never_suppressed(
+    board_service: Any, pok_service: Any, sweep_project: str
+) -> None:
+    """⚠️ CLOSURE IS NOT THE SUPPRESS CASE (plan §5.1).
+
+    A CLOSED subject whose digest is UNCHANGED must still take the
+    closure path: the closure note is written AND the SAME stable slug
+    is superseded to a ``closed`` body.  The old code ran the
+    idempotency read FIRST and returned "SUPPRESSED" — the pointer was
+    never superseded and the subject's pointer dangled on a subject that
+    was over.
+
+    Mutation-meaningful: restore the unconditional idempotency read and
+    this test goes RED (no second note, no superseded pointer).
+    """
+    from sqlmodel import Session, select
+
+    from daemon.repositories.pok.models import ProjectOperatingKnowledge
+
+    writer = DaemonSweepWriter(
+        board_service=board_service, pok_service=pok_service, project_id=PROJECT_ID
+    )
+    item_id = board_service.create_item(
+        title="the reconciliation", created_by_instance="daemon:futurer-sweep"
+    )["id"]
+    subject = _board_subject(item_id)
+
+    first = writer.write_advisory(
+        subject, ADVICE, digest=subject.digest, batch_id=BATCH_ID, timestamp=TIMESTAMP
+    )
+    assert first.status == "SUPPRESSED" or first.wrote_note is True
+
+    closed = writer.write_advisory(
+        subject,
+        ADVICE,
+        digest=subject.digest,
+        batch_id=BATCH_ID,
+        timestamp=TIMESTAMP,
+        closed=True,
+    )
+    assert closed.status != "SUPPRESSED", "a closure must never be suppressed"
+    assert closed.wrote_note is True, "the closure note was not written"
+    notes = _notes(board_service, item_id)
+    assert len(notes) == 2, "the closure note was suppressed"
+    assert any("status: closed" in str(note.get("text") or "") for note in notes)
+
+    with Session(pok_service._repo._engine) as session:
+        rows = session.exec(
+            select(ProjectOperatingKnowledge).where(
+                ProjectOperatingKnowledge.project_id == PROJECT_ID
+            )
+        ).all()
+    active = [row for row in rows if row.status == "active"]
+    assert len(active) == 1, "the pointer must be ONE active row"
+    assert "advice=closed" in active[0].body, (
+        "the pointer was not superseded to a closed body: %s" % active[0].body
+    )
+    assert "pick=reject" in active[0].body, active[0].body
+
+
+def test_an_open_subject_with_an_unchanged_digest_is_still_suppressed(
+    board_service: Any, pok_service: Any, sweep_project: str
+) -> None:
+    """The suppress case stays scoped to an OPEN subject."""
+    writer = DaemonSweepWriter(
+        board_service=board_service, pok_service=pok_service, project_id=PROJECT_ID
+    )
+    item_id = board_service.create_item(
+        title="the reconciliation", created_by_instance="daemon:futurer-sweep"
+    )["id"]
+    subject = _board_subject(item_id)
+    writer.write_advisory(
+        subject, ADVICE, digest=subject.digest, batch_id=BATCH_ID, timestamp=TIMESTAMP
+    )
+    again = writer.write_advisory(
+        subject, ADVICE, digest=subject.digest, batch_id=BATCH_ID, timestamp=TIMESTAMP
+    )
+    assert again.status == "SUPPRESSED"
+    assert again.wrote_note is False
+    assert len(_notes(board_service, item_id)) == 1
+
+
 # ── the fold ───────────────────────────────────────────────────────────────
 
 
@@ -273,6 +359,107 @@ def test_a_refused_fold_records_the_typed_status(
     assert receipt.wrote_pok is False
     assert refusing.attempts == 1, "the writer must NOT retry blindly"
 
+    notes = _notes(board_service, item_id)
+    assert any(POK_FOLD_REFUSED in str(note.get("text") or "") for note in notes)
+
+
+def test_an_infrastructure_failure_is_not_a_fold_refusal(
+    board_service: Any, pok_service: Any, sweep_project: str
+) -> None:
+    """⚠️ AN OUTAGE IS NOT A FOLD REFUSAL (plan §4.3.1).
+
+    ``POK_FOLD_REFUSED`` means the FOLD was refused (the store's
+    ``pok_fold_*`` codes).  A DB outage, a timeout, a network error is an
+    INFRASTRUCTURE failure and records its OWN typed status.  The old
+    code turned EVERY exception into ``POK_FOLD_REFUSED`` — an outage
+    was dressed as a policy refusal and hid behind it.
+
+    Mutation-meaningful: restore the blanket ``except`` → ``refused``
+    branch and this test goes RED (the status is POK_FOLD_REFUSED and
+    the board records the fold refusal instead of the write failure).
+    """
+
+    class _BrokenPok:
+        """A POK service whose write fails for a NON-fold reason."""
+
+        def __init__(self) -> None:
+            self.attempts = 0
+
+        def upsert(self, **kwargs: Any) -> Any:
+            self.attempts += 1
+            raise RuntimeError("the database is down")
+
+        @property
+        def _repo(self) -> Any:
+            return None
+
+    broken = _BrokenPok()
+    writer = DaemonSweepWriter(
+        board_service=board_service, pok_service=broken, project_id=PROJECT_ID
+    )
+    item_id = board_service.create_item(
+        title="the reconciliation", created_by_instance="daemon:futurer-sweep"
+    )["id"]
+    subject = _board_subject(item_id)
+
+    receipt = writer.write_advisory(
+        subject, ADVICE, digest=subject.digest, batch_id=BATCH_ID, timestamp=TIMESTAMP
+    )
+    assert receipt.status == POK_WRITE_FAILED, receipt.status
+    assert receipt.status != POK_FOLD_REFUSED
+    assert receipt.pok_outcome == "failed"
+    assert receipt.wrote_pok is False
+    assert broken.attempts == 1, "the writer must NOT retry blindly"
+
+    notes = _notes(board_service, item_id)
+    assert any(POK_WRITE_FAILED in str(note.get("text") or "") for note in notes)
+    assert not any(POK_FOLD_REFUSED in str(note.get("text") or "") for note in notes)
+    # THE BOARD NOTE STILL HOLDS THE ADVICE — the split-brain rule.
+    assert any(
+        "futurer-advice-v1" in str(note.get("text") or "") for note in notes
+    ), "the advice note was lost"
+
+
+def test_a_fold_refusal_still_records_the_fold_status(
+    board_service: Any, pok_service: Any, sweep_project: str
+) -> None:
+    """A typed ``pok_fold_*`` refusal keeps ``POK_FOLD_REFUSED``.
+
+    Mutation-meaningful: classify by the exception TYPE instead of the
+    fold code and this test goes RED (a ``POKError`` would be recorded
+    as an infrastructure failure).
+    """
+
+    class _RefusingPok:
+        """A POK service that refuses every supersede."""
+
+        def __init__(self) -> None:
+            self.attempts = 0
+
+        def upsert(self, **kwargs: Any) -> Any:
+            self.attempts += 1
+            from daemon.services.pok_service import POKError
+
+            raise POKError("pok_fold_carry_not_in_target", "the carry is not there")
+
+        @property
+        def _repo(self) -> Any:
+            return None
+
+    refusing = _RefusingPok()
+    writer = DaemonSweepWriter(
+        board_service=board_service, pok_service=refusing, project_id=PROJECT_ID
+    )
+    item_id = board_service.create_item(
+        title="the reconciliation", created_by_instance="daemon:futurer-sweep"
+    )["id"]
+    subject = _board_subject(item_id)
+
+    receipt = writer.write_advisory(
+        subject, ADVICE, digest=subject.digest, batch_id=BATCH_ID, timestamp=TIMESTAMP
+    )
+    assert receipt.status == POK_FOLD_REFUSED
+    assert receipt.pok_outcome == "refused"
     notes = _notes(board_service, item_id)
     assert any(POK_FOLD_REFUSED in str(note.get("text") or "") for note in notes)
 

@@ -48,6 +48,12 @@ key, a duplicate, an out-of-order key, an unterminated fence, a second
 fence) makes the advice **UNPARSEABLE** — the reader says so and never
 guesses a part.
 
+Every value is UNESCAPED on the way out (``\\n`` → newline, ``\\r`` →
+carriage return, ``\\\\`` → backslash), so a value that carried a
+newline round-trips as the writer wrote it — the reader and the writer
+share ONE serialization contract, and a value is never reported in its
+escaped form.
+
 NOTE ON THE KEY COUNT — the plan says "15 keys" but ENUMERATES THIRTEEN
 (``kind``, ``subject``, ``digest``, ``batch``, ``at`` + the eight advice
 parts) and its own example block carries thirteen lines. The ENUMERATED
@@ -158,34 +164,75 @@ def _error(msg: str) -> str:
     return f"ERROR: {msg}"
 
 
-def _parse_advice(text: str) -> dict[str, str] | None:
+def _unescape_value(value: str) -> str:
+    """The inverse of the writer's escaping — ``\\n`` → newline, etc.
+
+    The writer escapes every value so it occupies exactly ONE line
+    (``daemon/services/futurer_sweep/writer.py`` — ``_escape_value``:
+    ``\\`` → ``\\\\``, CR → ``\\r``, LF → ``\\n``).  A reader that does NOT
+    unescape returns the ESCAPED text, so a value that carried a newline
+    round-trips as a literal ``\\n`` — the reader would report a part the
+    writer never wrote.
+    """
+    out: list[str] = []
+    index = 0
+    while index < len(value):
+        char = value[index]
+        if char == "\\" and index + 1 < len(value):
+            nxt = value[index + 1]
+            if nxt == "n":
+                out.append("\n")
+                index += 2
+                continue
+            if nxt == "r":
+                out.append("\r")
+                index += 2
+                continue
+            if nxt == "\\":
+                out.append("\\")
+                index += 2
+                continue
+        out.append(char)
+        index += 1
+    return "".join(out)
+
+
+def parse_advice_block(text: str) -> dict[str, str] | None:
     """Parse ONE advice block out of a note's text.
 
     Returns the key→value map when the block parses, or ``None`` when
     it is UNPARSEABLE. The reader NEVER guesses a part: a missing key,
     a duplicate key, an out-of-order key, an unterminated fence or a
     second fence all make the advice unparseable.
+
+    THE READER CONTRACT (plan §4.6), exactly:
+
+    * the fence header is the line whose content is EXACTLY
+      ```` ```futurer-advice-v1 ```` — not a line that merely CONTAINS
+      it, and not an indented one;
+    * the terminator is the line whose content is EXACTLY ```` ``` ````;
+    * each value is UNESCAPED (``\\n`` → newline, ``\\r`` → carriage
+      return, ``\\\\`` → backslash), so a value that carried a newline
+      round-trips as the writer wrote it.
     """
     if not text or ADVICE_FENCE not in text:
         return None
     lines = text.splitlines()
     try:
-        start = next(
-            i for i, line in enumerate(lines) if line.strip() == ADVICE_FENCE
-        )
+        start = next(i for i, line in enumerate(lines) if line == ADVICE_FENCE)
     except StopIteration:
         return None
     body: list[str] = []
     terminated = False
     for line in lines[start + 1:]:
-        if line.strip() == FENCE_END:
+        if line == FENCE_END:
             terminated = True
             break
         body.append(line)
     if not terminated:
         # An unterminated fence is UNPARSEABLE — never a partial read.
         return None
-    if any(line.strip() == ADVICE_FENCE for line in body):
+    if any(line == ADVICE_FENCE for line in body):
         # A second fence inside the block is UNPARSEABLE.
         return None
 
@@ -206,7 +253,7 @@ def _parse_advice(text: str) -> dict[str, str] | None:
     if keys != ADVICE_KEY_ORDER:
         # Missing, extra or out-of-order keys — UNPARSEABLE.
         return None
-    return parsed
+    return {key: _unescape_value(value) for key, value in parsed.items()}
 
 
 def create_futurer_history_tools(
@@ -283,7 +330,7 @@ def create_futurer_history_tools(
                 ts = note.get("ts") or ""
                 if since and ts and ts < since:
                     continue
-                parsed = _parse_advice(text)
+                parsed = parse_advice_block(text)
                 if parsed is None:
                     unparseable += 1
                     continue

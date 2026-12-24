@@ -54,9 +54,11 @@ the futurer is the host's call, not this lane's.)
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import stat
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -68,8 +70,16 @@ __all__ = [
     "AUDIT_TABLES",
     "CONSULT_AGENT_ID",
     "CONSULT_AGENT_TAG",
+    "CONSULT_BUNDLE_UNSTAGED",
+    "CONSULT_DISPATCH_FAILED",
+    "CONSULT_DISPATCH_SCHEDULED",
+    "CONSULT_DISPATCH_UNAVAILABLE",
+    "CONSULT_ENQUEUE_REFUSED",
     "CONSULT_MESSAGE_MAX_CHARS",
+    "CONSULT_NO_SUBJECTS",
     "CONSULT_QUEUE_NAME",
+    "CONSULT_QUEUE_MISSING",
+    "CONSULT_QUEUE_UNREADABLE",
     "CONSULT_STALL_SECONDS",
     "CONSULT_TRIGGER",
     "BatchConsultState",
@@ -143,6 +153,34 @@ CONSULT_STALL_SECONDS = 3600
 #: The staged bundle's directory name, under the injected staged root.
 _STAGE_SUBDIR = "futurer-sweep"
 
+#: The typed status a SCHEDULED (handed-off, not yet landed) dispatch carries:
+#: the enqueue was scheduled and its landing is NOT yet known (the tick
+#: never waits).
+CONSULT_DISPATCH_SCHEDULED = "CONSULT_DISPATCH_SCHEDULED"
+
+#: The typed status a dispatch that could NOT be handed off carries.
+CONSULT_DISPATCH_FAILED = "CONSULT_DISPATCH_FAILED"
+
+#: The typed status a dispatch that could not even be ATTEMPTED carries
+#: (no dispatcher, no staged root, an unreadable queue).
+CONSULT_DISPATCH_UNAVAILABLE = "CONSULT_DISPATCH_UNAVAILABLE"
+
+#: The typed unknown an UNREADABLE queue mints (M12 — a failed read must
+#: never mint "no change"; the counters are UNKNOWN, never zero).
+CONSULT_QUEUE_UNREADABLE = "CONSULT_QUEUE_UNREADABLE"
+
+#: The typed status a dispatch with no subjects carries.
+CONSULT_NO_SUBJECTS = "NO_SUBJECTS"
+
+#: The typed status a bundle that could not be staged carries.
+CONSULT_BUNDLE_UNSTAGED = "CONSULT_BUNDLE_UNSTAGED"
+
+#: The typed status a queue that could not be resolved carries.
+CONSULT_QUEUE_MISSING = "CONSULT_QUEUE_MISSING"
+
+#: The typed status a refused enqueue carries.
+CONSULT_ENQUEUE_REFUSED = "CONSULT_ENQUEUE_REFUSED"
+
 
 @dataclass
 class ConsultEnvelope:
@@ -158,9 +196,22 @@ class ConsultEnvelope:
 
 @dataclass
 class ConsultOutcome:
-    """What the dispatch did."""
+    """What the dispatch did.
+
+    THE OUTCOME CONTRACT — the caller's contract, mirrored on
+    :meth:`ConsultDispatcher.enqueue_nowait`:
+
+    * ``enqueued=True`` — the consult row is KNOWN to exist;
+    * ``scheduled=True`` — the enqueue was HANDED OFF and its landing is
+      NOT yet known (the tick never waits for it);
+    * ``enqueued=False`` AND ``scheduled=False`` — the dispatch did NOT
+      happen.  ``status`` names WHY (a typed status) and the caller MUST
+      surface it: a silent zero would read as "nothing is pending" when
+      the truth is "unknown".
+    """
 
     enqueued: bool = False
+    scheduled: bool = False
     job_id: str | None = None
     status: str = "NOT_ENQUEUED"
     reason: str = ""
@@ -169,17 +220,27 @@ class ConsultOutcome:
 
 @dataclass
 class BatchConsultState:
-    """The batch's consult liveness — the rot path's raw material."""
+    """The batch's consult liveness — the rot path's raw material.
+
+    ``readable`` is FALSE when the queue could not be read at all: the
+    counters are then UNKNOWN, never zero (M12 — a failed read must
+    never mint "no change").  ``unknown_reason`` carries the named
+    unknown the provider renders.
+    """
 
     enqueued: int = 0
     landed: int = 0
     pending: int = 0
     oldest_pending_age_s: float | None = None
     stalled: bool = False
+    readable: bool = True
+    unknown_reason: str | None = None
 
     @property
     def liveness(self) -> float | None:
         """landed ÷ enqueued — ``None`` when nothing was enqueued."""
+        if not self.readable:
+            return None
         if self.enqueued <= 0:
             return None
         return float(self.landed) / float(self.enqueued)
@@ -296,7 +357,31 @@ def build_envelope(
 
 
 class ConsultDispatcher:
-    """Enqueue ONE futurer consult on the EXISTING background queue."""
+    """Enqueue ONE futurer consult on the EXISTING background queue.
+
+    THE OUTCOME CONTRACT (the caller's contract — the provider's block
+    producer is the caller today):
+
+    * ``enqueued=True`` — the consult row is KNOWN to exist;
+    * ``scheduled=True`` — the enqueue was HANDED OFF and its landing is
+      NOT yet known (the tick never waits for it);
+    * ``enqueued=False`` AND ``scheduled=False`` — the dispatch did NOT
+      happen.  ``status`` names WHY (a typed status) and the caller MUST
+      surface it: a silent zero would read as "nothing is pending" when
+      the truth is "unknown".
+
+    THE SYNC ENTRY POINT — :meth:`enqueue_nowait`
+    ---------------------------------------------
+
+    The tick is a SYNC caller (the spine resolves the block by string and
+    calls ``builder(ctx)``), so the dispatcher carries a genuine
+    sync-callable entry point.  It NEVER raises and NEVER waits for the
+    consult to land: it prepares the evidence bundle and resolves the
+    queue inline (both bounded LOCAL work — a file write and one
+    SELECT), then hands the enqueue itself to the daemon's event loop —
+    or to a one-shot worker thread when the caller has no loop — and
+    RETURNS IMMEDIATELY.
+    """
 
     def __init__(
         self,
@@ -308,6 +393,128 @@ class ConsultDispatcher:
         self._jobs = job_queue_service
         self._project_id = project_id
         self._staged_root = staged_root
+        #: The last BACKGROUND dispatch failure — the tick's own visibility
+        #: into a failure that happened after the block was rendered.
+        self._last_dispatch_error: str | None = None
+
+    # ── the sync entry point (the provider's call) ───────────────────────
+
+    def enqueue_nowait(
+        self,
+        subjects: Sequence[Subject],
+        *,
+        batch_id: str,
+        timestamp: str,
+    ) -> ConsultOutcome:
+        """Hand the consult to the queue — SYNC, NON-BLOCKING, NEVER RAISES.
+
+        THE TICK NEVER WAITS: this method returns as soon as the enqueue
+        is HANDED OFF (or refused).  It never calls an LLM, never waits
+        for the consult to land and never raises out of itself — every
+        failure is a TYPED outcome (see the class docstring's outcome
+        contract).
+
+        The hand-off is:
+        * the daemon's RUNNING event loop, when there is one — the enqueue
+          is scheduled onto it and this method returns immediately;
+        * a ONE-SHOT worker thread, when the caller has no running loop
+          (the daemon's report render may run off the loop's thread) — the
+          thread ends with the enqueue.
+        """
+        envelope, failure = self._prepare(
+            subjects, batch_id=batch_id, timestamp=timestamp
+        )
+        if failure is not None:
+            return failure
+        assert envelope is not None  # noqa: S101 — _prepare returns one or the other
+
+        queue, failure = self._resolve_queue()
+        if failure is not None:
+            return failure
+        assert queue is not None  # noqa: S101 — _resolve_queue returns one or the other
+
+        coroutine = self._enqueue_row(
+            envelope, queue=queue, subjects=subjects, batch_id=batch_id
+        )
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if loop is not None:
+            try:
+                asyncio.run_coroutine_threadsafe(coroutine, loop)
+            except Exception as exc:  # noqa: BLE001 — a refused hand-off is DATA
+                coroutine.close()
+                return ConsultOutcome(
+                    status=CONSULT_DISPATCH_FAILED,
+                    reason="%s: %s" % (type(exc).__name__, exc),
+                    subject_count=len(subjects),
+                )
+            return ConsultOutcome(
+                scheduled=True,
+                status=CONSULT_DISPATCH_SCHEDULED,
+                reason="the consult was handed to the running event loop",
+                subject_count=len(subjects),
+            )
+
+        # No running loop: hand the enqueue to a one-shot worker thread so
+        # the tick is never blocked and the consult is never lost.
+        try:
+            worker = threading.Thread(
+                target=self._run_background,
+                args=(coroutine,),
+                name="futurer-sweep-consult",
+                daemon=True,
+            )
+            worker.start()
+        except Exception as exc:  # noqa: BLE001 — a refused hand-off is DATA
+            coroutine.close()
+            return ConsultOutcome(
+                status=CONSULT_DISPATCH_FAILED,
+                reason="%s: %s" % (type(exc).__name__, exc),
+                subject_count=len(subjects),
+            )
+        return ConsultOutcome(
+            scheduled=True,
+            status=CONSULT_DISPATCH_SCHEDULED,
+            reason="the consult was handed to a worker thread (no running loop)",
+            subject_count=len(subjects),
+        )
+
+    def last_dispatch_error(self) -> str | None:
+        """The last BACKGROUND dispatch failure, or ``None``.
+
+        A handed-off enqueue fails AFTER the block was rendered, so the
+        failure would otherwise be invisible.  It is recorded here and
+        surfaced by the NEXT tick — the rot stays visible (plan §5.3).
+        """
+        return self._last_dispatch_error
+
+    def _run_background(self, coroutine: Any) -> None:
+        """Run a handed-off enqueue to completion — never raising.
+
+        The outcome is recorded on the dispatcher: a successful enqueue
+        CLEARS the recorded failure, a failed one RECORDS it, so the next
+        tick can surface it (the failure is never swallowed).
+        """
+        try:
+            outcome = asyncio.run(coroutine)
+        except Exception as exc:  # noqa: BLE001 — a failed hand-off is DATA
+            self._last_dispatch_error = "%s(%s): %s" % (
+                CONSULT_DISPATCH_FAILED,
+                type(exc).__name__,
+                exc,
+            )
+            return
+        if getattr(outcome, "enqueued", False):
+            self._last_dispatch_error = None
+            return
+        self._last_dispatch_error = "%s(%s)" % (
+            getattr(outcome, "status", "UNKNOWN"),
+            getattr(outcome, "reason", "") or "the consult was not enqueued",
+        )
+
+    # ── the async entry point (the original caller) ──────────────────────
 
     async def enqueue(
         self,
@@ -317,8 +524,36 @@ class ConsultDispatcher:
         timestamp: str,
     ) -> ConsultOutcome:
         """Enqueue the consult — never blocking, never raising."""
+        envelope, failure = self._prepare(
+            subjects, batch_id=batch_id, timestamp=timestamp
+        )
+        if failure is not None:
+            return failure
+        assert envelope is not None  # noqa: S101 — _prepare returns one or the other
+
+        queue, failure = await _to_thread(self._resolve_queue)
+        if failure is not None:
+            return failure
+        assert queue is not None  # noqa: S101 — _resolve_queue returns one or the other
+
+        return await self._enqueue_row(
+            envelope, queue=queue, subjects=subjects, batch_id=batch_id
+        )
+
+    # ── the internals ─────────────────────────────────────────────────────
+
+    def _prepare(
+        self,
+        subjects: Sequence[Subject],
+        *,
+        batch_id: str,
+        timestamp: str,
+    ) -> tuple[ConsultEnvelope | None, ConsultOutcome | None]:
+        """Stage the bundle and build the envelope — the bounded half."""
         if not subjects:
-            return ConsultOutcome(status="NO_SUBJECTS", reason="no subjects selected")
+            return None, ConsultOutcome(
+                status=CONSULT_NO_SUBJECTS, reason="no subjects selected"
+            )
 
         relative_path = None
         staged_path = None
@@ -327,8 +562,8 @@ class ConsultDispatcher:
                 staged_path = stage_facts(self._staged_root, batch_id, subjects)
                 relative_path = _relative_path(batch_id)
             except Exception as exc:  # noqa: BLE001 — a failed stage is DATA
-                return ConsultOutcome(
-                    status="CONSULT_BUNDLE_UNSTAGED",
+                return None, ConsultOutcome(
+                    status=CONSULT_BUNDLE_UNSTAGED,
                     reason="%s: %s" % (type(exc).__name__, exc),
                     subject_count=len(subjects),
                 )
@@ -337,8 +572,8 @@ class ConsultDispatcher:
             # advise on incomplete evidence — the false-dark this lane exists
             # to prevent.  The staged root is the HOST's choice (plan
             # DISAGREEMENTS 2 — the futurer's readable root is UNVERIFIED).
-            return ConsultOutcome(
-                status="CONSULT_BUNDLE_UNSTAGED",
+            return None, ConsultOutcome(
+                status=CONSULT_BUNDLE_UNSTAGED,
                 reason="no staged root is configured for the evidence bundle",
                 subject_count=len(subjects),
             )
@@ -350,22 +585,47 @@ class ConsultDispatcher:
             timestamp=timestamp,
             relative_path=relative_path,
         )
+        return envelope, None
 
+    def _resolve_queue(self) -> tuple[Any | None, ConsultOutcome | None]:
+        """Resolve the EXISTING background queue — one bounded SELECT.
+
+        The house precedent reaches into the service's own repository the
+        same way (``daemon/services/blueprint_job_helper.py:129-161`` —
+        ``get_by_name(project_id, "system_background_queue")``); the
+        service exposes NO public accessor, so this lane ALIGNS with the
+        precedent rather than inventing one.
+
+        A queue that cannot be found is a TYPED refusal, not a silent
+        zero: the caller must be able to say "the consult could not be
+        dispatched" instead of "nothing is pending".
+        """
         try:
-            queue = await _to_thread(self._jobs._queue_repo.get_by_name, self._project_id, CONSULT_QUEUE_NAME)
+            queue = self._jobs._queue_repo.get_by_name(
+                self._project_id, CONSULT_QUEUE_NAME
+            )
         except Exception as exc:  # noqa: BLE001 — a failed lookup is DATA
-            return ConsultOutcome(
-                status="CONSULT_QUEUE_MISSING",
+            return None, ConsultOutcome(
+                status=CONSULT_QUEUE_MISSING,
                 reason="%s: %s" % (type(exc).__name__, exc),
-                subject_count=len(subjects),
             )
         if queue is None:
-            return ConsultOutcome(
-                status="CONSULT_QUEUE_MISSING",
-                reason="queue %r not found for project %s" % (CONSULT_QUEUE_NAME, self._project_id),
-                subject_count=len(subjects),
+            return None, ConsultOutcome(
+                status=CONSULT_QUEUE_MISSING,
+                reason="queue %r not found for project %s"
+                % (CONSULT_QUEUE_NAME, self._project_id),
             )
+        return queue, None
 
+    async def _enqueue_row(
+        self,
+        envelope: ConsultEnvelope,
+        *,
+        queue: Any,
+        subjects: Sequence[Subject],
+        batch_id: str,
+    ) -> ConsultOutcome:
+        """Write the consult row — the ASYNC half, never raising."""
         metadata = {
             "trigger": CONSULT_TRIGGER,
             "batch_id": str(batch_id),
@@ -386,7 +646,7 @@ class ConsultDispatcher:
             )
         except Exception as exc:  # noqa: BLE001 — a failed enqueue is DATA
             return ConsultOutcome(
-                status="CONSULT_ENQUEUE_REFUSED",
+                status=CONSULT_ENQUEUE_REFUSED,
                 reason="%s: %s" % (type(exc).__name__, exc),
                 subject_count=len(subjects),
             )
@@ -463,6 +723,13 @@ def read_batch_consults(
     A pending consult older than :data:`CONSULT_STALL_SECONDS` (ONE spine
     report interval — the hourly tick) makes the batch STALLED, and the
     provider records the typed status ``CONSULT_STALLED``.
+
+    AN UNREADABLE QUEUE IS UNKNOWN, NEVER ZERO (M12): a read failure
+    returns a state whose ``readable`` is False and whose
+    ``unknown_reason`` carries the NAMED unknown — the provider renders
+    it as ``UNMEASURABLE(<reason>)`` instead of a zeroed counter, because
+    a zeroed counter is indistinguishable from "no consult was enqueued"
+    and would read as "no change".
     """
     from sqlmodel import Session, select  # noqa: PLC0415
 
@@ -481,8 +748,11 @@ def read_batch_consults(
                     JobItem.job_type == "task",
                 )
             ).all()
-    except Exception:  # noqa: BLE001 — an unreadable queue is UNKNOWN
-        return state
+    except Exception as exc:  # noqa: BLE001 — an unreadable queue is UNKNOWN
+        return BatchConsultState(
+            readable=False,
+            unknown_reason="%s(%s)" % (CONSULT_QUEUE_UNREADABLE, type(exc).__name__),
+        )
     for row in rows:
         metadata = dict(getattr(row, "job_metadata", None) or {})
         if metadata.get("trigger") != CONSULT_TRIGGER:
