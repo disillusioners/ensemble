@@ -1,196 +1,189 @@
-# HANDOFF — sonic-team `disk-watchdog-reclaim-fix` — v0.32.146 (stage-only, NO promote)
+# HANDOFF — sonic-team `disk-watchdog-reclaim-fix` — R2 (fix attempt 1) — v0.32.147 (stage-only, NO promote)
 
 HANDOFF_PATH = .agents/shared/planning/sonic-team/disk-watchdog-reclaim-fix/HANDOFF.md
-ABS_PATH     = /home/nea/ensemble-src-wt-dwr-integrate/.agents/shared/planning/sonic-team/disk-watchdog-reclaim-fix/HANDOFF.md
-BASE         = f3a8cb931d88b38973274d648bc381d5df2c5f9b   (= origin/latest at dispatch = the v0.32.145 tip)
-BRANCH       = feature/dwr-integrate
-TIP (code)   = 1f8d2a39c564de6359f8391a1bb9b21009a94c97   (the HANDOFF commit that follows it is DOC-ONLY)
-DIFF RANGE   = f3a8cb931..1f8d2a39c — 22 files, +852 / −78
-VERSION      = 0.32.146 (daemon/__init__.py:3, pyproject.toml:3, uv.lock:482, tests/test_api.py:231 — all four agree)
-MERGES       = slots 1,2,3,4,5 — FIVE `merge --no-ff`, ZERO conflicts
-MODULES      = A 96a87d14c · B 8c06f40c5 (bounced ONCE — see Known risks 12) · C b34724f1c · D 327606182 · E 9a9082576
-COMPLEXITY   = medium
-ARM STATE    = UNCHANGED — `ENSEMBLE_DISK_WATCHDOG_ENABLED=false` stays at the boot env. This cut is the CODE fix, NOT the re-arm.
+ABS_PATH     = /home/nea/ensemble-src-wt-dwr-r2-integrate/.agents/shared/planning/sonic-team/disk-watchdog-reclaim-fix/HANDOFF.md
+BASE         = dac9308ba0f5f1de0a6e51b581400cbedf5a86f6   (= origin/latest = the PUSHED v0.32.146 tip — never re-cut)
+BRANCH       = feature/dwr-r2-integrate
+TIP (code)   = e8b940702b2bef75cea597aad64e1635f2ac58be   (the HANDOFF commit that follows it is DOC-ONLY)
+DIFF RANGE   = dac9308ba..e8b940702 — 12 files, +572 / −13
+VERSION      = 0.32.147 (daemon/__init__.py:3, pyproject.toml:3, uv.lock:482, tests/test_api.py:231 — all four agree)
+MERGES       = slots 1,2,3,4 — FOUR `merge --no-ff`, ZERO conflicts
+MODULES      = B' fb8b7b3db · D' acbfa856c · E' 6cd72aac6 · F' 81d4b6d94
+COMPLEXITY   = medium (unchanged from R1; no handover was raised)
+ARM STATE    = UNCHANGED — `ENSEMBLE_DISK_WATCHDOG_ENABLED=false` stays at the boot env. STILL A CODE FIX, NOT THE RE-ARM.
+
+VERDICTS ON THE R1 TIP (dac9308ba) — and the disposition of every finding
+
+**REVIEW: NEEDS-REVISION** — sonic-reviewer `9d6ed661`, scope `f3a8cb931..dac9308ba` (23 files; the HANDOFF read
+in full, all 7 sections present; every claim checked by `git show/diff/grep` and byte reconstruction, no pytest).
+**TEST: FAIL** — sonic-tester `9e2b853e`: "the merged BEHAVIOUR is correct on every named clause (all five T3
+clauses verified by direct call), but the brief's REQUIRED M3 sensitivity leg cannot go RED — T3's
+`bytes_archived`-alone → 0 clause has NO acceptance node anywhere in the tree, so the whole scoped suite is blind
+to it … this is an EVIDENCE failure, not a behavioural one."
+
+| # | finding (verbatim where quoted) | owner | resolution in R2 |
+|---|---|---|---|
+| B1 | "The (c) credit split has ZERO producers, and three operator-facing texts claim otherwise." The lane skill still mandates the legacy keys (:130,:154); the FROZEN PD-4a schema is untouched; the only script producer emits legacy. "HANDOFF Known risk 1 … is FALSE … CHANGELOG … is FALSE against the merged tree." | B' (F3) + E' (F1) + this HANDOFF (F2) | **F3** — the lane skill now PRODUCES the split (one grammar line inside the ADDED block; the legacy mandate marked VOID/superseded). **F1** — the v0.32.146 CHANGELOG bullet corrected IN PLACE with a `(Corrected in v0.32.147.)` marker. **F2** — Known risk 1 and 13(b) of this document state the truth and name the grammar half as an OPEN leader-owned follow-up. |
+| A | "RULING: legacy-only → credit verbatim (fail-open) is ACCEPTABLE for THIS release; do NOT fail-close." | D' | **HONOURED** — legacy-only stays fail-open, credited verbatim; the docstring records the ruling and its reason; the CHANGELOG states it. |
+| E | "the shared `V1_3_2_LEGITIMATE_AMENDMENTS` (now 9) lost its EXACT-LENGTH assert … Test name/docstring/messages still say v1.3.2." | B' (F4) | **FIXED** — `assert len(V1_3_2_LEGITIMATE_AMENDMENTS) == 9` restored inside `test_v1_3_1_lineage_preserved_minus_named_exemptions`; the test is retitled `test_strict_superset_of_v1_3_3` (name, docstring, messages). |
+| B, C, D, F, G | "VERIFIED" (2026-12-10 block byte-identical; the class script's 4 hunks; the version string; auto_load unchanged; the schedule-fire token-stream) | — | **CARRIED UNCHANGED** — no R2 edit touches any of them. |
+| T3/M3 | "the FIFTH — `bytes_archived` ALONE must credit 0 — is exercised by NO shipped test anywhere in the tree, so the mutation `return int(archived)` … is a SURVIVING MUTANT against the whole shipped scoped suite." | D' (F5) | **FIXED** — shipped node `test_parse_archived_only_is_never_credited` (JSON + prose tiers), MUTANT-PROVEN at the tip (the planted mutant REDS it: `assert (500, []) == (0, [])`). |
+| M1, M2, M4, M5a/b, M6 | the other five mutants — all discriminate | — | **CARRIED** — re-measured at the tip by the carried pack: all six mutants still discriminate (LEG 1 = 119 shipped nodes GREEN). |
+| F1–F6 (leader) | the commission's fix list | B' / D' / E' / F' | all six applied; each fix's resolution is recorded under "What changed" below. |
+| — | the two OUT-OF-SCOPE reds the tester flagged (`test_persona_neutrality`, `test_phase8_docs_gate`) | — | proven INHERITED: identical failures at the base and at this tip (Known risks 11). |
 
 ## Files touched across modules
 
-Read from git (`git diff --name-only f3a8cb931..1f8d2a39c`) = **22 files**. Every module stayed inside its
-declared DISJOINT file set — that is why all five merges were conflict-free.
+Read from git (`git diff --name-only dac9308ba..e8b940702`) = **12 files**. Every module stayed inside its
+declared DISJOINT file set — that is why all four merges were conflict-free.
 
-- **Module A — `owner-tap-floor`** (`fix/dwr-a-ownertap` @ `96a87d14c`):
-  - `daemon/services/disk_watchdog/owner_tap.py`
-  - `tests/unit/services/disk_watchdog/test_owner_tap_floor.py` (NEW)
-- **Module B — `reclaim-same-fs-retired`** (`fix/dwr-b-samefs` @ `8c06f40c5`, TWO commits — the first was bounced, see Known risks 12):
-  - `daemon/services/disk_watchdog/fences.py`
-  - `agents/ari/skills-template/resource-threshold-response.md`
-  - `agents/ari/skill-set.yaml`
-  - `agents/maintenancer/skills-template/lane-disk-sweep.md`
-  - `agents/maintenancer/skill-set.yaml`
-  - `scripts/maintenance/disk_class_tmp_unattended.py`
-  - `tests/fixtures/resource_threshold_response/v1.3.3.md` (NEW — frozen byte capture)
+- **Module B' — `reclaim-same-fs-retired` (R2)** (`fix/dwr-r2-b-samefs` @ `fb8b7b3db`, slot 1) — F3 + F4:
+  - `agents/maintenancer/skills-template/lane-disk-sweep.md` (+2, −0 — purely additive inside the ADDED block)
   - `tests/unit/test_resource_threshold_response_revision.py`
-  - `tests/unit/test_ari_manifest_autoload_off.py`
-  - `tests/unit/test_disk_sweep_fence.py`
-  - `tests/unit/services/disk_watchdog/test_reclaim_same_fs_retired.py` (NEW — the acceptance pin)
-- **Module C — `wording-truth`** (`fix/dwr-c-wording` @ `b34724f1c`):
-  - `daemon/services/schedule_fire_notify.py`
-  - `.agents/shared/planning/sonic-team/ari-wedge-d7-d8-followup/HANDOFF.md`
-- **Module D — `lane-credit-split`** (`fix/dwr-d-credit` @ `327606182`):
-  - `daemon/services/disk_watchdog/lane_state.py`
-  - `tests/unit/services/disk_watchdog/test_lane_state.py`
-- **Module E — `release-vehicle`** (`fix/dwr-e-release` @ `9a9082576`):
-  - `daemon/__init__.py` · `pyproject.toml` · `uv.lock` · `tests/test_api.py` · `CHANGELOG.md`
+- **Module D' — `lane-credit-split` (R2)** (`fix/dwr-r2-d-credit` @ `acbfa856c`, slot 2) — F5 + the semantics doc:
+  - `daemon/services/disk_watchdog/lane_state.py` (+24, −0 — one hunk, inside the MODULE DOCSTRING only)
+  - `tests/unit/services/disk_watchdog/test_lane_state.py` (+19, −0)
+- **Module E' — `release-vehicle` (R2)** (`fix/dwr-r2-e-release` @ `6cd72aac6`, slot 3) — F1 + the vehicle:
+  - `CHANGELOG.md` · `daemon/__init__.py` · `pyproject.toml` · `uv.lock` · `tests/test_api.py`
+- **Module F' — `test-assets` (R2)** (`fix/dwr-r2-f-assets` @ `81d4b6d94`, slot 4) — F6:
+  - `test/packs/sonic_dwr_reclaim_mutation_sensitivity_unit_test.sh` (NEW, mode 100755)
+  - `.agents/tester/RESULTS/sonic-disk-watchdog-reclaim-fix-results.md` (NEW)
+  - `.agents/tester/PACKS.md` (+10, −0 — one block, the prior first block unmoved)
 
 ## What changed
 
-**1. THE BLOCKER — a same-filesystem move is no longer a reclaim action.** The watchdog's reclaim lanes MOVED
-files into `/home/nea/reclaim-archive`, which lives on the SAME filesystem as everything else (`/dev/sda1` on `/`
-— this host has NO other data volume), so a move freed ZERO bytes: `used_ratio` never changed, the cap leg's
-sustained-breach verdict never cleared, the owner-tap notices kept firing, the hourly backstop kept spawning
-ari, and the D8 trap kept re-arming. A same-filesystem move is now RETIRED as a reclaim action. An artifact
-admissible under the Emperor's per-class rulings (2026-12-05), the registration fence and the 48h recency
-floor is DELETED; anything not obviously garbage — or any class whose own ruling says archive — is LEFT IN
-PLACE and REPORTED, never moved. The per-class rulings are NOT touched. The retirement covers four surfaces:
-the fence text carried verbatim in every commission (`daemon/services/disk_watchdog/fences.py` `FENCE_TEXT` —
-`/home/nea/reclaim-archive` REMAINS in `NEVER_RECLAIMABLE`, so the protected path is still named and the
-containment pin `test_k4a_behavioral_pins.py::test_commission_ends_with_bare_kind_token` still passes); the ari
-threshold-response skill (v1.3.3 → **v1.3.4**, frontmatter `auto_load: true` and the manifest `auto_load: false`
-both unchanged); the maintenancer disk-sweep lane skill (v1.2.0 → **v1.3.0**, the new rule added as a
-`BEGIN ADDED 2026-12-25` block that marks the "archive-first" gate VOID for this lane — the ported prose and the
-2026-12-01/03/10 blocks are byte-identical to base); and the class script
-`scripts/maintenance/disk_class_tmp_unattended.py`, whose `--archive-dir` branch used to `shutil.move` the
-candidate into the archive — it now FAILS LOUDLY (named refusal, exit 2, NO removals performed) and the
-default path DELETES after the manifest. The giter worktree-reclaim path is deliberately OUT OF SCOPE: its
-`ARCHIVE_MODE` archives a diff + untracked tarball and REMOVES the checkout, so it already frees bytes.
+**R1's content is IN this tree and unchanged** — the same-filesystem reclaim retirement, the owner-tap
+measured-size floor, the lane credit split, the two wording corrections, the v0.32.146 vehicle. R2 changed FOUR
+things on top of it, and nothing else.
 
-**2. The owner-tap size floor now binds on the MEASURED size.** `_entry_record` skipped the floor check whenever
-the bounded directory walk exhausted its entry/time budget (`size_exact=False`), so a directory of many SMALL
-files qualified REGARDLESS of the 300 MB `owner_size_floor_bytes` — a 46 MB pytest scratch dir wedged a tester
-(it was 944 KB by the time anyone looked). The gate is now `if size < floor_bytes: return None`: a truncated
-walk yields a LOWER BOUND, a lower bound at or above the floor still qualifies (`size_exact=False`), a lower
-bound below it does NOT — "unknown, at least X" must not earn the right to interrupt an owner. Both docstrings
-(`_walk_size`, `scan_tmp_entries`) now state that contract.
+**1. The CHANGELOG now tells the truth about the (c) split (F1).** The v0.32.146 bullet claimed "the PD-4a lane
+report is split into deleted bytes and archived bytes" — FALSE against that merged tree: the CLASSIFIER was
+split-ready, but NO producer emitted the split (the PD-4a schema is FROZEN, and the producer grammar lands
+only here). That bullet is corrected IN PLACE with a visible `(Corrected in v0.32.147.)` marker; the pushed
+`v0.32.146` tag is NOT re-cut (house rule) — the trunk CHANGELOG.md is corrected, the tag still carries the old
+wording. The corrected bullet states: the classifier is split-ready; no producer emits the split yet; a
+legacy-only report is credited VERBATIM and stays UNCORROBORATED — deliberately FAIL-OPEN; the credit
+behaviour is UNCHANGED for every existing producer; the measured free-space delta was considered and declined
+(this volume oscillates across the cap within minutes, so a plain `min(claimed, measured)` would manufacture
+false no-ops).
 
-**3. The lane classifier credits DELETED bytes only.** `daemon/services/disk_watchdog/lane_state.py`
-`parse_reclaimed_bytes` now understands the split PD-4a report: `bytes_deleted` is credited, `bytes_archived` is
-NEVER credited, `bytes_reclaimed` + `bytes_archived` credit the difference, and a report carrying ONLY the
-legacy `bytes_reclaimed` key is credited exactly as before (uncorroborated — see Known risks 1). All four
-parser tiers (JSON envelope, fenced block, embedded object, bare regex) read the split. `classify_outcome`'s
-semantics are unchanged.
+**2. The lane skill now PRODUCES the split (F3) — the (c) companion's producer half.** One grammar line inside the
+existing `BEGIN ADDED 2026-12-25` block of `agents/maintenancer/skills-template/lane-disk-sweep.md`: report
+`bytes_deleted` AND `bytes_archived` (0 is a VALUE, never an omission) ALONGSIDE `bytes_reclaimed`; DEFINE
+`bytes_reclaimed` = deleted + archived (the INCLUSIVE SUM); and the legacy-keys-only mandate earlier in the
+same file (the `- metrics carries BOTH bytes_reclaimed AND inodes_reclaimed` bullet and the `df`-before/after
+sentence) is hereby marked VOID/superseded. Pin-safe by construction: the marker-integrity chain strips that
+whole block BY NAME, so the recovered v1.1.0 row is unchanged (23,563 B / sha256 `b7a23d94…`) and the file diff
+is **+2 / −0** — the ported prose and the 2026-12-01/03/10 blocks are byte-untouched.
 
-**4. Two wording corrections (zero behaviour change).** (a) `daemon/services/schedule_fire_notify.py`: the D8
-BUSY-TARGET GUARD comment claimed "the notice is DEFERRED, never dropped … the next recurrence re-offers it",
-while the code records `_metrics.record_dropped(...)` with `skipped_reason="instance-busy"` /
-`dropped_reason="creator_busy:<status>"` and returns — the occurrence IS dropped and a ONE-SHOT fire is never
-re-offered. The comment now matches the code exactly. (b) The prior commission's HANDOFF Known risk 13 is
-corrected IN PLACE with a visible "(corrected 2026-12-25)" marker: the abort path's queued → done JobItem
-transition is confirmed; the "the claim path only considers instances in the live set (running / paused /
-waiting_children)" parenthetical is CORRECTED (the claim path EXCLUDES instances whose status is paused or
-terminated — it does NOT whitelist a live set; the running/paused/waiting_children triple is the
-`_LIVE_INSTANCE_NOT_EXISTS_GUARD` of `reconcile_turn_mirror`, a different site); and the "recovery sweep" that
-cancels orphaned PENDING tasks is CONFIRMED to exist (`JobRecoveryService.reconcile_drift_states` Pattern (d),
-`orphan_pending_terminal_job`, wired in `daemon/api.py`) — on the recovery cadence, not at abort time.
+**3. The archived-only clause is now PINNED (F5) — the tester's EVIDENCE gap closed.** `bytes_archived` alone must
+credit ZERO and was exercised by NO shipped test: the mutation `return int(archived)` in `_credit_from_values`
+SURVIVED the whole scoped suite (the failure-set digest was byte-identical with the mutant applied). A shipped
+node `test_parse_archived_only_is_never_credited` now pins it in the JSON and the prose tiers, and it is
+MUTANT-PROVEN.
 
-**5. The release vehicle.** Version 0.32.145 → 0.32.146 at the four version sites; the `## [v0.32.146]`
-CHANGELOG entry sits above `## [v0.32.145]`. **No code change flips the arm default** — the watchdog stays
-DISABLED at the boot env, and re-arming is the operator's call after the promote.
+**4. The credit semantics are documented where the code lives.** The `lane_state.py` module docstring now records
+the hazards the rule rests on: **INCLUSIVE vs DELTA** (the classifier credits `bytes_reclaimed − bytes_archived`,
+correct only if `bytes_reclaimed` is INCLUSIVE — the lane's own `df`-before/after measurement is a free-space
+DELTA in which a same-filesystem move contributes 0, so a producer reporting a DELTA and also reporting
+`bytes_archived` would be UNDER-credited, fail-closed into the anti-runaway backoff); **df vs SUM** (the df delta
+measures what was FREED, the sum measures what was TOUCHED — the two differ exactly for a same-filesystem move:
+0 freed, full size touched); **FAIL-OPEN on legacy** (leader ruling A, verbatim in substance); and the **PD-4a
+schema itself is FROZEN** with the split's producer grammar an OPEN leader-owned follow-up. The parser,
+`_credit_from_values` and `classify_outcome` are byte-for-byte unchanged.
+
+**5. The revision pin regained its exact-length assert and its title (F4).** `assert len(V1_3_2_LEGITIMATE_AMENDMENTS) == 9`
+now sits inside `test_v1_3_1_lineage_preserved_minus_named_exemptions` (the test that CONSUMES the shared list
+while its docstring claims "EXACT length"), and `test_strict_superset_of_v1_3_2` is retitled to
+`test_strict_superset_of_v1_3_3` in its name, docstring and assertion messages.
+
+**6. The tester assets are carried (F6).** The sonic tester's mutation-sensitivity gate pack, its RESULTS record
+and its PACKS.md block are now IN the tree, byte-identical (pack sha256 `d7c9c80e…`, mode 100755; RESULTS
+`de250dd5…`; the PACKS.md block `dd5ab34d…` = the source's lines 1-10, inserted at the TOP of a NEWEST-FIRST
+ledger; +10 / −0, no other block touched). The source files in the MAIN CHECKOUT were READ, never staged,
+never committed.
+
+**7. The vehicle.** Version 0.32.146 → 0.32.147 at the four sites; the `## [v0.32.147]` entry sits above
+`## [v0.32.146]`.
 
 ## What is UNTESTED
 
-- **The live skill re-seed.** `daemon/services/skill_seed_service.py` re-seeds a `skill_bank` row only when the
-  MANIFEST version is strictly higher (a same-version re-seed is skipped). Both skills were bumped (ari
-  1.3.4, maintenancer 1.3.0) so the new bodies WILL reach the live agent — but only at the next daemon boot.
-  Until then the live rows still carry the old body. NOT verified here (a daemon restart is out of this lane).
-- **End-to-end reclaim-lane behaviour on the real volume.** No reclaim was executed, no candidate was deleted, no
-  lane was dispatched, no owner was notified. The pin proves the INSTRUCTION is gone; it does not prove a lane
-  now frees bytes.
-- **The (c) credit split at the settle call site.** `service.py` reads the parse result and then calls
-  `classify_outcome`; the split is verified at PARSER level only (26 tests in `test_lane_state.py`), not against
-  a real PD-4a envelope flowing through the service.
-- **The owner-tap interruption path end-to-end.** The floor gate is unit-pinned (negative + positive control,
-  mutant-proven); no live owner was ever notified, and the 46 MB incident shape was not reproduced against a
-  running daemon.
-- **The stage and the promote.** The stage is a build, not a test; the promote is the OPERATOR's ceremony and
-  was NOT performed here.
-- **`deleted_open.py`** was read and deliberately left untouched (Known risks 2) — no leg exercises it.
+- **The live skill re-seed.** The seed service re-seeds a `skill_bank` row only when the MANIFEST version is
+  strictly higher. The lane skill's manifest version was NOT bumped in R2 (the F3 line is body-only, inside the
+  ADDED block), so the NEW producer grammar reaches the live agent only at the next manifest version bump — the
+  grammar is IN THE TREE but NOT YET IN THE LIVE ROW. NOT verified here (a daemon restart is out of this lane).
+  **This is the honest limit of F3 in this release: the grammar exists, the live row does not yet carry it.**
+- **No producer adopts the split yet.** The only script producer (`scripts/maintenance/disk_class_ephemeral.py`)
+  still emits the legacy keys, and the PD-4a schema is frozen — so the split is still UNEXERCISED end to end.
+- **End-to-end reclaim-lane behaviour on the real volume.** No reclaim was executed, no candidate deleted, no lane
+  dispatched, no owner notified. The pins prove the INSTRUCTION and the CLASSIFIER, not a lane that frees bytes.
+- **The (c) credit split at the settle call site.** Parser-level only; no real PD-4a envelope flowed through
+  `service._settle_completed_lane` → `classify_outcome` → `record_outcome`.
+- **The fenced-block and embedded-object tiers are not separately asserted** with an archived-only report (they
+  share the branch that the mutation kills) — a stated limit of the F5 node.
+- **The stage and the promote.** The stage is a build; the promote is the OPERATOR's ceremony and was NOT done.
+- **`deleted_open.py`** was read and deliberately left untouched (Known risks 5) — no leg exercises it.
 
 ## Known risks
 
-1. **The (c) decision, and its residual.** Shape (i) — bound the lane credit by the MEASURED free-space delta
-   across the lane — was **DECLINED**: on this box the volume OSCILLATES across the cap within minutes (the
-   team's own scratch: ~4 GB `/tmp/sonic-d7d8` plus several GB more), so a plain `min(claimed, measured)` would
-   manufacture FALSE no-ops and DOUBLE the watchdog's anti-runaway backoff — worse, not better. Shape (ii) is
-   ADOPTED (deleted bytes vs archived bytes). **The residual, named not hidden:** a lane report that carries ONLY
-   the legacy `bytes_reclaimed` key is still credited verbatim — it is UNCORROBORATED, and a lane that only
-   MOVED files could still claim a large `bytes_reclaimed`. The split keys must be reported for the credit to be
-   trustworthy; the grammar side of the split is stated in the lane skill (module B).
-2. **`deleted_open.py` was NOT touched** — its `size_exact` is a /proc fd-size concept (there is NO
-   `floor_bytes` in that module), so the owner-tap floor-bypass defect is NOT present there. Its `size_exact`
-   readers (:233, :257, :271, :350) are formatting/ordering uses, not a qualification path. The `owner_tap.py`
-   readers at :1053 / :1393 / :1484 were READ and confirmed to be formatting helpers — no bypass.
-3. **The busy-status triplication is CARRIED** (not fixed here): the busy status set is still duplicated in
-   `owner_tap.py`, `alerts.py` and `schedule_fire_notify.py`, and `daemon/constants.py` is SHA256-sealed. Module
-   C touched `schedule_fire_notify.py` COMMENT-ONLY and changed no behaviour.
-4. **F2 is OPEN BY DESIGN.** No `--f2-verified-closed` attestation was produced, implied or fabricated.
-5. **The watchdog stays DISABLED.** `ENSEMBLE_DISK_WATCHDOG_ENABLED=false` is unchanged at the boot env and no
-   code change flips the arm default. THIS CUT IS THE ENABLER, NOT THE ENABLEMENT: re-arming before the
-   promote of this vehicle brings the notice storm back.
-6. **Stage-only.** NOT promoted. The live daemon still carries the pre-fix code; nothing here is live until the
-   operator runs the promote ceremony (`releases/current` untouched by this cut).
-7. **The base→tip test delta is a FIX, not a wash** — and the reason matters. BASE: 17 failed / 807 passed
-   (failure-id set sha256 `bbafe39711e6644d10001b16ae8974e12e4beb5475a84a85b8c707c165cff1af`); TIP: 16 failed /
-   821 passed (set sha256 `dfc08b7d0c621eed8e55d66846e0e04ee4541d51d5fa81faccba3789a3546676`); COMMON 16,
-   FIXED 1, **NET-NEW 0**. The single FIXED id is
-   `tests/unit/test_disk_sweep_fence.py::test_lane_disk_sweep_marker_integrity` — it was RED AT BASE (the
-   2026-12-10 lane added an ADDED block to `lane-disk-sweep.md` without adding the chain's strip step for it:
-   base recovered 25,089 B / sha256 `bc643fae…` against the pin's expected 23,563 B / `b7a23d94…`) and this cut
-   repairs it HONESTLY, by adding the missing strip step (each ADDED block must be stripped TOGETHER WITH the
-   one blank line preceding its BEGIN marker). The pin's expected values were NOT retuned. The remaining 16 are
-   inherited: 14 `tests/test_api.py` ids (async fixture / event-loop drift) + the 2 known terminal-write census
-   ids. (The prior commission measured a 13-id set, sha256 `e55a33f1…`, over a different 36-file blast scope;
-   the census pair is common to both measurements.)
-8. **The scratch root changes the fence suite's result.** With pytest's DEFAULT scratch root (inside the repo)
-   `tests/unit/test_disk_sweep_fence.py` shows 21 ENVIRONMENTAL failures at base AND at tip — the fence refuses
-   any candidate that lives under a REGISTERED worktree, and the fixture's candidates live inside the worktree
-   (rc 4 instead of rc 0). Both legs of the delta above ran with an OUT-OF-REPO `--basetemp`; the tip tree shows
-   0 failures in that file with the same setting. This is a scratch-root interaction, not a defect.
-9. **The giter worktree-reclaim path still carries the old archive-first wording** (out of scope by instruction).
-   It is SAFE there — that path archives a diff + tarball and REMOVES the checkout, so it frees bytes — but an
-   operator grepping the repo for "archive-first" will still find it, and `/home/nea/reclaim-archive` stays
-   PROTECTED in `scripts/maintenance/disk_sweep_fence.sh` (unchanged, by instruction).
-10. **The frozen fixtures were BUMPED, never edited.** `tests/fixtures/resource_threshold_response/v1.2.2.md`,
-    `v1.3.1.md` and `v1.3.2.md` are byte-untouched; the NEW `v1.3.3.md` captures the v1.3.3 body, and the three
-    lineage pins each gained a NAMED, EXACT-LENGTH amendment for the one line the v1.3.4 edit legitimately
-    changed. The ari skill's frontmatter `auto_load: true` and the manifest's `auto_load: false` are unchanged.
-11. **The skill-version bump is the delivery mechanism and it is load-bearing.** The seed service compares the
-    MANIFEST version; a same-version re-seed is SKIPPED. Both manifests were bumped (ari 1.3.4, lane-disk-sweep
-    1.3.0) so the new bodies reach the live agent; the manifest `auto_load` flags are untouched, so the re-seed
-    cannot re-enable auto-load.
-12. **PROCESS RISK, disclosed (mine).** Module B's FIRST commit deleted the `2026-12-10` ADDED block from
-    `lane-disk-sweep.md` — the lane's operator-facing recipe for the `tmp-first-level-unattended` class, i.e.
-    the very class whose script the same module changed — to make the marker-integrity digest land. That was
-    wrong and was NOT in the brief. I bounced it (the instance was revived, one revision, no re-dispatch of any
-    other module); the block is now restored BYTE-FOR-BYTE (sha256 `6b14bbc33458499790bb427a9a2f9f78b994c24f505871fd0283ebca2b6406e8`
-    at base lines 269-279) and the pin is fixed by the missing strip step instead. A pin must never be satisfied
-    by deleting content — and the recovered v1.1.0 row is again byte-identical to the pin's expectation.
-13. **Integration seams created by the merge, all unexercised:** (a) the two skill bodies and the daemon's
-    `FENCE_TEXT` now carry the same rule in three places — a future edit to one does not update the others (no
-    cross-artifact parity pin exists); (b) the lane skill's metrics grammar and the classifier's credit rule are
-    two halves of one contract (module B's text, module D's parser) with no shared pin; (c) the CHANGELOG entry
-    describes the merged result and was authored against the briefs, not re-read against the merged tree.
-14. **No `--f2-verified-closed` attestation, no promote, no daemon restart, no live contact** — by instruction.
+1. **The (c) decision and its two residuals, named.** Shape (i) (bound the credit by the MEASURED free-space
+   delta) stays **DECLINED** — the volume oscillates across the cap within minutes, so `min(claimed, measured)`
+   would manufacture false no-ops and DOUBLE the anti-runaway backoff. Shape (ii) is ADOPTED and now has a
+   PRODUCER GRAMMAR (F3). **Residual 1:** a legacy-only report is still credited VERBATIM and remains
+   UNCORROBORATED — deliberately FAIL-OPEN per the leader's ruling A (fail-closing would classify every
+   productive lane as a no-op and drive the backoff). **Residual 2 (the grammar follow-up, LEADER-OWNED):** the
+   PD-4a schema itself is FROZEN (`.agents/shared/planning/maintenance-system/decisions.md:39-46`) — the split
+   is stated in the LANE's own skill only; a schema-level change (and the script producer
+   `scripts/maintenance/disk_class_ephemeral.py`, which still emits the legacy keys) is an OPEN follow-up, NOT
+   fixed here. The F3 line defines `bytes_reclaimed` as the INCLUSIVE SUM precisely so that a future producer
+   cannot under-credit itself; the inclusive-vs-delta semantics MUST be pinned in the schema before any
+   producer adopts `bytes_archived`.
+2. **The df-vs-sum AMBIGUITY, named.** The df delta measures what was FREED; the sum measures what was TOUCHED.
+   The two differ exactly for a same-filesystem move (0 freed, full size touched). The lane's weekly procedure
+   still measures with `df` before/after, so a future producer that reports a df DELTA alongside
+   `bytes_archived` would be UNDER-credited. The F3 grammar forbids that by definition (inclusive sum) — but the
+   SCHEMA still has to say it.
+3. **The lane skill's manifest version was not bumped in R2**, so the live `skill_bank` row does not yet carry the
+   F3 grammar (see What is UNTESTED). The next manifest bump carries it.
+4. **The v0.32.146 tag is IMMUTABLE and carries the false wording.** Its CHANGELOG bullet was corrected IN PLACE
+   in the trunk only; the pushed tag still says "the PD-4a lane report is split". **v0.32.146 is SUPERSEDED** by
+   this vehicle and must never be promoted — its stage tree is reported as a stray (see the release report) and
+   stays registered, G3-protected, until the ceremony/reclaim lane disposes of it.
+5. **`deleted_open.py` was NOT touched** — its `size_exact` is a /proc fd-size concept (no `floor_bytes` in that
+   module), so the owner-tap floor-bypass defect is not present there.
+6. **The busy-status triplication is CARRIED** (not fixed here): the busy status set is still duplicated in
+   `owner_tap.py`, `alerts.py` and `schedule_fire_notify.py`; `daemon/constants.py` is SHA256-sealed.
+7. **F2 is OPEN BY DESIGN.** No `--f2-verified-closed` attestation was produced, implied or fabricated.
+8. **The watchdog stays DISABLED.** `ENSEMBLE_DISK_WATCHDOG_ENABLED=false` is unchanged and no code change flips
+   the arm default. THIS CUT IS THE ENABLER, NOT THE ENABLEMENT — re-arming before the promote of this vehicle
+   brings the notice storm back.
+9. **Stage-only.** NOT promoted; the live daemon still carries the pre-fix code; `releases/current` untouched.
+10. **PACK HYGIENE DEFECT (anomaly 7157392a, minor; recorded, NOT fixed here).** Every successful run of the
+    carried pack leaves a STALE prunable worktree registration in the shared git registry: its `worktree remove`
+    is refused because the pack mints an untracked pack-owned pin into the mutant tree, and the `|| true` swallows
+    the refusal. The one-line fix belongs in the pack (`worktree remove --force`); the carry fence made the pack
+    byte-identical, so it was NOT applied here. Each run's stale registration was pruned; the count of
+    registrations is reported in the release report.
+11. **The two OUT-OF-SCOPE reds are proven INHERITED, not chased:** `tests/unit/test_persona_neutrality.py::test_the_shipped_trees_carry_no_persona_lore_titles`
+    and `tests/test_phase8_docs_gate.py::test_changelog_has_unreleased_section_naming_commission` fail IDENTICALLY
+    at the base `dac9308ba` and at this tip (measured: 2 failed / 11 passed on both legs). The CHANGELOG's
+    'Emperor' hit count is unchanged by this cut (44 at base, 44 at tip).
+12. **PROCESS RISK, disclosed (mine).** The R2 HANDOFF is the R1 HANDOFF's replacement at the SAME path: the
+    R1 record of the same-filesystem retirement, the owner-tap floor, the lane credit split and the two wording
+    corrections is carried FORWARD in this document rather than left in the tree — a reader of the R2 tree sees
+    one handoff, and the R1 detail survives only in the `v0.32.146` commit history.
 
 ## How to verify
 
-Run from the integration worktree `/home/nea/ensemble-src-wt-dwr-integrate` (or any checkout at `1f8d2a39c`).
-ALWAYS the canonical venv with `PYTHONPATH=$PWD`; scratch root OUTSIDE the tree; both sweep pins; per-variable
-env scrub (never `env -u POSTGRES_*`); import guard first.
+Run from the integration worktree `/home/nea/ensemble-src-wt-dwr-r2-integrate` (or any checkout at
+`e8b940702`). ALWAYS the canonical venv with `PYTHONPATH=$PWD`; scratch root OUTSIDE the tree; both sweep pins;
+per-variable env scrub (never `env -u POSTGRES_*`); import guard first.
 
-    cd /home/nea/ensemble-src-wt-dwr-integrate
-    PYTHONPATH=$PWD /home/nea/ensemble-src/.venv/bin/python -c "import daemon; print(daemon.__file__)"   # must print THIS tree
+    cd /home/nea/ensemble-src-wt-dwr-r2-integrate
+    PYTHONPATH=$PWD /home/nea/ensemble-src/.venv/bin/python -c "import daemon; print(daemon.__file__)"
     PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$PWD ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 ENSEMBLE_RAM_GUARD=0 \
       ENSEMBLE_SELF_ENV=dev /home/nea/ensemble-src/.venv/bin/python -m pytest -p no:cacheprovider \
-      --basetemp=/tmp/dwr-verify -q --timeout=120 -rf \
+      --basetemp=/tmp/dwr-r2-verify -q --timeout=120 -rf \
       tests/unit/services/disk_watchdog \
       tests/unit/test_resource_threshold_response_revision.py \
       tests/unit/test_ari_manifest_autoload_off.py \
@@ -202,37 +195,43 @@ env scrub (never `env -u POSTGRES_*`); import guard first.
       tests/test_api.py \
       tests/job_queue/test_terminal_write_census.py
 
-MEASURED on the merged tree `1f8d2a39c` with that exact command (out-of-repo `--basetemp`): **16 failed / 821
-passed (163.99 s)** — the same 16 inherited ids as the base, NET-NEW 0.
+MEASURED at this tip `e8b940702` with that exact command (out-of-repo `--basetemp`): **16 failed / 822 passed
+(152.77 s)** — the 16 inherited ids, unchanged; the +1 over the base is module D's new node, GREEN.
 
-The three NEW pins, and their mutants:
+The carried gate pack (registered in `.agents/tester/PACKS.md`):
 
-| Pin | File | Mutant that must go RED |
-|---|---|---|
-| owner-tap floor (negative + positive control) | `tests/unit/services/disk_watchdog/test_owner_tap_floor.py` | restore `size_exact and ` in `_entry_record` → the NEGATIVE test goes RED |
-| no same-fs archive instruction (fence text + both lane skills + the script) | `tests/unit/services/disk_watchdog/test_reclaim_same_fs_retired.py` | restore the old `"- Archive-first: anything not obviously garbage is archived to /home/nea/reclaim-archive (never deleted in the same pass).\n"` line into `FENCE_TEXT` → the pin goes RED |
-| lane credit split (deleted vs archived) | `tests/unit/services/disk_watchdog/test_lane_state.py` | credit `bytes_archived` → the archived-bytes cases go RED |
+    cd /home/nea/ensemble-src-wt-dwr-r2-integrate && PYTHON_BIN=/home/nea/ensemble-src/.venv/bin/python timeout 600 bash test/packs/sonic_dwr_reclaim_mutation_sensitivity_unit_test.sh
 
-Also check by eye: `grep -rn "Archive-first\|archived to\|archived into" daemon/services/disk_watchdog/fences.py
-agents/ari/skills-template/resource-threshold-response.md agents/maintenancer/skills-template/lane-disk-sweep.md`
-must return nothing that instructs a move; `/home/nea/reclaim-archive` must STILL be named in
-`NEVER_RECLAIMABLE` and in the skills' PROTECTED PATHS tables.
+MEASURED at this tip: **`RESULT: PASS`** (exit 0) — LEG 1 = **119** shipped acceptance nodes GREEN (the base's
+118 + module D's new node), LEG 3 = the pack-owned archived-only pin GREEN (not vacuous), and **all SIX mutants
+DISCRIMINATE** (P1-M1 owner-tap floor · P1-M2 FENCE_TEXT · P1-M3 archived-only credits 0 · P1-M4 the archived
+subtraction · P1-M5 the marker-integrity strip chain · P1-M6 the class script's same-fs move).
+
+The R2 self-proofs, as measured by the developer at this tip:
+
+| self-proof | result |
+|---|---|
+| **M3** — `return int(archived)` planted in `_credit_from_values` | the new node `test_parse_archived_only_is_never_credited` goes **RED** (`assert (500, []) == (0, [])`) — the blind spot is closed |
+| `assert len(V1_3_2_LEGITIMATE_AMENDMENTS) == 9` | holds (the shared list carries exactly 9 entries) |
+| the marker-integrity pin with the F3 line inside the ADDED block | **GREEN** — the recovered v1.1.0 row is still 23,563 B / sha256 `b7a23d94…`; the F3 line is stripped with its block |
+| the delta | BASE `dac9308ba` 16 failed / 821 passed, set sha256 `dfc08b7d0c621eed8e55d66846e0e04ee4541d51d5fa81faccba3789a3546676` → TIP 16 failed / 822 passed, the SAME set sha256 — **COMMON 16, FIXED 0, NET-NEW 0**, every new node green |
 
 ## Bash-raises used
 
 NONE. The frozen `[sonic-bash-rule-v1]` default (≤600 s per command) was never exceeded by a blocking call. The
-two long test legs (base 163.65 s, tip 163.99 s) ran as BACKGROUND `proc_run` jobs, never as blocking bash
-calls, and neither reached the 600 s bound — no raise was consumed. The stage's FE build + PyInstaller legs are
-recorded in the release report, not here.
+three long legs (the R2 base 151.81 s, the R2 tip 152.77 s, and the gate pack) ran as BACKGROUND `proc_run` jobs,
+never as blocking bash calls. The stage's FE build + PyInstaller legs are recorded in the release report, not
+here.
 
 ## Complexity self-assessment
 
-**medium** — and it stays `medium`; it was never raised to `high`, so there is no override to disclose. The
-weight was in the COUPLING of module B, not in the volume of code: the same-filesystem retirement has to land in
-FOUR artifacts that are pinned to each other (the daemon's `FENCE_TEXT`, two skill bodies whose versions drive a
-live re-seed, a script that performed the move, and a frozen-fixture lineage whose exemption lists are asserted
-at EXACT length) — one wrong move there and the pins either redden or, worse, go green by deleting content
-(which is exactly what module B's first commit did, and what the bounce undid). The second weight was the
-owner-tap floor fix, which is small in code but is a BEHAVIOURAL narrowing of a notice path that has already
-wedged a tester once. The lane-credit split was deliberately scoped to the classifier only, with the (c) shape
-(i) declined on measured grounds (Known risks 1) rather than shipped on judgement.
+**medium** — unchanged from R1, and it stays `medium`; it was never raised to `high`, so there is no override to
+disclose. R2's weight was NOT in code volume (12 files, +572 / −13, four small modules) but in THREE couplings
+that had to be got right at once: (1) the F3 grammar line must land INSIDE the ADDED block so the sha-pinned
+marker-integrity chain still recovers the v1.1.0 row byte-for-byte — a line one position too high or too low
+reddens a pin that has been green since 2026-12-10; (2) the F5 node must be MUTANT-PROVEN, because the whole
+point of the round is that a green leg which cannot distinguish broken from working is not a pass — a node that
+merely restates the implementation would have re-created the very blindness the tester measured; (3) the CHANGELOG
+correction lands on an ALREADY-PUSHED release, so the truth has to be stated in the trunk without re-cutting the
+tag. The lane-credit split itself was deliberately left at "classifier + lane grammar", with the FROZEN PD-4a
+schema named as an OPEN leader-owned follow-up rather than quietly edited.
