@@ -58,7 +58,7 @@ async def test_run_mid_cycle_deferred_then_delivered(engine, tmp_path):
     entry = _make_entry(tmp_path, size=4096)
     proc_root = _make_holder(tmp_path, entry)
     task, _ = _seed_task(engine, status="running")
-    manager = FakeManager(instances=[_live_instance()], spawn_rows=[_spawn_row()])
+    manager = FakeManager(instances=[_live_instance(status="idle")], spawn_rows=[_spawn_row()])
     service = FakeService(engine=engine, manager=manager)
 
     result = await owner_tap.run_owner_tap(
@@ -97,7 +97,7 @@ async def test_run_mid_cycle_deferred_then_delivered(engine, tmp_path):
 async def test_run_idle_owner_delivered_first(engine, tmp_path):
     entry = _make_entry(tmp_path, size=4096)
     proc_root = _make_holder(tmp_path, entry)
-    manager = FakeManager(instances=[_live_instance()], spawn_rows=[_spawn_row()])
+    manager = FakeManager(instances=[_live_instance(status="idle")], spawn_rows=[_spawn_row()])
     service = FakeService(engine=engine, manager=manager)
     result = await owner_tap.run_owner_tap(
         service,
@@ -114,7 +114,7 @@ async def test_run_query_error_fail_open(engine, tmp_path):
     # no Task table -> query error -> fail-open (delivered)
     entry = _make_entry(tmp_path, size=4096)
     proc_root = _make_holder(tmp_path, entry)
-    manager = FakeManager(instances=[_live_instance()], spawn_rows=[_spawn_row()])
+    manager = FakeManager(instances=[_live_instance(status="idle")], spawn_rows=[_spawn_row()])
     service = FakeService(engine=engine, manager=manager)
     # drop task table if exists
     try:
@@ -145,7 +145,7 @@ async def test_run_active_job_mid_cycle_deferred(engine, tmp_path):
         session.commit()
     # backing task running
     _seed_task(engine, status="running", work_id=job_id)
-    manager = FakeManager(instances=[_live_instance()], spawn_rows=[_spawn_row()])
+    manager = FakeManager(instances=[_live_instance(status="idle")], spawn_rows=[_spawn_row()])
     service = FakeService(engine=engine, manager=manager)
     result = await owner_tap.run_owner_tap(
         service,
@@ -180,7 +180,7 @@ def _scan():
 @pytest.mark.asyncio
 async def test_deleted_open_mid_cycle_deferred_then_delivered(engine):
     _seed_task(engine, status="running")
-    manager = FakeManager(instances=[_live_instance()])
+    manager = FakeManager(instances=[_live_instance(status="idle")])
     service = FakeService(engine=engine, manager=manager)
     sent = await owner_tap.notify_deleted_open_holders(service, _scan())
     assert sent == []
@@ -207,7 +207,7 @@ async def test_deleted_open_mid_cycle_deferred_then_delivered(engine):
 
 @pytest.mark.asyncio
 async def test_deleted_open_idle_delivered_first(engine):
-    manager = FakeManager(instances=[_live_instance()])
+    manager = FakeManager(instances=[_live_instance(status="idle")])
     service = FakeService(engine=engine, manager=manager)
     sent = await owner_tap.notify_deleted_open_holders(service, _scan())
     assert len(sent) == 1
@@ -215,7 +215,7 @@ async def test_deleted_open_idle_delivered_first(engine):
 
 @pytest.mark.asyncio
 async def test_deleted_open_query_error_fail_open(engine):
-    manager = FakeManager(instances=[_live_instance()])
+    manager = FakeManager(instances=[_live_instance(status="idle")])
     service = FakeService(engine=engine, manager=manager)
     try:
         Task.__table__.drop(engine, checkfirst=True)
