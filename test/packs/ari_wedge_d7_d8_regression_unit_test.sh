@@ -183,7 +183,7 @@ SCRUB=(
 
 START=$(date +%s)
 OUT="${SCRATCH_ROOT}/pytest-output.log"
-echo "--- LEG 1: the five ari-wedge D7/D8 regression suites ---"
+echo "--- LEG 1: the nine ari-wedge D7/D8 regression suites ---"
 timeout 280 env \
   "${SCRUB[@]}" \
   ENSEMBLE_SELF_ENV=dev \
