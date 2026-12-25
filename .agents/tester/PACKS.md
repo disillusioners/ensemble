@@ -1,3 +1,13 @@
+<!-- sonic-install-snapshot-scope-step1-20261226-begin -->
+## INSTALL-SNAPSHOT SCOPE STEP 1 — lane `sonic/install-snapshot-scope-step1` (base `f9552a29c`; tip `217180e0e` = origin/latest, v0.32.147, NO release/tag/stage) (2026-12-26 — NEWEST-FIRST, supersedes NOTHING)
+
+> **What this block registers.** The hermetic scope contract for `scripts/protection/ensemble-install-snapshot.sh` (Step 1 of the install-snapshot replacement — script scope change only, NO daemon work): the EXCLUDES array (`--exclude '/releases/v0.32.*/'` as a flag+glob PAIR), the RETAIN=7 default (96→7), BOTH rsync branches (first-snapshot + link-dest) referencing `${EXCLUDES[@]}`, the survival/absence shape of a snapshot AND a restore copy (state.json / dangling releases/current / no v0.32.* payload / data / .env / .agents/shared / RULING-3 journal-history survives), the link-dest hardlink proof, and the mutation-sensitivity proof (exclude line removed ⇒ payload-absent assertions go RED). Everything is extracted from the SHIPPED script by line-anchored sed; an EMPTY extraction FAILS LOUDLY. Hermetic pure bash: one mktemp dir, nothing written outside it, cleanup on exit. No sudo, no systemd, no live install path, no real restore. Tagged `sonic`.
+
+| Pack / leg | Invocation | Scope | Last run | Status |
+|---|---|---|---|---|
+| `install_snapshot_scope` (NEW 2026-12-26 — lane `sonic/install-snapshot-scope-step1`, sonic tester) | `cd $WT && timeout 600 bash test/packs/install_snapshot_scope_test.sh` (real pack `tests/test_install_snapshot_scope.sh`; `timeout` dual-layer 5-min convention) | §1 shipped-script contract (EXCLUDES flag+glob pair, RETAIN=7, BOTH branches reference `${EXCLUDES[@]}`, link-dest + --delete) · §2 synthetic install tree · §3 both branches extracted+run · §4 snap-1 scope shape · §5 snap-2 + link-dest hardlink proof · §6 restore copy scope shape · §7 mutation sensitivity (exclude removed ⇒ ≥4 RED). NOT the real restore, NOT the live deploy, NOT the host CPU accounting, NOT the header/README wording | 2026-12-26 @ tip `217180e0e` — **`RESULT: PASS`** (exit 0, **49 assertions**) | ✅ PASS (mutation-sensitive: mutant (exclude line removed) ⇒ 15 FAILs, exit 1; restored ⇒ green) |
+
+<!-- sonic-install-snapshot-scope-step1-20261226-end -->
 <!-- sonic-dwr-reclaim-mutation-20261226-begin -->
 ## DISK-WATCHDOG RECLAIM FIX — COUNTER-MUTATION SENSITIVITY (sonic tester) — lane `sonic/disk-watchdog-reclaim-fix` (tip `dac9308ba` = v0.32.146, stage-only; base `f3a8cb931`) (2026-12-26 — NEWEST-FIRST, supersedes NOTHING)
 
