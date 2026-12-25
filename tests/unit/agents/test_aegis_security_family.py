@@ -2635,7 +2635,12 @@ class TestAegisDoctrinePins:
 #: futurer prompt artifacts (soul / rule / workflow / tools_note) =
 #: 225, re-stamped in the SAME change by the ONE generator run.
 #: (Prior value before this change: 221.)
-EXPECTED_BASELINE_ROWS = 225
+#: 2026-12-26 (adaptive-team reconcile lane — merge d8ddfa75c): +12
+#: adaptive-team prompt artifacts (adaptive-leader / adaptive-planner /
+#: adaptive-reviewer — soul / rule / workflow / tools_note each) =
+#: 237, re-stamped in the SAME change by the ONE generator run.
+#: (Prior value before this change: 225.)
+EXPECTED_BASELINE_ROWS = 237
 
 
 class TestBaselineArithmetic:
@@ -2649,8 +2654,9 @@ class TestBaselineArithmetic:
         lines = [ln for ln in BASELINE_PATH.read_text(encoding="utf-8").splitlines() if ln.strip()]
         assert len(lines) == EXPECTED_BASELINE_ROWS, (
             f"baseline rows = {len(lines)}, expected {EXPECTED_BASELINE_ROWS} "
-            f"(197 = 181 base + canary's 4 + the video team's 16 — a fifth "
-            f"prompt file or a "
+            f"(237 = 181 base + canary's 4 + the sonic team's 16 + the rework's 4 "
+            f"+ video's 16 + ba's 4 + futurer's 4 + the adaptive team's 12 — a "
+            f"fifth prompt file or a "
             f"missing one moves this number)"
         )
 
