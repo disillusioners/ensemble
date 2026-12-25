@@ -223,7 +223,7 @@ BA_VERSIONED_ARTIFACTS: tuple[str, ...] = (
 )
 
 #: The pinned manifest size (the house generator's output count).
-BASELINE_EXPECTED_ENTRIES = 225
+BASELINE_EXPECTED_ENTRIES = 237
 
 #: The ari rows the seal table must carry, and whose REAL bytes it pins.
 ARI_SEAL_ROWS: tuple[str, ...] = (

@@ -1,0 +1,171 @@
+"""Census pins for the adaptive team (adaptive-leader / adaptive-planner / adaptive-reviewer)."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+AGENTS_DIR = REPO_ROOT / "agents"
+
+
+def _load_meta(agent_id: str) -> dict:
+    path = AGENTS_DIR / agent_id / "meta.json"
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _real_tool_categories() -> dict:
+    from daemon.tools._tool_registry import (
+        list_tools_by_category,
+        scan_category_module_sources_by_category,
+    )
+
+    merged = {
+        c: sorted(t)
+        for c, t in scan_category_module_sources_by_category().items()
+    }
+    for c, ts in list_tools_by_category().items():
+        merged[c] = sorted(set(merged.get(c, [])) | set(ts))
+    return merged
+
+
+def _resolved_tools(agent_id: str) -> set:
+    from daemon.tools.instance import resolve_tool_filter
+
+    meta = _load_meta(agent_id)
+    tools = meta.get("tools") or {}
+    resolved = resolve_tool_filter(
+        allow=tools.get("allow"),
+        deny=tools.get("deny"),
+        tool_categories=_real_tool_categories(),
+    )
+    return resolved or set()
+
+
+def _duty_block() -> str:
+    spec = importlib.util.spec_from_file_location(
+        "duty_prompts", REPO_ROOT / "tests" / "unit" / "test_anomaly_report_duty_prompts.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.DUTY_BLOCK
+
+
+_DUTY = _duty_block()
+
+
+def _canonical_home(agent_id: str) -> Path:
+    d = AGENTS_DIR / agent_id
+    for home in ("rule.md", "workflow.md", "soul.md"):
+        p = d / home
+        if p.is_file():
+            return p
+    raise AssertionError(f"no canonical home for {agent_id}")
+
+
+# ---------------------------------------------------------------------------
+# meta.json parses + tools.allow non-empty
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("agent_id", ["adaptive-leader", "adaptive-planner", "adaptive-reviewer"])
+def test_meta_parses_and_allow_nonempty(agent_id):
+    meta = _load_meta(agent_id)
+    assert isinstance(meta, dict)
+    assert meta.get("id") == agent_id
+    allow = (meta.get("tools") or {}).get("allow") or []
+    assert len(allow) > 0, f"{agent_id} tools.allow must be non-empty"
+
+
+# ---------------------------------------------------------------------------
+# duty block byte-identical and last
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("agent_id", ["adaptive-leader", "adaptive-planner", "adaptive-reviewer"])
+def test_duty_block_byte_identical_and_last(agent_id):
+    text = _canonical_home(agent_id).read_text(encoding="utf-8")
+    assert text.endswith(_DUTY), f"{agent_id} duty block must be byte-identical and last"
+    assert text.count("## Reporting Anomalies") == 1
+
+
+# ---------------------------------------------------------------------------
+# adaptive-planner: no write/exec surface
+# ---------------------------------------------------------------------------
+
+
+def test_planner_no_write_exec_surface():
+    resolved = _resolved_tools("adaptive-planner")
+    for forbidden in ("edit_file", "write_file", "bash", "proc"):
+        assert forbidden not in resolved, f"adaptive-planner must not resolve {forbidden}"
+
+
+# ---------------------------------------------------------------------------
+# adaptive-reviewer: council tools present, no write/exec
+# ---------------------------------------------------------------------------
+
+
+def test_reviewer_council_tools_present():
+    resolved = _resolved_tools("adaptive-reviewer")
+    for tool in ("convene_council", "spawn_councilor", "clear_councilor_errors"):
+        assert tool in resolved, f"adaptive-reviewer must resolve {tool}"
+    for forbidden in ("edit_file", "write_file", "bash", "proc"):
+        assert forbidden not in resolved, f"adaptive-reviewer must not resolve {forbidden}"
+
+
+# ---------------------------------------------------------------------------
+# adaptive-leader: resolved team set == exactly 7 declared members
+# ---------------------------------------------------------------------------
+
+
+def test_leader_resolved_team_set():
+    from daemon.registry import get_registry
+
+    registry = get_registry()
+    meta = registry.get_resolved("adaptive-leader")
+    assert meta is not None
+    raw_members = list(meta.team_members or [])
+    implied = []
+    if meta.tools and meta.tools.allow:
+        from daemon.tools._auth import TOOL_REQUIRED_AGENTS
+
+        for category, agents in TOOL_REQUIRED_AGENTS.items():
+            if category in meta.tools.allow:
+                implied.extend(agents)
+    combined = list(raw_members) + implied
+    allowed = set()
+    for m in combined:
+        c = registry.resolve_pure_id(m)
+        if c is not None:
+            allowed.add(c)
+
+    declared = set(meta.team_members or [])
+    # declared members canonicalized
+    declared_canonical = {registry.resolve_pure_id(m) for m in declared}
+    declared_canonical = {x for x in declared_canonical if x is not None}
+
+    assert allowed == declared_canonical, (
+        f"resolved team set {sorted(allowed)} != declared {sorted(declared_canonical)}"
+    )
+    assert len(allowed) == 7, f"expected 7 declared members, got {len(allowed)}"
+    for excluded in ("leader", "developer", "reviewer", "planner", "ari"):
+        assert excluded not in allowed, f"{excluded} must not be in adaptive-leader team set"
+
+
+# ---------------------------------------------------------------------------
+# loop caps stated in prompts
+# ---------------------------------------------------------------------------
+
+
+def test_loop_caps_stated():
+    leader_surface = "\n".join(
+        (AGENTS_DIR / "adaptive-leader" / f).read_text(encoding="utf-8")
+        for f in ("rule.md", "workflow.md", "soul.md", "tools_note.md")
+        if (AGENTS_DIR / "adaptive-leader" / f).is_file()
+    ).lower()
+    assert "2 review cycles" in leader_surface, "2 review cycles cap must be stated"
+    assert "one governor/council round" in leader_surface, "one council round cap must be stated"
