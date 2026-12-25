@@ -14,7 +14,14 @@ Every emission fans out to THREE surfaces and persists ONE
 3. EVERY subscribed watcher — each ``active`` ``disk_watchdog_watcher``
    row receives the alert via the internal instance-delivery API
    ``manager.enqueue_message_job`` (the same delivery path scheduler
-   fires use).
+   fires use).  A watcher whose instance is BUSY (``running`` or
+   ``waiting_children``) is DEFERRED, not delivered: the durable
+   enqueue would mint a PENDING Task that can never dispatch (the D8
+   circular wait).  The skip is recorded on the per-watcher receipt
+   (``skipped_reason="instance-busy"``), the watcher is NOT counted as
+   notified, and the fan-out is re-derived from the active-watcher
+   census on the next watchdog tick, so the notice lands once the
+   instance is idle.
 
 THE ROOM RELAY IS THROTTLED TO STATE CHANGES (disk-watchdog v2.1
 requirement C). Surfaces 1, 3 and the alert ROW run EXACTLY as before
@@ -33,6 +40,7 @@ persist failure is logged, never raised into the caller).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import threading
 import time
@@ -88,10 +96,44 @@ ROOM_UNAVAILABLE = "unavailable"  # no room service / no room id (not recorded)
 #: The digest line's prefix on the room body.
 ROOM_DIGEST_PREFIX = "[digest] "
 
+#: The BUSY instance statuses — a target that is mid-turn (``running``)
+#: or parked waiting for its children (``waiting_children``).  A
+#: system-originated notice into a BUSY target would durable-enqueue and
+#: mint a PENDING Task that can never dispatch (the D8 circular wait),
+#: so the notice is DEFERRED, never dropped.  The vocabulary mirrors the
+#: scheduler's "running or waiting -> skip" rule
+#: (``daemon/sources/adapters/scheduler.py`` ``_is_instance_active``).
+#: The twin copy lives in ``daemon/services/schedule_fire_notify.py``
+#: (the two D8 notice guards share it; ``daemon/constants.py`` is
+#: content-SHA256 sealed, so the set is NOT hoisted there).
+BUSY_INSTANCE_STATUSES = frozenset({"running", "waiting_children"})
+
+
+@dataclass(frozen=True)
+class WatcherReceipt:
+    """The per-watcher delivery receipt (bounded, JSON-safe).
+
+    ``delivered`` IS the notified accounting (the watcher was handed the
+    notice); ``skipped_reason`` says WHY it was not (``"instance-busy"``
+    — the D8 busy guard deferred the notice); ``error`` says what raised.
+    A receipt is ALWAYS produced for a watcher that was reached, so a
+    skip is never silent.
+    """
+
+    instance_id: str
+    delivered: bool = False
+    skipped_reason: str = ""
+    error: str = ""
+
 
 @dataclass(frozen=True)
 class AlertOutcome:
-    """The per-emission fan-out receipt (bounded, JSON-safe)."""
+    """The per-emission fan-out receipt (bounded, JSON-safe).
+
+    The scalar fields are JSON-safe as they stand; ``watcher_receipts``
+    holds ``WatcherReceipt`` dataclasses (``dataclasses.asdict`` for a
+    JSON-safe view).
+    """
 
     severity: str
     state: str
@@ -104,8 +146,47 @@ class AlertOutcome:
     #: pre-throttle behaviour.
     room_decision: str = ROOM_POSTED
     watchers_notified: int = 0
+    #: The watchers whose notice was DEFERRED (the D8 busy guard — the
+    #: target instance was busy).  A deferred watcher is NOT notified and
+    #: is re-derived from the active-watcher census on the next tick.
+    watchers_skipped: int = 0
+    #: The per-watcher receipts (bounded, JSON-safe).
+    watcher_receipts: tuple = field(default_factory=tuple)
     alert_row_id: int | None = None
     errors: tuple = field(default_factory=tuple)
+
+
+def _instance_status(manager: Any, instance_id: str) -> str:
+    """The target instance's status string ("" when it cannot be read).
+
+    THE HOUSE READ (cf. ``daemon/services/disk_watchdog/owner_tap.py``'s
+    ``_owner_is_dead``): ``manager._instance_repository.get(instance_id)``
+    then ``getattr(row, "status", "")`` normalised through the enum's
+    ``.value`` (the runtime vocabulary is the lowercase string).
+
+    FAIL-OPEN: a read that raises returns "" — the caller then treats the
+    target as NOT busy, because an operator-safety signal must never be
+    silenced by a transient DB error.  An absent row is "" too (the
+    notice keeps the pre-guard behaviour: only a BUSY target is
+    deferred).
+    """
+    try:
+        repo = getattr(manager, "_instance_repository", None)
+        if repo is None:
+            return ""
+        row = repo.get(instance_id)
+    except Exception as exc:  # noqa: BLE001 — an unreadable target is not busy
+        logger.warning(
+            "[disk-watchdog] watcher instance status read failed for %s: %s",
+            instance_id,
+            exc,
+        )
+        return ""
+    if row is None:
+        return ""
+    status = getattr(row, "status", "")
+    value = getattr(status, "value", status)
+    return str(value or "").strip().lower()
 
 
 class Alerter:
@@ -209,8 +290,13 @@ class Alerter:
 
         # ── 3. every subscribed watcher ────────────────────────────────────
         watchers_notified = 0
+        watcher_receipts: list[WatcherReceipt] = []
         try:
-            watchers_notified, watcher_errors = await self._notify_watchers(body)
+            (
+                watchers_notified,
+                watcher_receipts,
+                watcher_errors,
+            ) = await self._notify_watchers(body)
             errors.extend(watcher_errors)
         except Exception as exc:  # noqa: BLE001 — contained, fail-open
             errors.append(f"watchers: {type(exc).__name__}: {exc}")
@@ -247,6 +333,10 @@ class Alerter:
             room_id=room_id,
             room_decision=room_decision,
             watchers_notified=watchers_notified,
+            watchers_skipped=sum(
+                1 for receipt in watcher_receipts if receipt.skipped_reason
+            ),
+            watcher_receipts=tuple(watcher_receipts),
             alert_row_id=row_id,
             errors=tuple(errors),
         )
@@ -430,35 +520,91 @@ class Alerter:
 
     # ── surface 3: the watcher fan-out ──────────────────────────────────
 
-    async def _notify_watchers(self, body: str) -> tuple[int, list[str]]:
+    async def _instance_is_busy(self, instance_id: str) -> bool:
+        """Is the target instance BUSY (mid-turn / parked on children)?
+
+        THE D8 BUSY GUARD.  A durable enqueue into a busy instance mints
+        a PENDING Task that can never dispatch (the D8 circular wait), so
+        the notice is DEFERRED instead.
+
+        The status read is a BLOCKING DB read — it runs on a worker
+        thread so the event loop is never held (the house rule).  The
+        read itself is FAIL-OPEN (see ``_instance_status``): a target
+        whose status cannot be read is NOT busy, because an
+        operator-safety signal must never be silenced by a transient DB
+        error.
+        """
+        if self._manager is None:
+            return False
+        status = await asyncio.to_thread(
+            _instance_status, self._manager, instance_id
+        )
+        return status in BUSY_INSTANCE_STATUSES
+
+    async def _notify_watchers(
+        self, body: str
+    ) -> tuple[int, list[WatcherReceipt], list[str]]:
         """Deliver to EVERY active watcher via ``enqueue_message_job``.
 
         The internal instance-delivery API (the same delivery path the
         scheduler adapter and husk-recovery use — daemon/manager.py
         ``enqueue_message_job`` → InstanceMessagingService). Returns
-        ``(delivered_count, per_watcher_errors)`` — a failed watcher is
-        SAID (fail-open), never silent.
+        ``(delivered_count, receipts, per_watcher_errors)`` — a failed
+        watcher is SAID (fail-open), never silent.
+
+        THE D8 BUSY GUARD: a watcher whose instance is BUSY (``running``
+        or ``waiting_children``) is SKIPPED — a durable enqueue into a
+        busy instance mints a PENDING Task that can never dispatch (the
+        D8 circular wait).  The skip is DEFERRED, never dropped: the
+        receipt carries ``skipped_reason="instance-busy"``, the watcher
+        is NOT counted as notified, and the fan-out is re-derived from
+        the active-watcher census on the next watchdog tick, so the
+        notice lands once the instance is idle.
         """
         rows = storage.active_watchers(self._engine)
         if not rows:
-            return 0, []
+            return 0, [], []
         delivered = 0
+        receipts: list[WatcherReceipt] = []
         failures: list[str] = []
         for row in rows:
             instance_id = getattr(row, "instance_id", None)
             if not instance_id:
                 continue
+            if await self._instance_is_busy(instance_id):
+                receipts.append(
+                    WatcherReceipt(
+                        instance_id=instance_id,
+                        delivered=False,
+                        skipped_reason="instance-busy",
+                    )
+                )
+                logger.info(
+                    "[disk-watchdog] watcher %s is busy — notice deferred",
+                    instance_id,
+                )
+                continue
             try:
                 await self._enqueue_message(instance_id, body)
                 delivered += 1
+                receipts.append(
+                    WatcherReceipt(instance_id=instance_id, delivered=True)
+                )
             except Exception as exc:  # noqa: BLE001 — per-watcher contained
                 failures.append(f"watcher {instance_id}: {type(exc).__name__}: {exc}")
+                receipts.append(
+                    WatcherReceipt(
+                        instance_id=instance_id,
+                        delivered=False,
+                        error=f"{type(exc).__name__}: {exc}",
+                    )
+                )
                 logger.warning(
                     "[disk-watchdog] watcher delivery to %s failed: %s",
                     instance_id,
                     exc,
                 )
-        return delivered, failures
+        return delivered, receipts, failures
 
     async def _enqueue_message(self, instance_id: str, body: str) -> Any:
         if self._enqueue_message_provider is not None:

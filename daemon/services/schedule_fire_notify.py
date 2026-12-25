@@ -10,7 +10,10 @@ WHOLE-BODY guarded so nothing raises into ``_route_via_job_queue`` or
 re-arm loop).
 
 The inner worker builds the exact notice, runs the DEC-1 creator-status
-pre-check (terminal/absent → drop+log+count; PAUSED → queue), and calls
+pre-check (terminal/absent → drop+log+count; PAUSED → queue), runs the D8
+BUSY-TARGET GUARD (a creator that is ``running`` / ``waiting_children``
+is SKIPPED — a durable enqueue into a busy instance mints a PENDING Task
+that can never dispatch, the D8 circular wait), and calls
 ``manager.enqueue_message_job`` with source ``system:schedule_fire_notify``.
 """
 
@@ -18,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import dataclass
 from typing import Any
 
 from daemon.constants import TERMINAL_INSTANCE_STATUSES
@@ -28,6 +32,37 @@ logger = logging.getLogger(__name__)
 SOURCE: str = "system:schedule_fire_notify"
 
 _TASKS: set[asyncio.Task] = set()
+
+#: The BUSY instance statuses — a creator that is mid-turn (``running``)
+#: or parked waiting for its children (``waiting_children``).  A durable
+#: enqueue into a BUSY target mints a PENDING Task that can never
+#: dispatch (the D8 circular wait), so the notice is SKIPPED — deferred,
+#: never dropped.  The vocabulary mirrors the scheduler's "running or
+#: waiting -> skip" rule (``daemon/sources/adapters/scheduler.py``
+#: ``_is_instance_active``).  The twin copy lives in
+#: ``daemon/services/disk_watchdog/alerts.py`` (the two D8 notice guards
+#: share it; ``daemon/constants.py`` is content-SHA256 sealed, so the set
+#: is NOT hoisted there).
+BUSY_INSTANCE_STATUSES: frozenset[str] = frozenset({
+    "running",
+    "waiting_children",
+})
+
+
+@dataclass(frozen=True)
+class CreatorReceipt:
+    """The per-creator notice receipt (the skip ledger).
+
+    ``skipped_reason`` names WHY the notice was not delivered
+    (``"instance-busy"`` — the D8 busy guard deferred it);
+    ``dropped_reason`` is the metrics reason that was recorded for it.
+    """
+
+    instance_id: str
+    delivered: bool = False
+    skipped_reason: str = ""
+    dropped_reason: str = ""
+
 
 def _normalize_status(value: Any) -> str:
     if value is None:
@@ -49,6 +84,34 @@ async def _get_creator_row_async(manager: Any, creator_id: str) -> Any:
     if inspect.iscoroutinefunction(get_fn):
         return await get_fn(creator_id)
     return await asyncio.to_thread(get_fn, creator_id)
+
+
+async def _creator_is_busy(manager: Any, creator_id: str) -> tuple[bool, str]:
+    """Is the creator BUSY (mid-turn / parked waiting for children)?
+
+    THE D8 BUSY GUARD.  A durable enqueue into a busy instance mints a
+    PENDING Task that can never dispatch (the D8 circular wait), so the
+    notice is DEFERRED instead.
+
+    FAIL-OPEN: a status read that raises is NOT busy — the notice is
+    DELIVERED.  An operator-safety signal must never be silenced by a
+    transient DB error.  The read is kept SEPARATE from the DEC-1
+    creator-status fence below (which keeps its own fail-closed
+    contract), so each keeps its own error semantics.
+    """
+    try:
+        row = await _get_creator_row_async(manager, creator_id)
+    except Exception as exc:  # noqa: BLE001 — an unreadable target is not busy
+        logger.warning(
+            "schedule_fire_notify: creator status read failed for %s: %s",
+            (creator_id or "-")[:8],
+            exc,
+        )
+        return False, ""
+    if row is None:
+        return False, ""
+    status_str = _normalize_status(getattr(row, "status", None))
+    return status_str in BUSY_INSTANCE_STATUSES, status_str
 
 
 def _build_message(
@@ -89,6 +152,31 @@ async def _worker(
     target_instance_id: Any,
 ) -> None:
     try:
+        # ── D8 BUSY-TARGET GUARD (the FIRST status read; fail-open) ──────
+        # A schedule fire into a BUSY creator must not durable-enqueue:
+        # the enqueue mints a PENDING Task on an instance that is already
+        # mid-turn, and that task can never dispatch (the D8 circular
+        # wait).  The notice is DEFERRED, never dropped — the schedule
+        # fire is best-effort and the next recurrence re-offers it.
+        busy, busy_status = await _creator_is_busy(manager, creator_instance_id)
+        if busy:
+            receipt = CreatorReceipt(
+                instance_id=str(creator_instance_id or ""),
+                delivered=False,
+                skipped_reason="instance-busy",
+                dropped_reason=f"creator_busy:{busy_status}",
+            )
+            _metrics.record_dropped(
+                instance_id=creator_instance_id,
+                reason=receipt.dropped_reason,
+            )
+            logger.info(
+                "schedule_fire_notify: creator %s is busy (%s) -> skipped: %s",
+                (creator_instance_id or "-")[:8],
+                busy_status,
+                receipt.skipped_reason,
+            )
+            return
         # DEC-1 creator-status pre-check (inside the off-path task).
         try:
             row = await _get_creator_row_async(manager, creator_instance_id)
