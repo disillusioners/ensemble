@@ -472,6 +472,7 @@ GOLDEN_JSON = r"""{
    "detail": "card created",
    "item_id": "board-1"
   },
+  "deferred_mid_cycle": 0,
   "enabled": true,
   "entries": [
    {
