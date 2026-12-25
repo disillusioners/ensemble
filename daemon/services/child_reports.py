@@ -429,25 +429,27 @@ def _watchdog_notice_sources() -> tuple[str, ...]:
     return (WATCHDOG_SOURCE, WEDGE_SOURCE)
 
 
-_UNDISPATCHABLE_NOTICE_FAMILY_NAMES: tuple[str, ...] = (
-    "UNDISPATCHABLE_NOTICE_SOURCES",
-    "NOTICE_FAMILY",
-    "UNDISPATCHABLE_NOTICE_FAMILY",
-    "SYSTEM_NOTICE_SOURCES",
-    "NOTICE_SOURCES",
-)
+#: The ONE exported name of the notice family (the RDRS lane reads it).
+UNDISPATCHABLE_NOTICE_SOURCES_NAME: str = "UNDISPATCHABLE_NOTICE_SOURCES"
 
 
 def _undispatchable_notice_sources() -> tuple[str, ...]:
     """The notice family for the (narrowed) undispatchable exclusion.
 
     ``_watchdog_notice_sources()`` (imported, never re-declared) PLUS the
-    two sources the previous round guarded: ``system:schedule_fire_notify``
-    and ``disk_watchdog``. Declared ONCE here; reused by the RDRS lane 8
-    candidate scan. Resolved lazily (via ``__getattr__``) to avoid the
-    import cycle the watchdog module would otherwise close.
+    sources the previous round guarded: ``system:schedule_fire_notify``,
+    ``disk_watchdog`` and ``system:disk_watchdog_owner_tap`` (the source
+    the owner-tap path actually enqueues with — daemon/services/
+    disk_watchdog/owner_tap.py, two sites). Declared ONCE here; reused by
+    the RDRS lane 8 candidate scan. Resolved lazily (via ``__getattr__``)
+    to avoid the import cycle the watchdog module would otherwise close.
     """
-    return (*_watchdog_notice_sources(), "system:schedule_fire_notify", "disk_watchdog")
+    return (
+        *_watchdog_notice_sources(),
+        "system:schedule_fire_notify",
+        "disk_watchdog",
+        "system:disk_watchdog_owner_tap",
+    )
 
 
 def __getattr__(name: str):
@@ -455,7 +457,7 @@ def __getattr__(name: str):
     ``daemon/graph.py``)."""
     if name == "WATCHDOG_NOTICE_SOURCES":
         return _watchdog_notice_sources()
-    if name in _UNDISPATCHABLE_NOTICE_FAMILY_NAMES:
+    if name == UNDISPATCHABLE_NOTICE_SOURCES_NAME:
         return _undispatchable_notice_sources()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
@@ -546,10 +548,35 @@ def _undispatchable_call_site(apply_broad: bool):
         _COMPONENT_D_APPLY_BROAD_UNDISPATCHABLE.reset(token)
 
 
-# Aliases for compatibility with possible test/import names.
-_component_d_call_site = _undispatchable_call_site
-_broad_undispatchable_call_site = _undispatchable_call_site
-_undispatchable_broad_call_site = _undispatchable_call_site
+
+def _notice_family_exists_expression(
+    sources: tuple[str, ...] | None = None,
+):
+    """The NOTICE-FAMILY discriminator — SOURCE OR the watchdog metadata keys.
+
+    TWO layers, exactly like the Python-side ``_is_watchdog_notice_row``:
+    the backing ``message_queue`` row is a notice when its ``source`` is in
+    the notice family (the watchdog's own sources + the guarded
+    schedule-fire / disk-watchdog / owner-tap sources) OR when it carries one
+    of the watchdog's metadata markers. ONE portable ORM expression (no DB
+    access): the SAME construction as ``_watchdog_notice_exists_expression``
+    (SQLAlchemy JSON indexed access) — PostgreSQL ``->>``, SQLite
+    ``JSON_EXTRACT``; NO dialect branch, NO raw ``?`` operator, NO ``text()``
+    containing ``?``.
+
+    ``sources`` lets a caller pass the family's OWN exported tuple (the
+    RDRS lane does) — the tuple is declared ONCE; the DISCRIMINATOR is
+    built ONCE, here.
+    """
+    if sources is None:
+        sources = _undispatchable_notice_sources()
+    return or_(
+        MessageQueue.source.in_(sources),
+        *(
+            MessageQueue.message_metadata[key].as_string().is_not(None)
+            for key in WATCHDOG_NOTICE_METADATA_KEYS
+        ),
+    )
 
 
 def _watchdog_notice_exists_expression():
@@ -4291,7 +4318,7 @@ Provide a concise summary:"""
         notice_row_exists = (
             select(MessageQueue.message_id)
             .where(MessageQueue.message_id == Task.message_id)
-            .where(MessageQueue.source.in_(_undispatchable_notice_sources()))
+            .where(_notice_family_exists_expression())
             .exists()
         )
         _grace_cutoff = now_utc_naive() - timedelta(
