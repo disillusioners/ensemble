@@ -13408,7 +13408,9 @@ class InstanceManager:
             session, instance_id, parent_id, report_message_id, pending_for_parent
         )
 
-    async def _process_child_completion_and_notify_parent(self, instance_id: str, completed_message_id: str) -> None:
+    async def _process_child_completion_and_notify_parent(
+        self, instance_id: str, completed_message_id: str, *, skip_repair: bool = False
+    ) -> None:
         """Check if child instance is done and send completion report to parent.
 
         CRITICAL FIX C3: Content is fetched BEFORE the transaction to avoid
@@ -13421,9 +13423,11 @@ class InstanceManager:
         Args:
             instance_id: The child instance that completed.
             completed_message_id: The message ID that just completed (for idempotency).
+            skip_repair: Forwarded to the child_reports service (additive,
+                keyword-only, default False).
         """
         return await self._child_reports_service._process_child_completion_and_notify_parent(
-            instance_id, completed_message_id
+            instance_id, completed_message_id, skip_repair=skip_repair
         )
 
     # --------------------------------------------------------

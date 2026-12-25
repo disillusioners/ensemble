@@ -345,6 +345,7 @@ cap, retry minutes, enabled, per-lane kill-switches).
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import threading
 from dataclasses import dataclass, field
@@ -4352,6 +4353,32 @@ class ReportDeliveryRecoveryService:
             .where(Task.status == TaskStatus.RUNNING.value)
             .exists()
         )
+        # R2 follow-up — narrow the candidate scan to NOTICE-backed rows
+        # only (the SAME notice family the D8 sibling module uses), so
+        # the lane cannot re-drive the drop of a legitimately-waiting
+        # CLASS-D delivery: a CLASS-D delivery is COUNTED by the guard, so
+        # the guard DEFERS for it and a re-entry would accomplish nothing.
+        # The discriminator expression is the sibling module's OWN
+        # (imported, never re-declared) so the two cannot drift; the
+        # import is deferred to avoid an import cycle.
+        from daemon.services import child_reports as _child_reports_mod
+        from daemon.repositories.message_queue.models import MessageQueue
+
+        _notice_family = getattr(
+            _child_reports_mod, "UNDISPATCHABLE_NOTICE_SOURCES", None
+        )
+        if _notice_family is None:
+            _notice_family = _child_reports_mod._undispatchable_notice_sources()
+        notice_family_exists = (
+            sqlmodel_select(MessageQueue.message_id)
+            .where(MessageQueue.message_id == Task.message_id)
+            .where(
+                _child_reports_mod._notice_family_exists_expression(
+                    tuple(_notice_family)
+                )
+            )
+            .exists()
+        )
         undispatchable_task_exists = (
             sqlmodel_select(Task.id)
             .select_from(Task)
@@ -4361,6 +4388,7 @@ class ReportDeliveryRecoveryService:
             .where(Task.created_at < task_cutoff)
             .where(JobItem.admission_state == AdmissionState.QUEUED.value)
             .where(JobItem.deleted_at.is_(None))
+            .where(notice_family_exists)
             .exists()
         )
         stmt = (
@@ -4379,6 +4407,30 @@ class ReportDeliveryRecoveryService:
             if row is not None and row.parent_id
         ]
 
+    @staticmethod
+    def _completion_hook_kwargs(hook: Any) -> dict[str, Any]:
+        """The completion hook's extra kwargs (R2: ``skip_repair=True``).
+
+        The manager hook is DUCK-TYPED (the stuck-wake lane's precedent),
+        so it may be a real ``Manager`` (which forwards ``skip_repair``
+        to the child_reports service) or a stand-in whose signature does
+        not carry the flag. The flag is passed ONLY when the hook
+        accepts it — the re-entry never breaks on a hook that predates
+        it. ``skip_repair=True`` is the house precedent for a re-entry
+        whose transcript may be stale (stale_running_sweep.py:1600-1615,
+        mission_strand_healer.py:773): the repair spends an LLM call on
+        a transcript nobody will read.
+        """
+        try:
+            params = inspect.signature(hook).parameters
+        except (TypeError, ValueError):
+            return {}
+        if "skip_repair" in params or any(
+            p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
+        ):
+            return {"skip_repair": True}
+        return {}
+
     def _reevaluate_one_idle_child(
         self,
         candidate: tuple[str, str],
@@ -4394,6 +4446,11 @@ class ReportDeliveryRecoveryService:
         the next sweep re-evaluates).
         """
         instance_id, parent_id = candidate
+        # R2 follow-up: carry the latest completed message id (house
+        # precedent: stale_running_sweep.py:1600-1615,
+        # mission_strand_healer.py:773) and skip_repair=True.
+        latest_msg_id = self._latest_completed_message_id(instance_id)
+        call_kwargs = self._completion_hook_kwargs(hook)
         if self._report_already_delivered(parent_id, instance_id):
             result.skipped_already_reported += 1
             logger.info(
@@ -4405,13 +4462,45 @@ class ReportDeliveryRecoveryService:
         # The re-entry — the manager's OWN event loop (the same
         # sanctioned bridge the other lanes use: ``_run_async_on_
         # manager_loop`` → ``run_coroutine_threadsafe(...).result(8.0)``).
-        self._run_async_on_manager_loop(hook, instance_id, "")
+        self._run_async_on_manager_loop(
+            hook, instance_id, latest_msg_id or "", **call_kwargs
+        )
         result.reentries += 1
         logger.info(
             "sweep idle_undispatchable re-entered the completion path "
             f"instance={instance_id[:8]}... parent={parent_id[:8]}... "
             "— the completion guards decide"
         )
+
+    def _latest_completed_message_id(self, instance_id: str) -> str | None:
+        """Mirror of ``mission_strand_healer._latest_completed_message_id``.
+
+        Returns the most recent COMPLETED message id for the instance
+        (or ``None``). Read-only; the engine is resolved through the
+        lane's own accessor (a mock engine is NOT a usable engine).
+        FAIL-OPEN: a read fault yields ``None`` (the re-entry then carries
+        the empty string, exactly as the lane did before).
+        """
+        from daemon.repositories.message_queue.models import (
+            MessageQueue,
+            MessageStatus,
+        )
+
+        engine = self._resolve_lane_engine()
+        if engine is None:
+            return None
+        try:
+            with SQLModelSession(engine) as session:
+                row = session.exec(
+                    sqlmodel_select(MessageQueue.message_id)
+                    .where(MessageQueue.instance_id == instance_id)
+                    .where(MessageQueue.status == MessageStatus.COMPLETED.value)
+                    .order_by(MessageQueue.completed_at.desc())  # type: ignore[union-attr]
+                    .limit(1)
+                ).first()
+            return row
+        except Exception:  # noqa: BLE001 — fail-open
+            return None
 
     def _report_already_delivered(self, parent_id: str, child_id: str) -> bool:
         """Has this child's report ALREADY been delivered to the parent?
