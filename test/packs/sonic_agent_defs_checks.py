@@ -60,6 +60,15 @@ historical append-only convention is deliberately BROKEN for this lane: the
 "futurer before ba" ordering WINS and ``ba`` STAYS the tail member.  The
 tool grants are UNCHANGED again (a roster member is not a tool grant).
 
+Handover-TARGET amendment (2026-12-25, adaptive-sweep lane): the handover
+pickup target moves from the expert team to the ADAPTIVE team
+(``adaptive-leader``); the expert team (``leader``) is MANUAL-ONLY
+(user-invoked) and no lane routes to it.  The protocol SHAPE is unchanged —
+only the ``recommendation:`` field VALUE moves (see
+``HANDOVER_REPORT_FIELDS``).  Ruling D's "expert team" vocabulary stays as
+the dated record of the 2026-11-14 ruling; it is not re-applied to the
+handover target.
+
 Three layers:
 
   --static      stdlib-only contract checks against the real tree.
@@ -564,7 +573,11 @@ HANDOVER_REPORT_FIELDS = (
     "leader-assessment:",
     "work-state:",
     "override:",
-    "recommendation: reroute to the expert team",
+    # Re-pinned 2026-12-25 (adaptive-sweep lane): the handover TARGET moved from
+    # the expert team to the ADAPTIVE team (`adaptive-leader`); the expert team
+    # is MANUAL-ONLY (user-invoked) and no lane routes to it.  The SHAPE is
+    # unchanged — only this field's VALUE moves.
+    "recommendation: reroute to the adaptive team (`adaptive-leader`)",
 )
 # ---- Ruling C: override paths + no-silent-downgrade ----
 OVERRIDE_TOKENS = ("USER OVERRIDE", "ARI OVERRIDE", "LEADER OVERRIDE")
@@ -1582,7 +1595,7 @@ def _good_leader_workflow() -> str:
         "leader-assessment: <mine>\n"
         "work-state: <branch/worktree/sha>\n"
         "override: <none | user:... | ari:...>\n"
-        "recommendation: reroute to the expert team\n\n"
+        "recommendation: reroute to the adaptive team (`adaptive-leader`)\n\n"
         f"{NO_DOWNGRADE_SENTENCE}. A proceed-under-override report carries "
         "`handover-verdict: <original complexity> — overridden by <user|ari>`.\n\n"
         f"{PACKS_REGISTRY} is the shared pack registry — gate-verifiable = registered.\n\n"

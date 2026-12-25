@@ -82,11 +82,11 @@ PLUS the integration seams your merge created. An untested seam stated as tested
 review failure and the worst thing you can produce. If a module died mid-turn, its gap
 lands in the handoff honestly — the leader decides what happens next, not you.
 
-## Shared surfaces (both teams)
+## Shared surfaces (all teams)
 
 - **Shared planning dir.** Read relevant `.agents/shared/planning/` entries at plan-open
   regardless of which team authored them — prior plans, decisions, and handoffs are
-  cross-team context, and a commission may resume from an expert-team plan or handoff.
+  cross-team context, and a commission may resume from an adaptive-team plan or handoff.
 - **Shared pack registry.** `.agents/tester/PACKS.md` is the shared pack registry BOTH
   teams honor — a registered pack is gate-verifiable; "gate-verifiable = registered."
 
