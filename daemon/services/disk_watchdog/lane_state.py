@@ -37,6 +37,30 @@ archived bytes are NEVER a reclaim. ``parse_reclaimed_bytes`` credits:
 only moved files can still report a large ``bytes_reclaimed`` and pass
 the no-op threshold, so the split keys must be reported for the credit
 to be trustworthy.
+
+Credit SEMANTICS — the hazards this rule rests on:
+
+* INCLUSIVE vs DELTA. The classifier credits ``bytes_reclaimed -
+  bytes_archived``; that is correct ONLY IF ``bytes_reclaimed`` is
+  INCLUSIVE of the archived bytes (deleted + archived). The lane skill's
+  own ``df``-before/after measurement is a free-space DELTA in which a
+  same-filesystem move contributes 0 — so a producer that reports a
+  DELTA and ALSO reports ``bytes_archived`` would be UNDER-credited
+  (fail-closed into the anti-runaway backoff). The lane's producer
+  grammar therefore defines ``bytes_reclaimed`` as the INCLUSIVE SUM
+  (deleted + archived).
+* df vs SUM. The ``df`` delta measures what was FREED; the sum measures
+  what was TOUCHED. The two differ exactly for a same-filesystem move
+  (0 freed, full size touched).
+* FAIL-OPEN on legacy (leader ruling). A legacy-only report (no split
+  keys) is credited VERBATIM and stays UNCORROBORATED — deliberately:
+  failing closed would classify EVERY productive lane as a no-op and
+  DOUBLE the anti-runaway backoff. The uncorroborated residual is named
+  in the release notes, not hidden.
+* The PD-4a SCHEMA ITSELF IS FROZEN
+  (``.agents/shared/planning/maintenance-system/decisions.md``) and the
+  split's producer grammar is an OPEN leader-owned follow-up; only the
+  LANE's own skill states it.
 """
 
 from __future__ import annotations
