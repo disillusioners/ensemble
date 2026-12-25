@@ -156,7 +156,7 @@ logger = logging.getLogger(__name__)
 
 # ── Constants (mirror scripts/upgrade/lib.sh — single source is lib.sh; a
 # drift here is a protocol violation, not a config knob) ────────────────────
-ROLLBACK_CAP_24H = 3            # lib.sh ROLLBACK_CAP_24H
+ROLLBACK_CAP_24H = 12           # lib.sh ROLLBACK_CAP_24H
 LOCK_HEARTBEAT_REFRESH_S = 30   # lib.sh LOCK_HEARTBEAT_S
 LOCK_STALE_S = 300              # lib.sh LOCK_STALE_S
 # Fix #6 (2026-11-14 incident §5.5): stale-broken lock siblings
@@ -3009,6 +3009,14 @@ ALERT_KIND_BY_EVENT: dict[str, str] = {
     # ``serving_green_commit`` is SILENT — a good outcome emits nothing
     # (the house policy at upgrade_journal.py:590-596; the commit /
     # restart / sweep / nonce_consumed family is silent).
+    #
+    # ``promote`` (the rollback vehicle's FORWARD flip) is SILENT for the
+    # SAME reason ``commit`` is: it carries NO alert kind — a good
+    # outcome emits nothing. It must NEVER page "auto-rollback": a
+    # forward flip PROMOTED the release, so an ``upgrade_auto_rollback``
+    # page would tell the operator the exact opposite of what happened
+    # (the request-stage split above — a REQUEST must not page
+    # "auto-rollback"; a forward flip is not even a request).
 }
 
 # The registered sink (sync callable, receives the alert payload dict).
@@ -5248,6 +5256,21 @@ _TERMINAL_EVENTS: tuple[str, ...] = (
     # never close a pending_op) and ``quarantine_cleared_serving_green``
     # (an annotation on an already-terminal outcome).
     "serving_green_commit",
+    # promote-rollback-accounting (2026-12-25): the ROLLBACK VEHICLE's
+    # FORWARD flip. ``scripts/upgrade/rollback.sh`` journals a ``promote``
+    # history row when it flips forward through that vehicle (a short
+    # re-gate — NO soak, NO nonce; it is NOT the ``commit`` ceremony).
+    # It is a TERMINAL outcome of a promote pipeline run exactly like
+    # ``commit``: it closes a pending promote op (the
+    # ``reconcile_pending_op`` terminal-evidence branch) and it fires a
+    # promote-kind wake by the SAME run-id-blind rule ``commit`` already
+    # follows (the wake reader is TS-scoped and run-id-blind — the
+    # promote-lane terminal history rows carry no ``run_id`` field at
+    # all). NOT the ``commit`` ceremony: no soak, no nonce, no F2
+    # attestation — the vehicle's own short re-gate is the evidence.
+    # NOT terminal: ``promote-start`` (promote.sh:380 — the flip-INTENT
+    # marker; it closes nothing, exactly like ``intent_flip``).
+    "promote",
 )
 
 
