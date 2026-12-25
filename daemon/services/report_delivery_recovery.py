@@ -4352,15 +4352,30 @@ class ReportDeliveryRecoveryService:
             .where(Task.status == TaskStatus.RUNNING.value)
             .exists()
         )
+        # R2 follow-up — narrow the candidate scan to system NOTICE
+        # rows only (the same family tuple the D8 sibling module uses),
+        # so the lane cannot re-drive the drop of a legitimately-waiting
+        # CLASS-D delivery. Imported lazily to avoid an import cycle.
+        from daemon.services import child_reports as _child_reports_mod
+        from daemon.repositories.message_queue.models import MessageQueue
+
+        _notice_family = getattr(
+            _child_reports_mod, "UNDISPATCHABLE_NOTICE_SOURCES", None
+        )
+        if _notice_family is None:
+            _notice_family = _child_reports_mod._undispatchable_notice_sources()
+
         undispatchable_task_exists = (
             sqlmodel_select(Task.id)
             .select_from(Task)
             .join(JobItem, JobItem.job_id == Task.work_id)
+            .join(MessageQueue, MessageQueue.message_id == Task.message_id)
             .where(Task.instance_id == Instance.instance_id)
             .where(Task.status == TaskStatus.PENDING.value)
             .where(Task.created_at < task_cutoff)
             .where(JobItem.admission_state == AdmissionState.QUEUED.value)
             .where(JobItem.deleted_at.is_(None))
+            .where(MessageQueue.source.in_(tuple(_notice_family)))
             .exists()
         )
         stmt = (
@@ -4394,6 +4409,10 @@ class ReportDeliveryRecoveryService:
         the next sweep re-evaluates).
         """
         instance_id, parent_id = candidate
+        # R2 follow-up: carry the latest completed message id (house
+        # precedent: stale_running_sweep.py:1600-1615,
+        # mission_strand_healer.py:773) and skip_repair=True.
+        latest_msg_id = self._latest_completed_message_id(instance_id)
         if self._report_already_delivered(parent_id, instance_id):
             result.skipped_already_reported += 1
             logger.info(
@@ -4405,13 +4424,42 @@ class ReportDeliveryRecoveryService:
         # The re-entry — the manager's OWN event loop (the same
         # sanctioned bridge the other lanes use: ``_run_async_on_
         # manager_loop`` → ``run_coroutine_threadsafe(...).result(8.0)``).
-        self._run_async_on_manager_loop(hook, instance_id, "")
+        self._run_async_on_manager_loop(
+            hook, instance_id, latest_msg_id or "", skip_repair=True
+        )
         result.reentries += 1
         logger.info(
             "sweep idle_undispatchable re-entered the completion path "
             f"instance={instance_id[:8]}... parent={parent_id[:8]}... "
             "— the completion guards decide"
         )
+
+    def _latest_completed_message_id(self, instance_id: str) -> str | None:
+        """Mirror of ``mission_strand_healer._latest_completed_message_id``.
+
+        Returns the most recent COMPLETED message id for the instance
+        (or ``None``). Read-only. Imported lazily to avoid cycles.
+        """
+        from daemon.repositories.message_queue.models import MessageQueue, MessageStatus
+        from sqlmodel import Session as _Session
+
+        engine = getattr(self._manager, "engine", None)
+        if engine is None:
+            engine = getattr(self._task_repo, "engine", None)
+        if engine is None:
+            return None
+        try:
+            with _Session(engine) as session:
+                row = session.exec(
+                    sqlmodel_select(MessageQueue.message_id)
+                    .where(MessageQueue.instance_id == instance_id)
+                    .where(MessageQueue.status == MessageStatus.COMPLETED.value)
+                    .order_by(MessageQueue.completed_at.desc())  # type: ignore[union-attr]
+                    .limit(1)
+                ).first()
+            return row
+        except Exception:  # noqa: BLE001 — fail-open
+            return None
 
     def _report_already_delivered(self, parent_id: str, child_id: str) -> bool:
         """Has this child's report ALREADY been delivered to the parent?

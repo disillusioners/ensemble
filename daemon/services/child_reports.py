@@ -362,8 +362,9 @@ def _emit_retrying_obligation_info(
 #                  − (P-C-NOTICES-EXCLUDED)
 #                  − (P-C-RECENCY)
 #                  − (P-C-UNDISPATCHABLE — D8, 2026-12-25: a PENDING task
-#                    whose linked JobItem is still 'queued' is NEVER
-#                    claimable, so it is not proof of life)
+#                    whose linked JobItem is still 'queued' beyond the
+#                    grace bound is not proof of life (grace-window
+#                    heuristic; queued is the ordinary pre-admission state))
 #                  − (the pre-existing INJECTED-report exclusion — UNCHANGED)
 #
 # P-C-NOTICES-EXCLUDED — the TWO-LAYER watchdog discriminator, mirroring
@@ -428,11 +429,34 @@ def _watchdog_notice_sources() -> tuple[str, ...]:
     return (WATCHDOG_SOURCE, WEDGE_SOURCE)
 
 
+_UNDISPATCHABLE_NOTICE_FAMILY_NAMES: tuple[str, ...] = (
+    "UNDISPATCHABLE_NOTICE_SOURCES",
+    "NOTICE_FAMILY",
+    "UNDISPATCHABLE_NOTICE_FAMILY",
+    "SYSTEM_NOTICE_SOURCES",
+    "NOTICE_SOURCES",
+)
+
+
+def _undispatchable_notice_sources() -> tuple[str, ...]:
+    """The notice family for the (narrowed) undispatchable exclusion.
+
+    ``_watchdog_notice_sources()`` (imported, never re-declared) PLUS the
+    two sources the previous round guarded: ``system:schedule_fire_notify``
+    and ``disk_watchdog``. Declared ONCE here; reused by the RDRS lane 8
+    candidate scan. Resolved lazily (via ``__getattr__``) to avoid the
+    import cycle the watchdog module would otherwise close.
+    """
+    return (*_watchdog_notice_sources(), "system:schedule_fire_notify", "disk_watchdog")
+
+
 def __getattr__(name: str):
-    """PEP 562: ``WATCHDOG_NOTICE_SOURCES`` as a lazily bound module
-    attribute (house precedent: ``daemon/graph.py``)."""
+    """PEP 562: lazily bound module attributes (house precedent:
+    ``daemon/graph.py``)."""
     if name == "WATCHDOG_NOTICE_SOURCES":
         return _watchdog_notice_sources()
+    if name in _UNDISPATCHABLE_NOTICE_FAMILY_NAMES:
+        return _undispatchable_notice_sources()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 #: P-C-WATCHDOG-METADATA-KEYS — the markers the WC watchdog stamps into
@@ -494,6 +518,38 @@ def _recency_call_site(apply_recency: bool):
         yield
     finally:
         _COMPONENT_C_APPLY_RECENCY.reset(token)
+
+
+#: ``P-C-UNDISPATCHABLE-BROAD-ONLY`` — the call-site value of the
+#: undispatchable switch (R2 follow-up). The helper applies the BROAD
+#: undispatchable exclusion (every queued JobItem, regardless of the
+#: backing message) ONLY when this is True (ROOT call site). The default
+#: is the SAFE value (False = NARROW): the exclusion applies only when the
+#: backing message_queue row is a system NOTICE, so a legitimately-waiting
+#: CLASS-D delivery is NEVER dropped from the NON-ROOT pending-task count
+#: (it counts ⇒ completion defers ⇒ no premature report). A ContextVar
+#: (not a service attribute) is required because the chain runs on
+#: ``asyncio.to_thread`` workers.
+_COMPONENT_D_APPLY_BROAD_UNDISPATCHABLE: ContextVar[bool] = ContextVar(
+    "component_d_apply_broad_undispatchable", default=False
+)
+
+
+@contextmanager
+def _undispatchable_call_site(apply_broad: bool):
+    """Set the undispatchable switch for ONE helper call at a guard call
+    site. ``True`` = broad (ROOT), ``False`` = narrow (NON-ROOT, safe)."""
+    token = _COMPONENT_D_APPLY_BROAD_UNDISPATCHABLE.set(apply_broad)
+    try:
+        yield
+    finally:
+        _COMPONENT_D_APPLY_BROAD_UNDISPATCHABLE.reset(token)
+
+
+# Aliases for compatibility with possible test/import names.
+_component_d_call_site = _undispatchable_call_site
+_broad_undispatchable_call_site = _undispatchable_call_site
+_undispatchable_broad_call_site = _undispatchable_call_site
 
 
 def _watchdog_notice_exists_expression():
@@ -4106,15 +4162,24 @@ Provide a concise summary:"""
               JobItem (``job_queue_items.job_id == task.work_id``) is
               still ``admission_state='queued'`` (a LIVE, non-deleted
               row) AND whose age exceeds the NAMED grace bound
-              (``P_C_DISPATCH_GRACE_SECONDS``) is NOT pending work: the
-              claim path can NEVER take it — the queue-awareness guard
-              (``daemon/repositories/task/repository.py:4679-4709``)
-              denies the slot — so counting it defers a completion that
-              no turn will ever re-evaluate (the three-way circular wait
-              of 2026-12-24). UNCONDITIONAL at BOTH call sites (like
-              NOTICES-EXCLUDED). The grace bound keeps the JUST-ENQUEUED
-              case safe: a transiently ``queued`` message MUST still count
-              (incident ``777eff96``).
+              (``P_C_DISPATCH_GRACE_SECONDS``) is NOT pending work on the
+              ROOT ladder (broad): ``queued`` is the ORDINARY
+              pre-admission state of every ``enqueue_message_job``
+              delivery, and the claim-side guard
+              (``daemon/repositories/task/repository.py:4679-4709``) only
+              DENIES the slot while the linked JobItem stays ``queued``;
+              once the dispatcher admits the job (JobItem -> ``active``)
+              the guard lifts and the Task becomes claimable. The
+              conjunct therefore is a GRACE-WINDOW heuristic, not a
+              permanent "never claimable" assertion: it stops the
+              completion guard from treating an un-admitted task as proof
+              of life for the grace window only. On the NON-ROOT ladder
+              the exclusion is NARROWED to system NOTICE rows only (R2
+              follow-up), so a legitimately-waiting CLASS-D delivery is
+              never dropped from the pending-task count. The grace bound
+              keeps the JUST-ENQUEUED case safe: a transiently
+              ``queued`` message MUST still count (incident
+              ``777eff96``).
 
         Args:
             session: An open (WriteGuard)Session.
@@ -4124,11 +4189,14 @@ Provide a concise summary:"""
                 (``True``). The NON-ROOT ladder passes ``False``: it has
                 no own-queue backstop, so a recency exclusion there
                 would let a child report to its parent prematurely
-                (incident ``777eff96``). The NOTICES-EXCLUDED and the
-                UNDISPATCHABLE conjuncts are applied at BOTH call sites
-                (they are unconditional).
-                The accepted residual is a stale task on the non-root
-                path still deferring — a delay, never a premature report.
+                (incident ``777eff96``). The NOTICES-EXCLUDED conjunct is
+                applied at BOTH call sites (unconditional). The
+                UNDISPATCHABLE conjunct is call-site-gated by
+                ``_undispatchable_call_site``: BROAD at the ROOT site
+                (all queued rows), NARROW (system NOTICE rows only) at
+                the NON-ROOT site (R2 follow-up). The accepted residual
+                is a stale task on the non-root path still deferring — a
+                delay, never a premature report.
 
         Returns:
             Count of PENDING tasks that will run a real graph turn.
@@ -4161,11 +4229,19 @@ Provide a concise summary:"""
             Task.created_at
             < (now_utc_naive() - timedelta(seconds=P_C_RECENCY_BOUND_SECONDS)),
         )
-        # P-C-UNDISPATCHABLE (D8, 2026-12-25) — the task can NEVER run a
-        # turn: its linked JobItem is still ``queued`` (the queue's slot is
-        # denied), so the claim path can never take it.
+        # P-C-UNDISPATCHABLE (D8, 2026-12-25) — a grace-window
+        # exclusion: a PENDING task whose linked JobItem is still
+        # ``queued`` (a LIVE, non-deleted row) AND older than the NAMED
+        # grace bound. ``queued`` is the ORDINARY pre-admission state of
+        # every ``enqueue_message_job`` delivery; the claim-side guard
+        # (``daemon/repositories/task/repository.py:4679-4709``) denies
+        # the slot only WHILE the linked JobItem stays ``queued`` and lifts
+        # once the dispatcher admits it (JobItem -> ``active``). So this
+        # conjunct is a HEURISTIC, not a permanent "never claimable"
+        # assertion — it stops the completion guard from treating an
+        # un-admitted task as proof of life for the grace window only.
         #
-        # WHY THE DISPATCHER CANNOT START IT (the queue-awareness guard):
+        # WHY THE DISPATCHER CANNOT START IT YET (queue-awareness guard):
         # ``daemon/repositories/task/repository.py:4679-4709`` — the claim
         # statement carries ``AND NOT EXISTS (SELECT 1 FROM job_queue_items
         # _qi WHERE _qi.job_id = task.work_id AND _qi.admission_state =
@@ -4175,17 +4251,26 @@ Provide a concise summary:"""
         # ``queued`` means the slot is DENIED — the Task must wait for the
         # sibling job to complete. Meanwhile the dispatcher only admits a
         # JobItem it can actually start, so a ticket that stays ``queued``
-        # is never started: task never dispatched + completion deferred +
-        # the sweeps skipping the tree (``class=member-live-task``) = the
-        # three-way circular wait that pinned a live tree for hours
-        # (2026-12-24: sonic-coder 75c97040, pending task 85937, job
-        # 0d3ca443 ``queued`` forever).
+        # beyond the grace window is not proof of life: task never dispatched
+        # + completion deferred + the sweeps skipping the tree
+        # (``class=member-live-task``) = the three-way circular wait that
+        # pinned a live tree for hours (2026-12-24: sonic-coder 75c97040,
+        # pending task 85937, job 0d3ca443 ``queued`` forever).
         #
         # THE CLAIM-SIDE GATE IS DELIBERATELY NOT RELAXED: that guard IS
         # the queue's concurrency enforcement (a FIFO-denied JobItem must
         # not let the Task race the slot). This conjunct does not touch it
         # — it only stops the COMPLETION GUARD from treating an
-        # un-dispatchable task as proof of life.
+        # un-dispatchable task as proof of life. The grace bound keeps the
+        # JUST-ENQUEUED case safe: a transiently ``queued`` message MUST
+        # still count (incident ``777eff96``).
+        #
+        # R2 FOLLOW-UP — call-site gating: BROAD at the ROOT site (all
+        # queued rows, the pre-existing behaviour) and NARROW at the
+        # NON-ROOT site (system NOTICE rows only), so a legitimately-
+        # waiting CLASS-D delivery is never dropped from the non-root
+        # pending-task count. The switch travels via a ContextVar (see
+        # ``_undispatchable_call_site``).
         #
         # The correlated EXISTS mirrors the claim-side predicate exactly
         # (same join key ``job_queue_items.job_id == task.work_id``, same
@@ -4200,18 +4285,41 @@ Provide a concise summary:"""
             .where(JobItem.deleted_at.is_(None))
             .exists()
         )
-        undispatchable = and_(
-            queued_job_exists,
-            Task.created_at
-            < (now_utc_naive() - timedelta(seconds=P_C_DISPATCH_GRACE_SECONDS)),
+        # Notice-family correlated EXISTS (R2): the backing message_queue
+        # row is a system NOTICE (source in the notice family). Used only
+        # on the NARROW path.
+        notice_row_exists = (
+            select(MessageQueue.message_id)
+            .where(MessageQueue.message_id == Task.message_id)
+            .where(MessageQueue.source.in_(_undispatchable_notice_sources()))
+            .exists()
         )
+        _grace_cutoff = now_utc_naive() - timedelta(
+            seconds=P_C_DISPATCH_GRACE_SECONDS
+        )
+        _broad_undispatchable = and_(
+            queued_job_exists,
+            Task.created_at < _grace_cutoff,
+        )
+        _narrow_undispatchable = and_(
+            queued_job_exists,
+            Task.created_at < _grace_cutoff,
+            notice_row_exists,
+        )
+        apply_broad_undispatchable = (
+            _COMPONENT_D_APPLY_BROAD_UNDISPATCHABLE.get()
+        )
+        if apply_broad_undispatchable:
+            undispatchable = _broad_undispatchable
+        else:
+            undispatchable = _narrow_undispatchable
         # P-C-COUNT — the NOTICES-EXCLUDED conjunct is UNCONDITIONAL (both
         # call sites); the RECENCY conjunct is call-site-gated by
         # ``apply_recency`` (P-C-RECENCY-ROOT-ONLY); the UNDISPATCHABLE
-        # conjunct is UNCONDITIONAL (both call sites — like
-        # NOTICES-EXCLUDED: an un-dispatchable task must never defer a
-        # completion on either ladder). The pre-existing INJECTED-report
-        # exclusion is UNCHANGED.
+        # conjunct is call-site-gated by
+        # ``_undispatchable_call_site`` (broad at ROOT, narrow at
+        # NON-ROOT). The pre-existing INJECTED-report exclusion is
+        # UNCHANGED.
         count_predicates = [
             Task.instance_id == instance_id,
             Task.status == TaskStatus.PENDING.value,
@@ -4575,9 +4683,10 @@ Provide a concise summary:"""
                 # pre-existing 2-argument spies in test_child_reports.py
                 # keep working.
                 with _recency_call_site(True):
-                    pending_tasks = self._count_actionable_pending_tasks(
-                        session, instance_id
-                    )
+                    with _undispatchable_call_site(True):
+                        pending_tasks = self._count_actionable_pending_tasks(
+                            session, instance_id
+                        )
                 if pending_tasks > 0:
                     logger.info(
                         f"Instance {instance_id[:8]}... completed message "
@@ -5560,9 +5669,10 @@ Provide a concise summary:"""
             # parent prematurely (incident 777eff96). NOTICES-EXCLUDED
             # still applies (it is unconditional in the shared helper).
             with _recency_call_site(False):
-                pending_tasks = self._count_actionable_pending_tasks(
-                    session, instance_id
-                )
+                with _undispatchable_call_site(False):
+                    pending_tasks = self._count_actionable_pending_tasks(
+                        session, instance_id
+                    )
             if active_children > 0 or pending_tasks > 0:
                 # The just-completed instance (e.g., Wanderer / a tester)
                 # still has non-terminal children OR queued turns of its
