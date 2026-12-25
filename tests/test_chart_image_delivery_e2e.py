@@ -1467,7 +1467,7 @@ SEALED_SHA_BASELINES: dict[str, str] = {
     # agents/ari/workflow.md re-pinned 2026-12-21 (ba-agent lane, board wi-25d0d3c5): BA triage row added to the Triage Decision Matrix (front-door routing for agent id ba). Prior value d36bb90aa4e010c0e2b773310bb999a6e304d865cb871f5d71f606f9584af07a.
     # agents/ari/workflow.md re-pinned 2026-12-22 (futurer-agent lane, agents-only+ari-prompt): Non-trivial open-choice consult bullets added to both TrueAuto dispatch paths (consult the futurer first). Prior value 641c5db63e433033960cd9466aa7adc6592158c8791c0e7a496c470f3e3438bd.
     # agents/ari/workflow.md re-pinned 2026-12-23 (futurer-agent lane, round 2): the futurer triage row added to the Triage Decision Matrix and the Mode 2 / Mode 3 consult bullets REDUCED to the pointer form (the "skip when quick/simple" clause now lives ONLY in the rule section, which is the policy home). Prior value af61b8b43f10dea4b1adf7ee766d755e8210a9d30b61bb615fe092019a5ede9d (futurer-lane re-pin 2026-12-22); base value 641c5db63e433033960cd9466aa7adc6592158c8791c0e7a496c470f3e3438bd.
-    "agents/ari/workflow.md": "e51656059bdc16b4489065f079c36dd4cb14d8aed8106a12b84dae82d32c12c3",
+    "agents/ari/workflow.md": "e56b39478807ffd5d3adf4e39fbcc67e6c7f078df22165943cc3ac5992daba46",
     # Phase B — 7 daemon files
     "daemon/sources/base.py": "ca2762ac8840bd8f7050955744af25f16325ed6806d09ba1fe3d020383581f3a",
     # daemon/sources/registry.py re-pinned 2026-11-07 (wi-b97ec302 tidier pass):
@@ -1563,7 +1563,7 @@ SEALED_SHA_BASELINES: dict[str, str] = {
     # agents/ari/rule.md re-pinned 2026-12-21 (ba-agent lane, board wi-25d0d3c5): BA delegation row added to Default Delegation Targets (front-door routing for agent id ba). Prior value 4831aeaea442cec793e06744d7da1488f96099c1cbc4e128b188c9386508319b.
     # agents/ari/rule.md re-pinned 2026-12-22 (futurer-agent lane, agents-only+ari-prompt): Consult Futurer section added (non-trivial autonomous decisions consult the futurer). Prior value dd557bf9816bbad3453e0653a01c9078afffe5192afd4015932f66690a72f8fc.
     # agents/ari/rule.md re-pinned 2026-12-23 (futurer-agent lane, round 2): the futurer delegation row added to Default Delegation Targets (the front-door routing surface for agent id futurer), pointing at the Consult Futurer section. Prior value 662274f7cd142dc66e5f3e43004f73ba5e2c6d0c3159a23599f88cfb98aace1d (futurer-lane re-pin 2026-12-22); base value dd557bf9816bbad3453e0653a01c9078afffe5192afd4015932f66690a72f8fc.
-    "agents/ari/rule.md": "a65029232bb385c5b2f6669f61a9f7f30043ccd7507842d83104f5778f6474e2",
+    "agents/ari/rule.md": "4cf1e2ea3052b0b7589d95d1826ab44b09d895126da48c909d2bfd29ff9621e1",
     "agents/coder/soul.md": "6263b648cfee8eeb84bb90361687e45728bc8bdae60702e965a84a23a1b46968",
     # agents/developer/rule.md re-pinned 2026-11-12 (vsss — version-
     # scoped snapshot spaces): the 10b Spawn-citation contract bullet

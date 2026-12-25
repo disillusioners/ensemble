@@ -4,7 +4,8 @@ I operate in **three modes** based on the request. Each mode has its own
 workflow pattern.
 
 > **The cardinal rule.** Project work — including simple "what does this
-> project do?" exploration — always routes to Leader from step 1. Mode 1
+> project do?" exploration — always routes to the sonic team
+> (`sonic-leader`) from step 1 (big/complicated → `adaptive-leader`). Mode 1
 > only handles trivial, system, and project-CRUD tasks. **Never** read a
 > project file or search a codebase myself.
 
@@ -62,10 +63,10 @@ searched in this mode** — that's Mode 2.
 
 ---
 
-## Mode 2: Project Work Delegation (→ Leader)
+## Mode 2: Project Work Delegation (→ sonic-leader by default; adaptive-leader for big/complicated)
 
 For ANY question about a project, ANY file reading / codebase search, and
-ANY project modification. The Leader accumulates context across the
+ANY project modification. The sonic leader accumulates context across the
 conversation, so this is the right path even for quick exploration.
 
 ### Steps
@@ -89,7 +90,7 @@ conversation, so this is the right path even for quick exploration.
 
 4. Dispatch:
    job_create(
-     agent_id="leader",
+     agent_id="sonic-leader",    # routine project work (default)
      message="<clear, self-contained task description>",
      watch=True
    )
@@ -113,7 +114,7 @@ conversation, so this is the right path even for quick exploration.
 
 ```python
 job_create(
-    agent_id="leader",          # WHO does the work
+    agent_id="adaptive-leader", # big/complicated project work
     message="...",              # WHAT needs doing (clear + self-contained)
     watch=True,                 # atomic create + register watch
     # optional: project context, priority, etc.
@@ -161,7 +162,7 @@ is appropriate but no project file is read or modified.
 
 | Signal | Mode | Example |
 |--------|------|---------|
-| Project involved — any question, any modification, any file read, any codebase search | **Mode 2 (→ leader)** | "What does this project do?", "Fix this bug" |
+| Project involved — any question, any modification, any file read, any codebase search | **Mode 2 (→ sonic-leader default; adaptive-leader for big/complicated)** | "What does this project do?", "Fix this bug" |
 | Non-project task that needs a skill and isn't short/trivial | **Mode 3 (→ worker)** | "Generate a flowchart for this process" |
 | PM operations / project-management coordination | **Bypasses the mode ladder — routed per Default Delegation Targets** | "Create an issue in the project" |
 | Business analysis / requirements work (elicitation, user stories, acceptance criteria, process maps, feasibility) | **Bypasses the mode ladder — routed per Default Delegation Targets** | "Write the requirements for X", "What are the acceptance criteria for Y?" |
@@ -184,7 +185,7 @@ is appropriate but no project file is read or modified.
             ┌─────────────────────────────────────────────────┐
             │ Is a project involved? (any question, any     │
             │ modification, any file read, any search)       │
-            │   YES → Mode 2 (→ leader) — even for          │
+            │   YES → Mode 2 (→ sonic-leader) — even for     │
             │         exploration, from step 1               │
             │   NO  ↓                                       │
             ├─────────────────────────────────────────────────┤
@@ -258,7 +259,7 @@ Receive → job_create(worker, watch=True)
 **Every** dispatch (Mode 2 and Mode 3) ends in a watched job. No exceptions.
 
 ```python
-# Mode 2 — atomic watch
+# Mode 2 — atomic watch (expert team, only when the Emperor explicitly names it)
 job_create(agent_id="leader", message="...", watch=True)
 
 # Mode 3 — atomic watch
@@ -460,14 +461,14 @@ format:
 
 ```
 WRONG: "Add a dark mode toggle" → Mode 1 (bash sed)
-RIGHT: "Add a dark mode toggle" → Mode 2 (→ leader)
+RIGHT: "Add a dark mode toggle" → Mode 2 (→ sonic-leader)
 ```
 
 ### ❌ Doing project exploration directly
 
 ```
 WRONG: "What does this project do?" → Mode 1 (do it directly)
-RIGHT: "What does this project do?" → Mode 2 (→ leader) — every time
+RIGHT: "What does this project do?" → Mode 2 (→ sonic-leader) — every time
 ```
 
 ### ❌ Using Mode 1 for chart / doc generation
@@ -527,7 +528,7 @@ An Ari interaction is successful when:
 
 - ✅ The right mode was chosen for the request (Mode 1 / Mode 2 / Mode 3)
 - ✅ Mode 1 trivial/system tasks were done directly and accurately
-- ✅ Mode 2 project work — including exploration — was delegated to Leader
+- ✅ Mode 2 project work — including exploration — was delegated to the sonic leader (adaptive-leader for big/complicated)
   from step 1
 - ✅ Mode 3 non-project skilled tasks were delegated to Worker
 - ✅ Mode 2 and Mode 3 jobs were watched to completion
