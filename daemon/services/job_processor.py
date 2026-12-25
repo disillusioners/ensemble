@@ -1025,6 +1025,32 @@ class JobProcessor:
                 self._queue_service._repository.list_pending_by_queue, queue.queue_id
             )
 
+            # D7 head-of-line: cache instance lookups per tick and pick the
+            # first candidate that is not blocked by an instance-level PAUSE.
+            # Used by the defer carve-out / background / peak probes so they
+            # follow the SELECTED candidate rather than a paused head.
+            instance_status_cache: dict = {}
+            selected_candidate = (pending[0] if pending else None)
+            if pending:
+                _repo = getattr(self._instance_manager, "_instance_repository", None)
+                for _c in pending[:32]:
+                    _iid = getattr(_c, "instance_id", None)
+                    if not _iid or _repo is None:
+                        selected_candidate = _c
+                        break
+                    try:
+                        if _iid not in instance_status_cache:
+                            instance_status_cache[_iid] = await asyncio.to_thread(
+                                _repo.get, _iid
+                            )
+                        _meta = instance_status_cache[_iid]
+                        if _meta is None or getattr(_meta, "status", None) != InstanceStatus.PAUSED.value:
+                            selected_candidate = _c
+                            break
+                    except Exception:
+                        selected_candidate = _c
+                        break
+
             if queue.queue_type == "defer" and pending:
                 # Gate A (Phase 1 of defer-seam bugfix, 2026-06-30):
                 # Defer queues only activate when no non-deferred
@@ -1048,7 +1074,7 @@ class JobProcessor:
                 # has no ``instance_id`` (a queued defer job with no
                 # instance yet), the carve-out degrades to the
                 # pre-WS1 shape (no carve-out, project-scoped gate).
-                first_pending = pending[0]
+                first_pending = selected_candidate if selected_candidate is not None else pending[0]
                 requester_instance_id = (
                     getattr(first_pending, "instance_id", None)
                 )
@@ -1096,7 +1122,7 @@ class JobProcessor:
                         background_verdict,
                         decision="hold",
                         job_id=(
-                            getattr(pending[0], "job_id", None)
+                            getattr(selected_candidate, "job_id", None)
                             if pending
                             else None
                         ),
@@ -1116,7 +1142,7 @@ class JobProcessor:
                         verdict=peak_verdict,
                         gate="queue_a",
                         job_id=(
-                            getattr(pending[0], "job_id", None)
+                            getattr(selected_candidate, "job_id", None)
                             if pending
                             else None
                         ),
@@ -1492,346 +1518,357 @@ class JobProcessor:
                         self._cleanup_in_progress_tracking(proc_job.job_id)
                 continue
 
-            job = pending[0]
+            advanced_count = 0
+            started_any = False
+            for _scan_idx, job in enumerate(pending[:32]):
 
-            # [TRACE] Log job found
-            job_type = getattr(job, 'job_type', 'task')
-            logger.info(
-                f"[TRACE] _process_next_job: found PENDING job {job.job_id[:8]}... "
-                f"job_type={job_type} instance={job.instance_id[:8] if job.instance_id else 'N/A'}..."
-            )
-
-            # ── QUEUED-execution lane gate (2026-10-22, M-2; F1 fix) ──
-            # The ADMISSION gate (SkillJobDispatcher.enqueue_evolution)
-            # refuses NEW Tier-3 jobs while the lane is off. This is
-            # the belt for rows that were admitted BEFORE the lane was
-            # turned off (or minted by a path the admission gate does
-            # not own): a queued ``skill_evolution`` row must NOT
-            # silently execute while the lane is off, and it must NOT
-            # sit in the queue either — it is REFUSED and TERMINALLY
-            # WRITTEN (admission_state='done', terminal_reason=
-            # 'lane_disabled') so it cannot block the queue head.
-            #
-            # F1 (2026-10-22, council 2/2 + real-PG tester evidence):
-            # the first cut of this gate refused the work but wrote
-            # NOTHING — ``complete_job`` only transitions ACTIVE rows,
-            # so the still-QUEUED row survived every tick and became a
-            # PERMANENT head-of-line blocker (pending[0] ordering is
-            # immutable). The refusal below now terminally writes the
-            # row via the QUEUED-capable guarded transition (the
-            # cancel-pending edge: queued → done) and CHECKS the
-            # result.
-            #
-            # Scope: strictly ``job_type == "skill_evolution"`` rows.
-            # Every other job type is untouched.
-            if job_type == "skill_evolution":
-                refusal_reason = self._skill_evolution_lane_refusal()
-                if refusal_reason is not None:
-                    terminated = await self._terminally_refuse_skill_evolution_job(
-                        job,
-                        admission_state=AdmissionState.QUEUED.value,
-                        probe_reason=refusal_reason,
-                    )
-                    if terminated:
-                        logger.warning(
-                            "JobProcessor: REFUSED skill_evolution job "
-                            "%s... — the skill-evolution lane is "
-                            "DISABLED (%s). Row terminally written "
-                            "(admission_state='done', "
-                            "terminal_reason='lane_disabled'); no "
-                            "instance was spawned and no direction "
-                            "text reached a model.",
-                            job.job_id[:8],
-                            refusal_reason,
-                        )
-                    self._cleanup_in_progress_tracking(job.job_id)
-                    continue
-
-            # NOTE: The legacy MESSAGE-specific DB-level
-            # sibling pre-check was removed in D11. The unified
-            # observer owns message dispatch end-to-end — it
-            # runs the concurrency gate via the Execution Gate.
-            # JobQueue no longer needs a DB-level sibling check
-            # for MESSAGE jobs.
-            #
-            # Instance-level pause, however, must be evaluated here
-            # (BEFORE ``start_job``) so the test contract holds:
-            # ``TestJobProcessorInstancePause::test_skips_job_for_paused_instance``
-            # asserts that ``start_job`` is NOT called when the
-            # target instance is paused. The downstream pause check
-            # inside ``JobQueueService.start_job`` would return None
-            # too late — we want to avoid the lock acquisition
-            # attempt entirely. Errors here fall through to
-            # ``start_job`` (which has its own pause check) so a
-            # transient repo error doesn't wedge the queue.
-            if (
-                job.instance_id
-                and getattr(self._instance_manager, "_instance_repository", None) is not None
-            ):
-                try:
-                    instance_meta = await asyncio.to_thread(
-                        self._instance_manager._instance_repository.get,
-                        job.instance_id,
-                    )
-                    if instance_meta is not None and instance_meta.status == InstanceStatus.PAUSED.value:
-                        status_display = (
-                            instance_meta.status.value
-                            if hasattr(instance_meta.status, "value")
-                            else instance_meta.status
-                        )
-                        logger.info(
-                            f"JobProcessor: SKIP {job_type} job "
-                            f"{job.job_id[:8]}... — instance "
-                            f"{job.instance_id[:8]}... is {status_display}, "
-                            f"staying PENDING"
-                        )
-                        continue
-                except Exception as e:
-                    logger.warning(
-                        f"JobProcessor: instance pause pre-check failed "
-                        f"for job {job.job_id[:8]}... (instance "
-                        f"{job.instance_id[:8] if job.instance_id else 'N/A'}...): "
-                        f"{e}. Falling through to start_job."
-                    )
-
-            # Try to start the job (acquires per-queue lock internally)
-            # Note: JobQueueService.start_job() also performs an
-            # instance pause check — that's the second line of defense
-            # if the pre-check above raced or errored.
-            logger.debug(f"[TRACE] _process_next_job: attempting to start job {job.job_id[:8]}...")
-            try:
-                started_job = await self._queue_service.start_job(job.job_id)
-                if background_verdict is not None and not background_verdict.hold:
-                    # The ADMIT receipt — emitted AFTER the admit,
-                    # citing the job that was ACTUALLY admitted
-                    # (F-HYG-6: the queue's head is not necessarily the
-                    # admitted job).
-                    self._emit_background_queue_receipt(
-                        background_verdict,
-                        decision="admit",
-                        job_id=getattr(started_job, "job_id", None),
-                        project_id=getattr(queue, "project_id", None),
-                    )
-                if started_job is None:
-                    # Lock acquisition failed or job was cancelled
-                    logger.debug(f"[TRACE] _process_next_job: SKIP job {job.job_id[:8]}... — start_job returned None (lock contention or cancelled)")
-                    continue
-
-                if peak_verdict is not None and not peak_verdict.hold:
-                    peak_hours.emit_peak_receipt(
-                        logger,
-                        verdict=peak_verdict,
-                        gate="queue_a",
-                        job_id=getattr(started_job, "job_id", None),
-                        project_id=getattr(queue, "project_id", None),
-                        level=(
-                            logging.WARNING
-                            if getattr(peak_verdict, "reason", None)
-                            == "peak_hold_overridden"
-                            else logging.INFO
-                        ),
-                    )
-
-                logger.debug(
-                    f"[TRACE] _process_next_job: started_job {started_job.job_id[:8]}... "
-                    f"instance={started_job.instance_id[:8] if started_job.instance_id else 'N/A'}... "
-                    f"admission_state={started_job.admission_state}"
-                )
-
-                # Phase 5 (Option B): MESSAGE BRANCH — wake-only.
-                # Synchronous Task contract:
-                #   - ``enqueue_message_job`` already created the
-                #     Task + MessageQueue rows synchronously via
-                #     ``_prepare_enqueued_message`` and stamped
-                #     ``message_id`` onto the JobItem. The Task
-                #     row is PENDING and visible to the worker pool.
-                #   - This branch does NOT call ``enqueue_message``
-                #     (would create a duplicate Task) and does NOT
-                #     call ``spawn_instance_with_mcp`` (message
-                #     jobs target an EXISTING instance — the
-                #     ``start_job`` step preserved the
-                #     ``instance_id`` from the original
-                #     ``enqueue_message_job`` call).
-                #   - We ONLY wake the worker pool so a worker
-                #     thread can claim the pre-existing PENDING
-                #     Task and route it to the existing instance.
-                # ``JobFeedbackObserver`` owns the terminal
-                # transition + slot-lock release.
-                if job.job_type == "message":
-                    try:
-                        # Extract dispatch-time metadata (stored on
-                        # the JobItem's JSON ``job_metadata`` column
-                        # at ``enqueue_message_job`` time). Kept
-                        # here as a no-op read — useful for
-                        # debugging via structured logs.
-                        job_meta = job.job_metadata or {}
-
-                        # Wake the worker pool so a worker thread
-                        # can claim the pre-existing PENDING Task.
-                        # The Task + MessageQueue rows were already
-                        # written by ``enqueue_message_job``; this
-                        # is a surface-only signal.
-                        #
-                        # Phase 2 / chat-source-worker-lane (D5):
-                        # route through the manager helper — both
-                        # default + chat pools receive the wake so
-                        # the pre-existing PENDING Task on either
-                        # lane surfaces in the next claim cycle.
-                        # Consolidated via :func:`safe_notify_all_pools`
-                        # (Phase B) — the per-site Mock-compat
-                        # ``__dict__``-probe + try/except +
-                        # legacy-fixture fallback blocks collapse to
-                        # one helper call.
-                        safe_notify_all_pools(
-                            self._instance_manager,
-                            site_label="job_processor",
-                        )
-
-                        logger.info(
-                            f"JobProcessor (message branch): woke "
-                            f"worker pools for pre-existing Task on "
-                            f"job {job.job_id[:8]}... / instance "
-                            f"{started_job.instance_id[:8] if started_job.instance_id else 'N/A'}..."
-                        )
-                        # S1 fix: clear the in-progress tracking
-                        # entry on the SUCCESS path. Prior code only
-                        # cleared it on the enqueue_message failure
-                        # branch, which leaked entries in
-                        # ``_last_in_progress`` / ``_in_progress_since``
-                        # over time. The dispatch itself succeeds;
-                        # the JobItem stays ``active`` until
-                        # ``JobFeedbackObserver`` releases the slot.
-                        self._cleanup_in_progress_tracking(job.job_id)
-                    except Exception as e:
-                        logger.error(
-                            f"Failed to wake worker pool for "
-                            f"message job {job.job_id[:8]}...: {e}"
-                        )
-                        await self._queue_service.complete_job(
-                            job.job_id,
-                            demand_state=DemandState.FAILED,
-                            error=f"Failed to wake worker pool for message job: {e}",
-                        )
-                        self._cleanup_in_progress_tracking(job.job_id)
-                    # Skip the task-path spawn below — message jobs
-                    # use the existing instance.
-                    continue
-
-                # === TASK PATH (existing) ===
-                # Spawn instance for this job
-                try:
-                    instance_id = await self._instance_manager.spawn_instance_with_mcp(
-                        agent_id=job.agent_id,
-                        instance_id=started_job.instance_id,
-                        project_id=job.project_id,
-                        dispatch_intent=build_intent(
-                            "schedule-fire", "job-processor", "scheduler",
-                            key_for_job(str(job.job_id)), 900,
-                        ),
-                    )
-                except Exception as e:
-                    logger.error(f"Failed to spawn instance for job {job.job_id}: {e}")
-                    await self._queue_service.complete_job(
-                        job.job_id, demand_state=DemandState.FAILED, error=str(e)
-                    )
-                    self._cleanup_in_progress_tracking(job.job_id)
-                    continue
-
-                # Send the job message to the instance
-                try:
-                    # F11: the reserved delegation key, read off the job row —
-                    # forwarded ONLY when present.
-                    chain = _chain_metadata(job)
-                    result = await self._instance_manager.enqueue_message(
-                        instance_id=instance_id,
-                        message=job.message,
-                        source=job.source,
-                        # F11: forward the RESERVED key ONLY (never the whole
-                        # metadata map) — the chain rides on the message row's
-                        # ``message_metadata``. Absent ⇒ ``None`` ⇒
-                        # byte-identical to today (default-off).
-                        metadata=(
-                            {DISPATCH_CHAIN_KEY: chain} if chain else None
-                        ),
-                        is_deferred=(queue.queue_type == "defer"),
-                        is_background=(queue.queue_type == "background"),
-                        # Stamp the JobItem's ``job_id`` onto the
-                        # driving Task's ``work_id`` so the Task is
-                        # explicitly linked to its JobItem (the
-                        # documented ``work_id == job_id`` contract).
-                        # This gives drift detection (F10) and the
-                        # work resolver a precise Task↔JobItem key
-                        # instead of guessing via the instance's
-                        # "freshest" JobItem — which falsely flagged
-                        # ``job_continue`` continuation Tasks.
-                        #
-                        # Fix A (constitution Phase 0,
-                        # approach-comparison.md row A):
-                        # ``work_id_required=True`` makes the
-                        # contract structural — a future regression
-                        # that drops the ``work_id=`` binding FAILS
-                        # LOUDLY instead of silently re-minting.
-                        work_id=job.job_id,
-                        work_id_required=True,
-                    )
-                    # ── Linkage-contract tripwire — Fix A escalation:
-                    # ``enforce=True`` turns the tripwire into a hard
-                    # failure on the job-driven path (the main TASK
-                    # dispatch site). A mismatch between the
-                    # dispatched Task's ``work_id`` and the driving
-                    # JobItem's ``job_id`` raises
-                    # :class:`LinkageContractError` so a regression
-                    # that re-keys the Task fails closed at the
-                    # dispatch boundary instead of silently breaking
-                    # recovery lookups (Pattern-f1
-                    # ``get_by_work_id``, work resolver).
-                    _assert_linkage_contract(
-                        result,
-                        job.job_id,
-                        source="JobProcessor",
-                        logger=logger,
-                        enforce=True,
-                    )
-                    # Stamp the message_id back onto the JobItem so
-                    # the cross-system guard in ``claim_pending_task``
-                    # can correlate active MESSAGE JobItems with their
-                    # ``message_queue`` row. Failure here is
-                    # non-fatal — the dispatch has already succeeded,
-                    # and the NULL-safe guard tolerates a missing
-                    # ``message_id`` (it just falls back to the legacy
-                    # sibling check).
-                    if result and result.message_id:
-                        try:
-                            await asyncio.to_thread(
-                                self._queue_service._repository.stamp_message_id,
-                                job.job_id, result.message_id,
-                            )
-                        except Exception as stamp_err:
-                            logger.warning(
-                                f"JobProcessor: failed to stamp message_id "
-                                f"for job {job.job_id[:8]}...: {stamp_err}"
-                            )
-                except Exception as e:
-                    logger.error(f"Failed to enqueue message for job {job.job_id}: {e}")
-                    await self._queue_service.complete_job(
-                        job.job_id, demand_state=DemandState.FAILED, error=str(e)
-                    )
-                    self._cleanup_in_progress_tracking(job.job_id)
-                    continue
-
+                # [TRACE] Log job found
+                job_type = getattr(job, 'job_type', 'task')
                 logger.info(
-                    f"Job {job.job_id} queued for instance {instance_id} "
-                    f"on queue {queue.queue_name}"
+                    f"[TRACE] _process_next_job: found PENDING job {job.job_id[:8]}... "
+                    f"job_type={job_type} instance={job.instance_id[:8] if job.instance_id else 'N/A'}..."
                 )
-            except Exception as e:
-                logger.exception(f"Failed to process job {job.job_id}: {e}")
+
+                # ── QUEUED-execution lane gate (2026-10-22, M-2; F1 fix) ──
+                # The ADMISSION gate (SkillJobDispatcher.enqueue_evolution)
+                # refuses NEW Tier-3 jobs while the lane is off. This is
+                # the belt for rows that were admitted BEFORE the lane was
+                # turned off (or minted by a path the admission gate does
+                # not own): a queued ``skill_evolution`` row must NOT
+                # silently execute while the lane is off, and it must NOT
+                # sit in the queue either — it is REFUSED and TERMINALLY
+                # WRITTEN (admission_state='done', terminal_reason=
+                # 'lane_disabled') so it cannot block the queue head.
+                #
+                # F1 (2026-10-22, council 2/2 + real-PG tester evidence):
+                # the first cut of this gate refused the work but wrote
+                # NOTHING — ``complete_job`` only transitions ACTIVE rows,
+                # so the still-QUEUED row survived every tick and became a
+                # PERMANENT head-of-line blocker (pending[0] ordering is
+                # immutable). The refusal below now terminally writes the
+                # row via the QUEUED-capable guarded transition (the
+                # cancel-pending edge: queued → done) and CHECKS the
+                # result.
+                #
+                # Scope: strictly ``job_type == "skill_evolution"`` rows.
+                # Every other job type is untouched.
+                if job_type == "skill_evolution":
+                    refusal_reason = self._skill_evolution_lane_refusal()
+                    if refusal_reason is not None:
+                        terminated = await self._terminally_refuse_skill_evolution_job(
+                            job,
+                            admission_state=AdmissionState.QUEUED.value,
+                            probe_reason=refusal_reason,
+                        )
+                        if terminated:
+                            logger.warning(
+                                "JobProcessor: REFUSED skill_evolution job "
+                                "%s... — the skill-evolution lane is "
+                                "DISABLED (%s). Row terminally written "
+                                "(admission_state='done', "
+                                "terminal_reason='lane_disabled'); no "
+                                "instance was spawned and no direction "
+                                "text reached a model.",
+                                job.job_id[:8],
+                                refusal_reason,
+                            )
+                        self._cleanup_in_progress_tracking(job.job_id)
+                        continue
+
+                # NOTE: The legacy MESSAGE-specific DB-level
+                # sibling pre-check was removed in D11. The unified
+                # observer owns message dispatch end-to-end — it
+                # runs the concurrency gate via the Execution Gate.
+                # JobQueue no longer needs a DB-level sibling check
+                # for MESSAGE jobs.
+                #
+                # Instance-level pause, however, must be evaluated here
+                # (BEFORE ``start_job``) so the test contract holds:
+                # ``TestJobProcessorInstancePause::test_skips_job_for_paused_instance``
+                # asserts that ``start_job`` is NOT called when the
+                # target instance is paused. The downstream pause check
+                # inside ``JobQueueService.start_job`` would return None
+                # too late — we want to avoid the lock acquisition
+                # attempt entirely. Errors here fall through to
+                # ``start_job`` (which has its own pause check) so a
+                # transient repo error doesn't wedge the queue.
+                if (
+                    job.instance_id
+                    and getattr(self._instance_manager, "_instance_repository", None) is not None
+                ):
+                    try:
+                        if job.instance_id not in instance_status_cache:
+                            instance_status_cache[job.instance_id] = await asyncio.to_thread(
+                                self._instance_manager._instance_repository.get,
+                                job.instance_id,
+                            )
+                        instance_meta = instance_status_cache[job.instance_id]
+                        if instance_meta is not None and instance_meta.status == InstanceStatus.PAUSED.value:
+                            status_display = (
+                                instance_meta.status.value
+                                if hasattr(instance_meta.status, "value")
+                                else instance_meta.status
+                            )
+                            logger.info(
+                                f"JobProcessor: SKIP {job_type} job "
+                                f"{job.job_id[:8]}... — instance "
+                                f"{job.instance_id[:8]}... is {status_display}, "
+                                f"staying PENDING"
+                            )
+                            continue
+                    except Exception as e:
+                        logger.warning(
+                            f"JobProcessor: instance pause pre-check failed "
+                            f"for job {job.job_id[:8]}... (instance "
+                            f"{job.instance_id[:8] if job.instance_id else 'N/A'}...): "
+                            f"{e}. Falling through to start_job."
+                        )
+
+                # Try to start the job (acquires per-queue lock internally)
+                # Note: JobQueueService.start_job() also performs an
+                # instance pause check — that's the second line of defense
+                # if the pre-check above raced or errored.
+                logger.debug(f"[TRACE] _process_next_job: attempting to start job {job.job_id[:8]}...")
                 try:
-                    await self._queue_service.complete_job(
-                        job.job_id, demand_state=DemandState.FAILED, error=str(e)
+                    started_job = await self._queue_service.start_job(job.job_id)
+                    if background_verdict is not None and not background_verdict.hold:
+                        # The ADMIT receipt — emitted AFTER the admit,
+                        # citing the job that was ACTUALLY admitted
+                        # (F-HYG-6: the queue's head is not necessarily the
+                        # admitted job).
+                        self._emit_background_queue_receipt(
+                            background_verdict,
+                            decision="admit",
+                            job_id=getattr(started_job, "job_id", None),
+                            project_id=getattr(queue, "project_id", None),
+                        )
+                    if started_job is None:
+                        # Lock acquisition failed or job was cancelled
+                        logger.debug(f"[TRACE] _process_next_job: SKIP job {job.job_id[:8]}... — start_job returned None (lock contention or cancelled)")
+                        continue
+                    advanced_count = _scan_idx
+
+                    if peak_verdict is not None and not peak_verdict.hold:
+                        peak_hours.emit_peak_receipt(
+                            logger,
+                            verdict=peak_verdict,
+                            gate="queue_a",
+                            job_id=getattr(started_job, "job_id", None),
+                            project_id=getattr(queue, "project_id", None),
+                            level=(
+                                logging.WARNING
+                                if getattr(peak_verdict, "reason", None)
+                                == "peak_hold_overridden"
+                                else logging.INFO
+                            ),
+                        )
+
+                    logger.debug(
+                        f"[TRACE] _process_next_job: started_job {started_job.job_id[:8]}... "
+                        f"instance={started_job.instance_id[:8] if started_job.instance_id else 'N/A'}... "
+                        f"admission_state={started_job.admission_state}"
                     )
-                    self._cleanup_in_progress_tracking(job.job_id)
-                except Exception:
-                    pass
+
+                    # Phase 5 (Option B): MESSAGE BRANCH — wake-only.
+                    # Synchronous Task contract:
+                    #   - ``enqueue_message_job`` already created the
+                    #     Task + MessageQueue rows synchronously via
+                    #     ``_prepare_enqueued_message`` and stamped
+                    #     ``message_id`` onto the JobItem. The Task
+                    #     row is PENDING and visible to the worker pool.
+                    #   - This branch does NOT call ``enqueue_message``
+                    #     (would create a duplicate Task) and does NOT
+                    #     call ``spawn_instance_with_mcp`` (message
+                    #     jobs target an EXISTING instance — the
+                    #     ``start_job`` step preserved the
+                    #     ``instance_id`` from the original
+                    #     ``enqueue_message_job`` call).
+                    #   - We ONLY wake the worker pool so a worker
+                    #     thread can claim the pre-existing PENDING
+                    #     Task and route it to the existing instance.
+                    # ``JobFeedbackObserver`` owns the terminal
+                    # transition + slot-lock release.
+                    if job.job_type == "message":
+                        try:
+                            # Extract dispatch-time metadata (stored on
+                            # the JobItem's JSON ``job_metadata`` column
+                            # at ``enqueue_message_job`` time). Kept
+                            # here as a no-op read — useful for
+                            # debugging via structured logs.
+                            job_meta = job.job_metadata or {}
+
+                            # Wake the worker pool so a worker thread
+                            # can claim the pre-existing PENDING Task.
+                            # The Task + MessageQueue rows were already
+                            # written by ``enqueue_message_job``; this
+                            # is a surface-only signal.
+                            #
+                            # Phase 2 / chat-source-worker-lane (D5):
+                            # route through the manager helper — both
+                            # default + chat pools receive the wake so
+                            # the pre-existing PENDING Task on either
+                            # lane surfaces in the next claim cycle.
+                            # Consolidated via :func:`safe_notify_all_pools`
+                            # (Phase B) — the per-site Mock-compat
+                            # ``__dict__``-probe + try/except +
+                            # legacy-fixture fallback blocks collapse to
+                            # one helper call.
+                            safe_notify_all_pools(
+                                self._instance_manager,
+                                site_label="job_processor",
+                            )
+
+                            logger.info(
+                                f"JobProcessor (message branch): woke "
+                                f"worker pools for pre-existing Task on "
+                                f"job {job.job_id[:8]}... / instance "
+                                f"{started_job.instance_id[:8] if started_job.instance_id else 'N/A'}..."
+                            )
+                            # S1 fix: clear the in-progress tracking
+                            # entry on the SUCCESS path. Prior code only
+                            # cleared it on the enqueue_message failure
+                            # branch, which leaked entries in
+                            # ``_last_in_progress`` / ``_in_progress_since``
+                            # over time. The dispatch itself succeeds;
+                            # the JobItem stays ``active`` until
+                            # ``JobFeedbackObserver`` releases the slot.
+                            self._cleanup_in_progress_tracking(job.job_id)
+                        except Exception as e:
+                            logger.error(
+                                f"Failed to wake worker pool for "
+                                f"message job {job.job_id[:8]}...: {e}"
+                            )
+                            await self._queue_service.complete_job(
+                                job.job_id,
+                                demand_state=DemandState.FAILED,
+                                error=f"Failed to wake worker pool for message job: {e}",
+                            )
+                            self._cleanup_in_progress_tracking(job.job_id)
+                        # Skip the task-path spawn below — message jobs
+                        # use the existing instance.
+                        break
+
+                    # === TASK PATH (existing) ===
+                    # Spawn instance for this job
+                    try:
+                        instance_id = await self._instance_manager.spawn_instance_with_mcp(
+                            agent_id=job.agent_id,
+                            instance_id=started_job.instance_id,
+                            project_id=job.project_id,
+                            dispatch_intent=build_intent(
+                                "schedule-fire", "job-processor", "scheduler",
+                                key_for_job(str(job.job_id)), 900,
+                            ),
+                        )
+                    except Exception as e:
+                        logger.error(f"Failed to spawn instance for job {job.job_id}: {e}")
+                        await self._queue_service.complete_job(
+                            job.job_id, demand_state=DemandState.FAILED, error=str(e)
+                        )
+                        self._cleanup_in_progress_tracking(job.job_id)
+                        break
+
+                    # Send the job message to the instance
+                    try:
+                        # F11: the reserved delegation key, read off the job row —
+                        # forwarded ONLY when present.
+                        chain = _chain_metadata(job)
+                        result = await self._instance_manager.enqueue_message(
+                            instance_id=instance_id,
+                            message=job.message,
+                            source=job.source,
+                            # F11: forward the RESERVED key ONLY (never the whole
+                            # metadata map) — the chain rides on the message row's
+                            # ``message_metadata``. Absent ⇒ ``None`` ⇒
+                            # byte-identical to today (default-off).
+                            metadata=(
+                                {DISPATCH_CHAIN_KEY: chain} if chain else None
+                            ),
+                            is_deferred=(queue.queue_type == "defer"),
+                            is_background=(queue.queue_type == "background"),
+                            # Stamp the JobItem's ``job_id`` onto the
+                            # driving Task's ``work_id`` so the Task is
+                            # explicitly linked to its JobItem (the
+                            # documented ``work_id == job_id`` contract).
+                            # This gives drift detection (F10) and the
+                            # work resolver a precise Task↔JobItem key
+                            # instead of guessing via the instance's
+                            # "freshest" JobItem — which falsely flagged
+                            # ``job_continue`` continuation Tasks.
+                            #
+                            # Fix A (constitution Phase 0,
+                            # approach-comparison.md row A):
+                            # ``work_id_required=True`` makes the
+                            # contract structural — a future regression
+                            # that drops the ``work_id=`` binding FAILS
+                            # LOUDLY instead of silently re-minting.
+                            work_id=job.job_id,
+                            work_id_required=True,
+                        )
+                        # ── Linkage-contract tripwire — Fix A escalation:
+                        # ``enforce=True`` turns the tripwire into a hard
+                        # failure on the job-driven path (the main TASK
+                        # dispatch site). A mismatch between the
+                        # dispatched Task's ``work_id`` and the driving
+                        # JobItem's ``job_id`` raises
+                        # :class:`LinkageContractError` so a regression
+                        # that re-keys the Task fails closed at the
+                        # dispatch boundary instead of silently breaking
+                        # recovery lookups (Pattern-f1
+                        # ``get_by_work_id``, work resolver).
+                        _assert_linkage_contract(
+                            result,
+                            job.job_id,
+                            source="JobProcessor",
+                            logger=logger,
+                            enforce=True,
+                        )
+                        # Stamp the message_id back onto the JobItem so
+                        # the cross-system guard in ``claim_pending_task``
+                        # can correlate active MESSAGE JobItems with their
+                        # ``message_queue`` row. Failure here is
+                        # non-fatal — the dispatch has already succeeded,
+                        # and the NULL-safe guard tolerates a missing
+                        # ``message_id`` (it just falls back to the legacy
+                        # sibling check).
+                        if result and result.message_id:
+                            try:
+                                await asyncio.to_thread(
+                                    self._queue_service._repository.stamp_message_id,
+                                    job.job_id, result.message_id,
+                                )
+                            except Exception as stamp_err:
+                                logger.warning(
+                                    f"JobProcessor: failed to stamp message_id "
+                                    f"for job {job.job_id[:8]}...: {stamp_err}"
+                                )
+                    except Exception as e:
+                        logger.error(f"Failed to enqueue message for job {job.job_id}: {e}")
+                        await self._queue_service.complete_job(
+                            job.job_id, demand_state=DemandState.FAILED, error=str(e)
+                        )
+                        self._cleanup_in_progress_tracking(job.job_id)
+                        break
+
+                    logger.info(
+                        f"Job {job.job_id} queued for instance {instance_id} "
+                        f"on queue {queue.queue_name}"
+                    )
+                except Exception as e:
+                    logger.exception(f"Failed to process job {job.job_id}: {e}")
+                    try:
+                        await self._queue_service.complete_job(
+                            job.job_id, demand_state=DemandState.FAILED, error=str(e)
+                        )
+                        self._cleanup_in_progress_tracking(job.job_id)
+                    except Exception:
+                        pass
+            else:
+                advanced_count = min(len(pending), 32)
+            logger.info(
+                f"JobProcessor: queue {getattr(queue, 'queue_name', queue.queue_id)} "
+                f"advanced past {advanced_count} blocked head(s) this tick"
+            )
 
         # C5 orphan fallback removed (Phase 2): All jobs now have normalized project_id,
         # so there are no longer any orphan jobs without project_id to handle.
