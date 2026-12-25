@@ -4016,8 +4016,57 @@ SET admission_state = 'queued',
                     """
                 )
 
+            # D7 FIX B: capacity-aware admission. A paused job (instance
+            # paused OR its task paused) KEEPS its lock row but does NOT
+            # count against concurrency_limit. Admit only when the number
+            # of non-paused locks is below the limit. Paused holders
+            # retain their slots; new admissions take any free slot
+            # (possibly beyond the 0..limit-1 range -> sparse slots).
+            lock_rows = conn.execute(
+                text(
+                    "SELECT job_id, instance_id FROM job_locks "
+                    "WHERE project_id = :project_id AND queue_id = :queue_id"
+                ),
+                {"project_id": project_id, "queue_id": queue_id},
+            ).fetchall()
+
+            paused_lock_count = 0
+            for _job_id, _instance_id in lock_rows:
+                _is_paused = False
+                if _instance_id:
+                    _inst_row = conn.execute(
+                        text(
+                            "SELECT status FROM instances "
+                            "WHERE instance_id = :instance_id"
+                        ),
+                        {"instance_id": _instance_id},
+                    ).first()
+                    if _inst_row is not None and _inst_row[0] == "paused":
+                        _is_paused = True
+                if (not _is_paused) and _job_id:
+                    _task_row = conn.execute(
+                        text(
+                            "SELECT 1 FROM task "
+                            "WHERE work_id = :work_id AND status = 'paused' "
+                            "LIMIT 1"
+                        ),
+                        {"work_id": _job_id},
+                    ).first()
+                    if _task_row is not None:
+                        _is_paused = True
+                if _is_paused:
+                    paused_lock_count += 1
+
+            non_paused_count = len(lock_rows) - paused_lock_count
+            if non_paused_count >= concurrency_limit:
+                # Capacity full (counting only non-paused work). The
+                # paused holders keep their slots; do not admit.
+                return None, False
+
+            # Try to insert into any free slot. Existing locks (paused or
+            # not) keep their slots; ON CONFLICT DO NOTHING guards races.
             lock_acquired = False
-            for slot in range(concurrency_limit):
+            for slot in range(len(lock_rows) + 1):
                 lock_id = str(uuid.uuid4())
                 result = conn.execute(
                     lock_insert_stmt,
@@ -4036,8 +4085,8 @@ SET admission_state = 'queued',
                     break
 
             if not lock_acquired:
-                # All slots taken. ``engine.begin()`` commits the empty
-                # transaction on normal exit (no-op) — caller sees
+                # All probed slots taken. ``engine.begin()`` commits the
+                # empty transaction on normal exit (no-op) — caller sees
                 # ``(None, False)``.
                 return None, False
 

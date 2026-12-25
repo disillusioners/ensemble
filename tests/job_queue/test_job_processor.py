@@ -503,7 +503,11 @@ class TestJobProcessorPerQueuePolling:
     async def test_respects_per_queue_concurrency(
         self, processor, mock_queue_service, mock_instance_manager, mock_project_repo, mock_queue_repo
     ):
-        """Test that processor respects per-queue concurrency limits."""
+        """D7 supersedes the old "only the first job is examined on lock
+        denial" expectation on purpose: when ``start_job`` is an async mock
+        RETURNING None for every candidate (the real lock-denied shape),
+        D7 advances and attempts EVERY candidate; none is started and none
+        is failed (no terminal write on a clean None return)."""
         project = MockProject("project-1", job_queue_paused=False)
         queue = MockQueue("queue-1", "project-1", is_paused=False, concurrency_limit=2)
         job1 = MockJob("job-1", project_id="project-1", queue_id="queue-1")
@@ -513,22 +517,42 @@ class TestJobProcessorPerQueuePolling:
         mock_project_repo.get.return_value = project
         mock_queue_repo.list_queues_with_admittable_work.return_value = [queue]
         mock_queue_service._repository.list_pending_by_queue.return_value = [job1, job2, job3]
-        
-        # start_job returns None when at concurrency limit
-        started_job = MockJob("job-1", project_id="project-1", queue_id="queue-1", status=AdmissionState.ACTIVE.value)
-        started_job.instance_id = "instance-123"
-        
-        # First job starts successfully, subsequent jobs fail due to lock
-        mock_queue_service.start_job.side_effect = [
-            started_job,
-            None,  # Lock acquisition failed
-            None,  # Lock acquisition failed
-        ]
+
+        # start_job returns None for every candidate (lock denied).
+        mock_queue_service.start_job = AsyncMock(return_value=None)
 
         await processor._process_next_job()
 
-        # Only the first job should be processed
+        assert mock_queue_service.start_job.await_count == 3
+        mock_queue_service.start_job.assert_any_call("job-1")
+        mock_queue_service.start_job.assert_any_call("job-2")
+        mock_queue_service.start_job.assert_any_call("job-3")
+        # Clean None returns are NOT failed.
+        mock_queue_service.complete_job.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_exception_in_start_job_ends_tick(
+        self, processor, mock_queue_service, mock_instance_manager, mock_project_repo, mock_queue_repo
+    ):
+        """When ``start_job`` RAISES, only the FIRST candidate is attempted,
+        it is failed via complete_job, and the tick ends (base semantics
+        preserved by D7 ITEM 1)."""
+        project = MockProject("project-1", job_queue_paused=False)
+        queue = MockQueue("queue-1", "project-1", is_paused=False, concurrency_limit=2)
+        job1 = MockJob("job-1", project_id="project-1", queue_id="queue-1")
+        job2 = MockJob("job-2", project_id="project-1", queue_id="queue-1")
+        job3 = MockJob("job-3", project_id="project-1", queue_id="queue-1")
+
+        mock_project_repo.get.return_value = project
+        mock_queue_repo.list_queues_with_admittable_work.return_value = [queue]
+        mock_queue_service._repository.list_pending_by_queue.return_value = [job1, job2, job3]
+
+        mock_queue_service.start_job = AsyncMock(side_effect=TypeError("boom"))
+
+        await processor._process_next_job()
+
         mock_queue_service.start_job.assert_called_once_with("job-1")
+        mock_queue_service.complete_job.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_processes_pending_from_queue(
