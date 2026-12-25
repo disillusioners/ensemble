@@ -3712,6 +3712,34 @@ def create_instance_tools(
                 "ERROR: agent_id is required to spawn_instance. "
                 "Pass a non-empty agent_id (e.g. 'developer', 'leader')."
             )
+        # ── The expert-team fence (mechanical, manual-only) ──────────────
+        # The expert root ("leader") may be dispatched ONLY from a turn
+        # that carries a LIVE user-origin window. The decision lives in
+        # ``daemon/services/expert_team_fence.py`` (the single home of
+        # the predicate + the typed refusal); the ENFORCEMENT lives
+        # HERE — inside the action's own implementation path, so no
+        # outer wrapper can be bypassed. The caller identity is the
+        # FACTORY-CLOSED ``current_instance_id`` (never a caller-supplied
+        # argument); a missing/empty caller instance means NO window,
+        # which REFUSES.
+        #
+        # The fence is checked BEFORE the team-membership gate so the
+        # expert-team refusal is the reason the caller sees (the more
+        # specific cause); a caller WITH a live user-origin window falls
+        # through to the unchanged membership gate.
+        from daemon.services.expert_team_fence import (
+            evaluate_expert_team_dispatch,
+        )
+
+        fence_refusal = evaluate_expert_team_dispatch(
+            manager,
+            target_agent_id=agent_id,
+            caller_agent_id=caller_agent_id,
+            caller_instance_id=current_instance_id,
+            action="spawn_instance",
+        )
+        if fence_refusal is not None:
+            return f"ERROR: {fence_refusal.message}"
         membership_error = _check_team_membership(caller_agent_id, agent_id, caller_version_tag)
         if membership_error is not None:
             return f"ERROR: {membership_error}"
@@ -5069,6 +5097,31 @@ Returns:
         except KeyError:
             return f"Instance '{instance_id}' not found; no message dispatched."
         target_agent_id = target_info.get("agent_id", "") or ""
+        # ── The expert-team fence (mechanical, manual-only) ──────────────
+        # A message to a LIVE expert-root instance ("leader") IS a
+        # dispatch of the expert team — the revive path (a terminal
+        # leader instance revived and re-enqueued), the injection path
+        # (a running leader instance) and the enqueue path all dispatch
+        # work TO the expert team, so the fence covers the whole
+        # ``send_message`` action. The decision lives in
+        # ``daemon/services/expert_team_fence.py``; the ENFORCEMENT
+        # lives HERE — inside the action's own implementation path. The
+        # caller identity is the FACTORY-CLOSED ``current_instance_id``
+        # (never a caller-supplied argument); a missing/empty caller
+        # instance means NO window, which REFUSES.
+        from daemon.services.expert_team_fence import (
+            evaluate_expert_team_dispatch,
+        )
+
+        fence_refusal = evaluate_expert_team_dispatch(
+            manager,
+            target_agent_id=target_agent_id,
+            caller_agent_id=caller_agent_id,
+            caller_instance_id=current_instance_id,
+            action="send_message",
+        )
+        if fence_refusal is not None:
+            return f"ERROR: {fence_refusal.message}"
         if target_agent_id:
             membership_error = _check_team_membership(
                 caller_agent_id, target_agent_id, caller_version_tag
