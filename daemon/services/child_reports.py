@@ -30,6 +30,12 @@ from ..repositories.report_injection.repository import (
     ReportInjectionRepository,
 )
 from ..repositories.task.models import Task, TaskType, TaskStatus
+# D8 (2026-12-25): the completion guard's PENDING-TASK COUNT must know
+# whether a pending task can EVER be dispatched — a task whose linked
+# JobItem is still ``queued`` is never claimable (the queue-awareness
+# guard on the claim path). The JobItem model is a leaf module (it
+# imports no service), so this import closes no cycle.
+from ..repositories.job_queue.models import AdmissionState, JobItem
 from ..repositories.event.models import Event, EventKind
 from ..repositories.dependency_bus.models import DependencyWatcher, DependencyWatcherState
 from ..repositories.report_injection.models import ReportInjection, ReportInjectionState
@@ -355,6 +361,9 @@ def _emit_retrying_obligation_info(
 #   pending_work = COUNT(PENDING tasks for the instance)
 #                  − (P-C-NOTICES-EXCLUDED)
 #                  − (P-C-RECENCY)
+#                  − (P-C-UNDISPATCHABLE — D8, 2026-12-25: a PENDING task
+#                    whose linked JobItem is still 'queued' is NEVER
+#                    claimable, so it is not proof of life)
 #                  − (the pre-existing INJECTED-report exclusion — UNCHANGED)
 #
 # P-C-NOTICES-EXCLUDED — the TWO-LAYER watchdog discriminator, mirroring
@@ -443,6 +452,23 @@ WATCHDOG_NOTICE_METADATA_KEYS: tuple[str, ...] = (
 #: boundary the eligible-PENDING sweep uses to re-notify the worker pool
 #: and the same one the job-finalization gate's orphan rule uses.
 P_C_RECENCY_BOUND_SECONDS: int = DEFAULT_MIN_PENDING_AGE_SECONDS
+
+
+#: P-C-DISPATCH-GRACE — the age bound of the UNDISPATCHABLE conjunct (D8,
+#: 2026-12-25). BOUND TO THE REPO'S OWN CONSTANT (imported above, never
+#: re-declared): ``DEFAULT_MIN_PENDING_AGE_SECONDS`` is the same age
+#: boundary the eligible-PENDING sweep uses to re-notify the worker pool,
+#: the same one the job-finalization gate's orphan rule uses, and the same
+#: one ``P_C_RECENCY_BOUND_SECONDS`` above uses. A bare literal here would
+#: let the three backstops drift apart.
+#:
+#: THE MEANING: a task whose linked JobItem is still ``queued`` has been
+#: waiting longer than the repo's own age boundary without being
+#: admitted — it is no longer proof of life. The bound also keeps the
+#: JUST-ENQUEUED case safe: a freshly queued message is transiently
+#: ``queued`` and MUST still count (excluding it would complete the
+#: parent prematurely and drop the user's message — incident 777eff96).
+P_C_DISPATCH_GRACE_SECONDS: int = DEFAULT_MIN_PENDING_AGE_SECONDS
 
 
 #: ``P-C-RECENCY-ROOT-ONLY`` — the call-site value of the recency switch.
@@ -4073,6 +4099,23 @@ Provide a concise summary:"""
              < now() - P_C_RECENCY_BOUND_SECONDS``) is NOT pending work.
              A dead task cannot defer a completion for hours.
 
+        COMPONENT D (D8, 2026-12-25) — ONE more conjunct on the SAME
+        single COUNT query (no new I/O, no new index):
+
+        (iii) ``P-C-UNDISPATCHABLE`` — a PENDING task whose linked
+              JobItem (``job_queue_items.job_id == task.work_id``) is
+              still ``admission_state='queued'`` (a LIVE, non-deleted
+              row) AND whose age exceeds the NAMED grace bound
+              (``P_C_DISPATCH_GRACE_SECONDS``) is NOT pending work: the
+              claim path can NEVER take it — the queue-awareness guard
+              (``daemon/repositories/task/repository.py:4679-4709``)
+              denies the slot — so counting it defers a completion that
+              no turn will ever re-evaluate (the three-way circular wait
+              of 2026-12-24). UNCONDITIONAL at BOTH call sites (like
+              NOTICES-EXCLUDED). The grace bound keeps the JUST-ENQUEUED
+              case safe: a transiently ``queued`` message MUST still count
+              (incident ``777eff96``).
+
         Args:
             session: An open (WriteGuard)Session.
             instance_id: The instance whose pending tasks to count.
@@ -4081,8 +4124,9 @@ Provide a concise summary:"""
                 (``True``). The NON-ROOT ladder passes ``False``: it has
                 no own-queue backstop, so a recency exclusion there
                 would let a child report to its parent prematurely
-                (incident ``777eff96``). The NOTICES-EXCLUDED conjunct
-                is applied at BOTH call sites (it is unconditional).
+                (incident ``777eff96``). The NOTICES-EXCLUDED and the
+                UNDISPATCHABLE conjuncts are applied at BOTH call sites
+                (they are unconditional).
                 The accepted residual is a stale task on the non-root
                 path still deferring — a delay, never a premature report.
 
@@ -4117,15 +4161,63 @@ Provide a concise summary:"""
             Task.created_at
             < (now_utc_naive() - timedelta(seconds=P_C_RECENCY_BOUND_SECONDS)),
         )
+        # P-C-UNDISPATCHABLE (D8, 2026-12-25) — the task can NEVER run a
+        # turn: its linked JobItem is still ``queued`` (the queue's slot is
+        # denied), so the claim path can never take it.
+        #
+        # WHY THE DISPATCHER CANNOT START IT (the queue-awareness guard):
+        # ``daemon/repositories/task/repository.py:4679-4709`` — the claim
+        # statement carries ``AND NOT EXISTS (SELECT 1 FROM job_queue_items
+        # _qi WHERE _qi.job_id = task.work_id AND _qi.admission_state =
+        # 'queued' AND _qi.deleted_at IS NULL)``. A Task is claimable ONLY
+        # when its linked JobItem is ``active`` (slot held) or ABSENT (the
+        # legacy / report-task path); a linked JobItem that is still
+        # ``queued`` means the slot is DENIED — the Task must wait for the
+        # sibling job to complete. Meanwhile the dispatcher only admits a
+        # JobItem it can actually start, so a ticket that stays ``queued``
+        # is never started: task never dispatched + completion deferred +
+        # the sweeps skipping the tree (``class=member-live-task``) = the
+        # three-way circular wait that pinned a live tree for hours
+        # (2026-12-24: sonic-coder 75c97040, pending task 85937, job
+        # 0d3ca443 ``queued`` forever).
+        #
+        # THE CLAIM-SIDE GATE IS DELIBERATELY NOT RELAXED: that guard IS
+        # the queue's concurrency enforcement (a FIFO-denied JobItem must
+        # not let the Task race the slot). This conjunct does not touch it
+        # — it only stops the COMPLETION GUARD from treating an
+        # un-dispatchable task as proof of life.
+        #
+        # The correlated EXISTS mirrors the claim-side predicate exactly
+        # (same join key ``job_queue_items.job_id == task.work_id``, same
+        # ``admission_state`` value, same ``deleted_at IS NULL`` live-row
+        # filter). The age conjunct is in the COLUMN's frame (naive UTC,
+        # like ``dead_by_recency``) and uses the NAMED grace bound
+        # (``P_C_DISPATCH_GRACE_SECONDS``).
+        queued_job_exists = (
+            select(JobItem.job_id)
+            .where(JobItem.job_id == Task.work_id)
+            .where(JobItem.admission_state == AdmissionState.QUEUED.value)
+            .where(JobItem.deleted_at.is_(None))
+            .exists()
+        )
+        undispatchable = and_(
+            queued_job_exists,
+            Task.created_at
+            < (now_utc_naive() - timedelta(seconds=P_C_DISPATCH_GRACE_SECONDS)),
+        )
         # P-C-COUNT — the NOTICES-EXCLUDED conjunct is UNCONDITIONAL (both
         # call sites); the RECENCY conjunct is call-site-gated by
-        # ``apply_recency`` (P-C-RECENCY-ROOT-ONLY). The pre-existing
-        # INJECTED-report exclusion is UNCHANGED.
+        # ``apply_recency`` (P-C-RECENCY-ROOT-ONLY); the UNDISPATCHABLE
+        # conjunct is UNCONDITIONAL (both call sites — like
+        # NOTICES-EXCLUDED: an un-dispatchable task must never defer a
+        # completion on either ladder). The pre-existing INJECTED-report
+        # exclusion is UNCHANGED.
         count_predicates = [
             Task.instance_id == instance_id,
             Task.status == TaskStatus.PENDING.value,
             ~injected_report_exists,
             ~watchdog_notice_exists,
+            ~undispatchable,
         ]
         if apply_recency is None:
             apply_recency = _COMPONENT_C_APPLY_RECENCY.get()
