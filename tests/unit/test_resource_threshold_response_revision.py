@@ -4,7 +4,7 @@ Pins the containment contracts, the version agreement between the skill
 frontmatter and agents/ari/skill-set.yaml, the eleven ranked reclaim classes,
 the velocity trigger, and FIXTURE 6 (ceiling vs bytes).
 
-- ``test_strict_superset_of_v1_3_2`` pins the CAPTURED v1.3.2 revision
+- ``test_strict_superset_of_v1_3_3`` pins the CAPTURED v1.3.3 revision
   (tests/fixtures/resource_threshold_response/v1.3.2.md — a byte capture of
   the post-fix skill) against the live body: the live skill must contain
   every line of its own captured revision, or the body drifted without a
@@ -252,14 +252,14 @@ V1_3_3_LEGITIMATE_AMENDMENTS = [
 ]
 
 
-def test_strict_superset_of_v1_3_2():
-    """The live body must contain every line of its own captured v1.3.2 revision.
+def test_strict_superset_of_v1_3_3():
+    """The live body must contain every line of its own captured v1.3.3 revision.
 
     The fixture is a byte capture of the post-fix skill; a line dropped or
     changed in the live body without a RE-CAPTURE fails here.  The ONLY
-    exemptions are the NAMED, EXACT-length amendments above (the eight
-    renumbered narrative headings) — the exemption list is asserted
-    non-empty and of EXACT length so it can never silently widen.
+    exemptions are the NAMED, EXACT-length amendments above (the old
+    archive-first bullet) — the exemption list is asserted non-empty and of
+    EXACT length so it can never silently widen.
     """
     fixture_lines = [ln for ln in FIXTURE.read_text().splitlines() if ln.strip()]
     new_lines = SKILL.read_text().splitlines()
@@ -270,14 +270,14 @@ def test_strict_superset_of_v1_3_2():
     )
     for ex in V1_3_3_LEGITIMATE_AMENDMENTS:
         assert ex in fixture_lines, (
-            "exemption names no verbatim v1.3.2 fixture line: %r" % ex
+            "exemption names no verbatim v1.3.3 fixture line: %r" % ex
         )
     for ln in fixture_lines:
         if ln.strip() == "version: 1.3.3":
             continue
         if ln in V1_3_3_LEGITIMATE_AMENDMENTS:
             continue
-        assert ln in new_lines, "v1.3.2 line dropped from live body: %r" % ln
+        assert ln in new_lines, "v1.3.3 line dropped from live body: %r" % ln
 
 
 #: The EXACT v1.3.1 fixture lines the b13485f3d doctrine edit legitimately
@@ -325,6 +325,11 @@ def test_v1_3_1_lineage_preserved_minus_named_exemptions():
     # Class 3..Class 10 headings — asserted below, so the share is PROVEN, not
     # assumed). They are one named amendment fact, so ONE named list governs
     # both lineage pins; the v1.3.1-SPECIFIC list above stays EXACTLY 5.
+    assert len(V1_3_2_LEGITIMATE_AMENDMENTS) == 9, (
+        "the shared V1_3_2 exemption list must stay EXACTLY 9 lines — a wider "
+        "list would let the v1.3.1 lineage erode silently: %r"
+        % (V1_3_2_LEGITIMATE_AMENDMENTS,)
+    )
     for ex in V1_3_2_LEGITIMATE_AMENDMENTS:
         assert ex in fixture_lines, (
             "the renumbering amendment names no verbatim v1.3.1 fixture line: %r"
