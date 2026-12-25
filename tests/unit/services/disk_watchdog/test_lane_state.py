@@ -253,6 +253,25 @@ def test_parse_legacy_only_bytes_reclaimed_unchanged():
     assert parse_reclaimed_bytes("bytes_reclaimed = 7") == (7, [])
 
 
+def test_parse_archived_only_is_never_credited():
+    """F5: archived bytes ALONE are NEVER a reclaim — the credit is 0.
+
+    Mutant-proven: with ``_credit_from_values``'s archived-only branch
+    changed from ``return 0`` to ``return int(archived)`` this node goes
+    RED (the rest of the scoped suite is blind to that mutation).
+    """
+    import json
+
+    from daemon.services.disk_watchdog.lane_state import parse_reclaimed_bytes
+
+    # JSON form — the PD-4a metrics block.
+    assert parse_reclaimed_bytes(
+        json.dumps({"metrics": {"bytes_archived": 500}})
+    ) == (0, [])
+    # Prose form — the bare-regex tier reads the same key.
+    assert parse_reclaimed_bytes("bytes_archived: 500") == (0, [])
+
+
 # ── classify_outcome ───────────────────────────────────────────────────
 
 
