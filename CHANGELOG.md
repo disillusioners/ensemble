@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **(D8-A) child_reports dispatch grace.** child_reports no longer defers completion on a pending task whose linked JobItem has stayed queued (never admitted) beyond P_C_DISPATCH_GRACE_SECONDS, at both the ROOT and NON-ROOT guards; ReportDeliveryRecoveryService gains the named re-evaluation lane that re-enters completion for an idle instance whose only pending tasks are undispatchable.
 - **(D8-B) Disk-watchdog owner-tap deferral.** disk-watchdog owner-tap notices are DEFERRED (never dropped; the 6 h rate-limited ledger is not consumed) while the owner instance is mid-cycle.
 - **Registered pack.** New registered pack `test/packs/ari_wedge_d7_d8_regression_unit_test.sh` (PACKS.md block `ari-wedge-d7-d8-regression-20261225`).
+- **(D8 notice-status guard) System-originated notices must not mint a durable Task on a RUNNING / WAITING_CHILDREN target.** DEFER, never DROP: the notice is re-queued (recorded as `skipped_reason="instance-busy"`) instead of creating a Task. Applied to the disk-watchdog owner-tap notices, the deleted-but-open holder notice, the disk-watchdog watcher fan-out, and the schedule-fire notice.
+- **(D7 seeded scenario pack coverage.)** New suite `tests/job_queue/test_d7_stale_owner_tap_head.py` reconstructs the 2026-12-25 incident: a stale owner-tap head job on a PAUSED instance must not starve a fresh message queued behind it; the pack now registers nine targets (RED BY DESIGN at this slot's base until slots 7 and 8 merge).
 - **Deferred.** The operator maintenance tool that cancels a blocked queue head (brief §12 item 3).
 - **Ceremony notes.** Stage only. NO promote, NO system_upgrade, NO nonce, NO live contact.
 
