@@ -1,5 +1,5 @@
 ---
-version: 1.3.3
+version: 1.3.4
 category: maintenance
 auto_load: true
 ---
@@ -114,7 +114,7 @@ No class rule or threshold may select these — excluded at class level, BEFORE 
 ## Fences
 
 - **Registration fence.** INTENT: do not orphan a surviving repo's registry. The test is PER-CANDIDATE, computed from the RAW registration store (`git worktree list --porcelain` ACROSS THE HOUSE REPOS) — NOT a cached member set, NOT a name pattern. For each candidate, look up every registration whose repo path or gitdir path could relate to it; classify each registration as EXTERNAL (the repo path or the gitdir path lies OUTSIDE the candidate's own root) or SELF-CONTAINED (BOTH the repo path AND the gitdir path lie INSIDE that same root). A candidate with ANY EXTERNAL registration is BLOCKED. A candidate whose registrations are entirely SELF-CONTAINED is NOT blocked by this fence — it orphans nothing outside itself, so the fence's intent is satisfied. A candidate that is ITSELF a registered member of a repo whose gitdir lies OUTSIDE it is still BLOCKED — that is the case this fence exists for. Refresh the member set PER REMOVAL (re-read the raw store before each removal) so a registration created mid-lane cannot be missed. A class rule is NEVER sufficient alone. No worktree may be registered under `/tmp`. Evidence (2026-12-04): 571 of 571 registrations inside the affected roots had BOTH repo path AND gitdir path inside the same root, 0 external; 0 of 147 house repos registered under the affected prefix; the base-tree hazard class had 0 registry hits — the literal skip-any-registered rule blocked ~15.5 GiB.
-- **Archive-first.** Anything removed under a dirty-tree policy is archived into `/home/nea/reclaim-archive/<ts>-<label>/` with a manifest; never bare.
+- **Same-filesystem move is NOT a reclaim.** A same-filesystem move frees ZERO bytes on this single-filesystem volume, so an admissible artifact (per-class ruling + registration fence + 48h recency floor) is DELETED; anything not obviously garbage, or any class whose own ruling says archive, is LEFT IN PLACE and REPORTED - never moved.
 
 ## Passwordless sudo
 

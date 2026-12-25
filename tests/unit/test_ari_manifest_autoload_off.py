@@ -7,7 +7,7 @@ This commission flips ``auto_load: true -> false`` for the
 ``resource-threshold-response`` entry in ``agents/ari/skill-set.yaml``
 (see ``agents/ari/skill-set.yaml``). The flip is a DURABILITY GUARD only:
 ``daemon/services/skill_seed_service.py`` re-seeds the skill_bank row only
-when the manifest version is STRICTLY higher, so a same-version (1.3.3)
+when the manifest version is STRICTLY higher, so a same-version (1.3.4)
 re-seed is skipped and the live row is untouched. Its job is to stop a
 future content bump from silently re-enabling auto-load.
 
@@ -16,7 +16,7 @@ Manifest vs. frontmatter divergence is INTENTIONAL and load-bearing
 
 The skill body ``agents/ari/skills-template/resource-threshold-response.md``
 is deliberately NOT touched by this flip. Its frontmatter still reads
-``version: 1.3.3`` AND ``auto_load: true``. The frontmatter ``auto_load``
+``version: 1.3.4`` AND ``auto_load: true``. The frontmatter ``auto_load``
 line is pinned VERBATIM by three lineage fixture captures:
 
 * ``tests/fixtures/resource_threshold_response/v1.2.2.md``
@@ -39,8 +39,8 @@ Pins (post-change repo state)
 -----------------------------
 
 1. The ari manifest entry for ``resource-threshold-response`` has
-   ``auto_load is False`` and ``version == "1.3.3"``.
-2. The skill body frontmatter still reads ``version: 1.3.3`` and
+   ``auto_load is False`` and ``version == "1.3.4"``.
+2. The skill body frontmatter still reads ``version: 1.3.4`` and
    ``auto_load: true`` (untouched).
 3. The manifest and frontmatter auto_load values deliberately differ
    (the divergence is the contract, not drift).
@@ -58,7 +58,7 @@ SKILL_SET_PATH = REPO_ROOT / "agents" / "ari" / "skill-set.yaml"
 SKILL_BODY_PATH = REPO_ROOT / "agents" / "ari" / "skills-template" / "resource-threshold-response.md"
 
 SKILL_NAME = "resource-threshold-response"
-EXPECTED_VERSION = "1.3.3"
+EXPECTED_VERSION = "1.3.4"
 
 
 def _load_manifest() -> dict:
@@ -106,7 +106,7 @@ def test_manifest_entry_resource_threshold_response_autoload_off() -> None:
 
 
 def test_manifest_entry_resource_threshold_response_version_pinned() -> None:
-    """Version must NOT be bumped by this flip (stays 1.3.3)."""
+    """Version must NOT be bumped by this flip (stays 1.3.4)."""
     entry = _manifest_entry()
     assert entry.get("version") == EXPECTED_VERSION, (
         "manifest version for %r must stay %r, got %r"
@@ -115,7 +115,7 @@ def test_manifest_entry_resource_threshold_response_version_pinned() -> None:
 
 
 def test_skill_body_frontmatter_version_untouched() -> None:
-    """Skill body frontmatter version must remain 1.3.3 (body untouched)."""
+    """Skill body frontmatter version must remain 1.3.4 (body untouched)."""
     text = SKILL_BODY_PATH.read_text(encoding="utf-8")
     assert _frontmatter_field(text, "version") == EXPECTED_VERSION, (
         "skill body frontmatter version must stay %r, got %r"

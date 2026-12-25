@@ -114,8 +114,10 @@ MANIFEST-BEFORE-REMOVE: before ANY removal, write a manifest into an evidence
 dir (default ``<repo>/.agents/shared/planning/sonic-team/tmp-unattended/evidence/
 tmp-sweep-<UTC-stamp>/``, ``--evidence-dir`` overrides; NEVER under /tmp).  One
 row per candidate: path, bytes, mtime, age_s, age_basis, verdict, reason.
-ESCAPE EVERY CELL and fsync before removal.  ``--archive-dir`` OPTIONAL, OFF by
-default (manifest-only is the ground: "temporary anyway, can recover").
+ESCAPE EVERY CELL and fsync before removal.  ``--archive-dir`` is RETIRED (a same-fs
+move frees ZERO bytes): passing it FAILS LOUDLY (named refusal, non-zero
+exit, NO removals performed).  Default path DELETES (rmtree/remove) after
+the manifest — that is the correct reclaim.
 
 PER-REMOVAL RE-READ: liveness is read AT REMOVAL, not at enumeration.  Inside
 the removal loop, PER PATH, re-read: existence, type, bytes, age/quiet-window,
@@ -134,7 +136,7 @@ APPLY INTERLOCK / SCOPE:
 CLI:
   disk_class_tmp_unattended.py [--root /tmp] [--apply --confirm-tmp-sweep]
     [--allow-non-tmp-root] [--hold-file F]... [--hold-dir D]...
-    [--evidence-dir D] [--archive-dir D] [--json] [--age-seconds N]
+    [--evidence-dir D] [--archive-dir D (RETIRED: fails loudly)] [--json] [--age-seconds N]
     [--occupancy-source auto|proc|lsof|file] [--occupancy-census FILE]
 
 Pass the occupancy source/census THROUGH to the sibling so tests can inject a
@@ -769,6 +771,14 @@ def _parse_args(argv: Optional[Sequence[str]]) -> argparse.Namespace:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = _parse_args(argv)
 
+    if args.archive_dir:
+        sys.stderr.write(
+            "refused: --archive-dir is RETIRED (a same-filesystem move frees "
+            "ZERO bytes on this single-filesystem volume); archive-as-reclaim "
+            "is no longer performed. Re-run without --archive-dir (the default "
+            "path DELETES after the manifest).\n"
+        )
+        return EXIT_USAGE_REFUSED
     if args.apply and not args.confirm_tmp_sweep:
         sys.stderr.write("refused: --apply requires --confirm-tmp-sweep\n")
         return EXIT_USAGE_REFUSED
@@ -919,14 +929,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 continue
             target = r["path"]
             try:
-                if args.archive_dir:
-                    os.makedirs(args.archive_dir, exist_ok=True)
-                    shutil.move(target, os.path.join(args.archive_dir, os.path.basename(target)))
+                if os.path.isdir(target) and not os.path.islink(target):
+                    shutil.rmtree(target)
                 else:
-                    if os.path.isdir(target) and not os.path.islink(target):
-                        shutil.rmtree(target)
-                    else:
-                        os.remove(target)
+                    os.remove(target)
             except Exception as exc:
                 removal_failed = True
                 print(f"  ERROR removal failed {target}: {exc}")

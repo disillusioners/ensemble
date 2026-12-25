@@ -35,7 +35,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILL = REPO_ROOT / "agents" / "ari" / "skills-template" / "resource-threshold-response.md"
 SKILL_SET = REPO_ROOT / "agents" / "ari" / "skill-set.yaml"
-FIXTURE = REPO_ROOT / "tests" / "fixtures" / "resource_threshold_response" / "v1.3.2.md"
+FIXTURE = REPO_ROOT / "tests" / "fixtures" / "resource_threshold_response" / "v1.3.3.md"
 #: The PRIOR captured revision (v1.2.2) — the lineage the v1.2.2-containment
 #: test pins against, minus the named Measure-block amendments.
 FIXTURE_V1_2_2 = (
@@ -240,6 +240,15 @@ V1_3_2_LEGITIMATE_AMENDMENTS = [
     "### Class 8 — the `.ephemeral/` class name — not-executable",
     "### Class 9 — 36 /tmp test clones — not-executable",
     "### Class 10 — leak detection — not-executable",
+    '- **Archive-first.** Anything removed under a dirty-tree policy is archived into `/home/nea/reclaim-archive/<ts>-<label>/` with a manifest; never bare.',
+]
+
+
+#: The EXACT v1.3.3 fixture lines the v1.3.4 edit legitimately changed
+#: (byte-identical to the fixture lines they exempt): the old archive-first
+#: bullet, retired in favour of the delete-not-move rule.
+V1_3_3_LEGITIMATE_AMENDMENTS = [
+    '- **Archive-first.** Anything removed under a dirty-tree policy is archived into `/home/nea/reclaim-archive/<ts>-<label>/` with a manifest; never bare.',
 ]
 
 
@@ -254,19 +263,19 @@ def test_strict_superset_of_v1_3_2():
     """
     fixture_lines = [ln for ln in FIXTURE.read_text().splitlines() if ln.strip()]
     new_lines = SKILL.read_text().splitlines()
-    assert V1_3_2_LEGITIMATE_AMENDMENTS, "exemption list must be non-empty"
-    assert len(V1_3_2_LEGITIMATE_AMENDMENTS) == 8, (
-        "exemption list must stay EXACTLY 8 lines — a wider list would let "
-        "the v1.3.2 lineage erode silently: %r" % (V1_3_2_LEGITIMATE_AMENDMENTS,)
+    assert V1_3_3_LEGITIMATE_AMENDMENTS, "exemption list must be non-empty"
+    assert len(V1_3_3_LEGITIMATE_AMENDMENTS) == 1, (
+        "exemption list must stay EXACTLY 1 line — a wider list would let "
+        "the v1.3.3 lineage erode silently: %r" % (V1_3_3_LEGITIMATE_AMENDMENTS,)
     )
-    for ex in V1_3_2_LEGITIMATE_AMENDMENTS:
+    for ex in V1_3_3_LEGITIMATE_AMENDMENTS:
         assert ex in fixture_lines, (
             "exemption names no verbatim v1.3.2 fixture line: %r" % ex
         )
     for ln in fixture_lines:
-        if ln.strip() == "version: 1.3.2":
+        if ln.strip() == "version: 1.3.3":
             continue
-        if ln in V1_3_2_LEGITIMATE_AMENDMENTS:
+        if ln in V1_3_3_LEGITIMATE_AMENDMENTS:
             continue
         assert ln in new_lines, "v1.3.2 line dropped from live body: %r" % ln
 
@@ -351,6 +360,7 @@ V1_2_2_LEGITIMATE_AMENDMENTS = [
     "`--allow-db`/DB-name is REQUIRED — wrapper passes DB name; detector refuses any DB not allowed; never pass a live DB name. (detail: `worktree-reclaim`.)",
     "The live deployment has exactly one DB (`ensemble_prod`) — so the REQUIRED invocation above CANNOT be run when the rule needs it. Documented fallback: the same detector WITHOUT the DB argument —",
     "Covers: the path scan, live processes, artifact mtimes. Does NOT cover: the dispatch ledger (typed/legacy rows) or `token_coverage`. A DEGRADED MEASUREMENT MUST BE LABELLED `measurement: degraded` — never treated as a clean reading, never used to satisfy \"nothing is in flight\", never used to justify a relay. A degraded reading that cannot prove in-flight state is reported as unknown-in-flight — not the same as nothing in flight.",
+    '- **Archive-first.** Anything removed under a dirty-tree policy is archived into `/home/nea/reclaim-archive/<ts>-<label>/` with a manifest; never bare.',
 ]
 
 
@@ -367,8 +377,8 @@ def test_v1_2_2_lineage_preserved_minus_named_exemptions():
     ]
     new_lines = SKILL.read_text().splitlines()
     assert V1_2_2_LEGITIMATE_AMENDMENTS, "exemption list must be non-empty"
-    assert len(V1_2_2_LEGITIMATE_AMENDMENTS) == 3, (
-        "exemption list must stay EXACTLY 3 lines — a wider list would let "
+    assert len(V1_2_2_LEGITIMATE_AMENDMENTS) == 4, (
+        "exemption list must stay EXACTLY 4 lines — a wider list would let "
         "the v1.2.2 lineage erode silently: %r" % (V1_2_2_LEGITIMATE_AMENDMENTS,)
     )
     for ex in V1_2_2_LEGITIMATE_AMENDMENTS:

@@ -177,8 +177,12 @@ FENCE_TEXT = (
     "- Registration fence: any reclaimed artifact must be registered "
     "(board/ledger) BEFORE deletion; unregisterable artifacts are "
     "left in place.\n"
-    "- Archive-first: anything not obviously garbage is archived to "
-    "/home/nea/reclaim-archive (never deleted in the same pass).\n"
+    "- A same-filesystem move is NOT a reclaim: this volume is a single "
+    "filesystem, so moving a file into an archive frees ZERO bytes. An "
+    "admissible artifact (per-class ruling + registration fence + 48h "
+    "recency floor) is DELETED; anything not obviously garbage, or any "
+    "class whose own ruling says archive, is LEFT IN PLACE and REPORTED - "
+    "never moved.\n"
 )
 
 
