@@ -70,6 +70,7 @@ async def test_run_mid_cycle_deferred_then_delivered(engine, tmp_path):
     assert result["notices_sent"] == []
     assert manager.delivered == []
     assert result["entries"][0]["outcome"] == "deferred-mid-cycle"
+    assert result["entries"][0].get("skipped_reason") == "instance-busy"
     assert result["deferred_mid_cycle"] == 1
     assert owner_tap.storage.latest_notice(
         engine, kind=owner_tap.NOTICE_KIND, subject="inst-owner-1"
@@ -154,6 +155,7 @@ async def test_run_active_job_mid_cycle_deferred(engine, tmp_path):
         proc_root=str(proc_root),
     )
     assert result["entries"][0]["outcome"] == "deferred-mid-cycle"
+    assert result["entries"][0].get("skipped_reason") == "instance-busy"
     assert result["deferred_mid_cycle"] == 1
 
 
