@@ -5,10 +5,10 @@
 # Lane: sonic/ari-d7d8-pack (commission ari-wedge D7/D8 follow-up) - the
 #       SINGLE-COMMAND verification wave for the D7/D8 regression suites.
 #       Authority: the ari-wedge D7/D8 follow-up commission; this pack
-#       exercises the five NEW suites that carry the D7/D8 acceptance
+#       exercises the nine registered suites that carry the D7/D8 acceptance
 #       assertions (see WHAT IT PINS and WHAT IT DOES NOT CLAIM below).
 #
-# WHAT IT PINS - the five regression suites that carry the D7/D8 acceptance
+# WHAT IT PINS - the nine regression suites that carry the D7/D8 acceptance
 # assertions. The assertions this pack ACTUALLY carries are:
 # D7-A (per-queue head-of-line: a queued job whose instance is PAUSED does
 #       not block its queue - a fresh message behind it is examined and
@@ -34,6 +34,15 @@
 #   5. tests/unit/services/disk_watchdog/test_owner_tap_mid_cycle.py (D8-B)
 #      A system:disk_watchdog_owner_tap notice is not delivered mid-cycle
 #      and IS delivered once idle.
+#   6. tests/job_queue/test_d7_stale_owner_tap_head.py (D7 seeded)
+#      A stale owner-tap head job on a PAUSED instance must not starve a
+#      fresh message queued behind it (source-agnostic: owner-tap notice).
+#   7. tests/unit/services/disk_watchdog/test_owner_tap_instance_busy.py (D8 notice-status guard)
+#      A system-originated notice must not mint a Task on a RUNNING instance.
+#   8. tests/unit/services/disk_watchdog/test_alerts_watcher_instance_busy.py (D8 notice-status guard)
+#      A system-originated notice must not mint a Task on a RUNNING instance.
+#   9. tests/unit/services/test_schedule_fire_notify_instance_busy.py (D8 notice-status guard)
+#      A system-originated notice must not mint a Task on a RUNNING instance.
 #
 # WHAT IT DOES NOT CLAIM (read before citing this pack as evidence):
 #   - D3 (the claim-gate staleness escape) is DELIBERATELY NOT COVERED. The
@@ -43,12 +52,14 @@
 #   - PostgreSQL is unexercised: the postgres-marked tests are deselected by
 #     the repo's own addopts, so this run never reaches a database.
 #
-# EXPECTED RESULT AT BASE (3e626ed7a, PRE-MERGE): RED BY DESIGN. The five
-#   target files land with modules ari-m1..ari-m5's sibling modules (merge
-#   slots 1-4, BEFORE this pack's slot 5), so at this base the pack MUST
-#   print "RESULT: FAIL (the registered target <path> is missing)" and exit 1
-#   - LOUD, never a silent pass. The pack goes GREEN only after slots 1-4
-#   merge. Do NOT weaken the pack to go green at the base.
+# EXPECTED RESULT AT BASE (d42953946, PRE-MERGE): RED BY DESIGN. Three of
+#   the four NEW targets land with merge slots 7 and 8 (merged AFTER this
+#   slot 9), so at this base the pack MUST print
+#   "RESULT: FAIL (the registered target <path> is missing)" and exit 1
+#   - LOUD, never a silent pass. Only this slot's own new file
+#   (tests/job_queue/test_d7_stale_owner_tap_head.py) exists at base. The
+#   pack goes GREEN only after slots 7 and 8 merge. Do NOT weaken the pack
+#   to go green at the base.
 #
 # CONTRACT (house shape)
 #   - PYTHON_BIN overridable, default $WT/.venv/bin/python; PYTHONPATH="$PWD"
@@ -102,6 +113,10 @@ TARGETS=(
   "tests/unit/services/test_child_reports_undispatchable_pending.py"
   "tests/unit/services/test_report_delivery_recovery_idle_undispatchable_lane.py"
   "tests/unit/services/disk_watchdog/test_owner_tap_mid_cycle.py"
+  "tests/job_queue/test_d7_stale_owner_tap_head.py"
+  "tests/unit/services/disk_watchdog/test_owner_tap_instance_busy.py"
+  "tests/unit/services/disk_watchdog/test_alerts_watcher_instance_busy.py"
+  "tests/unit/services/test_schedule_fire_notify_instance_busy.py"
 )
 
 echo "Tree under test: ${PROJECT_DIR}"
