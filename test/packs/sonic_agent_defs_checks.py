@@ -589,10 +589,10 @@ EXPECTED_POK_AUDIENCE = {
 
 # Ari note (Ruling A/D rework of the sonic triage section).
 ARI_RULE = "agents/ari/rule.md"
-ARI_HEADING = "### Sonic Team (Default) — Expert Team for Genuinely Heavy Work"
+ARI_HEADING = "### Sonic Team (Default) — Adaptive Team for Big / Complicated Work — Expert Team Manual-Only"
 ARI_ANCHORS = [
     "Routing is by COMPLEXITY, not paths",
-    "roughly 80–90% of tasks",
+    "MANUAL-ONLY",
     "never silently downgrade a recorded complexity verdict",
 ]
 _BACKING_NOTE_TOKEN = "backed by Plane"
@@ -1789,9 +1789,10 @@ def build_good_fixture() -> Fixture:
             "- \"Help me set up project X\" — could be quick or huge; **ask** if unclear\n\n"
             f"{ARI_HEADING}\n\n"
             "Routing is by COMPLEXITY, not paths. Most project work defaults to the\n"
-            "sonic team — roughly 80–90% of tasks. The expert team takes genuinely\n"
-            "heavy, high-complexity work. A sonic handover re-routes to the expert\n"
-            "team; I never silently downgrade a recorded complexity verdict.\n\n"
+            "sonic team (`sonic-leader`). Big/complicated project work routes to the\n"
+            "adaptive team (`adaptive-leader`). The expert team (`leader`) is\n"
+            "MANUAL-ONLY — invoked only when the Emperor explicitly names it.\n"
+            "handover re-routes to the adaptive team; I never silently downgrade a recorded complexity verdict.\n\n"
             "---\n\n"
             "### Always Watch Jobs You Create\n\n"
             "Note: the PM interface is currently backed by Plane — an implementation\n"

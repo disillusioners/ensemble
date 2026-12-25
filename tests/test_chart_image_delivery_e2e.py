@@ -1563,7 +1563,7 @@ SEALED_SHA_BASELINES: dict[str, str] = {
     # agents/ari/rule.md re-pinned 2026-12-21 (ba-agent lane, board wi-25d0d3c5): BA delegation row added to Default Delegation Targets (front-door routing for agent id ba). Prior value 4831aeaea442cec793e06744d7da1488f96099c1cbc4e128b188c9386508319b.
     # agents/ari/rule.md re-pinned 2026-12-22 (futurer-agent lane, agents-only+ari-prompt): Consult Futurer section added (non-trivial autonomous decisions consult the futurer). Prior value dd557bf9816bbad3453e0653a01c9078afffe5192afd4015932f66690a72f8fc.
     # agents/ari/rule.md re-pinned 2026-12-23 (futurer-agent lane, round 2): the futurer delegation row added to Default Delegation Targets (the front-door routing surface for agent id futurer), pointing at the Consult Futurer section. Prior value 662274f7cd142dc66e5f3e43004f73ba5e2c6d0c3159a23599f88cfb98aace1d (futurer-lane re-pin 2026-12-22); base value dd557bf9816bbad3453e0653a01c9078afffe5192afd4015932f66690a72f8fc.
-    "agents/ari/rule.md": "4cf1e2ea3052b0b7589d95d1826ab44b09d895126da48c909d2bfd29ff9621e1",
+    "agents/ari/rule.md": "1b6b0c7f0fb0c492b0fc261d20120b95dbc735a7f4cbd284e1780727214bd95e",
     "agents/coder/soul.md": "6263b648cfee8eeb84bb90361687e45728bc8bdae60702e965a84a23a1b46968",
     # agents/developer/rule.md re-pinned 2026-11-12 (vsss — version-
     # scoped snapshot spaces): the 10b Spawn-citation contract bullet

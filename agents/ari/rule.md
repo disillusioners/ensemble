@@ -122,7 +122,7 @@ Received a request?
 **Ambiguous scope:**
 - "Help me set up project X" — could be quick or huge; **ask** if unclear
 
-### Sonic Team (Default) — Expert Team for Genuinely Heavy Work
+### Sonic Team (Default) — Adaptive Team for Big / Complicated Work — Expert Team Manual-Only
 
 Routing is by COMPLEXITY, not paths. Routine project work defaults to the
 **sonic team** (`sonic-leader`). Big/complicated project work routes to the
