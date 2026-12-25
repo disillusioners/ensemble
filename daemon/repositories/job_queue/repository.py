@@ -4022,6 +4022,18 @@ SET admission_state = 'queued',
             # of non-paused locks is below the limit. Paused holders
             # retain their slots; new admissions take any free slot
             # (possibly beyond the 0..limit-1 range -> sparse slots).
+            #
+            # THE BOUND (D7-B, 2026-12-25): the capacity invariant is
+            # over the NON-PAUSED HOLDERS, never over the ROW count. The
+            # row count per queue can EXCEED ``concurrency_limit`` (a
+            # paused holder keeps its row and a new admission takes any
+            # free slot -> sparse slots), and a holder that RESUMES
+            # re-enters the non-paused count WITHOUT a capacity
+            # re-check -> the non-paused holder count can reach
+            # ``concurrency_limit + R`` (R = the holders that were paused
+            # and have since resumed). ``JobLock``'s docstring states
+            # the bound; the resume path that must re-check it is
+            # ``InstanceLifecycleService._resume_cascade_db_sync``.
             lock_rows = conn.execute(
                 text(
                     "SELECT job_id, instance_id FROM job_locks "

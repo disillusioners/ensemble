@@ -10,7 +10,13 @@ import pytest
 
 from daemon.services.job_processor import JobProcessor
 from daemon.repositories.job_queue.models import JobItem, AdmissionState
-from daemon.services.job_queue_service import DemandState
+from daemon.services.job_queue_service import (
+    DemandState,
+    JobQueueService,
+    StartJobRefusal,
+    StartJobRefusalReason,
+)
+from daemon.services import background_admission
 
 
 class MockProject:
@@ -1391,3 +1397,286 @@ class TestJobProcessorInstancePause:
         # Job should still be processed (start_job handles the check)
         mock_queue_service.start_job.assert_called_once_with("job-1")
 
+
+class TestJobProcessorTypedRefusal:
+    """D7-B/R2: the TYPED ``start_job`` refusal drives the per-queue scan.
+
+    A QUEUE-LEVEL refusal (capacity / project paused) is a property of
+    the QUEUE: every further head of that queue fails the same way, so
+    the scan BREAKS (ONE ``start_job`` attempt per queue per tick).
+    A PER-JOB refusal is a property of ONE candidate, so the scan
+    CONTINUES (D7's advance).
+    """
+
+    @staticmethod
+    def _queue_and_jobs(count):
+        queue = MockQueue(
+            "queue-1", "project-1", is_paused=False, concurrency_limit=1
+        )
+        jobs = [
+            MockJob(f"job-{i}", project_id="project-1", queue_id="queue-1")
+            for i in range(count)
+        ]
+        return queue, jobs
+
+    @pytest.mark.asyncio
+    async def test_saturated_queue_makes_one_start_attempt_per_tick(
+        self, processor, mock_queue_service, mock_project_repo, mock_queue_repo
+    ):
+        """THE WIN: a saturated queue makes ONE ``start_job`` attempt per
+        tick, not one per candidate (32).
+
+        Before the fix, ``start_job`` returned an undifferentiated
+        ``None`` and the scan CONTINUED on it, so a saturated queue
+        burned up to 32 attempts per tick (each one = a job read + a
+        project read + an instance read + a lock transaction with
+        per-lock-row queries).
+        """
+        project = MockProject("project-1", job_queue_paused=False)
+        queue, jobs = self._queue_and_jobs(32)
+
+        mock_project_repo.get.return_value = project
+        mock_queue_repo.list_queues_with_admittable_work.return_value = [queue]
+        mock_queue_service._repository.list_pending_by_queue.return_value = jobs
+
+        async def _refuse(job_id):
+            mock_queue_service.last_start_refusal = StartJobRefusal(
+                reason=StartJobRefusalReason.QUEUE_AT_CAPACITY,
+                job_id=job_id,
+                detail="queue queue-1 is at its capacity (1)",
+            )
+            return None
+
+        mock_queue_service.start_job = AsyncMock(side_effect=_refuse)
+
+        await processor._process_next_job()
+
+        assert mock_queue_service.start_job.await_count == 1
+        mock_queue_service.start_job.assert_called_once_with("job-0")
+        mock_queue_service.complete_job.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_per_job_refusal_still_advances_the_scan(
+        self, processor, mock_queue_service, mock_project_repo, mock_queue_repo
+    ):
+        project = MockProject("project-1", job_queue_paused=False)
+        queue, jobs = self._queue_and_jobs(3)
+
+        mock_project_repo.get.return_value = project
+        mock_queue_repo.list_queues_with_admittable_work.return_value = [queue]
+        mock_queue_service._repository.list_pending_by_queue.return_value = jobs
+
+        async def _refuse(job_id):
+            mock_queue_service.last_start_refusal = StartJobRefusal(
+                reason=StartJobRefusalReason.INSTANCE_PAUSED,
+                job_id=job_id,
+                detail="target instance is paused",
+            )
+            return None
+
+        mock_queue_service.start_job = AsyncMock(side_effect=_refuse)
+
+        await processor._process_next_job()
+
+        assert mock_queue_service.start_job.await_count == 3
+        mock_queue_service.start_job.assert_any_call("job-0")
+        mock_queue_service.start_job.assert_any_call("job-1")
+        mock_queue_service.start_job.assert_any_call("job-2")
+        mock_queue_service.complete_job.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_a_stale_refusal_is_not_mistaken_for_this_calls(
+        self, processor, mock_queue_service, mock_project_repo, mock_queue_repo
+    ):
+        project = MockProject("project-1", job_queue_paused=False)
+        queue, jobs = self._queue_and_jobs(2)
+
+        mock_project_repo.get.return_value = project
+        mock_queue_repo.list_queues_with_admittable_work.return_value = [queue]
+        mock_queue_service._repository.list_pending_by_queue.return_value = jobs
+
+        async def _refuse(job_id):
+            mock_queue_service.last_start_refusal = StartJobRefusal(
+                reason=StartJobRefusalReason.QUEUE_AT_CAPACITY,
+                job_id="some-other-job",
+            )
+            return None
+
+        mock_queue_service.start_job = AsyncMock(side_effect=_refuse)
+
+        await processor._process_next_job()
+
+        assert mock_queue_service.start_job.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_no_admit_receipt_on_a_refusal(
+        self, processor, mock_queue_service, mock_project_repo, mock_queue_repo
+    ):
+        project = MockProject("project-1", job_queue_paused=False)
+        queue, jobs = self._queue_and_jobs(4)
+        queue.queue_type = "background"
+
+        mock_project_repo.get.return_value = project
+        mock_queue_repo.list_queues_with_admittable_work.return_value = [queue]
+        mock_queue_service._repository.list_pending_by_queue.return_value = jobs
+
+        processor._background_admission_verdict = AsyncMock(
+            return_value=background_admission.BackgroundVerdict(
+                count=0,
+                bound=background_admission.BackgroundBound(
+                    value=10, source="default", pool=10
+                ),
+                hold=False,
+                decision="admit",
+            )
+        )
+        receipt = MagicMock()
+        processor._emit_background_queue_receipt = receipt
+
+        async def _refuse(job_id):
+            mock_queue_service.last_start_refusal = StartJobRefusal(
+                reason=StartJobRefusalReason.QUEUE_AT_CAPACITY,
+                job_id=job_id,
+            )
+            return None
+
+        mock_queue_service.start_job = AsyncMock(side_effect=_refuse)
+
+        await processor._process_next_job()
+
+        receipt.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_admit_receipt_after_a_successful_start(
+        self, processor, mock_queue_service, mock_project_repo, mock_queue_repo
+    ):
+        project = MockProject("project-1", job_queue_paused=False)
+        queue, jobs = self._queue_and_jobs(1)
+        queue.queue_type = "background"
+        jobs[0].job_type = "message"
+        jobs[0].job_metadata = {}
+
+        mock_project_repo.get.return_value = project
+        mock_queue_repo.list_queues_with_admittable_work.return_value = [queue]
+        mock_queue_service._repository.list_pending_by_queue.return_value = jobs
+
+        processor._background_admission_verdict = AsyncMock(
+            return_value=background_admission.BackgroundVerdict(
+                count=0,
+                bound=background_admission.BackgroundBound(
+                    value=10, source="default", pool=10
+                ),
+                hold=False,
+                decision="admit",
+            )
+        )
+        receipt = MagicMock()
+        processor._emit_background_queue_receipt = receipt
+
+        started_job = MockJob(
+            "job-0",
+            project_id="project-1",
+            queue_id="queue-1",
+            status=AdmissionState.ACTIVE.value,
+        )
+        started_job.instance_id = "instance-123"
+        started_job.job_type = "message"
+        mock_queue_service.start_job = AsyncMock(return_value=started_job)
+
+        await processor._process_next_job()
+
+        receipt.assert_called_once()
+        assert receipt.call_args.kwargs["decision"] == "admit"
+        assert receipt.call_args.kwargs["job_id"] == "job-0"
+
+
+class TestStartJobTypedRefusal:
+    """The SERVICE names the reason of every refusal (D7-B/R2)."""
+
+    @staticmethod
+    def _service(repository, queue_repo):
+        return JobQueueService(
+            repository=repository,
+            lock_manager=MagicMock(),
+            queue_repo=queue_repo,
+        )
+
+    @staticmethod
+    def _job(job_id="job-1", admission_state=AdmissionState.QUEUED.value):
+        job = MagicMock()
+        job.job_id = job_id
+        job.project_id = "project-1"
+        job.queue_id = "queue-1"
+        job.instance_id = None
+        job.job_type = "task"
+        job.admission_state = admission_state
+        return job
+
+    @pytest.mark.asyncio
+    async def test_capacity_refusal_is_typed_as_queue_level(self):
+        repository = MagicMock()
+        repository.get = MagicMock(return_value=self._job())
+        repository.start_job_atomic_with_lock = MagicMock(
+            return_value=(None, False)
+        )
+
+        queue_repo = MagicMock()
+        queue = MagicMock()
+        queue.concurrency_limit = 1
+        queue_repo.get = MagicMock(return_value=queue)
+
+        service = self._service(repository, queue_repo)
+
+        result = await service.start_job("job-1")
+
+        assert result is None
+        refusal = service.last_start_refusal
+        assert refusal is not None
+        assert refusal.job_id == "job-1"
+        assert refusal.reason == StartJobRefusalReason.QUEUE_AT_CAPACITY
+        assert refusal.queue_level is True
+
+    @pytest.mark.asyncio
+    async def test_not_queued_refusal_is_typed_as_per_job(self):
+        repository = MagicMock()
+        repository.get = MagicMock(
+            return_value=self._job(admission_state=AdmissionState.ACTIVE.value)
+        )
+
+        queue_repo = MagicMock()
+        queue = MagicMock()
+        queue.concurrency_limit = 1
+        queue_repo.get = MagicMock(return_value=queue)
+
+        service = self._service(repository, queue_repo)
+
+        result = await service.start_job("job-1")
+
+        assert result is None
+        refusal = service.last_start_refusal
+        assert refusal is not None
+        assert refusal.reason == StartJobRefusalReason.NOT_QUEUED
+        assert refusal.queue_level is False
+
+    @pytest.mark.asyncio
+    async def test_a_successful_start_clears_the_refusal(self):
+        repository = MagicMock()
+        repository.get = MagicMock(return_value=self._job())
+        started = self._job()
+        started.admission_state = AdmissionState.ACTIVE.value
+        started.instance_id = "instance-123"
+        repository.start_job_atomic_with_lock = MagicMock(
+            return_value=(started, True)
+        )
+
+        queue_repo = MagicMock()
+        queue = MagicMock()
+        queue.concurrency_limit = 1
+        queue_repo.get = MagicMock(return_value=queue)
+
+        service = self._service(repository, queue_repo)
+
+        result = await service.start_job("job-1")
+
+        assert result is not None
+        assert service.last_start_refusal is None
