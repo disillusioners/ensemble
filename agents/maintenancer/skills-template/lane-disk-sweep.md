@@ -284,6 +284,8 @@ Each of these is routed to the lane or team that owns it; I do not apply them.
 
 A same-filesystem move is NOT a reclaim: this volume is a single filesystem, so moving a file into an archive frees ZERO bytes. An admissible artifact (per-class ruling + registration fence + 48h recency floor) is DELETED; anything not obviously garbage, or any class whose own ruling says archive, is LEFT IN PLACE and REPORTED - never moved.
 
+The lane report's credit split (F3): report `bytes_deleted` AND `bytes_archived` (0 is a VALUE, never an omission) ALONGSIDE `bytes_reclaimed`; DEFINE `bytes_reclaimed` = deleted + archived (the INCLUSIVE SUM). The classifier credits `bytes_reclaimed - bytes_archived`, which is only correct when `bytes_reclaimed` is INCLUSIVE of archived bytes. The legacy-keys-only mandate (the `- metrics carries BOTH bytes_reclaimed AND inodes_reclaimed` bullet and the `df`-before/after measurement sentence that carries only `bytes_reclaimed`) is hereby marked VOID/superseded by this definition - the credit split is reported, not a single `bytes_reclaimed` figure.
+
 The "archive-first" gate named in the gate list above is hereby marked VOID for this lane (a same-filesystem archive-first is exactly the action being retired).
 
 <!-- END ADDED 2026-12-25 -->
