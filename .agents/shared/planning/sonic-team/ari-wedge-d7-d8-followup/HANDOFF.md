@@ -1,148 +1,293 @@
-# HANDOFF — sonic-team `ari-wedge-d7-d8-followup` — v0.32.144 (stage-only, NO promote)
+# HANDOFF — sonic-team `ari-wedge-d7-d8-followup` — R2 (fix attempt 1) — v0.32.145 (stage-only, NO promote)
 
-HANDOFF_PATH = .agents/shared/planning/sonic-team/ari-wedge-d7-d8-followup/HANDOFF.md
-BASE         = 3e626ed7a3e5fc6197bf07be057583188e2370e0  (= origin/latest at dispatch; tag v0.32.143 + 1 HANDOFF doc commit)
-BRANCH       = fix/ari-wedge-d7-d8-followup
-TIP          = 2c77618842ebe6c1ec98ae0cbfba8cbacb343525
-DIFF RANGE   = 3e626ed7a..2c7761884  — 33 files changed, +5028 / -376
-VERSION      = 0.32.144 (daemon/__init__.py, pyproject.toml, uv.lock, tests/test_api.py pin — all four agree)
+HANDOFF_PATH  = .agents/shared/planning/sonic-team/ari-wedge-d7-d8-followup/HANDOFF.md
+R2 BASE       = 0422378dc9982303c5680e4607ee97a9e0d646fb  (= v0.32.144; tag peeled == origin/latest at dispatch)
+BRANCH        = fix/ari-wedge-d7-d8-r2
+TIP (code)    = c43dd8377563069ce5cd16f088d5ef4875a685e9   (the HANDOFF commit that follows it is DOC-ONLY)
+FIX DELTA     = 0422378dc..c43dd8377 — 22 files, +2380 / -109
+RELEASE DELTA = 3e626ed7a..c43dd8377 — 39 files, +7467 / -396
+VERSION       = 0.32.145 (daemon/__init__.py:3, pyproject.toml:3, uv.lock:482, tests/test_api.py:231 — all four agree)
+MERGES        = slots 1,2,3,4,5,6 then the slot-5 amendment — SEVEN `merge --no-ff`, ZERO CONFLICTS
 
-## Recovery provenance
+## R2 (fix attempt 1) — scope, verdict blocks answered, provenance
 
-- The predecessor (sonic-developer 76dd508a) planned the commission, ran the ONE explore, dispatched the coders and got every module committed and clean — then was TERMINATED at 07:32:54Z after a question-pause cleared deliberately at 07:31:36Z and never answered. NOTHING was merged.
-- This handoff's author (sonic-developer ac344b87) took over from DISK/GIT TRUTH at 10:32Z. The predecessor's in-context knowledge and its module reports are GONE; every claim below is reconstructed from `git log`/`git diff` on the committed branches and from measured test runs — never from memory.
-- The question that was never answered is UNKNOWN and is NOT reconstructed here. It did not block the merge: every module branch was committed, clean and ahead of base, so the integration needed no answer to proceed.
-- Slots 1-6 were the predecessor's modules (already committed). Slots 7, 8, 9 and 10 were dispatched by THIS author after the operator's 2026-12-25 scope amendment (the D8 notice-status guard, the system-wide `enqueue_message_job` audit and the D7 seeded-scenario pack coverage).
-- Scope amendment absorbed mid-lane: the release HOLD was in force while the amendment was integrated; nothing was pushed, tagged or staged before the amendment's scope was in the tree.
+**Why this round exists.** The R1 reviewer (sonic-reviewer 9ab54a7c) returned `REVIEW: NEEDS-REVISION` on
+v0.32.144 with ONE BLOCKING finding — the `P-C-UNDISPATCHABLE` conjunct is SOURCE-AGNOSTIC, so a
+legitimately-waiting CLASS-D delivery is dropped from the NON-ROOT completion count: the child is stamped
+COMPLETED and reports "final" to its parent while its delivery is still queued, and `start_job` then ABORTS
+the still-queued JobItem on the terminal instance (incident 777eff96's shape) — plus riders 2,3,4,5,8,10.
+The R1 TESTER leg was **VOID**: the tester (b2a7ef1a) died at `turn_budget_exhausted` (recursion limit 300)
+before producing any verdict. This round therefore carries BOTH the base-RED control and the GREEN-at-tip
+evidence, measured — never quoted.
+
+**Provenance.** The R1 developer (ac344b87) is COMPLETED and was deliberately NOT revived (revive is the D6
+path on the live v0.32.142 daemon; this host has wedged revived instances 2/2). Its work was fully on
+disk/git at `0422378dc`. The R1 tester's stray worktree `/home/nea/ensemble-src-wt-ari-d7d8-test` (detached
+at 0422378dc, no KV claim row) was **ADOPTED** as this round's integration tree; its uncommitted WIP — two
+untracked probe packs and a `PACKS.md` diff — was **RESCUED** to `/home/nea/ari-wedge-d7-d8-r2-rescue/` and
+re-introduced properly by slot 4 (nothing dropped). The dead tester's scope-probe pack turned out to be the
+reviewer's own reproduction harness: its PROBE 1 *is* the blocking finding, and it measured **RED at
+0422378dc** — this round's base-RED control.
+
+**Knowledge discipline.** Exactly ONE `explore()` at plan-open, distilled into the briefs (line-neutral
+`child_reports.py` edits; the claim-gate rule "queued does not mean undispatchable"; the mandatory grace
+bound; the PC-1..PC-10 pin vocabulary). One `experience()` record was written at the moment of learning
+(the notice-family membership rule — see Named follow-ups).
 
 ## Files touched across modules
 
-Per-slot file lists, read from git (`git diff --name-only <slot-base>..<slot-tip>`):
+Read from git (`git diff --name-only <slot-base>..<slot-tip>`). Every module stayed inside its declared
+DISJOINT file set — that is why all seven merges were conflict-free.
 
-- slot 1 `sonic/ari-d7-head-of-line` — daemon/repositories/job_queue/repository.py, daemon/services/job_processor.py, tests/job_queue/test_d7_head_of_line.py (new), tests/job_queue/test_d7_paused_slot_accounting.py (new), tests/job_queue/test_job_processor.py
-- slot 2 `sonic/ari-d8-undispatchable` — daemon/services/child_reports.py, tests/unit/services/test_child_reports_undispatchable_pending.py (new)
-- slot 3 `sonic/ari-d8-reeval-lane` — daemon/services/report_delivery_recovery.py, tests/unit/services/test_report_delivery_recovery_idle_undispatchable_lane.py (new), tests/unit/test_mission_reconciliation_sweep.py, tests/unit/test_report_delivery_recovery_service.py
-- slot 4 `sonic/ari-d8-owner-tap-gate` — daemon/services/disk_watchdog/owner_tap.py, tests/unit/services/disk_watchdog/test_owner_tap_golden.py, tests/unit/services/disk_watchdog/test_owner_tap_mid_cycle.py (new)
-- slot 5 `sonic/ari-d7d8-pack` — .agents/tester/PACKS.md, test/packs/ari_wedge_d7_d8_regression_unit_test.sh (new)
-- slot 6 `sonic/ari-d7d8-release-bump` — CHANGELOG.md, daemon/__init__.py, pyproject.toml, tests/test_api.py, uv.lock
-- slot 7 `sonic/ari-d8-notice-status-guard` — daemon/services/disk_watchdog/owner_tap.py, tests/unit/services/disk_watchdog/test_owner_tap_instance_busy.py (new), tests/unit/services/disk_watchdog/test_owner_tap_mid_cycle.py
-- slot 8 `sonic/ari-d8-notice-guard-others` — daemon/services/disk_watchdog/alerts.py, daemon/services/schedule_fire_notify.py, tests/unit/services/disk_watchdog/test_alerts_watcher_instance_busy.py (new), tests/unit/services/test_schedule_fire_notify.py, tests/unit/services/test_schedule_fire_notify_instance_busy.py (new), tests/unit/test_scheduler_deferred_delivery_pin.py
-- slot 9 `sonic/ari-d7d8-pack-v2` — .agents/tester/PACKS.md, CHANGELOG.md, test/packs/ari_wedge_d7_d8_regression_unit_test.sh, tests/job_queue/test_d7_stale_owner_tap_head.py (new)
-- slot 10 `sonic/ari-d8-owner-tap-repin` — tests/unit/services/disk_watchdog/test_owner_tap.py, test_owner_tap_golden.py, test_owner_tap_nonblocking.py, test_owner_tap_attribution_legs.py, test_deleted_open.py
+- slot 1 `undispatchable-narrow-src` @ `ed52f6f2a` — daemon/services/child_reports.py, daemon/services/report_delivery_recovery.py, daemon/manager.py
+- slot 2 `undispatchable-pins` @ `c98c003c8` — tests/unit/services/test_child_reports_undispatchable_pending.py, tests/unit/services/test_report_delivery_recovery_idle_undispatchable_lane.py
+- slot 3 `d7b-capacity-jobproc` @ `303b570b1` — daemon/repositories/job_queue/models.py, daemon/repositories/job_queue/repository.py, daemon/services/job_processor.py, daemon/services/job_queue_service.py, tests/job_queue/test_d7_paused_slot_accounting.py, tests/job_queue/test_job_processor.py
+- slot 4 `packs-ledger` @ `112e6167d` — .agents/tester/PACKS.md, test/packs/ari_wedge_d7_d8_regression_unit_test.sh, test/packs/ari_wedge_d7_d8_child_reports_scope_probe_unit_test.sh (NEW), test/packs/ari_wedge_d7_d8_e2e_semantics_unit_test.sh (NEW)
+- slot 5 `release-bump` @ `a4d2ffa63` — CHANGELOG.md, daemon/__init__.py, pyproject.toml, uv.lock, tests/test_api.py
+- slot 6 `owner-tap-skip-reason` @ `84efe24d5` (LATE-ADDED — see Known risks 11) — daemon/services/disk_watchdog/owner_tap.py, tests/unit/services/disk_watchdog/test_owner_tap_mid_cycle.py
+- integrator (this commit) — .agents/shared/planning/sonic-team/ari-wedge-d7-d8-followup/HANDOFF.md
 
-All TEN module branches were merged with `git merge --no-ff` into `fix/ari-wedge-d7-d8-followup` in slot order 1,2,3,4,5,6,7,8,9,10 (the repin slot 10 merges immediately after slot 7, its base). ZERO CONFLICTS in all ten merges — no conflict resolution was needed or performed.
+UNION: **22 files, +2380 / -109**. `daemon/repositories/task/repository.py` is ABSENT from every module
+diff — the D3 no-double-drive belt is byte-identical (measured at the final tip:
+`git diff --stat 0422378dc..c43dd8377 -- daemon/repositories/task/repository.py` → EMPTY).
+`daemon/services/job_queue_service.py` DID change (+143 / -3, slot 3's typed refusal) — the ONE file outside
+the previous round's D3 boundary, permitted conditionally by the leader and disclosed in Known risks 7.
 
 ## What changed
 
-**D7 — per-queue head-of-line blocking (slot 1).** `JobProcessor._process_next_job` no longer re-picks the same blocked head every tick: the per-queue candidate scan ADVANCES past a job whose target instance is PAUSED (or whose `start_job` cannot start it) and examines the next candidate, bounded at 32 scanned heads per tick with per-tick instance-status caching. The blocked head stays PENDING and is never terminal-written; FIFO is preserved (the paused instance's job still runs first when it resumes). A paused-TASK job no longer consumes its queue's `concurrency_limit` slot. This is the fix for the operator's incident: queue `bd075f0b` was shared, its head was stale `system:disk_watchdog_owner_tap` jobs targeting PAUSED instances, and a job behind them starved ~2h45m. D7-A/D7-B are pinned by `tests/job_queue/test_d7_head_of_line.py`, `test_d7_paused_slot_accounting.py` and the seeded-scenario `test_d7_stale_owner_tap_head.py`.
+**1 — BLOCKING, FIXED: the P-C-UNDISPATCHABLE exclusion is narrowed to the NOTICE family at the NON-ROOT
+ladder.** The conjunct (`child_reports.py:4350-4356`, `~undispatchable`) is now call-site-gated by a ContextVar
+switch (`_COMPONENT_D_APPLY_BROAD_UNDISPATCHABLE`, `:535`; `_undispatchable_call_site`, `:4713` ROOT = broad,
+`:5699` NON-ROOT = narrow). The switch's DEFAULT is the SAFE value (narrow): a call site that forgets to set
+it defers MORE, never completes early. The notice family (`_undispatchable_notice_sources`, `:436`) is the
+existing watchdog discriminator (`_watchdog_notice_sources()`, imported at call time, never re-declared) PLUS
+the three sources the previous round guarded: `system:schedule_fire_notify`, `disk_watchdog` and
+`system:disk_watchdog_owner_tap` — the last is the source `daemon/services/disk_watchdog/owner_tap.py`
+actually enqueues with, and omitting it re-opened the D8 wedge for the owner-tap class (measured: PROBE 2
+`pending_tasks=1` where 0 is required). The exclusion's SQL is now two-layer (`_notice_family_exists_expression`,
+`:552`: source OR the watchdog metadata keys), closing the divergence with `_is_watchdog_notice_row`.
+The ROOT site keeps the BROAD exclusion deliberately — its own-queue `finalizer_counts_as_pending` leg is the
+backstop that makes the root safe. The false comment ("the claim path can NEVER take it") is rewritten
+truthfully: `queued` is the ORDINARY pre-admission state and the claim guard lifts the moment the dispatcher
+admits the job — the conjunct is a grace-window heuristic, not a permanence claim.
 
-**D8-A — the completion guard must not count an UNDISPATCHABLE pending task (slot 2).** `child_reports._count_actionable_pending_tasks` gained one more conjunct (P-C-UNDISPATCHABLE, unconditional at BOTH the ROOT and NON-ROOT call sites): a PENDING task whose linked non-deleted JobItem is still `queued` AND whose age exceeds the named grace bound `P_C_DISPATCH_GRACE_SECONDS` (bound to the repo's own `DEFAULT_MIN_PENDING_AGE_SECONDS`) is not pending work. The claim-side gate is DELIBERATELY NOT relaxed — `daemon/repositories/task/repository.py` is BYTE-IDENTICAL between base and tip (verified by `git diff --name-only 3e626ed7a..2c7761884 -- daemon/repositories/task/repository.py` → empty), so the D3 no-double-drive belt stays load-bearing.
+**1b — the RDRS lane-8 mirror.** `_find_idle_undispatchable_candidates` (`report_delivery_recovery.py:4324`,
+family read at `:4367`) mirrors the SAME family tuple, so the lane re-enters the completion path only for the
+instances the guard would actually let through — it can no longer re-drive the drop.
 
-**D8-A trigger — the idle-undispatchable re-evaluation lane (slot 3).** `ReportDeliveryRecoveryService` gained lane 8 (`idle_undispatchable`): it scans (read-only, batch-capped) for instances that are RUNNING with a parent, own NO running task, and own an AGED PENDING task whose linked JobItem is still queued, then re-enters `manager._process_child_completion_and_notify_parent` on the manager's own event loop. It NEVER writes a terminal state. Every guard degrades to ZERO candidates, logged once.
+**2 — FIXED: the owner-tap mid-cycle deferral records `skipped_reason="instance-busy"`.** Both mid-cycle
+branches (`owner_tap.py:1308` notice path, `:1505` deleted-but-open holder path) now carry the operator's
+machine-readable reason; `outcome` stays `"deferred-mid-cycle"` so the two deferral causes remain
+distinguishable. All four deferral sites in the file now write the same key (`:1308`, `:1322`, `:1505`, `:1512`).
 
-**D8-B — the owner-tap mid-cycle gate (slot 4).** `_owner_is_mid_cycle` detects an owner with a running task or an admission-active JobItem backed by a running/paused task; mid-cycle ⇒ the notice is DEFERRED, never dropped, and never written to the 6 h notice ledger.
+**3 — FIXED (minimum): the D7-B capacity invariant is documented and the resume-over-limit case is bounded.**
+`job_queue/models.py:513-515` states the TRUE invariant: at most `concurrency_limit` holders COUNT at
+admission time; the ROW count may exceed it (a paused holder keeps its row, new admissions take sparse slots);
+a holder that RESUMES re-enters the non-paused count WITHOUT a capacity re-check, so the non-paused holder
+count can reach `concurrency_limit + R` (R = paused-then-resumed holders). The resume path itself is NOT
+changed (out of scope) — the seam a future fix must live in is named: `InstanceLifecycleService._resume_cascade_db_sync`.
 
-**D8-C — the instance-status guard, the operator's amended root cause (slots 7, 8).** A system-originated notice must NOT mint a durable Task on a busy target instance. Four sites are now guarded: the owner-tap notice and the deleted-but-open holder notice (`daemon/services/disk_watchdog/owner_tap.py`), the disk-watchdog watcher fan-out (`daemon/services/disk_watchdog/alerts.py`), and the schedule-fire notice (`daemon/services/schedule_fire_notify.py`). The guard is keyed on the TARGET INSTANCE'S STATUS (`running`, `waiting_children`), INDEPENDENT of task rows — it fires in the trap state the task-based predicate cannot see (instance RUNNING, its real turn already COMPLETED, an own-queue task PENDING with its JobItem `queued`). A guarded site DEFERS, never drops: the notice is not enqueued, the notice ledger is not consumed, and the finding is re-derived on the next tick. The operator's exact key `skipped_reason="instance-busy"` is recorded. Every status read is FAIL-OPEN (a read error delivers the notice — an operator-safety signal is never silenced).
+**4 — FIXED: the job-processor no longer spins on a saturated queue, and the admit receipt is honest.**
+`start_job`'s refusal is TYPED (`job_queue_service.py:273` `StartJobRefusalReason`, `:315` frozen
+`StartJobRefusal` with a `queue_level` discriminator) and recorded on `JobQueueService.last_start_refusal`
+(`:390`, `:5123`, `:5128`). The processor reads it job_id-guarded (`job_processor.py:903`) with no intervening
+`await`, BREAKS the per-queue scan on a QUEUE-LEVEL refusal (capacity / project paused — every further head
+fails the same way, `:1679-1681`) and CONTINUES on a PER-JOB refusal (not found / not QUEUED / cancelled /
+instance terminal / the claim-gate sibling belt). MEASURED: a saturated queue makes **1 `start_job` attempt
+per tick, down from 32**; phantom ADMIT receipts on refused attempts **4 → 0**; exactly one receipt after a
+real start.
 
-**Regression pack (slots 5, 9).** New registered pack `test/packs/ari_wedge_d7_d8_regression_unit_test.sh` with its PACKS.md row; extended to NINE registered targets (the five original D7/D8 suites plus the three notice-status suites and the D7 seeded-scenario suite). The pack carries its own fences (per-variable env scrub — never `env -u POSTGRES_*`, which is a silent no-op; the import guard; `ENSEMBLE_SELF_ENV=dev`; `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0`; `ENSEMBLE_RAM_GUARD=0`; the pytest scratch root OUTSIDE the worktree; `-p no:cacheprovider`; `--ignore=tests/packs`; the vacuous-verdict guard; the timeout guard).
+**5 — FIXED: the lane-8 re-entry follows the house convention.** It now carries `latest_msg_id or ""` and
+`skip_repair=True` (`report_delivery_recovery.py:4412-4419`, `:4434`, `:4451`); `manager.py:13412` gained
+`skip_repair: bool = False` (keyword-only) and forwards it. A duck-typed hook without the parameter degrades
+gracefully, so the lane never crashes on a test stand-in.
 
-**Release bump (slot 6).** v0.32.143 → v0.32.144 at the four version sites, with the CHANGELOG entry amended by slot 9.
+**8 — FIXED: the CHANGELOG no longer overstates schedule-fire.** "DEFER, never DROP / the notice is re-queued"
+is kept ONLY for the three paths where it is literally true (owner-tap, deleted-but-open holder, watcher
+fan-out — re-derived on a later tick, re-offered, 6 h ledger not consumed); the schedule-fire truth is stated
+plainly: THAT fire's receipt is GONE and only the NEXT RECURRENCE's notice is offered. Applied in place under
+the house precedent (the cut `v0.32.144` tag is NOT re-cut).
+
+**10 — FIXED: the ledger nits.** PACKS.md "the five NEW suites" → NINE; the regression pack's echo → "the nine";
+this HANDOFF's header carries the real TIP/counts and the REAL merge order (1,2,3,4,5,6 + the slot-5 amendment).
+
+### Fix-per-finding table (coordinates at the final tip `c43dd8377`)
+
+| finding | file:line at tip | change | pin / mutant evidence (measured) |
+|---|---|---|---|
+| 1 BLOCKING | child_reports.py:436, :535, :552, :4350-4356, :4713, :5699 | notice-family narrowing; ROOT broad / NON-ROOT narrow; two-layer SQL; truthful comment | pin (i) RED at base / GREEN at tip; PROBE 1 `COUNT=1`,`child_still_running_defer`,`running`; PROBE 3 `[]`; M3 kills 3 |
+| 1b | report_delivery_recovery.py:4324, :4367 | lane-8 mirrors the family | D8-K (api NOT a candidate), D8-L (notice IS) |
+| 2 | owner_tap.py:1308, :1505 | `skipped_reason="instance-busy"` on both mid-cycle branches | new pin in test_owner_tap_mid_cycle.py; 104 passed across the owner-tap suites |
+| 3 | models.py:513-515; repository.py:4022+ (comment) | true invariant + `concurrency_limit + R` bound + the named seam | docstring-truth pin + bound pin in test_d7_paused_slot_accounting.py |
+| 4 | job_processor.py:903, :1679-1681; job_queue_service.py:273, :315, :390, :5123-5128 | typed refusal; queue-level BREAK; admit receipt only after a real start | 32 → 1 attempts/tick; 4 → 0 phantom receipts; 5 typed-refusal tests |
+| 5 | report_delivery_recovery.py:4412-4419, :4434, :4451; manager.py:13412 | `latest_msg_id or ""` + `skip_repair=True` | lane pins; import-smoke on the real Manager |
+| 8 | CHANGELOG.md:29 (v0.32.144 bullet) | schedule-fire truth; "defer, never drop" only where literal | reviewed against schedule_fire_notify.py:160-179 |
+| 10 | PACKS.md header + regression pack:186; this HANDOFF | five → NINE; real TIP/counts/merge order | `grep` evidence in How to verify |
 
 ## What is UNTESTED
 
-- LIVE / POSTGRES: unexercised. No live DB write, no daemon boot, no network, no systemctl, no live daemon restart was performed by this lane — by design (stage-only, no promote). The postgres-marked tests are deselected by the repo's own addopts, so no run in this handoff reached a database.
-- The re-delivery of a DEFERRED notice on a later tick is asserted via in-memory re-emission and a real-repository read shape — NOT against the live scheduler recurrence.
-- The real-daemon end-to-end notice minting on a running instance is covered by UNIT fakes only.
-- The deleted-open path's `deferred_instance_busy` counter is not exposed on a scan result (there is no scan result for that path) — the deferral itself is asserted.
-- `daemon/services/schedule_fire_notify.py` reads the creator row twice (guard read, then the DEC-1 pre-check): one extra read per schedule fire (a rare path). Not measured under load.
-- The messaging-layer default-deny invariant (see Known risks / Named follow-ups) is NOT implemented and therefore NOT tested.
-- The reclaim move-within-same-FS amplifier defect is NOT fixed and NOT tested — it is OUT OF SCOPE by explicit operator instruction.
-- `tests/unit/test_supersession_fence.py::TestP8iiShadowTerminalSetCensus::test_no_unregistered_shadow_copy_exists` remains RED — inherited, see Known risks.
-- `tests/unit/test_mission_reconciliation_sweep.py::TestTheLaneWiring::test_the_stop_event_is_honored_mid_batch` remains RED — inherited, see Known risks.
+- **LIVE / POSTGRES: unexercised.** No live DB write, no daemon boot, no network, no systemctl, no live daemon
+  restart — by design (stage-only, NO promote). The postgres-marked tests are deselected by the repo's own addopts.
+- **The resume-path capacity re-check is NOT implemented** — only bounded and named (Known risks 12). A queue
+  whose paused holders resume can run `concurrency_limit + R` non-paused holders; admission stays refused until
+  the count falls back under the limit, but the over-limit window is real.
+- **The feedback observer still tests `is None`** (`daemon/services/job_feedback_observer.py`) — correct today,
+  and the named follow-up that would let `start_job` return the refusal directly and delete the side channel.
+- **The deleted-but-open mid-cycle `skipped_reason` is not directly assertable from the public API** (the
+  finding dict is local, not returned) — covered by code symmetry only (slot 6's own disclosure).
+- **The real-daemon end-to-end notice minting** is covered by UNIT fakes only; the schedule-fire re-delivery is
+  a SECOND CALL of the same function, not a wall-clock recurrence.
+- **The terminal-write census fixture was NOT re-pinned** — it is red AT BASE too (Known risks 14).
+- **The "37-file blast set" was NOT recoverable** — the inherited HANDOFF recorded the count but never the list.
+  This round reconstructed a 36-file set (disclosed in How to verify) and compared failure-ID SETS.
+- **`test_supersession_fence.py::…::test_no_unregistered_shadow_copy_exists`** and
+  **`test_mission_reconciliation_sweep.py::…::test_the_stop_event_is_honored_mid_batch`** remain RED — inherited,
+  proven identical at base and tip.
 
 ## Known risks
 
-1. **The reclaim move-within-same-FS amplifier (TOP-PRIORITY FOLLOW-UP — DO NOT FIX IN THIS ROUND).** The watchdog's reclaim lanes MOVE files into `/home/nea/reclaim-archive` on the SAME filesystem; a move within one filesystem frees ZERO bytes, so the cap leg's sustained-breach verdict never cleared, the owner-tap notices never stopped, the backstop kept spawning ari, and the D8 trap kept re-arming. THAT is the amplifier. It is OUT OF SCOPE for this round (the operator is disabling the watchdog pending a restart) and was NOT touched here. **If the watchdog is re-enabled without that fix, the notice storm returns and re-arms D8.**
-2. **Two inherited REDs, proven inherited, not introduced here.** `test_supersession_fence.py::…::test_no_unregistered_shadow_copy_exists` — MEASURED identical at base and tip: 70 discovered sites, exactly 2 unclaimed (`daemon/repositories/room/models.py:258`, `daemon/services/disk_watchdog/owner_tap.py:93`), both files byte-identical base→tip ⇒ this release added ZERO new shadow copies. `test_mission_reconciliation_sweep.py::…::test_the_stop_event_is_honored_mid_batch` — fails at base too. The prior release's LEG-2 expectation ("277 passed, 1 failed — the pre-existing census debt") is REPRODUCED EXACTLY at this tip.
-3. **The chat arm and the FE router share one predicate; the shared gap is NOT closed here.** `daemon/sources/registry.py:1781` (chat intake arm) and `daemon/routers/messages.py:795` (FE router) BOTH gate the Task-free RAM-injection lane on `current_status in INJECTION_ELIGIBLE_STATUSES AND manager.has_live_graph_task(instance_id)` — a TURN-IN-FLIGHT predicate, not an instance-status predicate. In the trap state (RUNNING + the turn already completed) both fall through to the durable enqueue and DO mint a Task. The chat arm is CONFORMANT with the FE router, which is the operator's own designated reference, so no divergent per-site patch was applied; the shared predicate is the NAMED FOLLOW-UP below. The D8 completion-guard fix (slot 2) already stops the PIN (an undispatchable pending task no longer defers completion); the residual harm is a DELAYED message, not a wedged tree.
-4. **The busy status set is DUPLICATED in three files** (`owner_tap.py`, `alerts.py`, `schedule_fire_notify.py`). `daemon/constants.py` is SHA256-sealed, so it could not be hoisted into the shared constants in this release. A future single-home hoist is a follow-up. The set carries no terminal members, so it does not trip the supersession census.
-5. **Slot 7 added 11 "compatibility aliases"** (`BUSY_STATUSES`, `BUSY_INSTANCE_STATUSES`, `OWNER_BUSY_STATUSES`, `_owner_is_busy`, `_instance_is_busy`, `_owner_busy`, `_is_instance_busy`, `_owner_status`, `_get_instance_status`, `_instance_status`, `_read_instance_status`) that no caller uses. MEASURED: each appears exactly once in the module and none collides with an existing symbol anywhere in `daemon/` ⇒ dead but harmless. Cosmetic follow-up.
-6. **Semantic shift on the owner-tap delivery path.** Under the new guard a notice is delivered only to a NON-BUSY, non-terminal owner. FIVE pre-existing test files encoded the OLD contract (their delivery fixtures modelled the owner as `running`) and were re-pinned to `idle` by slot 10 — FIXTURES ONLY, with zero assertions deleted, skipped, xfailed or loosened (MEASURED: `git diff` of slot 10 contains 0 removed `assert`/`def test_` lines; `daemon/` byte-identical). A mutation proof (forcing every owner busy at runtime) turned all 16 re-pinned tests RED, so the delivery coverage is live, not vacuous. The golden snapshot was re-derived with `PYTHONPATH` pinned to the repin worktree after printing `daemon.__file__` to prove the canonical venv's editable `.pth` (which points at a FOREIGN worktree) was bypassed; the golden payload delta is exactly one new key, `result.deferred_instance_busy = 0`.
-7. **Slot 8 adjusted two pre-existing test files outside its declared FILES** (`tests/unit/services/test_schedule_fire_notify.py`, `tests/unit/test_scheduler_deferred_delivery_pin.py`) because the operator's directive reverses their encoded contract. Disjoint from every other module's files ⇒ no merge conflict; the changes were reviewed and are minimal.
-8. **D7's scan bound is 32 blocked heads per tick.** A queue whose head is blocked by MORE than 32 consecutive unstartable jobs will not reach a startable job in that tick. The operator's incident had 3 blocked heads (well inside the bound).
+1. **The reclaim move-within-same-FS amplifier (TOP-PRIORITY FOLLOW-UP — NOT FIXED HERE, by explicit operator
+   instruction).** The watchdog's reclaim lanes MOVE files into `/home/nea/reclaim-archive` on the SAME
+   filesystem; a same-filesystem move frees ZERO bytes, so the cap leg's sustained-breach verdict never cleared,
+   the owner-tap notices never stopped, the backstop kept spawning ari, and the D8 trap kept re-arming. If the
+   watchdog is re-enabled without that fix, the notice storm returns and re-arms D8. Carried from R1 unchanged.
+2. **Inherited reds, proven inherited.** The failure-ID SET at the final tip is BYTE-IDENTICAL to the base's
+   (sha256 `e55a33f194d00ff5e1117721d4d7ae5a1b8be6d103162e94957880ec4408e58d`, 13 ids each): 11
+   `tests/test_api.py` ids + the two above. ZERO delta — no regression introduced, no test silently hidden.
+   The terminal-write census pair is ALSO inherited (red at base with the identical stale-anchor list).
+3. **CORRECTED — the chat/FE shared predicate: the residual is now a DELAY on BOTH ladders, not a drop.**
+   `daemon/sources/registry.py` (chat intake) and `daemon/routers/messages.py` (FE router) both gate the
+   Task-free RAM-injection lane on `INJECTION_ELIGIBLE_STATUSES ∧ has_live_graph_task` — a TURN-IN-FLIGHT
+   predicate, not an instance-status predicate, so in the trap state both mint a durable Task on a busy target.
+   AFTER R2 the harm is a DELAYED message everywhere: the ROOT defers via its own-queue `message_queue` gate
+   (`finalizer_counts_as_pending`), and the NON-ROOT now defers via the NARROWED `P-C-UNDISPATCHABLE` (a
+   CLASS-D delivery is never excluded from the count, so completion waits until the delivery actually runs).
+   The DROP the reviewer found — a non-root child stamped COMPLETED with its delivery still queued — is CLOSED
+   and pinned (`test_d8a_non_root_queued_job_task_still_defers`, PROBE 1). The shared predicate itself is NOT
+   changed; the named follow-up stands.
+4. **The busy status set is still DUPLICATED in three files** (`owner_tap.py`, `alerts.py`,
+   `schedule_fire_notify.py`); `daemon/constants.py` is SHA256-sealed. Carried from R1.
+5. **R1's 11 dead compatibility aliases remain** (carried). R2 adds NONE — slot 1 removed the three it had
+   drafted before merge, and the family-name table was reduced to the ONE name the RDRS lane reads.
+6. **Semantic shift on the owner-tap delivery path** (carried): a notice is delivered only to a NON-BUSY,
+   non-terminal owner; the R1 fixture re-pins (fixtures only, zero assertions deleted) still hold.
+7. **DESIGN DEVIATION, disclosed: the typed refusal rides on an attribute, not the return value.** The leader
+   asked for "a typed return from `start_job`"; slot 3 kept `JobItem | None` and records the typed refusal on
+   `JobQueueService.last_start_refusal` because the other callers test `is None` and the D7 pins assert
+   `assert_called_once_with("job-b")`. Sound in the single-threaded asyncio model (job_id-guarded, read with no
+   intervening `await`), but it is NOT the literal ask. Named follow-up: migrate the observer, then return the
+   refusal directly and delete the side channel.
+8. **D7's scan bound is 32 blocked heads per tick** (carried): a queue with more than 32 consecutive
+   unstartable heads still needs two ticks to reach a startable job.
 9. **No `--f2-verified-closed` attestation was produced and none is implied.** F2 is open by design.
-10. **Stage-only.** The release was NOT promoted; the live daemon still carries D6/D7/D8 (it is v0.32.142). Nothing in this release is live until the operator runs the promote ceremony.
+10. **Stage-only.** NOT promoted; the live daemon still carries D6/D7/D8 (it is v0.32.142). Nothing here is
+    live until the operator runs the promote ceremony.
+11. **PROCESS RISK (mine, disclosed): rider 2 was dropped by the R2 module split.** No module owned
+    `owner_tap.py`, while slot 5's CHANGELOG already claimed the fix. Caught by checking the release note
+    against the tree; slot 6 was added and merged LAST, and slot 5's count was corrected ("five" → "six").
+    The CHANGELOG is now true, but the sequence is a reminder that a release note can describe work that does
+    not exist — the tree is the authority.
+12. **The resume-over-limit window is real:** `concurrency_limit + R` non-paused holders, R = paused-then-resumed.
+    Bounded and documented; the fix seam is named (What changed 3). NOT fixed here.
+13. **TRACED (the reviewer's open question): the fate of a PENDING task whose JobItem `start_job` ABORTS on a
+    COMPLETED instance.** The claim gate excludes PAUSED/TERMINATED instances but NOT COMPLETED — however the
+    task is NOT claimable in practice, because the claim path only considers instances in the live set
+    (running / paused / waiting_children). The abort path transitions ONLY the JobItem (queued → done) and
+    returns None; the PENDING Task row is left ORPHANED until a recovery sweep cancels it. No data loss, no
+    double-drive — but an orphaned row is the residue. Named follow-up: cancel the Task in the abort path.
+14. **The terminal-write census anchors drift further.** `child_reports.py` grew 7937 → 8074 lines (+137) in R2;
+    `tests/job_queue/test_terminal_write_census.py` pins notify sites by line number (±5) and is RED AT BASE
+    with the identical stale-anchor list (23 entries, `child_reports.py:3941` and `:5457` among them). This
+    release did not break it and did not fix it — it moved two anchors further from their pinned positions.
+    Named follow-up: re-pin the fixture (a separate, mechanical change).
+15. **The RDRS lane's candidate set is a SUPERSET of the family's source set** (the metadata-key layer): a row
+    carrying a watchdog metadata marker with a non-family source becomes a lane candidate. Consistent with the
+    guard's two-layer semantics and count-neutral (such rows are already excluded by the unconditional
+    NOTICES-EXCLUDED conjunct) — recorded, not a defect.
 
 ## How to verify
 
-Run from the integration worktree `/home/nea/ensemble-src-wt-ari-wedge-d7d8` (or any checkout at `2c7761884`). ALWAYS use the WORKTREE's own `.venv` and pin the env; NEVER a bare full-suite pytest.
+Run from the integration worktree `/home/nea/ensemble-src-wt-ari-d7d8-test` (or any checkout at `c43dd8377`).
+ALWAYS the WORKTREE's own `.venv`; NEVER a bare full-suite pytest; scratch root OUTSIDE the tree;
+`--ignore=tests/packs` with EXPLICIT paths; per-variable env scrub (never `env -u POSTGRES_*`); both sweep
+pins (`ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0`, `ENSEMBLE_RAM_GUARD=0`); `ENSEMBLE_SELF_ENV=dev`;
+`PYTHONPATH=$PWD`; import guard first.
 
-    cd /home/nea/ensemble-src-wt-ari-wedge-d7d8
-    PYTHONPATH=$PWD .venv/bin/python -c "import daemon; print(daemon.__file__)"   # import guard: must print THIS tree
-    PYTHON_BIN=$PWD/.venv/bin/python timeout 300 bash test/packs/ari_wedge_d7_d8_regression_unit_test.sh
+    cd /home/nea/ensemble-src-wt-ari-d7d8-test
+    PYTHONPATH=$PWD .venv/bin/python -c "import daemon; print(daemon.__file__)"   # must print THIS tree
     PYTHON_BIN=$PWD/.venv/bin/python timeout 300 bash test/packs/ari_wedge_hotfix_regression_unit_test.sh
+    PYTHON_BIN=$PWD/.venv/bin/python timeout 300 bash test/packs/ari_wedge_d7_d8_regression_unit_test.sh
+    PYTHON_BIN=$PWD/.venv/bin/python timeout 300 bash test/packs/ari_wedge_d7_d8_child_reports_scope_probe_unit_test.sh
+    PYTHON_BIN=$PWD/.venv/bin/python timeout 300 bash test/packs/ari_wedge_d7_d8_e2e_semantics_unit_test.sh
 
-MEASURED AT THIS TIP (`2c7761884`):
+MEASURED AT THE TIP (`c43dd8377`, and at `0ea829644` which differs from it ONLY by `CHANGELOG.md`):
 
 | Leg | Command | Measured |
 |---|---|---|
-| New pack (9 targets) | `ari_wedge_d7_d8_regression_unit_test.sh` | **`RESULT: PASS` — 62 passed** (17.61 s) |
-| Hotfix pack (no-double-drive belt) | `ari_wedge_hotfix_regression_unit_test.sh` | **`RESULT: PASS` — 78 passed** (33.93 s) |
-| Blast radius (37 files) | explicit paths, `--ignore=tests/packs` | **2 failed, 679 passed, 457 warnings** (580.88 s) — the 2 are the inherited pair below |
-| LEG-2 subset (14 files, the prior release's gate) | explicit paths | **1 failed, 277 passed** (194.98 s) — EXACTLY the prior release's expectation ("277 passed, 1 failed — the pre-existing census debt") |
-| `tests/test_api.py` by-ID | explicit path | **11 failed** at tip and **11 failed** at base — IDENTICAL failure-ID SETS (zero delta; the only diff in that file is the one version-pin line) |
-| Mutation evidence | the 5 new D7/D8 suites + the 4 new guard suites run against a scratch checkout of base `3e626ed7a` | **23 RED at base** (every new D7-A/D7-B/D8-A/D8-A-trigger/D8-B/guard assertion fails without the fix) and GREEN at tip |
-| Re-pin control | base's `tests/job_queue/test_job_processor.py` against tip code | **33 passed** — the D7 re-pin is a SEMANTIC CLARIFICATION of the advance behaviour, not a repair of a broken pin; no inherited pin was broken |
-| D3 belt | `git diff --name-only 3e626ed7a..2c7761884 -- daemon/repositories/task/repository.py` | **EMPTY — byte-identical** |
-| Census delta | the shadow-copy sweep, at base and at tip | **70 sites / 2 unclaimed at BOTH** — zero new shadow copies |
-| Version agreement | `daemon/__init__.py`, `pyproject.toml`, `uv.lock`, `tests/test_api.py` | all four read **0.32.144** |
+| Hotfix pack (no-double-drive belt) | `ari_wedge_hotfix_regression_unit_test.sh` | **`RESULT: PASS` — 78 passed** (33.24 s) |
+| d7d8 regression pack (9 targets + the R2 pins) | `ari_wedge_d7_d8_regression_unit_test.sh` | **`RESULT: PASS` — 69 passed** (17.08 s; 62 at base → +7 with the R2 pins) |
+| Scope-probe pack (pin i/ii/iii) | `ari_wedge_d7_d8_child_reports_scope_probe_unit_test.sh` | **`RESULT: PASS` — 4 passed**; PROBE 1 `COUNT=1` / `child_still_running_defer` / `running`; PROBE 3 `[]` |
+| e2e semantics pack (D8-B/D8-C) | `ari_wedge_d7_d8_e2e_semantics_unit_test.sh` | **`RESULT: PASS` — 5 passed** (4.74 s) |
+| Pin (i) at BASE `0422378dc` | the same scope-probe pack on a scratch checkout | **`RESULT: FAIL` — 1 failed, 3 passed**; PROBE 1 `COUNT=0` / `regular_child_completed` / `completed`; PROBE 3 selected the CLASS-D child |
+| Pin (i) in the registered suite | the two R2 files | **27 passed** (22 original + 5 new; the 2 base-RED now green) |
+| Mutant M1 (instance-status guard neutralized at ONE notice site) | scratch copy, `owner_tap.py` | **3 failed** — `test_run_busy_running_deferred`, `test_run_busy_waiting_children_deferred`, `test_run_defer_not_drop_no_ledger`; unmutated control 19 passed |
+| Mutant M2 (head-only scan, `pending[:32]` → `pending[:1]`) | scratch copy, `job_processor.py` | **2 failed** — `test_d7_stale_owner_tap_head_does_not_starve_fresh_message`, `test_d7_advances_past_paused_head` |
+| Mutant M3 (narrowed exclusion removed) | scratch copy, `child_reports.py` | **3 failed** — `test_d8i[owner_tap]`, `test_d8i[schedule_fire]`, `test_d8b_root_queued_job_task_does_not_defer` |
+| Mutant M4 (positive control) | the unmutated tip | pin (i) PASSES — the narrowing is load-bearing in the intended direction |
+| Blast radius by failure-ID SET | 36 explicit files (see the note below) | **tip 13 failed / 741 passed** (595.28 s); **base 13 failed / 726 passed** (647.63 s); **IDENTICAL SETS, sha256 `e55a33f1…` on both** |
+| LEG-2 subset (the prior release's 14-file gate) | explicit paths | **1 failed, 277 passed** (217.94 s) — the failure is the inherited census debt, exactly the prior release's expectation |
+| `tests/test_api.py` by-ID | explicit path | **11 failed / 36 passed** at tip AND at base — failure-ID SETS byte-identical (`e8f2d36d…`) |
+| D3 belt | `git diff --stat 0422378dc..c43dd8377 -- daemon/repositories/task/repository.py` | **EMPTY — byte-identical** |
+| Version agreement | the four sites | all read **0.32.145** |
 
-The 2 inherited reds (identical at base and tip): `tests/unit/test_supersession_fence.py::TestP8iiShadowTerminalSetCensus::test_no_unregistered_shadow_copy_exists` and `tests/unit/test_mission_reconciliation_sweep.py::TestTheLaneWiring::test_the_stop_event_is_honored_mid_batch`.
+**Blast-set reconstruction (disclosed):** the inherited HANDOFF recorded "37 files" but never the list. This
+round ran a **36-file** set = the prior release's LEG-2 gate (14 files, recovered from the `ari-wedge-hotfix`
+handoff) ∪ the previous round's 20 changed test files (`git diff --name-only 3e626ed7a..0422378dc -- tests/`)
+∪ the two core completion-guard suites (`test_parent_completion_guard_pins.py`, `test_child_reports.py`).
+Failure-ID SETS were compared, never counts.
+
+**Scratch provenance:** every scratch leg ran on a `git archive` extract OUTSIDE the worktrees
+(`/home/nea/ari-wedge-d7-d8-r2-scratch/{base-0422378dc,tip}`), with the integration tree's venv and
+`PYTHONPATH=$PWD`; the pack's own import guard printed the scratch tree's `daemon/__init__.py` each time.
+Scratch trees are plain directories, not worktrees — they carry no close-gate obligation and are removed at close.
 
 ## Bash-raises used
 
-NONE. The frozen `[sonic-bash-rule-v1]` default (<=600 s per command) was never exceeded: every long measurement (the 581 s blast, the 580 s final blast, the 143 s base comparison, the 194 s LEG-2 subset, the FE build and the PyInstaller stage) was dispatched to `proc_run` as a background process with an explicit timeout, never as a blocking bash call. The one long `git worktree add` (three ~19k-file checkouts) was a single foreground command well inside the cap. The stage's FE-build and PyInstaller raises are recorded in the release report, not here.
+NONE. The frozen `[sonic-bash-rule-v1]` default (≤600 s per command) was never exceeded by a blocking call.
+Every long leg ran under `proc_run` with an explicit timeout, never as a blocking bash call: the base blast
+(647.63 s, 900 s cap), the final blast (595.28 s, 900 s cap), LEG-2 (217.94 s, 600 s cap). The stage's
+FE-build and PyInstaller raises are recorded in the release report, not here.
 
 ## Complexity self-assessment
 
-**Verdict: `medium`** — and it was NOT softened.
+**Verdict: `medium` — assessed at plan-open, NOT softened, and NOT overridden.** Six modules with DISJOINT file
+sets (the only reason all seven merges were conflict-free), each a single coder turn: a predicate narrowing
+with a leader-pre-adjudicated shape, five pins, a typed refusal, a docstring/bound, a pack adoption and a
+version bump. The heaviest item — the typed `start_job` refusal — touches the one file outside the D3 boundary
+and was permitted conditionally. No handover was raised: nothing here needed a new subsystem, and the two
+defects found mid-flight (the notice-family membership, the dropped rider 2) were both repairable inside the
+existing split. The R1 assessment (`medium`, "borderline given the 681-line restructure") is not contradicted:
+this round is smaller than the round it corrects.
 
-Re-assessment after the scope amendment: the commission decomposes into TEN modules with DISJOINT file sets (the only shared files are the two the same owner re-pinned), each a single-file or two-file change that fits one sonic-coder one-shot turn, and each verified by a named, independently-scoped suite. The high-risk item the operator flagged — the shared messaging-layer default-deny invariant — was explicitly scoped OUT by the operator's own text ("If you judge it unsafe for this release, implement the per-site fixes and RECORD the invariant as a NAMED follow-up"), and the per-site fixes are the four genuinely defective sites. That is a MEDIUM decomposition, not a high one.
+## Per-site audit — every `enqueue_message_job` call site (carried from R1, UNCHANGED by R2)
 
-The release was NOT paused for a handover suggestion: the escalation had already been resolved by the leader and the operator (the amendment gave the fix shapes, the named reference implementations, the reference sites and the exact acceptance assertion), so a further pause would have re-litigated a decision already made.
-
-Original phase-2 verdict at dispatch (pre-amendment): `medium` — the six committed modules merged with zero conflicts and no resolution needed.
-
-## Per-site audit — every `enqueue_message_job` call site at base 3e626ed7a
-
-All line numbers are the ones VERIFIED AT BASE `3e626ed7a` (the operator's numbers are from the live v0.32.142 tree and drift: the operator's owner_tap `:1096`/`:1237` are base `:1150`/`:1306`, and the operator's `tools/job_queue.py:2404` is base `:2742`). Sites were pinned by FUNCTION, not by a bare line number.
-
-| # | Site (verified at base) | Source | Predicate found | Verdict | Fix |
-|---|---|---|---|---|---|
-| 1 | `daemon/services/disk_watchdog/owner_tap.py:1150` — owner-tap notice | `system:disk_watchdog_owner_tap` | owner-dead + 6 h rate-limit only; NO instance-status check | **DEFECTIVE** | slot 7 |
-| 2 | `daemon/services/disk_watchdog/owner_tap.py:1306` — deleted-but-open holder notice | `system:disk_watchdog_owner_tap` | same | **DEFECTIVE** | slot 7 |
-| 3 | `daemon/services/disk_watchdog/alerts.py:471` — watcher fan-out (`_notify_watchers` → `_enqueue_message`) | `disk_watchdog` | NONE — "active watcher" is the REGISTRATION, not the instance status | **DEFECTIVE** | slot 8 |
-| 4 | `daemon/services/schedule_fire_notify.py:154` — schedule-fire notice | `system:schedule_fire_notify` | DEC-1 creator pre-check: drops on `TERMINAL_INSTANCE_STATUSES` + creator-absent only; NO running/waiting_children leg | **DEFECTIVE** | slot 8 |
-| 5 | `daemon/routers/messages.py:795` — FE router | `api` | routing table at :615-617: RUNNING → RAM injection (Task-free) ONLY when `current_status in INJECTION_ELIGIBLE_STATUSES AND manager.has_live_graph_task(...)`; a graphless RUNNING target falls through to :795 and DOES mint a Task (the documented DEFECT-A fallback) | **GUARDED for the live-graph case; DEFECTIVE-SHAPE for the graphless-RUNNING case** | not fixed — shared predicate, named follow-up |
-| 6 | `daemon/sources/registry.py:1781` — CHAT intake arm (highest volume) | chat (user content) | :1608-1611 — the SAME predicate as #5 (`INJECTION_ELIGIBLE_STATUSES AND has_live_graph_task`): a TURN-IN-FLIGHT test, NOT an instance-status test. It does NOT cover the trap state, so a chat message there DOES mint a durable Task | **CONFORMANT with the operator's designated reference (#5)**; residual gap is SHARED with that reference | not fixed — named follow-up |
-| 7 | `daemon/sources/adapters/scheduler.py:2710` | `scheduler` | `_is_instance_active()` (:1498) — running/waiting ⇒ skip. CAVEAT: it returns False unless the mode is `REUSE_INSTANCE`, so the other modes carry no status guard | **GUARDED (reuse_instance mode)** — caveat recorded | not fixed |
-| 8 | `daemon/sources/adapters/scheduler.py:3666` | `scheduler` | the same guard + the creator/recipient identity gate | **GUARDED (same caveat)** | not fixed |
-| 9 | `daemon/services/husk_recovery.py:1732` | `internal_agent:husk-recovery` | deep lane candidate gating (class 2/3/4) + the `act` switch; the `nudge` act targets `parent_id`, which is NOT status-checked at the enqueue. The lane targets instances whose own delivery FAILED (their latest task terminal) | **CLASS-D (the notice requires a turn); the `parent_id` leg is a residual gap** | not fixed — named follow-up |
-| 10 | `daemon/services/job_queue_service.py:2828` — `resend_deferred_foreground` | `api` | cancels the defer job, then re-enqueues the USER's own deferred message — a durable re-send is the POINT | **CLASS-D (user content)** | not fixed |
-| 11 | `daemon/services/sidecar_message_lane.py:462` | live-view creator signal | the shared message lane; user content | **CLASS-D** | not fixed |
-| 12 | `daemon/routers/live_view_interactive.py:1172` | `live-view-interactive` | the `/notify` path; user content | **CLASS-D** | not fixed |
-| 13 | `daemon/tools/live_view_qa.py:1186` | `live-view-interactive` | the QA notify path; user content | **CLASS-D** | not fixed |
-| 14 | `daemon/tools/job_queue.py:2742` — `job_continue` | `agent:{caller}` | an in-flight Task gate + the revive-once guard; deliberately gives a completed/failed child MORE work | **CLASS-D (deliberate durable)** | not fixed |
-| 15 | `daemon/standalone_public_lifespan.py:119` | — | the operator's cited line is a DOCSTRING reference; the actual shim method is at :198 and DELEGATES to the message lane (the DOOR) ⇒ resolves to #11 | **n/a (facade)** | — |
-| 16 | `daemon/manager.py:13188`, `daemon/services/instance_messaging.py:3819` | — | the Manager facade and the messaging-service DEFINITION | **n/a (facade / definition)** | — |
-
-The classification rule used: **CLASS-N** = a system-originated NOTICE that does not require a turn to execute (watchdog + schedule notices) — these must never mint a Task on a busy target, and they are the four sites FIXED here. **CLASS-D** = a DELIVERY that requires a turn (user messages, agent work, re-sends) — minting a durable Task there is the designed behaviour and is NOT the defect class the directive targets.
+The 16-row audit table stands as written in the R1 record (visible at `git show
+0422378dc:.agents/shared/planning/sonic-team/ari-wedge-d7-d8-followup/HANDOFF.md`, lines 116-139). R2 changed
+NO enqueue site: it narrowed a COMPLETION-GUARD conjunct, mirrored that narrowing in a recovery lane, and
+added a machine-readable reason to two deferral branches. The classification rule is unchanged: **CLASS-N** =
+a system-originated NOTICE that does not require a turn (watchdog + schedule notices) — must never mint a Task
+on a busy target; **CLASS-D** = a DELIVERY that requires a turn (user messages, agent work, re-sends) — minting
+a durable Task there is the designed behaviour.
 
 ## Named follow-ups
 
-1. **TOP PRIORITY — the reclaim move-within-same-FS amplifier** (Known risks 1). The reclaim machinery moves files into `/home/nea/reclaim-archive` on the SAME filesystem; a same-filesystem move frees ZERO bytes, so the cap leg's sustained-breach verdict never cleared, the notices never stopped and D8 kept re-arming. NOT fixed in this round by explicit operator instruction. **If the watchdog is re-enabled without this fix, the notice storm returns and re-arms D8.**
-2. **The messaging-layer invariant (the missing invariant, named).** The Task-minting path should REFUSE a RUNNING target unless the caller explicitly opts in, so a future caller cannot repeat the mistake by omission. **ASSESSED AS UNSAFE FOR THIS RELEASE and deliberately NOT implemented**: `enqueue_message_job` is shared by the FE router, the scheduler, the revive/wake paths, report injection and the sidecar lane; a default-deny there breaks legitimate durable flows (the FE router's WAITING_CHILDREN durable WAKE needs a Task on a busy target — a durable wake is the point). The correct landing is an EXPLICIT OPT-IN for the callers that genuinely need a durable task on a RUNNING instance, applied to the SHARED predicate of #5 and #6 together (they are the same predicate, so a per-site patch would only create a divergence in the reference itself). Deferred with this rationale, not silently omitted.
-3. **Hoist the busy status set into one home.** `daemon/constants.py` is SHA256-sealed; the set is currently duplicated in three modules (Known risks 4).
-4. **Trim slot 7's 11 dead compatibility aliases** (Known risks 5) — cosmetic, no functional impact.
-5. **Close the `husk_recovery.py:1732` `parent_id` leg** (audit row 9) — the nudge can target a RUNNING parent.
-6. **D7's 32-head scan bound** (Known risks 8) — a queue with more than 32 consecutive unstartable heads will not reach a startable job in one tick.
+1. **TOP PRIORITY — the reclaim move-within-same-FS amplifier** (Known risks 1). Not fixed, by operator instruction.
+2. **The messaging-layer default-deny invariant** (Known risks 3): an EXPLICIT OPT-IN for callers that genuinely
+   need a durable task on a RUNNING instance, applied to the SHARED predicate of the FE router and the chat arm
+   together. Assessed as unsafe for this release; deferred with that rationale, not silently omitted.
+3. **Re-pin the terminal-write census fixture** (Known risks 14) — mechanical, separate change.
+4. **The resume-path capacity re-check** (Known risks 12) — `InstanceLifecycleService._resume_cascade_db_sync`.
+5. **Cancel the orphaned PENDING Task in the `start_job` abort path** (Known risks 13).
+6. **Return the typed refusal directly from `start_job`** (Known risks 7) — migrate the feedback observer first.
+7. **Hoist the busy status set into one home** (Known risks 4); **trim R1's 11 dead aliases** (Known risks 5).
+8. **Close the `husk_recovery.py:1732` `parent_id` leg** (audit row 9); **D7's 32-head scan bound** (Known risks 8).
