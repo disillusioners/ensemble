@@ -88,6 +88,94 @@ sudo ausearch -k ensemble-install -i         # expect uid/pid/exe for the unlink
 - 30-min snapshot cadence follows the plan's prose (its `hourly.{0..N}` naming
   was a drafting artifact); retention 96 snaps ≈ 48 h.
 
+## Deployed-copy / drift record — ensemble-install-snapshot (measured 2026-12-25, read-only)
+
+The deployed snapshot armor is a hand-placed snowflake: the script was copied to
+`/usr/local/sbin/ensemble-install-snapshot.sh` and the two units to
+`/etc/systemd/system/` on 2026-10-12 by the operator lane, and NOTHING deploys
+them since — no release payload, no deploy script owns these paths. Repo copies
+and deployed copies have DRIFTED; measured 2026-12-25:
+
+```
+$ diff /usr/local/sbin/ensemble-install-snapshot.sh scripts/protection/ensemble-install-snapshot.sh
+1a2,7
+> # ── REPO SOURCE OF TRUTH — mirror of deployed host artifact ─────────────
+> # Host path: /usr/local/sbin/ensemble-install-snapshot.sh
+> # Commission: install-dir protection layers 1+3+4 (incident 891820f3 followup,
+> # 2026-10-12). Edit HERE, then redeploy to the host path above — see
+> # scripts/protection/README.md for the deployment map + enable commands.
+> # ────────────────────────────────────────────────────────────────────────
+$ diff /etc/systemd/system/ensemble-install-snapshot.service scripts/protection/ensemble-install-snapshot.service
+0a1,6
+$ diff /etc/systemd/system/ensemble-install-snapshot.timer   scripts/protection/ensemble-install-snapshot.timer
+0a1,6
+```
+
+sha256 (2026-12-25):
+
+| Copy | sha256 |
+|---|---|
+| deployed `/usr/local/sbin/ensemble-install-snapshot.sh` | `f309acb7f57781dd99776f20edf07883aff86c52db54a4fdda075a0b1e3a934f` |
+| repo `scripts/protection/ensemble-install-snapshot.sh` | `a534c65062cc8c6718eb2bf5afa829d868c10d61ccfb1968269f4b84e26ee679` |
+
+The ONLY difference in all three files is the repo's 6-line "REPO SOURCE OF
+TRUTH" banner (diff hunks `1a2,7` / `0a1,6` / `0a1,6`); behaviour is
+byte-identical otherwise. The banner is on ALL 14 protection files (every file
+in this directory except `README.md` and the `ensemble-proc-census.sha256` pin)
+and is ABSENT from every DEPLOYED copy (the deployed treecheck
+`.sh`/`.service`/`.timer` copies also have 0 banner lines) → the banner is a
+repo-side convention; host copies uniformly predate it. It is NOT a behaviour
+difference.
+
+**RULING 1 — do NOT strip the banner to reach byte-parity.** The banner is a
+repo-wide convention on all 14 protection files; stripping it from the repo
+copies would discard the convention to satisfy a host that nothing keeps in
+sync, and hand-editing the host copies would defeat the one-way deploy.
+Byte-parity is achievable exactly one way: the operator's `sudo install`
+(repo → host, one-way) makes live == repo byte-for-byte. This record preserves
+the drift instead of silently discarding either side.
+
+### Operator runbook — deploy / verify / restore re-test / rollback
+
+Copy-paste ready. `sudo install` is the ONLY sync mechanism (repo → host,
+one-way); there is no host → repo path.
+
+**deploy:**
+
+```bash
+cd <repo>/scripts/protection
+sudo install -o root -g root -m 755 ensemble-install-snapshot.sh /usr/local/sbin/
+sudo install -o root -g root -m 644 ensemble-install-snapshot.service /etc/systemd/system/
+sudo install -o root -g root -m 644 ensemble-install-snapshot.timer   /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl restart ensemble-install-snapshot.timer
+sudo systemctl enable --now ensemble-install-snapshot.timer
+```
+
+**verify live == repo (expect EMPTY output after deploy):**
+
+```bash
+diff /usr/local/sbin/ensemble-install-snapshot.sh scripts/protection/ensemble-install-snapshot.sh
+diff /etc/systemd/system/ensemble-install-snapshot.service scripts/protection/ensemble-install-snapshot.service
+diff /etc/systemd/system/ensemble-install-snapshot.timer   scripts/protection/ensemble-install-snapshot.timer
+```
+
+**restore re-test (SCRATCH DESTINATION ONLY, never the live tree):**
+
+```bash
+sudo rsync -aHAX /home/nea/.install-snapshots/<snap-dir>/ <scratch-dest>/
+# NEVER target /home/nea/agents-ensemble with the re-test
+```
+
+**rollback:**
+
+```bash
+cd <repo>/scripts/protection
+# revert the repo script, then redeploy + restart the timer:
+sudo install -o root -g root -m 755 ensemble-install-snapshot.sh /usr/local/sbin/
+sudo systemctl restart ensemble-install-snapshot.timer
+```
+
 ## D2 — privileged PROCESS census helper (AUTHORED 2026-12-08; NOT INSTALLED)
 
 **Naming (portability seam map, job `df2866c2`):** unit `ensemble-proc-census.service`;
