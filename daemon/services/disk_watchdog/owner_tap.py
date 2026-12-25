@@ -741,6 +741,74 @@ def _rate_limited(engine: Any, instance_id: str, now_epoch: float) -> bool:
     return (now_epoch - notified_epoch) < NOTICE_INTERVAL_S
 
 
+def _owner_is_mid_cycle(engine: Any, owner_id: str) -> bool:
+    """Is the owner instance mid-cycle (a graph turn in flight)?
+
+    "Mid-cycle" means the owner has EITHER:
+
+    * a ``task`` row with ``status='running'`` (a graph turn is
+      currently executing), OR
+    * an admission-active ``JobItem`` (``admission_state='active'``,
+      ``deleted_at IS NULL``, ``instance_id = owner``) whose backing
+      task (``task.work_id = job_id``) is ``running`` or ``paused``
+      (genuine in-flight work, including a paused turn).
+
+    Plain SQL on the injected engine, SQLite + PostgreSQL portable.
+    FAIL-OPEN on any query error: a transient DB error must not silence
+    an operator-safety signal, so we log and treat the owner as NOT
+    mid-cycle (the notice is delivered). ``None`` engine => not
+    mid-cycle.
+
+    DEFER, never DROP: a deferred finding is NOT written to the 6 h
+    notice ledger, and the finding is re-derived from the holder census
+    on the next tap tick, so it is delivered once the instance is idle.
+    If the holder condition clears before the instance goes idle the
+    notice becomes moot (no harm done -- the artefact is gone).
+    """
+    if engine is None or not owner_id:
+        return False
+    try:
+        from sqlalchemy import text
+        from sqlmodel import Session
+
+        with Session(engine) as session:
+            row = session.execute(
+                text(
+                    "SELECT 1 FROM task "
+                    "WHERE instance_id = :oid AND status = 'running' "
+                    "LIMIT 1"
+                ),
+                {"oid": owner_id},
+            ).first()
+            if row is not None:
+                return True
+            row = session.execute(
+                text(
+                    "SELECT 1 FROM job_queue_items j "
+                    "WHERE j.instance_id = :oid "
+                    "AND j.admission_state = 'active' "
+                    "AND j.deleted_at IS NULL "
+                    "AND EXISTS ("
+                    "  SELECT 1 FROM task t "
+                    "  WHERE t.work_id = j.job_id "
+                    "  AND t.status IN ('running', 'paused')"
+                    ") "
+                    "LIMIT 1"
+                ),
+                {"oid": owner_id},
+            ).first()
+            if row is not None:
+                return True
+        return False
+    except Exception as exc:  # noqa: BLE001 -- fail-open
+        logger.warning(
+            "[disk-watchdog] owner tap: mid-cycle check failed: %s: %s",
+            type(exc).__name__,
+            exc,
+        )
+        return False
+
+
 def _notice_message(finding: dict) -> str:
     """The owner-facing notice text."""
     return (
@@ -839,6 +907,13 @@ def _board_body(result: dict, verdict: Any = None) -> str:
                 f"- {item.get('path', '')} "
                 f"({_human_bytes(item.get('size_bytes', 0))})"
             )
+        lines.append("")
+    deferred = int(result.get("deferred_mid_cycle", 0) or 0)
+    if deferred:
+        lines.append(
+            "deferred (owner mid-cycle, retried on next tap): "
+            f"{deferred}"
+        )
         lines.append("")
     deleted = result.get("deleted_open") or {}
     deleted_lines = _deleted_open_body(deleted)
@@ -1051,6 +1126,7 @@ async def run_owner_tap(
         "notices_sent": [],
         "unattributed": [],
         "owner_dead": [],
+        "deferred_mid_cycle": 0,
         "board_item": None,
         "legs": {
             "holder-cgroup": 0,
@@ -1144,6 +1220,20 @@ async def run_owner_tap(
                 _rate_limited, engine, owner_id, now
             ):
                 finding["outcome"] = "rate-limited"
+                result["entries"].append(finding)
+                continue
+            # D8: DEFER, never DROP -- an owner mid-cycle must not be
+            # interrupted by a tap notice (the notice is the payload that
+            # arms the completion trap). The finding is re-derived from
+            # the holder census on the next tap tick, so it lands once
+            # the instance is idle; if the holder clears first it is moot.
+            if await asyncio.to_thread(
+                _owner_is_mid_cycle, engine, owner_id
+            ):
+                finding["outcome"] = "deferred-mid-cycle"
+                result["deferred_mid_cycle"] = (
+                    int(result.get("deferred_mid_cycle", 0) or 0) + 1
+                )
                 result["entries"].append(finding)
                 continue
             try:
@@ -1301,6 +1391,14 @@ async def notify_deleted_open_holders(
                 _rate_limited, engine, owner_id, now
             ):
                 finding["outcome"] = "rate-limited"
+                continue
+            # D8: DEFER, never DROP -- see _owner_is_mid_cycle. The
+            # finding is re-derived from the holder census on the next
+            # tap tick; no ledger write is consumed by a deferral.
+            if await asyncio.to_thread(
+                _owner_is_mid_cycle, engine, owner_id
+            ):
+                finding["outcome"] = "deferred-mid-cycle"
                 continue
             try:
                 await manager.enqueue_message_job(
