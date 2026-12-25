@@ -1524,7 +1524,7 @@ class JobProcessor:
 
                 # [TRACE] Log job found
                 job_type = getattr(job, 'job_type', 'task')
-                logger.info(
+                logger.debug(
                     f"[TRACE] _process_next_job: found PENDING job {job.job_id[:8]}... "
                     f"job_type={job_type} instance={job.instance_id[:8] if job.instance_id else 'N/A'}..."
                 )
@@ -1609,7 +1609,7 @@ class JobProcessor:
                                 if hasattr(instance_meta.status, "value")
                                 else instance_meta.status
                             )
-                            logger.info(
+                            logger.debug(
                                 f"JobProcessor: SKIP {job_type} job "
                                 f"{job.job_id[:8]}... — instance "
                                 f"{job.instance_id[:8]}... is {status_display}, "
@@ -1854,6 +1854,7 @@ class JobProcessor:
                         f"Job {job.job_id} queued for instance {instance_id} "
                         f"on queue {queue.queue_name}"
                     )
+                    break
                 except Exception as e:
                     logger.exception(f"Failed to process job {job.job_id}: {e}")
                     try:
@@ -1863,12 +1864,21 @@ class JobProcessor:
                         self._cleanup_in_progress_tracking(job.job_id)
                     except Exception:
                         pass
+                    break
             else:
                 advanced_count = min(len(pending), 32)
-            logger.info(
-                f"JobProcessor: queue {getattr(queue, 'queue_name', queue.queue_id)} "
-                f"advanced past {advanced_count} blocked head(s) this tick"
-            )
+            if advanced_count > 0:
+                if (not started_any) and advanced_count >= 32:
+                    logger.info(
+                        f"JobProcessor: queue {getattr(queue, 'queue_name', queue.queue_id)} "
+                        f"scan bound reached: 32 paused/blocked heads examined, "
+                        f"{len(pending)} total pending"
+                    )
+                else:
+                    logger.info(
+                        f"JobProcessor: queue {getattr(queue, 'queue_name', queue.queue_id)} "
+                        f"advanced past {advanced_count} blocked head(s) this tick"
+                    )
 
         # C5 orphan fallback removed (Phase 2): All jobs now have normalized project_id,
         # so there are no longer any orphan jobs without project_id to handle.
