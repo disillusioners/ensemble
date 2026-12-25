@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [v0.32.144] — 2026-12-25 — ari chat-wedge follow-up: D7 + D8 (stage-only, NO promote)
+
+- **Release vehicle.** Follow-up to v0.32.143 (D1/D2/D4/D5/D6): the ari chat-wedge follow-up D7 (per-queue head-of-line blocking) + D8 (child_reports dispatch grace + disk-watchdog owner-tap deferral). Version bumped 0.32.143 → 0.32.144 at the four version sites. Stage-only, NO promote.
+- **(D7-A) Per-queue head-of-line blocking.** JobProcessor candidate selection now ADVANCES past a queued job whose instance is PAUSED (or whose start_job cannot start it) instead of re-picking the same head every tick; FIFO preserved (no reorder, no terminal write; the paused instance's job still runs first when it resumes); the defer-queue requester carve-out follows the SELECTED candidate.
+- **(D7-B) Paused-task capacity accounting.** A job whose task is PAUSED no longer consumes its queue's concurrency_limit capacity (non-paused-lock capacity accounting in start_job_atomic_with_lock; the paused job keeps its lock row so a resumed task still has its slot; the claim-gate belt — D3 — is byte-identical).
+- **(D8-A) child_reports dispatch grace.** child_reports no longer defers completion on a pending task whose linked JobItem has stayed queued (never admitted) beyond P_C_DISPATCH_GRACE_SECONDS, at both the ROOT and NON-ROOT guards; ReportDeliveryRecoveryService gains the named re-evaluation lane that re-enters completion for an idle instance whose only pending tasks are undispatchable.
+- **(D8-B) Disk-watchdog owner-tap deferral.** disk-watchdog owner-tap notices are DEFERRED (never dropped; the 6 h rate-limited ledger is not consumed) while the owner instance is mid-cycle.
+- **Registered pack.** New registered pack `test/packs/ari_wedge_d7_d8_regression_unit_test.sh` (PACKS.md block `ari-wedge-d7-d8-regression-20261225`).
+- **Deferred.** The operator maintenance tool that cancels a blocked queue head (brief §12 item 3).
+- **Ceremony notes.** Stage only. NO promote, NO system_upgrade, NO nonce, NO live contact.
+
 ## [v0.32.143] — 2026-12-24
 
 - **Release vehicle.** The trunk `ddfb9a903` (v0.32.142's tip) plus six module merges, landed on this lane in slot order: `2486e19d8` *merge(ari-m1-mission-live): D2 — the pattern-(h) mission-live hold is job-scoped* (slot 1), `996b86746` *merge(ari-m2-dispatch): D1 — waiting_children is no longer excluded from dispatch selection* (slot 2), `3cc169788` *merge(ari-m3-mapper): D5 — a terminal instance counts as dead for the source mapper* (slot 3), `eec7f37fe` *merge(ari-m4-terminate): D4 — DELETE /api/instances/{id} reports the true per-node outcome* (slot 4), `1d729f2bf` *merge(ari-m5-revive): D6 + the no-double-drive regression guard* (slot 5), `99def27e7` *merge(ari-m6-pack): the ari-wedge hotfix regression pack + its PACKS.md row* (slot 6). **Slot:** v0.32.142 is the live source and its tag is PUSHED (`adde416fc`) — a pushed tag consumes its slot and is never re-cut — so this vehicle takes the next free slot, **v0.32.143**. The release version is bumped 0.32.142 → 0.32.143 at the four version sites; the promote's version-verify compares the release tag against `daemon/__init__.py` `__version__` and FAILS CLOSED on drift. **Stage-only, NO promote.**
