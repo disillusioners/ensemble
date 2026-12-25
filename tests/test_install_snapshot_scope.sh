@@ -15,6 +15,11 @@
 #      the if/fi rsync block with BOTH branches referencing "${EXCLUDES[@]}".
 #      An EMPTY extraction FAILS LOUDLY (never silently passes).
 #
+#   §1b RETAIN>=1 GUARD PIN — the shipped script keeps the RETAIN guard
+#      (refuses non-integers and integers < 1 BEFORE the flock and BEFORE
+#      the prune): removing the guard, or moving it below the lock/prune,
+#      goes RED (review fix F6).
+#
 #   §2 FIXTURE — a small synthetic install tree under ONE mktemp dir:
 #      releases/v0.32.100 + releases/v0.32.147 payload dirs, releases/state.json,
 #      releases/current → v0.32.147 symlink, releases/journal-history (the
@@ -213,6 +218,35 @@ n_refs="$(printf '%s\n' "$RSYNC_BLOCK" | grep -cF '"${EXCLUDES[@]}"' || true)"
 assert_eq "BOTH rsync branches reference \"\${EXCLUDES[@]}\"" "2" "$n_refs"
 assert_contains "link-dest branch keeps --link-dest" '--link-dest="$prev"' "$RSYNC_BLOCK"
 assert_contains "link-dest branch keeps --delete" '--delete' "$RSYNC_BLOCK"
+
+# ─── §1b RETAIN>=1 guard (structural pin — review fix F6) ───────────────────
+# The shipped script must keep the RETAIN guard: it refuses non-integers and
+# integers < 1 BEFORE the lock and BEFORE the retention prune (RETAIN=0 would
+# delete EVERY snapshot — `head -n -0` prints all lines ⇒ rm -rf of every
+# snap-*). A future removal of the guard — or a move of it below the flock or
+# the prune — goes RED here.
+section "§1b RETAIN>=1 guard pin (structural)"
+
+SCRIPT_TEXT="$(cat "$SCRIPT")"
+GUARD_INT_LINE="$(grep -n 'RETAIN must be an integer >= 1' "$SCRIPT" | head -n1 | cut -d: -f1 || true)"
+GUARD_MIN_LINE="$(grep -n 'refusing to prune every snapshot' "$SCRIPT" | head -n1 | cut -d: -f1 || true)"
+# grep CODE lines only — a comment that quotes the construct (e.g. the guard's
+# own `head -n -0` hazard note) must not satisfy the before-lock/prune pin.
+LOCK_LINE="$(grep -n 'exec 9>' "$SCRIPT" | grep -v '^[0-9][0-9]*:#' | head -n1 | cut -d: -f1 || true)"
+PRUNE_LINE="$(grep -n 'head -n -' "$SCRIPT" | grep -v '^[0-9][0-9]*:#' | head -n1 | cut -d: -f1 || true)"
+
+assert_contains "guard present: non-integer RETAIN refusal" \
+    "RETAIN must be an integer >= 1" "$SCRIPT_TEXT"
+assert_contains "guard present: RETAIN<1 refusal names the every-snapshot hazard" \
+    "refusing to prune every snapshot" "$SCRIPT_TEXT"
+assert_contains "guard pattern rejects non-digits (case *[!0-9]* present)" \
+    '*[!0-9]*' "$SCRIPT_TEXT"
+assert_eq "guard runs BEFORE the flock (removal or move-below-lock = RED)" \
+    "before" \
+    "$([ -n "$GUARD_INT_LINE" ] && [ -n "$LOCK_LINE" ] && [ "$GUARD_INT_LINE" -lt "$LOCK_LINE" ] && echo before || echo after)"
+assert_eq "guard runs BEFORE the retention prune (destructive action is guarded)" \
+    "before" \
+    "$([ -n "$GUARD_MIN_LINE" ] && [ -n "$PRUNE_LINE" ] && [ "$GUARD_MIN_LINE" -lt "$PRUNE_LINE" ] && echo before || echo after)"
 
 # ─── §2 fixture: synthetic install tree under ONE mktemp dir ────────────────
 section "§2 synthetic install tree (hermetic)"

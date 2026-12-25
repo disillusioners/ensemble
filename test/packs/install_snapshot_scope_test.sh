@@ -6,7 +6,9 @@
 #
 # Pack: install_snapshot_scope — the Step-1 scope contract of
 # scripts/protection/ensemble-install-snapshot.sh (install-snapshot-scope):
-# the EXCLUDES array, the RETAIN=7 default, BOTH rsync branches (first-
+# the EXCLUDES array, the RETAIN=7 default, the RETAIN>=1 guard pin (the
+# guard refuses non-integers and integers < 1 BEFORE the lock/prune; removing
+# or moving it goes RED), BOTH rsync branches (first-
 # snapshot + link-dest), the survival/absence shape of a snapshot AND of a
 # restore copy (state.json / dangling releases/current / no v0.32.* payload /
 # data / .env / .agents/shared), and the mutation-sensitivity proof (the
