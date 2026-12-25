@@ -1305,6 +1305,7 @@ async def run_owner_tap(
                 _owner_is_mid_cycle, engine, owner_id
             ):
                 finding["outcome"] = "deferred-mid-cycle"
+                finding["skipped_reason"] = "instance-busy"
                 result["deferred_mid_cycle"] = (
                     int(result.get("deferred_mid_cycle", 0) or 0) + 1
                 )
@@ -1501,6 +1502,7 @@ async def notify_deleted_open_holders(
                 _owner_is_mid_cycle, engine, owner_id
             ):
                 finding["outcome"] = "deferred-mid-cycle"
+                finding["skipped_reason"] = "instance-busy"
                 continue
             # D8: INSTANCE-STATUS guard (independent). DEFER, never DROP.
             if await asyncio.to_thread(
