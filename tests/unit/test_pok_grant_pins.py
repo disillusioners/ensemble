@@ -87,8 +87,8 @@ ANCHOR_CATEGORY = "nest-report"
 #: ``nest-report`` entry (the insert-before discipline preserved) →
 #: 54 explicit grants / 57 meta-bearing agent dirs.
 #: (Prior values before this change: 53 explicit / 56 total meta.)
-EXPECTED_EXPLICIT = 54
-EXPECTED_TOTAL_META = 57
+EXPECTED_EXPLICIT = 57
+EXPECTED_TOTAL_META = 60
 #: The ONE agent that inherits (empty allow = the default universe
 #: grants every NON-privileged category — an explicit entry would
 #: STRIP every other tool watcher inherits).

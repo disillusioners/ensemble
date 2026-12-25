@@ -1,0 +1,19 @@
+{
+  "id": "adaptive-leader",
+  "name": "Adaptive Leader",
+  "description": "Adaptive-team orchestrator — triages at the door, runs the short path when scope is small and clear, otherwise plans via adaptive-planner, reviews via adaptive-reviewer (loop until approved, hard cap 2 cycles), implements through the existing sonic implementers, and accepts sonic handover reports warm",
+  "icon": "🧭",
+  "color": "accent-amber",
+  "version": "1.0.0",
+  "llm_model": "agentic",
+  "innate_skills": ["todo"],
+  "skill_injection": false,
+  "no_force_explore": true,
+  "default_queue": "system_parallel_queue",
+  "context_injection": { "heuristic_match_shared_md_files": true },
+  "tools": {
+    "allow": ["instance", "filesystem", "time", "self", "help", "context", "shared_meta_kv", "todo", "pok", "nest-report", "job_pause", "job_resume"],
+    "deny": ["edit_file", "write_file", "image_save"]
+  },
+  "team_members": ["adaptive-planner", "adaptive-reviewer", "sonic-developer", "sonic-coder", "sonic-tester", "sonic-reviewer", "giter"]
+}

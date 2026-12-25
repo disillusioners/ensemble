@@ -1,3 +1,9 @@
+<!-- adaptive-agents-team-20261226-begin -->
+## ADAPTIVE TEAM — NEW AGENTS (sonic/adaptive-agents) (2026-12-26 — NEWEST-FIRST, supersedes NOTHING)
+
+> **What this block registers.** Three new agents: `adaptive-leader` (orchestrator, agentic), `adaptive-planner` (coding, read-only plan writer), `adaptive-reviewer` (agentic, plan reviewer with one governor council round for critical parts). Tool-category census: adaptive-leader holds instance/filesystem/time/self/help/context/shared_meta_kv/todo/pok/nest-report/job_pause/job_resume with NO knowledge/image/chart/design (resolved team set == 7 declared members); adaptive-planner holds filesystem/time/self/help/context/todo/pok/nest-report/shared_meta_kv (no write/exec); adaptive-reviewer holds instance/council/filesystem/time/self/help/context/todo/pok/nest-report/shared_meta_kv (council tools resolved; no write/exec). Tests: `tests/unit/agents/test_adaptive_team.py`.
+
+<!-- adaptive-agents-team-20261226-end -->
 <!-- sonic-dwr-reclaim-mutation-20261226-begin -->
 ## DISK-WATCHDOG RECLAIM FIX — COUNTER-MUTATION SENSITIVITY (sonic tester) — lane `sonic/disk-watchdog-reclaim-fix` (tip `dac9308ba` = v0.32.146, stage-only; base `f3a8cb931`) (2026-12-26 — NEWEST-FIRST, supersedes NOTHING)
 
