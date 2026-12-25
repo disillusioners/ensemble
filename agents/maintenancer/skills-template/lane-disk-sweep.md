@@ -1,5 +1,5 @@
 ---
-version: 1.2.0
+version: 1.3.0
 category: maintenance
 auto_load: false
 ---
@@ -277,3 +277,13 @@ Each of these is routed to the lane or team that owns it; I do not apply them.
 - **Actuation (PENDING):** the live schedule row `disk-threshold-maintenance-90` (a DB row OUTSIDE this repo) is the actuator — its task message must NAME the class key `tmp-first-level-unattended`; that change is PENDING (the front door applies it after this artifact ships), so until it lands the class is declared-but-inert. No new cron — the existing disk sweep schedule carries it. (The budget table row, `tmp-first-level-unattended` in `scripts/maintenance/disk_class_budget.py`, is the POLICY declaration of the class, not the selector.)
 
 <!-- END ADDED 2026-12-10 -->
+
+<!-- BEGIN ADDED 2026-12-25 BY THE DISK-WATCHDOG RECLAIM FIX - NOT PRESENT IN THE PORTED ROW. This block ADDS the reclaim-same-filesystem retirement rule; it does not alter the frontmatter version line or any existing block. -->
+
+## reclaim-same-filesystem retired (added 2026-12-25)
+
+A same-filesystem move is NOT a reclaim: this volume is a single filesystem, so moving a file into an archive frees ZERO bytes. An admissible artifact (per-class ruling + registration fence + 48h recency floor) is DELETED; anything not obviously garbage, or any class whose own ruling says archive, is LEFT IN PLACE and REPORTED - never moved.
+
+The "archive-first" gate named in the gate list above is hereby marked VOID for this lane (a same-filesystem archive-first is exactly the action being retired).
+
+<!-- END ADDED 2026-12-25 -->
