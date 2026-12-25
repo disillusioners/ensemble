@@ -4,7 +4,7 @@
 # Pack: release_journal_unit_test
 # Scope: Self-Restart/Self-Upgrade Phase 2 (P2.1) release/upgrade pipeline
 #   unit suite — scripts/upgrade/ journal atomicity + torn-write detection,
-#   cap 3/24h + cooldown + quarantine boundary math, manifest integrity +
+#   cap 12/24h + cooldown + quarantine boundary math, manifest integrity +
 #   version-smoke refusal, live-guard matrix (TARGET=live w/o
 #   ENSEMBLE_UPGRADE_LIVE=1 → exit 78), no-.env-in-release, idempotent
 #   re-stage. Wraps exactly one suite: tests/test_release_journal.sh.

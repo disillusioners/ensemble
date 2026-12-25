@@ -182,7 +182,11 @@ def test_gate_defer_kind_is_absent_from_the_terminal_event_set() -> None:
 
     # NON-VACUITY (A) — the collection under test is the REAL, POPULATED
     # terminal set: the pin cannot pass against an empty or wrong collection.
-    assert len(terminal) == 10, f"terminal set cardinality moved: {terminal}"
+    # promote-rollback-accounting (2026-12-25): the rollback VEHICLE's
+    # forward flip (``promote``) joined the set — 10 → 11 members. The
+    # cardinality stays EXACTLY pinned (a wrong or empty collection still
+    # fails this leg); only the count moved.
+    assert len(terminal) == 11, f"terminal set cardinality moved: {terminal}"
     assert "commit" in terminal
     assert "sweep_rollback" in terminal
     assert "serving_green_commit" in terminal

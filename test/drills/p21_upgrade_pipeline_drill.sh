@@ -16,7 +16,9 @@
 #      repoint (the manifest gate checks the journal's previous, not current)
 #   C  auto-rollback (T5): wrongver stub → rollback + quarantine + cooldown
 #      + count; quarantined re-promote refused
-#   D  cap 3/24h (T5): manual rollbacks count → 3rd arms halt → promotes 78
+#   D  cap 12/24h (T5): a pre-seeded count=11 + one manual rollback → 12th
+#      arms halt → promotes 78; D2 forward flip via the vehicle → promote
+#      row, count unchanged
 #   E  quarantine --force (T6): refused without --force; warned + re-gate
 #      verdict with it
 #   F  retention (T8, sandbox 2): stage 5 + promote through → exactly 3
@@ -63,10 +65,22 @@ dk() { # dk [env-prefixes...] -- <cmd...>
 
 tag_with() { # <tag> — tag HEAD for the stage guard (retry on index.lock
 # races with the parallel coder on this branch; deleted right after use)
+    # ANNOTATED tag (-a), NOT a lightweight one: the stage guard runs
+    # `git describe --tags --exact-match HEAD` (stage.sh:205, ADR-009 D3)
+    # and the drill's HEAD ALSO carries the RELEASE tag of the tree it
+    # runs on (e.g. v0.32.147). `git describe` breaks a tie between two
+    # tags on the SAME commit by the tagger date - and a LIGHTWEIGHT tag
+    # carries the COMMIT's date, so the drill token ties with the release
+    # tag and the tie is broken by NAME: "v0.32.147" sorts before "vA1",
+    # so the release tag won and EVERY stage in the drill refused with
+    # "VERSION 'vA1' does not match the exact tag at HEAD (git describe:
+    # 'v0.32.147')" - the whole drill measured the stage guard instead of
+    # its own subject. An ANNOTATED tag carries its own tagger date (now)
+    # and therefore wins the describe.
     local t="$1" n=0
     git -C "$REPO_ROOT" tag -d "$t" > /dev/null 2>&1
     while [ $n -lt 5 ]; do
-        if git -C "$REPO_ROOT" tag "$t" > /dev/null 2>&1; then return 0; fi
+        if git -C "$REPO_ROOT" tag -a "$t" -m "p21 drill token $t" > /dev/null 2>&1; then return 0; fi
         sleep 5; n=$((n+1))
     done
     printf 'DRILL: cannot tag %s (lock contention)\n' "$t"; return 1
@@ -77,6 +91,31 @@ make_stub() { # <out> <version> <mode>
     sed -e "s/0\.0\.0-stub/$2/" -e "s/STUB_MODE = \"serve\"/STUB_MODE = \"$3\"/" \
         "$STUB_TPL" > "$1"
     chmod +x "$1"
+    stamp_stub_provenance "$1"
+}
+
+# stamp_stub_provenance <artifact> — the BE build-provenance sidecar the
+# stage gate DEMANDS (stage.sh:1240, "missing build-provenance sidecar for
+# BE"): stage.sh verifies the receipt of the binary it stages, and the
+# drill's stub binary (a python test double) carries no sidecar — so every
+# stage in the drill refused with exit 78 and the drill measured the
+# receipt gate instead of its own subject. The sidecar is written by the
+# PRODUCTION writer (`_provenance_write` in scripts/upgrade/lib.sh — the
+# same call the release lane's build wrapper makes), never hand-rolled
+# JSON. The receipt gate has NO override flag; this is the sanctioned
+# way to satisfy it for a fixture artifact.
+stamp_stub_provenance() { # <artifact>
+    local head dirty
+    head="$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null)" || return 0
+    dirty="$(REPO_ROOT="$REPO_ROOT" bash -c '
+        . "'"$REPO_ROOT"'/scripts/upgrade/lib.sh"
+        _git_dirty_porcelain
+    ' 2>/dev/null)"
+    [ -n "$dirty" ] || dirty=false
+    REPO_ROOT="$REPO_ROOT" bash -c '
+        . "'"$REPO_ROOT"'/scripts/upgrade/lib.sh"
+        _provenance_write "$1" "$2" "$3" "stub:test/drills/p21_upgrade_pipeline_drill.sh"
+    ' _stamp "$1" "$head" "$dirty" >/dev/null 2>&1
 }
 
 stage_version() { # <sbx> <port> <ver> <mode> <rollback_safe 0|1>
@@ -87,10 +126,26 @@ stage_version() { # <sbx> <port> <ver> <mode> <rollback_safe 0|1>
     # drill tags HEAD with the version token itself (deleted right after;
     # drill-only tokens vXx never collide with real release tags)
     tag_with "$ver" || return 1
+    # The FE receipt gate (stage.sh:1230) demands the FE ENTRY POINT's
+    # build-provenance sidecar next to it — same shape as the BE receipt
+    # (both are hard gates with NO override flag). The FE build is a
+    # gitignored artifact of the tree (the integration tree carries the
+    # real build), so the drill stamps the sidecar for whatever FE entry
+    # point is present, with the PRODUCTION writer.
+    stamp_stub_provenance "$REPO_ROOT/frontend/dist/frontend/browser/index.html"
+    # --allow-stale-stage: the stage FRESHNESS guard (stage.sh:101,
+    # lib.sh:_verify_tip_identity) refuses a tree that is NOT at the
+    # integration tip (HEAD != refs/remotes/origin/latest) — the v0.16.13
+    # payload trap. A LANE worktree is by definition not at the tip, so
+    # every stage in the drill refused and the whole drill measured the
+    # freshness gate instead of its own subject. The override is the
+    # documented operator remedy #2 (argv-only, JOURNALED on the install
+    # dir — here: a THROWAWAY sandbox install dir, never a real rung) and
+    # it is a no-op in the integration tree, where HEAD == the tip.
     dk ENSEMBLE_ROLLBACK_SAFE="$rbs" ENSEMBLE_BINARY_VERSION="$ver" \
        ENSEMBLE_STAGE_MIN_AVAIL_BYTES=1 \
        VERSION="$ver" TARGET=sandbox INSTALL_DIR="$sbx" PORT="$port" \
-       bash "$UP/stage.sh" sandbox --skip-build "$stub" > "$RUN_DIR/stage-$ver.log" 2>&1
+       bash "$UP/stage.sh" sandbox --skip-build "$stub" --allow-stale-stage > "$RUN_DIR/stage-$ver.log" 2>&1
     local rc=$?
     untag "$ver"
     return $rc
@@ -226,26 +281,86 @@ promote "$SBX1" $SBX1_PORT vC1 "$RUN_DIR/promote-vC1-retry.log"
 chk "re-promote of quarantined vC1 refused (78)" 78 $?
 chk_contains "quarantine refusal message" "QUARANTINED" "$RUN_DIR/promote-vC1-retry.log"
 
-# ═══ Phase D: cap 3/24h (T5) ══════════════════════════════════════════════
-printf '\n━━━ Phase D: cap 3/24h → halt-for-human (T5) ━━━\n'
+# ═══ Phase D: cap 12/24h (T5) ═════════════════════════════════════════════
+printf '\n━━━ Phase D: cap 12/24h → halt-for-human (T5) ━━━\n'
 # Phase C armed cooldown + count=1. Cooldown timing is unit-proven; clear
 # the stamp to sequence drills (logged fixture manipulation).
 jget "$SBX1" 'journal_update cooldown_until "null"' > /dev/null
 printf 'DRILL: cleared cooldown stamp (fixture manipulation for sequencing)\n'
-# rollbacks so far: Phase B recovery (manual, counts — T6) = 1,
-# Phase C auto-rollback = 2. The NEXT rollback is the 3rd → arms halt.
-chk "count after Phase C rollback = 2 (B-recovery + C-auto)" 2 "$(jget "$SBX1" journal_rollback_count_24h)"
+# The cap is 12 per 24h window (ADR-005 D2, retuned 2026-12-25). The drill
+# does NOT roll back twelve times: it PRE-SEEDS the window count to 11 with
+# a FRESH window_start (the same logged fixture-manipulation class as the
+# cooldown clearings above) and lets ONE manual rollback take it to 12.
+D_NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+D_SEED="journal_update rollback_window_count '{\"24h\":11,\"window_start\":\"$D_NOW\"}'"
+jget "$SBX1" "$D_SEED" > /dev/null
+printf 'DRILL: pre-seeded the rollback window count to 11 with a fresh window_start (fixture manipulation — the next rollback is the 12th and arms the halt)\n'
+chk "count after the pre-seed = 11 (one below the cap)" 11 "$(jget "$SBX1" journal_rollback_count_24h)"
 stage_version "$SBX1" $SBX1_PORT vD1 serve 1 && ok "stage vD1" || bad "stage vD1"
 promote "$SBX1" $SBX1_PORT vD1 "$RUN_DIR/promote-vD1.log"
 chk "promote vD1 exits 0" 0 $?
-rollback_run "$SBX1" $SBX1_PORT "$RUN_DIR/rollback-d1.log"
-chk "manual rollback #3 exits 0 (arms halt)" 0 $?
+# the version this promote DISPLACED (the journal's previous) — the Phase D
+# rollback target is that OLDER version (a TRUE rollback, counted).
+D_DISPLACED="$(jget "$SBX1" '_json_field "$(journal_read)" previous')"
+printf 'DRILL: the promote displaced %s (the Phase D rollback target — an OLDER version)\n' "$D_DISPLACED"
+rollback_run "$SBX1" $SBX1_PORT "$RUN_DIR/rollback-d1.log" --to "$D_DISPLACED"
+chk "manual rollback to the displaced (older) version exits 0 (arms halt)" 0 $?
 jsnap "$SBX1" after-cap
+chk_contains "journal rollback event (a true rollback is counted)" '"event":"rollback"' "$RUN_DIR/j-after-cap.json"
 chk_contains "journal halt at cap" '"halt"' "$RUN_DIR/j-after-cap.json"
-chk "count = 3 (halt armed)" 3 "$(jget "$SBX1" journal_rollback_count_24h)"
+chk "count = 12 (halt armed)" 12 "$(jget "$SBX1" journal_rollback_count_24h)"
 promote "$SBX1" $SBX1_PORT vD1 "$RUN_DIR/promote-capped.log"
 chk "promote under cap-halt refused (78)" 78 $?
 chk_contains "halt message" "HALT-FOR-HUMAN" "$RUN_DIR/promote-capped.log"
+
+# ═══ Phase D2: the rollback VEHICLE's forward flip (cap 12 accounting) ════
+# The vehicle (rollback.sh --to <ver>) classifies the DIRECTION of the flip
+# against the ON-DISK current. A FORWARD flip (a target NEWER than what is
+# serving) is a PROMOTE, not a rollback: it journals the `promote` history
+# row (with the provenance detail) and does NOT consume the 24h rollback
+# budget. A true rollback keeps the `rollback` row and IS counted.
+printf '\n━━━ Phase D2: forward flip via the rollback vehicle → promote row, count unchanged ━━━\n'
+# clear the halt the Phase D rollback armed: re-seed the window count with a
+# FRESH window_start (logged fixture manipulation, same class as above).
+D2_NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+D2_SEED="journal_update rollback_window_count '{\"24h\":2,\"window_start\":\"$D2_NOW\"}'"
+jget "$SBX1" "$D2_SEED" > /dev/null
+printf 'DRILL: re-seeded the rollback window count to 2 with a fresh window_start (fixture manipulation — clearing the Phase D halt)\n'
+chk "count after the re-seed = 2" 2 "$(jget "$SBX1" journal_rollback_count_24h)"
+# the version the vehicle is about to displace (the on-disk current)
+D2_DISPLACED="$(jget "$SBX1" '_json_field "$(journal_read)" current')"
+printf 'DRILL: the vehicle will flip forward from %s to vD2\n' "$D2_DISPLACED"
+stage_version "$SBX1" $SBX1_PORT vD2 serve 1 && ok "stage vD2" || bad "stage vD2"
+# the journal rows BEFORE the flip (the discriminating controls)
+D2_ROLLBACK_ROWS_BEFORE="$(grep -o '"event":"rollback"' "$SBX1/releases/state.json" 2>/dev/null | wc -l | tr -d ' ')"
+D2_HALT_ROWS_BEFORE="$(grep -o '"event":"halt"' "$SBX1/releases/state.json" 2>/dev/null | wc -l | tr -d ' ')"
+rollback_run "$SBX1" $SBX1_PORT "$RUN_DIR/rollback-d2.log" --to vD2
+chk "forward flip via the vehicle exits 0" 0 $?
+jsnap "$SBX1" after-forward
+chk_contains "the forward flip journals a promote row" '"event":"promote"' "$RUN_DIR/j-after-forward.json"
+chk_contains "the promote row carries the forward-flip provenance detail" "forward flip via rollback vehicle → vD2" "$RUN_DIR/j-after-forward.json"
+D2_ROLLBACK_ROWS_AFTER="$(grep -o '"event":"rollback"' "$RUN_DIR/j-after-forward.json" 2>/dev/null | wc -l | tr -d ' ')"
+chk "the forward flip added NO rollback row" "$D2_ROLLBACK_ROWS_BEFORE" "$D2_ROLLBACK_ROWS_AFTER"
+chk "the forward flip did NOT consume the rollback budget (count still 2)" 2 "$(jget "$SBX1" journal_rollback_count_24h)"
+D2_HALT_ROWS_AFTER="$(grep -o '"event":"halt"' "$RUN_DIR/j-after-forward.json" 2>/dev/null | wc -l | tr -d ' ')"
+chk "the forward flip armed no new halt" "$D2_HALT_ROWS_BEFORE" "$D2_HALT_ROWS_AFTER"
+chk "current is vD2 after the forward flip" "vD2" "$(jget "$SBX1" '_json_field "$(journal_read)" current')"
+chk "previous is the displaced version after the forward flip" "$D2_DISPLACED" "$(jget "$SBX1" '_json_field "$(journal_read)" previous')"
+chk "the on-disk pointer moved to vD2" "releases/vD2" "$(readlink "$SBX1/current")"
+# the cap is NOT armed any more (count 2 < 12): the next promote is not
+# refused on cap. Its outcome (staged? quarantined? cooldown?) is reported.
+promote "$SBX1" $SBX1_PORT vD1 "$RUN_DIR/promote-after-forward.log"
+D2_PROMOTE_RC=$?
+printf 'DRILL: promote vD1 after the forward flip exited %s (NOT refused on cap — the count stayed 2)\n' "$D2_PROMOTE_RC"
+printf 'DRILL: the promote-after-forward log tail: %s\n' "$(tail -3 "$RUN_DIR/promote-after-forward.log" 2>/dev/null | tr '\n' ' | ')"
+# the cap refusal is DENIED-INDEPENDENT of the denominator (the text is
+# "rollback cap N/24h reached" — the N is 3 at the base, 12 after the
+# sibling modules land), so the pin greps the FAMILY, not one spelling.
+if grep -q "rollback cap" "$RUN_DIR/promote-after-forward.log" 2>/dev/null; then
+    bad "promote after the forward flip is NOT refused on cap"
+else
+    ok "promote after the forward flip is NOT refused on cap"
+fi
 
 # ═══ Phase E: quarantined rollback needs --force (T6) ═════════════════════
 printf '\n━━━ Phase E: quarantined target requires --force (T6) ━━━\n'

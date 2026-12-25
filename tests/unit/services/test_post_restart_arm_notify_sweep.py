@@ -876,7 +876,15 @@ class TestWakeTerminalEventAfter:
         # commit-close joined the terminal set (9 → 10) — it closes a
         # pending_op exactly like ``commit`` (the txn is closed; the
         # pipeline is over).
-        assert len(uj._TERMINAL_EVENTS) == 10
+        # promote-rollback-accounting (2026-12-25): the rollback VEHICLE's
+        # FORWARD flip (``promote``) joined it too (10 → 11): a forward
+        # flip is a terminal PROMOTE outcome exactly like ``commit``, so
+        # it closes a pending op and fires a promote-kind wake. The
+        # cardinality stays EXACTLY pinned (only the count moved) and the
+        # T4.8 invariants below are untouched.
+        assert len(uj._TERMINAL_EVENTS) == 11
+        assert "promote" in uj._TERMINAL_EVENTS
+        assert "promote" in uj.WAKE_TERMINAL_EVENTS
         # P-21: the commit-close is EXCLUDED from the WAKE set by EXPLICIT
         # construction (the wake reader is TS-scoped and run_id-blind, so
         # an unrelated txn's commit-close would otherwise complete a

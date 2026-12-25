@@ -96,10 +96,19 @@ class TestNewEventKindsAreNonTerminal:
                 )
 
     def test_the_shared_terminal_set_is_unchanged(self):
-        """The wave adds NO terminal kind (the shared tuple's membership)."""
+        """The wave adds NO terminal kind (the shared tuple's membership).
+
+        promote-rollback-accounting (2026-12-25): the rollback VEHICLE's
+        forward flip (``promote``) joined the shared tuple — 10 → 11
+        members. The pin stays an EXACT-membership pin (every name, and the
+        cardinality, still pinned); only the ORDER-INSENSITIVE form is used
+        now, because the pinned intent is MEMBERSHIP (the set is consumed
+        by ``in`` tests only) and the new member's position inside the
+        tuple is not a contract.
+        """
         from daemon.tools import upgrade_journal as uj
 
-        assert tuple(uj._TERMINAL_EVENTS) == (
+        expected = {
             "commit",
             "rollback",
             "halt",
@@ -110,9 +119,14 @@ class TestNewEventKindsAreNonTerminal:
             "executor_exit",
             "boot_sweep_commit_and_continue",
             "serving_green_commit",
-        ), (
-            "the shared terminal set must be UNCHANGED by the watchdog wave — "
+            "promote",
+        }
+        assert set(uj._TERMINAL_EVENTS) == expected, (
+            "the shared terminal set must carry exactly the known members — "
             "a new kind there would close pending_ops"
+        )
+        assert len(uj._TERMINAL_EVENTS) == len(expected), (
+            "the shared terminal set must not carry a duplicate member"
         )
 
     def test_every_new_kind_is_actually_written(self):

@@ -244,7 +244,7 @@ class LogCapture:
 
 
 CAP_HALT_DETAIL = (
-    "rollback cap 3/24h reached (count=3) — halt-for-human; promotes "
+    "rollback cap 12/24h reached (count=12) — halt-for-human; promotes "
     "refused until the window resets"
 )
 REFUSAL_DETAIL = "promote refused — reason=cooldown-active: rollback cooldown armed"
@@ -564,7 +564,7 @@ from daemon.tools import upgrade_tools as ut  # noqa: E402 — T9 only
 
 DEMO_INSTALL = Path.home() / "agents-ensemble-demo"
 LIVE_INSTALL = Path.home() / "agents-ensemble"
-T9_MSG = "(3/24h) — halted-for-human; see release_info(section=journal)."
+T9_MSG = "(12/24h) — halted-for-human; see release_info(section=journal)."
 T9_MSG2 = "rollback cooldown active until 2026-08-23T10:30:00Z"
 
 _prev_self_env = os.environ.get("ENSEMBLE_SELF_ENV")

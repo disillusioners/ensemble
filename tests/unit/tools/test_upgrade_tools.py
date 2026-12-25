@@ -804,7 +804,7 @@ class TestReadPairParity:
             i["journal_summary"]["rollback_24h"]
             == s["journal_raw"]["rollback_window_count"]["24h"]
         )
-        assert i["journal_summary"]["rollback_cap"] == 3
+        assert i["journal_summary"]["rollback_cap"] == 12
 
         # 4. Releases inventory: same names, same rollback_safe value, same
         #    quarantine tag, same protocol-artifact labelling.
@@ -2587,34 +2587,48 @@ class TestSystemUpgradeMatrix:
         assert _refusal_reason(out) == "manifest-unsafe"
 
     async def test_rollback_cap_exceeded(self, harness, install) -> None:
+        """The ENTRY-side cap refusal (the cap is 12/24h, ADR-005 D2).
+
+        The refusal TEXT carries the cap denominator — "(12/24h)" — so an
+        operator can read the budget the refusal refers to.
+        """
         tools, _, _ = harness
         uj.journal_update_field(
             install,
             "rollback_window_count",
-            {"24h": 3, "window_start": uj.now_iso()},
+            {"24h": 12, "window_start": uj.now_iso()},
         )
         out = await tools["system_upgrade"].ainvoke(
             {"target_env": "demo", "version": "1.2.3", "dry_run": False}
         )
         assert _refusal_reason(out) == "rollback-cap-exceeded"
+        assert "(12/24h)" in out, out
 
     async def test_rollback_cap_boundary_two_allowed(self, harness) -> None:
+        """One BELOW the cap is ALLOWED (11 of 12 → the entry proceeds).
+
+        (The node id is historical — it was written when the cap was 3 and
+        the boundary was "two allowed"; the arithmetic it pins is now
+        "one below the cap is allowed".)
+        """
         tools, markers, install = harness
         uj.journal_update_field(
             install,
             "rollback_window_count",
-            {"24h": 2, "window_start": uj.now_iso()},
+            {"24h": 11, "window_start": uj.now_iso()},
         )
         out = await tools["system_upgrade"].ainvoke(
             {"target_env": "demo", "version": "1.2.3", "dry_run": False}
         )
-        assert "UPGRADE ARMED" in out, out  # 2 < 3 → proceeds
+        assert "UPGRADE ARMED" in out, out  # 11 < 12 → proceeds
 
     async def test_rollback_cap_window_aged_resets(self, harness) -> None:
+        """An AGED window reads 0 — the cap is not armed (the seed is AT the
+        cap, so the leg only passes when the window really expired)."""
         tools, _, install = harness
         aged = uj.iso_plus(uj.now_iso(), -90000)  # 25h ago
         uj.journal_update_field(
-            install, "rollback_window_count", {"24h": 3, "window_start": aged}
+            install, "rollback_window_count", {"24h": 12, "window_start": aged}
         )
         out = await tools["system_upgrade"].ainvoke(
             {"target_env": "demo", "version": "1.2.3", "dry_run": False}
