@@ -346,10 +346,15 @@ async def test_do9_a_holder_owner_is_notified_once_and_rate_limited(
     manager = _PositionalManager()
 
     class _InstanceRepo:
+        # The owner is IDLE: under the D8 instance-status guard a notice to
+        # a busy owner (status running / waiting_children) is DEFERRED
+        # (outcome "deferred-instance-busy"), never delivered. The delivery
+        # fixtures here model an idle owner — the busy-owner deferral is
+        # pinned by test_owner_tap_instance_busy.py.
         def get(self, instance_id):
             if instance_id == "inst-owner-1":
                 return SimpleNamespace(
-                    instance_id="inst-owner-1", status="running"
+                    instance_id="inst-owner-1", status="idle"
                 )
             return None
 
@@ -658,7 +663,7 @@ async def test_behavioural_deleted_open_notice_path_does_not_delete_entry(
         def get(self, instance_id):
             if instance_id == "inst-owner-1":
                 return SimpleNamespace(
-                    instance_id="inst-owner-1", status="running"
+                    instance_id="inst-owner-1", status="idle"
                 )
             return None
 
@@ -756,7 +761,7 @@ async def test_deleted_open_knob_off_skips_notices_keeps_estimate_and_board(
         def get(self, instance_id):
             if instance_id == "inst-owner-1":
                 return SimpleNamespace(
-                    instance_id="inst-owner-1", status="running"
+                    instance_id="inst-owner-1", status="idle"
                 )
             return None
 
@@ -861,7 +866,7 @@ async def test_deleted_open_knob_on_notices_with_same_scan(engine, tmp_path):
         def get(self, instance_id):
             if instance_id == "inst-owner-1":
                 return SimpleNamespace(
-                    instance_id="inst-owner-1", status="running"
+                    instance_id="inst-owner-1", status="idle"
                 )
             return None
 
