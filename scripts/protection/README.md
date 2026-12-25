@@ -86,7 +86,10 @@ sudo ausearch -k ensemble-install -i         # expect uid/pid/exe for the unlink
   on presence); a 60 s polling timer is the faithful mechanism. Detection
   latency ≤ ~65 s vs the incident-day mean time to notice of ~6 h.
 - 30-min snapshot cadence follows the plan's prose (its `hourly.{0..N}` naming
-  was a drafting artifact); retention 96 snaps ≈ 48 h.
+  was a drafting artifact). Retention is 96 snaps ≈ 48 h on the DEPLOYED copy
+  (unchanged since 2026-10-12); the repo copy (Step 1 scope change) defaults to
+  RETAIN=7 — 3.5 h at this cadence — and the host changes ONLY when the
+  operator runs `sudo install` (see "Step 1 scope change" below).
 
 ## Deployed-copy / drift record — ensemble-install-snapshot (measured 2026-12-25, read-only)
 
