@@ -1,11 +1,23 @@
 <!-- sonic-install-snapshot-scope-step1-20261226-begin -->
-## INSTALL-SNAPSHOT SCOPE STEP 1 — lane `sonic/install-snapshot-scope-step1` (base `f9552a29c`; tip `217180e0e` = origin/latest, v0.32.147, NO release/tag/stage) (2026-12-26 — NEWEST-FIRST, supersedes NOTHING)
+## INSTALL-SNAPSHOT SCOPE STEP 1 — lane `sonic/install-snapshot-scope-step1` (base `f9552a29c`; tip `c522879fe` = origin/latest, v0.32.147, NO release/tag/stage; FIX ROUND 1 re-verified at `c522879fe`, 54 assertions) (2026-12-26 — NEWEST-FIRST, supersedes NOTHING)
 
 > **What this block registers.** The hermetic scope contract for `scripts/protection/ensemble-install-snapshot.sh` (Step 1 of the install-snapshot replacement — script scope change only, NO daemon work): the EXCLUDES array (`--exclude '/releases/v0.32.*/'` as a flag+glob PAIR), the RETAIN=7 default (96→7), BOTH rsync branches (first-snapshot + link-dest) referencing `${EXCLUDES[@]}`, the survival/absence shape of a snapshot AND a restore copy (state.json / dangling releases/current / no v0.32.* payload / data / .env / .agents/shared / RULING-3 journal-history survives), the link-dest hardlink proof, and the mutation-sensitivity proof (exclude line removed ⇒ payload-absent assertions go RED). Everything is extracted from the SHIPPED script by line-anchored sed; an EMPTY extraction FAILS LOUDLY. Hermetic pure bash: one mktemp dir, nothing written outside it, cleanup on exit. No sudo, no systemd, no live install path, no real restore. Tagged `sonic`.
 
+> **FIX ROUND 1 (tip `c522879fe`).** The pack grew 49 → **54** assertions: §1b adds the F6
+> **RETAIN>=1 guard pin** — the guard must be present (non-integer refusal + the
+> "refusing to prune every snapshot" message + the `*[!0-9]*` pattern) and must run
+> **BEFORE the flock and BEFORE the retention prune** (removal or a move below either ⇒ RED).
+> The guard is pinned STRUCTURALLY (grep + line-number ordering); its VALUE DOMAIN
+> (0 / abc / "" / -3 / 3x ⇒ rc=1 and no snapshot deleted; 1 / 7 / 48 / 007 ⇒ pass) is NOT
+> asserted by any shipped pack — proved in a scratch harness over the VERBATIM guard+prune
+> blocks extracted from the shipped script, and recorded as a coverage gap in
+> `.agents/tester/RESULTS/2026-12-26-install-snapshot-scope-step1.md`.
+> Re-verified independently at `c522879fe`: 54 assertions PASS; exclude-mutant ⇒ 15 FAILs;
+> guard-stripped mutant ⇒ 5 FAILs; live-tree measurement 202,264 / 13,570.
+
 | Pack / leg | Invocation | Scope | Last run | Status |
 |---|---|---|---|---|
-| `install_snapshot_scope` (NEW 2026-12-26 — lane `sonic/install-snapshot-scope-step1`, sonic tester) | `cd $WT && timeout 600 bash test/packs/install_snapshot_scope_test.sh` (real pack `tests/test_install_snapshot_scope.sh`; `timeout` dual-layer 5-min convention) | §1 shipped-script contract (EXCLUDES flag+glob pair, RETAIN=7, BOTH branches reference `${EXCLUDES[@]}`, link-dest + --delete) · §2 synthetic install tree · §3 both branches extracted+run · §4 snap-1 scope shape · §5 snap-2 + link-dest hardlink proof · §6 restore copy scope shape · §7 mutation sensitivity (exclude removed ⇒ ≥4 RED). NOT the real restore, NOT the live deploy, NOT the host CPU accounting, NOT the header/README wording | 2026-12-26 @ tip `217180e0e` — **`RESULT: PASS`** (exit 0, **49 assertions**) | ✅ PASS (mutation-sensitive: mutant (exclude line removed) ⇒ 15 FAILs, exit 1; restored ⇒ green) |
+| `install_snapshot_scope` (NEW 2026-12-26 — lane `sonic/install-snapshot-scope-step1`, sonic tester; row refreshed at FIX ROUND 1 tip) | `cd $WT && timeout 600 bash test/packs/install_snapshot_scope_test.sh` (real pack `tests/test_install_snapshot_scope.sh`; `timeout` dual-layer 5-min convention) | §1 shipped-script contract (EXCLUDES flag+glob pair, RETAIN=7, BOTH branches reference `${EXCLUDES[@]}`, link-dest + --delete) · §1b F6 RETAIN>=1 guard pin (present + BEFORE the flock AND BEFORE the prune) · §2 synthetic install tree · §3 both branches extracted+run · §4 snap-1 scope shape · §5 snap-2 + link-dest hardlink proof · §6 restore copy scope shape · §7 mutation sensitivity (exclude removed ⇒ ≥4 RED). NOT the real restore, NOT the live deploy, NOT the host CPU accounting, NOT the header/README wording, NOT the guard's value domain (structural pin only) | 2026-12-26 @ tip `c522879fe` (FIX ROUND 1, re-verified) — **`RESULT: PASS`** (exit 0, **54 assertions**; was 49 @ `217180e0e`) | ✅ PASS (mutation-sensitive: exclude-mutant ⇒ 15 FAILs, exit 1; guard-stripped mutant ⇒ 5 FAILs, exit 1; both restored ⇒ green; shipped script never mutated) |
 
 <!-- sonic-install-snapshot-scope-step1-20261226-end -->
 <!-- sonic-dwr-reclaim-mutation-20261226-begin -->
