@@ -1448,7 +1448,32 @@ class TestTheLaneWiring:
         service._lane_deferred = True
         result = service.recover_now()
         lane_names = list(result.lanes.keys())
-        assert lane_names[-1] == "mission_reconciliation"
+        # Lane 8 (D8 — the idle-undispatchable re-evaluation lane) is
+        # wired LAST: it is a TRIGGER (it re-enters the completion path
+        # and lets the completion guards decide), not a delivery lane.
+        # The invariant THIS pin protects is unchanged — lane 7 still
+        # runs AFTER every DELIVERY lane, so the abandonment decision
+        # still runs on the post-heal state.
+        delivery_lanes = (
+            "deferred",
+            "no_row_backstop",
+            "pending_age",
+            "recovery_retry",
+            "orphan",
+            "stuck_wake",
+            "wc_orphan_detector",
+        )
+        lane_seven_at = lane_names.index("mission_reconciliation")
+        for name in delivery_lanes:
+            if name in lane_names:
+                assert lane_names.index(name) < lane_seven_at, (
+                    f"lane 7 must run after the delivery lane {name} "
+                    f"(order={lane_names})"
+                )
+        assert lane_names[-1] == "idle_undispatchable", (
+            f"lane 8 (the D8 re-evaluation trigger) must be wired last "
+            f"(order={lane_names})"
+        )
 
     def test_the_lane_kill_switch_removes_it(self, engine, manager_loop):
         service, _ = _build_service(

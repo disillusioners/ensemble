@@ -355,13 +355,20 @@ from daemon.constants import (
     DEFERRED_REASON_RESUME_ROUTER,
     MISSION_COMMISSION_ABANDON_REASONS,
 )
-from daemon.repositories.instance.models import InstanceStatus
-from daemon.repositories.job_queue.models import ACTIVE_ADMISSION_STATES
+from daemon.repositories.instance.models import Instance, InstanceStatus
+from daemon.repositories.job_queue.models import (
+    ACTIVE_ADMISSION_STATES,
+    AdmissionState,
+    JobItem,
+)
+from daemon.repositories.task.models import Task, TaskStatus
 from daemon.services.report_recipient import (
     parse_iso_utc,
     resolve_report_recipient,
 )
 from daemon.services.timestamps import now_utc, now_utc_naive
+from sqlmodel import Session as SQLModelSession
+from sqlmodel import select as sqlmodel_select
 from .event_registry import record as _event_registry_record
 
 if TYPE_CHECKING:
@@ -372,6 +379,15 @@ if TYPE_CHECKING:
     )
 
 logger = logging.getLogger(__name__)
+
+
+#: Lane 8 (D8) — the dispatch-grace window's constant NAME. The
+#: constant itself is OWNED by the D8 sibling module
+#: (``daemon.services.child_reports.P_C_DISPATCH_GRACE_SECONDS`` — slot
+#: 2, ``d8-undispatchable``) and is resolved DYNAMICALLY (per sweep) by
+#: :meth:`ReportDeliveryRecoveryService._resolve_dispatch_grace_seconds`.
+#: This module NEVER re-declares the value (a second copy would drift).
+_IDLE_UNDISPATCHABLE_GRACE_ATTRIBUTE = "P_C_DISPATCH_GRACE_SECONDS"
 
 
 def _p5_row_age_seconds(created_at: Any) -> float | None:
@@ -761,6 +777,46 @@ class WcOrphanDetectorLaneResult(LaneResult):
 
 
 @dataclass
+class IdleUndispatchableLaneResult(LaneResult):
+    """Lane 8's counters — the IDLE-UNDISPATCHABLE re-evaluation lane.
+
+    THE LANE'S ACTION IS A TRIGGER, NOT A DELIVERY: it re-enters the
+    completion path and lets the completion guards decide. The lane
+    NEVER writes a terminal state, so the inherited ``recovered``
+    counter stays ZERO for this lane (the sweep's ``total_recovered``
+    keeps its meaning: "delivery obligations recovered"). The lane's own
+    counters carry the activity.
+
+    Counter semantics:
+
+    * ``candidates`` — the candidate instances the scan admitted (the
+      scan is ``LIMIT batch_cap``-bounded; the remainder is re-read on
+      the next sweep).
+    * ``reentries`` — the completion re-entries the lane performed (one
+      per candidate per sweep; the re-entry is the lane's whole job).
+    * ``skipped_already_reported`` (inherited) — candidates whose report
+      was ALREADY delivered (the ``report_injections`` delivered-pair
+      probe + the queue-side ``internal_report:{child}:%`` PREFIX
+      ledger) ⇒ never a second report.
+    * ``errors`` (inherited) — per-row faults (counted, never raised; the
+      row is retried on the next sweep).
+    """
+
+    candidates: int = 0
+    reentries: int = 0
+
+    def to_dict(self) -> dict[str, int]:
+        base = super().to_dict()
+        base.update(
+            {
+                "candidates": self.candidates,
+                "reentries": self.reentries,
+            }
+        )
+        return base
+
+
+@dataclass
 class SweepResult:
     """Top-level structured result of a single sweep pass.
 
@@ -812,6 +868,7 @@ class ReportDeliveryRecoveryService:
         lane_stuck_wake: bool = True,
         lane_mission_reconciliation: bool = True,
         lane_wc_orphan_detector: bool = True,
+        lane_idle_undispatchable: bool = True,
         mission_record_repo: Any = None,
         mission_record_service: Any = None,
         dependency_bus: Any = None,
@@ -856,6 +913,12 @@ class ReportDeliveryRecoveryService:
             lane_mission_reconciliation: Lane 7 kill-switch (default
                 ``True``) — the mission-commission reconciliation sweep
                 (Proposal B PR3).
+            lane_idle_undispatchable: Lane 8 kill-switch (default
+                ``True``) — the IDLE-UNDISPATCHABLE re-evaluation lane
+                (D8): the NAMED re-evaluation trigger for a child whose
+                completion deferred on a PENDING task whose linked job
+                was never admitted. ``False`` ⇒ the lane does not run
+                (its key is absent from the sweep result).
             mission_record_repo: The duck-typed PR1 mission-record
                 repository. Lane 7's ADMISSION read lives there.
                 ``None`` (or a repository without
@@ -909,6 +972,7 @@ class ReportDeliveryRecoveryService:
         self._lane_stuck_wake = bool(lane_stuck_wake)
         self._lane_mission_reconciliation = bool(lane_mission_reconciliation)
         self._lane_wc_orphan_detector = bool(lane_wc_orphan_detector)
+        self._lane_idle_undispatchable = bool(lane_idle_undispatchable)
         self._mission_record_repo = mission_record_repo
         self._mission_record_service = mission_record_service
         self._dependency_bus = dependency_bus
@@ -919,6 +983,10 @@ class ReportDeliveryRecoveryService:
         # The unwired-degrade INFO line is logged ONCE per service
         # lifetime (not once per sweep pass).
         self._mission_lane_degrade_logged = False
+        # Lane 8 (D8): the unwired-degrade INFO lines are logged ONCE
+        # per service lifetime (not once per sweep pass) — the same
+        # posture as lane 7's degrade log.
+        self._idle_undispatchable_degrade_logged = False
         # liveness-instrument-truth lane — P2-7: the hook's enablement lever
         # (D2-11) + its PER-ANCHOR in-memory guard (LS-2 — belt-and-braces,
         # never global: a global guard would silently drop a concurrent
@@ -1031,7 +1099,8 @@ class ReportDeliveryRecoveryService:
             f"orphan={self._lane_orphan}, "
             f"stuck_wake={self._lane_stuck_wake}, "
             f"mission_reconciliation={self._lane_mission_reconciliation}, "
-            f"wc_orphan_detector={self._lane_wc_orphan_detector}]"
+            f"wc_orphan_detector={self._lane_wc_orphan_detector}, "
+            f"idle_undispatchable={self._lane_idle_undispatchable}]"
         )
 
     def stop(self, timeout: float | None = None) -> None:
@@ -1262,13 +1331,26 @@ class ReportDeliveryRecoveryService:
                 self._finalize_sweep_result(result)
                 return result
         # Lane 7 (Proposal B PR3): the mission-commission reconciliation
-        # sweep. LAST — lanes 1-6 are DELIVERY healing, so a commission
-        # whose report is re-delivered by them in this same pass must be
-        # judged on the POST-HEAL state: the abandonment decision runs
-        # after every delivery lane had its chance.
+        # sweep. Runs after lanes 1-6 (the DELIVERY healing), so a
+        # commission whose report is re-delivered by them in this same
+        # pass must be judged on the POST-HEAL state: the abandonment
+        # decision runs after every delivery lane had its chance.
         if self._lane_mission_reconciliation:
             result.lanes["mission_reconciliation"] = (
                 self._run_mission_reconciliation_lane()
+            )
+        # Lane 8 (D8): the IDLE-UNDISPATCHABLE re-evaluation lane — the
+        # NAMED re-evaluation trigger. LAST: it re-enters the completion
+        # path for the children the earlier lanes could not help (a
+        # completion that deferred on a PENDING task whose linked job was
+        # never admitted). Its action is a TRIGGER (the completion
+        # guards decide) and it never writes a terminal state, so the
+        # post-lane-7 ordering costs lane 7 nothing: lane 7 judges
+        # DELIVERY state, and this lane delivers nothing — it only asks
+        # the completion path to re-evaluate.
+        if self._lane_idle_undispatchable:
+            result.lanes["idle_undispatchable"] = (
+                self._run_idle_undispatchable_lane()
             )
         self._finalize_sweep_result(result)
         return result
@@ -4068,3 +4150,311 @@ class ReportDeliveryRecoveryService:
             commission.commission_id,
             MISSION_SETTLED_WAKE_SOURCE,
         )
+
+    # --------------------------------------------------------
+    # Lane 8 — IDLE-UNDISPATCHABLE re-evaluation (D8)
+    # --------------------------------------------------------
+    #
+    # THE WEDGE (D8, 2026-12-24, sonic-coder 75c97040):
+    # ``child_reports`` runs at TURN END. When the completion DEFERS
+    # because the child still owns a PENDING task whose linked job was
+    # never admitted, NOTHING re-runs the completion later — the tree
+    # stays pinned for hours (the parent in ``waiting_children``, the
+    # grandparent in ``running``).
+    #
+    # THE LANE: find the stuck child and RE-ENTER the completion path
+    # once per sweep, on the manager's own event loop (the sanctioned
+    # ``run_coroutine_threadsafe`` bridge every other lane uses). The
+    # completion guards decide what happens next: with the D8 sibling
+    # module's undispatchable-task conjunct (slot 2 —
+    # ``d8-undispatchable``) the pending-task count is 0 and the report
+    # FLOWS; otherwise the completion defers again and the next sweep
+    # re-evaluates. THE LANE NEVER writes a terminal state.
+
+    def _run_idle_undispatchable_lane(self) -> IdleUndispatchableLaneResult:
+        """Re-enter the completion path for children stuck on a job
+        that was never admitted.
+
+        Returns:
+            The lane counters (``candidates`` / ``reentries`` plus the
+            inherited ``skipped_already_reported`` / ``errors``).
+        """
+        out = IdleUndispatchableLaneResult()
+        # Guard 1 — the dispatch-grace window. The constant is owned by
+        # the D8 sibling module; without it the lane has NO defined
+        # window and stays inert (a lane that cannot say how old a row
+        # must be must not fire).
+        grace_seconds = self._resolve_dispatch_grace_seconds()
+        if grace_seconds is None:
+            self._log_idle_undispatchable_degrade(
+                "the dispatch-grace constant "
+                f"({_IDLE_UNDISPATCHABLE_GRACE_ATTRIBUTE}) is absent — "
+                "the idle-undispatchable re-evaluation lane is inert"
+            )
+            return out
+        # Guard 2 — the manager hook (duck-typed, the stuck-wake lane's
+        # precedent): a manager without the completion hook cannot be
+        # re-entered.
+        hook = getattr(
+            self._manager, "_process_child_completion_and_notify_parent",
+            None,
+        )
+        if not callable(hook):
+            self._log_idle_undispatchable_degrade(
+                "the manager has no callable "
+                "_process_child_completion_and_notify_parent hook — the "
+                "idle-undispatchable re-evaluation lane is inert"
+            )
+            return out
+        # Guard 3 — the engine the candidate scan reads through.
+        engine = self._resolve_lane_engine()
+        if engine is None:
+            self._log_idle_undispatchable_degrade(
+                "no database engine is wired — the idle-undispatchable "
+                "re-evaluation lane is inert"
+            )
+            return out
+        try:
+            candidates = self._find_idle_undispatchable_candidates(
+                engine, grace_seconds
+            )
+        except Exception as exc:  # noqa: BLE001 — never break the sweep
+            out.errors += 1
+            logger.warning(
+                "sweep idle_undispatchable candidate scan failed: "
+                f"{type(exc).__name__}: {exc}",
+                exc_info=True,
+            )
+            return out
+        out.candidates = len(candidates)
+        if not candidates:
+            return out
+        logger.info(
+            "sweep idle_undispatchable admitted %d candidate(s) "
+            "(grace=%ss, batch_cap=%d)",
+            len(candidates),
+            grace_seconds,
+            self._batch_cap,
+        )
+        for candidate in candidates:
+            # F4 (2026-08-20): stop-event check between rows — a polite
+            # ``stop()`` exits the batch promptly.
+            if self._stop_event.is_set():
+                logger.info(
+                    "sweep idle_undispatchable: stop requested mid-batch — "
+                    "exiting loop (remaining candidates are re-read on "
+                    "the next sweep cycle)"
+                )
+                break
+            try:
+                self._reevaluate_one_idle_child(
+                    candidate, hook=hook, result=out
+                )
+            except Exception as exc:  # noqa: BLE001 — per-row fail-safe
+                out.errors += 1
+                logger.warning(
+                    "sweep idle_undispatchable row error "
+                    f"instance={candidate[0][:8]}...: "
+                    f"{type(exc).__name__}: {exc}"
+                )
+        return out
+
+    def _log_idle_undispatchable_degrade(self, reason: str) -> None:
+        """Log the lane's unwired-degrade line ONCE per service lifetime."""
+        if self._idle_undispatchable_degrade_logged:
+            return
+        self._idle_undispatchable_degrade_logged = True
+        logger.info(f"RDRS lane 8: {reason} (no reads, no writes)")
+
+    def _resolve_dispatch_grace_seconds(self) -> int | None:
+        """Resolve the dispatch-grace window (the sibling's constant).
+
+        ``child_reports.P_C_DISPATCH_GRACE_SECONDS`` is OWNED by the D8
+        sibling module (slot 2 — ``d8-undispatchable``): it lands the
+        constant AND the undispatchable-task conjunct the completion
+        guard uses. This lane resolves the constant DYNAMICALLY (per
+        sweep — NEVER at import time) so the two cannot drift AND so
+        the lane stays inert until its sibling has landed.
+
+        ``None`` (⇒ the lane is a NO-OP) when the constant is ABSENT.
+        A constant that is present but unusable (not an integer, or not
+        positive) falls back to the repo's own
+        ``DEFAULT_MIN_PENDING_AGE_SECONDS`` — the same age boundary the
+        eligible-PENDING sweep and the completion guard's recency bound
+        use, so the window is NEVER tighter than the house default.
+        """
+        from daemon.services import child_reports as _child_reports
+        from daemon.services.eligible_pending_sweep import (
+            DEFAULT_MIN_PENDING_AGE_SECONDS,
+        )
+
+        raw = getattr(
+            _child_reports, _IDLE_UNDISPATCHABLE_GRACE_ATTRIBUTE, None
+        )
+        if raw is None:
+            return None
+        try:
+            value = int(raw)
+        except (TypeError, ValueError):
+            value = DEFAULT_MIN_PENDING_AGE_SECONDS
+        if value <= 0:
+            value = DEFAULT_MIN_PENDING_AGE_SECONDS
+        return value
+
+    def _resolve_lane_engine(self) -> Any:
+        """The engine the candidate scan reads through (``None`` ⇒ inert).
+
+        The manager's PUBLIC ``engine`` accessor is the canonical source
+        (the same accessor ``resolve_report_recipient`` uses); the task
+        repository's engine is the fallback. A mock engine (a test
+        double) is NOT a usable engine — the lane treats it as unwired
+        rather than crashing the sweep.
+        """
+        from sqlalchemy.engine import Engine
+
+        for candidate in (
+            getattr(self._manager, "engine", None),
+            getattr(self._task_repo, "engine", None),
+        ):
+            if isinstance(candidate, Engine):
+                return candidate
+        return None
+
+    def _find_idle_undispatchable_candidates(
+        self, engine: Any, grace_seconds: int
+    ) -> list[tuple[str, str]]:
+        """The candidate scan (read-only, ``LIMIT batch_cap``).
+
+        A candidate is an instance that:
+
+        * is RUNNING and has a parent (a root has nobody to report to);
+        * owns NO RUNNING task (no live turn ⇒ nothing is in flight);
+        * owns at least one PENDING task whose linked non-deleted
+          JobItem (``job_queue_items.job_id = task.work_id`` — the
+          repo's own linkage key) is still ``queued`` and whose age
+          exceeds the dispatch grace (the job was never admitted ⇒ the
+          notice task will never run ⇒ the completion can never be
+          re-evaluated on its own).
+
+        The AGE conjunct mirrors the D8 sibling module's conjunct
+        (``child_reports.P-C-UNDISPATCHABLE``): only the TASK's age is
+        measured (naive UTC, the column's own frame), so the lane
+        triggers EXACTLY when the guard would flow — never a turn
+        early, never a turn late.
+
+        Returns:
+            ``(instance_id, parent_id)`` pairs, at most ``batch_cap``.
+        """
+        task_cutoff = now_utc_naive() - timedelta(seconds=grace_seconds)
+        running_task_exists = (
+            sqlmodel_select(Task.id)
+            .where(Task.instance_id == Instance.instance_id)
+            .where(Task.status == TaskStatus.RUNNING.value)
+            .exists()
+        )
+        undispatchable_task_exists = (
+            sqlmodel_select(Task.id)
+            .select_from(Task)
+            .join(JobItem, JobItem.job_id == Task.work_id)
+            .where(Task.instance_id == Instance.instance_id)
+            .where(Task.status == TaskStatus.PENDING.value)
+            .where(Task.created_at < task_cutoff)
+            .where(JobItem.admission_state == AdmissionState.QUEUED.value)
+            .where(JobItem.deleted_at.is_(None))
+            .exists()
+        )
+        stmt = (
+            sqlmodel_select(Instance)
+            .where(Instance.status == InstanceStatus.RUNNING.value)
+            .where(Instance.parent_id.isnot(None))
+            .where(~running_task_exists)
+            .where(undispatchable_task_exists)
+            .limit(self._batch_cap)
+        )
+        with SQLModelSession(engine) as session:
+            rows = session.exec(stmt).all()
+        return [
+            (str(row.instance_id), str(row.parent_id))
+            for row in rows
+            if row is not None and row.parent_id
+        ]
+
+    def _reevaluate_one_idle_child(
+        self,
+        candidate: tuple[str, str],
+        *,
+        hook: Any,
+        result: IdleUndispatchableLaneResult,
+    ) -> None:
+        """Re-enter the completion path for ONE stuck child.
+
+        The lane NEVER writes a terminal state: the completion guards
+        decide (the D8 sibling's conjunct makes the pending-task count
+        0 ⇒ the report flows; otherwise the completion defers again and
+        the next sweep re-evaluates).
+        """
+        instance_id, parent_id = candidate
+        if self._report_already_delivered(parent_id, instance_id):
+            result.skipped_already_reported += 1
+            logger.info(
+                "sweep idle_undispatchable skipped already-reported "
+                f"instance={instance_id[:8]}... "
+                f"parent={parent_id[:8]}..."
+            )
+            return
+        # The re-entry — the manager's OWN event loop (the same
+        # sanctioned bridge the other lanes use: ``_run_async_on_
+        # manager_loop`` → ``run_coroutine_threadsafe(...).result(8.0)``).
+        self._run_async_on_manager_loop(hook, instance_id, "")
+        result.reentries += 1
+        logger.info(
+            "sweep idle_undispatchable re-entered the completion path "
+            f"instance={instance_id[:8]}... parent={parent_id[:8]}... "
+            "— the completion guards decide"
+        )
+
+    def _report_already_delivered(self, parent_id: str, child_id: str) -> bool:
+        """Has this child's report ALREADY been delivered to the parent?
+
+        TWO probes — both the ones the other lanes use:
+
+        * the ``report_injections`` DELIVERED-pair probe (lane 7's
+          ``find_delivered_for_pair`` — INJECTED / TASK_DELIVERED only;
+          a DEFERRED / PENDING marker is an UNFULFILLED obligation, NOT
+          delivery evidence);
+        * the queue-side PREFIX ledger (``internal_report:{child}:%``).
+
+        Either match ⇒ the report is delivered (or in flight) ⇒ the lane
+        must NOT re-enter (never a second report).
+
+        FAIL-OPEN on a probe fault: the re-entry itself is guarded by
+        the completion path's own idempotency, so a probe failure must
+        not strand the wedge.
+        """
+        delivered_finder = getattr(
+            self._report_injection_repo, "find_delivered_for_pair", None
+        )
+        if callable(delivered_finder):
+            try:
+                if delivered_finder(parent_id, child_id):
+                    return True
+            except Exception as exc:  # noqa: BLE001 — fail-open
+                logger.warning(
+                    "sweep idle_undispatchable delivered-pair probe failed "
+                    f"(parent={parent_id[:8]}..., child={child_id[:8]}...): "
+                    f"{type(exc).__name__}: {exc} — proceeding"
+                )
+        queue_evidence = getattr(
+            self._queue_repo, "find_wake_already_delivered_evidence", None
+        )
+        if callable(queue_evidence):
+            try:
+                if queue_evidence(parent_id, child_id):
+                    return True
+            except Exception as exc:  # noqa: BLE001 — fail-open
+                logger.warning(
+                    "sweep idle_undispatchable PREFIX-ledger probe failed "
+                    f"(parent={parent_id[:8]}..., child={child_id[:8]}...): "
+                    f"{type(exc).__name__}: {exc} — proceeding"
+                )
+        return False
