@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlmodel import SQLModel
 
-from daemon.repositories.job_queue.models import AdmissionState, JobItem
+from daemon.repositories.job_queue.models import AdmissionState, JobItem, JobLock
 from daemon.repositories.job_queue.repository import JobRepository
 from daemon.repositories.task.models import TaskStatus, TaskType
 
@@ -226,3 +226,88 @@ def test_sparse_slot_capacity_third_not_acquired(tmp_path):
     )
     assert acquired3 is False
     assert job3 is None
+
+
+def _count_non_paused_holders(eng, queue_id):
+    with eng.begin() as conn:
+        rows = conn.execute(text(
+            "SELECT job_id, instance_id FROM job_locks "
+            "WHERE project_id = 'p1' AND queue_id = :q"
+        ), {"q": queue_id}).fetchall()
+    counting = 0
+    for job_id, instance_id in rows:
+        paused = False
+        if instance_id:
+            with eng.begin() as conn:
+                row = conn.execute(
+                    text("SELECT status FROM instances WHERE instance_id=:i"),
+                    {"i": instance_id},
+                ).first()
+            paused = row is not None and row[0] == "paused"
+        if (not paused) and job_id:
+            with eng.begin() as conn:
+                row = conn.execute(text(
+                    "SELECT 1 FROM task WHERE work_id=:w AND status='paused' LIMIT 1"
+                ), {"w": job_id}).first()
+            paused = row is not None
+        if not paused:
+            counting += 1
+    return counting
+
+
+def test_resumed_holder_may_exceed_the_concurrency_limit(tmp_path):
+    eng = _create_engine(tmp_path, "resume_bound.db")
+    qid = "q1"
+    limit = 1
+    _insert_queue(eng, qid, concurrency_limit=limit)
+
+    holder_instance = "inst-holder"
+    holder_job = "job-holder"
+    _insert_instance(eng, holder_instance, "running")
+    _insert_job_item(eng, holder_job, holder_instance, qid, AdmissionState.ACTIVE.value)
+    _insert_lock(eng, holder_job, holder_instance, qid, slot=0)
+    _insert_task(eng, holder_job, holder_instance, TaskStatus.PAUSED.value)
+
+    second_instance = "inst-second"
+    second_job = "job-second"
+    _insert_instance(eng, second_instance, "running")
+    _insert_job_item(eng, second_job, second_instance, qid, AdmissionState.QUEUED.value)
+
+    repo = JobRepository(engine=eng)
+    job2, acquired2 = repo.start_job_atomic_with_lock(
+        second_job, second_instance, "p1", qid, limit
+    )
+    assert acquired2 is True
+    assert job2 is not None
+
+    with eng.begin() as conn:
+        conn.execute(text("UPDATE instances SET status='running' WHERE instance_id=:i"),
+                     {"i": holder_instance})
+        conn.execute(text("UPDATE task SET status='running' WHERE work_id=:w"),
+                     {"w": holder_job})
+
+    assert _count_non_paused_holders(eng, qid) == limit + 1
+
+    with eng.begin() as conn:
+        row_count = conn.execute(text(
+            "SELECT COUNT(*) FROM job_locks WHERE project_id='p1' AND queue_id=:q"
+        ), {"q": qid}).fetchone()[0]
+    assert row_count == limit + 1
+
+    third_instance = "inst-third"
+    third_job = "job-third"
+    _insert_instance(eng, third_instance, "running")
+    _insert_job_item(eng, third_job, third_instance, qid, AdmissionState.QUEUED.value)
+    job3, acquired3 = repo.start_job_atomic_with_lock(
+        third_job, third_instance, "p1", qid, limit
+    )
+    assert acquired3 is False
+    assert job3 is None
+
+
+def test_job_lock_docstring_states_the_d7_b_truth():
+    doc = JobLock.__doc__ or ""
+    flat = " ".join(doc.split())
+    assert "at most concurrency_limit rows can exist per queue" not in flat
+    assert "concurrency_limit + R" in flat
+    assert "_resume_cascade_db_sync" in flat

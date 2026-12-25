@@ -24,6 +24,7 @@ from daemon.services.job_queue_service import (
     DISPATCH_CHAIN_KEY,
     DemandState,
     JobQueueService,
+    StartJobRefusal,
     TERMINAL_CANCEL_STATUSES,
 )
 from daemon.services.job_lock_manager import JobLockManager
@@ -899,6 +900,30 @@ class JobProcessor:
         )
         return True
 
+    def _start_refusal_for(self, job_id: str) -> StartJobRefusal | None:
+        """The TYPED refusal of the LAST ``start_job`` call, if it is OURS.
+
+        ``JobQueueService.start_job`` keeps its ``JobItem | None``
+        contract because its other callers test ``is None`` (the
+        observer at ``daemon/services/job_feedback_observer.py``
+        returns on ``started_job is None``); the typed reason therefore
+        rides on ``JobQueueService.last_start_refusal``.
+
+        The refusal carries its ``job_id``, so a stale value can never
+        be mistaken for this call's refusal. Read it IMMEDIATELY after
+        the call — with no intervening ``await``, no other task can
+        interleave.
+
+        Returns:
+            The refusal for ``job_id``, or ``None`` when the service
+            reported no typed refusal (an untyped ``None`` refusal, a
+            mock service, or a successful start).
+        """
+        refusal = getattr(self._queue_service, "last_start_refusal", None)
+        if isinstance(refusal, StartJobRefusal) and refusal.job_id == job_id:
+            return refusal
+        return None
+
     async def _process_next_job(self) -> None:
         """Get the next pending job from any queue that has work and process it.
 
@@ -1631,22 +1656,62 @@ class JobProcessor:
                 logger.debug(f"[TRACE] _process_next_job: attempting to start job {job.job_id[:8]}...")
                 try:
                     started_job = await self._queue_service.start_job(job.job_id)
+                    if started_job is None:
+                        # TYPED refusal (D7-B/R2, 2026-12-25): the
+                        # service records WHY the start was refused
+                        # (``JobQueueService.last_start_refusal``).
+                        #
+                        # A QUEUE-LEVEL refusal (capacity / project
+                        # paused) is a property of the QUEUE, not of this
+                        # candidate: every further head of this queue
+                        # fails the same way ⇒ BREAK the per-queue scan.
+                        # That makes ONE ``start_job`` attempt per
+                        # saturated queue per tick instead of one per
+                        # candidate (each attempt is a job read + a
+                        # project read + an instance read + a lock
+                        # transaction with per-lock-row queries).
+                        #
+                        # A PER-JOB refusal (not found / not QUEUED /
+                        # cancelled / instance terminal / the claim-gate
+                        # sibling belt) may be specific to this head ⇒
+                        # CONTINUE the scan (D7's advance).
+                        refusal = self._start_refusal_for(job.job_id)
+                        if refusal is not None and refusal.queue_level:
+                            logger.debug(
+                                f"[TRACE] _process_next_job: BREAK the queue scan at job "
+                                f"{job.job_id[:8]}... — start_job refused at the QUEUE level "
+                                f"({refusal.reason.value})"
+                            )
+                            break
+                        logger.debug(
+                            f"[TRACE] _process_next_job: SKIP job {job.job_id[:8]}... — "
+                            f"start_job refused"
+                            + (
+                                f" ({refusal.reason.value})"
+                                if refusal is not None
+                                else ""
+                            )
+                            + " (per-job refusal or an untyped None)"
+                        )
+                        continue
+                    advanced_count = _scan_idx
+
                     if background_verdict is not None and not background_verdict.hold:
                         # The ADMIT receipt — emitted AFTER the admit,
                         # citing the job that was ACTUALLY admitted
                         # (F-HYG-6: the queue's head is not necessarily the
                         # admitted job).
+                        #
+                        # D7-B/R2: emitted ONLY after a NON-None start.
+                        # Before, it fired on every REFUSED attempt too
+                        # (with ``job_id=None``) — up to 32 phantom ADMIT
+                        # receipts per saturated queue per tick.
                         self._emit_background_queue_receipt(
                             background_verdict,
                             decision="admit",
                             job_id=getattr(started_job, "job_id", None),
                             project_id=getattr(queue, "project_id", None),
                         )
-                    if started_job is None:
-                        # Lock acquisition failed or job was cancelled
-                        logger.debug(f"[TRACE] _process_next_job: SKIP job {job.job_id[:8]}... — start_job returned None (lock contention or cancelled)")
-                        continue
-                    advanced_count = _scan_idx
 
                     if peak_verdict is not None and not peak_verdict.hold:
                         peak_hours.emit_peak_receipt(

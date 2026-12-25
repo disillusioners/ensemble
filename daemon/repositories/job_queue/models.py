@@ -484,19 +484,53 @@ class JobLock(SQLModel, table=True):
     Each acquire tries slot 0, then 1, ... up to concurrency_limit-1
     via ``INSERT OR IGNORE`` (SQLite) / ``INSERT ... ON CONFLICT DO
     NOTHING`` (PostgreSQL). Because at most one row can exist per
-    (project_id, queue_id, lock_slot) tuple, at most
-    concurrency_limit rows can exist per queue, and two processes
-    racing for the same slot cannot both succeed. See migration
+    (project_id, queue_id, lock_slot) tuple, two processes racing for
+    the same slot cannot both succeed. See migration
     ``20260619_000001_add_lock_slot_to_job_locks.sql`` and the
     ``ExecutionLeaseRepository.try_acquire`` pattern for the same
     idea generalised from "1 lease keyed by PK" to "N slots keyed
     by (project_id, queue_id, lock_slot)".
 
+    CAPACITY (D7-B, 2026-12-25) — THE ROW COUNT IS NOT THE CAPACITY
+    INVARIANT. Since D7-B a PAUSED holder (its instance is paused OR
+    its task is paused) KEEPS its lock row but is EXCLUDED from the
+    capacity count (``JobRepository.start_job_atomic_with_lock``:
+    ``non_paused_count = len(lock_rows) - paused_lock_count``), and a
+    new admission then takes ANY free slot — so the slot index may
+    exceed ``concurrency_limit - 1`` (SPARSE slots) and the NUMBER OF
+    ROWS per queue may EXCEED ``concurrency_limit``. The invariants
+    that actually hold are:
+
+    * at ADMISSION time at most ``concurrency_limit`` holders COUNT
+      against the queue's capacity (an admission is refused once the
+      non-paused count reaches the limit);
+    * the ROW count per queue is NOT bounded by ``concurrency_limit`` —
+      it is bounded only by the number of simultaneously held holders
+      (a paused holder keeps its row);
+    * a holder that RESUMES (its instance/task leaves the paused
+      state) RE-ENTERS the non-paused count WITHOUT a capacity
+      re-check ⇒ the number of NON-PAUSED holders per queue can reach
+      ``concurrency_limit + R``, where ``R`` is the number of holders
+      that were paused at admission time and have since RESUMED.
+      THIS IS THE BOUND.
+
+    WHERE A FUTURE FIX MUST LIVE (not here — this class only records
+    the invariant): the transition that un-pauses a holder WHILE IT
+    KEEPS ITS LOCK ROW is ``InstanceLifecycleService
+    ._resume_cascade_db_sync`` (``daemon/services/instance_lifecycle.py``:
+    the ``UPDATE instances SET status='running'`` and the
+    ``ResumeTurn`` task transitions). THAT is where the affected
+    queue's capacity must be re-checked (or a slot reclaimed); the
+    count it must consult is ``JobRepository
+    .start_job_atomic_with_lock``'s ``non_paused_count``
+    (``daemon/repositories/job_queue/repository.py``).
+
     NOTE: ``lock_slot`` is not user-meaningful — it exists purely to
     give the DB a uniqueness key that lets atomic INSERTs enforce the
     per-queue capacity invariant. Callers should not branch on its
     value; the only relevant query is "does a row exist for this
-    (project_id, queue_id, lock_slot)?".
+    (project_id, queue_id, lock_slot)?". The per-queue capacity
+    count is over the NON-PAUSED rows, never over the row count.
     """
     __tablename__ = "job_locks"
     __table_args__ = (

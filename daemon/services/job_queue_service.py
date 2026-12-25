@@ -10,6 +10,7 @@ import asyncio
 import enum
 import logging
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -260,13 +261,75 @@ def normalize_statuses(statuses: list[str] | None) -> list[str] | None:
 
 class DemandState(enum.Enum):
     """Job demand state for completion.
-    
+
     Used by complete_job/complete_job_sync to specify the terminal state.
     CANCELLED does not trigger retry (unlike FAILED).
     """
     COMPLETED = "completed"   # Successful completion, no retry
     FAILED = "failed"        # Failed with error, may trigger retry
     CANCELLED = "cancelled"  # Cancelled, no retry
+
+
+class StartJobRefusalReason(str, enum.Enum):
+    """WHY ``JobQueueService.start_job`` refused to start a job.
+
+    The TYPED replacement for the undifferentiated ``None`` refusal
+    (D7-B/R2, 2026-12-25). Every refusal path in ``start_job`` names
+    its reason here, so a caller can tell a QUEUE-LEVEL refusal (a
+    property of the QUEUE — every further head of that queue fails
+    too) from a PER-JOB refusal (a property of THIS job — the next
+    head may still start).
+
+    The classification is load-bearing for the processor's per-queue
+    candidate scan: a queue-level refusal BREAKS the scan (one
+    ``start_job`` attempt per queue per tick instead of one per
+    candidate), a per-job refusal CONTINUES it.
+    """
+
+    # -- PER-JOB refusals (the next head may still start) ------------
+    JOB_NOT_FOUND = "job_not_found"
+    NOT_QUEUED = "not_queued"
+    INSTANCE_NOT_FOUND = "instance_not_found"
+    INSTANCE_TERMINAL = "instance_terminal"
+    INSTANCE_PAUSED = "instance_paused"
+    CLAIM_GATE_SIBLING = "claim_gate_sibling"
+    STATE_RACE = "state_race"
+
+    # -- QUEUE-LEVEL refusals (every further head of THIS queue fails
+    #    too -- the scan must BREAK) ---------------------------------
+    PROJECT_PAUSED = "project_paused"
+    QUEUE_AT_CAPACITY = "queue_at_capacity"
+    PROJECT_LOCK_UNAVAILABLE = "project_lock_unavailable"
+
+
+QUEUE_LEVEL_REFUSAL_REASONS = frozenset(
+    {
+        StartJobRefusalReason.PROJECT_PAUSED,
+        StartJobRefusalReason.QUEUE_AT_CAPACITY,
+        StartJobRefusalReason.PROJECT_LOCK_UNAVAILABLE,
+    }
+)
+
+
+@dataclass(frozen=True)
+class StartJobRefusal:
+    """The TYPED outcome of a refused ``start_job`` call.
+
+    Frozen: a refusal is a FACT about one call, never mutated after
+    the fact. ``queue_level`` is the discriminator the processor uses
+    to decide between BREAKING the per-queue candidate scan (the
+    refusal is a property of the queue) and CONTINUING it (the
+    refusal is a property of this one job).
+    """
+
+    reason: StartJobRefusalReason
+    job_id: str
+    detail: str = ""
+
+    @property
+    def queue_level(self) -> bool:
+        """True when EVERY further head of this queue fails too."""
+        return self.reason in QUEUE_LEVEL_REFUSAL_REASONS
 
 
 class JobQueueService:
@@ -324,6 +387,7 @@ class JobQueueService:
         self._dlq_service: Any | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._dispatch_bus: "DispatchEventBus" | None = None  # Dispatch event bus for job notifications
+        self.last_start_refusal = None  # StartJobRefusal | None
         self._idempotency_key_ttl_hours: int = 24  # Default TTL for idempotency key deduplication
         self._project_repo: Any | None = None  # Project repository for pause state checks
         self._watcher_repo: Any | None = None  # Repository for job watchers
@@ -5043,17 +5107,29 @@ class JobQueueService:
         
         Args:
             job_id: The job ID to start.
-            
+
         Returns:
             Updated JobItem if started successfully, None if
             job not found, cancelled, or start/lock acquisition failed.
+            The TYPED reason for a refusal is recorded on
+            self.last_start_refusal (a StartJobRefusal).
         """
         # [TRACE] Log entry
         logger.debug(f"[TRACE] start_job: called for job_id={job_id[:8]}...")
-        
+
+        # D7-B/R2: every refusal path below NAMES its reason here.
+        # Reset first so a stale value can never be mistaken for this
+        # call's refusal (the processor matches on job_id too).
+        self.last_start_refusal = None
+
         job = await asyncio.to_thread(self._repository.get, job_id)
         if job is None:
             logger.debug(f"[TRACE] start_job: job {job_id[:8]}... not found")
+            self.last_start_refusal = StartJobRefusal(
+                reason=StartJobRefusalReason.JOB_NOT_FOUND,
+                job_id=job_id,
+                detail="no job row with this id",
+            )
             return None
         
         # [TRACE] Log job details
@@ -5065,6 +5141,11 @@ class JobQueueService:
         # Check if job is still queued (could have been cancelled)
         if job.admission_state != AdmissionState.QUEUED.value:
             logger.debug(f"[TRACE] start_job: job {job_id[:8]}... SKIP — not QUEUED (admission_state={job.admission_state})")
+            self.last_start_refusal = StartJobRefusal(
+                reason=StartJobRefusalReason.NOT_QUEUED,
+                job_id=job_id,
+                detail=f"admission_state={job.admission_state}",
+            )
             return None
         
         # CENTRALIZED PAUSE CHECK - protects ALL callers
@@ -5073,6 +5154,11 @@ class JobQueueService:
             if project and project.job_queue_paused:
                 logger.info(
                     f"[TRACE] start_job: job {job_id[:8]}... SKIP — project {job.project_id[:8]}... PAUSED"
+                )
+                self.last_start_refusal = StartJobRefusal(
+                    reason=StartJobRefusalReason.PROJECT_PAUSED,
+                    job_id=job_id,
+                    detail=f"project {job.project_id} is paused",
                 )
                 return None
         
@@ -5101,6 +5187,11 @@ class JobQueueService:
                 if instance is None:
                     logger.info(
                         f"[TRACE] start_job: job {job_id[:8]}... SKIP — instance {job.instance_id[:8]}... NOT FOUND"
+                    )
+                    self.last_start_refusal = StartJobRefusal(
+                        reason=StartJobRefusalReason.INSTANCE_NOT_FOUND,
+                        job_id=job_id,
+                        detail=f"target instance {job.instance_id} is gone",
                     )
                     return None
 
@@ -5181,6 +5272,14 @@ class JobQueueService:
                         # The terminal transition has moved the job out
                         # of ``admission_state='queued'`` so the next
                         # dispatch loop iteration will skip it.
+                        self.last_start_refusal = StartJobRefusal(
+                            reason=StartJobRefusalReason.INSTANCE_TERMINAL,
+                            job_id=job_id,
+                            detail=(
+                                f"target instance {job.instance_id} is "
+                                f"terminal ({instance.status})"
+                            ),
+                        )
                         return None
                     # Stale instance ref: the instance pointed to by this
                     # job is already terminal. Clear the ref so a fresh
@@ -5195,6 +5294,11 @@ class JobQueueService:
                 if instance.status == InstanceStatus.PAUSED.value:
                     logger.info(
                         f"[TRACE] start_job: job {job_id[:8]}... SKIP — instance {job.instance_id[:8]}... PAUSED"
+                    )
+                    self.last_start_refusal = StartJobRefusal(
+                        reason=StartJobRefusalReason.INSTANCE_PAUSED,
+                        job_id=job_id,
+                        detail=f"target instance {job.instance_id} is paused",
                     )
                     return None
 
@@ -5276,6 +5380,14 @@ class JobQueueService:
                     f"(claim-gate-sibling-deadlock belt; FIFO "
                     f"re-evaluated next cycle)"
                 )
+                self.last_start_refusal = StartJobRefusal(
+                    reason=StartJobRefusalReason.CLAIM_GATE_SIBLING,
+                    job_id=job_id,
+                    detail=(
+                        f"instance {job.instance_id} already drives "
+                        f"ACTIVE message job {sibling.job_id}"
+                    ),
+                )
                 return None
 
         # [TRACE] Log instance_id being used
@@ -5322,10 +5434,23 @@ class JobQueueService:
                 # automatically. Preserve the original "return None"
                 # behaviour so callers can detect "lock held by another
                 # worker" without having to catch an exception.
+                self.last_start_refusal = StartJobRefusal(
+                    reason=StartJobRefusalReason.STATE_RACE,
+                    job_id=job_id,
+                    detail="the job row changed state under the start",
+                )
                 return None
             if not lock_acquired:
                 logger.info(
                     f"[TRACE] start_job: job {job_id[:8]}... SKIP — lock NOT acquired (concurrency limit)"
+                )
+                self.last_start_refusal = StartJobRefusal(
+                    reason=StartJobRefusalReason.QUEUE_AT_CAPACITY,
+                    job_id=job_id,
+                    detail=(
+                        f"queue {job.queue_id} is at its capacity "
+                        f"({concurrency_limit})"
+                    ),
                 )
                 return None
             logger.debug(
@@ -5347,10 +5472,20 @@ class JobQueueService:
                     1,
                 )
             except ValueError:
+                self.last_start_refusal = StartJobRefusal(
+                    reason=StartJobRefusalReason.STATE_RACE,
+                    job_id=job_id,
+                    detail="the job row changed state under the start",
+                )
                 return None
             if not lock_acquired:
                 logger.debug(
                     f"[TRACE] start_job: job {job_id[:8]}... SKIP — project lock NOT acquired"
+                )
+                self.last_start_refusal = StartJobRefusal(
+                    reason=StartJobRefusalReason.PROJECT_LOCK_UNAVAILABLE,
+                    job_id=job_id,
+                    detail=f"project {job.project_id} lock is held",
                 )
                 return None
             logger.debug(
@@ -5368,6 +5503,11 @@ class JobQueueService:
             except (ValueError, InvalidTransitionError):
                 # Job state changed (already started/cancelled) — preserve
                 # the original "return None" behaviour for callers.
+                self.last_start_refusal = StartJobRefusal(
+                    reason=StartJobRefusalReason.STATE_RACE,
+                    job_id=job_id,
+                    detail="the job row changed state under the start",
+                )
                 return None
             logger.debug(
                 f"[TRACE] start_job: SUCCESS job {job_id[:8]}... started with instance={instance_id[:8]}..."
