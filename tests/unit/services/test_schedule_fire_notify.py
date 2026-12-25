@@ -18,7 +18,16 @@ def _reset_counters():
     m.reset_dropped_total()
 
 
-def _make_manager(*, status="running", enqueue_side_effect=None):
+def _make_manager(*, status="idle", enqueue_side_effect=None):
+    """A manager stand-in whose creator row carries ``status``.
+
+    D8: the default creator status is IDLE.  A BUSY creator
+    (``running`` / ``waiting_children``) is now SKIPPED by the D8 busy
+    guard (the durable enqueue into a busy instance mints a PENDING
+    Task that can never dispatch) — so the "the notice IS delivered"
+    legs below use an idle creator.  The busy legs live in
+    ``tests/unit/services/test_schedule_fire_notify_instance_busy.py``.
+    """
     manager = um.Mock()
     manager._instance_repository = um.Mock()
     if status is None:
@@ -205,7 +214,7 @@ async def test_reason_taxonomy_is_live():
 
         # (4) no enqueue hook -> enqueue_hook_absent.
         seen.clear()
-        no_hook = _make_manager(status="running")
+        no_hook = _make_manager(status="idle")
         no_hook.enqueue_message_job = None
         await _notify(no_hook)
         await asyncio.sleep(0.1)

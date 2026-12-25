@@ -4007,12 +4007,24 @@ def _sfn_leg(
     Returns ``(adapter, source_id, run_at)``. The recipient is the busy
     target; the creator is seeded separately only when distinct (the
     creator==recipient leg is the self-alarm shape, seeded once).
+
+    D8: the creator is the NOTICE's recipient, and the D8 busy guard
+    defers a notice whose recipient is BUSY (``running`` /
+    ``waiting_children``) — a durable enqueue into a busy instance mints
+    a PENDING Task that can never dispatch.  A distinct creator is
+    therefore seeded IDLE here (the BUSY target of these legs is the
+    fire's RECIPIENT, not the notice's recipient).  The busy legs live in
+    ``tests/unit/services/test_schedule_fire_notify_instance_busy.py``.
     """
     source_id = f"{PIN_TAG}-sfn-{tag}-{uuid.uuid4().hex[:8]}"
     run_at = datetime.now(timezone.utc) + timedelta(seconds=1.2)
     _seed_instance(pin_engine, instance_id=recipient_id)  # busy recipient
     if creator_id != recipient_id:
-        _seed_instance(pin_engine, instance_id=creator_id)
+        _seed_instance(
+            pin_engine,
+            instance_id=creator_id,
+            status=InstanceStatus.IDLE.value,
+        )
     extras = {"interval_seconds": interval_seconds} if interval_seconds else {}
     _seed_source_and_mapping(
         pin_engine, source_id=source_id, instance_id=recipient_id,
