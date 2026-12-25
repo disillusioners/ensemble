@@ -2,7 +2,7 @@
 
 Module: `adaptive-proof` (sonic-coder, EVIDENCE lane — no source changed)
 Branch: `sonic/adaptive-proof` @ base `801cfbd26` (the integration tip; already carries adaptive-leader, adaptive-planner, adaptive-reviewer, the fence module)
-Recorded: 2026-12-25T23:1xZ (single sustained turn)
+Recorded: 2026-12-25 (single sustained turn; daemon boot ~22:34Z, teardown ~23:16Z UTC)
 
 ## What this proves
 
