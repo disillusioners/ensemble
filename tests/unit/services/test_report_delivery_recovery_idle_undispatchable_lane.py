@@ -26,6 +26,16 @@ CANDIDATE SHAPE (the brief's query, verbatim):
   ``report_injections`` delivered-pair probe + the queue-side
   ``internal_report:{child}:%`` PREFIX ledger the other lanes use).
 
+R2 (2026-12-25) — THE ORIGIN DISCRIMINATOR: the lane MIRRORS the
+completion guard's ``P-C-UNDISPATCHABLE`` conjunct, so it must mirror
+the guard's R2 narrowing too. The lane's own shape is a system NOTICE
+whose ticket the D8-C instance-status guard DEFERRED (it can never be
+admitted ⇒ the completion can never be re-evaluated on its own). A
+CLASS-D delivery (``source='api'`` — a real user message whose ticket
+is merely NOT YET admitted) is NOT stuck: it will run a turn once the
+queue slot frees. The DISCRIMINATOR is the ORIGIN of the work — the
+signal that CANNOT be true of the rows the guard must not touch.
+
 THE GUARD DOUBLE (honest scope note): the completion path itself lives
 in ``child_reports`` and its VERDICT (pending count 0 ⇒ the report
 FLOWS) depends on the sibling module's conjunct, which is NOT in this
@@ -83,6 +93,22 @@ GRACE_ATTRIBUTE = "P_C_DISPATCH_GRACE_SECONDS"
 
 #: The dispatch-grace window the fixtures age their rows past.
 GRACE_SECONDS = 300
+
+#: The system-NOTICE provenance markers — the CLASS-N producers the D8-C
+#: instance-status guard covers. The R2 discriminator reads the ORIGIN
+#: of the work: a CLASS-D delivery (``'api'`` — a real user message)
+#: is NOT a notice, and a notice is NOT a CLASS-D delivery.
+#:
+#: ``system:schedule_fire_notify`` is the STABLE member of the
+#: notice family (it is present under EVERY variant of the narrowing —
+#: the family also holds the watchdog sources ``system:watchdog`` /
+#: ``system:watchdog:wedge`` and ``disk_watchdog``), so it is the
+#: notice-family source the pins seed.
+NOTICE_SOURCE = "system:schedule_fire_notify"
+NOTICE_SOURCES = ("system:schedule_fire_notify",)
+
+#: The CLASS-D (delivery that REQUIRES a turn) provenance marker.
+CLASS_D_SOURCE = "api"
 
 
 # =============================================================================
@@ -273,10 +299,15 @@ def _seed_task(
     *,
     instance_id: str,
     work_id: str | None = None,
+    message_id: str | None = None,
     status: str = TaskStatus.PENDING.value,
     age_seconds: float = 0.0,
 ) -> str:
-    """Insert a Task row. Returns the work_id (the JobItem linkage key)."""
+    """Insert a Task row. Returns the work_id (the JobItem linkage key).
+
+    ``message_id`` links the task to the QUEUE ROW it was minted for —
+    the provenance link the R2 origin discriminator reads.
+    """
     work_id = work_id or f"work-{uuid.uuid4().hex[:8]}"
     with Session(engine) as session:
         session.add(
@@ -284,12 +315,52 @@ def _seed_task(
                 work_id=work_id,
                 task_type="process_message",
                 instance_id=instance_id,
+                message_id=message_id,
                 status=status,
                 created_at=now_utc_naive() - timedelta(seconds=age_seconds),
             )
         )
         session.commit()
     return work_id
+
+
+def _seed_message_row(
+    engine: Engine,
+    *,
+    instance_id: str,
+    source: str,
+    message_id: str | None = None,
+    status: str = MessageStatus.READY.value,
+    content: str = "a queued message",
+) -> str:
+    """Insert a MessageQueue row — the task's PROVENANCE.
+
+    ``source`` is the work's ORIGIN marker: ``'api'`` for a CLASS-D
+    delivery (a real user message) and the system-notice marker for a
+    CLASS-N notice. The R2 discriminator reads the ORIGIN of the work —
+    the signal that CANNOT be true of the rows the guard must not
+    touch.
+    """
+    mid = message_id or f"msg-{uuid.uuid4().hex[:8]}"
+    with Session(engine) as session:
+        session.add(
+            MessageQueue(
+                message_id=mid,
+                instance_id=instance_id,
+                content=content,
+                type=(
+                    MessageType.SYSTEM.value
+                    if source.startswith("system:")
+                    else MessageType.HUMAN.value
+                ),
+                source=source,
+                status=status,
+                message_metadata={},
+                enqueued_at=now_utc_naive(),
+            )
+        )
+        session.commit()
+    return mid
 
 
 def _seed_job(
@@ -299,8 +370,14 @@ def _seed_job(
     instance_id: str,
     admission_state: str = AdmissionState.QUEUED.value,
     age_seconds: float = 0.0,
+    source: str = "api",
 ) -> str:
-    """Insert a JobItem row. Returns the job_id."""
+    """Insert a JobItem row. Returns the job_id.
+
+    ``source`` is the ticket's OWN provenance marker — seeded
+    consistently with the linked message's source so the pin does not
+    depend on WHICH provenance column the discriminator reads.
+    """
     with Session(engine) as session:
         session.add(
             JobItem(
@@ -308,7 +385,7 @@ def _seed_job(
                 agent_id="test",
                 agent_dir="/tmp",
                 message="a job that was never admitted",
-                source="api",
+                source=source,
                 admission_state=admission_state,
                 created_at=(
                     now_utc() - timedelta(seconds=age_seconds)
@@ -350,6 +427,7 @@ def _seed_three_way_wait(
     engine: Engine,
     *,
     age_seconds: float | None = None,
+    source: str = NOTICE_SOURCE,
 ) -> tuple[str, str]:
     """Seed the D8 THREE-WAY WAIT for one child.
 
@@ -359,6 +437,12 @@ def _seed_three_way_wait(
     * an AGED PENDING task whose linked JobItem is still ``queued``
       (the notice task that will never be dispatched);
     * the completion was ALREADY deferred once (the DEFERRED marker).
+
+    ``source`` is the ORIGIN of the pending work — the provenance the
+    R2 discriminator reads: the system-notice marker by DEFAULT (the
+    shape the lane exists for) and ``'api'`` for a CLASS-D delivery
+    (a real user message whose ticket is merely NOT YET admitted — the
+    lane must NOT treat it as a stuck notice).
     """
     if age_seconds is None:
         age_seconds = GRACE_SECONDS + 60.0
@@ -373,10 +457,17 @@ def _seed_three_way_wait(
         age_seconds=age_seconds,
     )
     job_id = f"job-{uuid.uuid4().hex[:8]}"
+    message_id = _seed_message_row(
+        engine,
+        instance_id=child_id,
+        source=source,
+        content=f"[{source}] the queued work",
+    )
     _seed_task(
         engine,
         instance_id=child_id,
         work_id=job_id,
+        message_id=message_id,
         status=TaskStatus.PENDING.value,
         age_seconds=age_seconds,
     )
@@ -386,6 +477,7 @@ def _seed_three_way_wait(
         instance_id=child_id,
         admission_state=AdmissionState.QUEUED.value,
         age_seconds=age_seconds,
+        source=source,
     )
     _seed_deferred_marker(engine, parent_id=parent_id, child_id=child_id)
     return parent_id, child_id
@@ -624,6 +716,17 @@ class TestTheCandidateControls:
         # The structural scan admits the row; the DELIVERED-report
         # predicate (the house's own probes) then refuses the re-entry —
         # never a second report.
+        #
+        # R2: the candidate set must be NON-EMPTY here — otherwise this
+        # pin would go vacuous (zero candidates for an unrelated reason)
+        # instead of failing for its OWN reason (the report was already
+        # delivered). The scan admits the notice-family shape; the
+        # DELIVERED-report predicate is what refuses the re-entry.
+        assert lane.candidates == 1, (
+            "the candidate scan must still admit the notice shape — this "
+            "pin must fail for its OWN reason (the report was already "
+            f"delivered), not vacuously (candidates={lane.candidates})"
+        )
         assert lane.reentries == 0
         assert lane.skipped_already_reported == 1
 
@@ -716,3 +819,87 @@ class TestTheGuards:
         lane = result.lanes["idle_undispatchable"]
         assert lane.errors == 1
         assert lane.reentries == 0
+
+
+# =============================================================================
+# The origin discriminator — the lane's candidate scope (R2)
+# =============================================================================
+
+
+class TestTheOriginDiscriminator:
+    """D8-K/D8-L — the lane selects NOTICE-origin shapes ONLY.
+
+    THE R2 NARROWING (2026-12-25): the lane's candidate scan mirrors
+    the completion guard's ``P-C-UNDISPATCHABLE`` conjunct, so it MUST
+    mirror the guard's R2 narrowing too. The lane exists to re-enter
+    the completion for a child stuck on a task that can NEVER run — a
+    system NOTICE whose ticket the D8-C guard deferred. A CLASS-D
+    delivery (``source='api'`` — a real user message whose ticket is
+    merely NOT YET admitted) WILL run a turn once the queue slot
+    frees: it is not stuck, and re-entering the completion for it
+    would complete the child EARLY and drop the user's message — the
+    very defect the R2 narrowing fixes in the guard.
+
+    The DISCRIMINATOR is the ORIGIN of the work — the signal that CAN
+    NOT be true of the rows the guard must not touch.
+    """
+
+    def test_d8k_class_d_api_shape_is_not_a_lane_candidate(
+        self, engine: Engine, manager_loop, grace_constant
+    ) -> None:
+        """D8-K — a CLASS-D ('api') shape is NOT a lane candidate.
+
+        RED at the R2 base by design: the R1 scan selects it (the lane
+        still re-enters the completion for a child whose user message
+        is merely waiting for a queue slot) ⇒ the defect reproduces.
+        """
+        service, manager = _build_service(engine, manager_loop=manager_loop)
+        _seed_three_way_wait(engine, source=CLASS_D_SOURCE)
+
+        result = service.recover_now()
+
+        lane = result.lanes["idle_undispatchable"]
+        assert lane.errors == 0, (
+            "D8-K: the candidate scan must RUN — a scan that FAILS "
+            "degrades the lane to zero candidates, which would make this "
+            "pin pass for the wrong reason (errors="
+            f"{lane.errors})"
+        )
+        assert lane.candidates == 0, (
+            "D8-K: a CLASS-D ('api') shape is NOT stuck — its ticket is "
+            "merely not yet admitted, so the task WILL run a turn; the "
+            "lane must not select it (candidates="
+            f"{lane.candidates})"
+        )
+        assert lane.reentries == 0
+        assert manager.calls == [], (
+            "D8-K: the lane must not re-enter the completion path for a "
+            f"CLASS-D shape (calls={manager.calls})"
+        )
+
+    @pytest.mark.parametrize("notice_source", NOTICE_SOURCES)
+    def test_d8l_notice_shape_is_a_lane_candidate(
+        self, engine: Engine, manager_loop, grace_constant, notice_source: str
+    ) -> None:
+        """D8-L — a NOTICE-origin shape IS still a lane candidate.
+
+        The lane's own shape survives the R2 narrowing: the notice's
+        ticket was DEFERRED by the D8-C guard and can never be
+        admitted, so the completion must be re-entered exactly once.
+        """
+        service, manager = _build_service(engine, manager_loop=manager_loop)
+        parent_id, child_id = _seed_three_way_wait(engine, source=notice_source)
+
+        result = service.recover_now()
+
+        lane = result.lanes["idle_undispatchable"]
+        assert lane.candidates == 1, (
+            "D8-L: the NOTICE shape is the lane's own shape — it must "
+            "still be selected (candidates="
+            f"{lane.candidates})"
+        )
+        assert lane.reentries == 1
+        assert manager.calls == [(child_id, "")], (
+            "D8-L: the lane must re-enter the completion exactly once for "
+            f"the stuck notice child (calls={manager.calls})"
+        )
