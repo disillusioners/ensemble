@@ -94,6 +94,21 @@ TERMINAL_STATUSES = frozenset(
     {"completed", "terminated", "error", "failed"}
 )
 
+#: The instance statuses that count as "busy" for the owner-tap
+#: instance-status guard: a system-originated notice must NOT mint a
+#: durable Task on an instance in one of these statuses. DEFER, never
+#: drop — the finding is re-derived from the holder census on the next
+#: tap tick, so the notice lands once the instance is idle.
+INSTANCE_BUSY_STATUSES = frozenset(
+    {"running", "waiting_children"}
+)
+
+#: Compatibility aliases for the busy status set (tests / callers may
+#: use either spelling).
+BUSY_STATUSES = INSTANCE_BUSY_STATUSES
+BUSY_INSTANCE_STATUSES = INSTANCE_BUSY_STATUSES
+OWNER_BUSY_STATUSES = INSTANCE_BUSY_STATUSES
+
 #: The per-population last-scan stamps (in-memory; the tap is a
 #: best-effort courtesy lane, not a durable ledger).
 _LAST_SCAN_AT: dict[str, float] = {}
@@ -719,6 +734,64 @@ def _owner_is_dead(manager: Any, instance_id: str) -> bool:
     return str(value or "").lower() in TERMINAL_STATUSES
 
 
+def _owner_instance_status(manager: Any, instance_id: str) -> str:
+    """Return the normalized (lower-case) status string of an instance.
+
+    Reads the instance the house way (``manager._instance_repository.get``),
+    mirroring ``_owner_is_dead``. Returns "" when the row is missing or
+    the read fails — the caller treats that as "not busy" (fail-open).
+    """
+    if not instance_id:
+        return ""
+    try:
+        repo = getattr(manager, "_instance_repository", None)
+        if repo is None:
+            return ""
+        row = repo.get(instance_id)
+    except Exception:  # noqa: BLE001 — an unreadable owner is not busy
+        logger.warning(
+            "[disk-watchdog] owner tap: the owner status read failed",
+            exc_info=True,
+        )
+        return ""
+    if row is None:
+        return ""
+    status = getattr(row, "status", "")
+    value = getattr(status, "value", status)
+    return str(value or "").lower()
+
+
+def _owner_is_instance_busy(manager: Any, instance_id: str) -> bool:
+    """Is the owner instance currently busy (status running/waiting_children)?
+
+    A SECOND, INDEPENDENT predicate from ``_owner_is_mid_cycle``: it is
+    keyed on the TARGET INSTANCE'S STATUS, not on a task row. DEFER,
+    never DROP: a deferred finding is not written to the 6 h notice
+    ledger and is re-derived from the holder census on the next tap tick.
+    FAIL-OPEN on a read error (an unreadable owner is not busy).
+    """
+    if not instance_id:
+        return False
+    try:
+        return _owner_instance_status(manager, instance_id) in INSTANCE_BUSY_STATUSES
+    except Exception:  # noqa: BLE001 — fail-open
+        logger.warning(
+            "[disk-watchdog] owner tap: instance-busy check failed",
+            exc_info=True,
+        )
+        return False
+
+
+# Compatibility aliases (tests / callers may use either spelling).
+_owner_is_busy = _owner_is_instance_busy
+_instance_is_busy = _owner_is_instance_busy
+_owner_busy = _owner_is_instance_busy
+_is_instance_busy = _owner_is_instance_busy
+_owner_status = _owner_instance_status
+_get_instance_status = _owner_instance_status
+_instance_status = _owner_instance_status
+_read_instance_status = _owner_instance_status
+
 def _rate_limited(engine: Any, instance_id: str, now_epoch: float) -> bool:
     """Was this owner notified within the last six hours?"""
     try:
@@ -1127,6 +1200,7 @@ async def run_owner_tap(
         "unattributed": [],
         "owner_dead": [],
         "deferred_mid_cycle": 0,
+        "deferred_instance_busy": 0,
         "board_item": None,
         "legs": {
             "holder-cgroup": 0,
@@ -1236,6 +1310,20 @@ async def run_owner_tap(
                 )
                 result["entries"].append(finding)
                 continue
+            # D8: INSTANCE-STATUS guard (independent of the mid-cycle
+            # leg above). A system-originated notice must never mint a
+            # durable Task on a busy target instance (status running or
+            # waiting_children). DEFER, never DROP.
+            if await asyncio.to_thread(
+                _owner_is_instance_busy, manager, owner_id
+            ):
+                finding["outcome"] = "deferred-instance-busy"
+                finding["skipped_reason"] = "instance-busy"
+                result["deferred_instance_busy"] = (
+                    int(result.get("deferred_instance_busy", 0) or 0) + 1
+                )
+                result["entries"].append(finding)
+                continue
             try:
                 await manager.enqueue_message_job(
                     owner_id,
@@ -1265,6 +1353,20 @@ async def run_owner_tap(
             )
             result["notices_sent"].append(finding)
             result["entries"].append(finding)
+
+        # Surface a "nothing to report" reason when every attributed
+        # candidate was busy (no notice delivered). Mirrors the disabled /
+        # scan-interval / no-entries siblings.
+        attributed = [
+            e for e in (result.get("entries") or []) if e.get("instance_id")
+        ]
+        if (
+            not (result.get("notices_sent") or [])
+            and (result.get("deferred_instance_busy", 0) or 0) > 0
+            and (result.get("deferred_instance_busy", 0) or 0)
+            == len(attributed)
+        ):
+            result["skipped_reason"] = "instance-busy"
 
         if entries:
             result["board_item"] = await asyncio.to_thread(
@@ -1399,6 +1501,13 @@ async def notify_deleted_open_holders(
                 _owner_is_mid_cycle, engine, owner_id
             ):
                 finding["outcome"] = "deferred-mid-cycle"
+                continue
+            # D8: INSTANCE-STATUS guard (independent). DEFER, never DROP.
+            if await asyncio.to_thread(
+                _owner_is_instance_busy, manager, owner_id
+            ):
+                finding["outcome"] = "deferred-instance-busy"
+                finding["skipped_reason"] = "instance-busy"
                 continue
             try:
                 await manager.enqueue_message_job(
