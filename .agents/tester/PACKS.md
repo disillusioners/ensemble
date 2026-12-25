@@ -1,3 +1,13 @@
+<!-- adaptive-loop-guard-20261226-begin -->
+## ADAPTIVE LOOP GUARD — B1 (sonic/adaptive-fix) (2026-12-26 — NEWEST-FIRST, supersedes NOTHING)
+
+> **What this block registers.** The mechanical guard for the adaptive team's plan->review loop: `daemon/services/adaptive_loop_guard.py` parses a recorded terminal-state artifact and decides well-formedness, open objections, and proceed/ship permission. Pin suite: `tests/unit/test_adaptive_loop_guard.py` (12 nodes) + extensions in `tests/unit/agents/test_adaptive_team.py`. Mutation-proven: disabling the open-objection rule makes 2 nodes RED; removing the escalation clause from the leader prompt makes the vocabulary pin RED; both restored to GREEN. Guard has no env kill-switch or feature flag (removable only by edit).
+
+| Pack / leg | Invocation | Scope | Last run | Status |
+|---|---|---|---|---|
+| `adaptive_loop_guard` (NEW 2026-12-26 — lane `sonic/adaptive-fix`) | `cd $WT && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$PWD /home/nea/ensemble-src/.venv/bin/pytest tests/unit/test_adaptive_loop_guard.py tests/unit/agents/test_adaptive_team.py -q` | guard importable · green all-dispositioned accepted · red open-at-cap refused/escalated · missing/non-numeric count · no-disposition · approved-with-open · parse json/fenced · escalated never proceeds | 2026-12-26 @ tip `sonic/adaptive-fix` — **12 passed + 15 passed** | ✅ PASS |
+
+<!-- adaptive-loop-guard-20261226-end -->
 <!-- sonic-install-snapshot-scope-step1-20261226-begin -->
 ## INSTALL-SNAPSHOT SCOPE STEP 1 — lane `sonic/install-snapshot-scope-step1` (base `f9552a29c`; tip `c522879fe` = origin/latest, v0.32.147, NO release/tag/stage; FIX ROUND 1 re-verified at `c522879fe`, 54 assertions) (2026-12-26 — NEWEST-FIRST, supersedes NOTHING)
 

@@ -169,3 +169,43 @@ def test_loop_caps_stated():
     ).lower()
     assert "2 review cycles" in leader_surface, "2 review cycles cap must be stated"
     assert "one governor/council round" in leader_surface, "one council round cap must be stated"
+
+
+# ---------------------------------------------------------------------------
+# adaptive-fix/B1: plan->review terminal-state contract pins
+# ---------------------------------------------------------------------------
+
+
+_LEADER_PROMPT_FILES = ("rule.md", "workflow.md")
+
+
+def _leader_text() -> str:
+    return "\n".join(
+        (AGENTS_DIR / "adaptive-leader" / f).read_text(encoding="utf-8")
+        for f in _LEADER_PROMPT_FILES
+        if (AGENTS_DIR / "adaptive-leader" / f).is_file()
+    )
+
+
+@pytest.mark.parametrize("fname", list(_LEADER_PROMPT_FILES))
+def test_terminal_state_vocabulary_present(fname):
+    text = (AGENTS_DIR / "adaptive-leader" / fname).read_text(encoding="utf-8")
+    for token in ("APPROVED", "DISPOSITIONED", "ESCALATED"):
+        assert token in text, f"{fname} must carry {token}"
+    for disp in ("folded", "accepted-as-is", "rejected-with-a-reason"):
+        assert disp in text, f"{fname} must carry disposition {disp}"
+    assert "loop-terminal-state:" in text, f"{fname} must carry loop-terminal-state: report line"
+    assert "open-objections:" in text, f"{fname} must carry open-objections: report line"
+
+
+@pytest.mark.parametrize("fname", list(_LEADER_PROMPT_FILES))
+def test_cap_clause_no_decide_and_proceed(fname):
+    text = (AGENTS_DIR / "adaptive-leader" / fname).read_text(encoding="utf-8").lower()
+    assert "decide and proceed" not in text, f"{fname} cap clause must not say 'decide and proceed'"
+    assert "proceed" not in text, f"{fname} must not use 'proceed' as the cap terminal action"
+
+
+def test_recorded_state_report_lines_required():
+    text = _leader_text()
+    assert "loop-terminal-state: <APPROVED|DISPOSITIONED|ESCALATED>" in text
+    assert "open-objections: N" in text

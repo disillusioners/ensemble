@@ -1,0 +1,13 @@
+{
+  "terminal_state": "DISPOSITIONED",
+  "cycle": 2,
+  "cap": 2,
+  "objections": [
+    {"id": "O1", "text": "rename foo", "disposition": "folded"},
+    {"id": "O2", "text": "add test", "disposition": "accepted-as-is"},
+    {"id": "O3", "text": "drop bar", "disposition": "rejected-with-a-reason", "reason": "out of scope"}
+  ],
+  "open_objection_count": 0,
+  "proceeded": false,
+  "shipped": false
+}

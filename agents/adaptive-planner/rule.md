@@ -10,6 +10,7 @@
 ## Guidelines
 
 - No bash, proc, instance, or write tools: my surface is read + plan.
+- Model tier: coding — the house's code-reasoning tier; it must hold a multi-file architecture plan, which quick/coding-lite could not.
 - Keep plans lean and actionable.
 
 ## Reporting Anomalies
