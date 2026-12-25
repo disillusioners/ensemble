@@ -198,8 +198,12 @@ def _walk_size(
     """The bounded size of a directory — ``(bytes, size_exact)``.
 
     The walk never follows symlinks and never raises; a walk that runs
-    out of budget returns what it measured with ``size_exact=False``
-    (the honest "at least" claim — the entry still qualifies).
+    out of budget returns what it measured with ``size_exact=False`` —
+    the honest "at least" lower bound. That lower bound is still what
+    the floor gate binds on: an entry whose truncated walk measured
+    ``size`` bytes qualifies only if ``size >= floor_bytes``. A
+    truncated walk below the floor does NOT qualify ("unknown, at
+    least X" must not earn the right to interrupt an owner).
     """
     total = 0
     counted = 0
@@ -263,7 +267,7 @@ def _entry_record(
         )
     else:
         size = int(getattr(stat, "st_size", 0) or 0)
-    if size_exact and size < floor_bytes:
+    if size < floor_bytes:
         return None
     return {
         "path": str(item.path),
@@ -286,9 +290,13 @@ def scan_tmp_entries(
 
     Only the FIRST level of ``tmp_root`` is scanned. A file's size is
     its ``st_size``; a directory's size is a BOUNDED walk (the entry
-    count / time budget) — a walk that exhausts its budget still
-    qualifies, with ``size_exact=False``. ``st_mtime`` is the
-    documented proxy for "created" (``ctime`` is metadata-change time).
+    count / time budget). A walk that exhausts its budget returns the
+    honest "at least" lower bound with ``size_exact=False`` — and the
+    floor binds on that lower bound: an entry qualifies only if the
+    measured size clears ``floor_bytes``. A truncated walk below the
+    floor does NOT qualify ("unknown, at least X" must not earn the
+    right to interrupt an owner). ``st_mtime`` is the documented proxy
+    for "created" (``ctime`` is metadata-change time).
 
     Each entry is ``{"path", "size_bytes", "mtime_epoch",
     "size_exact"}``. The function NEVER raises.
