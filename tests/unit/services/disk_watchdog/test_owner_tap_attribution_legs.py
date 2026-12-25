@@ -130,7 +130,15 @@ class FakeService:
         self.evaluator = None
 
 
-def _live_instance(instance_id="inst-owner-1", status="running"):
+def _live_instance(instance_id="inst-owner-1", status="idle"):
+    """A live (non-terminal) owner instance.
+
+    The DEFAULT status is ``idle``: under the D8 instance-status guard a
+    notice to an owner whose status is ``running`` / ``waiting_children``
+    is DEFERRED (outcome ``deferred-instance-busy``), never dropped. The
+    delivery fixtures below therefore model an IDLE owner — the busy-owner
+    deferral itself is pinned by test_owner_tap_instance_busy.py.
+    """
     return SimpleNamespace(
         instance_id=instance_id, instance_metadata={}, status=status
     )

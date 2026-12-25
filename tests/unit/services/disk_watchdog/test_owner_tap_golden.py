@@ -1,10 +1,30 @@
 """GOLDEN — byte-identical owner-tap result pin (anomaly 730b2f9b).
 
-Derivation (run on the BASE tree, pre-change):
+ORIGINAL derivation (run on the BASE tree, pre-change):
   /home/nea/ensemble-src/.venv/bin/python -m tests.unit.services.disk_watchdog.test_owner_tap_golden --derive
 
 Base commit: ae57716f96ca4a2c3e3cea61ddc5a6e212599bbc
 Derivation date: 2026-12-22
+
+RE-DERIVATION (D8, 2026-12-25) — base commit
+b6aea735a9d5089a42f0bfb053797813567a0be7. The canonical venv's editable
+.pth points at a FOREIGN worktree, so PYTHONPATH MUST be pinned to the
+tree being derived and ``daemon.__file__`` MUST be printed (and checked)
+before deriving:
+
+  cd /home/nea/ensemble-src-wt-ari-d8-owner-tap-repin
+  PYTHONPATH=$PWD /home/nea/ensemble-src-wt-ari-wedge-d7d8/.venv/bin/python \
+    -c "import daemon; print(daemon.__file__)"
+  PYTHONPATH=$PWD /home/nea/ensemble-src-wt-ari-wedge-d7d8/.venv/bin/python \
+    -m tests.unit.services.disk_watchdog.test_owner_tap_golden --derive
+
+The D8 instance-status guard added ONE key to the scan result —
+``result.deferred_instance_busy`` (0 when nothing was deferred). The
+delivery owners were re-pinned from status "running" to "idle" (a busy
+owner is DEFERRED, never notified — that deferral is pinned by
+test_owner_tap_instance_busy.py). The ONLY payload delta versus the
+previous golden is the added ``"deferred_instance_busy": 0`` key; every
+other byte is unchanged.
 
 The test asserts ``json.dumps(collect(), sort_keys=True) ==
 json.dumps(GOLDEN, sort_keys=True)`` and PASSES on base. The collect()
@@ -146,7 +166,17 @@ class FakeService:
         self.fences = FakeFences()
 
 
-def _live_instance(instance_id, status="running"):
+def _live_instance(instance_id, status="idle"):
+    """A live (non-terminal) owner instance.
+
+    The DEFAULT status is ``idle``: under the D8 instance-status guard a
+    notice to an owner whose status is ``running`` / ``waiting_children``
+    is DEFERRED (outcome ``deferred-instance-busy``), never dropped. The
+    golden's delivery fixtures below therefore model an IDLE owner — the
+    busy-owner deferral itself is pinned by test_owner_tap_instance_busy.py.
+    The EXPLICIT terminal status (``completed``) below models the
+    dead-owner case and is left alone.
+    """
     return SimpleNamespace(instance_id=instance_id, instance_metadata={}, status=status)
 
 
@@ -260,12 +290,15 @@ def _build_context(engine, tmp_root):
     ]
 
     instances = [
-        _live_instance("inst-holder", "running"),
-        _live_instance("inst-hint", "running"),
-        _live_instance("inst-cwd", "running"),
+        # The DELIVERY owners are IDLE: under the D8 instance-status guard
+        # a notice to a busy owner (running / waiting_children) is DEFERRED,
+        # not delivered. The dead owner keeps its explicit terminal status.
+        _live_instance("inst-holder", "idle"),
+        _live_instance("inst-hint", "idle"),
+        _live_instance("inst-cwd", "idle"),
         _live_instance("inst-dead", "completed"),
-        _live_instance("inst-fail", "running"),
-        _live_instance("inst-pair", "running"),
+        _live_instance("inst-fail", "idle"),
+        _live_instance("inst-pair", "idle"),
     ]
 
     manager = FakeManager(
@@ -472,6 +505,7 @@ GOLDEN_JSON = r"""{
    "detail": "card created",
    "item_id": "board-1"
   },
+  "deferred_instance_busy": 0,
   "deferred_mid_cycle": 0,
   "enabled": true,
   "entries": [
