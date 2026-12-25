@@ -193,6 +193,66 @@ def test_parse_missing_returns_none():
     assert parse_reclaimed_bytes(None) == (None, [])
 
 
+# ── PD-4a split: only deleted bytes are credited ──────────────────────
+
+
+def test_parse_bytes_deleted_credited():
+    from daemon.services.disk_watchdog.lane_state import parse_reclaimed_bytes
+
+    # JSON envelope
+    import json
+
+    content = json.dumps(
+        {"metrics": {"bytes_deleted": 1234}, "actions_taken": ["delete"]}
+    )
+    assert parse_reclaimed_bytes(content) == (1234, ["delete"])
+    # bare regex
+    assert parse_reclaimed_bytes("bytes_deleted: 99") == (99, [])
+
+
+def test_parse_reclaimed_minus_archived_credited():
+    from daemon.services.disk_watchdog.lane_state import parse_reclaimed_bytes
+
+    import json
+
+    content = json.dumps(
+        {
+            "metrics": {
+                "bytes_reclaimed": 1000,
+                "bytes_archived": 400,
+            },
+            "actions_taken": ["archive"],
+        }
+    )
+    assert parse_reclaimed_bytes(content) == (600, ["archive"])
+    # floor at 0
+    assert parse_reclaimed_bytes(
+        "bytes_reclaimed: 10; bytes_archived: 50"
+    ) == (0, [])
+
+
+def test_parse_bytes_deleted_ignores_archived():
+    from daemon.services.disk_watchdog.lane_state import parse_reclaimed_bytes
+
+    import json
+
+    content = json.dumps(
+        {
+            "metrics": {"bytes_deleted": 7, "bytes_archived": 999},
+            "actions_taken": ["delete"],
+        }
+    )
+    assert parse_reclaimed_bytes(content) == (7, ["delete"])
+
+
+def test_parse_legacy_only_bytes_reclaimed_unchanged():
+    from daemon.services.disk_watchdog.lane_state import parse_reclaimed_bytes
+
+    # legacy-only reports credit the legacy figure verbatim
+    assert parse_reclaimed_bytes("bytes_reclaimed: 42") == (42, [])
+    assert parse_reclaimed_bytes("bytes_reclaimed = 7") == (7, [])
+
+
 # ── classify_outcome ───────────────────────────────────────────────────
 
 
