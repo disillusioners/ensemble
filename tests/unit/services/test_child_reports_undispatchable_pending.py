@@ -902,6 +902,7 @@ class TestUndispatchablePendingTasks:
     @pytest.mark.parametrize(
         "notice_source",
         [
+            "system:disk_watchdog_owner_tap",
             "system:schedule_fire_notify",
         ],
     )
