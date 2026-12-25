@@ -29,12 +29,29 @@ the tree stays pinned for hours (live: ``sonic-coder`` 75c97040,
 pending task 85937 = a ``system:disk_watchdog_owner_tap`` notice, job
 0d3ca443 ``queued`` forever).
 
-THE FIX (D8): ONE more conjunct on the SAME single COUNT query — the
+THE FIX (D8, R1): ONE more conjunct on the SAME single COUNT query — the
 ``P-C-UNDISPATCHABLE`` exclusion, applied UNCONDITIONALLY at BOTH call
 sites (like ``P-C-NOTICES-EXCLUDED``): a PENDING task whose linked
 (non-deleted) JobItem is ``queued`` AND whose age exceeds the NAMED
 grace bound ``P_C_DISPATCH_GRACE_SECONDS`` (BOUND to the repo's own
 ``DEFAULT_MIN_PENDING_AGE_SECONDS``) is NOT pending work.
+
+R2 (2026-12-25) — THE NARROWING: the R1 exclusion was SOURCE-AGNOSTIC,
+and that was its own defect. It is TRUE for a SYSTEM NOTICE task (the
+D8-C instance-status guard defers the notice, so its ticket is never
+admitted ⇒ it can never run a turn) and FALSE for a CLASS-D delivery
+(``source='api'`` — a real user message whose ticket is merely NOT YET
+admitted: the task WILL run a turn once the queue slot frees). Counting
+the CLASS-D task as dead work completed the child EARLY, dropped the
+user's message and left the tree pinned — the very wedge the R1 fix
+traded into.
+
+⇒ R2 narrows the exclusion to NOTICE-ORIGIN work. The DISCRIMINATOR is
+the ORIGIN of the work (the message's ``source``) — the signal that CAN
+NOT be true of the CLASS-D rows the exclusion must never touch. The
+CLAIM-SIDE gate (``daemon/repositories/task/repository.py``) stays
+BYTE-IDENTICAL: it is the queue's concurrency enforcement, not the
+completion guard's business.
 
 The grace bound is the PREMATURE-COMPLETION guard (incident 777eff96):
 a just-enqueued message is transiently ``queued`` and MUST still count
@@ -43,11 +60,15 @@ is no longer proof of life.
 
 THE PINS (this file):
 
-  D8-A  NON-ROOT — a pending task whose linked JobItem is ``queued`` and
-        older than the grace bound does NOT defer: the child reports to
-        its parent and completes. (RED at base.)
+  D8-A  NON-ROOT — a CLASS-D (``source='api'``) pending task whose
+        linked JobItem is ``queued`` and older than the grace bound
+        STILL COUNTS ⇒ the child still DEFERS
+        (``child_still_running_defer``) and stays RUNNING. (R2 RE-PIN
+        of the R1 D8-A, which encoded the DEFECTIVE source-agnostic
+        contract — a SEMANTIC re-pin, never a deletion, skip, xfail or
+        loosened assertion. RED at the R2 base by design.)
   D8-B  ROOT — the same shape at the ROOT guard: no
-        ``deferred_waiting_children``. (RED at base.)
+        ``deferred_waiting_children``. (UNCHANGED.)
   D8-C  CONTROL — a ``queued`` job that is YOUNGER than the grace bound
         still counts (it is transient) ⇒ still defers.
   D8-D  CONTROL — an ``active`` job still counts ⇒ still defers.
@@ -57,8 +78,17 @@ THE PINS (this file):
         JobItem ⇒ the task still counts ⇒ still defers.
   D8-G  PIN — the grace bound IS the repo's own constant (never a bare
         literal).
+  D8-I  NON-ROOT — the NOTICE shape (the notice-family source
+        ``system:schedule_fire_notify`` — the STABLE member of the
+        family) is EXCLUDED ⇒ the child reports to its parent and
+        completes. (The R1 D8-A's coverage, re-spelled.)
+  D8-J  ROOT — a CLASS-D (``source='api'``) shape ⇒ the ROOT still
+        DEFERS via its OWN-QUEUE leg (``root_waiting_children``),
+        never ``root_completed``.
 
-SENSITIVITY: dropping the new conjunct turns D8-A and D8-B RED.
+SENSITIVITY: the R2 narrowing is load-bearing — without it D8-A and
+D8-I both fail (the exclusion fires on the CLASS-D row too). Dropping
+the exclusion entirely turns D8-I and D8-J RED.
 
 FENCE: unit-only, hermetic — an in-memory SQLite engine (StaticPool),
 no PostgreSQL, no live DB, no daemon boot, no network, no lifecycle
@@ -342,8 +372,15 @@ def _seed_job_item(
     instance_id: str | None = None,
     deleted_at: str | None = None,
     message: str = "a queued job",
+    source: str = "api",
 ) -> str:
-    """Insert a JobItem row (the queue ticket the task is linked to)."""
+    """Insert a JobItem row (the queue ticket the task is linked to).
+
+    ``source`` is the ticket's OWN provenance marker (``'api'`` for a
+    CLASS-D delivery, the system-notice marker for a notice ticket) —
+    seeded consistently with the linked message's source so the pin
+    does not depend on WHICH provenance column the discriminator reads.
+    """
     with Session(engine) as session:
         session.add(
             JobItem(
@@ -351,7 +388,7 @@ def _seed_job_item(
                 agent_id="worker",
                 agent_dir="/tmp/worker",
                 message=message,
-                source="api",
+                source=source,
                 admission_state=admission_state,
                 instance_id=instance_id,
                 deleted_at=deleted_at,
@@ -359,6 +396,22 @@ def _seed_job_item(
         )
         session.commit()
     return job_id
+
+
+def _counted_pending_tasks(
+    service: ChildReportsService, engine: Engine, instance_id: str
+) -> int:
+    """The completion guard's PENDING-TASK COUNT for ``instance_id``.
+
+    The helper's call-site switch (``P-C-RECENCY-ROOT-ONLY``) is
+    resolved from a ContextVar whose DEFAULT is FAIL-CLOSED (no
+    recency) — i.e. exactly the NON-ROOT call site's semantics, the
+    ladder the D8 pins under test exercise. The two-argument call form
+    is the source's own call form, so the pins stay valid if the
+    helper grows an OPTIONAL argument.
+    """
+    with Session(engine) as session:
+        return service._count_actionable_pending_tasks(session, instance_id)
 
 
 def _instance_status(engine: Engine, instance_id: str) -> str | None:
@@ -394,19 +447,34 @@ _OLD_AGE_SECONDS = DEFAULT_MIN_PENDING_AGE_SECONDS + 60
 class TestUndispatchablePendingTasks:
     """D8-A..D8-G — the ``P-C-UNDISPATCHABLE`` conjunct of the seam."""
 
-    # ── D8-A ────────────────────────────────────────────────────────────────
-    def test_d8a_non_root_queued_job_task_does_not_defer(self, engine: Engine):
-        """D8-A — NON-ROOT: an UNDISPATCHABLE pending task does NOT defer.
+    # ── D8-A (R2 RE-PIN) ─────────────────────────────────────────────────
+    def test_d8a_non_root_queued_job_task_still_defers(self, engine: Engine):
+        """D8-A (R2 RE-PIN) — NON-ROOT: a CLASS-D task STILL DEFERS.
 
-        THE LIVE WEDGE (2026-12-24): parent P, child X (running); X's real
-        task COMPLETED; X still holds a PENDING task T2 whose linked
-        JobItem is still ``queued`` (never admitted ⇒ never claimable),
-        created well beyond the grace bound.
+        THE R2 DEFECT (2026-12-25 — the R1 fix's own blind spot): the R1
+        exclusion (``P-C-UNDISPATCHABLE``) was SOURCE-AGNOSTIC — it
+        treated EVERY aged PENDING task whose linked JobItem was still
+        ``queued`` as "never dispatchable". That is TRUE for a SYSTEM
+        NOTICE task (the D8-C instance-status guard defers the notice,
+        so its ticket is never admitted) and FALSE for a CLASS-D
+        delivery (``source='api'`` — a real user message whose ticket
+        is merely NOT YET admitted: the task WILL run a turn once the
+        queue slot frees). Counting the CLASS-D task as dead work
+        completed the child EARLY, dropped the user's message and left
+        the tree pinned — the very wedge the R1 fix traded into.
 
-        At the pre-fix base T2 is counted as "will run a turn" ⇒ the
-        NON-ROOT guard defers (``child_still_running_defer``) ⇒ RED.
+        THE R2 CONTRACT: the exclusion fires ONLY on NOTICE-ORIGIN work.
+        The DISCRIMINATOR is the ORIGIN of the work — the signal that
+        CANNOT be true of a CLASS-D row. So the SAME shape differs ONLY
+        in the message's ``source``:
 
-        After the fix the child reports to its parent and completes.
+          * ``source='api'``    ⇒ COUNTED (1) ⇒ the child STILL DEFERS.
+          * ``source=<notice>`` ⇒ NOT counted (0) ⇒ the child completes
+            (that is D8-I).
+
+        MEASURED AT THIS BASE (0422378dc): the count is 0 — the defect
+        reproduces ⇒ RED BY DESIGN (the integrator runs it GREEN at the
+        narrowed tip).
         """
         service = _build_child_reports_service(engine)
         parent_id = _seed_root_instance(engine)
@@ -420,18 +488,20 @@ class TestUndispatchablePendingTasks:
             task_type="process_message",
         )
 
-        # T2 — the pending task whose linked JobItem is still ``queued``.
-        notice_message_id = _seed_message_row(
+        # T2 — the CLASS-D pending task: the user's message, its ticket
+        # still ``queued`` (NOT yet admitted), created well beyond the
+        # grace bound.
+        api_message_id = _seed_message_row(
             engine,
             instance_id=child_id,
-            source="system:disk_watchdog_owner_tap",
-            status=MessageStatus.COMPLETED.value,
-            content="[system:disk_watchdog_owner_tap] owner tap",
+            source="api",
+            status=MessageStatus.READY.value,
+            content="a user message whose ticket was not admitted yet",
         )
         _, work_id = _seed_task(
             engine,
             instance_id=child_id,
-            message_id=notice_message_id,
+            message_id=api_message_id,
             age_seconds=_OLD_AGE_SECONDS,
         )
         _seed_job_item(
@@ -439,6 +509,17 @@ class TestUndispatchablePendingTasks:
             job_id=work_id,
             admission_state=AdmissionState.QUEUED.value,
             instance_id=child_id,
+            source="api",
+        )
+
+        # The COUNT the completion guard sees (NON-ROOT call-site
+        # semantics — the recency backstop is ROOT-only).
+        counted = _counted_pending_tasks(service, engine, child_id)
+        assert counted == 1, (
+            "D8-A: a CLASS-D ('api') pending task whose linked JobItem is "
+            "still 'queued' (NOT YET admitted — the queue slot is busy, so "
+            "the task WILL run a turn) MUST still count as pending work; "
+            f"got {counted!r}"
         )
 
         result = service._process_child_completion_db_sync(
@@ -447,23 +528,21 @@ class TestUndispatchablePendingTasks:
             last_content="assistant text",
         )
 
-        assert result.outcome != "child_still_running_defer", (
-            "D8-A: a pending task whose linked JobItem is still 'queued' "
-            "(never claimable — the queue-awareness guard) and older than "
-            "the grace bound must NOT defer the child's report to its "
-            f"parent; got {result.outcome!r}"
+        assert result.outcome == "child_still_running_defer", (
+            "D8-A: a CLASS-D pending task must still defer the child's "
+            f"report to its parent; got {result.outcome!r}"
         )
-        assert result.outcome == "regular_child_completed"
         assert result.parent_id == parent_id
-        report_sources = _report_rows_for_parent(engine, parent_id)
-        assert any(
-            src and src.startswith(f"internal_report:{child_id}:")
-            for src in report_sources
-        ), (
-            "D8-A: the child must have reported to its parent; rows="
-            f"{report_sources!r}"
+        assert _instance_status(engine, child_id) == InstanceStatus.RUNNING.value, (
+            "D8-A: a deferred child keeps its RUNNING status (NOT "
+            "completed) — the user's message is still queued"
         )
-        assert _instance_status(engine, child_id) == InstanceStatus.COMPLETED.value
+        assert not any(
+            src and src.startswith(f"internal_report:{child_id}:")
+            for src in _report_rows_for_parent(engine, parent_id)
+        ), (
+            "D8-A: a deferred child must NOT report to its parent yet"
+        )
 
     # ── D8-B ────────────────────────────────────────────────────────────────
     def test_d8b_root_queued_job_task_does_not_defer(self, engine: Engine):
@@ -817,4 +896,160 @@ class TestUndispatchablePendingTasks:
         assert DEFAULT_MIN_PENDING_AGE_SECONDS == 60, (
             "D8-G: the repo's age boundary is 60s — the sweep's re-notify "
             "threshold and the orphan rule share it"
+        )
+
+    # ── D8-I (R2) ─────────────────────────────────────────────────────────
+    @pytest.mark.parametrize(
+        "notice_source",
+        [
+            "system:schedule_fire_notify",
+        ],
+    )
+    def test_d8i_non_root_notice_queued_job_task_is_excluded(
+        self, engine: Engine, notice_source: str
+    ):
+        """D8-I — NON-ROOT: a NOTICE-origin queued task is EXCLUDED.
+
+        The MIRROR of D8-A: the SAME shape, the ONLY difference being
+        the ORIGIN of the work. A system notice that the D8-C
+        instance-status guard DEFERRED never gets its ticket admitted,
+        so its aged PENDING task is genuinely "never dispatchable" ⇒ it
+        is NOT pending work ⇒ the child reports to its parent and
+        completes (the R1 behaviour, preserved for the shape it was
+        written for).
+
+        The notice source is the repo's own system-notice provenance
+        marker ``system:schedule_fire_notify`` — the STABLE member of
+        the notice family (present under every variant of the narrowing;
+        the family also holds the watchdog sources ``system:watchdog`` /
+        ``system:watchdog:wedge`` and ``disk_watchdog``).
+
+        GREEN at the R2 base: the R1 source-agnostic exclusion already
+        excluded this shape (that is exactly what the re-pinned D8-A
+        used to assert).
+        """
+        service = _build_child_reports_service(engine)
+        parent_id = _seed_root_instance(engine)
+        child_id = _seed_child_instance(engine, parent_id=parent_id)
+
+        # X's REAL task — the turn that just ran (COMPLETED ⇒ not counted).
+        _seed_task(
+            engine,
+            instance_id=child_id,
+            status=TaskStatus.COMPLETED.value,
+            task_type="process_message",
+        )
+
+        # T2 — the NOTICE pending task: its ticket is still ``queued``
+        # (never admitted), created well beyond the grace bound.
+        notice_message_id = _seed_message_row(
+            engine,
+            instance_id=child_id,
+            source=notice_source,
+            status=MessageStatus.READY.value,
+            content=f"[{notice_source}] a system notice",
+        )
+        _, work_id = _seed_task(
+            engine,
+            instance_id=child_id,
+            message_id=notice_message_id,
+            age_seconds=_OLD_AGE_SECONDS,
+        )
+        _seed_job_item(
+            engine,
+            job_id=work_id,
+            admission_state=AdmissionState.QUEUED.value,
+            instance_id=child_id,
+            source=notice_source,
+        )
+
+        counted = _counted_pending_tasks(service, engine, child_id)
+        assert counted == 0, (
+            "D8-I: a NOTICE-origin pending task whose linked JobItem is "
+            "still 'queued' (the notice was deferred, so it can never be "
+            "admitted) is NOT pending work; got "
+            f"{counted!r}"
+        )
+
+        result = service._process_child_completion_db_sync(
+            instance_id=child_id,
+            completed_message_id="msg-unrelated",
+            last_content="assistant text",
+        )
+
+        assert result.outcome == "regular_child_completed", (
+            "D8-I: the child must report to its parent and complete; got "
+            f"{result.outcome!r}"
+        )
+        assert result.parent_id == parent_id
+        report_sources = _report_rows_for_parent(engine, parent_id)
+        assert any(
+            src and src.startswith(f"internal_report:{child_id}:")
+            for src in report_sources
+        ), (
+            "D8-I: the child must have reported to its parent; rows="
+            f"{report_sources!r}"
+        )
+        assert _instance_status(engine, child_id) == InstanceStatus.COMPLETED.value
+
+    # ── D8-J (R2) ─────────────────────────────────────────────────────────
+    def test_d8j_root_class_d_queued_job_task_still_defers_via_own_queue(
+        self, engine: Engine
+    ):
+        """D8-J — ROOT: a CLASS-D task ⇒ the ROOT still DEFERS.
+
+        The ROOT's OWN-QUEUE leg (its own READY message ⇒ work to do) is
+        the ROOT's backstop — the R2 narrowing must NOT let a CLASS-D
+        root complete while its own queue still holds work. The outcome
+        is the own-queue carve-out (``root_waiting_children`` — the
+        instance is re-parked ``waiting_children``), NEVER
+        ``root_completed``.
+
+        CONTROL at the ROOT: the ROOT's pre-existing recency backstop
+        (``P-C-RECENCY-ROOT-ONLY``) already excludes this old non-
+        deferred task, so the ROOT's pending-task count is 0 here and the
+        OWN-QUEUE leg is the deferring mechanism.
+        """
+        service = _build_child_reports_service(engine)
+
+        root_id = _seed_root_instance(engine)
+        api_message_id = _seed_message_row(
+            engine,
+            instance_id=root_id,
+            source="api",
+            status=MessageStatus.READY.value,
+            content="a user message whose ticket was not admitted yet",
+        )
+        _, work_id = _seed_task(
+            engine,
+            instance_id=root_id,
+            message_id=api_message_id,
+            age_seconds=_OLD_AGE_SECONDS,
+        )
+        _seed_job_item(
+            engine,
+            job_id=work_id,
+            admission_state=AdmissionState.QUEUED.value,
+            instance_id=root_id,
+            source="api",
+        )
+
+        result = service._process_child_completion_db_sync(
+            instance_id=root_id,
+            completed_message_id="msg-unrelated",
+            last_content="assistant text",
+        )
+
+        assert result.outcome == "root_waiting_children", (
+            "D8-J: a CLASS-D root whose own queue still holds work must "
+            "DEFER via the own-queue leg; got "
+            f"{result.outcome!r}"
+        )
+        assert result.outcome != "root_completed", (
+            "D8-J: a CLASS-D root must NEVER complete while its own queue "
+            f"holds work; got {result.outcome!r}"
+        )
+        assert _instance_status(engine, root_id) != InstanceStatus.COMPLETED.value, (
+            "D8-J: the ROOT must not be flipped to COMPLETED; got "
+            f"{_instance_status(engine, root_id)!r}"
         )
