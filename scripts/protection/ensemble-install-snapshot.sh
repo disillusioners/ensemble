@@ -27,29 +27,49 @@
 # are fresh inodes. Deliberate isolation property: snapshot inodes are NEVER
 # shared with the live tree, so in-place writes to the live tree cannot
 # corrupt a snapshot, and deletion of the live tree cannot touch snapshot
-# data. First snapshot is a full copy (tree ≈166 MB at commissioning).
-# NOTHING is excluded: .env (secrets), releases/state.json, data/ — a
-# restore reconstructs the full tree.
+# data. First snapshot is a full copy of the KEPT scope (≈314 MB apparent /
+# 13,570 files, measured 2026-12-25).
+#
+# SCOPE (Step 1, install-snapshot-scope): release payloads under
+# releases/v0.32.*/ are EXCLUDED from BOTH rsync branches (--exclude
+# '/releases/v0.32.*/'). They were 93.3% of the tree's file count (188,694 of
+# 202,264 files across 35 release dirs) and are re-stageable from their git
+# tag, so snapshotting spent ~94% of its stat budget on content retention
+# cannot prune. KEPT: .env (secrets), releases/state.json, releases/current
+# (the symlink itself, NOT its target), data/, .agents/shared/, archives/,
+# docs/, scripts/. A restore reconstructs the tree EXCEPT the release payload:
+# re-stage it from its git tag (scripts/upgrade/stage.sh --version <v>), and
+# expect releases/current to DANGLE until that re-stage (the snapshot keeps
+# the link, not the payload it points at). Residual traversal, deliberately
+# NOT excluded (operator decision pending): releases/.staging.v0.32.53.2708416
+# (5,527 files, leftover staging payload) and releases/journal-history
+# (4,720 files, the upgrade journal's rotated history — same class as
+# releases/state.json).
 #
 # Permissions: run as root; snapshot root /home/nea/.install-snapshots is
 # root:root mode 700 BECAUSE snapshots contain .env secrets and MUST NOT be
 # readable by the nea agent user.
 #
-# Retention: newest RETAIN=96 snapshots (96 × 30 min = 48 h at the timer
-# cadence; plan floor is 24 h = 48 snapshots, target 48 h). Cadence is 30 min
+# Retention: newest RETAIN=7 snapshots by default (Step 1 scope change; was
+# 96). At the 30-min timer cadence that is 3.5 h of history — NOT 7 days and
+# NOT the plan's 24 h floor (24 h = 48 snapshots). To keep the 24 h floor
+# under Step 1, set Environment=RETAIN=48 in the .service (this script reads
+# RETAIN from the env); see scripts/protection/README.md ("Step 1 scope
+# change") for the measured numbers and the full caveat. Cadence is 30 min
 # per the plan's prose (its `hourly.{0..N}` naming was a drafting artifact).
 #
 # Restore (runbook): stop the ensemble unit first, then as root:
 #   rsync -aHAX <snap-dir>/ /home/nea/agents-ensemble/
 #   chown -R <runtime-user>:<runtime-group> /home/nea/agents-ensemble
-# (runtime user is nea:nea today; ensemble:ensemble after Layer 1 arms),
-# then start the unit and verify livez.
+# (runtime user is nea:nea today; ensemble:ensemble after Layer 1 arms), then
+# re-stage the release payload from its git tag, then start the unit and
+# verify livez.
 # ============================================================================
 set -euo pipefail
 
 SNAP_ROOT="/home/nea/.install-snapshots"
 SRC="/home/nea/agents-ensemble"
-RETAIN="${RETAIN:-96}"              # 48h target at 30-min cadence
+RETAIN="${RETAIN:-7}"
 MIN_FREE_MB="${MIN_FREE_MB:-5120}"  # never fill the host while protecting it
 TAG="ensemble-install-snapshot"
 
@@ -83,10 +103,18 @@ mkdir -p "$tmp"
 # Link-dest = newest existing snapshot (names are UTC-sortable → sort = time order)
 prev="$(ls -1d "$SNAP_ROOT"/snap-* 2>/dev/null | sort | tail -1 || true)"
 
+# Step 1 scope (install-snapshot-scope): release payloads are excluded from
+# BOTH branches — a v0.32.* release dir is 93.3% of the tree's file count
+# (188,694 of 202,264 files) and is re-stageable from its git tag. See the
+# header SCOPE note + scripts/protection/README.md ("Step 1 scope change").
+EXCLUDES=(
+  --exclude '/releases/v0.32.*/'
+)
+
 if [ -n "$prev" ]; then
-    rsync -aHAX --delete --link-dest="$prev" "$SRC/" "$tmp/"
+    rsync -aHAX --delete "${EXCLUDES[@]}" --link-dest="$prev" "$SRC/" "$tmp/"
 else
-    rsync -aHAX "$SRC/" "$tmp/"
+    rsync -aHAX "${EXCLUDES[@]}" "$SRC/" "$tmp/"
 fi
 
 mv "$tmp" "$dest"   # atomic publish (same-filesystem rename)

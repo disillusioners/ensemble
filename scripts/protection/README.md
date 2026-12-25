@@ -152,12 +152,24 @@ sudo systemctl restart ensemble-install-snapshot.timer
 sudo systemctl enable --now ensemble-install-snapshot.timer
 ```
 
+FIRST-RUN side effect the operator MUST know (Step 1 scope change): the prune
+drops the 96 old snapshots to 7 (≈18 GB freed) and the newest snapshots no
+longer contain the release payloads.
+
 **verify live == repo (expect EMPTY output after deploy):**
 
 ```bash
 diff /usr/local/sbin/ensemble-install-snapshot.sh scripts/protection/ensemble-install-snapshot.sh
 diff /etc/systemd/system/ensemble-install-snapshot.service scripts/protection/ensemble-install-snapshot.service
 diff /etc/systemd/system/ensemble-install-snapshot.timer   scripts/protection/ensemble-install-snapshot.timer
+```
+
+**verify the effect (after a Step-1 deploy):**
+
+```bash
+journalctl -u ensemble-install-snapshot.service -n 20 --no-pager | grep -i consumed   # expect single-digit seconds, not 10min
+find /home/nea/agents-ensemble -type f | wc -l                              # ~13,570 after the prune
+du -sh /home/nea/.install-snapshots                                            # ~hundreds of MB, not 20 GB
 ```
 
 **restore re-test (SCRATCH DESTINATION ONLY, never the live tree):**
@@ -167,6 +179,21 @@ sudo rsync -aHAX /home/nea/.install-snapshots/<snap-dir>/ <scratch-dest>/
 # NEVER target /home/nea/agents-ensemble with the re-test
 ```
 
+**real restore path (when actually restoring) + the release payload re-staged
+from its git tag (§7.4):**
+
+```bash
+sudo systemctl stop ensemble-main
+sudo rsync -aHAX <snap-dir>/ /home/nea/agents-ensemble/
+sudo chown -R nea:nea /home/nea/agents-ensemble
+cd /home/nea/ensemble-src && scripts/upgrade/stage.sh --version <v>   # re-stage the payload from its tag
+sudo systemctl start ensemble-main
+```
+
+DANGLING `releases/current` consequence: the snapshot keeps the symlink but
+NOT its target, so after a restore the link dangles until the payload is
+re-staged.
+
 **rollback:**
 
 ```bash
@@ -175,6 +202,79 @@ cd <repo>/scripts/protection
 sudo install -o root -g root -m 755 ensemble-install-snapshot.sh /usr/local/sbin/
 sudo systemctl restart ensemble-install-snapshot.timer
 ```
+
+## Step 1 scope change — ensemble-install-snapshot (measured 2026-12-25)
+
+The root unit `ensemble-install-snapshot.{service,timer}` runs
+`rsync -aHAX --link-dest` over the WHOLE install tree every 30 min — stat-ing
+~200k files (98% of them release-payload content that retention cannot prune)
+to record ~10 MB of change, at 35.9% of a core, 24/7. Step 1 (this change)
+excludes the release payloads (`--exclude '/releases/v0.32.*/'`) from BOTH
+rsync call sites and drops the default retention 96 → 7.
+
+Measured before/after (read-only `--stats` dry-runs against the live tree,
+2026-12-25):
+
+BEFORE — `rsync -aHAXn --stats /home/nea/agents-ensemble/ <scratch>/`:
+
+| Metric | Value |
+|---|---|
+| Number of regular files transferred | 202,264 |
+| Total file size | 6,295,358,270 B |
+| wall | 9.98 s |
+| max RSS | 21,096 KB |
+
+AFTER — `rsync -aHAXn --stats --exclude '/releases/v0.32.*/' /home/nea/agents-ensemble/ <scratch>/`:
+
+| Metric | Value |
+|---|---|
+| Number of regular files transferred | 13,570 |
+| Total file size | 329,681,453 B |
+| wall | 0.67 s |
+| max RSS | 8,112 KB |
+
+find cross-check (EXACT match to the rsync regular-file counts):
+`find . -type f | wc -l` = **202,264** before;
+`find . -path './releases/v0.32.*' -prune -o -type f -print | wc -l` =
+**13,570** after. **188,694 files excluded** (35 dirs `releases/v0.32.*`),
+**93.3% cut, ~15× faster traversal**.
+
+### RULING 2 — retention caveat (implemented 96 → 7 exactly as commissioned; consequence stated)
+
+Under Step 1 the timer is STILL EVERY 30 MIN, so the new default `RETAIN=7`
+holds **3.5 h of history, NOT 7 days**, and it BREAKS the plan floor of
+**24 h (= 48 snapshots)** named in the script's own header. The one-line
+operator knob that keeps the 24 h floor under Step 1:
+
+```
+# in /etc/systemd/system/ensemble-install-snapshot.service
+Environment=RETAIN=48
+```
+
+(the script already reads `RETAIN` from the env; this change does NOT add the
+line — it documents the knob.)
+
+### RULING 3 — residual traversal, deliberately NOT excluded (operator decision pending)
+
+Two `releases/` subtrees fall OUTSIDE the `/releases/v0.32.*` glove and remain
+in every snapshot. Broadening the exclude to cover them was RULED OUT for this
+step; they are measured and reported instead:
+
+| Residual path | Files | What it is | Operator decision |
+|---|---|---|---|
+| `releases/.staging.v0.32.53.2708416` | 5,527 | a leftover staging payload | deletable staging leftover; drop it from the tree or exclude it — operator's call |
+| `releases/journal-history` | 4,720 | the upgrade journal's rotated history — same class as `releases/state.json`, which §10 forbids dropping | excluding it needs the SAME decision as excluding state.json — not taken here |
+
+### Consequences of Step 1 the operator must know
+
+- **Dangling `releases/current`:** the snapshot keeps the `releases/current`
+  SYMLINK but NOT the payload it points at (the target `releases/v0.32.*` dir
+  is excluded), so after a restore the link DANGLES until the payload is
+  re-staged from its git tag (`scripts/upgrade/stage.sh --version <v>`).
+- **Retention history shrinks to 3.5 h** unless the operator sets
+  `Environment=RETAIN=48` (RULING 2 above).
+- **Restore no longer reconstructs the release payload** — re-stage it from
+  its git tag (runbook "real restore path" above).
 
 ## D2 — privileged PROCESS census helper (AUTHORED 2026-12-08; NOT INSTALLED)
 

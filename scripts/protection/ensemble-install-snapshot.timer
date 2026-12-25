@@ -5,7 +5,7 @@
 # scripts/protection/README.md for the deployment map + enable commands.
 # ────────────────────────────────────────────────────────────────────────
 [Unit]
-Description=Run ensemble install-tree snapshot every 30 minutes (Layer 3, 30-min cadence per plan prose; 48h retention held by the script)
+Description=Run ensemble install-tree snapshot every 30 minutes (Layer 3, 30-min cadence per plan prose; retention = RETAIN snapshots, held by the script)
 
 [Timer]
 # Cadence 30 min (plan's `hourly.{0..N}` naming was a drafting artifact — 30 min wins)
