@@ -190,11 +190,14 @@ this HANDOFF's header carries the real TIP/counts and the REAL merge order (1,2,
 12. **The resume-over-limit window is real:** `concurrency_limit + R` non-paused holders, R = paused-then-resumed.
     Bounded and documented; the fix seam is named (What changed 3). NOT fixed here.
 13. **TRACED (the reviewer's open question): the fate of a PENDING task whose JobItem `start_job` ABORTS on a
-    COMPLETED instance.** The claim gate excludes PAUSED/TERMINATED instances but NOT COMPLETED — however the
-    task is NOT claimable in practice, because the claim path only considers instances in the live set
-    (running / paused / waiting_children). The abort path transitions ONLY the JobItem (queued → done) and
-    returns None; the PENDING Task row is left ORPHANED until a recovery sweep cancels it. No data loss, no
-    double-drive — but an orphaned row is the residue. Named follow-up: cancel the Task in the abort path.
+    COMPLETED instance.** (corrected 2026-12-25) The claim gate excludes PAUSED/TERMINATED instances but NOT
+    COMPLETED — and it does NOT whitelist a live set (running / paused / waiting_children); that triple is the
+    `_LIVE_INSTANCE_NOT_EXISTS_GUARD` in `reconcile_turn_mirror`, a different site. The abort path transitions
+    ONLY the JobItem (queued → done) and returns None; the PENDING Task row is NOT touched and is left
+    ORPHANED until the recovery sweep cancels it — `JobRecoveryService.reconcile_drift_states` Pattern (d)
+    ("orphan_pending_terminal_job"), via `cancel_pending_tasks_for_instance`, running on the recovery cadence
+    (NOT at abort time; wired in `daemon/api.py`). No data loss, no double-drive — but an orphaned row is the
+    residue. Named follow-up: cancel the Task in the abort path.
 14. **The terminal-write census anchors drift further.** `child_reports.py` grew 7937 → 8074 lines (+137) in R2;
     `tests/job_queue/test_terminal_write_census.py` pins notify sites by line number (±5) and is RED AT BASE
     with the identical stale-anchor list (23 entries, `child_reports.py:3941` and `:5457` among them). This
