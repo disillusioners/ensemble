@@ -822,36 +822,71 @@ def test_lane_disk_sweep_marker_integrity():
     # revert "version: 1.2.0" -> "version: 1.1.0" => the v1.1.0 row
     # byte-for-byte (23,563 B, sha256 b7a23d94...1e72).
     raw = path.read_bytes()
-    # (c0) strip the NEW 2026-12-25 block BY NAME first.
-    s25 = raw.find(b"<!-- BEGIN ADDED 2026-12-25")
-    assert s25 != -1, "the 2026-12-25 ADDED block is missing"
-    e25 = raw.find(b"<!-- END ADDED 2026-12-25", s25)
-    assert e25 != -1, "the 2026-12-25 ADDED block is unterminated"
-    eol25 = raw.find(b"\n", e25)
-    end25 = eol25 + 1 if eol25 != -1 else len(raw)
-    s01_first = raw.find(b"<!-- BEGIN ADDED")
-    assert s01_first != -1 and s01_first < s25 or s01_first == s25, "ordering"
-    stripped25 = raw[:s25] + raw[end25:]
-    # (c) strip the 2026-12-03 block BY NAME.
-    s03 = stripped25.find(b"<!-- BEGIN ADDED 2026-12-03")
+
+    def _strip_block(text, begin_marker, end_marker, eat_blank_line):
+        """Strip one ADDED block BY NAME.
+
+        ``eat_blank_line`` also removes the SINGLE blank line that precedes
+        the BEGIN marker.  That blank line is load-bearing for the byte
+        arithmetic: stripping the 2026-12-10 block WITHOUT it leaves 23,564
+        bytes (one too many) and the wrong digest.
+        """
+        s = text.find(begin_marker)
+        assert s != -1, "ADDED block missing: %r" % begin_marker
+        e = text.find(end_marker, s)
+        assert e != -1, "ADDED block unterminated: %r" % begin_marker
+        eol = text.find(b"\n", e)
+        stop = eol + 1 if eol != -1 else len(text)
+        start = s
+        if eat_blank_line:
+            assert text[s - 1 : s] == b"\n", (
+                "no blank line precedes %r" % begin_marker
+            )
+            assert text[s - 2 : s - 1] == b"\n", (
+                "no blank line precedes %r" % begin_marker
+            )
+            start = s - 1
+        return text[:start] + text[stop:]
+
+    # (c0) strip the 2026-12-25 block BY NAME, together with the single blank
+    # line that precedes its BEGIN marker.
+    stripped25 = _strip_block(
+        raw, b"<!-- BEGIN ADDED 2026-12-25", b"<!-- END ADDED 2026-12-25 -->", True
+    )
+    # (c0b) strip the 2026-12-10 block BY NAME, together with the single blank
+    # line that precedes its BEGIN marker.  The 2026-12-10 lane added its
+    # block but never added a strip step for it, so this chain was missing a
+    # step and the pin has been red since 2026-12-10.
+    stripped10 = _strip_block(
+        stripped25, b"<!-- BEGIN ADDED 2026-12-10", b"<!-- END ADDED 2026-12-10 -->", True
+    )
+    # (c) strip the 2026-12-03 block BY NAME — first-find would grab the
+    # 2026-12-01 block, which appears EARLIER in the file — then revert
+    # "version: 1.3.0" -> "version: 1.1.0" => the v1.1.0 row byte-for-byte
+    # (23,563 B, sha256 b7a23d94...1e72).
+    s03 = stripped10.find(b"<!-- BEGIN ADDED 2026-12-03")
     assert s03 != -1, "the 2026-12-03 ADDED block is missing"
-    e03 = stripped25.find(b"<!-- END ADDED 2026-12-03", s03)
+    e03 = stripped10.find(b"<!-- END ADDED 2026-12-03", s03)
     assert e03 != -1, "the 2026-12-03 ADDED block is unterminated"
-    eol03 = stripped25.find(b"\n", e03)
-    end03 = eol03 + 1 if eol03 != -1 else len(stripped25)
-    s01_first2 = stripped25.find(b"<!-- BEGIN ADDED")
-    assert s01_first2 != -1 and s01_first2 < s03, (
+    eol03 = stripped10.find(b"\n", e03)
+    end03 = eol03 + 1 if eol03 != -1 else len(stripped10)
+    s01_first = stripped10.find(b"<!-- BEGIN ADDED")
+    assert s01_first != -1 and s01_first < s03, (
         "the 2026-12-01 block precedes the 2026-12-03 block: a first-find "
         "strip takes the WRONG block, so this chain strips BY NAME"
     )
-    stripped03 = stripped25[:s03] + stripped25[end03:]
+    stripped03 = stripped10[:s03] + stripped10[end03:]
     v11 = "b7a23d9415e693e4286f4d9f25d01b25ec2391ada701d25663ffca73d8521e72"
+    # the version revert is load-bearing: the stripped text alone is NOT the
+    # v1.1.0 row (same byte count, different version line)
     assert len(stripped03) == 23563
     assert hashlib.sha256(stripped03).hexdigest() != v11
     recovered11 = stripped03.replace(b"version: 1.3.0", b"version: 1.1.0", 1)
     assert len(recovered11) == 23563
     assert hashlib.sha256(recovered11).hexdigest() == v11
-    # (d) strip the 2026-12-01 block => 8,482 B / 79dfd220...
+    # (d) chain step 4: from the recovered v1.1.0 row, strip the 2026-12-01
+    # block => 8,482 B / 79dfd220..., then revert
+    # "version: 1.1.0" -> "version: 1.0.0" => the base digest.
     s01 = recovered11.find(b"<!-- BEGIN ADDED 2026-12-01")
     assert s01 != -1, "the 2026-12-01 ADDED block is missing"
     e01 = recovered11.find(b"<!-- END ADDED 2026-12-01", s01)

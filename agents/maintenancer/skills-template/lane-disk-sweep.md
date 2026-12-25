@@ -265,6 +265,19 @@ The five ranked structural fixes are REPORTED, never swept by me:
 5. Worktree census drift — census rows plus an auto-flag for trees idle more than 7 days, merged and clean.
 
 Each of these is routed to the lane or team that owns it; I do not apply them.
+
+<!-- BEGIN ADDED 2026-12-10 BY THE TMP-UNATTENDED SWEEP PACK LANE (module tmpcls-pack) - NOT PRESENT IN THE PORTED ROW. This block ADDS ONE section for the tmp-first-level-unattended class; it does not alter the frontmatter version line or any existing block. -->
+
+## tmp-first-level-unattended class (added 2026-12-10)
+
+- **Class key:** `tmp-first-level-unattended`.
+- **Dry-run-first invocation:** run the sweep in dry-run (the default) against `/tmp` first; review the VERDICT LINES + SUMMARY before any apply (the manifest is written at apply time, before removal).
+- **Apply interlock:** `--apply --confirm-tmp-sweep`. A non-`/tmp` root additionally needs `--allow-non-tmp-root` (test-only).
+- **.git rationale:** `.git`-marked directories are open-source repos pulled for investigation (QnA / mining external experience); they are work in progress and may be the only local copy of an in-flight investigation, so they are never age-swept.
+- **Actuation (PENDING):** the live schedule row `disk-threshold-maintenance-90` (a DB row OUTSIDE this repo) is the actuator — its task message must NAME the class key `tmp-first-level-unattended`; that change is PENDING (the front door applies it after this artifact ships), so until it lands the class is declared-but-inert. No new cron — the existing disk sweep schedule carries it. (The budget table row, `tmp-first-level-unattended` in `scripts/maintenance/disk_class_budget.py`, is the POLICY declaration of the class, not the selector.)
+
+<!-- END ADDED 2026-12-10 -->
+
 <!-- BEGIN ADDED 2026-12-25 BY THE DISK-WATCHDOG RECLAIM FIX - NOT PRESENT IN THE PORTED ROW. This block ADDS the reclaim-same-filesystem retirement rule; it does not alter the frontmatter version line or any existing block. -->
 
 ## reclaim-same-filesystem retired (added 2026-12-25)
