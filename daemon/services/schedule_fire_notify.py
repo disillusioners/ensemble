@@ -156,8 +156,11 @@ async def _worker(
         # A schedule fire into a BUSY creator must not durable-enqueue:
         # the enqueue mints a PENDING Task on an instance that is already
         # mid-turn, and that task can never dispatch (the D8 circular
-        # wait).  The notice is DEFERRED, never dropped — the schedule
-        # fire is best-effort and the next recurrence re-offers it.
+        # wait).  The occurrence is RECORDED AS DROPPED here —
+        # _metrics.record_dropped is called with reason=creator_busy:<status>
+        # (CreatorReceipt.skipped_reason="instance-busy") and the worker
+        # returns.  Nothing re-offers a one-shot fire; only a recurring
+        # schedule re-offers the notice on its next recurrence.
         busy, busy_status = await _creator_is_busy(manager, creator_instance_id)
         if busy:
             receipt = CreatorReceipt(
