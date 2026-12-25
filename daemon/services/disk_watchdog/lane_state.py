@@ -21,6 +21,22 @@ state machine must record it once.
 Import direction: THIS module imports ``storage`` (never the reverse) —
 ``storage`` owns the raw row reads/writes, this module owns the policy.
 All stamps are naive-UTC ISO-8601 TEXT (the package's TZ posture).
+
+Reclaim credit rule (PD-4a split): a lane's reclaimed bytes are credited
+as DELETED bytes only. A same-filesystem move frees zero bytes, so
+archived bytes are NEVER a reclaim. ``parse_reclaimed_bytes`` credits:
+
+* ``bytes_deleted`` alone -> that figure (``bytes_archived`` ignored);
+* ``bytes_reclaimed`` + ``bytes_archived`` -> ``bytes_reclaimed -
+  bytes_archived`` (floored at 0);
+* ``bytes_reclaimed`` alone (legacy) -> the legacy figure verbatim
+  (uncorroborated — the split was not reported; named in release notes);
+* ``bytes_archived`` alone -> 0 (archived bytes are never credited).
+
+``bytes_reclaimed`` on its own is therefore uncorroborated: a lane that
+only moved files can still report a large ``bytes_reclaimed`` and pass
+the no-op threshold, so the split keys must be reported for the credit
+to be trustworthy.
 """
 
 from __future__ import annotations
@@ -181,6 +197,10 @@ def record_outcome(
 _FENCE_RE = re.compile(r"```[A-Za-z0-9_-]*[ \t]*\r?\n?(.*?)```", re.DOTALL)
 #: The bytes key, JSON (``"bytes_reclaimed": 123``) or prose (``= 123``).
 _BYTES_RE = re.compile(r"bytes_reclaimed[\"']?\s*[:=]\s*(\d+)")
+#: Deleted bytes (the credited figure): a real delete frees space.
+_BYTES_DELETED_RE = re.compile(r"bytes_deleted[\"']?\s*[:=]\s*(\d+)")
+#: Archived bytes (NEVER credited): a same-filesystem move frees zero bytes.
+_BYTES_ARCHIVED_RE = re.compile(r"bytes_archived[\"']?\s*[:=]\s*(\d+)")
 #: The actions key as a bracketed list in prose.
 _ACTIONS_LIST_RE = re.compile(
     r"actions_taken[\"']?\s*[:=]\s*\[([^\]]*)\]", re.DOTALL
@@ -218,6 +238,66 @@ def _find_bytes(obj) -> int | None:
     return None
 
 
+def _find_bytes_deleted(obj) -> int | None:
+    """The first ``bytes_deleted`` integer anywhere in a JSON value."""
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            if key == "bytes_deleted":
+                try:
+                    return int(value)
+                except (TypeError, ValueError):
+                    return None
+        for value in obj.values():
+            found = _find_bytes_deleted(value)
+            if found is not None:
+                return found
+    elif isinstance(obj, list):
+        for item in obj:
+            found = _find_bytes_deleted(item)
+            if found is not None:
+                return found
+    return None
+
+
+def _find_bytes_archived(obj) -> int | None:
+    """The first ``bytes_archived`` integer anywhere in a JSON value."""
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            if key == "bytes_archived":
+                try:
+                    return int(value)
+                except (TypeError, ValueError):
+                    return None
+        for value in obj.values():
+            found = _find_bytes_archived(value)
+            if found is not None:
+                return found
+    elif isinstance(obj, list):
+        for item in obj:
+            found = _find_bytes_archived(item)
+            if found is not None:
+                return found
+    return None
+
+
+def _credit_from_values(deleted, archived, reclaimed) -> int | None:
+    """Apply the reclaim-credit rule to the three extracted figures.
+
+    ``bytes_deleted`` wins (archived ignored); otherwise
+    ``bytes_reclaimed - bytes_archived`` (floor 0) when both present;
+    otherwise the legacy ``bytes_reclaimed`` figure; archived-only -> 0.
+    """
+    if deleted is not None:
+        return int(deleted)
+    if reclaimed is not None:
+        if archived is not None:
+            return max(0, int(reclaimed) - int(archived))
+        return int(reclaimed)
+    if archived is not None:
+        return 0
+    return None
+
+
 def _find_actions(obj) -> list:
     """The first ``actions_taken`` list anywhere in a JSON value."""
     if isinstance(obj, dict):
@@ -252,20 +332,29 @@ def _actions_from_text(text: str) -> list:
 
 
 def _from_json_value(value) -> tuple[int | None, list]:
-    """(bytes, actions) from a parsed JSON value, descending envelopes."""
+    """(credited bytes, actions) from a parsed JSON value, descending envelopes."""
     if isinstance(value, str):
         inner = _try_json(value)
         if inner is not None:
             return _from_json_value(inner)
-        match = _BYTES_RE.search(value)
-        if match:
-            return int(match.group(1)), _actions_from_text(value)
+        deleted_m = _BYTES_DELETED_RE.search(value)
+        archived_m = _BYTES_ARCHIVED_RE.search(value)
+        reclaimed_m = _BYTES_RE.search(value)
+        if deleted_m or archived_m or reclaimed_m:
+            deleted = int(deleted_m.group(1)) if deleted_m else None
+            archived = int(archived_m.group(1)) if archived_m else None
+            reclaimed = int(reclaimed_m.group(1)) if reclaimed_m else None
+            credit = _credit_from_values(deleted, archived, reclaimed)
+            return credit, _actions_from_text(value)
         return None, []
     if isinstance(value, dict):
-        found = _find_bytes(value)
+        deleted = _find_bytes_deleted(value)
+        archived = _find_bytes_archived(value)
+        reclaimed = _find_bytes(value)
+        credit = _credit_from_values(deleted, archived, reclaimed)
         actions = _find_actions(value)
-        if found is not None or actions:
-            return found, actions
+        if credit is not None or actions:
+            return credit, actions
         # The turn-result envelope: {"success":…, "content": "<agent text>"}.
         for key in ("content", "message", "result", "text", "output"):
             inner = value.get(key)
@@ -317,7 +406,7 @@ def _json_object_spans(text: str, max_attempts: int = 50):
 
 
 def parse_reclaimed_bytes(content: object) -> tuple[int | None, list]:
-    """Tolerantly extract ``(reclaimed_bytes, actions_taken)``.
+    """Tolerantly extract ``(credited_bytes, actions_taken)``.
 
     The PD-4a block lives inside the agent's FREE TEXT (the turn's last
     assistant message), not in a structured column. Tiers, in order:
@@ -326,11 +415,21 @@ def parse_reclaimed_bytes(content: object) -> tuple[int | None, list]:
        ``{"success":true,"message_id":…,"content":"<agent text>"}`` is
        descended into; a JSON-encoded inner string is re-parsed);
     2. a fenced ```` ```json ```` block inside the text;
-    3. the first embedded JSON object carrying ``metrics.bytes_reclaimed``;
-    4. a bare regex ``bytes_reclaimed["']?\\s*[:=]\\s*(\\d+)``.
+    3. the first embedded JSON object carrying the metrics block;
+    4. a bare regex over ``bytes_deleted`` / ``bytes_archived`` /
+       ``bytes_reclaimed``.
+
+    Credit rule (PD-4a split): archived bytes are NOT reclaimed — a
+    same-filesystem move frees zero bytes. ``bytes_deleted`` wins;
+    ``bytes_reclaimed`` + ``bytes_archived`` credits their difference
+    (floored at 0); a lone ``bytes_reclaimed`` (legacy, uncorroborated)
+    credits that figure verbatim; ``bytes_archived`` alone credits 0.
+    A report carrying only the legacy ``bytes_reclaimed`` key is
+    uncorroborated — that residual is named in the release notes, not
+    hidden.
 
     A miss returns ``(None, [])`` → the caller classifies no-op →
-    backoff (fail-closed toward the anti-runaway deadline).
+    backoff (fail-closed toward the anti-runaway deadline). Never raises.
     """
     text = content if isinstance(content, str) else ""
     if not text.strip():
@@ -353,13 +452,24 @@ def parse_reclaimed_bytes(content: object) -> tuple[int | None, list]:
             found, actions = _from_json_value(inner)
             if found is not None:
                 return found, actions
-        match = _BYTES_RE.search(body)
-        if match:
-            return int(match.group(1)), _actions_from_text(body)
+        # Prose credit in the fenced body (any of the three keys).
+        d_m = _BYTES_DELETED_RE.search(body)
+        a_m = _BYTES_ARCHIVED_RE.search(body)
+        r_m = _BYTES_RE.search(body)
+        if d_m or a_m or r_m:
+            deleted = int(d_m.group(1)) if d_m else None
+            archived = int(a_m.group(1)) if a_m else None
+            reclaimed = int(r_m.group(1)) if r_m else None
+            credit = _credit_from_values(deleted, archived, reclaimed)
+            return credit, _actions_from_text(body)
 
     # Tier 3: the first embedded JSON object carrying the metrics block.
     for span in _json_object_spans(text):
-        if "bytes_reclaimed" not in span:
+        if (
+            "bytes_reclaimed" not in span
+            and "bytes_deleted" not in span
+            and "bytes_archived" not in span
+        ):
             continue
         inner = _try_json(span)
         if inner is None:
@@ -369,9 +479,15 @@ def parse_reclaimed_bytes(content: object) -> tuple[int | None, list]:
             return found, actions
 
     # Tier 4: the bare regex.
-    match = _BYTES_RE.search(text)
-    if match:
-        return int(match.group(1)), _actions_from_text(text)
+    d_m = _BYTES_DELETED_RE.search(text)
+    a_m = _BYTES_ARCHIVED_RE.search(text)
+    r_m = _BYTES_RE.search(text)
+    if d_m or a_m or r_m:
+        deleted = int(d_m.group(1)) if d_m else None
+        archived = int(a_m.group(1)) if a_m else None
+        reclaimed = int(r_m.group(1)) if r_m else None
+        credit = _credit_from_values(deleted, archived, reclaimed)
+        return credit, _actions_from_text(text)
     return None, []
 
 
