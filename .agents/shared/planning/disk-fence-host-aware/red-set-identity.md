@@ -1,7 +1,7 @@
 # Red-set identity — post-fix-round-1 tip
 
 Base: `f521913e57cc0c7063c6ec2d0291e3f7aa2e9f04` (v0.32.148).
-Tip: `c635dc251e893bf8e9adf3957c4487e562118d89` (post-fix-round-1, 10 commits after 4aa311757).
+Tip: `1267f9da24e822c1530101c7dac521613d0aeab9` (post-fix-round-1, 10 commits after 4aa311757).
 
 ## Node-id table (base f521913e5 vs tip 37cdfa2c7)
 
