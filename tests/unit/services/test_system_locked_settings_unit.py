@@ -60,6 +60,7 @@ LOCKED = {
     "limits.disk_watchdog_owner_notice_enabled",
     "limits.disk_watchdog_owner_size_floor_bytes",
     "limits.disk_watchdog_deleted_open_alert_bytes",
+    "limits.disk_watchdog_stage_tree_repo",
 }
 
 ORDINARY = "limits.worker_pool_size"
@@ -83,13 +84,13 @@ def test_locked_set_is_enumerated_from_the_registry():
     assert registry_watchdog == SYSTEM_LOCKED_KEYS
 
 
-def test_managed_keys_census_stays_forty_five():
+def test_managed_keys_census_stays_forty_six():
     """disk-cleanup-v2 adds SEVEN watchdog knobs (35 -> 42), R10 the
     deleted-open alert threshold (42 -> 43), pok-store-tooling the
     POK family admission bound (43 -> 44) and S2 the legacy-Q&A-template
     conversion kill switch (44 -> 45) — a count change must be
     deliberate."""
-    assert len(MANAGED_KEYS) == 45
+    assert len(MANAGED_KEYS) == 46
 
 
 def test_is_locked_and_indicator():

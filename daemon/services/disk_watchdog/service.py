@@ -280,6 +280,8 @@ class DiskWatchdogService:
         # W-3: on-loop hand-off tasks — TRACKED so ``disarm`` drains them
         # and a failure can be escalated to an ALERT (never log-only).
         self._onloop_tasks: set = set()
+        # M3a: last stage-tree census result (for status() view).
+        self._last_stage_tree_census: Any = None
 
     # ── lifecycle ───────────────────────────────────────────────────────
 
@@ -432,6 +434,43 @@ class DiskWatchdogService:
 
     # ── the tick → follow-through handoff ───────────────────────────────
 
+    def _stage_tree_census(self):
+        """Run the stage-tree census (never raises). Emits ONE caution
+        notice per disabled/failed read (never silent)."""
+        try:
+            from .stage_tree_census import census_stage_trees
+
+            res = census_stage_trees(repo_root=getattr(self.config, "stage_tree_repo", ""))
+        except Exception as exc:  # noqa: BLE001
+            from .stage_tree_census import StageTreeCensus
+
+            res = StageTreeCensus(count=0, members=(), error=str(exc), enabled=False)
+        self._last_stage_tree_census = res
+        if getattr(res, "error", None):
+            try:
+                self._hand_off(
+                    self._alert_once(
+                        key=("stage_tree_census", str(res.error)),
+                        severity="caution",
+                        state="firing",
+                        text=(
+                            "disk-watchdog stage-tree census unavailable: "
+                            f"{res.error} (count=0, never silent)"
+                        ),
+                        used_ratio=0.0,
+                        avail_bytes=0,
+                        payload={"error": str(res.error)},
+                        cfg=self.config,
+                        room_key=None,
+                    )
+                )
+            except Exception:  # noqa: BLE001
+                logger.warning(
+                    "[disk-watchdog] stage-tree census caution notice failed",
+                    exc_info=True,
+                )
+        return res
+
     def _on_sample(self, sample: Sample) -> None:
         """The sampler-thread consumer: evaluate + publish + hand off.
 
@@ -477,6 +516,9 @@ class DiskWatchdogService:
         # after a successful evaluate, before the follow-through.
         self._maybe_alert_level_transition(verdict)
         try:
+            census_res = self._stage_tree_census()
+            aged_count = int(getattr(census_res, "count", 0) or 0)
+            work_due = bool(verdict.sustained) or aged_count >= 1
             liveness.publish(
                 up=bool(
                     self.sampler.running
@@ -484,6 +526,8 @@ class DiskWatchdogService:
                 ),
                 last_sample_age_s=self.sampler.last_sample_age_seconds(),
                 sustained=bool(verdict.sustained),
+                aged_stage_trees=aged_count,
+                work_due=work_due,
             )
         except Exception:  # noqa: BLE001 — liveness is advisory, never silent
             logger.warning(
@@ -2067,6 +2111,9 @@ class DiskWatchdogService:
             _MANUAL_TICK.reset(token)
         samples = self.sampler.ring_snapshot()
         verdict = self.evaluator.evaluate(samples)
+        census_res = self._stage_tree_census()
+        aged_count = int(getattr(census_res, "count", 0) or 0)
+        work_due = bool(verdict.sustained) or aged_count >= 1
         liveness.publish(
             up=bool(
                 self.sampler.running
@@ -2074,6 +2121,8 @@ class DiskWatchdogService:
             ),
             last_sample_age_s=self.sampler.last_sample_age_seconds(),
             sustained=bool(verdict.sustained),
+            aged_stage_trees=aged_count,
+            work_due=work_due,
         )
         base = {
             "armed": True,
@@ -2312,6 +2361,7 @@ class DiskWatchdogService:
                 "size_floor_bytes": int(self.config.owner_size_floor_bytes),
             },
             "deleted_open": self._last_deleted_open,
+            "aged_stage_trees": self._aged_stage_trees_view(),
             "critical_notice": self._critical_notice_view(population),
             "watchers": self._watchers_view(),
             "backstop_schedule_id": self._backstop_source_id,
@@ -2321,6 +2371,32 @@ class DiskWatchdogService:
                 "THE DAEMON EVALUATOR IS THE ONLY AUTHORISER of a "
                 "reclaim dispatch; the CLI detector is suppress-only"
             ),
+        }
+
+    def _aged_stage_trees_view(self) -> dict:
+        """The stage-tree census view (M3a): bounded to 32 members."""
+        res = getattr(self, "_last_stage_tree_census", None)
+        if res is None:
+            try:
+                res = self._stage_tree_census()
+            except Exception:  # noqa: BLE001
+                res = None
+        if res is None:
+            return {"count": 0, "enabled": False, "error": "unavailable", "members": []}
+        members = []
+        for m in list(getattr(res, "members", ()) or [])[:32]:
+            members.append(
+                {
+                    "path": getattr(m, "path", ""),
+                    "tip": getattr(m, "tip", ""),
+                    "commit_age_h": getattr(m, "commit_age_h", 0.0),
+                }
+            )
+        return {
+            "count": int(getattr(res, "count", 0) or 0),
+            "enabled": bool(getattr(res, "enabled", True)),
+            "error": getattr(res, "error", None),
+            "members": members,
         }
 
     def _spacing_view(self, population: str) -> dict:

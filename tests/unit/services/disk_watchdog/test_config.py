@@ -125,7 +125,7 @@ def test_sustain_s_key_in_roster():
     assert field.default == DISK_WATCHDOG_SUSTAIN_S
 
 
-def test_resolve_exposes_all_fourteen_keys(engine, monkeypatch):
+def test_resolve_exposes_all_fifteen_keys(engine, monkeypatch):
     """disk-cleanup-v2: the seven trigger-matrix knobs ride the SAME
     one-truth chain; R10 adds the deleted-open alert threshold as the
     fourteenth. `as_dict` exposes all 14 + the validity pair."""
@@ -145,8 +145,8 @@ def test_resolve_exposes_all_fourteen_keys(engine, monkeypatch):
         resolve_watchdog_config,
     )
 
-    assert len(KEYS) == 14
-    assert len(set(KEYS)) == 14
+    assert len(KEYS) == 15
+    assert len(set(KEYS)) == 15
     for var in (
         "LIMITS_DISK_WATCHDOG_CRITICAL_SUSTAIN_S",
         "LIMITS_DISK_WATCHDOG_DELETED_OPEN_ALERT_BYTES",

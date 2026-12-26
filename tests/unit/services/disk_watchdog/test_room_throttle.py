@@ -262,7 +262,7 @@ def test_room_digest_interval_is_a_module_constant_not_a_setting():
     from daemon.services.disk_watchdog.config import KEYS
 
     assert ROOM_DIGEST_INTERVAL_S == 1800.0
-    assert len(KEYS) == 14
+    assert len(KEYS) == 15
     assert not any("room" in key or "digest" in key for key in KEYS)
     assert ROOM_STATE_CAP == 64
 

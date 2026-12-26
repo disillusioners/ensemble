@@ -412,6 +412,10 @@ DISK_WATCHDOG_OWNER_SIZE_FLOOR_BYTES: int = 314572800
 # non-zero estimate exceeds it). Bounds mirror the Field + registry.
 DISK_WATCHDOG_DELETED_OPEN_ALERT_BYTES: int = 2147483648
 
+# Stage-tree census repo root (str): empty = unset; resolution then falls
+# through to ENSEMBLE_STAGE_TREE_REPO and finally a .git walk-up from cwd.
+DISK_WATCHDOG_STAGE_TREE_REPO: str = ""
+
 # ── Checkpoint readiness sentinel (incident 2026-10-10, W1) ─────────────
 # Fixed, discoverable namespace for the checkpoint-saver readiness
 # probe's sentinel write+read. The sentinel goes through the REAL saver

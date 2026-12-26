@@ -66,6 +66,7 @@ from .constants import (
     DISK_WATCHDOG_OWNER_NOTICE_ENABLED,
     DISK_WATCHDOG_OWNER_SIZE_FLOOR_BYTES,
     DISK_WATCHDOG_DELETED_OPEN_ALERT_BYTES,
+    DISK_WATCHDOG_STAGE_TREE_REPO,
     DISK_WATCHDOG_RELAY_RATIO,
     DISK_WATCHDOG_SAMPLE_INTERVAL_S,
     DISK_WATCHDOG_SUSTAIN_S,
@@ -1240,6 +1241,15 @@ class LimitsConfig(BaseSettings):
             "in processes exceeds it, the alert carries one explicit "
             "threshold line. Boot-applied. Env "
             "LIMITS_DISK_WATCHDOG_DELETED_OPEN_ALERT_BYTES."
+        ),
+    )
+    disk_watchdog_stage_tree_repo: str = Field(
+        default=DISK_WATCHDOG_STAGE_TREE_REPO,
+        description=(
+            "Stage-tree census repo root (empty = unset): resolution "
+            "then falls through to ENSEMBLE_STAGE_TREE_REPO and finally a "
+            ".git walk-up from cwd. Boot-applied. Env "
+            "LIMITS_DISK_WATCHDOG_STAGE_TREE_REPO."
         ),
     )
 

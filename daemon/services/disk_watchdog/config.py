@@ -46,6 +46,7 @@ KEYS: tuple[str, ...] = (
     "limits.disk_watchdog_owner_notice_enabled",
     "limits.disk_watchdog_owner_size_floor_bytes",
     "limits.disk_watchdog_deleted_open_alert_bytes",
+    "limits.disk_watchdog_stage_tree_repo",
 )
 
 
@@ -77,6 +78,8 @@ class WatchdogConfig:
     # The deleted-but-open alert threshold (R10) — defaulted like the
     # seven above so every existing constructor call keeps working.
     deleted_open_alert_bytes: int = 2147483648
+    # Stage-tree census repo root (str): empty = unset → env/walk-up.
+    stage_tree_repo: str = ""
     # The consecutive-void cap (M2): after this many CONSECUTIVE
     # ``self-check-stop`` lanes the automatic dispatch is STOPPED with a
     # typed refusal + ONE critical notice — never silent, never per-tick
@@ -104,6 +107,7 @@ class WatchdogConfig:
             "owner_notice_enabled": self.owner_notice_enabled,
             "owner_size_floor_bytes": self.owner_size_floor_bytes,
             "deleted_open_alert_bytes": self.deleted_open_alert_bytes,
+        "stage_tree_repo": self.stage_tree_repo,
             "void_streak_cap": self.void_streak_cap,
             "valid": self.valid,
             "invalid_reason": self.invalid_reason,
@@ -158,6 +162,9 @@ def resolve_watchdog_config(db_engine: object) -> WatchdogConfig:
         deleted_open_alert_bytes = int(
             values["limits.disk_watchdog_deleted_open_alert_bytes"]
         )
+        stage_tree_repo = str(
+            values["limits.disk_watchdog_stage_tree_repo"]
+        )
     except Exception as exc:  # noqa: BLE001 — degrade NEUTRAL, never raise
         logger.warning(
             "[disk-watchdog] config resolution FAILED (%s: %s) — "
@@ -180,6 +187,7 @@ def resolve_watchdog_config(db_engine: object) -> WatchdogConfig:
             owner_notice_enabled=True,
             owner_size_floor_bytes=314572800,
             deleted_open_alert_bytes=2147483648,
+            stage_tree_repo="",
             void_streak_cap=3,
             valid=False,
             invalid_reason=(
@@ -212,6 +220,7 @@ def resolve_watchdog_config(db_engine: object) -> WatchdogConfig:
             owner_notice_enabled=owner_notice_enabled,
             owner_size_floor_bytes=owner_size_floor_bytes,
             deleted_open_alert_bytes=deleted_open_alert_bytes,
+            stage_tree_repo=stage_tree_repo,
             void_streak_cap=3,
             valid=False,
             invalid_reason=reason,
@@ -250,6 +259,7 @@ def resolve_watchdog_config(db_engine: object) -> WatchdogConfig:
             owner_notice_enabled=owner_notice_enabled,
             owner_size_floor_bytes=owner_size_floor_bytes,
             deleted_open_alert_bytes=deleted_open_alert_bytes,
+            stage_tree_repo=stage_tree_repo,
             void_streak_cap=3,
             valid=False,
             invalid_reason=reason,
@@ -270,6 +280,7 @@ def resolve_watchdog_config(db_engine: object) -> WatchdogConfig:
         owner_notice_enabled=owner_notice_enabled,
         owner_size_floor_bytes=owner_size_floor_bytes,
         deleted_open_alert_bytes=deleted_open_alert_bytes,
+        stage_tree_repo=stage_tree_repo,
         void_streak_cap=3,
         valid=True,
         invalid_reason="",

@@ -197,7 +197,7 @@ def _disk_watchdog_backstop_member() -> SystemScheduleDef:
     alert is the human channel).
     """
     # The owner's published gauge (resolved lazily — import-safety).
-    from daemon.services.disk_watchdog.liveness import GAUGE_SUSTAINED
+    from daemon.services.disk_watchdog.liveness import GAUGE_WORK_DUE
 
     # The managed keys (resolved lazily — ONE truth, no drift): the
     # fourteen disk-watchdog knobs the row's thresholds name.
@@ -210,7 +210,7 @@ def _disk_watchdog_backstop_member() -> SystemScheduleDef:
         trigger_kind=TRIGGER_KIND_METRIC,
         condition={
             "type": "metric",
-            "metric": GAUGE_SUSTAINED,
+            "metric": GAUGE_WORK_DUE,
             "op": "gte",
             "threshold": 1,
             "on_no_data": "closed",
@@ -245,10 +245,13 @@ def _disk_watchdog_backstop_member() -> SystemScheduleDef:
         settings_key_prefix="limits.disk_watchdog",
         threshold_keys=tuple(_WATCHDOG_KEYS),
         description=(
-            "Hourly disk-watchdog backstop — fires only while the "
-            "watchdog's two-sample sustained-breach verdict is firing. "
-            "The wake reports honestly: it requests a timer run only "
-            "when the timer path can actually dispatch, and it makes no "
+            "Hourly disk-watchdog backstop — fires while the combined "
+            "work-due metric is set (sustained breach OR an aged stage "
+            "tree >= 24 h). The row is the TIMER for BOTH the "
+            "sustained-breach backstop AND the 24 h stage-tree rule: one "
+            "combined metric, no OR logic in the condition model. The "
+            "wake reports honestly: it requests a timer run only when "
+            "the timer path can actually dispatch, and it makes no "
             "run-now request at the critical level (the metric path owns "
             "that bypass)."
         ),

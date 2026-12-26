@@ -43,7 +43,7 @@ def test_member_one_carries_the_sustained_breach_condition():
 
     condition = reg.DISK_WATCHDOG_BACKSTOP.condition
     assert condition["type"] == "metric"
-    assert condition["metric"] == liveness.GAUGE_SUSTAINED
+    assert condition["metric"] == liveness.GAUGE_WORK_DUE
     assert condition["op"] == "gte"
     assert condition["threshold"] == 1
     assert condition["on_no_data"] == "closed"
@@ -144,8 +144,11 @@ def test_the_default_thresholds_table_is_the_fourteen_managed_keys():
         "limits.disk_watchdog_deleted_open_alert_bytes": (
             constants.DISK_WATCHDOG_DELETED_OPEN_ALERT_BYTES
         ),
+        "limits.disk_watchdog_stage_tree_repo": (
+            constants.DISK_WATCHDOG_STAGE_TREE_REPO
+        ),
     }
-    assert len(table) == 14
+    assert len(table) == 15
     assert table["limits.disk_watchdog_mount"] == "/"
     assert table["limits.disk_watchdog_cap_ratio"] == 0.90
     assert table["limits.disk_watchdog_caution_bytes"] == 12884901888
