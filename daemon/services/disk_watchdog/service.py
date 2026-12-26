@@ -1077,6 +1077,20 @@ class DiskWatchdogService:
             )
             return
         try:
+            removed = lane_state.classify_removed_nothing(content)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "[disk-watchdog] removed-nothing classify FAILED for %s",
+                lane_ref,
+                exc_info=True,
+            )
+            removed = None
+        if removed is not None:
+            self._settle_removed_nothing(
+                lane_ref, removed, detail=detail, anchor_id=anchor_id
+            )
+            return
+        try:
             reclaimed, actions = lane_state.parse_reclaimed_bytes(content)
             outcome = lane_state.classify_outcome(
                 reclaimed,
@@ -1221,6 +1235,87 @@ class DiskWatchdogService:
                 cfg=self.config,
                 room_key=ROOM_KEY_SETTLED,
                 room_state=f"{lane_ref}:self-check-stop",
+            )
+        )
+
+    def _settle_removed_nothing(
+        self,
+        lane_ref: str,
+        removed: Any,
+        *,
+        detail: str = "",
+        anchor_id: int | None = None,
+    ) -> None:
+        """FIX-1b: settle a lane that RAN but removed NOTHING.
+
+        The leg ran and the close gate removed no tree (all KEEP/REFUSE),
+        so the 24 h rule-6 window must not be spent on it: the anchor is
+        VOIDED, the outcome token ``removed-nothing`` is recorded (0 B),
+        the streak grows + the exponential deadline arms, and the K2
+        backoff row names the SAME instant. An alert fires ONCE.
+
+        Distinct from ``self-check-stop`` (the STEP-0 stale-body stop)
+        and from ``no-op`` (the leader-ratified keep-anchor case).
+        """
+        population = self.fences.population()
+        voided = 0
+        try:
+            voided = storage.void_anchor_by_lane_ref(self.engine, lane_ref)
+        except Exception:  # noqa: BLE001
+            logger.warning(
+                "[disk-watchdog] removed-nothing anchor VOID failed "
+                "(lane=%s) — the anchor row may survive",
+                lane_ref,
+                exc_info=True,
+            )
+        fresh = self._settle_lane_outcome(
+            lane_ref,
+            "removed-nothing",
+            0,
+            detail=detail or "removed-nothing (no tree retired)",
+        )
+        deadline = ""
+        try:
+            state = lane_state.read_state(self.engine, population)
+            deadline = str(getattr(state, "next_auto_dispatch_at", "") or "")
+            if deadline:
+                storage.set_backoff(self.engine, population, deadline)
+        except Exception:  # noqa: BLE001
+            logger.warning(
+                "[disk-watchdog] removed-nothing backoff write FAILED "
+                "(lane=%s)",
+                lane_ref,
+                exc_info=True,
+            )
+        if not fresh:
+            return
+        self._hand_off(
+            self._alert_once(
+                key=("lane_removed_nothing", lane_ref),
+                severity="caution",
+                state="firing",
+                text=(
+                    f"disk watchdog reclaim lane {lane_ref} "
+                    "REMOVED-NOTHING: the stage-tree close gate retired no "
+                    "tree (all KEEP/REFUSE) — the rule-6 anchor "
+                    f"(id={anchor_id if anchor_id is not None else 'unknown'}) "
+                    f"was VOIDED ({voided} row(s)) and the next automatic "
+                    f"dispatch is refused until {deadline or 'unknown'} "
+                    "(the post-void backoff names the same instant)."
+                ),
+                used_ratio=0.0,
+                avail_bytes=0,
+                payload={
+                    "lane_ref": lane_ref,
+                    "outcome": "removed-nothing",
+                    "voided_anchor_id": anchor_id,
+                    "anchors_voided": voided,
+                    "backoff_until": deadline,
+                    "detail": detail,
+                },
+                cfg=self.config,
+                room_key=ROOM_KEY_SETTLED,
+                room_state=f"{lane_ref}:removed-nothing",
             )
         )
 

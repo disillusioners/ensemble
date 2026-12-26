@@ -87,6 +87,7 @@ OUTCOMES: tuple[str, ...] = (
     "failed",
     "unknown",
     "self-check-stop",
+    "removed-nothing",
 )
 
 
@@ -597,6 +598,13 @@ class SelfCheckStop:
     loaded_sha256: str = ""
 
 
+@dataclass(frozen=True)
+class RemovedNothing:
+    """The typed "removed-nothing" outcome (FIX-1b)."""
+
+    per_tree: tuple[str, ...] = ()
+
+
 def _strip_wrappers(text: str) -> str:
     """Trim quotes/backticks/whitespace off a parsed segment."""
     return (text or "").strip(_WRAPPER_CHARS)
@@ -844,6 +852,35 @@ def classify_self_check_stop(content: object) -> SelfCheckStop | None:
         return None
     except Exception:  # noqa: BLE001 — a detector NEVER raises
         return None
+
+
+def classify_removed_nothing(content: object) -> "RemovedNothing | None":
+    """Detect the lane's typed "removed-nothing" outcome (FIX-1b).
+
+    A lane that RAN (it was not a STEP-0 self-check stop) but whose
+    close gate removed NOTHING (every tree KEEP/REFUSE) carries a
+    fenced PD-4a-style block naming the outcome token
+    ``removed-nothing`` (plus the per-tree verdicts). This detector
+    reads that token. It NEVER raises: any surprise is ``None``.
+
+    Returns :class:`RemovedNothing` when the token is present, else
+    ``None`` — in particular for a plain no-op lane (0 B, no typed
+    block) and for a productive lane (real removal).
+    """
+    text = content if isinstance(content, str) else ""
+    if not text.strip():
+        return None
+    low = text.lower()
+    if "removed-nothing" not in low and "removed_nothing" not in low and "removed nothing" not in low:
+        return None
+    # Guard: a lane that actually deleted bytes is never "removed-nothing".
+    try:
+        reclaimed, _actions = parse_reclaimed_bytes(text)
+    except Exception:  # noqa: BLE001
+        reclaimed = None
+    if reclaimed is not None and int(reclaimed or 0) > 0:
+        return None
+    return RemovedNothing()
 
 
 def effective_deadline(state: LaneState) -> tuple[str, str]:
