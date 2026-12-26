@@ -178,6 +178,13 @@ def _resolve_host_key() -> str:
     if env:
         return env
     try:
+        import subprocess
+        out = subprocess.run(["hostname", "-s"], capture_output=True, text=True, timeout=5)
+        if out.returncode == 0 and out.stdout.strip():
+            return out.stdout.strip()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
         return socket.gethostname().split(".")[0]
     except Exception:  # noqa: BLE001
         return ""
@@ -258,10 +265,18 @@ def _parse_host_facts(host_key: str):
     return tuple(protected), "ok"
 
 
+def resolve_host_facts(host_key: str | None = None) -> tuple[bool, str]:
+    """Re-resolve host facts at call time (fresh). Returns (unresolved_bool, status)."""
+    hk = host_key if host_key is not None else _resolve_host_key()
+    _protected, status = _parse_host_facts(hk)
+    return (status != "ok"), status
+
+
 _HOST_KEY = _resolve_host_key()
 _HOST_PROTECTED, HOST_FACTS_STATUS = _parse_host_facts(_HOST_KEY)
 HOST_FACTS_UNRESOLVED = HOST_FACTS_STATUS != "ok"
 
+# Import-time snapshot (stale until restart); destructive gate re-resolves via resolve_host_facts() (M4).
 if HOST_FACTS_UNRESOLVED:
     NEVER_RECLAIMABLE: tuple[str, ...] = ()
 else:

@@ -68,6 +68,10 @@
 #                                    walk (reason `repo_working_tree`, below).
 #   (4) FENCE_OK                   - otherwise.
 #
+# EXIT-CLASS MAPPING (new verdicts):
+#   REFUSED_HOST_UNRESOLVED -> exit 3 (global enumeration error)
+#   REFUSED_LIVE_COMMISSION -> exit 4 (refusal)
+#
 # M1 - THE CONTAINER OF A WORKING TREE IS REFUSED
 #   A fence whose contract is "refuse anything that is, or is inside, a
 #   working tree" must ALSO refuse the CONTAINER of a working tree: a sweep
@@ -293,6 +297,10 @@ Options:
                         always DEFAULT-PROTECTED (below) plus every --protected
                         path, and a candidate at or under any of them is
                         REFUSED_PROTECTED.
+  Fence 4 (b): a name-mate sibling held open by a process (lsof) keeps
+  the candidate; if lsof is unavailable or times out, fail-closed (held).
+  Fence 4 (c): per-ENTRY mtime scan against the commission window; top-level
+  mtime alone is insufficient.
   --host <key>          Host key for the host-facts source (overrides
                         DISK_SWEEP_FENCE_HOST and hostname -s).
   --host-facts <file>   Host-facts source file (overrides the default
@@ -300,6 +308,10 @@ Options:
   --live-commission <f>  Declare an additional live-commission family (repeatable).
   --live-commissions-file <file>
                         File of live-commission records: family<TAB>start<TAB>end.
+  Canonical date format for the commissions file: "YYYY-MM-DD HH:MM"
+  (or "YYYY-MM-DDTHH:MM[:SS][Z]"; normalized internally). end may be "now".
+  DISK_SWEEP_FENCE_LSOFF_TIMEOUT (default 10s) bounds the (b) lsof probe;
+  a timeout is treated as held (fail-closed).
   --max-depth <n>       Discovery depth under each root (default 4; the depth
                         the discovery needs to REACH a repo's worktree set -
                         at depth 3 a repo one level too deep is MISSED and
@@ -772,25 +784,25 @@ while [ $# -gt 0 ]; do
             ;;
         --host)
             [ $# -ge 2 ] || { printf 'disk_sweep_fence: --host requires a key\n' >&2; exit 2; }
-            HOST_ARG="$2"
+            HOST_ARG="${2%$_CR}"
             shift 2
             ;;
         --host-facts)
             [ $# -ge 2 ] || { printf 'disk_sweep_fence: --host-facts requires a file\n' >&2; exit 2; }
-            DISK_SWEEP_FENCE_HOST_FACTS="$2"
-            HOST_FACTS_FILE="$2"
+            DISK_SWEEP_FENCE_HOST_FACTS="${2%$_CR}"
+            HOST_FACTS_FILE="${2%$_CR}"
             shift 2
             ;;
         --live-commission)
             [ $# -ge 2 ] || { printf 'disk_sweep_fence: --live-commission requires a family\n' >&2; exit 2; }
             [ -n "$2" ] || { printf 'disk_sweep_fence: --live-commission family must be non-empty\n' >&2; exit 2; }
-            LIVE_FAMILIES="$LIVE_FAMILIES$2
+            LIVE_FAMILIES="$LIVE_FAMILIES${2%$_CR}
 "
             shift 2
             ;;
         --live-commissions-file)
             [ $# -ge 2 ] || { printf 'disk_sweep_fence: --live-commissions-file requires a file\n' >&2; exit 2; }
-            LIVE_COMMISSIONS_FILE="$2"
+            LIVE_COMMISSIONS_FILE="${2%$_CR}"
             shift 2
             ;;
         *)
@@ -836,7 +848,12 @@ if [ -n "$HOST_ARG" ]; then
 elif [ -n "${DISK_SWEEP_FENCE_HOST:-}" ]; then
     RESOLVED_HOST="${DISK_SWEEP_FENCE_HOST}"
 else
-    RESOLVED_HOST=$(hostname -s 2>&1)
+    _hn=$(hostname -s 2>&1); _hrc=$?
+    if [ "$_hrc" -ne 0 ] || [ -z "$_hn" ]; then
+        RESOLVED_HOST=""
+    else
+        RESOLVED_HOST="$_hn"
+    fi
 fi
 [ -n "$RESOLVED_HOST" ] || RESOLVED_HOST="UNRESOLVED"
 
@@ -1079,24 +1096,30 @@ if [ -n "$LIVE_COMMISSIONS_FILE" ]; then
         _trim=$(printf '%s' "$_ln" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         [ -z "$_trim" ] && continue
         case "$_trim" in \#*) continue ;; esac
-        # split on tab or whitespace
-        _f=$(printf '%s' "$_trim" | awk '{print $1}')
-        _s=$(printf '%s' "$_trim" | awk '{print $2}')
-        _e=$(printf '%s' "$_trim" | awk '{print $3}')
+        # Canonical input is TAB-separated: family<TAB>start<TAB>end(optional).
+        # Parse with IFS tab (never awk whitespace split).
+        IFS=$'\t' read -r _f _s _e <<EOF
+$_trim
+EOF
         [ -n "$_f" ] && [ -n "$_s" ] || { printf 'disk_sweep_fence: malformed live-commission line: %s\n' "$_trim" >&2; exit 2; }
         [ -z "$_e" ] && _e="now"
-        # validate dates
-        _vf=$(find / -maxdepth 0 -newermt "$_s" 2>&1); _vrc=$?
+        # Normalize ISO-ish dates to a form find -newermt accepts:
+        # replace T with space and strip trailing Z.
+        _sn=$(printf '%s' "$_s" | sed 's/T/ /; s/Z$//')
+        _en="$_e"
+        [ "$_en" != "now" ] && _en=$(printf '%s' "$_e" | sed 's/T/ /; s/Z$//')
+        # validate dates with find
+        _vf=$(TZ=UTC find / -maxdepth 0 -newermt "$_sn" 2>&1); _vrc=$?
         if [ "$_vrc" -ne 0 ]; then
             printf 'disk_sweep_fence: malformed live-commission start date: %s\n' "$_s" >&2; exit 2
         fi
-        if [ "$_e" != "now" ]; then
-            _vf=$(find / -maxdepth 0 -newermt "$_e" 2>&1); _vrc=$?
+        if [ "$_en" != "now" ]; then
+            _vf=$(TZ=UTC find / -maxdepth 0 -newermt "$_en" 2>&1); _vrc=$?
             if [ "$_vrc" -ne 0 ]; then
                 printf 'disk_sweep_fence: malformed live-commission end date: %s\n' "$_e" >&2; exit 2
             fi
         fi
-        LIVE_COMMISSION_WINDOWS="$LIVE_COMMISSION_WINDOWS$_f	$_s	$_e
+        LIVE_COMMISSION_WINDOWS="$LIVE_COMMISSION_WINDOWS$_f	$_sn	$_en
 "
     done < "$LIVE_COMMISSIONS_FILE"
 fi
@@ -1511,8 +1534,16 @@ _held_open() {
         # lsof unavailable => fail closed: treat as held.
         return 0
     fi
-    _ho_out=$("$LSOFF_BIN" +D "$1" 2>&1)
+    if [ -z "$TIMEOUT_BIN" ]; then
+        # no timeout binary => fail closed (F5 pattern)
+        return 0
+    fi
+    _ho_out=$($TIMEOUT_BIN ${DISK_SWEEP_FENCE_LSOFF_TIMEOUT:-10} "$LSOFF_BIN" +D "$1" 2>&1)
     _ho_rc=$?
+    if [ "$_ho_rc" -eq 124 ]; then
+        # timeout => fail closed: treat as held
+        return 0
+    fi
     if [ "$_ho_rc" -ge 2 ]; then
         # lsof errored => fail closed: treat as held.
         return 0
@@ -1563,7 +1594,8 @@ EOF
         *-live-*) _lc_stem="${_lc_base%-*}" ;;
     esac
     if [ -d "$_lc_parent" ]; then
-        for _sib in "$_lc_parent"/*; do
+        while IFS= read -r _sib; do
+            [ -n "$_sib" ] || continue
             [ -e "$_sib" ] || continue
             _sib_base=$(basename "$_sib")
             [ "$_sib_base" = "$_lc_base" ] && continue
@@ -1590,7 +1622,9 @@ EOF
                 _LC_REASON="live_commission_open_handle"
                 return 0
             fi
-        done
+        done <<EOF
+$(find "$_lc_parent" -maxdepth 1 -name "$_lc_stem-*" 2>&1)
+EOF
     fi
     # (c) any entry in subtree modified within a declared window.
     if [ -e "$_lc_cand" ]; then
@@ -1603,9 +1637,23 @@ EOF
             # family filter: only apply if candidate family matches declared family? Apply all windows to all candidates? 
             # Apply window if candidate is in that family OR candidate matches *-live-*. Keep simple: apply all declared windows.
             _wend="$_we"
-            [ "$_wend" = "now" ] && _wend=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-            _hits=$(find "$_lc_cand" -newermt "$_ws" ! -newermt "$_wend" -print 2>&1)
-            if [ -n "$_hits" ]; then
+            if [ -z "$TIMEOUT_BIN" ]; then
+                _scan_rc=124
+                _scan_out=""
+            elif [ "$_wend" = "now" ]; then
+                # no upper bound
+                _scan_out=$($TIMEOUT_BIN ${DISK_SWEEP_FENCE_LSOFF_TIMEOUT:-10} env TZ=UTC find "$_lc_cand" -mindepth 1 -newermt "$_ws" -print 2>&1)
+                _scan_rc=$?
+            else
+                _scan_out=$($TIMEOUT_BIN ${DISK_SWEEP_FENCE_LSOFF_TIMEOUT:-10} env TZ=UTC find "$_lc_cand" -mindepth 1 -newermt "$_ws" ! -newermt "$_wend" -print 2>&1)
+                _scan_rc=$?
+            fi
+            if [ "$_scan_rc" -eq 124 ]; then
+                # timeout => fail closed (treat as hit)
+                _LC_REASON="live_commission_recent_write"
+                return 0
+            fi
+            if [ -n "$_scan_out" ]; then
                 _LC_REASON="live_commission_recent_write"
                 return 0
             fi

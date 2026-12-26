@@ -692,7 +692,8 @@ class Actuator:
         # Host-facts unresolved => fail closed: skip dispatch.
         try:
             import daemon.services.disk_watchdog.fences as _fences_mod
-            if getattr(_fences_mod, "HOST_FACTS_UNRESOLVED", False):
+            _unresolved, _ = _fences_mod.resolve_host_facts()
+            if _unresolved:
                 return DispatchResult(
                     dispatched=False,
                     refused_reason=(
@@ -700,8 +701,13 @@ class Actuator:
                         "unknown (fail-closed; no destructive reclaim)"
                     ),
                 )
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception:  # noqa: BLE001 — fail-closed
+            return DispatchResult(
+                dispatched=False,
+                refused_reason=(
+                    "refused: host-facts guard unavailable (fail-closed)"
+                ),
+            )
 
         # G4: the PAUSE gate + the operator DRY-RUN gate — BOTH before any
         # burn/reservation, so neither consumes the rule-6 window.

@@ -2381,3 +2381,93 @@ def test_r6_malformed_live_commission_input(fx, tmp_path):
     r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
                    "--live-commissions-file", str(comm)], home)
     assert r.returncode == 2, r.stderr
+
+
+def test_r6_fence4_c_hit(fx, tmp_path):
+    tmp, home, root = fx
+    make_repo(root, "repo")
+    cand = root / "scratch"
+    cand.mkdir()
+    (cand / "inner.txt").write_text("x")
+    cands = root / "cands.txt"
+    cands.write_text(str(cand) + "\n")
+    facts = tmp_path / "facts"
+    facts.write_text("host testhost\nprotected testhost /tmp/protected-dummy\n")
+    from datetime import datetime, timezone, timedelta
+    now = datetime.now(timezone.utc)
+    start = (now - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    end = (now + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    comm = tmp_path / "comm.txt"
+    comm.write_text(f"livefam\t{start}\t{end}\n")
+    r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
+                   "--host", "testhost", "--host-facts", str(facts),
+                   "--live-commissions-file", str(comm)], home)
+    assert r.returncode == 4, r.stderr
+    parts = rows(r.stdout)[0].split("\t")
+    assert parts[0] == "REFUSED_LIVE_COMMISSION"
+    assert parts[1] == "live_commission_recent_write"
+
+
+def test_r6_fence4_c_miss(fx, tmp_path):
+    tmp, home, root = fx
+    make_repo(root, "repo")
+    cand = root / "scratch"
+    cand.mkdir()
+    # entry older than window start
+    old_ts = 1  # epoch-ish old; set via touch not possible easily; use os.utime
+    f = cand / "inner.txt"
+    f.write_text("x")
+    import os as _os
+    _os.utime(f, (1000, 1000))
+    cands = root / "cands.txt"
+    cands.write_text(str(cand) + "\n")
+    facts = tmp_path / "facts"
+    facts.write_text("host testhost\nprotected testhost /tmp/protected-dummy\n")
+    from datetime import datetime, timezone, timedelta
+    now = datetime.now(timezone.utc)
+    start = (now + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    end = (now + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    comm = tmp_path / "comm.txt"
+    comm.write_text(f"livefam\t{start}\t{end}\n")
+    r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
+                   "--host", "testhost", "--host-facts", str(facts),
+                   "--live-commissions-file", str(comm)], home)
+    assert r.returncode == 0, r.stderr
+
+
+def test_r6_fence4_c_now(fx, tmp_path):
+    tmp, home, root = fx
+    make_repo(root, "repo")
+    facts = tmp_path / "facts"
+    facts.write_text("host testhost\nprotected testhost /tmp/protected-dummy\n")
+    from datetime import datetime, timezone, timedelta
+    now = datetime.now(timezone.utc)
+    start = (now - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    comm = tmp_path / "comm.txt"
+    comm.write_text(f"livefam\t{start}\n")
+    # case A: entry older than start -> FENCE_OK
+    cand = root / "oldscratch"
+    cand.mkdir()
+    f = cand / "inner.txt"
+    f.write_text("x")
+    import os as _os
+    _os.utime(f, (1000, 1000))
+    cands = root / "cands.txt"
+    cands.write_text(str(cand) + "\n")
+    r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
+                   "--host", "testhost", "--host-facts", str(facts),
+                   "--live-commissions-file", str(comm)], home)
+    assert r.returncode == 0, r.stderr
+    # case B: entry newer than start -> refused
+    cand2 = root / "newscratch"
+    cand2.mkdir()
+    (cand2 / "inner.txt").write_text("x")
+    cands2 = root / "cands2.txt"
+    cands2.write_text(str(cand2) + "\n")
+    import pathlib
+    pathlib.Path("/tmp/cdbg_caseB.txt").write_text(str(cands2) + "\n" + str(comm) + "\n" + str(facts) + "\n")
+    r2 = run_fence(["--classify", "--candidates", str(cands2), "--root", str(root),
+                    "--host", "testhost", "--host-facts", str(facts),
+                    "--live-commissions-file", str(comm)], home)
+    pathlib.Path("/tmp/cdbg_result.txt").write_text(r2.stdout + "\nSTDERR:" + r2.stderr)
+    assert r2.returncode == 4, r2.stderr

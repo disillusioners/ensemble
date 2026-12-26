@@ -39,7 +39,7 @@ skills:
     version: "1.13.0"
     auto_load: false
     category: maintenance
-    description: "Bounded bash scratch sweep with an open-by-process deletion fence and a registration fence — a registered worktree is never removable by a class rule. v1.3.0 retires the same-filesystem archive-first action (a move frees zero bytes): admissible artifacts are deleted, non-garbage is reported in place. v1.2.0 adds the 2026-12-03 receipt's inclusive-census, manifest-escaping, class-exhaustion, df-ratio, secret-refusal and per-removal-liveness lessons."
+    description: "Bounded bash scratch sweep with an open-by-process deletion fence and a registration fence — a registered worktree is never removable by a class rule. v1.3.0 retires the same-filesystem archive-first action (a move frees zero bytes): admissible artifacts are deleted, non-garbage is reported in place. v1.2.0 adds the 2026-12-03 receipt's inclusive-census, manifest-escaping, class-exhaustion, df-ratio, secret-refusal and per-removal-liveness lessons. v1.13.0: host-keyed protected set (scripts/maintenance/disk_sweep_host_facts) + fence-4 live-commission hard-keep (family/open-handle/window) applies to every deletion."
   - name: lane-pok-sweep
     version: "1.0.0"
     auto_load: false
