@@ -359,6 +359,7 @@ def _actuator(engine):
         fences=Fences(engine, cfg),
         job_queue_service_provider=lambda: None,
         agent_exists=lambda _a: True,
+        skill_head_guard_required=False,
     )
 
 
@@ -367,11 +368,8 @@ def test_build_commission_for_stage_tree_produces_the_leg_commission(
 ):
     from daemon.services.disk_watchdog.evaluator import KIND_STAGE_TREE
 
-    monkeypatch.setattr(
-        "daemon.services.disk_watchdog.stage_tree_census.census_stage_trees_safe",
-        lambda *a, **k: _census(),
-    )
     act = _actuator(engine)
+    act._last_stage_tree_census = _census()
     verdict = _fake_verdict()
     message = act.build_commission(verdict, KIND_STAGE_TREE, reason="aged trees")
 

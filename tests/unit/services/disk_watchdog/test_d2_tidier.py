@@ -158,6 +158,7 @@ async def test_h8_evaluator_exception_alerts(engine):
         engine=engine,
         config=_cfg(),
         ensure_backstop=False,
+        skill_head_guard_required=False,
         sampler=sampler,
         alerter=_Rec(),
     )
@@ -213,6 +214,7 @@ async def test_m13_none_reservation_refuses_the_dispatch(engine, monkeypatch):
         fences=fences,
         job_queue_service_provider=lambda: jobs,
         agent_exists=lambda _a: True,
+        skill_head_guard_required=False,
     )
 
     result = await act.dispatch_reclaim_lane(_sustained(ev))

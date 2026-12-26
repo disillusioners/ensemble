@@ -79,6 +79,7 @@ def _mk_act(engine, queue, alerts, tracked=None):
         fences=fences,
         job_queue_service_provider=lambda: queue,
         agent_exists=lambda _a: True,
+        skill_head_guard_required=False,
         alert_emitter=emitter,
         task_tracker=(tracked.append if tracked is not None else None),
     )

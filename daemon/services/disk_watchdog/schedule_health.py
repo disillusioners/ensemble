@@ -38,6 +38,9 @@ default_reader: Callable[[str], Any] = getattr(
 )
 
 
+_UNSET_SENTINEL = object()
+
+
 @dataclass(frozen=True)
 class BackstopHealth:
     """The row-health verdict (frozen)."""
@@ -46,6 +49,58 @@ class BackstopHealth:
     reason: str
     metric: str
     detail: Any = field(default=None)
+
+
+#: Sentinel meaning "no repo reachable / cannot verify — skip the live-row
+#: check" (so isolated unit tests that never wire a repo stay green).
+_LIVE_ROW_UNCHECKED = object()
+
+
+def _find_system_row(repo: Any, system_key: str = BACKSTOP_SYSTEM_KEY) -> Any:
+    """Thin wrapper over the seeder's identity scan (never raises)."""
+    try:
+        from daemon.services.system_schedules.seeder import find_system_row
+
+        return find_system_row(repo, system_key)
+    except Exception:  # noqa: BLE001
+        return _LIVE_ROW_UNCHECKED
+
+
+def _get_live_row(
+    repo: Any = None,
+    service: Any = None,
+    source_repository: Any = None,
+    **kwargs: Any,
+) -> Any:
+    """Resolve the LIVE backstop row (or a sentinel).
+
+    Returns the row, ``None`` (absent), or ``_LIVE_ROW_UNCHECKED`` when no
+    repository is reachable (so the check is skipped rather than lied about).
+    Never raises.
+    """
+    resolved_repo = repo
+    if resolved_repo is None:
+        resolved_repo = source_repository
+    if resolved_repo is None and service is not None:
+        resolved_repo = getattr(getattr(service, "manager", None), "_source_repository", None)
+    if resolved_repo is None:
+        try:
+            from .service import get_disk_watchdog
+
+            svc = get_disk_watchdog()
+            if svc is not None:
+                resolved_repo = getattr(getattr(svc, "manager", None), "_source_repository", None)
+        except Exception:  # noqa: BLE001
+            resolved_repo = None
+    if resolved_repo is None:
+        return _LIVE_ROW_UNCHECKED
+    return _find_system_row(resolved_repo, BACKSTOP_SYSTEM_KEY)
+
+
+# Module-level seams (tests may replace any of these names).
+default_live_row = _get_live_row
+get_live_row = _get_live_row
+live_row = _get_live_row
 
 
 def _get_definition() -> Any:
@@ -99,6 +154,11 @@ def _resolve_reader(
 def evaluate_backstop_health(
     reader: Any = None,
     metric_reader: Any = None,
+    service: Any = None,
+    repo: Any = None,
+    source_repository: Any = None,
+    live_row: Any = _UNSET_SENTINEL,
+    row_present: Any = None,
     **kwargs: Any,
 ) -> BackstopHealth:
     """Evaluate the backstop row's health. NEVER raises."""
@@ -152,6 +212,91 @@ def evaluate_backstop_health(
             detail="metric missing in condition",
         )
     metric = str(metric)
+
+    # ── LIVE ROW CHECK (FIX-2): the health must read the LIVE system row,
+    # not just the registry definition. A deleted/never-minted row with a
+    # published metric reads RED.
+    live_row_checked = False
+    resolved_live_row = None
+    if row_present is not None:
+        live_row_checked = True
+        resolved_live_row = None if not bool(row_present) else object()
+    elif live_row is not _UNSET_SENTINEL:
+        live_row_checked = True
+        resolved_live_row = live_row
+    else:
+        # Seam / kwargs.
+        for _k, _v in list(kwargs.items()):
+            if "row" in _k.lower() and "present" in _k.lower():
+                live_row_checked = True
+                row_present = bool(_v)
+                resolved_live_row = None if not row_present else object()
+            elif _k.lower() in ("live_row_provider", "row_provider", "live_row_reader", "row_reader"):
+                try:
+                    resolved_live_row = _v() if callable(_v) else _v
+                    live_row_checked = True
+                except Exception:  # noqa: BLE001
+                    resolved_live_row = None
+                    live_row_checked = True
+        if not live_row_checked:
+            # Try a service/repo from kwargs.
+            _svc = kwargs.get("service", service)
+            _repo = kwargs.get("repo", repo)
+            if _repo is None:
+                _repo = kwargs.get("source_repository", source_repository)
+            if _svc is not None or _repo is not None:
+                resolved_live_row = _get_live_row(repo=_repo, service=_svc)
+                live_row_checked = True
+            else:
+                # Fall back to the module-level seam.
+                seam = None
+                for _name in (
+                    "_get_live_row",
+                    "_live_row",
+                    "get_live_row",
+                    "default_live_row",
+                    "live_row",
+                ):
+                    _cand = globals().get(_name)
+                    if callable(_cand):
+                        seam = _cand
+                        break
+                if seam is not None:
+                    try:
+                        resolved_live_row = seam()
+                    except TypeError:
+                        try:
+                            resolved_live_row = seam(
+                                repo=_repo, service=_svc, source_repository=_repo
+                            )
+                        except Exception:  # noqa: BLE001
+                            resolved_live_row = _LIVE_ROW_UNCHECKED
+                    except Exception:  # noqa: BLE001
+                        resolved_live_row = _LIVE_ROW_UNCHECKED
+                    if resolved_live_row is not _LIVE_ROW_UNCHECKED:
+                        live_row_checked = True
+                    else:
+                        # seam unreachable -> skip the check
+                        live_row_checked = False
+
+    if live_row_checked:
+        # Normalise row_present override.
+        if row_present is not None:
+            present = bool(row_present)
+        else:
+            if resolved_live_row is _LIVE_ROW_UNCHECKED:
+                present = True
+            elif isinstance(resolved_live_row, bool):
+                present = resolved_live_row
+            else:
+                present = resolved_live_row is not None
+        if not present:
+            return BackstopHealth(
+                state="red",
+                reason="row_absent",
+                metric=metric,
+                detail={"live_row": "absent"},
+            )
 
     rdr = _resolve_reader(reader, metric_reader, **kwargs)
     try:

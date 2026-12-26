@@ -15,6 +15,10 @@ from daemon.services.disk_watchdog import schedule_health as sh
 from daemon.services import schedule_condition as sc
 
 _ORIGINAL_READER = sc.default_reader
+try:
+    _ORIGINAL_GET_LIVE_ROW = sh._get_live_row
+except Exception:
+    _ORIGINAL_GET_LIVE_ROW = None
 
 from .test_run_now import (
     _service,
@@ -196,6 +200,7 @@ async def test_self_failure_evaluator_failed_alerts(engine):
         engine=engine,
         config=_cfg(),
         ensure_backstop=False,
+        skill_head_guard_required=False,
         sampler=sampler,
         alerter=_Rec(),
     )
@@ -244,3 +249,33 @@ async def test_self_failure_no_samples_alerts_and_dedupes(engine):
     await asyncio.sleep(0.1)
     no_sample = [a for a in alerter.calls if "NO sample" in str(a.get("text", ""))]
     assert len(no_sample) == 1
+
+
+# ── FIX-2 live-row legs ──────────────────────────────────────────────────
+
+
+def test_health_green_when_row_present_and_metric_published():
+    import daemon.services.disk_watchdog.schedule_health as sh
+
+    sh._get_live_row = lambda *a, **k: object()
+    _set_reader(lambda m: (1.0, 0.0, None))
+    try:
+        h = sh.evaluate_backstop_health()
+        assert h.state == "green"
+    finally:
+        _restore()
+        sh._get_live_row = _ORIGINAL_GET_LIVE_ROW
+
+
+def test_health_red_when_row_absent_and_metric_published():
+    import daemon.services.disk_watchdog.schedule_health as sh
+
+    sh._get_live_row = lambda *a, **k: None
+    _set_reader(lambda m: (1.0, 0.0, None))
+    try:
+        h = sh.evaluate_backstop_health()
+        assert h.state == "red"
+        assert h.reason == "row_absent"
+    finally:
+        _restore()
+        sh._get_live_row = _ORIGINAL_GET_LIVE_ROW

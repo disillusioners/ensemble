@@ -119,6 +119,7 @@ def _service(
             (lambda: job_service) if job_service is not None else None
         ),
         agent_exists=lambda _a: True,
+        skill_head_guard_required=False,
     )
     return DiskWatchdogService(
         manager=manager or FakeManager(job_service=job_service),
@@ -130,6 +131,7 @@ def _service(
         actuator=act,
         alerter=_QuietAlerter(engine),
         ensure_backstop=False,
+        skill_head_guard_required=False,
     )
 
 

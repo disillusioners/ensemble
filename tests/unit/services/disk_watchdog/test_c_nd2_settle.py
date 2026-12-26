@@ -84,6 +84,7 @@ async def test_nd2_cancelled_settle_keeps_the_real_lane(engine):
         fences=fences,
         job_queue_service_provider=lambda: queue,
         agent_exists=lambda _a: True,
+        skill_head_guard_required=False,
         alert_emitter=emitter,
     )
     verdict = _sustained(ev)

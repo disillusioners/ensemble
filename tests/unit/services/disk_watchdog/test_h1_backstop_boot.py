@@ -79,6 +79,7 @@ async def test_h1_backstop_starts_on_first_boot(engine, monkeypatch):
         engine=engine,
         config=None,
         ensure_backstop=False,
+        skill_head_guard_required=False,
         sampler=SimpleNamespace(tick_count=0),
     )
     sid = await svc.ensure_backstop_schedule()

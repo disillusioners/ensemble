@@ -67,9 +67,11 @@ def _service(engine, *, cfg, job_service=None, reporter=None):
                 (lambda: job_service) if job_service is not None else None
             ),
             agent_exists=lambda _a: True,
+            skill_head_guard_required=False,
         ),
         alerter=alerter,
         ensure_backstop=False,
+        skill_head_guard_required=False,
     )
 
 

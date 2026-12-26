@@ -77,6 +77,7 @@ def _service(engine) -> DiskWatchdogService:
         engine=engine,
         config=_cfg(),
         ensure_backstop=False,
+        skill_head_guard_required=False,
         sampler=None,
     )
 

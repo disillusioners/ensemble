@@ -50,6 +50,7 @@ def _bare_service(engine, *, tick_count: int) -> DiskWatchdogService:
         engine=engine,
         config=_cfg(),
         ensure_backstop=False,
+        skill_head_guard_required=False,
         sampler=SimpleNamespace(tick_count=tick_count),
     )
 

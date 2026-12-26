@@ -224,6 +224,7 @@ class DiskWatchdogService:
         actuator: Actuator | None = None,
         alerter: Alerter | None = None,
         ensure_backstop: bool = True,
+        skill_head_guard_required: bool = True,
     ) -> None:
         self.manager = manager
         self.engine = engine
@@ -257,8 +258,13 @@ class DiskWatchdogService:
             # D4: settlement-spawned tasks are TRACKED so disarm drains
             # them (a further cancel cannot strand a receipt).
             task_tracker=self._track_onloop_task,
+            # FIX-2: expose the cached stage-tree census to the dispatch path.
+            stage_tree_census_provider=lambda: getattr(
+                self, "_last_stage_tree_census", None
+            ),
             # G4: a PAUSED job queue never consumes a rule-6 window.
             queue_paused_probe=self._queue_paused,
+            skill_head_guard_required=skill_head_guard_required,
         )
         self.alerter = alerter or Alerter(engine, manager=manager)
         self._ensure_backstop = ensure_backstop
@@ -2126,7 +2132,10 @@ class DiskWatchdogService:
         try:
             from . import schedule_health as _sh
 
-            health = _sh.evaluate_backstop_health()
+            if getattr(self, "_ensure_backstop", True):
+                health = _sh.evaluate_backstop_health(service=self)
+            else:
+                health = _sh.evaluate_backstop_health()
         except Exception as exc:  # noqa: BLE001 — fail-closed
             from .schedule_health import BackstopHealth
 
@@ -2816,6 +2825,11 @@ class DiskWatchdogService:
                 "reclaim dispatch; the CLI detector is suppress-only"
             ),
         }
+
+    @property
+    def last_stage_tree_census(self) -> Any:
+        """The cached stage-tree census (read-only view)."""
+        return getattr(self, "_last_stage_tree_census", None)
 
     def _aged_stage_trees_view(self) -> dict:
         """The stage-tree census view (M3a): bounded to 32 members.

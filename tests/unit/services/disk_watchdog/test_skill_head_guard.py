@@ -338,6 +338,7 @@ def test_actuator_hook_no_spend(monkeypatch):
         fences=fences,
         job_queue_service_provider=lambda: None,
         agent_exists=lambda _a: True,
+        skill_head_guard_required=False,
     )
 
     # Track token burns / anchors

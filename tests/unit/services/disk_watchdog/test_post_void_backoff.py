@@ -93,9 +93,11 @@ def _service(engine, *, queue, clock):
             fences=fences,
             job_queue_service_provider=lambda: queue,
             agent_exists=lambda _a: True,
+            skill_head_guard_required=False,
         ),
         alerter=Alerter(engine, manager=manager),
         ensure_backstop=False,
+        skill_head_guard_required=False,
     )
     emits: list[dict] = []
 
