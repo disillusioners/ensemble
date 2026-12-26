@@ -1,6 +1,6 @@
 # Red-set identity (disk-fence-host-aware)
 
-Base SHA: f521913e5 (v0.32.148). Tip: 8d68b4fd4 (committed). Per-file at tip: test_disk_sweep_fence.py = 7 failed (awk-sandbox env) + 4 skipped, 123 passed (combined with sibling); test_disk_watchdog_fences_host_facts.py = 5 passed.
+Base SHA: f521913e5 (v0.32.148). Tip: 14b9b7dd3a3bad9c9a4d4c9798eb48bc25ab87d6 (committed). Per-file at tip: test_disk_sweep_fence.py = 7 failed (awk-sandbox env) + 4 skipped, 123 passed (combined with sibling); test_disk_watchdog_fences_host_facts.py = 5 passed.
 
 ## test_disk_sweep_fence.py
 
