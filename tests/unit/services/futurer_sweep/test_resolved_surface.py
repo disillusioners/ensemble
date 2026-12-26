@@ -20,7 +20,12 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-WT = pathlib.Path("/home/nea/ensemble-src-wt-futurer-overnight-sweep")
+# ---------------------------------------------------------------------------
+# Path constants — resolved against THIS file's own location (never a
+# hard-coded host path), so the suite runs on a plain clone, inside a
+# worktree, or in a scratch copy.
+# ---------------------------------------------------------------------------
+WT = pathlib.Path(__file__).resolve().parents[4]
 AGENTS_DIR = WT / "agents"
 CATALOG_PATH = WT / "tests" / "fixtures" / "plane_catalog.json"
 
