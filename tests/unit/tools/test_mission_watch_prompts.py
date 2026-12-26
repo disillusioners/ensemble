@@ -1,15 +1,17 @@
 """Prompt-migration pins for the mission-watch toolset reshape.
 
 Toolset reshape (2026-09-19, ``feature/mission-watch-toolset``; design
-§8/§9.9): the 9-file prompt migration MUST land in the same change as the
+§8/§9.9): the prompt migration (9 files at the reshape; 5 survive the
+2026-12-26 jober retirement) MUST land in the same change as the
 ``watch_mission`` tool. These grep-style pins hold the migration in place:
 
 * **No ``watch_job``/``watch_jobs`` tokens** in any migrated file
   (word-boundary match — ``unwatch_job``/``list_watched_jobs`` are KEPT
   tools and must not trip the pin).
 * **Decision-rule text** ("wait on MISSIONS, not receipts" family) present
-  in the ari/jober soul/rule/tools_note/workflow files and skill.md.
-* **``watch_mission`` vocabulary** present in all 9 files.
+  in the ari soul/rule/tools_note/workflow files and skill.md (the jober
+  members were retired with the agent — 2026-12-26).
+* **``watch_mission`` vocabulary** present in all 5 surviving files.
 * **skill.md parser block byte-identical** (design §6: the
   ``[JOB_EVENT]`` envelope contract is emitted by the untouched engine —
   the parser prose is pinned verbatim; only the EVENT SET changed).
@@ -23,12 +25,9 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
-JOBER_FILES = [
-    "agents/jober/tools_note.md",
-    "agents/jober/rule.md",
-    "agents/jober/workflow.md",
-    "agents/jober/soul.md",
-]
+#: 2026-12-26 (jober-retire lane — Emperor directive): the ``jober``
+#: agent dir was deleted with the agent, so its four prompt members leave
+#: the migrated set below (the set went 9 files -> 5: ari's four + skill.md).
 ARI_FILES = [
     "agents/ari/workflow.md",
     "agents/ari/rule.md",
@@ -36,7 +35,11 @@ ARI_FILES = [
     "agents/ari/tools_note.md",
 ]
 SKILL_MD = "agents/_prompt_system/innate-skills/job-orchestration/skill.md"
-ALL_NINE = JOBER_FILES + ARI_FILES + [SKILL_MD]
+#: The migrated set — 5 files (was 9 before the 2026-12-26 jober
+#: retirement). COUNT PIN: a new agent that joins the migration must be
+#: added here AND carry the decision-rule text; a dropped member must be
+#: removed here (the pins below red on either drift).
+ALL_FIVE = ARI_FILES + [SKILL_MD]
 
 # Word-boundary token match: matches `watch_job` / `watch_jobs` but NOT
 # `unwatch_job` (the preceding char class excludes word chars and `_`).
@@ -85,8 +88,8 @@ def _read(relpath: str) -> str:
 
 
 class TestNoWatchJobTokens:
-    def test_all_nine_files_carry_zero_watch_job_tokens(self):
-        for relpath in ALL_NINE:
+    def test_all_five_files_carry_zero_watch_job_tokens(self):
+        for relpath in ALL_FIVE:
             content = _read(relpath)
             hits = _WATCH_JOB_TOKEN.findall(content)
             assert not hits, (
@@ -95,23 +98,14 @@ class TestNoWatchJobTokens:
                 f"replaces them with watch_mission"
             )
 
-    def test_kept_tools_survive_in_jober_tools_note(self):
-        """unwatch_job / list_watched_jobs are KEPT (resolver-extended) —
-        the token pin must not have driven them out."""
-        content = _read("agents/jober/tools_note.md")
-        assert "### unwatch_job" in content
-        assert "### list_watched_jobs" in content
-
 
 class TestDecisionRulePresent:
     def test_missions_not_receipts_rule_in_soul_rule_skill_files(self):
-        """The decision-rule text (design §8) lands in ari & jober
-        soul/rule/tools_note/workflow + skill.md, adapted per file voice."""
+        """The decision-rule text (design §8) lands in ari's
+        soul/rule/tools_note/workflow + skill.md, adapted per file voice
+        (the jober members were retired with the agent — 2026-12-26)."""
         expectations = {
             SKILL_MD: "You wait on MISSIONS, not receipts",
-            "agents/jober/tools_note.md": "You wait on MISSIONS, not receipts",
-            "agents/jober/rule.md": "I wait on MISSIONS, not receipts",
-            "agents/jober/soul.md": "I wait on MISSIONS, not receipts",
             "agents/ari/rule.md": "wait on MISSIONS, not receipts",
             "agents/ari/soul.md": "Waiting on the work",
             "agents/ari/tools_note.md": "wait on MISSIONS, not receipts",
@@ -130,12 +124,10 @@ class TestDecisionRulePresent:
     _ECHO_CHAIN = re.compile(
         r"FIRST.{0,80}?signal.{0,140}?receipts.{0,60}?echo", re.DOTALL
     )
+    # 2026-12-26 (jober-retire lane): the jober echo sites were retired
+    # with the agent dir; ari's four files + skill.md carry the rule.
     _ECHO_SITES = (
         SKILL_MD,
-        "agents/jober/tools_note.md",
-        "agents/jober/rule.md",
-        "agents/jober/workflow.md",
-        "agents/jober/soul.md",
         "agents/ari/rule.md",
         "agents/ari/tools_note.md",
         "agents/ari/soul.md",
@@ -178,11 +170,10 @@ class TestDecisionRulePresent:
         r"job_continue.{0,240}?watch_mission.{0,160}?(not\s+auto-?watched|\bagain\b)",
         re.IGNORECASE | re.DOTALL,
     )
+    # 2026-12-26 (jober-retire lane): the jober re-watch sites were
+    # retired with the agent dir.
     _REWATCH_SITES = (
         SKILL_MD,
-        "agents/jober/tools_note.md",
-        "agents/jober/rule.md",
-        "agents/jober/workflow.md",
         "agents/ari/rule.md",
     )
 
@@ -217,17 +208,17 @@ class TestDecisionRulePresent:
             content = _read(relpath)
             assert "SNAPSHOT, not an error" in content, relpath
 
-    def test_watch_mission_vocab_in_all_nine(self):
-        for relpath in ALL_NINE:
+    def test_watch_mission_vocab_in_all_five(self):
+        for relpath in ALL_FIVE:
             content = _read(relpath)
             assert "watch_mission" in content, f"{relpath} missing watch_mission"
 
 
 class TestHandleToleranceNotes:
     def test_unwatch_job_accepts_mission_id(self):
+        # 2026-12-26 (jober-retire lane): the jober note sites were
+        # retired with the agent dir.
         for relpath in (
-            "agents/jober/tools_note.md",
-            "agents/jober/rule.md",
             "agents/ari/rule.md",
         ):
             content = _read(relpath)
@@ -251,13 +242,17 @@ class TestParserBlockByteIdentity:
 
 
 class TestMetaPins:
-    def test_ari_jober_deny_watch_tools(self):
-        for agent in ("ari", "jober"):
+    def test_ari_denies_watch_tools(self):
+        # 2026-12-26 (jober-retire lane): the jober meta was deleted with
+        # the agent; ari is the surviving deny-pin subject.
+        for agent in ("ari",):
             meta = json.loads((REPO_ROOT / "agents" / agent / "meta.json").read_text())
             deny = meta["tools"].get("deny", [])
             assert "watch_job" in deny and "watch_jobs" in deny, agent
 
     def test_versions_bumped(self):
-        for agent in ("ari", "jober"):
+        # 2026-12-26 (jober-retire lane): the jober meta was deleted with
+        # the agent; ari is the surviving version-pin subject.
+        for agent in ("ari",):
             meta = json.loads((REPO_ROOT / "agents" / agent / "meta.json").read_text())
             assert meta["version"] == "1.2.0", agent

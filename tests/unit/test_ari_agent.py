@@ -1,6 +1,6 @@
 """Comprehensive tests for the Ari agent.
 
-Tests Ari (jober-hybrid) agent discovery, loading, tool filtering, prompt
+Tests Ari (job-orchestration hybrid) agent discovery, loading, tool filtering, prompt
 composition, and the front-door no-spawn-authorization contract. Mirrors
 the gold-standard pattern from test_devops_agent.py and the sister Worker
 pattern from test_worker_agent.py (class-per-concern structure, fixture
@@ -10,7 +10,7 @@ All tests run in the unit test environment with langgraph mocks from
 conftest.py. Tests are spec-driven and validate the actual agent files on
 disk — they do not require LLM access or job-queue execution.
 
-Ari is a "jober-hybrid" agent — it has JOB tools (job_create / job_watch /
+Ari is a "job-orchestration hybrid" agent — it has JOB tools (job_create / job_watch /
 job_continue) for delegating to Leader and Worker via the job queue, AND
 direct execution tools (bash, filesystem) for Mode 1 quick tasks handled
 in-process. Crucially, it does NOT have the `instance` tool category — Ari
@@ -28,7 +28,7 @@ ARI_AGENT_DIR = Path(__file__).parent.parent.parent / "agents" / "ari"
 LEADER_AGENT_DIR = Path(__file__).parent.parent.parent / "agents" / "leader"
 
 # Tool categories for testing (mirrors what the registry should contain).
-# Ari is jober-hybrid — it has the 'job' category but NOT the 'instance'
+# Ari is a job-orchestration hybrid — it has the 'job' category but NOT the 'instance'
 # category. Direct execution capabilities are provided by 'bash' and
 # 'filesystem'. Job delegation handles work that other agents own.
 TOOL_CATEGORIES: dict[str, list[str]] = {
@@ -169,7 +169,7 @@ class TestAriMetaJsonValidation:
         assert isinstance(meta.get("tools"), dict), "tools should be a dict"
 
     def test_innate_skills_includes_job_orchestration(self) -> None:
-        """Ari is a jober agent — innate_skills must include 'job-orchestration'.
+        """Ari is a job-orchestration hybrid — innate_skills must include 'job-orchestration'.
 
         The 'job-orchestration' innate skill provides the job_create /
         job_watch / job_continue pattern that Ari uses to dispatch to
@@ -181,7 +181,7 @@ class TestAriMetaJsonValidation:
 
         innate_skills = meta.get("innate_skills", [])
         assert "job-orchestration" in innate_skills, (
-            f"Ari innate_skills must include 'job-orchestration' (jober pattern), got: {innate_skills}"
+            f"Ari innate_skills must include 'job-orchestration' (job-orchestration pattern), got: {innate_skills}"
         )
 
     def test_innate_skills_includes_todo(self) -> None:
@@ -233,10 +233,10 @@ class TestAriMetaJsonValidation:
 
 
 class TestAriToolFilter:
-    """Tests for Ari tool filter parsing and jober-hybrid contents.
+    """Tests for Ari tool filter parsing and job-orchestration-hybrid contents.
 
-    Ari is a jober-hybrid agent:
-      - Has 'job' tool category (jober capability for delegation)
+    Ari is a job-orchestration hybrid agent:
+      - Has 'job' tool category (job-orchestration capability for delegation)
       - Has 'bash' + 'filesystem' tool categories (hybrid direct execution)
       - Does NOT have 'instance' tool category (no spawn_instance)
       - Delegates specialized work to other agents via job_create
@@ -261,10 +261,10 @@ class TestAriToolFilter:
         assert len(ari.tools.allow) > 0
 
     def test_ari_has_job_tool_in_allow(self) -> None:
-        """Ari is a jober agent — tools.allow must contain 'job' (the category).
+        """Ari is a job-orchestration hybrid — tools.allow must contain 'job' (the category).
 
         The 'job' category grants job_create, job_watch, job_dispatch,
-        job_terminate, job_attach — the core jober surface.
+        job_terminate, job_attach — the core job-orchestration surface.
         """
         meta_path = ARI_AGENT_DIR / "meta.json"
         with open(meta_path, "r", encoding="utf-8") as f:
@@ -272,15 +272,15 @@ class TestAriToolFilter:
 
         allow = meta.get("tools", {}).get("allow", [])
         assert "job" in allow, (
-            f"Ari tools.allow must include 'job' (jober capability), got: {allow}"
+            f"Ari tools.allow must include 'job' (job-orchestration capability), got: {allow}"
         )
 
     def test_ari_has_bash_and_filesystem_in_allow(self) -> None:
-        """Ari is a jober-HYBRID — must have BOTH bash AND filesystem.
+        """Ari is a job-orchestration HYBRID — must have BOTH bash AND filesystem.
 
         Direct execution tools (bash + filesystem) enable Mode 1 quick
         tasks and Mode 1.5 multi-step direct execution. This is what
-        distinguishes Ari from a pure jober (which would only have 'job'
+        distinguishes Ari from a pure job-orchestration agent (which would only have 'job'
         and NOT bash/filesystem).
         """
         meta_path = ARI_AGENT_DIR / "meta.json"
@@ -472,7 +472,7 @@ class TestAriNoTeamMembers:
     def test_ari_has_no_spawn_authorization(self) -> None:
         """Ari must not have spawn_instance — verified from tools.allow.
 
-        Follows from the jober-hybrid design: Ari dispatches via
+        Follows from the job-orchestration-hybrid design: Ari dispatches via
         job_create → Leader/Worker. spawn_instance would let Ari
         bypass the job queue and create an unmanaged dispatch path.
         This is the dual-enforcement: tool layer + team_members layer.
@@ -501,6 +501,6 @@ class TestAriNoTeamMembers:
         )
         assert allowed_tools is not None
         assert "spawn_instance" not in allowed_tools, (
-            f"Ari must not have spawn_instance (jober dispatches via job_create), "
+            f"Ari must not have spawn_instance (the job-orchestration hybrid dispatches via job_create), "
             f"got: {allowed_tools}"
         )

@@ -1749,7 +1749,7 @@ class WorkResolverService:
           * ``"report"`` — query only the Task table, restricted to
             ``task_type IN ("process_report", "send_report")``. The
             only remaining Task-side kind. Report Task rows are
-            parent-bound and surface on the jober's management view
+            parent-bound and surface on the job-management view
             per AD-6 (RF2 review).
           * ``"turn"`` / ``"task"`` — **removed** in Phase 4. The
             router rejects these values with HTTP 400. Pass
@@ -1758,8 +1758,8 @@ class WorkResolverService:
 
         * ``root_only`` — P-A (2026-06-27) root-instance scoping.
           When ``True`` (default), drop any work whose backing
-          instance has a non-null ``parent_id``. The jober manages
-          work it bound to a root instance; child turns/reports are
+          instance has a non-null ``parent_id``. Jobs are managed
+          at their root instance; child turns/reports are
           internal mechanics of that root's job and have **no link
           back to the originating ``job_id``** — surfacing them as
           first-class work units is noise that breaks the "one
@@ -1791,8 +1791,8 @@ class WorkResolverService:
           per-row ``_lookup_instance`` we use on the Task side.
           JobItems with ``instance_id IS NULL`` (queue-stage rows,
           not yet dispatched to an instance) are kept — they have no
-          parent relationship and are part of the jober's
-          management view.
+          parent relationship and are part of the job-management
+          view.
 
         * **P-C(i) — REMOVED in Phase 4 partial collapse.**
           The previous Task-turn deduplication that dropped

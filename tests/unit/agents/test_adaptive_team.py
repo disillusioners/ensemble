@@ -122,6 +122,24 @@ def test_reviewer_council_tools_present():
 # ---------------------------------------------------------------------------
 
 
+FROZEN_ADAPTIVE_LEADER_TEAM = [
+    "adaptive-planner", "adaptive-reviewer", "sonic-developer", "sonic-coder",
+    "sonic-tester", "sonic-reviewer", "giter", "devops", "maintenancer", "ba",
+    "futurer", "explorer", "worker", "wanderer", "kb-writer", "architect",
+    "approver", "tester", "tidier", "governor", "aegis",
+]
+
+# B3 — Emperor-excluded bench (negative set): these must NOT resolve into
+# adaptive-leader's team set.
+ADAPTIVE_LEADER_EXCLUDED = [
+    "doc-writer", "doc-maintainer", "blueprinter", "designer", "sketcher",
+    "critic", "image-comparator", "video-producer", "video-capturer",
+    "video-editor", "video-verifier", "gaia", "project-manager", "charter",
+    "skill-keeper", "kb-importer", "experiencer", "watcher", "_mother",
+    "coder", "developer", "planner", "reviewer", "leader", "ari",
+]
+
+
 def test_leader_resolved_team_set():
     from daemon.registry import get_registry
 
@@ -151,8 +169,13 @@ def test_leader_resolved_team_set():
     assert allowed == declared_canonical, (
         f"resolved team set {sorted(allowed)} != declared {sorted(declared_canonical)}"
     )
-    assert len(allowed) == 7, f"expected 7 declared members, got {len(allowed)}"
+    assert len(allowed) == 21, f"expected 21 declared members, got {len(allowed)}"
+    assert allowed == {registry.resolve_pure_id(m) for m in FROZEN_ADAPTIVE_LEADER_TEAM if registry.resolve_pure_id(m) is not None}, (
+        f"resolved team set {sorted(allowed)} != frozen 21-list"
+    )
     for excluded in ("leader", "developer", "reviewer", "planner", "ari"):
+        assert excluded not in allowed, f"{excluded} must not be in adaptive-leader team set"
+    for excluded in ADAPTIVE_LEADER_EXCLUDED:
         assert excluded not in allowed, f"{excluded} must not be in adaptive-leader team set"
 
 
@@ -209,3 +232,39 @@ def test_recorded_state_report_lines_required():
     text = _leader_text()
     assert "loop-terminal-state: <APPROVED|DISPOSITIONED|ESCALATED>" in text
     assert "open-objections: N" in text
+
+
+# ---------------------------------------------------------------------------
+# 2026-12-26 (mutation m6): self-edit policy text must contain NO "pending".
+# Scope: the self-edit policy sections of adaptive-leader/rule.md
+# ("## Self-edit policy (B5 ...") and adaptive-leader/workflow.md
+# ("## Self-edit policy (cross-reference)"), up to the next "## " heading
+# (or EOF). An unrelated legitimate "pending" elsewhere cannot false-red.
+# ---------------------------------------------------------------------------
+
+
+def _adaptive_self_edit_policy_text() -> str:
+    parts: list[str] = []
+    for fname, heading in (
+        ("rule.md", "## Self-edit policy (B5"),
+        ("workflow.md", "## Self-edit policy (cross-reference)"),
+    ):
+        path = AGENTS_DIR / "adaptive-leader" / fname
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        idx = text.find(heading)
+        if idx < 0:
+            continue
+        rest = text[idx:]
+        nxt = rest.find("\n## ", len(heading))
+        section = rest if nxt < 0 else rest[:nxt]
+        parts.append(section)
+    return "\n".join(parts)
+
+
+def test_adaptive_self_edit_policy_no_pending():
+    policy = _adaptive_self_edit_policy_text()
+    assert "pending" not in policy.lower(), (
+        "adaptive-leader self-edit policy must contain no 'pending'"
+    )

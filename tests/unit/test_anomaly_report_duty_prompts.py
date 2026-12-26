@@ -112,8 +112,14 @@ HOME_ORDER: tuple[str, ...] = ("rule.md", "workflow.md", "soul.md")
 #: agent carries the byte-identical duty block as the LAST top-level
 #: section of its ``rule.md`` → 55 walk + 2 specials = 57 total.
 #: (Prior values before this change: 54 walk / 56 total.)
-EXPECTED_TOTAL = 60
-EXPECTED_WALK = 58
+#: 2026-12-26 (jober-retire lane — the ``jober`` agent dir retired,
+#: Emperor directive): −1 walk — the retired agent carried the duty in
+#: its ``rule.md`` → 57 walk + 2 specials = 59 total.  (Prior values
+#: before this change: 58 walk / 60 total.)  Mutation that REDs this
+#: pin: re-adding any agent dir with a meta.json but no byte-identical
+#: duty block (M-P5-4 unchanged).
+EXPECTED_TOTAL = 59
+EXPECTED_WALK = 57
 EXPECTED_SPECIALS = 2
 
 #: The underscore specials — the two dirs the id-collapsed walk skips.
@@ -250,8 +256,11 @@ SEAL_UNTOUCHED_BASE_VALUES: dict[str, str] = {
 #: (Prior value before this change: 221.)
 #: The COUNT is pinned so a NEW versioned artifact cannot appear
 #: silently.  PIN = GENERATOR OUTPUT COUNT.
+#: 2026-12-26 (jober-retire lane): −4 jober prompt artifacts (soul /
+#: rule / workflow / tools_note), re-stamped in the SAME change by the
+#: ONE generator run → 233.  (Prior value before this change: 237.)
 BASELINE_FILE = AGENTS_DIR / ".prompt-artifacts.sha256"
-BASELINE_EXPECTED_ENTRIES = 237
+BASELINE_EXPECTED_ENTRIES = 233
 
 
 # ---------------------------------------------------------------------------

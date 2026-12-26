@@ -187,7 +187,14 @@ FROZEN_TOOLS = {
                   "context", "shared_meta_kv", "midflight", "knowledge", "image",
                   "job_pause", "job_resume", "pok", "nest-report", "guidelines",
                   "room"],
-        "deny": ["edit_file", "write_file", "image_save"],
+        # 2026-12-26 bounded self-edit grant (sonic-filetools): edit_file /
+        # write_file UN-DENIED — held under the bounded self-edit policy
+        # (agents/sonic-leader/rule.md rule 15: ≤3 files, ≤~150 lines,
+        # tester-child verification always, reviewer above the trivial
+        # threshold, write fences with the tool, no command execution in a
+        # self-edit).  `bash` STAYS in the allow list (user ruling 2026-12-26:
+        # "Sonic keep the shell."); image_save stays denied.
+        "deny": ["image_save"],
     },
     "sonic-developer": {
         "allow": ["instance", "knowledge", "bash", "proc", "filesystem", "todo",
@@ -602,10 +609,27 @@ EXPECTED_POK_AUDIENCE = {
 
 # Ari note (Ruling A/D rework of the sonic triage section).
 ARI_RULE = "agents/ari/rule.md"
-ARI_HEADING = "### Sonic Team (Default) — Adaptive Team for Big / Complicated Work — Expert Team Manual-Only"
+# 2026-12-26 (lane sonic/three-team-bench, commission C1.2 — the section
+# became the THREE-TEAM RULE): the ari module renamed the note heading in
+# agents/ari/rule.md to the three-team form; the PIN MOVES to the exact new
+# heading line (byte-identical to agents/ari/rule.md:125).  The a11_ari_note
+# LOGIC is unchanged — the check still fails on a heading drift (the
+# A11-heading-rename mutation stays RED) and on each anchor drop.  ONE anchor
+# moved with the note body (see ARI_ANCHORS below); the region hygiene is
+# unchanged.
+ARI_HEADING = "### The Three-Team Rule — Sonic (Default) / Adaptive (Big or Complicated) / Expert (Manual-Only)"
 ARI_ANCHORS = [
     "Routing is by COMPLEXITY, not paths",
-    "MANUAL-ONLY",
+    # 2026-12-26 (lane sonic/three-team-bench, commission C1.2 — the section
+    # became the THREE-TEAM RULE): the ari module rewrote the note body, so
+    # the UPPERCASE "MANUAL-ONLY" form no longer appears ANYWHERE inside the
+    # note region (it survived only at ari/rule.md:27 / :73, OUTSIDE the
+    # region) — the region now carries the expert-team row as
+    # "**Expert (manual-only)**".  The PIN MOVES to that region-resident
+    # literal (same concept, same discrimination: the anchor is still
+    # region-scoped and still RED when dropped — the a11-anchor-drop-
+    # manual-only leg proves it).  The other two anchors are UNCHANGED.
+    "Expert (manual-only)",
     "never silently downgrade a recorded complexity verdict",
 ]
 _BACKING_NOTE_TOKEN = "backed by Plane"
@@ -625,7 +649,13 @@ SEAL_DICT_NAME = "SEALED_SHA_BASELINES"
 # team (adaptive-leader / adaptive-planner / adaptive-reviewer) adds 3 x 4
 # versioned artifacts = +12 -> 237, re-stamped in the SAME change by the ONE
 # generator run.  Prior value: 225.
-EXPECTED_BASELINE_ROWS = 237
+# 2026-12-26 (sonic-filetools / three-team-bench lane): 237 -> 233 — module
+# jober-retire (SAME integration) retires agents/jober/** (its 4 depth-2
+# prompt artifacts: soul/rule/workflow/tools_note).  Arithmetic: 237 - 4 = 233.
+# BRANCH-LOCAL RED: on the sonic-filetools branch the tree STILL has 237 rows
+# (jober-retire is a sibling module, not yet merged), so the A8 row-count leg
+# is RED there until the merge — declared, by this arithmetic.
+EXPECTED_BASELINE_ROWS = 233
 EXPECTED_SEAL_ROWS = 35
 SONIC_ARTIFACTS = ("soul.md", "rule.md", "workflow.md", "tools_note.md")
 SONIC_BASELINE_PATHS = tuple(
@@ -1830,7 +1860,7 @@ def build_good_fixture() -> Fixture:
             "Routing is by COMPLEXITY, not paths. Most project work defaults to the\n"
             "sonic team (`sonic-leader`). Big/complicated project work routes to the\n"
             "adaptive team (`adaptive-leader`). The expert team (`leader`) is\n"
-            "MANUAL-ONLY — invoked only when the Emperor explicitly names it.\n"
+            "Expert (manual-only) — invoked only when the Emperor explicitly names it.\n"
             "handover re-routes to the adaptive team; I never silently downgrade a recorded complexity verdict.\n\n"
             "---\n\n"
             "### Always Watch Jobs You Create\n\n"
@@ -1984,6 +2014,10 @@ def _mutation_legs():
         _mutate_meta(fixture, "sonic-leader",
                      lambda m: m["tools"]["deny"].remove("image_save"))
 
+    def a3_leader_deny_readd_editfile(fixture):
+        _mutate_meta(fixture, "sonic-leader",
+                     lambda m: m["tools"]["deny"].append("edit_file"))
+
     def a3_developer_deny_drop_image_save(fixture):
         _mutate_meta(fixture, "sonic-developer",
                      lambda m: m["tools"]["deny"].remove("image_save"))
@@ -2084,6 +2118,14 @@ def _mutation_legs():
         fixture.texts[ARI_RULE] = fixture.texts[ARI_RULE].replace(
             "never silently downgrade a recorded complexity verdict",
             "never overrule", 1)
+
+    def a11_anchor_drop_manual_only(fixture):
+        # 2026-12-26 (commission C1.2): the re-pinned region-resident
+        # manual-only anchor must still DISCRIMINATE — replacing the
+        # expert-team row's literal must red A11.
+        fixture.texts[ARI_RULE] = fixture.texts[ARI_RULE].replace(
+            "Expert (manual-only)",
+            "Expert (manual-invoked)", 1)
 
     def a11_note_plane_inject(fixture):
         fixture.texts[ARI_RULE] = fixture.texts[ARI_RULE].replace(
@@ -2317,6 +2359,7 @@ def _mutation_legs():
         ("A3-coder-drop-image", a3_coder_drop_image),
         ("A3-reviewer-drop-image", a3_reviewer_drop_image),
         ("A3-leader-deny-drop-image_save", a3_leader_deny_drop_image_save),
+        ("A3-leader-deny-readd-editfile", a3_leader_deny_readd_editfile),
         ("A3-developer-deny-drop-image_save", a3_developer_deny_drop_image_save),
         ("A3-coder-deny-drop-image_save", a3_coder_deny_drop_image_save),
         ("A3-reviewer-deny-drop-image_save", a3_reviewer_deny_drop_image_save),
@@ -2343,6 +2386,7 @@ def _mutation_legs():
         ("A10-handover-line-corrupt", a10_handover_line_corrupt),
         ("A11-heading-rename", a11_heading_rename),
         ("A11-anchor-drop", a11_anchor_drop),
+        ("A11-anchor-drop-manual-only", a11_anchor_drop_manual_only),
         ("A11-note-plane-inject", a11_note_plane_inject),
         ("A12-drop-grant-rule-md", a12_drop_grant_rule_md),
         ("A12-drop-grant-workflow-md", a12_drop_grant_workflow_md),

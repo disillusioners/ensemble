@@ -71,7 +71,8 @@ def create_midflight_tools(
 
         Fires a non-blocking MIDFLIGHT_REPORT event:
           - via LiveEventHub to the FE (banner; non-modal)
-          - via work_notifier to any job watcher (jober, orchestrator) —
+          - via work_notifier to any job watcher (the orchestrating
+            agent) —
             the watcher sees ``[JOB_EVENT] Job {work_id}... mid-flight
             report ⟳`` in its context, can relay to the human, and is
             NOT blocked on a reply.

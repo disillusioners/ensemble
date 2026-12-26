@@ -2,8 +2,8 @@
 
 Covers two features:
 
-1. **Agent-aware default queue** — agents ari/jober declare
-   ``default_queue: system_parallel_queue`` in their meta; ``job_create``
+1. **Agent-aware default queue** — agent ari declares
+   ``default_queue: system_parallel_queue`` in its meta; ``job_create``
    without an explicit ``queue_id`` targets that system queue (per-project).
    Every other agent keeps the exact current behavior (service default →
    ``system_fifo_queue`` for task jobs).
@@ -217,11 +217,15 @@ class TestJobCreateAgentDefaultQueue:
         _, kwargs = job_service.enqueue.call_args
         assert kwargs["queue_id"] == "sys-id-parallel"
 
-    async def test_jober_defaults_to_parallel_queue(self, tools_factory, monkeypatch):
+    async def test_other_meta_holder_defaults_to_parallel_queue(self, tools_factory, monkeypatch):
+        """The meta default is CALLER-AGNOSTIC: any caller whose resolved
+        meta declares ``default_queue`` gets it (second holder after the
+        jober retirement: adaptive-leader — its meta carries the same
+        system_parallel_queue default)."""
         patch_registry(monkeypatch, SimpleNamespace(default_queue="system_parallel_queue"))
         repo = make_repo()
         job_service = make_job_service(repo)
-        job_create = tools_factory(job_service, agent_id="jober")
+        job_create = tools_factory(job_service, agent_id="adaptive-leader")
 
         await job_create.ainvoke({
             "agent_id": "developer",
@@ -310,8 +314,8 @@ class TestJobCreateAgentDefaultQueue:
         assert kwargs["queue_id"] is None
 
     async def test_untagged_caller_falls_back_to_base_meta(self, tools_factory, monkeypatch):
-        """get_version(tag) → None falls back to get_resolved (ari/jober are
-        untagged dirs → base meta)."""
+        """get_version(tag) → None falls back to get_resolved (ari is an
+        untagged dir → base meta)."""
         registry = patch_registry(monkeypatch, SimpleNamespace(default_queue="system_parallel_queue"))
         registry.get_version.return_value = None  # tag miss
         repo = make_repo()
@@ -659,9 +663,10 @@ class TestRegistryDefaultQueue:
         registry.discover()
         assert registry.get("x").default_queue is None
 
-    def test_shipped_ari_and_jober_meta_declare_parallel_default(self):
-        """The shipped configs pin the feature: ari + jober → system_parallel_queue."""
+    def test_shipped_ari_meta_declares_parallel_default(self):
+        """The shipped config pins the feature: ari → system_parallel_queue
+        (the jober meta that used to co-pin this is retired 2026-12-26)."""
         repo_root = Path(__file__).resolve().parent.parent
-        for agent_id in ("ari", "jober"):
+        for agent_id in ("ari",):
             meta = json.loads((repo_root / "agents" / agent_id / "meta.json").read_text())
             assert meta.get("default_queue") == "system_parallel_queue", agent_id

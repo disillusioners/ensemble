@@ -1,6 +1,6 @@
 """Phase 3 cross-agent integration tests for Ari + Worker.
 
-Verifies the cross-cutting contracts between the Ari (jober-hybrid) and
+Verifies the cross-cutting contracts between the Ari (job-orchestration hybrid) and
 Worker agents added in Phases 1 and 2. These
 tests cover concerns that span both agents and the broader system:
 
@@ -199,7 +199,7 @@ class TestNoInstanceTools:
         allow = meta.get("tools", {}).get("allow", [])
 
         assert "instance" not in allow, (
-            f"Ari tools.allow must NOT include 'instance' (jober dispatches via job_*), "
+            f"Ari tools.allow must NOT include 'instance' (the job-orchestration hybrid dispatches via job_*), "
             f"got: {allow}"
         )
 
@@ -251,7 +251,7 @@ class TestDispatchGraphAcyclic:
         """Ari must have 'job' in tools.allow; Worker must NOT.
 
         This is the tool-topology half of the dispatch-graph acyclicity
-        rule. Ari is a jober-hybrid: it has the 'job' category so it can
+        rule. Ari is a job-orchestration hybrid: it has the 'job' category so it can
         dispatch to Leader (Mode 2) and Worker (Mode 3) via the job
         queue. Worker is a leaf executor — it does NOT manage the job
         queue, it only receives jobs. If Worker had 'job', it could
@@ -268,9 +268,9 @@ class TestDispatchGraphAcyclic:
         ari_allow = ari_meta.get("tools", {}).get("allow", [])
         worker_allow = worker_meta.get("tools", {}).get("allow", [])
 
-        # Ari has job — she is the jober dispatch point
+        # Ari has job — she is the job-orchestration dispatch point
         assert "job" in ari_allow, (
-            f"Ari tools.allow must include 'job' (jober dispatches via job_create), "
+            f"Ari tools.allow must include 'job' (the job-orchestration hybrid dispatches via job_create), "
             f"got: {ari_allow}"
         )
 

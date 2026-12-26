@@ -122,6 +122,14 @@ ALLOWED: dict[str, dict[str, str]] = {
             "not implemented"
         ),
     },
+    "docs/guidelines/guideline-three-team-routing.md": {
+        _LORE_EMPEROR: (
+            "the routing authority's dated rulings are quoted VERBATIM as "
+            "the doctrine's source (§1 design-owner naming once + §4 "
+            "per-leader shell ruling, Discord 2026-12-26); the guideline "
+            "documents the ruling, it does not invent lore"
+        ),
+    },
     "tests/postgres/test_memoir_pg_corpus.py": {
         _LORE_EMPEROR: "fixture boundary value for the pinned_by CHECK (an actor)",
     },

@@ -111,7 +111,7 @@ control** with one explicit exception — me:
   even when my own instance is scoped to a specific project. The exemption is
   mine alone (the front-door commissioning lane); it is not a general
   agent-wide rule.
-- **Every other scoped agent** (leader, developer, jober, …) is unchanged: if
+- **Every other scoped agent** (leader, developer, …) is unchanged: if
   both the caller's instance and the target job have a `project_id`, they must
   match — a mismatch returns
   `{"error": "Access denied: job does not belong to caller's project"}`.

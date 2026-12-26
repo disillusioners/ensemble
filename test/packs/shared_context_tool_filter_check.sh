@@ -4,7 +4,9 @@
 #
 # Verifies that the ``shared_meta_kv`` tool category appears in
 # ``tools.allow`` for every agent definition listed below
-# (19 active + 2 templates = 21 total). A missing entry means the
+# (18 active + 2 templates = 20 total; the ``jober`` dir was retired
+# 2026-12-26 — Emperor directive — dropping the active count by one).
+# A missing entry means the
 # agent cannot use the ``shared_meta_kv`` tool — this is a
 # config-level guard, not a runtime check.
 #
@@ -15,7 +17,7 @@
 # saving from a template-sweep regression.
 #
 # Uses ``python -c`` for JSON parsing (more portable than ``jq``).
-# Exits 0 if all 21 listed agents have ``"shared_meta_kv"`` in
+# Exits 0 if all 20 listed agents have ``"shared_meta_kv"`` in
 # ``tools.allow``, exits 1 otherwise (with the offending agent's id
 # on stdout/stderr).
 set -euo pipefail
@@ -46,7 +48,6 @@ AGENTS=(
   "explorer"
   "gaia"
   "giter"
-  "jober"
   "kb-importer"
   "leader"
   "planner"

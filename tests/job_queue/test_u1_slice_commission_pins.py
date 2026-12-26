@@ -843,7 +843,7 @@ class TestP2ToolEntryContract:
                 queue_mgmt_service=MagicMock(),
                 dead_letter_service=MagicMock(),
                 current_instance_id="watcher-u1-pure",
-                agent_id="jober",
+                agent_id="ari",
                 watcher_repo=watcher_repo,
                 manager=instance_manager,
             )

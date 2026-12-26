@@ -350,17 +350,32 @@ class TestTheFourAgentAllowList:
         assert i == len(allow) - 8
         assert len(allow) == 45
 
-    def test_sonic_leader_deny_array_is_untouched(self) -> None:
-        """The sonic-leader deny array carries exactly its three
-        entries — the grant touches the ALLOW array only."""
+    def test_sonic_leader_deny_array_is_exactly_image_save(self) -> None:
+        """The sonic-leader deny array carries exactly ONE entry.
+
+        2026-12-26 (lane ``sonic/three-team-bench``; the ruling authority:
+        *"i want allow read write tool in sonic, adaptive leader. They are
+        fast/speedy. So for some task they can do by their own for speed"*
+        -> *"No shell, they shouldn't execute command directly"*): the file
+        write grant lands on the FILESYSTEM CATEGORY, so ``edit_file`` /
+        ``write_file`` LEAVE the deny array — and ``image_save`` STAYS
+        denied (viewing is not authoring). The pin stays an EXACT-EQUALITY
+        array pin; it is never loosened to a subset / ``in`` check.
+
+        Merged-tip truth: this node is GREEN on the merged tree, where
+        ``meta.json`` carries ``["image_save"]`` (1 entry). The equality
+        pin discriminates: a stray deny entry (e.g. re-adding
+        ``edit_file``) reds it.
+        """
         meta = json.loads(
             (REPO_ROOT / "agents" / "sonic-leader" / "meta.json").read_text(
                 encoding="utf-8"
             )
         )
         deny = (meta.get("tools") or {}).get("deny") or []
-        assert deny == ["edit_file", "write_file", "image_save"], (
-            f"sonic-leader deny array must stay untouched, got {deny}"
+        assert deny == ["image_save"], (
+            f"sonic-leader deny array must be exactly ['image_save'], "
+            f"got {deny}"
         )
 
     def test_no_other_agent_carries_the_category_in_allow(self) -> None:

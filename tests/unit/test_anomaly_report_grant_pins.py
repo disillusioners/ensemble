@@ -80,8 +80,14 @@ CATEGORY = "nest-report"
 #: agent carries the grant EXPLICITLY, appended last (the trailing-order
 #: discipline preserved) → 55 explicit / 57 total meta-bearing dirs.
 #: (Prior values before this change: 54 explicit / 56 total meta.)
-EXPECTED_EXPLICIT = 58
-EXPECTED_TOTAL_META = 60
+#: 2026-12-26 (jober-retire lane — the ``jober`` agent dir retired,
+#: Emperor directive): −1 explicit grant / −1 total meta-bearing dir →
+#: 57 explicit / 59 total meta-bearing dirs.  (Prior values before this
+#: change: 58 explicit / 60 total meta.)  Mutation that REDs these pins:
+#: re-adding an agent dir whose meta.json skips the grant (or any new
+#: dir without the grant).
+EXPECTED_EXPLICIT = 57
+EXPECTED_TOTAL_META = 59
 #: The ONE agent that inherits instead of carrying an explicit entry.
 INHERITANCE_EXCEPTIONS: frozenset[str] = frozenset({"watcher"})
 #: Agents whose NON-EMPTY allow predates their sweep class and

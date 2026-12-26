@@ -728,7 +728,7 @@ class TestC2SkipPathContentAndSettledEnrichment:
             queue_mgmt_service=MagicMock(),
             dead_letter_service=MagicMock(),
             current_instance_id="inst-watcher",
-            agent_id="jober",
+            agent_id="ari",
             watcher_repo=watcher_repo,
             manager=manager,
         )

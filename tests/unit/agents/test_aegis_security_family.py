@@ -2640,7 +2640,11 @@ class TestAegisDoctrinePins:
 #: adaptive-reviewer — soul / rule / workflow / tools_note each) =
 #: 237, re-stamped in the SAME change by the ONE generator run.
 #: (Prior value before this change: 225.)
-EXPECTED_BASELINE_ROWS = 237
+#: 2026-12-26 (jober-retire lane — the ``jober`` agent dir retired,
+#: Emperor directive): −4 jober prompt artifacts (soul / rule /
+#: workflow / tools_note) = 233, re-stamped in the SAME change by the
+#: ONE generator run.  (Prior value before this change: 237.)
+EXPECTED_BASELINE_ROWS = 233
 
 
 class TestBaselineArithmetic:
@@ -2654,8 +2658,7 @@ class TestBaselineArithmetic:
         lines = [ln for ln in BASELINE_PATH.read_text(encoding="utf-8").splitlines() if ln.strip()]
         assert len(lines) == EXPECTED_BASELINE_ROWS, (
             f"baseline rows = {len(lines)}, expected {EXPECTED_BASELINE_ROWS} "
-            f"(237 = 181 base + canary's 4 + the sonic team's 16 + the rework's 4 "
-            f"+ video's 16 + ba's 4 + futurer's 4 + the adaptive team's 12 — a "
+            f"(233 = 237 prior − jober's 4 retired 2026-12-26 — a "
             f"fifth prompt file or a "
             f"missing one moves this number)"
         )

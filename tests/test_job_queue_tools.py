@@ -2420,8 +2420,8 @@ class TestResolverRoutedTools:
 
 class TestJobListRootScoping:
     """P-A tool-layer: ``job_list`` with the resolver flag ON passes
-    ``root_only=True`` to ``work_resolver.list_work`` so the jober's
-    management view is root-scoped (child-instance work filtered out).
+    ``root_only=True`` to ``work_resolver.list_work`` so the
+    job-management view is root-scoped (child-instance work filtered out).
 
     Unit-level proof of the tool-layer change: we mock
     ``work_resolver.list_work`` and verify the ``root_only=True`` kwarg
@@ -2463,7 +2463,7 @@ class TestJobListRootScoping:
         call_kwargs = work_resolver.list_work.call_args.kwargs
         assert call_kwargs.get("root_only") is True, (
             "job_list must pass root_only=True to work_resolver.list_work "
-            "so the jober's management view excludes child-instance work"
+            "so the job-management view excludes child-instance work"
         )
         # And the result reflects the (already filtered) records
         assert result["count"] == 1
@@ -2631,13 +2631,13 @@ class TestJobRetryDeleteRestoreTaskKindMessage:
 
 class TestJobContinueResolverAware:
     """P-B: ``job_continue`` resolves task work_ids through the
-    resolver so the typical jober round-trip
+    resolver so the typical orchestrator round-trip
     (``job_continue`` → returns ``new_job_id`` (task work_id) →
     ``job_continue`` again) works without "Job not found" errors.
 
     The pre-P-B implementation called ``job_service.get_job`` which is
-    JobItem-only — task work_ids (the typical handle the jober holds
-    for continued-instance work) returned "Job not found". The
+    JobItem-only — task work_ids (a typical handle for
+    continued-instance work) returned "Job not found". The
     rewrite resolves via ``job_service.get_work`` (kind-agnostic) and
     routes the rest of the validation by ``record.kind``.
     """

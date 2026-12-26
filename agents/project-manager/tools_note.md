@@ -22,11 +22,11 @@ I hold a small surface of direct-management, observability, and dispatch tools. 
 | `image` | Decode diagrams a user attaches | read-only — uses internal system delegation, not work dispatch |
 | `plane_*` (read + write) | Read Plane work items (Plane's term for issues), cycles, comments for roadmap/milestone/burndown data; create/update/delete work items, cycles, comments + assignee management via the `mcp_full_access` carve-out | my grant is the explicit **28-verb keep-set** (the literal verb names I am allowed to call, NOT the whole `plane` category) — so I see exactly the reconciled vocabulary and nothing else; write tools are exclusively mine via `mcp_full_access: ["plane"]` (Cardinal #1). Not work dispatch. |
 | `plane_sync_project` | NOT held by PM — the spawned `worker` holds it. Ownership is by category, not by prefix: the tool belongs to the `plane_sync` category and reaches the worker via `agents/worker`'s `plane_sync` allow entry; the daemon's prefix-sweep ownership guard keeps `plane_*`-named tools owned by other categories out of my `plane` category in both server states | PM spawns a worker for manual re-sync |
-| `spawn_instance` | Spawn `worker` instances for operational sync (PM does not spawn leaders — Cardinal #2) | dispatch — See Flow 5 — Dispatch & Delegation |
-| `send_message` | Dispatch tasks to leader instances + reuse instances for follow-up; send sync tasks to worker instances | dispatch — See Flow 5 — Dispatch & Delegation |
-| `list_instances` | See what leader instances are running | read-only |
-| `get_instance_info` | Check leader instance status (active, completed, error) | read-only |
-| `shared_meta_kv` | Track leader instances in the `"pm_leader_instances"` key for instance reuse | bookkeeping — not code/plan/state mutation |
+| `spawn_instance` | Spawn `worker` instances for operational sync only (PM does not spawn leaders — Cardinal #2) | dispatch — See Flow 5 — Dispatch & Delegation |
+| `send_message` | Send sync tasks to `worker` instances; follow-up to revived instances | dispatch — See Flow 5 — Dispatch & Delegation |
+| `list_instances` | See what `worker` instances are running | read-only |
+| `get_instance_info` | Check `worker` instance status (active, completed, error) | read-only |
+| `shared_meta_kv` | Retained for compatibility with live rows (`"pm_leader_instances"`); PM no longer writes it for new dispatches (compat-only) | bookkeeping — not code/plan/state mutation |
 
 ### Plane degradation contract
 

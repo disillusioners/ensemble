@@ -132,8 +132,8 @@ def _seed_watcher_instance(engine):
     with Session(engine) as s:
         s.add(Instance(
             instance_id=WATCHER_INSTANCE,
-            agent_id="jober",
-            agent_dir="agents/jober",
+            agent_id="ari",
+            agent_dir="agents/ari",
             project_id="test-project",
             status=InstanceStatus.RUNNING.value,
             created_at=now,

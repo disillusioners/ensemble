@@ -32,7 +32,7 @@ Plus the R-SR16 default-deny surface (review minor #3's functional gap):
   ``loader.load_tools_doc_for_agent`` system-prompt carry-in) mirror the
   execution side: an empty-allow agent's docs NEVER mention the category.
 * ari's REAL ``meta.json`` resolves the 4 (get_version/get_resolved
-  convention); non-allow agents (worker, jober, watcher) resolve none.
+  convention); non-allow agents (worker, watcher) resolve none.
 
 Synthetic agents are staged under ``tmp_path`` (a copy of the real
 ``agents/watcher/meta.json`` with modified tools config) with the registry
@@ -462,7 +462,10 @@ class TestRealAgentResolution:
         by_name = _build_instance_tools("ari")
         assert _upgrade_names(by_name) == UPGRADE_TOOL_NAMES
 
-    @pytest.mark.parametrize("agent_id", ["worker", "jober", "watcher"])
+    # 2026-12-26 (jober-retire lane — Emperor directive): the ``jober``
+    # meta was deleted with the agent, so it drops out of the real-registry
+    # non-allow roster.
+    @pytest.mark.parametrize("agent_id", ["worker", "watcher"])
     def test_non_allow_agents_resolve_none(
         self, real_registry: AgentRegistry, agent_id: str
     ) -> None:

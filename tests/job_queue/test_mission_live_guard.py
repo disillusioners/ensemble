@@ -69,7 +69,8 @@ from daemon.services.work_resolver import WorkResolverService
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Engine + seed helpers (file-local engine so ``job_watchers`` exists;
-# mirrors tests/job_queue/test_jober_watch_integration.py).
+# same fixture shape as the watch-integration suites — the jober-specific
+# origin suite was retired 2026-12-26 with the agent).
 # ─────────────────────────────────────────────────────────────────────────────
 
 

@@ -1468,7 +1468,9 @@ SEALED_SHA_BASELINES: dict[str, str] = {
     # agents/ari/workflow.md re-pinned 2026-12-22 (futurer-agent lane, agents-only+ari-prompt): Non-trivial open-choice consult bullets added to both TrueAuto dispatch paths (consult the futurer first). Prior value 641c5db63e433033960cd9466aa7adc6592158c8791c0e7a496c470f3e3438bd.
     # agents/ari/workflow.md re-pinned 2026-12-23 (futurer-agent lane, round 2): the futurer triage row added to the Triage Decision Matrix and the Mode 2 / Mode 3 consult bullets REDUCED to the pointer form (the "skip when quick/simple" clause now lives ONLY in the rule section, which is the policy home). Prior value af61b8b43f10dea4b1adf7ee766d755e8210a9d30b61bb615fe092019a5ede9d (futurer-lane re-pin 2026-12-22); base value 641c5db63e433033960cd9466aa7adc6592158c8791c0e7a496c470f3e3438bd.
     # agents/ari/workflow.md re-pinned 2026-12-26 (adaptive-fix/D B2): routing claims remapped from retired expert team to sonic/adaptive team (Mode 2 -> sonic-leader; Agent: leader examples -> sonic-leader); expert example at watch-job discipline kept annotated manual-only. Prior value e56b39478807ffd5d3adf4e39fbcc67e6c7f078df22165943cc3ac5992daba46.
-    "agents/ari/workflow.md": "5a28c47df6d367ccdc6347bc4ea81df99a4a8fd1a42f83839cbbda0cb049728e",
+    # agents/ari/workflow.md re-pinned 2026-12-26 (ari-routing module, lane sonic/three-team-bench): the expert-team watch-job-discipline example was KEPT (it is the only documentation of the manual-invoke path) and its comment TIGHTENED to "RETIRED from default routing — only when the Emperor himself names it". Prior value 5a28c47df6d367ccdc6347bc4ea81df99a4a8fd1a42f83839cbbda0cb049728e.
+    # agents/ari/workflow.md re-pinned 2026-12-26 (ari-routing revision bounce): the stale "Mode 2 (Leader)" anti-pattern reference became "Mode 2 (dev team: sonic-leader routine / adaptive-leader big or complicated)". Prior value 83ea088b0b8a40c6c7a4139c5df7ce29d1e1ca1dc33bfa19104baaccebd8882b.
+    "agents/ari/workflow.md": "d69f8957da07e4b7c50eae2fdb4cfff223bb30819a99a72548cee1b89b30d4f6",
     # Phase B — 7 daemon files
     "daemon/sources/base.py": "ca2762ac8840bd8f7050955744af25f16325ed6806d09ba1fe3d020383581f3a",
     # daemon/sources/registry.py re-pinned 2026-11-07 (wi-b97ec302 tidier pass):
@@ -1564,7 +1566,9 @@ SEALED_SHA_BASELINES: dict[str, str] = {
     # agents/ari/rule.md re-pinned 2026-12-21 (ba-agent lane, board wi-25d0d3c5): BA delegation row added to Default Delegation Targets (front-door routing for agent id ba). Prior value 4831aeaea442cec793e06744d7da1488f96099c1cbc4e128b188c9386508319b.
     # agents/ari/rule.md re-pinned 2026-12-22 (futurer-agent lane, agents-only+ari-prompt): Consult Futurer section added (non-trivial autonomous decisions consult the futurer). Prior value dd557bf9816bbad3453e0653a01c9078afffe5192afd4015932f66690a72f8fc.
     # agents/ari/rule.md re-pinned 2026-12-23 (futurer-agent lane, round 2): the futurer delegation row added to Default Delegation Targets (the front-door routing surface for agent id futurer), pointing at the Consult Futurer section. Prior value 662274f7cd142dc66e5f3e43004f73ba5e2c6d0c3159a23599f88cfb98aace1d (futurer-lane re-pin 2026-12-22); base value dd557bf9816bbad3453e0653a01c9078afffe5192afd4015932f66690a72f8fc.
-    "agents/ari/rule.md": "1b6b0c7f0fb0c492b0fc261d20120b95dbc735a7f4cbd284e1780727214bd95e",
+    # agents/ari/rule.md re-pinned 2026-12-26 (ari-routing module, lane sonic/three-team-bench): the front door's routing refreshed to the THREE-TEAM rule (heading + body); the expert delegation row marked RETIRED from default routing; five specialist DIRECT-JOB rows added (aegis / maintenancer / devops / designer / video-producer); the Project-Management Dispatch section re-pointed from "not Leader" to "never a dev team" with the plan/ticket-only scope stated. Prior value 1b6b0c7f0fb0c492b0fc261d20120b95dbc735a7f4cbd284e1780727214bd95e.
+    # agents/ari/rule.md re-pinned 2026-12-26 (ari-routing revision bounce): the stale "beyond a Leader or Worker delegation" and "Leader handles its own spawning" lines became dev-team phrasing. Prior value deeee8994cae6aa5a9f5e049651b0c7df430c90bba9deda1d987f6eedcea55b4.
+    "agents/ari/rule.md": "87fdebcf55a010c5842e49fda36eea1178f17fc33072f07f3183ad67e7807aa8",
     "agents/coder/soul.md": "6263b648cfee8eeb84bb90361687e45728bc8bdae60702e965a84a23a1b46968",
     # agents/developer/rule.md re-pinned 2026-11-12 (vsss — version-
     # scoped snapshot spaces): the 10b Spawn-citation contract bullet
@@ -1655,7 +1659,8 @@ SEALED_SHA_BASELINES: dict[str, str] = {
     # feab3210ebc178835390d0235b0e6b74f30479331017fba1b056999e14b5aaad (the
     # 2026-11-02 Phase-4 charter-reconciliation re-pin).
     # agents/project-manager/workflow.md re-pinned 2026-12-26 (adaptive-fix/D): PM no longer dispatches implementation work (leader dispatch removed from Flow 5); plane/ticket management + operational sync to worker retained. Prior value 357263bd9ce19f2cd264717e9e8054293f89335c8c0ca5ea1ed264bbb951b0d2.
-    "agents/project-manager/workflow.md": "88227b1ecac46adb0fd7f481adcc0186881c2608397a281b5576651ea713a675",
+    # agents/project-manager/workflow.md re-pinned 2026-12-26 (pm-charter module): sweep stale leader/dispatch wording to plan/ticket-only charter (Fan-In/Closing/invocation/dev-team routing). Prior value 88227b1ecac46adb0fd7f481adcc0186881c2608397a281b5576651ea713a675.
+    "agents/project-manager/workflow.md": "8a4b73a4da14d5a3e940ea8e71cdfe5d15d551b981bacdb3a4211a24c10653fc",
     # agents/reviewer/rule.md re-pinned 2026-11-05 (nest-anomaly-report phase 5 /
     # C8): the duty section was APPENDED to this file by the phase-5 duty
     # ceremony, so the pinned content-sha256 moved with the real bytes.
