@@ -122,6 +122,24 @@ def test_reviewer_council_tools_present():
 # ---------------------------------------------------------------------------
 
 
+FROZEN_ADAPTIVE_LEADER_TEAM = [
+    "adaptive-planner", "adaptive-reviewer", "sonic-developer", "sonic-coder",
+    "sonic-tester", "sonic-reviewer", "giter", "devops", "maintenancer", "ba",
+    "futurer", "explorer", "worker", "wanderer", "kb-writer", "architect",
+    "approver", "tester", "tidier", "governor", "aegis",
+]
+
+# B3 — Emperor-excluded bench (negative set): these must NOT resolve into
+# adaptive-leader's team set.
+ADAPTIVE_LEADER_EXCLUDED = [
+    "doc-writer", "doc-maintainer", "blueprinter", "designer", "sketcher",
+    "critic", "image-comparator", "video-producer", "video-capturer",
+    "video-editor", "video-verifier", "gaia", "project-manager", "charter",
+    "skill-keeper", "kb-importer", "experiencer", "watcher", "_mother",
+    "coder", "developer", "planner", "reviewer", "leader", "ari",
+]
+
+
 def test_leader_resolved_team_set():
     from daemon.registry import get_registry
 
@@ -151,8 +169,13 @@ def test_leader_resolved_team_set():
     assert allowed == declared_canonical, (
         f"resolved team set {sorted(allowed)} != declared {sorted(declared_canonical)}"
     )
-    assert len(allowed) == 7, f"expected 7 declared members, got {len(allowed)}"
+    assert len(allowed) == 21, f"expected 21 declared members, got {len(allowed)}"
+    assert allowed == {registry.resolve_pure_id(m) for m in FROZEN_ADAPTIVE_LEADER_TEAM if registry.resolve_pure_id(m) is not None}, (
+        f"resolved team set {sorted(allowed)} != frozen 21-list"
+    )
     for excluded in ("leader", "developer", "reviewer", "planner", "ari"):
+        assert excluded not in allowed, f"{excluded} must not be in adaptive-leader team set"
+    for excluded in ADAPTIVE_LEADER_EXCLUDED:
         assert excluded not in allowed, f"{excluded} must not be in adaptive-leader team set"
 
 
