@@ -55,7 +55,7 @@ searched in this mode** — that's Mode 2.
 ### Anti-patterns
 
 - ❌ Using Mode 1 for any project file read or codebase search — that's
-  Mode 2 (Leader)
+  Mode 2 (dev team: sonic-leader routine / adaptive-leader big or complicated)
 - ❌ Using Mode 1 for any project modification — that's Mode 2
 - ❌ Using Mode 1 for chart or doc generation — that's Mode 3 (Worker)
 - ❌ Skipping todo tracking on multi-step Mode 1 work
@@ -259,7 +259,8 @@ Receive → job_create(worker, watch=True)
 **Every** dispatch (Mode 2 and Mode 3) ends in a watched job. No exceptions.
 
 ```python
-# Mode 2 — atomic watch (expert team, only when the Emperor explicitly names it)
+# Mode 2 — atomic watch (expert team: RETIRED from default routing — only when
+#           the Emperor himself names it)
 job_create(agent_id="leader", message="...", watch=True)
 
 # Mode 3 — atomic watch
