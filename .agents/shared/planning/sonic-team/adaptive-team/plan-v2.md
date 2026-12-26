@@ -50,7 +50,7 @@ Council ruling (adopted, not re-litigated) — as recorded at the plan's tip: Pa
 3. **On `SONIC-VERDICT: ESCALATED`, Ari forwards the HANDOVER-REPORT verbatim to adaptive-leader — never to the expert `leader` — so the adaptive team resumes warm from the recorded work-state; `leader` is manual-only (explicit user invocation only) and is the target of no automated routing lane.**
 
 Reconciliation tiers for the remaining four files (**the reconciliation LANDED at this tip** — `d090aef1a`, `a6eefffbd`, `81d026f77`; the tiers below are retained as the plan's own record of how the work was to be ordered):
-- **PRIMARY** `agents/ari/rule.md` — the `:121` heading `### Sonic Team (Default) — Expert Team for Genuinely Heavy Work` and the anchor "roughly 80–90% of tasks" must survive verbatim (pinned by `ARI_HEADING`/`ARI_ANCHORS` in `test/packs/sonic_agent_defs_checks.py`).
+- **PRIMARY** `agents/ari/rule.md` — the `:121` heading `### Sonic Team (Default) — Expert Team for Genuinely Heavy Work` and the anchor "roughly 80–90% of tasks" must survive verbatim (pinned by `ARI_HEADING`/`ARI_ANCHORS` in `test/packs/sonic_agent_defs_checks.py`). **SUPERSEDED at this tip: the heading was RETITLED in a6eefffbd to `### Sonic Team (Default) — Adaptive Team for Big / Complicated Work — Expert Team Manual-Only` (pinned as `ARI_HEADING` in `test/packs/sonic_agent_defs_checks.py:605`); what the pack now pins (`ARI_HEADING` + `ARI_ANCHORS`) is the NEW title plus the "MANUAL-ONLY" anchor, not the old "Expert Team for Genuinely Heavy Work" heading. Retained as the plan's own pre-reconciliation record.**
 - **SECONDARY** the other `rule.md` rows (default-delegation table, triage tree).
 - **TERTIARY** `soul.md`, `workflow.md`, `user.md`, `tools_note.md` — either reconciled to sonic default or disclosed with the council's sentence above.
 
@@ -66,7 +66,7 @@ Two definitions, stated side by side (council ruling 4):
 ### (c) Seal/pin surfaces (all three, named)
 1. `agents/.prompt-artifacts.sha256` — baseline rows for `ari/rule.md`, `ari/soul.md`, `ari/tools_note.md`, `ari/workflow.md` (`BASELINE_FILE`/`EXPECTED_BASELINE_ROWS = 225` in `test/packs/sonic_agent_defs_checks.py`).
 2. `tests/test_chart_image_delivery_e2e.py` — `SEALED_SHA_BASELINES` dict, `EXPECTED_SEAL_ROWS = 35` (the two re-pinned ari rows live here).
-3. `test/packs/sonic_agent_defs_checks.py` — `ARI_HEADING` and `ARI_ANCHORS` (three literal strings pinned inside the "### Sonic Team (Default) — Expert Team for Genuinely Heavy Work" region) plus `a8_ari_pins`/row counters.
+3. `test/packs/sonic_agent_defs_checks.py` — `ARI_HEADING` and `ARI_ANCHORS` (three literal strings pinned inside the "### Sonic Team (Default) — Expert Team for Genuinely Heavy Work" region — **SUPERSEDED at this tip: the pinned region's heading is the NEW title `### Sonic Team (Default) — Adaptive Team for Big / Complicated Work — Expert Team Manual-Only` since a6eefffbd; the OLD-heading parenthetical above is retained as the plan's own pre-reconciliation record**) plus `a8_ari_pins`/row counters.
 
 Re-stamping obligation on every edited Ari artifact: regenerate the baseline file, re-stamp the test seal rows (house re-pin comment convention: prior value + brief + date), and re-check the A11 region anchors, the row counters, and `a8_ari_pins`.
 

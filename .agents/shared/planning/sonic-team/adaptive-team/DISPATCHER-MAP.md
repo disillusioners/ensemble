@@ -72,6 +72,14 @@ after the adaptive-fix/D change.
 - `agents/project-manager/tools_note.md` — spawn_instance description, "no
   spawning other agents" line, and the software-execution dispatch line rewritten
   to reflect no leader spawning.
+- `agents/project-manager/tools_note.md:26-29` — STALE TEXT, STRUCTURALLY
+  UNREACHABLE at this tip (PM `team_members == ["worker"]`, so the team gate
+  refuses `leader`); OWNED by the combined lane (job 5037eb6a). These four lines
+  still carry live leader-instance prose and are NOT removed by this lane:
+  - `:26` `send_message` — "Dispatch tasks to leader instances + reuse instances for follow-up"
+  - `:27` `list_instances` — "See what leader instances are running"
+  - `:28` `get_instance_info` — "Check leader instance status"
+  - `:29` `shared_meta_kv` — "Track leader instances in the pm_leader_instances key"
 - `agents/project-manager/meta.json` — `team_members`: dropped `leader`; admits
   only `worker`. (Expected transient state: a later commission deletes the jober;
   this tip stands alone.)
