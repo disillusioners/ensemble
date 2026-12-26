@@ -2,8 +2,9 @@
 
 **Commission:** "DISK: one watchdog + one system schedule" (Emperor, 2026-12-26, "Go").
 **Lane:** sonic-developer, standard path. **Integration branch:** `feature/disk-urgent6-watchdog-timer`.
-**Pushed tip:** `34f1e4231568d2b1f5b76e1422e1695923955bfc` → `origin/latest` (explicit refspec
-`feature/disk-urgent6-watchdog-timer:latest`). **No tag, no stage, no promote** (fenced).
+**Pushed tip (fix attempt 1):** `1461996a158c3681faa8415c3f777b8ed7eab3ad` → `origin/latest`
+(explicit refspec `fix/disk-urgent6-review-fixes:latest`; the pre-fix tip was `ea54be05f`).
+**No tag, no stage, no promote** (fenced). The fix record follows the original seven sections.
 **Base:** the worktree was cut at `897467dcf` (origin/latest had moved from the commissioned
 `27e9bc8b7` by 2 docs-only combined-lane commits); the trunk moved AGAIN to `19f304445` during the
 lane and was merged before the push (`34f1e4231` contains `19f304445`; zero file overlap).
@@ -121,15 +122,21 @@ ZERO bytes and is forbidden by the leg's commission.
 
 ## Known risks
 
-- **THE AGED-TREES TRIGGER CANNOT DRAIN ITS POPULATION TODAY** (measured, PROOF 5): the stage-tree
-  close gate returns `RETIRE = 0` — `.141`/`.143` are KEPT as `staged-release` (the release journal
-  still records them as staged with no later successful commit naming the same tag) and `.139` is
-  REFUSED as `successor-unproven(no-promoted-release-newer-than:v0.32.139)` (the journal knows only
-  29 promoted releases). The gauge counts 3, the timer wakes the seat, the evaluator authorises the
-  leg — and the leg removes NOTHING. Under rule 3 a plain no-op lane KEEPS its anchor, so the lane
-  re-fires hourly and no-ops forever. Resolving it needs the release-journal / keep-role state
-  corrected (operator) OR an Emperor ruling on the `staged-release` keep role for superseded
-  releases. This lane does NOT weaken S1–S6 to make them removable (hard fence).
+- **THE AGED-TREES TRIGGER — FIXED IN FIX ATTEMPT 1, with the residual stated.** Before the fix the
+  trigger defined work-due as `aged >= 1` (age alone), so `work_due` stayed 1.0 forever, the hourly
+  row woke forever, each lane settled `no-op` and KEPT its anchor, and the cap never engaged — a
+  perpetual wake. After the fix the published count is the **DRAINABLE** count (only the close
+  gate's RETIRE-eligible members, via the ONE cached eligibility call), `work_due = sustained OR
+  drainable >= 1`, and an all-KEEP/REFUSE aged set yields NO work-due (the timer path refuses).
+  **Measured live after the fix (read-only probe): DRAINABLE = 2** — `wt-stage-v0.32.139` (74.9 h)
+  and `wt-stage-v0.32.141` (57.7 h), both `superseded(version=…,current=v0.32.147)`, `clean`,
+  `latest-contained`; **HELD BACK = 5** — `v032143` (37.5 h), `v032144` (22.1 h), `v032145`
+  (19.4 h), `v032146-dwr` (16.5 h), `v032147-dwr` (15.1 h), all `keep-role:in-pipeline`.
+  **The S1–S6 refusals were NOT weakened** — `.143`'s KEEP is a NOTICE naming the retention
+  question (the Emperor's decision 5.2 on wi-ad45cf25, "retention PIN HOLD"), not the sweeper's.
+  **RESIDUAL:** the stranded bytes (7.77 GiB across the 5 aged class members) are NOT freed by
+  this lane — the two drainable trees are the ones the gate will actually remove on the next
+  authorised dispatch; the three KEEP trees need the retention decision, not a code change.
 - The `.144`/`.145`/`.146-dwr` trees the commission called "REGISTERED but ABSENT on disk" are
   PRESENT (Dec 25 builds) — a discrepancy against the brief's fact (g). All are UNDER the 24 h floor
   (15 h / 12 h / 9 h), so not candidates regardless.
@@ -173,7 +180,7 @@ cd <tree> && env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRE
   tests/unit/services/test_schedule_row_class_unit.py tests/unit/services/test_schedule_run_now_service.py \
   tests/unit/test_disk_executor_family_declaration.py tests/unit/test_executor_family_declarations.py \
   -q -p no:cacheprovider
-#   EXPECT: 821 passed, 0 failed (base 897467dcf was 757 passed)
+#   EXPECT: 854 passed, 0 failed (pre-fix tip ea54be05f was 821; base 897467dcf was 757)
 # 2. the retire-path surfaces
 #   EXPECT: 246 passed, 1 failed (test_real_inventory_partition_canary — PRE-EXISTING, see above), 1 skipped
 # 3. PROOF 5 — the operator dry pass (REPORT ONLY; apply=False; NOTHING removed)
@@ -202,3 +209,42 @@ there was no parallel-merge contention. Not LOW because: six modules across one 
 (`service.py` touched by four of them), a new lane kind + mint + target agent, a new metric +
 condition + managed key, a settle-path change next to the most delicate cancellation code in the
 service, and a proof burden of five proof lines plus a live dry pass.
+
+---
+
+# FIX ATTEMPT 1 — the review wave (REVIEW: NEEDS-REVISION governing + TEST: PASS), M7 funded
+
+**Fix base:** `ea54be05f` (the first pushed tip). **Fix branch:** `fix/disk-urgent6-review-fixes`.
+**Fix tip:** `1461996a158c3681faa8415c3f777b8ed7eab3ad` → `origin/latest` (explicit refspec, no tag/stage/promote).
+
+## Per-finding disposition (all 12)
+
+| # | Finding | Disposition |
+|---|---|---|
+| 1 | The livelock is the lane's own defect (the trigger defines "work due" as `aged >= 1`, ignoring drainability) + the handoff under-counted (5 aged class members, not 3 — a NAME-based count against a CONTENT-defined class) | **FIXED.** (a) FIX-1a: the published count is the **DRAINABLE** count (only the close gate's RETIRE-eligible members); `work_due = sustained OR drainable >= 1`; all-KEEP/REFUSE ⇒ `work_due` false ⇒ the timer path refuses. The NAME-count regression is pinned (`wt-ram-guard-rederive-stage` at v0.32.140 and the undotted `v032145` registration ARE counted). (b) FIX-1b: `_void_streak_cap_reason` widened to **all** non-productive outcomes. (c) FIX-1b: the typed **`removed-nothing`** outcome releases the anchor **and** feeds the cap. The S1–S6 refusals were NOT weakened. |
+| 2 | The M2 spec sentence was re-read ("a SELF-CHECK-STOP lane releases it" vs the spec's "a true no-op lane") | **LEADER-RATIFIED (2026-12-26), recorded verbatim:** releasing on a plain no-op would make the loop hourly, not daily — so a plain no-op KEEPS its anchor. The condition is satisfied: the plain no-op path no longer stays uncapped (the cap now covers every non-productive outcome). The leader-ratified pin asserts a plain no-op keeps its anchor AND feeds the cap. |
+| 3 | M1 fail-OPEN at the seam (`_run_skill_head_guard` returns `None` → dispatch proceeds) | **FIXED (FIX-2).** The guard FAILS CLOSED: a None/error/exception maps to a REFUSING `SKILL_HEAD_UNKNOWN` verdict on EVERY path; pinned per path with no token burned and no anchor row written. The ordering claim is preserved (the guard precedes the lock / token burn / anchor reservation). |
+| 4 | Undisclosed loop-thread blocking read — a SECOND census on the dispatch path, synchronous on the event loop, AFTER the anchor + token | **FIXED (FIX-2).** The dispatch path performs ZERO census calls; it reuses the cached census. Pinned with a spy. Disclosed here. |
+| 5 | The leader's discrepancy, resolved mostly against the leader; the real gap is that ~8 GB stranded is never quantified | **RECORD CORRECTED + QUANTIFIED.** `.145`/`.146-dwr` ARE present (their registrations are undotted `v032145`, so a `v0.32.145` lookup misses them); `.140` is on disk as `wt-ram-guard-rederive-stage`. **Stranded bytes measured (`du -s --block-size=1`): 8,339,148,800 B = 7.77 GiB** across the 5 aged class members (`ari-room-stage` 1.66 GB · `v0.32.139` 1.69 GB · `ram-guard-rederive-stage` 1.66 GB · `v0.32.141` 1.66 GB · `v032143` 1.66 GB). |
+| 6 | M2's "why 15:31Z was not voided": mechanism EVIDENCED, incident ASSERTED | **RECORDED AS STATED.** The mechanism is evidenced in code (only FAILED/DEAD void; a DONE/COMPLETED lane settles and never voids; an absent task row settles `unknown`). The incident specifics — anchor id=7, lane `50b7ba35`, the absent task row — have NO committed artifact and are **NOT-VERIFIABLE**; they are recorded as measured-on-the-live-DB-at-the-time, not as a verifiable claim. |
+| 7 | M3 verified (one metric; drift contract includes `condition`; no new row; no timer in the evaluator; the timer path genuinely refuses) | **NO ACTION** (verified by the reviewer). |
+| 8 | The health reads the REGISTRY definition, not the LIVE row — a deleted/never-minted row with a published metric reads green | **FIXED (FIX-2).** The health reads the LIVE row and turns RED when the row is ABSENT even if the metric is published. Pinned: row present + metric published ⇒ GREEN; row ABSENT + metric published ⇒ RED; metric never published ⇒ RED. |
+| 9 | M5 verified — nothing weakened | **NO ACTION** (verified by the reviewer). |
+| 10 | FENCES confirmed (40-file diff, no named surface) | **NO ACTION** (verified by the reviewer). |
+| 11 | NOT-VERIFIABLE list (the 821/246 counts are the tester's surface; the Emperor's-words-verbatim pin; the dry-pass receipt not committed) | **RECORDED AS STATED.** The counts are re-verified by the tester (TEST: PASS, Leg A: 821/0). The Emperor's-words pin is a content pin with no independent source available to the reviewer. The dry-pass receipt is reproducible by the documented command and the leg's entry point, which now agree. |
+| 12 | Complexity: MEDIUM is understated | **RE-ASSESSED AFTER THE FIX — see below.** |
+
+## M7 — the drain-safe census (funded; folded into this fix)
+
+- **The ONE eligibility call:** `stage_tree_eligibility.eligibility(...)` runs the **documented** close-gate command's decision core (`worktree_retire.py --dry-run --json --no-fetch`) **in-process**, and is **cached 6 h** (`TTL_S`) — the performance constraint is honored: the ~219 s classify is NOT run per 60 s sample tick; the per-tick publish only reads the cache and a cache miss never blocks the tick.
+- **The divergence found and closed:** the leg's entry point ran the OTHER script's journal-derived ladder (`retire_stage_trees.sh`) and answered **RETIRE=0**; the documented command answers **RETIRE=2** (`.139`, `.141`) with `.143`–`.147` REPORT/`keep-role:in-pipeline`. The census AND the leg now consume the ONE call, so their tables agree. Pinned by a parity fixture + a mutation that reintroduces the divergence ⇒ RED.
+- **Drain-safe semantics:** a KEEP/REFUSE member is RECORDED (id/path, HEAD-commit age, verdict, the gate's reason), EXCLUDED from the count, and RAISED AS A NOTICE once per `(path, verdict)` — no silent standstill. All-refused ⇒ `work_due=false` ⇒ the timer path refuses (no daily no-op dispatch, no hourly refused wakes).
+- **Default stays INERT:** `limits.disk_watchdog_stage_tree_repo` unset ⇒ nothing fires.
+- **Expected live state AFTER the fix:** `.139` and `.141` RETIRE-eligible (drainable **2**); `.143` KEEP — recorded + noticed, NOT retried hourly.
+- **`.143`'s KEEP is a NOTICE naming the retention question** — it is the Emperor's decision 5.2 on wi-ad45cf25 ("retention PIN HOLD"), NOT the sweeper's.
+- **The "successor-unproven" refusal for `.139`** existed because the journal knew only 29 promoted releases (hand flips were journaled as rollbacks). Urgent #1's accounting fix and an operator-attested promote make successors provable going forward.
+
+## Re-assessed complexity (finding 12)
+
+**HIGH** — re-assessed AFTER the fix, and the original MEDIUM verdict is kept visible rather than
+softened. What the fix revealed: the lane added a **third authorisation leg** (work-due mint), re-seeded a **live row's condition**, and shipped a **perpetual-wake condition** whose predicate excluded the one outcome its own measurement predicted — a defect class the original verdict did not price. The fix adds a **fourth** moving part (a cached, in-process eligibility call that must agree byte-for-byte with an external CLI), a **fifth** (a typed outcome that releases an anchor and feeds a cap), and a **sixth** (a fail-closed seam across every dispatch path). The original verdict was MEDIUM because each module was additive and bounded; that reasoning missed that **additive parts can compose into a livelock**, which is precisely what happened. Recorded as HIGH with the original MEDIUM kept visible and the override attribution: the leader adjudicated the fix in scope rather than handing the lane up.
