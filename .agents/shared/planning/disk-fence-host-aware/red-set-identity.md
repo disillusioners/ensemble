@@ -1,31 +1,18 @@
-# Red-set identity (disk-fence-host-aware)
+# Red-set identity — post-fix-round-1 tip
 
-Base SHA: f521913e5 (v0.32.148). Tip: 14b9b7dd3a3bad9c9a4d4c9798eb48bc25ab87d6 (committed). Per-file at tip: test_disk_sweep_fence.py = 7 failed (awk-sandbox env) + 4 skipped, 123 passed (combined with sibling); test_disk_watchdog_fences_host_facts.py = 5 passed.
+Base: f521913e5 (v0.32.148). New tip: post-fix-round-1 (see git log).
 
-## test_disk_sweep_fence.py
+## Measured (targeted legs)
+- test_disk_sweep_fence.py: 7 base-identical reds remain (awk sandbox M1 + marker_integrity pre-existing); 102 passed, 4 skipped.
+- test_disk_watchdog_fences_host_facts.py: 6 passed.
+- K4a static/behavioral: pass.
+- skill_head_guard: pass (1.13.0 pin).
+- reclaim_same_fs_retired: pass.
+- maintenance_acceptance_map: Br14 reds are base-identical (interpreter pin); P3 passes.
+- sonic pack: LEG1 still fails on the 7 base-identical reds (environmental + marker_integrity); LEG2/LEG3 pass.
 
-| node id | base | tip |
-|---|---|---|
-| test_git_missing_all_refused | RED (awk SIGKILL sandbox) | RED (same) |
-| test_m4_discovery_timeout_refused | RED (awk SIGKILL sandbox) | RED (same) |
-| test_malformed_porcelain_refused | RED (awk SIGKILL sandbox) | RED (same) |
-| test_lane_disk_sweep_marker_integrity | RED (base body lacks 2026-12-25 marker) | RED (same, unchanged) |
-| test_f5_missing_timeout_binary_fails_closed | RED (awk SIGKILL sandbox) | RED (same) |
-| test_m5_slow_repo_listing_times_out_fail_closed | RED (awk SIGKILL sandbox) | RED (same) |
-| test_m9b_default_roots_are_actually_used | RED (host-bound /home/nea) | SKIPPED (nea-only, /home/nea absent on this Mac) |
-| test_minor3_stderr_repo_failure_uses_the_documented_verdict_token | RED (awk SIGKILL sandbox) | RED (same) |
-| test_manifest_skill_version_matches_frontmatter[lane-disk-sweep] | RED (version mismatch) | GREEN (bumped to 1.13.0) |
-| test_m2_protected_archive_root | GREEN | SKIPPED (nea-only) |
-| test_req2_credential_tree_is_default_protected | GREEN | SKIPPED (nea-only) |
-| test_req2_stdout_receipt_summary_matches_rows | GREEN | SKIPPED (nea-only) |
-| test_m2_protected_qcow2_name | GREEN | GREEN (universal backstop) |
-| test_m2_protected_system_img_name | GREEN | GREEN (universal backstop) |
+## Fixed by this round
+B1 (subprocess removed), B2 (host pin), B3 (1.13.0), B4 (acceptance map), B5 (daemon/ token), B6 (RETIRED_LINE host-resolved), B7 (hermetic actuation tests + asyncio.run), B8 (host pin in _base_env), B9 (apply-step hunk2 blank line), B10 (pack residual).
 
-## test_disk_inflight_census_caller_contract.py
-No reds at base or tip.
-
-## test_maintenancer_skill_versions_consistent.py
-No reds at tip (version match fixed).
-
-## Awk SIGKILL question
-The "Killed: 9" signature reproduces for me on tests that restrict PATH to a bindir lacking a real awk or that drive discovery timeouts. Evidence: stderr shows `awk ... Killed: 9`. These are sandbox resource limits, not code regressions; base and tip share the identical red set. Tests that do not restrict PATH pass.
+## Residuals (base-identical/environmental, non-blocking)
+7 awk-sandbox reds (macOS platform-binary SIGKILL), marker_integrity pre-existing.
