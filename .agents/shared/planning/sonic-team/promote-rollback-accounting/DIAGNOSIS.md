@@ -86,12 +86,17 @@ cooldown (`lib.sh:4673-4697`, only on `arm_cooldown=1`) is NOT armed by the vehi
 `cooldown_until=2026-12-21T06:16:35Z` is the stale stamp of the v0.32.115 sweep-rollback
 (`sweep_rollback` 2026-12-21T06:06:36Z) and is already in the past.
 
-### 1.5 The fix (lands via the shell-vehicle + daemon-python modules — NOT at base)
+### 1.5 The fix (landed on the integration branch `feature/promote-rollback-accounting` @ `e12cf5e07` — not yet on origin/latest at write time; NOT at base f9552a29c)
 
 The cure keeps the sliding-window semantics byte-for-byte and changes only WHAT counts: a vehicle flip
 whose target is ahead of the displaced release is a `promote` row with a provenance block, not a
 `rollback` row, and does not touch `rollback_window_count`; the cap rises 3 → 12 on every surface
-(section 6). The brief's `lib.sh:105` for `PIPELINE_SCRIPTS_REV` is `lib.sh:108` at base.
+(section 6). The brief's `lib.sh:105` for `PIPELINE_SCRIPTS_REV` is `lib.sh:108` at base. **Status (2026-12-26):** LANDED on the integration branch
+`feature/promote-rollback-accounting` (all five slots merged at `e12cf5e07`; not yet on origin/latest at write time) — shell-vehicle (lib.sh cap 12,
+direction-aware vehicle, provenance rows), daemon-python (cap 12 mirrors + the `promote` terminal event), promote-launcher (`promote.sh live
+--operator-attested` + launcher cap 12), test-pins (the pins + the p21 drill Phase D/D2), and these docs. Verified read-only at `e12cf5e07`:
+`scripts/upgrade/lib.sh:389 ROLLBACK_CAP_24H=12`, `daemon/tools/upgrade_tools.py:209` / `daemon/tools/upgrade_journal.py:159` /
+`launcher.sh:87` = 12, `scripts/upgrade/promote.sh:104 --operator-attested` (line numbers at that tip, not at base).
 
 ---
 
@@ -252,9 +257,9 @@ flip" on this install is false on the journal's own evidence.
 
 | Option | What it is | Trade-off | Status |
 |---|---|---|---|
-| (a) **Operator-attested promote mode** | `promote.sh live --operator-attested <ver>` — every promote.sh gate kept (section 3.1 minus the nonce, which is daemon-side), the txn/journal record states "operator-attested, F2 NOT claimed closed" with a provenance block; nothing is fabricated | A NEW argv-only attestation surface on the live lane — an operator (or anything that can run the pin worktree's shell) can flip live without the 3-factor nonce. Strictly SAFER than today's vehicle: it adds the soak, integrity, scripts-floor parity (stamp), entry checks, intent_flip proof, deadlines and bounded steps the vehicle lacks, and it removes the false `rollback` rows | **IMPLEMENTED in this commission by the promote-launcher module** (`promote.sh`/`launcher.sh`; not at base f9552a29c) |
+| (a) **Operator-attested promote mode** | `promote.sh live --operator-attested <ver>` — every promote.sh gate kept (section 3.1 minus the nonce, which is daemon-side), the txn/journal record states "operator-attested, F2 NOT claimed closed" with a provenance block; nothing is fabricated | A NEW argv-only attestation surface on the live lane — an operator (or anything that can run the pin worktree's shell) can flip live without the 3-factor nonce. Strictly SAFER than today's vehicle: it adds the soak, integrity, scripts-floor parity (stamp), entry checks, intent_flip proof, deadlines and bounded steps the vehicle lacks, and it removes the false `rollback` rows | **LANDED on the integration branch `feature/promote-rollback-accounting` @ `e12cf5e07`** (promote-launcher: `promote.sh live --operator-attested` + launcher cap 12; not yet on origin/latest at write time; not at base f9552a29c) |
 | (b) **Close F2 for real** | OAuth platform + web confirm-gate (user's direction, parked decision `:40-44`, Option C `:94`) | The parked decision. Breaks the web-UI live confirmation flow until redesigned (`:58`); multi-component (~10 seams, `:61`). After closure the 3-factor nonce lane is honest again and (a) can be retired | NOT implemented — user-owned design task |
-| (c) **Keep the vehicle + the accounting fix** | Ship only the direction-aware event / cap 12 / provenance; keep flipping via `rollback.sh live --to` | Live flips keep NO soak, NO integrity check, NO scripts-floor check, NO deadlines (3.2); the journal would at least stop miscounting | The accounting half is implemented by shell-vehicle + daemon-python; the vehicle's gate poverty remains |
+| (c) **Keep the vehicle + the accounting fix** | Ship only the direction-aware event / cap 12 / provenance; keep flipping via `rollback.sh live --to` | Live flips keep NO soak, NO integrity check, NO scripts-floor check, NO deadlines (3.2); the journal would at least stop miscounting | The accounting half LANDED on the integration branch `feature/promote-rollback-accounting` @ `e12cf5e07` (shell-vehicle + daemon-python; not yet on origin/latest at write time); the vehicle's gate poverty remains |
 | (d) **Re-label or bypass the nonce gate** | Anything that lets a daemon-armed promote mint `--f2-verified-closed` without F2 being closed, or that fabricates the attestation on the manual lane | Violates `CHANGELOG.md:60` ("that attestation must NEVER be fabricated") and the parked decision's premise | NOT implemented — policy call for the Emperor |
 
 **Recommendation: (a) now, (b) as the standing destination, (c) only as the floor.** Rationale: (a) is
@@ -380,7 +385,8 @@ Comment-only cap literals OUTSIDE the three grep patterns (same owners, listed f
   names the same pin. The live journal shows `stage.sh`'s stage-time `stage-scripts-advance` moving the
   pin at EVERY stage (e.g. 2026-12-25T19:26:09Z `T_old=dac9308ba T_new=f9552a29c… floor=31f2a63b…`).
 - **The SHELL fixes (`lib.sh`, `rollback.sh`, `promote.sh`, `launcher.sh`) take effect on the live
-  vehicle lane as soon as that worktree is advanced to the merged tip.** That happens automatically at
+  vehicle lane as soon as that worktree is advanced to the integration tip (`feature/promote-rollback-accounting` @ `e12cf5e07` at write time — landed,
+  not yet on origin/latest).** That happens automatically at
   the NEXT `stage.sh` (stage-time `stage-scripts-advance`), or the Emperor can advance it by hand:
   `git -C /home/nea/ensemble-src-wt-scripts-pin checkout --detach <merged tip>` — operator-owned; nobody
   in this lane runs it. Until then the vehicle at the pin still runs the base bookkeeping (every flip a
@@ -422,10 +428,11 @@ See `RELEASE-NOTE-FRAGMENT.md` beside this file (lift into CHANGELOG at the next
 
 `docs/runbooks/upgrade-drills.md` `:331`, `:334`, `:437`, `:445`, `:446`, `:529` and
 `docs/runbooks/promote-handback-serving-green-closer.md` `:84` — cap literals 3 → 12 only (every other
-byte identical). Residuals left byte-identical ON PURPOSE (outside the brief's line ranges) and
-reported to the developer: `upgrade-drills.md:447` ("`halt` re-armed at count≥3" — the table row
-directly below the two I edited; a one-token follow-up), and `:326` ("Rollback #3 arms the cap",
-"(rollbacks 1–3 in the 24h window)") — the DRILL PROCEDURE itself still induces a 3-rollback cap, so
-under cap 12 the drill would no longer arm it; the procedure (and `:334`'s "13th entry" wording I
-aligned to the new cap) must be reconciled by the drill owner (`test/drills/p21_upgrade_pipeline_drill.sh`
-is test-pins'). The `:330` loop (3× repeated entry refusals) stays valid under any cap.
+byte identical). **Reconciled in the revive (2026-12-26):** `:447` → `count≥12` (one token), and the DRILL
+PROCEDURE `:326-334` rewritten to the landed drill (`feature/pra-test-pins` @ `7512607e4`, merged at
+`e12cf5e07`; line count preserved, so every `:NNN` above still resolves): clear cooldown → pre-seed
+`{"24h":11}` → ONE true rollback → the 12th arms the halt → promote 78; Phase D2 re-seed `{"24h":2}` → a
+vehicle forward flip → a `promote` row (not counted, no halt) → the next promote is not refused on cap. The
+`ENSEMBLE_SUPERVISION=script` daemon-child-shell note is stated as the test-pins lane reported it — the drill
+file at `7512607e4` carries no such line (its header documents the soak knob, the token shape, and the FE
+build prerequisite only).
