@@ -443,3 +443,38 @@ class TestSonicLeaderResolvedToolSurface:
         tools = _load_meta(SONIC_LEADER_META).get("tools") or {}
         assert set(tools.get("allow") or []) == set(EXPECTED_TOOLS_ALLOW)
         assert set(tools.get("deny") or []) == set(EXPECTED_TOOLS_DENY)
+
+
+# ---------------------------------------------------------------------------
+# 2026-12-26 (mutation m6): self-edit policy text must contain NO "pending".
+# Scope: Rule 15 of sonic-leader/rule.md (from "15. **Bounded self-edit"
+# to the next "## " heading) plus belief 6 of sonic-leader/soul.md (from
+# "6. **Lightweight by design." to the next "## " heading). An unrelated
+# legitimate "pending" elsewhere cannot false-red.
+# ---------------------------------------------------------------------------
+
+
+def _sonic_self_edit_policy_text() -> str:
+    parts: list[str] = []
+    rule_path = SONIC_LEADER_DIR / "rule.md"
+    text = rule_path.read_text(encoding="utf-8")
+    idx = text.find("15. **Bounded self-edit")
+    if idx >= 0:
+        rest = text[idx:]
+        nxt = rest.find("\n## ", len("15. **Bounded self-edit"))
+        parts.append(rest if nxt < 0 else rest[:nxt])
+    soul_path = SONIC_LEADER_DIR / "soul.md"
+    text = soul_path.read_text(encoding="utf-8")
+    idx = text.find("6. **Lightweight by design.")
+    if idx >= 0:
+        rest = text[idx:]
+        nxt = rest.find("\n## ", len("6. **Lightweight by design."))
+        parts.append(rest if nxt < 0 else rest[:nxt])
+    return "\n".join(parts)
+
+
+def test_sonic_self_edit_policy_no_pending():
+    policy = _sonic_self_edit_policy_text()
+    assert "pending" not in policy.lower(), (
+        "sonic-leader self-edit policy must contain no 'pending'"
+    )

@@ -362,12 +362,10 @@ class TestTheFourAgentAllowList:
         denied (viewing is not authoring). The pin stays an EXACT-EQUALITY
         array pin; it is never loosened to a subset / ``in`` check.
 
-        BRANCH-LOCAL RED (expected on this branch): the branch's base
-        ``meta.json`` still carries the pre-grant deny array
-        ``["edit_file", "write_file", "image_save"]`` (3 entries) while the
-        pin asserts the granted state's ``["image_save"]`` (1 entry). The
-        merged state (integration tip ``a9c5c5672``) is ``["image_save"]``,
-        where this node is GREEN.
+        Merged-tip truth: this node is GREEN on the merged tree, where
+        ``meta.json`` carries ``["image_save"]`` (1 entry). The equality
+        pin discriminates: a stray deny entry (e.g. re-adding
+        ``edit_file``) reds it.
         """
         meta = json.loads(
             (REPO_ROOT / "agents" / "sonic-leader" / "meta.json").read_text(

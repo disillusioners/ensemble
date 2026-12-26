@@ -232,3 +232,39 @@ def test_recorded_state_report_lines_required():
     text = _leader_text()
     assert "loop-terminal-state: <APPROVED|DISPOSITIONED|ESCALATED>" in text
     assert "open-objections: N" in text
+
+
+# ---------------------------------------------------------------------------
+# 2026-12-26 (mutation m6): self-edit policy text must contain NO "pending".
+# Scope: the self-edit policy sections of adaptive-leader/rule.md
+# ("## Self-edit policy (B5 ...") and adaptive-leader/workflow.md
+# ("## Self-edit policy (cross-reference)"), up to the next "## " heading
+# (or EOF). An unrelated legitimate "pending" elsewhere cannot false-red.
+# ---------------------------------------------------------------------------
+
+
+def _adaptive_self_edit_policy_text() -> str:
+    parts: list[str] = []
+    for fname, heading in (
+        ("rule.md", "## Self-edit policy (B5"),
+        ("workflow.md", "## Self-edit policy (cross-reference)"),
+    ):
+        path = AGENTS_DIR / "adaptive-leader" / fname
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        idx = text.find(heading)
+        if idx < 0:
+            continue
+        rest = text[idx:]
+        nxt = rest.find("\n## ", len(heading))
+        section = rest if nxt < 0 else rest[:nxt]
+        parts.append(section)
+    return "\n".join(parts)
+
+
+def test_adaptive_self_edit_policy_no_pending():
+    policy = _adaptive_self_edit_policy_text()
+    assert "pending" not in policy.lower(), (
+        "adaptive-leader self-edit policy must contain no 'pending'"
+    )
