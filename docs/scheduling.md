@@ -3,7 +3,7 @@
 User/operator-facing reference for scheduled tasks: wall-clock triggers
 (one-shot, daily, weekly, or raw cron) that fire a message to an agent at a
 specific local time. The surface is exposed two ways — **agent tools** (the
-`scheduling` tool category, held by `ari`, `leader`, and `jober`) and **REST
+`scheduling` tool category, held by `ari` and `leader`) and **REST
 endpoints** on `/api/schedules`. Both call the same shared scheduling service,
 so semantics cannot drift between them.
 
@@ -18,8 +18,7 @@ surface.
 ## Tool Surface (agent-facing)
 
 Four tools in the `scheduling` category. Agents holding the category: `ari`
-(direct scheduling), `jober` (scheduling inside job orchestration), `leader`
-(delegation-only posture).
+(direct scheduling), `leader` (delegation-only posture).
 
 | Tool | Purpose | Terminal? | Hidden-by-default? |
 |------|---------|-----------|--------------------|

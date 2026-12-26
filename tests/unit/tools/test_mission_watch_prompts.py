@@ -23,8 +23,6 @@ import json
 import re
 from pathlib import Path
 
-import pytest
-
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 #: 2026-12-26 (jober-retire lane — Emperor directive): the ``jober``
@@ -99,19 +97,6 @@ class TestNoWatchJobTokens:
                 f"{_WATCH_JOB_TOKEN.search(content)!r} — the migration "
                 f"replaces them with watch_mission"
             )
-
-    def test_kept_tools_survive_in_jober_tools_note(self):
-        """RETIRED 2026-12-26 (jober-retire lane — Emperor directive):
-        the ``jober`` agent dir was deleted with the agent, and no
-        surviving agent carries the ``### unwatch_job`` /
-        ``### list_watched_jobs`` headings (ari's tools_note does not), so
-        this pin has no subject left. The kept-tool names stay protected
-        by the token pin over ``ALL_FIVE`` (word-boundary match keeps
-        ``unwatch_job``/``list_watched_jobs`` OUT of the banned set)."""
-        pytest.skip(
-            "retired 2026-12-26: agents/jober/ deleted with the jober agent "
-            "— the kept-tools pin has no surviving subject"
-        )
 
 
 class TestDecisionRulePresent:
