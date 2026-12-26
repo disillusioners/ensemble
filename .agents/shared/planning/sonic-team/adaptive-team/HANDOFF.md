@@ -104,3 +104,17 @@ none — no command in this lane exceeded the 600 s default budget. The FC9 and 
 ## Complexity self-assessment
 
 **Verdict: HIGH (carried over from the commission), and this fix pass inherits it.** Six coupled surfaces had to change coherently in one tree: a mechanical gate withdrawn to byte-identical base; a six-file prompt rewrite across three agents plus the front door's composed set; a new guard module with a bridge, 34 pins and a registered pack; a real daemon re-run; a pin census moving in seven places; and a dated-record hygiene sweep. **Override**: sonic-leader's commission text (2026-12-25) forbids a handover on this commission — the Emperor has retired the expert team and this commission IS the replacement ("If it is heavy, decompose narrower and proceed — do not pause for a handover") — and the later scope extension (the review verdict's B1/B2 plus N1/N2/N3) was an explicit, funded extension of the SAME pass, not a second attempt. The original HIGH verdict is kept visible rather than softened; no gate was weakened and no pin was loosened to go green.
+
+## ROSTER UPDATE — 2026-12-26 (adaptive-builders-split)
+
+Supersedes any earlier roster statement in this file.
+
+The adaptive team now owns its OWN builder lanes as COPIES of the sonic lanes: `adaptive-developer` (copy of `sonic-developer`), `adaptive-coder` (copy of `sonic-coder`), `adaptive-tester` (copy of `sonic-tester`), `adaptive-code-reviewer` (copy of `sonic-reviewer`). They are IDENTICAL to their sources on merged-onto tip `72797808e` BY CONSTRUCTION — the identity proof showed that only id / name / description / prompt titles and the internal cross-references differ, everything else is byte-identical — and they are FREE TO DIVERGE by a later decision. They are NOT a behavioural fork of the sonic lanes today.
+
+`adaptive-leader`'s `team_members` (21, unchanged count) now reads: `adaptive-planner`, `adaptive-plan-reviewer`, `adaptive-developer`, `adaptive-coder`, `adaptive-tester`, `adaptive-code-reviewer`, `giter`, `devops`, `maintenancer`, `ba`, `futurer`, `explorer`, `worker`, `wanderer`, `kb-writer`, `architect`, `approver`, `tester`, `tidier`, `governor`, `aegis`.
+
+The plan reviewer was RENAMED to `adaptive-plan-reviewer` (behaviour identical — same tools allow/deny, same `team_members` `["governor"]`, same llm_model `agentic`); the copied CODE reviewer is `adaptive-code-reviewer` (from `sonic-reviewer`). Both names are explicit and distinct. The prior plan-reviewer id is retained only as dated history above.
+
+`adaptive-planner`'s llm_model changed `coding` → `agentic`.
+
+The four sonic lanes and `sonic-leader` are UNCHANGED (byte-identical); the adaptive team now runs on its own copies.
