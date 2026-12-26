@@ -21,7 +21,12 @@ ARI_SKILL = REPO_ROOT / "agents" / "ari" / "skills-template" / "resource-thresho
 LANE_SKILL = REPO_ROOT / "agents" / "maintenancer" / "skills-template" / "lane-disk-sweep.md"
 CLASS_SCRIPT = REPO_ROOT / "scripts" / "maintenance" / "disk_class_tmp_unattended.py"
 
-ARCHIVE_PATH = "/home/nea/reclaim-archive"
+import sys as _sys
+_sys.path.insert(0, str(REPO_ROOT))
+from daemon.services.disk_watchdog import fences as _fences_mod
+ARCHIVE_PATH = (_fences_mod.NEVER_RECLAIMABLE[0]
+                if getattr(_fences_mod, "NEVER_RECLAIMABLE", ())
+                else "/home/nea/reclaim-archive")
 
 # Instruction shapes that describe a same-filesystem archive-as-reclaim action.
 # Matched as (verb-phrase) + (archive path) in either order on the same line.

@@ -29,6 +29,9 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+_NEA_HOST = Path("/home/nea").is_dir()
+_nea_only = pytest.mark.skipif(not _NEA_HOST, reason="nea-host protected paths absent on this host (Mac)")
 FENCE = REPO_ROOT / "scripts" / "maintenance" / "disk_sweep_fence.sh"
 LANE_DISK_SWEEP_PATH = REPO_ROOT / "agents" / "maintenancer" / "skills-template" / "lane-disk-sweep.md"
 
@@ -662,6 +665,7 @@ def test_m1_out_of_root_refused(fx):
 
 
 # ─── M2a: protected set ──────────────────────────────────────────────────────
+@_nea_only
 def test_m2_protected_archive_root(fx):
     tmp, home, root = fx
     # a non-empty derived repo set keeps the refusal at exit 4 (not 3)
@@ -675,6 +679,7 @@ def test_m2_protected_archive_root(fx):
     assert parts[1] == "protected_path", parts
 
 
+@_nea_only
 def test_m2_protected_qcow2_name(fx):
     tmp, home, root = fx
     # a non-empty derived repo set keeps the refusal at exit 4 (not 3)
@@ -688,6 +693,7 @@ def test_m2_protected_qcow2_name(fx):
     assert parts[0] == "REFUSED_PROTECTED", parts
 
 
+@_nea_only
 def test_m2_protected_system_img_name(fx):
     tmp, home, root = fx
     # a non-empty derived repo set keeps the refusal at exit 4 (not 3)
@@ -1398,6 +1404,7 @@ def test_m9a_non_descendant_candidate_is_still_refused(fx):
 
 
 # ─── M9(b): the default roots are the ones the fence ACTUALLY uses ───────────
+@_nea_only
 def test_m9b_default_roots_are_actually_used(fx):
     tmp, home, root = fx
     # A repo at /home/nea/Code/opensource-projects/<name>/.git sits at depth 4
@@ -1548,6 +1555,7 @@ def test_req2_protected_is_documented_in_help_including_defaults():
     assert "/home/nea/opt/vkey-signing" in help_text
 
 
+@_nea_only
 def test_req2_credential_tree_is_default_protected(fx):
     """The giter skill's RULE 4 HARD BOUNDARY must be protected IN CODE."""
     tmp, home, root = fx
@@ -1566,6 +1574,7 @@ def test_req2_credential_tree_is_default_protected(fx):
         assert parts[1] == "protected_path", parts
 
 
+@_nea_only
 def test_req2_stdout_receipt_summary_matches_rows(fx):
     tmp, home, root = fx
     repo = make_repo(root, "repo")
