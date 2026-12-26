@@ -158,7 +158,7 @@ def _iter_agent_ids() -> list[str]:
 # separate batch; NEW parent agents added after Wave 1 are NOT grandfathered
 # and will fail the registry test until they carry the guidance.
 GRANDFATHERED_PARENTS: frozenset[str] = frozenset(
-    {"blueprinter", "devops", "giter", "jober"}
+    {"blueprinter", "devops", "giter"}
 )
 
 

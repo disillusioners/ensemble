@@ -145,7 +145,6 @@ When an agent is loaded, files are composed in this priority order:
 | `explorer` | Searches and analyzes codebases |
 | `experiencer` | Records and retrieves knowledge |
 | `giter` | Git operations and repository management |
-| `jober` | Job queue operations and scheduling |
 | `approver` | Reviews and approves changes |
 | `tidier` | Code cleanup and refactoring |
 | `kb-importer` | Imports knowledge into the system |

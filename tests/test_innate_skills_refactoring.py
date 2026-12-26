@@ -10,7 +10,6 @@ These tests verify the complete end-to-end behavior of the refactored skill syst
 This specifically tests against the REAL agents/ directory to ensure:
 - developer, reviewer, planner, tidier, approver all get the chart/todo/dynamic-skill set
 - leader gets coordination skill
-- jober gets job-orchestration skill
 - tester gets test-pack, todo, and dynamic-skill
 - giter has NO skills section
 """
@@ -65,7 +64,6 @@ class TestInnateSkillsSystemPromptIdentity:
             ("tidier", ["todo", "chart", "dynamic-skill"], "Dynamic Skill"),
             ("approver", ["todo", "chart", "dynamic-skill"], "Dynamic Skill"),
             ("leader", ["coordination", "chart", "todo"], "Coordination Skill"),
-            ("jober", ["job-orchestration", "todo"], "Job Orchestration"),
             ("giter", ["todo"], "Todo Skill"),  # giter only has todo
         ]
         
@@ -313,9 +311,10 @@ class TestRegistryInnateSkills:
         agents_with_coordination = real_registry.find_skill("coordination")
         assert agents_with_coordination == ["leader"]
         
-        # Test job-orchestration
+        # Test job-orchestration (sole holder since the jober retirement,
+        # 2026-12-26)
         agents_with_job = real_registry.find_skill("job-orchestration")
-        assert sorted(agents_with_job) == sorted(["ari", "jober"])
+        assert sorted(agents_with_job) == ["ari"]
         
         # Test test-pack
         agents_with_testpack = real_registry.find_skill("test-pack")
@@ -323,7 +322,7 @@ class TestRegistryInnateSkills:
     
     def test_find_skill_respects_innate_skills_in_metadata(self, real_registry):
         """Registry should correctly populate innate_skills in AgentMetadata."""
-        for agent_id in ["developer", "leader", "tester", "jober"]:
+        for agent_id in ["developer", "leader", "tester", "giter"]:
             meta = real_registry.get(agent_id)
             assert meta is not None
             assert hasattr(meta, "innate_skills")

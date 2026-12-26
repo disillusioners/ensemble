@@ -87,8 +87,14 @@ ANCHOR_CATEGORY = "nest-report"
 #: ``nest-report`` entry (the insert-before discipline preserved) →
 #: 54 explicit grants / 57 meta-bearing agent dirs.
 #: (Prior values before this change: 53 explicit / 56 total meta.)
-EXPECTED_EXPLICIT = 57
-EXPECTED_TOTAL_META = 60
+#: 2026-12-26 (jober-retire lane — the ``jober`` agent dir retired,
+#: Emperor directive): −1 explicit grant / −1 total meta-bearing dir →
+#: 56 explicit grants / 59 meta-bearing agent dirs.  (Prior values
+#: before this change: 57 explicit / 60 total meta.)  Mutation that
+#: REDs these pins: re-adding an agent dir whose meta.json skips the
+#: ``pok`` grant (or any new dir without it).
+EXPECTED_EXPLICIT = 56
+EXPECTED_TOTAL_META = 59
 #: The ONE agent that inherits (empty allow = the default universe
 #: grants every NON-privileged category — an explicit entry would
 #: STRIP every other tool watcher inherits).

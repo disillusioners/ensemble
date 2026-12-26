@@ -17,7 +17,9 @@
 #           "zero tool calls") — canonical-home + registry scans;
 #       (c) explorer exempt (text-only by design) — carries NEITHER
 #           guidance (negative assertion);
-#       (d) GRANDFATHERED_PARENTS {blueprinter, devops, giter, jober}
+#       (d) GRANDFATHERED_PARENTS {blueprinter, devops, giter}
+#           (jober retired 2026-12-26 — Emperor directive — dropping the
+#           grandfathered set from 4 to 3)
 #           skipped-with-reason in the registry walk;
 #       (e) guide-conformance: registry-completeness dynamically
 #           enumerates agents/*/meta.json (v2 shadowing resolved), any
@@ -25,8 +27,13 @@
 #           mitigation — and the dispatch mirror is checked across
 #           skills-template/*.md (docs/agent-prompt-writing-guide.md).
 #
-# Expected: 49P / 0F / 17S (17 skips = 13 agents with empty
-# team_members + 4 grandfathered parents). Exit 0=PASS, 1=FAIL,
+# Expected (re-stamped 2026-12-26, lane sonic/three-team-bench, measured
+# at the jober-retired tree): 168P / 1F / 31S — the 31 skips = 28 agents
+# with empty team_members + 3 grandfathered parents (was 4 before the
+# jober retirement); the 1F is the PRE-EXISTING sonic-developer
+# report-scrutiny gap (RED at base 26415a7e9 — sonic-developer carries
+# zero "[REPORT SANITY:" text in every prompt artifact; not caused by
+# this lane). Exit 0=PASS, 1=FAIL,
 # 124=TIMEOUT.
 #
 # Constraints honored (test-pack skill, MANDATORY):

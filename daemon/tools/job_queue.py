@@ -527,8 +527,8 @@ Queue targeting:
     system_parallel_queue|parallel, system_background_queue|background,
     system_defer_queue|defer, system_kb_fifo_queue|kb_fifo. Aliases always
     resolve to the SYSTEM queue of that name — even if a user-created
-    queue shares the short name. When ``queue_id`` is omitted: agents ari
-    and jober default to system_parallel_queue; every other agent keeps
+    queue shares the short name. When ``queue_id`` is omitted: agent ari
+    defaults to system_parallel_queue; every other agent keeps
     the service default (system_fifo_queue for task jobs). If the
     agent-default system queue is missing for the project, an error is
     returned (provisioning bug) — the job is not silently created
@@ -606,7 +606,8 @@ Note:
     records client-side.
 
     **Shows root-instance work by default** (``root_only=True``). The
-    jober manages work it bound to a root instance; child-instance
+    job-management surface (ari) manages work it bound to a root
+    instance; child-instance
     turns/reports (rows whose backing instance has a non-null
     ``parent_id``) are internal mechanics of that root's job and
     have **no link back to the originating ``job_id``**, so they are
@@ -1508,9 +1509,9 @@ def _format_answer_http_error(
 #: — which evaporates the moment the agent's instance carries a real
 #: ``project_id``.
 #:
-#: ARI-ONLY — user-confirmed 2026-10-25. ``jober`` is deliberately NOT
-#: included; widening this set is a separate decision requiring explicit
-#: ratification. This is a NARROW front-door carve-out, NOT a general
+#: ARI-ONLY — user-confirmed 2026-10-25. Widening this set is a separate
+#: decision requiring explicit ratification. This is a NARROW front-door
+#: carve-out, NOT a general
 #: per-agent allow-list. THIS `#:` BLOCK IS THE SINGLE CANONICAL HOME of
 #: the ruling's rationale — the ``_check_job_access`` docstring keeps
 #: only the original-vs-superseding archival pair, and the rung comment
@@ -1538,7 +1539,7 @@ def _check_job_access(
       * Caller's ``project_id`` is None → allowed (fail-open).
       * Caller's ``project_id == constants.SYSTEM_DEFAULT_PROJECT_ID``
         → allowed (the "global operator" tier — chat-facing agents
-        such as Ari/Jober run in the system-default project and need
+        such as Ari run in the system-default project and need
         cross-project visibility to manage jobs in any project).
       * Caller's ``agent_id in FRONT_DOOR_AUTHORIZED_AGENTS`` →
         allowed (the explicit front-door tier — see the superseding
@@ -1581,7 +1582,7 @@ def _check_job_access(
     preserved for the record):
 
     * ORIGINAL ruling: this check was project-based, NOT agent-based —
-      the visibility tools are chat-facing primitives that Ari/Jober and
+      the visibility tools are chat-facing primitives that Ari and
       other ops-tier agents use to manage jobs in any project, and the
       alternative (per-agent allow-list) was rejected as a scaling hazard
       for the orchestrator fleet. That ruling rested on an EMERGENT
@@ -1596,8 +1597,7 @@ def _check_job_access(
       continuation trust ALREADY crosses projects for the front door,
       so visibility + steering must match it EXPLICITLY. A NARROW
       exception was ratified: the ``FRONT_DOOR_AUTHORIZED_AGENTS``
-      rung (ari ONLY; ``jober`` deliberately excluded — a separate
-      decision if ever ratified). This is explicitly NOT the general
+      rung (ari ONLY). This is explicitly NOT the general
       per-agent allow-list the original ruling rejected: one named
       constant encoding one front-door lane; every other scoped agent
       keeps strict project matching. (The full rationale lives ONCE,
@@ -1694,7 +1694,7 @@ class JobCreateInput(BaseModel):
     message: Annotated[str, Field(description="The instruction/message for the agent")]
     project_id: Annotated[str | None, Field(default=None, description="Project ID for isolation and routing")]
     priority: Annotated[int, Field(default=5, ge=1, le=10, description="Job priority 1-10 (1=lowest, 10=highest)")]
-    queue_id: Annotated[str | None, Field(default=None, description="Queue to submit to: a queue ID or a system-queue alias (system_fifo_queue|fifo, system_parallel_queue|parallel, system_background_queue|background, system_defer_queue|defer, system_kb_fifo_queue|kb_fifo; case-insensitive). Omit to use your agent default (ari/jober: system_parallel_queue) or the service default (FIFO).")]
+    queue_id: Annotated[str | None, Field(default=None, description="Queue to submit to: a queue ID or a system-queue alias (system_fifo_queue|fifo, system_parallel_queue|parallel, system_background_queue|background, system_defer_queue|defer, system_kb_fifo_queue|kb_fifo; case-insensitive). Omit to use your agent default (ari: system_parallel_queue) or the service default (FIFO).")]
     idempotency_key: Annotated[str | None, Field(default=None, description="Deduplication key")]
     metadata: Annotated[dict[str, Any] | None, Field(default=None, description="Custom key-value metadata")]
     source: Annotated[str, Field(default="api", description="DEPRECATED and IGNORED (NIT-7, P2.3 review cycle 1): the server derives source UNCONDITIONALLY since B3.5 (agent:<caller> for agent callers, internal_agent:unknown otherwise) — any value passed here has no effect. Param retained purely for schema compat; removal deferred.")]
@@ -1786,8 +1786,8 @@ def create_job_tools(
     # Agent-aware default queue: closure-time fetch of the caller's
     # ``default_queue`` meta field, using the established versioned-meta
     # pattern (prefer versioned meta for tagged callers, fall back to base
-    # resolved meta — see instance.py tool filtering). ari/jober are
-    # untagged dirs → base meta. When no explicit ``queue_id`` is supplied
+    # resolved meta — see instance.py tool filtering). ari is an
+    # untagged dir → base meta. When no explicit ``queue_id`` is supplied
     # at call time, ``job_create`` targets this queue instead of degrading
     # to the service default (system_fifo_queue for job_type=task). Any
     # fetch failure or unresolvable value logs a warning and degrades to
@@ -1820,7 +1820,7 @@ def create_job_tools(
         message: Annotated[str, Field(description="The instruction/message for the agent")],
         project_id: Annotated[str | None, Field(default=None, description="Project ID for isolation and routing")] = None,
         priority: Annotated[int, Field(default=5, ge=1, le=10, description="Job priority 1-10")] = 5,
-        queue_id: Annotated[str | None, Field(default=None, description="Queue to submit to: a queue ID or a system-queue alias (system_fifo_queue|fifo, system_parallel_queue|parallel, system_background_queue|background, system_defer_queue|defer, system_kb_fifo_queue|kb_fifo; case-insensitive). Omit to use your agent default (ari/jober: system_parallel_queue) or the service default (FIFO).")] = None,
+        queue_id: Annotated[str | None, Field(default=None, description="Queue to submit to: a queue ID or a system-queue alias (system_fifo_queue|fifo, system_parallel_queue|parallel, system_background_queue|background, system_defer_queue|defer, system_kb_fifo_queue|kb_fifo; case-insensitive). Omit to use your agent default (ari: system_parallel_queue) or the service default (FIFO).")] = None,
         idempotency_key: Annotated[str | None, Field(default=None, description="Deduplication key")] = None,
         metadata: Annotated[dict[str, Any] | None, Field(default=None, description="Custom key-value metadata")] = None,
         source: Annotated[str, Field(default="api", description="DEPRECATED and IGNORED: server derives source unconditionally (B3.5); retained for schema compat, removal deferred")] = "api",
@@ -1829,8 +1829,8 @@ def create_job_tools(
         """Submit a new job to the queue. Use tool_help("job_create") for details.
 
         queue_id accepts a queue ID or a system-queue alias (e.g. "parallel"
-        = system_parallel_queue; case-insensitive). When omitted: ari/jober
-        target system_parallel_queue by default; other agents get the
+        = system_parallel_queue; case-insensitive). When omitted: ari
+        targets system_parallel_queue by default; other agents get the
         service default (FIFO for task jobs).
         """
         try:
@@ -2195,7 +2195,7 @@ def create_job_tools(
                     normalised_statuses and len(normalised_statuses) == 1
                 ) else None,
                 kind=None,
-                root_only=True,  # P-A: jober manages root-instance work only
+                root_only=True,  # P-A: management view stays scoped to root instances (the job-category surface, now ari only)
             )
 
             # ``list_work`` only accepts a single ``status`` string
@@ -2445,8 +2445,8 @@ def create_job_tools(
             # P-B (Phase 5, 2026-06-27): rewrite the LOOKUP half of
             # ``job_continue`` to be resolver-aware. The previous
             # implementation called ``job_service.get_job`` which is
-            # JobItem-only, so a task work_id (the typical handle the
-            # jober holds for continued-instance work — see plan
+            # JobItem-only, so a task work_id (a typical handle for
+            # continued-instance work — see plan
             # §1.3 / D14 test #9) flowed straight to the "Job not
             # found" error. The fix is to resolve ``old_job_id`` via
             # ``job_service.get_work`` (kind-agnostic), then route
@@ -3629,7 +3629,7 @@ def create_job_tools(
 
             # C2: Project-scoped access control. See ``_check_job_access``
             # docstring for the system-default (global-operator) carve-out
-            # used by chat-facing agents such as Ari/Jober.
+            # used by chat-facing agents such as Ari.
             deny = _check_job_access(manager, current_instance_id, record)
             if deny is not None:
                 return deny
@@ -3749,7 +3749,7 @@ def create_job_tools(
 
             # C2: Project-scoped access control. See ``_check_job_access``
             # docstring for the system-default (global-operator) carve-out
-            # used by chat-facing agents such as Ari/Jober.
+            # used by chat-facing agents such as Ari.
             deny = _check_job_access(manager, current_instance_id, record)
             if deny is not None:
                 return deny
@@ -3863,7 +3863,7 @@ def create_job_tools(
 
             # C2: Project-scoped access control. See ``_check_job_access``
             # docstring for the system-default (global-operator) carve-out
-            # used by chat-facing agents such as Ari/Jober.
+            # used by chat-facing agents such as Ari.
             deny = _check_job_access(manager, current_instance_id, record)
             if deny is not None:
                 return deny

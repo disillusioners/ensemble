@@ -245,7 +245,7 @@ DYNAMIC_TOOL_NAMES: frozenset[str] = frozenset({
     # scheduling tools (scheduled-tasks phase 2+4) — created by
     # create_scheduling_tools() factory (daemon/tools/scheduling.py).
     # Non-privileged category — granted per-agent via tools.allow
-    # (agents/ari, agents/leader, agents/jober). Without these entries,
+    # (agents/ari, agents/leader). Without these entries,
     # startup validation of tools.allow would reject the category.
     "task_schedule",
     "task_schedule_list",

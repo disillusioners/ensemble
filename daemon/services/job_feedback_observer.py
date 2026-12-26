@@ -4480,7 +4480,8 @@ class JobFeedbackObserver:
                     # ``CompileError: Unconsummed column names ...``,
                     # crashing ``_finalize_job`` before
                     # ``notify_watchers`` could fire and leaving
-                    # watchers (e.g. jober via ``watch_job``) hung.
+                    # watchers (e.g. a job orchestrator via
+                    # ``watch_job``) hung.
                     # ``result_summary`` / ``error_message`` are
                     # still carried in-memory via ``_FinalizeJobResult``
                     # for the notification payload below.

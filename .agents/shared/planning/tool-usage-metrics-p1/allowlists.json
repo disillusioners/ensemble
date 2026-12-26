@@ -32,6 +32,72 @@
         "todo"
       ]
     },
+    "adaptive-leader": {
+      "allow": [
+        "context",
+        "filesystem",
+        "help",
+        "instance",
+        "job_pause",
+        "job_resume",
+        "nest-report",
+        "pok",
+        "self",
+        "shared_meta_kv",
+        "time",
+        "todo"
+      ],
+      "deny": [
+        "edit_file",
+        "image_save",
+        "write_file"
+      ],
+      "innate": [
+        "todo"
+      ]
+    },
+    "adaptive-planner": {
+      "allow": [
+        "context",
+        "filesystem",
+        "help",
+        "nest-report",
+        "pok",
+        "self",
+        "shared_meta_kv",
+        "time",
+        "todo"
+      ],
+      "deny": [
+        "edit_file",
+        "write_file"
+      ],
+      "innate": [
+        "todo"
+      ]
+    },
+    "adaptive-reviewer": {
+      "allow": [
+        "context",
+        "council",
+        "filesystem",
+        "help",
+        "instance",
+        "nest-report",
+        "pok",
+        "self",
+        "shared_meta_kv",
+        "time",
+        "todo"
+      ],
+      "deny": [
+        "edit_file",
+        "write_file"
+      ],
+      "innate": [
+        "todo"
+      ]
+    },
     "aegis": {
       "allow": [
         "bash",
@@ -195,7 +261,6 @@
         "self-alarm",
         "service",
         "settings",
-        "shared_meta_kv",
         "supersession-census",
         "system_restart",
         "system_upgrade",
@@ -215,6 +280,26 @@
         "chart",
         "job-orchestration",
         "question",
+        "todo"
+      ]
+    },
+    "ba": {
+      "allow": [
+        "context",
+        "db",
+        "explore",
+        "filesystem",
+        "help",
+        "nest-report",
+        "pok",
+        "self",
+        "time",
+        "todo"
+      ],
+      "deny": [
+        "edit_file"
+      ],
+      "innate": [
         "todo"
       ]
     },
@@ -516,6 +601,88 @@
       ],
       "innate": []
     },
+    "futurer": {
+      "allow": [
+        "context",
+        "council",
+        "critical_notes",
+        "dynamic-skill",
+        "filesystem",
+        "help",
+        "instance",
+        "job",
+        "knowledge",
+        "nest-report",
+        "pok",
+        "project",
+        "project_history",
+        "self",
+        "time"
+      ],
+      "deny": [
+        "bash",
+        "clear_councilor_errors",
+        "dlq_replay",
+        "edit_file",
+        "experience",
+        "job_answer",
+        "job_cancel",
+        "job_continue",
+        "job_create",
+        "job_delete",
+        "job_inject",
+        "job_pause",
+        "job_restore",
+        "job_resume",
+        "job_retry",
+        "pause_instance",
+        "pok_census",
+        "pok_curate",
+        "pok_reslug",
+        "project_add_directory",
+        "project_add_shortname",
+        "project_add_tag",
+        "project_cn_add",
+        "project_cn_backfill_embeddings",
+        "project_cn_pin",
+        "project_cn_remove",
+        "project_cn_supersede",
+        "project_create",
+        "project_delete",
+        "project_delete_metadata",
+        "project_future_add",
+        "project_future_remove",
+        "project_history_add",
+        "project_history_delete",
+        "project_link",
+        "project_remove_directory",
+        "project_remove_shortname",
+        "project_remove_tag",
+        "project_set_metadata",
+        "project_set_shortnames",
+        "project_set_status",
+        "project_set_tags",
+        "project_unlink",
+        "project_update",
+        "queue_create",
+        "queue_update",
+        "resume_instance",
+        "set_instance_tunable",
+        "shared_meta_kv",
+        "skill_create",
+        "skill_feedback",
+        "skill_fix",
+        "spawn_councilor",
+        "terminate_instance",
+        "unwatch_job",
+        "watch_job",
+        "watch_jobs",
+        "write_file"
+      ],
+      "innate": [
+        "todo"
+      ]
+    },
     "gaia": {
       "allow": [
         "bash",
@@ -617,31 +784,6 @@
       ],
       "deny": [],
       "innate": []
-    },
-    "jober": {
-      "allow": [
-        "context",
-        "help",
-        "job",
-        "knowledge",
-        "mcp",
-        "mission",
-        "nest-report",
-        "pok",
-        "project",
-        "scheduling",
-        "self",
-        "shared_meta_kv",
-        "time"
-      ],
-      "deny": [
-        "watch_job",
-        "watch_jobs"
-      ],
-      "innate": [
-        "job-orchestration",
-        "todo"
-      ]
     },
     "kb-importer": {
       "allow": [
@@ -1605,6 +1747,7 @@
       "pok_curate",
       "pok_gate_answer",
       "pok_query",
+      "pok_reslug",
       "pok_upsert"
     ],
     "proc": [
@@ -1680,6 +1823,7 @@
       "room_create",
       "room_post",
       "room_read",
+      "room_rejoin",
       "room_set_working_tags",
       "room_task_decision"
     ],
@@ -1948,6 +2092,7 @@
     "pok_curate",
     "pok_gate_answer",
     "pok_query",
+    "pok_reslug",
     "pok_upsert",
     "proc_list",
     "proc_logs",
@@ -2018,6 +2163,7 @@
     "room_create",
     "room_post",
     "room_read",
+    "room_rejoin",
     "room_set_working_tags",
     "room_task_decision",
     "secret_generate_api_token",
@@ -2127,15 +2273,15 @@
     "generator_version": 2,
     "inputs": {
       "agents": {
-        "content_sha256": "9a690af9444a5ef3c9dd797aa83218e40bac37e6e90531d3cbbfa2075ab04e36",
-        "last_commit": "d3ff8f33b8e954aedbe57ab13a46550f515785c8"
+        "content_sha256": "b59b46f0d5d395fb49aa280bec4eabb81aa895aad0acd0dc2df45064f160824d",
+        "last_commit": "29e08e23e1e2869b2705d8aefbc5f0a5089f28b9"
       },
       "taxonomy": {
-        "content_sha256": "f6268ab573e469cadb9564b2ed32de44afce734e3479d6ad451faf028296dec8",
-        "last_commit": "eb6d0a6fb82f38490cd9e79a7452eb219cd3d829"
+        "content_sha256": "b93910c9ee3126ca1989474ff08bebdcc424801186ad28970705a54f0a3d4c03",
+        "last_commit": "29e08e23e1e2869b2705d8aefbc5f0a5089f28b9"
       }
     },
-    "tree_commit": "c815889d36a9d187af8ba8043a3d9647a1298c49"
+    "tree_commit": "29e08e23e1e2869b2705d8aefbc5f0a5089f28b9"
   },
   "runtime_only_categories": [
     "mcp",

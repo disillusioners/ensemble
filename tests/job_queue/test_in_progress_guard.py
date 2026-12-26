@@ -199,7 +199,8 @@ def _permissive_project() -> MagicMock:
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# Common fixtures (mirrors test_jober_watch_integration.py)
+# Common fixtures (engine + seeds mirroring the watch-integration suites;
+# the jober-specific origin suite was retired 2026-12-26 with the agent)
 # ──────────────────────────────────────────────────────────────────────────────
 
 

@@ -154,8 +154,8 @@ async def list_work(
             the Task table is report-only). Pass ``kind=None`` to
             return the union.
         root_only: When ``True`` (default), drop child-instance
-            work so the management view stays scoped to the roots
-            the jober bound jobs to. ``False`` returns the full
+            work so the management view stays scoped to the root
+            instances the jobs were bound to. ``False`` returns the full
             union (debug escape hatch). See
             ``WorkResolverService.list_work`` for the rationale
             (P-A, ``docs/plans/virtual-job-tool-completeness.md``).
