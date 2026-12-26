@@ -1,5 +1,5 @@
 ---
-version: 1.12.0
+version: 1.13.0
 category: maintenance
 auto_load: false
 ---
@@ -201,7 +201,7 @@ Post-B1 (implemented this round, with receipt): the fence refuses on EQUALITY OR
 
 The fence is READ-ONLY BY CONSTRUCTION and FAILS CLOSED: any error while deriving the repo set or listing a repo REFUSES the affected candidates rather than narrowing the set. The code is the authority — if this prose and the fence's behaviour ever disagree, the code wins and the prose is the defect to fix — and **a destructive rule enforced only in prose is not a rule**: that is why the refusal lives in `scripts/maintenance/disk_sweep_fence.sh` and not only here.
 
-- **(0) REFUSED_PROTECTED** - if the candidate is (or is under) a protected path, or its basename is `system.img` or matches `*.qcow2`, refuse with `REFUSED_PROTECTED` / reason `protected_path` (exit 4). The protected set is pinned (no off switch): `/home/nea/reclaim-archive`; the Android `system.img` (4,306,501,632 B = 4.31 GB decimal); the AVD `*.qcow2` (2,082,471,936 B = 2.08 GB decimal); plus the name-pattern backstop and additive `--protected`.
+- **(0) REFUSED_PROTECTED** - if the candidate is (or is under) a protected path, or its basename is `system.img` or matches `*.qcow2`, refuse with `REFUSED_PROTECTED` / reason `protected_path` (exit 4). The protected set is host-keyed via `scripts/maintenance/disk_sweep_host_facts` (no off switch): on the `nea` host it is `/home/nea/reclaim-archive`, the Android `system.img`, the AVD `*.qcow2`, and `/home/nea/opt/vkey-signing`; on this Mac host it is the live install/demo/cache/mod trees; plus the universal basename backstop (`system.img`, `*.qcow2`) and additive `--protected`. The sh fence and the daemon (`daemon/services/disk_watchdog/fences.py`) resolve from the SAME source.
 - **(2) REFUSED_LINKED_WORKTREE** - a `.git` that is a FILE means a linked worktree; refuse the candidate. (`git worktree add` writes a `.git` FILE pointing at the admin dir; a standalone clone has a `.git` DIRECTORY.)
 - **(3) REFUSED_REGISTERED_WORKTREE** - if the candidate is EQUAL TO or a COMPONENT-WISE DESCENDANT of a path in `git worktree list --porcelain` across the derived house repos, refuse the candidate - REGARDLESS of class match.
 - **(4) FENCE_OK** - otherwise.
@@ -213,9 +213,9 @@ The fence is READ-ONLY BY CONSTRUCTION and FAILS CLOSED: any error while derivin
 
 **No worktree may ever be registered under `/tmp`.** `/tmp` scratch is an approved regenerable class, so a `/tmp` cleaner can take a registered worktree.
 
-## PROTECTED SET - extended, never reclaimable
+## PROTECTED SET - extended, never reclaimable (host-keyed)
 
-The protected set above (`9router*`, `v0*sidecars-preserved`, systemd/snap-private, `.X11-unix`) is extended by three entries:
+The protected set is resolved from `scripts/maintenance/disk_sweep_host_facts` (single source of truth shared by the sh fence and the daemon). On an unresolved host key, an empty protected list, or a malformed facts source the fence REFUSES EVERY candidate (fail-closed) and never falls through to an empty set. The protected set above (`9router*`, `v0*sidecars-preserved`, systemd/snap-private, `.X11-unix`) is extended by the host-keyed entries:
 
 | Protected path | Size | Why |
 |---|---|---|
@@ -278,9 +278,9 @@ The house-repo set is DERIVED at run time and MUST include `/home/nea/Code/vkey`
 
 The ported 1.0.0 body still carries, in the `### Fence recipe (all four fences apply to every deletion)` section, item 4, this sentence verbatim:
 
-> 4. **Worktree disposition — REPORT ONLY** — a worktree qualifies as a removal candidate only when its HEAD is an ancestor of the current upstream tip AND its porcelain is clean AND nothing running holds a path inside it AND it is not part of a live commission. Dirt means sidecar-rescue (a durable copy with a sha manifest) or keep+flag. I never delete a worktree from this lane; I report the drift and route it.
+> 4. **Live-commission hard-keep (applies to EVERY deletion, not only worktrees)** — a candidate is KEPT (refused) when ANY of: (a) it belongs to a live commission's family (default name convention `*-live-*` on any path component/basename, always on, plus families declared via `--live-commission`/`--live-commissions-file`/`DISK_SWEEP_FENCE_LIVE_COMMISSIONS`); (b) a name-mate sibling under the same parent is held open by a running process (cwd, fd, executable, or root link) — the `cs-live-build` ↔ `cs-live-qa` shape; if process inspection (lsof) is unavailable or fails, (b) FAILS CLOSED (treat as held → keep) and the verdict says so; (c) any entry inside the candidate subtree was written/modified inside a live commission's active window [start, end=now or declared end] — per-ENTRY scan, top-level mtime is not sufficient. Malformed live-commission input is a usage error (exit 2): nothing is classified OK. The existing open-handle check still applies on top.
 
-That sentence is hereby marked **VOID for worktree qualification**: it no longer authorises anything. A registered worktree NEVER qualifies as a removal candidate, regardless of HEAD ancestry, cleanliness, or commission status. The shell fence (`scripts/maintenance/disk_sweep_fence.sh`) is the authority: if this prose and the fence's behaviour ever disagree, the code wins and the prose is the defect to fix.
+That sentence's worktree-qualification claim is hereby marked **VOID**: a registered worktree NEVER qualifies as a removal candidate, regardless of HEAD ancestry, cleanliness, or commission status. The live-commission hard-keep above applies to EVERY deletion (worktree or not) — there is NO "no live-commission check for non-worktree paths". The shell fence (`scripts/maintenance/disk_sweep_fence.sh`) is the authority: if this prose and the fence's behaviour ever disagree, the code wins and the prose is the defect to fix. On an unresolved host key, an empty protected list, or a malformed host-facts source the fence refuses EVERY candidate (fail-closed) and never falls through to an empty set.
 
 ## DISPATCH GRAMMAR - the commission text ends with the token
 
@@ -355,7 +355,7 @@ The canonical PD-4a result block with status `ok|degraded|failed` and a one-line
 1. **Recency subtree scan** — `find <p> -newermt <now-48h> -print -quit` over the candidate subtree; delete only zero-hit candidates. The top-level mtime is insufficient — the scan is per-ENTRY inside the subtree.
 2. **Open-by-process sweep** — walk the running processes' open file descriptors plus their working-directory, executable, and root links; run it IMMEDIATELY BEFORE each rm batch, and skip any candidate a live process still holds open. A file held open by a live process is never deleted.
 3. **Evidence-pointer protect-list** — grep the candidate path across the evidence directories, the shared planning directories, and the documentation directories; every hit adds the candidate to the protect-list and it is kept.
-4. **Worktree disposition — REPORT ONLY** — a worktree qualifies as a removal candidate only when its HEAD is an ancestor of the current upstream tip AND its porcelain is clean AND nothing running holds a path inside it AND it is not part of a live commission. Dirt means sidecar-rescue (a durable copy with a sha manifest) or keep+flag. I never delete a worktree from this lane; I report the drift and route it.
+4. **Live-commission hard-keep (applies to EVERY deletion, not only worktrees)** — a candidate is KEPT (refused) when ANY of: (a) it belongs to a live commission's family (default name convention `*-live-*` on any path component/basename, always on, plus families declared via `--live-commission`/`--live-commissions-file`/`DISK_SWEEP_FENCE_LIVE_COMMISSIONS`); (b) a name-mate sibling under the same parent is held open by a running process (cwd, fd, executable, or root link) — the `cs-live-build` ↔ `cs-live-qa` shape; if process inspection (lsof) is unavailable or fails, (b) FAILS CLOSED (treat as held → keep) and the verdict says so; (c) any entry inside the candidate subtree was written/modified inside a live commission's active window [start, end=now or declared end] — per-ENTRY scan, top-level mtime is not sufficient. Malformed live-commission input is a usage error (exit 2): nothing is classified OK. The existing open-handle check still applies on top.
 
 Always on top of the four: never operate from the canonical checkout (it is never a sweep target); a mktemp-fenced dry-run before any real deletion; explicit-class pathspecs only, never a glob-wide removal; bytes AND inodes measured before AND after.
 
