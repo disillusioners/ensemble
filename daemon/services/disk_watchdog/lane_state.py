@@ -76,7 +76,18 @@ from . import storage
 logger = logging.getLogger(__name__)
 
 #: The closed outcome vocabulary the settle records.
-OUTCOMES: tuple[str, ...] = ("productive", "no-op", "failed", "unknown")
+#: ``"self-check-stop"`` (M2) is a NON-PRODUCTIVE outcome: a lane that
+#: hard-stopped at its own STEP-0 self-check (0 B, before the census —
+#: ``stale_delivery`` / ``no_rm_batch``) grew the streak AND armed the
+#: exponential deadline, exactly like a no-op lane; it additionally
+#: RELEASES the lane's rule-6 anchor (the void lives in the service).
+OUTCOMES: tuple[str, ...] = (
+    "productive",
+    "no-op",
+    "failed",
+    "unknown",
+    "self-check-stop",
+)
 
 
 @dataclass
@@ -534,6 +545,305 @@ def classify_outcome(
     if not actions or actions == ["none"]:
         return "no-op"
     return "productive"
+
+
+# ── the PD-4a STEP-0 self-check-stop classifier (M2) ─────────────────────
+
+#: The self-check-stop kinds — the lane's own canonical summary prefixes
+#: (``agents/maintenancer/skills-template/lane-disk-sweep.md``: a body
+#: missing a protection marker fails CLOSED with
+#: ``stale_delivery: missing <markers>; loaded version=<v> sha256=<sha>``;
+#: a lane that ran no rm batch reports ``no_rm_batch``).
+SELF_CHECK_STOP_KINDS: tuple[str, ...] = ("stale_delivery", "no_rm_batch")
+
+#: The stale_delivery summary prefix (the colon is part of the form).
+_STALE_DELIVERY_PREFIX = "stale_delivery:"
+#: The no_rm_batch summary prefix (bare token).
+_NO_RM_BATCH_PREFIX = "no_rm_batch"
+
+#: The PD-4a ``status`` key carrying ``failed`` (JSON or prose shape).
+_STATUS_FAILED_RE = re.compile(r"status[\"']?\s*[:=]\s*[\"']?failed\b")
+
+#: The PD-4a ``summary`` key (JSON or prose shape) — the value runs to
+#: the end of the line (the summary is a ONE-line summary by schema).
+_SUMMARY_RE = re.compile(r"summary[\"']?\s*[:=]\s*(.*)")
+
+#: The ``missing <marker list>`` segment — up to the loaded-version tail
+#: (``; loaded version=…``) or the end of the line.
+_MISSING_RE = re.compile(r"missing\s+(.+?)(?:;\s*loaded\b|$)")
+
+#: The loaded body's identity tail: ``loaded version=<v>`` / ``sha256=<sha>``.
+_LOADED_VERSION_RE = re.compile(r"loaded\s+version\s*=\s*([^\s;,]+)")
+_SHA256_RE = re.compile(r"sha256\s*=\s*([0-9a-fA-F]{6,64})")
+
+#: A quoted/backticked segment wrapper to strip from parsed markers.
+_WRAPPER_CHARS = "\"'` "
+
+
+@dataclass(frozen=True)
+class SelfCheckStop:
+    """The PD-4a STEP-0 self-check-stop signature (M2).
+
+    ONE frozen value describing WHY the lane released its rule-6 anchor:
+    ``kind`` is the summary token (``stale_delivery`` | ``no_rm_batch``),
+    ``missing_markers`` the protection-marker list the lane named (empty
+    when absent/unparseable), and ``loaded_version`` / ``loaded_sha256``
+    the loaded body's identity when the summary carried it.
+    """
+
+    kind: str
+    missing_markers: tuple[str, ...] = ()
+    loaded_version: str = ""
+    loaded_sha256: str = ""
+
+
+def _strip_wrappers(text: str) -> str:
+    """Trim quotes/backticks/whitespace off a parsed segment."""
+    return (text or "").strip(_WRAPPER_CHARS)
+
+
+def _summary_kind(summary: str) -> str | None:
+    """The self-check-stop kind a summary begins with (or None).
+
+    Exact lowercase prefixes — a false positive here would VOID the
+    anchor of a lane that did real work, so the signature is STRICT.
+    """
+    stripped = _strip_wrappers(summary)
+    if stripped.startswith(_STALE_DELIVERY_PREFIX):
+        return "stale_delivery"
+    if stripped.startswith(_NO_RM_BATCH_PREFIX):
+        return "no_rm_batch"
+    return None
+
+
+def _markers_from_summary(summary: str) -> tuple[str, ...]:
+    """The missing-marker list a ``stale_delivery:`` summary named.
+
+    The canonical form is ``stale_delivery: missing <marker list>;
+    loaded version=…``; the marker separator is the lane's own choice,
+    so the segment splits on comma AND semicolon, dropping empties and
+    any ``loaded …`` / ``sha256=…`` tail fragment. Never raises.
+    """
+    match = _MISSING_RE.search(summary or "")
+    if not match:
+        return ()
+    raw = match.group(1)
+    markers: list[str] = []
+    for part in re.split(r"[;,]", raw):
+        part = _strip_wrappers(part)
+        if not part:
+            continue
+        if re.match(r"^(loaded|sha256)\b", part):
+            continue
+        markers.append(part)
+    return tuple(markers)
+
+
+def _identity_from_summary(summary: str) -> tuple[str, str]:
+    """``(loaded_version, loaded_sha256)`` from a summary (or ('',''))."""
+    version = ""
+    sha = ""
+    match = _LOADED_VERSION_RE.search(summary or "")
+    if match:
+        version = match.group(1)
+    match = _SHA256_RE.search(summary or "")
+    if match:
+        sha = match.group(1)
+    return version, sha
+
+
+def _status_failed_in_value(value) -> bool:
+    """Is a parsed JSON ``status`` key set to ``failed``?"""
+    if isinstance(value, dict):
+        status = value.get("status")
+        return isinstance(status, str) and status.strip().lower() == "failed"
+    return False
+
+
+def _regex_signals(text: str):
+    """The prose-tier signals: (status_failed, summaries, credit, actions).
+
+    The SAME tolerant grammar as :func:`parse_reclaimed_bytes` reads the
+    bytes and the actions; the status and the summary are read with the
+    key regexes above. Never raises.
+    """
+    summaries: list[str] = []
+    for match in _SUMMARY_RE.finditer(text):
+        summaries.append(match.group(1))
+    status_failed = _STATUS_FAILED_RE.search(text) is not None
+    deleted_m = _BYTES_DELETED_RE.search(text)
+    archived_m = _BYTES_ARCHIVED_RE.search(text)
+    reclaimed_m = _BYTES_RE.search(text)
+    credit = None
+    if deleted_m or archived_m or reclaimed_m:
+        deleted = int(deleted_m.group(1)) if deleted_m else None
+        archived = int(archived_m.group(1)) if archived_m else None
+        reclaimed = int(reclaimed_m.group(1)) if reclaimed_m else None
+        credit = _credit_from_values(deleted, archived, reclaimed)
+    actions = _actions_from_text(text)
+    return status_failed, summaries, credit, actions
+
+
+def _json_signals(value):
+    """Walk a parsed JSON value for the self-check-stop signals.
+
+    Descends envelopes (``content`` / ``message`` / ``result`` / ``text``
+    / ``output`` string values re-parsed as JSON or regex-scanned) the
+    way :func:`_from_json_value` does. Returns ``(status_failed,
+    summaries, credit, actions)``. Never raises.
+    """
+    status_failed = False
+    summaries: list[str] = []
+    credit: int | None = None
+    actions: list = []
+    if isinstance(value, str):
+        inner = _try_json(value)
+        if inner is not None:
+            return _json_signals(inner)
+        got = _regex_signals(value)
+        return got
+    if isinstance(value, dict):
+        status_failed = _status_failed_in_value(value)
+        summary = value.get("summary")
+        if isinstance(summary, str):
+            summaries.append(summary)
+        deleted = _find_bytes_deleted(value)
+        archived = _find_bytes_archived(value)
+        reclaimed = _find_bytes(value)
+        if deleted is not None or archived is not None or reclaimed is not None:
+            credit = _credit_from_values(deleted, archived, reclaimed)
+        actions = _find_actions(value)
+        for key in ("content", "message", "result", "text", "output"):
+            inner = value.get(key)
+            if isinstance(inner, str):
+                got = _json_signals(inner)
+                status_failed = status_failed or got[0]
+                summaries.extend(got[1])
+                if credit is None:
+                    credit = got[2]
+                if not actions:
+                    actions = got[3]
+        for inner in value.values():
+            if isinstance(inner, (dict, list)):
+                got = _json_signals(inner)
+                status_failed = status_failed or got[0]
+                summaries.extend(got[1])
+                if credit is None:
+                    credit = got[2]
+                if not actions:
+                    actions = got[3]
+        return status_failed, summaries, credit, actions
+    if isinstance(value, list):
+        for item in value:
+            got = _json_signals(item)
+            status_failed = status_failed or got[0]
+            summaries.extend(got[1])
+            if credit is None:
+                credit = got[2]
+            if not actions:
+                actions = got[3]
+        return status_failed, summaries, credit, actions
+    return status_failed, summaries, credit, actions
+
+
+def _build_stop(summaries, credit, actions) -> SelfCheckStop | None:
+    """The SelfCheckStop when the signals agree, else None.
+
+    The signature is a CONJUNCTION (never a disjunction): the block must
+    say ``status: failed`` AND a summary beginning with one of the two
+    canonical prefixes AND carry NO credited deleted bytes AND carry no
+    real action (``none`` / absent / empty). A lane that deleted bytes
+    can never match — a productive lane's anchor is never voided here.
+    """
+    if credit is not None and int(credit) > 0:
+        return None
+    if actions and list(actions) != ["none"]:
+        return None
+    for summary in summaries:
+        kind = _summary_kind(summary)
+        if kind is None:
+            continue
+        version, sha = _identity_from_summary(summary)
+        return SelfCheckStop(
+            kind=kind,
+            missing_markers=_markers_from_summary(summary),
+            loaded_version=version,
+            loaded_sha256=sha,
+        )
+    return None
+
+
+def classify_self_check_stop(content: object) -> SelfCheckStop | None:
+    """Detect the lane's own PD-4a STEP-0 self-check-stop (M2).
+
+    The lane hard-stopped BEFORE the census (no rm batch, no deletion)
+    when its loaded skill body failed the delivery self-check: the
+    canonical result block carries ``status: "failed"`` and a summary
+    beginning ``stale_delivery:`` (missing protection markers) or
+    ``no_rm_batch``, with ``bytes_reclaimed`` 0 (or absent) and
+    ``actions_taken`` ``["none"]`` (or absent).
+
+    The parser is TOLERANT — the same tiered grammar as
+    :func:`parse_reclaimed_bytes` (the whole text as JSON, the fenced
+    ```` ```json ```` block, embedded JSON objects, then the bare key
+    regexes) — and NEVER raises: any surprise is ``None`` (the caller
+    then classifies the lane as it always did).
+
+    Returns :class:`SelfCheckStop` when the CONJUNCTIVE signature holds
+    (failed status + canonical summary prefix + no credited deleted
+    bytes + no real action) so a lane that deleted bytes can NEVER match;
+    ``None`` otherwise — in particular for a plain no-op lane (0 B, no
+    self-check block), which stays the existing ``"no-op"`` settle.
+    """
+    text = content if isinstance(content, str) else ""
+    if not text.strip():
+        return None
+    try:
+        # Tier 1: the whole text as JSON (envelopes descended).
+        parsed = _try_json(text)
+        if parsed is not None:
+            status_failed, summaries, credit, actions = _json_signals(parsed)
+            if status_failed:
+                stop = _build_stop(summaries, credit, actions)
+                if stop is not None:
+                    return stop
+        # Tier 2: fenced blocks (json or prose inside the fence).
+        for fence in _FENCE_RE.finditer(text):
+            body = fence.group(1).strip()
+            if not body:
+                continue
+            inner = _try_json(body)
+            if inner is not None:
+                status_failed, summaries, credit, actions = _json_signals(
+                    inner
+                )
+                if status_failed:
+                    stop = _build_stop(summaries, credit, actions)
+                    if stop is not None:
+                        return stop
+                    continue
+            got = _regex_signals(body)
+            if got[0]:
+                stop = _build_stop(got[1], got[2], got[3])
+                if stop is not None:
+                    return stop
+        # Tier 3: embedded JSON objects (string-aware spans).
+        for span in _json_object_spans(text):
+            inner = _try_json(span)
+            if inner is None:
+                continue
+            status_failed, summaries, credit, actions = _json_signals(inner)
+            if status_failed:
+                stop = _build_stop(summaries, credit, actions)
+                if stop is not None:
+                    return stop
+        # Tier 4: the bare regex over the whole text.
+        got = _regex_signals(text)
+        if got[0]:
+            return _build_stop(got[1], got[2], got[3])
+        return None
+    except Exception:  # noqa: BLE001 — a detector NEVER raises
+        return None
 
 
 def effective_deadline(state: LaneState) -> tuple[str, str]:

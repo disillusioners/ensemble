@@ -808,7 +808,9 @@ class DiskWatchdogService:
         )
         return True
 
-    def _settle_completed_lane(self, lane_ref: str) -> None:
+    def _settle_completed_lane(
+        self, lane_ref: str, *, anchor_id: int | None = None
+    ) -> None:
         """Settle a TERMINAL COMPLETED lane from its own Task.result.
 
         The reclaimed bytes live in the agent's FINAL TEXT (the PD-4a
@@ -817,10 +819,36 @@ class DiskWatchdogService:
 
         An UNREADABLE result is recorded as ``"unknown"`` (fail-closed
         toward the backoff) — never as a productive lane.
+
+        M2: when the result carries the lane's own PD-4a STEP-0
+        self-check-stop block (0 B, before the census —
+        ``stale_delivery`` / ``no_rm_batch``) the lane RAN NOTHING, so
+        the settle becomes VOID-ON-SELF-CHECK-STOP
+        (:meth:`_settle_self_check_stop`) instead of spending the 24 h
+        rule-6 window on a lane that reclaimed zero bytes.
+
+        ``anchor_id`` is the rule-6 anchor row the outcome check is
+        settling (passed by ``_check_lane_outcome`` so the alert can
+        name the voided anchor); ``None`` keeps the caller-compatible
+        shape when no anchor was read.
         """
         content, detail = self._read_lane_task_result(lane_ref)
         if content is None:
             self._settle_lane_outcome(lane_ref, "unknown", 0, detail=detail)
+            return
+        try:
+            stop = lane_state.classify_self_check_stop(content)
+        except Exception:  # noqa: BLE001 — the detector never kills the tick
+            logger.warning(
+                "[disk-watchdog] self-check-stop classify FAILED for %s",
+                lane_ref,
+                exc_info=True,
+            )
+            stop = None
+        if stop is not None:
+            self._settle_self_check_stop(
+                lane_ref, stop, detail=detail, anchor_id=anchor_id
+            )
             return
         try:
             reclaimed, actions = lane_state.parse_reclaimed_bytes(content)
@@ -846,6 +874,130 @@ class DiskWatchdogService:
             detail=detail,
         )
 
+    def _settle_self_check_stop(
+        self,
+        lane_ref: str,
+        stop: lane_state.SelfCheckStop,
+        *,
+        detail: str = "",
+        anchor_id: int | None = None,
+    ) -> None:
+        """M2: settle a lane that HARD-STOPPED at its own STEP-0 self-check.
+
+        The lane ran NOTHING (0 B, no census, no rm batch — the disk
+        problem is untouched), so spending the 24 h rule-6 window on it
+        is pure loss (the measured 2026-12-25 lane ``50b7ba35…``: the
+        anchor stood and the window expired on a lane that reclaimed
+        0 B). The settle, in order:
+
+        (a) VOID the lane's rule-6 anchor —
+            ``storage.void_anchor_by_lane_ref`` (hard DELETE by the
+            lane's reference; idempotent: a repeat finds no row and
+            deletes nothing);
+        (c) record the NEW outcome token ``"self-check-stop"`` with
+            0 B — the streak grows and the exponential deadline arms
+            (base ``backoff_base_s`` 3600 s, cap ``backoff_cap_s``
+            21600 s → 1 h, 2 h, 4 h, 6 h, 6 h …);
+        (b) write the K2 post-void backoff row naming the SAME instant
+            the lane state armed (read back from the state, so the
+            spacing gate and the backoff gate are byte-identical — the
+            dual backoff);
+        (d) emit ONE caution alert naming the lane, the kind token, the
+            missing markers, the loaded version/sha, the voided anchor
+            id and the deadline (room ``settled``).
+
+        IDEMPOTENCE: the state settle is idempotent per ``lane_ref`` and
+        the alert is gated on a FRESH settle, so a second observe of the
+        same lane re-voids nothing (no row left) and re-alerts nothing.
+        """
+        population = self.fences.population()
+        # (a) THE VOID — release the window this no-op lane holds.
+        voided = 0
+        try:
+            voided = storage.void_anchor_by_lane_ref(self.engine, lane_ref)
+        except Exception:  # noqa: BLE001 — the settle + alert still run
+            logger.warning(
+                "[disk-watchdog] self-check-stop anchor VOID failed "
+                "(lane=%s) — the anchor row may survive; inspect "
+                "disk_watchdog_lane_anchor",
+                lane_ref,
+                exc_info=True,
+            )
+        # (c) THE SETTLE — the new outcome token arms the deadline.
+        fresh = self._settle_lane_outcome(
+            lane_ref,
+            "self-check-stop",
+            0,
+            detail=detail or f"self-check-stop ({stop.kind})",
+        )
+        # (b) THE K2 ROW — the SAME instant the lane state armed (read
+        # back from the state: the dual backoff names ONE deadline).
+        deadline = ""
+        try:
+            state = lane_state.read_state(self.engine, population)
+            deadline = str(getattr(state, "next_auto_dispatch_at", "") or "")
+            if deadline:
+                storage.set_backoff(self.engine, population, deadline)
+        except Exception:  # noqa: BLE001 — the alert still fires
+            logger.warning(
+                "[disk-watchdog] self-check-stop backoff write FAILED "
+                "(lane=%s) — the K2 gate may stay open this tick",
+                lane_ref,
+                exc_info=True,
+            )
+        if not fresh:
+            # A repeat observe (the void failed on the first pass and
+            # the anchor stood, or a racing tick): never re-alert.
+            return
+        # (d) THE ALERT — once per lane.
+        markers = ", ".join(stop.missing_markers) if stop.missing_markers else ""
+        identity = " ".join(
+            part
+            for part in (
+                f"loaded version={stop.loaded_version}"
+                if stop.loaded_version
+                else "",
+                f"sha256={stop.loaded_sha256}" if stop.loaded_sha256 else "",
+            )
+            if part
+        )
+        self._hand_off(
+            self._alert_once(
+                key=("lane_self_check_stop", lane_ref),
+                severity="caution",
+                state="firing",
+                text=(
+                    f"disk watchdog reclaim lane {lane_ref} "
+                    f"SELF-CHECK-STOP ({stop.kind}): the lane hard-stopped "
+                    "at its own STEP-0 self-check BEFORE the census and "
+                    "reclaimed 0 B — the rule-6 anchor "
+                    f"(id={anchor_id if anchor_id is not None else 'unknown'}) "
+                    f"was VOIDED ({voided} row(s)) and the next automatic "
+                    f"dispatch is refused until {deadline or 'unknown'} "
+                    "(the post-void backoff names the same instant)."
+                    + (f" Missing markers: {markers}." if markers else "")
+                    + (f" {identity}." if identity else "")
+                ),
+                used_ratio=0.0,
+                avail_bytes=0,
+                payload={
+                    "lane_ref": lane_ref,
+                    "outcome": "self-check-stop",
+                    "kind": stop.kind,
+                    "missing_markers": list(stop.missing_markers),
+                    "loaded_version": stop.loaded_version,
+                    "loaded_sha256": stop.loaded_sha256,
+                    "voided_anchor_id": anchor_id,
+                    "anchors_voided": voided,
+                    "backoff_until": deadline,
+                    "detail": detail,
+                },
+                cfg=self.config,
+                room_key=ROOM_KEY_SETTLED,
+                room_state=f"{lane_ref}:self-check-stop",
+            )
+        )
+
     def _check_lane_outcome(self) -> None:
         """I2: a DEAD lane must never stay silent behind a 24 h anchor.
 
@@ -853,7 +1005,10 @@ class DiskWatchdogService:
         ``lane_ref``, the JobItem through the daemon's OWN repositories
         (K4(a) term 1: in-process, no DSN). TERMINAL FAILED/DEAD ⇒ VOID
         the anchor (a retry becomes admissible) + a loud alert carrying
-        the job's error; QUEUED/ACTIVE/DONE ⇒ the anchor stands; an
+        the job's error; QUEUED/ACTIVE/DONE ⇒ the anchor stands —
+        EXCEPT the M2 self-check-stop: a DONE lane whose own result
+        block says it hard-stopped at STEP-0 (0 B, before the census)
+        RELEASES the anchor via ``_settle_completed_lane``; an
         UNREADABLE row ⇒ UNKNOWN ⇒ alert (never assume success).
         """
         try:
@@ -963,7 +1118,14 @@ class DiskWatchdogService:
             # advances (productive → min spacing; no-op → doubled
             # backoff). The settle is idempotent per lane_ref.
             if state == "done":
-                self._settle_completed_lane(lane_ref)
+                # R2 (disk-cleanup-v2) + M2: the settle reads the lane's
+                # own result — a productive lane spends the window, a
+                # plain no-op lane spends it, a SELF-CHECK-STOP lane
+                # RELEASES it (the anchor id rides along so the alert
+                # names what was voided).
+                self._settle_completed_lane(
+                    lane_ref, anchor_id=getattr(anchor, "id", None)
+                )
                 return
             # L3: a lane stuck queued/active beyond the bound will NEVER
             # terminalize on its own — a PRE-EXISTING silence. Say it once.
@@ -1695,7 +1857,8 @@ class DiskWatchdogService:
             outcome["refused"] = "config degraded (fail-closed)"
             return outcome
 
-        # The fences (rule 6 + rule 3) — the pre-dispatch read.
+        # The fences (rule 6 + rule 3 + the M2 consecutive-void cap) —
+        # the pre-dispatch read.
         decision = self.fences.pre_dispatch(verdict.kind, mode=mode)
         if not decision.admissible:
             refused_text = (
@@ -1720,6 +1883,34 @@ class DiskWatchdogService:
                 room_key=ROOM_KEY_REFUSAL,
                 room_state=decision.reason_text,
             )
+            if getattr(decision, "void_streak_cap_engaged", False):
+                # M2: the consecutive-void cap FIRST engaged — ONE
+                # critical notice per key (never silent, never per-tick
+                # spam; the per-key dedupe governs the repeat).
+                population = self.fences.population()
+                cap = int(getattr(self.config, "void_streak_cap", 3))
+                await self._alert_once(
+                    key=("void_streak_cap", population),
+                    severity="critical",
+                    state="firing",
+                    text=(
+                        "disk watchdog consecutive-void cap ENGAGED for "
+                        f"{population}: {cap} consecutive self-check-stop "
+                        "lanes — dispatch STOPPED (operator attention "
+                        "required; a productive lane lifts the cap)."
+                    ),
+                    used_ratio=verdict.used_ratio,
+                    avail_bytes=verdict.avail_bytes,
+                    payload={
+                        "cap": cap,
+                        "population": population,
+                        "reasons": list(decision.reasons),
+                        "mode": mode,
+                    },
+                    cfg=self.config,
+                    room_key=ROOM_KEY_CRITICAL_NOTICE,
+                    room_state="void_streak_cap",
+                )
             outcome["dispatched"] = False
             outcome["refused"] = decision.reason_text
             return outcome

@@ -136,6 +136,40 @@ def void_anchor(engine: Any, anchor_id: int) -> None:
             session.commit()
 
 
+def void_anchor_by_lane_ref(engine: Any, lane_ref: str) -> int:
+    """Delete the rule-6 anchor row(s) whose ``lane_ref`` matches (M2).
+
+    The SETTLE-TIME twin of :func:`void_anchor`: a completed lane that
+    hard-stopped at its own STEP-0 self-check (0 B, before the census —
+    ``stale_delivery`` / ``no_rm_batch``) must RELEASE its 24 h window
+    instead of spending it. Unlike the dispatch-failure void this row
+    was NOT necessarily minted seconds ago (the anchor may predate the
+    settle by hours), so the match is by the lane's reference — the
+    dispatch-moment identity every writer stamps
+    (``update_anchor_lane_ref``) — and ALL matching rows go.
+
+    A hard DELETE (not a soft mark), exactly like ``void_anchor``, so
+    the rule-6 window read never sees a phantom lane. IDEMPOTENT by
+    construction: a second call finds no row and returns 0. Returns the
+    number of rows deleted (0 = nothing to release).
+    """
+    from sqlmodel import Session, delete
+
+    from daemon.models.disk_watchdog import DiskWatchdogLaneAnchor
+
+    ref = str(lane_ref or "").strip()
+    if not ref:
+        return 0
+    with Session(engine) as session:
+        result = session.exec(
+            delete(DiskWatchdogLaneAnchor).where(
+                DiskWatchdogLaneAnchor.lane_ref == ref
+            )
+        )
+        session.commit()
+        return int(getattr(result, "rowcount", 0) or 0)
+
+
 def latest_anchor(engine: Any, population: str) -> Any | None:
     """The most recent anchor for ``population`` — the rule-6 read.
 
