@@ -230,6 +230,7 @@ def _service(engine, rig: _Rig, *, fences=None, sampler=None) -> DiskWatchdogSer
         actuator=_StubActuator(),
         alerter=rig.alerter,
         ensure_backstop=False,
+        skill_head_guard_required=False,
     )
 
 

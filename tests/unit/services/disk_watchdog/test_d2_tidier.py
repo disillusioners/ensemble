@@ -158,6 +158,7 @@ async def test_h8_evaluator_exception_alerts(engine):
         engine=engine,
         config=_cfg(),
         ensure_backstop=False,
+        skill_head_guard_required=False,
         sampler=sampler,
         alerter=_Rec(),
     )

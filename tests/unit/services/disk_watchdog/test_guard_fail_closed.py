@@ -307,3 +307,69 @@ async def test_dispatch_path_zero_census():
         msg = act.build_commission(verdict, KIND_STAGE_TREE, reason="aged")
         assert calls["n"] == 0
         assert msg is not None
+
+
+# ── production-path + opt-out + env-brake pins ────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_production_path_repo_build_failure_refuses():
+    # Constructs the Actuator the way DiskWatchdogService does: no providers,
+    # default flag. A repo-build failure MUST refuse (fail-closed).
+    engine = _engine()
+    jobs = FakeJobQueueService()
+    act, ev, fences = _actuator(engine, jobs)  # default required=True, no providers
+    verdict = _verdict(ev)
+    burns, anchors = _track(engine, fences, ev)
+
+    import daemon.repositories.skill.repository as repo_mod
+
+    orig = getattr(repo_mod, "SkillRepository", None)
+
+    def boom(*a, **k):
+        raise RuntimeError("boom")
+
+    repo_mod.SkillRepository = boom
+    try:
+        res = await act.dispatch_reclaim_lane(verdict)
+    finally:
+        repo_mod.SkillRepository = orig
+    assert res.dispatched is False
+    assert "SKILL_HEAD_UNKNOWN" in res.refused_reason
+    assert burns["n"] == 0
+    assert anchors["n"] == 0
+
+
+@pytest.mark.asyncio
+async def test_opt_out_skips_repo_build_failure():
+    engine = _engine()
+    jobs = FakeJobQueueService()
+    act, ev, fences = _actuator(
+        engine, jobs, skill_head_guard_required=False
+    )
+    verdict = _verdict(ev)
+
+    import daemon.repositories.skill.repository as repo_mod
+
+    orig = getattr(repo_mod, "SkillRepository", None)
+    repo_mod.SkillRepository = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
+    try:
+        v = act._run_skill_head_guard(KIND_DISK_CLEANUP)
+    finally:
+        repo_mod.SkillRepository = orig
+    assert getattr(v, "verdict", None) == OK
+
+
+def test_env_brake_zero_skips(monkeypatch):
+    monkeypatch.setenv("ENSEMBLE_SKILL_HEAD_GUARD_REQUIRED", "0")
+    engine = _engine()
+    act, ev, fences = _actuator(engine, None)
+    # required should be False
+    assert act._skill_head_guard_required is False
+
+
+def test_env_brake_invalid_fail_closed(monkeypatch):
+    monkeypatch.setenv("ENSEMBLE_SKILL_HEAD_GUARD_REQUIRED", "maybe")
+    engine = _engine()
+    act, ev, fences = _actuator(engine, None)
+    assert act._skill_head_guard_required is True

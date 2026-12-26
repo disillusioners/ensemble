@@ -75,6 +75,7 @@ def _service(
         ),
         alerter=alerter,
         ensure_backstop=ensure_backstop,
+        skill_head_guard_required=False,
     )
 
 

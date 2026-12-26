@@ -288,6 +288,7 @@ def _watchdog_service(env, *, mount: Path, cap_ratio: float, caution_bytes: int,
         config=cfg,
         sampler=sampler,
         ensure_backstop=False,
+        skill_head_guard_required=False,
     )
     holder["svc"] = svc
     return svc

@@ -97,6 +97,7 @@ def _service(engine, *, queue, clock):
         ),
         alerter=Alerter(engine, manager=manager),
         ensure_backstop=False,
+        skill_head_guard_required=False,
     )
     emits: list[dict] = []
 

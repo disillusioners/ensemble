@@ -465,7 +465,7 @@ class Actuator:
 
                 project_repo = ProjectRepository(self._engine)
         except Exception:  # noqa: BLE001
-            if used_explicit_provider and getattr(self, "_skill_head_guard_required", True):
+            if getattr(self, "_skill_head_guard_required", True):
                 return _refusing("skill-head repo build failed")
             # Environment without the skill system (or opt-out): skip.
             try:
@@ -503,10 +503,7 @@ class Actuator:
             project_id = None
 
         if project_id is None:
-            if (
-                getattr(self, "_project_repo_provider", None) is not None
-                and getattr(self, "_skill_head_guard_required", True)
-            ):
+            if getattr(self, "_skill_head_guard_required", True):
                 return _refusing("no resolvable project scope")
             # Default (no explicit provider) or opt-out: environment without
             # a resolvable project scope skips (never a refusal).

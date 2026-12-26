@@ -200,6 +200,7 @@ async def test_self_failure_evaluator_failed_alerts(engine):
         engine=engine,
         config=_cfg(),
         ensure_backstop=False,
+        skill_head_guard_required=False,
         sampler=sampler,
         alerter=_Rec(),
     )

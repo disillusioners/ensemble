@@ -224,6 +224,7 @@ class DiskWatchdogService:
         actuator: Actuator | None = None,
         alerter: Alerter | None = None,
         ensure_backstop: bool = True,
+        skill_head_guard_required: bool = True,
     ) -> None:
         self.manager = manager
         self.engine = engine
@@ -263,6 +264,7 @@ class DiskWatchdogService:
             ),
             # G4: a PAUSED job queue never consumes a rule-6 window.
             queue_paused_probe=self._queue_paused,
+            skill_head_guard_required=skill_head_guard_required,
         )
         self.alerter = alerter or Alerter(engine, manager=manager)
         self._ensure_backstop = ensure_backstop

@@ -230,6 +230,7 @@ def _service(engine, repo, *, sampler=None, jobs=None):
         engine=engine,
         config=_cfg(),
         ensure_backstop=False,
+        skill_head_guard_required=False,
         sampler=sampler or _StubSampler(),
         alerter=alerter,
     )

@@ -131,6 +131,7 @@ def _service(
         actuator=act,
         alerter=_QuietAlerter(engine),
         ensure_backstop=False,
+        skill_head_guard_required=False,
     )
 
 

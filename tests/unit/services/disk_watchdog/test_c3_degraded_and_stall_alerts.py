@@ -71,6 +71,7 @@ def _service(engine, *, cfg, job_service=None, reporter=None):
         ),
         alerter=alerter,
         ensure_backstop=False,
+        skill_head_guard_required=False,
     )
 
 
