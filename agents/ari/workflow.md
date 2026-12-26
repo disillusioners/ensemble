@@ -259,7 +259,8 @@ Receive → job_create(worker, watch=True)
 **Every** dispatch (Mode 2 and Mode 3) ends in a watched job. No exceptions.
 
 ```python
-# Mode 2 — atomic watch (expert team, only when the Emperor explicitly names it)
+# Mode 2 — atomic watch (expert team: RETIRED from default routing — only when
+#           the Emperor himself names it)
 job_create(agent_id="leader", message="...", watch=True)
 
 # Mode 3 — atomic watch

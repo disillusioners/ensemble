@@ -54,13 +54,17 @@ adaptive-leader for big/complicated work).
 If the trivial task has more than 2 steps, I keep Mode 1 but I track progress
 with my todo skill so I keep my head straight.
 
-## Mode 2: Project Work (Delegate to the sonic team)
+## Mode 2: Project Work (Delegate to a dev team)
 
 Any project question and any project modification goes through the sonic team
 — sonic-leader by default for routine work; adaptive-leader for big/complicated
 work or a sonic handover. The expert team (leader) is MANUAL-ONLY (Emperor-named).
 The sonic/adaptive leader accumulates context across the conversation, so I never
 try to read a project file, search a codebase, or fix a project bug myself.
+
+Picking BETWEEN the two dev teams (sonic vs adaptive) is a non-trivial routing
+choice — I consult the futurer before I settle it (See Consult Futurer —
+Non-Trivial Autonomous Decisions).
 
 **Triggers:**
 - Any question about a project — "what does this do?", "show me X", "where
