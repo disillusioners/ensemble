@@ -77,6 +77,14 @@ class WatchdogConfig:
     # The deleted-but-open alert threshold (R10) — defaulted like the
     # seven above so every existing constructor call keeps working.
     deleted_open_alert_bytes: int = 2147483648
+    # The consecutive-void cap (M2): after this many CONSECUTIVE
+    # ``self-check-stop`` lanes the automatic dispatch is STOPPED with a
+    # typed refusal + ONE critical notice — never silent, never per-tick
+    # spam. NOT time-based: it lifts ONLY when a productive lane resets
+    # the streak. Defaulted (not a managed key): the knob rides the
+    # arm-time snapshot with the code default until the constants
+    # registry grows the managed key; ``<= 0`` disables the gate.
+    void_streak_cap: int = 3
     valid: bool = True
     invalid_reason: str = ""
 
@@ -96,6 +104,7 @@ class WatchdogConfig:
             "owner_notice_enabled": self.owner_notice_enabled,
             "owner_size_floor_bytes": self.owner_size_floor_bytes,
             "deleted_open_alert_bytes": self.deleted_open_alert_bytes,
+            "void_streak_cap": self.void_streak_cap,
             "valid": self.valid,
             "invalid_reason": self.invalid_reason,
         }
@@ -171,6 +180,7 @@ def resolve_watchdog_config(db_engine: object) -> WatchdogConfig:
             owner_notice_enabled=True,
             owner_size_floor_bytes=314572800,
             deleted_open_alert_bytes=2147483648,
+            void_streak_cap=3,
             valid=False,
             invalid_reason=(
                 f"config resolution failed: {type(exc).__name__}: {exc}"
@@ -202,6 +212,7 @@ def resolve_watchdog_config(db_engine: object) -> WatchdogConfig:
             owner_notice_enabled=owner_notice_enabled,
             owner_size_floor_bytes=owner_size_floor_bytes,
             deleted_open_alert_bytes=deleted_open_alert_bytes,
+            void_streak_cap=3,
             valid=False,
             invalid_reason=reason,
         )
@@ -239,6 +250,7 @@ def resolve_watchdog_config(db_engine: object) -> WatchdogConfig:
             owner_notice_enabled=owner_notice_enabled,
             owner_size_floor_bytes=owner_size_floor_bytes,
             deleted_open_alert_bytes=deleted_open_alert_bytes,
+            void_streak_cap=3,
             valid=False,
             invalid_reason=reason,
         )
@@ -258,6 +270,7 @@ def resolve_watchdog_config(db_engine: object) -> WatchdogConfig:
         owner_notice_enabled=owner_notice_enabled,
         owner_size_floor_bytes=owner_size_floor_bytes,
         deleted_open_alert_bytes=deleted_open_alert_bytes,
+        void_streak_cap=3,
         valid=True,
         invalid_reason="",
     )

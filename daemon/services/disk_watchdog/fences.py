@@ -101,8 +101,11 @@ The dispatch MODES (disk-cleanup-v2 §2/§5)
                       census binds in EVERY mode).
 
 An unknown mode is refused fail-closed. The gate order is
-backoff -> spacing -> rule 6 -> rule 3; every reason is collected so the
-alert says everything at once.
+backoff -> spacing -> consecutive-void cap -> rule 6 -> rule 3; every
+reason is collected so the alert says everything at once. (The M2
+consecutive-void cap is an AUTOMATIC-mode gate: it rides with the
+backoff and the spacing and is skipped for ``manual`` — the operator's
+escape is the path that can run the productive lane that lifts it.)
 """
 
 from __future__ import annotations
@@ -243,7 +246,10 @@ class FenceDecision:
 
     ``mode`` echoes the dispatch mode the decision was made under;
     ``anchor_source`` names the effective rule-6 anchor source
-    ("anchor-row" | "dispatch-ledger" | "" when no anchor applied).
+    ("anchor-row" | "dispatch-ledger" | "" when no anchor applied);
+    ``void_streak_cap_engaged`` is TRUE when the M2 consecutive-void
+    cap produced (or contributed to) the refusal — the caller's signal
+    to raise the ONE critical notice.
     """
 
     admissible: bool
@@ -252,6 +258,7 @@ class FenceDecision:
     next_allowed_at: str | None = None
     mode: str = "auto"
     anchor_source: str = ""
+    void_streak_cap_engaged: bool = False
 
     @property
     def reason_text(self) -> str:
@@ -796,6 +803,56 @@ class Fences:
             )
             return None
 
+    def _void_streak_cap_reason(self, *, mode: str = "auto") -> str | None:
+        """M2: the consecutive-void cap — dispatch STOPPED on a streak.
+
+        Fires when the LAST settled lane was a ``self-check-stop`` AND
+        the consecutive non-productive streak has reached
+        ``config.void_streak_cap`` (default 3): three consecutive lanes
+        hard-stopped at their own STEP-0 self-check — a fourth would
+        hard-stop the same way, so the AUTOMATIC dispatch is refused
+        with the typed reason and the caller raises ONE critical notice.
+
+        The cap is NOT time-based: it lifts ONLY when a productive lane
+        resets the streak (``record_outcome``). MODE-GATED: skipped for
+        ``manual`` — the operator's explicit escape is the path that can
+        run the productive lane that lifts the cap (capping manual would
+        make an engaged cap unrecoverable). ``auto`` / ``auto-critical``
+        / ``timer`` all carry it.
+
+        A read failure of the lane state NEVER bars (log + None — the
+        existing posture).
+        """
+        if mode == "manual":
+            return None
+        cap = int(getattr(self._config, "void_streak_cap", 3) or 0)
+        if cap <= 0:
+            return None  # a non-positive cap disables the gate
+        try:
+            from . import lane_state
+
+            state = lane_state.read_state(self._engine, self.population())
+        except Exception:  # noqa: BLE001 — a read failure never bars forever
+            logger.warning(
+                "[disk-watchdog] lane-state read failed (void-streak cap) "
+                "— proceeding",
+                exc_info=True,
+            )
+            return None
+        if state is None:
+            return None
+        if str(state.last_outcome or "") != "self-check-stop":
+            return None
+        streak = int(state.consecutive_noop_lanes or 0)
+        if streak < cap:
+            return None
+        return (
+            "consecutive-void cap: "
+            f"{streak} consecutive self-check-stop lanes for "
+            f"{self.population()} — dispatch STOPPED (operator "
+            "attention required; a productive lane lifts the cap)"
+        )
+
     def pre_dispatch(
         self,
         kind: str,
@@ -810,13 +867,19 @@ class Fences:
 
         1. the post-void backoff (skipped for ``manual``),
         2. the anti-runaway spacing (skipped for ``manual``),
+        2b. the M2 consecutive-void cap (skipped for ``manual``) —
+            AFTER the spacing gate and BEFORE rule 6: when the last
+            settled lane was a ``self-check-stop`` and the streak has
+            reached ``config.void_streak_cap``, the dispatch is STOPPED
+            (a productive lane lifts the cap),
         3. rule 6 (skipped for ``manual`` and ``auto-critical``),
         4. rule 3 (applies in EVERY mode — the one-lane census binds).
 
         An unknown ``mode`` refuses fail-closed. All checks are read-only
         here — the anchor is written by actuation at the dispatch moment
         only. ``live_probe`` is the census test seam (None = the real
-        in-process ledger read).
+        in-process ledger read). ``void_streak_cap_engaged`` carries the
+        cap's engagement so the caller raises the ONE critical notice.
         """
         if mode not in DISPATCH_MODES:
             return FenceDecision(
@@ -826,6 +889,7 @@ class Fences:
             )
         backoff_reason = self._backoff_reason(mode=mode)
         spacing_reason = self._spacing_reason(mode)
+        cap_reason = self._void_streak_cap_reason(mode=mode)
         r6_ok, r6_reasons, anchor_view = self._rule6_reason(kind, mode=mode)
         r3_ok, r3_reasons, census_view = self._rule3_reason(
             kind, live_probe=live_probe
@@ -833,6 +897,7 @@ class Fences:
         reasons = (
             ((backoff_reason,) if backoff_reason else ())
             + ((spacing_reason,) if spacing_reason else ())
+            + ((cap_reason,) if cap_reason else ())
             + tuple(r6_reasons)
             + tuple(r3_reasons)
         )
@@ -842,4 +907,5 @@ class Fences:
             census=census_view,
             mode=mode,
             anchor_source=str(anchor_view.get("anchor_source", "") or ""),
+            void_streak_cap_engaged=bool(cap_reason),
         )
