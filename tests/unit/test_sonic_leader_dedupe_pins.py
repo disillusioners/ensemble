@@ -15,10 +15,12 @@ This file pins, in both directions:
   the two files.
 * (b) Each named block appears EXACTLY ONCE across the two files, and its
   canonical occurrence is present (distinctive opening asserted).
-* (c) Rule-level inventory — the numbered rule headings 1..14 of
+* (c) Rule-level inventory — the numbered rule headings 1..15 of
   rule.md (rule 13 = the 2026-12-21 business-analysis rule; rule 14 =
-  the 2026-12-22 futuring-counsel rule) and the section
-  headings 1..7 of workflow.md are all still
+  the 2026-12-22 futuring-counsel rule; rule 15 = the 2026-12-26 bounded
+  self-edit policy — the file-write grant lands WITH its policy, so the
+  inventory pin is RE-PINNED 1..14 -> 1..15, never loosened) and the
+  section headings 1..7 of workflow.md are all still
   present, and each numbered rule's heading is findable in exactly one of
   the two files.
 * (d) Mutation-proven legs.
@@ -117,13 +119,13 @@ def _dedupe_violations(texts: dict[str, str] | None = None) -> list[str]:
     rule_heading_nums = set()
     for m in re.finditer(r"^(\d+)\. \*\*", rule, flags=re.MULTILINE):
         rule_heading_nums.add(int(m.group(1)))
-    expected_rules = set(range(1, 15))
+    expected_rules = set(range(1, 16))
     if rule_heading_nums != expected_rules:
         missing = expected_rules - rule_heading_nums
         extra = rule_heading_nums - expected_rules
         problems.append(
             f"rule-headings: got {sorted(rule_heading_nums)}, "
-            f"expected 1..14 (missing={sorted(missing)}, extra={sorted(extra)})"
+            f"expected 1..15 (missing={sorted(missing)}, extra={sorted(extra)})"
         )
 
     # (c) section headings 1..7 in workflow.md
@@ -140,7 +142,7 @@ def _dedupe_violations(texts: dict[str, str] | None = None) -> list[str]:
         )
 
     # (c) each numbered rule's heading findable in exactly one file
-    for i in range(1, 15):
+    for i in range(1, 16):
         # extract the heading line from rule.md
         m = re.search(rf"^{i}\. \*\*[^\n]*", rule, flags=re.MULTILINE)
         if not m:
@@ -183,10 +185,10 @@ class TestDedupeClean:
         for name, opening in NAMED_BLOCKS.items():
             assert opening in rule, f"{name!r} canonical occurrence missing from rule.md"
 
-    def test_rule_headings_1_to_14_present(self):
+    def test_rule_headings_1_to_15_present(self):
         rule = _read_all()[RULE_REL]
         nums = {int(m.group(1)) for m in re.finditer(r"^(\d+)\. \*\*", rule, flags=re.MULTILINE)}
-        assert nums == set(range(1, 15)), f"got {sorted(nums)}"
+        assert nums == set(range(1, 16)), f"got {sorted(nums)}"
 
     def test_workflow_sections_1_to_7_present(self):
         wf = _read_all()[WF_REL]
