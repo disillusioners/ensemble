@@ -603,8 +603,8 @@ PLANNING_DIR_READ_TOKEN = ".agents/shared/planning/"
 POK_INJECTION_FILE = "daemon/services/pok_injection.py"
 POK_AUDIENCE_CONST = "DEFAULT_AUDIENCE_SETS"
 EXPECTED_POK_AUDIENCE = {
-    "operation": {"ari", "leader", "devops", "sonic-leader", "sonic-developer"},
-    "implementation": {"leader", "developer", "sonic-developer"},
+    "operation": {"ari", "leader", "devops", "sonic-leader", "sonic-developer", "adaptive-developer"},
+    "implementation": {"leader", "developer", "sonic-developer", "adaptive-developer"},
 }
 
 # Ari note (Ruling A/D rework of the sonic triage section).
@@ -646,7 +646,7 @@ SEAL_DICT_NAME = "SEALED_SHA_BASELINES"
 # not by a hand-edit — edit only after a regen.
 # 2026-12-22 (futurer agent lane): +4 futurer prompt artifacts = 225, re-stamped in the SAME change by the ONE generator run. Prior value: 221.
 # 2026-12-26 (adaptive-team reconcile lane, merge d8ddfa75c): the adaptive
-# team (adaptive-leader / adaptive-planner / adaptive-reviewer) adds 3 x 4
+# team (adaptive-leader / adaptive-planner / adaptive-plan-reviewer) adds 3 x 4
 # versioned artifacts = +12 -> 237, re-stamped in the SAME change by the ONE
 # generator run.  Prior value: 225.
 # 2026-12-26 (sonic-filetools / three-team-bench lane): 237 -> 233 — module

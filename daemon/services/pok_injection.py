@@ -12,8 +12,8 @@ Pipeline (order is load-bearing):
 1. **AUDIENCE FILTER FIRST** (ER-1.2): visible set = ACTIVE rows
    whose effective audience includes the viewer's factory-captured
    ``agent_id``. Defaults (design-time constants in code, plan §8):
-   operation → {ari, leader, devops, sonic-leader, sonic-developer};
-   implementation → {leader, developer, sonic-developer}; both → every
+   operation → {ari, leader, devops, sonic-leader, sonic-developer, adaptive-developer};
+   implementation → {leader, developer, sonic-developer, adaptive-developer}; both → every
    agent on the project. A curator-set ``audience_agents`` REPLACES the
    default set when present.
 2. **Exclusions within the visible set** (F3 extended): disputed
@@ -143,12 +143,14 @@ POK_FAMILY_RE = re.compile(POK_FAMILY_SLUG_PATTERN)
 #: constants in code; ER-1 ruling: leader INCLUDED in operation —
 #: it runs the ops lanes). v0.30.5 sonic-routing amendment (user
 #: ruling 2026-11-14): the sonic team is the DEFAULT project-work lane,
-#: so sonic-leader + sonic-developer join `operation` and sonic-developer
-#: joins `implementation` — ops + implementation knowledge reaches the
-#: speed lane too.
+#: so sonic-leader + sonic-developer (+ adaptive-developer copy) join `operation`
+#: and sonic-developer (+ adaptive-developer copy) joins `implementation` —
+#: ops + implementation knowledge reaches the speed lane too. 2026-12-26
+#: (adaptive-comment lane): adaptive-developer is the copy of sonic-developer,
+#: so it joins both sets (parity, list-membership only).
 DEFAULT_AUDIENCE_SETS: dict[str, frozenset[str]] = {
-    "operation": frozenset({"ari", "leader", "devops", "sonic-leader", "sonic-developer"}),
-    "implementation": frozenset({"leader", "developer", "sonic-developer"}),
+    "operation": frozenset({"ari", "leader", "devops", "sonic-leader", "sonic-developer", "adaptive-developer"}),
+    "implementation": frozenset({"leader", "developer", "sonic-developer", "adaptive-developer"}),
     # "both" is universal — modeled as None (no set membership test).
 }
 

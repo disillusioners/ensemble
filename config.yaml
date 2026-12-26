@@ -670,8 +670,13 @@ sonic_preflight:
     - sonic-coder
     - sonic-reviewer
     - sonic-tester
+    - adaptive-developer
+    - adaptive-coder
+    - adaptive-tester
+    - adaptive-code-reviewer
   # Models that require the agent's `image` tool category (sonic-tester
-  # has no image category, so a vision model is refused for it).
+  # and adaptive-tester have no image category, so a vision model is
+  # refused for them).
   vision_capable_models:
     - vision
   # Per-member probe timeout (seconds).

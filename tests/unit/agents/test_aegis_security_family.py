@@ -2637,7 +2637,7 @@ class TestAegisDoctrinePins:
 #: (Prior value before this change: 221.)
 #: 2026-12-26 (adaptive-team reconcile lane — merge d8ddfa75c): +12
 #: adaptive-team prompt artifacts (adaptive-leader / adaptive-planner /
-#: adaptive-reviewer — soul / rule / workflow / tools_note each) =
+#: adaptive-plan-reviewer — soul / rule / workflow / tools_note each) =
 #: 237, re-stamped in the SAME change by the ONE generator run.
 #: (Prior value before this change: 225.)
 #: 2026-12-26 (jober-retire lane — the ``jober`` agent dir retired,

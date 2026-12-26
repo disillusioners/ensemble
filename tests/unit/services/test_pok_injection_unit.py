@@ -34,6 +34,7 @@ from daemon.repositories.pok.models import (
     ProjectOperatingKnowledgeEmbedding,
 )
 from daemon.services.pok_injection import (
+    DEFAULT_AUDIENCE_SETS,
     POK_BLOCK_TITLE,
     admit_view,
     render_pok_block,
@@ -693,4 +694,51 @@ class TestCapIndependenceReadBudget:
         print(
             f"storage_cap={storage_cap}: {entries} entries / {chars} chars "
             "(budget 8 / 2,900 UNCHANGED)"
+        )
+
+# ── POK audience parity (adaptive-comment lane, Addendum C) ────────────────
+
+
+class TestPokAudienceParityAdaptive:
+    """adaptive-developer is the copy of sonic-developer; it must resolve
+    the SAME audience membership (in BOTH operation and implementation).
+    The other three copies have sonic twins that are in NEITHER set, so
+    they stay out (twin ∅ ⇒ copy ∅)."""
+
+    def test_adaptive_developer_present_in_both_sets(self) -> None:
+        # discriminating: deleting adaptive-developer turns this red
+        assert "adaptive-developer" in DEFAULT_AUDIENCE_SETS["operation"]
+        assert "adaptive-developer" in DEFAULT_AUDIENCE_SETS["implementation"]
+
+    def test_adaptive_developer_same_membership_as_twin(self) -> None:
+        for audience in ("operation", "implementation"):
+            row = _row("parity-ad", audience=audience)
+            assert row_is_visible(row, "adaptive-developer") is row_is_visible(
+                row, "sonic-developer"
+            ), audience
+
+    def test_adaptive_coder_tester_code_reviewer_empty_like_twins(self) -> None:
+        pairs = (
+            ("adaptive-coder", "sonic-coder"),
+            ("adaptive-tester", "sonic-tester"),
+            ("adaptive-code-reviewer", "sonic-reviewer"),
+        )
+        for copy, twin in pairs:
+            # discriminating: the copy must NOT have been added
+            assert copy not in DEFAULT_AUDIENCE_SETS["operation"]
+            assert copy not in DEFAULT_AUDIENCE_SETS["implementation"]
+            assert twin not in DEFAULT_AUDIENCE_SETS["operation"]
+            assert twin not in DEFAULT_AUDIENCE_SETS["implementation"]
+            for audience in ("operation", "implementation"):
+                row = _row("parity-empty", audience=audience)
+                assert row_is_visible(row, copy) is False
+                assert row_is_visible(row, copy) == row_is_visible(row, twin)
+
+    def test_no_other_agent_changed(self) -> None:
+        # pin the pre-change resolved sets as UNCHANGED
+        assert DEFAULT_AUDIENCE_SETS["operation"] == frozenset(
+            {"ari", "leader", "devops", "sonic-leader", "sonic-developer", "adaptive-developer"}
+        )
+        assert DEFAULT_AUDIENCE_SETS["implementation"] == frozenset(
+            {"leader", "developer", "sonic-developer", "adaptive-developer"}
         )

@@ -413,7 +413,7 @@ def is_preflight_agent(agent_id: str, config: Any) -> bool:
         config,
         "sonic_preflight",
         "agents",
-        ["sonic-leader", "sonic-developer", "sonic-coder", "sonic-reviewer", "sonic-tester"],
+        ["sonic-leader", "sonic-developer", "sonic-coder", "sonic-reviewer", "sonic-tester", "adaptive-developer", "adaptive-coder", "adaptive-tester", "adaptive-code-reviewer"],
     )
     entries = _string_seq(agents)
     if entries is None or not entries:

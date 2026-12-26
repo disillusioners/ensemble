@@ -2681,8 +2681,8 @@ Use tool_help() for details. Behavior:
   invariant, not "because" or boilerplate.
 - ``audience`` (stated at capture, default 'operation'):
   operation → {ari, leader, devops, sonic-leader,
-  sonic-developer}; implementation → {leader, developer,
-  sonic-developer}; both → every agent on the project.
+  sonic-developer, adaptive-developer}; implementation → {leader, developer,
+  sonic-developer, adaptive-developer}; both → every agent on the project.
   Curator-narrow override is pok_curate's ``audience_agents``.
 - ``source_tier`` (default 'agent'): omit for agent-captured
   facts. ``'curated'`` marks a dev-curated immutable

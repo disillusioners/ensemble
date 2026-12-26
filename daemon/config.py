@@ -9158,6 +9158,10 @@ class SonicPreflightConfig(BaseSettings):
             "sonic-coder",
             "sonic-reviewer",
             "sonic-tester",
+            "adaptive-developer",
+            "adaptive-coder",
+            "adaptive-tester",
+            "adaptive-code-reviewer",
         ],
         description=(
             "The agent set the gate applies to. Every agent OUTSIDE this "
