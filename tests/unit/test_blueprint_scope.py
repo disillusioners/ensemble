@@ -242,7 +242,7 @@ def _render(matched, agent_meta, user_query, *, scope="1", progressive="1"):
 
 
 def _receivers():
-    """Derive the receiver population the way the harness does (NOT hard-coded 53)."""
+    """Derive the receiver population the way the harness does (NOT hard-coded 56)."""
     roles = {}
     for entry in sorted(AGENTS_DIR.iterdir()):
         if not entry.is_dir() or entry.name.startswith("_"):
@@ -429,12 +429,20 @@ def test_ac2_tool_bearing_byte_identical(role):
 
 
 # ── AC3 / GR4 — scope OFF: every receiver == pre-1a ──────────────────────────
+#
+# RE-PINNED 53 -> 56 (commission adaptive-team, 2026-12-26: three new agents x
+# one receiver each = +3; the scope-OFF byte-identical and progressive-OFF drift
+# legs were re-measured for all 56 receivers and show NO drift — the COUNT moved,
+# the content did not). The population stays DERIVED from the receiver set
+# (never hard-coded); only the literal expectation moves. The tripwire is
+# UNCHANGED: the legs still fail on a receiver's scope-off byte drift AND on a
+# mis-derived population.
 
 
-def test_ac3_scope_off_all_receivers_byte_identical_and_count_53():
+def test_ac3_scope_off_all_receivers_byte_identical_and_count_56():
     matched = _load_real_rows()
     receivers = _receivers()
-    assert len(receivers) == 53, f"derived {len(receivers)} receivers, expected 53"
+    assert len(receivers) == 56, f"derived {len(receivers)} receivers, expected 56"
     assert all((AGENTS_DIR / name / "meta.json").exists() for name in RECEIVER_OPT_OUT)
     full = _expected_full_block(matched)
     compact = _expected_compact_index(matched)
@@ -452,7 +460,9 @@ def test_ac15_progressive_off_scope_on_all_receivers():
     matched = _load_real_rows()
     receivers = _receivers()
     full = _expected_full_block(matched)
-    assert len(receivers) == 53
+    # RE-PINNED 53 -> 56 (commission adaptive-team, 2026-12-26) — the SAME
+    # population move as the AC3 leg; see the dated note there.
+    assert len(receivers) == 56
     for role, allow in receivers.items():
         render = _render(matched, _meta(allow), _corpus()[3][1], scope="1", progressive="0")
         assert _sha(render) == _sha(full), f"progressive-OFF drift for role {role}"
