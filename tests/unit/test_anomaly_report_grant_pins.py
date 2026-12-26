@@ -86,8 +86,8 @@ CATEGORY = "nest-report"
 #: change: 58 explicit / 60 total meta.)  Mutation that REDs these pins:
 #: re-adding an agent dir whose meta.json skips the grant (or any new
 #: dir without the grant).
-EXPECTED_EXPLICIT = 57
-EXPECTED_TOTAL_META = 59
+EXPECTED_EXPLICIT = 61
+EXPECTED_TOTAL_META = 63
 #: The ONE agent that inherits instead of carrying an explicit entry.
 INHERITANCE_EXCEPTIONS: frozenset[str] = frozenset({"watcher"})
 #: Agents whose NON-EMPTY allow predates their sweep class and

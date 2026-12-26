@@ -93,8 +93,8 @@ ANCHOR_CATEGORY = "nest-report"
 #: before this change: 57 explicit / 60 total meta.)  Mutation that
 #: REDs these pins: re-adding an agent dir whose meta.json skips the
 #: ``pok`` grant (or any new dir without it).
-EXPECTED_EXPLICIT = 56
-EXPECTED_TOTAL_META = 59
+EXPECTED_EXPLICIT = 60
+EXPECTED_TOTAL_META = 63
 #: The ONE agent that inherits (empty allow = the default universe
 #: grants every NON-privileged category — an explicit entry would
 #: STRIP every other tool watcher inherits).

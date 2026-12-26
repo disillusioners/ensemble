@@ -655,7 +655,7 @@ SEAL_DICT_NAME = "SEALED_SHA_BASELINES"
 # BRANCH-LOCAL RED: on the sonic-filetools branch the tree STILL has 237 rows
 # (jober-retire is a sibling module, not yet merged), so the A8 row-count leg
 # is RED there until the merge — declared, by this arithmetic.
-EXPECTED_BASELINE_ROWS = 233
+EXPECTED_BASELINE_ROWS = 249
 EXPECTED_SEAL_ROWS = 35
 SONIC_ARTIFACTS = ("soul.md", "rule.md", "workflow.md", "tools_note.md")
 SONIC_BASELINE_PATHS = tuple(
@@ -669,8 +669,23 @@ SONIC_BASELINE_PATHS = tuple(
 # dir = 15 paths; never hand-listed.  The fence meaning is unchanged: the
 # EXPERT-TEAM agent dirs (agents/leader/**, agents/planner/**, ...) stay
 # UNTOUCHED by any lane judged against AGENTS_FENCE_BASE.
-ADAPTIVE_AGENTS = ("adaptive-leader", "adaptive-planner", "adaptive-reviewer")
+ADAPTIVE_AGENTS = ("adaptive-leader", "adaptive-planner", "adaptive-plan-reviewer")
 ADAPTIVE_TEAM_FILES = ("meta.json",) + SONIC_ARTIFACTS
+
+# Twin copies (adaptive-builders split): byte-copies of the sonic lanes'
+# meta.json.  They carry the SAME agent-definition contract but are NOT
+# frozen to a single tools/model/team value (they are meant to diverge).
+TWIN_AGENTS = ("adaptive-developer", "adaptive-coder", "adaptive-tester", "adaptive-code-reviewer")
+TWIN_DUTY_BLOCK = (
+    "## Reporting Anomalies\n"
+    "\n"
+    "When I see something abnormal in my work — a defect, a contradiction, "
+    "a stuck step — I report it\n"
+    "with `report_anomaly`: what kind of problem, what I saw, how serious, "
+    "what I think caused it. One\n"
+    "report per distinct problem, never the same one twice. The tool "
+    "collects the evidence itself.\n"
+)
 ADAPTIVE_TEAM_PATHS = tuple(
     f"agents/{agent}/{name}"
     for agent in ADAPTIVE_AGENTS
@@ -870,6 +885,9 @@ def build_real_fixture(root: Path = ROOT) -> Fixture:
     texts = {}
     for agent in SONIC_AGENTS:
         metas[agent] = (root / "agents" / agent / "meta.json").read_text(encoding="utf-8")
+    for agent in TWIN_AGENTS:
+        mp = root / "agents" / agent / "meta.json"
+        metas[agent] = mp.read_text(encoding="utf-8") if mp.is_file() else ""
     needed = [
         LEADER_WORKFLOW,
         LEADER_RULE,
@@ -892,6 +910,9 @@ def build_real_fixture(root: Path = ROOT) -> Fixture:
     ] + list(SONIC_BASELINE_PATHS)  # A8(c) re-hashes every sonic artifact
     for rel in needed:
         texts[rel] = (root / rel).read_text(encoding="utf-8")
+    for agent in TWIN_AGENTS:
+        rp = root / "agents" / agent / "rule.md"
+        texts[f"agents/{agent}/rule.md"] = rp.read_text(encoding="utf-8") if rp.is_file() else ""
     baseline = {}
     for line in (root / BASELINE_FILE).read_text(encoding="utf-8").splitlines():
         m = re.match(r"^([0-9a-f]{64})  (agents/.+)$", line)
@@ -1530,6 +1551,51 @@ def a29_swept_verdict_surfaces(fx: Fixture) -> None:
             "unmarked prescription is the drift this pin exists to catch)")
 
 
+
+def a30_twin_copies(fx: Fixture) -> None:
+    """A30 (TWIN group, adaptive-builders split): apply the same
+    agent-definition contract to the four byte-copies of the sonic lanes
+    (adaptive-developer / adaptive-coder / adaptive-tester /
+    adaptive-code-reviewer).  No per-agent tools/model/team equality map
+    (those would freeze divergence); only the structural contract."""
+    for agent in TWIN_AGENTS:
+        rel = f"agents/{agent}/meta.json"
+        raw = fx.metas.get(agent, "")
+        try:
+            meta = json.loads(raw)
+        except (json.JSONDecodeError, ValueError) as exc:
+            raise CheckFailure("A30", f"{rel}: JSON error: {exc}") from exc
+        if not isinstance(meta, dict):
+            raise CheckFailure("A30", f"{rel}: top level is not an object")
+        if meta.get("id") != agent:
+            raise CheckFailure("A30", f"{rel}: id={meta.get('id')!r} != {agent!r}")
+        tools = meta.get("tools") or {}
+        allow = list(tools.get("allow") or [])
+        if not allow:
+            raise CheckFailure("A30", f"{rel}: tools.allow must be non-empty")
+        if "nest-report" not in allow or allow[-1] != "nest-report":
+            raise CheckFailure("A30", f"{rel}: 'nest-report' must be present and LAST in allow")
+        idx = allow.index("nest-report")
+        if idx == 0 or allow[idx - 1] != "pok":
+            raise CheckFailure("A30", f"{rel}: 'pok' must immediately precede 'nest-report'")
+        model = meta.get("llm_model")
+        if model not in fx.allowed_models_default:
+            raise CheckFailure("A30", f"{rel}: llm_model={model!r} not in allowed set")
+        team = meta.get("team_members")
+        if not isinstance(team, list):
+            raise CheckFailure("A30", f"{rel}: team_members must be a list")
+        rule_text = fx.texts.get(f"agents/{agent}/rule.md", "")
+        if not rule_text:
+            # fall back to disk
+            rp = agent_dir / "rule.md"
+            if rp.is_file():
+                rule_text = rp.read_text(encoding="utf-8")
+        if not rule_text.endswith(TWIN_DUTY_BLOCK):
+            raise CheckFailure("A30", f"{agent}/rule.md: duty block must be byte-identical and last")
+        if rule_text.count("## Reporting Anomalies") != 1:
+            raise CheckFailure("A30", f"{agent}/rule.md: duty block count != 1")
+
+
 ASSERTIONS = (
     ("A1", a1_meta_parse, "meta.json parse + id==dirname x5"),
     ("A2", a2_team_members, "team_members exact sets (sonic-leader=4 sonic + giter + devops + maintenancer + futurer + ba; developer=[coder, giter])"),
@@ -1558,6 +1624,7 @@ ASSERTIONS = (
     ("A26", a26_maintenancer_invocation_contract, "v1.3 C3 maintenancer invocation contract (leader rule+workflow, incl. NOT-a-verdict-authority + never-FAIL-into-PASS, spec marker)"),
     ("A27", a27_re_verify_gate, "v1.3 C5 re-verify gate/sensitivity/receipt/leg + §7 receipt lines (leader rule+workflow, spec marker)"),
     ("A29", a29_swept_verdict_surfaces, "addendum A sweep: soul.md terminal-FAIL + one-fix/FRESH sentences; v1.1 + v1 SUPERSEDED pointer markers; superseded soul rule sentence absent"),
+    ("A30", a30_twin_copies, "TWIN group: agent-definition contract applied to the four adaptive copies"),
 )
 
 
@@ -1895,6 +1962,15 @@ def build_good_fixture() -> Fixture:
     fixture.baseline[ARI_RULE] = fixture.sha(ARI_RULE)
     for i in range(EXPECTED_BASELINE_ROWS - len(fixture.baseline)):
         fixture.baseline[f"agents/filler-{i}/rule.md"] = f"{i:064x}"
+    # Synthetic TWIN copies for the self-test good fixture.
+    for agent in TWIN_AGENTS:
+        fixture.metas[agent] = _meta_text({
+            "id": agent, "name": agent, "version": "1.0.0",
+            "llm_model": "agentic", "innate_skills": [], "skill_injection": False,
+            "tools": {"allow": ["pok", "nest-report"], "deny": []},
+            "team_members": [],
+        })
+        fixture.texts[f"agents/{agent}/rule.md"] = "# rule\n\n" + TWIN_DUTY_BLOCK
     return fixture
 
 

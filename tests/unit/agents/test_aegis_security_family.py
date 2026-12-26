@@ -2644,7 +2644,7 @@ class TestAegisDoctrinePins:
 #: Emperor directive): −4 jober prompt artifacts (soul / rule /
 #: workflow / tools_note) = 233, re-stamped in the SAME change by the
 #: ONE generator run.  (Prior value before this change: 237.)
-EXPECTED_BASELINE_ROWS = 233
+EXPECTED_BASELINE_ROWS = 249
 
 
 class TestBaselineArithmetic:

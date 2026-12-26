@@ -361,7 +361,7 @@ def test_fleet_census_declared_grant_present_in_both_states(
     # REDs this pin: any agent dir added (or removed) without carrying
     # the family census — a new dir must be declared in
     # EXPOSED_SURFACES (or explicitly excluded) in the SAME change.
-    assert len(agent_dirs) == 59, f"expected 59 dirs, got {len(agent_dirs)}"
+    assert len(agent_dirs) == 63, f"expected 63 dirs, got {len(agent_dirs)}"
 
     rows = []
     failures = []
@@ -399,7 +399,7 @@ def test_fleet_census_declared_grant_present_in_both_states(
     # agent).  Mutation that REDs this pin: an agent dir whose declared
     # family grant RESOLVES (a new non-consumer holder) — the census
     # count drops by one.
-    assert zero_count == 52, f"expected 52 zero-count agents, got {zero_count}"
+    assert zero_count == 56, f"expected 56 zero-count agents, got {zero_count}"
 
     for surface_name, expected in EXPOSED_SURFACES.items():
         if expected == -1:

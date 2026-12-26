@@ -118,8 +118,8 @@ HOME_ORDER: tuple[str, ...] = ("rule.md", "workflow.md", "soul.md")
 #: before this change: 58 walk / 60 total.)  Mutation that REDs this
 #: pin: re-adding any agent dir with a meta.json but no byte-identical
 #: duty block (M-P5-4 unchanged).
-EXPECTED_TOTAL = 59
-EXPECTED_WALK = 57
+EXPECTED_TOTAL = 63
+EXPECTED_WALK = 61
 EXPECTED_SPECIALS = 2
 
 #: The underscore specials — the two dirs the id-collapsed walk skips.
