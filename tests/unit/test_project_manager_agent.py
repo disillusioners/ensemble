@@ -272,12 +272,12 @@ class TestMetaJsonSchema:
             f"version should look like semver (X.Y.Z...), got {version!r}"
         )
 
-    def test_team_members_is_leader_and_worker(self) -> None:
-        """team_members must be ['leader', 'worker'] — v2 delegates to leader + worker."""
+    def test_team_members_is_worker_only(self) -> None:
+        """team_members must be ['worker'] — PM manages plane/ticket; no implementation dispatch (Cardinal #2)."""
         meta = _load_meta()
-        assert meta["team_members"] == ["leader", "worker"], (
-            f"project-manager must have team_members=['leader', 'worker'] "
-            f"(v2 delegation: leader for software, worker for sync). "
+        assert meta["team_members"] == ["worker"], (
+            f"project-manager must have team_members=['worker'] "
+            f"(operational sync only; implementation routed by the front door). "
             f"Got: {meta['team_members']}"
         )
 
@@ -811,8 +811,9 @@ class TestAgentDiscovery:
         assert md.id == "project-manager", f"id mismatch: {md.id}"
         assert md.name == "Project Manager", f"name mismatch: {md.name!r}"
         assert md.version == "2.1.0", f"version mismatch: {md.version!r}"
-        assert md.team_members == ["leader", "worker"], (
-            f"team_members must be ['leader', 'worker'] (v2 delegation). "
+        assert md.team_members == ["worker"], (
+            f"team_members must be ['worker'] (PM manages plane/ticket; "
+            f"no implementation dispatch). "
             f"Got: {md.team_members}"
         )
 
@@ -827,7 +828,7 @@ class TestAgentDiscovery:
         md = AgentMetadata.model_validate(meta)  # must not raise
         assert md.id == "project-manager"
         assert md.name == "Project Manager"
-        assert md.team_members == ["leader", "worker"]
+        assert md.team_members == ["worker"]
 
 
 # =============================================================================

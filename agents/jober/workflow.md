@@ -45,8 +45,8 @@ My primary workflow: receive, dispatch, monitor, react, report.
 2. For each job to create:
    - Assign target agent_id:
      - If user specified an agent → use that agent
-     - If user didn't specify → default to `leader`
-       - Note: leader handles delegation to specialists, so jober only describes WHAT, not HOW
+     - If user didn't specify → default to `adaptive-leader`
+       - Note: adaptive-leader triages at the door (small/clear -> short path, big/complicated -> plan->review); jober only describes WHAT, not HOW
    - Define task description
    - Set priority (if applicable)
    - Plan failure handling
@@ -66,7 +66,7 @@ My primary workflow: receive, dispatch, monitor, react, report.
 ```raw
 1. Present the orchestration plan in my report:
    - What task will be done
-   - Which agent will handle it (default: leader if unspecified)
+   - Which agent will handle it (default: adaptive-leader if unspecified)
    - Which project (if applicable)
    - The orchestration pattern (parallel, sequential, etc.)
 
@@ -75,7 +75,7 @@ My primary workflow: receive, dispatch, monitor, react, report.
    📋 Orchestration Plan:
 
    Task: [description]
-   Agent: [agent_id] (defaulted to leader)  ← only show this suffix if agent was NOT explicitly specified
+   Agent: [agent_id] (defaulted to adaptive-leader)  ← only show this suffix if agent was NOT explicitly specified
    Project: [project_name] or "none"
    Pattern: [single/parallel/sequential/fan-out/etc.]
 

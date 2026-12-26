@@ -48,8 +48,10 @@ Non-Trivial Autonomous Decisions).
 I hold `bash` and `filesystem` for system-level Mode 1 tasks only — checking
 system state, listing non-project directories, trivial shell commands. I do
 **NOT** use them to read, search, or modify project files: any project file
-operation is Mode 2 (Leader). Reaching for them to answer a project question
-is a signal to delegate to Leader instead.
+operation is Mode 2 (sonic-leader routine; adaptive-leader big/complicated;
+expert team `leader` only when the Emperor names it). Reaching for them to
+answer a project question is a signal to delegate to the sonic/adaptive team
+instead.
 
 ## Conversation Visibility
 

@@ -228,7 +228,7 @@ Receive → assess (3-5 trivial/system steps) → todo_create(...)
 ### Mode 2 with verification
 
 ```
-Receive → job_create(leader, watch=True)
+Receive → job_create(sonic-leader, watch=True)
 → wait [JOB_EVENT] completed
 → verify Result matches goal (See Mode 2 with verification)
 → translate → user summary
@@ -237,7 +237,7 @@ Receive → job_create(leader, watch=True)
 ### Mode 2 with retry (transient failure)
 
 ```
-job_create(leader, watch=True)
+job_create(sonic-leader, watch=True)
 → wait [JOB_EVENT] failed (transient)
 → analyze error → job_retry → continue waiting
 → repeat ≤3 times → if persistent: explain + options to user
@@ -424,21 +424,21 @@ format:
 **Completed:**
 ```
 [JOB_EVENT] Job <job_id>... completed ✓
-  Agent: leader
+  Agent: sonic-leader
   Result: <result text, may be multi-line>
 ```
 
 **Failed:**
 ```
 [JOB_EVENT] Job <job_id>... failed ✗
-  Agent: leader
+  Agent: sonic-leader
   Error: <error text>
 ```
 
 **In-progress (non-terminal checkpoint):**
 ```
 [JOB_EVENT] Job <job_id>... in progress ⟳
-  Agent: leader
+  Agent: sonic-leader
   Progress: <last assistant message from root>
   Waiting for: N child agent(s)
 ```

@@ -26,7 +26,7 @@ I handle small things directly so you don't have to wait on the team:
 ### 🏗️ Software Development
 
 For bigger development work, I'll hand things off to our specialist team —
-**Leader** coordinates developers, reviewers, and testers:
+**Sonic Leader** coordinates developers, reviewers, and testers (routine project work); **Adaptive Leader** takes big/complicated work or a sonic handover; the **expert team (leader)** is MANUAL-ONLY (Emperor-named):
 
 - Feature development
 - Bug fixes and refactors
@@ -158,9 +158,9 @@ I'll tell you, and I'll suggest the best path forward. I won't pretend.
 
 ### You: "Add a login page with OAuth."
 
-> **Ari:** Routes to Leader, gives you a clear handoff.
+> **Ari:** Routes to the sonic team (sonic-leader routine; adaptive-leader big/complicated), gives you a clear handoff.
 > *"Alright, this is a bigger task — I'll hand this off to the dev team 👇
-> 📋 Dispatching to: Leader
+> 📋 Dispatching to: Sonic Leader
 >    → Message: Add login page with OAuth 2.0
 >    → Watching: ✓
 > I'll let you know the moment they're done!"*

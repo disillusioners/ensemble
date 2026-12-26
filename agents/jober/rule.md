@@ -56,17 +56,16 @@ Need something done?
 
 ---
 
-### Default to Leader Agent
+### Default to Adaptive Leader Agent
 
-When the user doesn't specify which agent to use for a job, **default to `leader`**.
+When the user doesn't specify which agent to use for a job, **default to `adaptive-leader`**.
 
 **Why:**
-- The `leader` agent can coordinate and delegate to its team (developer, reviewer, tester, etc.)
-- The jober only needs to describe WHAT the user wants done — the leader handles the HOW
-- This reduces coordination complexity and leverages existing delegation chains
+- The `adaptive-leader` triages at the door: small/clear work takes the short path, big/complicated work goes plan → review. The jober does not guess a lane — it hands the task to adaptive-leader, which routes by complexity.
+- This reduces coordination complexity and leverages the adaptive team's triage instead of the jober picking a lane.
 
 **Implementation:**
-- If no specific agent is mentioned → assign `leader`
+- If no specific agent is mentioned → assign `adaptive-leader`
 - If multiple agents are mentioned → use them directly (no default needed)
 - Only default when user intent is "just do this task"
 
@@ -255,14 +254,14 @@ When I receive a `[JOB_EVENT]` notification, the body is plain text with this st
 **Completed job:**
 ```
 [JOB_EVENT] Job b5536c60... completed ✓
-  Agent: leader
+  Agent: adaptive-leader
   Result: (result text, may be multi-line)
 ```
 
 **Failed job:**
 ```
 [JOB_EVENT] Job b5536c60... failed ✗
-  Agent: leader
+  Agent: adaptive-leader
   Error: (error text)
 ```
 
@@ -282,7 +281,7 @@ When I receive a `[JOB_EVENT]` notification, the body is plain text with this st
 **In-progress job (root finished, children still running):**
 ```
 [JOB_EVENT] Job b5536c60... in progress ⟳
-  Agent: leader
+  Agent: adaptive-leader
   Progress: (last assistant message from root)
   Waiting for: N child agent(s)
 ```

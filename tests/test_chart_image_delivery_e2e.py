@@ -1467,7 +1467,8 @@ SEALED_SHA_BASELINES: dict[str, str] = {
     # agents/ari/workflow.md re-pinned 2026-12-21 (ba-agent lane, board wi-25d0d3c5): BA triage row added to the Triage Decision Matrix (front-door routing for agent id ba). Prior value d36bb90aa4e010c0e2b773310bb999a6e304d865cb871f5d71f606f9584af07a.
     # agents/ari/workflow.md re-pinned 2026-12-22 (futurer-agent lane, agents-only+ari-prompt): Non-trivial open-choice consult bullets added to both TrueAuto dispatch paths (consult the futurer first). Prior value 641c5db63e433033960cd9466aa7adc6592158c8791c0e7a496c470f3e3438bd.
     # agents/ari/workflow.md re-pinned 2026-12-23 (futurer-agent lane, round 2): the futurer triage row added to the Triage Decision Matrix and the Mode 2 / Mode 3 consult bullets REDUCED to the pointer form (the "skip when quick/simple" clause now lives ONLY in the rule section, which is the policy home). Prior value af61b8b43f10dea4b1adf7ee766d755e8210a9d30b61bb615fe092019a5ede9d (futurer-lane re-pin 2026-12-22); base value 641c5db63e433033960cd9466aa7adc6592158c8791c0e7a496c470f3e3438bd.
-    "agents/ari/workflow.md": "e56b39478807ffd5d3adf4e39fbcc67e6c7f078df22165943cc3ac5992daba46",
+    # agents/ari/workflow.md re-pinned 2026-12-26 (adaptive-fix/D B2): routing claims remapped from retired expert team to sonic/adaptive team (Mode 2 -> sonic-leader; Agent: leader examples -> sonic-leader); expert example at watch-job discipline kept annotated manual-only. Prior value e56b39478807ffd5d3adf4e39fbcc67e6c7f078df22165943cc3ac5992daba46.
+    "agents/ari/workflow.md": "5a28c47df6d367ccdc6347bc4ea81df99a4a8fd1a42f83839cbbda0cb049728e",
     # Phase B — 7 daemon files
     "daemon/sources/base.py": "ca2762ac8840bd8f7050955744af25f16325ed6806d09ba1fe3d020383581f3a",
     # daemon/sources/registry.py re-pinned 2026-11-07 (wi-b97ec302 tidier pass):
@@ -1653,7 +1654,8 @@ SEALED_SHA_BASELINES: dict[str, str] = {
     # chart/sealed-segment semantics changed. Prior value
     # feab3210ebc178835390d0235b0e6b74f30479331017fba1b056999e14b5aaad (the
     # 2026-11-02 Phase-4 charter-reconciliation re-pin).
-    "agents/project-manager/workflow.md": "357263bd9ce19f2cd264717e9e8054293f89335c8c0ca5ea1ed264bbb951b0d2",
+    # agents/project-manager/workflow.md re-pinned 2026-12-26 (adaptive-fix/D): PM no longer dispatches implementation work (leader dispatch removed from Flow 5); plane/ticket management + operational sync to worker retained. Prior value 357263bd9ce19f2cd264717e9e8054293f89335c8c0ca5ea1ed264bbb951b0d2.
+    "agents/project-manager/workflow.md": "88227b1ecac46adb0fd7f481adcc0186881c2608397a281b5576651ea713a675",
     # agents/reviewer/rule.md re-pinned 2026-11-05 (nest-anomaly-report phase 5 /
     # C8): the duty section was APPENDED to this file by the phase-5 duty
     # ceremony, so the pinned content-sha256 moved with the real bytes.

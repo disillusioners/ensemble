@@ -128,9 +128,6 @@ GRANT_POST_TAIL: frozenset[str] = frozenset({
     "send_message",
     "subtree_messages",
     "subtree_status",
-    "job_pause",
-    "job_resume",
-    "shared_meta_kv",
 })
 
 #: The re-pinned allow-array constants — the file, the constant name and
