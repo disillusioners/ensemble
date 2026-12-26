@@ -1,0 +1,23 @@
+# disk-sweep host facts v1
+# host <primary> [alias...]
+# protected <hostkeys> <path>
+# root <hostkeys> <path>
+# hostkeys may be comma- or space-separated; aliases resolve to primary.
+
+host nea
+protected nea /home/nea/reclaim-archive
+protected nea /home/nea/opt/android-build/sdk/system-images/android-34/google_apis/x86_64/system.img
+protected nea /home/nea/.android/avd/vkey36.avd/userdata-qemu.img.qcow2
+protected nea /home/nea/opt/vkey-signing
+root nea /home/nea
+root nea /home/nea/Code
+
+# PROPOSED (operator confirms) — Mac host record.
+host Nguyens-MacBook-Air mac
+protected mac /Users/nguyenminhkha/agents-ensemble
+protected mac /Users/nguyenminhkha/agents-ensemble-demo
+protected mac /Users/nguyenminhkha/.cache/ari-patrol-evidence
+protected mac /Users/nguyenminhkha/.cache/trivy-db
+protected mac /Users/nguyenminhkha/.cache/osv-go-db
+protected mac /Users/nguyenminhkha/go/pkg/mod
+root mac /Users/nguyenminhkha/All/Code/opensource-projects
