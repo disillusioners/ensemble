@@ -1,7 +1,6 @@
 # guideline-disk-watchdog-trigger-matrix
 
-**Status:** draft
-**Feature:** the disk watchdog's **trigger matrix** — the four dispatch modes (manual / timer / metric-critical / cap-level), the two-leg level model (`none` / `below-cap` / `cap` / `critical`), the anti-runaway lane state, the rule-6 anchor consistency, the critical human alert, the owner tap, the deleted-but-open estimate, and the fourteen system-locked thresholds — landed on branch `feature/disk-cleanup-v2` (commission `disk-cleanup-v2`). NOT merged, NOT staged, NOT promoted.
+**Status:** landed on the integration branch (M1+M2+M3a+M3b+M4+M6); code effective with the NEXT release; only the head-row cure has effect today (a DB act by a curator). Doctrine: ONE watchdog + ONE system schedule (the Emperor's words below).
 **Audience:** operator / agent
 
 ## 1. Purpose & doctrine
@@ -16,6 +15,23 @@ Two doctrines bind every path and are NOT changed by this commission:
 
 - **K4(a) — "THE DAEMON EVALUATOR IS THE ONLY AUTHORISER of a reclaim dispatch. The CLI detector is suppress-only: it may refuse a run, it may never authorise one."** The `disk_watchdog_run_now` tool is a REQUEST; the evaluator's verdict (or the evaluator's own operator-override mint) is the only thing that opens a lane. No caller ever builds a verdict.
 - **The class-admissibility fences inside the lane are untouched** — the class floors (`scripts/maintenance/disk_class_budget.py` `BUDGET_TABLE`), manifest-before-remove, the registration fence, the 48 h recency floor, and the never-reclaimable set. No trigger mode bypasses them.
+
+### ONE WATCHDOG + ONE SYSTEM SCHEDULE (Emperor's ruling, 2026-12-26)
+
+The Emperor's words, verbatim:
+
+> "We shouldn't have many schedule for disk. The watchdog and system schedule is enough"
+> "Why not put to the hourly schedule with condition instead watchdog"
+> "Go"
+
+The doctrine: ONE watchdog + ONE system schedule. The system schedule (key
+`disk_watchdog_backstop_v1`) is the TIMER; the watchdog evaluator is the
+AUTHORISER of a sweep. Never agent-owned rows — they die with their instance,
+not re-seeded at boot. The combined work-due metric
+(`ensemble_disk_watchdog_work_due` = sustained breach OR aged stage trees >= 1)
+is the row's SINGLE condition; the aged-stage-trees gauge
+(`ensemble_disk_watchdog_aged_stage_trees`) is published on EVERY sample (0
+when nothing is due).
 
 The trigger matrix is the governing spec; the code that implements it is `daemon/services/disk_watchdog/fences.py` (`pre_dispatch`, mode-aware) and `daemon/services/disk_watchdog/service.py` (`run_now`, mode resolution). The operator procedure lives in `docs/runbooks/disk-watchdog.md`.
 
@@ -45,9 +61,23 @@ The feature has three orthogonal state axes. An operator reads all three.
 | `auto-critical` | the metric event — the scheduled tick whose verdict is `critical` | BYPASSED | APPLIES | APPLIES |
 | `auto` | the cap-level scheduled tick | APPLIES | APPLIES | APPLIES |
 
+The TIMER-PATH REQUEST is the backstop seat's EXACTLY ONE permitted action
+beyond reporting: `disk_watchdog_run_now(trigger="timer")`, AUTHORISED or
+REFUSED by the evaluator under rule 6 + in-flight census + spacing + backoff;
+NEVER `trigger="manual"`; the seat never deletes anything itself.
+
 ### 2.3 The lane STATE (`disk_watchdog_lane_state`, one row per population)
 
 The anti-runaway state machine's outcomes — `productive`, `no-op`, `failed`, `unknown`. `productive` re-arms the minimum spacing (15 min); every other outcome grows the streak and doubles the backoff (see §4, R2). A population with no state row has NO deadline — rule 6 and rule 3 still govern.
+
+The VOID-ON-SELF-CHECK-STOP rule: a lane that hard-stops at its own STEP-0
+self-check (0 B, before the census: stale_delivery / no_rm_batch) RELEASES
+its rule-6 anchor instead of spending the 24 h window, carrying the
+post-void backoff (base 3600 s -> cap 21600 s: 1h/2h/4h/6h/6h) and the
+consecutive-void cap (3 consecutive self-check-stop lanes => dispatch
+STOPPED + a notice; a productive lane lifts the cap). A lane that DELETED
+bytes keeps the anchor (a productive lane spends the window). A plain no-op
+lane (ran the census, found nothing) does NOT void.
 
 ### 2.4 What is INERT in each state
 
@@ -55,6 +85,12 @@ The anti-runaway state machine's outcomes — `productive`, `no-op`, `failed`, `
 - **Degraded config** (`valid=False`): the destructive trigger fails CLOSED (nothing dispatches, and the refusal is SAID); the alert path fails OPEN (alerting still works). This is the NEUTRAL posture and it applies to every mode.
 - **Dry-run** (`ENSEMBLE_DISK_WATCHDOG_DRY_RUN`): the dispatch is suppressed; rule 6 is untouched (no anchor is reserved).
 - **Paused job queue**: the dispatch is refused.
+
+The FAIL-LOUD posture: the row fails closed on no data (`on_no_data=closed`)
+and the row-health surface turns RED + notices when the metric is never
+published; the watchdog's own failure paths (evaluator failed, no samples)
+alert; the ONE log-only residual (the boot `ensure_backstop_schedule`
+failure) is a disclosed residual, not a silence.
 
 ### 2.5 The room-relay decision (`room_decision`, per emission)
 
@@ -253,7 +289,7 @@ Has not happened yet. This guideline is written against the branch `feature/disk
 
 ## 9. Status
 
-**Status: draft** (2026-12-18). Written by the `disk-cleanup-v2` commission's W15 documentation lane against the branch `feature/disk-cleanup-v2` (base `6d61f644`, branch tip `7466df61`). Every factual claim in §2–§4 was re-derived from the code in this tree, not from the design document; the design-vs-code differences are listed in the commissioning report and are the reviewer's to adjudicate.
+**Status: landed on integration branch** (2026-12-26). Code effective only with the NEXT release; the only piece with effect TODAY is the head-row cure (a DB act performed by a curator). Written by the `disk-cleanup-v2` commission's W15 documentation lane against the branch `feature/disk-cleanup-v2` (base `6d61f644`, branch tip `7466df61`). Every factual claim in §2–§4 was re-derived from the code in this tree, not from the design document; the design-vs-code differences are listed in the commissioning report and are the reviewer's to adjudicate.
 
 Gaps, marked honestly:
 

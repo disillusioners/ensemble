@@ -26,7 +26,7 @@ startup and never mediated by an agent, a shell, or an LLM:
   in-flight census by the TYPED ``kind=`` token, read in-process).
 * **actuation** — the daemon-side dispatcher. Target agent by kind
   (``disk-cleanup`` → maintenancer, fallback ari; ``worktree-reclaim``
-  → giter). The commission carries the class-admissibility fence text
+  → giter; ``stage-tree`` → giter, fallback ari). The commission carries the class-admissibility fence text
   VERBATIM and ENDS with the bare typed token as the final non-empty
   line. The anchor row is written at the dispatch moment; a PROVABLY
   failed enqueue voids the reservation, while an enqueue cancelled
