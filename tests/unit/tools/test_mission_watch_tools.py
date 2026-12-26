@@ -157,7 +157,10 @@ def _seed_caller_instance(engine):
     ``instances.instance_id`` and the harness enables FK enforcement —
     seed the watching (caller) instance row up front (in production the
     caller always exists)."""
-    _seed_instance(engine, instance_id=CALLER, agent_id="jober")
+    # 2026-12-26 (jober-retire lane — Emperor directive): the caller
+    # seed is re-pointed to ``ari`` — the ``jober`` agent dir was deleted
+    # with the agent.
+    _seed_instance(engine, instance_id=CALLER, agent_id="ari")
 
 
 # ─── Seed helpers ─────────────────────────────────────────────────────────
@@ -853,7 +856,9 @@ def _build_registry_tools():
 
 
 class TestRemovalPins:
-    @pytest.mark.parametrize("agent", ["ari", "jober"])
+    # 2026-12-26 (jober-retire lane — Emperor directive): ``jober`` was
+    # retired with its agent dir; ``ari`` is the surviving holder.
+    @pytest.mark.parametrize("agent", ["ari"])
     def test_resolved_toolset_excludes_watch_and_includes_watch_mission(self, agent):
         meta = json.loads((REPO_ROOT / "agents" / agent / "meta.json").read_text())
         _build_registry_tools()  # populates the registry metadata (global scan)

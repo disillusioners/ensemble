@@ -1027,7 +1027,10 @@ class TestAm6CapsPlacement:
 #: reviewer twins became byte-identical (reviewer[v2] gained the token) —
 #: 6 consumers became 8.
 CONSUMER_AGENTS = ["ari", "leader", "developer", "developer[v2]", "reviewer", "reviewer[v2]", "tester", "worker"]
-EXCLUDED_AGENTS = ["critic", "sketcher", "designer", "jober"]
+#: 2026-12-26 (jober-retire lane — Emperor directive): the ``jober``
+#: agent dir was deleted with the agent, so it drops out of the
+#: non-consumer roster.
+EXCLUDED_AGENTS = ["critic", "sketcher", "designer"]
 
 
 class TestRegistryAndAllowlist:

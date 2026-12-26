@@ -310,8 +310,11 @@ def _declared_names(agent_id, category_map, family):
     return _declared_names_for_dir(agent_id, category_map, family)
 
 
+#: 2026-12-26 (jober-retire lane — Emperor directive): the ``jober``
+#: surface is gone — its agent dir was deleted with the agent, so the
+#: census drops that row (the ``ari`` row keeps its 26-name contract).
 EXPOSED_SURFACES = {
-    "ari": 26, "jober": 26, "watcher": 28, "futurer": 8,
+    "ari": 26, "watcher": 28, "futurer": 8,
     "leader": 2, "sonic-leader": 2, "_baby_template": -1,
 }
 
@@ -350,7 +353,15 @@ def test_fleet_census_declared_grant_present_in_both_states(
     family = _family_names(wired_surface)
     category_map = _category_map(wired_surface)
     agent_dirs = _agent_dirs()
-    assert len(agent_dirs) == 57, f"expected 57 dirs, got {len(agent_dirs)}"
+    # COUNT PIN — the meta-bearing agent dirs. 2026-12-26 (jober-retire
+    # lane — Emperor directive): the ``jober`` dir was deleted with the
+    # agent, so the census moves 60 -> 59.  The 57 this pin carried was
+    # already stale at base (60 actual) — the adaptive-team / ba /
+    # futurer lanes added dirs without re-pinning it.  Mutation that
+    # REDs this pin: any agent dir added (or removed) without carrying
+    # the family census — a new dir must be declared in
+    # EXPOSED_SURFACES (or explicitly excluded) in the SAME change.
+    assert len(agent_dirs) == 59, f"expected 59 dirs, got {len(agent_dirs)}"
 
     rows = []
     failures = []
@@ -380,7 +391,15 @@ def test_fleet_census_declared_grant_present_in_both_states(
     for row in rows:
         logging.getLogger("daemon.tools.job_queue").info("event=job_tool_census %s", row)
 
-    assert zero_count == 50, f"expected 50 zero-count agents, got {zero_count}"
+    # COUNT PIN — agents whose resolved job/mission family is EMPTY.
+    # 2026-12-26 (jober-retire lane): re-pinned 50 -> 52.  The 50 was
+    # already stale at base (52 actual — the adaptive-team / ba /
+    # futurer dirs); the jober retirement does NOT move this number
+    # (jober resolved 26 family tools, so it was never a zero-count
+    # agent).  Mutation that REDs this pin: an agent dir whose declared
+    # family grant RESOLVES (a new non-consumer holder) — the census
+    # count drops by one.
+    assert zero_count == 52, f"expected 52 zero-count agents, got {zero_count}"
 
     for surface_name, expected in EXPOSED_SURFACES.items():
         if expected == -1:
