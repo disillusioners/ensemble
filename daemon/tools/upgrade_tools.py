@@ -2401,6 +2401,116 @@ def _live_gate_summary(label: str, factor_failures: list[str]) -> str:
     )
 
 
+async def _empress_promote_gate(
+    *,
+    label: str,
+    install_dir: Path,
+    version: str,
+    releases: list[Any],
+    cur_ver: str | None,
+    quarantined_list: list[str],
+    explicit_version: bool,
+) -> tuple[Any, str | None]:
+    """The Empress promote gate — the refusal lives HERE, in the tool's gate.
+
+    Returns ``(flag_state, refusal_text)``: on success the state is the
+    resolved flag and the refusal is ``None``; on a refusal the state is
+    ``None`` and the refusal is the rendered ``_refusal(...)`` string.
+
+    The conjuncts (council C1):
+    1. the FLAG, per consult — unreadable refuses fail-closed, OFF
+       refuses (the refusal is at CALL time, not only at the row
+       reconcile);
+    2. the TARGET RULE — the newest staged-not-current release ONLY; an
+       explicit version that is not that newest refuses (no autonomous
+       downgrades);
+    3. the TARGET STATE — staged + manifest-safe + rollback-safe
+       (``_target_release_state`` reports ``ok`` for exactly that; it is
+       NOT "gate-verified" — the ceremony gates run unchanged inside
+       promote.sh);
+    4. the BOUNDS — journal-durable, counted over Empress-basis arms
+       ONLY, over a trailing 6h AND a 24h window.
+
+    Every EXISTING rail (the 10-min arm window, the promote cooldown,
+    the in-flight txn, the rollback-24h cap) binds ON TOP of this gate,
+    unchanged, for every basis.
+    """
+    from daemon.services import empress_love
+
+    state = empress_love.cached_flag_state()
+    if state.detail == "cold":
+        state = await empress_love.is_empress_love_enabled()
+    if state.source == empress_love.SOURCE_UNREADABLE:
+        return None, _refusal(
+            label,
+            "empress-love-unreadable",
+            "the Empress_Love flag could not be resolved — refusing "
+            "fail-closed (the arm needs an ARMED flag).",
+        )
+    if not state.enabled:
+        return None, _refusal(
+            label,
+            "empress-love-off",
+            "Empress_Love is not armed — the promote arm is authorized by "
+            "the operator's flag only (arm it in the env file with "
+            "Empress_Love=true or over the operator route).",
+        )
+    # TARGET RULE (C1-cond-3): the newest staged-not-current release ONLY.
+    staged_versions = [
+        r.name
+        for r in releases
+        if r.name != cur_ver and r.name not in quarantined_list
+    ]
+    if not staged_versions:
+        return None, _refusal(
+            label,
+            "empress-love-target-not-staged",
+            "no staged-but-not-current release resolves — there is nothing "
+            "for the Empress basis to promote.",
+        )
+    newest = max(staged_versions, key=_version_sort_key)
+    if version != newest:
+        return None, _refusal(
+            label,
+            "empress-love-explicit-target-refused",
+            f"the Empress basis promotes the NEWEST staged-not-current "
+            f"release only ({newest}); this call named {version!r}"
+            + (
+                " (an explicit version that is not the newest)"
+                if explicit_version
+                else ""
+            )
+            + " — no autonomous downgrade.",
+        )
+    # STAGED + manifest-safe + rollback-safe (Y8): "ok" is exactly that.
+    tstate, _manifest = _target_release_state(install_dir, version)
+    if tstate != "ok":
+        return None, _refusal(
+            label,
+            "empress-love-target-not-staged",
+            f"the target release state is {tstate!r} — the Empress basis "
+            "promotes a staged, manifest-safe, rollback-safe release only.",
+        )
+    # BOUNDS (C1-cond-4): journal-durable, over Empress-basis arms ONLY.
+    short_s = empress_love.PROMOTE_WINDOW_SHORT_H * 3600
+    long_s = empress_love.PROMOTE_WINDOW_LONG_H * 3600
+    count_short = uj.empress_love_budget_count(install_dir, "promote", short_s)
+    count_long = uj.empress_love_budget_count(install_dir, "promote", long_s)
+    if (
+        count_short >= empress_love.PROMOTE_MAX_PER_6H
+        or count_long >= empress_love.PROMOTE_MAX_PER_24H
+    ):
+        return None, _refusal(
+            label,
+            "empress-love-budget-exhausted",
+            f"the Empress promote allowance is exhausted "
+            f"(6h: {count_short}/{empress_love.PROMOTE_MAX_PER_6H}, "
+            f"24h: {count_long}/{empress_love.PROMOTE_MAX_PER_24H}) — the "
+            "bound is journal-durable and counts Empress-basis arms only.",
+        )
+    return state, None
+
+
 def create_upgrade_tools(
     manager: "InstanceManager",
     current_instance_id: str,
@@ -3648,6 +3758,7 @@ never decides go/rollback).
         dry_run: bool = True,
         nonce: str | None = None,
         db_preflight: str | None = None,
+        authorize_by: Literal["nonce", "empress_love"] = "nonce",
     ) -> str:
         """Run the P2.1 promote pipeline for THIS daemon's environment (armed → poll via upgrade_status). Use tool_help("system_upgrade") for details."""
         try:
@@ -3655,6 +3766,29 @@ never decides go/rollback).
             self_env, install_dir, refusal = _actor_env_gate(label, target_env)
             if refusal:
                 return refusal
+            # The authorization basis (schema-additive; the DEFAULT path
+            # stays byte-identical — a failed human ceremony never
+            # silently degrades to the flag basis).
+            if authorize_by not in ("nonce", "empress_love"):
+                return _refusal(
+                    label,
+                    "invalid-authorize-by",
+                    f"authorize_by must be one of 'nonce'|'empress_love' "
+                    f"(got {authorize_by!r}).",
+                )
+            empress_basis = authorize_by == "empress_love"
+            if empress_basis and self_env != "live":
+                # No silent basis downgrade: the flag basis exists for the
+                # LIVE target only. The non-live lanes stay free on their
+                # own terms, but they are NOT the basis the caller asked
+                # for.
+                return _refusal(
+                    label,
+                    "empress-love-live-only",
+                    f"authorize_by='empress_love' applies to the LIVE target "
+                    f"only (this daemon's env is {self_env!r}) — no silent "
+                    "basis downgrade.",
+                )
 
             # Journal + pipeline state (shared by dry-run and armed paths).
             # Torn/absent journal ≠ no-install-dir (review nit #11 — same
@@ -3689,6 +3823,7 @@ never decides go/rollback).
                 )
 
             # Target resolution: explicit version or latest staged.
+            explicit_version = version is not None
             releases = [r for r in _scan_releases(install_dir, journal) if r.is_release]
             current_target, cur_note = _current_symlink(install_dir)
             cur_ver = current_target.rsplit("/", 1)[-1] if current_target else None
@@ -3813,7 +3948,40 @@ never decides go/rollback).
                         "the ARM refuses identically (same token, before the "
                         "nonce burn); NO nonce minted",
                     )
-                if self_env == "live":
+                if self_env == "live" and empress_basis:
+                    # The Empress basis needs NO nonce — the operator's
+                    # flag IS the authorization. The preflight persists
+                    # NOTHING (no nonce, no pending action, no pipeline
+                    # mutation); it renders the verdicts only. The
+                    # verdicts are re-read UNDER the journal lock at arm
+                    # time.
+                    empress_dry_state, empress_dry_refusal = (
+                        await _empress_promote_gate(
+                            label=label,
+                            install_dir=install_dir,
+                            version=version,
+                            releases=releases,
+                            cur_ver=cur_ver,
+                            quarantined_list=quarantined_list,
+                            explicit_version=explicit_version,
+                        )
+                    )
+                    lines.append(
+                        "EMPRESS_LOVE BASIS (live): NO nonce is minted — the "
+                        "operator's flag is the authorization. The flag "
+                        "verdict and the journal-durable bounds are re-read "
+                        "under the journal lock at arm time."
+                    )
+                    if empress_dry_refusal is not None:
+                        lines.append(f"  - would REFUSE: {empress_dry_refusal}")
+                    else:
+                        lines.append(
+                            f"  - would arm: YES (flag source="
+                            f"{empress_dry_state.source}) — call again with "
+                            "dry_run=false to arm the promote."
+                        )
+                    lines.append("NO mutation happened (dry-run).")
+                elif self_env == "live":
                     run_id = mint_run_id()
                     action = PendingAction(
                         run_id=run_id,
@@ -3856,7 +4024,29 @@ never decides go/rollback).
             confirmed_source: str | None = None
             confirmed_action: PendingAction | None = None
             confirmed_msg_id: str | None = None
-            if self_env == "live":
+            empress_state: Any = None
+            if self_env == "live" and empress_basis:
+                # The EMPRESS BRANCH REPLACES the 3 factors (council C1):
+                # the operator-set flag is the authorization. NO nonce is
+                # minted, none is consumed, and the receipt is TRUTHFUL
+                # (confirmed_by_human=False, nonce_consumed=False,
+                # nonce=None, authorization_basis="empress_love").
+                empress_state, empress_refusal = await _empress_promote_gate(
+                    label=label,
+                    install_dir=install_dir,
+                    version=version,
+                    releases=releases,
+                    cur_ver=cur_ver,
+                    quarantined_list=quarantined_list,
+                    explicit_version=explicit_version,
+                )
+                if empress_refusal is not None:
+                    return empress_refusal
+                confirmed_source = (
+                    f"empress_love:{empress_state.source}:operator-set"
+                )
+                confirmed_action = None
+            elif self_env == "live":
                 factor_failures: list[str] = []
                 if not user_confirmed:
                     factor_failures.append(
@@ -4112,6 +4302,32 @@ never decides go/rollback).
                     "pipeline-busy",
                     f"per-env lock held (run_id={busy_run or '?'}) — retry via upgrade_status",
                 )
+            if empress_basis:
+                # The BOUNDS are re-read UNDER the lock — the gate's count
+                # was taken before the lock was ours, and a concurrent arm
+                # must not slip past it (the house arm-side re-check).
+                from daemon.services import empress_love as _el
+
+                _c_short = uj.empress_love_budget_count(
+                    install_dir, "promote", _el.PROMOTE_WINDOW_SHORT_H * 3600
+                )
+                _c_long = uj.empress_love_budget_count(
+                    install_dir, "promote", _el.PROMOTE_WINDOW_LONG_H * 3600
+                )
+                if (
+                    _c_short >= _el.PROMOTE_MAX_PER_6H
+                    or _c_long >= _el.PROMOTE_MAX_PER_24H
+                ):
+                    journal_lock_release(install_dir)
+                    return _refusal(
+                        label,
+                        "empress-love-budget-exhausted",
+                        f"the Empress promote allowance is exhausted "
+                        f"(6h: {_c_short}/{_el.PROMOTE_MAX_PER_6H}, "
+                        f"24h: {_c_long}/{_el.PROMOTE_MAX_PER_24H}) — "
+                        "re-checked under the lock (a concurrent arm "
+                        "consumed the allowance); the arm did not happen.",
+                    )
             # ── v0.15.3 P1 Item 3: ARM PREFLIGHT (pre-nonce-burn) ──────────
             # Runs AFTER the lock is ours (correct serialization — the plan's
             # recommended between-lock-and-burn slot) but BEFORE the nonce
@@ -4202,21 +4418,35 @@ never decides go/rollback).
                     env=self_env,
                     target=version,
                     nonce_consumed=confirmed_action is not None,
-                    confirmed_by_human=confirmed_source is not None,
+                    # The receipt must be TRUTHFUL: the Empress basis has
+                    # NO human confirmation and NO nonce.
+                    confirmed_by_human=(
+                        False if empress_basis else confirmed_source is not None
+                    ),
                     confirmed_source=confirmed_source,
+                    authorization_basis=(
+                        "empress_love" if empress_basis else "nonce"
+                    ),
                 )
-                argv_ext_probe, env_ext_probe = (
-                    ([], {})
-                    if not uj.is_verified_arm(probe_op)
-                    else uj._verified_arm_extras(probe_op)
-                )
-                if env_ext_probe:
+                if uj.is_verified_arm(probe_op):
+                    argv_ext_probe, env_ext_probe = uj._verified_arm_extras(
+                        probe_op
+                    )
                     note = env_ext_probe.get("F2_VERIFIED_NOTE", "")
                     if not isinstance(note, str) or not note:
                         raise TypeError(
                             "F2_VERIFIED_NOTE must be a non-empty string, got "
                             f"{type(note).__name__}"
                         )
+                elif uj.is_empress_arm(probe_op):
+                    # The SIBLING branch: the Empress basis rides the
+                    # attested-arm extras (--operator-attested +
+                    # ENSEMBLE_UPGRADE_LIVE) — NEVER the f2-verified pair.
+                    argv_ext_probe, env_ext_probe = uj._attested_arm_extras(
+                        probe_op
+                    )
+                else:
+                    argv_ext_probe, env_ext_probe = [], {}
             except (TypeError, AttributeError, KeyError, ValueError) as exc:
                 # Schema regression (AttributeError / KeyError) must NOT be
                 # masqueraded as the expected preflight-argv-unconstructable
@@ -4756,6 +4986,21 @@ never decides go/rollback).
                     )
                 uj.journal_init(install_dir)
                 uj.ensure_extensions(install_dir)
+                if empress_basis:
+                    # The allowance is CONSUMED FIRST (the arm-side
+                    # increment discipline): an arm that dies mid-envelope
+                    # still consumed the budget (over-count = safe). Under
+                    # the caller-held lock, so the read-modify-write is
+                    # race-free.
+                    uj.empress_love_window_append(
+                        install_dir, "promote", run_id
+                    )
+                    uj.journal_history_append(
+                        install_dir,
+                        "empress_love_arm",
+                        f"kind=promote run_id={run_id} target={version} "
+                        f"source={empress_state.source} basis=empress_love",
+                    )
                 op = PendingOp(
                     run_id=run_id,
                     kind="promote",
@@ -4768,8 +5013,16 @@ never decides go/rollback).
                     expires_at=iso_plus(now_iso(), uj.PENDING_OP_EXPIRE_PROMOTE_S),
                     nonce=confirmed_action.nonce if confirmed_action else None,
                     nonce_consumed=confirmed_action is not None,
-                    confirmed_by_human=confirmed_source is not None,
+                    # TRUTHFUL receipt: on the Empress basis there was NO
+                    # human confirmation and NO nonce — the journal must
+                    # never claim otherwise.
+                    confirmed_by_human=(
+                        False if empress_basis else confirmed_source is not None
+                    ),
                     confirmed_source=confirmed_source,
+                    authorization_basis=(
+                        "empress_love" if empress_basis else "nonce"
+                    ),
                     db_preflight=db_preflight,
                 )
                 uj.write_pending_op(install_dir, op)
@@ -4810,7 +5063,13 @@ never decides go/rollback).
                     (
                         f"live-confirmation: nonce consumed (confirmed_source={confirmed_source})"
                         if confirmed_action is not None
-                        else "confirmation: none required (non-live target)"
+                        else (
+                            f"confirmation: Empress_Love authorization "
+                            f"(basis=empress_love source={empress_state.source} "
+                            f"run_id={run_id} nonce=none)"
+                            if op.authorization_basis == "empress_love"
+                            else "confirmation: none required (non-live target)"
+                        )
                     ),
                     f"trigger: {'post-turn-callback armed' if marker_ok else 'post-turn callback unavailable — fallback (boot sweep)'}",
                     busy,
@@ -4858,6 +5117,23 @@ Args:
         VM-side dump leg exists); any other value is REFUSED
         (db-preflight-mode-unknown). The value is bound into the pending op
         and never crosses the executor boundary.
+    authorize_by: WHICH AUTHORIZATION BASIS arms this call. DEFAULT
+        "nonce" — the 3-factor human ceremony, byte-identical to before
+        (the default NEVER silently degrades to the flag basis).
+        "empress_love" — the operator-set Empress_Love FLAG is the
+        authorization: NO nonce is minted, none is consumed, and the
+        receipt says so truthfully (confirmed_by_human=false,
+        nonce_consumed=false, nonce=none, basis=empress_love). The
+        flag basis is LIVE-only (a non-live target refuses with
+        empress-love-live-only), promotes the NEWEST staged-not-current
+        release only (an explicit older version refuses with
+        empress-love-explicit-target-refused), requires a staged +
+        manifest-safe + rollback-safe target, and is bounded by the
+        journal-durable allowance (<=1 per 6h, <=2 per 24h). The arm
+        carries promote.sh's EXISTING honest attestation lane
+        (--operator-attested) plus the separate ENSEMBLE_UPGRADE_LIVE=1
+        factor — NEVER the f2-verified-closed flag, which would stamp a
+        fabricated f2_verified_closed:true into the journal.
 
 LIVE 3-factor gate (§4.3, enforced server-side BEFORE any live action):
 (1) user_confirmed=true param; (2) this turn triggered by a user-origin

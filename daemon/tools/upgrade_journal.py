@@ -1762,6 +1762,17 @@ def ensure_extensions(install_dir: Path) -> dict[str, Any]:
     if "restart_window" not in data:
         data["restart_window"] = {"events": []}
         changed = True
+    if "empress_love_window" not in data:
+        # The Empress_Love arm counter (2026-12-26, Part 3) — the SAME
+        # additive-key family as ``restart_window``: a Python-only sliding
+        # list of ``{"ts", "kind", "run_id"}`` entries, pruned to the 24h
+        # horizon on every increment. New top-level keys are invisible to
+        # lib.sh's field-targeted splice (ADR-034), so the shell lane is
+        # unaffected — and the SHELL journal cannot name the basis (the
+        # attestation note there is hardcoded), so the DAEMON-side journal
+        # is the audit trail for an Empress arm.
+        data["empress_love_window"] = {"events": []}
+        changed = True
     if "db_preflight" not in data:
         # promote-db-preflight-validation (D3): the REMEMBERED backup-artifact
         # identity — the extension key. Seeded as the ``None``
@@ -2901,6 +2912,111 @@ def restart_budget_increment(install_dir: Path) -> int:
     return len(events)
 
 
+# ── the Empress_Love arm window (2026-12-26, Part 3) ──────────────────────
+#
+# The Empress promote/restart bounds are JOURNAL-DURABLE (council
+# C1-cond-4): the count must survive a daemon death, so it lives in the
+# journal document, not in an in-process counter. The shape mirrors
+# ``restart_window`` — a Python-only sliding list, pruned on every
+# increment — but each entry carries the KIND ("promote" | "restart") so
+# the two budgets stay independent.
+
+
+#: The prune horizon of the Empress window — 24h (the LONG window of both
+#: the promote and the restart allowance). Entries older than this are
+#: dropped on every increment, so the list cannot grow without bound.
+EMPRESS_LOVE_WINDOW_HORIZON_S = 24 * 60 * 60
+
+
+def _count_empress_window_events(window: Any, kind: str, window_s: int) -> int:
+    """Count the Empress-basis events of ONE kind inside a trailing window.
+
+    Mirrors :func:`_count_window_events` (the restart_window reader) with
+    the per-kind filter the two independent budgets need. A malformed
+    entry counts nowhere (the increment-side prune DROPS the same
+    entries), so a torn list can never inflate the count.
+    """
+    if not isinstance(window, dict):
+        return 0
+    events = window.get("events")
+    if not isinstance(events, list):
+        return 0
+    now_dt = datetime.now(tz=timezone.utc)
+    kept = 0
+    for entry in events:
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("kind") != kind:
+            continue
+        ts = entry.get("ts")
+        if not isinstance(ts, str):
+            continue
+        parsed = parse_iso_utc(ts)
+        if parsed is not None and (now_dt - parsed).total_seconds() <= window_s:
+            kept += 1
+    return kept
+
+
+def empress_love_budget_count(install_dir: Path, kind: str, window_s: int) -> int:
+    """The journal-durable Empress-basis count over a trailing window.
+
+    Reads ``empress_love_window.events`` (Python-only ISO list), keeps the
+    entries of ONE ``kind`` inside the window, and returns the surviving
+    count. A torn/absent journal reads as 0 (best-effort read, the same
+    posture as :func:`restart_budget_count`) — but the ARM-SIDE re-check
+    runs UNDER the journal lock, where a torn journal raises and the arm
+    unwinds (fail-closed, never an unbounded arm).
+    """
+    try:
+        data = journal_read(install_dir)
+    except (JournalTorn, OSError) as exc:
+        logger.warning(
+            "upgrade_journal: empress_love_budget_count — journal unreadable "
+            "(%s: %s); counting 0 (the arm-side re-check re-reads under the "
+            "lock and unwinds on a torn journal)",
+            type(exc).__name__, exc,
+        )
+        return 0
+    return _count_empress_window_events(
+        data.get("empress_love_window"), kind, window_s
+    )
+
+
+def empress_love_window_append(install_dir: Path, kind: str, run_id: str) -> int:
+    """Append ONE Empress-basis event to the durable window.
+
+    MUST be called INSIDE the caller-acquired journal lock (the same
+    discipline as :func:`restart_budget_increment`) — the increment is the
+    FIRST journal mutation of the arm envelope, so an arm that dies
+    mid-envelope still CONSUMED the budget (over-count = safe; abandoned
+    arms consume, no refund). The list is pruned to the 24h horizon in the
+    SAME write (bounded growth). Returns the post-increment count.
+    Raises JournalTorn/OSError on journal failure (the arm path unwinds).
+    """
+    data = journal_read(install_dir)
+    window = data.get("empress_love_window")
+    if not isinstance(window, dict):
+        window = {"events": []}
+    events = window.get("events")
+    if not isinstance(events, list):
+        events = []
+    now = now_iso()
+    now_dt = parse_iso_utc(now)
+    events.append({"ts": now, "kind": kind, "run_id": run_id})
+    if now_dt is not None:
+        events = [
+            entry
+            for entry in events
+            if isinstance(entry, dict)
+            and isinstance(entry.get("ts"), str)
+            and (parsed := parse_iso_utc(entry["ts"])) is not None
+            and (now_dt - parsed).total_seconds() <= EMPRESS_LOVE_WINDOW_HORIZON_S
+        ]
+    data["empress_love_window"] = {"events": events}
+    journal_write(install_dir, data)
+    return len(events)
+
+
 def record_restart_audit(install_dir: Path, run_id: str, fields: dict[str, Any]) -> None:
     """Create/patch a ``restart_audits[run_id]`` row (§6.2).
 
@@ -3535,6 +3651,19 @@ class PendingOp:
     # and NOT in _verified_arm_extras — it never crosses the executor
     # boundary (promote.sh has no case arm for it and needs none).
     db_preflight: str | None = None
+    # The AUTHORIZATION BASIS of the arm (additive, 2026-12-26 — the
+    # Empress_Love lane, Part 3). "nonce" = the 3-factor human ceremony
+    # (the default, and what every pre-existing journal carries — old
+    # records load with this default because ``from_json`` drops unknown
+    # fields); "empress_love" = the operator-set flag basis (no nonce, no
+    # human confirmation — the receipt says so truthfully); "provenance" =
+    # the restart lane's user-origin basis (no nonce either).
+    # It is READ-ONLY for the executor's attestation decision: the
+    # verified-arm predicate (``is_verified_arm``) stays byte-identical
+    # and name-frozen, and the Empress basis rides its OWN predicate
+    # (``is_empress_arm``) + its OWN extras helper
+    # (``_attested_arm_extras``).
+    authorization_basis: str = "nonce"
 
     def to_json(self) -> dict[str, Any]:
         return asdict(self)
@@ -5037,6 +5166,78 @@ def _verified_arm_extras(op: PendingOp | None) -> tuple[list[str], dict[str, str
         {
             "ENSEMBLE_UPGRADE_LIVE": "1",
             "F2_VERIFIED_NOTE": f"{op.confirmed_source}:{op.run_id}",
+        },
+    )
+
+
+# ── the Empress_Love attestation lane (2026-12-26, Part 3) ────────────────
+#
+# The 3-factor human ceremony is NOT the only honest way to arm a live
+# promote: the operator-set ``Empress_Love`` flag is a SECOND, attested
+# lane — the script's own ``--operator-attested`` carrier (promote.sh:104-113)
+# plus the SEPARATE, still-required ``ENSEMBLE_UPGRADE_LIVE=1`` factor
+# (promote.sh:181).
+#
+# NEVER ``--f2-verified-closed`` on a nonce-less arm: that flag stamps
+# ``f2_verified_closed:true`` into the journal (lib.sh:2708-2740), i.e. it
+# would ASSERT that the F2 user-origin forge lane is verified CLOSED — a
+# fabrication (promote.sh:46-52 "NEVER fabricate"). The attested lane
+# stamps ``operator_attested:true`` + ``f2_verified_closed:false`` + a
+# provenance block instead.
+#
+# The frozen verified-arm helpers stay BYTE-IDENTICAL (their truth-table
+# and name-freeze pins are green) — the Empress basis rides its OWN
+# predicate + its OWN extras helper below.
+
+
+def is_empress_arm(op: PendingOp | None) -> bool:
+    """The Empress-basis arm predicate (the sibling of ``is_verified_arm``).
+
+    True ONLY for a live promote whose authorization basis is the
+    operator-set ``Empress_Love`` flag: the basis field says so, the
+    confirmed source says so, and the arm is a live promote.
+
+    The predicate deliberately does NOT read ``confirmed_by_human`` or
+    ``nonce_consumed``: the Empress arm is NOT a human confirmation and
+    consumes NO nonce, so those fields are false by construction — a
+    record that claims otherwise is still an Empress arm (the executor's
+    decision is driven by the BASIS, not by the lie).
+    """
+    return (
+        op is not None
+        and op.kind == "promote"
+        and op.env == "live"
+        and op.authorization_basis == "empress_love"
+        and bool(op.confirmed_source)
+        and op.confirmed_source.startswith("empress_love:")
+    )
+
+
+def _attested_arm_extras(op: PendingOp | None) -> tuple[list[str], dict[str, str]]:
+    """The Empress-basis expansion — ``(argv_extension, extra_env_extension)``.
+
+    Returns ``([], {})`` for any op that is not an Empress arm (the belt
+    to the suspenders: the call sites gate on :func:`is_empress_arm`).
+
+    For an Empress arm: ``(["--operator-attested"], {"ENSEMBLE_UPGRADE_LIVE":
+    "1"})`` — the script's EXISTING honest carrier plus the separate,
+    still-required live factor. There is NO F2 note and NO f2-closure
+    attestation here: the operator-attested lane does not read the F2 note,
+    and the f2 flag would fabricate a ``f2_verified_closed:true`` stamp.
+
+    (The f2 flag literal is deliberately ABSENT from this function's source
+    — the source-level pin that proves the Empress path never names it.)
+
+    ``ENSEMBLE_UPGRADE_LIVE`` rides the per-call-site explicit-extra merge
+    (``executor_env``) and is NEVER ambient-visible: the executor's
+    allowlist is not widened.
+    """
+    if op is None or not is_empress_arm(op):
+        return [], {}
+    return (
+        ["--operator-attested"],
+        {
+            "ENSEMBLE_UPGRADE_LIVE": "1",
         },
     )
 

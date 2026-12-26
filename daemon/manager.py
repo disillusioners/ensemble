@@ -7470,6 +7470,20 @@ class InstanceManager:
                     argv_ext, env_ext = _uj._verified_arm_extras(op)
                     argv = argv + argv_ext
                     extra_env.update(env_ext)
+                elif _uj.is_empress_arm(op):
+                    # The SIBLING branch (2026-12-26, the Empress_Love
+                    # lane, Part 3): the operator-set flag basis carries
+                    # the script's EXISTING honest attestation lane
+                    # (``--operator-attested``) plus the SEPARATE,
+                    # still-required ``ENSEMBLE_UPGRADE_LIVE=1`` factor.
+                    # NEVER ``--f2-verified-closed`` on a nonce-less arm:
+                    # that flag would stamp ``f2_verified_closed:true``
+                    # into the journal — a fabrication. The verified
+                    # branch above is untouched (its helpers are frozen
+                    # and truth-table-pinned).
+                    argv_ext, env_ext = _uj._attested_arm_extras(op)
+                    argv = argv + argv_ext
+                    extra_env.update(env_ext)
                 # BLOCKER-1 (2026-11-10): the DEMO lane's confirm gate
                 # (scripts/upgrade/lib.sh require_demo_guard) needs
                 # ENSEMBLE_INSTALL_DEMO=1, and the executor strips confirm
