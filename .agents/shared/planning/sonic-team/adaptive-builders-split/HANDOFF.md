@@ -6,22 +6,34 @@ Commission: give the adaptive team its OWN builders as COPIES of the four sonic 
 (*"use the name adaptive-plan-reviewer if they using for the plan"*), plus the front-door change
 *"change adaptive-planner use agentic"*.
 
-Branch `feature/adaptive-builders-split` · merged_onto `72797808e680c223600c26e8a96e4efe0fdb6a39`
-(= `origin/latest`; the concurrent REPAIR lane had not moved the trunk at push time) · verification
-range `72797808e..feature/adaptive-builders-split`. NO release tag, NO stage, NO promote (fence).
+Branches `feature/adaptive-builders-split` (wave 1) → `feature/adaptive-comment-residue` (wave 2,
+Addendum B + C) · wave-1 merged_onto `72797808e680c223600c26e8a96e4efe0fdb6a39` (= `origin/latest` at
+that push; the concurrent REPAIR lane had not moved the trunk) · wave-1 tip
+`8c056ffef9fc47f522755b1c4e0102c595dd9e7d` · **wave-2 merged_onto `8c056ffef9fc47f522755b1c4e0102c595dd9e7d`**
+(= `origin/latest` when wave 2 started; `git fetch origin latest` + `git ls-remote --heads origin latest`
+re-confirmed it unmoved) · **tip = the commit that carries THIS HANDOFF** (wave-2 parity/comment commits:
+`a43ff514f` Addendum B + C, `75363408c` the discriminating pre-flight pin) · verification range
+`72797808e..<tip>`. NO release tag, NO stage, NO promote (fence).
+
+**READ THE HANDOFF WITHOUT A WORKTREE** (the canonical checkout sits on a maintenance branch and the task
+worktree is closed by the Close Gate): `git -C /home/nea/ensemble-src show <tip>:.agents/shared/planning/sonic-team/adaptive-builders-split/HANDOFF.md`
 
 Modules (disjoint file sets, merged `--no-ff` in dependency order): M1 `adaptive-agents` (slot 1) →
 M2 `adaptive-pins` (slot 2) → M3 `adaptive-docs` (slot 3) → M2b `adaptive-pins` bounce fix (slot 2b).
 
 ## Files touched across modules
 
-Union: **48 files** (`git diff --name-only 72797808e..feature/adaptive-builders-split`), plus this
-HANDOFF (49).
+Union at the FINAL tip: **56 files** (`git diff --name-only 72797808e..<tip>`, measured) = wave 1's 49
+(48 source/test files + this HANDOFF) + wave 2's 9 (`git diff --name-only 8c056ffef..<tip>`), two of which
+re-touch wave-1 files (the pack + the aegis test) and seven of which are new. The wave-2 diff against its
+own base is 9 files + this HANDOFF (10).
 
 - **M1 adaptive-agents** (`agents/**` only) — 24 files: `agents/adaptive-developer/{meta.json,rule.md,soul.md,tools_note.md,workflow.md}` (NEW), `agents/adaptive-coder/{…}` (NEW), `agents/adaptive-tester/{…}` (NEW), `agents/adaptive-code-reviewer/{…}` (NEW), `agents/adaptive-reviewer/*` → `agents/adaptive-plan-reviewer/*` (git-tracked rename, 5 files), `agents/adaptive-leader/{meta.json,rule.md,tools_note.md,workflow.md}`, `agents/adaptive-planner/{meta.json,rule.md,soul.md,workflow.md}`, `agents/.prompt-artifacts.sha256` (re-stamped by the HOUSE generator in the SAME commit).
 - **M2 adaptive-pins** (8 files) — `tests/unit/agents/test_adaptive_team.py`, `test/packs/sonic_agent_defs_checks.py`, `tests/unit/test_anomaly_report_duty_prompts.py`, `tests/unit/test_anomaly_report_grant_pins.py`, `tests/unit/test_pok_grant_pins.py`, `tests/unit/agents/test_aegis_security_family.py`, `tests/unit/tools/test_job_tool_resolution_loss.py`, `.agents/tester/PACKS.md`.
 - **M2b adaptive-pins bounce fix** (5 files) — `tests/unit/test_anomaly_report_duty_prompts.py`, `tests/unit/agents/test_futurer_agent.py`, `tests/unit/agents/test_ba_agent.py`, `tests/unit/test_snapshot_agent_spaces.py`, `tests/unit/tools/test_snapshot_tools.py`.
 - **M3 adaptive-docs** (2 files) — `docs/guidelines/guideline-three-team-routing.md`, `.agents/shared/planning/sonic-team/adaptive-team/HANDOFF.md` (APPEND-ONLY truth section).
+- **Wave 2 (Addendum B + Addendum C parity)** — 9 source/test files + this HANDOFF:
+  `config.yaml` (+4 pre-flight agents) · `daemon/config.py` (the `sonic_preflight.agents` default_factory, same nine in the same order) · `daemon/services/sonic_preflight.py` (the RUNTIME FALLBACK literal in `is_preflight_agent`, same nine) · `daemon/services/pok_injection.py` (`DEFAULT_AUDIENCE_SETS` + its two prose restatements) · `daemon/tools/pok.py` (the `pok_upsert._full_doc_` audience bullet — the model-facing slim `__doc__` was NOT touched) · `test/packs/sonic_agent_defs_checks.py` (the `EXPECTED_POK_AUDIENCE` pin + the Addendum B comment) · `tests/unit/agents/test_aegis_security_family.py` (the Addendum B comment) · `tests/unit/services/test_pok_injection_unit.py` (4 new POK audience parity tests) · `tests/unit/services/test_sonic_preflight_agents_parity.py` (NEW: the discriminating shipped-pre-flight-set pin).
 
 Nothing else: `daemon/**`, `config.yaml`, `scripts/**`, `agents/ari/**`, `agents/project-manager/**`,
 `agents/leader/**`, `agents/sonic-*/**` are untouched (proved below).
@@ -51,6 +63,17 @@ Per pair the DESCRIPTION is its own named token: `adaptive-developer` "Adaptive 
 - **The fresh reviewer + fresh tester legs are the leader's leg** — this lane ships the evidence they consume; it does not substitute for them.
 - **The identity proof and the resolved-surface proof are recorded artifacts, not permanent pins** (deliberate: a permanent copy-vs-source test would freeze the divergence the Emperor asked for). They live outside the repo (`/home/nea/.ens-scratch/adaptive-proof/`) and their output is pasted below; they are NOT re-runnable from the committed tree.
 - **No new pack script was registered** for this lane. The PACKS.md block registers the census and the pins; the identity proof is a recorded artifact by design.
+- **NO LIVE BOOT — the pre-flight config change reaches the daemon by CODE READING ONLY.** `config.yaml` is
+  read at BOOT by `load_config` (`daemon/config.py:11627-11628` passes the `sonic_preflight` block into the
+  model) → `SonicPreflightConfig.agents` (`daemon/config.py:9154-9165`); the ENV tier
+  `ENSEMBLE_SONIC_PREFLIGHT_AGENTS` WINS over the yaml tier (env prefix `daemon/config.py:9126`, precedence
+  `(env_settings, dotenv_settings, file_secret_settings, init_settings)` in
+  `SonicPreflightConfig.settings_customise_sources`, `daemon/config.py:9129-9152`); the DB settings store does
+  NOT reach this section (no `sonic_preflight` in `daemon/services/settings_service.py` / `daemon/routers/settings.py`);
+  and the yaml tier is a **BOOT-TIME SNAPSHOT with NO hot-reload path** (`daemon/services/settings_service.py:90-92`)
+  → the change lands at the **next daemon restart**. Spawn-path consumer: `daemon/services/instance_lifecycle.py:2284`
+  → `daemon/services/sonic_preflight.py:405-425`. The same applies to the POK audience sets (code constants read
+  in-process; the registry and POK sets are import-time/boot-time objects).
 - `test/packs/sonic_agent_defs_checks.py --static` stays RED on its five base-red legs (A9/A12/A25/A26/A27 — Known risks); the new A30 leg is GREEN.
 - `tests/unit/agents/test_aegis_security_family.py::TestWorkerUntouched::test_worker_untouched` shells out to `git diff` — it is RED in a disposable `git archive` copy (no `.git`) and GREEN in a real git tree. The base numbers below are measured in a real git clone, so the two environments are never mixed.
 
@@ -62,17 +85,57 @@ Per pair the DESCRIPTION is its own named token: `adaptive-developer` "Adaptive 
    - (c) **`send_message` to an instance whose `agent_id` is the old id** — the instance row keeps the string, but the agent meta lookup (`daemon/services/instance_messaging.py:1619`, `get_version` → `get_resolved`) returns None → the turn cannot build the agent: a fail-closed error, never a silent success.
    - (d) **A queued job whose target agent is the old id** — `daemon/services/instance_lifecycle.py:1944` (`resolve_to_id(agent_id) or agent_id`) → `:1964` `get_resolved(...)` → None → `:1966-1967` raises `ValueError("Agent not found: adaptive-reviewer")` at dispatch; the job is then retried or dead-lettered by the retry engine (`daemon/services/job_state_machine.py:53-60`: ACTIVE→QUEUED retry, ACTIVE→DEAD dead-letter, DEAD→QUEUED replay from the DLQ). UNDISPATCHABLE, never silently dropped.
    - (e) **DB rows that stored the old id** — NONE: no `daemon/**` or `scripts/**` file names `adaptive-reviewer` (the registry is a filesystem scan; there is no agent registry table to migrate, no seeded skill row, no prompt-artifact version row keyed by agent id). **No data migration is needed for the next boot** — the dir simply stops being discoverable. Instance rows created before the cut keep the old id as an inert string and their DB-versioned prompts keep working until they are re-created.
-2. **The four copies are NOT in the sonic pre-flight gate's agent set** (`daemon/config.py:9154-9160`, `config.yaml:669-672`; predicate `daemon/services/sonic_preflight.py:409-416`) — their spawn path skips the provider-permission probe the sonic lanes get. `daemon/` was fenced out; a one-line config addition is the follow-up if the Emperor wants parity.
-3. **The four copies are NOT in the POK audience sets** (`daemon/services/pok_injection.py:150-151`, `daemon/tools/pok.py:2684-2685`) — `sonic-developer` receives the `operation`/`implementation` audience; `adaptive-developer` does not. Same fence reason.
-4. **The tool-usage-digest allow-list artifact is stale for the new roster** — `.agents/shared/planning/tool-usage-metrics-p1/allowlists.json:78` still keys `"adaptive-reviewer"` and carries no entry for the four copies (a dated planning artifact read at runtime by `daemon/services/tool_usage_digest.py:271-274`; its pin `len(src.agents) == 55` is RED at base, 59 ≠ 55, and was deliberately left untouched). The digest's allow-list dimension is incomplete for the adaptive roster until that artifact is refreshed by its own lane.
-5. **The copies inherit their sources' pre-existing "bare `.md` filename token" violations** — 6 of the 16 new prompt files trip the same guard their source trips (`adaptive-developer/{rule,tools_note,workflow}.md` ← `sonic-developer/*`; `adaptive-tester/{rule,workflow}.md` ← `sonic-tester/*`; `adaptive-code-reviewer/workflow.md` ← `sonic-reviewer/workflow.md`), with IDENTICAL token sets (verified). Same class, no new class — but a reviewer may want them fixed in BOTH lanes later.
-6. **The pack's A9 fence leg stays RED** (`AGENTS_FENCE_BASE = 3f45cd6dd`) — pre-existing at base and structurally unsatisfiable for any lane that edits `agents/`. Not weakened, not fixed, disclosed.
-7. **Pre-existing reds that remain** (measured, not introduced here): the duty/grant seal maps, the POK vocabulary artifact pair + ari-tail ordering, `test_skill_roster_manifest` (3), the `tool_usage_digest` allow-list pin, `test_blueprint_scope` (2), the persona-lore non-vacuity assertion, `test_agents_api` (2), `test_skill_keeper_read_scope` (2), `test_ephemeral_bash_tripwire::test_exactly_11_bash_only_writers`, and the A9/A12/A25/A26/A27 pack legs.
-8. **One pre-existing red was CLEARED as a side effect** (disclosed, strict improvement): `tests/unit/test_snapshot_agent_spaces.py::TestEnumerationStability::test_pinned_expected_set` was RED at base (the pin listed 5 of the 9 real snapshot-enabled agents — the video-team omission). Re-pinning it to the 11 true entries (base 9 + `adaptive-code-reviewer` + `adaptive-tester`) made it GREEN. The sibling pin `tests/unit/tools/test_snapshot_tools.py::…::test_gate_flag_enabled_on_targets` was GREEN at base with 9 entries and had to move to the same 11.
-9. **House contract labels are deliberately retained inside the copies** — if the house renames `[sonic-bash-rule-v1]`, `SONIC-INTEGRATION:`, `SONIC-VERDICT:` or the `sonic-team/` planning path, the adaptive copies must move in the same change.
-10. **Two stale COMMENTS** (not pins) still name the old id / the old arithmetic: `test/packs/sonic_agent_defs_checks.py:649` and `tests/unit/agents/test_aegis_security_family.py:2640` — dated arithmetic comments; the live constants beside them were re-pinned. Left as history; node ids and test NAMES were not touched (e.g. `test_baseline_row_count_is_225`).
-11. **The docs' other dated records still describe the old roster** (`plan-v1.md`, `plan-v2.md`, `loop-rerun.md`, `PROOF-PLAN-REVIEW-LOOP.md`, `verdict-cycle1/2.md`, `DISPATCHER-MAP.md`, `.agents/tester/RESULTS/sonic-adaptive-team-results.md`) — by design (history); the living truth is carried by the guideline + the appended HANDOFF section.
-12. **The guideline keeps dated sentences that name `sonic-tester` / `adaptive-reviewer`** — M3 left the dated history sentences and added the dated roster note beside them, so a reader may see both.
+2. **RESOLVED (wave 2, Addendum C-B) — the four copies now get the same provider-permission probe as their
+   sonic twins.** The shipped set is now NINE: `sonic-leader, sonic-developer, sonic-coder, sonic-reviewer,
+   sonic-tester, adaptive-developer, adaptive-coder, adaptive-tester, adaptive-code-reviewer` — identical
+   (same elements, same order) in all three literals: `config.yaml:669-677`, the
+   `daemon/config.py:9154-9165` default_factory, and the RUNTIME FALLBACK literal in
+   `daemon/services/sonic_preflight.py:405-418` (`_cfg(config, "sonic_preflight", "agents", [...])` — a runtime
+   fallback used whenever a config object carries no `sonic_preflight.agents`, so it had to move identically).
+   Proof: the new pin `tests/unit/services/test_sonic_preflight_agents_parity.py` asserts yaml == code default
+   == fallback literal == the exact nine (and that `adaptive-leader` is NOT in it) — removing any one copy
+   turns it RED (mutation-proven in the coder's throwaway copy). Pack runs: `sonic_model_preflight_checks`
+   RESULT: PASS (20 legs green) · `sonic_preflight_loop_blocking.sh` RESULT: PASS · `sonic_preflight_mutation_proof.sh`
+   RESULT: PASS (17 legs green). `adaptive-leader` is deliberately NOT added (it is not a copy — see the named
+   follow-up below).
+3. **RESOLVED (wave 2, Addendum C-A) — the four copies now resolve the same POK audiences as their sonic twins.**
+   `daemon/services/pok_injection.py:150-153` `DEFAULT_AUDIENCE_SETS` now reads
+   operation = {ari, leader, devops, sonic-leader, sonic-developer, **adaptive-developer**} and
+   implementation = {leader, developer, sonic-developer, **adaptive-developer**} — `adaptive-developer` joins
+   BOTH because its twin `sonic-developer` is in both. `sonic-coder` / `sonic-tester` / `sonic-reviewer` are in
+   NEITHER set, so `adaptive-coder` / `adaptive-tester` / `adaptive-code-reviewer` join NEITHER — stated
+   explicitly, and pinned by the negative-control test. The two prose restatements were updated with them
+   (`daemon/services/pok_injection.py:15-17` module docstring and `:145-151` dated comment) and the
+   `pok_upsert` audience bullet (`daemon/tools/pok.py:2683-2687`, inside `_full_doc_`). The MODEL-FACING slim
+   docstring lists only the enum and was deliberately NOT changed, so no schema/token-cost pin moved.
+   Proof: 4 new tests in `tests/unit/services/test_pok_injection_unit.py` (positive twin-equality through the
+   real `row_is_visible` path, the ∅ negative control for the other three copies, and a no-other-agent-changed
+   pin) + the updated `EXPECTED_POK_AUDIENCE` pin in `test/packs/sonic_agent_defs_checks.py` (A23 GREEN; it
+   asserts the exact sets, so a removed copy turns it RED).
+4. **NAMED FOLLOW-UP for the tool-usage-metrics lane (NOT this lane's work, deliberately untouched):** the
+   tool-usage-digest allow-list artifact `.agents/shared/planning/tool-usage-metrics-p1/allowlists.json:78`
+   still keys `"adaptive-reviewer"` and carries no entry for the four copies (it is a dated planning artifact
+   read at runtime by `daemon/services/tool_usage_digest.py:271-274`; its pin `len(src.agents) == 55` is RED at
+   base, 59 ≠ 55). Until the tool-usage-metrics lane refreshes THAT artifact, the digest's allow-list
+   dimension stays incomplete for the adaptive roster. No live change and no migration was improvised here.
+5. **NAMED FOLLOW-UP for the front door (one line):** `adaptive-leader` is in NEITHER the POK audience sets
+   NOR the sonic pre-flight agent set. That is PRE-EXISTING (it is not one of the four copies, and adding it
+   would be new behaviour for a different agent) — but it is now the only adaptive-team agent without the
+   parity its builder twins have. Decide whether `adaptive-leader` should join the pre-flight set (it holds no
+   shell and resolves NO `bash`/`proc`, so the gate's vision rule would treat it like `adaptive-tester`).
+6. **The copies inherit their sources' pre-existing "bare `.md` filename token" violations** — 6 of the 16 new prompt files trip the same guard their source trips (`adaptive-developer/{rule,tools_note,workflow}.md` ← `sonic-developer/*`; `adaptive-tester/{rule,workflow}.md` ← `sonic-tester/*`; `adaptive-code-reviewer/workflow.md` ← `sonic-reviewer/workflow.md`), with IDENTICAL token sets (verified). Same class, no new class — but a reviewer may want them fixed in BOTH lanes later.
+7. **The pack's A9 fence leg stays RED** (`AGENTS_FENCE_BASE = 3f45cd6dd`) — pre-existing at base and structurally unsatisfiable for any lane that edits `agents/`. Not weakened, not fixed, disclosed.
+8. **Pre-existing reds that remain** (measured, not introduced here): the duty/grant seal maps, the POK vocabulary artifact pair + ari-tail ordering, `test_skill_roster_manifest` (3), the `tool_usage_digest` allow-list pin, `test_blueprint_scope` (2), the persona-lore non-vacuity assertion, `test_agents_api` (2), `test_skill_keeper_read_scope` (2), `test_ephemeral_bash_tripwire::test_exactly_11_bash_only_writers`, and the A9/A12/A25/A26/A27 pack legs.
+9. **One pre-existing red was CLEARED as a side effect** (disclosed, strict improvement): `tests/unit/test_snapshot_agent_spaces.py::TestEnumerationStability::test_pinned_expected_set` was RED at base (the pin listed 5 of the 9 real snapshot-enabled agents — the video-team omission). Re-pinning it to the 11 true entries (base 9 + `adaptive-code-reviewer` + `adaptive-tester`) made it GREEN. The sibling pin `tests/unit/tools/test_snapshot_tools.py::…::test_gate_flag_enabled_on_targets` was GREEN at base with 9 entries and had to move to the same 11.
+10. **House contract labels are deliberately retained inside the copies** — if the house renames `[sonic-bash-rule-v1]`, `SONIC-INTEGRATION:`, `SONIC-VERDICT:` or the `sonic-team/` planning path, the adaptive copies must move in the same change.
+11. **FIXED (wave 2, Addendum B).** The two stale comments that still named the old id are gone: commit
+   `a43ff514f` renamed `test/packs/sonic_agent_defs_checks.py:649` ("…adaptive-plan-reviewer) adds 3 x 4") and
+   `tests/unit/agents/test_aegis_security_family.py:2640` ("…adaptive-plan-reviewer — soul / rule / workflow /
+   tools_note each) ="). Both are identity-only COMMENT edits — no assertion, parametrize, regex, constant or
+   logic change in either file. (The stale test NAMES, e.g. `test_baseline_row_count_is_225`, are still left
+   alone on purpose — node ids are referenced by the pack registry.)
+12. **The docs' other dated records still describe the old roster** (`plan-v1.md`, `plan-v2.md`, `loop-rerun.md`, `PROOF-PLAN-REVIEW-LOOP.md`, `verdict-cycle1/2.md`, `DISPATCHER-MAP.md`, `.agents/tester/RESULTS/sonic-adaptive-team-results.md`) — by design (history); the living truth is carried by the guideline + the appended HANDOFF section.
+13. **The guideline keeps dated sentences that name `sonic-tester` / `adaptive-reviewer`** — M3 left the dated history sentences and added the dated roster note beside them, so a reader may see both.
 
 ## How to verify
 
@@ -101,13 +164,51 @@ Run on the merged tree (`feature/adaptive-builders-split`, merged_onto `72797808
     - `test/packs/sonic_agent_defs_checks.py` → `EXPECTED_BASELINE_ROWS` 233 → **249**; `ADAPTIVE_AGENTS` → `adaptive-plan-reviewer`; **NEW** A30 TWIN group
     - `tests/unit/agents/test_adaptive_team.py` → every `adaptive-reviewer` literal → `adaptive-plan-reviewer` (parametrize lists, council-tools test, docstring); `FROZEN_ADAPTIVE_LEADER_TEAM` → the new 21; **NEW** `test_adaptive_planner_and_plan_reviewer_llm_model_agentic`
     - `.agents/tester/PACKS.md` → adaptive-team block updated; **NEW** `adaptive-builders-split` block (census)
-12. **`git grep -n adaptive-reviewer <tip>`** → ONLY dated history records: `.agents/shared/planning/sonic-team/adaptive-team/{HANDOFF.md:14,:30,:65, PROOF-PLAN-REVIEW-LOOP.md:6,:11,:31,:38,:47, loop-rerun.md:12,:40,:52,:129, plan-v1.md:5,:87,:93,:101,:106,:120,:139, plan-v2.md:3,:95,:97,:102,:107,:114,:133}` (that lane's dated record) · `.agents/tester/RESULTS/sonic-adaptive-team-results.md:50` (that lane's measured prompt cost) · `.agents/shared/planning/tool-usage-metrics-p1/allowlists.json:78` (dated digest artifact — Known risks #4) · `test/packs/sonic_agent_defs_checks.py:649` and `tests/unit/agents/test_aegis_security_family.py:2640` (dated arithmetic COMMENTS — Known risks #10). **No live reference to the old id remains in `agents/**`, `daemon/**`, `config.yaml` or any assertion.**
+12. **`git grep -n -w adaptive-reviewer <tip>`** → the two stale COMMENTS are **FIXED** (commit `a43ff514f`),
+    so only DATED HISTORY records remain:
+    `.agents/shared/planning/sonic-team/adaptive-team/{HANDOFF.md:14,:30,:65, PROOF-PLAN-REVIEW-LOOP.md:6,:11,:31,:38,:47, loop-rerun.md:12,:40,:52,:129, plan-v1.md:5,:87,:93,:101,:106,:120,:139, plan-v2.md:3,:95,:97,:102,:107,:114,:133}` (that lane's dated record) ·
+    `.agents/tester/RESULTS/sonic-adaptive-team-results.md:50` (that lane's measured prompt cost) ·
+    `.agents/shared/planning/tool-usage-metrics-p1/allowlists.json:78` (the dated digest artifact — the named follow-up) ·
+    `.agents/tester/PACKS.md:37` (the adaptive-builders registry block, which RECORDS the rename "adaptive-reviewer → adaptive-plan-reviewer") ·
+    `.agents/shared/planning/sonic-team/adaptive-builders-split/HANDOFF.md` (THIS file — it documents the rename and the old-id evidence, so it names the old id on purpose).
+    **No live reference to the old id remains in `agents/**`, `daemon/**`, `config.yaml`, any assertion, or any
+    comment** (the two comments that did were fixed in wave 2).
 13. **Docs updated** — `docs/guidelines/guideline-three-team-routing.md` (21-member bench roster + the dated roster-update note) · `.agents/shared/planning/sonic-team/adaptive-team/HANDOFF.md` (append-only dated "ROSTER UPDATE — 2026-12-26" section; the `adaptive-reviewer` mention count is unchanged at 3, proving no dated line was rewritten).
-14. **Peak worktrees + bytes** — the commission's ≤2 fence held at all times: **2 worktrees alive** (`/home/nea/ensemble-src-wt-adaptive-agents` 453 MB — the integration tree; and the second tree, reused across waves for M2 then M3, 453 MB) ⇒ **906 MB peak tree footprint**. Disposable scratch outside the worktrees: a `git archive` base copy (454 MB) and a `--shared` base clone (455 MB), both deleted at close. pytest `--basetemp` was always outside the worktrees (`/home/nea/.ens-scratch/pytest-*`).
+14. **Peak worktrees + bytes** — the commission's ≤2 fence held at all times: **2 worktrees alive** (`/home/nea/ensemble-src-wt-adaptive-agents` 453 MB — the integration tree; and the second tree, reused across waves for M2 then M3, 453 MB) ⇒ **906 MB peak tree footprint**; wave 2 added **1 tree (453 MB)** for the parity work and the cumulative
+peak stayed **≤2 trees / 906 MB live at any moment** (wave 1's second tree was closed before wave 2 opened). Disposable scratch outside the worktrees: a `git archive` base copy (454 MB) and a `--shared` base clone (455 MB), both deleted at close. pytest `--basetemp` was always outside the worktrees (`/home/nea/.ens-scratch/pytest-*`).
+
+15. **Parity (wave 2) — the before/after resolved sets.**
+    POK audiences: BEFORE operation={ari, leader, devops, sonic-leader, sonic-developer} /
+    implementation={leader, developer, sonic-developer} → AFTER operation={ari, leader, devops, sonic-leader,
+    sonic-developer, **adaptive-developer**} / implementation={leader, developer, sonic-developer,
+    **adaptive-developer**} (`daemon/services/pok_injection.py:150-153`); the other three copies are in NEITHER
+    set, exactly like their twins.
+    Sonic pre-flight set: BEFORE **5** → AFTER **9** (`sonic-leader, sonic-developer, sonic-coder,
+    sonic-reviewer, sonic-tester, adaptive-developer, adaptive-coder, adaptive-tester, adaptive-code-reviewer`),
+    identical (elements AND order) in `config.yaml`, the `daemon/config.py` default and the
+    `daemon/services/sonic_preflight.py` runtime fallback — pinned by
+    `tests/unit/services/test_sonic_preflight_agents_parity.py` (3 tests, mutation-proven: removing a copy
+    turns the pin RED).
+16. **Wave-2 net-new reds: 0.** The affected set (8 files: the 2 comment-touched files + the POK/pre-flight unit
+    tests), measured in a REAL git tree (a `--shared` clone checked out at the wave-2 base for the base leg):
+    BASE `8c056ffef` **1 failed / 681 passed** → FINAL **1 failed / 688 passed**, and the failing-node SET is
+    IDENTICAL — one node only: `tests/unit/tools/test_instance_auto_join.py::test_spawn_site_enumeration`,
+    a **pre-existing** red (its 8 flagged `spawn_instance(` sites exist at the base commit in
+    `daemon/manager.py` and `daemon/tools/instance.py`, files this wave never touched — verified line-by-line at
+    `8c056ffef`). The +7 passes are the 4 new POK parity tests + the 3 new pre-flight parity tests.
+    Pack legs: `sonic_agent_defs_checks --static` FAILs on the SAME five base-red legs (A9/A12/A25/A26/A27) with
+    A23 (POK audience) and A30 (twin group) GREEN; `--self-test` PASS; `--real` PASS; `sonic_model_preflight_checks`
+    RESULT: PASS (20 legs); `sonic_preflight_loop_blocking.sh` RESULT: PASS; `sonic_preflight_mutation_proof.sh`
+    RESULT: PASS (17 legs green).
+17. **Byte-identity re-proved on the final tip**: `git diff 72797808e..<tip> -- agents/` lists ONLY the four copy
+    dirs, the renamed reviewer dir, `adaptive-leader`, `adaptive-planner` and `agents/.prompt-artifacts.sha256`;
+    `git diff 8c056ffef..<tip> -- agents/` (wave 2) is EMPTY — the four sonic lanes, sonic-leader, the expert
+    leader, ari and project-manager are byte-identical.
 
 ## Bash-raises used
 
-**NONE.** Every blocking command ran inside the default ≤600 s bound. The two 143 s broad pytest sweeps and the base-tree pack run were executed as BACKGROUND processes (`proc_*`), not as blocking bash calls and not as raises; no raise was requested from sonic-leader.
+**NONE — wave 1 and wave 2.** Every blocking command ran inside the default ≤600 s bound. The two 143 s broad pytest sweeps and the base-tree pack run were executed as BACKGROUND processes (`proc_*`), not as blocking bash calls and not as raises; no raise was requested from sonic-leader. Wave 2 (the two broad parity sweeps, 87 s each) likewise ran inside
+the bound; the 4 pack runs and the mutation legs stayed under 400 s each.
 
 ## Complexity self-assessment
 
