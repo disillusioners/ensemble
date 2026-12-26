@@ -841,14 +841,25 @@ class Fences:
             return None
         if state is None:
             return None
-        if str(state.last_outcome or "") != "self-check-stop":
+        # M2 + FIX-1b: the cap covers ALL non-productive outcomes
+        # (no-op / failed / unknown / self-check-stop / removed-nothing).
+        # A productive lane resets the streak and lifts the cap.
+        _NON_PRODUCTIVE = {
+            "no-op",
+            "failed",
+            "unknown",
+            "self-check-stop",
+            "removed-nothing",
+        }
+        last_outcome = str(state.last_outcome or "")
+        if last_outcome not in _NON_PRODUCTIVE:
             return None
         streak = int(state.consecutive_noop_lanes or 0)
         if streak < cap:
             return None
         return (
             "consecutive-void cap: "
-            f"{streak} consecutive self-check-stop lanes for "
+            f"{streak} consecutive {last_outcome} lanes for "
             f"{self.population()} — dispatch STOPPED (operator "
             "attention required; a productive lane lifts the cap)"
         )

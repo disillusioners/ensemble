@@ -41,6 +41,8 @@ executor, under S1-S6, with its own receipt.
 
 from __future__ import annotations
 
+from . import stage_tree_eligibility as _stage_tree_eligibility
+
 import contextlib
 import io
 import json
@@ -406,6 +408,16 @@ def build_stage_tree_commission(
         "path=<path> guard=<S#> reason=<short>` for a refusal; `wt-stage-void: "
         "version=<v> tag=<tag> reason=void-by-absence` beside a void-by-absence "
         "refusal. A closed tree must be distinguishable from a vanished one."
+    )
+    parts.append("")
+    parts.append(
+        "THE TYPED OUTCOME BLOCK: when the close gate removes NOTHING (every "
+        "tree KEEP/REFUSE), the lane's final report MUST carry a fenced "
+        "PD-4a-style block naming `outcome: removed-nothing` together with "
+        "the per-tree verdicts, so the settle releases the rule-6 anchor "
+        "and feeds the consecutive-void cap. A lane that removed a tree "
+        "carries `outcome: productive` instead (and keeps its anchor only "
+        "if it cleared the no-op threshold)."
     )
     parts.append("")
     parts.append(f"kind={KIND}")
@@ -920,50 +932,186 @@ def dry_pass(
             ok=False,
         )
 
-    stdout, stderr, rc = run_retire_path(core_argv, script_path=script_path)
-    receipt = parse_stage_tree_receipt(stdout)
-    if stderr:
-        notes.append(stderr.strip().splitlines()[-1] if stderr.strip() else "")
-    if rc not in (0,):
-        errors.append(f"the retire path returned rc={rc}")
-    errors.extend(receipt.errors)
+    # THE ONE eligibility call (FIX-1a / FIX-1b parity): the leg's
+    # verdict table MUST equal the documented command's (worktree_retire.py).
+    # The leg used to run the executor's embedded core in-process, which
+    # used a DIFFERENT (journal-derived) ladder and diverged (RETIRE=0
+    # vs the documented RETIRE=2). We now consume the ONE eligibility
+    # call so the verdicts agree. When the eligibility is unavailable
+    # (cache miss with no classify) we fall back to the executor's core
+    # so the operator instrument never goes silent.
+    elig_report = None
+    try:
+        mod = _stage_tree_eligibility
+        cached_fn = getattr(mod, "eligibility_cached", None)
+        full_fn = getattr(mod, "eligibility", None)
+        # test seams may override on this module's namespace
+        if callable(cached_fn):
+            try:
+                r = cached_fn(root, install_root=install_root)
+            except Exception:  # noqa: BLE001
+                r = None
+            if r is not None and (getattr(r, "members", None) or getattr(r, "seen_paths", None)):
+                elig_report = r
+        if elig_report is None and callable(full_fn):
+            try:
+                r = full_fn(root, install_root=install_root)
+            except Exception:  # noqa: BLE001
+                r = None
+            if r is not None and (getattr(r, "members", None) or getattr(r, "seen_paths", None)):
+                elig_report = r
+    except Exception:  # noqa: BLE001
+        elig_report = None
+
+    bytes_freed = None
+    receipt = None
+    if elig_report is None:
+        stdout, stderr, rc = run_retire_path(core_argv, script_path=script_path)
+        receipt = parse_stage_tree_receipt(stdout)
+        if stderr:
+            notes.append(stderr.strip().splitlines()[-1] if stderr.strip() else "")
+        if rc not in (0,):
+            errors.append(f"the retire path returned rc={rc}")
+        errors.extend(receipt.errors)
+        bytes_freed = receipt.bytes_freed
 
     verdicts: list[StageTreeVerdict] = []
-    for verdict in receipt.verdicts:
-        path = verdict.path
-        age = ages.get(path)
-        verdicts.append(
-            StageTreeVerdict(
-                path=path,
-                verdict=verdict.verdict,
-                guard=verdict.guard,
-                reason=verdict.reason,
-                version=verdict.version,
-                tag=verdict.tag or tags.get(path, ""),
-                tip=verdict.tip or tips.get(path, ""),
-                role=verdict.role,
-                age_h=age,
-                protected=path in protects,
-                raw=verdict.raw,
+    if elig_report is not None:
+        # Build verdicts from the ONE eligibility call.
+        by_path = {}
+        try:
+            by_path = elig_report.by_path()
+        except Exception:  # noqa: BLE001
+            by_path = {}
+        named_paths: set[str] = set()
+        # eligibility members first
+        for member in getattr(elig_report, "members", ()) or ():
+            path = str(getattr(member, "path", "") or "")
+            if not path:
+                continue
+            v = str(getattr(member, "verdict", "") or "")
+            if v not in ("retire", "keep", "refuse"):
+                v = "keep"
+            age = getattr(member, "commit_age_h", None)
+            if age is None:
+                age = ages.get(path)
+            verdicts.append(
+                StageTreeVerdict(
+                    path=path,
+                    verdict=v,
+                    guard=str(getattr(member, "held", "") or ""),
+                    reason=str(getattr(member, "reason", "") or ""),
+                    version="",
+                    tag=str(getattr(member, "keep_role", "") or "") or tags.get(path, ""),
+                    tip=tips.get(path, ""),
+                    role=str(getattr(member, "keep_role", "") or ""),
+                    age_h=age,
+                    protected=path in protects,
+                    raw="",
+                )
             )
-        )
-    # The class members the gate did NOT name are still reported (a class
-    # member the gate skipped is a finding, not a silence).
-    named = {v.path for v in verdicts}
-    for path, age in ages.items():
-        if path in named:
-            continue
-        verdicts.append(
-            StageTreeVerdict(
-                path=path,
-                verdict="keep",
-                reason="not-named-by-the-gate",
-                tag=tags.get(path, ""),
-                tip=tips.get(path, ""),
-                age_h=age,
-                protected=path in protects,
+            named_paths.add(path)
+        # census members not named by eligibility -> use divergence reason
+        for path, age in ages.items():
+            if path in named_paths:
+                continue
+            # try verdict_for
+            try:
+                m = elig_report.verdict_for(path)
+            except Exception:  # noqa: BLE001
+                m = None
+            if m is not None and getattr(m, "verdict", ""):
+                verdicts.append(
+                    StageTreeVerdict(
+                        path=path,
+                        verdict=str(m.verdict),
+                        guard=str(getattr(m, "held", "") or ""),
+                        reason=str(m.reason or ""),
+                        version="",
+                        tag=tags.get(path, ""),
+                        tip=tips.get(path, ""),
+                        role=str(getattr(m, "keep_role", "") or ""),
+                        age_h=age,
+                        protected=path in protects,
+                        raw="",
+                    )
+                )
+                named_paths.add(path)
+                continue
+            verdicts.append(
+                StageTreeVerdict(
+                    path=path,
+                    verdict="keep",
+                    reason="not-named-by-the-gate",
+                    tag=tags.get(path, ""),
+                    tip=tips.get(path, ""),
+                    age_h=age,
+                    protected=path in protects,
+                )
             )
-        )
+    else:
+        # fallback: executor core receipt
+        if receipt is not None:
+            for verdict in receipt.verdicts:
+                path = verdict.path
+                age = ages.get(path)
+                verdicts.append(
+                    StageTreeVerdict(
+                        path=path,
+                        verdict=verdict.verdict,
+                        guard=verdict.guard,
+                        reason=verdict.reason,
+                        version=verdict.version,
+                        tag=verdict.tag or tags.get(path, ""),
+                        tip=verdict.tip or tips.get(path, ""),
+                        role=verdict.role,
+                        age_h=age,
+                        protected=path in protects,
+                        raw=verdict.raw,
+                    )
+                )
+        named = {v.path for v in verdicts}
+        for path, age in ages.items():
+            if path in named:
+                continue
+            verdicts.append(
+                StageTreeVerdict(
+                    path=path,
+                    verdict="keep",
+                    reason="not-named-by-the-gate",
+                    tag=tags.get(path, ""),
+                    tip=tips.get(path, ""),
+                    age_h=age,
+                    protected=path in protects,
+                )
+            )
+
+    # eligibility-only members (name glob) the census did not enumerate
+    if elig_report is not None:
+        named_all = {v.path for v in verdicts}
+        for member in getattr(elig_report, "members", ()) or ():
+            path = str(getattr(member, "path", "") or "")
+            if not path or path in named_all:
+                continue
+            v = str(getattr(member, "verdict", "") or "keep")
+            if v not in ("retire", "keep", "refuse"):
+                v = "keep"
+            age = getattr(member, "commit_age_h", None)
+            verdicts.append(
+                StageTreeVerdict(
+                    path=path,
+                    verdict=v,
+                    guard=str(getattr(member, "held", "") or ""),
+                    reason=str(getattr(member, "reason", "") or ""),
+                    version="",
+                    tag=tags.get(path, ""),
+                    tip=tips.get(path, ""),
+                    role=str(getattr(member, "keep_role", "") or ""),
+                    age_h=age,
+                    protected=path in protects,
+                    raw="",
+                )
+            )
 
     return DryPassReport(
         repo_root=root,
@@ -973,7 +1121,7 @@ def dry_pass(
         census_count=int(getattr(census, "count", 0) or 0),
         verdicts=tuple(verdicts),
         protects=tuple(protects),
-        bytes_freed=receipt.bytes_freed,
+        bytes_freed=bytes_freed if bytes_freed is not None else (receipt.bytes_freed if receipt is not None else None),
         errors=tuple(errors),
         notes=tuple(n for n in notes if n),
         command=tuple(command),
