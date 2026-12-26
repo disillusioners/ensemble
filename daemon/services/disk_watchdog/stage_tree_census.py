@@ -1,5 +1,5 @@
 """``disk_watchdog.stage_tree_census`` — the content-defined stage-tree
-census (URGENT#6, M3a).
+census (URGENT#6, M3a) + the DRAIN-SAFE count (FIX-1a).
 
 A stage tree is CONTENT-DEFINED (never name-defined): a registered
 worktree that is (a) DETACHED and (b) carries BOTH build-provenance
@@ -8,6 +8,22 @@ sidecars. See docs/runbooks/stage-tree-lifecycle.md §3.
 Reads ``git worktree list --porcelain`` (ONE call) + ONE batched
 ``git log --no-walk --format=%H %ct`` for the tips (never one call per
 tree). NEVER raises: a failed read returns ``count=0`` + ``error`` set.
+
+THE COUNT IS DRAIN-SAFE (FIX-1a) — the published count is the number of
+class members the CLOSE GATE says are RETIRE-eligible, NEVER the number
+of trees that merely AGE. The old count (``aged >= 1``) ignored
+drainability, so ``work_due`` stayed 1.0 forever: the hourly row woke
+forever, each lane settled ``no-op`` and kept its anchor, and the M2
+cap never engaged. A tree's AGE is not a removal licence — the gate's
+own verdict is. A member the gate KEEPs or REFUSES is RECORDED (path,
+HEAD-commit age, verdict, the gate's reason) and EXCLUDED from the
+count; the service raises it as a NOTICE (once per path+verdict).
+
+The verdict comes from THE ONE eligibility call
+(``stage_tree_eligibility.eligibility``) — the documented close-gate
+command's own decision, CACHED (the gate's classify costs ~220 s while
+this census runs on the 60 s tick). The census READS the cache and
+never classifies on the tick path.
 """
 
 from __future__ import annotations
@@ -49,11 +65,42 @@ StageTreeEntry = StageTreeMember
 
 
 @dataclass(frozen=True)
+class StageTreeRefusal:
+    """One AGED class member the close gate did NOT release.
+
+    RECORDED, never counted: the path, the HEAD-commit age, the gate's
+    verdict (keep | refuse) and the gate's own reason. The service
+    raises it as a NOTICE — once per (path, verdict), never per tick.
+    """
+
+    path: str = ""
+    verdict: str = ""  # keep | refuse
+    reason: str = ""
+    commit_age_h: float = 0.0
+    tip: str = ""
+    tag: str = ""
+
+
+@dataclass(frozen=True)
 class StageTreeCensus:
+    #: THE DRAIN-SAFE COUNT — the class members the close gate says are
+    #: RETIRE-eligible (the ONLY members that make work due).
     count: int = 0
+    #: EVERY class member (the predicate's own enumeration), with its
+    #: ``aged`` flag — the class is enumerated by PREDICATE, never by name.
     members: tuple[StageTreeMember, ...] = field(default_factory=tuple)
+    #: The AGED class members the gate KEPT or REFUSED — recorded, never
+    #: counted.
+    refused: tuple[StageTreeRefusal, ...] = field(default_factory=tuple)
     error: Optional[str] = None
     enabled: bool = True
+    #: The AGED class members (the old, age-only count) — informational.
+    aged_count: int = 0
+    #: The eligibility's own error (the verdict was unavailable) — the
+    #: count is 0 (fail closed) and the notice says so.
+    eligibility_error: str = ""
+    #: The verdict came from a STALE cache (the refresh is running).
+    eligibility_stale: bool = False
 
 
 # Alias.
@@ -158,6 +205,67 @@ def _tag_map(root: Path) -> dict[str, str]:
     return m
 
 
+def _is_drainable(verdict: str) -> bool:
+    """THE DRAIN-SAFE PREDICATE (FIX-1a).
+
+    Only the close gate's own RETIRE verdict makes a tree drainable. The
+    age NEVER decides it (the old predicate counted every aged member —
+    the mutation this predicate exists to forbid).
+    """
+    return str(verdict or "").strip().lower() == "retire"
+
+
+def _drain_safe_split(
+    root: Path,
+    aged_members: list[StageTreeMember],
+) -> tuple[list[StageTreeMember], list[StageTreeRefusal], str, bool]:
+    """Split the AGED class members into DRAINABLE and RECORDED.
+
+    The gate's verdict decides (THE ONE eligibility call, CACHED): a
+    RETIRE member is drainable; a KEEP/REFUSE member is RECORDED with
+    its verdict + the gate's reason and is EXCLUDED from the count.
+
+    NEVER raises: an unavailable verdict yields NO drainable member (fail
+    closed) + the error, so a tick never blocks on the gate.
+    """
+    from .stage_tree_eligibility import eligibility_cached
+
+    if not aged_members:
+        return [], [], "", False
+    try:
+        report = eligibility_cached(root)
+    except Exception as exc:  # noqa: BLE001 — an unavailable gate is UNKNOWN
+        logger.warning(
+            "[stage-tree-census] the eligibility read failed: %s",
+            exc,
+            exc_info=True,
+        )
+        return (
+            [],
+            [],
+            f"eligibility-unavailable({type(exc).__name__}: {exc})",
+            True,
+        )
+    drainable: list[StageTreeMember] = []
+    refused: list[StageTreeRefusal] = []
+    for member in aged_members:
+        verdict = report.verdict_for(member.path)
+        if _is_drainable(verdict.verdict):
+            drainable.append(member)
+            continue
+        refused.append(
+            StageTreeRefusal(
+                path=member.path,
+                verdict=verdict.verdict,
+                reason=verdict.reason,
+                commit_age_h=member.commit_age_h,
+                tip=member.tip,
+                tag=member.tag,
+            )
+        )
+    return drainable, refused, str(report.error or ""), bool(report.stale)
+
+
 def census_stage_trees(
     repo_root: Any = None,
     *,
@@ -258,12 +366,19 @@ def census_stage_trees(
             )
         )
 
-    aged_count = sum(1 for m in members if m.aged)
+    aged_members = [m for m in members if m.aged]
+    drainable, refused, eligibility_error, eligibility_stale = _drain_safe_split(
+        root, aged_members
+    )
     return StageTreeCensus(
-        count=aged_count,
+        count=len(drainable),
         members=tuple(members),
+        refused=tuple(refused),
         error=None,
         enabled=True,
+        aged_count=len(aged_members),
+        eligibility_error=eligibility_error,
+        eligibility_stale=eligibility_stale,
     )
 
 

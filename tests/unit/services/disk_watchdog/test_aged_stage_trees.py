@@ -33,6 +33,14 @@ def test_content_defined(tmp_path):
 
 
 def test_aged_floor(tmp_path):
+    """The floor still separates the class members — and the COUNT is the
+    DRAIN-SAFE count (FIX-1a): a member past the floor is a CANDIDATE,
+    never a drainable tree. The drainable count needs the close gate's
+    own verdict (the ONE eligibility call); without one the count is 0
+    (fail closed) and the aged member is still RECORDED.
+
+    The drain-safe semantics live in ``test_drain_safe_census.py``.
+    """
     repo = tmp_path / "repo"
     repo.mkdir()
     import subprocess
@@ -50,9 +58,16 @@ def test_aged_floor(tmp_path):
     (repo / "frontend/dist/frontend/browser/index.html.build-provenance.json").write_text("{}")
     now = int(time.time()) + 25 * 3600
     r = census_stage_trees(repo_root=repo, now=now)
-    assert r.count == 1
+    # Past the floor: the member is a CANDIDATE (aged) and it is
+    # RECORDED — but it is not drainable without the gate's verdict.
+    assert r.aged_count == 1
+    assert r.members[0].aged is True
+    assert r.count == 0, "the age alone is never a drainable licence"
+    assert len(r.refused) == 1
     r2 = census_stage_trees(repo_root=repo, now=int(time.time()) + 23 * 3600)
+    assert r2.aged_count == 0
     assert r2.count == 0
+    assert r2.refused == ()
 
 
 def test_failed_read():
