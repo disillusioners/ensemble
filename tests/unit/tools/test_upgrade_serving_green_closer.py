@@ -709,9 +709,16 @@ def test_p34_alert_kinds_are_split() -> None:
 
 
 def test_p22_terminal_event_set_grew_by_exactly_one() -> None:
-    """P-22: ``serving_green_commit`` joined the terminal set (9 → 10)."""
-    assert len(uj._TERMINAL_EVENTS) == 10
+    """P-22: ``serving_green_commit`` joined the terminal set (9 → 10).
+
+    promote-rollback-accounting (2026-12-25): the ROLLBACK VEHICLE's
+    FORWARD flip joined it too (``promote`` — 10 → 11): the forward flip
+    is a terminal PROMOTE outcome exactly like ``commit``, so it must
+    close a pending promote op and fire a promote-kind wake.
+    """
+    assert len(uj._TERMINAL_EVENTS) == 11
     assert "serving_green_commit" in uj._TERMINAL_EVENTS
+    assert "promote" in uj._TERMINAL_EVENTS
     assert "sweep_deferred" not in uj._TERMINAL_EVENTS
     assert "quarantine_cleared_serving_green" not in uj._TERMINAL_EVENTS
 
@@ -754,6 +761,35 @@ def test_p21_serving_green_commit_is_excluded_from_the_wake_set() -> None:
     armed_at = "2026-11-01T20:00:00Z"
     assert (
         uj.wake_terminal_event_after(journal, armed_at, kind="promote") is None
+    )
+
+
+def test_promote_event_is_terminal_and_wakes_the_promote_lane() -> None:
+    """The rollback VEHICLE's forward flip (``promote``) is a TERMINAL
+    promote outcome — it closes a pending op and fires a promote-kind wake.
+
+    promote-rollback-accounting (2026-12-25): a forward flip through
+    ``scripts/upgrade/rollback.sh`` journals a ``promote`` row (NOT a
+    ``rollback`` row); the daemon must classify it exactly like ``commit``
+    — terminal for the reconcile, present in the promote-kind wake set and
+    in the full wake superset.
+    """
+    assert "promote" in uj._TERMINAL_EVENTS
+    assert "promote" in uj.PROMOTE_WAKE_TERMINAL_EVENTS
+    assert "promote" in uj.WAKE_TERMINAL_EVENTS
+    # the reader fires on it (the wake set is not merely a name list)
+    journal = {
+        "history": [
+            {
+                "ts": "2026-12-25T21:00:00Z",
+                "event": "promote",
+                "detail": "forward flip via rollback vehicle → v0.32.148",
+            }
+        ]
+    }
+    assert (
+        uj.wake_terminal_event_after(journal, "2026-12-25T20:00:00Z", kind="promote")
+        == "promote"
     )
 
 

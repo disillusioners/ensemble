@@ -379,7 +379,14 @@ PROMOTE_BOOT_GRACE_S="${PROMOTE_BOOT_GRACE_S:-${BOOT_GRACE_S}}"
 BUSY_INFLIGHT_BOUND="${BUSY_INFLIGHT_BOUND:-5}"
 
 # Rollback window / anti-flapping (ADR-005 D2, APPROVED).
-ROLLBACK_CAP_24H=3            # max rollbacks per 24h window (entry-side)
+# promote-rollback-accounting (Emperor 2026-12-25: "increase rollback limit
+# to 12 per 24h"): 3 → 12. The vehicle (rollback.sh) is now DIRECTION-AWARE —
+# a FORWARD flip through it (target > displaced) journals event `promote` and
+# does NOT move this count; only TRUE (backward / unknown-direction) flips
+# count. The cap semantics (sliding window anchored at the last counted
+# rollback) are unchanged — every consumer reads the symbol, never the
+# literal (promote_entry_check, the adopt sweep, rollback.sh's halt arm).
+ROLLBACK_CAP_24H=12           # max rollbacks per 24h window (entry-side)
 COOLDOWN_S=600                # 10 min cooldown after an auto-rollback
 SWEEP_STALE_S=600             # journal in_flight older than this = orphaned
 
@@ -2732,6 +2739,234 @@ journal_mark_f2_verified() {
     journal_update "in_flight" "$new_inf"
 }
 
+# ── flip provenance + operator attestation (promote-rollback-accounting) ───
+# Emperor 2026-12-25 ("First, fix problem on the rollback count of promote"):
+# every flip through the rollback vehicle carries a PROVENANCE block on its
+# journal row — WHO ran it (user/uid/sudo/invocation/unit/tty), the VERBATIM
+# argv, and the RELEASE IDENTITY RECEIPTS (on-disk sha256 vs the manifest's
+# recorded sha256; the rollback_safe receipt). The block rides
+# journal_splice.py append-history's ADDITIVE extra-fields door (a raw JSON
+# object merged into the entry), so its keys must NEVER collide with the
+# reserved entry keys ts/event/detail/tag/version/release — every key here
+# is a distinct snake_case name.
+#
+# FENCE (binding): this helper captures ONLY the named fields below. It never
+# reads the ambient environment as a block — no `env`, `printenv`, `set`,
+# `export -p`, or /proc/*/environ (the 2026-11-25 pack-coverage lesson: an
+# env dump leaked the live proxy key into transcripts). A new field is added
+# by naming it here with its own single-value read — never by widening a
+# capture. Pinned by tests/test_rollback_vehicle_direction.sh (sentinel fence).
+_PRA_NOT_GIT="<unavailable: not a git checkout>"
+_PRA_FILE_MISSING="<unavailable: file missing>"
+_PRA_MANIFEST_MISSING="<unavailable: manifest field missing>"
+_PRA_NO_CURRENT="<unavailable: no current symlink>"
+_PRA_NO_UNIT="<unavailable: no invoking unit in cgroup>"
+
+# _provenance_cgroup_unit — the systemd unit this process runs in, parsed
+# from /proc/self/cgroup: the LAST line (the unified `0::/path` form — the
+# same idiom as _supervision_pid_cgroup_leaf), the text after the last ':',
+# and of that path the LEAF (the unit: run-rt123.scope /
+# ensemble-main.service / ensemble-exec-<id>.service). A leaf that names no
+# invoking unit — a *.slice, init.scope, or the user manager itself
+# (user@1000.service) — and an unreadable/absent /proc/self/cgroup
+# (non-Linux) both print the unavailable token. Prints ONE line, never fails.
+_provenance_cgroup_unit() {
+    local line path leaf
+    [ -r /proc/self/cgroup ] || { printf '%s' "$_PRA_NO_UNIT"; return 0; }
+    line="$(tail -n 1 /proc/self/cgroup 2>/dev/null)" || line=""
+    path="${line##*:}"
+    leaf="${path##*/}"
+    case "$leaf" in
+        ''|*.slice|init.scope|user@[0-9]*.service|user.slice|system.slice|machine.slice)
+            printf '%s' "$_PRA_NO_UNIT" ;;
+        *)  printf '%s' "$leaf" ;;
+    esac
+    return 0
+}
+
+# _pra_json_str <text> — ONE JSON string literal (escaped), or null when
+# empty. Every string value in the provenance block goes through this.
+_pra_json_str() {
+    [ -n "${1:-}" ] || { printf 'null'; return 0; }
+    printf '"%s"' "$(_json_escape "$1")"
+}
+
+# _provenance_build <script_path> <target_ver> <displaced_ver> <direction> -- <argv…>
+#   → prints ONE compact JSON object, rc 0. EVERY key is ALWAYS present:
+#   user, uid, sudo_user, sudo_uid, invocation_id, unit, tty, argv,
+#   scripts_repo_head, scripts_repo_dirty, ts, direction, target, displaced,
+#   binary_sha256, launcher_sha256, binary_sha_receipt, launcher_sha_receipt,
+#   binary_sha_match, launcher_sha_match, rollback_safe_receipt.
+#   REQUIRED = uid, argv, ts: any of them empty/unavailable ⇒ prints NOTHING,
+#   warns LOUDLY and returns 1 — the caller refuses (no stop, no flip).
+#   Optional facts degrade to their <unavailable: …> token, never refuse.
+#   Built with printf; no eval; argv tokens ride verbatim (escaped).
+_provenance_build() {
+    local script_path="${1:-}" target="${2:-}" displaced="${3:-}" direction="${4:-}"
+    if [ "$#" -lt 4 ]; then
+        _warn "_provenance_build: expected <script_path> <target> <displaced> <direction> -- <argv…>; got $# args — refusing (required provenance unavailable)"
+        return 1
+    fi
+    shift 4
+    [ "${1:-}" = "--" ] && shift
+    local -a argv=()
+    [ "$#" -gt 0 ] && argv=("$@")
+
+    # ── REQUIRED trio first: no partial JSON is ever printed ─────────────
+    local user uid ts argv_json a first=1
+    user="$(id -un 2>/dev/null)" || user=""
+    uid="$(id -u 2>/dev/null)" || uid=""
+    ts="$(_now_iso 2>/dev/null)" || ts=""
+    case "$uid" in ''|*[!0-9]*) uid="" ;; esac
+    if [ -z "$uid" ] || [ -z "$ts" ] || [ "${#argv[@]}" -eq 0 ]; then
+        _warn "_provenance_build: REQUIRED provenance field unavailable (uid=${uid:-<empty>} ts=${ts:-<empty>} argv_tokens=${#argv[@]}) — refusing (the caller performs no stop and no flip without a complete provenance record)"
+        return 1
+    fi
+    for a in ${argv[@]+"${argv[@]}"}; do
+        if [ "$first" = "1" ]; then first=0; else argv_json+=","; fi
+        argv_json+="$(_pra_json_str "$a")"
+    done
+    argv_json="[$argv_json]"
+
+    # ── optional identity facts (each a single named read) ───────────────
+    local sudo_user_json=null sudo_uid_json=null
+    [ -n "${SUDO_USER:-}" ] && sudo_user_json="$(_pra_json_str "$SUDO_USER")"
+    case "${SUDO_UID:-}" in
+        '') : ;;
+        *[!0-9]*) sudo_uid_json="$(_pra_json_str "$SUDO_UID")" ;;
+        *) sudo_uid_json="$SUDO_UID" ;;
+    esac
+    local inv_json=null tty_json tty_val=""
+    [ -n "${INVOCATION_ID:-}" ] && inv_json="$(_pra_json_str "$INVOCATION_ID")"
+    tty_val="${SSH_TTY:-}"
+    if [ -z "$tty_val" ]; then
+        tty_val="$(tty -s 2>/dev/null && tty 2>/dev/null)" || tty_val=""
+    fi
+    tty_json="$(_pra_json_str "$tty_val")"
+
+    # scripts repo (the tree the calling script lives in): toplevel → HEAD →
+    # porcelain. Read-only git verbs only (rev-parse / status). Any failure
+    # degrades to the not-a-checkout token — never a refusal (not required).
+    local top="" head_json dirty_json head_val dirty_out drc=0
+    if [ -n "$script_path" ]; then
+        top="$(git -C "$(dirname "$script_path")" rev-parse --show-toplevel 2>/dev/null)" || top=""
+    fi
+    head_json="$(_pra_json_str "$_PRA_NOT_GIT")"
+    dirty_json="$head_json"
+    if [ -n "$top" ]; then
+        head_val="$(git -C "$top" rev-parse HEAD 2>/dev/null)" || head_val=""
+        if [ -n "$head_val" ]; then
+            head_json="$(_pra_json_str "$head_val")"
+            dirty_out="$(git -C "$top" status --porcelain --untracked-files=no 2>/dev/null)" || drc=$?
+            if [ "$drc" -eq 0 ]; then
+                if [ -n "$dirty_out" ]; then dirty_json="true"; else dirty_json="false"; fi
+            else
+                dirty_json="$(_pra_json_str "$_PRA_NOT_GIT")"
+            fi
+        fi
+    fi
+
+    # release identity receipts: the ON-DISK sha256 (the existing _sha256
+    # helper) vs the manifest's recorded sha256; the rollback_safe receipt.
+    local rel="$INSTALL_DIR/releases/$target"
+    local bin="$rel/ensemble-prod" lch="$rel/launcher.sh"
+    local bin_sha lch_sha bin_rcpt lch_rcpt safe_rcpt bin_match lch_match
+    bin_sha="$(_sha256 "$bin")";      [ -n "$bin_sha" ] || bin_sha="$_PRA_FILE_MISSING"
+    lch_sha="$(_sha256 "$lch")";      [ -n "$lch_sha" ] || lch_sha="$_PRA_FILE_MISSING"
+    bin_rcpt="$(manifest_field "$target" binary_sha256 2>/dev/null)" || bin_rcpt=""
+    [ -n "$bin_rcpt" ] || bin_rcpt="$_PRA_MANIFEST_MISSING"
+    lch_rcpt="$(manifest_field "$target" launcher_sha256 2>/dev/null)" || lch_rcpt=""
+    [ -n "$lch_rcpt" ] || lch_rcpt="$_PRA_MANIFEST_MISSING"
+    safe_rcpt="$(manifest_field "$target" rollback_safe 2>/dev/null)" || safe_rcpt=""
+    [ -n "$safe_rcpt" ] || safe_rcpt="$_PRA_MANIFEST_MISSING"
+    if [ "$bin_sha" = "$_PRA_FILE_MISSING" ] || [ "$bin_rcpt" = "$_PRA_MANIFEST_MISSING" ]; then
+        bin_match='"unavailable"'
+    elif [ "$bin_sha" = "$bin_rcpt" ]; then bin_match="true"; else bin_match="false"; fi
+    if [ "$lch_sha" = "$_PRA_FILE_MISSING" ] || [ "$lch_rcpt" = "$_PRA_MANIFEST_MISSING" ]; then
+        lch_match='"unavailable"'
+    elif [ "$lch_sha" = "$lch_rcpt" ]; then lch_match="true"; else lch_match="false"; fi
+    local displaced_json
+    if [ -n "$displaced" ]; then displaced_json="$(_pra_json_str "$displaced")"; else displaced_json="$(_pra_json_str "$_PRA_NO_CURRENT")"; fi
+
+    printf '{"user":%s,"uid":%s,"sudo_user":%s,"sudo_uid":%s,"invocation_id":%s,"unit":%s,"tty":%s,"argv":%s,"scripts_repo_head":%s,"scripts_repo_dirty":%s,"ts":%s,"direction":%s,"target":%s,"displaced":%s,"binary_sha256":%s,"launcher_sha256":%s,"binary_sha_receipt":%s,"launcher_sha_receipt":%s,"binary_sha_match":%s,"launcher_sha_match":%s,"rollback_safe_receipt":%s}\n' \
+        "$(_pra_json_str "$user")" \
+        "$uid" \
+        "$sudo_user_json" \
+        "$sudo_uid_json" \
+        "$inv_json" \
+        "$(_pra_json_str "$(_provenance_cgroup_unit)")" \
+        "$tty_json" \
+        "$argv_json" \
+        "$head_json" \
+        "$dirty_json" \
+        "$(_pra_json_str "$ts")" \
+        "$(_pra_json_str "$direction")" \
+        "$(_pra_json_str "$target")" \
+        "$displaced_json" \
+        "$(_pra_json_str "$bin_sha")" \
+        "$(_pra_json_str "$lch_sha")" \
+        "$(_pra_json_str "$bin_rcpt")" \
+        "$(_pra_json_str "$lch_rcpt")" \
+        "$bin_match" \
+        "$lch_match" \
+        "$(_pra_json_str "$safe_rcpt")"
+    return 0
+}
+
+# journal_mark_operator_attested [provenance-json] — stamp the OPERATOR-
+# ATTESTED posture into the open in_flight txn (the non-F2 promote lane's
+# honest record). Mirrors journal_mark_f2_verified in shape: the same
+# in_flight object-shape check, the same sidecar-publish-then-update order;
+# ADDITIVE fields only (D4 splice discipline — existing readers parse named
+# fields and ignore extras):
+#   operator_attested:true, operator_attested_at:"<now iso>",
+#   f2_verified_closed:false, attestation_note:"operator-attested; F2 NOT
+#   claimed closed", and — when a JSON OBJECT argument is given —
+#   provenance:<object embedded verbatim> (the _provenance_build output).
+# f2_verified_closed:false is stamped ONLY when the txn carries NO
+# f2_verified_closed yet: a prior journal_mark_f2_verified TRUE attestation
+# must never be downgraded by a duplicate-key splice (python json.loads
+# takes the LAST duplicate, lib.sh's textual _json_field the FIRST — a
+# duplicate would make the two readers DISAGREE). A non-object provenance
+# argument (or no open txn) is REFUSED with the journal untouched.
+journal_mark_operator_attested() {
+    local provenance="${1:-}" json inf new_inf prov_json="" stamp_f2=1
+    json="$(journal_read)" || return 1
+    inf="$(_json_sub "$json" "in_flight")"
+    case "$inf" in
+        '{'*) ;;
+        ''|null)
+            _warn "journal_mark_operator_attested: no in_flight txn (in_flight null/absent) — refusing to stamp (journal untouched)"
+            return 1
+            ;;
+        *)
+            _warn "journal_mark_operator_attested: in_flight read is null/malformed (not a JSON object: '${inf:0:40}') — refusing to stamp (journal untouched)"
+            return 1
+            ;;
+    esac
+    if [ -n "$provenance" ]; then
+        case "$provenance" in
+            '{'*'}') ;;
+            *)
+                _warn "journal_mark_operator_attested: provenance argument is not a JSON object ('${provenance:0:40}') — refusing to stamp (journal untouched)"
+                return 1
+                ;;
+        esac
+        prov_json=",\"provenance\":$provenance"
+    fi
+    case "$inf" in *'"f2_verified_closed"'*) stamp_f2=0 ;; esac
+    new_inf="${inf%\}}"
+    new_inf="${new_inf},\"operator_attested\":true,\"operator_attested_at\":\"$(_now_iso)\""
+    if [ "$stamp_f2" = "1" ]; then
+        new_inf="${new_inf},\"f2_verified_closed\":false"
+    fi
+    new_inf="${new_inf},\"attestation_note\":\"operator-attested; F2 NOT claimed closed\"${prov_json}}"
+    # S4 — the sidecar refresh (the attested in_flight block) BEFORE the
+    # journal_update (best-effort, loud, never fatal).
+    journal_sidecar_publish_inflight "$new_inf" "$json" || true
+    journal_update "in_flight" "$new_inf"
+}
+
 # journal_mark_captured_previous <ver|''> — D5 (self-service-promote
 # Wave 3): stamp the FLIP-PREP FILESYSTEM CAPTURE into the open in_flight
 # txn as the additive field `captured_previous` — the transactional source
@@ -2965,6 +3200,58 @@ _rollback_version_cmp() {
             print 0
         }
     ' 2>/dev/null
+}
+
+# ── release direction (promote-rollback-accounting, Emperor 2026-12-25) ─────
+# The rollback vehicle (rollback.sh) flips `current` to whatever --to names —
+# INCLUDING a version NEWER than the serving one (the live 2026-12-25 shape:
+# three FORWARD flips through the vehicle exhausted the 3/24h cap because
+# every flip was journaled `rollback` and counted). Direction is derived from
+# the TWO release identifiers alone (target vs the displaced `current`) —
+# never from the script name.
+#
+# _release_version_shape <ver> — rc 0 iff <ver> is DOT-NUMERIC-SHAPED in the
+# release-tag sense: every dot-field is non-empty and matches ^[0-9]+$, and
+# there are at least THREE fields (vMAJOR.MINOR.PATCH — stage.sh's exact-tag
+# shape; `v6` / `v1.2` are not release-shaped and classify unknown). The
+# conservative direction is UNKNOWN (counted as a rollback), so a stricter
+# shape can only over-count, never under-count a rollback.
+_release_version_shape() {
+    local v="${1:-}" f
+    [ -n "$v" ] || return 1
+    case "$v" in *..*|.|.*|*.) return 1 ;; esac   # an empty dot-field
+    local IFS='.'
+    local -a _RV_FIELDS=($v)
+    [ "${#_RV_FIELDS[@]}" -ge 3 ] || return 1
+    for f in "${_RV_FIELDS[@]}"; do
+        case "$f" in ''|*[!0-9]*) return 1 ;; esac
+    done
+    return 0
+}
+
+# _release_direction <target_ver> <displaced_ver> — prints exactly one of
+#   forward  — target is a NEWER release than displaced (a promote through
+#              the vehicle: journal `promote`, the 24h count does NOT move)
+#   backward — target is OLDER (a TRUE rollback: journal `rollback`, counted)
+#   unknown  — either side is not release-shaped, the displaced is absent
+#              (fresh install / no symlink), or the two are EQUAL (the same
+#              version is not a flip). The caller treats unknown as backward.
+# One leading `v` is stripped from each side; the comparison is the EXISTING
+# _rollback_version_cmp (numeric per field, fewer fields smaller). Pure
+# bash — no forks beyond the comparator's awk, no date.
+_release_direction() {
+    local target="${1:-}" displaced="${2:-}" cmp
+    target="${target#v}"
+    displaced="${displaced#v}"
+    _release_version_shape "$target" || { printf 'unknown'; return 0; }
+    _release_version_shape "$displaced" || { printf 'unknown'; return 0; }
+    cmp="$(_rollback_version_cmp "$target" "$displaced")"
+    case "$cmp" in
+        -1) printf 'backward' ;;
+        1)  printf 'forward' ;;
+        *)  printf 'unknown' ;;   # 0 (equal — not a flip) or an unparseable answer
+    esac
+    return 0
 }
 
 # _rollback_manifest_field_rel <releases_dir> <ver> <key> — the manifest
@@ -4640,17 +4927,24 @@ _txn_owner_dead() {
 
 # journal_count_rollback — increment rollback_window_count with 24h window
 # rollover; arms cooldown_until (now + COOLDOWN_S) when <arm_cooldown> = 1.
-# Prints the new count (0-3 form: the count AFTER this rollback).
+# Prints the new count (1..ROLLBACK_CAP_24H form: the count AFTER this
+# rollback; the cap is the SYMBOL — 12 since promote-rollback-accounting,
+# Emperor 2026-12-25 — never a literal here).
 # WINDOW ANCHOR (Batch C doc): this is a SLIDING window anchored at the
 # LAST rollback, not a tumbling 24h calendar window — window_start is
 # re-stamped on EVERY counted rollback, so N rollbacks are refused only
 # while all N fall inside the 24h span ending at the newest one. Sparse
 # rollback pairs ≥24h apart never accumulate toward the cap; a burst is
-# capped at 3 regardless of how the stamps drift. Callers needing a fixed
-# anchor would require a schema change (out of scope; ADR-005 D2 wording
-# "3/24h" is implemented as this sliding-anchor reading).
-# Window rule: first rollback opens the window; a rollback whose window_start
-# is >24h old resets count to 0 and re-opens the window.
+# capped at ROLLBACK_CAP_24H regardless of how the stamps drift. Callers
+# needing a fixed anchor would require a schema change (out of scope;
+# ADR-005 D2 wording "3/24h" — now 12/24h — is implemented as this
+# sliding-anchor reading).
+# CALLERS: only TRUE rollbacks count. rollback.sh's FORWARD flip arm
+# (target > displaced — a promote through the rollback vehicle) reads the
+# count with journal_rollback_count_24h and NEVER calls this helper; its
+# unknown-direction arm calls it (conservative). Window rule: first
+# rollback opens the window; a rollback whose window_start is >24h old
+# resets count to 0 and re-opens the window.
 journal_count_rollback() {
     local arm_cooldown="${1:-0}" json counts cnt wstart now_epoch wstart_epoch new_cnt
     json="$(journal_read)" || return 1

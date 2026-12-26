@@ -206,7 +206,7 @@ _ENV_DB: dict[str, str] = {
 
 # Rollback window constants (display parity — authoritative values live in
 # scripts/upgrade/lib.sh: ROLLBACK_CAP_24H / COOLDOWN_S).
-ROLLBACK_CAP_24H = 3
+ROLLBACK_CAP_24H = 12
 
 # Protocol artifacts under releases/ that are NOT releases (status.sh
 # labels them separately; they must never read as releases).
@@ -1527,6 +1527,15 @@ _OUTCOME_LABELS: dict[str, str] = {
     # a serving-green release is never rolled back). Terminal for the
     # promote reconcile (it closes a pending_op exactly like ``commit``).
     "serving_green_commit": "serving-green commit (stale txn closed — not rolled back)",
+    # promote-rollback-accounting (2026-12-25) — the ROLLBACK VEHICLE's
+    # FORWARD flip (``scripts/upgrade/rollback.sh`` journals the
+    # ``promote`` row). The SAME shape as ``commit``: a closed, finished
+    # promote pipeline run — but through the VEHICLE, so the evidence is
+    # the vehicle's own SHORT re-gate (livez/readyz/version), NOT the
+    # commit ceremony's soak and NOT a nonce/F2 attestation. Terminal for
+    # the reconcile and for the status view, so the label renders it
+    # instead of leaking the raw key.
+    "promote": "promoted via rollback vehicle (short re-gate; no soak/nonce)",
     # agent-restart (§3.3/N-2) — the restart lane's event classes. The
     # three RESTART_TERMINAL_EVENTS members + the guard-trip event render
     # human strings on the sweep formatters + status lane (T5 asserts
@@ -4866,7 +4875,7 @@ refusals only.
 Refusal reasons (distinct tokens): invalid-target-env,
 env-marker-absent, env-self-match, target-not-staged,
 target-quarantined, manifest-unsafe (rollback_safe=false),
-rollback-cap-exceeded (3/24h), cooldown-active, pipeline-busy (open
+rollback-cap-exceeded (12/24h), cooldown-active, pipeline-busy (open
 txn / armed pending-op / lock held — names the run_id),
 user-confirmation-missing, nonce-mismatch, nonce-expired (also when
 ttl_expires_at is unparseable — fail-closed), nonce-instance-mismatch

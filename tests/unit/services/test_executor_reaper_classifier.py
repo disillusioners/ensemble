@@ -387,10 +387,14 @@ class TestEventKindHygiene:
             assert kind not in ut._TERMINAL_OUTCOME_EVENTS
 
     def test_shared_terminal_set_unchanged(self):
+        # promote-rollback-accounting (2026-12-25): the rollback VEHICLE's
+        # FORWARD flip (``promote``) joined the shared set — 10 → 11
+        # members, ``promote`` LAST. The pin stays an EXACT-tuple pin.
         assert tuple(uj._TERMINAL_EVENTS) == (
             "commit", "rollback", "halt", "sweep_rollback", "sweep",
             "quarantine", "refusal", "executor_exit",
             "boot_sweep_commit_and_continue", "serving_green_commit",
+            "promote",
         )
 
 
