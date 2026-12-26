@@ -180,15 +180,187 @@ async def test_empress_love_block_state_in_detection():
     assert empress_love_block_state_in([HumanMessage(content="hi")]) is None
 
 
-@pytest.mark.xfail(strict=True, reason="Part 3/3b/3c gates land in wave 2")
-def test_no_authorized_bullet_names_a_refused_verb():
+# ── the data-driven-text pin (plan R3) ─────────────────────────────────────
+#
+# The policy text is DATA-DRIVEN from ``empress_love.POLICY_BLOCKS``: no
+# AUTHORIZED bullet may name a verb whose tool gate REFUSES under the flag.
+# For every authorized bullet the named tool must
+#   (1) EXIST,
+#   (2) be registered in BOTH name sets (DYNAMIC_TOOL_NAMES + the frozen
+#       KNOWN_TOOL_NAMES fallback),
+#   (3) be REACHABLE by ari (the category token or the literal name is in
+#       ari's ``tools.allow``), and
+#   (4) have a gate that ACCEPTS the flag's basis (``authorize_by=
+#       "empress_love"`` — asserted by the tool's schema/param presence).
+#
+# The "This never authorizes me" list is EXEMPT: those entries name
+# REFUSALS, not verbs.
+#
+# The sweep bullet's verb (``futurer_sweep_tick``) lands in WAVE 3 — that
+# ONE bullet carries a strict xfail, so wave 3's landing turns it into an
+# XPASS => strict => ERROR (the mark must be removed then). The other two
+# bullets are green NOW (wave 2 landed the promote arm, the env-write path
+# and the restart branch).
+#
+# COUNTER-MUTATION (documented): drop ``authorize_by`` from the restart
+# gate's schema => the env bullet's param-presence assertion REDs (the
+# tool would no longer accept the flag's basis). Likewise, dropping the
+# Empress branch from the promote gate REDs the promote bullet.
+
+#: The AUTHORIZED bullets and the verbs each one names. A bullet that is
+#: NOT covered here fails the coverage assertion below — a new authorized
+#: bullet must declare its verbs (otherwise the pin would silently skip
+#: it).
+_AUTHORIZED_BULLETS = [
+    pytest.param(
+        "Promote a STAGED release",
+        ("system_upgrade",),
+        id="promote",
+    ),
+    pytest.param(
+        "Change one allow-listed operational environment key",
+        ("settings_env_set", "system_restart"),
+        id="env",
+    ),
+    pytest.param(
+        "Read the hourly futurer sweep",
+        ("futurer_sweep_tick",),
+        id="sweep",
+        marks=pytest.mark.xfail(
+            strict=True,
+            reason="futurer_sweep_tick lands in wave 3 (Part 4)",
+        ),
+    ),
+]
+
+
+def _authorized_bullets() -> list[str]:
+    """The AUTHORIZED bullets of the policy text (the exempt list excluded)."""
+    from daemon.services import empress_love
+
+    blocks = list(empress_love.POLICY_BLOCKS)
+    start = blocks.index("This authorizes me to:") + 1
+    # The exempt list's header is matched by its PREFIX (the exact wording
+    # is the policy text's business — the pin only needs the boundary).
+    end = next(
+        index
+        for index, block in enumerate(blocks)
+        if block.startswith("This never authorizes me")
+    )
+    return [block for block in blocks[start:end] if block.startswith("- ")]
+
+
+def _ari_allow() -> set[str]:
+    """ari's declared ``tools.allow`` tokens."""
+    import json
+    from pathlib import Path as _Path
+
+    meta = json.loads(
+        (_Path(__file__).resolve().parents[3] / "agents" / "ari" / "meta.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    allow = meta.get("tools", {}).get("allow", [])
+    return set(allow)
+
+
+def _tool_by_name(name: str):
+    """The built tool object (the REAL factory closure, not a declaration)."""
+    from unittest.mock import MagicMock
+
+    from daemon.tools.settings_tools import create_settings_tools
+    from daemon.tools.upgrade_tools import create_upgrade_tools
+
+    # The two factories have different signatures (the upgrade factory
+    # takes an agent_id; the settings factory does not).
+    built = list(create_upgrade_tools(MagicMock(), "inst-pin-1", agent_id="ari"))
+    built += list(create_settings_tools(MagicMock(), "inst-pin-1"))
+    for tool in built:
+        if tool.name == name:
+            return tool
+    raise AssertionError(f"tool {name!r} is not built by any factory")
+
+
+@pytest.mark.parametrize("bullet_marker,tool_names", _AUTHORIZED_BULLETS)
+def test_no_authorized_bullet_names_a_refused_verb(bullet_marker, tool_names):
     from daemon.tools._tool_registry import DYNAMIC_TOOL_NAMES, KNOWN_TOOL_NAMES
 
-    # Wave 2 registers the Empress-authorized verbs; none exist yet.
-    authorized_verbs = ["empress_promote_staged_release"]
-    for verb in authorized_verbs:
-        assert verb in DYNAMIC_TOOL_NAMES
-        assert verb in KNOWN_TOOL_NAMES
+    # (0) the bullet IS an authorized bullet of the policy text, and every
+    #     authorized bullet is covered by the table above.
+    authorized = _authorized_bullets()
+    assert any(bullet_marker in bullet for bullet in authorized), (
+        f"{bullet_marker!r} is not an AUTHORIZED bullet of POLICY_BLOCKS"
+    )
+    # ``pytest.param`` returns a ParameterSet — its ``values`` carry the
+    # (marker, tool_names) pair.
+    markers = " || ".join(param.values[0] for param in _AUTHORIZED_BULLETS)
+    for bullet in authorized:
+        assert any(marker in bullet for marker in markers), (
+            f"the authorized bullet {bullet!r} declares no verbs — the pin "
+            "must cover EVERY authorized bullet"
+        )
+
+    # (1)+(2) the named verbs exist and are registered in BOTH name sets.
+    for name in tool_names:
+        assert name in DYNAMIC_TOOL_NAMES, (
+            f"{name!r} is not in DYNAMIC_TOOL_NAMES"
+        )
+        assert name in KNOWN_TOOL_NAMES, (
+            f"{name!r} is not in KNOWN_TOOL_NAMES (the frozen-binary "
+            "fallback must carry it too)"
+        )
+
+    # (3) the verbs are REACHABLE by ari (the category token or the
+    #     literal name is in ari's tools.allow).
+    ari_allow = _ari_allow()
+    for name in tool_names:
+        tool = _tool_by_name(name)
+        category = getattr(tool, "_tool_category", None)
+        assert category in ari_allow or name in ari_allow, (
+            f"{name!r} (category {category!r}) is not reachable by ari"
+        )
+
+    # (4) the gate ACCEPTS the flag's basis.
+    for name in tool_names:
+        tool = _tool_by_name(name)
+        schema = tool.args_schema.model_json_schema()
+        props = schema.get("properties", {})
+        if "authorize_by" in props:
+            values = props["authorize_by"].get("enum")
+            if values is None:
+                values = [
+                    entry["const"]
+                    for entry in props["authorize_by"].get("anyOf", [])
+                    if "const" in entry
+                ]
+            assert "empress_love" in values, (
+                f"{name!r} does not accept authorize_by='empress_love' "
+                f"(the schema offers {values!r})"
+            )
+        elif name == "settings_env_set":
+            # The env-write tool has no basis PARAM — its gate IS the flag:
+            # it requires the enum-checked target_env and reads the flag
+            # per consult.
+            assert "target_env" in schema.get("required", []), (
+                f"{name!r} must require the enum-checked target_env"
+            )
+            import inspect
+
+            source = inspect.getsource(tool.coroutine or tool.func)
+            assert "empress_love" in source, (
+                f"{name!r} does not read the Empress_Love flag — its gate "
+                "must be flag-driven"
+            )
+        else:
+            # Every OTHER verb must carry the basis PARAM — a tool whose
+            # gate cannot even be asked for the flag's basis refuses it
+            # (this is the COUNTER-MUTATION: drop ``authorize_by`` from
+            # the restart gate and this line REDS).
+            raise AssertionError(
+                f"{name!r} does not accept authorize_by='empress_love' — the "
+                "basis param is missing, so the tool's gate can never be "
+                "opened by the flag"
+            )
 
 
 # ── Reachability proof (revision item 1) ────────────────────────────────

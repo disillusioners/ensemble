@@ -757,11 +757,21 @@ class TestManagedKeysConsistency:
         # expert-team dispatch gate was withdrawn; the retirement is
         # policy-only). Plain registry-tracker update — the census
         # follows the registry.
-        assert len(MANAGED_KEYS) == 45
+        # PRE-EXISTING RED (wave 1, CLOSED by wave 2): this pin was RED
+        # at the clean tip (46 != 45) and stayed red through wave 1
+        # (47 != 45) — its exact key-SET pin lacked BOTH
+        # ``limits.disk_watchdog_stage_tree_repo`` (the 46th key, added by
+        # the disk-watchdog lane) and ``empress_love.enabled`` (the 47th,
+        # the Empress_Love flag added by wave 1). The wave-1 handoff
+        # recorded it as a pre-existing red to be closed by wave 2; this
+        # re-pin adds both keys and moves the count 45 -> 47. Plain
+        # registry-tracker update — the census follows the registry.
+        assert len(MANAGED_KEYS) == 47
         EXPECTED_MANAGED_KEYS = frozenset({
             "decision_global_enabled",
             "decision_seam_snapshot_l3_selection_enabled",
             "decision_seam_snapshot_l3_selection_stage",
+            "empress_love.enabled",
             "instance_supersession_enabled",
             "instance_supersession_read_error_mode",
             "limits.background_admission_bound",
@@ -782,6 +792,7 @@ class TestManagedKeysConsistency:
             "limits.disk_watchdog_owner_size_floor_bytes",
             "limits.disk_watchdog_relay_ratio",
             "limits.disk_watchdog_sample_interval_s",
+            "limits.disk_watchdog_stage_tree_repo",
             "limits.disk_watchdog_sustain_s",
             "limits.instance_cache_max_entries",
             "limits.instance_cache_ttl_hours",
