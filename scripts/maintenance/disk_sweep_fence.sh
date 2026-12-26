@@ -295,6 +295,8 @@ Options:
                         REFUSED_PROTECTED.
   --host <key>          Host key for the host-facts source (overrides
                         DISK_SWEEP_FENCE_HOST and hostname -s).
+  --host-facts <file>   Host-facts source file (overrides the default
+                        location). Empty/malformed still fail closed.
   --live-commission <f>  Declare an additional live-commission family (repeatable).
   --live-commissions-file <file>
                         File of live-commission records: family<TAB>start<TAB>end.
@@ -771,6 +773,12 @@ while [ $# -gt 0 ]; do
         --host)
             [ $# -ge 2 ] || { printf 'disk_sweep_fence: --host requires a key\n' >&2; exit 2; }
             HOST_ARG="$2"
+            shift 2
+            ;;
+        --host-facts)
+            [ $# -ge 2 ] || { printf 'disk_sweep_fence: --host-facts requires a file\n' >&2; exit 2; }
+            DISK_SWEEP_FENCE_HOST_FACTS="$2"
+            HOST_FACTS_FILE="$2"
             shift 2
             ;;
         --live-commission)
