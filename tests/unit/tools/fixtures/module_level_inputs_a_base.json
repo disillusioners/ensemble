@@ -1,6 +1,6 @@
 {
   "meta": {
-    "purpose": "c2r-hoist-a BASE fixture \u2014 agent-visible OpenAI tool payloads of the six cohort-A factories, captured PRE-HOIST from the SECOND (warm) build of each factory.",
+    "purpose": "c2r-hoist-a BASE fixture — agent-visible OpenAI tool payloads of the six cohort-A factories, captured PRE-HOIST from the SECOND (warm) build of each factory.",
     "invariant": "After hoisting the factory-local input models to module level, the warm-build payloads MUST be byte-identical to these entries (json.dumps equality, exact key order, no sort_keys).",
     "captured_utc": "2026-11-20T08:08:40.819476+00:00",
     "python": "3.14.7",
@@ -26,7 +26,7 @@
         "create_view_write_tools"
       ],
       "branch_context": "feature/schedule-listing-truth-phase1 @ 7933bda88382afad9ab4adf22ed1e3030239919f (the parent of this change)",
-      "gate_ref": "house gate sched-p1 merge 46f62eac6 \u2014 NOT READY, 1 branch-attributable red",
+      "gate_ref": "house gate sched-p1 merge 46f62eac6 — NOT READY, 1 branch-attributable red",
       "scope_note": "f3ffcf6bb ALSO rewrote the _full_doc_ extended tool_help documentation of task_schedule / task_schedule_list / task_schedule_update (the window / project_id / last_execution_status / live-preference wording). _full_doc_ is a SEPARATE registry channel (_full_docs in daemon/tools/_tool_registry.py, consumed by tool_help) and is NOT part of the OpenAI tool payload, so those three payloads are byte-identical to the base and are NOT re-baselined here. The ONLY agent-visible movement is the one parameter description named in changed_leaves.",
       "regenerated_under": {
         "python": "3.14.7",
@@ -106,6 +106,30 @@
         "pydantic": "2.12.5",
         "langchain_core": "1.2.16"
       }
+    },
+    "rebaseline_2026_12_26": {
+      "timestamp_utc": "2026-12-26T02:45:00+00:00",
+      "reason": "jober retirement (Emperor directive 2026-12-25, lane sonic/three-team-bench): the agent-facing wording of job_create no longer names the retired agent — the tool description and the queue_id parameter description now name ari as the sole meta default_queue holder (agents/jober/ deleted). No schema shape moved — description leaves only.",
+      "factory": "create_job_tools",
+      "changed_tools": [
+        "job_create"
+      ],
+      "changed_leaves": [
+        "factories.create_job_tools[0][1].function.description",
+        "factories.create_job_tools[0][1].function.parameters.properties.queue_id.description"
+      ],
+      "unchanged_factories": [
+        "create_board_link_tools",
+        "create_board_tools",
+        "create_mission_watch_tools",
+        "create_scheduling_tools",
+        "create_view_write_tools"
+      ],
+      "regenerated_under": {
+        "python": "3.14.7",
+        "pydantic": "2.12.5",
+        "langchain_core": "1.2.16"
+      }
     }
   },
   "factories": {
@@ -116,7 +140,7 @@
           "type": "function",
           "function": {
             "name": "job_create",
-            "description": "Submit a new job to the queue. Use tool_help(\"job_create\") for details.\n\nqueue_id accepts a queue ID or a system-queue alias (e.g. \"parallel\"\n= system_parallel_queue; case-insensitive). When omitted: ari/jober\ntarget system_parallel_queue by default; other agents get the\nservice default (FIFO for task jobs).",
+            "description": "Submit a new job to the queue. Use tool_help(\"job_create\") for details.\n\nqueue_id accepts a queue ID or a system-queue alias (e.g. \"parallel\"\n= system_parallel_queue; case-insensitive). When omitted: ari\ntargets system_parallel_queue by default; other agents get the\nservice default (FIFO for task jobs).",
             "parameters": {
               "properties": {
                 "agent_id": {
@@ -156,7 +180,7 @@
                     }
                   ],
                   "default": null,
-                  "description": "Queue to submit to: a queue ID or a system-queue alias (system_fifo_queue|fifo, system_parallel_queue|parallel, system_background_queue|background, system_defer_queue|defer, system_kb_fifo_queue|kb_fifo; case-insensitive). Omit to use your agent default (ari/jober: system_parallel_queue) or the service default (FIFO)."
+                  "description": "Queue to submit to: a queue ID or a system-queue alias (system_fifo_queue|fifo, system_parallel_queue|parallel, system_background_queue|background, system_defer_queue|defer, system_kb_fifo_queue|kb_fifo; case-insensitive). Omit to use your agent default (ari: system_parallel_queue) or the service default (FIFO)."
                 },
                 "idempotency_key": {
                   "anyOf": [
@@ -185,12 +209,12 @@
                 },
                 "source": {
                   "default": "api",
-                  "description": "DEPRECATED and IGNORED (NIT-7, P2.3 review cycle 1): the server derives source UNCONDITIONALLY since B3.5 (agent:<caller> for agent callers, internal_agent:unknown otherwise) \u2014 any value passed here has no effect. Param retained purely for schema compat; removal deferred.",
+                  "description": "DEPRECATED and IGNORED (NIT-7, P2.3 review cycle 1): the server derives source UNCONDITIONALLY since B3.5 (agent:<caller> for agent callers, internal_agent:unknown otherwise) — any value passed here has no effect. Param retained purely for schema compat; removal deferred.",
                   "type": "string"
                 },
                 "watch": {
                   "default": true,
-                  "description": "Watch the job for lifecycle events. Default: True (FP4-PP2 2026-10-03 user-approved flip \u2014 agent-lane auto-watches so completions are never lost). Explicit watch=False still wins.",
+                  "description": "Watch the job for lifecycle events. Default: True (FP4-PP2 2026-10-03 user-approved flip — agent-lane auto-watches so completions are never lost). Explicit watch=False still wins.",
                   "type": "boolean"
                 }
               },
@@ -303,7 +327,7 @@
                     }
                   ],
                   "default": null,
-                  "description": "M2 (mission-class, 2026-09-02): optional JobItem.job_type filter \u2014 accepted values are ``task`` and ``message``. Default: BOTH kinds. Additive vs the legacy ``statuses`` filter, which is RETAINED through the M3 window (contract draft \u00a74). On the resolver path the filter is applied client-side (the resolver's ``list_work`` does not narrow by job_type today)."
+                  "description": "M2 (mission-class, 2026-09-02): optional JobItem.job_type filter — accepted values are ``task`` and ``message``. Default: BOTH kinds. Additive vs the legacy ``statuses`` filter, which is RETAINED through the M3 window (contract draft §4). On the resolver path the filter is applied client-side (the resolver's ``list_work`` does not narrow by job_type today)."
                 }
               },
               "type": "object"
@@ -733,7 +757,7 @@
           "type": "function",
           "function": {
             "name": "watch_job",
-            "description": "Watch a job for lifecycle events. If the job is already in a terminal state, immediate notification is attempted (the reply reflects the held/delivered split \u2014 see F-2 fixback).\n\nUse tool_help(\"watch_job\") for details.",
+            "description": "Watch a job for lifecycle events. If the job is already in a terminal state, immediate notification is attempted (the reply reflects the held/delivered split — see F-2 fixback).\n\nUse tool_help(\"watch_job\") for details.",
             "parameters": {
               "properties": {
                 "job_id": {
@@ -753,7 +777,7 @@
                     }
                   ],
                   "default": null,
-                  "description": "Specific events to watch for (default: all terminal states + in_progress). M2 (mission-class): the value ``mission_terminal`` is OPT-IN \u2014 when included, the watcher fires ONLY when admission AND mission liveness are BOTH terminal (contract draft \u00a73.5). Default watchers (without ``mission_terminal``) keep transport-only semantics \u2014 back-compat preserved."
+                  "description": "Specific events to watch for (default: all terminal states + in_progress). M2 (mission-class): the value ``mission_terminal`` is OPT-IN — when included, the watcher fires ONLY when admission AND mission liveness are BOTH terminal (contract draft §3.5). Default watchers (without ``mission_terminal``) keep transport-only semantics — back-compat preserved."
                 }
               },
               "required": [
@@ -770,7 +794,7 @@
           "type": "function",
           "function": {
             "name": "unwatch_job",
-            "description": "Stop watching a job for lifecycle events.\n\nThe handle is tolerant (toolset reshape 2026-09-19, design \u00a77):\nit may be a receipt job_id OR a mission_id \u2014 a mission handle\nresolves to every watched receipt of that mission and removes\nthem all.\n\nUse tool_help(\"unwatch_job\") for details.",
+            "description": "Stop watching a job for lifecycle events.\n\nThe handle is tolerant (toolset reshape 2026-09-19, design §7):\nit may be a receipt job_id OR a mission_id — a mission handle\nresolves to every watched receipt of that mission and removes\nthem all.\n\nUse tool_help(\"unwatch_job\") for details.",
             "parameters": {
               "properties": {
                 "job_id": {
@@ -792,7 +816,7 @@
           "type": "function",
           "function": {
             "name": "list_watched_jobs",
-            "description": "List all jobs the current instance is watching.\n\nRows are labeled by resolving their handles (toolset reshape\n2026-09-19, design \u00a77): ``mission handle`` (the row keys on a\nmission id), ``receipt of mission <id>`` (a receipt-keyed row\nand the mission it belongs to), or unlabeled (unresolvable\nreceipt).\n\nUse tool_help(\"list_watched_jobs\") for details.",
+            "description": "List all jobs the current instance is watching.\n\nRows are labeled by resolving their handles (toolset reshape\n2026-09-19, design §7): ``mission handle`` (the row keys on a\nmission id), ``receipt of mission <id>`` (a receipt-keyed row\nand the mission it belongs to), or unlabeled (unresolvable\nreceipt).\n\nUse tool_help(\"list_watched_jobs\") for details.",
             "parameters": {
               "properties": {},
               "type": "object"
@@ -829,7 +853,7 @@
                     }
                   ],
                   "default": null,
-                  "description": "Specific events to watch for (default: all terminal states + in_progress). M2 (mission-class): the value ``mission_terminal`` is OPT-IN \u2014 same semantics as ``watch_job`` (contract draft \u00a73.5)."
+                  "description": "Specific events to watch for (default: all terminal states + in_progress). M2 (mission-class): the value ``mission_terminal`` is OPT-IN — same semantics as ``watch_job`` (contract draft §3.5)."
                 }
               },
               "required": [
@@ -850,18 +874,18 @@
             "parameters": {
               "properties": {
                 "work_id": {
-                  "description": "The work_id whose instance asked the question (matches the work_id on the ``[JOB_EVENT] Job ... question requested \u2753`` line that the watcher received \u2014 the question event is mission-scoped, so this may be any receipt of the asking mission; resolution to the asker is watcher-independent).",
+                  "description": "The work_id whose instance asked the question (matches the work_id on the ``[JOB_EVENT] Job ... question requested ❓`` line that the watcher received — the question event is mission-scoped, so this may be any receipt of the asking mission; resolution to the asker is watcher-independent).",
                   "type": "string"
                 },
                 "answers": {
                   "additionalProperties": {
                     "type": "string"
                   },
-                  "description": "User-supplied answers. Key by question id (the id carried in the pending pack payload) \u2014 text-keyed fallbacks are also accepted by the helper.",
+                  "description": "User-supplied answers. Key by question id (the id carried in the pending pack payload) — text-keyed fallbacks are also accepted by the helper.",
                   "type": "object"
                 },
                 "question_pack_id": {
-                  "description": "The pack id from the pending question payload (``question_pack.id`` echoed in the ``[JOB_EVENT]`` body). Mandatory for the T1\u2033 stale-answers hijack guard; a mismatch is rejected with ``QUESTION_PACK_MISMATCH``.",
+                  "description": "The pack id from the pending question payload (``question_pack.id`` echoed in the ``[JOB_EVENT]`` body). Mandatory for the T1″ stale-answers hijack guard; a mismatch is rejected with ``QUESTION_PACK_MISMATCH``.",
                   "type": "string"
                 }
               },
@@ -927,11 +951,11 @@
           "type": "function",
           "function": {
             "name": "watch_mission",
-            "description": "Watch a MISSION (not a receipt) and be revived at mission-terminal.\n\nAccepts a mission_id or the job_id receipt returned by\njob_create / job_continue, and arms one watcher row per\ncurrently-live receipt (already-settled receipts are skipped \u2014\nno replay of historical receipts). Mid-flight QA events\n(``question requested \u2753`` / ``stuck awaiting answer \u23f3`` /\nescalation) are MISSION-SCOPED at emission time and\nevents-filter-exempt: armed rows receive them even\n``mission_terminal``-only \u2014 but TERMINAL coverage stays\nper-receipt delta-arm (receipts minted after this call need a\nre-call).\n\nUse tool_help(\"watch_mission\") for details.",
+            "description": "Watch a MISSION (not a receipt) and be revived at mission-terminal.\n\nAccepts a mission_id or the job_id receipt returned by\njob_create / job_continue, and arms one watcher row per\ncurrently-live receipt (already-settled receipts are skipped —\nno replay of historical receipts). Mid-flight QA events\n(``question requested ❓`` / ``stuck awaiting answer ⏳`` /\nescalation) are MISSION-SCOPED at emission time and\nevents-filter-exempt: armed rows receive them even\n``mission_terminal``-only — but TERMINAL coverage stays\nper-receipt delta-arm (receipts minted after this call need a\nre-call).\n\nUse tool_help(\"watch_mission\") for details.",
             "parameters": {
               "properties": {
                 "target": {
-                  "description": "What to watch: a mission_id (= instance_id) OR a job reference \u2014 the job_id receipt returned by job_create / job_continue. The receipt form works even before the mission is dispatched.",
+                  "description": "What to watch: a mission_id (= instance_id) OR a job reference — the job_id receipt returned by job_create / job_continue. The receipt form works even before the mission is dispatched.",
                   "type": "string"
                 },
                 "events": {
@@ -947,7 +971,7 @@
                     }
                   ],
                   "default": null,
-                  "description": "Watch events. Default (recommended): ['mission_terminal'] \u2014 the watch fires ONLY when admission AND mission liveness are both terminal (HOLD semantics). Explicit transport event names are accepted for advanced use."
+                  "description": "Watch events. Default (recommended): ['mission_terminal'] — the watch fires ONLY when admission AND mission liveness are both terminal (HOLD semantics). Explicit transport event names are accepted for advanced use."
                 }
               },
               "required": [
@@ -1175,7 +1199,7 @@
                     }
                   ],
                   "default": null,
-                  "description": "Only items due strictly before this tz-aware ISO-8601 instant. Any UTC offset is accepted; the service normalises it to UTC before the comparison \u2014 a raw string never reaches the query."
+                  "description": "Only items due strictly before this tz-aware ISO-8601 instant. Any UTC offset is accepted; the service normalises it to UTC before the comparison — a raw string never reaches the query."
                 },
                 "limit": {
                   "default": 50,
@@ -1218,7 +1242,7 @@
           "type": "function",
           "function": {
             "name": "board_link",
-            "description": "Mint (or regenerate) the passcode-gated public link for the board.\n\nThe board at /views/public/board/index.html is rendered FRESH FROM THE DATABASE on every request \u2014 it always shows the current rows. This tool mints the ONE passcode row that authorises reading it.\n\nArgs:\n    refresh: Issue a NEW passcode \u2014 the generation is bumped, every outstanding grant cookie is revoked, and a lockout is cleared (the only recovery path after 10 wrong attempts). Default False is IDEMPOTENT.\n\nReturns the five-line labeled shape (Public URL / Passcode / Authenticated URL / Generation / Locked) with the passcode as a ?passcode= URL param. On any rejection a typed \"Error: ...\" string. board_link is ari-only: the category is privileged and the tool body re-checks the calling agent, so an unauthorized caller mints NO row.",
+            "description": "Mint (or regenerate) the passcode-gated public link for the board.\n\nThe board at /views/public/board/index.html is rendered FRESH FROM THE DATABASE on every request — it always shows the current rows. This tool mints the ONE passcode row that authorises reading it.\n\nArgs:\n    refresh: Issue a NEW passcode — the generation is bumped, every outstanding grant cookie is revoked, and a lockout is cleared (the only recovery path after 10 wrong attempts). Default False is IDEMPOTENT.\n\nReturns the five-line labeled shape (Public URL / Passcode / Authenticated URL / Generation / Locked) with the passcode as a ?passcode= URL param. On any rejection a typed \"Error: ...\" string. board_link is ari-only: the category is privileged and the tool body re-checks the calling agent, so an unauthorized caller mints NO row.",
             "parameters": {
               "properties": {
                 "refresh": {
@@ -1407,7 +1431,7 @@
           "type": "function",
           "function": {
             "name": "task_schedule_cancel",
-            "description": "Cancel a scheduled task (TERMINAL \u2014 history is preserved). Use tool_help(\"task_schedule_cancel\") for details.",
+            "description": "Cancel a scheduled task (TERMINAL — history is preserved). Use tool_help(\"task_schedule_cancel\") for details.",
             "parameters": {
               "properties": {
                 "source_id": {
@@ -1432,7 +1456,7 @@
                     }
                   ],
                   "default": null,
-                  "description": "Schedule label \u2014 alternative to source_id (exact match; resolves to the LIVE row that owns it)"
+                  "description": "Schedule label — alternative to source_id (exact match; resolves to the LIVE row that owns it)"
                 }
               },
               "type": "object"
@@ -1511,7 +1535,7 @@
                     }
                   ],
                   "default": null,
-                  "description": "true = pause (resumable; a schedule left paused past the configured retention window (default 14d) is garbage-collected \u2014 history archived, config removed; resume before then is untouched. To protect a paused schedule, raise SERVICES_SOURCES_GC_TERMINAL_RETENTION_DAYS; recovery after a reap is manual, from the archive.); false = resume"
+                  "description": "true = pause (resumable; a schedule left paused past the configured retention window (default 14d) is garbage-collected — history archived, config removed; resume before then is untouched. To protect a paused schedule, raise SERVICES_SOURCES_GC_TERMINAL_RETENTION_DAYS; recovery after a reap is manual, from the archive.); false = resume"
                 },
                 "priority": {
                   "anyOf": [
@@ -1567,7 +1591,7 @@
                     }
                   ],
                   "default": null,
-                  "description": "Schedule label \u2014 alternative to source_id (exact match; resolves to the LIVE row that owns it)"
+                  "description": "Schedule label — alternative to source_id (exact match; resolves to the LIVE row that owns it)"
                 },
                 "reason": {
                   "default": "manual run requested",
@@ -1589,11 +1613,11 @@
           "type": "function",
           "function": {
             "name": "view_write",
-            "description": "Publish an HTML page as a passcode-gated public link.\n\nWrites ONE HTML document under the daemon-global reports live-view root and returns the PUBLIC URL + the 6-char passcode in one call; the public URL carries the passcode as a ?passcode= param.\n\nArgs:\n    path: Relative path under the reports root; .html appended when the path has no extension, any other extension is refused.\n    html: The full HTML document \u2014 served byte-for-byte, never wrapped or sanitised.\n    title: Human label (1-200 chars); echoed only.\n    overwrite: Replace an existing page; without it the path errors and the original bytes stay.\n    refresh: New passcode (outstanding grants revoked); lockout recovery.\n\nReturns the view_link-compatible labeled lines (Public URL / Passcode / Authenticated URL / Generation / Locked) plus Title / Bytes / Overwrote; on rejection a typed \"Error: ...\" string. view_write is ARI-ONLY: the category is privileged and the tool body re-checks the calling agent, so an unauthorized caller writes NOTHING and mints NO passcode row.",
+            "description": "Publish an HTML page as a passcode-gated public link.\n\nWrites ONE HTML document under the daemon-global reports live-view root and returns the PUBLIC URL + the 6-char passcode in one call; the public URL carries the passcode as a ?passcode= param.\n\nArgs:\n    path: Relative path under the reports root; .html appended when the path has no extension, any other extension is refused.\n    html: The full HTML document — served byte-for-byte, never wrapped or sanitised.\n    title: Human label (1-200 chars); echoed only.\n    overwrite: Replace an existing page; without it the path errors and the original bytes stay.\n    refresh: New passcode (outstanding grants revoked); lockout recovery.\n\nReturns the view_link-compatible labeled lines (Public URL / Passcode / Authenticated URL / Generation / Locked) plus Title / Bytes / Overwrote; on rejection a typed \"Error: ...\" string. view_write is ARI-ONLY: the category is privileged and the tool body re-checks the calling agent, so an unauthorized caller writes NOTHING and mints NO passcode row.",
             "parameters": {
               "properties": {
                 "path": {
-                  "description": "Relative path under the reports root, e.g. '2026-10-19/board.html'. '.html' is appended when the path carries no extension. No leading '/', no '..' segments, no backslashes, no control characters. The path must be CANONICAL: no '//' separators, no '.' segments, no trailing slashes \u2014 non-canonical forms are REFUSED.",
+                  "description": "Relative path under the reports root, e.g. '2026-10-19/board.html'. '.html' is appended when the path carries no extension. No leading '/', no '..' segments, no backslashes, no control characters. The path must be CANONICAL: no '//' separators, no '.' segments, no trailing slashes — non-canonical forms are REFUSED.",
                   "type": "string"
                 },
                 "html": {

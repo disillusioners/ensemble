@@ -18,7 +18,8 @@
 #   - docs paths mirror execution: help._get_allowed_tools +
 #     loader.load_tools_doc_for_agent never advertise the category to
 #     empty-allow agents (no system-prompt leak)
-#   - real meta resolution: ari resolves all 4; worker/jober/watcher none
+#   - real meta resolution: ari resolves all 4; worker/watcher none (the
+#     jober meta was retired 2026-12-26 with the agent)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
