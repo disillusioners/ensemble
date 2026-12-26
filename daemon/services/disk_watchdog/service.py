@@ -47,7 +47,7 @@ from . import lane_state, liveness, storage
 from .actuation import Actuator
 from .alerts import Alerter
 from .config import WatchdogConfig, resolve_watchdog_config
-from .evaluator import Evaluator, ReclaimVerdict
+from .evaluator import KIND_STAGE_TREE, Evaluator, ReclaimVerdict
 from .fences import LANE_STALL_S, LANE_WINDOW_S, POST_VOID_BACKOFF_S, Fences
 from .sampler import DiskSampler, Sample
 
@@ -2024,11 +2024,14 @@ class DiskWatchdogService:
 
         An operator override is NOT a sustained breach and never reads
         as one; the critical leg reads as the critical breach it is.
+        The WORK-DUE authorisation (M3b) is neither: it is a MEASURED
+        fact (aged stage trees >= 1) and it reads as exactly that.
         """
-        if str(getattr(verdict, "authorised_by", "") or "") == (
-            "operator-override"
-        ):
+        authorised_by = str(getattr(verdict, "authorised_by", "") or "")
+        if authorised_by == "operator-override":
             return f"operator override ({mode})"
+        if authorised_by == "work-due" or getattr(verdict, "work_due", False):
+            return f"work due ({mode})"
         if getattr(verdict, "critical", False):
             return f"critical breach ({mode})"
         return f"sustained breach ({mode})"
@@ -2066,6 +2069,15 @@ class DiskWatchdogService:
         not carry a sustained/critical verdict is authorised by an
         OPERATOR OVERRIDE — a verdict the EVALUATOR mints
         (``mint_operator_override``), never one a caller builds.
+
+        M3b (URGENT#6): the TIMER path at a non-breaching level NEVER
+        mints that operator override — the override is the MANUAL
+        bypass. The timer path asks whether WORK is due and the
+        evaluator answers from a MEASURED fact (``mint_work_due``: aged
+        stage trees >= 1): aged >= 1 -> the work-due mint (kind=
+        stage-tree) -> the SAME fences in the TIMER mode; aged == 0 ->
+        the typed refusal, with NOTHING dispatched (no mint, no anchor,
+        no token). The MANUAL path is unchanged.
         """
         # ── the closed trigger vocabulary (fail-closed) ────────────────
         if trigger not in ("manual", "timer"):
@@ -2162,23 +2174,83 @@ class DiskWatchdogService:
             )
             return base
         if str(getattr(verdict, "level", "none") or "none") == "none":
-            # A non-breaching level: the OVERRIDE mint (the evaluator
-            # stays the only authoriser). It needs HONEST telemetry —
-            # a tick that produced NO sample has none, so it is refused
-            # (fail-closed, never a zero-valued override).
-            if sample is None:
-                base["dispatched"] = False
-                base["result"] = (
-                    "not authorised: no sample — the operator override "
-                    "needs honest telemetry (fail-closed)"
+            # A non-breaching level. WHICH authorisation applies depends
+            # on the EFFECTIVE MODE (never on the declared trigger alone):
+            #
+            # * TIMER (the hourly row / a scheduler-spawned requester):
+            #   the timer path NEVER mints an operator override — the
+            #   override is the MANUAL bypass. It asks ONE question — is
+            #   WORK due? — and the answer is a MEASURED FACT (aged stage
+            #   trees >= 1, the M3a census). Aged >= 1 -> the work-due
+            #   mint (kind=stage-tree) -> follow_through(mode="timer"):
+            #   rule 6 + the spacing gate + the backoff + the one-lane
+            #   census ALL bind. Aged == 0 -> REFUSE (report only): no
+            #   mint, no anchor, no token, NOTHING dispatched.
+            # * MANUAL: the OVERRIDE mint (the evaluator stays the only
+            #   authoriser) — UNCHANGED. It needs HONEST telemetry — a
+            #   tick that produced NO sample has none, so it is refused
+            #   (fail-closed, never a zero-valued override).
+            if effective_mode == "timer":
+                if aged_count >= 1:
+                    if sample is None:
+                        # The house's fail-closed honesty rule (the same
+                        # one the operator override obeys): a tick that
+                        # produced NO sample has no telemetry, and the
+                        # lane's commission would then carry a
+                        # fabricated zero. No telemetry, no
+                        # authorisation.
+                        base["dispatched"] = False
+                        base["result"] = (
+                            "not authorised: no sample — the work-due "
+                            "authorisation needs honest telemetry "
+                            "(fail-closed)"
+                        )
+                        return base
+                    work_verdict = self.evaluator.mint_work_due(
+                        kind=KIND_STAGE_TREE,
+                        aged_trees=aged_count,
+                        census_error=str(
+                            getattr(census_res, "error", "") or ""
+                        ),
+                        used_ratio=verdict.used_ratio,
+                        avail_bytes=verdict.avail_bytes,
+                    )
+                    if work_verdict is None:
+                        # REFUSED by the evaluator (aged_trees < 1 can
+                        # never happen here — the mint is the ONLY
+                        # authoriser and it says no).
+                        base["dispatched"] = False
+                        base["result"] = (
+                            "refused: timer path — the work-due mint "
+                            "refused (no aged stage trees); report only"
+                        )
+                        return base
+                    verdict = work_verdict
+                    base["verdict"] = self._verdict_view(verdict)
+                    base["authorised_by"] = str(verdict.authorised_by)
+                else:
+                    # NO WORK DUE — the timer path dispatches NOTHING:
+                    # no mint, no anchor, no token, no lane.
+                    base["dispatched"] = False
+                    base["result"] = (
+                        "refused: timer path — no work due (no sustained "
+                        "breach, no aged stage trees); report only"
+                    )
+                    return base
+            else:
+                if sample is None:
+                    base["dispatched"] = False
+                    base["result"] = (
+                        "not authorised: no sample — the operator override "
+                        "needs honest telemetry (fail-closed)"
+                    )
+                    return base
+                verdict = self.evaluator.mint_operator_override(
+                    used_ratio=verdict.used_ratio,
+                    avail_bytes=verdict.avail_bytes,
                 )
-                return base
-            verdict = self.evaluator.mint_operator_override(
-                used_ratio=verdict.used_ratio,
-                avail_bytes=verdict.avail_bytes,
-            )
-            base["verdict"] = self._verdict_view(verdict)
-            base["authorised_by"] = str(verdict.authorised_by)
+                base["verdict"] = self._verdict_view(verdict)
+                base["authorised_by"] = str(verdict.authorised_by)
         follow = await self.follow_through(
             verdict, reason=request_reason, mode=effective_mode
         )
@@ -2331,6 +2403,14 @@ class DiskWatchdogService:
             entry["next_allowed_at"] = next_allowed
             entry["kind"] = kind
             anchors.append(entry)
+        aged_view = self._aged_stage_trees_view()
+        # M3b: the WORK-DUE fact the backstop seat reads before it asks
+        # for a timer run — a sustained breach OR an aged stage tree
+        # (>= 24 h floor). It is the SAME OR formula the liveness gauge
+        # publishes (one truth, two readers).
+        work_due = bool(
+            verdict is not None and getattr(verdict, "sustained", False)
+        ) or int(aged_view.get("count", 0) or 0) >= 1
         return {
             "armed": True,
             "config": self.config.as_dict(),
@@ -2361,7 +2441,11 @@ class DiskWatchdogService:
                 "size_floor_bytes": int(self.config.owner_size_floor_bytes),
             },
             "deleted_open": self._last_deleted_open,
-            "aged_stage_trees": self._aged_stage_trees_view(),
+            "aged_stage_trees": aged_view,
+            # M3b: the work-due fact (a sustained breach OR an aged
+            # stage tree) — the backstop seat's ONE gate before it asks
+            # for a timer run.
+            "work_due": work_due,
             "critical_notice": self._critical_notice_view(population),
             "watchers": self._watchers_view(),
             "backstop_schedule_id": self._backstop_source_id,
@@ -2786,13 +2870,17 @@ class DiskWatchdogService:
             "authorised": verdict.authorised,
             "issued_at_epoch": verdict.issued_at_epoch,
             # disk-cleanup-v2 §1/§11: the LEVEL model — "none" | "cap" |
-            # "critical" (or "below-cap" for the operator override) — the
-            # CRITICAL leg's own flag and WHO authorised the verdict.
+            # "critical" (or "below-cap" for the operator override and
+            # "work-due" for the timer path's measured work-due mint) —
+            # the CRITICAL leg's own flag and WHO authorised the verdict.
             "level": str(getattr(verdict, "level", "none") or "none"),
             "critical": bool(getattr(verdict, "critical", False)),
             "authorised_by": str(
                 getattr(verdict, "authorised_by", "evaluator") or "evaluator"
             ),
+            # M3b: the WORK-DUE leg's own flag (a measured fact, not a
+            # breach and not an operator override).
+            "work_due": bool(getattr(verdict, "work_due", False)),
         }
 
     def _watchers_view(self) -> dict:

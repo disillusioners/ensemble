@@ -484,8 +484,12 @@ async def test_m6_manual_critical_sustained_refused_by_a_live_lane(
 
 @pytest.mark.asyncio
 async def test_t1_service_timer_clean_state_dispatches(engine, monkeypatch):
-    """T1: timer + clean state → the override dispatches (every gate clear)."""
-    from .test_run_now import _stub_statvfs
+    """T1: timer + work due + clean state → the WORK-DUE mint dispatches.
+
+    M3b: the timer path authorises by the MEASURED work-due fact (aged
+    stage trees >= 1) — never by the manual operator override.
+    """
+    from .test_run_now import _stub_stage_tree_census, _stub_statvfs
 
     monkeypatch.setattr(
         "daemon.services.disk_watchdog.sampler.statvfs_sample",
@@ -493,10 +497,13 @@ async def test_t1_service_timer_clean_state_dispatches(engine, monkeypatch):
     )
     jobs = FakeJobQueueService()
     svc = _svc(engine, job_service=jobs)
+    _stub_stage_tree_census(svc, count=1)
     result = await svc.run_now(
         reason="hourly", requester_agent_id="ari", trigger="timer"
     )
     assert result["effective_mode"] == "timer"
+    assert result["authorised_by"] == "work-due"
+    assert result["verdict"]["level"] == "work-due"
     assert result["dispatched"] is True, result.get("refused")
     assert jobs.calls
 
@@ -504,7 +511,7 @@ async def test_t1_service_timer_clean_state_dispatches(engine, monkeypatch):
 @pytest.mark.asyncio
 async def test_t2_service_timer_fresh_anchor_refused(engine, monkeypatch):
     """T2: the 24 h rule applies unchanged to the timer."""
-    from .test_run_now import _stub_statvfs
+    from .test_run_now import _stub_stage_tree_census, _stub_statvfs
 
     monkeypatch.setattr(
         "daemon.services.disk_watchdog.sampler.statvfs_sample",
@@ -512,6 +519,7 @@ async def test_t2_service_timer_fresh_anchor_refused(engine, monkeypatch):
     )
     jobs = FakeJobQueueService()
     svc = _svc(engine, job_service=jobs)
+    _stub_stage_tree_census(svc, count=1)
     svc.fences.record_anchor("disk-cleanup", "job-earlier")
     result = await svc.run_now(
         reason="hourly", requester_agent_id="ari", trigger="timer"
@@ -523,15 +531,23 @@ async def test_t2_service_timer_fresh_anchor_refused(engine, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_t3_service_timer_live_lane_refused(engine, monkeypatch):
-    """T3: the census binds on the timer path."""
-    from .test_run_now import _stub_statvfs
+    """T3: the census binds on the timer path.
+
+    M3b: the timer path's lane kind is ``stage-tree`` (the work-due
+    leg), so the census binds on a live lane of THAT kind (the census
+    is kind-filtered by design — M4).
+    """
+    from .test_run_now import _stub_stage_tree_census, _stub_statvfs
 
     monkeypatch.setattr(
         "daemon.services.disk_watchdog.sampler.statvfs_sample",
         _stub_statvfs(0.50),
     )
     jobs = FakeJobQueueService()
-    svc = _svc(engine, job_service=jobs, live_rows=_live_lane_rows())
+    svc = _svc(
+        engine, job_service=jobs, live_rows=_live_lane_rows("stage-tree")
+    )
+    _stub_stage_tree_census(svc, count=1)
     result = await svc.run_now(
         reason="hourly", requester_agent_id="ari", trigger="timer"
     )
@@ -543,7 +559,7 @@ async def test_t3_service_timer_live_lane_refused(engine, monkeypatch):
 @pytest.mark.asyncio
 async def test_t4_service_timer_spacing_deadline_refused(engine, monkeypatch):
     """T4: the anti-runaway spacing deadline bars the timer."""
-    from .test_run_now import _stub_statvfs
+    from .test_run_now import _stub_stage_tree_census, _stub_statvfs
 
     monkeypatch.setattr(
         "daemon.services.disk_watchdog.sampler.statvfs_sample",
@@ -551,6 +567,7 @@ async def test_t4_service_timer_spacing_deadline_refused(engine, monkeypatch):
     )
     jobs = FakeJobQueueService()
     svc = _svc(engine, job_service=jobs)
+    _stub_stage_tree_census(svc, count=1)
     _set_spacing(engine, svc.fences)
     result = await svc.run_now(
         reason="hourly", requester_agent_id="ari", trigger="timer"
@@ -563,7 +580,7 @@ async def test_t4_service_timer_spacing_deadline_refused(engine, monkeypatch):
 @pytest.mark.asyncio
 async def test_t5_service_timer_post_void_backoff_refused(engine, monkeypatch):
     """T5: the post-void backoff bars the timer."""
-    from .test_run_now import _stub_statvfs
+    from .test_run_now import _stub_stage_tree_census, _stub_statvfs
 
     monkeypatch.setattr(
         "daemon.services.disk_watchdog.sampler.statvfs_sample",
@@ -571,6 +588,7 @@ async def test_t5_service_timer_post_void_backoff_refused(engine, monkeypatch):
     )
     jobs = FakeJobQueueService()
     svc = _svc(engine, job_service=jobs)
+    _stub_stage_tree_census(svc, count=1)
     _set_backoff(engine, svc.fences)
     result = await svc.run_now(
         reason="hourly", requester_agent_id="ari", trigger="timer"
@@ -583,7 +601,7 @@ async def test_t5_service_timer_post_void_backoff_refused(engine, monkeypatch):
 @pytest.mark.asyncio
 async def test_t6_service_timer_expired_deadlines_dispatch(engine, monkeypatch):
     """T6: EXPIRED deadlines do not bar the timer."""
-    from .test_run_now import _stub_statvfs
+    from .test_run_now import _stub_stage_tree_census, _stub_statvfs
 
     monkeypatch.setattr(
         "daemon.services.disk_watchdog.sampler.statvfs_sample",
@@ -591,6 +609,7 @@ async def test_t6_service_timer_expired_deadlines_dispatch(engine, monkeypatch):
     )
     jobs = FakeJobQueueService()
     svc = _svc(engine, job_service=jobs)
+    _stub_stage_tree_census(svc, count=1)
     _set_backoff(engine, svc.fences, minutes=-5)
     _set_spacing(engine, svc.fences, minutes_ahead=-30)
     result = await svc.run_now(
@@ -697,7 +716,11 @@ async def test_scheduler_spawned_requester_cannot_mint_a_manual_bypass(
     even when it DECLARES ``manual``, the effective mode is ``timer``
     (so rule 6 bars the request the manual mode would have opened).
     """
-    from .test_run_now import _SchedulerManager, _stub_statvfs
+    from .test_run_now import (
+        _SchedulerManager,
+        _stub_stage_tree_census,
+        _stub_statvfs,
+    )
 
     monkeypatch.setattr(
         "daemon.services.disk_watchdog.sampler.statvfs_sample",
@@ -715,6 +738,9 @@ async def test_scheduler_spawned_requester_cannot_mint_a_manual_bypass(
         },
     )
     svc = _svc(engine, job_service=jobs, manager=manager)
+    # M3b: the census is PINNED (work due) so the timer path reaches
+    # the fences — the test's subject is the RULE-6 bar, not the census.
+    _stub_stage_tree_census(svc, count=1)
     svc.fences.record_anchor("disk-cleanup", "job-earlier")
     result = await svc.run_now(
         reason="hourly",
@@ -976,7 +1002,7 @@ async def test_status_shows_the_spacing_deadline_and_the_backoff(engine):
 )
 @pytest.mark.asyncio
 async def test_timer_level_state_grid(engine, monkeypatch, level, state):
-    from .test_run_now import _stub_statvfs
+    from .test_run_now import _stub_stage_tree_census, _stub_statvfs
 
     if level == "below_cap":
         ratio = 0.50
@@ -992,9 +1018,19 @@ async def test_timer_level_state_grid(engine, monkeypatch, level, state):
         "daemon.services.disk_watchdog.sampler.statvfs_sample",
         _stub_statvfs(ratio),
     )
-    live_rows = _live_lane_rows() if state == "lane_in_flight" else []
+    # M3b: the below-cap (level none) timer path authorises by the
+    # MEASURED work-due fact, so ITS lane kind is "stage-tree" — the
+    # one-lane census is kind-filtered by design, so the in-flight lane
+    # that suppresses it is a lane of THAT kind.
+    lane_kind = "stage-tree" if level == "below_cap" else "disk-cleanup"
+    live_rows = (
+        _live_lane_rows(lane_kind) if state == "lane_in_flight" else []
+    )
     jobs = FakeJobQueueService()
     svc = _svc(engine, job_service=jobs, live_rows=live_rows)
+    # M3b: the census is PINNED (work due) — the real one walks the
+    # host's git worktrees and must never decide a unit test.
+    _stub_stage_tree_census(svc, count=1)
     if seed:
         _seed_ring(engine, svc, ratio)
     if state == "anchor_fresh":

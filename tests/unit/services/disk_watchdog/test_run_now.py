@@ -276,6 +276,29 @@ def _make_service_with_samples(engine, samples):
     return engine
 
 
+def _stub_stage_tree_census(svc, *, count=0, error=None):
+    """Pin the stage-tree census (M3b) — the timer path's work-due fact.
+
+    The census reads the REAL repository (a ``git worktree list`` walk),
+    so a unit test must NEVER depend on the host's worktree state. The
+    seam is pinned here: ``count`` aged stage trees (0 = no work due,
+    >= 1 = work due). The pinned result is ALSO installed as the
+    service's last census, so the status view reads it instead of
+    shelling out to git.
+    """
+    from daemon.services.disk_watchdog.stage_tree_census import StageTreeCensus
+
+    res = StageTreeCensus(
+        count=int(count),
+        members=(),
+        error=error,
+        enabled=True,
+    )
+    svc._stage_tree_census = lambda: res  # type: ignore[assignment]
+    svc._last_stage_tree_census = res
+    return res
+
+
 @pytest.mark.asyncio
 async def test_run_now_manual_bypasses_rule6_and_dispatches(
     engine, monkeypatch
@@ -467,6 +490,9 @@ async def test_run_now_scheduler_spawned_requester_is_forced_to_timer(
         },
     )
     svc = _service(engine, job_service=jobs, live_rows=[], manager=manager)
+    # M3b: the census is PINNED (the real one walks the host's git
+    # worktrees — a unit test must never depend on that).
+    _stub_stage_tree_census(svc, count=0)
     result = await svc.run_now(
         reason="hourly backstop",
         requester_instance_id="inst-sched",
@@ -476,6 +502,12 @@ async def test_run_now_scheduler_spawned_requester_is_forced_to_timer(
     assert result["scheduler_spawned"] is True
     assert result["trigger"] == "manual"
     assert result["effective_mode"] == "timer"
+    # M3b: the TIMER path NEVER mints the manual bypass — a declared
+    # "manual" from a scheduler-spawned requester is not an operator.
+    assert result["authorised_by"] != "operator-override"
+    assert result["dispatched"] is False
+    assert "no work due" in result["result"]
+    assert jobs.calls == []
 
 
 @pytest.mark.asyncio
