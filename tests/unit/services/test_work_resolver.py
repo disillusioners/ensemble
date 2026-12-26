@@ -1045,8 +1045,8 @@ class TestListWork:
 # ─── P-A: WorkResolverService.list_work root_only scoping ──────────────────
 # Phase 5 (2026-06-27) of ``feature/virtual-job-management-surface``.
 # ``list_work(root_only=True)`` drops work whose backing instance has
-# a non-null ``parent_id`` so the jober's management view stays
-# scoped to the roots it bound jobs to. These tests cover the
+# a non-null ``parent_id`` so the job-management view stays
+# scoped to the roots the jobs were bound to. These tests cover the
 # Task-side guard, the JobItem-side batched parent_id lookup, the
 # report-tasks-are-parent-bound exception (reviewer S2), and the
 # filter-before-pagination ordering (reviewer W1).
@@ -1055,7 +1055,7 @@ class TestListWork:
 class TestListWorkRootOnly:
     """``list_work(root_only=True)`` excludes child-instance work.
 
-    The jober manages work it bound to a root instance. Child
+    Jobs are managed at their root instance. Child
     turns are internal mechanics of that root's job and have no
     link back to the originating ``job_id`` — surfacing them as
     first-class work units is noise. ``root_only=True`` (default)
@@ -1143,8 +1143,8 @@ class TestListWorkRootOnly:
         child's. So they are STILL visible under ``root_only=True``.
 
         Reviewer S2: this is the intended behaviour. Report Tasks
-        surface under the root and are part of the jober's
-        management view.
+        surface under the root and are part of the job-management
+        view.
 
         Phase 4 partial collapse: the contrast child turn (which used
         to be a ``process_message`` Task on the child instance) is
@@ -1604,8 +1604,8 @@ class TestListWorkStatusFilterTerminalReason:
 # * ``JobQueueService.reconcile_terminal_watches`` resolver path — the
 #   restart-time sweep now catches watched Task rows in addition to
 #   JobItem rows. A legacy JobItem-only fallback is kept for partial-wiring
-#   scenarios; the existing TestReconcileTerminalWatches tests in
-#   ``tests/job_queue/test_jober_watch_integration.py`` cover that path.
+#   scenarios; the TestReconcileTerminalWatchesLegacyFallback class below
+#   covers that path.
 
 
 # ── Shared fixtures ─
@@ -1795,8 +1795,9 @@ class TestReconcileTerminalWatchesResolver:
     ``self._work_resolver.resolve_work``.
 
     The legacy JobItem-only path is exercised separately by the
-    ``TestReconcileTerminalWatches`` class in
-    ``tests/job_queue/test_jober_watch_integration.py``, which builds
+    ``TestReconcileTerminalWatchesLegacyFallback`` class in THIS file
+    (the direct descendant of the jober-specific watch-integration
+    suite retired 2026-12-26 with the jober agent), which builds
     the service WITHOUT ``set_work_resolver`` and mocks
     ``_repository.get`` directly.
     """
@@ -1998,9 +1999,9 @@ class TestReconcileTerminalWatchesLegacyFallback:
     must fall back to the legacy JobItem-only path so the sweep still
     runs.
 
-    These tests mirror the existing
-    ``tests/job_queue/test_jober_watch_integration.py::TestReconcileTerminalWatches``
-    tests but go through the public ``reconcile_terminal_watches``
+    These tests mirror the retired jober-specific watch-integration
+    suite's ``TestReconcileTerminalWatches`` class (retired 2026-12-26
+    with the jober agent) but go through the public ``reconcile_terminal_watches``
     entry point with a ``job_queue_service_no_resolver`` fixture (no
     ``set_work_resolver`` call) so the legacy branch is the one being
     exercised. The unit-test setup here lets us assert that the

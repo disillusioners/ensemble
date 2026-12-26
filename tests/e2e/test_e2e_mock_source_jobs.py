@@ -13,8 +13,9 @@ generic ``mock`` type.
 Test 1 — ``test_mock_source_job_create_and_watch``
     Spawn a fresh ari instance, send it one human message asking it to
     create a job for the leader agent, then wait for the ``completed``
-    JOB_EVENT. Asserts the regression guards from
-    ``test_e2e_jober_orchestration.py`` still hold when the orchestrator
+    JOB_EVENT. Asserts the job-orchestration regression guards (first
+    pinned by the retired jober e2e suite, retired 2026-12-26 with the
+    jober agent) still hold when the orchestrator
     is the ari agent: the event lands as a user-role message, the body
     contains a ``Result:`` block, and ari reaches ``completed`` with
     non-empty assistant turns.
@@ -189,7 +190,7 @@ def test_mock_source_job_create_and_watch():
     """ari creates a leader job, watches it, and receives the real event.
 
     Asserts the regressions are still fixed when the orchestrator is
-    ari (not jober):
+    ari:
 
       * a ``[JOB_EVENT] completed`` notification reaches ari as a
         discrete user-role message (finalize crash regression — before
@@ -207,8 +208,8 @@ def test_mock_source_job_create_and_watch():
     try:
         # Bridge to the running daemon via DaemonSourceMock. We use the
         # mock only to spawn the instance and send the initial message;
-        # subsequent polling uses the shared _get_messages helper so
-        # the test logic stays identical to the jober e2e file.
+        # subsequent polling uses the shared _get_messages helper (the
+        # same polling shape the retired jober e2e file used).
         daemon = DaemonSourceMock()
         ari_id = _spawn_instance("ari")
         assert ari_id, "Failed to spawn ari instance"

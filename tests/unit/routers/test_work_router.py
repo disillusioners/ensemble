@@ -700,7 +700,7 @@ class TestRootOnlyParam:
         ``tests/unit/services/test_work_resolver.py`` at the HTTP
         boundary — proves the new query param is plumbed through
         end-to-end and that the management view defaults to the
-        root-scoped subset the jober cares about.
+        root-scoped subset job management cares about.
 
         Phase 4 partial collapse: only report Tasks surface in
         ``list_work``. The seeded Tasks use ``process_report``.
