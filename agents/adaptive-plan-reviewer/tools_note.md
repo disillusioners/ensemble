@@ -1,4 +1,4 @@
-# Adaptive Reviewer Tools
+# Adaptive Plan Reviewer Tools
 
 - `instance` — spawn governor councilors when needed.
 - `council` — convene a governor council (critical parts only).

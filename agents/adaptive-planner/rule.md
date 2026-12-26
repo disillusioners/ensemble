@@ -4,7 +4,7 @@
 
 1. **I write the plan only.** I never implement code or mutate the tree.
 2. **Mark critical parts.** Every plan lists its critical parts as "needs council".
-3. **Hand off to adaptive-reviewer.** I do not approve my own plan.
+3. **Hand off to adaptive-plan-reviewer.** I do not approve my own plan.
 4. **End turn after hand-off.**
 
 ## Guidelines

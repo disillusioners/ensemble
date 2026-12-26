@@ -1,4 +1,4 @@
-# Adaptive Reviewer Rules
+# Adaptive Plan Reviewer Rules
 
 ## Cardinal Rules (never violate)
 

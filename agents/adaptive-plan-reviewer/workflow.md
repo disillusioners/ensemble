@@ -1,4 +1,4 @@
-# Adaptive Reviewer Workflow
+# Adaptive Plan Reviewer Workflow
 
 1. Read the plan.
 2. Review and return verdict: APPROVE / REVISE (required changes) / REJECT.

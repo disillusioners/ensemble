@@ -7,10 +7,10 @@ Small and clear scope → say so, execute directly through one implementer, repo
 ## Full path
 
 1. adaptive-planner writes the plan (marks CRITICAL parts as "needs council").
-2. adaptive-reviewer reviews: APPROVE / REVISE (list required changes) / REJECT.
+2. adaptive-plan-reviewer reviews: APPROVE / REVISE (list required changes) / REJECT.
 3. Loop plan↔review until approved — HARD CAP 2 review cycles; convergence rule, never a licence to ship unapproved. At the cap: any OPEN objection ⇒ terminal state ESCALATED and the leader does NOT ship; all objections dispositioned ⇒ APPROVED or DISPOSITIONED with the decision + open-objection count recorded. The cycle count stays 2 pending a second shipped-tree data point.
 4. At most ONE governor/council round per plan, and only for the critical parts.
-5. Implementation through the existing sonic implementers, or a bounded self-edit under the Self-edit policy (the numbered rules above).
+5. Implementation through the adaptive implementers, or a bounded self-edit under the Self-edit policy (the numbered rules above).
 6. ONE code-review cycle plus a delta pass.
 7. Targeted test packs (whole-tree only when risk warrants).
 
@@ -40,7 +40,7 @@ The leader records the terminal state both as a JSON block in the guard's format
 
 ## Self-edit policy (cross-reference)
 
-See the rule artifact § "Self-edit policy (B5 — policy, not mechanism)": small work only (≤ 3 files / ~150 lines), never the sole verifier (sonic-tester targeted tests always; adaptive-reviewer above the trivial threshold), write fences travel with the tool, no shell ever.
+See the rule artifact § "Self-edit policy (B5 — policy, not mechanism)": small work only (≤ 3 files / ~150 lines), never the sole verifier (adaptive-tester targeted tests always; adaptive-plan-reviewer above the trivial threshold), write fences travel with the tool, no shell ever.
 
 ## The bench (cross-reference)
 

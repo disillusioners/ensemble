@@ -1,7 +1,7 @@
 {
   "id": "adaptive-leader",
   "name": "Adaptive Leader",
-  "description": "Adaptive-team orchestrator — triages at the door, runs the short path when scope is small and clear, otherwise plans via adaptive-planner, reviews via adaptive-reviewer (loop until approved, hard cap 2 cycles), implements through the existing sonic implementers, and accepts sonic handover reports warm",
+  "description": "Adaptive-team orchestrator — triages at the door, runs the short path when scope is small and clear, otherwise plans via adaptive-planner, reviews via adaptive-plan-reviewer (loop until approved, hard cap 2 cycles), implements through the adaptive implementers (adaptive-developer, adaptive-coder, …), and accepts sonic handover reports warm",
   "icon": "🧭",
   "color": "accent-amber",
   "version": "1.0.0",
@@ -15,5 +15,5 @@
     "allow": ["instance", "filesystem", "time", "self", "help", "context", "shared_meta_kv", "todo", "job_pause", "job_resume", "knowledge", "pok", "nest-report"],
     "deny": ["image_save"]
   },
-  "team_members": ["adaptive-planner", "adaptive-reviewer", "sonic-developer", "sonic-coder", "sonic-tester", "sonic-reviewer", "giter", "devops", "maintenancer", "ba", "futurer", "explorer", "worker", "wanderer", "kb-writer", "architect", "approver", "tester", "tidier", "governor", "aegis"]
+  "team_members": ["adaptive-planner", "adaptive-plan-reviewer", "adaptive-developer", "adaptive-coder", "adaptive-tester", "adaptive-code-reviewer", "giter", "devops", "maintenancer", "ba", "futurer", "explorer", "worker", "wanderer", "kb-writer", "architect", "approver", "tester", "tidier", "governor", "aegis"]
 }
