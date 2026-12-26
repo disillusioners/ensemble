@@ -61,7 +61,7 @@ def test_the_whole_surface_is_in_the_substrate(isolated_liveness):
     names = {m.name for m in cm.registered_metrics()}
     for name in liveness.METRIC_ROSTER:
         assert name in names, name
-    assert len(liveness.METRIC_ROSTER) == 4
+    assert len(liveness.METRIC_ROSTER) == 6
 
 
 def test_the_roster_carries_the_three_gauges_and_the_counter(
@@ -72,6 +72,8 @@ def test_the_roster_carries_the_three_gauges_and_the_counter(
         "ensemble_disk_watchdog_up",
         "ensemble_disk_watchdog_last_sample_age_seconds",
         "ensemble_disk_watchdog_sustained_breach",
+        "ensemble_disk_watchdog_aged_stage_trees",
+        "ensemble_disk_watchdog_work_due",
     }
     assert liveness.COUNTER_SAMPLES == "ensemble_disk_watchdog_samples_total"
     assert liveness.METRIC_ROSTER == liveness.GAUGE_ROSTER + (

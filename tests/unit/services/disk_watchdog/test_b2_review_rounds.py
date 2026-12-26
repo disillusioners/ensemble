@@ -318,7 +318,7 @@ async def test_r3b_drifted_protected_row_adopted_repaired_and_started(
     # REPAIRED: canonical fields re-asserted.
     assert row.config["schedule"] == "0 * * * *"
     assert row.config["agent"] == "ari"
-    assert row.config["condition"]["metric"] == liveness.GAUGE_SUSTAINED
+    assert row.config["condition"]["metric"] == liveness.GAUGE_WORK_DUE
     assert row.config["condition"]["op"] == "gte"
     assert row.config["condition"]["threshold"] == 1
     assert row.config["system_key"] == BACKSTOP_SYSTEM_KEY

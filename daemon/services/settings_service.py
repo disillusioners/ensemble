@@ -1434,6 +1434,21 @@ MANAGED_KEYS: dict[str, ManagedKeySpec] = {
             "literal > default."
         ),
     ),
+    "limits.disk_watchdog_stage_tree_repo": ManagedKeySpec(
+        key="limits.disk_watchdog_stage_tree_repo",
+        config_path="limits.disk_watchdog_stage_tree_repo",
+        env_var="LIMITS_DISK_WATCHDOG_STAGE_TREE_REPO",
+        value_type="str",
+        default=constants.DISK_WATCHDOG_STAGE_TREE_REPO,
+        requires_restart=True,
+        sensitive=False,
+        description=(
+            "Stage-tree census repo root (empty = unset). Boot-applied. "
+            "Effective precedence: DB override > env var "
+            "LIMITS_DISK_WATCHDOG_STAGE_TREE_REPO > config.yaml literal > "
+            "default."
+        ),
+    ),
     "services.legacy_qa_template_conversion_enabled": ManagedKeySpec(
         key="services.legacy_qa_template_conversion_enabled",
         config_path="services.legacy_qa_template_conversion_enabled",

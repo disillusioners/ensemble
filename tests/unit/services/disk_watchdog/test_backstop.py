@@ -93,7 +93,7 @@ async def test_backstop_created_system_owned_with_gauge_condition(engine):
         assert row.name == BACKSTOP_LABEL
         condition = row.config["condition"]
         assert condition["type"] == "metric"
-        assert condition["metric"] == liveness.GAUGE_SUSTAINED
+        assert condition["metric"] == liveness.GAUGE_WORK_DUE
         assert condition["op"] == "gte"
         assert condition["threshold"] == 1
         assert row.config["recurrence"] == "cron"

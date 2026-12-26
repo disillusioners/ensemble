@@ -96,7 +96,7 @@ async def test_h1_backstop_starts_on_first_boot(engine, monkeypatch):
     row = repo.get_source_config(sid)
     assert row.system_owned is True
     assert row.config["condition"]["metric"] == (
-        "ensemble_disk_watchdog_sustained_breach"
+        "ensemble_disk_watchdog_work_due"
     )
     assert row.config["condition"]["op"] == "gte"
     assert row.config["condition"]["threshold"] == 1

@@ -46,6 +46,8 @@ logger = logging.getLogger(__name__)
 GAUGE_UP = "ensemble_disk_watchdog_up"
 GAUGE_LAST_AGE = "ensemble_disk_watchdog_last_sample_age_seconds"
 GAUGE_SUSTAINED = "ensemble_disk_watchdog_sustained_breach"
+GAUGE_AGED_STAGE_TREES = "ensemble_disk_watchdog_aged_stage_trees"
+GAUGE_WORK_DUE = "ensemble_disk_watchdog_work_due"
 
 #: The sample COUNTER — how many REAL samples the sampler has taken.
 #: It answers "is the watchdog actually sampling?" without reading the
@@ -54,7 +56,13 @@ GAUGE_SUSTAINED = "ensemble_disk_watchdog_sustained_breach"
 COUNTER_SAMPLES = "ensemble_disk_watchdog_samples_total"
 
 #: The roster pin test reads this tuple (the liveness surface).
-GAUGE_ROSTER: tuple[str, ...] = (GAUGE_UP, GAUGE_LAST_AGE, GAUGE_SUSTAINED)
+GAUGE_ROSTER: tuple[str, ...] = (
+    GAUGE_UP,
+    GAUGE_LAST_AGE,
+    GAUGE_SUSTAINED,
+    GAUGE_AGED_STAGE_TREES,
+    GAUGE_WORK_DUE,
+)
 
 #: The WHOLE published surface (the three gauges + the counter) — the
 #: "is it queryable?" roster.
@@ -100,6 +108,24 @@ def register_gauges() -> dict[str, cm.Metric]:
                 "breach verdict: 1 = sustained breach (ratio or avail "
                 "leg, both two-sample-proven), 0 = clear. The hourly "
                 "backstop schedule's condition reads THIS gauge."
+            ),
+            family=FAMILY,
+        ),
+        GAUGE_AGED_STAGE_TREES: cm.register_gauge(
+            GAUGE_AGED_STAGE_TREES,
+            help=(
+                "Count of stage worktrees past the 24 h floor by "
+                "HEAD-commit age (0 when nothing is due)."
+            ),
+            family=FAMILY,
+        ),
+        GAUGE_WORK_DUE: cm.register_gauge(
+            GAUGE_WORK_DUE,
+            help=(
+                "Combined work-due metric: 1.0 when a sustained breach "
+                "OR at least one aged stage tree is present, else 0.0. "
+                "The hourly backstop schedule's condition reads THIS "
+                "gauge."
             ),
             family=FAMILY,
         ),
@@ -168,6 +194,8 @@ def publish(
     up: bool,
     last_sample_age_s: float | None,
     sustained: bool,
+    aged_stage_trees: int = 0,
+    work_due: bool = False,
 ) -> None:
     """Set + publish all three gauges (unconditional — no flag gate).
 
@@ -181,12 +209,16 @@ def publish(
     try:
         gauges[GAUGE_UP].set(1.0 if up else 0.0)
         gauges[GAUGE_SUSTAINED].set(1.0 if sustained else 0.0)
+        gauges[GAUGE_AGED_STAGE_TREES].set(float(aged_stage_trees))
+        gauges[GAUGE_WORK_DUE].set(1.0 if work_due else 0.0)
         if last_sample_age_s is not None:
             # A REAL sample age — the only case the age gauge is set.
             gauges[GAUGE_LAST_AGE].set(float(last_sample_age_s))
             gauges[GAUGE_LAST_AGE].publish(force=True)
         gauges[GAUGE_UP].publish(force=True)
         gauges[GAUGE_SUSTAINED].publish(force=True)
+        gauges[GAUGE_AGED_STAGE_TREES].publish(force=True)
+        gauges[GAUGE_WORK_DUE].publish(force=True)
     except Exception:  # noqa: BLE001 — a metrics substrate failure
         # must never kill the watchdog (liveness is advisory here)
         logger.warning(
