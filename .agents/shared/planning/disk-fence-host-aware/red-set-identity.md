@@ -12,9 +12,14 @@ Base SHA: f521913e5 (v0.32.148). Tip: working tree (pre-commit).
 | test_lane_disk_sweep_marker_integrity | RED (base body lacks 2026-12-25 marker) | RED (same, unchanged) |
 | test_f5_missing_timeout_binary_fails_closed | RED (awk SIGKILL sandbox) | RED (same) |
 | test_m5_slow_repo_listing_times_out_fail_closed | RED (awk SIGKILL sandbox) | RED (same) |
-| test_m9b_default_roots_are_actually_used | RED (host-bound /home/nea) | SKIPPED (nea-only) |
+| test_m9b_default_roots_are_actually_used | RED (host-bound /home/nea) | SKIPPED (nea-only, /home/nea absent on this Mac) |
 | test_minor3_stderr_repo_failure_uses_the_documented_verdict_token | RED (awk SIGKILL sandbox) | RED (same) |
 | test_manifest_skill_version_matches_frontmatter[lane-disk-sweep] | RED (version mismatch) | GREEN (bumped to 1.13.0) |
+| test_m2_protected_archive_root | GREEN | SKIPPED (nea-only) |
+| test_req2_credential_tree_is_default_protected | GREEN | SKIPPED (nea-only) |
+| test_req2_stdout_receipt_summary_matches_rows | GREEN | SKIPPED (nea-only) |
+| test_m2_protected_qcow2_name | GREEN | GREEN (universal backstop) |
+| test_m2_protected_system_img_name | GREEN | GREEN (universal backstop) |
 
 ## test_disk_inflight_census_caller_contract.py
 No reds at base or tip.

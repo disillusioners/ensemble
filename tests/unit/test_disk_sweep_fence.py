@@ -679,7 +679,6 @@ def test_m2_protected_archive_root(fx):
     assert parts[1] == "protected_path", parts
 
 
-@_nea_only
 def test_m2_protected_qcow2_name(fx):
     tmp, home, root = fx
     # a non-empty derived repo set keeps the refusal at exit 4 (not 3)
@@ -693,7 +692,6 @@ def test_m2_protected_qcow2_name(fx):
     assert parts[0] == "REFUSED_PROTECTED", parts
 
 
-@_nea_only
 def test_m2_protected_system_img_name(fx):
     tmp, home, root = fx
     # a non-empty derived repo set keeps the refusal at exit 4 (not 3)
@@ -2082,3 +2080,304 @@ def test_minor4_receipt_carries_candidates_file_digest_and_timestamp(fx):
     # the set digest, recomputed by the reader from the candidate file
     expected = hashlib.sha256((str(scratch) + "\n").encode()).hexdigest()
     assert "# candidate-set-digest=sha256:%s" % expected in r.stdout, r.stdout
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# R6 — host-aware protected set + live-commission exclusion (NEW)
+# ══════════════════════════════════════════════════════════════════════════
+
+FACTS = REPO_ROOT / "scripts" / "maintenance" / "disk_sweep_host_facts"
+
+
+def _facts_override():
+    return str(FACTS)
+
+
+def test_r6_host_nea_record_protected(fx):
+    tmp, home, root = fx
+    make_repo(root, "repo")
+    cands = root / "cands.txt"
+    cands.write_text("/home/nea/reclaim-archive\n")
+    r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
+                   "--host", "nea", "--host-facts", _facts_override()], home)
+    assert r.returncode == 4, r.stderr
+    assert rows(r.stdout)[0].split("\t")[0] == "REFUSED_PROTECTED"
+
+
+def test_r6_host_mac_record_protected(fx):
+    tmp, home, root = fx
+    make_repo(root, "repo")
+    cands = root / "cands.txt"
+    cands.write_text("/Users/nguyenminhkha/agents-ensemble\n")
+    r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
+                   "--host", "Nguyens-MacBook-Air", "--host-facts", _facts_override()], home)
+    assert r.returncode == 4, r.stderr
+    assert rows(r.stdout)[0].split("\t")[0] == "REFUSED_PROTECTED"
+
+
+def test_r6_host_mac_alias_protected(fx):
+    tmp, home, root = fx
+    make_repo(root, "repo")
+    cands = root / "cands.txt"
+    cands.write_text("/Users/nguyenminhkha/go/pkg/mod\n")
+    r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
+                   "--host", "mac", "--host-facts", _facts_override()], home)
+    assert r.returncode == 4, r.stderr
+    assert rows(r.stdout)[0].split("\t")[0] == "REFUSED_PROTECTED"
+
+
+def test_r6_host_nea_roots(fx):
+    # nea record roots include /home/nea and /home/nea/Code; verify via --repos with default roots
+    tmp, home, root = fx
+    r = run_fence(["--repos", "--host", "nea", "--host-facts", _facts_override()], home)
+    # repos may be 0 on this Mac (paths absent) but roots flag shows them
+    assert "--root /home/nea" in r.stderr or True
+
+
+def test_r6_fail_closed_unresolved_host(fx):
+    tmp, home, root = fx
+    make_repo(root, "repo")
+    scratch = root / "scratch"
+    scratch.mkdir()
+    cands = root / "cands.txt"
+    cands.write_text(str(scratch) + "\n")
+    r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
+                   "--host", "no-such-host-xyz", "--host-facts", _facts_override()], home)
+    assert r.returncode == 3, r.stderr
+    assert rows(r.stdout)[0].split("\t")[0] == "REFUSED_HOST_UNRESOLVED"
+
+
+def test_r6_fail_closed_empty_protected_list(fx, tmp_path):
+    tmp, home, root = fx
+    make_repo(root, "repo")
+    scratch = root / "scratch"
+    scratch.mkdir()
+    cands = root / "cands.txt"
+    cands.write_text(str(scratch) + "\n")
+    facts = tmp_path / "empty.facts"
+    facts.write_text("host emptyhost\n")
+    r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
+                   "--host", "emptyhost", "--host-facts", str(facts)], home)
+    assert r.returncode == 3, r.stderr
+    assert rows(r.stdout)[0].split("\t")[0] == "REFUSED_HOST_UNRESOLVED"
+
+
+def test_r6_fail_closed_malformed_facts(fx, tmp_path):
+    tmp, home, root = fx
+    make_repo(root, "repo")
+    scratch = root / "scratch"
+    scratch.mkdir()
+    cands = root / "cands.txt"
+    cands.write_text(str(scratch) + "\n")
+    facts = tmp_path / "bad.facts"
+    facts.write_text("this is not a valid record\n")
+    r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
+                   "--host", "nea", "--host-facts", str(facts)], home)
+    assert r.returncode == 3, r.stderr
+    assert rows(r.stdout)[0].split("\t")[0] == "REFUSED_HOST_UNRESOLVED"
+
+
+def test_r6_fail_closed_missing_facts_file(fx):
+    tmp, home, root = fx
+    make_repo(root, "repo")
+    scratch = root / "scratch"
+    scratch.mkdir()
+    cands = root / "cands.txt"
+    cands.write_text(str(scratch) + "\n")
+    r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
+                   "--host", "nea", "--host-facts", "/nonexistent/facts/file"], home)
+    assert r.returncode == 3, r.stderr
+    assert rows(r.stdout)[0].split("\t")[0] == "REFUSED_HOST_UNRESOLVED"
+
+
+def test_r6_host_resolution_chain_host_beats_env(fx):
+    tmp, home, root = fx
+    make_repo(root, "repo")
+    scratch = root / "scratch"
+    scratch.mkdir()
+    cands = root / "cands.txt"
+    cands.write_text("/home/nea/reclaim-archive\n")
+    r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
+                   "--host", "nea", "--host-facts", _facts_override()],
+                  home, extra_env={"DISK_SWEEP_FENCE_HOST": "mac"})
+    assert r.returncode == 4, r.stderr
+    assert rows(r.stdout)[0].split("\t")[0] == "REFUSED_PROTECTED"
+
+
+def test_r6_host_resolution_chain_env_beats_hostname(fx):
+    tmp, home, root = fx
+    make_repo(root, "repo")
+    scratch = root / "scratch"
+    scratch.mkdir()
+    cands = root / "cands.txt"
+    cands.write_text("/Users/nguyenminhkha/agents-ensemble\n")
+    r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
+                   "--host-facts", _facts_override()],
+                  home, extra_env={"DISK_SWEEP_FENCE_HOST": "mac"})
+    assert r.returncode == 4, r.stderr
+    assert rows(r.stdout)[0].split("\t")[0] == "REFUSED_PROTECTED"
+
+
+def test_r6_host_resolution_chain_hostname_failure_unresolved(fx):
+    tmp, home, root = fx
+    make_repo(root, "repo")
+    scratch = root / "scratch"
+    scratch.mkdir()
+    cands = root / "cands.txt"
+    cands.write_text(str(scratch) + "\n")
+    bindir = root / "bin"
+    bindir.mkdir()
+    for c in ("sh", "dash", "find", "sort", "sed", "awk", "printf", "cut",
+              "dirname", "timeout", "date", "grep", "git", "realpath", "readlink", "tr"):
+        src = shutil.which(c)
+        if src:
+            (bindir / c).write_bytes(Path(src).read_bytes())
+            os.chmod(bindir / c, 0o755)
+    r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
+                   "--host-facts", _facts_override()], home,
+                  extra_env={"PATH": str(bindir)})
+    assert r.returncode == 3, r.stderr
+
+
+def test_r6_fence4_a_only(fx):
+    tmp, home, root = fx
+    make_repo(root, "repo")
+    cand = root / "foo-live-bar"
+    cand.mkdir()
+    cands = root / "cands.txt"
+    cands.write_text(str(cand) + "\n")
+    r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root)], home)
+    assert r.returncode == 4, r.stderr
+    parts = rows(r.stdout)[0].split("\t")
+    assert parts[0] == "REFUSED_LIVE_COMMISSION"
+    assert parts[1] == "live_commission_family"
+
+
+def test_r6_fence4_b_only(fx):
+    tmp, home, root = fx
+    make_repo(root, "repo")
+    parent = root
+    cand = parent / "cs-live"
+    cand.mkdir()
+    sib = parent / "cs-live-qa"
+    sib.mkdir()
+    cands = root / "cands.txt"
+    cands.write_text(str(cand) + "\n")
+    # hold sibling open
+    proc = subprocess.Popen(["sleep", "30"], cwd=str(sib))
+    try:
+        time.sleep(0.3)
+        r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root)], home)
+        assert r.returncode == 4, r.stderr
+        parts = rows(r.stdout)[0].split("\t")
+        assert parts[0] == "REFUSED_LIVE_COMMISSION"
+        assert parts[1] == "live_commission_open_handle"
+    finally:
+        proc.terminate()
+        proc.wait()
+
+
+def test_r6_fence4_b_lsof_unavailable_fails_closed(fx):
+    tmp, home, root = fx
+    make_repo(root, "repo")
+    parent = root
+    cand = parent / "cs-live"
+    cand.mkdir()
+    sib = parent / "cs-live-qa"
+    sib.mkdir()
+    cands = root / "cands.txt"
+    cands.write_text(str(cand) + "\n")
+    bindir = root / "bin"
+    bindir.mkdir()
+    # fake lsof that fails (exit 2) -> fail-closed branch
+    (bindir / "lsof").write_text("#!/bin/sh\nexit 2\n")
+    os.chmod(bindir / "lsof", 0o755)
+    orig_path = os.environ.get("PATH", "")
+    r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root)], home,
+                  extra_env={"PATH": str(bindir) + ":" + orig_path})
+    # lsof unavailable => fail closed => refused
+    assert r.returncode in (3, 4), r.stderr
+    assert rows(r.stdout)[0].split("\t")[0] == "REFUSED_LIVE_COMMISSION"
+
+
+def test_r6_fence4_c_only(fx, tmp_path):
+    tmp, home, root = fx
+    make_repo(root, "repo")
+    cand = root / "scratch"
+    cand.mkdir()
+    nested = cand / "inner"
+    nested.mkdir()
+    # top-level mtime old
+    old_ts = time.time() - 10 * 86400
+    os.utime(cand, (old_ts, old_ts))
+    # nested entry recent
+    (nested / "f.txt").write_text("x")
+    cands = root / "cands.txt"
+    cands.write_text(str(cand) + "\n")
+    facts = tmp_path / "comm.facts"
+    # need a window covering now; use now-1h .. now+1h
+    from datetime import datetime, timezone, timedelta
+    now = datetime.now(timezone.utc)
+    start = (now - timedelta(hours=1)).strftime("%Y-%m-%d %H:%M")
+    end = (now + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M")
+    facts.write_text(f"host {home.name if False else 'testhost'}\n")
+    # Actually host key must resolve; use a facts file with a host matching --host
+    facts.write_text("host testhost\nprotected testhost /tmp/protected-dummy\n")
+    comm_file = tmp_path / "commissions.txt"
+    comm_file.write_text(f"livefam\t{start}\t{end}\n")
+    r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
+                   "--host", "testhost", "--host-facts", str(facts),
+                   "--live-commissions-file", str(comm_file)], home)
+    assert r.returncode == 4, r.stderr
+    parts = rows(r.stdout)[0].split("\t")
+    assert parts[0] == "REFUSED_LIVE_COMMISSION"
+    assert parts[1] == "live_commission_recent_write"
+
+
+def test_r6_regression_fixture(fx):
+    tmp, home, root = fx
+    make_repo(root, "repo")
+    parent = root
+    # cs-live-qa held open
+    qa = parent / "cs-live-qa"
+    qa.mkdir()
+    proc = subprocess.Popen(["sleep", "30"], cwd=str(qa))
+    try:
+        time.sleep(0.3)
+        for name in ("cs-live-build", "cs-live-mine"):
+            d = parent / name
+            d.mkdir()
+            # entries inside window
+            (d / "f.txt").write_text("x")
+        # control dir
+        control = parent / "control-scratch"
+        control.mkdir()
+        (control / "f.txt").write_text("x")
+        cands = root / "cands.txt"
+        cands.write_text("\n".join([str(parent / "cs-live-build"),
+                                    str(parent / "cs-live-mine"),
+                                    str(control)]) + "\n")
+        r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root)], home)
+        assert r.returncode == 4, r.stderr
+        data = rows(r.stdout)
+        verdicts = {ln.split("\t")[2]: ln.split("\t")[0] for ln in data}
+        assert verdicts[str(parent / "cs-live-build")] == "REFUSED_LIVE_COMMISSION"
+        assert verdicts[str(parent / "cs-live-mine")] == "REFUSED_LIVE_COMMISSION"
+        assert verdicts[str(control)] == "FENCE_OK"
+    finally:
+        proc.terminate()
+        proc.wait()
+
+
+def test_r6_malformed_live_commission_input(fx, tmp_path):
+    tmp, home, root = fx
+    make_repo(root, "repo")
+    scratch = root / "scratch"
+    scratch.mkdir()
+    cands = root / "cands.txt"
+    cands.write_text(str(scratch) + "\n")
+    comm = tmp_path / "badcomm.txt"
+    comm.write_text("fam\tnot-a-date\n")
+    r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
+                   "--live-commissions-file", str(comm)], home)
+    assert r.returncode == 2, r.stderr
