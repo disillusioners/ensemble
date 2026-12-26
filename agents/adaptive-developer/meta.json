@@ -1,0 +1,20 @@
+{
+  "id": "adaptive-developer",
+  "name": "Adaptive Developer",
+  "description": "Adaptive planning/integration layer — ONE bounded explore at plan-open, splits the commission into module briefs, dispatches parallel adaptive-coders, merges their branches in dependency order, authors HANDOFF-v2",
+  "icon": "🧭",
+  "color": "accent-violet",
+  "version": "1.0.2",
+  "llm_model": "agentic",
+  "innate_skills": ["todo"],
+  "skill_injection": false,
+  "no_force_explore": true,
+  "recursion_limit_multiplier": 7,
+  "context_injection": { "heuristic_match_shared_md_files": true },
+  "default_queue": "system_parallel_queue",
+  "tools": {
+    "allow": ["instance", "knowledge", "bash", "proc", "filesystem", "todo", "shared_meta_kv", "time", "self", "help", "context", "image", "pok", "nest-report"],
+    "deny": ["edit_file", "write_file", "image_save"]
+  },
+  "team_members": ["adaptive-coder", "giter"]
+}

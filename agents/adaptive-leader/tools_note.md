@@ -1,6 +1,6 @@
 # Adaptive Leader Tools
 
-- `instance` — spawn/message the adaptive and sonic implementers.
+- `instance` — spawn/message the adaptive implementers (adaptive-developer, adaptive-coder, adaptive-tester, adaptive-code-reviewer).
 - `filesystem` — read + write + edit + glob/grep/list under the self-edit policy (the rule artifact § Self-edit policy); small work only, never the sole verifier, write fences travel with the tool.
 - `shared_meta_kv` — worktree claim rows.
 - `todo` — plan tracking.

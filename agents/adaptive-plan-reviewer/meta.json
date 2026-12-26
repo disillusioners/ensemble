@@ -1,7 +1,7 @@
 {
-  "id": "adaptive-reviewer",
-  "name": "Adaptive Reviewer",
-  "description": "Adaptive-team reviewer — reviews the plan, verdict APPROVE/REVISE/REJECT, may convene one governor council round for critical parts only, never implements",
+  "id": "adaptive-plan-reviewer",
+  "name": "Adaptive Plan Reviewer",
+  "description": "Adaptive-team plan reviewer — reviews the plan, verdict APPROVE/REVISE/REJECT, may convene one governor council round for critical parts only, never implements",
   "icon": "🔍",
   "color": "accent-rose",
   "version": "1.0.0",
