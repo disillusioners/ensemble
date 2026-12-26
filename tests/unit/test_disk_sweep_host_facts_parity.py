@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import subprocess
 from pathlib import Path
 
@@ -38,7 +37,13 @@ def _run_sh(facts: Path, host: str):
     return status, tuple(protected), tuple(roots), r
 
 
-def _run_py(facts: Path, host: str, monkeypatch=None):
+def _run_py(facts: Path, host: str, monkeypatch):
+    """The daemon-side parse.
+
+    ``monkeypatch`` is a REQUIRED parameter: the daemon resolves its host
+    facts from the ENV, so a caller that did not scope that env would read
+    an AMBIENT host - never silently.
+    """
     monkeypatch.setenv("DISK_SWEEP_FENCE_HOST_FACTS", str(facts))
     monkeypatch.setenv("DISK_SWEEP_FENCE_HOST", host)
     from daemon.services.disk_watchdog import fences as fmod

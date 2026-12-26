@@ -16,7 +16,8 @@ NEW:
 bogus new line that is not in the body
 ```
 EOF
-  python3 - "$tmpdir/doc.md" <<'PY'
+  rc=0
+  if ! python3 - "$tmpdir/doc.md" <<'PY'
 import re, sys
 doc = open(sys.argv[1]).read()
 old_body = "old line\n"
@@ -42,7 +43,12 @@ else:
     print('SELFTEST: correctly failed on bogus NEW block')
     sys.exit(1)
 PY
-  rc=$?
+  then
+    # The self-test is EXPECTED to fail (the bogus NEW hunk is not in the
+    # body): capture the failure WITHOUT letting `set -e` abort the script
+    # before the cleanup below - the temp dir must never leak.
+    rc=1
+  fi
   rm -rf "$tmpdir"
   exit $rc
 fi
