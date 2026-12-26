@@ -28,13 +28,14 @@ OLD:
 ```
 NEW:
 ```
-- **(0) REFUSED_PROTECTED** - if the candidate is (or is under) a protected path, or its basename is `system.img` or matches `*.qcow2`, refuse with `REFUSED_PROTECTED` / reason `protected_path` (exit 4). The protected set is host-keyed via `scripts/maintenance/disk_sweep_host_facts` (no off switch): on the `nea` host it is `/home/nea/reclaim-archive`, the Android `system.img`, the AVD `*.qcow2`, and `/home/nea/opt/vkey-signing`; on this Mac host it is the live install/demo/cache/mod trees; plus the universal basename backstop (`system.img`, `*.qcow2`) and additive `--protected`. The sh fence and the daemon (`daemon/services/disk_watchdog/fences.py`) resolve from the SAME source.
+- **(0) REFUSED_PROTECTED** - if the candidate is (or is under) a protected path, or its basename is `system.img` or matches `*.qcow2`, refuse with `REFUSED_PROTECTED` / reason `protected_path` (exit 4). The protected set is host-keyed via `scripts/maintenance/disk_sweep_host_facts` (no off switch): on the `nea` host it is `/home/nea/reclaim-archive`, the Android `system.img`, the AVD `*.qcow2`, and `/home/nea/opt/vkey-signing`; on this Mac host it is the live install/demo/cache/mod trees; plus the universal basename backstop (`system.img`, `*.qcow2`) and additive `--protected`. The sh fence and the daemon-side fence resolver resolve from the SAME source (one shared facts file).
 ```
 
 ### PROTECTED SET header (old → new)
 OLD:
 ```
 ## PROTECTED SET - extended, never reclaimable
+
 The protected set above (`9router*`, `v0*sidecars-preserved`, systemd/snap-private, `.X11-unix`) is extended by three entries:
 ```
 NEW:

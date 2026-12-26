@@ -226,7 +226,7 @@ Column contract (classify): a HEADER row is emitted first, then one row per
 candidate, tab-separated:
   F4_registration	reason	path
 Allowed values:
-  F4_registration: FENCE_OK | REFUSED_PROTECTED | REFUSED_LINKED_WORKTREE | REFUSED_REGISTERED_WORKTREE | REFUSED_ENUMERATION_ERROR
+  F4_registration: FENCE_OK | REFUSED_PROTECTED | REFUSED_HOST_UNRESOLVED | REFUSED_LINKED_WORKTREE | REFUSED_REGISTERED_WORKTREE | REFUSED_LIVE_COMMISSION | REFUSED_ENUMERATION_ERROR
   reason:          see "Reason values" below - the COMPLETE emitted set (not a
                    partial list: `protected_path` and every enumeration_error
                    sub-reason are documented there)
@@ -674,16 +674,13 @@ LIVE_FAMILIES=""
 LIVE_COMMISSIONS_FILE=""
 HOST_FACTS_FILE="${DISK_SWEEP_FENCE_HOST_FACTS:-}"
 CENSUS_LIST=""
-# DEFAULT-PROTECTED, in code. --protected ADDS to this list; there is NO
-# switch that turns the protected set off (fail-safe).
-#   * /home/nea/reclaim-archive - the archive root: an archive the sweep can
-#     delete is not an archive.
-#   * the Android system.img and the AVD qcow2 - the vkey build environment.
-#   * /home/nea/opt/vkey-signing - the symlink-secret TARGET directory, a HARD
-#     BOUNDARY per agents/giter/skills-template/worktree-reclaim.md RULE 4(b):
-#     "never touched, never counted as reclaimable, never entered by a
-#     removal". It is protected in prose there; this makes it protected in
-#     code. (Deliberate addition, not a review item.)
+# HOST-PROTECTED (host-keyed via scripts/maintenance/disk_sweep_host_facts).
+# The protected set is resolved at runtime from the facts source (single
+# source of truth shared by this fence and the daemon-side resolver); there
+# is NO switch that turns it off. Resolution order: --host > DISK_SWEEP_FENCE_HOST
+# > hostname -s > UNRESOLVED. An unresolved host, empty protected list, or
+# malformed facts source fails closed (every candidate refused). --protected
+# ADDS to this set (additive only).
 PROTECTED_LIST=""
 ROOTS_FROM_ARGS=""
 HAS_ENUM_ERROR=0
@@ -1146,6 +1143,17 @@ if [ -n "${PRINT_HOST_FACTS_KEY:-}" ]; then
     printf 'canonical=%s\n' "$HOST_CANONICAL"
     exit 0
 fi
+
+# Host-facts integrity: sha256 of the evaluated facts file (best-effort).
+HOST_FACTS_SHA=""
+if [ -r "$HOST_FACTS_FILE" ]; then
+    if command -v sha256sum 2>&1 | grep -q .; then
+        HOST_FACTS_SHA=$(sha256sum "$HOST_FACTS_FILE" 2>&1 | cut -d' ' -f1)
+    elif command -v shasum 2>&1 | grep -q .; then
+        HOST_FACTS_SHA=$(shasum -a 256 "$HOST_FACTS_FILE" 2>&1 | cut -d' ' -f1)
+    fi
+fi
+[ -n "$HOST_FACTS_SHA" ] || HOST_FACTS_SHA="unavailable"
 
 # ---------- live commissions input ----------
 # Env: comma-separated families (for the (a) name convention + declared families).
@@ -1639,7 +1647,7 @@ _held_open() {
 _LC_REASON=""
 _is_live_commission() {
     _LC_REASON=""
-    _lc_cand="$1"
+    _lc_cand="${1%/}"
     _lc_cand_lex="$2"
     # (a) default name convention *-live-* on any component/basename, ALWAYS ON.
     _lc_hit=0
@@ -1678,6 +1686,7 @@ EOF
         while IFS= read -r _sib; do
             [ -n "$_sib" ] || continue
             [ -e "$_sib" ] || continue
+            _sib="${_sib%/}"
             _sib_base="${_sib##*/}"
             [ "$_sib_base" = "$_lc_base" ] && continue
             # name-mate: shares stem
@@ -1983,6 +1992,7 @@ EOF
     # provable AT THE READER LAYER: a reader recomputes it from the candidate
     # file and proves the fence saw exactly that set.
     printf '# timestamp=%s\n' "$TS"
+    printf '# host_facts_sha256=%s\n' "$HOST_FACTS_SHA"
     printf '# candidates-file=%s\n' "$CANDIDATES_FILE"
     printf '# candidate-set-digest=%s\n' "$CAND_SET_DIGEST"
     printf '# sources: roots=%s census_files=%s census_paths=%s census_repos=%s repo_args=%s repo_args_repos=%s\n' \

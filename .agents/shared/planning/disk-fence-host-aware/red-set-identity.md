@@ -1,7 +1,7 @@
 # Red-set identity — post-fix-round-1 tip
 
 Base: `f521913e57cc0c7063c6ec2d0291e3f7aa2e9f04` (v0.32.148).
-Tip: `37cdfa2c733d783a468af077a7b0c764c017cbdf` (post-fix-round-1, 6 commits after 4aa311757).
+Tip: `154ea197c6c040eecbd408050893e060489459f1` (post-fix-round-1, 6 commits after 4aa311757).
 
 ## Node-id table (base f521913e5 vs tip 37cdfa2c7)
 
@@ -37,6 +37,8 @@ Cause: interpreter pin (`/home/nea/ensemble-src/.venv/bin/python` vs the bare in
 
 ### Residuals at tip (base-identical/environmental, non-blocking)
 - `tests/unit/test_disk_sweep_fence.py::test_lane_disk_sweep_marker_integrity` — requires a `<!-- BEGIN ADDED 2026-12-25 -->` block that base lacks; per adjudication, not fabricated; left red.
+- `tests/unit/test_packs_row_citations.py::test_packs_fence_row_cites_only_existing_nodes` — pre-existing red (PACKS.md cites `disk_class_tmp_unattended.py`); lane-unchanged.
+- Chain test `test_r6_host_resolution_chain_hostname_failure_unresolved`: introduced red in `1f786d15e` (setdefault pin defeated premise), fixed in this pass (`<this commit>`).
 - 4 nea-host-only skips remain (protected paths absent on Mac).
 
 ## M1 full explanation

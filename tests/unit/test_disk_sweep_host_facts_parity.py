@@ -38,9 +38,13 @@ def _run_sh(facts: Path, host: str):
     return status, tuple(protected), tuple(roots), r
 
 
-def _run_py(facts: Path, host: str):
-    os.environ["DISK_SWEEP_FENCE_HOST_FACTS"] = str(facts)
-    os.environ["DISK_SWEEP_FENCE_HOST"] = host
+def _run_py(facts: Path, host: str, monkeypatch=None):
+    if monkeypatch is not None:
+        monkeypatch.setenv("DISK_SWEEP_FENCE_HOST_FACTS", str(facts))
+        monkeypatch.setenv("DISK_SWEEP_FENCE_HOST", host)
+    else:
+        os.environ["DISK_SWEEP_FENCE_HOST_FACTS"] = str(facts)
+        os.environ["DISK_SWEEP_FENCE_HOST"] = host
     from daemon.services.disk_watchdog import fences as fmod
     import importlib
     importlib.reload(fmod)
@@ -64,25 +68,25 @@ CASES = {
 
 
 @pytest.mark.parametrize("name,body", list(CASES.items()))
-def test_dual_parse_parity(tmp_path, name, body):
+def test_dual_parse_parity(tmp_path, monkeypatch, name, body):
     facts = tmp_path / f"{name}.facts"
     facts.write_bytes(body.encode())
     # normalize CRLF written as bytes already
     for host in ("nea", "mac", "unknownhost"):
         sh_status, sh_prot, sh_roots, sh_r = _run_sh(facts, host)
-        py_status, py_prot, _ = _run_py(facts, host)
+        py_status, py_prot, _ = _run_py(facts, host, monkeypatch)
         assert sh_status == py_status, (name, host, sh_status, py_status)
         assert sh_prot == py_prot, (name, host, sh_prot, py_prot)
 
 
-def test_host_facts_empty_file_refuses_all(tmp_path):
+def test_host_facts_empty_file_refuses_all(tmp_path, monkeypatch):
     facts = tmp_path / "empty.facts"
     facts.write_bytes(b"")
     sh_status, sh_prot, sh_roots, sh_r = _run_sh(facts, "nea")
     assert sh_status != "ok"
     # daemon side
-    os.environ["DISK_SWEEP_FENCE_HOST_FACTS"] = str(facts)
-    os.environ["DISK_SWEEP_FENCE_HOST"] = "nea"
+    monkeypatch.setenv("DISK_SWEEP_FENCE_HOST_FACTS", str(facts))
+    monkeypatch.setenv("DISK_SWEEP_FENCE_HOST", "nea")
     from daemon.services.disk_watchdog import fences as fmod
     import importlib
     importlib.reload(fmod)
@@ -90,10 +94,10 @@ def test_host_facts_empty_file_refuses_all(tmp_path):
     assert status != "ok"
 
 
-def test_daemon_missing_facts_unresolved(tmp_path):
+def test_daemon_missing_facts_unresolved(tmp_path, monkeypatch):
     facts = tmp_path / "nope.facts"  # does not exist
-    os.environ["DISK_SWEEP_FENCE_HOST_FACTS"] = str(facts)
-    os.environ["DISK_SWEEP_FENCE_HOST"] = "nea"
+    monkeypatch.setenv("DISK_SWEEP_FENCE_HOST_FACTS", str(facts))
+    monkeypatch.setenv("DISK_SWEEP_FENCE_HOST", "nea")
     from daemon.services.disk_watchdog import fences as fmod
     import importlib
     importlib.reload(fmod)
@@ -101,9 +105,9 @@ def test_daemon_missing_facts_unresolved(tmp_path):
     assert status == "malformed"  # missing file => malformed in py
 
 
-def test_daemon_resolves_nea_record():
-    os.environ["DISK_SWEEP_FENCE_HOST_FACTS"] = str(FACTS_DEFAULT)
-    os.environ["DISK_SWEEP_FENCE_HOST"] = "nea"
+def test_daemon_resolves_nea_record(monkeypatch):
+    monkeypatch.setenv("DISK_SWEEP_FENCE_HOST_FACTS", str(FACTS_DEFAULT))
+    monkeypatch.setenv("DISK_SWEEP_FENCE_HOST", "nea")
     from daemon.services.disk_watchdog import fences as fmod
     import importlib
     importlib.reload(fmod)

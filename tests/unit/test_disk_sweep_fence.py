@@ -1612,8 +1612,11 @@ def test_req2_credential_tree_is_default_protected(fx):
         assert parts[1] == "protected_path", parts
 
 
-@_nea_only
-def test_req2_stdout_receipt_summary_matches_rows(fx):
+@pytest.mark.parametrize("host_key,protected_literal", [
+    ("nea", "/home/nea/reclaim-archive/"),
+    ("mac", "/Users/nguyenminhkha/agents-ensemble/"),
+])
+def test_req2_stdout_receipt_summary_matches_rows(fx, host_key, protected_literal):
     tmp, home, root = fx
     repo = make_repo(root, "repo")
     wt = root / "wt_linked"
@@ -1623,10 +1626,11 @@ def test_req2_stdout_receipt_summary_matches_rows(fx):
     extra_prot = root / "extra-protected"
     extra_prot.mkdir()
     cands = root / "cands.txt"
-    cands.write_text(f"{scratch}\n{wt}\n/home/nea/reclaim-archive/\n")
+    cands.write_text(f"{scratch}\n{wt}\n{protected_literal}\n")
     r = run_fence(
         ["--classify", "--candidates", str(cands), "--root", str(root),
-         "--max-depth", "3", "--protected", str(extra_prot)],
+         "--max-depth", "3", "--protected", str(extra_prot),
+         "--host", host_key, "--host-facts", str(REPO_ROOT / "scripts" / "maintenance" / "disk_sweep_host_facts")],
         home,
     )
     assert r.returncode == 4, r.stderr
@@ -1659,12 +1663,20 @@ def test_req2_stdout_receipt_summary_matches_rows(fx):
     assert len(flags) == 1, r.stdout
     assert "--root %s" % root in flags[0], flags[0]
     assert "--max-depth 3" in flags[0], flags[0]
-    for p in ("/home/nea/reclaim-archive",
-              "/home/nea/opt/android-build/sdk/system-images/android-34/google_apis/x86_64/system.img",
-              "/home/nea/.android/avd/vkey36.avd/userdata-qemu.img.qcow2",
-              "/home/nea/opt/vkey-signing",
-              str(extra_prot)):
-        assert "--protected %s" % p in flags[0], (p, flags[0])
+    if host_key == "nea":
+        expected_protected = ["/home/nea/reclaim-archive",
+            "/home/nea/opt/android-build/sdk/system-images/android-34/google_apis/x86_64/system.img",
+            "/home/nea/.android/avd/vkey36.avd/userdata-qemu.img.qcow2",
+            "/home/nea/opt/vkey-signing"]
+    else:
+        expected_protected = ["/Users/nguyenminhkha/agents-ensemble",
+            "/Users/nguyenminhkha/agents-ensemble-demo",
+            "/Users/nguyenminhkha/.cache/ari-patrol-evidence",
+            "/Users/nguyenminhkha/.cache/trivy-db",
+            "/Users/nguyenminhkha/.cache/osv-go-db",
+            "/Users/nguyenminhkha/go/pkg/mod"]
+    for pth in expected_protected + [str(extra_prot)]:
+        assert "--protected %s" % pth in flags[0], (pth, flags[0])
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -2293,7 +2305,7 @@ def test_r6_host_resolution_chain_hostname_failure_unresolved(fx):
                 pass
     r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
                    "--host-facts", _facts_override()], home,
-                  extra_env={"PATH": str(bindir)})
+                  extra_env={"PATH": str(bindir), "DISK_SWEEP_FENCE_HOST": ""})
     assert r.returncode == 3, r.stderr
 
 
@@ -2389,6 +2401,28 @@ def test_r6_fence4_b_lsof_timeout(fx):
     assert rows(r.stdout)[0].split("\t")[0] == "REFUSED_LIVE_COMMISSION"
 
 
+def test_r6_fence4_b_trailing_slash(fx):
+    tmp, home, root = fx
+    make_repo(root, "repo")
+    parent = root
+    cand = parent / "cs-live"
+    cand.mkdir()
+    sib = parent / "cs-live-qa"
+    sib.mkdir()
+    cands = root / "cands.txt"
+    cands.write_text(str(cand) + "/\n")
+    proc = __import__("subprocess").Popen(["sleep", "30"], cwd=str(sib))
+    try:
+        __import__("time").sleep(0.3)
+        r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root)], home)
+        assert r.returncode == 4, r.stderr
+        parts = rows(r.stdout)[0].split("\t")
+        assert parts[0] == "REFUSED_LIVE_COMMISSION"
+    finally:
+        proc.terminate()
+        proc.wait()
+
+
 def test_r6_fence4_c_only(fx, tmp_path):
     tmp, home, root = fx
     make_repo(root, "repo")
@@ -2453,6 +2487,9 @@ def test_r6_regression_fixture(fx):
         assert verdicts[str(parent / "cs-live-build")] == "REFUSED_LIVE_COMMISSION"
         assert verdicts[str(parent / "cs-live-mine")] == "REFUSED_LIVE_COMMISSION"
         assert verdicts[str(control)] == "FENCE_OK"
+        lc_line = [l for l in r.stdout.split("\n") if l.startswith("# refused_by_reason:")]
+        assert lc_line, r.stdout
+        assert "live_commission=2" in lc_line[0] or "live_commission=3" in lc_line[0], lc_line[0]
     finally:
         proc.terminate()
         proc.wait()
@@ -2491,6 +2528,49 @@ def test_r6_fence4_c_hit(fx, tmp_path):
     r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
                    "--host", "testhost", "--host-facts", str(facts),
                    "--live-commissions-file", str(comm)], home)
+    assert r.returncode == 4, r.stderr
+    parts = rows(r.stdout)[0].split("\t")
+    assert parts[0] == "REFUSED_LIVE_COMMISSION"
+    assert parts[1] == "live_commission_recent_write"
+
+
+def test_r6_fence4_c_find_failure_is_hit(fx, tmp_path):
+    tmp, home, root = fx
+    make_repo(root, "repo")
+    cand = root / "scratch"
+    cand.mkdir()
+    (cand / "inner.txt").write_text("x")
+    cands = root / "cands.txt"
+    cands.write_text(str(cand) + "\n")
+    facts = tmp_path / "facts"
+    facts.write_text("host testhost\nprotected testhost /tmp/protected-dummy\n")
+    from datetime import datetime, timezone, timedelta
+    now = datetime.now(timezone.utc)
+    start = (now - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    end = (now + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    comm = tmp_path / "comm.txt"
+    comm.write_text(f"scratch\t{start}\t{end}\n")
+    bindir = root / "bin"
+    bindir.mkdir()
+    for c in ("sh", "dash", "sort", "sed", "awk", "printf", "cut",
+              "dirname", "timeout", "date", "grep", "git", "realpath", "readlink", "tr"):
+        src = __import__("shutil").which(c)
+        if src:
+            try:
+                (bindir / c).symlink_to(src)
+            except FileExistsError:
+                pass
+    # find exits 137 with empty output
+    try:
+        (bindir / "find").unlink()
+    except FileNotFoundError:
+        pass
+    (bindir / "find").write_text("#!/bin/sh\ncase \"$*\" in *scratch*) exit 137 ;; esac\nexec /usr/bin/find \"$@\"\n")
+    __import__("os").chmod(bindir / "find", 0o755)
+    r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
+                   "--host", "testhost", "--host-facts", str(facts),
+                   "--live-commissions-file", str(comm)],
+                  home, extra_env={"PATH": str(bindir)})
     assert r.returncode == 4, r.stderr
     parts = rows(r.stdout)[0].split("\t")
     assert parts[0] == "REFUSED_LIVE_COMMISSION"
