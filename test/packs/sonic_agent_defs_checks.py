@@ -1586,10 +1586,7 @@ def a30_twin_copies(fx: Fixture) -> None:
             raise CheckFailure("A30", f"{rel}: team_members must be a list")
         rule_text = fx.texts.get(f"agents/{agent}/rule.md", "")
         if not rule_text:
-            # fall back to disk
-            rp = agent_dir / "rule.md"
-            if rp.is_file():
-                rule_text = rp.read_text(encoding="utf-8")
+            raise CheckFailure("A30", f"agents/{agent}/rule.md: missing or unreadable")
         if not rule_text.endswith(TWIN_DUTY_BLOCK):
             raise CheckFailure("A30", f"{agent}/rule.md: duty block must be byte-identical and last")
         if rule_text.count("## Reporting Anomalies") != 1:
