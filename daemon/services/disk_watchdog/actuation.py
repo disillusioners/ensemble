@@ -802,6 +802,33 @@ class Actuator:
                 },
             )
         _gv = getattr(_guard_verdict, "verdict", None)
+        if _gv is None:
+            # Fail-closed: a guard verdict object with NO usable verdict
+            # (the `.verdict` attribute MISSING, or explicitly None) is
+            # NEVER an OK — an unreadable verdict must REFUSE, never
+            # proceed. Same DispatchResult shape as the None-verdict
+            # refusal above.
+            try:
+                from .skill_head_guard import KIND_LANE_SKILL as _KLS
+            except Exception:  # noqa: BLE001
+                _KLS = {}
+            _sn = getattr(_guard_verdict, "skill_name", "") or _KLS.get(
+                kind, ""
+            )
+            return DispatchResult(
+                dispatched=False,
+                refused_reason=(
+                    "refused: SKILL_HEAD_UNKNOWN — skill-head guard "
+                    "returned an object with no usable verdict "
+                    f"(type {type(_guard_verdict).__name__})"
+                ),
+                detail={
+                    "skill_head_guard": {
+                        "verdict": "SKILL_HEAD_UNKNOWN",
+                        "skill_name": _sn,
+                    }
+                },
+            )
         if _gv is not None and _gv != "OK":
             try:
                 from .skill_head_guard import KIND_LANE_SKILL as _KLS
