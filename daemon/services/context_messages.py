@@ -123,6 +123,15 @@ from .pok_context import (
     _read_instance_metadata,
     build_pok_context_message,
 )
+# ── Empress_Love Part 2: the daemon-injected prompt block for ari ──
+from .empress_love_context import (
+    CONTEXT_KIND_EMPRESS_LOVE,
+    EMPRESS_LOVE_BLOCK_MAX_BYTES,
+    EMPRESS_LOVE_TITLE,
+    _maybe_empress_love_context_message,
+    build_empress_love_context_message,
+    empress_love_block_state_in,
+)
 # ── chat-bound-instance-lifecycle P4a: the successor's opening-context
 # block is RE-EXPORTED here so the historical import surface is
 # unchanged (the POK-seam pattern — a move/re-export, not a fork).
@@ -3018,6 +3027,20 @@ async def assemble_context_messages(
         if pok_refresh_msg is not None:
             persistent_after_inject.append(pok_refresh_msg)
 
+        # ── Empress_Love block (Part 2) — PERSISTENT, every-turn gate ──
+        # Ari-only (the seam gates on agent_meta.id == "ari"); built
+        # on demand, never-raise. Appended to the SAME list as the POK
+        # refresh block above.
+        empress_love_refresh_msg = await _maybe_empress_love_context_message(
+            instance_id=instance_id,
+            agent_meta=agent_meta,
+            manager=manager,
+            instance_repository=instance_repository,
+            user_query=user_query,
+        )
+        if empress_love_refresh_msg is not None:
+            persistent_after_inject.append(empress_love_refresh_msg)
+
         # ── JOINED-ROOM block (agent group chat P5) — PERSISTENT, every turn ──
         # The "system message = guidelines + short digest ONLY; full
         # history behind the read tool" ruling (architecture §5). The
@@ -3176,6 +3199,21 @@ async def assemble_context_messages(
         )
         if pok_msg is not None:
             persistent_msgs.append(pok_msg)
+
+    # ── Empress_Love block (Part 2) — PERSISTENT, TOP LEVEL ──
+    # Ari-only (the seam gates on agent_meta.id == "ari"); built on
+    # demand, never-raise. Runs for EVERY project (default and
+    # non-default) on turn 1 — NOT project-gated (Ari is unscoped).
+    # Appended to persistent_msgs after the project/scope-guide block.
+    empress_love_msg = await _maybe_empress_love_context_message(
+        instance_id=instance_id,
+        agent_meta=agent_meta,
+        manager=manager,
+        instance_repository=instance_repository,
+        user_query=user_query,
+    )
+    if empress_love_msg is not None:
+        persistent_msgs.append(empress_love_msg)
 
     # ── 2. Shared context (RAG) message — PERSISTENT ──
     # Gate the entire RAG path on ``context_injection.heuristic_match_shared_md_files``
@@ -3474,6 +3512,9 @@ __all__ = [
     "MEMOIR_REFRESH_BLOCK_TITLE",
     "MEMOIR_REFRESH_SOURCE",
     "CONTEXT_KIND_POK",
+    "CONTEXT_KIND_EMPRESS_LOVE",
+    "EMPRESS_LOVE_TITLE",
+    "EMPRESS_LOVE_BLOCK_MAX_BYTES",
     # Agent group chat P5 — the joined-room block
     "CONTEXT_KIND_JOINED_ROOM",
     "ROOM_GUIDELINES_TEXT",
@@ -3494,6 +3535,7 @@ __all__ = [
     "auto_load_skills_message_id",
     "build_skills_message",
     "build_pok_context_message",
+    "build_empress_love_context_message",
     # Snapshot digest seam (PR4 — read/consume side)
     "render_snapshot_digest_body",
     "cap_snapshot_digest_for_injection",

@@ -5942,6 +5942,49 @@ class InstanceMessagingService:
                         f"in place)"
                     )
 
+                # ── Empress_Love delivery-state marker (Part 2, AM-22) ──
+                # THE WRITE SITE IS THE CONSUMER. ``assemble_context_messages``
+                # BUILDS ONLY: the graph path discards the persistent half,
+                # so a builder-written marker would consume it on a
+                # thrown-away block. The marker is written HERE — inside
+                # ``if not is_retry:`` AFTER the assemble call — and ONLY
+                # after the returned persistent half is CONFIRMED to carry
+                # the Empress_Love block (ON or OFF supersede). Detection
+                # is content-deterministic: the OFF body is the fixed
+                # ``render_off_text()`` string; both share the stable id.
+                # A failed write is swallowed: the seam reads the marker
+                # fresh each assembly and the stable id supersedes in
+                # place, so the failure self-heals next turn.
+                # NOTE: this marker is a DELIVERY state ("an ON block was
+                # delivered"), NEVER an authorization input — it can never
+                # arm the flag.
+                try:
+                    from .empress_love_context import (  # noqa: PLC0415
+                        empress_love_block_state_in,
+                    )
+
+                    _empress_state = empress_love_block_state_in(_persistent_msgs)
+                    if _empress_state in ("on", "off"):
+                        await asyncio.to_thread(
+                            self._manager._instance_repository.set_metadata,
+                            instance_id,
+                            "empress_love_block_state",
+                            _empress_state,
+                        )
+                        logger.info(
+                            f"[Empress_Love] block delivered for "
+                            f"{instance_id[:8]}... — delivery-state marker "
+                            f"(empress_love_block_state={_empress_state}) "
+                            f"written"
+                        )
+                except Exception as exc:
+                    logger.warning(
+                        f"[Empress_Love] delivery-state marker write failed "
+                        f"for {instance_id[:8]}...: {exc} — the block may "
+                        f"re-deliver next turn (the stable id supersedes "
+                        f"in place)"
+                    )
+
                 # ── SUPERSESSION opening-context once-flag (P4a, §2.8) ──
                 # The assembler BUILDS ONLY; the WRITE is here, after
                 # the returned persistent half is CONFIRMED to carry the
