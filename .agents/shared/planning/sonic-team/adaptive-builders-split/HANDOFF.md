@@ -14,6 +14,10 @@ that push; the concurrent REPAIR lane had not moved the trunk) · wave-1 tip
 re-confirmed it unmoved) · **tip = the commit that carries THIS HANDOFF** (wave-2 parity/comment commits:
 `a43ff514f` Addendum B + C, `75363408c` the discriminating pre-flight pin) · verification range
 `72797808e..<tip>`. NO release tag, NO stage, NO promote (fence).
+**Wave 3 (the commission's ONE fix attempt — reviewer `REVIEW: NEEDS-REVISION`, tester `TEST: PASS`):** merged_onto
+`327c85243bf49224e8cb126185e1aeeac31975b9` (= `origin/latest` when the fix wave started; `git fetch` +
+`ls-remote` re-confirmed the trunk unmoved) · fix commits `27609986b` (A30 counter-mutation legs + the two
+comment ledgers) and the HANDOFF commit that carries this file · verification range `72797808e..<tip>`.`
 
 **READ THE HANDOFF WITHOUT A WORKTREE** (the canonical checkout sits on a maintenance branch and the task
 worktree is closed by the Close Gate): `git -C /home/nea/ensemble-src show <tip>:.agents/shared/planning/sonic-team/adaptive-builders-split/HANDOFF.md`
@@ -28,7 +32,7 @@ Union at the FINAL tip: **56 files** (`git diff --name-only 72797808e..<tip>`, m
 re-touch wave-1 files (the pack + the aegis test) and seven of which are new. The wave-2 diff against its
 own base is 9 files + this HANDOFF (10).
 
-- **M1 adaptive-agents** (`agents/**` only) — 24 files: `agents/adaptive-developer/{meta.json,rule.md,soul.md,tools_note.md,workflow.md}` (NEW), `agents/adaptive-coder/{…}` (NEW), `agents/adaptive-tester/{…}` (NEW), `agents/adaptive-code-reviewer/{…}` (NEW), `agents/adaptive-reviewer/*` → `agents/adaptive-plan-reviewer/*` (git-tracked rename, 5 files), `agents/adaptive-leader/{meta.json,rule.md,tools_note.md,workflow.md}`, `agents/adaptive-planner/{meta.json,rule.md,soul.md,workflow.md}`, `agents/.prompt-artifacts.sha256` (re-stamped by the HOUSE generator in the SAME commit).
+- **M1 adaptive-agents** (`agents/**` only) — **34 files** (20 new + 5 renamed + 4 leader + 4 planner + 1 baseline): `agents/adaptive-developer/{meta.json,rule.md,soul.md,tools_note.md,workflow.md}` (NEW), `agents/adaptive-coder/{…}` (NEW), `agents/adaptive-tester/{…}` (NEW), `agents/adaptive-code-reviewer/{…}` (NEW), `agents/adaptive-reviewer/*` → `agents/adaptive-plan-reviewer/*` (git-tracked rename, 5 files), `agents/adaptive-leader/{meta.json,rule.md,tools_note.md,workflow.md}`, `agents/adaptive-planner/{meta.json,rule.md,soul.md,workflow.md}`, `agents/.prompt-artifacts.sha256` (re-stamped by the HOUSE generator in the SAME commit).
 - **M2 adaptive-pins** (8 files) — `tests/unit/agents/test_adaptive_team.py`, `test/packs/sonic_agent_defs_checks.py`, `tests/unit/test_anomaly_report_duty_prompts.py`, `tests/unit/test_anomaly_report_grant_pins.py`, `tests/unit/test_pok_grant_pins.py`, `tests/unit/agents/test_aegis_security_family.py`, `tests/unit/tools/test_job_tool_resolution_loss.py`, `.agents/tester/PACKS.md`.
 - **M2b adaptive-pins bounce fix** (5 files) — `tests/unit/test_anomaly_report_duty_prompts.py`, `tests/unit/agents/test_futurer_agent.py`, `tests/unit/agents/test_ba_agent.py`, `tests/unit/test_snapshot_agent_spaces.py`, `tests/unit/tools/test_snapshot_tools.py`.
 - **M3 adaptive-docs** (2 files) — `docs/guidelines/guideline-three-team-routing.md`, `.agents/shared/planning/sonic-team/adaptive-team/HANDOFF.md` (APPEND-ONLY truth section).
@@ -48,7 +52,17 @@ Nothing else: `daemon/**`, `config.yaml`, `scripts/**`, `agents/ari/**`, `agents
 6. **Pins re-pinned** (values only, no gate weakened): duty walk 59→63 / 57→61 · anomaly-report explicit grants 57→61 · pok explicit grants 56→60 · meta-bearing dirs 59→63 (×3 files) · job/mission zero-count 52→56 · job census dirs 59→63 · baseline rows 233→249 (×4 files) · adaptive-leader frozen 21-list · `ADAPTIVE_AGENTS` → `adaptive-plan-reviewer` · snapshot-enabled agent set → the 11 true entries (×2 files) · NEW model pin for `adaptive-planner` / `adaptive-plan-reviewer` == `agentic`.
 7. **New A30 TWIN group** in `test/packs/sonic_agent_defs_checks.py` — applies the house agent-definition CONTRACT to the four copies (meta parses, allow non-empty, `nest-report` last, `pok` immediately before it, llm_model in the allowed set, duty block byte-identical and last). Deliberately NOT a copy-vs-source equality pin: the copies must stay free to diverge.
 8. **`.agents/tester/PACKS.md`** — the adaptive-team block updated (planner is agentic; reviewer renamed) and a new NEWEST-FIRST block registers the four new agents + the census.
-9. **Docs** — `docs/guidelines/guideline-three-team-routing.md`: the 21-member bench list rewritten to the new roster + a dated 2026-12-26 roster-update note (copies identical by construction, free to diverge later). `.agents/shared/planning/sonic-team/adaptive-team/HANDOFF.md`: APPEND-ONLY dated "ROSTER UPDATE — 2026-12-26" section that explicitly supersedes earlier roster statements. **No dated history record was rewritten** (plan-v1/v2, loop-rerun, PROOF-PLAN-REVIEW-LOOP, verdict-cycle1/2, DISPATCHER-MAP, decisions.md, CHANGELOG, releases/ — byte-identical).
+9. **Wave 3 (fix attempt) — the pack's A30 assertion now HAS counter-mutation legs.** The reviewer's blocking
+   defect: A30 (`a30_twin_copies`) was registered in `ASSERTIONS` but had NO leg in `_mutation_legs()` — the only
+   one of 28 assertions without one, which made the pack's `--self-test` contract (every assertion proven RED under
+   a planted mutation; a GREEN leg is a FAIL, never a skip) vacuous for A30. Fix in `27609986b`: two legs added on
+   the self-test's own synthetic TWIN fixture — `A30-twin-drop-pok` (drops `pok` from one twin's `tools.allow` so
+   `nest-report` is no longer immediately preceded by it → A30 raises "'pok' must immediately precede 'nest-report'")
+   and `A30-twin-corrupt-duty-block` (appends trailing text to one twin's `rule.md` → A30 raises "duty block must be
+   byte-identical and last"). Both proven RED by `--self-test`; the negative demonstration below proves they are
+   A30's own. The same commit added the two dated comment-ledger lines (233 → 249) above `EXPECTED_BASELINE_ROWS`
+   in `test/packs/sonic_agent_defs_checks.py` and `tests/unit/agents/test_aegis_security_family.py` (comments only).
+10. **Docs** — `docs/guidelines/guideline-three-team-routing.md`: the 21-member bench list rewritten to the new roster + a dated 2026-12-26 roster-update note (copies identical by construction, free to diverge later). `.agents/shared/planning/sonic-team/adaptive-team/HANDOFF.md`: APPEND-ONLY dated "ROSTER UPDATE — 2026-12-26" section that explicitly supersedes earlier roster statements. **No dated history record was rewritten** (plan-v1/v2, loop-rerun, PROOF-PLAN-REVIEW-LOOP, verdict-cycle1/2, DISPATCHER-MAP, decisions.md, CHANGELOG, releases/ — byte-identical).
 
 ### Normalised token list (the identity proof's contract)
 
@@ -126,6 +140,13 @@ Per pair the DESCRIPTION is its own named token: `adaptive-developer` "Adaptive 
 6. **The copies inherit their sources' pre-existing "bare `.md` filename token" violations** — 6 of the 16 new prompt files trip the same guard their source trips (`adaptive-developer/{rule,tools_note,workflow}.md` ← `sonic-developer/*`; `adaptive-tester/{rule,workflow}.md` ← `sonic-tester/*`; `adaptive-code-reviewer/workflow.md` ← `sonic-reviewer/workflow.md`), with IDENTICAL token sets (verified). Same class, no new class — but a reviewer may want them fixed in BOTH lanes later.
 7. **The pack's A9 fence leg stays RED** (`AGENTS_FENCE_BASE = 3f45cd6dd`) — pre-existing at base and structurally unsatisfiable for any lane that edits `agents/`. Not weakened, not fixed, disclosed.
 8. **Pre-existing reds that remain** (measured, not introduced here): the duty/grant seal maps, the POK vocabulary artifact pair + ari-tail ordering, `test_skill_roster_manifest` (3), the `tool_usage_digest` allow-list pin, `test_blueprint_scope` (2), the persona-lore non-vacuity assertion, `test_agents_api` (2), `test_skill_keeper_read_scope` (2), `test_ephemeral_bash_tripwire::test_exactly_11_bash_only_writers`, and the A9/A12/A25/A26/A27 pack legs.
+   **Undisclosed drift now recorded (reviewer finding):** that tripwire was ALREADY red at base, and this lane's
+   copies ENLARGE its bash-only writer roster by two — measured on the tip it is
+   `['adaptive-code-reviewer', 'adaptive-developer', 'aegis', 'approver', 'approver[v2]', 'ari', 'canary', 'cracker',
+   'hacker', 'sonic-developer', 'sonic-reviewer', 'sweeper']` against the pinned `DESIGN_BASH_ONLY` (11). Both copies
+   hold `bash` and no write path, so they belong to that roster by the same rule as their sonic twins. Same class,
+   pre-existing red, enlarged roster — NOT introduced here, and NOT re-pinned (the pin belongs to the
+   ephemeral-bash lane; re-pinning it here would hide that lane's own drift).
 9. **One pre-existing red was CLEARED as a side effect** (disclosed, strict improvement): `tests/unit/test_snapshot_agent_spaces.py::TestEnumerationStability::test_pinned_expected_set` was RED at base (the pin listed 5 of the 9 real snapshot-enabled agents — the video-team omission). Re-pinning it to the 11 true entries (base 9 + `adaptive-code-reviewer` + `adaptive-tester`) made it GREEN. The sibling pin `tests/unit/tools/test_snapshot_tools.py::…::test_gate_flag_enabled_on_targets` was GREEN at base with 9 entries and had to move to the same 11.
 10. **House contract labels are deliberately retained inside the copies** — if the house renames `[sonic-bash-rule-v1]`, `SONIC-INTEGRATION:`, `SONIC-VERDICT:` or the `sonic-team/` planning path, the adaptive copies must move in the same change.
 11. **FIXED (wave 2, Addendum B).** The two stale comments that still named the old id are gone: commit
@@ -148,7 +169,19 @@ Run on the merged tree (`feature/adaptive-builders-split`, merged_onto `72797808
 5. **adaptive-planner model: coding → agentic** (`agents/adaptive-planner/meta.json`), pinned by `tests/unit/agents/test_adaptive_team.py::test_adaptive_planner_and_plan_reviewer_llm_model_agentic`. The adaptive-team model map after this lane: adaptive-leader agentic · adaptive-planner agentic · adaptive-plan-reviewer agentic · adaptive-developer agentic · adaptive-code-reviewer agentic · adaptive-coder coding · adaptive-tester coding.
 6. **The adaptive plan → review loop's own tests still pass with the copies** — `pytest tests/unit/test_adaptive_loop_guard.py tests/unit/agents/test_adaptive_team.py` → **36 passed**; `bash test/packs/adaptive_loop_guard_bridge_test.sh` → **RESULT: PASS (19 passed)**, SHIPPED-EVIDENCE-CROSS-CHECK: AGREE.
 7. **Structural identity diffs** — the scratch artifact applies the normalised token list to each source text and asserts byte-identity with the copy: `python3 /home/nea/.ens-scratch/adaptive-proof/identity_proof.py <tree> 72797808e` → **IDENTITY PROOF: PASS** — 5 pairs × 5 files, every one OK: `sonic-developer→adaptive-developer` OK meta.json/rule.md/soul.md/tools_note.md/workflow.md · `sonic-coder→adaptive-coder` OK ×5 · `sonic-tester→adaptive-tester` OK ×5 · `sonic-reviewer→adaptive-code-reviewer` OK ×5 · `adaptive-reviewer→adaptive-plan-reviewer` OK ×5. The normalised token list is the one printed in "What changed".
-8. **Net-new reds: 0** (broad affected set, 21 test paths; measured in a REAL git tree — a `--shared` clone of the repo checked out at `72797808e` for the base, the merged tree for the after): BASE **37 failed / 3206 passed / 8 skipped** → FINAL **42 failed / 3298 passed / 8 skipped**. **Failing-NODE set diff: 0 net-new** (`comm -13` over the normalised failing sets is empty) and **1 base red FIXED** (`test_snapshot_agent_spaces.py::…::test_pinned_expected_set`). The +5 count delta is exactly **+6** failing instances of the PARAMETRIZED `test_no_bare_md_filename_tokens_in_prompts` (the scan now covers 16 more `.md` files; all six are copies whose SOURCES trip the same guard with IDENTICAL tokens — Known risks #5) **− 1** fixed node. The persona-lore failure body is byte-identical in both runs (488 = 488 occurrences).
+8. **Net-new reds — stated in BOTH forms (never a bare "0"):**
+   (i) **Normalised failing-CLASS diff** (parametrisation collapsed) = **0 new classes / 1 fixed class**.
+   (ii) **Raw parametrised NODE ids** (path-level normalisation) = **+6 new nodes / 1 fixed node** — all six are
+   `test_prompt_section_reference_integrity.py::test_no_bare_md_filename_tokens_in_prompts[…]` on
+   `agents/adaptive-code-reviewer/workflow.md`, `agents/adaptive-developer/{rule,tools_note,workflow}.md`,
+   `agents/adaptive-tester/{rule,workflow}.md`; each trips the SAME guard with the IDENTICAL token set
+   `['HANDOFF.md']` as its already-red sonic source — **inherited-by-construction**, same class, no new class
+   (Known risks #6). The one fixed node is
+   `test_snapshot_agent_spaces.py::TestEnumerationStability::test_pinned_expected_set` (Known risks #9).
+   Numbers over the broad affected set (21 test paths; measured in REAL git trees — a `--shared` clone at
+   `72797808e` for the base, the merged tree for the after): BASE **37 failed / 3206 passed / 8 skipped** → FINAL
+   **42 failed / 3298 passed / 8 skipped**; the +5 = **+6 inherited nodes − 1 fixed node**. The persona-lore failure
+   body is byte-identical in both runs (488 = 488 occurrences).
 9. **The pack** — `python3 test/packs/sonic_agent_defs_checks.py --static` → FAIL on the SAME five legs as base (A9 fence drift, A12, A25, A26, A27) with **A30 (the new TWIN group) PASS**; `--self-test` → PASS; `--real` → PASS (A2-real: discovery + sonic-leader spawns its 9 + developer spawns its coder + deny-by-default).
 10. **Baseline** — `python3 scripts/protection/generate_prompt_artifact_baseline.py --check --tree .` → `PROMPT-BASELINE: OK — 249 versioned artifact(s) match .prompt-artifacts.sha256`, rc=0.
 11. **Every pin re-pinned** (file → node → before → after):
@@ -175,7 +208,7 @@ Run on the merged tree (`feature/adaptive-builders-split`, merged_onto `72797808
     comment** (the two comments that did were fixed in wave 2).
 13. **Docs updated** — `docs/guidelines/guideline-three-team-routing.md` (21-member bench roster + the dated roster-update note) · `.agents/shared/planning/sonic-team/adaptive-team/HANDOFF.md` (append-only dated "ROSTER UPDATE — 2026-12-26" section; the `adaptive-reviewer` mention count is unchanged at 3, proving no dated line was rewritten).
 14. **Peak worktrees + bytes** — the commission's ≤2 fence held at all times: **2 worktrees alive** (`/home/nea/ensemble-src-wt-adaptive-agents` 453 MB — the integration tree; and the second tree, reused across waves for M2 then M3, 453 MB) ⇒ **906 MB peak tree footprint**; wave 2 added **1 tree (453 MB)** for the parity work and the cumulative
-peak stayed **≤2 trees / 906 MB live at any moment** (wave 1's second tree was closed before wave 2 opened). Disposable scratch outside the worktrees: a `git archive` base copy (454 MB) and a `--shared` base clone (455 MB), both deleted at close. pytest `--basetemp` was always outside the worktrees (`/home/nea/.ens-scratch/pytest-*`).
+peak stayed **≤2 trees / 906 MB live at any moment** (wave 1's second tree was closed before wave 2 opened); wave 3 added **1 tree (453 MB)** and closed it — the cumulative peak is still **≤2 trees / 906 MB live at any moment**. Disposable scratch outside the worktrees: a `git archive` base copy (454 MB) and a `--shared` base clone (455 MB), both deleted at close. pytest `--basetemp` was always outside the worktrees (`/home/nea/.ens-scratch/pytest-*`).
 
 15. **Parity (wave 2) — the before/after resolved sets.**
     POK audiences: BEFORE operation={ari, leader, devops, sonic-leader, sonic-developer} /
@@ -205,9 +238,24 @@ peak stayed **≤2 trees / 906 MB live at any moment** (wave 1's second tree was
     `git diff 8c056ffef..<tip> -- agents/` (wave 2) is EMPTY — the four sonic lanes, sonic-leader, the expert
     leader, ari and project-manager are byte-identical.
 
+18. **A30's counter-mutation legs (wave 3)** — `python3 test/packs/sonic_agent_defs_checks.py --self-test` →
+    `SELF-TEST: PASS` and these two lines RED:
+    `RED    A30-twin-drop-pok: FAIL A30 agents/adaptive-developer/meta.json: 'pok' must immediately precede 'nest-report'`
+    `RED    A30-twin-corrupt-duty-block: FAIL A30 adaptive-developer/rule.md: duty block must be byte-identical and last`
+    (the unmutated good fixture still prints `GREEN A30 (TWIN group: …)`).
+19. **Negative demonstration — the legs are A30's OWN** (performed IN MEMORY, tree untouched): import the pack module,
+    remove the A30 entry from its `ASSERTIONS` tuple at runtime and call `run_self_test()` → it RAISES
+    `KeyError('A30')` (the leg-target lookup `dict(ASSERTIONS)[leg_id.split('-',1)[0]]` finds nothing) ⇒ the
+    self-test FAILS, proving neither leg can be satisfied by another assertion. `git status --porcelain` stays EMPTY.
+    Reproduce with: `PYTHONPATH=$PWD python3 -c "import importlib.util,pathlib,sys; s=importlib.util.spec_from_file_location('m',pathlib.Path('test/packs/sonic_agent_defs_checks.py')); m=importlib.util.module_from_spec(s); sys.modules['m']=m; s.loader.exec_module(m); m.ASSERTIONS=tuple(x for x in m.ASSERTIONS if x[0]!='A30'); m.run_self_test()"` → KeyError.
+20. **Wave-3 before/after on the touched files**: `tests/unit/agents/test_aegis_security_family.py` BASE
+    `327c85243` **556 passed / 0 failed** → FIX **556 passed / 0 failed** (identical); pack `--static` FAIL on the
+    SAME five legs (A9/A12/A25/A26/A27) before and after, with A23 + A30 GREEN; `--self-test` PASS (before: without
+    A30 legs; after: with both A30 legs RED); `--real` PASS before and after.
+
 ## Bash-raises used
 
-**NONE — wave 1 and wave 2.** Every blocking command ran inside the default ≤600 s bound. The two 143 s broad pytest sweeps and the base-tree pack run were executed as BACKGROUND processes (`proc_*`), not as blocking bash calls and not as raises; no raise was requested from sonic-leader. Wave 2 (the two broad parity sweeps, 87 s each) likewise ran inside
+**NONE — wave 1, wave 2 and wave 3 (the fix attempt).** Every blocking command ran inside the default ≤600 s bound. The two 143 s broad pytest sweeps and the base-tree pack run were executed as BACKGROUND processes (`proc_*`), not as blocking bash calls and not as raises; no raise was requested from sonic-leader. Wave 2 (the two broad parity sweeps, 87 s each) likewise ran inside
 the bound; the 4 pack runs and the mutation legs stayed under 400 s each.
 
 ## Complexity self-assessment
