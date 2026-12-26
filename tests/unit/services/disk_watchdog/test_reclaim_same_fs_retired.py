@@ -21,9 +21,13 @@ ARI_SKILL = REPO_ROOT / "agents" / "ari" / "skills-template" / "resource-thresho
 LANE_SKILL = REPO_ROOT / "agents" / "maintenancer" / "skills-template" / "lane-disk-sweep.md"
 CLASS_SCRIPT = REPO_ROOT / "scripts" / "maintenance" / "disk_class_tmp_unattended.py"
 
+import os as _os
+_os.environ.setdefault("DISK_SWEEP_FENCE_HOST", "mac")
 import sys as _sys
 _sys.path.insert(0, str(REPO_ROOT))
-from daemon.services.disk_watchdog import fences as _fences_mod
+import importlib as _il
+import daemon.services.disk_watchdog.fences as _fences_mod
+_il.reload(_fences_mod)
 ARCHIVE_PATH = (_fences_mod.NEVER_RECLAIMABLE[0]
                 if getattr(_fences_mod, "NEVER_RECLAIMABLE", ())
                 else "/home/nea/reclaim-archive")
@@ -42,15 +46,18 @@ ARCHIVE_MOVE_SHAPES = [
 # The retired line itself (the mutant restores this).
 RETIRED_LINE = (
     "- Archive-first: anything not obviously garbage is archived to "
-    "/home/nea/reclaim-archive (never deleted in the same pass)."
+    + ARCHIVE_PATH + " (never deleted in the same pass)."
 )
 
 
 def _fence_text() -> str:
-    import sys
+    import os, sys
+    os.environ.setdefault("DISK_SWEEP_FENCE_HOST", "mac")
     if str(REPO_ROOT) not in sys.path:
         sys.path.insert(0, str(REPO_ROOT))
-    from daemon.services.disk_watchdog import fences as fences_mod
+    import importlib
+    import daemon.services.disk_watchdog.fences as fences_mod
+    importlib.reload(fences_mod)
     return fences_mod.FENCE_TEXT
 
 

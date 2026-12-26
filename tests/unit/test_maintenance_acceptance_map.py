@@ -1091,7 +1091,7 @@ class TestP3DiskLaneFenceRecipe:
             "recency subtree scan": "Recency subtree scan",
             "open-by-process sweep": "Open-by-process sweep",
             "evidence-pointer protect-list": "Evidence-pointer protect-list",
-            "worktree disposition": "Worktree disposition",
+            "worktree disposition": "Live-commission hard-keep",
         }
         for label, marker in fences.items():
             assert marker in body, (

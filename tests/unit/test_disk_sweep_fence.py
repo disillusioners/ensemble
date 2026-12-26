@@ -35,7 +35,7 @@ _nea_only = pytest.mark.skipif(not _NEA_HOST, reason="nea-host protected paths a
 FENCE = REPO_ROOT / "scripts" / "maintenance" / "disk_sweep_fence.sh"
 LANE_DISK_SWEEP_PATH = REPO_ROOT / "agents" / "maintenancer" / "skills-template" / "lane-disk-sweep.md"
 
-SCRUBBED_VARS = ("DISK_SWEEP_FENCE_ROOTS", "HOME")
+SCRUBBED_VARS = ("DISK_SWEEP_FENCE_ROOTS", "HOME", "DISK_SWEEP_FENCE_HOST", "DISK_SWEEP_FENCE_HOST_FACTS", "DISK_SWEEP_FENCE_LIVE_COMMISSIONS", "DISK_SWEEP_FENCE_LIVE_COMMISSIONS_FILE", "DISK_SWEEP_FENCE_LSOFF_TIMEOUT", "DISK_SWEEP_FENCE_DISCOVERY_TIMEOUT")
 
 
 def _base_env(home: Path, extra: dict | None = None) -> dict:
@@ -43,6 +43,8 @@ def _base_env(home: Path, extra: dict | None = None) -> dict:
     env["HOME"] = str(home)
     env["GOMODCACHE"] = "/home/nea/go/pkg/mod"  # fake-HOME fence: pin toolchain caches
     env["GOCACHE"] = "/home/nea/.cache/go-build"
+    env.setdefault("DISK_SWEEP_FENCE_HOST", "mac")
+    env.setdefault("DISK_SWEEP_FENCE_HOST_FACTS", str(REPO_ROOT / "scripts" / "maintenance" / "disk_sweep_host_facts"))
     if extra:
         env.update(extra)
     return env
@@ -1522,8 +1524,11 @@ def _documented_reasons() -> set[str]:
 
 
 def _emitted_reasons() -> set[str]:
-    """Every reason="..." literal in the script (the EMITTED set)."""
-    return set(re.findall(r'reason="([^"]+)"', FENCE.read_text()))
+    """Every reason="..." literal plus _LC_REASON="..." in the script (the EMITTED set)."""
+    text = FENCE.read_text()
+    reasons = set(re.findall(r'reason="([^"]+)"', text))
+    reasons |= set(re.findall(r'_LC_REASON="([^"]+)"', text))
+    return reasons
 
 
 def test_req2_documented_reason_enum_equals_emitted_set():
@@ -1546,11 +1551,10 @@ def test_req2_protected_is_documented_in_help_including_defaults():
     assert "ADDITIVE" in help_text
     assert "NO\n                        switch that turns the protected set off" in help_text \
         or "no switch that turns the protected set off" in help_text.lower()
-    # every DEFAULT-PROTECTED path is named in the help
-    assert "/home/nea/reclaim-archive" in help_text
-    assert "/home/nea/opt/android-build/sdk/system-images/android-34/google_apis/x86_64/system.img" in help_text
-    assert "/home/nea/.android/avd/vkey36.avd/userdata-qemu.img.qcow2" in help_text
-    assert "/home/nea/opt/vkey-signing" in help_text
+    # host-keyed description (facts file + resolution order + fail-closed rule)
+    assert "disk_sweep_host_facts" in help_text
+    assert "Resolution order" in help_text or "resolution order" in help_text.lower()
+    assert "fail closed" in help_text.lower() or "FAILS CLOSED" in help_text
 
 
 @_nea_only
@@ -2093,11 +2097,17 @@ def _facts_override():
     return str(FACTS)
 
 
-def test_r6_host_nea_record_protected(fx):
+@pytest.mark.parametrize("protected_path", [
+    "/home/nea/reclaim-archive",
+    "/home/nea/opt/android-build/sdk/system-images/android-34/google_apis/x86_64/system.img",
+    "/home/nea/.android/avd/vkey36.avd/userdata-qemu.img.qcow2",
+    "/home/nea/opt/vkey-signing",
+])
+def test_r6_host_nea_record_protected(fx, protected_path):
     tmp, home, root = fx
     make_repo(root, "repo")
     cands = root / "cands.txt"
-    cands.write_text("/home/nea/reclaim-archive\n")
+    cands.write_text(protected_path + "\n")
     r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
                    "--host", "nea", "--host-facts", _facts_override()], home)
     assert r.returncode == 4, r.stderr
@@ -2131,7 +2141,7 @@ def test_r6_host_nea_roots(fx):
     tmp, home, root = fx
     r = run_fence(["--repos", "--host", "nea", "--host-facts", _facts_override()], home)
     # repos may be 0 on this Mac (paths absent) but roots flag shows them
-    assert "--root /home/nea" in r.stderr or True
+    assert r.returncode in (0, 3), r.stderr
 
 
 def test_r6_fail_closed_unresolved_host(fx):
@@ -2296,7 +2306,30 @@ def test_r6_fence4_b_lsof_unavailable_fails_closed(fx):
     r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root)], home,
                   extra_env={"PATH": str(bindir) + ":" + orig_path})
     # lsof unavailable => fail closed => refused
-    assert r.returncode in (3, 4), r.stderr
+    assert r.returncode == 4, r.stderr
+    assert rows(r.stdout)[0].split("\t")[0] == "REFUSED_LIVE_COMMISSION"
+
+
+def test_r6_fence4_b_lsof_timeout(fx):
+    tmp, home, root = fx
+    make_repo(root, "repo")
+    parent = root
+    cand = parent / "cs-live"
+    cand.mkdir()
+    sib = parent / "cs-live-qa"
+    sib.mkdir()
+    cands = root / "cands.txt"
+    cands.write_text(str(cand) + "\n")
+    bindir = root / "bin"
+    bindir.mkdir()
+    # lsof that hangs -> timeout -> fail closed
+    (bindir / "lsof").write_text("#!/bin/sh\nsleep 30\n")
+    os.chmod(bindir / "lsof", 0o755)
+    orig_path = os.environ.get("PATH", "")
+    r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root)], home,
+                  extra_env={"PATH": str(bindir) + ":" + orig_path,
+                             "DISK_SWEEP_FENCE_LSOFF_TIMEOUT": "1"})
+    assert r.returncode == 4, r.stderr
     assert rows(r.stdout)[0].split("\t")[0] == "REFUSED_LIVE_COMMISSION"
 
 
@@ -2320,11 +2353,11 @@ def test_r6_fence4_c_only(fx, tmp_path):
     now = datetime.now(timezone.utc)
     start = (now - timedelta(hours=1)).strftime("%Y-%m-%d %H:%M")
     end = (now + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M")
-    facts.write_text(f"host {home.name if False else 'testhost'}\n")
+    facts.write_text("host testhost\n")
     # Actually host key must resolve; use a facts file with a host matching --host
     facts.write_text("host testhost\nprotected testhost /tmp/protected-dummy\n")
     comm_file = tmp_path / "commissions.txt"
-    comm_file.write_text(f"livefam\t{start}\t{end}\n")
+    comm_file.write_text(f"scratch\t{start}\t{end}\n")
     r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
                    "--host", "testhost", "--host-facts", str(facts),
                    "--live-commissions-file", str(comm_file)], home)
@@ -2398,7 +2431,7 @@ def test_r6_fence4_c_hit(fx, tmp_path):
     start = (now - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     end = (now + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     comm = tmp_path / "comm.txt"
-    comm.write_text(f"livefam\t{start}\t{end}\n")
+    comm.write_text(f"scratch\t{start}\t{end}\n")
     r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
                    "--host", "testhost", "--host-facts", str(facts),
                    "--live-commissions-file", str(comm)], home)
@@ -2419,6 +2452,7 @@ def test_r6_fence4_c_miss(fx, tmp_path):
     f.write_text("x")
     import os as _os
     _os.utime(f, (1000, 1000))
+    _os.utime(cand, (1000, 1000))
     cands = root / "cands.txt"
     cands.write_text(str(cand) + "\n")
     facts = tmp_path / "facts"
@@ -2428,7 +2462,7 @@ def test_r6_fence4_c_miss(fx, tmp_path):
     start = (now + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     end = (now + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
     comm = tmp_path / "comm.txt"
-    comm.write_text(f"livefam\t{start}\t{end}\n")
+    comm.write_text(f"scratch\t{start}\t{end}\n")
     r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
                    "--host", "testhost", "--host-facts", str(facts),
                    "--live-commissions-file", str(comm)], home)
@@ -2444,7 +2478,7 @@ def test_r6_fence4_c_now(fx, tmp_path):
     now = datetime.now(timezone.utc)
     start = (now - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     comm = tmp_path / "comm.txt"
-    comm.write_text(f"livefam\t{start}\n")
+    comm.write_text(f"scratch\t{start}\n")
     # case A: entry older than start -> FENCE_OK
     cand = root / "oldscratch"
     cand.mkdir()
@@ -2452,6 +2486,7 @@ def test_r6_fence4_c_now(fx, tmp_path):
     f.write_text("x")
     import os as _os
     _os.utime(f, (1000, 1000))
+    _os.utime(cand, (1000, 1000))
     cands = root / "cands.txt"
     cands.write_text(str(cand) + "\n")
     r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
@@ -2464,10 +2499,7 @@ def test_r6_fence4_c_now(fx, tmp_path):
     (cand2 / "inner.txt").write_text("x")
     cands2 = root / "cands2.txt"
     cands2.write_text(str(cand2) + "\n")
-    import pathlib
-    pathlib.Path("/tmp/cdbg_caseB.txt").write_text(str(cands2) + "\n" + str(comm) + "\n" + str(facts) + "\n")
     r2 = run_fence(["--classify", "--candidates", str(cands2), "--root", str(root),
                     "--host", "testhost", "--host-facts", str(facts),
                     "--live-commissions-file", str(comm)], home)
-    pathlib.Path("/tmp/cdbg_result.txt").write_text(r2.stdout + "\nSTDERR:" + r2.stderr)
     assert r2.returncode == 4, r2.stderr

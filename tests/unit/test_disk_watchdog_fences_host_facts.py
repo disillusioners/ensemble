@@ -56,25 +56,47 @@ def test_malformed_facts_fence_text_unresolved(monkeypatch, tmp_path):
 
 
 def test_actuation_skips_dispatch_when_unresolved(monkeypatch):
-    # Ensure unresolved
-    facts_tmp = None
+    import asyncio
     import tempfile, pathlib
+    from daemon.services.disk_watchdog.actuation import Actuator
+    from daemon.services.disk_watchdog.config import WatchdogConfig
+    from daemon.services.disk_watchdog.evaluator import Evaluator
+    from daemon.services.disk_watchdog.fences import Fences
+    from sqlmodel import SQLModel, create_engine
+    from sqlalchemy.pool import StaticPool
+    from daemon.models.disk_watchdog import (  # noqa: F401
+        DiskWatchdogAlert, DiskWatchdogLaneAnchor, DiskWatchdogSample, DiskWatchdogWatcher,
+    )
+    from daemon.repositories.job_queue.models import JobItem  # noqa: F401
+    from daemon.repositories.message_queue.models import MessageQueue  # noqa: F401
+    from daemon.repositories.source.models import SourceConfig  # noqa: F401
+    from tests.unit.services.disk_watchdog.conftest import make_sample, watchdog_config
+
     d = pathlib.Path(tempfile.mkdtemp())
     facts = d / "empty.facts"
     facts.write_text("host emptyhost\n")
     monkeypatch.setenv("DISK_SWEEP_FENCE_HOST_FACTS", str(facts))
     monkeypatch.setenv("DISK_SWEEP_FENCE_HOST", "emptyhost")
-    import importlib
-    importlib.reload(F)
-    assert F.HOST_FACTS_UNRESOLVED is True
 
-    # Build a minimal actuation instance? Instead test the guard directly.
-    import daemon.services.disk_watchdog.actuation as A
-    # monkeypatch fences module attribute
-    import daemon.services.disk_watchdog.fences as fmod
-    fmod.HOST_FACTS_UNRESOLVED = True
-    # call the guard logic by importing and checking attribute
-    assert getattr(fmod, "HOST_FACTS_UNRESOLVED", False) is True
+    import importlib, daemon.services.disk_watchdog.fences as fmod
+    importlib.reload(fmod)
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    SQLModel.metadata.create_all(engine)
+    cfg = watchdog_config()
+    ev = Evaluator(cfg)
+    fences = Fences(engine, cfg)
+    act = Actuator(engine, cfg, evaluator=ev, fences=fences, job_queue_service_provider=lambda: None, agent_exists=lambda _a: True)
+
+    # make resolve_host_facts report unresolved
+    monkeypatch.setattr(fmod, "resolve_host_facts", lambda *a, **k: (True, "unresolved"), raising=False)
+
+    verdict = ev.evaluate([make_sample(used_ratio=0.99, offset_s=0.0), make_sample(used_ratio=0.99, offset_s=300.0)])
+    async def run():
+        return await act.dispatch_reclaim_lane(verdict, mode="manual")
+    res = asyncio.run(run())
+    assert res.dispatched is False
+    assert "host facts unresolved" in (res.refused_reason or "")
 
 
 
@@ -101,15 +123,11 @@ def test_actuation_guard_fail_closed_on_import_error(monkeypatch):
     ev = Evaluator(cfg)
     fences = Fences(engine, cfg)
     act = Actuator(engine, cfg, evaluator=ev, fences=fences, job_queue_service_provider=lambda: None, agent_exists=lambda _a: True)
-    # Make the fences module import fail inside the guard
-    sys.modules["daemon.services.disk_watchdog.fences"] = None
-    try:
-        verdict = ev.evaluate([make_sample(used_ratio=0.99, offset_s=0.0), make_sample(used_ratio=0.99, offset_s=300.0)])
-        async def run():
-            return await act.dispatch_reclaim_lane(verdict, mode="manual")
-        res = asyncio.get_event_loop().run_until_complete(run())
-        assert res.dispatched is False
-        assert "host-facts guard unavailable" in res.refused_reason
-    finally:
-        del sys.modules["daemon.services.disk_watchdog.fences"]
-        import daemon.services.disk_watchdog.fences  # noqa: F401
+    # Make the fences module import fail inside the guard (hermetic restore)
+    monkeypatch.setitem(sys.modules, "daemon.services.disk_watchdog.fences", None)
+    verdict = ev.evaluate([make_sample(used_ratio=0.99, offset_s=0.0), make_sample(used_ratio=0.99, offset_s=300.0)])
+    async def run():
+        return await act.dispatch_reclaim_lane(verdict, mode="manual")
+    res = asyncio.run(run())
+    assert res.dispatched is False
+    assert "host-facts guard unavailable" in (res.refused_reason or "")

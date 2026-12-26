@@ -130,12 +130,19 @@ def test_valid_verdict_dispatches_and_anchors(engine):
     assert _dispatch(act, verdict).dispatched is False
 
 
-def test_commission_ends_with_bare_kind_token(engine):
-    from daemon.services.disk_watchdog import fences as fences_mod
+def test_commission_ends_with_bare_kind_token(engine, monkeypatch):
+    monkeypatch.setenv("DISK_SWEEP_FENCE_HOST", "nea")
+    import importlib
+    import daemon.services.disk_watchdog.fences as fences_mod
+    importlib.reload(fences_mod)
 
     jobs = FakeJobQueueService()
     ev = Evaluator(_cfg())
     verdict = _sustained_verdict(ev)
+    act = _actuator(engine, jobs, evaluator=ev)
+    import importlib as _il
+    import daemon.services.disk_watchdog.actuation as _actmod
+    _il.reload(_actmod)
     act = _actuator(engine, jobs, evaluator=ev)
     message = act.build_commission(verdict, KIND_DISK_CLEANUP)
     assert fences_mod.FENCE_TEXT in message
